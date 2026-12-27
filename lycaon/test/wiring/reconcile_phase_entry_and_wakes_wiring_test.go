@@ -389,8 +389,10 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 		release := h.Recording.HoldResponses()
 		defer release()
 		limits.enabled.Store(true)
+		preDone := make(chan error, 1)
 		go func() {
-			_, _ = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "pre-approval question")
+			_, pErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "pre-approval question")
+			preDone <- pErr
 		}()
 		waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancelWait()
@@ -410,9 +412,20 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 			t.Fatalf("phase after ApprovePlan = %q, want execute", advanced.CurrentPhase)
 		}
 
-		// Wait for the post-approval execute turn to reach the model.
+		// Wait for the pre-approval turn to be canceled and the post-approval execute turn to reach the model.
+		select {
+		case preErr := <-preDone:
+			if preErr == nil {
+				t.Fatal("expected pre-approval turn to be canceled, got nil error")
+			}
+		case <-waitCtx.Done():
+			t.Fatal("pre-approval turn was not canceled by ApprovePlan")
+		}
 		_, err = h.Recording.AwaitRequest(waitCtx, 1)
-		testutil.FailErr(t, "await post-approval execute request", err)
+		if err != nil {
+			wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
+			t.Fatalf("await post-approval execute request: %v (wakes=%+v)", err, wakes)
+		}
 		release()
 		h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
@@ -527,12 +540,15 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 						WorkflowID: "wake-flow", WorkflowVersion: "1.0.0", Request: "go",
 					})
 					testutil.FailErr(t, "StartHuman", err)
+					h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+					testutil.WaitFor(t, "initial skipped wake settled", func() bool {
+						return len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()) >= 1
+					})
+					wakesBefore = len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+					limits.enabled.Store(true)
 					planContent := conditionstest.PlanWithTasks
 					_, err = h.Workflows.Blueprints.Update(ctx, sess.ProjectID, run.BlueprintPath, &planContent, nil)
 					testutil.FailErr(t, "write plan for plan_stub_valid", err)
-					h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-					wakesBefore = len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
-					limits.enabled.Store(true)
 					run, err = h.Workflows.Manager.Phases.TryAutoAdvance(ctx, run.ID)
 					testutil.FailErr(t, "TryAutoAdvance", err)
 					wantWakes = 1
