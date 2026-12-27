@@ -777,10 +777,18 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 
 		t1, _ := f.svcs.Queue.reads.Get("overlay-ov-1")
 		t2, _ := f.svcs.Queue.reads.Get("overlay-ov-2")
+		// The folders now agree, but saving either capture would conflict with the other.
+		if t1.WorkspaceOverlayPath == "" || t2.WorkspaceOverlayPath == "" {
+			t.Fatal("both pending workers need a sealed result")
+		}
+		testutil.FailErr(t, "edit after capture", os.WriteFile(filepath.Join(t2.WorkspaceRoot, "shared.go"), []byte("package p\nconst Shared = \"from-1\"\n"), 0o600))
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-1", "summary", nil)
 		testutil.FailErr(t, "preview ov-1", err)
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-2", "summary", nil)
 		testutil.FailErr(t, "preview ov-2", err)
+		if p2.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || len(p2.BlockedBy) != 1 || p2.BlockedBy[0] != "r-ov-1" {
+			t.Fatalf("second capture order = %q, blocked by %v", p2.PromoteOrder, p2.BlockedBy)
+		}
 		if p1.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || len(p1.BlockedBy) != 1 || p1.BlockedBy[0] != "r-ov-2" {
 			t.Fatalf("ov-1 preview order = (%q, blocked_by=%v), want clean_if_first blocked_by [r-ov-2]", p1.PromoteOrder, p1.BlockedBy)
 		}
