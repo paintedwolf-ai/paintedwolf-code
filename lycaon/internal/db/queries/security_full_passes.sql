@@ -101,7 +101,8 @@ ORDER BY pass.requested_at DESC, pass.rowid DESC;
 -- A pass takes new scanners only until it starts.
 -- name: WidenFullPass :execrows
 UPDATE security_full_passes
-SET scanners_json = sqlc.arg(scanners_json)
+SET scanners_json = sqlc.arg(scanners_json),
+    required_roots_json = sqlc.arg(required_roots_json)
 WHERE id = sqlc.arg(id) AND started_at = '';
 
 -- name: MarkFullPassStarted :execrows
@@ -232,7 +233,16 @@ corrupt_passes AS (
   FROM scoped_passes AS p
   CROSS JOIN filter
   WHERE (NOT json_valid(p.scanners_json) OR json_type(p.scanners_json) != 'array'
-         OR NOT json_valid(p.required_roots_json) OR json_type(p.required_roots_json) != 'array')
+         OR NOT json_valid(p.required_roots_json) OR json_type(p.required_roots_json) != 'array'
+         OR (
+           p.required_roots_json != '[]'
+           AND EXISTS (
+             SELECT 1 FROM json_each(p.required_roots_json) AS rr
+             WHERE rr.type != 'object'
+                OR TRIM(CAST(COALESCE(json_extract(rr.value, '$.root_id'), '') AS TEXT)) = ''
+                OR COALESCE(json_type(rr.value, '$.scanners'), '') != 'array'
+           )
+         ))
     AND (filter.canonical_path = ''
          OR p.canonical_path = filter.canonical_path
          OR EXISTS (
@@ -284,31 +294,6 @@ pass_targets AS (
     AND CAST(COALESCE(json_extract(root.value, '$.canonical_path'), '') AS TEXT) != ''
     AND COALESCE(json_type(root.value, '$.scanners'), '') = 'array'
     AND COALESCE(json_array_length(root.value, '$.scanners'), 0) > 0
-    AND sc.type = 'text' AND CAST(sc.value AS TEXT) != ''
-  UNION ALL
-  SELECT
-    p.id AS pass_id,
-    p.canonical_path AS pass_canonical_path,
-    CAST(json_extract(root.value, '$.canonical_path') AS TEXT) AS canonical_path,
-    CAST(sc.value AS TEXT) AS scanner_id,
-    p.trigger,
-    p.requested_at,
-    p.started_at,
-    p.start_order,
-    p.scanners_json,
-    p.required_roots_json,
-    1 AS has_roots,
-    CAST(COALESCE(json_extract(root.value, '$.snapshot_id'), '') AS TEXT) AS root_snapshot_id
-  FROM scoped_passes AS p
-  JOIN json_each(p.required_roots_json) AS root
-  JOIN json_each(p.scanners_json) AS sc
-  WHERE p.required_roots_json != '[]'
-    AND json_valid(p.required_roots_json) AND json_type(p.required_roots_json) = 'array'
-    AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
-    AND root.type = 'object'
-    AND CAST(COALESCE(json_extract(root.value, '$.canonical_path'), '') AS TEXT) != ''
-    AND NOT (COALESCE(json_type(root.value, '$.scanners'), '') = 'array' AND COALESCE(json_array_length(root.value, '$.scanners'), 0) > 0)
-    AND NOT (COALESCE(json_type(root.value, '$.missing_categories'), '') = 'array' AND COALESCE(json_array_length(root.value, '$.missing_categories'), 0) > 0)
     AND sc.type = 'text' AND CAST(sc.value AS TEXT) != ''
 ),
 target_state AS (

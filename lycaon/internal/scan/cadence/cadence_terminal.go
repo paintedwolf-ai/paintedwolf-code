@@ -151,10 +151,6 @@ func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonical
 	if !ok {
 		return nil
 	}
-	request, err := c.fullPasses.ReadFullPassRequest(ctx, passID)
-	if err != nil {
-		return err
-	}
 	passScans, err := c.fullPasses.PassScans(ctx, passID)
 	if err != nil {
 		return err
@@ -169,7 +165,7 @@ func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonical
 		}
 	}
 	rootScans := slices.DeleteFunc(passScans, func(s api.CodeScan) bool { return s.CanonicalPath != canonicalPath })
-	answer, err := scanbase.AnswerRequiredRoot(passID, root, request.Scanners, rootScans)
+	answer, err := scanbase.AnswerRequiredRoot(passID, root, rootScans)
 	if err != nil || answer.Running || len(rootScans) == 0 {
 		return err
 	}

@@ -288,7 +288,6 @@ type OwedFullPass struct {
 	ID         string
 	Trigger    api.ScanTrigger
 	Scanners   []string
-	PutBack    bool
 	CorruptErr error
 }
 
@@ -307,9 +306,6 @@ func (s *FullPassStore) OwedPassesForPath(ctx context.Context, canonicalPath str
 	out := make([]OwedFullPass, 0, len(obligations))
 	for _, ob := range obligations {
 		if idx, seen := byID[ob.PassID]; seen {
-			if ob.State == FullPassObligationPutBack {
-				out[idx].PutBack = true
-			}
 			if ob.ScannerID != "" && !slices.Contains(out[idx].Scanners, ob.ScannerID) {
 				out[idx].Scanners = append(out[idx].Scanners, ob.ScannerID)
 			}
@@ -319,7 +315,6 @@ func (s *FullPassStore) OwedPassesForPath(ctx context.Context, canonicalPath str
 		entry := OwedFullPass{
 			ID:         ob.PassID,
 			Trigger:    ob.Trigger,
-			PutBack:    ob.State == FullPassObligationPutBack,
 			CorruptErr: ob.CorruptErr,
 		}
 		if ob.CorruptErr == nil && ob.ScannerID != "" {
@@ -404,13 +399,30 @@ func (s *FullPassStore) ReadFullPassRequest(ctx context.Context, id string) (Ful
 	}, nil
 }
 
-// WidenFullPass sets a pass's scanners while it has not started; false once it has.
-func (s *FullPassStore) WidenFullPass(ctx context.Context, id string, scanners []string) (bool, error) {
+// WidenFullPass sets a pass's scanners and frozen root targets together while
+// it has not started; returns false once it has started.
+func (s *FullPassStore) WidenFullPass(ctx context.Context, id string, scanners []string, requiredRoots []RequiredRoot) (bool, error) {
 	scannersJSON, err := literaljson.Marshal(UniqueSortedStrings(scanners))
 	if err != nil {
 		return false, err
 	}
-	changed, err := s.tx.queries.WidenFullPass(ctx, db.WidenFullPassParams{ScannersJson: string(scannersJSON), ID: id})
+	rootsJSON := "[]"
+	if len(requiredRoots) > 0 {
+		validated, err := ValidateRequiredRoots(requiredRoots)
+		if err != nil {
+			return false, err
+		}
+		raw, err := literaljson.Marshal(validated)
+		if err != nil {
+			return false, err
+		}
+		rootsJSON = string(raw)
+	}
+	changed, err := s.tx.queries.WidenFullPass(ctx, db.WidenFullPassParams{
+		ScannersJson:      string(scannersJSON),
+		RequiredRootsJson: rootsJSON,
+		ID:                id,
+	})
 	return changed > 0, err
 }
 

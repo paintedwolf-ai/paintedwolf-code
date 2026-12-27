@@ -426,7 +426,7 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		expectedRevisions := make(map[string]string, len(passRec.RequiredRoots))
 		for _, req := range passRec.RequiredRoots {
 			if rootScans := scansByRoot[req.RootID]; len(rootScans) > 0 {
-				answer, err := AnswerRequiredRoot(passID, req, passRec.Scanners, rootScans)
+				answer, err := AnswerRequiredRoot(passID, req, rootScans)
 				if err != nil {
 					return err
 				}

@@ -78,7 +78,7 @@ func answerProvider(run []api.CodeScan, passes ...answerPass) *scanrecords.Provi
 		store.passes = append(store.passes, scanbase.PassRecord{
 			PassID: p.id, ProjectID: "proj-a", StartedAt: "2026-12-22T00:00:00Z", StartOrder: int64(len(passes) - i),
 			Scanners: p.wanted, HasFrozenRoots: true, State: p.state,
-			RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-a", CanonicalPath: answerRoot}},
+			RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-a", CanonicalPath: answerRoot, Scanners: p.wanted}},
 		})
 		store.passScans[p.id] = p.scans
 		for _, s := range p.scans {

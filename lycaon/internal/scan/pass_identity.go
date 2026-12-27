@@ -28,15 +28,14 @@ const PassCompletionAudience = "host:pass_completion"
 // RequiredRoot identifies one logical project root frozen into a scan pass at
 // start time. Physical filesystem paths are never used as root IDs; CanonicalPath
 // and SnapshotID are host-private dispatch/membership bindings omitted from SQL
-// pass views. Scanners is set when this root is owed other scanners than the
-// pass names.
+// pass views. Scanners is the exact scanner list this root owes the pass.
 type RequiredRoot struct {
 	RootID            string             `json:"root_id"`
 	Incarnation       string             `json:"incarnation"`
 	ProjectID         string             `json:"project_id,omitempty"`
 	CanonicalPath     string             `json:"canonical_path,omitempty"`
 	SnapshotID        string             `json:"snapshot_id,omitempty"`
-	Scanners          []string           `json:"scanners,omitempty"`
+	Scanners          []string           `json:"scanners"`
 	MissingCategories []api.ScanCategory `json:"missing_categories,omitempty"`
 }
 
@@ -110,7 +109,7 @@ func ValidateRequiredRoots(roots []RequiredRoot) ([]RequiredRoot, error) {
 				prev.ProjectID = proj
 			}
 			if len(prev.Scanners) == 0 {
-				prev.Scanners = r.Scanners
+				prev.Scanners = normalizeRootScanners(r.Scanners)
 			}
 			if len(prev.MissingCategories) == 0 {
 				prev.MissingCategories = normalizeScanCategories(r.MissingCategories)
@@ -124,7 +123,7 @@ func ValidateRequiredRoots(roots []RequiredRoot) ([]RequiredRoot, error) {
 			ProjectID:         proj,
 			CanonicalPath:     cp,
 			SnapshotID:        snap,
-			Scanners:          r.Scanners,
+			Scanners:          normalizeRootScanners(r.Scanners),
 			MissingCategories: normalizeScanCategories(r.MissingCategories),
 		}
 	}
@@ -155,6 +154,48 @@ func FrozenRootAt(frozen []RequiredRoot, canonicalPath string) (RequiredRoot, bo
 		return RequiredRoot{}, false
 	}
 	return frozen[i], true
+}
+
+// RequiredRoot returns the frozen root entry for rootID.
+func (p PassRecord) RequiredRoot(rootID string) (RequiredRoot, bool) {
+	i := slices.IndexFunc(p.RequiredRoots, func(r RequiredRoot) bool { return r.RootID == rootID })
+	if i < 0 {
+		return RequiredRoot{}, false
+	}
+	return p.RequiredRoots[i], true
+}
+
+// PassServesRequest reports whether an open pass with openRoots serves a
+// request with reqRoots: same roots, every requested scanner per root included
+// in the open root's scanners, and the same missing categories per root.
+func PassServesRequest(openRoots, reqRoots []RequiredRoot) bool {
+	if !RequiredRootsEqual(openRoots, reqRoots) {
+		return false
+	}
+	byID := make(map[string]RequiredRoot, len(openRoots))
+	for _, r := range openRoots {
+		byID[r.RootID] = r
+	}
+	for _, req := range reqRoots {
+		open := byID[req.RootID]
+		if !slices.Equal(normalizeScanCategories(open.MissingCategories), normalizeScanCategories(req.MissingCategories)) {
+			return false
+		}
+		for _, scannerID := range req.WantedScanners() {
+			if !slices.Contains(open.WantedScanners(), scannerID) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func normalizeRootScanners(in []string) []string {
+	out := UniqueSortedStrings(in)
+	if out == nil {
+		return []string{}
+	}
+	return out
 }
 
 // RequiredRootsEqual reports whether a and b describe the exact same set of
