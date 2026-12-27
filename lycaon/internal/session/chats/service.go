@@ -103,7 +103,7 @@ func (m *Service) removeScratch(ctx context.Context, names []string) {
 	if m.scratch == nil || len(names) == 0 {
 		return
 	}
-	if err := m.scratch.Remove(names...); err != nil {
+	if err := m.scratch.Remove(context.WithoutCancel(ctx), names...); err != nil {
 		slog.WarnContext(ctx, "remove deleted session scratch", "scratch_names", names, "error", err)
 	}
 }

@@ -15,6 +15,33 @@ type xargsNext struct {
 	release func()
 }
 
+func (x xargsRun) parseBatches(ctx context.Context, activity *commandprogram.ExecutionWait, batcher *xargsBatcher, handoff *xargsHandoff) {
+	defer handoff.parsed()
+	for {
+		argv, err := batcher.next()
+		if errors.Is(err, io.EOF) {
+			return
+		}
+		var release func()
+		if err == nil {
+			size := int64(128 * len(argv))
+			for _, word := range argv {
+				size += int64(len(word.Value))
+			}
+			release, err = x.inv.ports.Memory.Reserve(ctx, size)
+		}
+		if sendErr := handoff.publish(ctx, activity, xargsNext{argv: argv, err: err, release: release}); sendErr != nil {
+			if release != nil {
+				release()
+			}
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
 // execute overlaps bounded input parsing with active children. Finished
 // parallel batches are delivered in order even while the input producer waits.
 func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
@@ -35,30 +62,7 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 	go func() {
 		defer workers.Done()
 		defer finishParser()
-		defer handoff.parsed()
-		for {
-			argv, err := batcher.next()
-			if errors.Is(err, io.EOF) {
-				return
-			}
-			var release func()
-			if err == nil {
-				size := int64(128 * len(argv))
-				for _, word := range argv {
-					size += int64(len(word.Value))
-				}
-				release, err = x.inv.ports.Memory.Reserve(parserCtx, size)
-			}
-			if sendErr := handoff.publish(parserCtx, parserActivity, xargsNext{argv: argv, err: err, release: release}); sendErr != nil {
-				if release != nil {
-					release()
-				}
-				return
-			}
-			if err != nil {
-				return
-			}
-		}
+		x.parseBatches(parserCtx, parserActivity, batcher, handoff)
 	}()
 	var active []*batchRun
 	held := map[*batchRun]func(){}

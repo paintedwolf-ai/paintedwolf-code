@@ -177,7 +177,7 @@ func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error)
 		}
 		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true, Reach: b.reach, RecordReaders: b.recordReaders(e),
 			Validate: validate,
-			Close: sync.OnceValue(func() error { closed.Store(true); unpin(); return nil })}
+			Close:    sync.OnceValue(func() error { closed.Store(true); unpin(); return nil })}
 		return nil
 	})
 	if err != nil {
