@@ -177,6 +177,7 @@ func (t *Tracker) completeDrafts(ctx context.Context, chat, job string) {
 					WorkerID: job, RootID: draft.RootID, Path: draft.Path,
 					State: api.AgentWorkerDraftStateReady, Extent: api.AgentPresenceExtentWholeFile,
 					Ranges: []api.AgentTextRange{},
+					DocumentID: "", Epoch: 0, Insertions: nil, Deletions: nil,
 				}
 				changed = true
 			}
