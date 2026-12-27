@@ -351,6 +351,7 @@ func hydrateStoredScan(ctx context.Context, handle db.DBTX, reads *ReadStore, sc
 		return nil, err
 	}
 	if pruned != "" {
+		scan.Findings = nil
 		raw, sErr := q.GetScanSummary(ctx, scan.ID)
 		if sErr != nil && !db.IsNoRows(sErr) {
 			return nil, sErr
@@ -361,11 +362,16 @@ func hydrateStoredScan(ctx context.Context, handle db.DBTX, reads *ReadStore, sc
 				return nil, uErr
 			}
 			scan.FindingsCount = summary.FindingsCount
+			scan.FindingsStored = summary.FindingsStored
+			scan.FindingsMerged = summary.FindingsMerged
 			scan.FindingsByLevel = summary.FindingsByLevel
 		}
 		return scan, nil
 	}
-	if includeFindings && reads != nil && scan.FindingSetID != "" {
+	if scan.FindingSetID == "" {
+		return scan, nil
+	}
+	if includeFindings && reads != nil {
 		findings, coverage, err := reads.findingSetForScan(ctx, scan.ID)
 		if err != nil {
 			return nil, err
@@ -374,10 +380,27 @@ func hydrateStoredScan(ctx context.Context, handle db.DBTX, reads *ReadStore, sc
 			return nil, err
 		}
 		scan.Findings = findings
+		scan.FindingsCount = len(findings)
 		scan.FindingsStored = len(findings)
 		scan.FindingsByLevel = scanfindings.CountFindingsByLevel(findings)
 		scan.CoverageStatus = coverage
+		return scan, nil
 	}
+	rollup, ok, err := loadFindingRollup(ctx, q, scan.FindingSetID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		entries, err := loadFindingEntries(ctx, q, scan.FindingSetID)
+		if err != nil {
+			return nil, err
+		}
+		rollup = rollupFindings(entries)
+	}
+	scan.Findings = nil
+	scan.FindingsCount = rollup.Count
+	scan.FindingsStored = rollup.Count
+	scan.FindingsByLevel = rollup.ByLevel
 	return scan, nil
 }
 

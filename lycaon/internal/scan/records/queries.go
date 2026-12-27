@@ -161,10 +161,13 @@ func (p *Provider) loadScopedScanByID(ctx context.Context, scope RootScope, cach
 }
 
 func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
+	visible, err := scope.inventory(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	wantScanID := reqString(req, "scan_id")
 	var scans []api.CodeScan
 	var incomplete []recordrelations.Incomplete
-	var err error
 	if wantScanID != "" {
 		rec, lErr := p.loadScopedScanByID(ctx, scope, cache, wantScanID)
 		if lErr != nil {
@@ -174,7 +177,8 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 			scans = []api.CodeScan{*rec}
 		}
 	} else {
-		scans, incomplete, err = p.listRootScans(ctx, scope, false)
+		needFindings := visible.Limited() && req.Reads("findings_stored")
+		scans, incomplete, err = p.listRootScans(ctx, scope, needFindings)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -184,18 +188,24 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 		return nil, nil, err
 	}
 	incomplete = append(incomplete, unrecorded...)
-	visible, err := scope.inventory(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
 	rows := make([]recordrelations.ScanRunsRow, 0, len(scans))
 	hidden := false
+	var unchecked int64
 	for _, s := range scans {
 		if wantScanID != "" && s.ID != wantScanID {
 			continue
 		}
+		counts := visible.Counts(s)
 		targets, deleted := visible.PathsReadable(s.TargetPaths), visible.PathsReadable(s.DeletedPaths)
-		hidden = hidden || req.Reads("target_paths") && len(targets) < len(s.TargetPaths) || req.Reads("deleted_paths") && len(deleted) < len(s.DeletedPaths)
+		hasSet := s.Status == api.CodeScanStatusComplete || s.FindingSetID != ""
+		hidden = hidden ||
+			req.Reads("target_paths") && len(targets) < len(s.TargetPaths) ||
+			req.Reads("deleted_paths") && len(deleted) < len(s.DeletedPaths) ||
+			req.Reads("findings_stored") && counts.Withheld ||
+			req.Reads("findings_merged") && visible.Limited() && hasSet
+		if req.Reads("findings_stored") && !counts.Known && counts.Unchecked {
+			unchecked++
+		}
 		var startedAt *string
 		if s.StartedAt != nil && !s.StartedAt.IsZero() {
 			v := s.StartedAt.UTC().Format(time.RFC3339)
@@ -230,8 +240,8 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 			ExecutionFingerprint: stringPtr(s.ExecutionFingerprint),
 			SourceCaptureQuality: stringPtr(s.SourceCaptureQuality),
 			SourceAdmissionMode:  stringPtr(s.SourceAdmissionMode),
-			FindingsStored:       int64Ptr(s.FindingsStored),
-			FindingsMerged:       int64Ptr(s.FindingsMerged),
+			FindingsStored:       counts.Stored,
+			FindingsMerged:       counts.Merged,
 			FailureCode:          stringPtr(s.FailureCode),
 			Error:                stringPtr(s.Error),
 			HeadSha:              stringPtr(s.HeadSHA),
@@ -248,6 +258,9 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 			CompletedAt:          completedAt,
 			RowUntrusted:         s.Error != "",
 		})
+	}
+	if unchecked > 0 {
+		incomplete = append(incomplete, recordrelations.Incomplete{Reason: recordrelations.ReasonNotRetained, Subject: scope.RootID, Count: unchecked})
 	}
 	return rows, append(incomplete, withheldGap(scope.RootID, hidden)...), nil
 }
