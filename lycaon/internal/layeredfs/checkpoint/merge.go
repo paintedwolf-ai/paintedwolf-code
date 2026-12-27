@@ -100,15 +100,15 @@ func MergeLines(base, target, worker []byte) ([]byte, []ConflictSection, bool) {
 	tEdits := diffLines(bLines, tLines)
 	wEdits := diffLines(bLines, wLines)
 	settleSharedEdits(tEdits, wEdits)
-	return combineLineEdits(bLines, tLines, wLines, tEdits, wEdits)
+	return combineLineEdits(bLines, tEdits, wEdits)
 }
 
-func combineLineEdits(base, target, worker []string, tEdits, wEdits []lineEdit) ([]byte, []ConflictSection, bool) {
+func combineLineEdits(base []string, tEdits, wEdits []lineEdit) ([]byte, []ConflictSection, bool) {
 	var out []string
 	var sections []ConflictSection
 	conflict := false
 	bPos, ti, wi := 0, 0, 0
-	tShift, wShift := 0, 0
+	tShift := 0
 	for ti < len(tEdits) || wi < len(wEdits) {
 		var nextT, nextW *lineEdit
 		if ti < len(tEdits) {
@@ -125,7 +125,6 @@ func combineLineEdits(base, target, worker []string, tEdits, wEdits []lineEdit) 
 				}
 				bPos = nextT.endIdx
 				tShift += len(nextT.repl) - (nextT.endIdx - nextT.startIdx)
-				wShift += len(nextW.repl) - (nextW.endIdx - nextW.startIdx)
 				ti++
 				wi++
 				continue
@@ -150,22 +149,17 @@ func combineLineEdits(base, target, worker []string, tEdits, wEdits []lineEdit) 
 			bStart := min(tEdits[t0].startIdx, wEdits[w0].startIdx)
 			bEnd := max(tEdits[t1-1].endIdx, wEdits[w1-1].endIdx)
 			tStart := bStart + tShift
-			wStart := bStart + wShift
 			for k := t0; k < t1; k++ {
 				tShift += len(tEdits[k].repl) - (tEdits[k].endIdx - tEdits[k].startIdx)
 			}
-			for k := w0; k < w1; k++ {
-				wShift += len(wEdits[k].repl) - (wEdits[k].endIdx - wEdits[k].startIdx)
-			}
 			tEnd := bEnd + tShift
-			wEnd := bEnd + wShift
 			if tStart < tEnd {
 				sections = append(sections, ConflictSection{
 					StartLine: tStart + 1,
 					EndLine:   tEnd,
 					Base:      strings.Join(base[bStart:bEnd], ""),
-					Target:    strings.Join(target[tStart:tEnd], ""),
-					Worker:    strings.Join(worker[wStart:wEnd], ""),
+					Target:    applySectionEdits(base, bStart, bEnd, tEdits[t0:t1]),
+					Worker:    applySectionEdits(base, bStart, bEnd, wEdits[w0:w1]),
 				})
 			}
 			bPos = bEnd
@@ -186,7 +180,6 @@ func combineLineEdits(base, target, worker []string, tEdits, wEdits []lineEdit) 
 				out = append(out, nextW.repl...)
 			}
 			bPos = nextW.endIdx
-			wShift += len(nextW.repl) - (nextW.endIdx - nextW.startIdx)
 			wi++
 		}
 	}
@@ -195,6 +188,18 @@ func combineLineEdits(base, target, worker []string, tEdits, wEdits []lineEdit) 
 	}
 	out = append(out, base[bPos:]...)
 	return []byte(strings.Join(out, "")), nil, true
+}
+
+func applySectionEdits(base []string, bStart, bEnd int, edits []lineEdit) string {
+	var out []string
+	pos := bStart
+	for _, e := range edits {
+		out = append(out, base[pos:e.startIdx]...)
+		out = append(out, e.repl...)
+		pos = e.endIdx
+	}
+	out = append(out, base[pos:bEnd]...)
+	return strings.Join(out, "")
 }
 
 // settleSharedEdits takes the place of an edit that both sides make as certain:

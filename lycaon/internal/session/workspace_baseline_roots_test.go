@@ -394,3 +394,71 @@ func TestWorkerResultPublishedBytesIgnoresRawRowsBelowReplacedParent(t *testing.
 		t.Fatalf("changed.txt: got (%q, %v), want (%q, true)", got, present, "after")
 	}
 }
+
+func TestWorkerResultCapturedComputesEndStateOnce(t *testing.T) {
+	ctx := t.Context()
+	branch := t.TempDir()
+	storage := t.TempDir()
+	blobs := sourceblob.New(filepath.Join(storage, "source-content"))
+	store := workspacebaseline.New(nil, blobs, filepath.Join(storage, "manifests"))
+	roots := []projectroot.RootRef{{ID: "root", Path: branch, IsPrimary: true}}
+
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(branch, name), []byte("before-"+name), 0o644))
+	}
+	baselinePath, err := store.Capture(ctx, "worker", workspacebaseline.Branch(roots, branch))
+	testutil.FailErr(t, "capture baseline", err)
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		testutil.FailErr(t, "edit "+name, os.WriteFile(filepath.Join(branch, name), []byte("after-"+name), 0o644))
+	}
+	capture, err := store.CaptureOverlay(ctx, "worker", baselinePath, roots, branch)
+	testutil.FailErr(t, "capture overlay", err)
+	testbaseline.RecordBranch(t, "root", branch, branch)
+
+	result := &WorkerResult{
+		task: &api.WorkerTask{
+			WorkerFolders: api.WorkerFolders{
+				WorkspaceRoot: branch,
+			},
+			WorkspaceBaselinePath: baselinePath,
+			WorkspaceOverlayPath:  capture.Path,
+		},
+		evidence: workspace.BranchEvidence{Roots: roots},
+		capture:  true,
+	}
+
+	orig := eachOverlayChange
+	t.Cleanup(func() { eachOverlayChange = orig })
+	passes := 0
+	eachOverlayChange = func(ctx context.Context, baselinePath, overlayPath string, roots []projectroot.RootRef, visit func(workspacebaseline.OverlayChange) error) error {
+		passes++
+		return orig(ctx, baselinePath, overlayPath, roots, visit)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := result.Changes(canceled); err == nil {
+		t.Fatal("expected canceled Changes to fail")
+	}
+	if _, _, err := result.PublishedBytes(canceled, "root", "a.txt"); err == nil {
+		t.Fatal("expected canceled PublishedBytes to fail")
+	}
+
+	passes = 0
+	changes, err := result.Changes(ctx)
+	testutil.FailErr(t, "changes after canceled attempt", err)
+	if len(changes.Entries) != 3 {
+		t.Fatalf("changes count = %d, want 3", len(changes.Entries))
+	}
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		got, present, err := result.PublishedBytes(ctx, "root", name)
+		testutil.FailErr(t, "published bytes "+name, err)
+		want := "after-" + name
+		if !present || string(got) != want {
+			t.Fatalf("PublishedBytes(%q) = (%q, %v), want (%q, true)", name, got, present, want)
+		}
+	}
+	if passes != 1 {
+		t.Fatalf("baseline passes = %d, want 1", passes)
+	}
+}

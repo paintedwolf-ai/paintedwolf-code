@@ -63,7 +63,7 @@ func preparePromoteResolutions(ctx context.Context, work promoteWork, paths []st
 		if !ok {
 			return nil, fmt.Errorf("promote resolution missing for %q", path)
 		}
-		plan, mutates, err := preparePromoteResolution(ctx, promote, task, res, store, entries[path], work.shownHashes)
+		plan, mutates, err := preparePromoteResolution(ctx, promote, task, res, store, entries[path], work.shownFiles)
 		if err != nil {
 			return nil, err
 		}
@@ -74,7 +74,7 @@ func preparePromoteResolutions(ctx context.Context, work promoteWork, paths []st
 	return plans, nil
 }
 
-func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, res api.WorkerPromoteResolution, store *checkpoint.Store, entry checkpoint.ManifestEntry, shownHashes map[string]string) (promoteMutation, bool, error) {
+func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, res api.WorkerPromoteResolution, store *checkpoint.Store, entry checkpoint.ManifestEntry, shownFiles map[string]shownFileState) (promoteMutation, bool, error) {
 	path := res.Path
 	if path == "" {
 		return promoteMutation{}, false, nil
@@ -142,6 +142,9 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 	switch action {
 	case api.WorkerPromoteResolutionActionKeepTheirs:
 		if store == nil {
+			if shown, hasShown := shownFiles[path]; hasShown && !shown.matches(originalExists, original, plan.live) {
+				return promoteMutation{}, false, errHunkConflictReopen
+			}
 			plan.target, plan.targetExists = plan.live.worker.content, plan.live.worker.exists
 			if baseline != nil && plan.targetExists && project.exists {
 				v := assessFileContent(ctx, path, baseline, project, plan.live, plan.target, true)
@@ -157,7 +160,7 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 		}
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
 		if len(res.Hunks) > 0 {
-			plan.target, err = resolveHunkBytes(ctx, original, originalExists, path, res.Hunks, shownHashes, store, entry, baseline, plan.live)
+			plan.target, err = resolveHunkBytes(ctx, original, originalExists, path, res.Hunks, shownFiles, store, entry, baseline, plan.live)
 		} else {
 			plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res)
 		}
@@ -214,14 +217,14 @@ func resolveHunkBytes(
 	originalExists bool,
 	path string,
 	hunks []api.WorkerPromoteHunkResolution,
-	shownHashes map[string]string,
+	shownFiles map[string]shownFileState,
 	store *checkpoint.Store,
 	entry checkpoint.ManifestEntry,
 	baseline *workspacebaseline.Reader,
 	live *liveLanding,
 ) ([]byte, error) {
-	shownHash, hasShown := shownHashes[path]
-	if hasShown && (!originalExists || shownHash != sha256HexBytes(original)) {
+	shown, hasShown := shownFiles[path]
+	if hasShown && !shown.matches(originalExists, original, live) {
 		return nil, errHunkConflictReopen
 	}
 	if !originalExists {

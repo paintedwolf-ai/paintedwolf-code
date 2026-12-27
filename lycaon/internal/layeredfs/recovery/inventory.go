@@ -41,23 +41,14 @@ func (c *Coordinator) LoadLandingReceipt(checkpointID string) (LandingReceipt, b
 func (c *Coordinator) CheckpointLanded(checkpointID string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return CheckpointLanded(c.cfg.CheckpointStore, c.landingsDir, checkpointID)
-}
-
-// CheckpointLanded checks both the landing receipt and the checkpoint's own applied promotion record.
-func CheckpointLanded(store *checkpoint.Store, landingsDir, checkpointID string) (bool, error) {
-	if store == nil {
+	if c.cfg.CheckpointStore == nil {
 		return false, fmt.Errorf("recovery: checkpoint store is required")
 	}
-	hasReceipt := false
-	if strings.TrimSpace(landingsDir) != "" {
-		var rErr error
-		_, hasReceipt, rErr = loadLandingReceiptFromDir(landingsDir, checkpointID)
-		if rErr != nil {
-			return false, fmt.Errorf("read landing receipt for %s: %w", checkpointID, rErr)
-		}
+	_, hasReceipt, rErr := loadLandingReceiptFromDir(c.landingsDir, checkpointID)
+	if rErr != nil {
+		return false, fmt.Errorf("read landing receipt for %s: %w", checkpointID, rErr)
 	}
-	promRec, hasProm, pErr := store.LoadPromotionRecord("tx-" + checkpointID)
+	promRec, hasProm, pErr := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + checkpointID)
 	if pErr != nil {
 		return false, fmt.Errorf("read promotion record for %s: %w", checkpointID, pErr)
 	}

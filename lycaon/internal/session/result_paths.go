@@ -58,7 +58,7 @@ func capturedResultPaths(ctx context.Context, task *api.WorkerTask) ([]workspace
 		return nil, err
 	}
 	var out []workspacebaseline.Change
-	err = workspacebaseline.EachOverlayChange(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, roots, func(change workspacebaseline.OverlayChange) error {
+	err = eachOverlayChange(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, roots, func(change workspacebaseline.OverlayChange) error {
 		file := change.Final
 		if file.Deleted {
 			if !change.BaseExists {

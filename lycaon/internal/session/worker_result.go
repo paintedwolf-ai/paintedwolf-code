@@ -1,9 +1,13 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"slices"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -13,12 +17,22 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+var eachOverlayChange = workspacebaseline.EachOverlayChange
+
+type capturedEndState struct {
+	roots   []projectroot.RootRef
+	changes []workspacebaseline.Change
+	byPath  map[layeredfs.QualifiedPath]workspacebaseline.OverlayChange
+}
+
 // WorkerResult keeps path discovery and content reads on the same publication.
 type WorkerResult struct {
 	task     *api.WorkerTask
 	evidence workspace.BranchEvidence
 	store    *checkpoint.Store
 	capture  bool
+	mu       sync.Mutex
+	captured *capturedEndState
 }
 
 func OpenWorkerResult(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (*WorkerResult, error) {
@@ -70,18 +84,53 @@ func (r *WorkerResult) Live() bool {
 	return r.store == nil && !r.capture
 }
 
+func (r *WorkerResult) capturedState(ctx context.Context) (*capturedEndState, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.captured != nil {
+		return r.captured, nil
+	}
+	roots := r.evidence.Roots
+	if len(roots) == 0 && r.task.WorkspaceRoot != "" {
+		var err error
+		roots, err = workspace.LoadBranchRoots(r.task.WorkspaceRoot)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var changes []workspacebaseline.Change
+	byPath := make(map[layeredfs.QualifiedPath]workspacebaseline.OverlayChange)
+	err := eachOverlayChange(ctx, r.task.WorkspaceBaselinePath, r.task.WorkspaceOverlayPath, roots, func(change workspacebaseline.OverlayChange) error {
+		file := change.Final
+		if file.Deleted {
+			if !change.BaseExists {
+				return fmt.Errorf("deleted overlay entry %q has no baseline", change.Rel)
+			}
+			file = change.Base
+		}
+		entry := resultChange(change.RootID, change.Rel, change.Final.Deleted, change.BaseExists)
+		entry.FileType = os.FileMode(file.Mode).Type()
+		entry.Path = projectroot.BaselineDisplayPath(roots, entry.RootID, entry.ScopeRel)
+		changes = append(changes, entry)
+		byPath[layeredfs.QualifiedPath{RootID: change.RootID, Rel: change.Rel}] = change
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.captured = &capturedEndState{roots: roots, changes: changes, byPath: byPath}
+	return r.captured, nil
+}
+
 func (r *WorkerResult) Changes(ctx context.Context) (workspace.BranchChanges, error) {
 	var changes workspace.BranchChanges
 	var err error
 	if r.capture {
-		files, readErr := capturedResultPaths(ctx, r.task)
+		state, readErr := r.capturedState(ctx)
 		if readErr != nil {
 			return workspace.BranchChanges{}, readErr
 		}
-		for i := range files {
-			files[i].Path = projectroot.BaselineDisplayPath(r.evidence.Roots, files[i].RootID, files[i].ScopeRel)
-		}
-		changes, err = workspace.BaselineChanges(r.evidence.Roots, files)
+		changes, err = workspace.BaselineChanges(state.roots, slices.Clone(state.changes))
 	} else {
 		changes, err = workspace.InspectBranch(ctx, r.task.WorkspaceRoot, workspace.ReviewBranch, r.evidence)
 	}
@@ -120,40 +169,23 @@ func (r *WorkerResult) PublishedBytes(ctx context.Context, rootID, rel string) (
 		}
 		return nil, false, fmt.Errorf("path %q absent from worker checkpoint", rel)
 	}
-	var (
-		found   bool
-		deleted bool
-		body    []byte
-		readErr error
-	)
-	errFound := errors.New("found")
-	err := workspacebaseline.EachOverlayChange(ctx, r.task.WorkspaceBaselinePath, r.task.WorkspaceOverlayPath, r.evidence.Roots, func(change workspacebaseline.OverlayChange) error {
-		if change.RootID != rootID || change.Rel != rel {
-			return nil
-		}
-		found = true
-		if change.Final.Deleted {
-			deleted = true
-			return errFound
-		}
-		if change.Final.Opaque || change.Final.SHA256 == "" {
-			readErr = fmt.Errorf("no captured regular file for %q", rel)
-			return errFound
-		}
-		body, readErr = change.Body(change.Final.SHA256)
-		return errFound
-	})
-	if err != nil && !errors.Is(err, errFound) {
+	state, err := r.capturedState(ctx)
+	if err != nil {
 		return nil, false, err
 	}
-	if readErr != nil {
-		return nil, false, readErr
-	}
-	if !found {
+	change, ok := state.byPath[layeredfs.QualifiedPath{RootID: rootID, Rel: rel}]
+	if !ok {
 		return nil, false, fmt.Errorf("path %q absent from worker capture", rel)
 	}
-	if deleted {
+	if change.Final.Deleted {
 		return nil, false, nil
 	}
-	return body, true, nil
+	if change.Final.Opaque || change.Final.SHA256 == "" {
+		return nil, false, fmt.Errorf("no captured regular file for %q", rel)
+	}
+	var content bytes.Buffer
+	if err := workspacebaseline.ContentStore(r.task.WorkspaceBaselinePath).CopySHA(ctx, change.Final.SHA256, &content); err != nil {
+		return nil, false, err
+	}
+	return content.Bytes(), true, nil
 }
