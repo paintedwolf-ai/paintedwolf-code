@@ -66,13 +66,15 @@ func (r workspaceReply) pageEnd() ([]byte, error) {
 	return append([]byte("],"), meta[1:]...), nil
 }
 
-func (r *workspaceReply) addRow(row []byte, limit int) (bool, error) {
+func (r *workspaceReply) addRow(row []byte, incomplete bool, limit int) (bool, error) {
 	p := &r.page
 	if p.data == nil {
 		p.data = []byte(`{"rows":[`)
 	}
-	r.Done = row == nil
-	end, err := r.pageEnd()
+	// Size this step without marking the reply. Only the final cursor
+	// coverage, including any spill or end step, determines its warning.
+	step := workspaceReply{Done: row == nil, Incomplete: incomplete}
+	end, err := step.pageEnd()
 	if err != nil {
 		return false, err
 	}
@@ -81,9 +83,9 @@ func (r *workspaceReply) addRow(row []byte, limit int) (bool, error) {
 		separator = ","
 	}
 	if len(p.data)+len(separator)+len(row)+len(end) > limit {
-		r.Done = false // The guest can fetch the end marker separately.
-		return false, nil
+		return false, nil // The guest can fetch the end marker separately.
 	}
+	r.Done = step.Done
 	p.data = append(p.data, separator...)
 	p.data = append(p.data, row...)
 	if row != nil {

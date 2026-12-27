@@ -391,13 +391,13 @@ func TestWorkspacePageBoundary(t *testing.T) {
 	const exact = `{"rows":[[{"t":"s","v":"\u0026"}]],"incomplete":true}`
 	for _, limit := range []int{len(exact) - 1, len(exact)} {
 		reply := workspaceReply{Incomplete: true}
-		fits, err := reply.addRow(row, limit)
+		fits, err := reply.addRow(row, true, limit)
 		testutil.FailErr(t, "add row", err)
 		if fits != (limit == len(exact)) {
 			t.Fatalf("row fits at %d bytes = %t", limit, fits)
 		}
 		if fits {
-			done, err := reply.addRow(nil, limit)
+			done, err := reply.addRow(nil, true, limit)
 			testutil.FailErr(t, "mark end", err)
 			if done {
 				t.Fatal("accepted end marker beyond the limit")
