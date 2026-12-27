@@ -52,10 +52,11 @@ func historyMoveMatches(e *sourceHistoryEntry, moves map[string]*sourceMutationR
 	}
 	row := moves[undo.NativeTrash.RecoveryKey]
 	if row == nil {
-		// Retention can retire a journal record after physical reclamation.
-		return undo.NativeTrash.Reclaimed
+		// A published restore can diverge before commit. Its action
+		// is then unavailable and its settled move can expire.
+		return undo.NativeTrash.Reclaimed || e.Unavailable
 	}
-	return !row.Plan.NativeTrash.PutBack && moveHistoryID(row) == e.ID && row.ProjectID == e.ProjectID &&
+	return (!row.Plan.NativeTrash.PutBack || e.Unavailable) && moveHistoryID(row) == e.ID && row.ProjectID == e.ProjectID &&
 		(row.ID == e.ID || row.Plan.HistoryTransition == "redo") &&
 		row.Plan.RootID == undo.RootID && row.Plan.Path == undo.Path &&
 		row.Plan.NativeTrash.Receipt == undo.NativeTrash.Receipt &&

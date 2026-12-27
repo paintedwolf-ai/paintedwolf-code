@@ -122,14 +122,10 @@ func (s *SourceMutationJournal) recordRestoreStep(ctx context.Context, row *sour
 	if s.db == nil {
 		s.stateMu.Lock()
 		defer s.stateMu.Unlock()
-		if s.memory[row.ID] == nil {
-			return false, ErrSourceHistoryChanged
-		}
-		move, kept, err := nextRecoveryMove(&next, step, s.loadMoveLocked)
+		kept, err := s.recordRestoreLocked(&next, step)
 		if err != nil {
 			return false, err
 		}
-		s.memory[move.ID], s.memory[row.ID] = move, &next
 		*row = next
 		return kept, nil
 	}
@@ -138,10 +134,7 @@ func (s *SourceMutationJournal) recordRestoreStep(ctx context.Context, row *sour
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := updateSourceMutation(ctx, tx, &next); err != nil {
-		return false, err
-	}
-	kept, err := changeRecoveryMoveTx(ctx, tx, &next, step)
+	kept, err := recordRestoreTx(ctx, tx, &next, step)
 	if err != nil {
 		return false, err
 	}
@@ -150,4 +143,58 @@ func (s *SourceMutationJournal) recordRestoreStep(ctx context.Context, row *sour
 	}
 	*row = next
 	return kept, nil
+}
+
+func (s *SourceMutationJournal) recordRestoreLocked(next *sourceMutationRow, step restoreStep) (bool, error) {
+	if s.memory[next.ID] == nil {
+		return false, ErrSourceHistoryChanged
+	}
+	move, kept, err := nextRecoveryMove(next, step, s.loadMoveLocked)
+	if err != nil {
+		return false, err
+	}
+	s.memory[move.ID], s.memory[next.ID] = move, next
+	return kept, nil
+}
+
+func recordRestoreTx(ctx context.Context, tx *sql.Tx, next *sourceMutationRow, step restoreStep) (bool, error) {
+	if err := updateSourceMutation(ctx, tx, next); err != nil {
+		return false, err
+	}
+	return changeRecoveryMoveTx(ctx, tx, next, step)
+}
+
+// A published copy has left its slot even when the destination changed.
+// Close the move and withdraw the stale Undo together, without offering Redo.
+func (s *sourceSettlement) divergePublishedRestore(ctx context.Context, row *sourceMutationRow) error {
+	next := *row
+	next.Status, next.Error, next.UpdatedAt = SourceMutationDiverged, ErrSourceMutationDiverged.Error(), time.Now().UTC()
+	if s.db == nil {
+		s.History.stateMu.Lock()
+		defer s.History.stateMu.Unlock()
+		s.Journal.stateMu.Lock()
+		defer s.Journal.stateMu.Unlock()
+		if _, err := s.Journal.recordRestoreLocked(&next, completeRestore); err != nil {
+			return err
+		}
+		s.History.markUnavailableLocked(next.ProjectID, next.Plan.HistoryEntryID, "applied")
+		*row = next
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := recordRestoreTx(ctx, tx, &next, completeRestore); err != nil {
+		return err
+	}
+	if err := markHistoryUnavailable(ctx, tx, next.ProjectID, next.Plan.HistoryEntryID, "applied"); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	*row = next
+	return nil
 }

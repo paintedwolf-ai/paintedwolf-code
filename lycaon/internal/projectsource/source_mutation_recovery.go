@@ -71,7 +71,14 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 		}
 	}
 	if current.Status == SourceMutationPrepared && sourceLifecycleKind(current.Plan.Kind) && !current.startedRecoveryMove() {
-		applied := current.Plan.EffectStarted && verifySourceMutationApplied(ctx, &current.Plan, memory) == nil
+		applied := false
+		if current.Plan.EffectStarted {
+			verifyErr := verifySourceMutationApplied(ctx, &current.Plan, memory)
+			if usesRecoveryMove(&current.Plan) && verifyErr != nil && !errors.Is(verifyErr, ErrSourceMutationDiverged) {
+				return verifyErr
+			}
+			applied = verifyErr == nil
+		}
 		if current.Plan.Kind == "delete" {
 			identity, statErr := fspath.EntryIdentity(current.Plan.AbsPath)
 			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
