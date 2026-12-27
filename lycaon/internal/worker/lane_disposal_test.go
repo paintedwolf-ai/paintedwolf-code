@@ -214,6 +214,11 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				}
 				status := end
 				stopped := api.WorkerResult{Status: string(api.WorkerStatusCanceled), Summary: task.ID}
+				if end == api.WorkerStatusCanceled && (fault == "changed" || inspectFails) {
+					stopped.ChangeReport = &api.WorkerChangeReport{
+						ChangedPaths: []string{"earlier.go"}, WorkspaceDirty: true, ReceiptCount: 3,
+					}
+				}
 				switch end {
 				case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
 					t.Fatalf("nonterminal outcome %s", end)
@@ -260,6 +265,13 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					t.Fatalf("settled job = %+v, err=%v", got, err)
 				}
 				if fault == "changed" {
+					verifySavedRound(t, got.Result)
+					if end == api.WorkerStatusCanceled {
+						verifySavedRound(t, &stopped)
+						if stopped.ChangeReport.ReceiptCount != 3 || got.Result.ChangeReport.ReceiptCount != 3 {
+							t.Fatal("lost the canceled worker's receipts")
+						}
+					}
 					storeDir, id, ok := workspace.BranchCheckpoint(got.WorkspaceRoot)
 					if !ok || storeDir == "" || id == "" {
 						t.Fatalf("pending job has no checkpoint: %+v", got)
@@ -275,6 +287,9 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 						t.Helper()
 						if result == nil || result.ChangeReport == nil || !result.ChangeReport.WorkspaceDirty {
 							t.Fatalf("unpublished change report = %+v", result)
+						}
+						if inspectFails && len(result.ChangeReport.ChangedPaths) != 0 {
+							t.Fatalf("unverified round reported paths: %+v", result.ChangeReport)
 						}
 						if saveFails {
 							if !slices.Contains(result.ChangeReport.ChangedPaths, "main.go") || !strings.Contains(result.Summary, "worker_workspace_unavailable") {
@@ -323,6 +338,17 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func verifySavedRound(t *testing.T, result *api.WorkerResult) {
+	t.Helper()
+	if result == nil || result.ChangeReport == nil {
+		t.Fatalf("saved round lost its change report: %+v", result)
+	}
+	report := result.ChangeReport
+	if report.WorkspaceDirty || !slices.Equal(report.ChangedPaths, []string{"main.go"}) {
+		t.Fatalf("saved round change report = %+v", report)
 	}
 }
 
