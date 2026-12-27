@@ -79,26 +79,34 @@ func OpenLocalTree(root string, maxBytes int64) (*LocalTree, error) {
 func (t *LocalTree) Close() error     { return errors.Join(t.store.Close(), t.files.root.Close()) }
 func (t *LocalTree) Revision() string { return t.head.String() }
 func (t *LocalTree) current() (plumbing.Hash, error) {
-	ref, err := t.store.Reference(plumbing.HEAD)
-	if err != nil {
-		if errors.Is(err, plumbing.ErrReferenceNotFound) {
-			return plumbing.ZeroHash, ErrNoLocalHistory
-		}
+	head, found, err := readLooseRefIn(t.files.root, "HEAD", "HEAD")
+	if err != nil || !found {
 		return plumbing.ZeroHash, errLocalTree
 	}
-	if ref.Type() == plumbing.SymbolicReference {
-		if !ref.Target().IsBranch() || ref.Target().Validate() != nil {
+	var oid string
+	if target, ok := headSymref(head); ok {
+		refName := plumbing.ReferenceName(target)
+		if !refName.IsBranch() || refName.Validate() != nil {
 			return plumbing.ZeroHash, errLocalTree
 		}
-		ref, err = t.store.Reference(ref.Target())
-		if errors.Is(err, plumbing.ErrReferenceNotFound) {
-			return plumbing.ZeroHash, ErrNoLocalHistory
+		oid, err = resolveRefIn(t.files.root, target, 0)
+		if err != nil {
+			if errors.Is(err, ErrRefNotFound) {
+				return plumbing.ZeroHash, ErrNoLocalHistory
+			}
+			return plumbing.ZeroHash, errLocalTree
 		}
+	} else {
+		oid = head
 	}
-	if err != nil || ref.Type() != plumbing.HashReference || ref.Hash().IsZero() {
+	if len(oid) != 40 || !isObjectName(oid) {
 		return plumbing.ZeroHash, errLocalTree
 	}
-	return ref.Hash(), nil
+	hash := plumbing.NewHash(oid)
+	if hash.IsZero() {
+		return plumbing.ZeroHash, errLocalTree
+	}
+	return hash, nil
 }
 func (t *LocalTree) Current() bool {
 	head, err := t.current()
