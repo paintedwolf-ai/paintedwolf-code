@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -475,7 +476,7 @@ func (h *landingHistory) JobVersionForPath(context.Context, string, string, stri
 
 func TestLandingHistory(t *testing.T) {
 	for _, folder := range []string{"baseline", "mounted", "live"} {
-		for _, scenario := range []string{"missing", "order", "version", "wrapped", "joined", "large", "new link", "outside link", "to link", "from link"} {
+		for _, scenario := range []string{"missing", "order", "version", "wrapped", "joined", "large", "new link", "outside link", "to link", "from link", "dangling", "folder to link", "link to folder"} {
 			t.Run(folder+"/"+scenario, func(t *testing.T) {
 				source, err := filepath.EvalSymlinks(t.TempDir())
 				testutil.FailErr(t, "resolve project", err)
@@ -486,7 +487,13 @@ func TestLandingHistory(t *testing.T) {
 					target = filepath.Join(t.TempDir(), "outside")
 					testutil.FailErr(t, "write unrelated file", os.WriteFile(target, []byte("unrelated"), 0600))
 				}
-				if scenario == "from link" {
+				if scenario == "dangling" {
+					target = "absent"
+				}
+				if scenario == "folder to link" {
+					testutil.FailErr(t, "seed empty folder", os.Mkdir(path, 0755))
+				}
+				if scenario == "from link" || scenario == "link to folder" {
 					testutil.FailErr(t, "seed link", os.Symlink(target, path))
 				}
 				if scenario == "to link" {
@@ -501,12 +508,29 @@ func TestLandingHistory(t *testing.T) {
 				if folder == "mounted" {
 					w.view = requireMountedView(t, f.selector, w.root)
 				}
-				link := scenario == "outside link" || scenario == "new link" || scenario == "to link"
+				link := scenario == "dangling" || scenario == "folder to link" || scenario == "outside link" || scenario == "new link" || scenario == "to link"
 				body := []byte("written")
 				if scenario == "large" {
 					body = bytes.Repeat([]byte("x"), sourceblob.MaxRevisionContentBytes+1)
 				}
 				write := func() {
+					if scenario == "folder to link" {
+						if w.view == nil {
+							w.remove(name)
+						} else {
+							testutil.FailErr(t, "remove folder", w.view.Core.Unlink(w.path(name), true))
+						}
+					}
+					if scenario == "link to folder" {
+						w.remove(name)
+						if w.view == nil {
+							err = os.Mkdir(filepath.Join(w.root, name), 0755)
+						} else {
+							_, err = w.view.Core.Mkdir(w.path(name), 0755)
+						}
+						testutil.FailErr(t, "make folder", err)
+						return
+					}
 					if scenario == "from link" || scenario == "to link" {
 						w.remove(name)
 					}
@@ -544,7 +568,7 @@ func TestLandingHistory(t *testing.T) {
 					history.versionErr = errors.Join(sql.ErrNoRows, failure)
 				}
 				in := api.PromoteOverlayInput{}
-				if scenario == "from link" && folder != "live" {
+				if (scenario == "from link" || scenario == "link to folder" || scenario == "folder to link") && folder != "live" {
 					in.Resolutions = []api.WorkerPromoteResolution{{Path: name, Action: api.WorkerPromoteResolutionActionKeepTheirs}}
 				}
 				result, err := svc.PromoteOverlay(t.Context(), "", task.ID, in)
@@ -552,13 +576,17 @@ func TestLandingHistory(t *testing.T) {
 				if !ok {
 					t.Fatal("lost worker")
 				}
-				if folder == "live" && (link || scenario == "from link" || scenario == "large") {
+				if folder == "live" && (link || scenario == "from link" || scenario == "link to folder" || scenario == "large") {
 					overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
 					if row.MergeStatus != api.WorkerMergeStatusPending || len(history.records) != 0 || result.OverlayPromotion != nil {
 						t.Fatal("refusal changed history or claim")
 					}
 					switch scenario {
-					case "from link":
+					case "folder to link":
+						if info, statErr := os.Lstat(path); statErr != nil || !info.IsDir() {
+							t.Fatalf("folder lost: %v", statErr)
+						}
+					case "from link", "link to folder":
 						got, err := os.Readlink(path)
 						if err != nil || got != target {
 							t.Fatalf("link changed: %q %v", got, err)
@@ -586,6 +614,13 @@ func TestLandingHistory(t *testing.T) {
 					t.Fatalf("claim=%v records=%d", row.MergeStatus, len(history.records))
 				}
 				r := history.records[0]
+				if scenario == "link to folder" {
+					info, statErr := os.Lstat(path)
+					if statErr != nil || !info.IsDir() || string(r.Before) != target || r.AfterSize != 0 || result.OverlayPromotion != nil {
+						t.Fatalf("folder after link: %v, before %q, after %d", statErr, r.Before, r.AfterSize)
+					}
+					return
+				}
 				if link {
 					if r.EntryKind != sourceledger.EntryKindLink || string(r.After) != target || r.AfterSize != int64(len(target)) || result.OverlayPromotion != nil {
 						t.Fatalf("link: kind=%q size=%d snapshot=%v", r.EntryKind, r.AfterSize, result.OverlayPromotion != nil)
@@ -607,6 +642,102 @@ func TestLandingHistory(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// An unsealed result has no checkpoint to stand in for either side of the choice.
+func TestLiveLandingRefusesChangedEntries(t *testing.T) {
+	for _, side := range []string{"project", "worker"} {
+		for _, change := range []string{"mode", "attribute", "body", "identity", "parent link", "leaf link"} {
+			t.Run(side+"/"+change, func(t *testing.T) {
+				root, branch := t.TempDir(), t.TempDir()
+				task := &api.WorkerTask{ID: "choice", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}}
+				promote := PromoteRootsForTask(task, nil)
+				for _, dir := range []string{root, branch} {
+					testutil.FailErr(t, "prepare parent", os.Mkdir(filepath.Join(dir, "folder"), 0700))
+					testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, "folder", "file"), []byte(dir), 0600))
+				}
+				choice := api.WorkerPromoteResolution{Path: "folder/file", Action: api.WorkerPromoteResolutionActionKeepTheirs}
+				plan, write, err := preparePromoteResolution(t.Context(), promote, task, choice, nil, checkpoint.ManifestEntry{})
+				if err != nil || !write {
+					t.Fatalf("plan: %v %v", write, err)
+				}
+				dir := root
+				if side == "worker" {
+					dir = branch
+				}
+				parent := filepath.Join(dir, "folder")
+				path := filepath.Join(parent, "file")
+				switch change {
+				case "mode":
+					err = os.Chmod(path, 0700)
+				case "body":
+					err = os.WriteFile(path, []byte("new revision"), 0600)
+				case "attribute":
+					err = unix.Lsetxattr(path, "user.after", []byte("changed"), 0)
+				case "identity":
+					data, readErr := os.ReadFile(path)
+					testutil.FailErr(t, "read original", readErr)
+					testutil.FailErr(t, "move aside", os.Rename(path, path+".old"))
+					err = os.WriteFile(path, data, 0600)
+				case "parent link", "leaf link":
+					if change == "parent link" {
+						path = parent
+					}
+					testutil.FailErr(t, "move aside", os.Rename(path, path+".old"))
+					err = os.Symlink(path+".old", path)
+				}
+				testutil.FailErr(t, "change entry", err)
+				if err := verifyPromoteOriginals(t.Context(), promote, task, []promoteMutation{plan}); err == nil {
+					t.Fatal("accepted a different entry")
+				}
+				if change == "parent link" || change == "leaf link" {
+					if _, _, err := preparePromoteResolution(t.Context(), promote, task, choice, nil, checkpoint.ManifestEntry{}); !errors.Is(err, errNotRegular) {
+						t.Fatalf("followed link on fresh choice: %v", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestLiveLandingDropsLinkAndMergesRegularFiles(t *testing.T) {
+	f, task, w := claimReportFolder(t, "baseline")
+	outside := filepath.Join(t.TempDir(), "outside")
+	testutil.FailErr(t, "seed outside", os.WriteFile(outside, []byte("outside"), 0600))
+	testutil.FailErr(t, "outside link", os.Symlink(outside, filepath.Join(w.root, "omit")))
+	w.write("main.go")
+	w.writeBytes("run", []byte("executable"))
+	for _, name := range []string{"run", "before/child"} {
+		testutil.FailErr(t, "set executable", os.Chmod(filepath.Join(w.root, name), 0750))
+	}
+	f.completeUnsealed(t, task)
+	path := filepath.Join(f.source, "main.go")
+	testutil.FailErr(t, "set attribute", unix.Lsetxattr(path, "user.person", []byte("person"), 0))
+	svc := newMergeServiceForFixture(t, f)
+	history := &landingHistory{Store: sourceledger.New(f.db, filepath.Join(testbaseline.DataDir(t, f.db), "source-content"), sourceledger.Timing{})}
+	svc.SourceLedger, svc.SourceHistory = history, history
+	result, err := svc.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: "omit", Action: api.WorkerPromoteResolutionActionDrop}}})
+	testutil.FailErr(t, "land with link dropped", err)
+	if result.Status != api.WorkerMergeStatusMerged || len(history.records) != 2 {
+		t.Fatalf("status %v records %d", result.Status, len(history.records))
+	}
+	assertFileHolds(t, outside, "outside")
+	if _, err := os.Lstat(filepath.Join(f.source, "omit")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dropped link: %v", err)
+	}
+	assertFileHolds(t, path, "package changed\n")
+	buf := make([]byte, 16)
+	n, err := unix.Lgetxattr(path, "user.person", buf)
+	if err != nil || string(buf[:n]) != "person" {
+		t.Fatalf("attribute: %d %v", n, err)
+	}
+	for _, name := range []string{"run", "before/child"} {
+		info, err := os.Stat(filepath.Join(f.source, name))
+		testutil.FailErr(t, "stat result", err)
+		if info.Mode().Perm() != 0750 {
+			t.Errorf("%s mode %v", name, info.Mode())
 		}
 	}
 }
