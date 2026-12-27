@@ -22,7 +22,7 @@ func exactReadRelative(rel string) (string, error) {
 // OpenReadChild opens one name under a held directory without following a link.
 // A rename may change which version is opened, so inspect only the returned file.
 func OpenReadChild(parent *os.Root, name string) (*os.File, error) {
-	if name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
+	if name == "." || !filepath.IsLocal(name) || filepath.Base(name) != name {
 		return nil, ErrInvalidPath
 	}
 	dir, err := parent.Open(".")

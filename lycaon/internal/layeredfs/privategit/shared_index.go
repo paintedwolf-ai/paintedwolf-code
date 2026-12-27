@@ -74,10 +74,10 @@ func stageCapturedIndex(source, stage *os.Root, listed bool, requirement metadat
 }
 
 func openIndexFile(source *os.Root, name string, requirement metadataRequirement) (*os.File, fs.FileInfo, error) {
+	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
+		return nil, nil, ErrUnauthorizedGitTarget
+	}
 	if requirement != allowIncomplete {
-		if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
-			return nil, nil, ErrUnauthorizedGitTarget
-		}
 		return openRegularFromRoot(source, name)
 	}
 	f, err := gitrepo.OpenDirectFileIn(source, name)
