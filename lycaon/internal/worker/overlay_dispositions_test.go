@@ -16,12 +16,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/layeredfs"
-	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -595,8 +594,7 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 // Verification receipts & multi-worker overlay merge plan
 // =============================================================================
 
-// Verification receipts name their exact revision and digest, satisfy source
-// evidence while current, and stop counting as current once source changes via edit or landing.
+// A mutable preview requires matching settled checks and fresh trunk observations.
 func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 	ctx := t.Context()
 	f := overlayNewSQLFixture(t, map[string][]byte{
@@ -634,6 +632,7 @@ func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 	f.merge.Queue = &answerStubQueue{task: task}
 	workspaces := workerworkspace.New(nil, nil, nil)
 	t.Cleanup(workspaces.Close)
+	workspaces.EnsureTracker(task.ID, childSess.ID, f.primary, branch, []projectroot.RootRef{{ID: task.WorkspaceRootID, Path: f.primary, IsPrimary: true}})
 	if _, ok := workspaces.BindVerificationReceipt(task.ID, childSess.ID, task.WorkspacePath, branch, "check", origRev, []string{task.WorkspaceRootID}); !ok {
 		t.Fatal("missing source binding")
 	}
@@ -679,16 +678,16 @@ func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 		}
 		task.Result.ChangeReport = &before
 	}
-	overlayWriteFiles(t, branch, map[string][]byte{
-		"calc.go": []byte("package calc\n// edited after verify\nfunc Add(a, b int) int { return a + b + 1 }\n"),
+	// Advance a dependency in the trunk without changing the worker's copy.
+	overlayWriteFiles(t, f.primary, map[string][]byte{"dependency.go": []byte("package calc\n")})
+	repochange.Notify(ctx, repochange.Event{
+		ProjectDir: f.primary, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
+		Changes: []repochange.WorktreeChange{{Path: "dependency.go", Kind: repochange.WorktreeChangeStructural}},
 	})
-	workspaces.RecordLowerTrunkChange(task.ID, observation.TrunkChangeEvent{
-		Path: layeredfs.QualifiedPath{RootID: task.WorkspaceRootID, Rel: "calc.go"}, Kind: observation.TrunkWriteInPlace,
-	})
-	staleRevOut, err := f.merge.PreviewForSession(ctx, f.parent, task.ID, "summary", nil)
-	testutil.FailErr(t, "PreviewForSession stale revision", err)
-	if staleRevOut.SourceEvidence == nil || staleRevOut.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet {
-		t.Fatalf("stale revision evidence = %+v, want unmet after source edit", staleRevOut.SourceEvidence)
+	stale, err := f.merge.PreviewForSession(ctx, f.parent, task.ID, "summary", nil)
+	testutil.FailErr(t, "preview after trunk change", err)
+	if stale.SourceEvidence == nil || stale.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet {
+		t.Fatalf("validation after trunk change = %+v, want unmet", stale.SourceEvidence)
 	}
 }
 
