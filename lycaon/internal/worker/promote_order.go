@@ -124,7 +124,7 @@ func computePathPromoteOrder(
 	if !ok || primary.content == sibling.merged {
 		return tierAPathOrder(rel)
 	}
-	after := assessPromotePathWithContent(ctx, sibling.merged, branch.content, rel, baseline, true)
+	after := assessPromotePathWithContent(ctx, sibling.merged, branch.content, rel, baseline, true, true)
 	if after.unread {
 		return tierAPathOrder(rel)
 	}

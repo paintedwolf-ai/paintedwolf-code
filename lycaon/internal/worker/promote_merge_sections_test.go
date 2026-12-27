@@ -14,9 +14,10 @@ import (
 )
 
 type mergeLandingFixture struct {
-	svc    *MergeService
-	taskID string
-	file   string
+	svc        *MergeService
+	taskID     string
+	file       string
+	workerFile string
 }
 
 func newMergeLandingFixture(t *testing.T, kind, rel, base, project, workerText string) mergeLandingFixture {
@@ -45,9 +46,10 @@ func newMergeLandingFixture(t *testing.T, kind, rel, base, project, workerText s
 	}
 	testutil.FailErr(t, "write project", os.WriteFile(file, []byte(project), 0o644))
 	return mergeLandingFixture{
-		svc:    newMergeServiceForFixture(t, f),
-		taskID: task.ID,
-		file:   file,
+		svc:        newMergeServiceForFixture(t, f),
+		taskID:     task.ID,
+		file:       file,
+		workerFile: filepath.Join(task.WorkspaceRoot, rel),
 	}
 }
 
@@ -375,5 +377,77 @@ func runSectionResolutionDriftAndEdgeCases(t *testing.T, kind string) {
 			t.Fatalf("status = %q", out.Status)
 		}
 		assertFileHolds(t, fx.file, "1\nR2\n3\nR4\n5\n")
+	})
+}
+
+func TestLiveReviewReopensWhenWorkerFileChangesBetweenReviewAndChoice(t *testing.T) {
+	t.Run("hunk_choice", func(t *testing.T) {
+		base := "1\n2\n3\n4\n5\n"
+		project := "1\nP2\n3\n4\n5\n"
+		workerText := "1\nW2\n3\n4\n5\n"
+		fx := newMergeLandingFixture(t, "live", "a.txt", base, project, workerText)
+
+		_, err := fx.svc.PreviewForSession(t.Context(), "", fx.taskID, PromoteDetailHunks, nil)
+		testutil.FailErr(t, "preview", err)
+
+		// Worker file changes after review to include an unreviewed edit on line 5.
+		testutil.FailErr(t, "edit worker after review", os.WriteFile(fx.workerFile, []byte("1\nW2\n3\n4\nUNREVIEWED\n"), 0o644))
+
+		out, err := fx.svc.PromoteOverlay(t.Context(), "", fx.taskID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "a.txt",
+				Action: api.WorkerPromoteResolutionActionKeepBoth,
+				Hunks:  []api.WorkerPromoteHunkResolution{{StartLine: 2, EndLine: 2, Content: "R2"}},
+			}},
+		})
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		if len(out.Conflicts) != 1 {
+			t.Fatalf("expected conflict to reopen, got %+v", out.Conflicts)
+		}
+		assertFileHolds(t, fx.file, project)
+	})
+
+	t.Run("keep_theirs_choice", func(t *testing.T) {
+		base := "1\n2\n3\n"
+		project := "1\nP2\n3\n"
+		workerText := "1\nW2\n3\n"
+		fx := newMergeLandingFixture(t, "live", "a.txt", base, project, workerText)
+
+		_, err := fx.svc.PreviewForSession(t.Context(), "", fx.taskID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview", err)
+
+		// Worker file changes after review before keep_theirs is submitted.
+		testutil.FailErr(t, "edit worker after review", os.WriteFile(fx.workerFile, []byte("1\nUNREVIEWED\n3\n"), 0o644))
+
+		out, err := fx.svc.PromoteOverlay(t.Context(), "", fx.taskID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "a.txt",
+				Action: api.WorkerPromoteResolutionActionKeepTheirs,
+			}},
+		})
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		if len(out.Conflicts) != 1 {
+			t.Fatalf("expected conflict to reopen on keep_theirs, got %+v", out.Conflicts)
+		}
+		assertFileHolds(t, fx.file, project)
+	})
+
+	t.Run("keep_theirs_without_prior_review_still_lands", func(t *testing.T) {
+		base := "1\n2\n3\n"
+		project := "1\nP2\n3\n"
+		workerText := "1\nW2\n3\n"
+		fx := newMergeLandingFixture(t, "live", "a.txt", base, project, workerText)
+
+		out, err := fx.svc.PromoteOverlay(t.Context(), "", fx.taskID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "a.txt",
+				Action: api.WorkerPromoteResolutionActionKeepTheirs,
+			}},
+		})
+		testutil.FailErr(t, "promote without prior review", err)
+		if out.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("status = %q", out.Status)
+		}
+		assertFileHolds(t, fx.file, workerText)
 	})
 }

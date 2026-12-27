@@ -93,9 +93,9 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 	}
 	verdict := assessPromotePathWithContent(ctx,
 		primaryText.content, branchText.content, rel, baseline,
-		branchPresent,
+		project.exists, branchPresent,
 	)
-	if verdict.noop && live != nil && branchPresent && (!project.exists || live.mode != project.mode) {
+	if verdict.noop && live != nil && branchPresent && project.exists && live.mode != project.mode {
 		verdict.noop = false
 		verdict.merged = branchText.content
 	}
@@ -110,7 +110,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 	return verdict
 }
 
-func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, branchPresent bool) promotePathVerdict {
+func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, primaryPresent, branchPresent bool) promotePathVerdict {
 	rel = filepath.ToSlash(rel)
 	if rel == "" {
 		return promotePathVerdict{}
@@ -119,12 +119,12 @@ func assessPromotePathWithContent(ctx context.Context, primary, branch, rel stri
 	if err != nil {
 		return unreadableMerge(rel)
 	}
-	if !branchPresent {
-		if primary == base {
-			if existed {
-				return promotePathVerdict{isDelete: true}
-			}
-			return promotePathVerdict{noop: true}
+	switch {
+	case !branchPresent && !primaryPresent:
+		return promotePathVerdict{noop: true}
+	case !branchPresent:
+		if existed && primary == base {
+			return promotePathVerdict{isDelete: true}
 		}
 		return promotePathVerdict{
 			isConflict: true,
@@ -136,6 +136,22 @@ func assessPromotePathWithContent(ctx context.Context, primary, branch, rel stri
 				Branch:  branch,
 			},
 		}
+	case !primaryPresent:
+		if !existed {
+			return promotePathVerdict{merged: branch}
+		}
+		if branch == base {
+			return promotePathVerdict{noop: true}
+		}
+		conflict := PromoteConflict{
+			Path:    rel,
+			Reason:  api.WorkerPromoteReasonThreeWayUnresolved,
+			Base:    base,
+			Primary: "",
+			Branch:  branch,
+			Summary: []string{"file deleted in project while modified by worker"},
+		}
+		return promotePathVerdict{isConflict: true, conflict: conflict}
 	}
 	if primary == branch {
 		return promotePathVerdict{noop: true}

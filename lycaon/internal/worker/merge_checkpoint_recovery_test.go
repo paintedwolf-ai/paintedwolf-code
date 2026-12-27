@@ -272,7 +272,7 @@ func checkInterruptedLanding(t *testing.T, stacked bool) {
 	}
 	tx, err := beginPromoteTransaction(t.TempDir(), task.ID, nil)
 	testutil.FailErr(t, "begin separate application", err)
-	if err := session.ApplyTaskCheckpoint(ctx, tx.txn, task, svc.taskRootRefs(ctx, task), &checkpoint.PromotionPreview{CheckpointID: manifest.CheckpointID}, nil); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
+	if err := session.ApplyTaskCheckpoint(ctx, tx.txn, task, svc.taskRootRefs(ctx, task), &checkpoint.PromotionPreview{CheckpointID: manifest.CheckpointID}); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
 		t.Fatalf("applying a missing selection returned %v", err)
 	}
 	testutil.FailErr(t, "close separate application", tx.txn.Rollback(ctx))

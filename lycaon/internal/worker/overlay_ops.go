@@ -292,9 +292,9 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 	s.registerReconcilePaths(work.sessionID, assessment)
 	if work.review == nil {
 		if scope == wholeResult {
-			s.reviews.replace(work.overlayID, assessment.checkpointPreview, assessment.shownProjectHashes())
+			s.reviews.replace(work.overlayID, assessment.checkpointPreview, assessment.shownFiles())
 		} else {
-			s.reviews.mergeShown(work.overlayID, assessment.checkpointPreview, assessment.shownProjectHashes())
+			s.reviews.mergeShown(work.overlayID, assessment.checkpointPreview, assessment.shownFiles())
 		}
 	}
 	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out, scope)
@@ -445,7 +445,7 @@ type promoteWork struct {
 	task         *api.WorkerTask
 	checkpointID string
 	review       *checkpoint.PromotionPreview
-	shownHashes  map[string]string
+	shownFiles   map[string]shownFileState
 	roots        []projectroot.RootRef
 	entries      []workercompletion.ChangedEntry
 	paths        []string
@@ -498,12 +498,12 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	}
 	roots := s.taskRootRefs(ctx, task)
 	review := s.reviews.get(overlayID)
-	shownHashes := s.reviews.shownHashes(overlayID)
+	shownFiles := s.reviews.shownFiles(overlayID)
 	if review != nil {
 		if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, review); err != nil {
 			if hasHunks && errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
 				review = nil
-				shownHashes = nil
+				shownFiles = nil
 				s.reviews.replace(overlayID, nil, nil)
 			} else {
 				lease.Release()
@@ -523,7 +523,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	}
 	return promoteWork{
 		sessionID: sessionID, overlayID: overlayID,
-		task: task, roots: roots, checkpointID: checkpointID, review: review, shownHashes: shownHashes, entries: entries, paths: workercompletion.EntryPaths(entries), lease: lease,
+		task: task, roots: roots, checkpointID: checkpointID, review: review, shownFiles: shownFiles, entries: entries, paths: workercompletion.EntryPaths(entries), lease: lease,
 	}, nil
 }
 

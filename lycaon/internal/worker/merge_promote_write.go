@@ -553,7 +553,7 @@ func applyTaskCheckpoint(ctx context.Context, tx *promoteTransaction, task *api.
 		return errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	if bound.stacked == nil {
-		return session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, bound.preview, bound.coordinator)
+		return session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, bound.preview)
 	}
 	targetRoots, _, err := session.TargetRootsForTaskCheckpoint(task, roots, bound.manifest)
 	if err != nil {

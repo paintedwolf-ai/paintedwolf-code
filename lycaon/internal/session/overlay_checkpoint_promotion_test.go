@@ -258,7 +258,7 @@ func commitTaskCheckpoint(t *testing.T, task *api.WorkerTask, roots []projectroo
 	}
 	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "promotion"})
 	testutil.FailErr(t, "begin transaction", err)
-	if err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, preview, nil); err != nil {
+	if err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, preview); err != nil {
 		return err
 	}
 	return txn.Commit()
@@ -627,78 +627,133 @@ func TestCheckpointPathRoundTrip(t *testing.T) {
 	}
 }
 
-func TestApplyTaskCheckpointHonorsCoordinatorLandingsLayout(t *testing.T) {
+func TestApplyTaskCheckpointWritesParentAfterChildReceipt(t *testing.T) {
 	ctx := t.Context()
-	primary, overlay, recoveryRoot := t.TempDir(), t.TempDir(), t.TempDir()
-	roots := checkpointRoots(primary)
-	folders := testbaseline.Folders(t, overlay)
-	store, err := checkpoint.NewStore(filepath.Join(recoveryRoot, "checkpoints"))
-	testutil.FailErr(t, "open checkpoint store", err)
-	coord, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
-		RootDir:         filepath.Join(recoveryRoot, "state"),
-		CheckpointStore: store,
-	})
-	testutil.FailErr(t, "open recovery coordinator", err)
+	for _, tc := range []struct {
+		name      string
+		dropFileB bool
+	}{
+		{name: "child_dropped_parent_file", dropFileB: true},
+		{name: "parent_change_taken_back_after_child_landed", dropFileB: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			primary, overlay, recoveryRoot := t.TempDir(), t.TempDir(), t.TempDir()
+			testutil.FailErr(t, "seed a.txt", os.WriteFile(filepath.Join(primary, "a.txt"), []byte("base-a\n"), 0o644))
+			testutil.FailErr(t, "seed b.txt", os.WriteFile(filepath.Join(primary, "b.txt"), []byte("base-b\n"), 0o644))
+			roots := checkpointRoots(primary)
+			folders := testbaseline.Folders(t, overlay)
+			store, err := checkpoint.NewStore(filepath.Join(recoveryRoot, "checkpoints"))
+			testutil.FailErr(t, "open checkpoint store", err)
+			coord, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
+				RootDir:         filepath.Join(recoveryRoot, "state"),
+				CheckpointStore: store,
+			})
+			testutil.FailErr(t, "open recovery coordinator", err)
 
-	core, err := layeredfs.New(layeredfs.Config{
-		ViewID: "view-landings-layout", BackingDir: t.TempDir(),
-		Roots: []layeredfs.RootSpec{{ID: "primary", TrunkPath: primary, IsPrimary: true}},
-	})
-	testutil.FailErr(t, "create layeredfs core", err)
-	t.Cleanup(func() { _ = core.ReleaseView() })
-	pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
-		WorkerID: "job-landings-layout", TaskID: "job-landings-layout", ProjectID: testdbseed.DefaultProjectID,
-		SourceGeneration: "gen-landings-layout", Core: core, Store: store,
-	})
-	testutil.FailErr(t, "create checkpoint publisher", err)
-	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "result.txt"}, []byte("from-worker\n"), 0o644)
-	testutil.FailErr(t, "write worker file", err)
-	const checkpointID = "cp-landings-layout"
-	_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: checkpointID, Trigger: checkpoint.TriggerWorkerCompletion})
-	testutil.FailErr(t, "publish checkpoint", err)
+			rootSpec := layeredfs.RootSpec{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}
+			publish := func(id string, parents []string, work func(*layeredfs.Core) error) {
+				core, err := layeredfs.New(layeredfs.Config{
+					ViewID: "view-" + id, BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{rootSpec},
+				})
+				testutil.FailErr(t, "create core "+id, err)
+				defer func() { _ = core.ReleaseView() }()
+				testutil.FailErr(t, "work "+id, work(core))
+				pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+					WorkerID: "job-" + id, TaskID: "job-" + id, ProjectID: testdbseed.DefaultProjectID,
+					SourceGeneration: "gen-" + id, Core: core, Store: store,
+					SelectedRoots: []layeredfs.RootSpec{rootSpec}, ParentCheckpoints: parents,
+				})
+				testutil.FailErr(t, "create publisher "+id, err)
+				_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: id, Trigger: checkpoint.TriggerWorkerCompletion})
+				testutil.FailErr(t, "publish "+id, err)
+			}
 
-	meta := workspace.JobMeta{
-		SnapshotComplete:          true,
-		LastPublishedCheckpointID: checkpointID,
-		CheckpointStoreDir:        store.RootDir(),
-		Roots:                     []workspace.JobMetaRoot{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}},
-	}
-	testutil.FailErr(t, "write job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(folders.WorkspaceRoot)), meta))
-	task := &api.WorkerTask{
-		ID: "job-landings-layout", ProjectID: testdbseed.DefaultProjectID,
-		WorkspaceRootID: "primary", WorkspacePath: primary, WorkerFolders: folders,
-	}
+			publish("cp-parent", nil, func(core *layeredfs.Core) error {
+				if _, err := core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, []byte("parent-a\n"), 0o644); err != nil {
+					return err
+				}
+				_, err := core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "b.txt"}, []byte("parent-b\n"), 0o644)
+				return err
+			})
+			publish("cp-child", []string{"cp-parent"}, func(core *layeredfs.Core) error {
+				_, err := core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "c.txt"}, []byte("child-c\n"), 0o644)
+				return err
+			})
 
-	_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
-	testutil.FailErr(t, "new promoter", err)
-	if !ok {
-		t.Fatal("expected checkpoint promoter")
-	}
-	preview, err := promoter.Preview(ctx, checkpoint.PreviewRequest{
-		CheckpointID: manifest.CheckpointID, ExpectedWorkerID: manifest.WorkerID, ExpectedProjectID: task.ProjectID,
-	})
-	testutil.FailErr(t, "preview checkpoint", err)
+			promoter, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{
+				Store: store, TargetRoots: map[string]string{"primary": primary}, PrimaryRoot: "primary",
+			})
+			testutil.FailErr(t, "new promoter", err)
+			var resolutions map[layeredfs.QualifiedPath]checkpoint.ConflictResolution
+			if tc.dropFileB {
+				bPath := layeredfs.QualifiedPath{RootID: "primary", Rel: "b.txt"}
+				resolutions = map[layeredfs.QualifiedPath]checkpoint.ConflictResolution{
+					bPath: {Path: bPath, Choice: checkpoint.ResolutionKeepTarget},
+				}
+			}
+			childTxn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx-child"), ID: "child-land"})
+			testutil.FailErr(t, "begin child txn", err)
+			_, err = coord.PromoteStackedCheckpoint(ctx, recovery.StackedPromotionRequest{
+				ChildCheckpointID: "cp-child",
+				TargetRoots:       map[string]string{"primary": primary},
+				Promoter:          promoter,
+				Transaction:       childTxn,
+				Resolutions:       resolutions,
+			})
+			testutil.FailErr(t, "promote stacked child", err)
+			testutil.FailErr(t, "commit child txn", childTxn.Commit())
+			testutil.FailErr(t, "settle stacked child", coord.SettleStackedPromotion("cp-child"))
 
-	// Record the landing receipt in the real <root>/state/landings layout.
-	testutil.FailErr(t, "record landing receipt", coord.RecordCheckpointLanded(recovery.LandingReceipt{
-		CheckpointID: manifest.CheckpointID,
-		WorkerID:     manifest.WorkerID,
-		ProjectID:    testdbseed.DefaultProjectID,
-	}))
+			if !tc.dropFileB {
+				testutil.FailErr(t, "revert a.txt", os.WriteFile(filepath.Join(primary, "a.txt"), []byte("base-a\n"), 0o644))
+				testutil.FailErr(t, "revert b.txt", os.WriteFile(filepath.Join(primary, "b.txt"), []byte("base-b\n"), 0o644))
+			}
 
-	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "landed-layout"})
-	testutil.FailErr(t, "begin transaction", err)
-	testutil.FailErr(t, "apply already-landed checkpoint", session.ApplyTaskCheckpoint(ctx, txn, task, roots, preview, coord))
-	testutil.FailErr(t, "commit transaction", txn.Commit())
+			meta := workspace.JobMeta{
+				SnapshotComplete:          true,
+				LastPublishedCheckpointID: "cp-parent",
+				CheckpointStoreDir:        store.RootDir(),
+				Roots:                     []workspace.JobMetaRoot{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}},
+			}
+			testutil.FailErr(t, "write parent job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(folders.WorkspaceRoot)), meta))
+			parentTask := &api.WorkerTask{
+				ID: "job-cp-parent", ProjectID: testdbseed.DefaultProjectID,
+				WorkspaceRootID: "primary", WorkspacePath: primary, WorkerFolders: folders,
+			}
 
-	// Already-landed checkpoint must be a no-op and leave primary untouched.
-	if _, err := os.Stat(filepath.Join(primary, "result.txt")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("result.txt should not be rewritten after landing receipt, stat err = %v", err)
-	}
+			_, manifest, parentPromoter, ok, err := session.NewTaskCheckpointPromoter(ctx, parentTask, roots, "cp-parent")
+			testutil.FailErr(t, "new parent promoter", err)
+			if !ok {
+				t.Fatal("expected parent checkpoint promoter")
+			}
+			preview, err := parentPromoter.Preview(ctx, checkpoint.PreviewRequest{
+				CheckpointID: manifest.CheckpointID, ExpectedWorkerID: manifest.WorkerID, ExpectedProjectID: parentTask.ProjectID,
+			})
+			testutil.FailErr(t, "preview parent checkpoint", err)
 
-	// RevalidateTaskCheckpointPreview must return ErrStalePreviewCheckpointChanged when the task has no checkpoint (!ok).
-	noCPTask := &api.WorkerTask{ID: "job-no-cp", ProjectID: testdbseed.DefaultProjectID, WorkspaceRootID: "primary", WorkspacePath: primary}
-	if err := session.RevalidateTaskCheckpointPreview(ctx, noCPTask, roots, preview); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
-		t.Fatalf("revalidate missing checkpoint err = %v, want ErrStalePreviewCheckpointChanged", err)
+			parentTxn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx-parent"), ID: "parent-land"})
+			testutil.FailErr(t, "begin parent txn", err)
+			testutil.FailErr(t, "apply parent checkpoint", session.ApplyTaskCheckpoint(ctx, parentTxn, parentTask, roots, preview))
+			testutil.FailErr(t, "commit parent txn", parentTxn.Commit())
+
+			gotB, err := os.ReadFile(filepath.Join(primary, "b.txt"))
+			testutil.FailErr(t, "read b.txt", err)
+			if string(gotB) != "parent-b\n" {
+				t.Fatalf("b.txt = %q, want %q", gotB, "parent-b\n")
+			}
+			if !tc.dropFileB {
+				gotA, err := os.ReadFile(filepath.Join(primary, "a.txt"))
+				testutil.FailErr(t, "read a.txt", err)
+				if string(gotA) != "parent-a\n" {
+					t.Fatalf("a.txt = %q, want %q", gotA, "parent-a\n")
+				}
+			}
+
+			// RevalidateTaskCheckpointPreview must return ErrStalePreviewCheckpointChanged when the task has no checkpoint (!ok).
+			noCPTask := &api.WorkerTask{ID: "job-no-cp", ProjectID: testdbseed.DefaultProjectID, WorkspaceRootID: "primary", WorkspacePath: primary}
+			if err := session.RevalidateTaskCheckpointPreview(ctx, noCPTask, roots, preview); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
+				t.Fatalf("revalidate missing checkpoint err = %v, want ErrStalePreviewCheckpointChanged", err)
+			}
+		})
 	}
 }

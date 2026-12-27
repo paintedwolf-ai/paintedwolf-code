@@ -16,9 +16,10 @@ import (
 )
 
 // AncestorStillLanded checks whether a recorded ancestor checkpoint still stands on target.
-// An entry whose base and final are equal says nothing. A target that differs from both base and
-// final leaves the ancestor landed. Only an entry proven back at its exact base state undoes the
-// landing. Every observed entry and parent directory listing is returned for preview revalidation.
+// An entry where no field changed says nothing. A target that differs from both base and
+// final leaves the ancestor landed. Only an entry whose parent-changed fields all read as in
+// base again undoes the landing. Every observed entry and parent directory listing is returned
+// for preview revalidation.
 func (pr *Promoter) AncestorStillLanded(anc Manifest) (bool, map[string]TargetObservation, error) {
 	pr.targets.holdRoots()
 	defer pr.targets.releaseRoots()
@@ -33,10 +34,11 @@ func (pr *Promoter) AncestorStillLanded(anc Manifest) (bool, map[string]TargetOb
 		if err != nil {
 			return false, nil, err
 		}
-		if entryBaseEqualsFinal(e) {
+		diff := diffParentEntry(e)
+		if diff.empty() {
 			continue
 		}
-		if targetMatchesExactBase(cur, e.Base) {
+		if targetMatchesChangedBase(cur, e.Base, diff) {
 			stillLanded = false
 		}
 	}
@@ -254,50 +256,77 @@ func observeHeldLeaf(dir *os.Root, name string, info fs.FileInfo, qpath layeredf
 	return obs, nil
 }
 
-func entryBaseEqualsFinal(e ManifestEntry) bool {
+type parentEntryDiff struct {
+	kindChanged    bool
+	contentChanged bool
+	linkChanged    bool
+	permChanged    bool
+	changedAttrs   []string
+}
+
+func (d parentEntryDiff) empty() bool {
+	return !d.kindChanged && !d.contentChanged && !d.linkChanged && !d.permChanged && len(d.changedAttrs) == 0
+}
+
+func diffParentEntry(e ManifestEntry) parentEntryDiff {
 	finalKind := e.Kind
 	if e.Deleted {
 		finalKind = layeredfs.EntryAbsent
 	}
-	if e.Base.Kind != finalKind {
-		return false
-	}
-	switch finalKind {
-	case layeredfs.EntryAbsent:
-		return true
+	diff := parentEntryDiff{kindChanged: e.Base.Kind != finalKind}
+	switch e.Base.Kind {
 	case layeredfs.EntryRegular:
-		if e.Base.SHA256 != e.Final.SHA256 || e.Base.Size != e.Final.Size {
-			return false
+		if finalKind != layeredfs.EntryRegular {
+			diff.contentChanged = true
+			diff.permChanged = e.Base.Mode != 0
+		} else {
+			diff.contentChanged = e.Base.SHA256 != e.Final.SHA256 || e.Base.Size != e.Final.Size
+			diff.permChanged = e.Base.Mode != 0 && e.Final.Mode != 0 && e.Base.Mode.Perm() != e.Final.Mode.Perm()
 		}
-		if e.Base.Mode != 0 && e.Final.Mode != 0 && e.Base.Mode.Perm() != e.Final.Mode.Perm() {
-			return false
-		}
-		return sameAttributes(e.Base.Xattrs, e.Final.Xattrs)
 	case layeredfs.EntrySymlink:
-		return e.Base.LinkTarget == e.Final.LinkTarget && sameAttributes(e.Base.Xattrs, e.Final.Xattrs)
+		diff.linkChanged = finalKind != layeredfs.EntrySymlink || e.Base.LinkTarget != e.Final.LinkTarget
 	case layeredfs.EntryDirectory:
-		if e.Base.Mode != 0 && e.Final.Mode != 0 && e.Base.Mode.Perm() != e.Final.Mode.Perm() {
-			return false
+		if finalKind != layeredfs.EntryDirectory {
+			diff.permChanged = e.Base.Mode != 0
+		} else {
+			diff.permChanged = e.Base.Mode != 0 && e.Final.Mode != 0 && e.Base.Mode.Perm() != e.Final.Mode.Perm()
 		}
-		return sameAttributes(e.Base.Xattrs, e.Final.Xattrs)
-	default:
-		return false
 	}
+	for name := range e.Base.Xattrs {
+		if !sameAttribute(e.Base.Xattrs, e.Final.Xattrs, name) {
+			diff.changedAttrs = append(diff.changedAttrs, name)
+		}
+	}
+	for name := range e.Final.Xattrs {
+		if _, inBase := e.Base.Xattrs[name]; !inBase {
+			diff.changedAttrs = append(diff.changedAttrs, name)
+		}
+	}
+	return diff
 }
 
-// targetMatchesExactBase compares cur against base using the landing's own comparison on declared BaseCapture fields.
-func targetMatchesExactBase(cur TargetObservation, base layeredfs.BaseCapture) bool {
-	if !targetMatchesBase(cur, base) {
+func entryBaseEqualsFinal(e ManifestEntry) bool {
+	return diffParentEntry(e).empty()
+}
+
+// targetMatchesChangedBase compares only the fields that the parent changed between base and final.
+func targetMatchesChangedBase(cur TargetObservation, base layeredfs.BaseCapture, diff parentEntryDiff) bool {
+	if cur.Kind != base.Kind {
 		return false
 	}
-	if base.Kind == layeredfs.EntryAbsent {
-		return true
-	}
-	if (base.Kind == layeredfs.EntryRegular || base.Kind == layeredfs.EntryDirectory) && base.Mode != 0 && cur.Mode.Perm() != base.Mode.Perm() {
+	if diff.contentChanged && (cur.SHA256 != base.SHA256 || cur.Size != base.Size) {
 		return false
 	}
-	if !sameAttributes(cur.Xattrs, base.Xattrs) {
+	if diff.linkChanged && cur.LinkTarget != base.LinkTarget {
 		return false
+	}
+	if diff.permChanged && cur.Mode.Perm() != base.Mode.Perm() {
+		return false
+	}
+	for _, name := range diff.changedAttrs {
+		if !sameAttribute(cur.Xattrs, base.Xattrs, name) {
+			return false
+		}
 	}
 	return true
 }

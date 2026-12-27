@@ -344,3 +344,51 @@ func TestMergeLinesConflictSectionsAndRangeResolution(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveLineRangesOpenSectionAfterWorkerDeletionAndInsertion(t *testing.T) {
+	t.Run("worker_deletion_in_first_section", func(t *testing.T) {
+		base := []byte("A\nB\nC\nD\nE\n")
+		target := []byte("X\nY\nZ\nD\nP\n")
+		worker := []byte("D\nW\n")
+		_, sections, clean, err := ResolveLineRanges(base, target, worker, []LineRangeReplacement{
+			{StartLine: 1, EndLine: 3, Content: "X\nY\nZ\n"},
+		})
+		if err != nil {
+			t.Fatalf("ResolveLineRanges err = %v", err)
+		}
+		if clean {
+			t.Fatal("expected second conflict to stay open")
+		}
+		if len(sections) != 1 {
+			t.Fatalf("sections = %+v, want 1 open section", sections)
+		}
+		got := sections[0]
+		want := ConflictSection{StartLine: 5, EndLine: 5, Base: "E\n", Target: "P\n", Worker: "W\n"}
+		if got != want {
+			t.Fatalf("section = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("worker_insertion_in_first_section", func(t *testing.T) {
+		base := []byte("A\nB\nC\n")
+		target := []byte("A\nP1\nB\nP2\n")
+		worker := []byte("A\nW1\nW2\nB\nW3\n")
+		_, sections, clean, err := ResolveLineRanges(base, target, worker, []LineRangeReplacement{
+			{StartLine: 2, EndLine: 2, Content: "R1\n"},
+		})
+		if err != nil {
+			t.Fatalf("ResolveLineRanges err = %v", err)
+		}
+		if clean {
+			t.Fatal("expected second conflict to stay open")
+		}
+		if len(sections) != 1 {
+			t.Fatalf("sections = %+v, want 1 open section", sections)
+		}
+		got := sections[0]
+		want := ConflictSection{StartLine: 4, EndLine: 4, Base: "C\n", Target: "P2\n", Worker: "W3\n"}
+		if got != want {
+			t.Fatalf("section = %+v, want %+v", got, want)
+		}
+	})
+}
