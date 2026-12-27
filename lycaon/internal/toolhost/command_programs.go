@@ -2,12 +2,10 @@ package toolhost
 
 import (
 	"context"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -23,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/gitcmd"
-	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
 	"github.com/lycaon/lycaon/internal/tools/native/literal"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
@@ -98,11 +95,6 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 	if textOwners.Regex, err = textsearch.NewPOSIXEngine(); err != nil {
 		return nil, err
 	}
-	hostenvOwners, err := hostenv.NewOwners(hostos.Host{}, time.Now, t.boundary)
-
-	if err != nil {
-		return nil, err
-	}
 	gitNative, err := t.gitOperation()
 	if err != nil {
 		return nil, err
@@ -137,13 +129,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				builtinPub := &mutation.Publication{Owners: mutationOwners, Program: program, Tools: builtinTC, Admission: directProgramOutputAdmission(&builtinTC), ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
 				text := textutil.Ports{ToolContext: ports.ToolContext, Memory: ports.Memory, Admission: ports.Admission, Publication: builtinPub, Spills: spills}
 				release := func() { _ = baseSpills.Close() }
-				builtins := textOwners.Builtins(text)
-				for name, builtin := range hostenvOwners.Builtins(ports.ToolContext, ports.Bindings) {
-					if _, taken := builtins[name]; !taken {
-						builtins[name] = builtin
-					}
-				}
-				return builtins, release, nil
+				return textOwners.Builtins(text), release, nil
 			},
 			BindFileIO: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
 				publication := &mutation.Publication{Owners: mutationOwners, Program: mutation.Program{Paths: frame}, Tools: frame.ToolContext(), Admission: admit, ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}

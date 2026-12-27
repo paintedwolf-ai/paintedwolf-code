@@ -93,8 +93,6 @@ type ProgramOwners struct {
 type BuiltinPorts struct {
 	ToolContext tools.ToolContext
 	Memory      *toolcontract.ProgramMemory
-	ProgramID   string
-	Bindings    NativeBindings
 	Admission   tooloutput.SpillAdmission
 }
 
