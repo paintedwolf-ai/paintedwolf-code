@@ -58,25 +58,25 @@ func (s *Watch) AwaitAttachedRootStructure(ctx context.Context, projectID, rootP
 	return nil
 }
 
-func (s *Watch) projectGenerationCurrent(ctx context.Context, p *project.Project) bool {
-	if s == nil || p == nil || s.ProjectRegistry == nil {
-		return false
-	}
-	current, err := s.ProjectRegistry.Get(ctx, p.ID)
-	return err == nil && current != nil && current.RootsGeneration == p.RootsGeneration
-}
-
 func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Project) {
-	if p == nil || s.background == nil {
+	if s == nil || p == nil {
+		return
+	}
+	ctx, finish, err := s.beginProjectWatchWork(parent, p.ID)
+	if err != nil {
 		return
 	}
 	inventory := s.SourceInventory
 	req := sourceInventoryRequest(p)
-	s.background.Go(parent, func(ctx context.Context) {
-		if !s.projectGenerationCurrent(ctx, p) {
+	go func() {
+		defer finish()
+		if !s.watchBindingCurrent(ctx, p) {
 			return
 		}
 		for _, root := range req.Roots {
+			if ctx.Err() != nil {
+				return
+			}
 			if err := sourcecatalog.Process().Directories.WarmNavigation(ctx, p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}); err != nil {
 				s.responses.Logger.WarnContext(ctx, "source structure", "project_id", p.ID, "root", root.ID, "err", err)
 			}
@@ -85,12 +85,15 @@ func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Pr
 			return
 		}
 		for _, root := range req.Roots {
+			if ctx.Err() != nil {
+				return
+			}
 			if err := sourcecatalog.Process().Directories.AwaitNavigation(ctx, p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}); err != nil {
 				s.responses.Logger.WarnContext(ctx, "source structure", "project_id", p.ID, "root", root.ID, "err", err)
 				return
 			}
 		}
-		if !s.projectGenerationCurrent(ctx, p) {
+		if !s.watchBindingCurrent(ctx, p) {
 			return
 		}
 		if err := inventory.EnsureInventory(ctx, req); err != nil {
@@ -98,11 +101,11 @@ func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Pr
 				"roots_generation", req.RootsGeneration, "err", err)
 			return
 		}
-		if !s.projectGenerationCurrent(ctx, p) {
+		if !s.watchBindingCurrent(ctx, p) {
 			return
 		}
 		s.noteScanCadenceInventory(ctx, p)
-	})
+	}()
 }
 
 func (s *Watch) noteScanCadenceInventory(ctx context.Context, p *project.Project) {
