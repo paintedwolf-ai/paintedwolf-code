@@ -15,13 +15,28 @@ type pendingOutput struct {
 	mappings []toolcontract.StreamSourceMapping
 	deps     proof
 	release  func()
+	rows     int
 }
 
-// outputBytes separates what the caller has received, which is the position of
-// the next byte, from what waits for a commit. The output limit covers both.
-type outputBytes struct{ delivered, held int }
+// Both limits cover what the caller received and what waits for commit.
+// Only delivered bytes advance the source mapping offset.
+type outputUsage struct{ delivered, held outputSize }
+type outputSize struct{ bytes, rows int }
 
-func (o outputBytes) room() int { return maxOutput - o.delivered - o.held }
+func (o outputUsage) room() int { return maxOutput - o.delivered.bytes - o.held.bytes }
+
+func (o outputUsage) rowsLeft() int { return maxRows - o.delivered.rows - o.held.rows }
+
+// Packets may span rows or split a single row. Savepoints are between
+// statements, so the last packet can carry the whole statement's row count.
+func (s *session) countRows(rows int) {
+	if n := len(s.pending); n > 0 {
+		s.pending[n-1].rows += rows
+		s.output.held.rows += rows
+	} else {
+		s.output.delivered.rows += rows
+	}
+}
 
 func (s *session) hold(ctx context.Context, deps proof, b []byte, mappings []toolcontract.StreamSourceMapping) error {
 	// Account for the slice, reservation and frame alongside the bytes.
@@ -29,15 +44,28 @@ func (s *session) hold(ctx context.Context, deps proof, b []byte, mappings []too
 	if err != nil {
 		return err
 	}
-	s.pending = append(s.pending, pendingOutput{bytes.Clone(b), append([]toolcontract.StreamSourceMapping(nil), mappings...), deps, release})
-	s.output.held += len(b)
+	s.pending = append(s.pending, pendingOutput{
+		data:     bytes.Clone(b),
+		mappings: append([]toolcontract.StreamSourceMapping(nil), mappings...),
+		deps:     deps,
+		release:  release,
+	})
+	s.output.held.bytes += len(b)
 	return nil
+}
+
+func (s *session) unhold(i int) pendingOutput {
+	packet := s.pending[i]
+	s.output.held.bytes -= len(packet.data)
+	s.output.held.rows -= packet.rows
+	s.pending[i].data = nil
+	s.pending[i].rows = 0
+	return packet
 }
 
 func (s *session) discard(start int) {
 	for i := start; i < len(s.pending); i++ {
-		s.output.held -= len(s.pending[i].data)
-		s.pending[i].release()
+		s.unhold(i).release()
 		s.pending[i] = pendingOutput{}
 	}
 	s.pending = s.pending[:start]
@@ -45,12 +73,12 @@ func (s *session) discard(start int) {
 
 func (s *session) flush(ctx context.Context) error {
 	defer s.discard(0)
-	for i, packet := range s.pending {
-		s.output.held -= len(packet.data)
-		s.pending[i].data = nil
+	for i := range s.pending {
+		packet := s.unhold(i)
 		if err := s.emit(ctx, packet.deps, packet.data, packet.mappings); err != nil {
 			return err
 		}
+		s.output.delivered.rows += packet.rows
 	}
 	return nil
 }
