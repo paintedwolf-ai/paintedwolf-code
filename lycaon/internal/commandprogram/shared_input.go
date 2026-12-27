@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -57,7 +58,7 @@ func (s *sharedInput) read(ctx context.Context, p []byte, wait *ExecutionWait) (
 	src := s.src
 	s.mu.Unlock()
 	if osRead != nil {
-		n, err := readOSFileContext(ctx, scopeCtx, osRead, p)
+		n, err := descriptors.ReadFileContext(ctx, scopeCtx, osRead, p)
 		if errors.Is(err, io.EOF) {
 			s.mu.Lock()
 			copyErr := s.copyErr
@@ -86,7 +87,7 @@ func (s *sharedInput) InputReady() bool {
 	src := s.src
 	s.mu.Unlock()
 	if osRead != nil {
-		return osFileReady(osRead)
+		return descriptors.FileReady(osRead)
 	}
 	return inputReady(src)
 }
