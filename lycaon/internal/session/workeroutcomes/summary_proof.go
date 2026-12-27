@@ -66,5 +66,5 @@ func (m *Summaries) validationProof(ctx context.Context, task *api.WorkerTask, m
 		proof.Verification = &verification.Assessment{Method: verification.Blocked, Reason: "Validation results could not be loaded; their outcome is unavailable."}
 		return proof, observation
 	}
-	return proof.WithJobSourceRuns(messages, runs), observation
+	return proof.WithJobSourceRuns(task.ID, messages, runs), observation
 }

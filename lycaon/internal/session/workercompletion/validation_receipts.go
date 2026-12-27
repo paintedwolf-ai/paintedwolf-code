@@ -53,9 +53,9 @@ func (proof WorkerCompletionProof) WithObservationFreshness(fresh func(string) b
 	return proof
 }
 
-// WithJobSourceRuns joins terminal results to launches in this job. A child
-// session can carry results for several jobs, even on the same revision.
-func (proof WorkerCompletionProof) WithJobSourceRuns(messages []api.Message, runs []WorkerInvocationReceipt) WorkerCompletionProof {
+// WithJobSourceRuns honors the job that recorded each terminal result. For
+// detached results without a job, the launch must belong to this job.
+func (proof WorkerCompletionProof) WithJobSourceRuns(jobID string, messages []api.Message, runs []WorkerInvocationReceipt) WorkerCompletionProof {
 	if len(runs) == 0 {
 		return proof
 	}
@@ -74,7 +74,14 @@ func (proof WorkerCompletionProof) WithJobSourceRuns(messages []api.Message, run
 	var owned []WorkerInvocationReceipt
 	seen := make(map[string]bool)
 	for _, run := range runs {
-		if run.CheckID == "" || !calls[run.CheckID] {
+		if run.CheckID == "" || (run.WorkerJobID == "" && !calls[run.CheckID]) {
+			continue
+		}
+		if run.WorkerJobID != "" && run.WorkerJobID != jobID {
+			if calls[run.CheckID] {
+				proof.Verification = &verification.Assessment{Method: verification.Blocked, Reason: "The check belongs to a different worker job."}
+				return proof
+			}
 			continue
 		}
 		if seen[run.CheckID] {
