@@ -168,6 +168,7 @@ var (
 	KeyCommandLoaderCall                        = NewFactKey[string]("paintedwolf.command_loader_call", oarcore.TypeString)
 	KeyCommandNotArgv                           = NewFactKey[bool]("paintedwolf.command_not_argv", oarcore.TypeBool)
 	KeyCommandOperationReachable                = NewFactKey[bool]("paintedwolf.command_operation_reachable", oarcore.TypeBool)
+	KeyCommandRedirectOutcome                   = NewFactKey[string]("paintedwolf.command_redirect_outcome", oarcore.TypeString)
 	KeyCommandRepoMapReachable                  = NewFactKey[bool]("paintedwolf.command_repo_map_reachable", oarcore.TypeBool)
 	KeyCommandSedReachable                      = NewFactKey[bool]("paintedwolf.command_sed_reachable", oarcore.TypeBool)
 	KeyCommandSurface                           = NewFactKey[bool]("paintedwolf.command_surface", oarcore.TypeBool)
