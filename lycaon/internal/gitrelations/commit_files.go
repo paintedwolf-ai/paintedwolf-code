@@ -51,9 +51,9 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 		if !isStr {
 			return nil, gaps, nil
 		}
-		mapped, ok := r.toRepoPath(s, subPrefix)
-		if !ok {
-			if unnameable(s, "") {
+		mapped, kind := r.toRepoPath(s, subPrefix)
+		if kind != repoPathVisible {
+			if kind == repoPathUnnameable {
 				gaps = r.unlisted(gaps, 1)
 			}
 			return nil, gaps, nil
@@ -241,9 +241,9 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 
 	var diff commitDiff
 	for _, entry := range entries {
-		mappedPath, ok := r.mapRepoPath(entry.path, subPrefix)
-		if !ok {
-			if !hasPathFilter && unnameable(entry.path, subPrefix) {
+		mappedPath, kind := r.mapRepoPath(entry.path, subPrefix)
+		if kind != repoPathVisible {
+			if !hasPathFilter && kind == repoPathUnnameable {
 				diff.unnameable++
 			}
 			continue
@@ -253,8 +253,12 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 		}
 		var oldPtr *string
 		if entry.oldPath != "" {
-			if mappedOld, ok := r.mapRepoPath(entry.oldPath, subPrefix); ok {
+			mappedOld, oldKind := r.mapRepoPath(entry.oldPath, subPrefix)
+			switch oldKind {
+			case repoPathVisible:
 				oldPtr = &mappedOld
+			case repoPathUnnameable:
+				diff.unnameable++
 			}
 		}
 		var addedPtr, deletedPtr *int64
