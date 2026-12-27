@@ -108,6 +108,7 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	var change PlannedChange
 	var conflict *PromotionConflict
 	mergeRegular := resolution.Choice == ResolutionApplyWorker && !respelled && !entry.Deleted && !entry.DirectoryReplaced &&
+		(entry.ContentChanged || entry.MetadataChanged) &&
 		entry.Kind == layeredfs.EntryRegular && cur.Kind == entry.Kind && origin.Base.Kind == entry.Kind && len(origin.CandidateBases) == 0 && origin.Base.SHA256 != ""
 	if !resolved || mergeRegular {
 		var merged bool
