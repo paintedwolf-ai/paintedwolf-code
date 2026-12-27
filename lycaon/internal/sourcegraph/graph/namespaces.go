@@ -81,6 +81,49 @@ func (a *analysis) namespaces() {
 	}
 }
 
+type pathState uint8
+
+const (
+	pathAbsent pathState = iota
+	pathUnusable
+	pathUsable
+)
+
+// resolvePathOrigins selects candidate origins across paths using a single
+// three-state path lookup. Any pathUnusable candidate marks the result
+// incomplete so a malformed, recovered, or omitted file never looks absent.
+func resolvePathOrigins[T any](paths []string, incomplete bool, lookup func(string) (T, pathState)) ([]T, bool) {
+	if len(paths) == 0 {
+		return nil, !incomplete
+	}
+	var matched []T
+	complete := !incomplete
+	for _, p := range paths {
+		v, state := lookup(p)
+		switch state {
+		case pathUnusable:
+			complete = false
+		case pathUsable:
+			matched = append(matched, v)
+		}
+	}
+	return matched, complete
+}
+
+func (a *analysis) lookupPath(p string) (*document, pathState) {
+	if a.missingPaths[p] {
+		return nil, pathUnusable
+	}
+	d, ok := a.byPath[p]
+	if !ok {
+		return nil, pathAbsent
+	}
+	if d == nil || d.unit.malformed {
+		return nil, pathUnusable
+	}
+	return d, pathUsable
+}
+
 // moduleOrigins returns the read documents defining module for lang and
 // whether those documents are all that could define it.
 func (a *analysis) moduleOrigins(lang, module string) ([]binding, bool) {
@@ -101,32 +144,24 @@ func (a *analysis) moduleOrigins(lang, module string) ([]binding, bool) {
 	return origins, !a.incomplete && !a.missingModules[k]
 }
 
-// relativePythonOrigins resolves a relative Python module strictly by its
-// candidate repo paths, returning matched origins and whether no omitted file
-// or partial inventory could also satisfy those paths.
-func (a *analysis) relativePythonOrigins(basePath string, packageOnly bool) ([]binding, bool) {
-	paths := pythonModulePaths(basePath, packageOnly)
-	if len(paths) == 0 {
-		return nil, true
-	}
+// pathOrigins resolves an import strictly by its candidate repo paths through
+// the shared three-state path lookup.
+func (a *analysis) pathOrigins(paths []string) ([]binding, bool) {
+	docs, complete := resolvePathOrigins(paths, a.incomplete, a.lookupPath)
 	var origins []binding
-	complete := !a.incomplete
-	for _, p := range paths {
-		if a.missingPaths[p] {
-			complete = false
-		}
-		if candidate := a.byPath[p]; candidate != nil && !candidate.unit.malformed {
-			origins = append(origins, candidate.definitions[0])
-		}
+	for _, doc := range docs {
+		origins = append(origins, doc.definitions[0])
 	}
 	return origins, complete
 }
 
 // importOrigins is the single place answering which files define an imported
-// module and whether that set is complete.
-func (d *document) importOrigins(module, relativeBase string, packageOnly bool) ([]binding, bool) {
-	if relativeBase != "" && d.unit.file.Lang == "python" {
-		return d.analysis.relativePythonOrigins(relativeBase, packageOnly)
+// module and whether that set is complete. When paths is non-nil, lookup is
+// strictly path-based (an empty non-nil slice represents an unresolvable bare
+// specifier with no local candidate paths).
+func (d *document) importOrigins(module string, paths []string) ([]binding, bool) {
+	if paths != nil {
+		return d.analysis.pathOrigins(paths)
 	}
 	if module == "" {
 		return nil, true
@@ -162,14 +197,31 @@ func (d *document) languageImport(i int) bool {
 			return true
 		}
 		target := d.unit.name(children[0])
-		module := strings.ReplaceAll(path.Join(path.Dir(d.unit.file.Path), strings.TrimSuffix(target, ".dart")), "/", ".")
+		var candidates []string
+		module := target
+		if strings.Contains(target, ":") {
+			candidates = []string{}
+		} else {
+			cleaned := path.Clean(path.Join(path.Dir(d.unit.file.Path), target))
+			if cleaned != "." && cleaned != ".." && !strings.HasPrefix(cleaned, "../") {
+				if strings.HasSuffix(cleaned, ".dart") {
+					candidates = []string{cleaned}
+				} else {
+					candidates = []string{cleaned + ".dart"}
+				}
+				module = strings.ReplaceAll(strings.TrimSuffix(cleaned, ".dart"), "/", ".")
+			} else {
+				candidates = []string{}
+				module = ""
+			}
+		}
 		switch c := children[1]; {
 		case d.unit.nodes[c].Kind == "identifier":
-			d.bind(i, module, "", d.unit.name(c))
+			d.bindWithPaths(i, module, candidates, "", false, "", d.unit.name(c))
 		case d.unit.nodes[c].Kind == "combinator" && strings.HasPrefix(d.unit.raw(c), "show"):
 			// show names the only members the import binds.
 			for _, n := range d.unit.children(c) {
-				d.bind(n, module, d.unit.name(n), d.unit.name(n))
+				d.bindWithPaths(n, module, candidates, "", false, d.unit.name(n), d.unit.name(n))
 			}
 		default:
 			d.gap(i, "imports", "unsupported_import")

@@ -108,7 +108,7 @@ func pythonModulePaths(basePath string, packageOnly bool) []string {
 // A canonical dotted name never authorizes a filesystem lookup. Both
 // paths use the current admitted inventory, rejecting namespace packages,
 // missing ancestors and file/package collisions.
-func (p pythonExternal) eligible(caller string, find func(string) pythonModule, findPath func(string) pythonModule) bool {
+func (p pythonExternal) eligible(caller string, find func(string) pythonModule, findPath func(string) (pythonModule, pathState)) bool {
 	if !p.child {
 		return true
 	}
@@ -128,30 +128,23 @@ func (p pythonExternal) eligible(caller string, find func(string) pythonModule, 
 	return packageChain(p.target.module, true, find)
 }
 
-func relativePythonModuleState(basePath string, packageOnly bool, findPath func(string) pythonModule) pythonModule {
-	var found pythonModule
-	count := 0
-	for _, p := range pythonModulePaths(basePath, packageOnly) {
-		if kind := findPath(p); kind != pythonUnknown {
-			found = kind
-			count++
-		}
-	}
-	if count != 1 {
+func relativePythonModuleState(basePath string, packageOnly bool, findPath func(string) (pythonModule, pathState)) pythonModule {
+	matched, complete := resolvePathOrigins(pythonModulePaths(basePath, packageOnly), false, findPath)
+	if !complete || len(matched) != 1 {
 		return pythonUnknown
 	}
-	return found
+	return matched[0]
 }
 
-func relativePackageChain(basePath string, depth int, requireInert bool, findPath func(string) pythonModule) bool {
+func relativePackageChain(basePath string, depth int, requireInert bool, findPath func(string) (pythonModule, pathState)) bool {
 	dir := basePath
 	for range depth {
 		dir = path.Dir(dir)
 		if dir == "." || dir == "/" {
 			return false
 		}
-		kind := findPath(dir + "/__init__.py")
-		if kind != pythonInert && (requireInert || kind != pythonPackage) {
+		kind, state := findPath(dir + "/__init__.py")
+		if state != pathUsable || (kind != pythonInert && (requireInert || kind != pythonPackage)) {
 			return false
 		}
 		requireInert = false
@@ -183,15 +176,18 @@ func (a *analysis) pythonModule(module string) pythonModule {
 	return origins[0].doc.py
 }
 
-func (a *analysis) pythonModuleByPath(filePath string) pythonModule {
-	if a.incomplete || a.missingPaths[filePath] {
-		return pythonUnknown
+func (a *analysis) lookupPythonModuleByPath(filePath string) (pythonModule, pathState) {
+	if a.incomplete {
+		return pythonUnknown, pathUnusable
 	}
-	d := a.byPath[filePath]
-	if d == nil || d.unit.malformed || a.writes[d.module] {
-		return pythonUnknown
+	d, state := a.lookupPath(filePath)
+	if state != pathUsable {
+		return pythonUnknown, state
 	}
-	return d.py
+	if d.py == pythonUnknown || a.writes[d.module] {
+		return pythonUnknown, pathUnusable
+	}
+	return d.py, pathUsable
 }
 
 func (v *moduleView) pythonModule(module string) pythonModule {
@@ -201,15 +197,15 @@ func (v *moduleView) pythonModule(module string) pythonModule {
 	return pythonUnknown
 }
 
-func (v *moduleView) pythonModuleByPath(filePath string) pythonModule {
-	if v.missingPaths[filePath] {
-		return pythonUnknown
+func (v *moduleView) lookupPythonModuleByPath(filePath string) (pythonModule, pathState) {
+	m, state := v.lookupPath(filePath)
+	if state != pathUsable {
+		return pythonUnknown, state
 	}
-	m := v.byPath[filePath]
-	if m == nil || m.recovered || v.writes[m.module] {
-		return pythonUnknown
+	if m.py == pythonUnknown || v.writes[m.module] {
+		return pythonUnknown, pathUnusable
 	}
-	return m.py
+	return m.py, pathUsable
 }
 
 // Look up the exported declaration separately from the proof that the
@@ -228,13 +224,13 @@ func (d *document) lookupChild(imp imported, i int, suffix string, deferred *pyt
 		*deferred = child
 		return nil, "import_binding"
 	}
-	if !child.eligible(d.module, d.analysis.pythonModule, d.analysis.pythonModuleByPath) {
+	if !child.eligible(d.module, d.analysis.pythonModule, d.analysis.lookupPythonModuleByPath) {
 		return nil, "unproven_submodule"
 	}
 	var origins []binding
 	var complete bool
 	if child.relativeBase != "" {
-		origins, complete = d.analysis.relativePythonOrigins(child.relativeBase, false)
+		origins, complete = d.analysis.pathOrigins(pythonModulePaths(child.relativeBase, false))
 	} else {
 		origins, complete = d.analysis.moduleOrigins("python", child.target.module)
 	}
