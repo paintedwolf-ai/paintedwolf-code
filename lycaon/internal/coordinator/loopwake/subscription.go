@@ -457,4 +457,6 @@ type HostWakeActionableInput struct {
 	Env             anchor.Envelope
 	// PostTurnDrain marks wakes released after a host prompt.
 	PostTurnDrain bool
+	// WorkflowRelease marks explicit workflow phase or resume wakes.
+	WorkflowRelease bool
 }
