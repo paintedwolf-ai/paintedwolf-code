@@ -59,9 +59,9 @@ func (d *procSubstTestDispatch) handle(ctx context.Context, req OperationRequest
 
 type testExecutorClosure struct{ err error }
 
-func (e testExecutorClosure) Error() string                   { return e.err.Error() }
-func (e testExecutorClosure) Unwrap() error                   { return e.err }
-func (e testExecutorClosure) ExpectedConsumerClosure() bool   { return true }
+func (e testExecutorClosure) Error() string                 { return e.err.Error() }
+func (e testExecutorClosure) Unwrap() error                 { return e.err }
+func (e testExecutorClosure) ExpectedConsumerClosure() bool { return true }
 
 func openFirstProcSubst(req OperationRequest) (io.ReadCloser, error) {
 	if len(req.Argv) < 2 {
@@ -219,6 +219,10 @@ func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 			t.Fatalf("unstarted = %q, want empty", unstartedTexts(t, source, got))
 		}
 	})
+}
+
+func TestProcessSubstitutionNestedCancelCause(t *testing.T) {
+	t.Parallel()
 
 	t.Run("nested consumer closure continues program", func(t *testing.T) {
 		t.Parallel()
@@ -334,6 +338,10 @@ func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 			t.Fatalf("unstarted = %q, want %q", got, want)
 		}
 	})
+}
+
+func TestProcessSubstitutionInPipelineConsumerClosure(t *testing.T) {
+	t.Parallel()
 
 	t.Run("inner stream in pipeline stage whose reader ends early", func(t *testing.T) {
 		t.Parallel()
