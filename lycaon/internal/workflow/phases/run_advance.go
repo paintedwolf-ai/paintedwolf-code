@@ -156,8 +156,9 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 		}
 		var enterErr error
-		if def, found := manifest.PhaseByID(next); found && !terminalSink {
-			m.Entries.Trigger(ctx, run, projectDir, def)
+		enteredDef, hasEnteredDef := manifest.PhaseByID(next)
+		if hasEnteredDef && !terminalSink {
+			m.Entries.Trigger(ctx, run, projectDir, enteredDef)
 			rc := &RunContext{
 				SessionID:       run.SessionID,
 				RunID:           run.ID,
@@ -169,10 +170,10 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			sameReenter := strings.TrimSpace(prevPhase) == strings.TrimSpace(next) && prevPhase != ""
 			if sameReenter {
 				if m.PhaseReenterHook != nil {
-					m.PhaseReenterHook(ctx, rc, def)
+					m.PhaseReenterHook(ctx, rc, enteredDef)
 				}
 			} else if m.PhaseEnterHook != nil {
-				enterErr = m.PhaseEnterHook(ctx, rc, def)
+				enterErr = m.PhaseEnterHook(ctx, rc, enteredDef)
 			}
 		}
 		if prevPhase != run.CurrentPhase {
@@ -187,7 +188,8 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		if enterErr != nil {
 			return &before, enterErr
 		}
-		if !runstate.InReconcileStep(ctx) && m.Settlement != nil {
+		if !runstate.InReconcileStep(ctx) && m.Settlement != nil &&
+			(terminalSink || (hasEnteredDef && NeedsPhaseEnterChildInvoke(enteredDef, vars))) {
 			reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
 			if err != nil {
 				return &before, err

@@ -242,6 +242,12 @@ func WithoutExpectedRevision(ctx context.Context) context.Context {
 	return context.WithValue(ctx, expectedRevisionContextKey{}, int64(0))
 }
 
+// WithoutCommandOperationID clears any caller-supplied command operation ID so
+// host-context follow-up commits derive their own per-revision operation IDs.
+func WithoutCommandOperationID(ctx context.Context) context.Context {
+	return context.WithValue(ctx, workflowCommandOperationKey{}, "")
+}
+
 type reconcileStepContextKey struct{}
 
 // WithReconcileStep marks a call that is already executing inside ReconcileRun.

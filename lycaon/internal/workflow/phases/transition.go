@@ -122,7 +122,16 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 		return nil, enterErr
 	}
 	if !runstate.InReconcileStep(ctx) && m.Settlement != nil {
-		return m.Settlement.ReconcileRun(ctx, run.ID)
+		enteredDef, hasEnteredDef := manifest.PhaseByID(next)
+		if terminalSink || (hasEnteredDef && NeedsPhaseEnterChildInvoke(enteredDef, vars)) {
+			reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
+			if err != nil {
+				return nil, err
+			}
+			if reconciled != nil {
+				run = reconciled
+			}
+		}
 	}
 	return m.convergeEnteredPhases(ctx, run, manifest)
 }

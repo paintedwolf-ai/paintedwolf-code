@@ -16,6 +16,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type diskBlueprintGetter struct {
+	dir string
+}
+
+func (g diskBlueprintGetter) Get(_ context.Context, _, path string) (*api.Blueprint, error) {
+	raw, err := os.ReadFile(filepath.Join(g.dir, filepath.FromSlash(path)))
+	if err != nil {
+		return nil, err
+	}
+	return &api.Blueprint{Path: path, Content: string(raw)}, nil
+}
+
 type mutatingBlueprintGetter struct {
 	workflowblueprintfiles.Getter
 	onGet func()
@@ -40,14 +52,14 @@ func newApprovalDigestFixture(t *testing.T) (*childBindingFixture, *api.Workflow
 		Name:     "Plan Digest Bind",
 		Phases:   []string{"approve", "done"},
 		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
-		Blueprint: &workflowdef.BlueprintSpec{
+		Blueprint: &workflowdef.BlueprintDef{
 			Path: ".paintedwolf/plans/digest-bind.md",
 		},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID:            "approve",
 				ActivityLabel: "Approve",
-				HumanApproval: &workflowdef.HumanApprovalSpec{},
+				HumanApproval: &workflowdef.HumanApprovalConfig{},
 				CompleteWhen:  "gates_satisfied",
 				Gates:         []string{"human_approval"},
 				Next:          "done",
@@ -60,13 +72,7 @@ func newApprovalDigestFixture(t *testing.T) (*childBindingFixture, *api.Workflow
 	testutil.FailErr(t, "mkdir plan dir", os.MkdirAll(filepath.Dir(planFile), 0o755))
 	testutil.FailErr(t, "write initial plan", os.WriteFile(planFile, []byte(conditionstest.PlanStub), 0o644))
 
-	f.mgr.Approvals.Getter = workflowblueprintfiles.FuncGetter(func(_ context.Context, _, path string) (*api.Blueprint, error) {
-		raw, err := os.ReadFile(filepath.Join(f.dir, filepath.FromSlash(path)))
-		if err != nil {
-			return nil, err
-		}
-		return &api.Blueprint{Path: path, Content: string(raw)}, nil
-	})
+	f.mgr.Approvals.Getter = diskBlueprintGetter{dir: f.dir}
 	f.mgr.Blueprints.Getter = f.mgr.Approvals.Getter
 
 	run, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
