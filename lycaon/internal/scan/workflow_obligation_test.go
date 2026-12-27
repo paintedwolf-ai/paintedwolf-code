@@ -28,6 +28,18 @@ func (s stubWorkflowScanLedger) FullPassesForWorkflowRun(context.Context, string
 	return append([]FullPass(nil), s.passes...), s.err
 }
 
+func (s stubWorkflowScanLedger) RequiredRootsForPass(_ context.Context, passID string) ([]RequiredRoot, bool, error) {
+	if s.err != nil {
+		return nil, false, s.err
+	}
+	for _, p := range s.passes {
+		if p.ID == passID && len(p.RequiredRoots) > 0 {
+			return append([]RequiredRoot(nil), p.RequiredRoots...), true, nil
+		}
+	}
+	return nil, false, nil
+}
+
 func (s stubWorkflowScanLedger) PassRecord(_ context.Context, passID string) (*PassRecord, error) {
 	if s.err != nil {
 		return nil, s.err

@@ -205,24 +205,29 @@ func (s *FindingStore) SaveBlobFindings(ctx context.Context, executionFingerprin
 	})
 }
 
-// IntroducedSince counts the findings a project's series introduced at or
-// after since with a level at or above minLevel.
-func (s *FindingStore) IntroducedSince(ctx context.Context, canonicalPath string, since time.Time, minLevel api.FindingLevel) (int, error) {
-	rows, err := s.tx.queries.ListScanFindingIntroductionsSince(ctx, db.ListScanFindingIntroductionsSinceParams{
-		CanonicalPath: canonicalPath, ObservedAt: timelayout.Format(since.UTC()),
-	})
-	if err != nil {
-		return 0, err
-	}
+// IntroducedSince counts the findings introduced across canonicalPaths at or
+// after since with a level at or above minLevel. An undecodable finding row
+// returns an error instead of being skipped.
+func (s *FindingStore) IntroducedSince(ctx context.Context, canonicalPaths []string, since time.Time, minLevel api.FindingLevel) (int, error) {
+	paths := uniqueNonEmptyPaths(canonicalPaths)
+	observedAt := timelayout.Format(since.UTC())
 	count := 0
-	for _, row := range rows {
-		var finding api.SecurityFinding
-		if err := json.Unmarshal([]byte(row.FindingJson), &finding); err != nil {
-			continue
+	for _, canonicalPath := range paths {
+		rows, err := s.tx.queries.ListScanFindingIntroductionsSince(ctx, db.ListScanFindingIntroductionsSinceParams{
+			CanonicalPath: canonicalPath, ObservedAt: observedAt,
+		})
+		if err != nil {
+			return 0, err
 		}
-		// Lower rank is more severe.
-		if api.FindingLevelRank(finding.Level) <= api.FindingLevelRank(minLevel) {
-			count++
+		for _, row := range rows {
+			var finding api.SecurityFinding
+			if err := json.Unmarshal([]byte(row.FindingJson), &finding); err != nil {
+				return 0, fmt.Errorf("decode introduced finding %s in %s: %w", row.Fingerprint, canonicalPath, err)
+			}
+			// Lower rank is more severe.
+			if api.FindingLevelRank(finding.Level) <= api.FindingLevelRank(minLevel) {
+				count++
+			}
 		}
 	}
 	return count, nil

@@ -22,6 +22,7 @@ type WorkflowRunScanLister interface {
 // per-root proofs its gate is checked against.
 type WorkflowPassReader interface {
 	FullPassesForWorkflowRun(ctx context.Context, workflowRunID string) ([]FullPass, error)
+	RequiredRootsForPass(ctx context.Context, passID string) ([]RequiredRoot, bool, error)
 	PassRecord(ctx context.Context, passID string) (*PassRecord, error)
 	ListPassRootProofs(ctx context.Context, passID string) ([]PassRootProof, error)
 	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
@@ -48,7 +49,7 @@ type WorkflowObligation struct {
 
 // FindingHistoryReader counts what a project's deltas introduced.
 type FindingHistoryReader interface {
-	IntroducedSince(ctx context.Context, canonicalPath string, since time.Time, minLevel api.FindingLevel) (int, error)
+	IntroducedSince(ctx context.Context, canonicalPaths []string, since time.Time, minLevel api.FindingLevel) (int, error)
 }
 
 type obligationParams struct {
@@ -167,7 +168,7 @@ func (o *WorkflowObligation) Status(ctx context.Context, workflowRunID, phase st
 		}
 	}
 	if parsed.Gate == obligationGateNoNew {
-		return o.noNewStatus(ctx, workflowRunID, out)
+		return o.noNewStatus(ctx, workflowRunID, parsed.Full, out)
 	}
 	return out, nil
 }
@@ -485,9 +486,56 @@ func WorkflowEvidenceDigest(ledger WorkflowRunScanLister) func(ctx context.Conte
 	}
 }
 
+// runFolders returns the canonical folders this workflow run answers for.
+// Full runs use the frozen folders of their newest pass (RequiredRootsForPass);
+// non-full runs ask the project's scanned folders (ProjectRoots), the same set
+// automatic delta scans cover.
+func (o *WorkflowObligation) runFolders(ctx context.Context, workflowRunID string, run *api.WorkflowRun, full bool) ([]string, error) {
+	if full && o.Passes != nil {
+		passes, err := o.Passes.FullPassesForWorkflowRun(ctx, strings.TrimSpace(workflowRunID))
+		if err != nil {
+			return nil, err
+		}
+		if len(passes) > 0 {
+			frozen, hasFrozen, err := o.Passes.RequiredRootsForPass(ctx, passes[0].ID)
+			if err != nil {
+				return nil, err
+			}
+			if hasFrozen {
+				paths := make([]string, 0, len(frozen))
+				for _, root := range frozen {
+					paths = append(paths, root.CanonicalPath)
+				}
+				return uniqueNonEmptyPaths(paths), nil
+			}
+			if canonical := strings.TrimSpace(passes[0].CanonicalPath); canonical != "" {
+				return []string{canonical}, nil
+			}
+		}
+	}
+	if o.ProjectRoots != nil && strings.TrimSpace(run.ProjectID) != "" {
+		raw, err := o.ProjectRoots(ctx, run.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		return canonicalUniquePaths(raw)
+	}
+	if o.Projects == nil {
+		return nil, nil
+	}
+	projectDir, err := o.Projects(ctx, run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(projectDir) == "" {
+		return nil, nil
+	}
+	return canonicalUniquePaths([]string{projectDir})
+}
+
 // noNewStatus checks findings introduced since the workflow run began.
-func (o *WorkflowObligation) noNewStatus(ctx context.Context, workflowRunID string, out api.WorkflowRunObligation) (api.WorkflowRunObligation, error) {
-	if o.Runs == nil || o.Projects == nil || o.History == nil {
+func (o *WorkflowObligation) noNewStatus(ctx context.Context, workflowRunID string, full bool, out api.WorkflowRunObligation) (api.WorkflowRunObligation, error) {
+	if o.Runs == nil || o.History == nil {
 		out.Status = api.ObligationStatusEmpty
 		return out, nil
 	}
@@ -499,19 +547,20 @@ func (o *WorkflowObligation) noNewStatus(ctx context.Context, workflowRunID stri
 		out.Status = api.ObligationStatusEmpty
 		return out, nil
 	}
-	projectDir, err := o.Projects(ctx, run.ProjectID)
+	folders, err := o.runFolders(ctx, workflowRunID, run, full)
+	if errors.Is(err, ErrCorruptPassRoots) {
+		out.Status = api.ObligationStatusFailed
+		out.Error = err.Error()
+		return out, nil
+	}
 	if err != nil {
 		return out, err
 	}
-	if strings.TrimSpace(projectDir) == "" {
+	if len(folders) == 0 {
 		out.Status = api.ObligationStatusEmpty
 		return out, nil
 	}
-	canonical, err := CanonicalPath(projectDir)
-	if err != nil {
-		return out, err
-	}
-	introduced, err := o.History.IntroducedSince(ctx, canonical, run.CreatedAt, api.FindingLevelHigh)
+	introduced, err := o.History.IntroducedSince(ctx, folders, run.CreatedAt, api.FindingLevelHigh)
 	if err != nil {
 		return out, err
 	}
