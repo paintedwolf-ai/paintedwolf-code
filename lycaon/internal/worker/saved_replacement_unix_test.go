@@ -85,6 +85,13 @@ func TestSavedFolderReplacement(t *testing.T) {
 							write(filepath.Join(path, "child"), "worker")
 						}
 						testutil.FailErr(t, "mode", os.Chmod(path, mode))
+						if mode == 0500 {
+							t.Cleanup(func() {
+								if info, err := os.Lstat(path); err == nil && info.IsDir() {
+									_ = os.Chmod(path, 0700)
+								}
+							})
+						}
 					})
 					switch scenario {
 					case "new":
