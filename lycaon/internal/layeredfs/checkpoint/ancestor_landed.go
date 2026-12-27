@@ -296,7 +296,7 @@ func targetMatchesExactBase(cur TargetObservation, base layeredfs.BaseCapture) b
 	if (base.Kind == layeredfs.EntryRegular || base.Kind == layeredfs.EntryDirectory) && base.Mode != 0 && cur.Mode.Perm() != base.Mode.Perm() {
 		return false
 	}
-	if len(base.Xattrs) > 0 && !sameAttributes(cur.Xattrs, base.Xattrs) {
+	if !sameAttributes(cur.Xattrs, base.Xattrs) {
 		return false
 	}
 	return true

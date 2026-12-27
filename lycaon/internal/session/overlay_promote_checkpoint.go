@@ -24,8 +24,11 @@ func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, 
 	}
 	sourceID := bound.SourceCheckpointID()
 	_, _, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, sourceID)
-	if err != nil || !ok {
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return checkpoint.ErrStalePreviewCheckpointChanged
 	}
 	// A worker has one durable promotion completion. Refresh review before applying
 	// a superseded checkpoint rather than marking newer, unreviewed work merged.
@@ -138,7 +141,7 @@ func CheckpointResolutions(task *api.WorkerTask, manifest checkpoint.Manifest, r
 // ApplyTaskCheckpoint joins a validated checkpoint preview and its Git ref effects to the
 // promotion transaction. It computes no preview itself and verifies freshness and target
 // observations before writing.
-func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task *api.WorkerTask, roots []projectroot.RootRef, preview *checkpoint.PromotionPreview) error {
+func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task *api.WorkerTask, roots []projectroot.RootRef, preview *checkpoint.PromotionPreview, coordinator *recovery.Coordinator) error {
 	if preview == nil || task == nil || preview.SourceCheckpointID() == "" {
 		return errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, txn.Rollback(context.WithoutCancel(ctx)))
 	}
@@ -153,8 +156,12 @@ func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task 
 	if err := RevalidateTaskCheckpointPreview(ctx, task, roots, preview); err != nil {
 		return errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
 	}
-	landingsDir := filepath.Join(filepath.Dir(store.RootDir()), "landings")
-	landed, err := recovery.CheckpointLanded(store, landingsDir, sourceID)
+	var landed bool
+	if coordinator != nil {
+		landed, err = coordinator.CheckpointLanded(sourceID)
+	} else {
+		landed, err = recovery.CheckpointLanded(store, "", sourceID)
+	}
 	if err != nil {
 		return errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
 	}

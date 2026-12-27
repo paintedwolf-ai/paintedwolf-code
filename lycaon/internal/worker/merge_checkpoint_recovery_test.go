@@ -272,7 +272,7 @@ func checkInterruptedLanding(t *testing.T, stacked bool) {
 	}
 	tx, err := beginPromoteTransaction(t.TempDir(), task.ID, nil)
 	testutil.FailErr(t, "begin separate application", err)
-	if err := session.ApplyTaskCheckpoint(ctx, tx.txn, task, svc.taskRootRefs(ctx, task), &checkpoint.PromotionPreview{CheckpointID: manifest.CheckpointID}); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
+	if err := session.ApplyTaskCheckpoint(ctx, tx.txn, task, svc.taskRootRefs(ctx, task), &checkpoint.PromotionPreview{CheckpointID: manifest.CheckpointID}, nil); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
 		t.Fatalf("applying a missing selection returned %v", err)
 	}
 	testutil.FailErr(t, "close separate application", tx.txn.Rollback(ctx))
@@ -432,4 +432,48 @@ func TestStackedReviewShownThenLandedAndParentEditInvalidates(t *testing.T) {
 	}
 	assertFileHolds(t, filepath.Join(f.source, "child.go"), "package main\nvar c = 2\n")
 	assertFileHolds(t, filepath.Join(f.source, "parent.go"), "package main\nvar p = 99\n")
+}
+
+func TestEmptyCheckpointPromoteReusesBoundPreview(t *testing.T) {
+	for _, stacked := range []bool{false, true} {
+		name := "plain"
+		if stacked {
+			name = "stacked"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			selector := fixtureMountedSelector()
+			f := layeredWorkerAt(t, selector, t.TempDir(), workspace.Filesystem{})
+			testutil.FailErr(t, "seed parent file", os.WriteFile(filepath.Join(f.source, "parent.go"), []byte("package main\nvar p = 1\n"), 0o644))
+			svc := newMergeServiceForFixture(t, f)
+
+			var task *api.WorkerTask
+			if stacked {
+				parent := f.claim(t)
+				parent = f.completeWithChange(t, parent, func() {
+					writeThroughClaimedView(t, selector, parent, "parent.go", "package main\nvar p = 2\n")
+				})
+				parentRes, err := svc.PromoteOverlay(ctx, "", parent.ID, api.PromoteOverlayInput{})
+				testutil.FailErr(t, "land parent", err)
+				if parentRes.Status != api.WorkerMergeStatusMerged {
+					t.Fatalf("parent status = %v", parentRes.Status)
+				}
+				task = f.claimChild(t, parent.ID)
+			} else {
+				task = f.claim(t)
+			}
+			task = f.completeWithChange(t, task, func() {})
+
+			res, err := svc.PromoteOverlay(ctx, "", task.ID, api.PromoteOverlayInput{})
+			testutil.FailErr(t, "promote empty checkpoint", err)
+			if res.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("status = %v, want merged", res.Status)
+			}
+			wantParent := "package main\nvar p = 1\n"
+			if stacked {
+				wantParent = "package main\nvar p = 2\n"
+			}
+			assertFileHolds(t, filepath.Join(f.source, "parent.go"), wantParent)
+		})
+	}
 }
