@@ -75,6 +75,12 @@ func (l *Nudges) ResumeWorkflow(ctx context.Context, sessionID string, inform an
 	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{wake: anchor.PhaseAdvanced, inform: inform}, true)
 }
 
+// WakeWorkflowPhase wakes the coordinator for a newly entered workflow phase
+// with its typed phase-entry envelope and workflow-release semantics.
+func (l *Nudges) WakeWorkflowPhase(ctx context.Context, sessionID string, env anchor.Envelope) {
+	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{wake: anchor.PhaseAdvanced, env: env}, true)
+}
+
 // RunWatchWake records a watch's existing admission path without queuing a second turn.
 func (l *Nudges) RunWatchWake(ctx context.Context, sessionID, source string, dispatch func(context.Context) error) error {
 	if l == nil {
