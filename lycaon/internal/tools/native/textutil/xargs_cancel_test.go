@@ -102,6 +102,10 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 				if inv.stoppedBatch == nil || inv.stoppedBatch.StopCode != policycode.WritePathDenied {
 					t.Fatalf("independent refusal lost: %+v", inv.stoppedBatch)
 				}
+			} else if parallel == 1 {
+				if inv.stoppedBatch == nil || inv.stoppedBatch.Terminal != toolcontract.ProducerFailed || !inv.stoppedBatch.StopCode.IsZero() {
+					t.Fatalf("serial writer lost its pipe error: %+v", inv.stoppedBatch)
+				}
 			} else if inv.stoppedBatch != nil {
 				t.Fatalf("cleanup changed the pipeline result: %+v", inv.stoppedBatch)
 			}
