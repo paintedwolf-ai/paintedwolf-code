@@ -141,7 +141,7 @@ func TestDiscoverFilesFromRootUnlistableParentFolderReportsIncomplete(t *testing
 	testutil.FailErr(t, "chmod sub 0111", os.Chmod(subAbs, 0o111))
 	t.Cleanup(func() { _ = os.Chmod(subAbs, 0o700) })
 
-	mgr := NewManager(Host{})
+	mgr := newTestManager(t)
 	ext := &testVersionedExtractor{version: "v1"}
 	res, err := mgr.Enumerate(context.Background(), "p1|r1", Query{
 		ProjectID:     "p1",
