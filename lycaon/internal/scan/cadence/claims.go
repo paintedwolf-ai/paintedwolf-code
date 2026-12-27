@@ -105,6 +105,56 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 			}
 		}
 	}
+	claimed, claimedScanners, reservedScanners, err := b.claimOwedPassesLocked(ctx, now, owedPasses, byScanner, freeByScanner, owedByScanner)
+	if err != nil {
+		return claimed, err
+	}
+	for id, row := range byScanner {
+		if claimedScanners[id] || row.DispatchToken != "" {
+			continue
+		}
+		if queue := owedByScanner[id]; len(queue) > 0 && row.DesiredPassID != queue[0].ID {
+			row.DesiredPassID = queue[0].ID
+			row.DesiredPaths = nil
+			row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, queue[0].Trigger)
+			planner.arm(row, now, 0)
+			row.UpdatedAt = now
+			if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+				return claimed, err
+			}
+		}
+	}
+	for _, row := range deltaCandidates {
+		if claimedScanners[row.ScannerID] || reservedScanners[row.ScannerID] || row.DesiredPassID != "" {
+			continue
+		}
+		row.DispatchToken = uuid.NewString()
+		row.ClaimHeartbeatAt = now
+		row.DispatchPassID = ""
+		row.DispatchPaths = append([]string(nil), row.DesiredPaths...)
+		row.DispatchTrigger = row.DesiredTrigger
+		row.DesiredPassID = ""
+		row.DesiredPaths = nil
+		row.DesiredTrigger = ""
+		row.DirtySinceAt = time.Time{}
+		row.DueAt = time.Time{}
+		row.MaxDueAt = time.Time{}
+		row.UpdatedAt = now
+		if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+			return claimed, err
+		}
+		claimed = append(claimed, *row)
+	}
+	return claimed, nil
+}
+
+func (b claimBook) claimOwedPassesLocked(
+	ctx context.Context,
+	now time.Time,
+	owedPasses []scanbase.OwedFullPass,
+	byScanner, freeByScanner map[string]*scanbase.SeriesRow,
+	owedByScanner map[string][]scanbase.OwedFullPass,
+) ([]scanbase.SeriesRow, map[string]bool, map[string]bool, error) {
 	claimed := make([]scanbase.SeriesRow, 0, len(freeByScanner))
 	claimedScanners := make(map[string]bool)
 	reservedScanners := make(map[string]bool)
@@ -151,49 +201,13 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 			row.MaxDueAt = time.Time{}
 			row.UpdatedAt = now
 			if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
-				return claimed, err
+				return claimed, claimedScanners, reservedScanners, err
 			}
 			claimed = append(claimed, *row)
 			claimedScanners[row.ScannerID] = true
 		}
 	}
-	for id, row := range byScanner {
-		if claimedScanners[id] || row.DispatchToken != "" {
-			continue
-		}
-		if queue := owedByScanner[id]; len(queue) > 0 && row.DesiredPassID != queue[0].ID {
-			row.DesiredPassID = queue[0].ID
-			row.DesiredPaths = nil
-			row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, queue[0].Trigger)
-			planner.arm(row, now, 0)
-			row.UpdatedAt = now
-			if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
-				return claimed, err
-			}
-		}
-	}
-	for _, row := range deltaCandidates {
-		if claimedScanners[row.ScannerID] || reservedScanners[row.ScannerID] || row.DesiredPassID != "" {
-			continue
-		}
-		row.DispatchToken = uuid.NewString()
-		row.ClaimHeartbeatAt = now
-		row.DispatchPassID = ""
-		row.DispatchPaths = append([]string(nil), row.DesiredPaths...)
-		row.DispatchTrigger = row.DesiredTrigger
-		row.DesiredPassID = ""
-		row.DesiredPaths = nil
-		row.DesiredTrigger = ""
-		row.DirtySinceAt = time.Time{}
-		row.DueAt = time.Time{}
-		row.MaxDueAt = time.Time{}
-		row.UpdatedAt = now
-		if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
-			return claimed, err
-		}
-		claimed = append(claimed, *row)
-	}
-	return claimed, nil
+	return claimed, claimedScanners, reservedScanners, nil
 }
 
 func nextOwedPass(queue []scanbase.OwedFullPass, currentID string) (scanbase.OwedFullPass, bool) {
