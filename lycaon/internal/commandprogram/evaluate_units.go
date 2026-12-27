@@ -200,6 +200,10 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 	})
 	if started.Accepted {
 		f.starts.handOver(statementPlace{f.parent.SourceUnitID, s.Span})
+		run.record.JobHandle = started.Handle
+		f.e.mu.Lock()
+		f.e.jobs = append(f.e.jobs, started.Handle)
+		f.e.mu.Unlock()
 	}
 	if err != nil {
 		if !started.Accepted {
@@ -209,11 +213,7 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 		}
 		return f.settle(ctx, run, ownerResult(err), err)
 	}
-	run.record.JobHandle = started.Handle
 	f.state.lastJob, f.state.hasJob = started.ID, true
-	f.e.mu.Lock()
-	f.e.jobs = append(f.e.jobs, started.Handle)
-	f.e.mu.Unlock()
 	return f.settle(ctx, run, ordinaryResult(0), nil)
 }
 
