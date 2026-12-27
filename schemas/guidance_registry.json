@@ -3530,7 +3530,7 @@
     "TOOL_OWNER_FAILED": {
       "category": "recoverable",
       "emit": "guard:tool_owner",
-      "summary": "The operation failed."
+      "summary": "{% if paintedwolf.command_exit_recorded %}The command ended with status {{ paintedwolf.command_exit_status }}. Its result could not be recorded. No further command was started.{% else %}The operation failed.{% endif %}"
     },
     "TOOL_OWNER_INTERRUPTED": {
       "category": "recoverable",
