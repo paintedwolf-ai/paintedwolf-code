@@ -292,25 +292,25 @@ func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req sc
 			allTagged = append(allTagged, ScanPackFinding{SecurityFinding: f, RootID: folder.RootID})
 		}
 	}
-	if len(allTagged) > 0 {
-		start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(allTagged))
-		if err != nil {
-			return nil, err
-		}
-		page := allTagged[start:end]
+	start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(allTagged))
+	if err != nil {
+		return nil, err
+	}
+	if len(allTagged) == 0 {
 		return &ScanPackQueryResponse{
 			ScanID:     packID,
-			Findings:   page,
-			Guidance:   guidanceForTaggedFindings(folders, page),
-			TotalMatch: len(allTagged),
-			Truncated:  truncated,
-			NextCursor: nextCursor,
+			Guidance:   []ScanPackGuidance{},
+			TotalMatch: 0,
 		}, nil
 	}
+	page := allTagged[start:end]
 	return &ScanPackQueryResponse{
 		ScanID:     packID,
-		Guidance:   []ScanPackGuidance{},
-		TotalMatch: 0,
+		Findings:   page,
+		Guidance:   guidanceForTaggedFindings(folders, page),
+		TotalMatch: len(allTagged),
+		Truncated:  truncated,
+		NextCursor: nextCursor,
 	}, nil
 }
 
