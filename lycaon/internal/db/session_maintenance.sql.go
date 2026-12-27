@@ -38,24 +38,39 @@ func (q *Queries) ListExistingSessionIDs(ctx context.Context, idsJson string) ([
 	return items, nil
 }
 
-const listSessionWorkAreaNames = `-- name: ListSessionWorkAreaNames :many
-SELECT scratch_name AS name FROM sessions WHERE scratch_name != ''
-UNION ALL SELECT id FROM sessions
+const listSessionWorkAreas = `-- name: ListSessionWorkAreas :many
+SELECT s.id, s.scratch_name, s.root_session_id, CAST(COALESCE(a.mode, '') AS TEXT) AS effective_mode
+FROM sessions s
+LEFT JOIN session_mode_authority a ON a.session_id = s.id
+WHERE s.root_session_id = ?1 OR CAST(?1 AS TEXT) = ''
+ORDER BY s.id
 `
 
-func (q *Queries) ListSessionWorkAreaNames(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionWorkAreaNames)
+type ListSessionWorkAreasRow struct {
+	ID            string `json:"id"`
+	ScratchName   string `json:"scratch_name"`
+	RootSessionID string `json:"root_session_id"`
+	EffectiveMode string `json:"effective_mode"`
+}
+
+func (q *Queries) ListSessionWorkAreas(ctx context.Context, rootID string) ([]ListSessionWorkAreasRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionWorkAreas, rootID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListSessionWorkAreasRow
 	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
+		var i ListSessionWorkAreasRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ScratchName,
+			&i.RootSessionID,
+			&i.EffectiveMode,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, name)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

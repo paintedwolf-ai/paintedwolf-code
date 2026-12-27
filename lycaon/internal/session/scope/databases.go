@@ -172,6 +172,11 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 			return fmt.Sprintf("%q/%q", now.ID, path), info != nil, readonly, unread
 		}, nil
 	})
+	release, err := m.databases.HoldDatabase(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {
 		return nil, err
 	}

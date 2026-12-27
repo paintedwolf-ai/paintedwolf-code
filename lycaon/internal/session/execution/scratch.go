@@ -2,7 +2,6 @@ package execution
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -40,33 +39,13 @@ func (m *Lifetime) SessionDirectories(ctx context.Context, sess *api.Session) (s
 	return dirs, nil
 }
 
-// ReclaimScratch clears every idle session's scratch. A session with a turn in
-// flight or a live process keeps its folder: both can still be writing to it.
+// ReclaimScratch keeps the entire chat while a member has a turn or live process.
 func (m *Lifetime) ReclaimScratch(ctx context.Context) error {
 	if m == nil || m.scratch == nil {
 		return nil
 	}
-	var lookupErrors []error
-	_, err := m.scratch.Reclaim(ctx, func(name string) (func(), bool) {
-		id, found, err := m.scratch.SessionFor(ctx, name)
-		if errors.Is(err, scratch.ErrMigrationPending) {
-			return nil, false
-		}
-		if err != nil {
-			lookupErrors = append(lookupErrors, err)
-			return nil, false
-		}
-		if found {
-			return m.holdIdleScratch(id)
-		}
-		legacy, err := m.scratch.IsLegacySessionName(ctx, name)
-		if err != nil {
-			lookupErrors = append(lookupErrors, err)
-			return nil, false
-		}
-		return func() {}, !legacy
-	})
-	return errors.Join(append(lookupErrors, err)...)
+	_, err := m.scratch.Reclaim(ctx, m.holdIdleScratch)
+	return err
 }
 
 // holdIdleScratch claims a session's turn lock so no turn starts while its

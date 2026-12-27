@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/keylock"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
@@ -23,6 +24,7 @@ var ErrInvalidSessionID = errors.New("invalid session id")
 // under one engine state root.
 type Folders struct {
 	stateRoot       string
+	databaseAccess  keylock.Group
 	releaseDatabase func(string) (func(bool) error, error)
 	names           Names
 	pending         map[string]error

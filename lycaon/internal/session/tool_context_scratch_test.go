@@ -251,22 +251,24 @@ func TestReclaimScratchKeepsChatsWithATurnInFlight(t *testing.T) {
 	testutil.FailErr(t, "prepare legacy worker scratch", err)
 	testutil.FailErr(t, "write legacy worker scratch", os.WriteFile(filepath.Join(legacy.Scratch, "draft.md"), []byte("x"), 0600))
 	testutil.FailErr(t, "migrate worker scratch", f.folders.MigrateLegacy(t.Context()))
-	worker := f.saveChatScratch(t, f.worker)
+	worker := f.toolContext(t, f.worker).Host.SessionScratchDir
 
 	turn := f.mgr.Runner.Execution.Prompt.Acquire(f.worker.ID)
 	turn.Lock()
 	err = f.mgr.Runner.Execution.ReclaimScratch(t.Context())
 	turn.Unlock()
 	testutil.FailErr(t, "reclaim scratch", err)
-	root.checkRemoved(t)
+	root.checkKept(t)
 	other.checkRemoved(t)
-	worker.checkKept(t)
-	if _, err := os.Stat(filepath.Join(worker.scratch, "draft.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(worker, "draft.md")); err != nil {
 		t.Fatalf("scratch of a session mid-turn was removed: %v", err)
 	}
 
 	testutil.FailErr(t, "reclaim after turn", f.mgr.Runner.Execution.ReclaimScratch(t.Context()))
-	worker.checkRemoved(t)
+	root.checkRemoved(t)
+	if _, err := os.Stat(worker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worker scratch after the turn: %v", err)
+	}
 }
 
 func userTurnMessage(role api.MessageRole, visibility api.MessageVisibility) api.Message {
