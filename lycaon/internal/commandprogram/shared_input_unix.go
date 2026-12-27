@@ -1,0 +1,146 @@
+//go:build unix
+
+package commandprogram
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"sync"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+// readOSFileContext reads from f without blocking uninterruptibly on a pipe
+// whose open file description was switched to blocking mode by os/exec.
+// It checks readability via poll(2) before calling syscall.Read so a canceled
+// ctx interrupts a waiting read without closing f or consuming any bytes.
+func readOSFileContext(ctx, scopeCtx context.Context, f *os.File, b []byte) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(b) == 0 {
+		return 0, nil
+	}
+	raw, err := f.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	var readErr error
+	ctrlErr := raw.Control(func(fd uintptr) {
+		n, readErr = pollAndReadFD(ctx, scopeCtx, int(fd), b)
+	})
+	if ctrlErr != nil {
+		return 0, ctrlErr
+	}
+	return n, readErr
+}
+
+func pollAndReadFD(ctx, scopeCtx context.Context, fd int, b []byte) (int, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if scopeCtx != nil && scopeCtx.Err() != nil {
+			return 0, io.EOF
+		}
+		// Fast path: if bytes or EOF are already buffered, read immediately
+		// without allocating a wakeup pipe.
+		ready := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		count, err := unix.Poll(ready, 0)
+		if err != nil {
+			if errors.Is(err, syscall.EINTR) {
+				continue
+			}
+			return 0, err
+		}
+		if count == 0 {
+			if err := waitFDReadable(ctx, scopeCtx, fd); err != nil {
+				return 0, err
+			}
+		}
+		n, rerr := syscall.Read(fd, b)
+		if rerr != nil {
+			if errors.Is(rerr, syscall.EINTR) || errors.Is(rerr, syscall.EAGAIN) {
+				continue
+			}
+			return n, rerr
+		}
+		if n == 0 {
+			return 0, io.EOF
+		}
+		return n, nil
+	}
+}
+
+func waitFDReadable(ctx, scopeCtx context.Context, fd int) error {
+	wakeR, wakeW, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = wakeR.Close()
+		_ = wakeW.Close()
+	}()
+	var wakeOnce sync.Once
+	wake := func() {
+		wakeOnce.Do(func() {
+			_, _ = wakeW.Write([]byte{0})
+		})
+	}
+	if ctx.Done() != nil {
+		stop := context.AfterFunc(ctx, wake)
+		defer stop()
+	}
+	if scopeCtx != nil && scopeCtx.Done() != nil {
+		stop := context.AfterFunc(scopeCtx, wake)
+		defer stop()
+	}
+	wakeRaw, err := wakeR.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var waitErr error
+	ctrlErr := wakeRaw.Control(func(wakeFD uintptr) {
+		fds := []unix.PollFd{
+			{Fd: int32(fd), Events: unix.POLLIN},
+			{Fd: int32(wakeFD), Events: unix.POLLIN},
+		}
+		for {
+			if err := ctx.Err(); err != nil {
+				waitErr = err
+				return
+			}
+			if scopeCtx != nil && scopeCtx.Err() != nil {
+				waitErr = io.EOF
+				return
+			}
+			_, perr := unix.Poll(fds, -1)
+			if perr != nil {
+				if errors.Is(perr, syscall.EINTR) {
+					continue
+				}
+				waitErr = perr
+				return
+			}
+			if fds[1].Revents != 0 {
+				if err := ctx.Err(); err != nil {
+					waitErr = err
+					return
+				}
+				waitErr = io.EOF
+				return
+			}
+			if fds[0].Revents != 0 {
+				return
+			}
+		}
+	})
+	if ctrlErr != nil {
+		return ctrlErr
+	}
+	return waitErr
+}
