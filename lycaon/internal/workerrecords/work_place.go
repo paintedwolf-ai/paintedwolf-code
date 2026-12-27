@@ -45,8 +45,6 @@ func JobWorkPlace(in JobWorkPlaceInput) WorkPlace {
 	}
 	if in.Task.EffectiveScope().IsWrite() ||
 		in.Task.IsolatedWorkspace ||
-		strings.TrimSpace(in.Task.WorkspaceRoot) != "" ||
-		strings.TrimSpace(in.Task.WorkspaceOverlayPath) != "" ||
 		(in.Preparation != nil && strings.TrimSpace(in.Preparation.PreparationRef) != "") {
 		return WorkPlace{Kind: api.WorkerWorkspaceKindOwnFolder}
 	}
