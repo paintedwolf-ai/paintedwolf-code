@@ -25,9 +25,6 @@ func (e *ReviewAssignmentActiveError) Error() string {
 
 // InsertTask inserts a worker job row.
 func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask) error {
-	if !task.EffectiveScope().Mode.Valid() {
-		return workerrecords.ErrInvalidScope
-	}
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}
@@ -37,6 +34,9 @@ func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask) error {
 }
 
 func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) error {
+	if !task.EffectiveScope().Mode.Valid() {
+		return workerrecords.ErrInvalidScope
+	}
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}

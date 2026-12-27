@@ -2667,20 +2667,24 @@ func (q *Queries) WorkerJobHasParentSession(ctx context.Context, jobID string) (
 }
 
 const workerPrerequisiteStates = `-- name: WorkerPrerequisiteStates :many
-SELECT dependency.prerequisite_id AS id, upstream.status, upstream.scope_json, upstream.result_json, upstream.merge_status
+SELECT dependency.prerequisite_id AS id, upstream.status, upstream.scope_json, upstream.result_json, upstream.merge_status,
+       upstream.id AS current_job_id, COALESCE(current_round.review_subject_json, '') AS review_subject_json
 FROM worker_prerequisites dependency
 JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
     JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
     WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+LEFT JOIN worker_rounds current_round ON current_round.job_id = upstream.id
 WHERE dependency.worker_job_id = ? ORDER BY dependency.prerequisite_id
 `
 
 type WorkerPrerequisiteStatesRow struct {
-	ID          string         `json:"id"`
-	Status      string         `json:"status"`
-	ScopeJson   sql.NullString `json:"scope_json"`
-	ResultJson  sql.NullString `json:"result_json"`
-	MergeStatus sql.NullString `json:"merge_status"`
+	ID                string         `json:"id"`
+	Status            string         `json:"status"`
+	ScopeJson         sql.NullString `json:"scope_json"`
+	ResultJson        sql.NullString `json:"result_json"`
+	MergeStatus       sql.NullString `json:"merge_status"`
+	CurrentJobID      string         `json:"current_job_id"`
+	ReviewSubjectJson string         `json:"review_subject_json"`
 }
 
 func (q *Queries) WorkerPrerequisiteStates(ctx context.Context, workerJobID string) ([]WorkerPrerequisiteStatesRow, error) {
@@ -2698,6 +2702,8 @@ func (q *Queries) WorkerPrerequisiteStates(ctx context.Context, workerJobID stri
 			&i.ScopeJson,
 			&i.ResultJson,
 			&i.MergeStatus,
+			&i.CurrentJobID,
+			&i.ReviewSubjectJson,
 		); err != nil {
 			return nil, err
 		}
