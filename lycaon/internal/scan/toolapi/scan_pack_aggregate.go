@@ -1,0 +1,226 @@
+package toolapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
+)
+
+type ScanPackFinding struct {
+	api.SecurityFinding
+	RootID string `json:"root_id,omitempty"`
+}
+
+func (f ScanPackFinding) MarshalJSON() ([]byte, error) {
+	raw, err := f.SecurityFinding.MarshalJSON()
+	if err != nil || f.RootID == "" {
+		return raw, err
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	rootRaw, err := literaljson.Marshal(f.RootID)
+	if err != nil {
+		return nil, err
+	}
+	obj["root_id"] = rootRaw
+	return literaljson.Marshal(obj)
+}
+
+func (f *ScanPackFinding) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, &f.SecurityFinding); err != nil {
+		return err
+	}
+	var extra struct {
+		RootID string `json:"root_id"`
+	}
+	if err := json.Unmarshal(data, &extra); err != nil {
+		return err
+	}
+	f.RootID = extra.RootID
+	return nil
+}
+
+func rootNameForRequiredRoot(root scanbase.RequiredRoot) string {
+	if name := strings.TrimSpace(root.RootID); name != "" {
+		return name
+	}
+	return strings.TrimSpace(root.CanonicalPath)
+}
+
+func passRootIDMap(roots []scanbase.RequiredRoot) map[string]string {
+	out := make(map[string]string, len(roots))
+	for _, root := range roots {
+		if path := strings.TrimSpace(root.CanonicalPath); path != "" {
+			out[path] = rootNameForRequiredRoot(root)
+		}
+	}
+	return out
+}
+
+func rootIDForPath(rootIDs map[string]string, canonicalPath string) string {
+	path := strings.TrimSpace(canonicalPath)
+	if id := strings.TrimSpace(rootIDs[path]); id != "" {
+		return id
+	}
+	return path
+}
+
+func resolvePackRootIDs(ctx context.Context, passes *scanbase.FullPassStore, records []*api.CodeScan) map[string]string {
+	rootIDs := make(map[string]string, len(records))
+	if passes == nil {
+		return rootIDs
+	}
+	checkedPass := make(map[string]bool)
+	loadPass := func(passID string) {
+		passID = strings.TrimSpace(passID)
+		if passID == "" || checkedPass[passID] {
+			return
+		}
+		checkedPass[passID] = true
+		roots, ok, err := passes.RequiredRootsForPass(ctx, passID)
+		if err != nil || !ok {
+			return
+		}
+		for _, r := range roots {
+			if path := strings.TrimSpace(r.CanonicalPath); path != "" {
+				if _, exists := rootIDs[path]; !exists {
+					rootIDs[path] = rootNameForRequiredRoot(r)
+				}
+			}
+		}
+	}
+	for _, rec := range records {
+		if rec == nil {
+			continue
+		}
+		if _, exists := rootIDs[strings.TrimSpace(rec.CanonicalPath)]; exists {
+			continue
+		}
+		if rec.AssessmentID != "" {
+			loadPass(rec.AssessmentID)
+		}
+		if _, exists := rootIDs[strings.TrimSpace(rec.CanonicalPath)]; exists {
+			continue
+		}
+		if ids, err := passes.PassIDsForScan(ctx, rec.ID); err == nil {
+			for _, id := range ids {
+				loadPass(id)
+			}
+		}
+	}
+	return rootIDs
+}
+
+type folderMergedFindings struct {
+	RootID   string
+	Findings []api.SecurityFinding
+}
+
+// aggregateScanPackByRoot merges findings per folder. Within each folder every
+// scan must share one source snapshot and path scope; findings from different
+// folders are never merged together.
+func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, records []*api.CodeScan, rootIDs map[string]string) ([]folderMergedFindings, []api.ScanGuidanceSummary, error) {
+	if store == nil || len(records) == 0 {
+		return nil, nil, nil
+	}
+	var order []string
+	grouped := make(map[string][]*api.CodeScan)
+	for _, record := range records {
+		if record == nil || record.Status != api.CodeScanStatusComplete {
+			return nil, nil, fmt.Errorf("scan pack contains an incomplete scan")
+		}
+		path := strings.TrimSpace(record.CanonicalPath)
+		if _, seen := grouped[path]; !seen {
+			order = append(order, path)
+		}
+		grouped[path] = append(grouped[path], record)
+	}
+	out := make([]folderMergedFindings, 0, len(order))
+	var guidance []api.ScanGuidanceSummary
+	for _, path := range order {
+		group := grouped[path]
+		snapshotID := group[0].SourceSnapshotID
+		basePaths, err := store.LoadPaths(ctx, group[0].ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		baseScope := scanPathsIdentity(basePaths)
+		var folderFindings []api.SecurityFinding
+		var folderGuidance []api.ScanGuidanceSummary
+		for _, record := range group {
+			paths, err := store.LoadPaths(ctx, record.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if record.SourceSnapshotID != snapshotID || scanPathsIdentity(paths) != baseScope {
+				return nil, nil, fmt.Errorf("scan pack members do not share one source snapshot and path scope")
+			}
+			folderFindings = append(folderFindings, record.Findings...)
+			folderGuidance = append(folderGuidance, record.Guidance...)
+		}
+		out = append(out, folderMergedFindings{
+			RootID:   rootIDForPath(rootIDs, path),
+			Findings: scanfindings.MergeByAdvisory(folderFindings),
+		})
+		guidance = append(guidance, dedupePackGuidance(folderGuidance)...)
+	}
+	sortPackGuidance(guidance)
+	return out, guidance, nil
+}
+
+func flattenFolderFindings(folders []folderMergedFindings) []ScanPackFinding {
+	total := 0
+	for _, folder := range folders {
+		total += len(folder.Findings)
+	}
+	out := make([]ScanPackFinding, 0, total)
+	for _, folder := range folders {
+		for _, f := range folder.Findings {
+			out = append(out, ScanPackFinding{SecurityFinding: f, RootID: folder.RootID})
+		}
+	}
+	return out
+}
+
+func scanPathsIdentity(paths []string) string {
+	normalized := scanbase.NormalizeScanPaths(paths)
+	raw, _ := literaljson.Marshal(normalized)
+	return string(raw)
+}
+
+func sortPackGuidance(rows []api.ScanGuidanceSummary) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		return api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(string(rows[i].Severity))) < api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(string(rows[j].Severity)))
+	})
+}
+
+func dedupePackGuidance(rows []api.ScanGuidanceSummary) []api.ScanGuidanceSummary {
+	sortPackGuidance(rows)
+	seen := make(map[string]struct{}, len(rows))
+	out := make([]api.ScanGuidanceSummary, 0, len(rows))
+	for _, row := range rows {
+		key := strings.Join([]string{row.Code, row.RuleID, row.File, fmt.Sprint(row.Line)}, "\x00")
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, row)
+	}
+	return out
+}
+
+func previewPackGuidance(rows []api.ScanGuidanceSummary, limit int) []api.ScanGuidanceSummary {
+	if len(rows) <= limit {
+		return rows
+	}
+	return rows[:limit]
+}
