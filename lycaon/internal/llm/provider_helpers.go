@@ -66,9 +66,6 @@ func hydrateProviderModels(p modelcall.Provider, effective []modelinfo.Entry) mo
 	if vp, ok := p.(*vertexexpressprovider.Provider); ok {
 		return vp.WithEffectiveModels(effective)
 	}
-	if cf, ok := p.(*openaicompat.CloudflareProvider); ok {
-		return cf.WithEffectiveModels(effective)
-	}
 	return p
 }
 

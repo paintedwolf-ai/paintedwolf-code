@@ -19,6 +19,22 @@ func flush(f *os.File) error {
 	return nil
 }
 
+// handOver is fsync, which on this system does not empty the drive's cache.
+func handOver(f *os.File) error {
+	if err := retryInterrupted(int(f.Fd()), syscall.Fsync); err != nil {
+		return &os.PathError{Op: "sync", Path: f.Name(), Err: err}
+	}
+	return nil
+}
+
+func retryInterrupted(fd int, sync func(int) error) error {
+	for {
+		if err := sync(fd); !errors.Is(err, syscall.EINTR) {
+			return err
+		}
+	}
+}
+
 // flushFD reaches stable storage. Plain fsync stops at the drive's cache, so it serves only
 // filesystems that report F_FULLFSYNC unsupported.
 func flushFD(fd int) error {
@@ -31,19 +47,9 @@ func flushFD(fd int) error {
 }
 
 func flushToStableStorage(fd int, full, fallback func(int) error) error {
-	for {
-		err := full(fd)
-		switch {
-		case errors.Is(err, syscall.EINTR):
-			continue
-		case errors.Is(err, syscall.ENOTSUP):
-			for {
-				if err := fallback(fd); !errors.Is(err, syscall.EINTR) {
-					return err
-				}
-			}
-		default:
-			return err
-		}
+	err := retryInterrupted(fd, full)
+	if errors.Is(err, syscall.ENOTSUP) {
+		return retryInterrupted(fd, fallback)
 	}
+	return err
 }

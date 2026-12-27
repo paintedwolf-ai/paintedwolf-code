@@ -295,7 +295,11 @@ func (s *Store) History(ctx context.Context, actor Actor, workerID string, befor
 	if beforeSeq <= 0 {
 		beforeSeq = w.NextMessageSeq
 	}
-	rows, err := s.q.ListWorkerMessagesBefore(ctx, db.ListWorkerMessagesBeforeParams{WorkerID: w.ID, BeforeSeq: beforeSeq, PageLimit: int64(limit)})
+	return listMessagesBefore(ctx, s.q, w.ID, beforeSeq, limit)
+}
+
+func listMessagesBefore(ctx context.Context, q *db.Queries, workerID string, beforeSeq int64, limit int) ([]Message, error) {
+	rows, err := q.ListWorkerMessagesBefore(ctx, db.ListWorkerMessagesBeforeParams{WorkerID: workerID, BeforeSeq: beforeSeq, PageLimit: int64(limit)})
 	if err != nil {
 		return nil, err
 	}

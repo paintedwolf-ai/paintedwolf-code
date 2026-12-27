@@ -211,11 +211,6 @@ func (s *Server) IsAlive() bool {
 	return s != nil && !s.closed.Load()
 }
 
-// IsBarrierActive reports whether the FUSE server is currently gating mutations for a checkpoint barrier.
-func (s *Server) IsBarrierActive() bool {
-	return s != nil && s.gate.isActive()
-}
-
 // InvalidateRelPath sends kernel dentry/inode cache invalidation notifications for rel.
 func (s *Server) InvalidateRelPath(rel string) {
 	clean := cleanFuseRel(rel)

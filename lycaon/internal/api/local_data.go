@@ -25,7 +25,7 @@ func (s *LocalData) localDataRegistry() (*localdata.Registry, error) {
 	reg.SetSourceCatalogClear(sourcecatalog.Process().Trees.ClearTreeStores)
 	reg.SetSourceCatalogSpilled(scratch.CatalogBackingBytes)
 	reg.SetExtensionCacheClear(s.extensionOwner.ClearCache)
-	reg.SetSessionScratchReclaim(s.sessions.Runner.Execution.ReclaimScratch)
+	reg.SetSessionReclaim(s.sessions.Runner.Execution.ReclaimScratch)
 	if s.workerBranchRoot != "" {
 		deps := s.branchRetentionDeps()
 		reg.SetWorkerBranches(
@@ -81,15 +81,13 @@ func (s *LocalData) handleGetLocalData(w http.ResponseWriter, r *http.Request) {
 	}
 	out := wire.LocalDataStatus{Buckets: make([]wire.LocalDataBucketStatus, 0, len(rows))}
 	for _, row := range rows {
-		st := wire.LocalDataBucketStatus{
-			ID:      wire.LocalDataBucketId(row.ID),
-			Present: row.Present,
-		}
-		if row.Bytes > 0 {
-			st.Bytes = row.Bytes
-		}
-		st.UnavailableEntries = row.Unavailable
-		out.Buckets = append(out.Buckets, st)
+		out.Buckets = append(out.Buckets, wire.LocalDataBucketStatus{
+			ID:                 wire.LocalDataBucketId(row.ID),
+			Present:            row.Present,
+			Rebuildable:        row.Rebuildable,
+			Bytes:              row.Bytes,
+			UnavailableEntries: row.Unavailable,
+		})
 	}
 	httpio.WriteJSON(w, http.StatusOK, out)
 }

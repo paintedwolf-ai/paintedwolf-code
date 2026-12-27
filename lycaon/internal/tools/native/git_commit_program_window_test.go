@@ -31,7 +31,7 @@ func retireObservedStreams(t *testing.T, dir string) {
 	t.Helper()
 	repochangetest.Acquire(t)
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
-		if event.ProjectDir == dir && event.Source == repochange.SourceWatcher {
+		if event.ProjectDir == dir && slices.Contains(event.Sources(), repochange.SourceWatcher) {
 			repochange.CloseRoot(dir)
 		}
 	}))

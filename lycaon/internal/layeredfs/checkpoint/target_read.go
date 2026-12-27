@@ -23,7 +23,7 @@ func (tree *promotionTargets) openTargetRoot(id string) (*targetRoot, error) {
 	if !ok {
 		return nil, layeredfs.ErrInvalidRoot
 	}
-	tree.ops.add("open_root")
+	tree.observe.saw("open_root")
 	before, err := os.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -43,7 +43,7 @@ func (tree *promotionTargets) openTargetRoot(id string) (*targetRoot, error) {
 		}
 		return nil, ErrStalePreviewTargetChanged
 	}
-	opened := &targetRoot{root: root, ops: tree.ops}
+	opened := &targetRoot{root: root, observe: tree.observe}
 	if tree.held != nil {
 		opened.held = true
 		tree.held[id] = opened

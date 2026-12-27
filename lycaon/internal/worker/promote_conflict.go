@@ -2,18 +2,17 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/oswalk"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -109,7 +108,7 @@ func expandOverlayPromoteFilesFlat(promote PromoteRoots, roots []string) ([]stri
 		abs := filepath.Join(promote.BranchRoot, filepath.FromSlash(raw))
 		info, err := os.Stat(abs)
 		if err != nil {
-			if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			if workspacebaseline.PathGone(err) {
 				continue
 			}
 			return nil, err
@@ -172,7 +171,7 @@ func expandOverlayPromoteFilesMultiRoot(promote PromoteRoots, roots []string) ([
 		}
 		info, err := os.Stat(branchAbs)
 		if err != nil {
-			if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+			if workspacebaseline.PathGone(err) {
 				continue
 			}
 			return nil, err

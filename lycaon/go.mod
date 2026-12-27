@@ -55,7 +55,7 @@ require (
 	github.com/odvcencio/gotreesitter v0.52.0
 	github.com/ossf/osv-schema/bindings/go v0.0.0-20261105212355-7e336cc6dabe
 	github.com/owenrumney/go-sarif/v2 v2.3.3
-	github.com/paintedwolf-ai/snib v0.2.0
+	github.com/paintedwolf-ai/snib v0.3.0
 	github.com/pandatix/go-cvss v0.6.4
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/phpdave11/gofpdf v1.4.3
@@ -338,3 +338,6 @@ replace github.com/zricethezav/gitleaks/v8 => ../third_party/gitleaks
 replace github.com/dlclark/regexp2/v2 => ../third_party/regexp2
 
 replace github.com/willscott/go-nfs => ../third_party/go-nfs
+
+// Scoped workspace SQL limits and private module registration. See third_party/README.md.
+replace modernc.org/sqlite => ../third_party/sqlite

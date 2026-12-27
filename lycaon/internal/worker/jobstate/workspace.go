@@ -32,10 +32,11 @@ func (reader Reader) resolveWorkerWorkspace(row db.WorkerJobs, task *api.WorkerT
 		if !filepath.IsLocal(rel) || !strings.HasPrefix(rel, enginepaths.WorkerBranchesDirName+"/") || strings.Contains(rel, "\\") {
 			return fmt.Errorf("invalid worker branch reference")
 		}
-		task.WorkspaceRoot, err = workerplacement.PhysicalFromLogical(dataDir, rel)
+		root, err := workerplacement.PhysicalFromLogical(dataDir, rel)
 		if err != nil {
 			return err
 		}
+		task.WorkerFolders = api.WorkerFolders{WorkspaceStateRoot: dataDir, WorkspaceRoot: root}
 	}
 	return nil
 }

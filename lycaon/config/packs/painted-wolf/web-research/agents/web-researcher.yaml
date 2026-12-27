@@ -2,7 +2,6 @@ id: web-researcher
 name: Web researcher
 description: Fetches external docs, release notes, and open-web evidence via web_search and fetch_url
 tool_profile: web_research
-exec_mode: none
 skills:
   - research-current-information
 capabilities:

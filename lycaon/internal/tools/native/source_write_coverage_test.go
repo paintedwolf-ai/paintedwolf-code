@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -30,8 +31,8 @@ func TestEveryMutatingToolRecordsAnAttributedRow(t *testing.T) {
 		{
 			tool: "write",
 			run: func(t *testing.T, dir string, tctx tools.ToolContext) error {
-				_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(),
-					map[string]any{"path": "a.go", "content": "package a\n"}, tctx)
+				_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(),
+					WriteInput{Path: "a.go", Content: "package a\n"}, tctx)
 				return err
 			},
 			path: "a.go", op: api.SourceChangeOpCreate,
@@ -40,10 +41,8 @@ func TestEveryMutatingToolRecordsAnAttributedRow(t *testing.T) {
 			tool: "overwrite",
 			seed: func(t *testing.T, dir string) { seedFile(t, dir, "a.go", "one\ntwo\nthree\n") },
 			run: func(t *testing.T, dir string, tctx tools.ToolContext) error {
-				_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(),
-					map[string]any{
-						"path": "a.go", "content": "one\nTWO\nthree\n",
-					}, tctx)
+				_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(),
+					WriteInput{Path: "a.go", Content: "one\nTWO\nthree\n"}, tctx)
 				return err
 			},
 			path: "a.go", op: api.SourceChangeOpWrite,
@@ -52,8 +51,8 @@ func TestEveryMutatingToolRecordsAnAttributedRow(t *testing.T) {
 			tool: "copy",
 			seed: func(t *testing.T, dir string) { seedFile(t, dir, "a.go", "package a\n") },
 			run: func(t *testing.T, dir string, tctx tools.ToolContext) error {
-				_, err := (&CopyTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(),
-					map[string]any{"copies": []any{map[string]any{"from": "a.go", "to": "b.go"}}}, tctx)
+				_, err := (&CopyTool{Boundary: nativefixture.Boundary(t)}).Copy(context.Background(),
+					CopyInput{Pairs: []FilePair{{From: "a.go", To: "b.go"}}}, tctx)
 				return err
 			},
 			path: "b.go", op: api.SourceChangeOpCreate,
@@ -62,8 +61,8 @@ func TestEveryMutatingToolRecordsAnAttributedRow(t *testing.T) {
 			tool: "move",
 			seed: func(t *testing.T, dir string) { seedFile(t, dir, "a.go", "package a\n") },
 			run: func(t *testing.T, dir string, tctx tools.ToolContext) error {
-				_, err := (&MoveTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(),
-					map[string]any{"moves": []any{map[string]any{"from": "a.go", "to": "b.go"}}}, tctx)
+				_, err := (&MoveTool{Boundary: nativefixture.Boundary(t)}).Move(context.Background(),
+					MoveInput{Pairs: []FilePair{{From: "a.go", To: "b.go"}}}, tctx)
 				return err
 			},
 			path: "b.go", op: api.SourceChangeOpRename,
@@ -72,8 +71,8 @@ func TestEveryMutatingToolRecordsAnAttributedRow(t *testing.T) {
 			tool: "delete",
 			seed: func(t *testing.T, dir string) { seedFile(t, dir, "a.go", "package a\n") },
 			run: func(t *testing.T, dir string, tctx tools.ToolContext) error {
-				_, err := (&DeleteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(),
-					map[string]any{"paths": []any{"a.go"}}, tctx)
+				_, err := (&DeleteTool{Boundary: nativefixture.Boundary(t)}).Delete(context.Background(),
+					DeleteInput{Paths: []string{"a.go"}}, tctx)
 				return err
 			},
 			path: "a.go", op: api.SourceChangeOpDelete,
@@ -84,8 +83,8 @@ func TestEveryMutatingToolRecordsAnAttributedRow(t *testing.T) {
 			tool: "chmod",
 			seed: func(t *testing.T, dir string) { seedFile(t, dir, "run.sh", "#!/bin/sh\n") },
 			run: func(t *testing.T, dir string, tctx tools.ToolContext) error {
-				_, err := (&ChmodTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(),
-					map[string]any{"paths": []any{"run.sh"}, "mode": "+x"}, tctx)
+				_, err := (&ChmodTool{Boundary: nativefixture.Boundary(t)}).Chmod(context.Background(),
+					[]string{"run.sh"}, "+x", tctx)
 				return err
 			},
 			path: "run.sh", op: api.SourceChangeOpWrite,
@@ -94,11 +93,11 @@ func TestEveryMutatingToolRecordsAnAttributedRow(t *testing.T) {
 			tool: "chown",
 			seed: func(t *testing.T, dir string) { seedFile(t, dir, "a.go", "package a\n") },
 			run: func(t *testing.T, dir string, tctx tools.ToolContext) error {
-				if !chownSupported() {
+				if !(hostos.Host{}).Capabilities().NumericOwnership {
 					t.Skip("chown unsupported on this platform")
 				}
-				_, err := (&ChownTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(),
-					map[string]any{"paths": []any{"a.go"}, "owner": "current"}, tctx)
+				_, err := (&ChownTool{Boundary: nativefixture.Boundary(t)}).Chown(context.Background(),
+					ChownInput{Paths: []string{"a.go"}, UID: os.Getuid(), GID: os.Getgid()}, tctx)
 				return err
 			},
 			path: "a.go", op: api.SourceChangeOpWrite,
@@ -236,7 +235,7 @@ func TestNativeWriteDeliversActiveBlueprintObserver(t *testing.T) {
 		subjects = append(subjects, sessionID+":"+path)
 	}))
 	t.Cleanup(func() { testutil.FailErr(t, "release native write observer", release(t.Context())) })
-	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(t.Context(), map[string]any{"path": "blueprint.md", "content": "# Plan"}, tctx)
+	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(t.Context(), WriteInput{Path: "blueprint.md", Content: "# Plan"}, tctx)
 	testutil.FailErr(t, "write bound blueprint", err)
 	if len(subjects) != 1 || subjects[0] != "session:blueprint.md" {
 		t.Fatalf("successful native write missed its active blueprint fence: %v", subjects)

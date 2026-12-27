@@ -587,8 +587,8 @@ raise SystemExit(7)
 	if status := cmd.ProcessState.Sys().(syscall.WaitStatus); !status.Exited() || status.ExitStatus() != 7 {
 		t.Fatalf("interpreter exit after performer loss: %v\n%s", status, out.text())
 	}
-	if got := lease.SettledRefusals(t.Context()); got.Witness != confine.WitnessIncomplete {
-		t.Fatalf("performer loss witness = %s, want incomplete", got.Witness)
+	if got := lease.SettledRefusals(t.Context()); got.Witness != confine.WitnessIncomplete || got.Counted() != nil {
+		t.Fatalf("performer loss reports = %+v, want them incomplete and uncounted", got)
 	}
 }
 

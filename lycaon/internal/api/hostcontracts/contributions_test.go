@@ -13,6 +13,7 @@ import (
 
 func TestContributionsUnavailableWithoutCompiledCatalog(t *testing.T) {
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{UserNotices: contractfixture.TestUserNotices(t)}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/contributions", nil))
 	contractfixture.AssertErrorResponse(t, w, http.StatusServiceUnavailable, "contributions_unavailable")

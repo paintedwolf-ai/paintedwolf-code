@@ -9,29 +9,40 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
 
-func readoptMaterializedRepos(ctx context.Context, services *layeredServices, branchRoot string, core *layeredfs.Core) error {
+func readMaterializedGitRecord(branchRoot string) (materializedGitRecord, error) {
 	recordPath := materializedGitRecordPath(branchRoot)
-	if info, err := os.Lstat(recordPath); err != nil {
-		return err
+	if info, err := os.Lstat(recordPath); errors.Is(err, os.ErrNotExist) {
+		return materializedGitRecord{}, nil
+	} else if err != nil {
+		return materializedGitRecord{}, err
 	} else if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%w: materialized Git record is a symlink: %s", recovery.ErrIncompleteCheckpoint, recordPath)
+		return materializedGitRecord{}, fmt.Errorf("%w: materialized Git record is a symlink: %s", recovery.ErrIncompleteCheckpoint, recordPath)
 	}
 	raw, err := os.ReadFile(recordPath)
 	if err != nil {
-		return err
+		return materializedGitRecord{}, err
 	}
 	var record materializedGitRecord
 	if err := json.Unmarshal(raw, &record); err != nil {
-		return fmt.Errorf("%w: decode materialized Git record: %w", recovery.ErrIncompleteCheckpoint, err)
+		return materializedGitRecord{}, fmt.Errorf("%w: decode materialized Git record: %w", recovery.ErrIncompleteCheckpoint, err)
 	}
 	if record.Format != materializedGitFormat {
-		return fmt.Errorf("%w: unsupported materialized Git record format %d", recovery.ErrIncompleteCheckpoint, record.Format)
+		return materializedGitRecord{}, fmt.Errorf("%w: unsupported materialized Git record format %d", recovery.ErrIncompleteCheckpoint, record.Format)
+	}
+	return record, nil
+}
+
+func readoptMaterializedRepos(ctx context.Context, services *layeredServices, branchRoot string, core *layeredfs.Core) error {
+	record, err := readMaterializedGitRecord(branchRoot)
+	if err != nil {
+		return err
 	}
 	granted := make([]string, 0, len(record.Views))
 	for _, gitView := range record.Views {
@@ -46,7 +57,7 @@ func readoptMaterializedRepos(ctx context.Context, services *layeredServices, br
 		if gitView.BranchDir != "" {
 			gitView.BranchDir = branchRoot
 		}
-		if err := reattachMaterializedRepos(ctx, services, branchRoot, gitView, granted); err != nil {
+		if err := reattachMaterializedRepos(ctx, services, branchRoot, &gitView, granted); err != nil {
 			return err
 		}
 		if err := services.privateGit.AdoptMaterializedView(ctx, privategit.MaterializedViewBinding{
@@ -87,27 +98,49 @@ func confinedWorktree(branchRoot, worktreeDir, worktreeRel string) (string, erro
 	return folder, nil
 }
 
+func recordedGitDir(root, path, rel, repo string) (string, error) {
+	worktree, err := confinedWorktree(root, path, rel)
+	if err != nil {
+		return "", err
+	}
+	if repo != "" && repo != "." {
+		worktree, err = confinedWorktree(worktree, "", repo)
+		if err != nil {
+			return "", err
+		}
+	}
+	dir := filepath.Join(worktree, ".git")
+	return dir, checkMaterializedGitDir(root, dir)
+}
+
 // reattachMaterializedRepos keeps what each installed repository names before the view is adopted.
 // granted are the project's folders.
-func reattachMaterializedRepos(ctx context.Context, services *layeredServices, branchRoot string, gitView materializedGitView, granted []string) error {
+func reattachMaterializedRepos(ctx context.Context, services *layeredServices, branchRoot string, gitView *materializedGitView, granted []string) error {
 	if services == nil || services.privateGit == nil || services.privateGit.Store() == nil {
 		return fmt.Errorf("%w: private Git store is unavailable", recovery.ErrIncompleteCheckpoint)
 	}
-	for _, at := range gitView.Repos {
+	recorded := gitView.Repos
+	gitView.Repos = nil
+	for _, at := range recorded {
 		repoRel := at.RepoRel
 		if repoRel == "" {
 			repoRel = "."
 		}
-		if !isLocalOrDotRel(repoRel) {
-			return fmt.Errorf("%w: invalid materialized repo_rel %q", recovery.ErrIncompleteCheckpoint, at.RepoRel)
+		gitDir, err := recordedGitDir(branchRoot, gitView.WorktreeDir, gitView.WorktreeRel, repoRel)
+		if err != nil {
+			var missing *MissingRepositoryError
+			if errors.As(err, &missing) {
+				continue
+			}
+			return err
 		}
+		gitView.Repos = append(gitView.Repos, at)
 		// The repository's own alternates name no source: a worker could have written them.
-		sources := []string{adapter.RetainedGitObjectsDir(branchRuntimeDir(branchRoot))}
+		sources := []string{adapter.RetainedGitObjectsDir(workerRuntimeDir(enginepaths.WorkerBranchesRootUnder(services.stateRoot), branchRoot))}
 		// The project may have moved on since the copy. What it no longer gives matters only if an
 		// object is missing.
 		fromProject, projectErr := services.privateGit.SourceObjectDirs(gitView.ViewID, gitView.TrunkDir, repoRel, granted)
 		sources = append(sources, fromProject...)
-		gitDir := filepath.Join(gitView.WorktreeDir, filepath.FromSlash(repoRel), ".git")
 		if err := services.privateGit.ReattachInstalledRepo(ctx, branchRoot, gitDir, at, sources...); err != nil {
 			return fmt.Errorf("%w: materialized repository %s of view %s: %w", recovery.ErrIncompleteCheckpoint, repoRel, gitView.ViewID, errors.Join(err, projectErr))
 		}

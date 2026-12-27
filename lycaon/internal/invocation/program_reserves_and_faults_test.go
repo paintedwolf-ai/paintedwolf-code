@@ -169,9 +169,9 @@ func TestProgramApprovalWaitDenialAndHeldVersionFaults(t *testing.T) {
 func TestProgramChildAndSettlementLedgerFaultsRollBackCleanly(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 
-	// 1. Fault on node update during PrepareChild rolls back definition, execution, and trace charge.
-	_, err := f.database.ExecContext(t.Context(), `CREATE TRIGGER fixture_node_fault BEFORE UPDATE ON invocation_program_nodes BEGIN SELECT RAISE(ABORT,'fixture node fault'); END`)
-	testutil.FailErr(t, "install node fault trigger", err)
+	// 1. Fault on the execution during PrepareChild rolls back definition, execution, and trace charge.
+	_, err := f.database.ExecContext(t.Context(), `CREATE TRIGGER fixture_execution_fault BEFORE INSERT ON invocation_program_executions BEGIN SELECT RAISE(ABORT,'fixture execution fault'); END`)
+	testutil.FailErr(t, "install execution fault trigger", err)
 	var beforeEvents int64
 	testutil.FailErr(t, "read trace_events before fault", f.database.QueryRowContext(t.Context(), `SELECT trace_events FROM invocation_programs WHERE id=?`, f.program).Scan(&beforeEvents))
 
@@ -183,10 +183,10 @@ func TestProgramChildAndSettlementLedgerFaultsRollBackCleanly(t *testing.T) {
 	testutil.FailErr(t, "freeze expanded inputs", err)
 	defer releaseExpanded()
 	if err := f.recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{ParentReceiptID: f.parent, Invocation: in, Definition: def, ArgumentsReference: "output:fault", ExpandedInputs: expanded, Canonical: "grep input"}); err == nil {
-		t.Fatal("PrepareChild succeeded despite node fault")
+		t.Fatal("PrepareChild succeeded despite execution fault")
 	}
-	_, err = f.database.ExecContext(t.Context(), `DROP TRIGGER fixture_node_fault`)
-	testutil.FailErr(t, "drop node fault trigger", err)
+	_, err = f.database.ExecContext(t.Context(), `DROP TRIGGER fixture_execution_fault`)
+	testutil.FailErr(t, "drop execution fault trigger", err)
 
 	var afterEvents int64
 	var defs, execs int

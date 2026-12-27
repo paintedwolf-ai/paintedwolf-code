@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/workerplacement"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ExtensionCacheClear serializes deletion with extension mutations.
@@ -32,7 +33,7 @@ type Registry struct {
 	clearExtensions         ExtensionCacheClear
 	workerBranchesStatus    WorkerBranchesStatus
 	reclaimWorkerBranches   func(context.Context) error
-	reclaimSessionScratch   func(context.Context) error
+	reclaimSession          func(context.Context) error
 }
 
 // WorkerBranches is the bucket's inventory across every placement.
@@ -55,11 +56,11 @@ func (r *Registry) SetWorkerBranches(status WorkerBranchesStatus, reclaim func(c
 	r.reclaimWorkerBranches = reclaim
 }
 
-// SetSessionScratchReclaim configures clearing that keeps the scratch of
-// sessions still in use.
-func (r *Registry) SetSessionScratchReclaim(reclaim func(context.Context) error) {
+// SetSessionReclaim configures clearing that keeps the storage of sessions still
+// in use.
+func (r *Registry) SetSessionReclaim(reclaim func(context.Context) error) {
 	if r != nil {
-		r.reclaimSessionScratch = reclaim
+		r.reclaimSession = reclaim
 	}
 }
 
@@ -115,19 +116,13 @@ func (r *Registry) SetWebIndexClear(fn func(context.Context) error) {
 	r.clearWebIndex = fn
 }
 
-// BaseDir returns the config root used for path resolution.
-func (r *Registry) BaseDir() string {
-	if r == nil {
-		return ""
-	}
-	return r.baseDir
-}
-
 // Status reports a bucket's presence and disk usage.
 type Status struct {
 	ID      string
 	Present bool
-	Bytes   int64
+	// Rebuildable reports whether the host makes the content again.
+	Rebuildable bool
+	Bytes       int64
 	// Unavailable counts entries the bucket records on an absent volume. They
 	// are not in Bytes, and clearing leaves them alone.
 	Unavailable int64
@@ -158,7 +153,7 @@ func (r *Registry) Status(ctx context.Context, id string) (Status, error) {
 	if r == nil {
 		return Status{}, fmt.Errorf("localdata registry nil")
 	}
-	st := Status{ID: id}
+	st := Status{ID: id, Rebuildable: api.LocalDataBucketId(id).IsRebuildable()}
 	var err error
 	switch id {
 	case BucketWebIndex:
@@ -328,11 +323,14 @@ func (r *Registry) ClearOne(ctx context.Context, id string) error {
 		}
 		return clearDirContents(r.baseDir, enginepaths.WorkerBranchesRootUnder(r.baseDir))
 	case BucketSessionScratch:
-		if r.reclaimSessionScratch != nil {
-			return r.reclaimSessionScratch(ctx)
+		if r.reclaimSession != nil {
+			return r.reclaimSession(ctx)
 		}
 		// Without an engine no session is in use, so every folder is clearable.
-		return clearDirContents(r.baseDir, enginepaths.ScratchRootUnder(r.baseDir))
+		return errors.Join(
+			clearDirContents(r.baseDir, enginepaths.ScratchRootUnder(r.baseDir)),
+			clearDirContents(r.baseDir, filepath.Join(r.baseDir, enginepaths.SessionDatabaseDirName)),
+		)
 	default:
 		return fmt.Errorf("unknown local-data bucket %q", id)
 	}

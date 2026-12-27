@@ -43,7 +43,7 @@ func TestInstructionWriteUsesOrdinaryApprovalWithExactDiff(t *testing.T) {
 	var executed tools.ToolContext
 	testutil.FailErr(t, "register writer", registry.Register("write", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		executed = tc
-		return writer.Run(ctx, args, tc)
+		return writeFile(writer)(ctx, args, tc)
 	}))
 	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate), registry, "implement")
 	tc := tools.ToolContext{
@@ -135,7 +135,7 @@ func TestInstructionContentReviewAuthorizesOnlyComposedBytes(t *testing.T) {
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
 	writer := &native.WriteTool{Boundary: boundary, ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review}}
 	registry := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register writer", registry.Register("write", writer.Run))
+	testutil.FailErr(t, "register writer", registry.Register("write", writeFile(writer)))
 	approvalGate := settings.NewBypassApprovalGate()
 	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate), registry, "implement")
 	executor.Approvals.SetCheckpointManager(t.Context(), manager, approvalGate)
@@ -197,7 +197,7 @@ func TestPhaseReviewPolicyDecidesOnlyWhenRead(t *testing.T) {
 				Boundary:     sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t)),
 				ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review, PhaseSrc: &workflow.PhaseContentReviewSource{Runs: tc.phase}},
 			}
-			_, err = writer.Run(t.Context(), map[string]any{"path": "src/main.txt", "content": "after\n"}, tools.ToolContext{
+			_, err = writer.Apply(t.Context(), native.WriteInput{Path: "src/main.txt", Content: "after\n", Admission: native.WriteConversational}, tools.ToolContext{
 				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
 				Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "write", Agent: "implement"},
 			})
@@ -347,9 +347,7 @@ func TestCoordinatorInvestigateOverlayWriteReachesAgentPolicyApproval(t *testing
 	boundary.SetPathScopes(scopes)
 	registry := tools.NewDefaultRegistry()
 	writer := &native.WriteTool{Boundary: boundary}
-	testutil.FailErr(t, "register writer", registry.Register("write", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-		return writer.Run(ctx, args, tc)
-	}))
+	testutil.FailErr(t, "register writer", registry.Register("write", writeFile(writer)))
 	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate), registry, "implement")
 
 	after := "version: 1\nfindings:\n  - id: canary-ignore\n    path: test.go\n"
@@ -395,4 +393,11 @@ func TestCoordinatorInvestigateOverlayWriteReachesAgentPolicyApproval(t *testing
 		t.Fatalf("content = %q want %q", string(written), after)
 	}
 	testutil.FailErr(t, "check format after ignores write", settingsoverlay.CheckFormat(project))
+}
+
+func writeFile(writer *native.WriteTool) func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	return func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		_, err := writer.Apply(ctx, native.WriteInput{Path: args["path"].(string), Content: args["content"].(string), Admission: native.WriteConversational}, tc)
+		return "", err
+	}
 }

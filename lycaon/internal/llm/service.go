@@ -426,11 +426,6 @@ func ModelPolicyPatchFromDTO(d api.ModelPolicyPatch) ModelPolicyPatch {
 	return patch
 }
 
-// ValidatePolicyModels verifies every policy assignment.
-func (s *Service) ValidatePolicyModels(ctx context.Context, policy ModelPolicy) error {
-	return s.validateNewAssignments(ctx, ModelPolicy{}, policy)
-}
-
 func (s *Service) validateNewAssignments(ctx context.Context, previous, updated ModelPolicy) error {
 	check := func(ref ModelRef, role string) error {
 		if err := s.ValidateModelRef(ctx, ref, role); err != nil {

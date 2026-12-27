@@ -87,6 +87,7 @@ func TestSourceEvidenceCloseoutAllowsExplicitUnverifiedAfterBoundedAttempts(t *t
 }
 
 type sourceEvidenceWorkerQueue struct {
+	unboundWorkerTasks
 	task *api.WorkerTask
 }
 
@@ -124,11 +125,11 @@ func workerSourceEvidenceCloseoutHarness(t *testing.T) (*Host, *api.Session, *ap
 	testutil.FailErr(t, "CreateChild", err)
 	task := &api.WorkerTask{
 		ID: "job-worker", ParentSessionID: parent.ID, ChildSessionID: child.ID,
-		WorkspacePath: primary, WorkspaceRoot: overlay, AgentType: "implementer",
+		WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, AgentType: "implementer",
 		Status: api.WorkerStatusRunning, MergeStatus: api.WorkerMergeStatusPending,
 		Scope: &scope, WorkspaceBaselinePath: raw,
 	}
-	mgr.SetWorkerQueue(sourceEvidenceWorkerQueue{task: task}, nil)
+	mgr.SetWorkerQueue(sourceEvidenceWorkerQueue{task: task}, nil, nil)
 	return mgr, child, task, nil
 }
 

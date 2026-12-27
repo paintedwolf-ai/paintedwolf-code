@@ -9,14 +9,16 @@ import (
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/odvcencio/gotreesitter"
+	"github.com/paintedwolf-ai/snib"
 )
 
 func verifyGroupedVocabGoConsumers(r *invariants.Run, wantGoFuncs map[string]map[string]bool, groups goVocabGroups) {
 	r.Expect(len(groups), "typed Go vocabularies with declared groups")
 	observed := map[string]int{}
 	program := r.Types()
+	var file *invariants.GoFile
 	report := func(pos token.Pos, typ types.Type, matches []string) {
-		r.ReportAt(pos, "%s membership matches %s. Select the predicate for this decision.", typ, strings.Join(matches, ", "))
+		r.ReportAt(pos, file.Site(pos), "%s membership matches %s. Select the predicate for this decision.", typ, strings.Join(matches, ", "))
 	}
 	var candidates int
 	for _, path := range program.Order {
@@ -28,6 +30,7 @@ func verifyGroupedVocabGoConsumers(r *invariants.Run, wantGoFuncs map[string]map
 			if isGeneratedGoFile(f.Rel) {
 				continue
 			}
+			file = f
 			ast.PreorderStack(p.Syntax()[i], nil, func(n ast.Node, parents []ast.Node) bool {
 				candidates += groups.checkNode(p.Info, n, parents, report)
 				if node, ok := n.(*ast.Ident); ok {
@@ -50,7 +53,7 @@ func verifyGroupedVocabGoConsumers(r *invariants.Run, wantGoFuncs map[string]map
 // verifyGroupedVocabDenConsumers observes non-generated production Den calls to
 // generated vocabulary group predicates in lycaon-den/src/, verifying required
 // consumers whenever their declared groups exist in YAML.
-func verifyGroupedVocabDenConsumers(r *invariants.Run, declared map[string]groupedVocabDecl, denPreds map[string]bool) {
+func verifyGroupedVocabDenConsumers(r *invariants.Run, declared map[string]groupedVocabDecl, denPreds map[string]int) {
 	observed := map[string]int{}
 	for _, f := range r.Tree("lycaon-den/src", ".ts", ".tsx") {
 		rel := "lycaon-den/src/" + f.Rel
@@ -93,12 +96,12 @@ func verifyGroupedVocabDenConsumers(r *invariants.Run, declared map[string]group
 			continue
 		}
 		if observed[req.pred] == 0 {
-			r.Report("no non-generated production Den consumer calls %s (%s.%s)", req.pred, req.vocab, req.group)
+			r.ReportInput(snib.InputSite{File: denVocabGroupsPath, Line: max(denPreds[req.pred], 1), Key: req.pred}, "no non-generated production Den consumer calls %s (%s.%s)", req.pred, req.vocab, req.group)
 		}
 	}
 }
 
-func collectDenVocabGroupUses(rel string, root *gotreesitter.Node, lang *gotreesitter.Language, src []byte, denPreds map[string]bool, observed map[string]int) {
+func collectDenVocabGroupUses(rel string, root *gotreesitter.Node, lang *gotreesitter.Language, src []byte, denPreds map[string]int, observed map[string]int) {
 	imported := map[string]string{}
 	shadows := map[*gotreesitter.Node]map[string]bool{}
 	var calls []*gotreesitter.Node
@@ -216,7 +219,7 @@ func collectBindingNames(n *gotreesitter.Node, lang *gotreesitter.Language, src 
 	}
 }
 
-func collectImportSpecifiers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, denPreds map[string]bool, imported map[string]string) {
+func collectImportSpecifiers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, denPreds map[string]int, imported map[string]string) {
 	if node == nil {
 		return
 	}
@@ -229,7 +232,7 @@ func collectImportSpecifiers(node *gotreesitter.Node, lang *gotreesitter.Languag
 		nameNode := node.ChildByFieldName("name", lang)
 		if nameNode != nil {
 			exported := nameNode.Text(src)
-			if denPreds[exported] {
+			if denPreds[exported] > 0 {
 				local := exported
 				if alias := node.ChildByFieldName("alias", lang); alias != nil {
 					local = alias.Text(src)

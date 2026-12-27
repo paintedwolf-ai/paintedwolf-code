@@ -2,6 +2,7 @@ package worker
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -12,11 +13,13 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,7 +52,7 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 	_, err = store.SetWorkerWorkspace(ctx, id, overlay, baseline)
 	testutil.FailErr(t, "bind worker", err)
 	testutil.FailErr(t, "pending worker", queueServices.Promotions.SetMergeStatus(ctx, id, api.WorkerMergeStatusPending))
-	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 	_, err = sqlDB.ExecContext(ctx, `CREATE TRIGGER reject_refs_completion BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT,'reject refs completion'); END`)
 	testutil.FailErr(t, "completion fault", err)
 	if _, err = svc.PromoteOverlay(ctx, "parent", id, api.PromoteOverlayInput{}); err == nil {
@@ -60,7 +63,7 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 			t.Fatalf("refs-only rollback retained %s: %v", ref, err)
 		}
 	}
-	if task, ok := queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := queue.reads.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("refs-only rollback status=%+v", task)
 	}
 	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER reject_refs_completion`)
@@ -131,10 +134,11 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	rawBin := []byte{0xff, 0xfe, 0x00, 0x01, 0x80}
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "bin.dat"}, rawBin, 0o640)
 	testutil.FailErr(t, "worker bin.dat", err)
-	testutil.FailErr(t, "worker remove obsolete.txt", core.RemoveAll(layeredfs.QualifiedPath{RootID: "primary", Rel: "obsolete.txt"}))
+	testutil.FailErr(t, "worker remove obsolete.txt", core.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "obsolete.txt"}, false))
 	_, err = core.SetAttr(layeredfs.QualifiedPath{RootID: "primary", Rel: "exec.sh"}, layeredfs.SetAttrRequest{Mode: new(fs.FileMode(0o755))})
 	testutil.FailErr(t, "worker chmod exec.sh", err)
-	testutil.FailErr(t, "worker remove replaced dir", core.RemoveAll(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced"}))
+	testutil.FailErr(t, "worker remove replaced child", core.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced/child.txt"}, false))
+	testutil.FailErr(t, "worker remove replaced dir", core.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced"}, true))
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced"}, []byte("now-a-file\n"), 0o644)
 	testutil.FailErr(t, "worker write replaced file", err)
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "conflict.txt"}, []byte("worker-v2\n"), 0o644)
@@ -166,7 +170,7 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	testutil.FailErr(t, "trunk app.go", os.WriteFile(filepath.Join(primary, "app.go"), []byte("package app\n\nfunc A() int { return 10 }\n\nfunc B() int { return 2 }\n"), 0o644))
 	testutil.FailErr(t, "trunk conflict.txt", os.WriteFile(filepath.Join(primary, "conflict.txt"), []byte("trunk-v2\n"), 0o644))
 
-	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 	_, err = svc.PreviewForSession(ctx, "parent-dedup", jobID, "summary", nil)
 	testutil.FailErr(t, "PreviewForSession", err)
 
@@ -218,5 +222,75 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(secondary, "guide.md")); err != nil || string(got) != "# Guide\n" {
 		t.Fatalf("secondary guide.md = %q (err=%v)", got, err)
+	}
+}
+
+type withdrawRecord struct {
+	path string
+	done bool
+	err  error
+}
+
+// Capture runs after the merge claim and preview validation, before applying any files.
+func (w *withdrawRecord) RecordPromotedPrimaryPaths(context.Context, string, []tools.PrimaryMutation) {
+	w.err = os.Rename(w.path, w.path+".held")
+	w.done = true
+}
+
+func TestLandingRequiresTheChosenCheckpoint(t *testing.T) {
+	t.Run("single", func(t *testing.T) { checkInterruptedLanding(t, false) })
+	t.Run("stacked", func(t *testing.T) { checkInterruptedLanding(t, true) })
+}
+
+func checkInterruptedLanding(t *testing.T, stacked bool) {
+	ctx := t.Context()
+	selector := fixtureMountedSelector()
+	f := newLayeredWorkerFixture(t, selector)
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(f.branches))
+	parent := f.claim(t)
+	task := f.completeWithChange(t, parent, func() {
+		writeThroughClaimedView(t, selector, parent, "main.go", "package parent\n")
+	})
+	if stacked {
+		child := f.claimChild(t, parent.ID)
+		task = f.completeWithChange(t, child, func() {
+			writeThroughClaimedView(t, selector, child, "child.go", "package child\n")
+		})
+	}
+	_, manifest, ok, err := session.OpenTaskCheckpointStore(ctx, task, "")
+	testutil.FailErr(t, "open chosen checkpoint", err)
+	if !ok || manifest.CheckpointID == "" || (len(manifest.ParentCheckpoints) > 0) != stacked {
+		t.Fatalf("wrong choice: checkpoint %q with parents %v", manifest.CheckpointID, manifest.ParentCheckpoints)
+	}
+	capture := &withdrawRecord{path: filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), enginepaths.WorkerRecord.Name())}
+	svc := &MergeService{Queue: f.queue.reads, Branches: f.queue.Branches, Store: f.promotions, DataDir: t.TempDir(), Workspace: f.manager, Captures: capture}
+	result, err := svc.PromoteOverlay(ctx, "", task.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(t, "withdraw the selected record", capture.err)
+	if !capture.done || !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) || result.Status == api.WorkerMergeStatusMerged {
+		t.Fatalf("withdrawn=%v, merge status=%s, failure=%v", capture.done, result.Status, err)
+	}
+	tx, err := beginPromoteTransaction(t.TempDir(), task.ID, nil)
+	testutil.FailErr(t, "begin separate application", err)
+	if err := session.ApplyTaskCheckpoint(ctx, tx.txn, task, svc.taskRootRefs(ctx, task), manifest.CheckpointID, nil); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
+		t.Fatalf("applying a missing selection returned %v", err)
+	}
+	testutil.FailErr(t, "close separate application", tx.txn.Rollback(ctx))
+	if got, ok := f.queue.reads.Get(task.ID); !ok || got.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("withdrawn record left job %+v", got)
+	}
+	assertFileHolds(t, filepath.Join(f.source, "main.go"), "package main\n")
+	if _, err := os.Lstat(filepath.Join(f.source, "child.go")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("child path after failed landing: %v", err)
+	}
+	testutil.FailErr(t, "restore record", os.Rename(capture.path+".held", capture.path))
+	svc.Captures = nil
+	result, err = svc.PromoteOverlay(ctx, "", task.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(t, "land the restored checkpoint", err)
+	if got, ok := f.queue.reads.Get(task.ID); !ok || got.MergeStatus != api.WorkerMergeStatusMerged || result.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("restored record left job %+v, result %s", got, result.Status)
+	}
+	assertFileHolds(t, filepath.Join(f.source, "main.go"), "package parent\n")
+	if stacked {
+		assertFileHolds(t, filepath.Join(f.source, "child.go"), "package child\n")
 	}
 }

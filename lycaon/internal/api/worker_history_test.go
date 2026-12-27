@@ -27,12 +27,16 @@ import (
 )
 
 type workerHistoryTestEnv struct {
-	srv       *Server
-	sqlDB     *db.Store
-	store     *store.Repositories
-	projects  *project.SQLRegistry
-	queue     *worker.SQLQueue
-	records   *workerrecords.Store
+	srv      *Server
+	sqlDB    *db.Store
+	store    *store.Repositories
+	projects *project.SQLRegistry
+	queue    *worker.SQLQueue
+	tasks    *worker.TaskReads
+
+	records        *workerrecords.Store
+	// databases holds every actor's private database files once bound.
+	databases string
 	projectID string
 	sessionID string
 	childID   string
@@ -44,7 +48,8 @@ func newWorkerHistoryTestEnv(t *testing.T) *workerHistoryTestEnv {
 	sqlDB := testdbfixture.Open(t, "worker-history.db")
 	st := store.NewSQL(sqlDB)
 	projReg := project.NewSQLRegistry(sqlDB)
-	queue := worker.NewSQLServices(sqlDB, 1).Queue
+	services := worker.NewSQLServices(sqlDB, 1)
+	queue, tasks := services.Queue, services.Tasks
 	records := workerrecords.New(sqlDB)
 
 	reg := toolstest.NewRegistry()
@@ -78,19 +83,21 @@ func newWorkerHistoryTestEnv(t *testing.T) *workerHistoryTestEnv {
 		},
 		Workflow: WorkflowDependencies{
 			Workers: queue,
+			Tasks:   tasks,
 		},
 	})
 
 	return &workerHistoryTestEnv{
-		srv:       srv,
-		sqlDB:     sqlDB,
-		store:     st,
-		projects:  projReg,
-		queue:     queue,
-		records:   records,
-		projectID: proj.ID,
-		sessionID: sess.ID,
-		childID:   child.ID,
+		srv:            srv,
+		sqlDB:          sqlDB,
+		store:          st,
+		projects:       projReg,
+		queue:          queue,
+		tasks:          tasks,
+		records:        records,
+		projectID:      proj.ID,
+		sessionID:      sess.ID,
+		childID:        child.ID,
 	}
 }
 

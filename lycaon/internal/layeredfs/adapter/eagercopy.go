@@ -142,7 +142,7 @@ func (a *EagerCopyAdapter) Prepare(ctx context.Context, req PrepareRequest) (*Pr
 		manifestPath = filepath.Join(backingDir, "stat-manifest")
 	}
 
-	outcome, err := seedSelectedRoots(ctx, req, runtimeViewDir, pristineDir, narrowed, a.gitStores)
+	outcome, err := seedSelectedRoots(ctx, req, runtimeViewDir, backingDir, pristineDir, narrowed, a.gitStores)
 	if err != nil {
 		cleanupFailedPrepare(req, runtimeViewDir, pristineDir, manifestPath, outcome, nil)
 		return nil, err
@@ -251,6 +251,15 @@ func (a *EagerCopyAdapter) Reopen(ctx context.Context, req ReopenRequest) (*Prep
 	if err != nil {
 		return nil, err
 	}
+	state, err := a.reopenCopy(req, header, records)
+	if err != nil {
+		return nil, err
+	}
+	sharedEagerViews.Store(state.view.ViewID, state)
+	return state.view, nil
+}
+
+func (a *EagerCopyAdapter) reopenCopy(req ReopenRequest, header statManifestHeader, records []statRecord) (*eagerViewState, error) {
 	runtimeViewDir, backingDir, err := initViewDirs(req.ViewID, req.RuntimeDir, req.BackingDir)
 	if err != nil {
 		return nil, err
@@ -296,17 +305,7 @@ func (a *EagerCopyAdapter) Reopen(ctx context.Context, req ReopenRequest) (*Prep
 		PrimaryWorkPath: primaryPath, BackingDir: backingDir, RuntimeViewDir: runtimeViewDir, Core: core,
 	}
 	core.ParkBacking()
-	sharedEagerViews.Store(view.ViewID, &eagerViewState{view: view, capture: capture, denySourcePaths: deny})
-	return view, nil
-}
-
-// LoadedView returns a view this process already holds.
-func (a *EagerCopyAdapter) LoadedView(viewID string) (*PreparedView, bool) {
-	st, ok := lookupEagerViewState(viewID)
-	if !ok {
-		return nil, false
-	}
-	return st.view, true
+	return &eagerViewState{view: view, capture: capture, denySourcePaths: deny}, nil
 }
 
 // ChangedPaths lists what differs from the exact base now, reading only files whose stat differs.
@@ -335,17 +334,6 @@ func (a *EagerCopyAdapter) IsDirectoryBase(viewID string, path layeredfs.Qualifi
 	defer st.syncMu.Unlock()
 	rec, ok := st.capture.manifest[path]
 	return ok && rec.Kind == layeredfs.EntryDirectory
-}
-
-// LastCaptureStats reports what the view's most recent capture or change listing did.
-func (a *EagerCopyAdapter) LastCaptureStats(viewID string) (CaptureStats, bool) {
-	st, ok := lookupEagerViewState(viewID)
-	if !ok {
-		return CaptureStats{}, false
-	}
-	st.syncMu.Lock()
-	defer st.syncMu.Unlock()
-	return st.capture.stats, true
 }
 
 func lookupEagerViewState(viewID string) (*eagerViewState, bool) {

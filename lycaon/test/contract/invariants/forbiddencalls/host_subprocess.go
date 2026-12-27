@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 // forbiddenHostLaunchSubjects are host operations implemented natively.
@@ -52,11 +53,7 @@ func subjectForwarders(r *invariants.Run, files []*invariants.GoFile) map[invari
 					i++
 				}
 			}
-			r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
+			r.CallsTo(f, fn.Body, invariants.AcceptUse("a reference forwards no subject"), func(call *ast.CallExpr, _ invariants.Identity) {
 				if len(call.Args) == 0 {
 					return
 				}
@@ -72,9 +69,8 @@ func subjectForwarders(r *invariants.Run, files []*invariants.GoFile) map[invari
 }
 
 var hostSubprocess = []invariants.Invariant{{
-	// Host subprocesses come from a closed, reasoned inventory, and none
-	// shells out for an operation implemented natively.
 	Name:    "host-subprocess-inventory",
+	Claim:   "Host subprocesses come from a closed, reasoned inventory, and none shells out for an operation implemented natively.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "HostLaunch")},
 	Exempt:  approvedHostLaunches,
 	Check: func(r *invariants.Run) {
@@ -85,9 +81,6 @@ var hostSubprocess = []invariants.Invariant{{
 			forwarderTargets = append(forwarderTargets, id)
 		}
 		for _, f := range files {
-			if invariants.Under(f, "internal/exec", "internal/confine") {
-				continue
-			}
 			var forwarderBodies []*ast.BlockStmt
 			f.Funcs(func(fn *ast.FuncDecl) {
 				id := invariants.Identity{Pkg: f.Pkg, Recv: invariants.ReceiverType(fn), Name: fn.Name.Name}
@@ -95,29 +88,25 @@ var hostSubprocess = []invariants.Invariant{{
 					forwarderBodies = append(forwarderBodies, fn.Body)
 				}
 			})
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
-					r.ReportAt(ref.Pos, "host subprocess %s used as a value; its arguments cannot be checked", ref.Object.Name)
-					return
-				}
-				call := ref.Node.(*ast.CallExpr)
-				if at, ok := subjectArg[ref.Object]; ok && at < len(call.Args) {
-					if subject, ok := r.ConstString(f, call.Args[at]); ok {
+			r.CallsTo(f, f.Syntax(), invariants.ReportUse("host subprocess used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, target invariants.Identity) {
+				if at, ok := subjectArg[target]; ok && at < len(call.Args) {
+					policy := invariants.AcceptUse("Forwarders pass the caller’s subject through. Check other uses at the call site.")
+					if subject, status := r.StringValue(f, r.Argument(call, at), policy); status == invariants.StringConstant {
 						if reason, forbidden := forbiddenHostLaunchSubjects[subject]; forbidden {
-							r.ReportAt(call.Pos(), "host subprocess %q: %s", subject, reason)
-						} else if !r.Exempt(subject) {
-							r.ReportAt(call.Pos(), "host subprocess %q is not in the inventory; use native Go or record why", subject)
+							r.ReportAt(call.Pos(), f.Site(call.Pos()), "host subprocess %q: %s", subject, reason)
+						} else {
+							r.ReportAt(call.Pos(), subject, "host subprocess %q is not in the inventory; use native Go or record why", subject)
 						}
 					} else if !posInBodies(forwarderBodies, call.Pos()) {
-						r.ReportAt(call.Pos(), "host subprocess subject is not a constant; its arguments cannot be checked")
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "host subprocess subject is not a constant; its arguments cannot be checked")
 					}
 				}
 			}, forwarderTargets...)
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				for _, arg := range call.Args {
-					if value, ok := invariants.StringLit(arg); ok {
+					if value, ok := invariants.LiteralString(arg); ok {
 						if reason, forbidden := forbiddenCommandBinaries[path.Base(value)]; forbidden {
-							r.ReportAt(call.Pos(), "invokes %q: %s", value, reason)
+							r.ReportAt(call.Pos(), f.Site(call.Pos()), "invokes %q: %s", value, reason)
 						}
 					}
 				}
@@ -179,10 +168,10 @@ var platformAdapters = []string{"confine", "configlayout", "descriptors", "deskt
 // platformConsumers consume adapter facts and never branch on the platform.
 var platformConsumers = []string{"app/localmodels", "browser", "commandsurface", "commandprogram", "extpacks", "logview", "portablepython", "projectroot", "pythonruntime", "scan/drivers/library", "tools", "toolhost"}
 
-// runtimePlatformBoundaries are the exact internal/ packages allowed to read
+// RuntimePlatformBoundaries are the exact internal/ packages allowed to read
 // runtime.GOOS or runtime.GOARCH directly. Every other package under internal/
 // — including newly migrated and future packages — is denied by default.
-var runtimePlatformBoundaries = map[string]string{
+var RuntimePlatformBoundaries = map[string]string{
 	"internal/api":                           "host identity wire report (OSName/Arch)",
 	"internal/browserengine":                 "bundled browser artifact platform tuple",
 	"internal/desktoptrash":                  "platform adapter receipt and diagnostics",
@@ -214,51 +203,50 @@ var (
 )
 
 var platform = []invariants.Invariant{{
-	// The command environment's platform code lives in the declared adapters.
 	Name:    "command-environment-platform-code-lives-in-adapters",
+	Claim:   "The command environment's platform code lives in the declared adapters.",
 	Anchors: platformDirAnchors(platformConsumers),
 	Check: func(r *invariants.Run) {
 		for _, finding := range platformFindings(r, platformConsumers) {
-			r.Report("%s: platform difference outside the adapters %s", finding, strings.Join(platformAdapters, ", "))
+			r.ReportAt(finding.pos, finding.key, "%s: platform difference outside the adapters %s", finding.what, strings.Join(platformAdapters, ", "))
 		}
 	},
 }, {
-	// Every declared adapter exists outside the consumers and carries
-	// platform code, so declaring a consumer cannot satisfy the rule.
 	Name:    "platform-adapter-declaration-is-current",
+	Claim:   "Every declared adapter exists outside the consumers and carries platform code, so declaring a consumer cannot satisfy the rule.",
 	Anchors: platformDirAnchors(platformAdapters),
 	Check: func(r *invariants.Run) {
 		for _, adapter := range platformAdapters {
+			site := snib.InputSite{File: "lycaon/internal/" + adapter, Key: adapter}
 			for _, consumer := range platformConsumers {
 				if adapter == consumer || strings.HasPrefix(adapter, consumer+"/") {
-					r.Report("%s: declared adapter lies inside consumer %s", adapter, consumer)
+					r.ReportInput(site, "%s: declared adapter lies inside consumer %s", adapter, consumer)
 				}
 			}
 			if len(platformFindings(r, []string{adapter})) == 0 {
-				r.Report("%s: declared adapter carries no platform code", adapter)
+				r.ReportInput(site, "%s: declared adapter carries no platform code", adapter)
 			}
 		}
 	},
 }, {
-	// Default-deny runtime.GOOS/GOARCH across all of internal/ outside explicit
-	// declared boundaries, and reject stale boundary entries.
 	Name:    "runtime-platform-checks-live-in-declared-boundaries",
+	Claim:   "Platform checks in internal code stay in the declared platform packages.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal")},
 	Check: func(r *invariants.Run) {
-		seen := make(map[string]bool, len(runtimePlatformBoundaries))
+		seen := make(map[string]bool, len(RuntimePlatformBoundaries))
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			pkgDir := path.Dir(f.Rel)
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if _, allowed := runtimePlatformBoundaries[pkgDir]; !allowed {
-					r.Report("%s: runtime.%s check outside declared platform boundaries (%s)", r.Go().Position(ref.Pos), ref.Object.Name, pkgDir)
+				if _, allowed := RuntimePlatformBoundaries[pkgDir]; !allowed {
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "runtime.%s check outside declared platform boundaries (%s)", ref.Object.Name, pkgDir)
 					return
 				}
 				seen[pkgDir] = true
 			}, invariants.Identity{Pkg: "runtime", Name: "GOOS"}, invariants.Identity{Pkg: "runtime", Name: "GOARCH"})
 		}
-		for pkgDir := range runtimePlatformBoundaries {
+		for pkgDir := range RuntimePlatformBoundaries {
 			if !seen[pkgDir] {
-				r.Report("%s: declared runtime platform boundary has no runtime.GOOS/GOARCH reference", pkgDir)
+				r.ReportInput(snib.InputSite{File: "lycaon/" + pkgDir, Key: pkgDir}, "%s: declared runtime platform boundary has no runtime.GOOS/GOARCH reference", pkgDir)
 			}
 		}
 	},
@@ -272,24 +260,33 @@ func platformDirAnchors(dirs []string) []invariants.Anchor {
 	return out
 }
 
+type platformFinding struct {
+	pos  token.Pos
+	key  string
+	what string
+}
+
 // platformFindings lists platform-suffixed or platform-constrained files and
 // runtime.GOOS or GOARCH checks below internal/<root>.
-func platformFindings(r *invariants.Run, roots []string) []string {
+func platformFindings(r *invariants.Run, roots []string) []platformFinding {
 	dirs := make([]string, 0, len(roots))
 	for _, root := range roots {
 		dirs = append(dirs, "internal/"+root)
 	}
-	var findings []string
+	var findings []platformFinding
 	for _, f := range r.GoFiles(invariants.Production, dirs...) {
+		add := func(pos token.Pos, message string) {
+			findings = append(findings, platformFinding{pos, f.Site(pos), message})
+		}
 		if platformFileSuffix(path.Base(f.Rel)) {
-			findings = append(findings, f.Rel+": platform-suffixed file")
+			add(f.Syntax().Package, "platform-suffixed file")
 		}
 		syntax := f.Syntax()
 		if platformBuildConstraint(syntax) {
-			findings = append(findings, f.Rel+": platform build constraint")
+			add(syntax.FileStart, "platform build constraint")
 		}
 		r.RefsTo(f, syntax, func(ref invariants.Reference) {
-			findings = append(findings, fmt.Sprintf("%s: runtime.%s check", r.Go().Position(ref.Pos), ref.Object.Name))
+			add(ref.Pos, "runtime."+ref.Object.Name+" check")
 		},
 			invariants.Identity{Pkg: "runtime", Name: "GOOS"},
 			invariants.Identity{Pkg: "runtime", Name: "GOARCH"},
@@ -299,15 +296,15 @@ func platformFindings(r *invariants.Run, roots []string) []string {
 			case *ast.BinaryExpr:
 				if node.Op == token.EQL || node.Op == token.NEQ {
 					if osLit, ok := platformOSStringLiteral(node.X); ok {
-						findings = append(findings, fmt.Sprintf("%s: hardcoded target OS comparison %q", r.Go().Position(node.Pos()), osLit))
+						add(node.Pos(), fmt.Sprintf("hardcoded target OS comparison %q", osLit))
 					} else if osLit, ok := platformOSStringLiteral(node.Y); ok {
-						findings = append(findings, fmt.Sprintf("%s: hardcoded target OS comparison %q", r.Go().Position(node.Pos()), osLit))
+						add(node.Pos(), fmt.Sprintf("hardcoded target OS comparison %q", osLit))
 					}
 				}
 			case *ast.CaseClause:
 				for _, expr := range node.List {
 					if osLit, ok := platformOSStringLiteral(expr); ok {
-						findings = append(findings, fmt.Sprintf("%s: hardcoded target OS case %q", r.Go().Position(expr.Pos()), osLit))
+						add(expr.Pos(), fmt.Sprintf("hardcoded target OS case %q", osLit))
 					}
 				}
 			}

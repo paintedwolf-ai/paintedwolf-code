@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -73,7 +74,7 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 		BeforeSHA256: hashExistingBytes(before), AfterSHA256: textfile.SHA256(after)}
 	var journal sourceeffect.Pending
 	var delivery *secretcap.PreparedDelivery
-	result, err := fseffect.Replace(fseffect.ReplaceRequest{
+	request := fseffect.ReplaceRequest{
 		Location: target.Location, Source: bytes.NewReader(after), Mode: 0o644, PreserveMode: true,
 		ReviewStaged: func(current fseffect.Target, _ fseffect.Result) error {
 			if err := verifyTextWriteBase(current, target.Abs, baseSHA256); err != nil {
@@ -114,11 +115,10 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 			}
 			return checkAgentMutationPolicies(ctx, tctx, mutation)
 		},
-	})
-	if result.Publication.Committed() {
-		delivery.Commit(ctx)
-		observeCommittedWorkerWrite(ctx, tctx, target.Abs, mutation.AfterSHA256, int64(len(after)))
 	}
+	_, err := publishReplacement(ctx, tctx, target.Abs, func() (fseffect.Result, error) {
+		return fseffect.Replace(request)
+	}, func() { delivery.Commit(ctx) })
 	return finishAgentMutation(ctx, tctx, mutation, journal, err)
 }
 
@@ -372,8 +372,8 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 			_ = finishAgentMutation(ctx, tctx, mutation, journal, idErr)
 			return idErr
 		}
-		return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() error {
-			return fseffect.RemoveTreeGuarded(target.Location, identity)
+		return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
+			return entryOutcome(fseffect.RemoveTreeGuarded(target.Location, identity))
 		})
 	}
 	remove := fseffect.RemoveRequest{Location: target.Location}
@@ -396,8 +396,8 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 			return nil
 		}
 	}
-	return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() error {
-		return fseffect.Remove(remove)
+	return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
+		return entryOutcome(fseffect.Remove(remove))
 	})
 }
 
@@ -418,10 +418,13 @@ func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 		return 0, err
 	}
 	var created int
-	effectErr := applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() error {
+	effectErr := applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
 		var err error
 		created, err = fseffect.MkdirAll(target.Location, mode)
-		return err
+		if created == 0 {
+			return writeUnchanged, err
+		}
+		return entryOutcome(err)
 	})
 	return created, effectErr
 }
@@ -491,7 +494,9 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 			if err := checkAgentMutationPolicies(ctx, tctx, displaced); err != nil {
 				return err
 			}
-			if err := fseffect.RemoveTreeGuarded(to.Location, identity); err != nil {
+			if err := applyWorkerEffect(ctx, tctx, displaced, func() (writeOutcome, error) {
+				return entryOutcome(fseffect.RemoveTreeGuarded(to.Location, identity))
+			}); err != nil {
 				return err
 			}
 		}
@@ -500,11 +505,11 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	if err != nil {
 		return err
 	}
-	return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() error {
+	return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
 		if replace {
-			return fseffect.ReplaceByRelocateGuarded(from.Location, to.Location, identity)
+			return entryOutcome(fseffect.ReplaceByRelocateGuarded(from.Location, to.Location, identity))
 		}
-		return fseffect.RelocateGuarded(from.Location, to.Location, identity)
+		return entryOutcome(fseffect.RelocateGuarded(from.Location, to.Location, identity))
 	})
 }
 
@@ -561,11 +566,14 @@ func recoverableRemoval(tctx tools.ToolContext, m agentMutation) (sourceeffect.R
 }
 
 func chmodAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mode os.FileMode) error {
-	return applyAgentMetadataChange(ctx, tctx, target, fmt.Sprintf("Set file permissions to %04o.", mode.Perm()), func() error {
-		_, err := fseffect.UpdateMode(fseffect.ModeUpdateRequest{
+	return applyAgentMetadataChange(ctx, tctx, target, fmt.Sprintf("Set file permissions to %04o.", mode.Perm()), sourceledger.ChangeClassPermissionChange, func() (writeOutcome, error) {
+		result, err := fseffect.UpdateMode(fseffect.ModeUpdateRequest{
 			Location: target.Location, Update: func(os.FileMode) os.FileMode { return mode },
 		})
-		return err
+		if result.Before == result.After {
+			return writeUnchanged, err
+		}
+		return writeCommitted, err
 	})
 }
 
@@ -576,14 +584,17 @@ func timesAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 }
 
 func timesAgentPathChecked(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time, beforeCommit func(fseffect.Target) error) error {
-	return applyAgentMetadataChange(ctx, tctx, target, timesDescription(access, modify), func() error {
-		_, err := fseffect.ChangeTimes(fseffect.TimesRequest{
+	return applyAgentMetadataChange(ctx, tctx, target, timesDescription(access, modify), "", func() (writeOutcome, error) {
+		result, err := fseffect.ChangeTimes(fseffect.TimesRequest{
 			Location:     target.Location,
 			Access:       access,
 			Modify:       modify,
 			BeforeCommit: beforeCommit,
 		})
-		return err
+		if !result.Applied {
+			return writeUnchanged, err
+		}
+		return writeCommitted, err
 	})
 }
 
@@ -599,13 +610,16 @@ func timesDescription(access, modify *time.Time) string {
 }
 
 func chownAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, uid, gid int) error {
-	return applyAgentMetadataChange(ctx, tctx, target, fmt.Sprintf("Set file owner to uid %d and gid %d.", uid, gid), func() error {
-		_, err := fseffect.ChangeOwnership(fseffect.OwnershipRequest{Location: target.Location, UID: uid, GID: gid})
-		return err
+	return applyAgentMetadataChange(ctx, tctx, target, fmt.Sprintf("Set file owner to uid %d and gid %d.", uid, gid), "", func() (writeOutcome, error) {
+		result, err := fseffect.ChangeOwnership(fseffect.OwnershipRequest{Location: target.Location, UID: uid, GID: gid})
+		if !result.Applied {
+			return writeUnchanged, err
+		}
+		return writeCommitted, err
 	})
 }
 
-func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, target mutationTarget, metadataChange string, apply func() error) error {
+func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, target mutationTarget, metadataChange, changeClass string, apply func() (writeOutcome, error)) error {
 	// Metadata belongs to the inode, which a hard link shares with names the
 	// host cannot see or review.
 	if info, err := os.Lstat(target.Abs); err == nil && info.Mode().IsRegular() && fspath.ObserveFile(info).Links > 1 {
@@ -615,7 +629,7 @@ func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, targe
 	if err != nil {
 		return err
 	}
-	mutation := agentMutation{Op: api.SourceChangeOpWrite, AbsPath: target.Abs,
+	mutation := agentMutation{Op: api.SourceChangeOpWrite, ChangeClass: changeClass, AbsPath: target.Abs,
 		Before: evidence.content, BeforeSHA256: evidence.sha256, BeforeSize: evidence.size,
 		After: evidence.content, AfterSHA256: evidence.sha256, AfterSize: evidence.size, IsDir: evidence.isDir, MetadataChange: metadataChange}
 	if err := reviewAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, true); err != nil {

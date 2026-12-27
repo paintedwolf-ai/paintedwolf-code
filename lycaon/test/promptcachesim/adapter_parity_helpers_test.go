@@ -189,19 +189,12 @@ func captureOpenAICompatWire(t *testing.T, kind, id string, basePolicy providerp
 	defer srv.Close()
 
 	entry := modelinfo.Entry{ID: mc.model, Capabilities: mc.caps}
-	var provider modelcall.Provider
-	if kind == "cloudflare-workers-ai" {
-		cf := openaicompat.NewCloudflare(id, srv.URL, []modelinfo.Entry{entry}, "k", nil, srv.Client())
-		provider = cf.(*openaicompat.CloudflareProvider).WithPromptCache(basePolicy)
-	} else {
-		prof, isOpenAI := openAICompatProfileForKind(t, kind)
-		p := openaicompat.New(id, srv.URL, "k", []modelinfo.Entry{entry}).WithProfile(prof).WithPromptCache(basePolicy)
-		if isOpenAI {
-			p = p.WithHTTPProfile(openaicompat.OpenAIHTTPProfile())
-		} else if kind == "azure" {
-			p = p.WithHTTPProfile(openaicompat.AzureHTTPProfile())
-		}
-		provider = p
+	prof, isOpenAI := openAICompatProfileForKind(t, kind)
+	provider := openaicompat.New(id, srv.URL, "k", []modelinfo.Entry{entry}).WithProfile(prof).WithPromptCache(basePolicy)
+	if isOpenAI {
+		provider = provider.WithHTTPProfile(openaicompat.OpenAIHTTPProfile())
+	} else if kind == "azure" {
+		provider = provider.WithHTTPProfile(openaicompat.AzureHTTPProfile())
 	}
 	_, err := provider.Complete(t.Context(), req)
 	testutil.FailErr(t, "complete "+kind+"/"+mc.model, err)

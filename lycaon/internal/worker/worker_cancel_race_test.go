@@ -163,21 +163,21 @@ func roundsExpireClaim(t *testing.T, database *db.Store, jobID string) {
 func TestCancelBeforeClaim(t *testing.T) {
 	database, q := roundsOpenQueue(t, 1)
 	exec := &roundsBarrierExecutor{}
-	poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	q.SetRunningCancel(poller.Abort)
 
 	jobID := roundsEnqueueTask(t, q, api.WorkerTask{
 		WorkspacePath: t.TempDir(),
 	})
 
-	svc := &CancelService{Queue: q}
+	svc := &CancelService{Queue: q, Tasks: q.reads}
 	res, err := svc.CancelForSession(t.Context(), "rounds-parent", jobID, "canceled before claim")
 	testutil.FailErr(t, "cancel before claim", err)
 	if res.Status != api.WorkerStatusCanceled {
 		t.Fatalf("cancel result status = %q, want %q", res.Status, api.WorkerStatusCanceled)
 	}
 
-	got, ok := q.Get(jobID)
+	got, ok := q.reads.Get(jobID)
 	if !ok || got.Status != api.WorkerStatusCanceled || got.Attempt != 0 {
 		t.Fatalf("job after pre-claim cancel = %+v (ok=%v), want canceled attempt=0", got, ok)
 	}
@@ -258,7 +258,7 @@ func TestCancelMidRound(t *testing.T) {
 		},
 	}
 
-	poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	q.SetRunningCancel(poller.Abort)
 
 	poller.claimAvailable(t.Context())
@@ -267,6 +267,7 @@ func TestCancelMidRound(t *testing.T) {
 	var observedAfterExit atomic.Bool
 	svc := &CancelService{
 		Queue: q,
+		Tasks: q.reads,
 		Reports: ChangeReportDeps{
 			Messages: func(context.Context, string) ([]api.Message, error) {
 				observedAfterExit.Store(runtimeExited.Load())
@@ -289,8 +290,8 @@ func TestCancelMidRound(t *testing.T) {
 
 	// Wait until the worker's execution context is canceled while still held at release barrier.
 	<-ctxCanceled
-	during, ok := q.Get(jobID)
-	if !ok || during.Status != api.WorkerStatusRunning || during.Result != nil || !isJobCancellationRequested(t.Context(), q, jobID) {
+	during, ok := q.reads.Get(jobID)
+	if !ok || during.Status != api.WorkerStatusRunning || during.Result != nil || !isJobCancellationRequested(t.Context(), q, q.reads, jobID) {
 		t.Fatalf("mid-round job before runtime join = %+v, want running with cancellation requested and nil result", during)
 	}
 
@@ -313,7 +314,7 @@ func TestCancelMidRound(t *testing.T) {
 		t.Fatalf("AbortWorkerRuntime calls = %d, want 1", exec.abortCalls.Load())
 	}
 
-	got, ok := q.Get(jobID)
+	got, ok := q.reads.Get(jobID)
 	if !ok || got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
 		t.Fatalf("final job = %+v, want canceled attempt=1", got)
 	}
@@ -348,7 +349,7 @@ func TestCancelDuringDecisionHold(t *testing.T) {
 		t.Fatal("Complete did not commit decision suspension")
 	}
 
-	held, ok := q.Get(jobID)
+	held, ok := q.reads.Get(jobID)
 	if !ok || held.Status != api.WorkerStatusHeld {
 		t.Fatalf("held job = %+v, want status held", held)
 	}
@@ -358,14 +359,14 @@ func TestCancelDuringDecisionHold(t *testing.T) {
 		t.Fatal("expected pending decision before cancel")
 	}
 
-	svc := &CancelService{Queue: q}
+	svc := &CancelService{Queue: q, Tasks: q.reads}
 	res, err := svc.CancelForSession(t.Context(), "rounds-parent", jobID, "decision no longer needed")
 	testutil.FailErr(t, "cancel during decision hold", err)
 	if res.Status != api.WorkerStatusCanceled {
 		t.Fatalf("cancel result status = %q, want canceled", res.Status)
 	}
 
-	got, ok := q.Get(jobID)
+	got, ok := q.reads.Get(jobID)
 	if !ok || got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("job after cancel = %+v, want canceled", got)
 	}
@@ -420,11 +421,11 @@ func TestCancelDuringParkedWait(t *testing.T) {
 	if !parked {
 		t.Fatal("worker claim was not parked")
 	}
-	if task, ok := q.Get(jobID); !ok || task.Status != api.WorkerStatusWaiting {
+	if task, ok := q.reads.Get(jobID); !ok || task.Status != api.WorkerStatusWaiting {
 		t.Fatalf("parked job = %+v, want waiting", task)
 	}
 
-	svc := &CancelService{Queue: q}
+	svc := &CancelService{Queue: q, Tasks: q.reads}
 	res, err := svc.CancelForSession(t.Context(), "rounds-parent", jobID, "abort parked wait")
 	testutil.FailErr(t, "cancel parked wait", err)
 	if res.Status != api.WorkerStatusCanceled {
@@ -446,7 +447,7 @@ func TestCancelDuringParkedWait(t *testing.T) {
 		t.Fatalf("resumed = %d, want 0", resumed)
 	}
 
-	got, ok := q.Get(jobID)
+	got, ok := q.reads.Get(jobID)
 	if !ok || got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("final job = %+v, want canceled", got)
 	}
@@ -475,14 +476,14 @@ func TestRaceCancelVsCompletion(t *testing.T) {
 				return api.WorkerResult{Status: "complete", Summary: "late completion after cancel"}, nil
 			},
 		}
-		poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
+		poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 		q.SetRunningCancel(poller.Abort)
 
 		jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 		poller.claimAvailable(t.Context())
 		<-ready
 
-		svc := &CancelService{Queue: q}
+		svc := &CancelService{Queue: q, Tasks: q.reads}
 		cancelRes, cancelErr := svc.CancelJob(t.Context(), jobID, "cancel wins before completion")
 		testutil.FailErr(t, "CancelJob when cancel wins first", cancelErr)
 		poller.inflight.Wait()
@@ -490,7 +491,7 @@ func TestRaceCancelVsCompletion(t *testing.T) {
 		if cancelRes.Status != api.WorkerStatusCanceled {
 			t.Fatalf("cancel result status = %q, want canceled", cancelRes.Status)
 		}
-		got, ok := q.Get(jobID)
+		got, ok := q.reads.Get(jobID)
 		if !ok || got.Status != api.WorkerStatusCanceled {
 			t.Fatalf("job after cancel_wins_first = %+v, want canceled", got)
 		}
@@ -519,18 +520,18 @@ func TestRaceCancelVsCompletion(t *testing.T) {
 				return api.WorkerResult{Status: "complete", Summary: "completion won first"}, nil
 			},
 		}
-		poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
+		poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 		q.SetRunningCancel(poller.Abort)
 
 		jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 		poller.claimAvailable(t.Context())
 		poller.inflight.Wait()
 
-		svc := &CancelService{Queue: q}
+		svc := &CancelService{Queue: q, Tasks: q.reads}
 		_, cancelErr := svc.CancelJob(t.Context(), jobID, "late cancel after completion")
 		roundsAssertRejectCode(t, cancelErr, policycode.WorkerCancelTerminal.String())
 
-		got, ok := q.Get(jobID)
+		got, ok := q.reads.Get(jobID)
 		if !ok || got.Status != api.WorkerStatusComplete {
 			t.Fatalf("job after completion_wins_first = %+v, want complete", got)
 		}
@@ -556,14 +557,14 @@ func TestRaceCancelVsCompletion(t *testing.T) {
 						return api.WorkerResult{Status: "complete", Summary: "raced completion"}, nil
 					},
 				}
-				poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
+				poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 				q.SetRunningCancel(poller.Abort)
 
 				jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 				poller.claimAvailable(t.Context())
 				<-ready
 
-				svc := &CancelService{Queue: q}
+				svc := &CancelService{Queue: q, Tasks: q.reads}
 				var cancelErr error
 				var cancelRes api.WorkerCancelResult
 				var wg sync.WaitGroup
@@ -578,7 +579,7 @@ func TestRaceCancelVsCompletion(t *testing.T) {
 				wg.Wait()
 				poller.inflight.Wait()
 
-				got, ok := q.Get(jobID)
+				got, ok := q.reads.Get(jobID)
 				if !ok {
 					t.Fatalf("job %s missing after race", jobID)
 				}
@@ -633,14 +634,14 @@ func TestRaceCancelVsFailure(t *testing.T) {
 				return api.WorkerResult{}, nonRetryable
 			},
 		}
-		poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
+		poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 		q.SetRunningCancel(poller.Abort)
 
 		jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 		poller.claimAvailable(t.Context())
 		<-ready
 
-		svc := &CancelService{Queue: q}
+		svc := &CancelService{Queue: q, Tasks: q.reads}
 		cancelRes, cancelErr := svc.CancelJob(t.Context(), jobID, "cancel wins before failure")
 		testutil.FailErr(t, "CancelJob when cancel wins first", cancelErr)
 		poller.inflight.Wait()
@@ -648,7 +649,7 @@ func TestRaceCancelVsFailure(t *testing.T) {
 		if cancelRes.Status != api.WorkerStatusCanceled {
 			t.Fatalf("cancel result status = %q, want canceled", cancelRes.Status)
 		}
-		got, ok := q.Get(jobID)
+		got, ok := q.reads.Get(jobID)
 		if !ok || got.Status != api.WorkerStatusCanceled || got.Error != "" {
 			t.Fatalf("job after cancel_wins_first = %+v, want canceled with empty error", got)
 		}
@@ -677,18 +678,18 @@ func TestRaceCancelVsFailure(t *testing.T) {
 				return api.WorkerResult{}, nonRetryable
 			},
 		}
-		poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
+		poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 		q.SetRunningCancel(poller.Abort)
 
 		jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 		poller.claimAvailable(t.Context())
 		poller.inflight.Wait()
 
-		svc := &CancelService{Queue: q}
+		svc := &CancelService{Queue: q, Tasks: q.reads}
 		_, cancelErr := svc.CancelJob(t.Context(), jobID, "late cancel after failure")
 		roundsAssertRejectCode(t, cancelErr, policycode.WorkerCancelTerminal.String())
 
-		got, ok := q.Get(jobID)
+		got, ok := q.reads.Get(jobID)
 		if !ok || got.Status != api.WorkerStatusFailed {
 			t.Fatalf("job after failure_wins_first = %+v, want failed", got)
 		}
@@ -714,14 +715,14 @@ func TestRaceCancelVsFailure(t *testing.T) {
 						return api.WorkerResult{}, nonRetryable
 					},
 				}
-				poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
+				poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 				q.SetRunningCancel(poller.Abort)
 
 				jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 				poller.claimAvailable(t.Context())
 				<-ready
 
-				svc := &CancelService{Queue: q}
+				svc := &CancelService{Queue: q, Tasks: q.reads}
 				var cancelErr error
 				var cancelRes api.WorkerCancelResult
 				var wg sync.WaitGroup
@@ -736,7 +737,7 @@ func TestRaceCancelVsFailure(t *testing.T) {
 				wg.Wait()
 				poller.inflight.Wait()
 
-				got, ok := q.Get(jobID)
+				got, ok := q.reads.Get(jobID)
 				if !ok {
 					t.Fatalf("job %s missing after race", jobID)
 				}
@@ -806,7 +807,7 @@ func TestRaceCancelVsProviderResponse(t *testing.T) {
 					return tc.result, tc.err
 				},
 			}
-			poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
+			poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 			q.SetRunningCancel(poller.Abort)
 
 			jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
@@ -820,7 +821,7 @@ func TestRaceCancelVsProviderResponse(t *testing.T) {
 				t.Fatal("expected cancellation fence to succeed on running job")
 			}
 
-			svc := &CancelService{Queue: q}
+			svc := &CancelService{Queue: q, Tasks: q.reads}
 			cancelDone := make(chan error, 1)
 			go func() {
 				_, err := svc.CancelJob(t.Context(), jobID, "canceled while provider in flight")
@@ -835,7 +836,7 @@ func TestRaceCancelVsProviderResponse(t *testing.T) {
 			}
 			poller.inflight.Wait()
 
-			got, ok := q.Get(jobID)
+			got, ok := q.reads.Get(jobID)
 			if !ok || got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
 				t.Fatalf("job after provider race = %+v, want canceled attempt=1", got)
 			}
@@ -876,7 +877,7 @@ func TestStaleAttemptCannotCompleteReplacement(t *testing.T) {
 	}
 
 	// Replacement must remain running with its own claim token.
-	mid, ok := q.Get(jobID)
+	mid, ok := q.reads.Get(jobID)
 	if !ok || mid.Status != api.WorkerStatusRunning || mid.ClaimToken != replacement.ClaimToken || mid.Attempt != 2 {
 		t.Fatalf("job after stale complete = %+v, want running replacement attempt=2", mid)
 	}
@@ -888,7 +889,7 @@ func TestStaleAttemptCannotCompleteReplacement(t *testing.T) {
 		t.Fatal("replacement failed to complete")
 	}
 
-	got, ok := q.Get(jobID)
+	got, ok := q.reads.Get(jobID)
 	if !ok || got.Status != api.WorkerStatusComplete || got.Result == nil || got.Result.Summary != "replacement completion" {
 		t.Fatalf("final job = %+v, want replacement completion", got)
 	}
@@ -924,7 +925,7 @@ func TestStaleAttemptCannotFailReplacement(t *testing.T) {
 		t.Fatal("stale attempt retried its replacement")
 	}
 
-	mid, ok := q.Get(jobID)
+	mid, ok := q.reads.Get(jobID)
 	if !ok || mid.Status != api.WorkerStatusRunning || mid.ClaimToken != replacement.ClaimToken || mid.Attempt != 2 {
 		t.Fatalf("job after stale fail/retry = %+v, want running replacement attempt=2", mid)
 	}
@@ -945,7 +946,7 @@ func TestStaleAttemptCannotFailReplacement(t *testing.T) {
 func TestStaleAttemptCannotCancelReplacement(t *testing.T) {
 	database, q := roundsOpenQueue(t, 1)
 	exec := &roundsBarrierExecutor{}
-	poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 
 	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 	stale := roundsClaimNext(t, q)
@@ -963,7 +964,7 @@ func TestStaleAttemptCannotCancelReplacement(t *testing.T) {
 	if won {
 		t.Fatal("stale attempt requested cancellation on replacement")
 	}
-	if isJobCancellationRequested(t.Context(), q, jobID) {
+	if isJobCancellationRequested(t.Context(), q, q.reads, jobID) {
 		t.Fatal("stale attempt set cancellation_requested on replacement")
 	}
 
@@ -972,7 +973,7 @@ func TestStaleAttemptCannotCancelReplacement(t *testing.T) {
 		t.Fatalf("stale settleCancellation called AbortWorkerRuntime %d times, want 0", exec.abortCalls.Load())
 	}
 
-	mid, ok := q.Get(jobID)
+	mid, ok := q.reads.Get(jobID)
 	if !ok || mid.Status != api.WorkerStatusRunning || mid.ClaimToken != replacement.ClaimToken || mid.Attempt != 2 {
 		t.Fatalf("job after stale cancel = %+v, want running replacement attempt=2", mid)
 	}
@@ -1011,7 +1012,7 @@ func TestRetryReusesJobChildSessionAndWorkspace(t *testing.T) {
 		t.Fatal("failed to bind worker workspace")
 	}
 
-	beforeRetry, ok := q.Get(jobID)
+	beforeRetry, ok := q.reads.Get(jobID)
 	if !ok {
 		t.Fatalf("job %s missing before retry", jobID)
 	}
@@ -1071,7 +1072,7 @@ func TestRetryReusesJobChildSessionAndWorkspace(t *testing.T) {
 func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 	t.Run("WORKER_CANCEL_TERMINAL", func(t *testing.T) {
 		_, q := roundsOpenQueue(t, 1)
-		svc := &CancelService{Queue: q}
+		svc := &CancelService{Queue: q, Tasks: q.reads}
 
 		// Terminal complete job.
 		completeID := roundsEnqueueTask(t, q, api.WorkerTask{})
@@ -1147,14 +1148,14 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		testutil.FailErr(t, "settle round", err)
 
 		ops := &workerops.Service{
-			Reader:     workerops.Reader{Records: records, Jobs: services.Queue, Decisions: decisions},
+			Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
 			Agents:     prompts.AgentMutationCapable,
 			WakeParked: func(context.Context, string) error { return nil },
-			Release:    services.Queue.ReleaseAdmitted,
+			Held:       services.Queue,
 		}
 		reg := tools.NewDefaultRegistry()
 		testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
-			Cancel:  &CancelService{Queue: services.Queue},
+			Cancel:  &CancelService{Queue: services.Queue, Tasks: services.Queue.reads},
 			Workers: ops,
 		}))
 
@@ -1184,7 +1185,7 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		// Restart: new SQLQueue + new LocalWorkerPoller backed by the same SQLite database.
 		qAfterRestart := NewSQLServices(database, 1).Queue
 		execAfterRestart := &roundsBarrierExecutor{}
-		pollerAfterRestart := NewLocalWorkerPoller(qAfterRestart, execAfterRestart, DefaultWorkersConfig(), discardOutcomeRecorder{})
+		pollerAfterRestart := NewLocalWorkerPoller(qAfterRestart, qAfterRestart.reads, execAfterRestart, DefaultWorkersConfig(), discardOutcomeRecorder{})
 		qAfterRestart.SetRunningCancel(pollerAfterRestart.Abort)
 
 		testutil.FailErr(t, "maintain after restart", pollerAfterRestart.maintain(t.Context()))
@@ -1195,7 +1196,7 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 			t.Fatalf("executor ran %d times after restart mid-cancellation, want 0", execAfterRestart.executeCalls.Load())
 		}
 
-		got, ok := qAfterRestart.Get(jobID)
+		got, ok := qAfterRestart.reads.Get(jobID)
 		if !ok || got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
 			t.Fatalf("job after restart recovery = %+v, want canceled attempt=1", got)
 		}

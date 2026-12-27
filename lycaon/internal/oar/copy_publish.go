@@ -7,17 +7,19 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[string]any) (Decision, error) {
+func decisionFromRule(ctx context.Context, holder *evalHolder, r *Rule, gc *GuardContext, data map[string]any) (Decision, error) {
 	if data == nil {
 		data = rejectDataFor(gc, r.ID)
 	}
-	facts, err := ProjectActivation(gc)
+	facts, err := holder.activationFor(gc)
 	if err != nil {
 		return Decision{}, err
 	}
 	var nextStepsErr error
 	if bindsNextSteps(r) {
-		steps := ResolveNextSteps(ctx, r, gc)
+		// The rule's copy reads the facts as they were before its steps' own.
+		facts = maps.Clone(facts)
+		steps := resolveNextSteps(ctx, holder, r, gc)
 		nextStepsErr = steps.Err
 		facts[NextStepsFact] = steps.Text
 		if len(steps.Calls) > 0 {

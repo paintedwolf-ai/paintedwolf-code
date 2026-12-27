@@ -326,6 +326,10 @@ func TestInstructedRoundCompletesOntoItsInstruction(t *testing.T) {
 	cards := NewCards(messages.Transcript, memoryTranscript{messages}, queue, nil)
 	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{JobID: "round-2", ChildSessionID: "child", AgentType: "implementer", State: "complete", Summary: "Added Count"})
 	summary := &api.WorkerSummaryMeta{WorkerID: "round-2", ChildSessionID: "child", AgentType: "implementer", Status: api.WorkerSummaryStatusComplete, Envelope: envelope}
+	unreadable := NewCards(messages.Transcript, memoryTranscript{messages}, fakeTaskLookup{"round-2": nil}, nil)
+	if err := unreadable.Project(t.Context(), parent.ID, "round-2", summary); !errors.Is(err, errJobUnreadable) {
+		t.Fatalf("card of an unreadable job = %v, want its read failure", err)
+	}
 	testutil.FailErr(t, "project completion", cards.Project(t.Context(), parent.ID, "round-2", summary))
 	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
 	testutil.FailErr(t, "read", err)
@@ -337,11 +341,17 @@ func TestInstructedRoundCompletesOntoItsInstruction(t *testing.T) {
 	}
 }
 
+var errJobUnreadable = errors.New("job unreadable")
+
+// A job without a task cannot be read.
 type fakeTaskLookup map[string]*api.WorkerTask
 
-func (f fakeTaskLookup) Get(id string) (*api.WorkerTask, bool) {
+func (f fakeTaskLookup) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, ok := f[id]
-	return task, ok
+	if ok && task == nil {
+		return nil, false, errJobUnreadable
+	}
+	return task, ok, nil
 }
 
 func TestCardsRejectMismatchedEnvelopeBeforeChangingTranscript(t *testing.T) {

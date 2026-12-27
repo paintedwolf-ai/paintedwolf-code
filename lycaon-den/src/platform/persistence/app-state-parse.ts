@@ -369,6 +369,22 @@ const PROMOTION_PHASES = {
   committed: true,
 } as const satisfies Record<NonNullable<CachedProject["promotion"]>["phase"], true>;
 
+const PROMOTION_STOPS = {
+  draft_changed: true,
+  destination_not_empty: true,
+  cleanup_failed: true,
+  step_failed: true,
+  store_failed: true,
+} as const satisfies Record<NonNullable<NonNullable<CachedProject["promotion"]>["recovery_code"]>, true>;
+
+const PROMOTION_WAITS = {
+  chat: true,
+  worker: true,
+  changes: true,
+  command: true,
+  in_use: true,
+} as const satisfies Record<NonNullable<NonNullable<CachedProject["promotion"]>["waiting_for"]>, true>;
+
 function parseChat(value: unknown): DenChatPrefs | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const row = value as Partial<DenChatPrefs>;
@@ -608,7 +624,10 @@ function parseCachedProject(value: unknown): CachedProject | null {
       typeof row.promotion.init_git === "boolean" &&
       typeof row.promotion.phase === "string" &&
       Object.hasOwn(PROMOTION_PHASES, row.promotion.phase) &&
-      typeof row.promotion.last_error === "string" &&
+      (row.promotion.recovery_code === undefined ||
+        Object.hasOwn(PROMOTION_STOPS, row.promotion.recovery_code)) &&
+      (row.promotion.waiting_for === undefined ||
+        Object.hasOwn(PROMOTION_WAITS, row.promotion.waiting_for)) &&
       typeof row.promotion.updated_at === "string"
         ? row.promotion
         : null,

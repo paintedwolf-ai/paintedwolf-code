@@ -35,6 +35,7 @@ func (b *mockWorkspaceBinder) DestroyWorkerWorkspace(context.Context, *workspace
 type autoCompleteTopologyWorkers struct {
 	orchestration.TopologyWorkers
 	queue worker.WorkerQueue
+	tasks worker.WorkerTasks
 	mu    sync.Mutex
 }
 
@@ -45,7 +46,7 @@ func (a *autoCompleteTopologyWorkers) DispatchUnit(ctx context.Context, batchID,
 	if err != nil {
 		return nil, err
 	}
-	return workertopologytest.DispatchAndSettle(ctx, a.TopologyWorkers, a.queue, batchID, unitID, wire.WorkerResult{
+	return workertopologytest.DispatchAndSettle(ctx, a.TopologyWorkers, a.queue, a.tasks, batchID, unitID, wire.WorkerResult{
 		Status:  "complete",
 		Summary: unit.WorkID + " done",
 	})

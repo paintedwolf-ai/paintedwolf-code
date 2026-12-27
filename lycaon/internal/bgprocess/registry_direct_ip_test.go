@@ -27,7 +27,7 @@ func admittedDirectIPLaunch(t *testing.T, subject, sessionID, callID, dir string
 	return plan
 }
 
-func TestActiveDirectIPJobsActiveUnknownAndCompleted(t *testing.T) {
+func TestActiveDirectIPJobsActiveAndCompleted(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("sleep-based fixture is unix-oriented")
 	}
@@ -44,12 +44,6 @@ func TestActiveDirectIPJobsActiveUnknownAndCompleted(t *testing.T) {
 	jobs := reg.ActiveDirectIPJobs("sess-1")
 	if len(jobs) != 1 || jobs[0].Handle != handle || jobs[0].Status != api.JobLivenessActive {
 		t.Fatalf("active jobs = %+v", jobs)
-	}
-
-	testutil.FailErr(t, "mark unknown", reg.MarkDirectIPLivenessUnknown("sess-1", handle))
-	jobs = reg.ActiveDirectIPJobs("sess-1")
-	if len(jobs) != 1 || jobs[0].Status != api.JobLivenessUnknown {
-		t.Fatalf("unknown jobs = %+v", jobs)
 	}
 
 	_, err = reg.Lifecycle.Stop("sess-1", handle, bgprocess.TerminationStoppedByAgent)

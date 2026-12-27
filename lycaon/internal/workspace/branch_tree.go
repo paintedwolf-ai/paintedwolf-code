@@ -23,36 +23,59 @@ import (
 // materialized view's stat capture against its pristine tree. Each answer reports false when the
 // branch has no view, and the caller falls back to the branch's baseline.
 
-// branchView is the view behind a branch, with its core.
-func branchView(ctx context.Context, branchRoot string) (*adapter.PreparedView, bool, error) {
-	if view, _, _, ok := LookupBranchPreparedView(branchRoot); ok && view != nil && view.Core != nil {
-		return view, true, nil
+// Only the read that reopened a disconnected copy owns its view.
+type branchRead struct {
+	*adapter.PreparedView
+	temporary bool
+}
+
+func (r *branchRead) close(ctx context.Context, result *error) {
+	if !r.temporary {
+		parkIdleView(r.PreparedView)
+		return
 	}
-	view, ok, err := materializedViewOf(ctx, branchRoot)
-	if err != nil || !ok || view == nil || view.Core == nil {
-		return nil, false, err
+	if _, err := adapter.NewEagerCopyAdapter().Release(context.WithoutCancel(ctx), r.ViewID); err != nil {
+		*result = errors.Join(*result, err)
+	}
+}
+
+func branchView(ctx context.Context, stateRoot, branchRoot string) (*branchRead, bool, error) {
+	if view, _, _, ok := LookupBranchPreparedView(branchRoot); ok && view != nil && view.Core != nil {
+		return &branchRead{PreparedView: view}, true, nil
+	}
+	view, ok, err := materializedViewOf(ctx, stateRoot, branchRoot, nil)
+	if err != nil || !ok {
+		return nil, ok, err
+	}
+	if view == nil || view.Core == nil {
+		return nil, true, fmt.Errorf("no readable view for %s", branchRoot)
 	}
 	return view, true, nil
 }
 
 // BranchTreeChanges lists the files a layered branch changed against its base, with how each changed.
-func BranchTreeChanges(ctx context.Context, branchRoot string, roots []projectroot.RootRef) ([]workspacebaseline.Change, bool, error) {
-	view, ok, err := branchView(ctx, branchRoot)
+func BranchTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef) (_ []workspacebaseline.Change, _ bool, err error) {
+	view, ok, err := branchView(ctx, stateRoot, branchRoot)
 	if !ok || err != nil {
 		return nil, ok, err
 	}
-	defer parkIdleView(view)
+	defer view.close(ctx, &err)
+	if _, err := projectroot.PrimaryRoot(roots); err != nil {
+		return nil, true, err
+	}
 	var changes []workspacebaseline.Change
 	add := func(qp layeredfs.QualifiedPath, kind workspacebaseline.ChangeKind) {
 		if consumer.IsInternalStoragePath(qp.Rel) {
 			return
 		}
-		if path, ok := manifestPathFor(roots, qp); ok {
-			changes = append(changes, workspacebaseline.Change{Path: path, Kind: kind})
-		}
+		path := projectroot.BaselineDisplayPath(roots, qp.RootID, qp.Rel)
+		changes = append(changes, workspacebaseline.Change{Path: path, Kind: kind})
 	}
 	// A path the worker created and then removed was never in the base, so it is no change.
 	addDeleted := func(qp layeredfs.QualifiedPath) error {
+		if _, err := projectroot.ActiveRoot(roots, qp.RootID); err != nil {
+			return err
+		}
 		inBase, err := view.Core.HasBase(qp)
 		if err == nil && inBase {
 			add(qp, workspacebaseline.ChangeDeleted)
@@ -67,6 +90,9 @@ func BranchTreeChanges(ctx context.Context, branchRoot string, roots []projectro
 		for _, entry := range summary.Entries {
 			if entry.EntryKind == layeredfs.EntryDirectory {
 				continue
+			}
+			if _, err := projectroot.ActiveRoot(roots, entry.Path.RootID); err != nil {
+				return nil, true, err
 			}
 			switch entry.Kind {
 			case consumer.DivergenceAdded:
@@ -94,15 +120,11 @@ func BranchTreeChanges(ctx context.Context, branchRoot string, roots []projectro
 			return nil, true, err
 		}
 		for _, qp := range changed {
-			path, ok := manifestPathFor(roots, qp)
-			if !ok {
-				continue
-			}
-			loc, err := workspacebaseline.LocateInBranch(roots, branchRoot, path)
+			abs, err := workspacebaseline.BranchPathAt(roots, branchRoot, qp.RootID, qp.Rel)
 			if err != nil {
 				return nil, true, err
 			}
-			kind, err := viewChangeKind(view.Core, qp, loc.Abs)
+			kind, err := viewChangeKind(view.Core, qp, abs)
 			if err != nil {
 				return nil, true, err
 			}
@@ -141,12 +163,12 @@ func viewChangeKind(core *layeredfs.Core, qp layeredfs.QualifiedPath, abs string
 }
 
 // BranchPathChange compares one path of a layered branch with its base, reading only that path.
-func BranchPathChange(ctx context.Context, branchRoot string, roots []projectroot.RootRef, path string) (workspacebaseline.PathComparison, bool, error) {
-	view, ok, err := branchView(ctx, branchRoot)
+func BranchPathChange(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef, path string) (_ workspacebaseline.PathComparison, _ bool, err error) {
+	view, ok, err := branchView(ctx, stateRoot, branchRoot)
 	if !ok || err != nil {
 		return workspacebaseline.PathComparison{}, ok, err
 	}
-	defer parkIdleView(view)
+	defer view.close(ctx, &err)
 	loc, err := workspacebaseline.LocateInBranch(roots, branchRoot, path)
 	if err != nil {
 		return workspacebaseline.PathComparison{}, true, err
@@ -177,12 +199,12 @@ func BranchPathChange(ctx context.Context, branchRoot string, roots []projectroo
 }
 
 // BranchMovesUnchanged names the moves whose live file holds the bytes the base held at the source.
-func BranchMovesUnchanged(ctx context.Context, branchRoot string, roots []projectroot.RootRef, moves []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, bool, error) {
-	view, ok, err := branchView(ctx, branchRoot)
+func BranchMovesUnchanged(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef, moves []workspacebaseline.PathMove) (_ map[workspacebaseline.PathMove]bool, _ bool, err error) {
+	view, ok, err := branchView(ctx, stateRoot, branchRoot)
 	if !ok || err != nil {
 		return nil, ok, err
 	}
-	defer parkIdleView(view)
+	defer view.close(ctx, &err)
 	unchanged := make(map[workspacebaseline.PathMove]bool, len(moves))
 	for _, move := range moves {
 		from, err := workspacebaseline.LocateInBranch(roots, branchRoot, move.From)
@@ -251,25 +273,4 @@ func decodedText(body []byte) (string, bool) {
 		return "", false
 	}
 	return doc.Text(), true
-}
-
-// manifestPathFor names a view path as a baseline manifest does: bare in the primary root, and
-// @label/rel in any other.
-func manifestPathFor(roots []projectroot.RootRef, qp layeredfs.QualifiedPath) (string, bool) {
-	if len(roots) <= 1 {
-		return qp.Rel, true
-	}
-	primary, err := projectroot.PrimaryRoot(roots)
-	if err != nil {
-		return "", false
-	}
-	if primary.ID == qp.RootID {
-		return qp.Rel, true
-	}
-	for _, root := range roots {
-		if root.ID == qp.RootID {
-			return "@" + root.Label + "/" + qp.Rel, true
-		}
-	}
-	return "", false
 }

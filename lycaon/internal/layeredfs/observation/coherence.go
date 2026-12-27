@@ -167,29 +167,6 @@ func (c *CoherenceTracker) RecordWatcherOverflow(rootID string, reason string) [
 	return events
 }
 
-// PendingTrunkChangedNotice returns the structured trunk.changed notification without consuming it.
-func (c *CoherenceTracker) PendingTrunkChangedNotice() (*TrunkChangedNotice, bool) {
-	t := c.tr
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return buildNoticeLocked(t)
-}
-
-// LastTrunkChangedNotice returns the pending trunk.changed notice or the most recently consumed notice.
-func (c *CoherenceTracker) LastTrunkChangedNotice() (*TrunkChangedNotice, bool) {
-	t := c.tr
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	if notice, ok := buildNoticeLocked(t); ok {
-		return notice, true
-	}
-	if t.coherence.lastConsumedNotice != nil {
-		cp := *t.coherence.lastConsumedNotice
-		return &cp, true
-	}
-	return nil, false
-}
-
 // ConsumeTrunkChangedNotice returns and clears the pending trunk.changed notification for the next model request.
 func (c *CoherenceTracker) ConsumeTrunkChangedNotice() (*TrunkChangedNotice, bool) {
 	t := c.tr
@@ -199,8 +176,6 @@ func (c *CoherenceTracker) ConsumeTrunkChangedNotice() (*TrunkChangedNotice, boo
 	if !ok {
 		return nil, false
 	}
-	cp := *notice
-	t.coherence.lastConsumedNotice = &cp
 	t.coherence.pendingNotice = make(map[layeredfs.QualifiedPath]struct{})
 	t.coherence.pendingObsRefs = make(map[string]struct{})
 	return notice, true

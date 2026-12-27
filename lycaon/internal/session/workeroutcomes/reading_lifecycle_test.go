@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,6 +57,7 @@ func (f *failingLedger) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTa
 type lifecycleFixture struct {
 	db           *db.Store
 	queue        *worker.SQLQueue
+	tasks        *worker.TaskReads
 	records      *workerrecords.Store
 	decisions    *stubChildDecisions
 	approvals    map[string]bool
@@ -80,6 +82,7 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 	return &lifecycleFixture{
 		db:           sqlDB,
 		queue:        svcs.Queue,
+		tasks:        svcs.Tasks,
 		records:      workerrecords.New(sqlDB),
 		decisions:    &stubChildDecisions{byChild: map[string]api.WorkerDecisionRequest{}},
 		approvals:    map[string]bool{},
@@ -157,7 +160,7 @@ func (f *lifecycleFixture) enqueueAndAdmit(t *testing.T, w workerrecords.Worker,
 	})
 	testutil.FailErr(t, "enqueue "+jobID, err)
 	if status != api.WorkerStatusPending {
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = ? WHERE id = ?`, string(status), id)
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = ?1, hold_reason = iif(?1 = 'held', 'decision', '') WHERE id = ?2`, string(status), id)
 		testutil.FailErr(t, "set status "+jobID, err)
 	}
 	if workspaceRoot != "" {
@@ -189,7 +192,7 @@ func (f *lifecycleFixture) settleJob(t *testing.T, w workerrecords.Worker, ordin
 		resJSON = &s
 	}
 	_, err := f.db.ExecContext(t.Context(),
-		`UPDATE worker_jobs SET status = ?, merge_status = ?, result_json = ?, completed_at = ? WHERE id = ?`,
+		`UPDATE worker_jobs SET status = ?, hold_reason = '', merge_status = ?, result_json = ?, completed_at = ? WHERE id = ?`,
 		string(status), string(mergeStatus), resJSON, now, jobID)
 	testutil.FailErr(t, "update worker_jobs terminal "+jobID, err)
 
@@ -215,8 +218,8 @@ func (f *lifecycleFixture) read(t *testing.T) workeroutcomes.ParentReading {
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               f.queue,
-		BoundedLedger:        f.queue.ParentReads,
+		Ledger:               f.tasks,
+		BoundedLedger:        f.tasks.ParentReads,
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records:   f.records,
 			Decisions: f.decisions,
@@ -342,6 +345,42 @@ func TestParentReadingPrerequisitesAndDeliveryExclusion(t *testing.T) {
 		ws := r.WholeSetWait("")
 		if ws.Satisfied || ws.InterruptReason != workeroutcomes.WaitInterruptPrerequisiteAction || len(ws.ActionableDependents) != 1 {
 			t.Fatalf("failed producer must prompt prerequisite action, got %+v", ws)
+		}
+	})
+
+	t.Run("work_held_by_a_paused_run_is_outstanding", func(t *testing.T) {
+		f := newLifecycleFixture(t)
+		done := f.createWorker(t, "done", "c-done", "path-explorer", "read", "")
+		finished := f.enqueueAndAdmit(t, done, "job-done", api.WorkerStatusRunning, readScope, "", nil)
+		f.settleJob(t, done, 1, finished, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
+		again := f.createWorker(t, "again", "c-again", "path-explorer", "read", "")
+		held := f.enqueueAndAdmit(t, again, "job-again", api.WorkerStatusHeld, readScope, "", nil)
+		for _, reason := range []workerstate.HoldReason{workerstate.HeldByPause, workerstate.HeldForRound} {
+			_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET hold_reason = ? WHERE id = ?`, string(reason), held)
+			testutil.FailErr(t, "set the hold", err)
+			r := f.read(t)
+			if ws := r.WholeSetWait(""); ws.Satisfied || ws.InterruptReason != workeroutcomes.WaitInterruptNone {
+				t.Errorf("held for %s: whole-set = %+v, want it to stay open", reason, ws)
+			}
+			work := r.Work()
+			wantPaused := reason == workerstate.HeldByPause
+			wantQueued := 0
+			if !wantPaused {
+				wantQueued = 1
+			}
+			var gotPaused bool
+			for _, w := range r.Workers {
+				if w.Key.WorkerID == again.ID {
+					gotPaused = w.Reason == workerstate.ReasonRunPaused
+				}
+			}
+			if work.OutstandingCount != 1 || work.HeldOnPrerequisiteCount != 0 || work.QueuedCount != wantQueued || gotPaused != wantPaused {
+				t.Errorf("held for %s: work = %+v gotPaused = %t wantPaused = %t", reason, work, gotPaused, wantPaused)
+			}
+		}
+		f.settleJob(t, again, 1, held, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
+		if ws := f.read(t).WholeSetWait(""); !ws.Satisfied {
+			t.Errorf("after the held work ended: whole-set = %+v, want it satisfied", ws)
 		}
 	})
 
@@ -491,7 +530,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 			ProjectID:            f.projectID,
 			CoordinatorSessionID: f.parentID,
 			WorkerEnabled:        true,
-			Ledger:               &failingLedger{CycleLedger: f.queue, listErr: errors.New("sqlite busy")},
+			Ledger:               &failingLedger{CycleLedger: f.tasks, listErr: errors.New("sqlite busy")},
 		})
 		uerr, ok = workeroutcomes.IsReadUnknown(err)
 		if !ok || uerr.Kind != workeroutcomes.ReadUnknownReadFailed || r.Known || r.WholeSetWait("").Satisfied {
@@ -505,7 +544,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 			ProjectID:            f.projectID,
 			CoordinatorSessionID: f.parentID,
 			WorkerEnabled:        true,
-			Ledger:               f.queue,
+			Ledger:               f.tasks,
 			Facts: workeroutcomes.WorkerFactsPort{
 				Records: f.records,
 				Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
@@ -636,8 +675,8 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               f.queue,
-		BoundedLedger:        f.queue.ParentReads,
+		Ledger:               f.tasks,
+		BoundedLedger:        f.tasks.ParentReads,
 		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records},
 		Generations:          mutator,
 	})
@@ -657,7 +696,7 @@ func TestTornReadExhaustionReturnsTypedUnknownThenRecovers(t *testing.T) {
 }
 
 type spyBoundedLedger struct {
-	*worker.SQLQueue
+	*worker.TaskReads
 	fullPendingCalls   int
 	fullCompleteCalls  int
 	parentPendingCalls int
@@ -666,14 +705,14 @@ type spyBoundedLedger struct {
 
 func (s *spyBoundedLedger) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
 	s.fullPendingCalls++
-	return s.SQLQueue.ListPendingOutcomes(ctx)
+	return s.TaskReads.ListPendingOutcomes(ctx)
 }
 
 func (s *spyBoundedLedger) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	if slices.Contains(status, api.WorkerStatusComplete) {
 		s.fullCompleteCalls++
 	}
-	return s.SQLQueue.ListBySession(ctx, projectID, sessionID, status...)
+	return s.TaskReads.ListBySession(ctx, projectID, sessionID, status...)
 }
 
 func (s *spyBoundedLedger) ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
@@ -721,7 +760,7 @@ func TestBoundedParentReadIgnoresHistoryAndUnrelatedParents(t *testing.T) {
 		f.settleJob(t, w, ord, j, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
 	}
 
-	spy := &spyBoundedLedger{SQLQueue: f.queue}
+	spy := &spyBoundedLedger{TaskReads: f.tasks}
 	reading, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,

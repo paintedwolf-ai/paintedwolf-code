@@ -297,7 +297,8 @@ type OverlayRejectOutcome struct {
 	// carried these changes.
 	Later []string `json:"later_overlay_ids,omitempty"`
 	// Orphaned names the stacked results the rejection orphaned.
-	Orphaned []string `json:"orphaned_overlay_ids,omitempty"`
+	Orphaned       []string `json:"orphaned_overlay_ids,omitempty"`
+	CleanupPending bool     `json:"cleanup_pending,omitempty"`
 }
 
 // WorkspaceProvisionStrategy is selected from successful clone operations.
@@ -307,6 +308,13 @@ const (
 	WorkspaceProvisionDirectCoW  WorkspaceProvisionStrategy = "direct_cow"
 	WorkspaceProvisionDirectCopy WorkspaceProvisionStrategy = "direct_copy"
 )
+
+// WorkerFolders pairs the physical branch with the installation that owns
+// its records. A branch on a second disk cannot identify that installation.
+type WorkerFolders struct {
+	WorkspaceStateRoot string `json:"-"`
+	WorkspaceRoot      string `json:"-"`
+}
 
 type WorkerTask struct {
 	Label             string                  `json:"label"`
@@ -337,21 +345,24 @@ type WorkerTask struct {
 	WorkflowWorkID    string                  `json:"workflow_work_id,omitempty"`
 	AgentType         string                  `json:"agent_type"`
 	Status            WorkerStatus            `json:"status"`
-	ExecutionTarget   ExecutionTarget         `json:"execution_target,omitempty"`
-	RunnerID          string                  `json:"runner_id,omitempty"`
-	ClaimedBy         string                  `json:"claimed_by,omitempty"`
+	// HoldReason is a workerstate.HoldReason.
+	HoldReason      string          `json:"-"`
+	ExecutionTarget ExecutionTarget `json:"execution_target,omitempty"`
+	RunnerID        string          `json:"runner_id,omitempty"`
+	ClaimedBy       string          `json:"claimed_by,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
 	ClaimToken     string      `json:"-"`
 	Attempt        int         `json:"-"`
-	HeartbeatAt    *time.Time  `json:"-"`
 	LeaseExpiresAt *time.Time  `json:"-"`
 	SpawnReason    SpawnReason `json:"spawn_reason,omitempty"`
 	Prompt         string      `json:"-"`
 	// Brief is the worker card title.
-	Brief                 string            `json:"brief,omitempty"`
-	Scope                 *TaskScope        `json:"scope,omitempty"`
-	Files                 []string          `json:"files,omitempty"`
-	WorkspaceRoot         string            `json:"-"`
+	Brief string     `json:"brief,omitempty"`
+	Scope *TaskScope `json:"scope,omitempty"`
+	Files []string   `json:"files,omitempty"`
+
+	WorkerFolders `json:"-"`
+
 	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
 	Result                *WorkerResult     `json:"result,omitempty"`
 	Failure               *WorkerFailure    `json:"failure,omitempty"`

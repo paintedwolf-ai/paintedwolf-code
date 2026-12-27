@@ -2,26 +2,39 @@ package findings
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/timelayout"
-
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SQLStore is the durable Store backed by the findings table.
 type SQLStore struct {
-	queries *db.Queries
+	database db.Handle
+	queries  *db.Queries
+	outbox   *eventoutbox.Outbox
 }
 
 var _ Store = (*SQLStore)(nil)
 
 // NewSQLStore returns a findings store backed by database.
 func NewSQLStore(database db.Handle) *SQLStore {
-	return &SQLStore{queries: db.New(database)}
+	return &SQLStore{database: database, queries: db.New(database)}
+}
+
+// SetEventOutbox attaches the host's authoritative event outbox for atomic
+// finding delivery notifications.
+func (s *SQLStore) SetEventOutbox(outbox *eventoutbox.Outbox) {
+	if s != nil {
+		s.outbox = outbox
+	}
 }
 
 func (s *SQLStore) Append(ctx context.Context, sessionID, agent, summary, ref, body string) (bool, error) {
@@ -33,7 +46,13 @@ func (s *SQLStore) Append(ctx context.Context, sessionID, agent, summary, ref, b
 	if key == "" || summary == "" {
 		return false, fmt.Errorf("finding identity is incomplete")
 	}
-	inserted, err := s.queries.InsertFinding(ctx, db.InsertFindingParams{
+	tx, err := s.database.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin finding append: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := s.queries.WithTx(tx)
+	inserted, err := qtx.InsertFinding(ctx, db.InsertFindingParams{
 		SessionID: key,
 		Agent:     agent,
 		Summary:   summary,
@@ -41,10 +60,48 @@ func (s *SQLStore) Append(ctx context.Context, sessionID, agent, summary, ref, b
 		Ref:       ref,
 		CreatedAt: timelayout.Format(time.Now().UTC()),
 	})
-	if err != nil {
+	if err != nil || inserted == 0 {
 		return false, err
 	}
-	return inserted > 0, nil
+	seq, err := qtx.FindFindingID(ctx, db.FindFindingIDParams{SessionID: key, Agent: agent, Summary: summary, Ref: ref, Body: body})
+	if err != nil {
+		return false, fmt.Errorf("read appended finding: %w", err)
+	}
+	projectID, err := qtx.GetSessionProjectID(ctx, key)
+	if err != nil {
+		return false, fmt.Errorf("read finding project: %w", err)
+	}
+	if err := s.announceTx(ctx, tx, projectID, key, seq); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit finding append: %w", err)
+	}
+	s.outbox.Notify()
+	return true, nil
+}
+
+// FormatFindingID returns the stable finding_id key for a session sequence.
+func FormatFindingID(rootSession string, seq int64) string {
+	return fmt.Sprintf("%s:%d", strings.TrimSpace(rootSession), seq)
+}
+
+// announceTx enqueues one finding's update in the transaction that inserts it.
+func (s *SQLStore) announceTx(ctx context.Context, tx *sql.Tx, projectID, rootSession string, seq int64) error {
+	if seq < 1 {
+		return fmt.Errorf("invalid finding sequence %d", seq)
+	}
+	key := events.PublishKey{
+		Project:        strings.TrimSpace(projectID),
+		Session:        rootSession,
+		Facet:          "shared_findings",
+		EventID:        "shared_findings:" + FormatFindingID(rootSession, seq),
+		EntityRevision: uint64(seq),
+	}
+	if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicFindings, key, api.FindingsEvent{Revision: uint64(seq)}); err != nil {
+		return fmt.Errorf("enqueue finding %d: %w", seq, err)
+	}
+	return nil
 }
 
 func (s *SQLStore) Recent(ctx context.Context, sessionID, excludeAgent string, afterID int64, limit int, since time.Time) ([]Finding, int64, error) {

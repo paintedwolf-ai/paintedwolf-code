@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -23,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestApprovalResolutionPreservesUnresolvedTargets(t *testing.T) {
@@ -208,7 +211,7 @@ schema:
 		session = toolschema.ConfigFromEntries(map[string]toolschema.Entry{})
 		action := proposedActionFromPolicy(b.preInvokePolicyContext(test.name, "", args, tc, confine.Request{}))
 		direct, _ := DirectIPReview(test.name, args, tc, nil, nil)
-		socket := socketCapabilityProposedAction(test.name, args, tc, tc.ChatSessionID(), nil, confine.Request{})
+		socket := socketCapabilityProposedAction(test.name, args, tc, nil, confine.Request{})
 		var resolved []string
 		for _, file := range test.want {
 			resolved = append(resolved, fspath.CanonicalPath(filepath.Join(root, file)))
@@ -579,4 +582,33 @@ func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A standalone tool's arguments never name approval targets, whatever a model
+// puts in the field its host uses for bound paths.
+func TestApprovalNativeTargetOrigin(t *testing.T) {
+	boundary := &Boundary{Metadata: &Metadata{}}
+	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r", Label: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "r"}, Invocation: tools.Invocation{PathArguments: approvalCatalog(t).Tools["view_image"].PathArguments}}
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "load standard approvals", err)
+	defer store.Close()
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	outside := t.TempDir()
+	fake := map[string]any{"read": []any{}, "write": []any{}}
+	for _, value := range []any{nil, false, map[string]any{}, fake, map[string]any{"read": []any{tc.ActiveRootPath()}}} {
+		args := map[string]any{"path": outside, "path_targets": value}
+		eval := boundary.preInvokePolicyContext("view_image", "fixture", args, tc, confine.Request{})
+		action := proposedActionFromPolicy(eval)
+		inv := action.Invocation
+		result, err := gate.Evaluate(t.Context(), action)
+		testutil.FailErr(t, "review outside read", err)
+		if inv.NativePathTargets != nil || !slices.Equal(inv.Files, []string{outside}) || result.Gate() != api.GateOutsideRootsRead {
+			t.Fatalf("ordinary path lost for %v targets=%+v files=%v gate=%s", value, inv.NativePathTargets, inv.Files, result.Gate())
+		}
+	}
+	args := map[string]any{"project_dir": "site", "download_dir": "downloads", "path_targets": fake}
+	capture := proposedActionFromPolicy(boundary.preInvokePolicyContext("capture_page", "fixture", args, tc, confine.Request{}))
+	if got := capture.Invocation.NativePathTargets; !slices.Equal(got, []hitl.NativePathTarget{{Path: "site"}, {Path: "site/index.html"}, {Path: "downloads", Write: true}}) {
+		t.Fatalf("page authority changed: %+v", got)
+	}
 }

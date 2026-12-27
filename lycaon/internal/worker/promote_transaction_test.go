@@ -55,7 +55,7 @@ func TestApplyHunkResolutionsUsesOriginalCoordinates(t *testing.T) {
 func TestPromoteTransactionRecoversCommittedTargets(t *testing.T) {
 	root := t.TempDir()
 	dataDir := t.TempDir()
-	task := &api.WorkerTask{ID: "job-recover", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+	task := &api.WorkerTask{ID: "job-recover", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 	primary := filepath.Join(root, "script.sh")
 	alias := filepath.Join(root, "script_alias.sh")
@@ -125,7 +125,7 @@ func TestPromoteTransactionRecoversCommittedTargets(t *testing.T) {
 func TestPromoteTransactionRecoversUnstartedAndPartialRetentionPreparation(t *testing.T) {
 	root := t.TempDir()
 	dataDir := t.TempDir()
-	task := &api.WorkerTask{ID: "job-unstarted-prep", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+	task := &api.WorkerTask{ID: "job-unstarted-prep", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 	pathA := filepath.Join(root, "a.sh")
 	pathB := filepath.Join(root, "b.sh")
@@ -187,7 +187,7 @@ func TestPromoteTransactionRecoversUnstartedAndPartialRetentionPreparation(t *te
 func TestPromoteTransactionRefusesToOverwriteDivergentPrimary(t *testing.T) {
 	root := t.TempDir()
 	dataDir := t.TempDir()
-	task := &api.WorkerTask{ID: "job-diverged", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+	task := &api.WorkerTask{ID: "job-diverged", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 	primary := filepath.Join(root, "a.txt")
 	testutil.FailErr(t, "seed primary", os.WriteFile(primary, []byte("old\n"), 0o644))
@@ -214,7 +214,7 @@ func TestPromoteTransactionRefusesToOverwriteDivergentPrimary(t *testing.T) {
 func TestPromoteTransactionValidatesWholeReadSetBeforeFirstWrite(t *testing.T) {
 	root := t.TempDir()
 	dataDir := t.TempDir()
-	task := &api.WorkerTask{ID: "job-stale-read", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+	task := &api.WorkerTask{ID: "job-stale-read", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 	for _, path := range []string{"a.txt", "b.txt"} {
 		testutil.FailErr(t, "seed "+path, os.WriteFile(filepath.Join(root, path), []byte("old\n"), 0o644))
@@ -317,7 +317,7 @@ func TestMergeServiceCheckpointExactBaseConflictSurface(t *testing.T) {
 	testutil.FailErr(t, "SetWorkerWorkspace", err)
 	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
 
-	svc := &MergeService{Queue: q, Branches: q.Branches, Store: qServices.Promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, DataDir: t.TempDir()}
 	previewOut, err := svc.PreviewForSession(ctx, "parent-cp-conf", jobID, "full", nil)
 	testutil.FailErr(t, "PreviewForSession", err)
 	if len(previewOut.Conflicts) != 2 {

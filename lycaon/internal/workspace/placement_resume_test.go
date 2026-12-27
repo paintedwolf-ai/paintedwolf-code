@@ -90,7 +90,7 @@ func TestPlacementOtherDiskAtSameMountPoint(t *testing.T) {
 	testutil.FailErr(t, "unrelated tree", os.Mkdir(old.Root, 0o700))
 	trees, err := ListJobTrees(t.Context(), f.mgr.branchRoot)
 	testutil.FailErr(t, "list both disks", err)
-	if len(trees) != 2 || trees[0].Root != old.Root || !trees[0].Unavailable || trees[1].Root != next.Root || !trees[1].Present {
+	if len(trees) != 2 || trees[0].Root != old.Root || trees[0].Presence != VolumeUnavailable || trees[1].Root != next.Root || trees[1].Presence != TreePresent {
 		t.Errorf("wrong placement inventory: %+v", trees)
 	}
 	testutil.FailErr(t, "remove unrelated tree", os.Remove(old.Root))
@@ -115,6 +115,14 @@ func TestPlacementOtherDiskAtSameMountPoint(t *testing.T) {
 	if err != nil || string(data) != "first" {
 		t.Fatalf("first worker edit: %q err=%v", data, err)
 	}
+	if err := f.mgr.DestroyWorkerWorkspace(t.Context(), old); !errors.Is(err, ErrBranchRetained) || errors.Is(err, errPublishedCopy) {
+		t.Fatalf("release with unpublished edit: %v", err)
+	}
+	edit := filepath.Join(old.Root, "edit")
+	if kept, err := os.ReadFile(edit); err != nil || string(kept) != "first" {
+		t.Fatalf("unpublished edit after release: %q err=%v", kept, err)
+	}
+	testutil.FailErr(t, "undo worker edit", os.Remove(edit))
 	testutil.FailErr(t, "finish first worker", f.mgr.DestroyWorkerWorkspace(t.Context(), old))
 }
 
@@ -142,7 +150,8 @@ func TestPlacementSweepLosesItsFolderDuringSettlement(t *testing.T) {
 			address = filepath.Dir(binding.Root)
 		}
 		swapped := false
-		settle := func(_ context.Context, _ string, root string) error {
+		settle := func(_ context.Context, b *Binding) (FolderRelease, error) {
+			root := b.Root
 			if root != binding.Root {
 				t.Fatalf("attempted to settle a mirror at %q instead of %q", root, binding.Root)
 			}
@@ -153,7 +162,7 @@ func TestPlacementSweepLosesItsFolderDuringSettlement(t *testing.T) {
 			}
 			writeTree(t, binding.Root, map[string]string{"foreign": "untouched"})
 			swapped = true
-			return nil
+			return FolderRelease{}, nil
 		}
 		load := func(context.Context) (map[string]struct{}, error) { return nil, nil }
 		var removed int

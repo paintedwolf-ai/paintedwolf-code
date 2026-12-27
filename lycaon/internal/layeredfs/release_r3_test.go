@@ -244,8 +244,7 @@ func testReleaseCommitsAccountingOfPausedWrite(t *testing.T) {
 	if len(changes) != 1 || changes[0].Final.Size != int64(len(payload)) || changes[0].Final.SHA256 != wantHex {
 		t.Fatalf("expected settled ChangeEntry with size=%d sha=%s, got %+v", len(payload), wantHex, changes)
 	}
-	persisted, err := core.LoadPersistedJournal()
-	testutil.FailErr(t, "LoadPersistedJournal after ReleaseView", err)
+	persisted := persistedJournal(t, core.cfg.BackingDir)
 	if len(persisted.Changes) != 1 || persisted.Changes[0].Final.Size != int64(len(payload)) {
 		t.Fatalf("expected persisted journal change size=%d, got %+v", len(payload), persisted.Changes)
 	}
@@ -297,7 +296,7 @@ func testReleasePreservesPartialWriteAccounting(t *testing.T) {
 	testutil.FailErr(t, "New Core", err)
 
 	qp := QualifiedPath{RootID: "primary", Rel: "ro_node.txt"}
-	hid, _, err := core.CreateFile(qp, 0o444, true)
+	hid, _, err := core.Open(qp, OpenReadWrite|OpenCreate|OpenExclusive, 0o444)
 	testutil.FailErr(t, "CreateFile ro_node.txt", err)
 
 	payload := []byte("0123456789ABCDEF")

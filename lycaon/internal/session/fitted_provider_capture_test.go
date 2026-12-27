@@ -679,7 +679,7 @@ func runFittedOverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) 
 		AgentType:       "fixer",
 		Status:          wire.WorkerStatusComplete,
 		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
-		WorkspaceRoot:   ovDir,
+		WorkerFolders:   wire.WorkerFolders{WorkspaceRoot: ovDir},
 		WorkspacePath:   ovDir,
 		MergeStatus:     wire.WorkerMergeStatusPending,
 		Result: &wire.WorkerResult{

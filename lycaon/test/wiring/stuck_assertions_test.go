@@ -56,7 +56,7 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 			ProjectID:            sess.ProjectID,
 			CoordinatorSessionID: sess.ID,
 			WorkerEnabled:        true,
-			Ledger:               h.Workers.Queue,
+			Ledger:               h.Workers.Tasks,
 			Facts: workeroutcomes.WorkerFactsPort{
 				Records:      reader.Records,
 				Decisions:    reader.Decisions,

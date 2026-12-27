@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -66,7 +67,7 @@ func (s *Workers) handleListWorkers(w http.ResponseWriter, r *http.Request) {
 		s.responses.InvalidQuery(w, err)
 		return
 	}
-	page, err := s.workers.ListSessionPage(r.Context(), worker.SessionPageQuery{
+	page, err := s.tasks.ListSessionPage(r.Context(), worker.SessionPageQuery{
 		ProjectID: projectID, SessionID: sessionID, Status: wire.WorkerStatus(status),
 		Family: scope == "family", Cursor: query.Cursor, Limit: query.Limit,
 	})
@@ -274,7 +275,8 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		CreatedAt:           r.CreatedAt,
 		SettledAt:           r.SettledAt,
 	}
-	if subject, ok := r.Subject(); ok {
+	subject, review, subjectErr := r.Subject()
+	if review {
 		out.ReviewOf = subject.ResultID
 	}
 	if r.SettledAt != "" && r.ResultID != "" {
@@ -294,8 +296,8 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	}
 	parentSessionID := actor.SessionID
 	sourceCallID := ""
-	if s.workers != nil {
-		if task, ok := s.workers.Get(r.JobID); ok && task != nil {
+	if s.tasks != nil {
+		if task, ok := s.tasks.Get(r.JobID); ok && task != nil {
 			out.Status = task.Status
 			out.Result = task.Result
 			out.Failure = task.Failure
@@ -304,6 +306,9 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 			}
 			sourceCallID = task.SourceToolCallID
 		}
+	}
+	if subjectErr != nil && out.Failure == nil {
+		out.Failure = jobstate.ReviewFailure(nil, "", subjectErr)
 	}
 	summary, err := s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)
 	if err != nil {

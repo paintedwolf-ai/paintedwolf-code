@@ -16,7 +16,8 @@ const (
 )
 
 var utilityLane = []invariants.Invariant{{
-	Name: "curation-stays-on-the-admitted-turn",
+	Name:  "curation-stays-on-the-admitted-turn",
+	Claim: "Curation uses the admitted turn so it cannot bypass utility model admission.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(reviewDir, "StampFanoutExecuteOutput"),
 		invariants.Func(reviewDir, "ReviewEvidence.StampEvidence"),
@@ -34,7 +35,7 @@ var utilityLane = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal/workflow") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if id, ok := n.(*ast.Ident); ok && (id.Name == "synthesisCurator" || id.Name == "SetSynthesisCurator") {
-					r.ReportAt(id.Pos(), "workflow must not hold a synthesis curator")
+					r.ReportAt(id.Pos(), f.Site(id.Pos()), "workflow must not hold a synthesis curator")
 				}
 				return true
 			})
@@ -56,7 +57,7 @@ var utilityLane = []invariants.Invariant{{
 			}, laneTargets...)
 			for _, required := range []string{"beginLaneCall", "endLaneCall"} {
 				if !calls[required] {
-					r.ReportAt(fn.Pos(), "%s must call %s", name, required)
+					r.ReportAt(fn.Pos(), decl.File.Site(fn.Pos()), "%s must call %s", name, required)
 				}
 			}
 		}
@@ -66,7 +67,7 @@ var utilityLane = []invariants.Invariant{{
 func forbidCurationSelectors(r *invariants.Run, dir, name string, forbidden ...string) {
 	ast.Inspect(r.FuncDecl(dir, name).Body, func(n ast.Node) bool {
 		if sel, ok := n.(*ast.SelectorExpr); ok && slices.Contains(forbidden, sel.Sel.Name) {
-			r.ReportAt(sel.Pos(), "%s must not use %s outside the admitted turn", name, sel.Sel.Name)
+			r.ReportAt(sel.Pos(), name, "%s must not use %s outside the admitted turn", name, sel.Sel.Name)
 		}
 		return true
 	})
@@ -90,10 +91,10 @@ func checkAdmittedTurnOrder(r *invariants.Run) {
 			}
 		}
 		if len(call.Args) == 0 || !identNamed(call.Args[0], "ctx") {
-			r.ReportAt(call.Pos(), "%s must receive the admitted turn context", name)
+			r.ReportAt(call.Pos(), decl.File.Site(call.Pos()), "%s must receive the admitted turn context", name)
 		}
 		if positions[name].IsValid() {
-			r.ReportAt(call.Pos(), "duplicate %s in admitted turn sequence", name)
+			r.ReportAt(call.Pos(), decl.File.Site(call.Pos()), "duplicate %s in admitted turn sequence", name)
 		}
 		positions[name] = call.Pos()
 	})
@@ -101,7 +102,7 @@ func checkAdmittedTurnOrder(r *invariants.Run) {
 	for _, name := range steps {
 		pos := positions[name]
 		if !pos.IsValid() || pos <= prior {
-			r.ReportAt(fn.Pos(), "turn admission/session/lane/execution order broken at %s", name)
+			r.ReportAt(fn.Pos(), decl.File.Site(fn.Pos()), "turn admission/session/lane/execution order broken at %s", name)
 		}
 		prior = pos
 	}

@@ -81,7 +81,7 @@ func ClosesMovedFiles(bound []api.CodeScan, candidate api.CodeScan) bool {
 
 func movedFileCovered(moved api.CodeScan, file string, scans []api.CodeScan) bool {
 	for _, later := range scans {
-		if later.ID == moved.ID || later.ScannerID != moved.ScannerID || !later.CreatedAt.After(moved.CreatedAt) {
+		if later.ID == moved.ID || !laterScanForSameTarget(moved, later) {
 			continue
 		}
 		if later.Status != api.CodeScanStatusComplete || later.CoverageStatus != api.ScanCoverageComplete {

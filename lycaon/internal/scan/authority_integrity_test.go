@@ -31,6 +31,12 @@ func TestScanReadRequiresPersistedAuthorityFacts(t *testing.T) {
 	if got != nil || !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("read missing authority = %+v, %v; want missing-row error", got, err)
 	}
+	// The folder is in the scan's own row, whatever became of its results.
+	for id, want := range map[string]string{record.ID: record.CanonicalPath, "gone": ""} {
+		if folder, err := store.Reads.Folder(t.Context(), id); err != nil || folder != want {
+			t.Errorf("folder of scan %q = %q, %v, want %q", id, folder, err, want)
+		}
+	}
 }
 
 func TestIncrementalBaseBreaksTimestampTiesByAdmission(t *testing.T) {

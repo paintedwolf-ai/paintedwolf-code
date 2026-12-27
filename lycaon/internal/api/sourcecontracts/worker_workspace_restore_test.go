@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -49,10 +50,11 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	branchesDir := enginepaths.WorkerBranchesRootUnder(db.DataDir(database))
 	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithIncarnations(reg)
 
-	queue := worker.NewSQLServices(database, 1).Queue
+	queueServices := worker.NewSQLServices(database, 1)
+	queue := queueServices.Queue
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
 
-	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
+	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue, queueServices.Tasks), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)
@@ -71,15 +73,15 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	branch, _, err := mgr.CreateWorkerBranch(t.Context(), roots, rootID, "job-restore-http")
 	testutil.FailErr(t, "create worker branch", err)
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(branch.Root, "app.go"), []byte("package worker\n"), 0o600))
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), branch.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), db.DataDir(database), branch.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
 
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer", ID: "job-restore-http", Prompt: "edit", Brief: "edit", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: branch.Root, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: branch.Root}, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 	workertest.BindBranch(t, database, jobID, branch.Root)
@@ -124,7 +126,8 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	}
 
 	// 3. Evict the workspace; read now fails with 410 worker_workspace_cleared.
-	testutil.FailErr(t, "evict branch", mgr.EvictWorkerBranch(t.Context(), branch.Root))
+	testbaseline.StageCopyEviction(t, mgr, branch.Root)
+	testutil.FailErr(t, "evict branch", mgr.EvictWorkerBranch(t.Context(), branch.Root, nil))
 	rec = readSource(inc1)
 	if rec.Code != http.StatusGone {
 		t.Fatalf("read after eviction = %d %s, want 410", rec.Code, rec.Body.String())
@@ -175,12 +178,12 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	goneJobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		Prompt:    "gone", Brief: "gone", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: goneBranch,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: goneBranch},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue gone worker", err)
 	workertest.BindBranch(t, database, goneJobID, goneBranch)
-	testutil.FailErr(t, "evict gone branch", workspace.EvictJobTree(t.Context(), "", goneBranch))
+	testutil.FailErr(t, "evict gone branch", os.RemoveAll(goneBranch))
 	goneKey := workeridentity.WorkspaceKey(p.ID, "", goneJobID)
 
 	rec = postRestore(sess.ID, goneKey)
@@ -200,10 +203,11 @@ func TestWorkerWorkspaceRestoreReportsSubstitutedAndUnavailableFiles(t *testing.
 	branchesDir := enginepaths.WorkerBranchesRootUnder(dataDir)
 	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithIncarnations(reg)
 
-	queue := worker.NewSQLServices(database, 1).Queue
+	queueServices := worker.NewSQLServices(database, 1)
+	queue := queueServices.Queue
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
 
-	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
+	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue, queueServices.Tasks), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)
@@ -234,7 +238,7 @@ func TestWorkerWorkspaceRestoreReportsSubstitutedAndUnavailableFiles(t *testing.
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		ID:        "job-opaque-restore", Prompt: "opaque", Brief: "opaque", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: branchRoot,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: branchRoot},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue worker", err)
@@ -262,7 +266,7 @@ func TestWorkerWorkspaceRestoreReportsSubstitutedAndUnavailableFiles(t *testing.
 
 	// Remove big-missing.bin from project so it has no stand-in; keep big-keep.bin so it is substituted.
 	testutil.FailErr(t, "remove big-missing.bin from project", os.Remove(filepath.Join(primary, "big-missing.bin")))
-	testutil.FailErr(t, "evict branch", workspace.EvictJobTree(t.Context(), "", branchRoot))
+	testutil.FailErr(t, "evict branch", os.RemoveAll(branchRoot))
 
 	workspaceKey := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	rec := httptest.NewRecorder()

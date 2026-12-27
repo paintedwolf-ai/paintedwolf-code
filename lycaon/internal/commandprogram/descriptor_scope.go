@@ -2,6 +2,7 @@ package commandprogram
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strconv"
 	"strings"
@@ -46,7 +47,7 @@ func (d descriptorFrame) PrepareStreams(ctx context.Context) (Streams, error) {
 	if parentErr != nil {
 		return Streams{}, parentErr
 	}
-	if !d.inheritsScope() {
+	if !d.inherits(d.scope) {
 		return streams.WithActivity(d.wait), nil
 	}
 	bound, err := d.scope.open(ctx)
@@ -66,9 +67,29 @@ func (d descriptorFrame) PrepareStreams(ctx context.Context) (Streams, error) {
 	return streams.WithActivity(d.wait), nil
 }
 
-func (d descriptorFrame) inheritsScope() bool {
-	for fd, changed := range d.scope.changed {
-		if changed && d.generations[fd] == d.scope.base.generations[fd] {
+// settled reports that every file redirected around this place is open.
+func (d descriptorFrame) settled() bool {
+	for scope := d.scope; scope != nil; scope = scope.base.scope {
+		if d.inherits(scope) && !scope.ready.Load() {
+			return false
+		}
+	}
+	return true
+}
+
+// refused reports that a file redirected around this place could not be opened.
+func (d descriptorFrame) refused() bool {
+	for scope := d.scope; scope != nil; scope = scope.base.scope {
+		if d.inherits(scope) && scope.refused.Load() {
+			return true
+		}
+	}
+	return false
+}
+
+func (d descriptorFrame) inherits(scope *descriptorScope) bool {
+	for fd, changed := range scope.changed {
+		if changed && d.generations[fd] == scope.base.generations[fd] {
 			return true
 		}
 	}
@@ -84,7 +105,7 @@ func (d descriptorFrame) CheckOutputAdmission(ctx context.Context) error {
 	if err := parent.CheckOutputAdmission(ctx); err != nil {
 		return err
 	}
-	if !d.inheritsScope() {
+	if !d.inherits(d.scope) {
 		return nil
 	}
 	return d.scope.checkOutputs(ctx)
@@ -94,13 +115,8 @@ func (d descriptorFrame) CheckOutputAdmission(ctx context.Context) error {
 // changes. Already opened endpoints do not make a local assignment an I/O child.
 func (d descriptorFrame) pending() bool {
 	for scope := d.scope; scope != nil; scope = scope.base.scope {
-		if scope.opened.Load() || !scope.needsAdmission() {
-			continue
-		}
-		for fd, changed := range scope.changed {
-			if changed && d.generations[fd] == scope.base.generations[fd] {
-				return true
-			}
+		if !scope.opened.Load() && scope.needsAdmission() && d.inherits(scope) {
+			return true
 		}
 	}
 	return false
@@ -133,14 +149,8 @@ func (d descriptorFrame) RequiredEffects() toolcontract.CommandEffects {
 		effects |= endpoints[fd]
 	}
 	for scope := d.scope; scope != nil; scope = scope.base.scope {
-		if scope.opened.Load() {
-			continue
-		}
-		for fd, changed := range scope.changed {
-			if changed && d.generations[fd] == scope.base.generations[fd] {
-				effects |= scope.openingEffects
-				break
-			}
+		if !scope.opened.Load() && d.inherits(scope) {
+			effects |= scope.openingEffects
 		}
 	}
 	return effects
@@ -184,6 +194,8 @@ type descriptorScope struct {
 	admission      sync.Once
 	admissionErr   error
 	opened         atomic.Bool
+	ready          atomic.Bool
+	refused        atomic.Bool
 	prevented      bool
 	streams        Streams
 	staged         []*stagedRedirect
@@ -227,7 +239,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 		case "<<", "<<-", "<<<":
 			prevented, err := f.expanding(r.SyntaxLocation, func(scope *frame) error {
 				var err error
-				plan.body, err = f.e.expander.ExpandDocument(ctx, scope, r)
+				plan.body, err = f.e.expander.ExpandDocument(ctx, scope.scope(), r)
 				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.body) {
 					if r.Operator == "<<<" && assignsStdinStatement(statement) {
 						return opaqueSecretError(r.Span, "", "read")
@@ -248,7 +260,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 		default:
 			prevented, err := f.expanding(r.SyntaxLocation, func(scope *frame) error {
 				var err error
-				plan.target, err = f.e.expander.ExpandScalarField(ctx, scope, r.Target)
+				plan.target, err = f.e.expander.ExpandScalarField(ctx, scope.scope(), r.Target)
 				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.target.Value) {
 					err = &ExpansionError{
 						Code:        policycode.SecretReferenceOutsideSink,
@@ -287,7 +299,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 				s.writes[1], s.writes[2] = mutation, mutation
 			}
 		case ">&":
-			src, _ := strconv.Atoi(staticWord(r.Target))
+			src := copiedDescriptor(r)
 			if fd >= 0 && fd < len(s.writes) && src >= 0 && src < len(s.writes) {
 				s.writes[fd] = s.writes[src]
 			}
@@ -321,6 +333,8 @@ func (s *descriptorScope) checkOutputs(ctx context.Context) error {
 				inv := NextExecution(s.frame.parent, string(plan.redirect.ID), plan.redirect.Span)
 				s.admissionErr = checker.CheckOutput(ctx, OutputDestination{Invocation: inv, Redirect: plan.redirect, Target: plan.target})
 				if s.admissionErr != nil {
+					s.refused.Store(true)
+					s.admissionErr = errors.Join(s.admissionErr, s.frame.reachPart(ctx, plan.redirect.SyntaxLocation))
 					return
 				}
 			}
@@ -332,6 +346,10 @@ func (s *descriptorScope) checkOutputs(ctx context.Context) error {
 func (s *descriptorScope) open(ctx context.Context) (Streams, error) {
 	s.once.Do(func() {
 		s.opened.Store(true)
+		defer func() {
+			s.ready.Store(s.err == nil)
+			s.refused.Store(s.err != nil)
+		}()
 		streams, err := s.base.PrepareStreams(ctx)
 		if err != nil {
 			s.err = err
@@ -341,6 +359,9 @@ func (s *descriptorScope) open(ctx context.Context) (Streams, error) {
 		g.io = descriptorFrame{streams: streams}
 		for _, plan := range s.plans {
 			r := plan.redirect
+			if s.err = g.reachPart(ctx, r.SyntaxLocation); s.err != nil {
+				return
+			}
 			if r.Operator == "<<" || r.Operator == "<<-" || r.Operator == "<<<" {
 				g.io.streams.SetReader(redirectDescriptor(r), borrowedInput{Reader: strings.NewReader(plan.body)})
 				continue

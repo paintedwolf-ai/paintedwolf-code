@@ -74,7 +74,7 @@ func ResolveCommand(argv Fields) (toolcontract.CommandSpecification, bool, error
 func (f *frame) expandWords(ctx context.Context, words []commandsurface.DeferredWord) (Fields, error) {
 	var out Fields
 	for _, word := range words {
-		fields, err := f.e.expander.ExpandFields(ctx, f, word)
+		fields, err := f.e.expander.ExpandFields(ctx, f.scope(), word)
 		if err != nil {
 			return nil, err
 		}
@@ -268,7 +268,7 @@ func checkUnsetExternalCredentialSlots(f *frame, s commandsurface.Statement, fie
 
 func (f *frame) predicates() PredicateRuntime {
 	runtime := f.e.ports.Predicates
-	runtime.Expansion, runtime.Scope = f.e.expander, f
+	runtime.Expansion, runtime.Scope = f.e.expander, f.scope()
 	if frame, ok := f.state.dispatch.(FramePredicates); ok {
 		runtime.Files = frame.PredicateFiles()
 	}
@@ -282,8 +282,15 @@ func (f *frame) predicates() PredicateRuntime {
 }
 
 func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, c commandsurface.TestExpression) error {
-	return f.inProcess(ctx, s, "[[", func(ctx context.Context, inv toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
+	// A word that could not be expanded leaves no answer to settle as a status.
+	var unexpanded error
+	err := f.inProcess(ctx, s, "[[", func(ctx context.Context, inv toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
 		res, err := f.predicates().TestExpression(ctx, inv, c)
+		var substitution *SubstitutionError
+		if errors.As(err, &substitution) {
+			unexpanded = f.expansionRefusal(s.SyntaxLocation, err)
+			return ownerResult(err), unexpanded
+		}
 		var expErr *ExpansionError
 		if errors.As(err, &expErr) {
 			if expErr.Span.EndByte == 0 {
@@ -293,6 +300,10 @@ func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, 
 		}
 		return res, err
 	})
+	if err == nil {
+		err = unexpanded
+	}
+	return err
 }
 
 // inProcess runs a native host builtin as its own dynamic execution.
@@ -320,6 +331,12 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	spec, native, err := ResolveCommand(fields)
 	if err != nil {
 		return err
+	}
+	if native {
+		if owner, ok := f.state.dispatch.(OperandRouting); ok && owner.DeviceOperand(spec, fields) {
+			spec = toolcontract.CommandSpecification{}
+			native = false
+		}
 	}
 	operation := toolcontract.ExternalLaunchForm()
 	launches := !native || spec.ProgramSelector
@@ -368,13 +385,13 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 			return unsetErr
 		}
 	}
-	environment, releaseEnvironment, err := f.environment(ctx, assigns)
+	environment, unresolved, releaseEnvironment, err := f.environment(ctx, assigns)
 	if err != nil {
 		child.close(ctx)
 		return f.expansionRefusal(s.SyntaxLocation, err)
 	}
 	defer releaseEnvironment()
-	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.io,
+	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.streamsFor(s),
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}}
 	var result toolcontract.ProducerResult
 	if !launches && gap == nil {
@@ -514,12 +531,12 @@ func (f *frame) exportDeclaration(ctx context.Context, s commandsurface.Statemen
 			return err
 		}
 		for _, word := range c.Words {
-			value, err := f.e.expander.ExpandScalar(ctx, g, word)
+			field, err := f.e.expander.ExpandScalarField(ctx, g.scope(), word)
 			if err != nil {
 				return err
 			}
-			if name, val, hasValue := strings.Cut(value, "="); hasValue {
-				assigns = append(assigns, assignment{loc: word.SyntaxLocation, name: name, value: val})
+			if name, val, hasValue := strings.Cut(field.Value, "="); hasValue {
+				assigns = append(assigns, assignment{loc: word.SyntaxLocation, name: name, value: val, missingFolder: g.e.expander.missingFolder(field.SliceFrom(len(name) + 1))})
 			} else {
 				names = append(names, assignment{loc: word.SyntaxLocation, name: name})
 			}
@@ -576,12 +593,12 @@ func (f *frame) call(ctx context.Context, s commandsurface.Statement, fn declare
 		g.unit = fn.unit
 	}
 	if len(assigns) > 0 {
-		g.prefix = make(map[string]string, len(f.prefix)+len(assigns))
+		g.prefix = make(map[string]scalarAssignment, len(f.prefix)+len(assigns))
 		for name, value := range f.prefix {
 			g.prefix[name] = value
 		}
 		for _, a := range assigns {
-			g.prefix[a.name] = a.value
+			g.prefix[a.name] = a.scalar()
 		}
 	}
 	_, err = g.statement(ctx, decl.Body)
@@ -648,13 +665,13 @@ func (f *frame) nativeGap(ctx context.Context, spec toolcontract.CommandSpecific
 	if !ok {
 		return nil
 	}
-	environment, releaseEnvironment, err := f.environment(ctx, assigns)
+	environment, unresolved, releaseEnvironment, err := f.environment(ctx, assigns)
 	if err != nil {
 		return nil
 	}
 	defer releaseEnvironment()
 	gap := &toolcontract.NativeGap{Command: spec.Name, Code: argv.Code.String(), Form: argv.Word}
-	if !gaps.GapLaunchable(OperationRequest{OperationID: toolcontract.ExternalLaunchForm(), Argv: fields, Environment: environment, Gap: gap, StreamPreparation: f.io}) {
+	if !gaps.GapLaunchable(OperationRequest{OperationID: toolcontract.ExternalLaunchForm(), Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, Gap: gap, StreamPreparation: f.io}) {
 		return nil
 	}
 	return gap

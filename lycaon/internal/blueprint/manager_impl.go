@@ -211,12 +211,3 @@ func (m *Manager) List(ctx context.Context, projectID string) ([]api.BlueprintSu
 	}
 	return items, truncated, nil
 }
-
-// Tasks extracts decomposable tasks from blueprint content.
-func (m *Manager) Tasks(ctx context.Context, projectID, path string) ([]Task, error) {
-	bp, err := m.Store.Get(ctx, projectID, path)
-	if err != nil {
-		return nil, err
-	}
-	return ExtractTasks(bp.Content), nil
-}

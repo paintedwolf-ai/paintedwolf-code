@@ -35,8 +35,14 @@ func (e *askPhaseBlockedError) Unwrap() error {
 	return runstate.ErrAskWorkflowRequiresAgent
 }
 
-func (m *Service) checkAskPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, target string) error {
+func inAskRound(ctx context.Context) bool {
 	ask, _ := ctx.Value(askRoundKey{}).(bool)
+	return ask
+}
+
+// checkAskPhase refuses a target the session's mode or an Ask round may not
+// enter. An empty target enters no phase.
+func (m *Service) checkAskPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, target string, askRound bool) error {
 	if m.ResolveEffectiveMode == nil {
 		return store.ErrSessionModeUnavailable
 	}
@@ -48,8 +54,7 @@ func (m *Service) checkAskPhase(ctx context.Context, run *api.WorkflowRun, manif
 	if err != nil {
 		return err
 	}
-	ask = ask || mode == api.SessionModeAsk
-	if ask && (runstate.IsAmbientRun(run) || target != "" && manifest.PhaseRequiresAgent(target)) {
+	if (askRound || mode == api.SessionModeAsk) && (runstate.IsAmbientRun(run) || target != "" && manifest.PhaseRequiresAgent(target)) {
 		return &askPhaseBlockedError{
 			WorkflowID:  run.WorkflowID,
 			Phase:       run.CurrentPhase,

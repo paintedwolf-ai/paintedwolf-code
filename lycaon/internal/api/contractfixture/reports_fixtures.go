@@ -135,9 +135,11 @@ func (h *ReportTestHarness) SeedSessionReport(t *testing.T, sessionID, msgID str
 	}))
 }
 
-func (h *ReportTestHarness) RestartWithVisualStore(visuals visual.Store) {
+func (h *ReportTestHarness) RestartWithVisualStore(t *testing.T, visuals visual.Store) {
+	t.Helper()
 	h.Deps.Source.VisualStore = visuals
 	h.Srv = hostapi.NewServer(h.Deps, nil, hostapi.TestAPIToken)
+	StopBackgroundOnCleanup(t, h.Srv)
 }
 
 func (h *ReportTestHarness) SeedSecuritySurveyRun(t *testing.T, runID string) *wire.WorkflowRun {

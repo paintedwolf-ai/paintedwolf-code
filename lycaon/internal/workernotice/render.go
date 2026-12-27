@@ -36,6 +36,9 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 			"reason": "capacity_preflight", "required": humanBytes(capacityErr.Required), "available": humanBytes(capacityErr.Available),
 		}
 	}
+	if missing, ok := errors.AsType[*workspace.MissingRepositoryError](err); ok {
+		context = map[string]any{"reason": "missing_repository", "repository": missing.Repository, "folder": missing.Folder}
+	}
 	var borrowed *privategit.BorrowedObjectsError
 	if errors.As(err, &borrowed) {
 		context = map[string]any{"reason": "borrowed_objects", "folder": borrowed.Folder}

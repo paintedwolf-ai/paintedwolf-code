@@ -13,9 +13,12 @@ INSERT INTO workflow_run_page_ordinals(run_id) VALUES (?);
 -- name: GetWorkflowRun :one
 SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
-       created_at, updated_at, paused_at, completed_at, review_revision
+       created_at, updated_at, paused_at, completed_at, review_revision, holds_workers
 FROM workflow_runs
 WHERE id = ?;
+
+-- name: GetWorkflowRunStatus :one
+SELECT status FROM workflow_runs WHERE id = ?;
 
 -- name: UpdateWorkflowRun :execrows
 UPDATE workflow_runs
@@ -44,12 +47,12 @@ SET blueprint_path = sqlc.arg(to_path), updated_at = sqlc.arg(updated_at), revis
 WHERE project_id = sqlc.arg(project_id) AND blueprint_path = sqlc.arg(from_path)
 RETURNING id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
-       created_at, updated_at, paused_at, completed_at, review_revision;
+       created_at, updated_at, paused_at, completed_at, review_revision, holds_workers;
 
 -- name: ActiveWorkflowRunBySession :one
 SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
-       created_at, updated_at, paused_at, completed_at, review_revision
+       created_at, updated_at, paused_at, completed_at, review_revision, holds_workers
 FROM workflow_runs
 WHERE session_id = ? AND status IN (
     -- codegen:WorkflowRunStatus.active:start
@@ -63,7 +66,7 @@ LIMIT 1;
 -- name: ActiveWorkflowRunByProjectAndBlueprintPath :one
 SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
-       created_at, updated_at, paused_at, completed_at, review_revision
+       created_at, updated_at, paused_at, completed_at, review_revision, holds_workers
 FROM workflow_runs
 WHERE project_id = ? AND blueprint_path = ?
   AND status IN (
@@ -78,7 +81,7 @@ LIMIT 1;
 -- name: LatestChildWorkflowRun :one
 SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
-       created_at, updated_at, paused_at, completed_at, review_revision
+       created_at, updated_at, paused_at, completed_at, review_revision, holds_workers
 FROM workflow_runs
 WHERE parent_run_id = ?
 ORDER BY created_at DESC, rowid DESC
@@ -89,7 +92,7 @@ LIMIT 1;
 -- name: ListWorkflowRunsBySession :many
 SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
-       created_at, updated_at, paused_at, completed_at, review_revision
+       created_at, updated_at, paused_at, completed_at, review_revision, holds_workers
 FROM workflow_runs
 WHERE session_id = ?
 ORDER BY created_at DESC, id DESC
@@ -98,7 +101,7 @@ LIMIT ?;
 -- name: ListWorkflowRunsBySessionWithStatus :many
 SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
-       created_at, updated_at, paused_at, completed_at, review_revision
+       created_at, updated_at, paused_at, completed_at, review_revision, holds_workers
 FROM workflow_runs
 WHERE session_id = ? AND status IN (sqlc.slice(statuses))
 ORDER BY created_at DESC, id DESC
@@ -107,7 +110,7 @@ LIMIT ?;
 -- name: ListRunningWorkflowRuns :many
 SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
-       created_at, updated_at, paused_at, completed_at, review_revision
+       created_at, updated_at, paused_at, completed_at, review_revision, holds_workers
 FROM workflow_runs
 WHERE status = 'running'
 ORDER BY created_at, id;
@@ -115,7 +118,7 @@ ORDER BY created_at, id;
 -- name: ListPausedOnChildWorkflowRuns :many
 SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
-       created_at, updated_at, paused_at, completed_at, review_revision
+       created_at, updated_at, paused_at, completed_at, review_revision, holds_workers
 FROM workflow_runs
 WHERE status = 'paused_on_child'
 ORDER BY created_at, id;
@@ -134,7 +137,7 @@ WITH page AS (
 )
 SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
-       created_at, updated_at, paused_at, completed_at, review_revision
+       created_at, updated_at, paused_at, completed_at, review_revision, holds_workers
 FROM workflow_runs
 JOIN workflow_run_page_ordinals AS page_ordinal ON page_ordinal.run_id = workflow_runs.id
 CROSS JOIN page
@@ -177,8 +180,13 @@ INSERT INTO workflow_commands(
 -- name: SetWorkflowRunEndMessageID :exec
 UPDATE workflow_runs SET end_message_id = ? WHERE id = ?;
 
+-- SetWorkflowRunHoldsWorkers lets the pause of a run hold its workers. The
+-- schema takes it back when the pause ends.
+-- name: SetWorkflowRunHoldsWorkers :exec
+UPDATE workflow_runs SET holds_workers = 1 WHERE id = ?;
+
 -- name: HoldWorkflowWorkers :exec
-UPDATE worker_jobs SET status = 'held'
+UPDATE worker_jobs SET status = 'held', hold_reason = 'pause'
 WHERE workflow_run_id = ? AND status = 'pending' AND cancel_requested_at IS NULL;
 
 -- name: RequestWorkflowWorkerCancellation :exec
@@ -222,10 +230,6 @@ WHERE id = ? AND status = 'pending';
 UPDATE workflow_teardown_operations
 SET attempts = attempts + 1, last_error = ?, updated_at = ?
 WHERE id = ? AND status = 'pending';
-
--- name: ReleaseWorkflowWorkers :exec
-UPDATE worker_jobs SET status = 'pending'
-WHERE workflow_run_id = ? AND status = 'held' AND cancel_requested_at IS NULL;
 
 -- Re-approval clears the grant's revocation fields.
 -- name: UpsertBlueprintApproval :exec

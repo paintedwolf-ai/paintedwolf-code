@@ -118,4 +118,18 @@ func TestUnreadableEvidenceIsAnErrorNotAFailedCriterion(t *testing.T) {
 	if !errors.Is(err, env.source.err) {
 		t.Fatalf("error = %v, want the read error", err)
 	}
+	in := workerplan.DeliveryInput{
+		Worker:        workerrecords.Worker{Criteria: []string{"file:modified:edited.go"}},
+		SurveyError:   env.source.err,
+		ModifiedPaths: []string{"edited.go"},
+	}
+	if outcomes, err := env.svc.EvaluateCriteria(t.Context(), in); !errors.Is(err, env.source.err) || len(outcomes) != 0 {
+		t.Fatalf("partial survey produced outcomes %v, error %v", outcomes, err)
+	}
+	in.ChangeReport = &api.WorkerChangeReport{ChangedPaths: []string{"edited.go"}}
+	outcomes, err := env.svc.EvaluateCriteria(t.Context(), in)
+	testutil.FailErr(t, "evaluate reported edit", err)
+	if len(outcomes) != 1 || !outcomes[0].Passed {
+		t.Fatalf("reported edit = %v", outcomes)
+	}
 }

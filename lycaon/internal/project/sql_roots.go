@@ -48,18 +48,19 @@ func (r *SQLRegistry) AttachRoot(ctx context.Context, id string, params AttachRo
 }
 
 func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params AttachRootParams) (*RootChange, error) {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
+	lock := r.folders.acquire(id)
+	defer lock.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	before, err := loadProject(ctx, q, id)
+	before, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
+	r.nameChats(before)
 	if before.IsDraft {
 		return nil, ErrDraftRootImmutable
 	}
@@ -70,14 +71,18 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if blockers > 0 {
 		return nil, ErrProjectBusy
 	}
-	added, err := attachRootTx(ctx, q, id, before.Roots, r.retiredVariablesLocked(id), params, RootKindAttached)
+	added, err := attachRootTx(ctx, q, id, before.Roots, r.assignmentReserved(id), r.databases.labels(id), params, RootKindAttached)
 	if err != nil {
 		return nil, err
 	}
 	if err := q.BumpProjectRootsGeneration(ctx, id); err != nil {
 		return nil, err
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
+	if err != nil {
+		return nil, err
+	}
+	publish, err := r.databases.record(ctx, q, before, after)
 	if err != nil {
 		return nil, err
 	}
@@ -87,6 +92,8 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	publish()
+	lock.changes.Add(1)
 	return &RootChange{
 		Before: before, After: after, Added: &added, Changed: true, RootContextChanged: true,
 	}, nil
@@ -105,18 +112,19 @@ func (r *SQLRegistry) DetachRoot(ctx context.Context, id, rootID string) (*RootC
 }
 
 func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (*RootChange, error) {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
+	lock := r.folders.acquire(id)
+	defer lock.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	before, err := loadProject(ctx, q, id)
+	before, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
+	r.nameChats(before)
 	if before.IsDraft {
 		return nil, ErrDraftRootImmutable
 	}
@@ -215,7 +223,11 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err := q.BumpProjectRootsGeneration(ctx, id); err != nil {
 		return nil, err
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
+	if err != nil {
+		return nil, err
+	}
+	publish, err := r.databases.record(ctx, q, before, after)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +237,9 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	r.recordRetiredVariableLocked(id, removed.Variable)
+	publish()
+	lock.changes.Add(1)
+	r.recordRetiredVariable(id, removed.Variable)
 	return &RootChange{
 		Before: before, After: after, Removed: &removed, Changed: true, RootContextChanged: true,
 	}, nil
@@ -256,18 +270,19 @@ func (r *SQLRegistry) PatchRoot(ctx context.Context, id, rootID string, params P
 }
 
 func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, params PatchRootParams) (*RootChange, error) {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
+	lock := r.folders.acquire(id)
+	defer lock.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	before, err := loadProject(ctx, q, id)
+	before, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
+	r.nameChats(before)
 	if before.IsDraft {
 		return nil, ErrDraftRootImmutable
 	}
@@ -306,13 +321,16 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 			}
 		}
 		if current.Label != normalized {
+			if rootLabelInUse(r.databases.labels(id), normalized) {
+				return nil, ErrReservedRootLabel
+			}
 			occupied := make(map[string]struct{}, len(rows))
 			for _, row := range rows {
 				if row.ID != rootID && row.Variable != "" {
 					occupied[row.Variable] = struct{}{}
 				}
 			}
-			retired := r.retiredVariablesLocked(id)
+			retired := r.assignmentReserved(id)
 			if current.Variable != "" {
 				if retired == nil {
 					retired = map[string]struct{}{}
@@ -360,7 +378,11 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 			return nil, err
 		}
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
+	if err != nil {
+		return nil, err
+	}
+	publish, err := r.databases.record(ctx, q, before, after)
 	if err != nil {
 		return nil, err
 	}
@@ -370,15 +392,20 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	publish()
+	lock.changes.Add(1)
+	if current.Label != afterLabel(after, rootID) {
+		r.databases.advanceEpoch(rootID)
+	}
 	if retiredVar != "" {
-		r.recordRetiredVariableLocked(id, retiredVar)
+		r.recordRetiredVariable(id, retiredVar)
 	}
 	return &RootChange{
 		Before: before, After: after, Changed: true, RootContextChanged: rootContextChanged,
 	}, nil
 }
 
-func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []Root, retired map[string]struct{}, params AttachRootParams, kind RootKind) (Root, error) {
+func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []Root, retired map[string]struct{}, reserved []string, params AttachRootParams, kind RootKind) (Root, error) {
 	abs, err := ResolveExistingDir(params.Path)
 	if err != nil {
 		return Root{}, err
@@ -400,7 +427,7 @@ func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []
 	now := time.Now().UTC()
 	rootLabel := strings.TrimSpace(params.Label)
 	if rootLabel == "" {
-		existing := make([]string, 0, len(roots))
+		existing := append([]string(nil), reserved...)
 		for _, r := range roots {
 			existing = append(existing, r.Label)
 		}
@@ -409,6 +436,9 @@ func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []
 		normalized, err := NormalizeRootDisplayLabel(rootLabel)
 		if err != nil {
 			return Root{}, err
+		}
+		if rootLabelInUse(reserved, normalized) {
+			return Root{}, ErrReservedRootLabel
 		}
 		if rootLabelTaken(roots, normalized, "") {
 			return Root{}, fmt.Errorf("%w: %s", ErrDuplicateRootLabel, normalized)

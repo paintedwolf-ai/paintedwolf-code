@@ -7,7 +7,9 @@ metadata:
 
 # Inspect a database
 
-Run the engine's client in `command` and declare its id in `capability_request.host_resources`. {% if "command" in runner_loopback_connect_tools %}A loopback server also needs `capability_request.loopback_connect` for its port; for a remote one{% else %}For a remote server,{% endif %} follow reach-a-network-service.
+A database listed under Workspace folders with a `sqlite3` command is managed by the host: query that quoted operand with the listed `sqlite3` command, without a capability request. The device steps below do not apply to it.
+
+For any other database, run the engine's client in `command` and declare its id in `capability_request.host_resources`. {% if "command" in runner_loopback_connect_tools %}A loopback server also needs `capability_request.loopback_connect` for its port; for a remote one{% else %}For a remote server,{% endif %} follow reach-a-network-service.
 
 ## Rules for every engine
 
@@ -26,7 +28,7 @@ Evidence is the exact query and its bounded output.
 
 Open the one in use:
 
-- [SQLite](references/inspect_a_sqlite_database.md): a `.db` or `.sqlite` file, local app state, or a fixture. It is a live file; WAL siblings, `VACUUM`, and locks are the hazards.
+- [SQLite](references/inspect_a_sqlite_database.md): a `.db` or `.sqlite` file on the device, local app state, or a fixture. It is a live file; WAL siblings, `VACUUM`, and locks are the hazards.
 - [PostgreSQL](references/query_a_postgres_database.md): `psql` with `default_transaction_read_only`.
 - [MySQL or MariaDB](references/query_a_mysql_database.md): DDL commits implicitly and cannot be rolled back.
 - [MongoDB](references/query_a_mongodb_database.md): validators, sampled shapes, indexes, and full-scan risk on live clusters.

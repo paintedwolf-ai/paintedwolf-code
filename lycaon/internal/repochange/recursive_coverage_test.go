@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -28,11 +29,7 @@ func TestRecursiveWatchIsCompleteBeyondTheDirectoryCap(t *testing.T) {
 	const dirs = 12
 	root := fanoutWorktree(t, dirs, 2)
 
-	reg := &watcherRegistry{
-		byDir:   map[string]*worktreeWatcher{},
-		maxDirs: 2,
-		budget:  descriptors.NewWatchRegistrations(0),
-	}
+	reg := newLimitedWatcherRegistry(2, 0)
 	t.Cleanup(reg.CloseAll)
 	reg.Ensure(t.Context(), root)
 	reg.Seed(t.Context(), root, fanoutWatchDirectories(root, dirs, 2))
@@ -88,7 +85,7 @@ func TestRecursiveWatchObservesWritesInUnseededDirectories(t *testing.T) {
 
 	var seen atomic.Bool
 	unregister := RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.ProjectDir != root || ev.Kind != WorktreeChanged || ev.Source != SourceWatcher {
+		if ev.ProjectDir != root || ev.Kind != WorktreeChanged || !slices.Contains(ev.Sources(), SourceWatcher) {
 			return
 		}
 		for _, p := range ev.Paths {

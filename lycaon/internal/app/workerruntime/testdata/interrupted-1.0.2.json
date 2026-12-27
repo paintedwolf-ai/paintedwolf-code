@@ -1,0 +1,12 @@
+{
+  "format_version": 1,
+  "roots": [
+    {
+      "id": "root-id",
+      "path": "/example/project",
+      "label": "main",
+      "is_primary": true
+    }
+  ],
+  "snapshot_complete": false
+}

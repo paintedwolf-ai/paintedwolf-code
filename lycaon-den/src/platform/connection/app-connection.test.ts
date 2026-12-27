@@ -13,7 +13,7 @@ import { createShellStore } from "../../store/shell-store.ts";
 
 import { wireProject } from "../../api/mocks/project-fixture.ts";
 
-import { hostIdentity } from "./host-identity.ts";
+import { clientHost, hostIdentity } from "./host-identity.ts";
 import { testHostInfo } from "./host-identity-test.ts";
 
 installConnectionFixtureCleanup();
@@ -141,6 +141,7 @@ describe("app connection cache", () => {
       expect.any(Function),
     );
     expect(hostIdentity()?.host_id).toBe("00000000-0000-4000-8000-0000000000a2");
+    expect(clientHost(client)?.host_id).toBe("00000000-0000-4000-8000-0000000000a2");
   });
 
   it("skips reconcile on first connect when revision is new", async () => {

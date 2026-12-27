@@ -13,13 +13,14 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // command is one bound Git invocation: its global -C directories and
 // allowlisted -c overrides, and the subcommand argv Git receives.
 type command struct {
 	spec                  toolcontract.CommandSpecification
-	dirs                  []string
+	dirs                  commandprogram.Fields
 	config                []string
 	args                  []string
 	beforeDash, afterDash []string
@@ -76,10 +77,10 @@ func parseCommand(spec toolcontract.CommandSpecification, argv commandprogram.Fi
 			if i+1 >= len(argv) {
 				return nil, operandInvalid(spec, word, "a value for "+word)
 			}
-			c.addGlobal(word, argv[i+1].Value)
+			c.addGlobal(word, argv[i+1])
 			i += 2
 		case strings.HasPrefix(word, "-C") || strings.HasPrefix(word, "-c"):
-			c.addGlobal(word[:2], word[2:])
+			c.addGlobal(word[:2], argv[i].SliceFrom(2))
 			i++
 		case word == "--no-pager":
 			i++
@@ -116,12 +117,12 @@ func parseCommand(spec toolcontract.CommandSpecification, argv commandprogram.Fi
 	return c, nil
 }
 
-func (c *command) addGlobal(flag, value string) {
+func (c *command) addGlobal(flag string, value commandprogram.Field) {
 	if flag == "-C" {
 		c.dirs = append(c.dirs, value)
 		return
 	}
-	c.config = append(c.config, value)
+	c.config = append(c.config, value.Value)
 }
 
 func normalizeAttachedGitOptions(name string, args []string) []string {
@@ -281,8 +282,7 @@ func has(bound commandprogram.BoundArgv, key string) bool {
 }
 
 func operandInvalid(spec toolcontract.CommandSpecification, word, expected string) error {
-	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{
-		"command": spec.Name, "word": word, "expected": expected, "reason": expected, "expected_form": spec.Argv}}
+	return projectpaths.RefuseOperand(spec.Name, spec.Argv, word, expected)
 }
 
 // run resolves the directory and repository, then streams Git's output.

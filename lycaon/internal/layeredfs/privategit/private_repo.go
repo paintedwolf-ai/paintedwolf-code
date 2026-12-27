@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
@@ -71,7 +72,7 @@ func openFolderIn(parent *os.Root, name string) (*os.Root, error) {
 	if !info.IsDir() {
 		return nil, ErrUnauthorizedGitTarget
 	}
-	folder, err := parent.OpenRoot(name)
+	folder, err := parent.OpenRoot(fspath.DirectoryRootPath(name))
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +95,7 @@ func (m *Manager) ReattachInstalledRepo(ctx context.Context, base, gitDir string
 		return err
 	}
 	defer opened.close()
-	tips, _, err := opened.tips(ctx, m.store)
+	tips, _, err := opened.tips(ctx, m.store.ObjectsDir())
 	if err != nil {
 		return err
 	}
@@ -154,7 +155,7 @@ func capturedTips(ctx context.Context, store *RetainedObjectStore, base, gitDir 
 		return nil, nil, err
 	}
 	defer opened.close()
-	return opened.tips(ctx, store)
+	return opened.tips(ctx, store.ObjectsDir())
 }
 
 // seedAlternates lists the stores a seeded repository borrows from. The host wrote it, and no worker
@@ -200,7 +201,7 @@ func (r *openedRepo) unchanged() error {
 }
 
 // tips lists every object the repository's refs, HEAD and index name, and its refs by name.
-func (r *openedRepo) tips(ctx context.Context, store *RetainedObjectStore) ([]string, map[string]string, error) {
+func (r *openedRepo) tips(ctx context.Context, objectsDir string) ([]string, map[string]string, error) {
 	refs, err := r.refs()
 	if err != nil {
 		return nil, nil, because(CauseRepositoryUnreadable, err)
@@ -223,7 +224,7 @@ func (r *openedRepo) tips(ctx context.Context, store *RetainedObjectStore) ([]st
 	if head.oid != "" {
 		add(head.oid)
 	}
-	staged, err := r.indexOIDs(ctx, store)
+	staged, err := r.indexOIDs(ctx, objectsDir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -304,7 +305,7 @@ func looseRefs(folder *os.Root, prefix string, depth int, budget *entryBudget, r
 }
 
 // indexOIDs lists the staged objects. Git reads a copy of the index in a repository of our own.
-func (r *openedRepo) indexOIDs(ctx context.Context, store *RetainedObjectStore) ([]string, error) {
+func (r *openedRepo) indexOIDs(ctx context.Context, objectsDir string) ([]string, error) {
 	index, _, err := readBoundedRegularFromRoot(r.root, "index", maxGitIndexBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -312,7 +313,7 @@ func (r *openedRepo) indexOIDs(ctx context.Context, store *RetainedObjectStore) 
 	if err != nil {
 		return nil, because(CauseRepositoryUnreadable, err)
 	}
-	check, err := newCheckRepo(store.ObjectsDir())
+	check, err := newCheckRepo(objectsDir)
 	if err != nil {
 		return nil, err
 	}

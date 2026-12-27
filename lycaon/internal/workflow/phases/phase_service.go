@@ -58,5 +58,5 @@ func (m *Service) gateEvaluator() workflowgates.GateEvaluator {
 	return workflowgates.FailClosedGateEvaluator{}
 }
 func (m *Service) InitializeVars(ctx context.Context, sess *api.Session, run *api.WorkflowRun, manifest workflowdef.Manifest, vars map[string]any) (map[string]any, error) {
-	return ApplyPhaseOnEnter(ctx, PhaseEnterRequest{Sessions: m.Sessions, SessionID: sess.ID, Manifest: manifest, PhaseID: run.CurrentPhase, Vars: vars, BlueprintPath: run.BlueprintPath, Registry: m.Registry, ReviewSpawnFilter: m.ReviewSpawnFilter})
+	return ApplyPhaseOnEnter(ctx, PhaseEnterRequest{SessionID: sess.ID, Manifest: manifest, PhaseID: run.CurrentPhase, Vars: vars, BlueprintPath: run.BlueprintPath, ReviewSpawnFilter: m.ReviewSpawnFilter})
 }

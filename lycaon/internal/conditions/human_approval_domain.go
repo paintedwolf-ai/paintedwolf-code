@@ -23,9 +23,6 @@ func humanApprovalSatisfied(ec EvalContext, deps RegistryDeps) (bool, error) {
 	if !DotPathTruthy(ec.Vars, "human_approval.issued") {
 		return false, nil
 	}
-	if !DotPathTruthy(ec.Vars, "human_approval.ready") {
-		return false, nil
-	}
 	blueprintPath, _ := dotPathString(ec.Vars, "human_approval.blueprint_path")
 	if strings.TrimSpace(blueprintPath) == "" {
 		return false, nil
@@ -54,20 +51,7 @@ func humanApprovalContentMatches(storedHash, content string) bool {
 }
 
 func dotPathString(vars map[string]any, path string) (string, bool) {
-	if vars == nil {
-		return "", false
-	}
-	cur := any(vars)
-	for _, part := range strings.Split(path, ".") {
-		m, ok := cur.(map[string]any)
-		if !ok {
-			return "", false
-		}
-		cur, ok = m[part]
-		if !ok {
-			return "", false
-		}
-	}
-	s, ok := cur.(string)
+	value, _ := DotPathGet(vars, path)
+	s, ok := value.(string)
 	return s, ok
 }

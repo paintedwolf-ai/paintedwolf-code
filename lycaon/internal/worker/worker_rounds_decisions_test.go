@@ -31,10 +31,13 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -81,12 +84,16 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	services.Queue.Branches.SetWorkerWorkspaceManager(manager)
 
 	records := workerrecords.New(database)
+	services.Queue.Branches.SetWorkerLanes(&WorkerLanes{
+		Lanes: workerlane.New(manager, records), Records: records,
+		State: workerlane.NewM14State(services.Tasks), Checkpoints: recCoord,
+	})
 	decisions := sessiondecisions.NewSQL(database)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Queue, Decisions: decisions},
+		Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
-		Release:    services.Queue.ReleaseAdmitted,
+		Held:       services.Queue,
 	}
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
@@ -101,16 +108,18 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
 		Ops:     ops,
 		Queue:   services.Queue,
+		Tasks:   services.Queue.reads,
 		Workers: DefaultWorkersConfig(),
 		Plan:    plan,
 	}))
 	testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
-		Cancel:  &CancelService{Queue: services.Queue},
+		Cancel:  &CancelService{Queue: services.Queue, Tasks: services.Queue.reads},
 		Workers: ops,
 	}))
 	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), services.Queue)
 	answers := &AnswerDecisionService{
 		Queue:     services.Queue,
+		Tasks:     services.Queue.reads,
 		Decisions: decisions,
 		Resolver:  resolver,
 		Shown:     &roundsShownTracker{shown: map[string]bool{}},
@@ -482,10 +491,10 @@ func TestMultiRoundReuseSequencingAndHistory(t *testing.T) {
 	if h1 == "" || h2 == "" || h1 == h2 {
 		t.Fatalf("expected 2 distinct result handles, got h1=%q h2=%q", h1, h2)
 	}
-	if got1, ok := f.queue.LookupByResult(t.Context(), h1); !ok || got1.ID != job1ID {
+	if got1, ok := f.queue.reads.LookupByResult(t.Context(), h1); !ok || got1.ID != job1ID {
 		t.Fatalf("LookupByResult(%q) = (%+v, %v), want %s", h1, got1, ok, job1ID)
 	}
-	if got2, ok := f.queue.LookupByResult(t.Context(), h2); !ok || got2.ID != eff2.Dispatch.WorkerID {
+	if got2, ok := f.queue.reads.LookupByResult(t.Context(), h2); !ok || got2.ID != eff2.Dispatch.WorkerID {
 		t.Fatalf("LookupByResult(%q) = (%+v, %v), want %s", h2, got2, ok, eff2.Dispatch.WorkerID)
 	}
 	if len(hist.Messages) != 1 || hist.Messages[0]["from"] != "coordinator" || hist.Messages[0]["text"] != "implement the parser fix" {
@@ -510,25 +519,41 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_PLANNED")
 	})
 
-	t.Run("INSTRUCT_WORKER_WAITING", func(t *testing.T) {
-		f := roundsNewRoundsFixture(t, 1)
-		f.insertChildSession(t, "child-wait", "implementer")
-		w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-wait"}, workerrecords.WorkerSpec{
-			Name: "waiting-w", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-wait",
+	for name, tc := range map[string]struct {
+		task   api.WorkerTask
+		reason string
+	}{
+		"prerequisite": {api.WorkerTask{Status: api.WorkerStatusPending, AfterWorkers: []string{"producer"}}, "prerequisite"},
+		"run paused":   {api.WorkerTask{Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldByPause)}, "run_paused"},
+	} {
+		t.Run("INSTRUCT_WORKER_WAITING "+name, func(t *testing.T) {
+			f := roundsNewRoundsFixture(t, 1)
+			f.insertChildSession(t, "child-wait", "implementer")
+			w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-wait"}, workerrecords.WorkerSpec{
+				Name: "waiting-w", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-wait",
+			})
+			testutil.FailErr(t, "create waiting worker", err)
+			task := tc.task
+			task.ID, task.ProjectID, task.ParentSessionID, task.ChildSessionID = "job-wait", testdbseed.DefaultProjectID, "rounds-coord", "child-wait"
+			task.AgentType, task.ExecutionTarget, task.Prompt, task.Brief = "implementer", api.ExecutionTargetLocal, "wait", "wait"
+			for _, id := range task.AfterWorkers {
+				before := task
+				before.ID, before.ChildSessionID, before.AfterWorkers = id, "", nil
+				testutil.FailErr(t, "insert the job before it", f.queue.store.InsertTask(t.Context(), before))
+			}
+			testutil.FailErr(t, "insert waiting job", f.queue.store.InsertTask(t.Context(), task))
+			_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-wait"}, w.WorkerID, workerrecords.RoundSpec{
+				JobID: "job-wait", ExecutionTarget: "local",
+			})
+			testutil.FailErr(t, "admit wait round", err)
+			_, _, err = f.runTool(t, InstructWorkerTool, "ref-waiting", map[string]any{"worker": "waiting-w", "instructions": "go"}, false)
+			roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_WAITING")
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) || reject.Data["reason"] != tc.reason || reject.Data["worker_run_paused"] != (tc.reason == "run_paused") {
+				t.Fatalf("refusal = %+v, want reason %q", reject, tc.reason)
+			}
 		})
-		testutil.FailErr(t, "create waiting worker", err)
-		testutil.FailErr(t, "insert held job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: "job-wait", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-wait",
-			AgentType: "implementer", Status: api.WorkerStatusHeld, ExecutionTarget: api.ExecutionTargetLocal,
-			Prompt: "wait", Brief: "wait",
-		}))
-		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-wait"}, w.WorkerID, workerrecords.RoundSpec{
-			JobID: "job-wait", ExecutionTarget: "local",
-		})
-		testutil.FailErr(t, "admit wait round", err)
-		_, _, err = f.runTool(t, InstructWorkerTool, "ref-waiting", map[string]any{"worker": "waiting-w", "instructions": "go"}, false)
-		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_WAITING")
-	})
+	}
 
 	t.Run("INSTRUCT_WORKER_ASKING", func(t *testing.T) {
 		f := roundsNewRoundsFixture(t, 1)
@@ -539,7 +564,7 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		testutil.FailErr(t, "create asking worker", err)
 		testutil.FailErr(t, "insert asking job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
 			ID: "job-ask", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-ask",
-			AgentType: "implementer", Status: api.WorkerStatusHeld, ExecutionTarget: api.ExecutionTargetLocal,
+			AgentType: "implementer", Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldForDecision), ExecutionTarget: api.ExecutionTargetLocal,
 			Prompt: "ask", Brief: "ask",
 		}))
 		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-ask"}, w.WorkerID, workerrecords.RoundSpec{
@@ -675,7 +700,7 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	if !won {
 		t.Fatal("Complete did not suspend job")
 	}
-	held, ok := f.queue.Get(jobID)
+	held, ok := f.queue.reads.Get(jobID)
 	if !ok || held.Status != api.WorkerStatusHeld {
 		t.Fatalf("held job = %+v, want status held", held)
 	}
@@ -691,7 +716,7 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	if ansResp["status"] != "resumed" || ansResp["worker"] != "decider" || ansResp["answer"] != "JSON" {
 		t.Fatalf("answer response = %s", ansOut)
 	}
-	resumed, ok := f.queue.Get(jobID)
+	resumed, ok := f.queue.reads.Get(jobID)
 	if !ok || resumed.Status != api.WorkerStatusPending || resumed.ChildSessionID != "rounds-child" {
 		t.Fatalf("resumed job = %+v, want pending with same child session", resumed)
 	}
@@ -787,8 +812,8 @@ func TestSiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
 	_, _, err = f.runTool(t, "worker_cancel", "w07-cancel-asker", map[string]any{"worker": "asker", "reason": "obsolete"}, false)
 	testutil.FailErr(t, "cancel asker", err)
 
-	askerJob, _ := f.queue.Get(askerClaim.ID)
-	steadyJob, _ := f.queue.Get(steadyClaim.ID)
+	askerJob, _ := f.queue.reads.Get(askerClaim.ID)
+	steadyJob, _ := f.queue.reads.Get(steadyClaim.ID)
 	if askerJob.Status != api.WorkerStatusCanceled {
 		t.Fatalf("asker status = %q, want canceled", askerJob.Status)
 	}
@@ -898,7 +923,7 @@ func TestReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T) {
 	wantSubject := workerrecords.ReviewSubject{
 		ResultID: changedHandle, WorkerID: prod.WorkerID, JobID: "w08-job-changed", CheckpointID: "cp-w08-2",
 	}
-	if sub, ok := revRounds[0].Subject(); !ok || sub != wantSubject {
+	if sub, ok, err := revRounds[0].Subject(); err != nil || !ok || sub != wantSubject {
 		t.Fatalf("reviewer subject = %+v (ok=%v), want %+v", sub, ok, wantSubject)
 	}
 
@@ -962,7 +987,7 @@ func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
 }
 
 func (h *roundsOutcomeBridgeHarness) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
-	task, ok := h.queue.Get(jobID)
+	task, ok := h.queue.reads.Get(jobID)
 	if !ok || task == nil {
 		return workeroutcomes.SummaryInput{}, false
 	}
@@ -1052,7 +1077,7 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 	}
 	cfg := DefaultWorkersConfig()
 	cfg.Poller.MaxConcurrency = fanoutWidth
-	poller := NewLocalWorkerPoller(q, exec, cfg, bridge)
+	poller := NewLocalWorkerPoller(q, q.reads, exec, cfg, bridge)
 
 	jobIDs := make([]string, fanoutWidth)
 	for i := range fanoutWidth {
@@ -1073,7 +1098,7 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 	}
 
 	// Job 0's outcome must still be pending because proof failed transiently; jobs 1..3 are already delivered.
-	pending, err := q.ListPendingOutcomes(t.Context())
+	pending, err := q.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending outcomes after transient proof failure", err)
 	if len(pending) != 1 || pending[0].ID != jobIDs[0] {
 		t.Fatalf("pending outcomes = %+v, want only %s", pending, jobIDs[0])
@@ -1087,7 +1112,7 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 
 	// Retry delivery via deliverPendingOutcomes: job 0 now succeeds and wakes parent exactly once.
 	testutil.FailErr(t, "deliverPendingOutcomes retry", poller.deliverPendingOutcomes(t.Context()))
-	pending, err = q.ListPendingOutcomes(t.Context())
+	pending, err = q.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending after retry", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes after retry = %d, want 0", len(pending))
@@ -1124,5 +1149,143 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 	harness.mu.Lock()
 	if harness.proofs[cancelJobID] != 1 || harness.wakes[cancelJobID] != 0 {
 		t.Fatalf("explicit cancel job proofs=%d wakes=%d, want 1 and 0", harness.proofs[cancelJobID], harness.wakes[cancelJobID])
+	}
+}
+
+// TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice proves
+// that starting a review worker accounts for the reviewed result in the same
+// SQLite transaction as worker, held job, and round creation, survives two
+// consecutive SettleLeftHeldJobs restarts, and leaves an unrelated held job
+// untouched.
+func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *testing.T) {
+	ctx := t.Context()
+	f := roundsNewRoundsFixture(t, 4)
+	var accountedJobs []string
+	f.ops.Accounted = func(_ string, jobIDs []string) {
+		accountedJobs = append(accountedJobs, jobIDs...)
+	}
+
+	f.insertChildSession(t, "rev-atomic-prod-child", "implementer")
+	prod, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "create-rev-atomic-prod"}, workerrecords.WorkerSpec{
+		Name: "producer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "rev-atomic-prod-child",
+	})
+	testutil.FailErr(t, "create producer", err)
+	testutil.FailErr(t, "insert producer job", f.queue.store.InsertTask(ctx, api.WorkerTask{
+		ID: "rev-atomic-prod-job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "rev-atomic-prod-child",
+		AgentType: "implementer", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
+		Prompt: "work", Brief: "work",
+	}))
+	_, err = f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "admit-rev-atomic-prod"}, prod.WorkerID, workerrecords.RoundSpec{
+		JobID: "rev-atomic-prod-job", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit producer round", err)
+	reviewHandle := f.settleJobWithCheckpoint(t, "rev-atomic-prod-job", "cp-rev-atomic")
+
+	// Seed an unrelated held job (held for decision) beside the review starts.
+	testutil.FailErr(t, "insert unrelated held job", f.queue.store.InsertTask(ctx, api.WorkerTask{
+		ID: "unrelated-held-job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord",
+		AgentType: "implementer", Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldForDecision),
+		ExecutionTarget: api.ExecutionTargetLocal, Prompt: "wait", Brief: "wait",
+	}))
+
+	execSQL := func(stmt string) {
+		t.Helper()
+		_, err := f.db.ExecContext(ctx, stmt)
+		testutil.FailErr(t, stmt, err)
+	}
+	restartTwice := func(stage string) {
+		t.Helper()
+		testutil.FailErr(t, stage+" restart 1", f.queue.SettleLeftHeldJobs(ctx))
+		testutil.FailErr(t, stage+" restart 2", f.queue.SettleLeftHeldJobs(ctx))
+		unrelated, ok := f.queue.reads.Get("unrelated-held-job")
+		if !ok || unrelated.Status != api.WorkerStatusHeld || unrelated.HoldReason != string(workerstate.HeldForDecision) {
+			t.Fatalf("%s: unrelated held job = %+v (ok=%v), want held/decision", stage, unrelated, ok)
+		}
+	}
+	isAccounted := func() bool {
+		t.Helper()
+		var count int
+		testutil.FailErr(t, "check disposition", f.db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM worker_result_dispositions WHERE result_id = ? AND accounted_at IS NOT NULL AND accounted_at != ''`,
+			reviewHandle).Scan(&count))
+		return count > 0
+	}
+	callReview := func(callID, name string) (string, error) {
+		raw, _, err := f.runTool(t, "task", callID, map[string]any{
+			"agent_type": "repo-researcher",
+			"name":       name,
+			"scope":      map[string]any{"mode": "read"},
+			"review_of":  reviewHandle,
+			"brief":      roundsBrief("review producer changes"),
+		}, false)
+		return raw, err
+	}
+
+	// Step 1: break off before worker_jobs insert -> rolls back completely.
+	execSQL(`CREATE TEMP TRIGGER rev_crash_before_job BEFORE INSERT ON worker_jobs BEGIN SELECT RAISE(ABORT, 'crash before job'); END;`)
+	if _, err := callReview("rev-call-job-1", "rev-alpha"); err == nil {
+		t.Fatal("review task succeeded despite rev_crash_before_job")
+	}
+	execSQL(`DROP TRIGGER rev_crash_before_job;`)
+	restartTwice("crash_before_job")
+	if isAccounted() {
+		t.Fatal("review source was accounted despite crash before job")
+	}
+	if _, err := f.records.Resolve(ctx, f.coord, "rev-alpha"); !errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		t.Fatalf("rev-alpha after crash before job = %v, want ErrWorkerNotFound", err)
+	}
+
+	// Step 2: break off before worker_rounds insert -> rolls back completely.
+	execSQL(`CREATE TEMP TRIGGER rev_crash_before_round BEFORE INSERT ON worker_rounds BEGIN SELECT RAISE(ABORT, 'crash before round'); END;`)
+	if _, err := callReview("rev-call-round-1", "rev-beta"); err == nil {
+		t.Fatal("review task succeeded despite rev_crash_before_round")
+	}
+	execSQL(`DROP TRIGGER rev_crash_before_round;`)
+	restartTwice("crash_before_round")
+	if isAccounted() {
+		t.Fatal("review source was accounted despite crash before round")
+	}
+	if _, err := f.records.Resolve(ctx, f.coord, "rev-beta"); !errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		t.Fatalf("rev-beta after crash before round = %v, want ErrWorkerNotFound", err)
+	}
+
+	// Step 3: break off before worker_result_dispositions insert -> rolls back completely.
+	execSQL(`CREATE TEMP TRIGGER rev_crash_before_account BEFORE INSERT ON worker_result_dispositions BEGIN SELECT RAISE(ABORT, 'crash before account'); END;`)
+	if _, err := callReview("rev-call-account-1", "rev-gamma"); err == nil {
+		t.Fatal("review task succeeded despite rev_crash_before_account")
+	}
+	execSQL(`DROP TRIGGER rev_crash_before_account;`)
+	restartTwice("crash_before_account")
+	if isAccounted() {
+		t.Fatal("review source was accounted despite crash before account")
+	}
+	if _, err := f.records.Resolve(ctx, f.coord, "rev-gamma"); !errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		t.Fatalf("rev-gamma after crash before account = %v, want ErrWorkerNotFound", err)
+	}
+
+	// Step 4: break off after transaction commits, before StartHeldJob/ReleaseAdmitted.
+	// Both restarts release rev-delta to pending and preserve the committed accounting.
+	execSQL(`CREATE TEMP TRIGGER rev_crash_before_release BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'process died before release'); END;`)
+	if _, err := callReview("rev-call-release-1", "rev-delta"); err == nil {
+		t.Fatal("review task succeeded despite rev_crash_before_release")
+	}
+	execSQL(`DROP TRIGGER rev_crash_before_release;`)
+	restartTwice("crash_before_release")
+	if !isAccounted() {
+		t.Fatal("review source was NOT accounted after transaction committed and restart settled rev-delta")
+	}
+	deltaWorker, err := f.records.Resolve(ctx, f.coord, "rev-delta")
+	testutil.FailErr(t, "resolve rev-delta", err)
+	deltaRounds, err := f.records.Rounds(ctx, f.coord, deltaWorker.ID)
+	testutil.FailErr(t, "rev-delta rounds", err)
+	if len(deltaRounds) != 1 {
+		t.Fatalf("rev-delta rounds = %d, want 1", len(deltaRounds))
+	}
+	deltaJob, ok := f.queue.reads.Get(deltaRounds[0].JobID)
+	if !ok || deltaJob.Status != api.WorkerStatusPending {
+		t.Fatalf("rev-delta job after restart = %+v (ok=%v), want pending", deltaJob, ok)
+	}
+	if len(accountedJobs) == 0 {
+		t.Fatal("in-memory Accounted hook did not fire after transaction commit")
 	}
 }

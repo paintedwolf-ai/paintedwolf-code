@@ -16,6 +16,9 @@
     },
     "report": "^github.com/lycaon/lycaon/",
     "schema": "internal/db/schema.sql",
+    "queried_schemas": [
+      "github.com/lycaon/lycaon/internal/howl/schema.ddl"
+    ],
     "scope": [
       "./..."
     ],

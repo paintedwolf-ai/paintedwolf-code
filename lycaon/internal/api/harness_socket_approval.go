@@ -61,9 +61,11 @@ func applyHarnessSocketCapability(
 			Invocation: hitl.ActionInvocation{
 				Tool: "command",
 			},
+			// The card shows a layout and stands for no folder.
 			Scope: hitl.ActionScope{
-				SessionID: cpReq.SessionID,
-				ProjectID: cpReq.ProjectID,
+				SessionID:  cpReq.SessionID,
+				ProjectID:  cpReq.ProjectID,
+				ProjectDir: "",
 			},
 		},
 		[]confine.SocketGrant{grant},

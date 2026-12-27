@@ -87,6 +87,12 @@ func TestRenderWorkerLegInjectReservedPaths(t *testing.T) {
 	if strings.Contains(block, hold.Path) || strings.Contains(block, hold.Worker) {
 		t.Fatalf("reservation rendered with none held: %q", block)
 	}
+	legCtx.ReservedPathsUnread = true
+	unread, err := RenderWorkerLegInject(context.Background(), renderer, reader, "sess-inject-test", legCtx)
+	testutil.FailErr(t, "RenderWorkerLegInject with unread reservations failed", err)
+	if unread == block {
+		t.Fatal("holds that could not be read look like no holds")
+	}
 }
 
 func testCoordReader(t *testing.T) prompts.Reader {

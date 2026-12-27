@@ -1,49 +1,46 @@
 package workerworkspace
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func TestBeforeWorkerWriteRecordsInvestigateSurface(t *testing.T) {
-	mgr := New(nil, nil, nil)
-	touches := mgr.Touches
-
-	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{WorkerJobID: "job-1",
-			HandoffSessionID: "parent",
-			HandoffAgentID:   "job-1"},
-		Turn: tools.InvocationTurn{TurnSurfaceID: toolcontract.SurfaceImplementInvestigate},
-	}
-	testutil.FailErr(t, "record worker write", mgr.BeforeWorkerWrite(context.Background(), tctx, "src/foo.go"))
-	if got := touches.Paths("job-1"); len(got) != 1 || got[0] != "src/foo.go" {
-		t.Fatalf("investigate worker touches = %v want [src/foo.go]", got)
-	}
-}
-
-func TestBeforeWorkerWriteRecordsWorkerTouchOnOrchestrateSurface(t *testing.T) {
-	mgr := New(nil, nil, nil)
-	touches := mgr.Touches
-
-	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{WorkerJobID: "job-1",
-			HandoffSessionID: "parent",
-			HandoffAgentID:   "job-1"},
-		Turn: tools.InvocationTurn{TurnSurfaceID: "implement_dispatch"},
-	}
-	testutil.FailErr(t, "record worker write", mgr.BeforeWorkerWrite(context.Background(), tctx, "src/foo.go"))
-	if got := touches.Paths("job-1"); len(got) != 1 || got[0] != "src/foo.go" {
-		t.Fatalf("worker touch paths = %v want [src/foo.go]", got)
+func TestWorkerTouchFollowsCommitAndKeepsItsRoot(t *testing.T) {
+	for _, surface := range []string{toolcontract.SurfaceImplementInvestigate, "implement_dispatch"} {
+		t.Run(surface, func(t *testing.T) {
+			mgr := New(nil, nil, nil)
+			t.Cleanup(mgr.Close)
+			tc := tools.ToolContext{
+				Identity: tools.InvocationIdentity{WorkerJobID: "job"},
+				Turn:     tools.InvocationTurn{TurnSurfaceID: surface},
+				Source: tools.InvocationSource{ActiveRootID: "one", Roots: []projectroot.RootRef{
+					{ID: "one", IsPrimary: true}, {ID: "two", Label: "other"},
+				}},
+			}
+			path := layeredfs.QualifiedPath{RootID: "two", Rel: "src/foo.go"}
+			testutil.FailErr(t, "reserve worker write", mgr.BeforeWorkerWrite(t.Context(), tc, path.Rel))
+			if len(mgr.Touches.Paths("job")) != 0 || resolveObservationLayer(mgr, nil, "job", path, "") != layeredfs.LayerTrunk {
+				t.Fatal("reservation marked the file private")
+			}
+			mgr.AfterWorkerWrite(t.Context(), tc, tools.WorkerFileObservationFacts{RootID: path.RootID, RelPath: path.Rel})
+			if got := mgr.Touches.Paths("job"); len(got) != 1 || got[0] != "@other/src/foo.go" || resolveObservationLayer(mgr, nil, "job", path, "") != layeredfs.LayerPrivate {
+				t.Fatalf("committed file missing from private layer or paths %v", got)
+			}
+			path.RootID = "one"
+			if resolveObservationLayer(mgr, nil, "job", path, "") != layeredfs.LayerTrunk {
+				t.Fatal("a different root inherited this write")
+			}
+		})
 	}
 }
 

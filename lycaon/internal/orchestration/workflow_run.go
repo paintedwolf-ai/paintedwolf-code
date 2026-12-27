@@ -27,5 +27,6 @@ type WorkflowPolicy interface {
 	AssertRunnable(context.Context, string) error
 }
 type WorkflowTopology interface {
-	MarkTopologyStageComplete(context.Context, string, string, string, string) error
+	RecordTopologyStages(context.Context, string, map[string]string, string) error
+	TryAutoAdvance(context.Context, string) (*api.WorkflowRun, error)
 }

@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 	"sort"
 	"strings"
 
@@ -41,8 +42,11 @@ var lycaonOutbox = outboxTree{
 
 type outboxFunc struct {
 	key    string
+	pos    token.Pos
 	pkg    string
 	tables map[string]bool
+	// queries names the mutating sqlc queries the function runs.
+	queries map[string]bool
 	// queryLayer marks functions of the sqlc package: they are queries, and
 	// their callers answer for announcing what they write.
 	queryLayer bool
@@ -74,14 +78,9 @@ func (f *outboxFunc) tableNames(event map[string]bool) []string {
 	return out
 }
 
-type enqueueSite struct {
-	where  string
-	arg    string
-	heldTx bool
-}
-
 type outboxScan struct {
 	funcs           []*outboxFunc
+	byObj           map[*types.Func]*outboxFunc
 	announces       map[*outboxFunc]bool
 	callerAnnounces map[*outboxFunc]bool
 	eventTables     map[string]bool
@@ -94,13 +93,13 @@ type outboxScan struct {
 // silentMutators lists functions that write an event-carrying table without
 // enqueueing the transition themselves, through a callee, or under a caller
 // that does.
-func (scan *outboxScan) silentMutators() map[string][]string {
-	out := map[string][]string{}
+func (scan *outboxScan) silentMutators() map[string]*outboxFunc {
+	out := map[string]*outboxFunc{}
 	for _, fn := range scan.funcs {
 		if fn.queryLayer || !fn.mutatesEventTable(scan.eventTables) || scan.announces[fn] || scan.callerAnnounces[fn] {
 			continue
 		}
-		out[fn.key] = fn.tableNames(scan.eventTables)
+		out[fn.key] = fn
 	}
 	return out
 }
@@ -140,16 +139,14 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 	}
 	prog := tree.program(r.Types())
 	scan := &outboxScan{
-		announces:       map[*outboxFunc]bool{},
-		callerAnnounces: map[*outboxFunc]bool{},
-		eventTables:     map[string]bool{},
-		writers:         map[string][]string{},
+		eventTables: map[string]bool{},
+		writers:     map[string][]string{},
 	}
 	for _, table := range tree.floor {
 		scan.eventTables[table] = true
 	}
 	byObj := map[*types.Func]*outboxFunc{}
-	direct := map[*outboxFunc]bool{}
+	scan.byObj = byObj
 	for _, pkg := range prog.scanned {
 		syntax := pkg.Syntax()
 		for i, file := range pkg.Files {
@@ -167,12 +164,11 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 					return nil, fmt.Errorf("%s: %s has no function object", rel, fn.Name.Name)
 				}
 				info := &outboxFunc{
-					key: rel + ":" + fn.Name.Name, pkg: obj.Pkg().Path(), tables: map[string]bool{},
+					key: rel + ":" + fn.Name.Name, pos: fn.Pos(), pkg: obj.Pkg().Path(), tables: map[string]bool{}, queries: map[string]bool{},
 					queryLayer: obj.Pkg().Path() == tree.dbPackage,
 					txScoped:   tree.takesTransaction(obj),
 				}
 				byObj[obj] = info
-				held := heldTransactions(fn)
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					call, ok := n.(*ast.CallExpr)
 					if !ok {
@@ -181,12 +177,12 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 					for _, target := range prog.callTargets(r, file, pkg.Info, call) {
 						info.targets = append(info.targets, target)
 						if tree.enqueue[target.FullName()] {
-							direct[info] = true
-							scan.enqueueSites = append(scan.enqueueSites, enqueueTxSite(prog.fset, rel, call, held))
+							scan.enqueueSites = append(scan.enqueueSites, enqueueTxSite(info.key, call, pkg.Info, fn))
 						}
 						if tree.isQuery(target) {
 							for _, table := range queries[target.Name()] {
 								info.tables[table] = true
+								info.queries[target.Name()] = true
 							}
 						}
 					}
@@ -201,34 +197,12 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 	for _, fn := range scan.funcs {
 		for _, target := range fn.targets {
 			if callee := byObj[target]; callee != nil && callee.queryLayer && tree.isQuery(target) {
-				for table := range callee.tables {
-					fn.tables[table] = true
-				}
+				maps.Copy(fn.tables, callee.tables)
+				maps.Copy(fn.queries, callee.queries)
 			}
 		}
 	}
-	// A function announces when it enqueues, or when it calls an announcing
-	// function of its own package or hands its transaction to one. Reaching an
-	// enqueue anywhere else does not put that event in this function's
-	// transaction.
-	for fn := range direct {
-		scan.announces[fn] = true
-	}
-	for changed := true; changed; {
-		changed = false
-		for _, fn := range scan.funcs {
-			if scan.announces[fn] {
-				continue
-			}
-			for _, target := range fn.targets {
-				if callee := byObj[target]; callee != nil && scan.announces[callee] && fn.shares(callee) {
-					scan.announces[fn] = true
-					changed = true
-					break
-				}
-			}
-		}
-	}
+	scan.announces, scan.callerAnnounces = scan.scopes(tree.enqueue)
 	for _, fn := range scan.funcs {
 		if !scan.announces[fn] {
 			continue
@@ -238,27 +212,51 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 			scan.writers[table] = append(scan.writers[table], fn.key)
 		}
 	}
-	// An announcing function covers its own package's helpers, and a covered
-	// function covers the helpers it hands its transaction to.
+	return scan, nil
+}
+
+// scopes finds whose transactions include a call to one of doors, named as
+// types.Func.FullName reports them. A function reaches a door when it calls
+// one, or calls a reaching function of its own package or hands it its
+// transaction; reaching a door anywhere else does not put it in this
+// function's transaction. A reaching function covers its own package's
+// helpers, and a covered function covers the helpers it hands its transaction.
+func (scan *outboxScan) scopes(doors map[string]bool) (reaches, covered map[*outboxFunc]bool) {
+	reaches, covered = map[*outboxFunc]bool{}, map[*outboxFunc]bool{}
 	for changed := true; changed; {
 		changed = false
 		for _, fn := range scan.funcs {
-			if !scan.announces[fn] && !scan.callerAnnounces[fn] {
+			if reaches[fn] {
 				continue
 			}
 			for _, target := range fn.targets {
-				callee := byObj[target]
-				if callee == nil || scan.callerAnnounces[callee] {
+				if callee := scan.byObj[target]; doors[target.FullName()] || callee != nil && reaches[callee] && fn.shares(callee) {
+					reaches[fn] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, fn := range scan.funcs {
+			if !reaches[fn] && !covered[fn] {
+				continue
+			}
+			for _, target := range fn.targets {
+				callee := scan.byObj[target]
+				if callee == nil || covered[callee] {
 					continue
 				}
-				if callee.txScoped || scan.announces[fn] && callee.pkg == fn.pkg {
-					scan.callerAnnounces[callee] = true
+				if callee.txScoped || reaches[fn] && callee.pkg == fn.pkg {
+					covered[callee] = true
 					changed = true
 				}
 			}
 		}
 	}
-	return scan, nil
+	return reaches, covered
 }
 
 // shares reports whether a call to callee runs in fn's transaction scope: the
@@ -307,7 +305,6 @@ func isQueriesMethod(fn *types.Func) bool {
 
 // outboxProgram indexes the type-checked module for call resolution.
 type outboxProgram struct {
-	fset    *token.FileSet
 	scanned []*invariants.TypedPackage
 	// byMethod indexes the module's concrete named types by method name.
 	byMethod map[string][]*types.Named
@@ -322,7 +319,7 @@ type implKey struct {
 // program indexes the module's internal and pkg packages; the scan covers
 // internal.
 func (tree outboxTree) program(typed *invariants.Program) *outboxProgram {
-	prog := &outboxProgram{fset: typed.Fset, byMethod: map[string][]*types.Named{}, impls: map[implKey][]*types.Func{}}
+	prog := &outboxProgram{byMethod: map[string][]*types.Named{}, impls: map[implKey][]*types.Func{}}
 	for _, path := range typed.Order {
 		pkg := typed.Packages[path]
 		if !strings.HasPrefix(path, tree.module+"/internal/") && !strings.HasPrefix(path, tree.module+"/pkg/") {
@@ -416,92 +413,6 @@ func (prog *outboxProgram) implementations(iface *types.Interface, method string
 	}
 	prog.impls[key] = out
 	return out
-}
-
-// heldTransactions names the *sql.Tx values a function holds: its own
-// parameters, and locals it began itself.
-func heldTransactions(fn *ast.FuncDecl) map[string]bool {
-	held := map[string]bool{}
-	if fn.Type.Params != nil {
-		for _, param := range fn.Type.Params.List {
-			if !isSQLTxType(param.Type) {
-				continue
-			}
-			for _, name := range param.Names {
-				held[name.Name] = true
-			}
-		}
-	}
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		assign, ok := n.(*ast.AssignStmt)
-		if !ok || len(assign.Lhs) == 0 || len(assign.Rhs) != 1 {
-			return true
-		}
-		call, ok := assign.Rhs[0].(*ast.CallExpr)
-		if !ok || outboxCallName(call) != "BeginTx" {
-			return true
-		}
-		if id, ok := assign.Lhs[0].(*ast.Ident); ok {
-			held[id.Name] = true
-		}
-		return true
-	})
-	// A closure taking a tx parameter holds it too.
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		lit, ok := n.(*ast.FuncLit)
-		if !ok || lit.Type.Params == nil {
-			return true
-		}
-		for _, param := range lit.Type.Params.List {
-			if !isSQLTxType(param.Type) {
-				continue
-			}
-			for _, name := range param.Names {
-				held[name.Name] = true
-			}
-		}
-		return true
-	})
-	return held
-}
-
-func isSQLTxType(expr ast.Expr) bool {
-	star, ok := expr.(*ast.StarExpr)
-	if !ok {
-		return false
-	}
-	sel, ok := star.X.(*ast.SelectorExpr)
-	return ok && sel.Sel != nil && sel.Sel.Name == "Tx"
-}
-
-func enqueueTxSite(fset *token.FileSet, rel string, call *ast.CallExpr, held map[string]bool) enqueueSite {
-	site := enqueueSite{where: fmt.Sprintf("%s:%d", rel, fset.Position(call.Pos()).Line), arg: "<missing>"}
-	if len(call.Args) < 2 {
-		return site
-	}
-	switch arg := call.Args[1].(type) {
-	case *ast.Ident:
-		site.arg = arg.Name
-		site.heldTx = held[arg.Name]
-	case *ast.SelectorExpr:
-		site.arg = arg.Sel.Name
-		site.heldTx = held[arg.Sel.Name]
-	default:
-		site.arg = fmt.Sprintf("%T", arg)
-	}
-	return site
-}
-
-func outboxCallName(call *ast.CallExpr) string {
-	switch fun := call.Fun.(type) {
-	case *ast.Ident:
-		return fun.Name
-	case *ast.SelectorExpr:
-		if fun.Sel != nil {
-			return fun.Sel.Name
-		}
-	}
-	return ""
 }
 
 // isOutboxTestSupport drops fixture seeding, which writes the same tables to

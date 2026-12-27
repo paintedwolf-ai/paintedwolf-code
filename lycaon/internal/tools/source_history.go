@@ -68,10 +68,14 @@ func AwaitClosingWindows(ctx context.Context, windows []sourceledger.SessionWind
 
 type SourceFileHistory interface {
 	ResolveHead(context.Context, string, sourcebranch.ID, string, string) (sourceledger.BranchHead, error)
-	LatestFileEffect(context.Context, string, sourcebranch.ID, string) (sourceledger.Effect, bool, error)
 	SessionActivityFloor(context.Context, string, string) (int64, bool, error)
 	QueryFileEffects(context.Context, string, sourcebranch.ID, string, int64, int64, int) (sourceledger.FileEffectsResult, error)
 	QueryAttribution(context.Context, string, sourcebranch.ID, string, string) (sourceledger.AttributionResult, error)
+	// VersionAttribution reports false when the authors of a version's lines
+	// are not recorded.
+	VersionAttribution(ctx context.Context, projectID, versionID string) (sourceledger.AttributionResult, bool, error)
+	PresentFiles(ctx context.Context, projectID string, branch sourcebranch.ID, rootID string) ([]string, error)
+	StoredVersions(ctx context.Context, projectID string, versionIDs []string) (map[string]sourceledger.StoredVersion, error)
 	ReadRestorableVersion(context.Context, string, string) (sourceledger.RestorableVersion, error)
 	QueryFileVersions(context.Context, string, string, int, int64) (sourceledger.FileVersionsResult, error)
 	ResolveHeadByFile(context.Context, string, sourcebranch.ID, string) (sourceledger.BranchHead, error)
@@ -79,6 +83,10 @@ type SourceFileHistory interface {
 	EffectsForBriefClass(ctx context.Context, projectID, viewerSessionID string, duringCommand bool, afterOrdinal, throughOrdinal int64, limit int) ([]sourceledger.Effect, error)
 	EffectsBetweenOnBranch(context.Context, string, map[string]sourcebranch.ID, int64, int64, int) ([]sourceledger.Effect, error)
 	OldestFileEffectAfterOnBranch(context.Context, string, sourcebranch.ID, string, int64) (sourceledger.FileEffectBounds, bool, error)
+	// QueryRootEffects reads one root's retained effects from one snapshot.
+	QueryRootEffects(context.Context, sourceledger.RootEffectsQuery) (sourceledger.RootEffectsSnapshot, error)
+	// IsVersionVisibleOnBranch reports whether a version belongs to the branch or to what it started from.
+	IsVersionVisibleOnBranch(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, relPath, versionID, baselinePath, branchRoot string, roots []projectroot.RootRef) (bool, error)
 	OldestPathEffectAfterOnBranch(context.Context, string, sourcebranch.ID, string, string, int64) (sourceledger.FileEffectBounds, bool, error)
 }
 

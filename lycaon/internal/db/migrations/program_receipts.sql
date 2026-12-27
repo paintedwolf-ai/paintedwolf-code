@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS invocation_program_nodes (
     end_byte INTEGER NOT NULL CHECK (end_byte >= start_byte),
     line INTEGER NOT NULL CHECK (line > 0),
     column_number INTEGER NOT NULL CHECK (column_number > 0),
-    state TEXT NOT NULL DEFAULT 'not_started' CHECK (state IN ('not_started','reached','untaken')),
+    state TEXT NOT NULL DEFAULT 'not_started' CHECK (state IN ('not_started','reached')),
     PRIMARY KEY (program_id, node_id),
     FOREIGN KEY (program_id, source_unit_id) REFERENCES invocation_program_sources(program_id, source_unit_id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;

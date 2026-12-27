@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -31,6 +32,7 @@ func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) erro
 	}
 	catalogWalksStarted.Inc(s.root.ID)
 	full, changed := s.takeWork(epoch)
+	s.volumes.refresh(s.stores, s.root.Path)
 	db, root, releaseResources, err := s.acquireIndex(ctx)
 	if err != nil {
 		return err
@@ -168,7 +170,22 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 		beforeAdmit()
 	}
 	w.store.scheduleDiagnostic(ctx, status)
+	if status.Complete && !w.store.root.OnDemand && w.store.stores.defaultDeclarationExtractor() != nil {
+		w.warmAttached(ctx)
+	}
 	return nil
+}
+
+// warmAttached reads declarations ahead of demand for a root a project
+// attaches. When that cannot be told, the first reader reads them instead.
+func (w *indexWalk) warmAttached(ctx context.Context) {
+	attached, err := repochange.RootAttached(ctx, w.store.root.watchRoot())
+	if err != nil && ctx.Err() == nil {
+		slog.WarnContext(ctx, "Declarations not read ahead: attachment unknown", "root", w.store.root.ID, "error", err)
+	}
+	if err == nil && attached {
+		w.store.stores.WarmDeclarations(ctx, w.store.projectID, w.store.root, FileScope{Audience: HumanAudience, IncludeHidden: true}, nil)
+	}
 }
 
 // releaseForObservation frees the writer without settling searches before file discovery.
@@ -320,7 +337,7 @@ func (w *indexWalk) cut(ctx context.Context, c indexCut) error {
 // exhaust marks remaining frontier entries with the walk boundary.
 func (w *indexWalk) exhaust(ctx context.Context) error {
 	for {
-		if err := nextMetadataEntry(ctx); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := w.begin(ctx); err != nil {
@@ -436,7 +453,7 @@ func (w *indexWalk) removeSubtree(ctx context.Context, rel string, include bool)
 	}
 	for _, table := range walkBookkeepingTables {
 		for {
-			if err := nextMetadataEntry(ctx); err != nil {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
 			if err := w.begin(ctx); err != nil {
@@ -477,7 +494,7 @@ func (w *indexWalk) removeSubtree(ctx context.Context, rel string, include bool)
 
 func (w *indexWalk) clearFrontierUnder(ctx context.Context, rel string) error {
 	for {
-		if err := nextMetadataEntry(ctx); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := w.begin(ctx); err != nil {

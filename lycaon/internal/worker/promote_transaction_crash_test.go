@@ -52,7 +52,7 @@ func newPromoteCrashFixture(t *testing.T) *promoteCrashFixture {
 func newPromoteCrashFixtureIn(t *testing.T, dataDir string) *promoteCrashFixture {
 	t.Helper()
 	root := t.TempDir()
-	task := &api.WorkerTask{ID: "job-crash", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+	task := &api.WorkerTask{ID: "job-crash", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 	f := &promoteCrashFixture{
 		dataDir: dataDir,
