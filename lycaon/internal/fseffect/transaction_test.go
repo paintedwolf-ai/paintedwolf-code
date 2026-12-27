@@ -14,6 +14,21 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func TestRemoveRequiresASelectedKind(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "entry")
+	testutil.FailErr(t, "seed file", os.WriteFile(path, []byte("kept"), 0o600))
+	for _, kind := range []fseffect.RemovalKind{0, 255} {
+		if err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(path), Kind: kind}); err == nil {
+			t.Fatalf("accepted removal kind %d", kind)
+		}
+		got, err := os.ReadFile(path)
+		testutil.FailErr(t, "read preserved file", err)
+		if string(got) != "kept" {
+			t.Fatalf("file after removal kind %d = %q", kind, got)
+		}
+	}
+}
+
 func TestRemovePreservesMissingPathIdentity(t *testing.T) {
 	for _, rel := range []string{"missing.txt", "missing/missing.txt", "missing/nested/missing.txt"} {
 		t.Run(rel, func(t *testing.T) {
