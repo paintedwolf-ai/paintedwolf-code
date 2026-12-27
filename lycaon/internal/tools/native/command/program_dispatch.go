@@ -842,7 +842,18 @@ func (d *ProgramDispatcher) settleWith(ctx context.Context, child programChild, 
 	}
 	settlement.DetailReference = child.reference
 	if err := d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement); err != nil {
-		return &commandprogram.ResultNotRecorded{ExecutionID: child.id, Result: settlement.Result, Cause: err}
+		missing := &commandprogram.ResultNotRecorded{ExecutionID: child.id, Result: settlement.Result, Cause: err}
+		if child.bound.Publication() == toolcontract.RedirectPublication {
+			switch {
+			case settlement.PublishedRevision != "":
+				missing.Redirect = "written"
+			case !settlement.OwnerInvoked:
+				missing.Redirect = "withheld"
+			default:
+				missing.Redirect = "unknown"
+			}
+		}
+		return missing
 	}
 	return nil
 }

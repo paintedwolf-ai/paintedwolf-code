@@ -439,7 +439,8 @@ func (s *descriptorScope) finish(ctx context.Context, publish bool) error {
 	}()
 	var first error
 	for _, out := range s.staged {
-		if err := out.finish(ctx, eligible && first == nil); err != nil && first == nil {
+		_, stopped := s.frame.state.latch.Stop()
+		if err := out.finish(ctx, eligible && first == nil && !stopped && s.frame.publish.eligible()); err != nil && first == nil {
 			first = err
 		}
 	}

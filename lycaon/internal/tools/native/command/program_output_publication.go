@@ -58,6 +58,7 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 	if err != nil {
 		return tools.CommandOutputWrite{}, err
 	}
+	child.bound = bound
 	if refusal == nil {
 		refusal = checkProgress(ctx)
 	}

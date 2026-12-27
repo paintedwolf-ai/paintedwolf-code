@@ -450,7 +450,9 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 			return programSettlement{}, errors.Join(ctx.Err(), evalErr, settleErr)
 		}
 		failure := toolrejection.OwnerFailure(run.tool, run.tool, missing)
-		if missing.Result.Terminal == toolcontract.ProducerCompleted {
+		if missing.Redirect != "" {
+			failure.Data["command_redirect_outcome"] = missing.Redirect
+		} else if missing.Result.Terminal == toolcontract.ProducerCompleted {
 			failure.Data["command_exit_recorded"] = true
 			failure.Data["command_exit_status"] = missing.Result.Status
 		}
