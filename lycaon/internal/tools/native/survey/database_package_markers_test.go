@@ -267,3 +267,78 @@ func TestWithheldMarkerMatchesBetweenLiveAndComparisonBase(t *testing.T) {
 		t.Fatalf("changes = %v, want [modified:pkg.core.f] (diagnostics=%v)", changes, changesSnap.Tables["diagnostics"])
 	}
 }
+
+func TestPythonPackageMarkerCaseMismatchConsistentAcrossExactAndWide(t *testing.T) {
+	defaultLimits := toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20}
+	dir := t.TempDir()
+	testutil.FailErr(t, "mkdir src/pkg", os.MkdirAll(filepath.Join(dir, "src", "pkg"), 0o755))
+	testutil.FailErr(t, "write uppercase marker", os.WriteFile(filepath.Join(dir, "src", "pkg", "__INIT__.py"), nil, 0o600))
+	testutil.FailErr(t, "write core.py", os.WriteFile(filepath.Join(dir, "src", "pkg", "core.py"), []byte("def f(): return 1\n"), 0o600))
+
+	tc1 := testfixture.Context(dir)
+	tc1.Identity.ProjectID = "p"
+	_, exactSrc := scopedSourceWithOptions(t, dir, tc1, testfixture.Boundary(t), defaultLimits)
+	exactSnap, err := exactSrc.LoadPath(t.Context(), []string{"definitions"}, "src/pkg/core.py")
+	testutil.FailErr(t, "exact LoadPath", err)
+
+	tc2 := testfixture.Context(dir)
+	tc2.Identity.ProjectID = "p"
+	_, wideSrc := scopedSourceWithOptions(t, dir, tc2, testfixture.Boundary(t), defaultLimits)
+	wideSnap, err := wideSrc.Load(t.Context(), []string{"definitions"})
+	testutil.FailErr(t, "wide Load", err)
+
+	want := []string{"src.pkg.core.f"}
+	if got := qualifiedFunctionNames(exactSnap.Tables["definitions"], "src/pkg/core.py"); !slices.Equal(got, want) {
+		t.Fatalf("exact definitions with __INIT__.py = %v, want %v", got, want)
+	}
+	if got := qualifiedFunctionNames(wideSnap.Tables["definitions"], "src/pkg/core.py"); !slices.Equal(got, want) {
+		t.Fatalf("wide definitions with __INIT__.py = %v, want %v", got, want)
+	}
+}
+
+func TestPythonPackageMarkerChangeBetweenExactAndWideRevokes(t *testing.T) {
+	defaultLimits := toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20}
+
+	t.Run("marker_created_between_exact_and_wide", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir src/pkg", os.MkdirAll(filepath.Join(dir, "src", "pkg"), 0o755))
+		testutil.FailErr(t, "write core.py", os.WriteFile(filepath.Join(dir, "src", "pkg", "core.py"), []byte("def f(): return 1\n"), 0o600))
+
+		tc := testfixture.Context(dir)
+		tc.Identity.ProjectID = "p"
+		_, src := scopedSourceWithOptions(t, dir, tc, testfixture.Boundary(t), defaultLimits)
+
+		exactSnap, err := src.LoadPath(t.Context(), []string{"definitions"}, "src/pkg/core.py")
+		testutil.FailErr(t, "exact LoadPath", err)
+		if got := qualifiedFunctionNames(exactSnap.Tables["definitions"], "src/pkg/core.py"); !slices.Equal(got, []string{"src.pkg.core.f"}) {
+			t.Fatalf("exact definitions before marker create = %v, want [src.pkg.core.f]", got)
+		}
+
+		testutil.FailErr(t, "create __init__.py", os.WriteFile(filepath.Join(dir, "src", "pkg", "__init__.py"), nil, 0o600))
+		if _, err := src.Load(t.Context(), []string{"definitions"}); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("wide Load after marker created: err = %v, want graph.ErrRevoked", err)
+		}
+	})
+
+	t.Run("marker_removed_between_exact_and_wide", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir src/pkg", os.MkdirAll(filepath.Join(dir, "src", "pkg"), 0o755))
+		testutil.FailErr(t, "write __init__.py", os.WriteFile(filepath.Join(dir, "src", "pkg", "__init__.py"), nil, 0o600))
+		testutil.FailErr(t, "write core.py", os.WriteFile(filepath.Join(dir, "src", "pkg", "core.py"), []byte("def f(): return 1\n"), 0o600))
+
+		tc := testfixture.Context(dir)
+		tc.Identity.ProjectID = "p"
+		_, src := scopedSourceWithOptions(t, dir, tc, testfixture.Boundary(t), defaultLimits)
+
+		exactSnap, err := src.LoadPath(t.Context(), []string{"definitions"}, "src/pkg/core.py")
+		testutil.FailErr(t, "exact LoadPath", err)
+		if got := qualifiedFunctionNames(exactSnap.Tables["definitions"], "src/pkg/core.py"); !slices.Equal(got, []string{"pkg.core.f"}) {
+			t.Fatalf("exact definitions before marker remove = %v, want [pkg.core.f]", got)
+		}
+
+		testutil.FailErr(t, "remove __init__.py", os.Remove(filepath.Join(dir, "src", "pkg", "__init__.py")))
+		if _, err := src.Load(t.Context(), []string{"definitions"}); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("wide Load after marker removed: err = %v, want graph.ErrRevoked", err)
+		}
+	})
+}

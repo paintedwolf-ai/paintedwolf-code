@@ -75,7 +75,6 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 			if err != nil {
 				return relation.Snapshot{}, err
 			}
-			partial = partial || pk.uncertain(files[0])
 		} else {
 			pk = pythonPackages{}
 		}

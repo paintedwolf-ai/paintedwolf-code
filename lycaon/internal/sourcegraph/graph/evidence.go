@@ -28,9 +28,9 @@ type analysis struct {
 	request        demand
 	rows           rows
 	counts         map[scope]tally
-	docs           []*document
-	modules        map[namespace][]*document
-	pythonPackages pythonPackages
+	docs        []*document
+	modules     map[namespace][]*document
+	moduleIndex moduleIndex
 }
 
 func newAnalysis(r rows, request demand) *analysis {
@@ -39,12 +39,12 @@ func newAnalysis(r rows, request demand) *analysis {
 	return &analysis{request: request, rows: r, counts: map[scope]tally{}, modules: map[namespace][]*document{}}
 }
 
-func (a *analysis) files(files []File, partial bool, pk pythonPackages) {
+func (a *analysis) files(files []File, partial bool, mi moduleIndex) {
 	if a.request["files"] {
 		a.rows["files"] = nil
 	}
 	a.counts[scope{"", "files"}] = tally{count: int64(len(files)), partial: partial}
-	a.pythonPackages = pk
+	a.moduleIndex = mi
 	if a.request["files"] {
 		for _, f := range files {
 			a.rows.add("files", f.Path, f.Lang, f.Digest)
@@ -60,10 +60,15 @@ func (a *analysis) files(files []File, partial bool, pk pythonPackages) {
 // exclude leaves a file out of a scoped analysis. It publishes no rows, but
 // no call may resolve as if the file could not define the module it names.
 func (a *analysis) exclude(f File) {
+	names, ok := a.moduleIndex.moduleNames(f)
+	if !ok {
+		a.incomplete = true
+		return
+	}
 	if a.missingModules == nil {
 		a.missingModules = map[namespace]bool{}
 	}
-	for _, name := range a.pythonPackages.moduleNames(f) {
+	for _, name := range names {
 		a.missingModules[namespace{f.Lang, name}] = true
 	}
 }

@@ -32,6 +32,7 @@ type Source struct {
 	releases                    []func()
 	inventory                   []File
 	packages                    pythonPackages
+	modules                     moduleIndex
 	partial                     bool
 	loaded                      bool
 	closed                      bool
@@ -375,6 +376,7 @@ func (s *Source) list(ctx context.Context) error {
 		}
 		s.packages = pk
 	}
+	s.modules = partitionModules(s.inventory, s.packages)
 	digest, err := s.digest(ctx)
 	if err != nil {
 		return err
@@ -382,7 +384,7 @@ func (s *Source) list(ctx context.Context) error {
 	s.inventoryDigest = digest
 	// A wider scan can supply files or package markers that an incomplete path lookup missed.
 	maps.DeleteFunc(s.paths, func(_ string, subset *Source) bool {
-		return subset.partial
+		return subset.partial || len(subset.modules.uncertain) > 0
 	})
 	s.loaded = true
 	return nil

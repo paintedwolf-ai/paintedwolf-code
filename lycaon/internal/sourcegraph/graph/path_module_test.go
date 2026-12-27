@@ -469,3 +469,146 @@ func TestLoadPathUnreadableParentMarkerIsIncompleteNotWrongName(t *testing.T) {
 		})
 	}
 }
+
+// callDeclParser emits two functions `f` and `g` where `g` calls `f`, so both
+// definitions and calls projections exercise module naming.
+type callDeclParser struct{}
+
+func (callDeclParser) Version() string { return "call-decl-test-v1" }
+
+func (callDeclParser) Parse(_ context.Context, _ File, _ []byte) (Syntax, error) {
+	// Matches "def f(): pass\ndef g(): return f()\n" (34 bytes).
+	return Syntax{
+		Nodes: []Node{
+			{Kind: "module", Line: 1, Column: 1, Start: 0, End: 34, Parent: -1},
+			{Kind: "function_definition", Line: 1, Column: 1, Start: 0, End: 13, Parent: 0},
+			{Kind: "function_definition", Line: 2, Column: 1, Start: 14, End: 33, Parent: 0},
+			{Kind: "call", Line: 2, Column: 17, Start: 30, End: 33, Parent: 2},
+			{Kind: "identifier", Line: 2, Column: 17, Start: 30, End: 31, Parent: 3},
+			{Kind: "argument_list", Line: 2, Column: 18, Start: 31, End: 33, Parent: 3},
+		},
+		Declarations: []Declaration{
+			{Kind: "function", Name: "f", Start: 0, End: 13},
+			{Kind: "function", Name: "g", Start: 14, End: 33},
+		},
+	}, nil
+}
+
+func TestUnknownPackageMarkerExcludedAcrossAllLoadPathsAndThreshold(t *testing.T) {
+	const pySrc = "def f(): pass\ndef g(): return f()\n"
+	for _, unaffected := range []int{30, 31} {
+		total := unaffected + 1
+		t.Run(fmt.Sprintf("files=%d", total), func(t *testing.T) {
+			entries := make(map[string]struct{ lang, src string }, total+1)
+			entries["src/pkg/__init__.py"] = struct{ lang, src string }{"python", ""}
+			entries["src/pkg/core.py"] = struct{ lang, src string }{"python", pySrc}
+			for i := range unaffected {
+				entries[fmt.Sprintf("unaffected/m%02d.py", i)] = struct{ lang, src string }{"python", pySrc}
+			}
+			newView := func() *langFixture {
+				v := newLangFixture(entries)
+				v.allowFiles = true
+				delete(v.files, "src/pkg/__init__.py")
+				v.partialAt["src/pkg/__init__.py"] = true
+				return v
+			}
+			hasPartialDiag := func(diags [][]any, rel, filePath string) bool {
+				for _, row := range diags {
+					if row[0] == "inventory_partial" && row[diagnosticRelation] == rel && row[4] == filePath {
+						return true
+					}
+				}
+				return false
+			}
+
+			// 1. Exact path
+			c := NewCacheWithBudget(nil)
+			defer c.Close()
+			exactSrc := NewSourceWithBudget(c, newView(), callDeclParser{}, c.memory.external)
+			defer exactSrc.Close()
+			exactSnap, err := exactSrc.LoadPath(t.Context(), []string{"definitions"}, "src/pkg/core.py")
+			if err != nil {
+				t.Fatalf("LoadPath: %v", err)
+			}
+			if defs := definitionsForPath(exactSnap.Tables["definitions"], "src/pkg/core.py"); len(defs) != 0 {
+				t.Fatalf("LoadPath emitted definitions for unknown-package file: %v", defs)
+			}
+			if !hasPartialDiag(exactSnap.Tables["diagnostics"], "definitions", "src/pkg/core.py") {
+				t.Fatalf("LoadPath diagnostics = %v, want inventory_partial for src/pkg/core.py", exactSnap.Tables["diagnostics"])
+			}
+
+			// 2. Prefix
+			prefixSrc := NewSourceWithBudget(c, newView(), callDeclParser{}, c.memory.external)
+			defer prefixSrc.Close()
+			prefixSnap, err := prefixSrc.LoadPrefix(t.Context(), []string{"definitions"}, "src/pkg/")
+			if err != nil {
+				t.Fatalf("LoadPrefix: %v", err)
+			}
+			if defs := definitionsForPath(prefixSnap.Tables["definitions"], "src/pkg/core.py"); len(defs) != 0 {
+				t.Fatalf("LoadPrefix emitted definitions for unknown-package file: %v", defs)
+			}
+			if !hasPartialDiag(prefixSnap.Tables["diagnostics"], "definitions", "src/pkg/core.py") {
+				t.Fatalf("LoadPrefix diagnostics = %v, want inventory_partial for src/pkg/core.py", prefixSnap.Tables["diagnostics"])
+			}
+
+			// 3. Wide (definitions + calls)
+			wideSrc := NewSourceWithBudget(c, newView(), callDeclParser{}, c.memory.external)
+			defer wideSrc.Close()
+			wideSnap, err := wideSrc.Load(t.Context(), []string{"definitions", "calls"})
+			if err != nil {
+				t.Fatalf("Load(definitions, calls): %v", err)
+			}
+			if defs := definitionsForPath(wideSnap.Tables["definitions"], "src/pkg/core.py"); len(defs) != 0 {
+				t.Fatalf("wide Load emitted definitions for unknown-package file: %v", defs)
+			}
+			for _, row := range wideSnap.Tables["calls"] {
+				if row[2] == "src/pkg/core.py" {
+					t.Fatalf("wide Load emitted call for unknown-package file: %v", row)
+				}
+			}
+			if !hasPartialDiag(wideSnap.Tables["diagnostics"], "definitions", "src/pkg/core.py") {
+				t.Fatalf("wide Load diagnostics = %v, want inventory_partial for definitions on src/pkg/core.py", wideSnap.Tables["diagnostics"])
+			}
+			if !hasPartialDiag(wideSnap.Tables["diagnostics"], "calls", "src/pkg/core.py") {
+				t.Fatalf("wide Load diagnostics = %v, want inventory_partial for calls on src/pkg/core.py", wideSnap.Tables["diagnostics"])
+			}
+			for i := range unaffected {
+				p := fmt.Sprintf("unaffected/m%02d.py", i)
+				if defs := definitionsForPath(wideSnap.Tables["definitions"], p); len(defs) == 0 {
+					t.Fatalf("wide Load dropped unaffected file %s", p)
+				}
+			}
+
+			// 4. LoadCallee
+			calleeSrc := NewSourceWithBudget(c, newView(), callDeclParser{}, c.memory.external)
+			defer calleeSrc.Close()
+			for _, guessed := range []string{"src.pkg.core.f", "pkg.core.f"} {
+				calleeSnap, err := calleeSrc.LoadCallee(t.Context(), []string{"calls"}, guessed)
+				if err != nil {
+					t.Fatalf("LoadCallee(%q): %v", guessed, err)
+				}
+				for _, row := range calleeSnap.Tables["calls"] {
+					if row[2] == "src/pkg/core.py" {
+						t.Fatalf("LoadCallee(%q) emitted call for unknown-package file: %v", guessed, row)
+					}
+				}
+				if !hasPartialDiag(calleeSnap.Tables["diagnostics"], "calls", "src/pkg/core.py") {
+					t.Fatalf("LoadCallee(%q) diagnostics = %v, want inventory_partial for src/pkg/core.py", guessed, calleeSnap.Tables["diagnostics"])
+				}
+			}
+			okCalleeSnap, err := calleeSrc.LoadCallee(t.Context(), []string{"calls"}, "unaffected.m00.f")
+			if err != nil {
+				t.Fatalf("LoadCallee(unaffected.m00.f): %v", err)
+			}
+			foundUnaffectedCall := false
+			for _, row := range okCalleeSnap.Tables["calls"] {
+				if row[2] == "unaffected/m00.py" && row[callCallee] == "unaffected.m00.f" {
+					foundUnaffectedCall = true
+				}
+			}
+			if !foundUnaffectedCall {
+				t.Fatalf("LoadCallee(unaffected.m00.f) calls = %v, want call from unaffected/m00.py", okCalleeSnap.Tables["calls"])
+			}
+		})
+	}
+}

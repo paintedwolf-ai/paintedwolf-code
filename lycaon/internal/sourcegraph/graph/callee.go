@@ -18,7 +18,8 @@ type moduleView struct {
 	modules     map[string]*moduleSummary
 	omissions   []omission
 	visited     int
-	packages    pythonPackages
+	moduleIndex moduleIndex
+	incomplete  bool
 }
 
 func (s *Source) moduleInventory(ctx context.Context) error {
@@ -34,12 +35,17 @@ func (s *Source) moduleInventory(ctx context.Context) error {
 	if err := s.charge(ctx, int64(1024*len(s.inventory))); err != nil {
 		return err
 	}
-	v := &moduleView{projections: map[string]rows{}, exports: map[externalName]*namedPoint{}, modules: map[string]*moduleSummary{}, packages: s.packages}
+	v := &moduleView{projections: map[string]rows{}, exports: map[externalName]*namedPoint{}, modules: map[string]*moduleSummary{}, moduleIndex: s.modules}
 	if err := s.streamModules(ctx, v); err != nil {
 		return err
 	}
 	for _, gap := range v.omissions {
-		for _, name := range v.packages.moduleNames(gap.file) {
+		names, ok := v.moduleIndex.moduleNames(gap.file)
+		if !ok {
+			v.incomplete = true
+			continue
+		}
+		for _, name := range names {
 			v.modules[name] = nil
 		}
 	}
@@ -129,7 +135,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 	for table := range requested {
 		a.rows[table] = nil
 	}
-	a.files(s.inventory, s.partial, s.packages)
+	a.files(s.inventory, s.partial, s.modules)
 	for _, gap := range s.compact.omissions {
 		a.omit(gap.file, gap.reason)
 	}
@@ -163,7 +169,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 			targetPrefix := prefix
 			if site.target >= 0 {
 				target = &m.defs[site.target]
-			} else if other := s.compact.modules[site.external.target.module]; other != nil && !s.partial && site.external.eligible(m.module, s.compact.pythonModule) {
+			} else if other := s.compact.modules[site.external.target.module]; other != nil && !s.partial && !s.compact.incomplete && site.external.eligible(m.module, s.compact.pythonModule) {
 				target = s.compact.exports[site.external.target]
 				if site.external.child && target != nil && !childFunction(target.node, target.kind) {
 					target = nil
