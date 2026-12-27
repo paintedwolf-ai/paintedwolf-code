@@ -266,6 +266,7 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	for _, store := range c.trees {
 		store.core().mu.Lock()
 		store.core().retired = true
+		store.core().retireGate = gate
 		store.core().mu.Unlock()
 	}
 	c.mu.Unlock()
@@ -330,6 +331,10 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string, deleteFiles
 	var retiredStores []projectionStore
 	var entries []retiredTreeEntry
 	var closes deferredCloses
+	var retireGate *treeGate
+	if !keepRegistered {
+		retireGate = &treeGate{done: make(chan struct{})}
+	}
 	c.mu.Lock()
 	for key, store := range c.trees {
 		core := store.core()
@@ -339,6 +344,9 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string, deleteFiles
 		}
 		core.mu.Lock()
 		core.retired = true
+		if retireGate != nil && core.retireGate == nil {
+			core.retireGate = retireGate
+		}
 		if index, ok := store.(*indexStore); ok {
 			if index.inventory.cancel != nil {
 				index.inventory.cancel()
@@ -387,6 +395,7 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string, deleteFiles
 				}
 			}
 			c.mu.Unlock()
+			close(retireGate.done)
 		}
 	}
 	return rootRetirement{

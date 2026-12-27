@@ -1078,10 +1078,10 @@ func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
 	}
 }
 
-func TestRetiredTreeStoreRefusesNewUseAndEvictionWhileDraining(t *testing.T) {
+func TestRetiredStoreAdmissionDuringSuspensionFenceAndEviction(t *testing.T) {
 	ctx := t.Context()
 
-	t.Run("suspend_draining_refuses_index_and_summary_admission", func(t *testing.T) {
+	t.Run("suspend_draining_waits_for_tree_and_summary_admission", func(t *testing.T) {
 		catalog := treeTestCatalog(t)
 		dir := t.TempDir()
 		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package p\n"), 0o600))
@@ -1094,6 +1094,8 @@ func TestRetiredTreeStoreRefusesNewUseAndEvictionWhileDraining(t *testing.T) {
 
 		idxStore, err := catalog.Trees.indexStore(ctx, "project", root)
 		testutil.FailErr(t, "index store", err)
+		sumStore, err := catalog.Trees.summaryStore(ctx, "project", root, TreeScope{Key: "all"})
+		testutil.FailErr(t, "summary store", err)
 		releaseWriter, err := idxStore.writer.Lock(ctx)
 		testutil.FailErr(t, "lock tree writer", err)
 		released := false
@@ -1122,16 +1124,170 @@ func TestRetiredTreeStoreRefusesNewUseAndEvictionWhileDraining(t *testing.T) {
 			runtime.Gosched()
 		}
 
-		if _, _, err := catalog.Trees.OpenIndex(ctx, "project", root, 0); !errors.Is(err, pagedview.ErrExpired) {
-			t.Fatalf("OpenIndex while retiring = %v, want pagedview.ErrExpired", err)
+		// A canceled caller stops waiting immediately and returns context.Canceled.
+		canceledIdxCtx, cancelIdx := context.WithCancel(ctx)
+		cancelIdx()
+		if _, _, err := catalog.Trees.OpenIndex(canceledIdxCtx, "project", root, 0); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled OpenIndex while retiring = %v, want context.Canceled", err)
 		}
-		if _, err := catalog.Trees.summaryStore(ctx, "project", root, TreeScope{Key: "all"}); !errors.Is(err, pagedview.ErrExpired) {
-			t.Fatalf("summaryStore while retiring = %v, want pagedview.ErrExpired", err)
+		canceledSumCtx, cancelSum := context.WithCancel(ctx)
+		cancelSum()
+		if _, err := catalog.Trees.summaryStore(canceledSumCtx, "project", root, TreeScope{Key: "all"}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled summaryStore while retiring = %v, want context.Canceled", err)
 		}
+
+		// Uncanceled callers wait until the retired stores are forgotten, then succeed.
+		type idxResult struct {
+			reader *IndexReader
+			err    error
+		}
+		type sumResult struct {
+			store *summaryStore
+			err   error
+		}
+		idxCh := make(chan idxResult, 1)
+		sumCh := make(chan sumResult, 1)
+		go func() {
+			r, _, openErr := catalog.Trees.OpenIndex(ctx, "project", root, 5*time.Second)
+			idxCh <- idxResult{reader: r, err: openErr}
+		}()
+		go func() {
+			s, sumErr := catalog.Trees.summaryStore(ctx, "project", root, TreeScope{Key: "all"})
+			sumCh <- sumResult{store: s, err: sumErr}
+		}()
 
 		released = true
 		releaseWriter()
 		<-suspendDone
+
+		gotIdx := <-idxCh
+		testutil.FailErr(t, "OpenIndex after suspension drain", gotIdx.err)
+		if gotIdx.reader != nil {
+			testutil.FailErr(t, "close reopened index reader", gotIdx.reader.Close())
+		}
+		gotSum := <-sumCh
+		testutil.FailErr(t, "summaryStore after suspension drain", gotSum.err)
+		if gotSum.store == sumStore {
+			t.Fatal("expected summaryStore after suspension drain to open a new store")
+		}
+	})
+
+	t.Run("suspend_draining_waits_for_declaration_admission", func(t *testing.T) {
+		catalog := treeTestCatalog(t)
+		dir := t.TempDir()
+		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "held.go"), []byte("DECL function Held\n"), 0o600))
+		root := Root{ID: "root-retiring-decl", Path: dir}
+
+		seedExt := &countingDeclExtractor{}
+		_, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "project", Root: root,
+			Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
+		})
+		testutil.FailErr(t, "seed declarations", err)
+		declStore, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
+		testutil.FailErr(t, "decl store", err)
+
+		testutil.FailErr(t, "modify source", os.WriteFile(filepath.Join(dir, "held.go"), []byte("DECL function HeldV2\n"), 0o600))
+		catalog.InvalidateRoot(dir, "held.go")
+
+		ext := &blockingDeclExtractor{
+			entered: make(chan struct{}),
+			proceed: make(chan struct{}),
+		}
+		enumDone := make(chan struct{})
+		go func() {
+			defer close(enumDone)
+			_, _ = catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+				ProjectID: "project", Root: root,
+				Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
+			})
+		}()
+		testutil.AwaitClosed(t, "decl scan entered extractor", ext.entered)
+
+		suspendDone := make(chan struct{})
+		go func() {
+			defer close(suspendDone)
+			catalog.Trees.SuspendProjectStores("project")
+		}()
+
+		for !declStore.IsRetired() {
+			if ctx.Err() != nil {
+				t.Fatal("timed out waiting for declaration store retirement")
+			}
+			runtime.Gosched()
+		}
+
+		// A canceled caller stops waiting immediately.
+		canceledDeclCtx, cancelDecl := context.WithCancel(ctx)
+		cancelDecl()
+		if _, err := catalog.Trees.EnumerateDeclarations(canceledDeclCtx, DeclarationQuery{
+			ProjectID: "project", Root: root,
+			Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
+		}); !errors.Is(err, context.Canceled) {
+			close(ext.proceed)
+			<-enumDone
+			<-suspendDone
+			t.Fatalf("canceled EnumerateDeclarations while retiring = %v, want context.Canceled", err)
+		}
+
+		// An uncanceled caller waits for retirement to finish, then succeeds on a new store.
+		type declResult struct {
+			res declindex.DeclarationResult
+			err error
+		}
+		declCh := make(chan declResult, 1)
+		go func() {
+			res, declErr := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+				ProjectID: "project", Root: root,
+				Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
+			})
+			declCh <- declResult{res: res, err: declErr}
+		}()
+
+		close(ext.proceed)
+		<-enumDone
+		<-suspendDone
+
+		gotDecl := <-declCh
+		testutil.FailErr(t, "EnumerateDeclarations after suspension drain", gotDecl.err)
+		if len(gotDecl.res.Rows) != 1 || gotDecl.res.Rows[0].Name != "HeldV2" {
+			t.Fatalf("unexpected declaration result after suspension drain: %+v", gotDecl.res.Rows)
+		}
+	})
+
+	t.Run("fenced_retirement_refuses_tree_summary_and_declaration_admission", func(t *testing.T) {
+		catalog := treeTestCatalog(t)
+		dir := t.TempDir()
+		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("DECL function Fenced\n"), 0o600))
+		root := Root{ID: "root-fenced", Path: dir}
+
+		rIdx := readyIndex(t, catalog, root)
+		testutil.FailErr(t, "close index reader", rIdx.Close())
+		rSum := readySummary(t, catalog, root, TreeScope{Key: "all"})
+		testutil.FailErr(t, "close summary reader", rSum.Close())
+		seedExt := &countingDeclExtractor{}
+		_, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "project", Root: root,
+			Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
+		})
+		testutil.FailErr(t, "seed declarations", err)
+
+		resume, err := catalog.Trees.FenceBindings(ctx, "project", []string{dir})
+		testutil.FailErr(t, "fence bindings", err)
+		defer resume()
+
+		if _, _, err := catalog.Trees.OpenIndex(ctx, "project", root, 0); !errors.Is(err, pagedview.ErrExpired) {
+			t.Fatalf("OpenIndex while fenced = %v, want pagedview.ErrExpired", err)
+		}
+		if _, err := catalog.Trees.summaryStore(ctx, "project", root, TreeScope{Key: "all"}); !errors.Is(err, pagedview.ErrExpired) {
+			t.Fatalf("summaryStore while fenced = %v, want pagedview.ErrExpired", err)
+		}
+		if _, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "project", Root: root,
+			Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
+		}); !errors.Is(err, pagedview.ErrExpired) {
+			t.Fatalf("EnumerateDeclarations while fenced = %v, want pagedview.ErrExpired", err)
+		}
 	})
 
 	t.Run("lru_eviction_does_not_drop_fenced_retired_store", func(t *testing.T) {
