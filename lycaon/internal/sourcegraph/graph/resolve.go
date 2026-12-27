@@ -162,7 +162,7 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 			if has("javascript typescript", d.unit.file.Lang) {
 				return d.analysis.webOrigin(imp, name)
 			}
-			if !imp.complete || (d.unit.file.Lang == "python" && len(imp.origins) > 1) {
+			if d.unit.file.Lang == "python" && (!imp.complete || len(imp.origins) > 1) {
 				return nil, "ambiguous_import"
 			}
 			var found []binding
@@ -176,6 +176,9 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 						return found, "candidate_overflow"
 					}
 				}
+			}
+			if len(found) == 1 && !imp.complete {
+				return nil, "ambiguous_import"
 			}
 			return found, "import_binding"
 		}

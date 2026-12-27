@@ -93,6 +93,10 @@ func (a *analysis) omit(f File, reason string) {
 	if f.Path != "" {
 		a.exclude(f)
 	}
+	a.recordOmission(f, reason)
+}
+
+func (a *analysis) recordOmission(f File, reason string) {
 	a.omissions = append(a.omissions, omission{f, reason})
 	for _, r := range semantic {
 		a.gap(f, r, reason, "parse", nil, nil, nil)
