@@ -472,17 +472,18 @@ func EachOverlayChange(ctx context.Context, baselinePath, overlayPath string, ro
 		err := blobs.CopySHA(ctx, sha, &content)
 		return content.Bytes(), err
 	}
-	return overlay.EachIdentity(ctx, roots, func(entry Entry) error {
-		if err := requireRoot(roots, entry.RootID); err != nil {
+	changes, err := resultPlan(ctx, baseline, overlay, roots, nil)
+	if err != nil {
+		return err
+	}
+	for _, e := range changes {
+		change := OverlayChange{RootID: e.RootID, Rel: e.ScopeRel, Final: e.File, BaseExists: e.base != nil, Body: body}
+		if e.base != nil {
+			change.Base = *e.base
+		}
+		if err := visit(change); err != nil {
 			return err
 		}
-		base, exists, err := baseline.LookupIdentity(ctx, roots, entry.RootID, entry.ScopeRel)
-		if err != nil {
-			return err
-		}
-		if entry.File.Opaque && os.FileMode(entry.File.Mode).IsRegular() {
-			return fmt.Errorf("overlay body for %s was not captured", entry.Path)
-		}
-		return visit(OverlayChange{RootID: entry.RootID, Rel: entry.ScopeRel, Final: entry.File, Base: base, BaseExists: exists, Body: body})
-	})
+	}
+	return nil
 }
