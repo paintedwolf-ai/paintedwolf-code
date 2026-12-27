@@ -2,6 +2,7 @@ package blueprint
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -322,7 +323,7 @@ func (s *FileStore) Delete(ctx context.Context, projectID, path string) error {
 		},
 	})
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return ErrNotFound
 		}
 		return err

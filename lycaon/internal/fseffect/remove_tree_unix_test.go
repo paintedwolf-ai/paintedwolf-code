@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"golang.org/x/sys/unix"
 )
 
 func removalFixture(t *testing.T) (TreeRemoval, string, string) {
@@ -112,5 +113,21 @@ func TestTreeRemovalKeepsReplacementAfterIdentityCheck(t *testing.T) {
 				t.Fatalf("selected leaf after removal: %v", err)
 			}
 		})
+	}
+}
+
+func TestFileRemovalRestoresPipeWithoutAWriter(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "result")
+	testutil.FailErr(t, "create replacement pipe", unix.Mkfifo(path, 0600))
+	before, err := os.Lstat(path)
+	testutil.FailErr(t, "observe pipe", err)
+	if err := Remove(RemoveRequest{Location: Location{Root: root, Rel: "result"}, Kind: RemoveFile}); err == nil {
+		t.Fatal("accepted pipe as file")
+	}
+	after, err := os.Lstat(path)
+	testutil.FailErr(t, "inspect restored pipe", err)
+	if !os.SameFile(before, after) {
+		t.Fatal("replacement pipe changed")
 	}
 }
