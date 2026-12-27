@@ -250,8 +250,10 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 		ResultID: "res-missing", WorkerID: "w-missing", JobID: "does-not-exist", CheckpointID: "cp-missing",
 	})
 	insertReviewRound("rev-no-cp", "reviewer-no-cp", &workerrecords.ReviewSubject{
-		ResultID: "res-nocp", WorkerID: "w-nocp", JobID: "subject-no-cp", CheckpointID: "",
+		ResultID: "res-nocp", WorkerID: "w-nocp", JobID: "subject-no-cp", CheckpointID: "cp-temp",
 	})
+	_, err := sqlDB.ExecContext(t.Context(), `UPDATE worker_rounds SET review_subject_json = '{"result_id":"res-nocp","worker_id":"w-nocp","job_id":"subject-no-cp","checkpoint_id":""}' WHERE job_id = 'reviewer-no-cp'`)
+	testutil.FailErr(t, "clear checkpoint on rev-no-cp", err)
 
 	workers := stubNavWorkers{
 		tasks: map[string]*wire.WorkerTask{

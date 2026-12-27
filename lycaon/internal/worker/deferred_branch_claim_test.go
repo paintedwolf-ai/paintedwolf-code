@@ -288,7 +288,7 @@ func TestReadTaskCarriesRunningPreparationForOwnFolderJobs(t *testing.T) {
 		t.Fatal("withWorkspacePreparation attached reporter for project-reading job")
 	}
 	q.Branches.mu.Lock()
-	q.Branches.preparations[id] = &api.WorkspacePreparation{Strategy: api.WorkspaceProvisionStrategyCopy, Stage: "copying", Files: 3, Bytes: 120}
+	q.Branches.preparations[id] = &api.WorkspacePreparation{Strategy: api.WorkspaceProvisionStrategy("copy"), Stage: "copying", Files: 3, Bytes: 120}
 	q.Branches.mu.Unlock()
 
 	live, ok, err := q.reads.ReadTask(t.Context(), id)
