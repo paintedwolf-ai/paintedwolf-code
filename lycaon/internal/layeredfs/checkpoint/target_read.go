@@ -119,6 +119,10 @@ func (tree *promotionTargets) observeTarget(qpath layeredfs.QualifiedPath) (Targ
 		return TargetObservation{}, ErrStalePreviewTargetChanged
 	}
 	obs.Mode, obs.Size, obs.ModTime = held.Mode(), held.Size(), held.ModTime()
+	obs.Xattrs, err = layeredfs.FileXattrs(file)
+	if err != nil {
+		return TargetObservation{}, err
+	}
 	if held.IsDir() {
 		obs.Kind = layeredfs.EntryDirectory
 		entries, readErr := file.ReadDir(-1)

@@ -81,7 +81,7 @@ func (txn *Transaction) recordPostimage(path layeredfs.QualifiedPath, file *os.F
 	if !ok {
 		return fmt.Errorf("checkpoint: unrecorded promotion target %s", pathKey(path))
 	}
-	attrs, err := readFileXattrs(file)
+	attrs, err := layeredfs.FileXattrs(file)
 	if err != nil {
 		return err
 	}

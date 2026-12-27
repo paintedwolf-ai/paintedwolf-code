@@ -332,7 +332,7 @@ func TestTransactionPostimageSidecarsFoldOrRefuse(t *testing.T) {
 	// Valid bound sidecar folds on restart and restores the exact open-FD inode.
 	fA, err := os.Open(pathA)
 	testutil.FailErr(t, "open promoted a.txt", err)
-	curXattrs, err := readFileXattrs(fA)
+	curXattrs, err := layeredfs.FileXattrs(fA)
 	_ = fA.Close()
 	testutil.FailErr(t, "read promoted xattrs", err)
 	validRaw, err := json.Marshal(postimageRecord{Version: 1, TransactionID: "applied", Index: 0, Path: qpA, Xattrs: curXattrs})
