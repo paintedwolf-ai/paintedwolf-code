@@ -206,9 +206,9 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 	}
 
 	roots := []projectroot.RootRef{{ID: "primary", Label: "main", Path: t.TempDir(), IsPrimary: true}}
-	changes, err := workspace.InspectBranch(t.Context(), "", workspace.ReviewBranch, workspace.BranchEvidence{Checkpoint: &manifest, Roots: roots})
+	changes, err := CheckpointResult(&api.WorkerTask{}, roots, nil, &manifest).Changes(t.Context())
 	testutil.FailErr(t, "inspect checkpoint", err)
-	gotEntries, err := WorkerChangedEntries(admittedBranchEntries(changes))
+	gotEntries, err := WorkerChangedEntries(changes.Entries)
 	testutil.FailErr(t, "describe checkpoint", err)
 	wantEntries := []workercompletion.ChangedEntry{
 		{Path: "a", Kind: workercompletion.ChangedEntryKindDirectory},
