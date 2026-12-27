@@ -1118,14 +1118,14 @@ func (r WorkerReportsRow) isUntrusted() bool { return r.RowUntrusted }
 // WorkerRoundsRow is one row of worker_rounds.
 type WorkerRoundsRow struct {
 	WorkerId     string
-	Round        int64
-	Seq          int64
+	Round        *int64
+	Seq          *int64
 	AgentType    *string
 	ScopeMode    *string
-	FromActor    string
+	FromActor    *string
 	Text         *string
-	Settled      int64
-	Changed      int64
+	Settled      *int64
+	Changed      *int64
 	OverlayId    *string
 	NeedsReply   int64
 	ReplyTo      *string
@@ -1136,7 +1136,7 @@ type WorkerRoundsRow struct {
 }
 
 func (r WorkerRoundsRow) values() []any {
-	return []any{r.WorkerId, r.Round, r.Seq, text(r.AgentType), text(r.ScopeMode), r.FromActor, text(r.Text), r.Settled, r.Changed, text(r.OverlayId), r.NeedsReply, text(r.ReplyTo), text(r.ResultHandle), r.CreatedAt}
+	return []any{r.WorkerId, integer(r.Round), integer(r.Seq), text(r.AgentType), text(r.ScopeMode), text(r.FromActor), text(r.Text), integer(r.Settled), integer(r.Changed), text(r.OverlayId), r.NeedsReply, text(r.ReplyTo), text(r.ResultHandle), r.CreatedAt}
 }
 func (r WorkerRoundsRow) isUntrusted() bool { return r.RowUntrusted }
 

@@ -134,7 +134,7 @@ func (s *Comparisons) comparisonVersionChain(ctx context.Context, before, after 
 }
 
 func (s *Comparisons) savedVersionAuthors(ctx context.Context, id string) ([]Contributor, error) {
-	rows, err := s.sqlDB.QueryContext(ctx, `SELECT DISTINCT a.origin,a.session_id,a.turn,a.person_id,a.actor_label,a.tool_call_id,a.tool_name,a.job_id
+	rows, err := s.rowReader.QueryContext(ctx, `SELECT DISTINCT a.origin,a.session_id,a.turn,a.person_id,a.actor_label,a.tool_call_id,a.tool_name,a.job_id
  FROM source_effects e JOIN source_effect_authors a ON a.effect_id=e.id WHERE e.after_version_id=?`, id)
 	if err != nil {
 		return nil, err

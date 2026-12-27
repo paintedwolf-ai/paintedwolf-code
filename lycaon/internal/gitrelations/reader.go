@@ -282,46 +282,33 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 		return view, nil
 	}
 
-	shaBytes, code, err := r.runBounded(ctx, repo.Root, []string{"rev-parse", "--verify", "--quiet", "HEAD^{commit}"})
+	tip, headState, err := r.revParseVerify(ctx, repo.Root, "HEAD^{commit}")
 	if err != nil {
-		if isFatalError(ctx, err) {
-			return view, err
-		}
+		return view, err
+	}
+	switch headState {
+	case revParseUnreadable:
 		view.unreadable = true
 		return view, nil
-	}
-	if code != 0 {
+	case revParseMissing:
 		// Unborn branch requires positive proof: HEAD is a symbolic ref whose
 		// target ref does not exist (show-ref --verify exits 1, not 128) and
 		// rev-parse --verify HEAD also exits 1. Any missing commit object or
 		// damaged ref file is reported as unreadable.
-		symBytes, symCode, symErr := r.runBounded(ctx, repo.Root, []string{"symbolic-ref", "--quiet", "HEAD"})
+		headRef, symState, symErr := r.symbolicRefHead(ctx, repo.Root)
 		if symErr != nil {
-			if isFatalError(ctx, symErr) {
-				return view, symErr
-			}
-			view.unreadable = true
-			return view, nil
+			return view, symErr
 		}
-		headRef := strings.TrimSpace(string(symBytes))
-		if symCode == 0 && headRef != "" {
-			_, showCode, showErr := r.runBounded(ctx, repo.Root, []string{"show-ref", "--verify", "--quiet", headRef})
+		if symState == symbolicRefAttached {
+			showState, showErr := r.showRefVerify(ctx, repo.Root, headRef)
 			if showErr != nil {
-				if isFatalError(ctx, showErr) {
-					return view, showErr
-				}
-				view.unreadable = true
-				return view, nil
+				return view, showErr
 			}
-			_, headCode, headErr := r.runBounded(ctx, repo.Root, []string{"rev-parse", "--verify", "--quiet", "HEAD"})
+			_, rawHeadState, headErr := r.revParseVerify(ctx, repo.Root, "HEAD")
 			if headErr != nil {
-				if isFatalError(ctx, headErr) {
-					return view, headErr
-				}
-				view.unreadable = true
-				return view, nil
+				return view, headErr
 			}
-			if showCode == 1 && headCode == 1 {
+			if showState == showRefMissing && rawHeadState == revParseMissing {
 				view.unborn = true
 				view.headRef = headRef
 				return view, nil
@@ -331,25 +318,24 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 		return view, nil
 	}
 
-	tip := strings.TrimSpace(string(shaBytes))
 	if !isCanonicalHex(tip) {
 		view.unreadable = true
 		return view, nil
 	}
-	view.tipSHA = tip
 
-	symBytes, symCode, symErr := r.runBounded(ctx, repo.Root, []string{"symbolic-ref", "--quiet", "HEAD"})
+	headRef, symState, symErr := r.symbolicRefHead(ctx, repo.Root)
 	if symErr != nil {
-		if isFatalError(ctx, symErr) {
-			return view, symErr
-		}
-		view.unreadable = true
-		return view, nil
+		return view, symErr
 	}
-	if symCode == 0 {
-		view.headRef = strings.TrimSpace(string(symBytes))
-	} else {
+	switch symState {
+	case symbolicRefAttached:
+		view.tipSHA = tip
+		view.headRef = headRef
+	case symbolicRefDetached:
+		view.tipSHA = tip
 		view.detached = true
+	default:
+		view.unreadable = true
 	}
 	return view, nil
 }
@@ -360,30 +346,24 @@ func (r *Reader) isReachableFrom(ctx context.Context, repoRoot, sha, tipSHA stri
 	if sha == tipSHA {
 		return true, false, nil
 	}
-	_, code, runErr := r.runBounded(ctx, repoRoot, []string{"merge-base", "--is-ancestor", sha, tipSHA})
+	mbState, runErr := r.mergeBaseIsAncestor(ctx, repoRoot, sha, tipSHA)
 	if runErr != nil {
-		if isFatalError(ctx, runErr) {
-			return false, false, runErr
-		}
-		return false, true, nil
+		return false, false, runErr
 	}
-	switch code {
-	case 0:
+	switch mbState {
+	case mergeBaseAncestor:
 		return true, false, nil
-	case 1:
+	case mergeBaseNotAncestor:
 		return false, false, nil
-	case 128:
+	case mergeBaseUnknownObject:
 		// Exit 128 can mean either that sha is absent or that Git could not
 		// read the tip or history objects. Ask Git whether it has sha as a
 		// commit; only a confirmed absence (exit 1) answers "not reachable".
-		_, existsCode, existsErr := r.runBounded(ctx, repoRoot, []string{"rev-parse", "--verify", "--quiet", sha + "^{commit}"})
+		_, existsState, existsErr := r.revParseVerify(ctx, repoRoot, sha+"^{commit}")
 		if existsErr != nil {
-			if isFatalError(ctx, existsErr) {
-				return false, false, existsErr
-			}
-			return false, true, nil
+			return false, false, existsErr
 		}
-		if existsCode == 1 {
+		if existsState == revParseMissing {
 			return false, false, nil
 		}
 		return false, true, nil
