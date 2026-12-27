@@ -1078,182 +1078,180 @@ func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
 	}
 }
 
-func TestRetiredStoreWaitsOnSuspension(t *testing.T) {
+func TestRetiredTreeAndSummaryWaitOnSuspension(t *testing.T) {
 	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+	dir := t.TempDir()
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package p\n"), 0o600))
+	root := Root{ID: "root-retiring", Path: dir}
 
-	t.Run("suspend_draining_waits_for_tree_and_summary_admission", func(t *testing.T) {
-		catalog := treeTestCatalog(t)
-		dir := t.TempDir()
-		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package p\n"), 0o600))
-		root := Root{ID: "root-retiring", Path: dir}
+	rIdx := readyIndex(t, catalog, root)
+	testutil.FailErr(t, "close index reader", rIdx.Close())
+	rSum := readySummary(t, catalog, root, TreeScope{Key: "all"})
+	testutil.FailErr(t, "close summary reader", rSum.Close())
 
-		rIdx := readyIndex(t, catalog, root)
-		testutil.FailErr(t, "close index reader", rIdx.Close())
-		rSum := readySummary(t, catalog, root, TreeScope{Key: "all"})
-		testutil.FailErr(t, "close summary reader", rSum.Close())
-
-		idxStore, err := catalog.Trees.indexStore(ctx, "project", root)
-		testutil.FailErr(t, "index store", err)
-		sumStore, err := catalog.Trees.summaryStore(ctx, "project", root, TreeScope{Key: "all"})
-		testutil.FailErr(t, "summary store", err)
-		releaseWriter, err := idxStore.writer.Lock(ctx)
-		testutil.FailErr(t, "lock tree writer", err)
-		released := false
-		defer func() {
-			if !released {
-				releaseWriter()
-			}
-		}()
-
-		suspendDone := make(chan struct{})
-		go func() {
-			defer close(suspendDone)
-			catalog.Trees.SuspendProjectStores(ctx, "project")
-		}()
-
-		for {
-			idxStore.core().mu.Lock()
-			retired := idxStore.core().retired
-			idxStore.core().mu.Unlock()
-			if retired {
-				break
-			}
-			if ctx.Err() != nil {
-				t.Fatal("timed out waiting for retirement")
-			}
-			runtime.Gosched()
+	idxStore, err := catalog.Trees.indexStore(ctx, "project", root)
+	testutil.FailErr(t, "index store", err)
+	sumStore, err := catalog.Trees.summaryStore(ctx, "project", root, TreeScope{Key: "all"})
+	testutil.FailErr(t, "summary store", err)
+	releaseWriter, err := idxStore.writer.Lock(ctx)
+	testutil.FailErr(t, "lock tree writer", err)
+	released := false
+	defer func() {
+		if !released {
+			releaseWriter()
 		}
+	}()
 
-		// A canceled caller stops waiting immediately and returns context.Canceled.
-		canceledIdxCtx, cancelIdx := context.WithCancel(ctx)
-		cancelIdx()
-		if _, _, err := catalog.Trees.OpenIndex(canceledIdxCtx, "project", root, 0); !errors.Is(err, context.Canceled) {
-			t.Fatalf("canceled OpenIndex while retiring = %v, want context.Canceled", err)
-		}
-		canceledSumCtx, cancelSum := context.WithCancel(ctx)
-		cancelSum()
-		if _, err := catalog.Trees.summaryStore(canceledSumCtx, "project", root, TreeScope{Key: "all"}); !errors.Is(err, context.Canceled) {
-			t.Fatalf("canceled summaryStore while retiring = %v, want context.Canceled", err)
-		}
+	suspendDone := make(chan struct{})
+	go func() {
+		defer close(suspendDone)
+		catalog.Trees.SuspendProjectStores(ctx, "project")
+	}()
 
-		// Uncanceled callers wait until the retired stores are forgotten, then succeed.
-		type idxResult struct {
-			reader *IndexReader
-			err    error
+	for {
+		idxStore.core().mu.Lock()
+		retired := idxStore.core().retired
+		idxStore.core().mu.Unlock()
+		if retired {
+			break
 		}
-		type sumResult struct {
-			store *summaryStore
-			err   error
+		if ctx.Err() != nil {
+			t.Fatal("timed out waiting for retirement")
 		}
-		idxCh := make(chan idxResult, 1)
-		sumCh := make(chan sumResult, 1)
-		go func() {
-			r, _, openErr := catalog.Trees.OpenIndex(ctx, "project", root, 5*time.Second)
-			idxCh <- idxResult{reader: r, err: openErr}
-		}()
-		go func() {
-			s, sumErr := catalog.Trees.summaryStore(ctx, "project", root, TreeScope{Key: "all"})
-			sumCh <- sumResult{store: s, err: sumErr}
-		}()
+		runtime.Gosched()
+	}
 
-		released = true
-		releaseWriter()
-		<-suspendDone
+	// A canceled caller stops waiting immediately and returns context.Canceled.
+	canceledIdxCtx, cancelIdx := context.WithCancel(ctx)
+	cancelIdx()
+	if _, _, err := catalog.Trees.OpenIndex(canceledIdxCtx, "project", root, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled OpenIndex while retiring = %v, want context.Canceled", err)
+	}
+	canceledSumCtx, cancelSum := context.WithCancel(ctx)
+	cancelSum()
+	if _, err := catalog.Trees.summaryStore(canceledSumCtx, "project", root, TreeScope{Key: "all"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled summaryStore while retiring = %v, want context.Canceled", err)
+	}
 
-		gotIdx := <-idxCh
-		testutil.FailErr(t, "OpenIndex after suspension drain", gotIdx.err)
-		if gotIdx.reader != nil {
-			testutil.FailErr(t, "close reopened index reader", gotIdx.reader.Close())
-		}
-		gotSum := <-sumCh
-		testutil.FailErr(t, "summaryStore after suspension drain", gotSum.err)
-		if gotSum.store == sumStore {
-			t.Fatal("expected summaryStore after suspension drain to open a new store")
-		}
+	// Uncanceled callers wait until the retired stores are forgotten, then succeed.
+	type idxResult struct {
+		reader *IndexReader
+		err    error
+	}
+	type sumResult struct {
+		store *summaryStore
+		err   error
+	}
+	idxCh := make(chan idxResult, 1)
+	sumCh := make(chan sumResult, 1)
+	go func() {
+		r, _, openErr := catalog.Trees.OpenIndex(ctx, "project", root, 5*time.Second)
+		idxCh <- idxResult{reader: r, err: openErr}
+	}()
+	go func() {
+		s, sumErr := catalog.Trees.summaryStore(ctx, "project", root, TreeScope{Key: "all"})
+		sumCh <- sumResult{store: s, err: sumErr}
+	}()
+
+	released = true
+	releaseWriter()
+	<-suspendDone
+
+	gotIdx := <-idxCh
+	testutil.FailErr(t, "OpenIndex after suspension drain", gotIdx.err)
+	if gotIdx.reader != nil {
+		testutil.FailErr(t, "close reopened index reader", gotIdx.reader.Close())
+	}
+	gotSum := <-sumCh
+	testutil.FailErr(t, "summaryStore after suspension drain", gotSum.err)
+	if gotSum.store == sumStore {
+		t.Fatal("expected summaryStore after suspension drain to open a new store")
+	}
+}
+
+func TestRetiredDeclarationWaitsOnSuspension(t *testing.T) {
+	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+	dir := t.TempDir()
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "held.go"), []byte("DECL function Held\n"), 0o600))
+	root := Root{ID: "root-retiring-decl", Path: dir}
+
+	seedExt := &countingDeclExtractor{}
+	_, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "project", Root: root,
+		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
 	})
+	testutil.FailErr(t, "seed declarations", err)
+	declStore, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
+	testutil.FailErr(t, "decl store", err)
 
-	t.Run("suspend_draining_waits_for_declaration_admission", func(t *testing.T) {
-		catalog := treeTestCatalog(t)
-		dir := t.TempDir()
-		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "held.go"), []byte("DECL function Held\n"), 0o600))
-		root := Root{ID: "root-retiring-decl", Path: dir}
+	testutil.FailErr(t, "modify source", os.WriteFile(filepath.Join(dir, "held.go"), []byte("DECL function HeldV2\n"), 0o600))
+	catalog.InvalidateRoot(dir, "held.go")
 
-		seedExt := &countingDeclExtractor{}
-		_, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+	ext := &blockingDeclExtractor{
+		entered: make(chan struct{}),
+		proceed: make(chan struct{}),
+	}
+	enumDone := make(chan struct{})
+	go func() {
+		defer close(enumDone)
+		_, _ = catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 			ProjectID: "project", Root: root,
-			Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
+			Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
 		})
-		testutil.FailErr(t, "seed declarations", err)
-		declStore, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
-		testutil.FailErr(t, "decl store", err)
+	}()
+	testutil.AwaitClosed(t, "decl scan entered extractor", ext.entered)
 
-		testutil.FailErr(t, "modify source", os.WriteFile(filepath.Join(dir, "held.go"), []byte("DECL function HeldV2\n"), 0o600))
-		catalog.InvalidateRoot(dir, "held.go")
+	suspendDone := make(chan struct{})
+	go func() {
+		defer close(suspendDone)
+		catalog.Trees.SuspendProjectStores(ctx, "project")
+	}()
 
-		ext := &blockingDeclExtractor{
-			entered: make(chan struct{}),
-			proceed: make(chan struct{}),
+	for !declStore.IsRetired() {
+		if ctx.Err() != nil {
+			t.Fatal("timed out waiting for declaration store retirement")
 		}
-		enumDone := make(chan struct{})
-		go func() {
-			defer close(enumDone)
-			_, _ = catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-				ProjectID: "project", Root: root,
-				Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
-			})
-		}()
-		testutil.AwaitClosed(t, "decl scan entered extractor", ext.entered)
+		runtime.Gosched()
+	}
 
-		suspendDone := make(chan struct{})
-		go func() {
-			defer close(suspendDone)
-			catalog.Trees.SuspendProjectStores(ctx, "project")
-		}()
-
-		for !declStore.IsRetired() {
-			if ctx.Err() != nil {
-				t.Fatal("timed out waiting for declaration store retirement")
-			}
-			runtime.Gosched()
-		}
-
-		// A canceled caller stops waiting immediately.
-		canceledDeclCtx, cancelDecl := context.WithCancel(ctx)
-		cancelDecl()
-		if _, err := catalog.Trees.EnumerateDeclarations(canceledDeclCtx, DeclarationQuery{
-			ProjectID: "project", Root: root,
-			Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
-		}); !errors.Is(err, context.Canceled) {
-			close(ext.proceed)
-			<-enumDone
-			<-suspendDone
-			t.Fatalf("canceled EnumerateDeclarations while retiring = %v, want context.Canceled", err)
-		}
-
-		// An uncanceled caller waits for retirement to finish, then succeeds on a new store.
-		type declResult struct {
-			res declindex.DeclarationResult
-			err error
-		}
-		declCh := make(chan declResult, 1)
-		go func() {
-			res, declErr := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-				ProjectID: "project", Root: root,
-				Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
-			})
-			declCh <- declResult{res: res, err: declErr}
-		}()
-
+	// A canceled caller stops waiting immediately.
+	canceledDeclCtx, cancelDecl := context.WithCancel(ctx)
+	cancelDecl()
+	if _, err := catalog.Trees.EnumerateDeclarations(canceledDeclCtx, DeclarationQuery{
+		ProjectID: "project", Root: root,
+		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
+	}); !errors.Is(err, context.Canceled) {
 		close(ext.proceed)
 		<-enumDone
 		<-suspendDone
+		t.Fatalf("canceled EnumerateDeclarations while retiring = %v, want context.Canceled", err)
+	}
 
-		gotDecl := <-declCh
-		testutil.FailErr(t, "EnumerateDeclarations after suspension drain", gotDecl.err)
-		if len(gotDecl.res.Rows) != 1 || gotDecl.res.Rows[0].Name != "HeldV2" {
-			t.Fatalf("unexpected declaration result after suspension drain: %+v", gotDecl.res.Rows)
-		}
-	})
+	// An uncanceled caller waits for retirement to finish, then succeeds on a new store.
+	type declResult struct {
+		res declindex.DeclarationResult
+		err error
+	}
+	declCh := make(chan declResult, 1)
+	go func() {
+		res, declErr := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "project", Root: root,
+			Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
+		})
+		declCh <- declResult{res: res, err: declErr}
+	}()
+
+	close(ext.proceed)
+	<-enumDone
+	<-suspendDone
+
+	gotDecl := <-declCh
+	testutil.FailErr(t, "EnumerateDeclarations after suspension drain", gotDecl.err)
+	if len(gotDecl.res.Rows) != 1 || gotDecl.res.Rows[0].Name != "HeldV2" {
+		t.Fatalf("unexpected declaration result after suspension drain: %+v", gotDecl.res.Rows)
+	}
 }
 
 func TestRetiredStoreRefusesOnFenceAndBlocksEviction(t *testing.T) {
