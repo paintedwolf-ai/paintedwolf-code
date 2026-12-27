@@ -462,7 +462,7 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 	return []inject.WorkerLegContext{
 		{
 			LegID: "leg-1", AgentType: "implementer", WorkflowID: "implement", PhaseID: "execute",
-			TopologyPattern: "fanout", RequiresIsolation: true,
+			TopologyPattern: "fanout", WorkspaceKind: api.WorkerWorkspaceKindOwnFolder, RequiresIsolation: true,
 			FailedLeaves:       manyLeaves,
 			CompletionCriteria: append([]string{"Tests pass"}, manyLeaves...),
 			LegTools:           offered,
@@ -485,10 +485,21 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			ViewKind:       "materialized",
 		},
 		{
+			WorkspaceKind:       api.WorkerWorkspaceKindReviewedState,
 			RequiresIsolation:   false,
 			ReservedPathsUnread: true,
 			ReviewHandle:        "rev-2",
 			ViewKind:            "mounted",
+		},
+		{
+			WorkspaceKind:     api.WorkerWorkspaceKindProject,
+			RequiresIsolation: false,
+			ViewKind:          "mounted",
+		},
+		{
+			WorkspaceKind:     api.WorkerWorkspaceKindUnreadable,
+			RequiresIsolation: false,
+			ViewKind:          "mounted",
 		},
 	}
 }
