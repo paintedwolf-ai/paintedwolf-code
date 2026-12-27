@@ -80,7 +80,7 @@ func (b *rootBinder) label() string {
 func VersionPath(version, label, rel string) string {
 	version = strings.TrimSpace(version)
 	label = strings.TrimSpace(label)
-	rel = strings.TrimPrefix(path.Clean("/"+strings.TrimSpace(rel)), "/")
+	rel = strings.TrimPrefix(path.Clean("/"+rel), "/")
 	if version == "" || label == "" || rel == "" || rel == "." {
 		return ""
 	}
@@ -95,29 +95,79 @@ type VersionRef struct {
 	Display string
 }
 
-// ParseVersionPath parses a relative path inside @output (starting with "versions/").
-// Returns ok=false for paths outside versions/ or malformed segments.
-func ParseVersionPath(outputRel string) (VersionRef, bool) {
-	clean := path.Clean("/" + strings.TrimSpace(outputRel))
-	clean = strings.TrimPrefix(clean, "/")
+// OutputRel returns the canonical relative path inside @output for this version reference.
+func (r VersionRef) OutputRel() string {
+	return path.Join("versions", r.Version, r.Label, r.RelPath)
+}
+
+// VersionPathKind classifies a path relative to @output with respect to the
+// reserved versions/ namespace.
+type VersionPathKind int
+
+const (
+	// VersionPathOutside reports a cleaned path outside versions/.
+	VersionPathOutside VersionPathKind = iota
+	// VersionPathReserved reports "versions" or a path inside versions/ that is
+	// not a complete versions/<id>/<root>/<file> address.
+	VersionPathReserved
+	// VersionPathValid reports a complete versions/<id>/<root>/<file> address.
+	VersionPathValid
+)
+
+// ClassifyVersionPath cleans outputRel with path.Clean (preserving exact file
+// names without trimming spaces) and classifies it into outside versions/,
+// reserved inside versions/, or a valid version address.
+func ClassifyVersionPath(outputRel string) (VersionRef, string, VersionPathKind) {
+	clean := path.Clean(strings.TrimLeft(outputRel, "/"))
+	if clean == "versions" {
+		return VersionRef{}, clean, VersionPathReserved
+	}
 	rest, ok := strings.CutPrefix(clean, "versions/")
-	if !ok || rest == "" {
-		return VersionRef{}, false
+	if !ok {
+		return VersionRef{}, clean, VersionPathOutside
 	}
 	version, afterVersion, ok := strings.Cut(rest, "/")
 	if !ok || version == "" || version == "." || version == ".." {
-		return VersionRef{}, false
+		return VersionRef{}, clean, VersionPathReserved
 	}
 	label, relPath, ok := strings.Cut(afterVersion, "/")
 	if !ok || label == "" || label == "." || label == ".." || relPath == "" || relPath == "." {
-		return VersionRef{}, false
+		return VersionRef{}, clean, VersionPathReserved
 	}
 	return VersionRef{
 		Version: version,
 		Label:   label,
 		RelPath: relPath,
 		Display: VersionPath(version, label, relPath),
-	}, true
+	}, clean, VersionPathValid
+}
+
+// ParseVersionPath parses a relative path inside @output (starting with "versions/").
+// Returns ok=false for paths outside versions/ or incomplete/malformed segments.
+func ParseVersionPath(outputRel string) (VersionRef, bool) {
+	ref, _, kind := ClassifyVersionPath(outputRel)
+	return ref, kind == VersionPathValid
+}
+
+// readWithWindowGaps settles finished commands, runs read, lists open windows
+// on both sides of the read, optionally finalizes rows with the post-read open
+// windows, and attaches any settling/incomplete window gaps.
+func readWithWindowGaps[T any](
+	ctx context.Context,
+	b *rootBinder,
+	read func() ([]T, []recordrelations.Incomplete, error),
+	finalize func(rows []T, open map[string]bool),
+) ([]T, []recordrelations.Incomplete, error) {
+	before := b.settle(ctx)
+	rows, gaps, err := read()
+	if err != nil {
+		return nil, nil, err
+	}
+	open, winGaps := b.windowGaps(before)
+	if finalize != nil {
+		finalize(rows, open)
+	}
+	return rows, append(winGaps, gaps...), nil
 }
 
 // settle waits for finished commands to be recorded and returns the windows

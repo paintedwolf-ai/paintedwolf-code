@@ -326,13 +326,14 @@ func (s *History) gitTransitionsForVersions(
 
 // History reads retained file identities, states and provenance.
 type History struct {
-	queries     *db.Queries
-	sqlDB       db.Handle
-	commands    historyCommandsPort
-	comparisons historyComparisonsPort
-	git         historyGitPort
-	retention   historyRetentionPort
-	walk        historyWalkPort
+	queries          *db.Queries
+	sqlDB            db.Handle
+	commands         historyCommandsPort
+	comparisons      historyComparisonsPort
+	git              historyGitPort
+	retention        historyRetentionPort
+	walk             historyWalkPort
+	readSnapshotHook func(stage string)
 }
 
 type historyCommandsPort interface {
@@ -344,7 +345,6 @@ type historyGitPort interface {
 }
 
 type historyWalkPort interface {
-	hydrateEffectAuthors(ctx context.Context, projectID string, effects []Effect) error
 	hydrateVersionAuthors(ctx context.Context, projectID string, versions []Version) error
 	queryEffects(
 		ctx context.Context,
@@ -368,6 +368,7 @@ type historyRetentionPort interface {
 }
 
 type historyComparisonsPort interface {
+	withTx(tx *sql.Tx) historyComparisonsPort
 	comparisonSide(ctx context.Context, projectID, versionID string) (ComparisonSide, error)
 	versionTextState(ctx context.Context, versionID string) (*TextState, error)
 	savedTextAttribution(ctx context.Context, projectID, versionID string, fallback AttributionResult) (AttributionResult, error)

@@ -4,21 +4,19 @@ package orchestration_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
-	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
@@ -36,29 +34,30 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	sessMgr := session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(nil), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
-	projectDir := testdbseed.OrchestrationWorkspace(t, sqlDB, sess.ID)
+	projectDir := t.TempDir()
+	rootID := testdbseed.InsertProjectRoot(t, sqlDB, sess.ProjectID, projectDir)
+	testdbseed.BindSessionWorkspace(t, sqlDB, sess.ID, projectDir)
 	testutil.FailErr(t, "seed project file", os.WriteFile(filepath.Join(projectDir, "seed.txt"), []byte("v1"), 0o644))
 
 	services := worker.NewSQLServices(sqlDB, 4)
 	queue, tasks := services.Queue, services.Tasks
-	branchDir := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
-	wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	queue.Branches.SetWorkerWorkspaceManager(wsMgr)
-	queue.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
-	queue.Branches.SetProjectStore(project.NewSQLRegistry(sqlDB))
 	records := workerrecords.New(sqlDB)
+	wireIsolatedWorkspaceFixture(t, sqlDB, records, queue, tasks)
 	rt := workertopology.New(records, queue, tasks)
 
 	var claimMu sync.Mutex
-	seenRoots := map[string]string{}
+	const legs = 2
+	var live []*api.WorkerTask
 	workers := &isolatedDispatchWorkers{
 		TopologyWorkers: rt,
 		onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
-			if _, err := rt.DispatchUnit(dCtx, batchID, unitID); err != nil {
-				return nil, err
-			}
+			// ClaimNext takes the oldest ready job, irrespective of the caller.
 			claimMu.Lock()
 			defer claimMu.Unlock()
+			unit, err := rt.DispatchUnit(dCtx, batchID, unitID)
+			if err != nil {
+				return nil, err
+			}
 			claimed, err := queue.ClaimNext(dCtx, worker.ClaimRequest{
 				ProjectID:       testdbseed.DefaultProjectID,
 				ClaimedBy:       "isolated-integration-test",
@@ -67,17 +66,32 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
+			if claimed == nil || claimed.ID != unit.JobID {
+				return nil, fmt.Errorf("isolated leg %s did not claim its job %s", unitID, unit.JobID)
+			}
 			branched, err := queue.Branches.ClaimWorkerBranch(dCtx, claimed.ID)
 			if err != nil {
 				return nil, err
 			}
 			branched.ClaimToken = claimed.ClaimToken
-			if branched.WorkspaceRoot == "" || branched.WorkspaceRoot == projectDir {
-				t.Errorf("isolated read-only leg %s got WorkspaceRoot=%q, want isolated copy", unitID, branched.WorkspaceRoot)
+			if !branched.IsolatedWorkspace || branched.WorkspaceRoot == "" || branched.WorkspaceRoot == projectDir {
+				return nil, fmt.Errorf("isolated leg %s got root %q", unitID, branched.WorkspaceRoot)
 			}
-			seenRoots[unitID] = branched.WorkspaceRoot
-			if _, err := queue.Complete(dCtx, branched, api.WorkerResult{Status: "complete", Summary: "ok"}); err != nil {
+			live = append(live, branched)
+			if len(live) < legs {
+				return unit, nil
+			}
+			if err := checkPackViews(projectDir, rootID, live); err != nil {
 				return nil, err
+			}
+			for _, leg := range live {
+				ok, err := queue.Complete(dCtx, leg, api.WorkerResult{Status: "complete", Summary: "ok"})
+				if err != nil {
+					return nil, err
+				}
+				if !ok {
+					return nil, fmt.Errorf("lost claim for leg %s", leg.ID)
+				}
 			}
 			return rt.GetUnit(dCtx, batchID, unitID)
 		},
@@ -97,7 +111,7 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 			Task:          "probe",
 			Pack: &orchestration.PackSpec{
 				ProfileID:     orchestration.ProfilePathExplorer,
-				Count:         2,
+				Count:         legs,
 				MergeStrategy: orchestration.MergeFirstValid,
 			},
 		},
@@ -105,12 +119,53 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	})
 	testutil.FailErr(t, "orch.Run failed", err)
 
-	if len(seenRoots) != 2 {
-		t.Fatalf("isolated legs = %d, want 2", len(seenRoots))
+	if len(live) != legs {
+		t.Fatalf("isolated legs = %d, want %d", len(live), legs)
 	}
-	for unitID, root := range seenRoots {
-		if _, err := os.Stat(root); !os.IsNotExist(err) {
-			t.Fatalf("isolated read-only leg %s left folder %q behind after completion", unitID, root)
+	for _, leg := range live {
+		if _, err := os.Stat(leg.WorkspaceRoot); !os.IsNotExist(err) {
+			t.Fatalf("isolated leg %s left folder %q after completion: %v", leg.ID, leg.WorkspaceRoot, err)
 		}
 	}
+}
+
+func checkPackViews(project, rootID string, legs []*api.WorkerTask) error {
+	views := make([]string, len(legs))
+	for i, leg := range legs {
+		roots, err := workspace.BranchRootRefs(leg.WorkspaceRoot)
+		if err != nil {
+			return err
+		}
+		root, err := projectroot.ActiveRoot(roots, rootID)
+		if err != nil {
+			return err
+		}
+		views[i] = root.Path
+		if views[i] == "" || views[i] == project {
+			return fmt.Errorf("leg %s lacks a private view of %s", leg.ID, rootID)
+		}
+		seed, err := os.ReadFile(filepath.Join(views[i], "seed.txt"))
+		if err != nil || string(seed) != "v1" {
+			return fmt.Errorf("leg %s read seed %q: %v", leg.ID, seed, err)
+		}
+	}
+	views = append(views, project)
+	for i, leg := range legs {
+		marker := filepath.Join(views[i], "private.txt")
+		if err := os.WriteFile(marker, []byte(leg.ID), 0o600); err != nil {
+			return err
+		}
+		for j, other := range views {
+			if i == j {
+				continue
+			}
+			if _, err := os.Lstat(filepath.Join(other, "private.txt")); !os.IsNotExist(err) {
+				return fmt.Errorf("leg %s marker not isolated from %q: %v", leg.ID, other, err)
+			}
+		}
+		if err := os.Remove(marker); err != nil {
+			return err
+		}
+	}
+	return nil
 }
