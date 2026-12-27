@@ -86,8 +86,9 @@ func (g *runRevisionGate) forget(runID string) {
 }
 
 type reconcileOptions struct {
-	wakeUnchanged bool
-	suppressWake  bool
+	wakeUnchanged    bool
+	suppressWake     bool
+	announcedChildID string
 }
 
 type reconcileRunError struct {
@@ -370,17 +371,19 @@ func (m *Children) reconcileRun(ctx context.Context, runID string, opts reconcil
 			return run, nil
 		case api.WorkflowRunStatusComplete, api.WorkflowRunStatusFailed, api.WorkflowRunStatusCanceled, api.WorkflowRunStatusInterrupted:
 			m.woken.forget(run.ID)
+			parentOpts := opts
 			if run.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil {
 				m.OnRunCompleted(hostCtx, run)
+				parentOpts.announcedChildID = run.ID
 			}
 			if run.ParentRunID != nil && strings.TrimSpace(*run.ParentRunID) != "" {
-				if _, err := m.reconcileRun(hostCtx, strings.TrimSpace(*run.ParentRunID), opts); err != nil {
+				if _, err := m.reconcileRun(hostCtx, strings.TrimSpace(*run.ParentRunID), parentOpts); err != nil {
 					return run, err
 				}
 			}
 			return run, nil
 		case api.WorkflowRunStatusPausedOnChild:
-			progressed, err := m.reconcilePausedOnChild(hostCtx, run, vars)
+			progressed, err := m.reconcilePausedOnChild(hostCtx, run, vars, opts.announcedChildID)
 			if err != nil {
 				return nil, wrapReconcileRunError(run.ID, err)
 			}
@@ -390,7 +393,7 @@ func (m *Children) reconcileRun(ctx context.Context, runID string, opts reconcil
 			}
 			return run, nil
 		case api.WorkflowRunStatusRunning:
-			progressed, next, err := m.reconcileRunning(hostCtx, run, vars, opts.wakeUnchanged || changed, opts.suppressWake)
+			progressed, next, err := m.reconcileRunning(hostCtx, run, vars, opts.wakeUnchanged || changed, opts.suppressWake, opts.announcedChildID)
 			if err != nil {
 				return nil, wrapReconcileRunError(run.ID, err)
 			}
@@ -433,7 +436,7 @@ func (m *Children) reconcilePausedRun(hostCtx context.Context, runID string) err
 	return m.Cleanup.Workers.ReportWorkersHeldByPause(hostCtx, current.ID, occurrenceID)
 }
 
-func (m *Children) reconcilePausedOnChild(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any) (bool, error) {
+func (m *Children) reconcilePausedOnChild(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any, announcedChildID string) (bool, error) {
 	childID := ChildRunIDFromVars(vars)
 	if childID == "" {
 		return false, fmt.Errorf("workflow run %s is paused on child without child_run.id binding", run.ID)
@@ -452,13 +455,13 @@ func (m *Children) reconcilePausedOnChild(hostCtx context.Context, run *api.Work
 		return false, nil
 	}
 	m.woken.forget(child.ID)
-	if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil {
+	if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && child.ID != announcedChildID {
 		m.OnRunCompleted(hostCtx, child)
 	}
 	return m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "resume_after_child", "child terminal")
 }
 
-func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any, mayWake, suppressWake bool) (bool, *api.WorkflowRun, error) {
+func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any, mayWake, suppressWake bool, announcedChildID string) (bool, *api.WorkflowRun, error) {
 	if childID := ChildRunIDFromVars(vars); childID != "" {
 		if existing, _ := runstate.DotPathString(vars, "child_run.status"); strings.TrimSpace(existing) == "" {
 			child, err := m.Runs.Get(hostCtx, childID)
@@ -467,7 +470,7 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 			}
 			if child != nil && child.Status.IsTerminal() {
 				m.woken.forget(child.ID)
-				if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil {
+				if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && child.ID != announcedChildID {
 					m.OnRunCompleted(hostCtx, child)
 				}
 				settled, err := m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "reconcile_child_status", "child terminal")
