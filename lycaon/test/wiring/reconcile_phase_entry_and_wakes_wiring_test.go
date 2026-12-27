@@ -444,7 +444,9 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 				t.Fatal("expected pre-approval turn to be canceled, got nil error")
 			}
 		case <-waitCtx.Done():
-			t.Fatal("pre-approval turn was not canceled by ApprovePlan")
+			wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
+			t.Fatalf("pre-approval turn was not canceled by ApprovePlan (reqs=%d running=%v wakes=%+v)",
+				len(h.Recording.AllRequests()), h.Sessions.Manager.Runner.Execution.Running(sess.ID), wakes)
 		}
 		_, err = awaitCoordinatorRequest(waitCtx, h.Recording, 1)
 		if err != nil {
