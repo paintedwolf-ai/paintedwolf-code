@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -788,4 +789,52 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestProjectManifestPhasesMatchesResolveAdvanceTargetForRun(t *testing.T) {
+	manifest := workflowdef.Manifest{
+		ID:     "wf-test",
+		Phases: []string{"plan", "work", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "plan", Next: "work"},
+			{ID: "work", LoopExit: workflowdef.LoopExitSelf, ChildNext: "done"},
+			{ID: "done", Terminal: true},
+		},
+	}
+
+	parentID := "run-root"
+	runs := []struct {
+		name         string
+		run          *api.WorkflowRun
+		wantWorkNext string
+	}{
+		{
+			name:         "root_run",
+			run:          &api.WorkflowRun{ID: "run-root", CurrentPhase: "work"},
+			wantWorkNext: "work",
+		},
+		{
+			name:         "child_run",
+			run:          &api.WorkflowRun{ID: "run-child", ParentRunID: &parentID, CurrentPhase: "work"},
+			wantWorkNext: "done",
+		},
+	}
+
+	for _, tc := range runs {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := projectManifestPhases(tc.run, manifest)
+			if len(rows) != len(manifest.PhaseDefs) {
+				t.Fatalf("projected %d phases, want %d", len(rows), len(manifest.PhaseDefs))
+			}
+			for i, row := range rows {
+				wantNext, _ := manifest.ResolveAdvanceTargetForRun(tc.run, row.PhaseID)
+				if row.NextPhase != wantNext {
+					t.Fatalf("phase %q (idx %d): NextPhase = %q, want %q", row.PhaseID, i, row.NextPhase, wantNext)
+				}
+				if row.PhaseID == "work" && row.NextPhase != tc.wantWorkNext {
+					t.Fatalf("work phase NextPhase = %q, want %q", row.NextPhase, tc.wantWorkNext)
+				}
+			}
+		})
+	}
 }
