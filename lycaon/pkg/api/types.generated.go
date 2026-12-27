@@ -13311,10 +13311,14 @@ type WorkerChangeReport struct {
 	ChangedPaths   []string            `json:"changed_paths,omitempty"`
 	Changed        *ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
-	MutationTools  []string            `json:"mutation_tools,omitempty"`
-	SurveyTools    []string            `json:"survey_tools,omitempty"`
-	ReceiptCount   int                 `json:"receipt_count,omitempty"`
-	DiffStat       []WorkerDiffStat    `json:"diff_stat,omitempty"`
+	// Source content identity at settlement, present only with source_root_digest.
+	SourceRevision string `json:"source_revision,omitempty"`
+	// Root identity for the settled source revision.
+	SourceRootDigest string           `json:"source_root_digest,omitempty"`
+	MutationTools    []string         `json:"mutation_tools,omitempty"`
+	SurveyTools      []string         `json:"survey_tools,omitempty"`
+	ReceiptCount     int              `json:"receipt_count,omitempty"`
+	DiffStat         []WorkerDiffStat `json:"diff_stat,omitempty"`
 }
 
 // WorkerCompletionFinding
