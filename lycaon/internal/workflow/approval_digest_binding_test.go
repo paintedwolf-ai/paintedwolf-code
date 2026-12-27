@@ -75,10 +75,17 @@ func newApprovalDigestFixture(t *testing.T) (*childBindingFixture, *api.Workflow
 	f.mgr.Approvals.Getter = diskBlueprintGetter{dir: f.dir}
 	f.mgr.Blueprints.Getter = f.mgr.Approvals.Getter
 
-	run, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: manifest.ID, WorkflowVersion: manifest.Version, Request: "approve plan", BlueprintPath: manifest.Blueprint.Path,
-	})
-	testutil.FailErr(t, "start approval run", err)
+	run := &api.WorkflowRun{
+		ID:              "run-approval-digest",
+		SessionID:       f.sess.ID,
+		ProjectID:       f.sess.ProjectID,
+		WorkflowID:      manifest.ID,
+		WorkflowVersion: manifest.Version,
+		Status:          api.WorkflowRunStatusRunning,
+		CurrentPhase:    "approve",
+		BlueprintPath:   manifest.Blueprint.Path,
+	}
+	testutil.FailErr(t, "create approval run", f.wfStore.State.CreateState(ctx, run, f.dir, nil))
 	return f, run, planFile
 }
 
