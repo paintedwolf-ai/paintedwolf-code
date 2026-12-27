@@ -91,6 +91,7 @@ type Receipt struct {
 	State          workerstate.State         `json:"state"`
 	Round          int64                     `json:"round,omitempty"`
 	JobID          string                    `json:"-"`
+	ChildSessionID string                    `json:"-"`
 	AgentType      string                    `json:"-"`
 	InstructionSeq int64                     `json:"instruction_seq"`
 	// Accounted names the result this instruction accounted for.
@@ -211,17 +212,12 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		if err != nil {
 			return Receipt{}, err
 		}
-		latest, _ := snap.Latest()
-		if err := s.WakeParked(ctx, latest.JobID); err != nil {
-			return Receipt{}, err
-		}
-		return Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: view.State, Round: latest.Ordinal, JobID: latest.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq}, nil
+		return s.queuedReceipt(ctx, w.Name, m)
 	}
-	var accountResultID, accountJobID string
+	var accountResultID string
 	if view.Admits(workerstate.OpAccount) {
 		if result, ok := snap.LatestResult(); ok && snap.Dispositions[result.ResultID].AccountedAt == "" {
 			accountResultID = result.ResultID
-			accountJobID = result.JobID
 		}
 	}
 	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
@@ -232,22 +228,40 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if err := StartHeldJob(ctx, s.Held, jobID, func() (err error) {
 		start, err = s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
 			JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-			ReviewSubject: subject, AccountResultID: accountResultID, AccountOpID: op.ID + ":account",
+			ReviewSubject: subject, AccountResultID: accountResultID,
 		})
 		return err
 	}); err != nil {
 		return Receipt{}, err
 	}
-	agentType := w.AgentType
-	if in.AgentType != "" {
-		agentType = in.AgentType
-	}
-	receipt := Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: jobID, AgentType: agentType, InstructionSeq: start.InstructionSeq}
+	return s.startedReceipt(actor.SessionID, snap, start), nil
+}
+
+// Checklist delivery follows the commit. Replay must finish it too.
+func (s *Service) startedReceipt(sessionID string, snap Snapshot, start workerrecords.RoundStartReceipt) Receipt {
 	if start.AccountedResultID != "" {
-		receipt.Accounted = start.AccountedResultID
-		s.accounted(actor.SessionID, accountJobID)
+		for _, round := range snap.Rounds {
+			if round.ResultID == start.AccountedResultID {
+				s.accounted(sessionID, round.JobID)
+				break
+			}
+		}
 	}
-	return receipt, nil
+	return Receipt{
+		Worker: start.WorkerName, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working,
+		Round: start.Ordinal, JobID: start.JobID, ChildSessionID: start.ChildSessionID, AgentType: start.AgentType,
+		InstructionSeq: start.InstructionSeq, Accounted: start.AccountedResultID,
+	}
+}
+
+func (s *Service) queuedReceipt(ctx context.Context, name string, m workerrecords.MessageReceipt) (Receipt, error) {
+	if err := s.WakeParked(ctx, m.JobID); err != nil {
+		return Receipt{}, err
+	}
+	return Receipt{
+		Worker: name, Outcome: api.WorkerInstructOutcomeQueued, State: workerstate.Working,
+		Round: m.RoundOrdinal, JobID: m.JobID, AgentType: m.AgentType, InstructionSeq: m.Seq,
+	}, nil
 }
 
 // replay returns what an instruction already did under this operation
@@ -264,41 +278,23 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if err := json.Unmarshal(raw, &start); err != nil {
 			return Receipt{}, false, err
 		}
-		receipt := Receipt{Worker: name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: start.JobID, AgentType: snap.Worker.AgentType, InstructionSeq: start.InstructionSeq}
+		if start.WorkerID != snap.Worker.ID {
+			return Receipt{}, false, workerrecords.ErrOperationConflict
+		}
 		if err := s.Held.ReleaseAdmitted(ctx, start.JobID); err != nil {
 			return Receipt{}, false, err
 		}
-		if akind, araw, aok, err := s.Reader.Records.Operation(ctx, actor, op.ID+":account"); err != nil {
-			return Receipt{}, false, err
-		} else if aok && akind == "account_result" {
-			var d workerrecords.Disposition
-			if err := json.Unmarshal(araw, &d); err != nil {
-				return Receipt{}, false, err
-			}
-			receipt.Accounted = d.ResultID
-			for _, r := range snap.Rounds {
-				if r.ResultID == d.ResultID {
-					s.accounted(actor.SessionID, r.JobID)
-					break
-				}
-			}
-		}
-		return receipt, true, nil
+		return s.startedReceipt(actor.SessionID, snap, start), true, nil
 	case "append_message":
 		var m workerrecords.MessageReceipt
 		if err := json.Unmarshal(raw, &m); err != nil {
 			return Receipt{}, false, err
 		}
-		receipt := Receipt{Worker: name, Outcome: api.WorkerInstructOutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal, AgentType: snap.Worker.AgentType, InstructionSeq: m.Seq}
-		for _, r := range snap.Rounds {
-			if r.Ordinal == m.RoundOrdinal {
-				receipt.JobID = r.JobID
-			}
+		if m.WorkerID != snap.Worker.ID {
+			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
-		if err := s.WakeParked(ctx, receipt.JobID); err != nil {
-			return Receipt{}, false, err
-		}
-		return receipt, true, nil
+		receipt, err := s.queuedReceipt(ctx, name, m)
+		return receipt, true, err
 	}
 	return Receipt{}, false, workerrecords.ErrOperationConflict
 }

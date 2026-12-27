@@ -90,6 +90,43 @@ func TestInstructReplaySignalsAccountedProgress(t *testing.T) {
 	}
 }
 
+func TestReplayingInstructionsKeepsTheRecordedWorkerAndProfile(t *testing.T) {
+	f := newFixture(t)
+	addWorker(t, f, "peer", "peer-child")
+	f.round(t, "job-1", "complete", "")
+	in := workerops.Instruction{Worker: "surveyor", Instructions: "follow up"}
+	start, err := f.instruct(t, "start", in, f.enqueue("job-2"))
+	testutil.FailErr(t, "start second round", err)
+	f.jobs["job-2"].Status = api.WorkerStatusRunning
+	queued, err := f.instruct(t, "append", in, f.enqueue("unused"))
+	testutil.FailErr(t, "append instruction", err)
+	if start.ChildSessionID != "child" || start.AgentType != "repo-researcher" || queued.JobID != start.JobID {
+		t.Fatalf("start=%+v queued=%+v", start, queued)
+	}
+	f.settle(t, "job-2", "complete", "")
+	next := in
+	next.AgentType = "implementer"
+	changed, err := f.instruct(t, "change", next, f.enqueue("job-3"))
+	testutil.FailErr(t, "change profile", err)
+	if changed.AgentType != next.AgentType {
+		t.Fatalf("new profile = %+v", changed)
+	}
+	for id, want := range map[string]workerops.Receipt{"start": start, "append": queued} {
+		got, err := f.instruct(t, id, in, f.enqueue("unexpected"))
+		testutil.FailErr(t, "replay after profile change", err)
+		if got != want {
+			t.Fatalf("%s replay=%+v, original=%+v", id, got, want)
+		}
+		releases, wakes := len(f.released), len(f.woken)
+		other := in
+		other.Worker = "peer"
+		_, err = f.instruct(t, id, other, f.enqueue("wrong-worker"))
+		if !errors.Is(err, workerrecords.ErrOperationConflict) || len(f.released) != releases || len(f.woken) != wakes || len(f.enqueued) != 2 {
+			t.Fatalf("%s for peer: %v released=%v woken=%v queued=%d", id, err, f.released, f.woken, len(f.enqueued))
+		}
+	}
+}
+
 func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 	setup := func(t *testing.T) (*fixture, *[]string) {
 		t.Helper()
