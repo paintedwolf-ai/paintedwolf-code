@@ -37,6 +37,21 @@ func EnvelopeHintMessage(ctx context.Context, cfg *HintConfig, resolve NextSteps
 	return renderHintMessage(ctx, code, entry, data, resolve)
 }
 
+// ReasonCause renders the stock policy pack's cause sentence for code and data,
+// returning "" when the code has no reason table or no matching reason.
+func ReasonCause(code string, data map[string]any) string {
+	cfg, err := LoadHintConfigStock()
+	if err != nil || cfg == nil {
+		return ""
+	}
+	entry, ok := cfg.HintCodes[strings.TrimSpace(code)]
+	if !ok || entry.Reasons == nil {
+		return ""
+	}
+	cause, _ := oarcopy.BindWords(entry.Reasons, oarcopy.FactsFromData(data))[oarcopy.ReasonCauseFact].(string)
+	return strings.TrimSpace(cause)
+}
+
 func renderHintMessage(ctx context.Context, code string, entry HintEntry, data map[string]any, resolve NextStepsResolver) string {
 	view := NormalizeRejectCodeView(code, entry)
 	data = withPackWords(entry, view, withHintNextSteps(ctx, code, view, data, resolve))

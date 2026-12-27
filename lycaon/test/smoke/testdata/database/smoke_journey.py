@@ -410,7 +410,10 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             raise
     else:
         raise AssertionError("writable guest")
+    if db.execute("SELECT count(*) FROM sqlite_master WHERE name='forbidden'").fetchone()[0] != 0:
+        raise AssertionError("refused write changed database")
 """, "empty=0", tool="python")
+            require(client.request(databases)["entries"] == [row], "refused write changed draft metadata")
             require(not images(home), "fresh Ask initialized storage")
             session_url = "/v1/sessions/" + session
             client.request(session_url, {"mode": "agent"}, method="PATCH")

@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
-	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -156,6 +156,7 @@ type WorkerRosterSource interface {
 	WorkerTasks(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
 	WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error)
 	WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error)
+	WorkerTouchedPaths(ctx context.Context, jobID string) (paths []layeredfs.QualifiedPath, complete bool, err error)
 	Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 
@@ -200,7 +201,6 @@ type Deps struct {
 	Reviews           ReviewSource
 	Costs             CostSource
 	WorkflowResolver  *workflowcatalog.Resolver
-	WorkflowDrafts    workflowdrafts.Store
 	WorkflowTemplates workflowcomposition.TemplateCatalog
 	WorkflowRuns      WorkflowRunSource
 	Secrets           SecretListSource
@@ -235,7 +235,7 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.Costs = recordrelations.CompleteReader(deps.readCosts)
 		target.CostPricing = recordrelations.CompleteReader(deps.readCostPricing)
 	}
-	if deps.WorkflowResolver != nil || deps.WorkflowDrafts != nil || deps.WorkflowTemplates != nil {
+	if deps.WorkflowResolver != nil || deps.WorkflowTemplates != nil {
 		target.Workflows = deps.readWorkflows
 	}
 	if deps.WorkflowRuns != nil {

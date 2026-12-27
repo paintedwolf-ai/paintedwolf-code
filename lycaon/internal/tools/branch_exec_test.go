@@ -3,6 +3,7 @@ package tools_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -64,12 +65,49 @@ func TestAgentLaunchAuthorityRechecksBranchAndLiveAction(t *testing.T) {
 		{name: "invalid branch", tctx: branch, lease: bind, identity: identity, want: branchErr, refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := tools.AgentLaunchAuthority(tc.tctx, nil, tc.lease(t), tc.identity)(ctx)
+			err := tools.AgentCommandLaunch(tc.tctx, "terminal_open", nil, tc.lease(t), tc.identity).CurrentAuthority(ctx)
 			if tc.want != nil && !errors.Is(err, tc.want) {
 				t.Fatalf("authority error = %v, want %v", err, tc.want)
 			}
 			if (err != nil) != tc.refused {
 				t.Fatalf("authority error = %v, refused want %v", err, tc.refused)
+			}
+		})
+	}
+}
+
+type launchObserver struct {
+	tools.WorkerWriteCoordinator
+	job string
+}
+
+func (o *launchObserver) BeginWorkerEffect(job string) func(bool) {
+	o.job = job
+	return nil
+}
+
+func TestWorkerProgramObservesOnlyWritableLaunches(t *testing.T) {
+	branch := t.TempDir()
+	own := confine.WorkspaceRoots{OwnRootsOnly: true}
+	for _, tc := range []struct {
+		name string
+		box  *confine.Confinement
+		want string
+	}{
+		{"unconfined", nil, "job"},
+		{"host", &confine.Confinement{HostExecution: true}, "job"},
+		{"worker", &confine.Confinement{Workspaces: own, Roots: []string{branch}}, "job"},
+		{"nested", &confine.Confinement{Workspaces: own, Roots: []string{filepath.Join(branch, "sub")}}, "job"},
+		{"file", &confine.Confinement{Workspaces: own, GrantedPaths: confine.GrantedPathSet{WriteFiles: []string{filepath.Join(branch, "new")}}}, "job"},
+		{"unrelated", &confine.Confinement{Workspaces: own, Roots: []string{t.TempDir()}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			observer := &launchObserver{}
+			worker := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job"}, Source: tools.InvocationSource{WorkerBranchRoot: branch, WorkerCoord: observer}}
+			launch := tools.AgentCommandLaunch(worker, "terminal_open", tc.box, nil, confine.EgressCommand{})
+			launch.BeginWriteAccess(launch.Confinement)
+			if observer.job != tc.want {
+				t.Fatalf("observed job %q, want %q", observer.job, tc.want)
 			}
 		})
 	}

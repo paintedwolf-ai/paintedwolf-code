@@ -2,7 +2,6 @@ package coordinationrecords
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strings"
 
@@ -130,71 +129,6 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	return out, nil
 }
 
-// readWorkerRounds reads round messages without accounting for any pending result.
-func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerRoundsRow, error) {
-	workerID := strings.TrimSpace(d.WorkerID)
-	if d.IsWorker && workerID == "" {
-		return nil, nil
-	}
-	sessionID := d.effectiveRootSession()
-	recs, err := d.Workers.WorkerRecords(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	filterID, _ := req.Equal["worker_id"].(string)
-	var out []recordrelations.WorkerRoundsRow
-	for _, w := range recs {
-		if filterID != "" && w.ID != filterID {
-			continue
-		}
-		if d.IsWorker && w.ID != workerID {
-			continue
-		}
-		rounds, msgs, err := d.Workers.WorkerRounds(ctx, w.ID)
-		if err != nil {
-			return nil, err
-		}
-		roundByOrd := make(map[int64]workerrecords.Round, len(rounds))
-		for _, r := range rounds {
-			roundByOrd[r.Ordinal] = r
-		}
-		for _, m := range msgs {
-			r := roundByOrd[m.RoundOrdinal]
-			var replyTo *string
-			if m.ReplyToSeq > 0 {
-				replyTo = strPtr(fmt.Sprintf("[%d]", m.ReplyToSeq))
-			}
-			out = append(out, recordrelations.WorkerRoundsRow{
-				WorkerId:     w.ID,
-				Round:        m.RoundOrdinal,
-				Seq:          m.Seq,
-				AgentType:    strPtr(w.AgentType),
-				ScopeMode:    strPtr(w.ScopeMode),
-				FromActor:    string(m.SenderRole),
-				Text:         strPtr(m.Body),
-				Settled:      boolInt64(r.SettledAt != ""),
-				Changed:      boolInt64(r.CheckpointID != ""),
-				OverlayId:    strPtr(r.ResultID),
-				NeedsReply:   boolInt64(m.NeedsReply),
-				ReplyTo:      replyTo,
-				ResultHandle: strPtr(r.ResultID),
-				CreatedAt:    m.CreatedAt,
-				RowUntrusted: m.Body != "",
-			})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].WorkerId != out[j].WorkerId {
-			return out[i].WorkerId < out[j].WorkerId
-		}
-		if out[i].Round != out[j].Round {
-			return out[i].Round < out[j].Round
-		}
-		return out[i].Seq < out[j].Seq
-	})
-	return out, nil
-}
-
 func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerReportsRow, error) {
 	workerID := strings.TrimSpace(d.WorkerID)
 	if d.IsWorker && workerID == "" {
@@ -268,24 +202,29 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 	if err != nil {
 		return nil, nil, err
 	}
-	boardWorkers, err := d.Workers.BoardWorkers(ctx, d.effectiveRootSession())
-	if err != nil {
-		return nil, nil, err
-	}
-	readPathsByJob := make(map[string][]string, len(boardWorkers))
-	for _, bw := range boardWorkers {
-		if bw.LatestJobID != "" && len(bw.ReadPaths) > 0 {
-			readPathsByJob[bw.LatestJobID] = bw.ReadPaths
-		}
-	}
 	filterTaskID, _ := req.Equal["task_id"].(string)
 	type key struct{ taskID, rootID, path, kind string }
 	seen := map[key]bool{}
 	var out []recordrelations.WorkerPathsRow
+	var gaps []recordrelations.Incomplete
 	hidden := false
+	addRow := func(taskID, rootID, rel, kind string) {
+		k := key{taskID, rootID, rel, kind}
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, recordrelations.WorkerPathsRow{
+			TaskId:       taskID,
+			RootId:       strPtr(rootID),
+			Path:         rel,
+			Kind:         kind,
+			RowUntrusted: true,
+		})
+	}
 	add := func(taskID, taskRootID, kind string, paths []string) {
 		for _, raw := range paths {
-			if raw = strings.TrimSpace(raw); raw == "" {
+			if raw == "" {
 				continue
 			}
 			rootID, rel := projectroot.BindWorkerPath(d.Roots, taskRootID, raw)
@@ -297,18 +236,7 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			if rel == "" {
 				rel = raw
 			}
-			k := key{taskID, rootID, rel, kind}
-			if seen[k] {
-				continue
-			}
-			seen[k] = true
-			out = append(out, recordrelations.WorkerPathsRow{
-				TaskId:       taskID,
-				RootId:       strPtr(rootID),
-				Path:         rel,
-				Kind:         kind,
-				RowUntrusted: true,
-			})
+			addRow(taskID, rootID, rel, kind)
 		}
 	}
 	for _, task := range tasks {
@@ -323,8 +251,25 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			add(task.ID, rootID, "scope", task.Scope.Paths)
 		}
 		add(task.ID, rootID, "file", task.Files)
-		add(task.ID, rootID, "read", readPathsByJob[task.ID])
-		add(task.ID, rootID, "touched", task.TouchedPaths)
+		touchedPaths, complete, err := d.Workers.WorkerTouchedPaths(ctx, task.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !complete {
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonNotRetained,
+				Subject: task.ID,
+				Count:   1,
+			})
+		}
+		for _, path := range touchedPaths {
+			_, attached := projectroot.RootRefByID(d.Roots, path.RootID)
+			if path.RootID == "" || len(d.Roots) != 0 && !attached || d.VisibleRoots != nil && !d.VisibleRoots[path.RootID] {
+				hidden = true
+				continue
+			}
+			addRow(task.ID, path.RootID, path.Rel, "touched")
+		}
 		if task.Result != nil && task.Result.CompletionReport != nil {
 			add(task.ID, rootID, "reported", task.Result.CompletionReport.FilesModified)
 		}
@@ -347,7 +292,10 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 		}
 		return out[i].Kind < out[j].Kind
 	})
-	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
+	if hidden {
+		gaps = append(gaps, d.gap(recordrelations.ReasonWithheld, true)...)
+	}
+	return out, gaps, nil
 }
 
 func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Request) ([]recordrelations.PathReservationsRow, []recordrelations.Incomplete, error) {

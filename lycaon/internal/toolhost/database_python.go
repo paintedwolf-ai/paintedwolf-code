@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -107,10 +108,13 @@ func databaseMemory() (projectpaths.DatabaseBudget, error) {
 }
 
 // databaseGuestRefusal is what a guest exception carries: the database stop's
-// code, and as text that code with the reason where its policy explains one.
+// code, and the same policy cause sentence the shell shows for that reason.
 func databaseGuestRefusal(err error) (code, text string) {
 	stop := projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{})
 	code = stop.Code.String()
+	if cause := guidance.ReasonCause(code, stop.Data); cause != "" {
+		return code, cause
+	}
 	if reason, ok := stop.Data["database_reason"].(string); ok {
 		return code, code + ": " + reason
 	}

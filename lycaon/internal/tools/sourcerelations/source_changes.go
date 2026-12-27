@@ -33,13 +33,13 @@ type SourceChangesSnapshot struct {
 }
 
 func (b *rootBinder) readSourceChanges(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
-	before := b.settle(ctx)
-	snap, err := b.readSourceChangesSnapshot(ctx, req)
-	if err != nil {
-		return nil, nil, err
-	}
-	_, gaps := b.windowGaps(before)
-	return snap.Rows, append(gaps, snap.Gaps...), nil
+	return readWithWindowGaps(ctx, b, func() ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
+		snap, err := b.readSourceChangesSnapshot(ctx, req)
+		if err != nil {
+			return nil, nil, err
+		}
+		return snap.Rows, snap.Gaps, nil
+	}, nil)
 }
 
 func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordrelations.Request) (SourceChangesSnapshot, error) {

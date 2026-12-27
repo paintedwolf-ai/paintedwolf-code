@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -27,6 +29,7 @@ type appWorkerRosterSource struct {
 	namedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
 	tasks        *worker.TaskReads
 	records      *workerrecords.Store
+	touches      *workerworkspace.TouchLedger
 	reservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 
@@ -42,10 +45,12 @@ func (r recordReaders) newWorkerRosterSource(projectID, rootSession string) coor
 		records = r.workers.Records
 	}
 	var reservations func(context.Context, string) ([]api.BoardReservationEntry, error)
+	var touches *workerworkspace.TouchLedger
 	if r.sessions != nil && r.sessions.Manager != nil && r.sessions.Manager.Workers != nil && r.sessions.Manager.Workers.Workspaces != nil {
 		reservations = r.sessions.Manager.Workers.Workspaces.Reservations
+		touches = r.sessions.Manager.Workers.Workspaces.Touches
 	}
-	if named == nil && tasks == nil && records == nil && reservations == nil {
+	if named == nil && tasks == nil && records == nil && reservations == nil && touches == nil {
 		return nil
 	}
 	return appWorkerRosterSource{
@@ -54,6 +59,7 @@ func (r recordReaders) newWorkerRosterSource(projectID, rootSession string) coor
 		namedWorkers: named,
 		tasks:        tasks,
 		records:      records,
+		touches:      touches,
 		reservations: reservations,
 	}
 }
@@ -89,21 +95,15 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 		return nil, nil, nil
 	}
 	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
-	rounds, err := s.records.Rounds(ctx, actor, workerID)
-	if err != nil {
-		return nil, nil, err
+	return s.records.RoundHistory(ctx, actor, workerID)
+}
+
+func (s appWorkerRosterSource) WorkerTouchedPaths(_ context.Context, jobID string) ([]layeredfs.QualifiedPath, bool, error) {
+	if s.touches == nil || strings.TrimSpace(jobID) == "" {
+		return nil, false, nil
 	}
-	var msgs []workerrecords.Message
-	for before := int64(0); ; before = msgs[len(msgs)-1].Seq {
-		page, err := s.records.History(ctx, actor, workerID, before, workerrecords.MaxPageMessages)
-		if err != nil {
-			return nil, nil, err
-		}
-		msgs = append(msgs, page...)
-		if len(page) < workerrecords.MaxPageMessages {
-			return rounds, msgs, nil
-		}
-	}
+	paths, complete := s.touches.Lookup(jobID)
+	return paths, complete, nil
 }
 
 func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
@@ -122,7 +122,7 @@ type appOverlaySource struct {
 	isWorker       bool
 	workerID       string
 	childSessionID string
-	mergePlan      func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
+	mergePlan      func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
 	tasks          *worker.TaskReads
 	records        *workerrecords.Store
 	checkpoints    checkpointManifestLoader
@@ -160,8 +160,15 @@ func (r recordReaders) newOverlaySource(tctx tools.ToolContext, top recordrelati
 // or manifest returns a typed OverlayDataUnavailableError.
 func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([]coordinationrecords.OverlayPathEntry, error) {
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || s.mergePlan == nil || s.tasks == nil || s.records == nil {
+	if sessionID == "" {
 		return nil, nil
+	}
+	if s.tasks == nil || s.records == nil {
+		return nil, &coordinationrecords.OverlayDataUnavailableError{
+			OverlayID: sessionID,
+			Stage:     "merge_plan",
+			Cause:     errors.New("overlay task or record source unavailable"),
+		}
 	}
 	if s.isWorker && s.workerID == "" {
 		return nil, nil
@@ -170,7 +177,21 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 	if err != nil {
 		return nil, err
 	}
-	plan := s.mergePlan(ctx, sessionID, tasks)
+	if s.mergePlan == nil {
+		return nil, &coordinationrecords.OverlayDataUnavailableError{
+			OverlayID: sessionID,
+			Stage:     "merge_plan",
+			Cause:     errors.New("session merge plan source unavailable"),
+		}
+	}
+	plan, err := s.mergePlan(ctx, sessionID, tasks)
+	if err != nil {
+		return nil, &coordinationrecords.OverlayDataUnavailableError{
+			OverlayID: sessionID,
+			Stage:     "merge_plan",
+			Cause:     err,
+		}
+	}
 	if plan == nil || len(plan.Entries) == 0 {
 		return nil, nil
 	}

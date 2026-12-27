@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
-	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 // Position is one statement of the submitted script. Text is a bounded excerpt
@@ -23,8 +22,8 @@ type Position struct {
 // starts without it.
 type ConnectionState struct {
 	Attachments, TempTables, Parameters bool
-	// TempRows means that a temporary table holds rows taken from saved data
-	// or from Functions. The script cannot make those again.
+	// TempRows means that a temporary table holds rows taken from any
+	// non-temporary table or from Functions. The script cannot make those again.
 	TempRows bool
 	// Functions holds the results that a new connection does not give.
 	Functions []FunctionResult
@@ -87,10 +86,10 @@ func (s *session) begin(ctx context.Context, line int, text string) {
 // connected is what the script has left on its connection so far.
 type connected struct {
 	tempDefined bool
-	// tempFilled names temporary tables that hold rows taken from saved data
-	// or from the connection, so running their statement again gives other
-	// rows. Replaced, never mutated in place, so transactions and savepoints
-	// can snapshot it.
+	// tempFilled names temporary tables that hold rows taken from any
+	// non-temporary table or from the connection, so running their statement
+	// again gives other rows. Replaced, never mutated in place, so transactions
+	// and savepoints can snapshot it.
 	tempFilled     map[string]bool
 	changes, rowID int64
 }
@@ -124,14 +123,8 @@ func (c *connected) noteTemp(ctx context.Context, store *workspaceStore, p *admi
 				}
 				continue
 			}
-			switch store.policy.Object(o.DB, o.Name).Kind {
-			case schema.Graph, schema.Record, schema.Intent:
-			default:
-				filled = true
-			}
-			if filled {
-				break
-			}
+			filled = true
+			break
 		}
 	}
 	var next map[string]bool
