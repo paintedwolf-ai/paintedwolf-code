@@ -49,23 +49,26 @@ func TestSettledChecksRequireReadableRecordsAndComparableChecks(t *testing.T) {
 		surveys++
 		return "revision", "digest"
 	})
-	unavailable := func(step string) {
+	unavailable := func(step string, wantErr bool) {
 		t.Helper()
-		source, ids := m.SettledWorkerChecks(t.Context(), task)
+		source, ids, err := m.SettledWorkerChecks(t.Context(), task)
+		if (err != nil) != wantErr {
+			t.Fatalf("%s: read error = %v, want error %t", step, err, wantErr)
+		}
 		if surveys != 0 || len(ids) != 0 || source.Revision != "" || source.RootDigest != "" {
 			t.Fatalf("%s surveyed %d times, returned %+v and %v", step, surveys, source, ids)
 		}
 	}
-	unavailable("ordinary command")
+	unavailable("ordinary command", false)
 	result.ToolArgs = map[string]any{"verification": true}
 	reads.jobErr = errors.New("job transcript offline")
-	unavailable("transcript error")
+	unavailable("transcript error", true)
 	reads.jobErr = nil
 	reads.parentErr = errors.New("unavailable parent")
 	if _, err := m.WorkerSourceRuns(t.Context(), task.ChildSessionID); !errors.Is(err, reads.parentErr) {
 		t.Fatalf("ancestry error lost: %v", err)
 	}
-	unavailable("ancestry error")
+	unavailable("ancestry error", true)
 	child, err := reads.Get(t.Context(), task.ChildSessionID)
 	testutil.FailErr(t, "load child", err)
 	m.RecordSourceRunEvidence(t.Context(), child.ID, child, ProducerVerify, tools.SourceRunCapture{
@@ -78,9 +81,10 @@ func TestSettledChecksRequireReadableRecordsAndComparableChecks(t *testing.T) {
 	}
 	reads.parentErr = nil
 	invocation.SourceRevision = ""
-	unavailable("missing revision")
+	unavailable("missing revision", false)
 	invocation.SourceRevision = "revision"
-	source, ids := m.SettledWorkerChecks(t.Context(), task)
+	source, ids, err := m.SettledWorkerChecks(t.Context(), task)
+	testutil.FailErr(t, "settle failed check", err)
 	if surveys != 1 || len(ids) != 1 || ids[0] != invocation.ID || source.Revision != "revision" || source.RootDigest != "digest" {
 		t.Fatalf("failed check surveyed %d times, returned %+v and %v", surveys, source, ids)
 	}
@@ -92,5 +96,5 @@ func TestSettledChecksRequireReadableRecordsAndComparableChecks(t *testing.T) {
 		},
 	}))
 	surveys = 0
-	unavailable("invalid job must not fall back to a matching launch")
+	unavailable("invalid job must not fall back to a matching launch", true)
 }

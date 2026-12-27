@@ -337,7 +337,8 @@ func (r *Runtime) SessionVerdictCatalog(ctx context.Context, sessionID string) m
 func (r *Runtime) roundCriteriaOutcomes(ctx context.Context, task *wire.WorkerTask, projectDir string, jobComplete bool, summary string, changes worker.RoundChanges, report *wire.WorkerChangeReport) string {
 	outcomes, err := r.Plan.EvaluateRoundDelivery(ctx, workerplan.DeliveryInput{
 		Job: task, ProjectDir: projectDir, JobComplete: jobComplete,
-		Summary: summary, ModifiedPaths: changes.Paths, SurveyError: changes.Err, ChangeReport: report,
+		Summary: summary, ModifiedPaths: changes.Paths, SurveyError: changes.Err,
+		CheckError: changes.CheckErr, ChangeReport: report,
 	})
 	if err != nil {
 		slog.WarnContext(ctx, "evaluate round criteria", "job_id", task.ID, "err", err)
