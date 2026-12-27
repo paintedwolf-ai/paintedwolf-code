@@ -84,12 +84,15 @@ func TestPlanApprovalAdvancesWhenReady(t *testing.T) {
 	}
 
 	wakeCount := 0
-	mgr.Approvals.OnHumanApprovalAdvanced = func(_ context.Context, advanced *api.WorkflowRun) {
-		sessionID := advanced.SessionID
-		if sessionID != run.SessionID {
-			t.Fatalf("approval hook session=%q", sessionID)
+	mgr.Children.EnsurePhaseWork = func(_ context.Context, active *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error) {
+		if active.SessionID != run.SessionID {
+			t.Fatalf("wake hook session=%q", active.SessionID)
 		}
-		wakeCount++
+		if req.NudgeCoordinator {
+			wakeCount++
+			return WakeOutcomeWoken, nil
+		}
+		return WakeOutcomeHeld, nil
 	}
 	reviewed, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
 	testutil.FailErr(t, "Get reviewed blueprint", err)
@@ -182,10 +185,8 @@ func TestOptionsTerminalApprovalDoesNotWakeAmbientImplementation(t *testing.T) {
 			t.Fatalf("unexpected completion: %+v", completed)
 		}
 	}
-	humanWakeCount := 0
 	phaseWakeCount := 0
 	phaseEnterCount := 0
-	mgr.Approvals.OnHumanApprovalAdvanced = func(context.Context, *api.WorkflowRun) { humanWakeCount++ }
 	mgr.Publication.OnPhaseAutoAdvanced = func(context.Context, string, string, string, string) { phaseWakeCount++ }
 	mgr.Phases.PhaseEnterHook = func(context.Context, *workflowphases.RunContext, workflowdef.PhaseDef) error {
 		phaseEnterCount++
@@ -204,7 +205,7 @@ func TestOptionsTerminalApprovalDoesNotWakeAmbientImplementation(t *testing.T) {
 	if completedCount != 1 {
 		t.Fatalf("replayed approval repeated completion notification: %d", completedCount)
 	}
-	if humanWakeCount != 0 || phaseWakeCount != 0 || phaseEnterCount != 0 {
-		t.Fatalf("terminal approval callbacks: human=%d phase=%d enter=%d", humanWakeCount, phaseWakeCount, phaseEnterCount)
+	if phaseWakeCount != 0 || phaseEnterCount != 0 {
+		t.Fatalf("terminal approval callbacks: phase=%d enter=%d", phaseWakeCount, phaseEnterCount)
 	}
 }

@@ -656,14 +656,15 @@ func TestReconcileRunFailingWorkStartHoldsRunAndRecoversWithSingleNudge(t *testi
 	var failWork atomic.Bool
 	failWork.Store(true)
 	nudges := 0
-	f.mgr.Children.EnsurePhaseWork = func(_ context.Context, _ *api.WorkflowRun, nudge bool) error {
+	f.mgr.Children.EnsurePhaseWork = func(_ context.Context, _ *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error) {
 		if failWork.Swap(false) {
-			return errors.New("transient topology read failure")
+			return WakeOutcomeError, errors.New("transient topology read failure")
 		}
-		if nudge {
+		if req.NudgeCoordinator {
 			nudges++
+			return WakeOutcomeWoken, nil
 		}
-		return nil
+		return WakeOutcomeHeld, nil
 	}
 
 	testutil.FailErr(t, "RecoverOpenRuns holds run on work-start failure", f.mgr.Children.RecoverOpenRuns(ctx))

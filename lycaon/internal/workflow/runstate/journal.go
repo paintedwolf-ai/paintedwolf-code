@@ -34,6 +34,13 @@ type Journal struct {
 	Commands    CommandReceipts
 	Vars        ScaffoldReader
 	Directories ProjectDirectories
+	Reconcile   func(context.Context, string) (*api.WorkflowRun, error)
+}
+
+// CancelCommandPayload is the shared receipt payload for single-run and tree cancellations.
+type CancelCommandPayload struct {
+	Reason   string `json:"reason"`
+	Boundary bool   `json:"boundary"`
 }
 
 // Phase advancement uses separate receipts for advances and consumed markers.
@@ -130,6 +137,35 @@ func (m *Journal) Replay(ctx context.Context, runID, kind string, payload any) (
 		return nil, false, nil
 	}
 	return m.Commands.ReplayCommand(ctx, runID, expected, kind, digest)
+}
+
+// ReplayAndReconcile recognizes a repeated command receipt, releases unlock if
+// provided, runs Reconcile so any failed post-commit work catches up, and
+// returns the post-reconcile run state.
+func (m *Journal) ReplayAndReconcile(
+	ctx context.Context,
+	runID, kind string,
+	payload any,
+	unlock func(),
+) (*api.WorkflowRun, bool, error) {
+	replayed, ok, err := m.Replay(ctx, runID, kind, payload)
+	if err != nil || !ok {
+		return replayed, ok, err
+	}
+	if unlock != nil {
+		unlock()
+	}
+	if m.Reconcile == nil || replayed == nil {
+		return replayed, true, nil
+	}
+	reconciled, recErr := m.Reconcile(ctx, replayed.ID)
+	if recErr != nil {
+		return replayed, true, recErr
+	}
+	if reconciled != nil {
+		return reconciled, true, nil
+	}
+	return replayed, true, nil
 }
 
 func (m *Journal) ReplayOperation(ctx context.Context, operationID, kind string, payload any) (*api.WorkflowRun, bool, error) {

@@ -121,6 +121,9 @@ func (l *Nudges) nudgeNow(ctx context.Context, sessionID string, pending pending
 	defer finish()
 	q := l.sessionPendingQueue(sessionID)
 	ticket := l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, string(wake))
+	if p := pending.env.PhaseEntryPrompt; p != nil {
+		ticket.SetPhaseEntryPrompt(p.RunID, p.PhaseID, p.Revision)
+	}
 	pending.queue, pending.ticket = q, ticket
 	pending.seq, pending.raisedAt = seq, l.Waits.nowUTC()
 	if wake == anchor.PhaseAdvanced {

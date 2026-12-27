@@ -25,9 +25,9 @@ type Approvals struct {
 	Sessions                SessionReader
 	Getter                  workflowblueprintfiles.Getter
 	Registry                *conditions.ConditionRegistry
-	Phases                  *workflowphases.Service
-	Settlement              workflowphases.PhaseSettlement
-	OnHumanApprovalAdvanced HumanApprovalAdvancedHook
+	Phases            *workflowphases.Service
+	Settlement        workflowphases.PhaseSettlement
+	CancelSessionTurn func(sessionID string)
 }
 
 // ApprovePlan binds approval to the reviewed bytes and revision.
@@ -59,6 +59,15 @@ func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, p
 	}
 	if matched {
 		actionoutcome.MarkReplay(ctx)
+		if m.Settlement != nil {
+			reconciled, recErr := m.Settlement.ReconcileRun(ctx, target.ID)
+			if recErr != nil {
+				return target, recErr
+			}
+			if reconciled != nil {
+				return reconciled, nil
+			}
+		}
 		return target, nil
 	}
 	active, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, blueprintPath)
@@ -71,17 +80,8 @@ func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, p
 	if expectedRevision < 1 || active.Revision != expectedRevision {
 		return nil, fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, active.ID, expectedRevision, active.Revision)
 	}
-	previousPhase, previousStatus := active.CurrentPhase, active.Status
 	ctx = runstate.WithApprovalChannel(runstate.WithExpectedRevision(ctx, expectedRevision), runstate.ApprovalChannelAPI)
-	run, err := m.SyncHumanApproval(ctx, active.ID, projectDir, expectedDigest)
-	if err != nil || run == nil {
-		return run, err
-	}
-	if m.OnHumanApprovalAdvanced != nil && !run.Status.IsTerminal() &&
-		(previousPhase != run.CurrentPhase || previousStatus != run.Status) {
-		m.OnHumanApprovalAdvanced(ctx, run)
-	}
-	return run, nil
+	return m.SyncHumanApproval(ctx, active.ID, projectDir, expectedDigest)
 }
 
 func (m *Approvals) SyncHumanApproval(ctx context.Context, runID, projectDir, expectedDigest string) (*api.WorkflowRun, error) {
@@ -165,6 +165,9 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir, 
 	}
 	unlockVars()
 	varsUnlocked = true
+	if m.CancelSessionTurn != nil {
+		m.CancelSessionTurn(run.SessionID)
+	}
 	if m.Settlement != nil {
 		return m.Settlement.ReconcileRun(ctx, runID)
 	}
@@ -257,6 +260,3 @@ func (m *Approvals) AutoApproveOnPhase(ctx context.Context, run *api.WorkflowRun
 	}
 	return recordApprovalInVars(vars, workflowdef.HashBlueprintContent(approval.Content)), nil
 }
-
-// HumanApprovalAdvancedHook reports executable work after an approval transition.
-type HumanApprovalAdvancedHook func(ctx context.Context, run *api.WorkflowRun)

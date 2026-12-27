@@ -865,8 +865,11 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 
 	// Simulate restart: RecoverOpenRuns replays the recorded hunt
 	// stages, advances to triage, and completes through to expand.
-	wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ bool) error {
-		return f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r)
+	wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if err := f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r); err != nil {
+			return workflow.WakeOutcomeError, err
+		}
+		return workflow.WakeOutcomeHeld, nil
 	}
 	testutil.FailErr(t, "RecoverOpenRuns after retry exhaustion", wfMgr.Children.RecoverOpenRuns(ctx))
 	testutil.WaitFor(t, "restarted run advances through triage to expand", func() bool {

@@ -30,7 +30,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 		TransitionID string `json:"transition_id"`
 		Actor        string `json:"actor"`
 	}{TransitionID: transitionID, Actor: actor}
-	if replayed, ok, err := m.Journal.Replay(ctx, runID, "fire_transition", payload); err != nil || ok {
+	if replayed, ok, err := m.Journal.ReplayAndReconcile(ctx, runID, "fire_transition", payload, nil); err != nil || ok {
 		return replayed, err
 	}
 
