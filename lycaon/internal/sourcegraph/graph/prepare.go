@@ -133,7 +133,7 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 		if err := s.checkpoint(ctx, ord); err != nil {
 			return err
 		}
-		if s.packageUncertain && f.Lang == "python" {
+		if f.Lang == "python" && s.packages.uncertain(f) {
 			inputs[ord].reason = "inventory_partial"
 			continue
 		}

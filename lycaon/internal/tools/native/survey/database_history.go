@@ -3,6 +3,9 @@ package survey
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"path"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -12,10 +15,12 @@ import (
 )
 
 type historyView struct {
-	base    DatabaseView
-	tree    *git.LocalTree
-	live    *DatabaseView
-	release func()
+	base           DatabaseView
+	tree           *git.LocalTree
+	live           *DatabaseView
+	release        func()
+	markers        map[string]graph.PackageMarker
+	walkIncomplete bool
 }
 
 func (v *DatabaseView) Base(ctx context.Context) (graph.View, error) {
@@ -106,6 +111,7 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 		return b.base.inventory(ctx)
 	}
 	b.base.files = map[string]databaseCapture{}
+	b.markers = map[string]graph.PackageMarker{}
 	var files []graph.File
 	partial := false
 	allow := func(name string, dir bool) bool {
@@ -122,6 +128,9 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 			partial = true
 			return false
 		}
+		if path.Base(name) == "__init__.py" {
+			b.markers[path.Dir(name)] = graph.PackageMarkerPresent
+		}
 		return true
 	}
 	err := b.tree.Walk(ctx, graph.MaxFiles*4, allow, func(name string, raw []byte) error {
@@ -130,7 +139,8 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 		}
 		text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(graph.MaxFileBytes))
 		if err != nil || len(text) > graph.MaxFileBytes {
-			return graph.ErrLimit
+			partial = true
+			return nil
 		}
 		release, err := v.Memory.ReserveProgramState(ctx, int64(len(text)))
 		if err != nil {
@@ -141,7 +151,42 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 		files = append(files, file)
 		return nil
 	})
+	if errors.Is(err, git.ErrBlobTooLarge) {
+		partial = true
+		err = nil
+	}
+	b.walkIncomplete = err != nil
 	return b.base.remember(ctx, files, partial || err != nil)
+}
+
+// PythonPackageMarker reports __init__.py presence from the pinned commit tree
+// using the same visibility and observation rules as DatabaseView.
+func (b *historyView) PythonPackageMarker(ctx context.Context, dir string) (graph.PackageMarker, error) {
+	if err := b.Validate(ctx); err != nil {
+		return graph.PackageMarkerUnknown, err
+	}
+	if !fs.ValidPath(dir) || dir == "." || strings.ContainsAny(dir, "\\\x00") {
+		return graph.PackageMarkerUnknown, graph.ErrRevoked
+	}
+	if b.base.files == nil {
+		if _, err := b.Files(ctx); err != nil && !errors.Is(err, graph.ErrInventoryPartial) {
+			return graph.PackageMarkerUnknown, err
+		}
+	}
+	marker := dir + "/__init__.py"
+	if b.live.Scope.Filter != nil && !b.live.Scope.Filter(marker, false) {
+		return graph.PackageMarkerUnknown, nil
+	}
+	if b.live.Boundary.AssertReadScope(ctx, b.live.Root.Path, marker, b.live.Tools.ProfileID()) != nil {
+		return graph.PackageMarkerUnknown, nil
+	}
+	if state, ok := b.markers[dir]; ok {
+		return state, nil
+	}
+	if b.walkIncomplete {
+		return graph.PackageMarkerUnknown, nil
+	}
+	return graph.PackageMarkerAbsent, nil
 }
 
 // Path lookup must use the historical inventory, including for new files.

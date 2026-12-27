@@ -82,6 +82,26 @@ type History interface {
 	Base(context.Context) (View, error)
 }
 
+// PackageMarker reports whether a directory contains a Python __init__.py marker.
+type PackageMarker uint8
+
+const (
+	// PackageMarkerUnknown means the directory was not listed or listing failed.
+	PackageMarkerUnknown PackageMarker = iota
+	// PackageMarkerAbsent means the directory was listed and has no __init__.py marker.
+	PackageMarkerAbsent
+	// PackageMarkerPresent means __init__.py was observed in the directory (even if
+	// its content is oversized or unreadable), or drafted as present.
+	PackageMarkerPresent
+)
+
+// PythonPackageView reports Python package marker presence for a directory
+// directly from the view's own listing, without reading marker contents.
+type PythonPackageView interface {
+	View
+	PythonPackageMarker(ctx context.Context, dir string) (PackageMarker, error)
+}
+
 // Parser returns a bounded, owned projection of one live syntax tree. Version
 // changes on configuration or grammar changes, including path routing changes.
 type Parser interface {
