@@ -272,12 +272,14 @@ func TestShownFilesSettleDropsExpiredWindowAndKeepsLiveSibling(t *testing.T) {
 	if len(sf.files) != 0 {
 		t.Fatalf("expired window left files followed: %+v", sf.files)
 	}
-	added, err := sf.set.Arm(filePath)
-	testutil.FailErr(t, "probe watch after expiry", err)
-	if !added {
+	res := sf.set.Follow([]string{filePath})
+	if len(res.Missed) != 0 {
+		t.Fatalf("probe watch after expiry missed: %v", res.Missed)
+	}
+	if len(res.Added) != 1 || res.Added[0] != filePath {
 		t.Fatal("kernel watch on expired window's file was not dropped")
 	}
-	sf.set.Keep()
+	sf.set.Follow(nil)
 	if notified != 0 {
 		t.Fatalf("expired window announced %d changes, want 0", notified)
 	}
@@ -310,12 +312,13 @@ func TestShownFilesSettleDropsExpiredWindowAndKeepsLiveSibling(t *testing.T) {
 	if _, ok := sf.files[filePath]; !ok {
 		t.Fatalf("live sibling lost file watch: %+v", sf.files)
 	}
-	added, err = sf.set.Arm(filePath)
-	testutil.FailErr(t, "probe watch with live sibling", err)
-	if added {
+	res = sf.set.Follow([]string{filePath})
+	if len(res.Missed) != 0 {
+		t.Fatalf("probe watch with live sibling missed: %v", res.Missed)
+	}
+	if len(res.Added) != 0 {
 		t.Fatal("kernel watch was dropped despite live sibling window")
 	}
-	sf.set.Keep()
 	if notified != 1 {
 		t.Fatalf("live sibling notification count = %d, want 1", notified)
 	}
@@ -407,17 +410,19 @@ func TestShownFilesFollowNotifiesSubtreeOnAncestorNoticeAndSkipsUnrelated(t *tes
 		t.Fatalf("parent notice notifications = %+v, want only %+v", notified, deepKey)
 	}
 
-	// Hiding w1 drops ancestor watches for a/ and a/b/ on Keep.
+	// Hiding w1 drops ancestor watches for a/ and a/b/ on Follow.
 	testutil.FailErr(t, "hide deep", views.Replace("pA", "u1", wire.ReplaceProjectViewRequest{ClientID: "w1"}))
 	sf.following.Lock()
 	sf.syncFollowing(t.Context())
 	sf.following.Unlock()
-	addedParent, err := sf.set.Arm(filepath.Join(rootA, "a"))
-	testutil.FailErr(t, "probe a/", err)
-	if !addedParent {
+	dirA := filepath.Join(rootA, "a")
+	res := sf.set.Follow([]string{dirA})
+	if len(res.Missed) != 0 {
+		t.Fatalf("probe a/ missed: %v", res.Missed)
+	}
+	if len(res.Added) != 1 || res.Added[0] != dirA {
 		t.Fatal("ancestor folder watch on a/ was not dropped after hiding deep file")
 	}
-	sf.set.Keep()
 }
 
 func TestAncestorDirsOutsideInOrder(t *testing.T) {

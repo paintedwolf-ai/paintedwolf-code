@@ -135,10 +135,12 @@ func (s *shownFiles) syncFollowing(ctx context.Context) {
 // follow requires s.following. Watches are armed from the outside in — root
 // first, then each folder below it, then the file last — so anything that
 // appears after a failed step is announced by the folder above it, which is
-// already followed. Each file is followed before it is reported, so whoever
-// reads it then has not missed a later change. One kernel watch serves every
-// project root showing the same path; a newly shown root/path address is
-// reported once even when Arm fails (for example, when already deleted), while
+// already followed. Set.Follow releases paths no longer shown before arming new
+// ones, keeping still-shown paths registered without a gap. Each file is
+// followed before it is reported, so whoever reads it then has not missed a
+// later change. One kernel watch serves every project root showing the same
+// path; a newly shown root/path address is reported once even when following
+// fails (for example, when already deleted or at the path limit), while
 // renewals of an address already in prev are not re-reported.
 func (s *shownFiles) follow(ctx context.Context, prev map[string]map[shownFile]struct{}) {
 	if ctx.Err() != nil {
@@ -148,30 +150,35 @@ func (s *shownFiles) follow(ctx context.Context, prev map[string]map[shownFile]s
 	changed := maps.Clone(s.changed)
 	clear(s.changed)
 	s.mu.Unlock()
-	armedDirs := make(map[string]struct{})
+	ordered := make([]string, 0, len(s.files)*2)
 	for path, targets := range s.files {
-		dirHeardByFile := make(map[shownFile]bool, len(targets))
 		for file := range targets {
-			for _, dir := range ancestorDirs(file.root, path) {
-				if _, armed := armedDirs[dir]; !armed {
-					_, _ = s.set.Arm(dir)
-					armedDirs[dir] = struct{}{}
-				}
-				if _, ok := changed[dir]; ok {
-					dirHeardByFile[file] = true
-				}
-			}
+			ordered = append(ordered, ancestorDirs(file.root, path)...)
 		}
-		added, _ := s.set.Arm(path)
+		ordered = append(ordered, path)
+	}
+	res := s.set.Follow(ordered)
+	added := make(map[string]struct{}, len(res.Added))
+	for _, p := range res.Added {
+		added[p] = struct{}{}
+	}
+	for path, targets := range s.files {
+		_, wasAdded := added[path]
 		_, pathHeard := changed[path]
 		prevTargets := prev[path]
 		for file := range targets {
-			if _, wasShown := prevTargets[file]; added || pathHeard || dirHeardByFile[file] || !wasShown {
+			dirHeard := false
+			for _, dir := range ancestorDirs(file.root, path) {
+				if _, ok := changed[dir]; ok {
+					dirHeard = true
+					break
+				}
+			}
+			if _, wasShown := prevTargets[file]; wasAdded || pathHeard || dirHeard || !wasShown {
 				s.notify(ctx, file.root, file.rel)
 			}
 		}
 	}
-	s.set.Keep()
 }
 
 // ancestorDirs returns every folder from root down to filePath's parent,
