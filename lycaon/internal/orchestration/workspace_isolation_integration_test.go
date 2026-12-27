@@ -146,7 +146,7 @@ func checkPackViews(project, rootID string, legs []*api.WorkerTask) error {
 		}
 		seed, err := os.ReadFile(filepath.Join(views[i], "seed.txt"))
 		if err != nil || string(seed) != "v1" {
-			return fmt.Errorf("leg %s read seed %q: %v", leg.ID, seed, err)
+			return fmt.Errorf("leg %s read seed %q: %w", leg.ID, seed, err)
 		}
 	}
 	views = append(views, project)
@@ -160,7 +160,7 @@ func checkPackViews(project, rootID string, legs []*api.WorkerTask) error {
 				continue
 			}
 			if _, err := os.Lstat(filepath.Join(other, "private.txt")); !os.IsNotExist(err) {
-				return fmt.Errorf("leg %s marker not isolated from %q: %v", leg.ID, other, err)
+				return fmt.Errorf("leg %s marker not isolated from %q: %w", leg.ID, other, err)
 			}
 		}
 		if err := os.Remove(marker); err != nil {
