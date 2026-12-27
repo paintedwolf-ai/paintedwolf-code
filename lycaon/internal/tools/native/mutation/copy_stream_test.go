@@ -11,6 +11,18 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
+func TestDirectorySpellingDoesNotOverwriteAnOrdinaryFile(t *testing.T) {
+	for _, command := range []string{"cp", "mv"} {
+		t.Run(command, func(t *testing.T) {
+			h := newHarness(t, map[string]string{"source": "new", "dest": "keep"})
+			r := h.run("", command, "source", "dest/")
+			if r.result.Status == 0 || h.read("dest") != "keep" || h.read("source") != "new" {
+				t.Fatalf("source absent=%v destination=%q result=%+v err=%v", h.absent("source"), h.read("dest"), r.result, r.err)
+			}
+		})
+	}
+}
+
 func TestDirectoryDestinationRetainsItsOwnEntries(t *testing.T) {
 	for _, args := range [][]string{{"cp", "-r"}, {"mv"}} {
 		t.Run(args[0], func(t *testing.T) {
