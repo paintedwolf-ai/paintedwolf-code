@@ -1,4 +1,7 @@
 DELETE FROM source_mutations WHERE rowid IN (
+  -- A started discard keeps its moving record until the copy is reclaimed
+  -- or put back. Cleanup can therefore settle a failed restore whose
+  -- receipt is valid and whose move is gone.
   -- Both keys are global. Keep the history link too so a damaged
   -- recovery key on an unfinished restore cannot release its evidence.
   WITH outstanding_moves AS MATERIALIZED (

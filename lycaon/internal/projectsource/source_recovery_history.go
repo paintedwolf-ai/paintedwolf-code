@@ -93,11 +93,21 @@ func (p *recoveryPass) checkHistory(entries []*sourceHistoryEntry, records []*so
 			continue
 		}
 		trash := row.Plan.NativeTrash
-		if trash == nil || !matchingRecoveryMove(&row.Plan, moves[trash.RecoveryKey]) {
-			p.hold(row.ProjectID, row.ID, errors.New("unmatched unfinished restore"))
-			continue
+		if trash != nil {
+			key := trash.RecoveryKey
+			// See db/retention/source_mutations.sql. Only a confirmed
+			// absence counts here, never a failed decode or a filtered row.
+			if p.absent[key] && validRecoveryReceipt(&row.Plan, key) {
+				continue
+			}
+			if move := moves[key]; matchingRecoveryMove(&row.Plan, move) {
+				if !move.Plan.NativeTrash.PutBack && !move.Plan.NativeTrash.Reclaimed {
+					p.unsettled[key] = true
+				}
+				continue
+			}
 		}
-		p.unsettled[trash.RecoveryKey] = true
+		p.hold(row.ProjectID, row.ID, errors.New("unmatched unfinished restore"))
 	}
 	history := make(map[string]*sourceHistoryEntry)
 	for _, entry := range entries {

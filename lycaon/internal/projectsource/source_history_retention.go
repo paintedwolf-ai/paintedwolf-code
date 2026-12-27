@@ -247,11 +247,16 @@ func (p *recoveryPass) loadMutations(ctx context.Context, database db.Handle) ([
 	}
 	defer func() { _ = rows.Close() }()
 	var records []*sourceMutationRow
+	p.absent = make(map[string]bool)
 	for rows.Next() {
 		var row sourceMutationRow
 		var raw string
-		if err := rows.Scan(&row.ID, &row.ProjectID, &row.Kind, &row.Status, &raw); err != nil {
+		var absent sql.NullString
+		if err := rows.Scan(&row.ID, &row.ProjectID, &row.Kind, &row.Status, &raw, &absent); err != nil {
 			return nil, err
+		}
+		if absent.Valid {
+			p.absent[absent.String] = true
 		}
 		if err := json.Unmarshal([]byte(raw), &row.Plan); err != nil {
 			p.hold(row.ProjectID, row.ID, err)
@@ -343,11 +348,16 @@ func reclaimMemoryRecovery(ctx context.Context, s *SourceMutationService) error 
 
 	s.Journal.stateMu.Lock()
 	var rows []*sourceMutationRow
+	pass := recoveryPass{absent: make(map[string]bool)}
 	for _, row := range s.Journal.memory {
+		if trash := row.Plan.NativeTrash; unsettledRestore(row) && trash != nil {
+			if _, found := s.Journal.memory[trash.RecoveryKey]; !found {
+				pass.absent[trash.RecoveryKey] = true
+			}
+		}
 		rows = append(rows, row)
 	}
 	s.Journal.stateMu.Unlock()
-	var pass recoveryPass
 	pass.checkHistory(entries, rows)
 	liveSlotPaths, err := pass.applyQuota(ctx, s.History, entries)
 	if err != nil {
