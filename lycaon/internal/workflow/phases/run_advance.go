@@ -224,6 +224,7 @@ func (m *Service) finishPhaseEntry(
 		rc := &RunContext{
 			SessionID:       run.SessionID,
 			RunID:           run.ID,
+			Revision:        run.Revision,
 			WorkflowID:      run.WorkflowID,
 			WorkflowVersion: run.WorkflowVersion,
 			Phase:           next,

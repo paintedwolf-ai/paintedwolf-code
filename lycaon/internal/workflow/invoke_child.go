@@ -93,7 +93,7 @@ func (g *runRevisionGate) claim(runID string, rev int64) bool {
 	if g.rev == nil {
 		g.rev = make(map[string]int64)
 	}
-	if prev, ok := g.rev[runID]; ok && prev == rev {
+	if prev, ok := g.rev[runID]; ok && rev <= prev {
 		return false
 	}
 	g.rev[runID] = rev
@@ -104,7 +104,7 @@ func (g *runRevisionGate) unclaim(runID string, rev int64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.rev != nil && g.rev[runID] == rev {
-		delete(g.rev, runID)
+		g.rev[runID] = rev - 1
 	}
 }
 

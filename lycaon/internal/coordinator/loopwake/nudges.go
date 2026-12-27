@@ -75,11 +75,13 @@ func (l *Nudges) ResumeWorkflow(ctx context.Context, sessionID string, inform an
 	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{wake: anchor.PhaseAdvanced, inform: inform}, true)
 }
 
-// WakeWorkflowPhase wakes the coordinator for a newly entered workflow phase
-// with its typed phase-entry envelope and workflow-release semantics.
-func (l *Nudges) WakeWorkflowPhase(ctx context.Context, sessionID string, env anchor.Envelope, afterApprovalCancel bool) {
+// WakeWorkflowPhase wakes the coordinator for a workflow phase at the claimed
+// run revision with its typed envelope and workflow-release semantics.
+func (l *Nudges) WakeWorkflowPhase(ctx context.Context, sessionID, runID string, revision int64, env anchor.Envelope, afterApprovalCancel bool) {
 	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{
 		wake:                anchor.PhaseAdvanced,
+		runID:               strings.TrimSpace(runID),
+		revision:            revision,
 		env:                 env,
 		afterApprovalCancel: afterApprovalCancel,
 	}, true)
@@ -138,10 +140,12 @@ func (l *Nudges) nudgeNow(ctx context.Context, sessionID string, pending pending
 	pending.workflowRelease = workflowRelease
 	pending.seq, pending.raisedAt = seq, l.Waits.nowUTC()
 	if wake == anchor.PhaseAdvanced {
-		if run, _, ok := l.Facts.activeRunAndVars(ctx, sessionID); ok && run != nil {
-			pending.runID, pending.revision = run.ID, run.Revision
+		if pending.runID == "" || pending.revision <= 0 {
+			if run, _, ok := l.Facts.activeRunAndVars(ctx, sessionID); ok && run != nil {
+				pending.runID, pending.revision = run.ID, run.Revision
+			}
 		}
-	} else {
+	} else if pending.runID == "" {
 		pending.runID = l.Facts.activeRunID(ctx, sessionID)
 	}
 	pending.dedupKey = buildWakeDedupKey(sessionID, pending.runID, wake, pending.legID, pending.completingJobID, pending.leaseID, pending.env)
