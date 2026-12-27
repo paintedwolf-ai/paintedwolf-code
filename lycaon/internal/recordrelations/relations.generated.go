@@ -117,7 +117,7 @@ var compiled = []Relation{
 	{Name: WorkerPaths, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"task_id", "root_id", "path", "kind"}, Arguments: nil},
 	{Name: WorkerReports, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "failure", "error"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"task_id", "leg_status", "declared_leg_status", "report_evaluated", "hint_code", "brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "grounding", "policy_feedback", "workspace_dirty", "mutation_tools", "survey_tools", "receipt_count", "failure", "error"}, Arguments: nil},
 	{Name: WorkerRounds, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"text"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"worker_id", "round", "seq", "agent_type", "scope_mode", "from_actor", "text", "settled", "changed", "overlay_id", "needs_reply", "reply_to", "result_handle", "created_at"}, Arguments: nil},
-	{Name: Workers, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"about", "parked_reason"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"worker_id", "name", "agent_type", "role", "state", "reason", "workspace_state", "about", "parked_reason", "parked_until", "latest_task_id", "child_session_id", "blueprint_path", "unread_messages", "attention_rank", "started_at", "updated_at", "ended_at"}, Arguments: nil},
+	{Name: Workers, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"about", "parked_reason"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"worker_id", "name", "agent_type", "role", "state", "reason", "workspace_state", "about", "parked_reason", "parked_until", "latest_task_id", "child_session_id", "blueprint_path", "unread_messages", "attention_rank", "started_at", "updated_at", "ended_at"}, Arguments: nil},
 	{Name: WorkflowPhases, Database: "records", Kind: "session", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"run_id", "phase_id", "ordinal", "is_current", "terminal", "next_phase", "human_approval", "advances_automatically"}, Arguments: nil},
 	{Name: WorkflowRunDetails, Database: "records", Kind: "session", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"pause_reason", "failure_message"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "workflow_id", "workflow_version", "current_phase", "parent_run_id", "revision", "pause_reason", "attach_policy", "blueprint_path", "start_message_id", "end_message_id", "failure_code", "failure_phase", "failure_stage", "failure_retryable", "failure_message"}, Arguments: nil},
 	{Name: Workflows, Database: "records", Kind: "coordination", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"summary"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"id", "source", "version", "name", "summary", "trigger", "topology", "initial_posture", "requires_agent", "requires_repo", "supports_blueprints", "report_enabled", "phases", "presets", "request", "parameters"}, Arguments: nil},
@@ -1157,15 +1157,15 @@ type WorkersRow struct {
 	BlueprintPath  *string
 	UnreadMessages int64
 	AttentionRank  *int64
-	StartedAt      string
-	UpdatedAt      string
+	StartedAt      *string
+	UpdatedAt      *string
 	EndedAt        *string
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
 func (r WorkersRow) values() []any {
-	return []any{r.WorkerId, r.Name, text(r.AgentType), r.Role, r.State, text(r.Reason), text(r.WorkspaceState), text(r.About), text(r.ParkedReason), text(r.ParkedUntil), text(r.LatestTaskId), text(r.ChildSessionId), text(r.BlueprintPath), r.UnreadMessages, integer(r.AttentionRank), r.StartedAt, r.UpdatedAt, text(r.EndedAt)}
+	return []any{r.WorkerId, r.Name, text(r.AgentType), r.Role, r.State, text(r.Reason), text(r.WorkspaceState), text(r.About), text(r.ParkedReason), text(r.ParkedUntil), text(r.LatestTaskId), text(r.ChildSessionId), text(r.BlueprintPath), r.UnreadMessages, integer(r.AttentionRank), text(r.StartedAt), text(r.UpdatedAt), text(r.EndedAt)}
 }
 func (r WorkersRow) isUntrusted() bool { return r.RowUntrusted }
 
