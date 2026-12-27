@@ -22,8 +22,10 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(x.inv.ctx)
-	input.ctx = ctx
+	ctx := x.inv.ctx
+	childCtx, cancelChildren := context.WithCancel(ctx)
+	parserCtx, stopParser := context.WithCancel(ctx)
+	input.ctx = parserCtx
 	handoff := newXargsHandoff(x.inv.request.Wait)
 	next := handoff.next
 	parserActivity, finishParser := x.inv.request.Wait.Fork()
@@ -45,9 +47,9 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 				for _, word := range argv {
 					size += int64(len(word.Value))
 				}
-				release, err = x.inv.ports.Memory.Reserve(ctx, size)
+				release, err = x.inv.ports.Memory.Reserve(parserCtx, size)
 			}
-			if sendErr := handoff.publish(ctx, parserActivity, xargsNext{argv: argv, err: err, release: release}); sendErr != nil {
+			if sendErr := handoff.publish(parserCtx, parserActivity, xargsNext{argv: argv, err: err, release: release}); sendErr != nil {
 				if release != nil {
 					release()
 				}
@@ -61,7 +63,8 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 	var active []*batchRun
 	held := map[*batchRun]func(){}
 	defer func() {
-		cancel()
+		stopParser()
+		cancelChildren()
 		_ = x.inv.streams.Input.Close()
 		workers.Wait()
 		for item := range handoff.next {
@@ -77,11 +80,16 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 			}
 		}
 	}()
-	var inputErr error
+	var inputErr, deliveryErr error
+	var outcome batchOutcome
 	for next != nil || len(active) > 0 {
 		incoming := next
 		if len(active) >= plan.parallel {
 			incoming = nil
+		}
+		var stopped <-chan struct{}
+		if incoming != nil {
+			stopped = handoff.stopped
 		}
 		var done <-chan struct{}
 		if len(active) > 0 {
@@ -95,11 +103,21 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 		case <-ctx.Done():
 			unblock()
 			return ctx.Err()
+		case <-stopped:
+			unblock()
+			next = nil
+			stopParser()
+			_ = x.inv.streams.Input.Close()
 		case item, open := <-incoming:
 			unblock()
-			handoff.received()
 			if !open {
 				next = nil
+				continue
+			}
+			if !handoff.admit() {
+				if item.release != nil {
+					item.release()
+				}
 				continue
 			}
 			if item.err != nil {
@@ -125,22 +143,24 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 			go func() {
 				defer workers.Done()
 				defer finishChild()
-				defer handoff.childDone(run.done)
 				streams := commandprogram.Streams{Input: commandprogram.NullInput(), Output: x.inv.out, Error: x.inv.streams.Error}
 				if run.out != nil {
 					streams.Output, streams.Error = run.out, run.err
 				}
 				x.trace(streams.Error, run.argv)
-				run.result, run.failure = x.inv.ports.Nested.RunNested(ctx, parent, run.argv, x.environment(), streams.WithActivity(childActivity))
+				run.outcome = batchResult(x.inv.ports.Nested.RunNested(childCtx, parent, run.argv, x.environment(), streams.WithActivity(childActivity)))
+				handoff.childDone(run.done, run.outcome.stopsAdmission())
 			}()
 		case <-done:
 			unblock()
 			run := active[0]
-			stop, err := x.settle(run)
-			if err == nil && run.out != nil {
-				err = x.deliver(run)
+			if deliveryErr == nil || run.outcome.hostStop() {
+				outcome.include(run.outcome)
 			}
 			if run.out != nil {
+				if err := x.deliver(run); err != nil && deliveryErr == nil {
+					deliveryErr = err
+				}
 				run.out.release()
 				run.err.release()
 			}
@@ -148,10 +168,18 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 			delete(held, run)
 			active[0] = nil
 			active = active[1:]
-			if stop || err != nil {
-				return err
+			if deliveryErr != nil || errors.Is(run.outcome.failure, commandprogram.ErrConsumerClosed) {
+				cancelChildren()
+				next = nil
 			}
 		}
+	}
+	x.inv.status, x.inv.stoppedBatch = outcome.status, outcome.stopped
+	if deliveryErr != nil {
+		return errors.Join(outcome.failure, deliveryErr)
+	}
+	if outcome.stopsAdmission() {
+		return outcome.failure
 	}
 	return inputErr
 }
