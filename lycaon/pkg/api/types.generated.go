@@ -13681,7 +13681,7 @@ type WorkerSiblingsUnread struct {
 	// Known result handles with incomplete information.
 	Results []string `json:"results,omitempty"`
 	// Number left unnamed, including results whose handles could not be read.
-	More int `json:"more,omitempty"`
+	Omitted int `json:"omitted,omitempty"`
 	// True when the pending list itself was unavailable. No count is given.
 	ListUnread bool `json:"list_unread,omitempty"`
 }

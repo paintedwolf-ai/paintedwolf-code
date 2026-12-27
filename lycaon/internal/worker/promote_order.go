@@ -269,9 +269,12 @@ func settlePromoteOrder(out *api.WorkerMergeResult, scope promoteScope) {
 		}
 	}
 	out.PromoteOrder = order
-	if order == api.WorkerPromoteOrderCleanAfter {
+	switch order {
+	case api.WorkerPromoteOrderIndependent, api.WorkerPromoteOrderSequential, "":
+		return
+	case api.WorkerPromoteOrderCleanAfter:
 		out.PromoteAfter = out.OverlapJobIDs
-	} else if order == api.WorkerPromoteOrderCleanIfFirst {
+	case api.WorkerPromoteOrderCleanIfFirst:
 		out.BlockedBy = out.OverlapJobIDs
 	}
 }

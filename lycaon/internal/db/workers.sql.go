@@ -369,7 +369,7 @@ func (q *Queries) GetLandedChangeJobID(ctx context.Context, id string) (string, 
 }
 
 const getLatestSettledChangedWorkerRoundBefore = `-- name: GetLatestSettledChangedWorkerRoundBefore :one
-SELECT CAST(COALESCE(r.history, 'unknown') AS TEXT) AS history, CAST(COALESCE(r.file_result, 0) AS INTEGER) AS file_result,
+SELECT r.changed, r.file_result,
        r.ordinal, r.job_id, r.checkpoint_id, r.legacy_folder_owners,
        CAST(COALESCE(r.result_id, '') AS TEXT) AS result_id,
        CAST(COALESCE(r.settled_at, '') AS TEXT) AS settled_at,
@@ -386,8 +386,8 @@ type GetLatestSettledChangedWorkerRoundBeforeParams struct {
 }
 
 type GetLatestSettledChangedWorkerRoundBeforeRow struct {
-	History            string         `json:"history"`
-	FileResult         int64          `json:"file_result"`
+	Changed            sql.NullBool   `json:"changed"`
+	FileResult         bool           `json:"file_result"`
 	Ordinal            int64          `json:"ordinal"`
 	JobID              string         `json:"job_id"`
 	CheckpointID       sql.NullString `json:"checkpoint_id"`
@@ -401,7 +401,7 @@ func (q *Queries) GetLatestSettledChangedWorkerRoundBefore(ctx context.Context, 
 	row := q.db.QueryRowContext(ctx, getLatestSettledChangedWorkerRoundBefore, arg.WorkerID, arg.BeforeOrdinal)
 	var i GetLatestSettledChangedWorkerRoundBeforeRow
 	err := row.Scan(
-		&i.History,
+		&i.Changed,
 		&i.FileResult,
 		&i.Ordinal,
 		&i.JobID,
@@ -415,7 +415,7 @@ func (q *Queries) GetLatestSettledChangedWorkerRoundBefore(ctx context.Context, 
 }
 
 const getLatestSettledWorkerResultRound = `-- name: GetLatestSettledWorkerResultRound :one
-SELECT CAST(COALESCE(r.history, 'unknown') AS TEXT) AS history, CAST(COALESCE(r.file_result, 0) AS INTEGER) AS file_result,
+SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
        CAST(COALESCE(r.result_id, '') AS TEXT) AS result_id,
@@ -427,8 +427,8 @@ ORDER BY r.ordinal DESC LIMIT 1
 `
 
 type GetLatestSettledWorkerResultRoundRow struct {
-	History             string         `json:"history"`
-	FileResult          int64          `json:"file_result"`
+	Changed             sql.NullBool   `json:"changed"`
+	FileResult          bool           `json:"file_result"`
 	WorkerID            string         `json:"worker_id"`
 	Ordinal             int64          `json:"ordinal"`
 	JobID               string         `json:"job_id"`
@@ -452,7 +452,7 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 	row := q.db.QueryRowContext(ctx, getLatestSettledWorkerResultRound, workerID)
 	var i GetLatestSettledWorkerResultRoundRow
 	err := row.Scan(
-		&i.History,
+		&i.Changed,
 		&i.FileResult,
 		&i.WorkerID,
 		&i.Ordinal,
@@ -925,7 +925,7 @@ func (q *Queries) GetWorkerRoundProvenanceByJob(ctx context.Context, jobID strin
 }
 
 const getWorkerRoundWireByJob = `-- name: GetWorkerRoundWireByJob :one
-SELECT CAST(COALESCE(r.file_result, 0) AS INTEGER) AS file_result,
+SELECT r.file_result,
        w.id AS worker_record_id, w.name AS worker_name, r.ordinal,
        CAST(COALESCE(r.result_id, '') AS TEXT) AS result_id,
        r.review_subject_json,
@@ -939,7 +939,7 @@ WHERE r.job_id = ?
 `
 
 type GetWorkerRoundWireByJobRow struct {
-	FileResult        int64  `json:"file_result"`
+	FileResult        bool   `json:"file_result"`
 	WorkerRecordID    string `json:"worker_record_id"`
 	WorkerName        string `json:"worker_name"`
 	Ordinal           int64  `json:"ordinal"`
@@ -2013,7 +2013,7 @@ func (q *Queries) ListWorkerResultDispositions(ctx context.Context, workerID str
 }
 
 const listWorkerRounds = `-- name: ListWorkerRounds :many
-SELECT CAST(COALESCE(r.history, 'unknown') AS TEXT) AS history, CAST(COALESCE(r.file_result, 0) AS INTEGER) AS file_result,
+SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
        COALESCE(r.result_id, '') AS result_id
@@ -2022,8 +2022,8 @@ WHERE r.worker_id = ? ORDER BY r.ordinal
 `
 
 type ListWorkerRoundsRow struct {
-	History             string         `json:"history"`
-	FileResult          int64          `json:"file_result"`
+	Changed             sql.NullBool   `json:"changed"`
+	FileResult          bool           `json:"file_result"`
 	WorkerID            string         `json:"worker_id"`
 	Ordinal             int64          `json:"ordinal"`
 	JobID               string         `json:"job_id"`
@@ -2051,7 +2051,7 @@ func (q *Queries) ListWorkerRounds(ctx context.Context, workerID string) ([]List
 	for rows.Next() {
 		var i ListWorkerRoundsRow
 		if err := rows.Scan(
-			&i.History,
+			&i.Changed,
 			&i.FileResult,
 			&i.WorkerID,
 			&i.Ordinal,
@@ -2083,7 +2083,7 @@ func (q *Queries) ListWorkerRounds(ctx context.Context, workerID string) ([]List
 }
 
 const listWorkerRoundsBefore = `-- name: ListWorkerRoundsBefore :many
-SELECT CAST(COALESCE(r.history, 'unknown') AS TEXT) AS history, CAST(COALESCE(r.file_result, 0) AS INTEGER) AS file_result,
+SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
        COALESCE(r.result_id, '') AS result_id
@@ -2099,8 +2099,8 @@ type ListWorkerRoundsBeforeParams struct {
 }
 
 type ListWorkerRoundsBeforeRow struct {
-	History             string         `json:"history"`
-	FileResult          int64          `json:"file_result"`
+	Changed             sql.NullBool   `json:"changed"`
+	FileResult          bool           `json:"file_result"`
 	WorkerID            string         `json:"worker_id"`
 	Ordinal             int64          `json:"ordinal"`
 	JobID               string         `json:"job_id"`
@@ -2128,7 +2128,7 @@ func (q *Queries) ListWorkerRoundsBefore(ctx context.Context, arg ListWorkerRoun
 	for rows.Next() {
 		var i ListWorkerRoundsBeforeRow
 		if err := rows.Scan(
-			&i.History,
+			&i.Changed,
 			&i.FileResult,
 			&i.WorkerID,
 			&i.Ordinal,
@@ -2257,7 +2257,7 @@ func (q *Queries) OpenWorkerMessagePage(ctx context.Context, arg OpenWorkerMessa
 }
 
 const readWorkerRoundByJob = `-- name: ReadWorkerRoundByJob :one
-SELECT CAST(COALESCE(r.history, 'unknown') AS TEXT) AS history, CAST(COALESCE(r.file_result, 0) AS INTEGER) AS file_result,
+SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
        COALESCE(r.result_id, '') AS result_id
@@ -2266,8 +2266,8 @@ WHERE r.job_id = ?
 `
 
 type ReadWorkerRoundByJobRow struct {
-	History             string         `json:"history"`
-	FileResult          int64          `json:"file_result"`
+	Changed             sql.NullBool   `json:"changed"`
+	FileResult          bool           `json:"file_result"`
 	WorkerID            string         `json:"worker_id"`
 	Ordinal             int64          `json:"ordinal"`
 	JobID               string         `json:"job_id"`
@@ -2289,7 +2289,7 @@ func (q *Queries) ReadWorkerRoundByJob(ctx context.Context, jobID string) (ReadW
 	row := q.db.QueryRowContext(ctx, readWorkerRoundByJob, jobID)
 	var i ReadWorkerRoundByJobRow
 	err := row.Scan(
-		&i.History,
+		&i.Changed,
 		&i.FileResult,
 		&i.WorkerID,
 		&i.Ordinal,

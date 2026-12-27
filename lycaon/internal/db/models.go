@@ -2875,8 +2875,9 @@ type WorkerRoundChanges struct {
 	ChangeState         sql.NullString `json:"change_state"`
 	AccountedAt         sql.NullString `json:"accounted_at"`
 	ShelveReason        sql.NullString `json:"shelve_reason"`
-	History             string         `json:"history"`
-	FileResult          interface{}    `json:"file_result"`
+	Changed             sql.NullBool   `json:"changed"`
+	AwaitingDecision    interface{}    `json:"awaiting_decision"`
+	FileResult          bool           `json:"file_result"`
 }
 
 type WorkerRounds struct {
