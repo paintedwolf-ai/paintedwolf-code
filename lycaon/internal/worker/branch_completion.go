@@ -21,7 +21,7 @@ type RoundChanges struct {
 
 func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask) RoundChanges {
 	root := strings.TrimSpace(task.WorkspaceRoot)
-	if root == "" || !task.EffectiveScope().IsWrite() {
+	if root == "" || !ownsMutableWorkspace(task) {
 		return RoundChanges{}
 	}
 	evidence := workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Baseline: task.WorkspaceBaselinePath}
@@ -54,7 +54,7 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 		return branchCompletion{}, err
 	}
 	changes := b.inspectRound(ctx, task)
-	if !task.EffectiveScope().IsWrite() || api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision {
+	if !ownsMutableWorkspace(task) || api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision {
 		return branchCompletion{task: task, changes: changes}, nil
 	}
 	if changes.Err != nil {
@@ -66,10 +66,25 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 		if task.WorkspaceRoot != "" && result.ChangeReport == nil {
 			result.ChangeReport = &api.WorkerChangeReport{}
 		}
+		mergeStatus := api.WorkerMergeStatusAborted
+		if !task.EffectiveScope().IsWrite() {
+			mergeStatus = ""
+		}
 		return branchCompletion{
-			task: task, changes: changes, mergeStatus: api.WorkerMergeStatusAborted,
+			task: task, changes: changes, mergeStatus: mergeStatus,
 			teardown: !b.keepWorkspace(ctx, task),
 		}, nil
+	}
+	if result.ChangeReport == nil {
+		result.ChangeReport = &api.WorkerChangeReport{
+			ChangedPaths:   append([]string(nil), changes.Paths...),
+			WorkspaceDirty: true,
+		}
+	}
+	if !task.EffectiveScope().IsWrite() {
+		// A read-only isolated job cannot be landed or rejected: keep the folder
+		// on disk with the dirty change report, with no merge status or checkpoint.
+		return branchCompletion{task: task, changes: changes}, nil
 	}
 	overlayPath, checkpointID := "", ""
 	// Checkpoint-backed views publish directly; baseline-backed branches capture their delta.
@@ -102,6 +117,7 @@ type keptChanges struct {
 	changes      RoundChanges
 	checkpointID string
 	unsaved      error
+	notice       *api.WorkerFailure
 	held         bool
 }
 
@@ -142,13 +158,18 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) k
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return keptChanges{}
 	}
-	if task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
+	if ownsMutableWorkspace(task) && strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
 		changes := b.inspectRound(ctx, task)
 		if changes.Err != nil {
 			workerWorkspaceLog.Warn("keeping unverified branch", "job_id", task.ID, "error", changes.Err)
 			return keptChanges{changes: changes, unsaved: changes.Err}
 		}
 		if len(changes.Paths) != 0 {
+			if !task.EffectiveScope().IsWrite() {
+				// Read-only isolated jobs never publish a landing checkpoint or become pending;
+				// keep the folder on disk and record the observed changes.
+				return keptChanges{changes: changes, held: true}
+			}
 			id, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot)
 			if err == nil && id == "" {
 				err = fmt.Errorf("worker %s has changes without a checkpoint publisher", task.ID)

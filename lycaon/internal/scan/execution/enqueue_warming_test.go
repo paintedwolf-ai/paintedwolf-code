@@ -8,26 +8,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/backgroundwork"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestWarmingScansAreListableButNotClaimable(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	sqlStore := scanbase.NewSQLStore(database)
-	cacheDir := t.TempDir()
-	snapshots := sourcesnapshot.New(database, sourceblob.New(filepath.Join(cacheDir, "content")), filepath.Join(cacheDir, "observations.db"), backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
-		backgroundwork.ResourceMetadata: {Total: 1},
-		backgroundwork.ResourceIO:       {Total: 1},
-	}))
-	t.Cleanup(func() { _ = snapshots.Close() })
+	snapshots := snapshottest.Open(t, database, t.TempDir())
 	root := t.TempDir()
 	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644))
 	canonical, err := scanbase.CanonicalPath(root)
@@ -74,12 +68,7 @@ func TestWarmingPublishFailureHoldsThenFails(t *testing.T) {
 	// A file at the cache directory path forces publication failure.
 	blocked := filepath.Join(t.TempDir(), "blocked")
 	testutil.FailErr(t, "block observation dir", os.WriteFile(blocked, []byte("blocked"), 0o600))
-	cacheDir := t.TempDir()
-	snapshots := sourcesnapshot.New(database, sourceblob.New(filepath.Join(cacheDir, "content")), filepath.Join(blocked, "observations.db"), backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
-		backgroundwork.ResourceMetadata: {Total: 1},
-		backgroundwork.ResourceIO:       {Total: 1},
-	}))
-	t.Cleanup(func() { _ = snapshots.Close() })
+	snapshots := snapshottest.Open(t, database, blocked)
 	coord := scanbase.NewCoordinator(store, nil, snapshots)
 	rec := api.CodeScan{
 		ID: "22222222-2222-2222-2222-222222222222", CanonicalPath: root,

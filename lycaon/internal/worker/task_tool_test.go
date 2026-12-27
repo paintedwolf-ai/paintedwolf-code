@@ -384,22 +384,25 @@ func TestEnqueueWithTxPropagatesReceiptLookupErrors(t *testing.T) {
 	t.Run("pre-insert lookup error skips write", func(t *testing.T) {
 		sqlDB := taskStore(t, t.TempDir(), "parent-1")
 		q := worker.NewSQLServices(sqlDB, 4).Queue
-		testutil.FailErr(t, "close db", sqlDB.Close())
+		canceledCtx, cancel := context.WithCancel(ctx)
+		cancel()
 
 		writeCalled := false
-		_, err := q.EnqueueWithTx(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-			ParentSessionID:  "parent-1",
-			SourceToolCallID: "call-pre-err",
-			SourceArgsDigest: "digest-1",
-			AgentType:        "repo-researcher",
-			Brief:            "work",
-			Prompt:           "work",
+		_, err := q.EnqueueWithTx(canceledCtx, testdbseed.DefaultProjectID, api.WorkerTask{
+			ParentSessionID: "parent-1",
+			SourceCall: api.WorkerSourceCall{
+				ID:         "call-pre-err",
+				ArgsDigest: "digest-1",
+			},
+			AgentType: "repo-researcher",
+			Brief:     "work",
+			Prompt:    "work",
 		}, func(context.Context, api.WorkerTask, func(context.Context, *sql.Tx) error) (string, error) {
 			writeCalled = true
 			return "job-never", nil
 		})
-		if err == nil {
-			t.Fatal("EnqueueWithTx succeeded on closed db, want lookup error")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("EnqueueWithTx error = %v, want context.Canceled", err)
 		}
 		if writeCalled {
 			t.Fatal("write callback ran despite failed pre-insert receipt lookup")
@@ -410,25 +413,28 @@ func TestEnqueueWithTxPropagatesReceiptLookupErrors(t *testing.T) {
 		dir := t.TempDir()
 		sqlDB := taskStore(t, dir, "parent-1")
 		q := worker.NewSQLServices(sqlDB, 4).Queue
+		callCtx, cancel := context.WithCancel(ctx)
 
 		insertErr := errors.New("synthetic insert failure")
-		_, err := q.EnqueueWithTx(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-			ParentSessionID:  "parent-1",
-			SourceToolCallID: "call-post-err",
-			SourceArgsDigest: "digest-2",
-			AgentType:        "repo-researcher",
-			WorkspacePath:    dir,
-			Brief:            "work",
-			Prompt:           "work",
+		_, err := q.EnqueueWithTx(callCtx, testdbseed.DefaultProjectID, api.WorkerTask{
+			ParentSessionID: "parent-1",
+			SourceCall: api.WorkerSourceCall{
+				ID:         "call-post-err",
+				ArgsDigest: "digest-2",
+			},
+			AgentType:     "repo-researcher",
+			WorkspacePath: dir,
+			Brief:         "work",
+			Prompt:        "work",
 		}, func(context.Context, api.WorkerTask, func(context.Context, *sql.Tx) error) (string, error) {
-			_ = sqlDB.Close()
+			cancel()
 			return "", insertErr
 		})
 		if !errors.Is(err, insertErr) {
 			t.Fatalf("EnqueueWithTx error = %v, want to wrap insertErr", err)
 		}
-		if !strings.Contains(err.Error(), "closed") {
-			t.Fatalf("EnqueueWithTx error = %v, want joined post-insert lookup error", err)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("EnqueueWithTx error = %v, want joined context.Canceled lookup error", err)
 		}
 	})
 }

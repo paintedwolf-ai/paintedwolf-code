@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"github.com/lycaon/lycaon/internal/scratch"
 	"io"
 	"math"
 	"os"
@@ -16,6 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
 
 const (
@@ -282,7 +283,7 @@ func openStructuralScanDirectoryUnadmitted(root *os.Root, dir string, cache *str
 	// Cached child handles are ordinary files and already avoid Root's eager stat.
 	entries := &directoryKindReader{file: file}
 	if file == nil {
-		file, err = openStructuralScanDirectoryFile(root, name)
+		file, err = declindex.OpenNoFollowDirectory(root, name)
 		if err != nil {
 			return nil, normalizeStructuralScanDirectoryOpenError(err)
 		}

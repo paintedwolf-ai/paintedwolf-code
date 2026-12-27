@@ -14,8 +14,8 @@ import (
 )
 
 func (b *rootBinder) readSourceDiff(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
-	return readWithWindowGaps(ctx, b, func() ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
-		return b.diffRows(ctx, req)
+	return readWithWindowGaps(ctx, b, func(view *rootBinder) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
+		return view.diffRows(ctx, req)
 	}, nil)
 }
 
@@ -23,7 +23,6 @@ func (b *rootBinder) diffRows(ctx context.Context, req recordrelations.Request) 
 	relPath, _ := req.Equal["path"].(string)
 	baseSel, _ := req.Equal["base_version_id"].(string)
 	headSel, _ := req.Equal["head_version_id"].(string)
-	relPath = strings.TrimSpace(relPath)
 	baseSel = strings.TrimSpace(baseSel)
 	headSel = strings.TrimSpace(headSel)
 	if relPath == "" {

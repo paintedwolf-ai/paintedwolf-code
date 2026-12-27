@@ -120,7 +120,7 @@ func requireBatchJobs(t *testing.T, h *wiring.Harness, sess *api.Session, msgs [
 		if job.ParentSessionID != sess.ID || job.ID == "" {
 			t.Fatalf("job outside wait scope: %+v", job)
 		}
-		byCall[job.SourceToolCallID] = job.AgentType
+		byCall[job.SourceCall.ID] = job.AgentType
 	}
 	for i, role := range roles {
 		if got := byCall[fmt.Sprintf("tc%d", i+1)]; got != role {
@@ -164,11 +164,11 @@ func requireDispatches(t *testing.T, msgs []api.Message, jobs []api.WorkerTask, 
 		t.Fatalf("dispatches/refusals = %d/%d, want %d/%d", len(dispatched), refused, len(jobs), wantRefused)
 	}
 	for _, job := range jobs {
-		d := dispatched[job.SourceToolCallID]
+		d := dispatched[job.SourceCall.ID]
 		if d == nil || d.WorkerID != job.ID || d.AgentType != job.AgentType || d.ChildSessionID != job.ChildSessionID {
 			t.Fatalf("dispatch = %+v, pending job = %+v", d, job)
 		}
-		delete(dispatched, job.SourceToolCallID)
+		delete(dispatched, job.SourceCall.ID)
 	}
 }
 

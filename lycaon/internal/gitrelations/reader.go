@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -157,37 +156,6 @@ func (r *Reader) matchesRootFilter(req recordrelations.Request) bool {
 	return true
 }
 
-func (r *Reader) mapRepoPath(repoPath, subPrefix string) (string, bool) {
-	clean := filepath.ToSlash(strings.TrimPrefix(repoPath, "./"))
-	if subPrefix != "" {
-		prefix := subPrefix + "/"
-		if !strings.HasPrefix(clean, prefix) {
-			return "", false
-		}
-		clean = strings.TrimPrefix(clean, prefix)
-	}
-	if clean == "" || clean == "." || !fs.ValidPath(clean) || strings.Contains(clean, "\\") {
-		return "", false
-	}
-	if r.cfg.PathVisible != nil && !r.cfg.PathVisible(clean) {
-		return "", false
-	}
-	return clean, true
-}
-
-func (r *Reader) toRepoPath(relPath, subPrefix string) (string, bool) {
-	if relPath == "" || relPath == "." || !fs.ValidPath(relPath) || strings.Contains(relPath, "\\") {
-		return "", false
-	}
-	if r.cfg.PathVisible != nil && !r.cfg.PathVisible(relPath) {
-		return "", false
-	}
-	if subPrefix != "" {
-		return subPrefix + "/" + relPath, true
-	}
-	return relPath, true
-}
-
 // scoped gives a read made outside a statement a scope of its own.
 func scoped(ctx context.Context) context.Context {
 	if recordrelations.StatementScopeFrom(ctx) != nil {
@@ -237,10 +205,6 @@ func (r *Reader) unlisted(gaps []recordrelations.Incomplete, count int64) []reco
 	return append(gaps, recordrelations.Incomplete{
 		Reason: recordrelations.ReasonLedgerUnavailable, Subject: r.cfg.RootID, Count: count,
 	})
-}
-
-func unnameable(repoPath, subPrefix string) bool {
-	return strings.Contains(repoPath, "\\") && (subPrefix == "" || strings.HasPrefix(repoPath, subPrefix+"/"))
 }
 
 type actorView struct {

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -28,7 +27,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 	if err != nil || prior == nil {
 		return "", false, err
 	}
-	if err := compareTaskReceipt(prior, api.WorkerTask{SourceToolCallID: tctx.Identity.ToolCallID, SourceArgsDigest: sourceDigest}); err != nil {
+	if err := compareTaskReceipt(prior, api.WorkerTask{SourceCall: api.WorkerSourceCall{ID: tctx.Identity.ToolCallID, ArgsDigest: sourceDigest}}); err != nil {
 		return "", true, err
 	}
 	scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
@@ -164,25 +163,27 @@ func startAtomicTask(
 	subject *workerrecords.ReviewSubject,
 ) (api.WorkerTask, workerrecords.WorkerReceipt, error) {
 	actor := coordinatorActor(tctx)
-	var existingWorkerID string
-	var workerSpec workerrecords.WorkerSpec
+	req := workerrecords.StartWorkerRequest{
+		Actor:    actor,
+		WorkerOp: taskWorkerOp(tctx, "worker"),
+		RoundOp:  taskWorkerOp(tctx, "round"),
+		ReviewOp: taskWorkerOp(tctx, "review"),
+		BriefOp:  taskWorkerOp(tctx, "brief"),
+	}
 	if planned != nil {
-		if !reflect.DeepEqual(charter, planned.Charter) {
-			if _, err := deps.WorkerRecords.SetCharter(ctx, actor, taskWorkerOp(tctx, "brief"), planned.ID, charter); err != nil {
-				return task, workerrecords.WorkerReceipt{}, runstate.RefuseToolCall("task", err)
-			}
-		}
-		existingWorkerID = planned.ID
+		req.ExistingWorkerID = planned.ID
+		c := charter
+		req.Charter = &c
 	} else {
 		if strings.TrimSpace(tctx.Identity.ToolCallID) == "" {
 			return task, workerrecords.WorkerReceipt{}, runstate.RefuseToolCall("task", fmt.Errorf("task requires a tool call identity"))
 		}
 		if task.WorkflowRunID != "" && task.WorkflowWorkID != "" {
-			if err := deps.Plan.SupersedeSettledWorkflowWorker(ctx, actor, taskWorkerOp(tctx, "supersede"), task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID); err != nil {
-				return task, workerrecords.WorkerReceipt{}, runstate.RefuseToolCall("task", err)
+			req.BeforeCreate = func(ctx context.Context, tx *workerrecords.StartWorkerTx) error {
+				return deps.Plan.SupersedeSettledWorkflowWorkerTx(ctx, tx, actor, taskWorkerOp(tctx, "supersede"), task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID)
 			}
 		}
-		workerSpec = buildTaskWorkerSpec(ctx, deps, task, name, charter)
+		req.WorkerSpec = buildTaskWorkerSpec(ctx, deps, task, name, charter)
 	}
 
 	var created workerrecords.WorkerReceipt
@@ -191,17 +192,10 @@ func startAtomicTask(
 		if err != nil {
 			return "", err
 		}
-		receipt, _, err := deps.WorkerRecords.StartWorkerRound(
-			ctx,
-			actor,
-			taskWorkerOp(tctx, "worker"),
-			taskWorkerOp(tctx, "round"),
-			taskWorkerOp(tctx, "review"),
-			existingWorkerID,
-			workerSpec,
-			roundSpec,
-			insertJob,
-		)
+		txReq := req
+		txReq.RoundSpec = roundSpec
+		txReq.InsertJob = insertJob
+		receipt, _, err := deps.WorkerRecords.StartWorkerRound(ctx, txReq)
 		if err != nil {
 			return "", err
 		}
