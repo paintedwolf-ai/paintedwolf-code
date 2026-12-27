@@ -3,6 +3,7 @@ package workerplan_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
 	"testing"
 
@@ -188,7 +189,7 @@ func TestClosingAWorkerSomebodyJustClosedIsDone(t *testing.T) {
 				RoundOp:  workerrecords.Op{ID: "round-w1-next"},
 				WorkerSpec: workerrecords.WorkerSpec{
 					Name: "w1-next", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
-					ChildSessionID: "child-w1-next", WorkflowRunID: "run-1", WorkflowPhase: "implement", WorkflowWorkID: "w1",
+					WorkflowRunID: "run-1", WorkflowPhase: "implement", WorkflowWorkID: "w1",
 				},
 				RoundSpec: workerrecords.RoundSpec{JobID: "job-w1-next", ExecutionTarget: "local"},
 				BeforeCreate: func(ctx context.Context, tx *workerrecords.StartWorkerTx) error {
@@ -250,14 +251,13 @@ func TestSupersedingClosesOnlyTheSettledWorkerOfThatWork(t *testing.T) {
 
 	for _, workID := range []string{"w1", "w2"} {
 		jobID := "job-next-" + workID
-		childID := "child-next-" + workID
 		_, _, err := env.records.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
 			Actor:    env.coord,
 			WorkerOp: workerrecords.Op{ID: "worker-next-" + workID},
 			RoundOp:  workerrecords.Op{ID: "round-next-" + workID},
 			WorkerSpec: workerrecords.WorkerSpec{
 				Name: "next-" + workID, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
-				ChildSessionID: childID, WorkflowRunID: "run-1", WorkflowPhase: "implement", WorkflowWorkID: workID,
+				WorkflowRunID: "run-1", WorkflowPhase: "implement", WorkflowWorkID: workID,
 			},
 			RoundSpec: workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"},
 			BeforeCreate: func(ctx context.Context, tx *workerrecords.StartWorkerTx) error {
@@ -269,7 +269,11 @@ func TestSupersedingClosesOnlyTheSettledWorkerOfThatWork(t *testing.T) {
 				return err
 			},
 		})
-		testutil.FailErr(t, "start replacement for "+workID, err)
+		if workID == "w1" {
+			testutil.FailErr(t, "start replacement for w1", err)
+		} else if !errors.Is(err, workerrecords.ErrBindingTaken) {
+			t.Fatalf("start replacement for unsettled w2 = %v, want ErrBindingTaken", err)
+		}
 	}
 	for id, wantReason := range map[string]string{done.ID: "superseded", busy.ID: ""} {
 		w, err := env.records.Worker(t.Context(), env.coord, id)
