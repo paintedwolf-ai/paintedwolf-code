@@ -2,6 +2,7 @@ package sourceapi
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"sync"
@@ -109,5 +110,121 @@ func TestWatchStopDrainsInstallingWatchAndSealsRebind(t *testing.T) {
 	}
 	if repochange.Coverage(root).Watching {
 		t.Fatal("stopped installation retained root watcher")
+	}
+}
+
+type pausingRegistry struct {
+	project.Registry
+	mu        sync.Mutex
+	pauseOn   int
+	calls     int
+	entered   chan struct{}
+	release   chan struct{}
+	enterOnce sync.Once
+}
+
+func (r *pausingRegistry) Get(ctx context.Context, id string) (*project.Project, error) {
+	r.mu.Lock()
+	r.calls++
+	pause := r.pauseOn > 0 && r.calls == r.pauseOn
+	r.mu.Unlock()
+	if pause {
+		r.enterOnce.Do(func() { close(r.entered) })
+		<-r.release
+	}
+	return r.Registry.Get(ctx, id)
+}
+
+func TestStopProjectWatchPreventsQueuedScheduleFromRebinding(t *testing.T) {
+	server := newSourceHandlerFixture(t)
+	root := t.TempDir()
+	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
+	testutil.FailErr(t, "create project", err)
+
+	reg := &pausingRegistry{
+		Registry: server.Watch.ProjectRegistry,
+		pauseOn:  2, // 1st Get is in ScheduleSourceWatch; 2nd Get is in the queued EnsureSourceWatch goroutine.
+		entered:  make(chan struct{}),
+		release:  make(chan struct{}),
+	}
+	server.Watch.ProjectRegistry = reg
+
+	server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+	select {
+	case <-reg.entered:
+	case <-t.Context().Done():
+		t.Fatal("queued ScheduleSourceWatch did not enter")
+	}
+
+	stopDone := make(chan error, 1)
+	go func() {
+		stopDone <- server.Watch.StopProjectWatch(t.Context(), p.ID)
+	}()
+
+	close(reg.release)
+	testutil.FailErr(t, "stop project watch", <-stopDone)
+	server.Views.background.Wait(t.Context())
+	if repochange.Coverage(root).Watching {
+		t.Fatal("queued ScheduleSourceWatch bound watch after StopProjectWatch")
+	}
+}
+
+func TestScheduleSourceWatchDuringCanceledStopStartsOnceStopEnds(t *testing.T) {
+	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var seedCalls sync.Mutex
+	callCount := 0
+	secondBound := make(chan struct{})
+	server := newSourceHandlerFixture(t, func(d *Deps) {
+		d.WatchNeedsSeed = func(string) bool { return true }
+		d.CatalogSnapshot = func(ctx context.Context, _ string, _ []sourcecatalog.Root) (sourcecatalog.Snapshot, error) {
+			seedCalls.Lock()
+			callCount++
+			n := callCount
+			seedCalls.Unlock()
+			if n == 1 {
+				close(entered)
+				<-ctx.Done()
+				close(cancelled)
+				<-release
+				return sourcecatalog.Snapshot{}, ctx.Err()
+			}
+			close(secondBound)
+			return sourcecatalog.Snapshot{}, nil
+		}
+	})
+	root := t.TempDir()
+	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
+	testutil.FailErr(t, "create project", err)
+
+	server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+	select {
+	case <-entered:
+	case <-t.Context().Done():
+		t.Fatal("initial watch seed did not enter")
+	}
+
+	// Cancel SuspendProjectWatch while the first watch installation is still ending.
+	cancelCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	resume, _ := server.Watch.SuspendProjectWatch(cancelCtx, p.ID)
+	select {
+	case <-cancelled:
+	case <-t.Context().Done():
+		t.Fatal("suspend did not cancel in-flight watch work")
+	}
+
+	// Caller aborts removal: resumes watch and schedules a start while the stop is still draining.
+	resume()
+	server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+
+	// Let the canceled stop finish; the remembered start must run automatically.
+	close(release)
+	select {
+	case <-secondBound:
+	case <-t.Context().Done():
+		t.Fatal("watch start requested during canceled stop was not carried out after stop ended")
+	}
+	if !repochange.Coverage(root).Watching {
+		t.Fatal("remembered watch start did not bind root watcher")
 	}
 }

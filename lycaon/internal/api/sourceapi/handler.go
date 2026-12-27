@@ -229,6 +229,7 @@ type Watch struct {
 	watchWork            workscope.Group
 	watchBindingMu       sync.Mutex
 	suspendedWatches     map[string]int
+	projectWatches       map[string]*projectWatchControl
 	sourceWatchJobs      map[string]*sourceWatchJob
 	watchCoverage        map[string]*projectWatchCoverage
 	sourceWatchMu        sync.Mutex

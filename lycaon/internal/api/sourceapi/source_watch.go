@@ -16,6 +16,7 @@ import (
 
 type sourceWatchJob struct {
 	requestedGeneration int
+	stopSeq             uint64
 }
 
 // CatalogSnapshotFunc reads a complete directory list for watch seeding.
@@ -29,6 +30,10 @@ func (s *Watch) ScheduleSourceWatch(parent context.Context, projectID string) {
 	if err != nil || p == nil {
 		return
 	}
+	stopSeq, deferStart := s.requestProjectWatchStart(projectID)
+	if deferStart {
+		return
+	}
 	s.sourceWatchMu.Lock()
 	if s.sourceWatchJobs == nil {
 		s.sourceWatchJobs = make(map[string]*sourceWatchJob)
@@ -37,17 +42,23 @@ func (s *Watch) ScheduleSourceWatch(parent context.Context, projectID string) {
 		if p.RootsGeneration > active.requestedGeneration {
 			active.requestedGeneration = p.RootsGeneration
 		}
+		if stopSeq > active.stopSeq {
+			active.stopSeq = stopSeq
+		}
 		s.sourceWatchMu.Unlock()
 		return
 	}
-	job := &sourceWatchJob{requestedGeneration: p.RootsGeneration}
+	job := &sourceWatchJob{requestedGeneration: p.RootsGeneration, stopSeq: stopSeq}
 	s.sourceWatchJobs[projectID] = job
 	s.sourceWatchMu.Unlock()
 	s.background.Go(parent, func(ctx context.Context) {
 		for {
-			appliedGeneration, exists := s.EnsureSourceWatch(ctx, projectID)
 			s.sourceWatchMu.Lock()
-			settled := !exists || job.requestedGeneration <= appliedGeneration
+			seq := job.stopSeq
+			s.sourceWatchMu.Unlock()
+			appliedGeneration, exists := s.ensureSourceWatchForSeq(ctx, projectID, seq, true)
+			s.sourceWatchMu.Lock()
+			settled := !exists || (job.requestedGeneration <= appliedGeneration && job.stopSeq == seq)
 			if settled {
 				delete(s.sourceWatchJobs, projectID)
 			}
@@ -90,12 +101,18 @@ func (s *Watch) ScheduleDegradedWatchRecovery(parent context.Context, p *project
 
 // Bind the watcher before the catalog walk begins.
 func (s *Watch) EnsureSourceWatch(ctx context.Context, projectID string) (int, bool) {
+	return s.ensureSourceWatchForSeq(ctx, projectID, 0, false)
+}
+
+func (s *Watch) ensureSourceWatchForSeq(ctx context.Context, projectID string, stopSeq uint64, checkSeq bool) (int, bool) {
 	p, err := s.ProjectRegistry.Get(ctx, projectID)
 	if err != nil || p == nil {
 		s.clearProjectWatchCoverage(projectID)
 		return 0, false
 	}
-	s.ensureWorkspaceWatch(ctx, p)
+	if !s.ensureWorkspaceWatchForSeq(ctx, p, stopSeq, checkSeq) && checkSeq {
+		return p.RootsGeneration, false
+	}
 	if s.StartCredentialIndex != nil {
 		s.StartCredentialIndex(projectID)
 	}
@@ -103,13 +120,17 @@ func (s *Watch) EnsureSourceWatch(ctx context.Context, projectID string) (int, b
 }
 
 func (s *Watch) ensureWorkspaceWatch(ctx context.Context, p *project.Project) bool {
-	ctx, finish, err := s.watchWork.Begin(ctx)
+	return s.ensureWorkspaceWatchForSeq(ctx, p, 0, false)
+}
+
+func (s *Watch) ensureWorkspaceWatchForSeq(ctx context.Context, p *project.Project, stopSeq uint64, checkSeq bool) bool {
+	ctx, finish, err := s.beginProjectWatchWork(ctx, p.ID, stopSeq, checkSeq)
 	if err != nil {
 		return false
 	}
 	defer finish()
 	uncovered := uncoveredWorkspaceRoots(p)
-	bound, active, covState, boundGen := s.bindWorkspaceWatch(ctx, p)
+	bound, active, covState, boundGen := s.bindWorkspaceWatchForSeq(ctx, p, stopSeq, checkSeq)
 	if !active {
 		return false
 	}

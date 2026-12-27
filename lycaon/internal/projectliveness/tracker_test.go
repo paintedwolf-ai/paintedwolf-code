@@ -267,3 +267,83 @@ func TestConcurrentClaimsAreAllCountedAndReleased(t *testing.T) {
 		t.Fatalf("handler saw parks=%v activations=%v, want one park and no activation", handler.parked, handler.activated)
 	}
 }
+
+type blockingLifecycleHandler struct {
+	mu          sync.Mutex
+	events      []string
+	parkEntered chan struct{}
+	releasePark chan struct{}
+	parkOnce    sync.Once
+}
+
+func (h *blockingLifecycleHandler) OnProjectActivate(_ context.Context, _ string) error {
+	h.mu.Lock()
+	h.events = append(h.events, "activate")
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *blockingLifecycleHandler) OnProjectPark(_ context.Context, _ string) error {
+	h.parkOnce.Do(func() {
+		if h.parkEntered != nil {
+			close(h.parkEntered)
+		}
+		if h.releasePark != nil {
+			<-h.releasePark
+		}
+	})
+	h.mu.Lock()
+	h.events = append(h.events, "park")
+	h.mu.Unlock()
+	return nil
+}
+
+func TestParkAndActivateSerializeAndLastWishWins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		handler := &blockingLifecycleHandler{
+			parkEntered: make(chan struct{}),
+			releasePark: make(chan struct{}),
+		}
+		checker := &testActivityChecker{hasActive: map[string]bool{"proj-1": false}}
+		tracker := New(Config{
+			ParkGrace: 20 * time.Millisecond,
+			Sessions:  checker,
+			Handler:   handler,
+		})
+		defer tracker.Close()
+
+		release := tracker.ClaimWorkspace("proj-1")
+		release()
+
+		time.Sleep(25 * time.Millisecond)
+		synctest.Wait()
+
+		select {
+		case <-handler.parkEntered:
+		default:
+			t.Fatal("park handler did not enter")
+		}
+
+		// Activate the project while the park handler is still running.
+		claimed := make(chan func(), 1)
+		go func() {
+			claimed <- tracker.ClaimWorkspace("proj-1")
+		}()
+		synctest.Wait()
+
+		// Release the in-flight park; activation must complete AFTER park finishes.
+		close(handler.releasePark)
+		releaseAgain := <-claimed
+		defer releaseAgain()
+
+		if tracker.IsParked("proj-1") {
+			t.Fatal("expected proj-1 to be active after reclaim")
+		}
+		handler.mu.Lock()
+		events := append([]string(nil), handler.events...)
+		handler.mu.Unlock()
+		if len(events) != 2 || events[0] != "park" || events[1] != "activate" {
+			t.Fatalf("lifecycle transition order = %v, want [park activate]", events)
+		}
+	})
+}

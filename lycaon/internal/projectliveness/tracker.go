@@ -46,8 +46,11 @@ type projectState struct {
 	sessions        map[string]int
 	turns           map[string]int
 	parked          bool
+	deliveredParked bool
+	asyncPending    bool
 	lastActive      time.Time
 	parkTimer       *time.Timer
+	transitionMu    sync.Mutex
 }
 
 // Tracker manages project active and parked states.
@@ -61,6 +64,7 @@ type Tracker struct {
 	now               func() time.Time
 	projects          map[string]*projectState
 	closed            bool
+	wg                sync.WaitGroup
 }
 
 func New(cfg Config) *Tracker {
@@ -157,12 +161,13 @@ func (t *Tracker) claim(projectID string, onClaim, onRelease func(*projectState)
 	p.parked = false
 	p.lastActive = t.now()
 	onClaim(p)
+	needTransition := wasParked || p.deliveredParked || p.asyncPending
 
 	t.evictOldestActiveLocked(projectID)
 	t.mu.Unlock()
 
-	if wasParked && t.handler != nil {
-		_ = t.handler.OnProjectActivate(context.Background(), projectID)
+	if needTransition && t.handler != nil {
+		t.driveTransition(context.Background(), projectID, p)
 	}
 
 	var once sync.Once
@@ -235,9 +240,58 @@ func (t *Tracker) ParkNow(ctx context.Context, projectID string) bool {
 	t.mu.Unlock()
 
 	if t.handler != nil {
-		_ = t.handler.OnProjectPark(ctx, projectID)
+		t.driveTransition(ctx, projectID, p)
 	}
 	return true
+}
+
+// driveTransition serializes park and activate callbacks for one project so
+// transitions run one after the other and the latest desired state wins.
+// Lock order is strictly p.transitionMu -> t.mu.
+func (t *Tracker) driveTransition(ctx context.Context, projectID string, p *projectState) {
+	if t.handler == nil {
+		return
+	}
+	p.transitionMu.Lock()
+	defer p.transitionMu.Unlock()
+	for {
+		t.mu.Lock()
+		if t.closed || p.parked == p.deliveredParked {
+			t.mu.Unlock()
+			return
+		}
+		wantParked := p.parked
+		t.mu.Unlock()
+		if wantParked {
+			_ = t.handler.OnProjectPark(ctx, projectID)
+		} else {
+			_ = t.handler.OnProjectActivate(ctx, projectID)
+		}
+		t.mu.Lock()
+		p.deliveredParked = wantParked
+		t.mu.Unlock()
+	}
+}
+
+func (t *Tracker) startAsyncTransitionLocked(projectID string, p *projectState) {
+	if t.handler == nil || t.closed || p.asyncPending {
+		return
+	}
+	p.asyncPending = true
+	t.wg.Add(1)
+	go func() {
+		defer t.wg.Done()
+		for {
+			t.driveTransition(context.Background(), projectID, p)
+			t.mu.Lock()
+			if t.closed || p.parked == p.deliveredParked {
+				p.asyncPending = false
+				t.mu.Unlock()
+				return
+			}
+			t.mu.Unlock()
+		}
+	}()
 }
 
 func (t *Tracker) evaluateProjectLocked(ctx context.Context, projectID string, p *projectState) {
@@ -289,11 +343,7 @@ func (t *Tracker) evaluateProjectLocked(ctx context.Context, projectID string, p
 		}
 		cur.parked = true
 		cur.parkTimer = nil
-		if t.handler != nil {
-			go func(id string) {
-				_ = t.handler.OnProjectPark(context.Background(), id)
-			}(projectID)
-		}
+		t.startAsyncTransitionLocked(projectID, cur)
 	})
 }
 
@@ -331,17 +381,12 @@ func (t *Tracker) evictOldestActiveLocked(currentProjectID string) {
 		oldest.parkTimer = nil
 	}
 	oldest.parked = true
-	if t.handler != nil {
-		go func(id string) {
-			_ = t.handler.OnProjectPark(context.Background(), id)
-		}(oldestID)
-	}
+	t.startAsyncTransitionLocked(oldestID, oldest)
 }
 
-// Close cancels pending park timers and cleans up.
+// Close cancels pending park timers and waits for in-flight transitions.
 func (t *Tracker) Close() {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.closed = true
 	for _, p := range t.projects {
 		if p.parkTimer != nil {
@@ -349,4 +394,6 @@ func (t *Tracker) Close() {
 			p.parkTimer = nil
 		}
 	}
+	t.mu.Unlock()
+	t.wg.Wait()
 }
