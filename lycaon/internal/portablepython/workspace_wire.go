@@ -51,7 +51,7 @@ type workspaceReply struct {
 // to the next page can still change what we know about this page.
 type workspacePage struct {
 	data  []byte
-	count int
+	count uint8
 }
 
 func (r workspaceReply) pageEnd() ([]byte, error) {
