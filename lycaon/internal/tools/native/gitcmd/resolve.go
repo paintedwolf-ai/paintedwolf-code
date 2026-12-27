@@ -45,8 +45,7 @@ func (o *Owners) Resolve(argv commandprogram.Fields) (string, bool) {
 }
 
 // PrepareGit serves the git umbrella command: it resolves the subcommand
-// and binds it, or refuses a Git form these owners do not run. nested runs
-// git bisect run's check as a child of this request; nil disables run.
+// and binds it, or refuses an unsupported Git form.
 func (o *Owners) PrepareGit(paths *projectpaths.ProgramPaths, filesystem *mutation.Owners, request commandprogram.OperationRequest) (Prepared, error) {
 	name, ok := o.Resolve(request.Argv)
 	if _, served := o.specs[name]; !ok || !served {
