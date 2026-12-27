@@ -2,6 +2,7 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -108,6 +109,16 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/workspace/reconcile_roots.go:removeUnownedBranch:sweepFolder", Reason: "rechecks references and settles the detached project branch"},
 	},
 	Check: checkBranchOwnership,
+}, {
+	Name:  "worker-settled-change-proof",
+	Claim: "Round settlement owns the branch inspection. Only a worker paused for a decision can use live entries and a live source revision to build the parent proof.",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/workspace", "InspectBranch"),
+		invariants.Func("internal/worker", "BranchService.inspectRound"),
+		invariants.Func("internal/session/workeroutcomes", "Summaries.LiveProof"),
+		invariants.Func("internal/session/workeroutcomes", "Summaries.committedProof"),
+	},
+	Check: checkWorkerChangeProof,
 }}
 
 func ownedFolderField(obj types.Object) bool {
@@ -241,6 +252,92 @@ func sweepReadsReferences(info *types.Info, file *ast.File, ref invariants.Refer
 		}
 		id, _, ok := invariants.IdentityOf(info.Uses[sel.Sel])
 		return ok && id == reader
+	}
+	return false
+}
+
+func checkWorkerChangeProof(r *invariants.Run) {
+	const worker = internalPath + "worker"
+	const outcomes = internalPath + "session/workeroutcomes"
+	inspect := invariants.Identity{Pkg: internalPath + "workspace", Name: "InspectBranch"}
+	round := invariants.Identity{Pkg: worker, Recv: "BranchService", Name: "inspectRound"}
+	live := invariants.Identity{Pkg: outcomes, Recv: "Summaries", Name: "LiveProof"}
+	for _, pkg := range r.TypedPackages(invariants.Source...) {
+		if pkg.Path != worker && pkg.Path != outcomes {
+			continue
+		}
+		for _, f := range pkg.Files {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				var caller invariants.Identity
+				if fn := f.EnclosingFunc(ref.Pos); fn != nil {
+					caller, _, _ = invariants.IdentityOf(pkg.Info.Defs[fn.Name])
+				}
+				switch ref.Object {
+				case inspect:
+					if caller == round || caller == (invariants.Identity{Pkg: worker, Name: "verifyDisposedTree"}) ||
+						caller == (invariants.Identity{Pkg: worker, Recv: "SQLStore", Name: "releaseFolder"}) {
+						return
+					}
+				case round:
+					if caller.Recv == "BranchService" && caller.Pkg == worker && (caller.Name == "prepareCompletion" || caller.Name == "keepChanges") {
+						return
+					}
+				case live:
+					if caller == (invariants.Identity{Pkg: outcomes, Recv: "Summaries", Name: "Append"}) && insideWorkerDecision(pkg.Info, f.Syntax(), ref.Pos) {
+						return
+					}
+				default:
+					if caller == live {
+						return
+					}
+				}
+				r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "read the committed worker report instead of %s", ref.Object)
+			}, inspect, round, live, invariants.Identity{Pkg: outcomes, Recv: "SummaryVerification", Name: "Revision"})
+			if pkg.Path != outcomes {
+				continue
+			}
+			for node := range ast.Preorder(f.Syntax()) {
+				sel, ok := node.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "inspectEntries" {
+					continue
+				}
+				obj := pkg.Info.Uses[sel.Sel]
+				if obj == nil || obj.Pkg() == nil || obj.Pkg().Scope().Lookup("Summaries") == nil {
+					continue
+				}
+				field, _, _ := types.LookupFieldOrMethod(obj.Pkg().Scope().Lookup("Summaries").Type(), false, obj.Pkg(), "inspectEntries")
+				if field != obj {
+					continue
+				}
+				if fn := f.EnclosingFunc(sel.Pos()); fn != nil {
+					if id, _, ok := invariants.IdentityOf(pkg.Info.Defs[fn.Name]); ok && id == live {
+						continue
+					}
+				}
+				r.ReportAt(sel.Pos(), f.Site(sel.Pos())+":inspectEntries", "only a decision request can survey an unfinished worker")
+			}
+		}
+	}
+}
+
+func insideWorkerDecision(info *types.Info, file *ast.File, pos token.Pos) bool {
+	for node := range ast.Preorder(file) {
+		branch, ok := node.(*ast.IfStmt)
+		if !ok || pos < branch.Body.Pos() || pos >= branch.Body.End() {
+			continue
+		}
+		eq, ok := ast.Unparen(branch.Cond).(*ast.BinaryExpr)
+		if !ok || eq.Op != token.EQL {
+			continue
+		}
+		for part := range ast.Preorder(eq) {
+			if ident, ok := part.(*ast.Ident); ok {
+				id, _, found := invariants.IdentityOf(info.Uses[ident])
+				if found && id == (invariants.Identity{Pkg: "github.com/lycaon/lycaon/pkg/api", Name: "WorkerSummaryStatusNeedsDecision"}) {
+					return true
+				}
+			}
+		}
 	}
 	return false
 }
