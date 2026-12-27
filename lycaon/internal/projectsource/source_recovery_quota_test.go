@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -119,8 +120,8 @@ func TestRecoveryFollowsRedoMove(t *testing.T) {
 				assertSourceHistoryFile(t, p.Roots[0].Path, "item", "item")
 				for _, key := range []string{id, "repeat"} {
 					row := recoveryMoveRecord(t, s, key)
-					if !row.Plan.NativeTrash.Reclaimed {
-						t.Fatalf("consumed copy still outstanding: %+v", row)
+					if row.Plan.NativeTrash.Reclaimed {
+						t.Fatalf("restored copy reported as reclaimed: %+v", row)
 					}
 					if _, err := os.Lstat(row.Plan.NativeTrash.Receipt.Path); !errors.Is(err, os.ErrNotExist) {
 						t.Fatalf("consumed copy still present: %v", err)
@@ -200,36 +201,19 @@ func TestRecoveryRechecksUnconfirmedQuotaDecision(t *testing.T) {
 
 func TestRestoredMoveSurvivesHistoryAndJournalRetention(t *testing.T) {
 	for _, memory := range []bool{false, true} {
-		for _, scenario := range []string{"current", "earlier", "missing disposal", "missing key", "missing identity"} {
-			t.Run(fmt.Sprintf("memory=%t/%s", memory, scenario), func(t *testing.T) {
+		for _, repeat := range []bool{false, true} {
+			t.Run(fmt.Sprintf("memory=%t/repeat=%t", memory, repeat), func(t *testing.T) {
 				s, p, reclaim := movedQuotaFixture(t, memory)
 				id, slot := moveQuotaFile(t, s, p, "item")
+				if repeat {
+					undoHistoryHead(t, s, p, id)
+					_, err := s.Redo(t.Context(), "repeat", p, SourceHistoryMutationRequest{ExpectedEntryID: id})
+					testutil.FailErr(t, "repeat deletion", err)
+					slot = filepath.Join(filepath.Dir(slot), recoverySlotName("repeat"))
+				}
 				const undo = "restore-item"
 				_, err := s.Undo(t.Context(), undo, p, SourceHistoryMutationRequest{ExpectedEntryID: id})
 				testutil.FailErr(t, "restore item", err)
-				move := recoveryMoveRecord(t, s, id)
-				if scenario == "current" {
-					if !move.Plan.NativeTrash.Reclaimed {
-						t.Error("restore committed without retiring the move")
-					}
-				} else {
-					// Earlier restores committed without consuming the move.
-					move.Plan.NativeTrash.Reclaimed = false
-					testutil.FailErr(t, "seed earlier move", s.Journal.update(t.Context(), move))
-					restore := recoveryMoveRecord(t, s, undo)
-					switch scenario {
-					case "missing disposal":
-						restore.Plan.Disposal = ""
-					case "missing key":
-						restore.Plan.NativeTrash.RecoveryKey = ""
-					case "missing identity":
-						restore.Plan.NativeTrash.Receipt.Identity = ""
-					}
-					testutil.FailErr(t, "store earlier restore", s.Journal.update(t.Context(), restore))
-				}
-				file := filepath.Join(p.Roots[0].Path, "item")
-				testutil.FailErr(t, "reuse consumed slot", os.Link(file, slot))
-				testutil.FailErr(t, "leave only the new link", os.Remove(file))
 				_, err = s.Create(t.Context(), "drop-redo", p, SourceEntryCreateRequest{
 					RootID: p.Roots[0].ID, Path: "another", Kind: SourceEntryFile,
 				})
@@ -239,42 +223,27 @@ func TestRestoredMoveSurvivesHistoryAndJournalRetention(t *testing.T) {
 				if redo != nil {
 					t.Fatal("old redo still available")
 				}
+				_, err = s.Undo(t.Context(), "late", p, SourceHistoryMutationRequest{ExpectedEntryID: id})
+				if !errors.Is(err, ErrSourceHistoryChanged) || errors.Is(err, ErrSourceTrashUnavailable) {
+					t.Fatalf("late undo after successful restore: %v", err)
+				}
 				expired := seedRecoverySlot(t, s, p, "expired", SourceMutationCommitted, true)
 				if !memory {
-					old := time.Now().UTC().Add(-2 * db.DefaultOperationJournalRetention)
-					_, err = s.Journal.db.ExecContext(t.Context(), "UPDATE source_mutations SET created_at=? WHERE id IN (?,?)", old.Format(time.RFC3339Nano), id, undo)
-					testutil.FailErr(t, "age both journal rows", err)
 					runJournalRetention(t, s)
-					_, found, err := s.Journal.load(t.Context(), undo)
-					testutil.FailErr(t, "read restore after maintenance", err)
-					if found != (scenario != "current") {
-						t.Errorf("restore retained=%t while move still eligible=%t", found, scenario != "current")
+					for _, key := range []string{id, "repeat", undo} {
+						if _, found, err := s.Journal.load(t.Context(), key); err != nil || found {
+							t.Errorf("consumed journal record %q remains: %v", key, err)
+						}
 					}
 				}
-				err = reclaim()
-				if scenario == "missing key" || scenario == "missing identity" {
-					if err == nil {
-						t.Error("damaged restore not reported")
-					}
-					assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
-					assertSourceHistoryFile(t, filepath.Dir(expired), filepath.Base(expired), "expired")
-					return
-				}
-				testutil.FailErr(t, "reclaim after history loss", err)
+				file := filepath.Join(p.Roots[0].Path, "item")
+				testutil.FailErr(t, "reuse consumed slot", os.Link(file, slot))
+				testutil.FailErr(t, "leave only the new link", os.Remove(file))
+				testutil.FailErr(t, "reclaim after history loss", reclaim())
 				assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
 				if _, err := os.Stat(expired); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("unconsumed expired copy was not retired: %v", err)
 				}
-				if !memory {
-					runJournalRetention(t, s)
-					for _, key := range []string{id, undo} {
-						if _, found, err := s.Journal.load(t.Context(), key); err != nil || found {
-							t.Fatalf("consumed journal record %q remains: %v", key, err)
-						}
-					}
-				}
-				testutil.FailErr(t, "reclaim after consumption records expire", reclaim())
-				assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
 			})
 		}
 	}
@@ -282,8 +251,110 @@ func TestRestoredMoveSurvivesHistoryAndJournalRetention(t *testing.T) {
 
 func runJournalRetention(t *testing.T, s *SourceMutationService) {
 	t.Helper()
+	old := time.Now().UTC().Add(-2 * db.DefaultOperationJournalRetention)
+	_, err := s.Journal.db.ExecContext(t.Context(), "UPDATE source_mutations SET created_at=?", old.Format(time.RFC3339Nano))
+	testutil.FailErr(t, "age journal records", err)
 	cfg := db.DefaultRetention()
 	cfg.Enabled = true
-	_, err := db.RunMaintenancePass(t.Context(), s.History.db, cfg, true)
+	_, err = db.RunMaintenancePass(t.Context(), s.History.db, cfg, true)
 	testutil.FailErr(t, "run journal retention", err)
+}
+
+func TestUnsettledRestoreKeepsMove(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		for _, status := range []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied, SourceMutationDiverged, SourceMutationFailed} {
+			t.Run(fmt.Sprintf("memory=%t/%s", memory, status), func(t *testing.T) {
+				s, p, reclaim := movedQuotaFixture(t, memory)
+				id, slot := moveQuotaFile(t, s, p, "item")
+				const undo = "unfinished"
+				stop := errors.New("stop after restore")
+				s.Effects.relocate = func(from, to fseffect.Location, expected string) error {
+					testutil.FailErr(t, "perform restore", fseffect.RelocateGuarded(from, to, expected))
+					panic(stop)
+				}
+				func() {
+					defer func() {
+						if got := recover(); got != stop {
+							t.Fatalf("restore interruption: %v", got)
+						}
+					}()
+					_, _ = s.Undo(t.Context(), undo, p, SourceHistoryMutationRequest{ExpectedEntryID: id})
+				}()
+				s.Effects.relocate = fseffect.RelocateGuarded
+				row := recoveryMoveRecord(t, s, undo)
+				if !row.Plan.EffectStarted || row.Status != SourceMutationPrepared {
+					t.Fatal("restore interrupted outside the effect boundary")
+				}
+				row.Status = status
+				if status == SourceMutationDiverged {
+					row.Plan.Disposal = ""
+				}
+				testutil.FailErr(t, "record interruption", s.Journal.update(t.Context(), row))
+				file := filepath.Join(p.Roots[0].Path, "item")
+				testutil.FailErr(t, "create a new link to the restored entry", os.Link(file, slot))
+				s.History.SetRecoveryQuotaBytes(1)
+				testutil.FailErr(t, "apply quota with an unfinished restore", reclaim())
+				assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
+				if trash := recoveryMoveRecord(t, s, id).Plan.NativeTrash; trash.Reclaiming || trash.Reclaimed {
+					t.Fatal("quota selected a copy involved in an unfinished restore")
+				}
+				if !memory {
+					runJournalRetention(t, s)
+					recoveryMoveRecord(t, s, undo)
+				}
+				if status.IsInFlight() {
+					testutil.FailErr(t, "settle interrupted restore", s.Recover(t.Context()))
+					if got := recoveryMoveRecord(t, s, undo).Status; got != SourceMutationCommitted {
+						t.Fatalf("recovered restore status=%s", got)
+					}
+				} else if memory {
+					delete(s.History.history, id)
+				} else {
+					_, err := s.History.db.ExecContext(t.Context(), "DELETE FROM source_history_entries WHERE id=?", id)
+					testutil.FailErr(t, "expire history entry", err)
+				}
+				testutil.FailErr(t, "leave only the new link", os.Remove(file))
+				testutil.FailErr(t, "reclaim after retention", reclaim())
+				assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
+			})
+		}
+	}
+}
+
+func TestRestoreRejectsUnmatchedMove(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		for _, missing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("memory=%t/missing=%t", memory, missing), func(t *testing.T) {
+				s, p, _ := movedQuotaFixture(t, memory)
+				id, _ := moveQuotaFile(t, s, p, "item")
+				move := recoveryMoveRecord(t, s, id)
+				s.Effects.relocate = func(from, to fseffect.Location, expected string) error {
+					testutil.FailErr(t, "restore file", fseffect.RelocateGuarded(from, to, expected))
+					if !missing {
+						move.Plan.NativeTrash.RecoveryKey = "wrong"
+						return s.Journal.update(t.Context(), move)
+					}
+					if memory {
+						delete(s.Journal.memory, id)
+						return nil
+					}
+					_, err := s.Journal.db.ExecContext(t.Context(), "DELETE FROM source_mutations WHERE id=?", id)
+					return err
+				}
+				_, err := s.Undo(t.Context(), "restore", p, SourceHistoryMutationRequest{ExpectedEntryID: id})
+				if !errors.Is(err, ErrSourceHistoryChanged) {
+					t.Fatalf("restore accepted an unmatched move: %v", err)
+				}
+				if row := recoveryMoveRecord(t, s, "restore"); row.Status != SourceMutationFileApplied {
+					t.Fatalf("lost interrupted restore: %s", row.Status)
+				}
+				state, err := s.History.State(t.Context(), p.ID)
+				testutil.FailErr(t, "read history after refusal", err)
+				if state.Undo == nil || state.Undo.ID != id || state.Redo != nil {
+					t.Fatalf("partially committed undo: %+v", state)
+				}
+				assertSourceHistoryFile(t, p.Roots[0].Path, "item", "item")
+			})
+		}
+	}
 }
