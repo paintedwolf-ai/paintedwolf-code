@@ -34,7 +34,6 @@ type Plan struct {
 	ThroughView        map[Object]bool
 	Control, Savepoint string
 	DDL                bool
-	Intent             string
 	actions            map[Action]bool
 }
 
@@ -346,7 +345,6 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 		if explain != 0 {
 			p.Control = ""
 			p.Savepoint = ""
-			p.Intent = ""
 		}
 		return nil
 	})
@@ -422,7 +420,7 @@ func (a Policy) record(p *Plan, v Action) bool {
 		if x == "sqlite_sequence" {
 			return p.DDL
 		}
-		if a.Objects[x].Kind == schema.Intent || strings.HasPrefix(x, "howl_") || strings.HasPrefix(x, "sqlite_") || strings.HasPrefix(x, "pragma_") {
+		if strings.HasPrefix(x, "howl_") || strings.HasPrefix(x, "sqlite_") || strings.HasPrefix(x, "pragma_") {
 			return false
 		}
 		p.read(o, y)
@@ -443,14 +441,6 @@ func (a Policy) record(p *Plan, v Action) bool {
 	case sqlite.AuthInsert, sqlite.AuthDelete, sqlite.AuthUpdate:
 		if isSchema(x) || x == "sqlite_sequence" {
 			return p.DDL && (db == "temp" || db == "main")
-		}
-		if a.Objects[x].Kind == schema.Intent {
-			if db != "main" || a.ReadOnly || v.Code != sqlite.AuthInsert || v.Origin != "" || p.DDL {
-				return false
-			}
-			p.Intent = x
-			p.Writes[o] = true
-			return true
 		}
 	case sqlite.AuthCreateTable, sqlite.AuthCreateTempTable, sqlite.AuthDropTable, sqlite.AuthDropTempTable, sqlite.AuthCreateView, sqlite.AuthCreateTempView, sqlite.AuthDropView, sqlite.AuthDropTempView:
 		if x == "sqlite_sequence" && v.Code == sqlite.AuthCreateTable {

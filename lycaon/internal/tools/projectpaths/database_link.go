@@ -31,15 +31,16 @@ func (p BoundPath) checkDatabaseLink(root *fseffect.ReadRoot) error {
 	return p.protectLink(match)
 }
 
-// DeviceDatabaseOperand checks whether an ordinary file can be identified
-// independently of the managed namespace, including under unknown flags.
+// DeviceDatabaseOperand returns the decoded file and whether the device may
+// handle it. An unknown option can consume a value, so only a managed address
+// can be recognized in an undecoded argument list.
 func DeviceDatabaseOperand(paths *ProgramPaths, args []string) (string, bool) {
 	opts, err := shell.Parse(args)
-	mentioned := DatabaseAddress(paths, opts.Operand)
-	if err != nil && !mentioned {
-		_, mentioned = databaseWord(paths, args)
+	if err != nil {
+		_, mentioned := databaseWord(paths, args)
+		return "", !mentioned
 	}
-	if mentioned {
+	if DatabaseAddress(paths, opts.Operand) {
 		return "", false
 	}
 	return opts.Operand, true

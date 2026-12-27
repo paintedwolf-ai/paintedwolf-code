@@ -98,6 +98,8 @@ SQL
 			`sqlite3 -readonly "file:$db/root.db?mode=ro" 'select 5'`,
 			`sqlite3 -readonly "file:%2F%40db%2Froot.db?mode=ro" 'select 5'`,
 			`sqlite3 -readonly "file://localhost/@db/root.db" 'select 5'`,
+			`sqlite3 -readonly "$db/records.db/" 'select 5'`,
+			`sqlite3 -readonly "$db/root.db/" 'select 5'`,
 			`sqlite3 -readonly "$db/../root.db" 'select 5'`,
 			`sqlite3 -readonly "$db/root.db-wal" 'select 5'`,
 			`sqlite3 -readonly "` + filepath.Join(private, "bindings.sqlite") + `" '.tables'`,

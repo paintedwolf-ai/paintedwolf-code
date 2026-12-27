@@ -64,20 +64,9 @@ func claimFile(ctx context.Context, path string, copying bool) (func(), error) {
 // claimWrite waits for a copy to end. A second writer is refused.
 func claimWrite(ctx context.Context, path string) (func(), error) { return claimFile(ctx, path, false) }
 
-// CopySaved writes a consistent copy of every chat's saved investigations below
-// destination and reports each file. Each chat's existing databases are claimed
-// before its ledger (matching the writer lock order so a backup and a writer or
-// handover cannot deadlock), the ledger is copied first while those databases
-// remain claimed, and each database is then copied and released. A review saved
-// in a database's outbox before CopySaved begins is therefore present in the
-// copied ledger, the copied database, or both (where handover deduplicates by
-// ID), and every database the copied ledger records is present in the copy. A
-// chat deleted meanwhile leaves nothing.
+// CopySaved holds each chat's existing databases before its ledger, matching
+// writer lock order. The copied ledger determines which files to include.
 func CopySaved(ctx context.Context, source, destination string, copied func(path string) error) error {
-	return copySavedWithHook(ctx, source, destination, copied, nil)
-}
-
-func copySavedWithHook(ctx context.Context, source, destination string, copied func(path string) error, onStep func(step string)) error {
 	chats, err := os.ReadDir(source)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -90,7 +79,11 @@ func copySavedWithHook(ctx context.Context, source, destination string, copied f
 			continue
 		}
 		from, to := filepath.Join(source, chat.Name()), filepath.Join(destination, chat.Name())
-		files, err := copyChat(ctx, from, to, onStep)
+		dbs, err := listChatDatabases(from)
+		var files []string
+		if err == nil {
+			files, err = copyChat(ctx, from, to, dbs)
+		}
 		if _, gone := os.Lstat(from); errors.Is(gone, os.ErrNotExist) {
 			if err := os.RemoveAll(to); err != nil {
 				return err
@@ -98,7 +91,7 @@ func copySavedWithHook(ctx context.Context, source, destination string, copied f
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("copy saved investigations of %s: %w", chat.Name(), err)
+			return fmt.Errorf("copy saved databases of %s: %w", chat.Name(), err)
 		}
 		for _, file := range files {
 			if err := copied(file); err != nil {
@@ -180,21 +173,8 @@ func copyListedDatabases(ctx context.Context, dbs []chatDBEntry, to string, know
 }
 
 // copyChat keeps the databases the chat's ledger records, or all of them if the
-// ledger is lost, damaged or empty and cannot say. Existing databases are
-// claimed in sorted order before the ledger is claimed and copied, so a
-// concurrent outbox handover cannot remove a review from a database before
-// either the database or the ledger captures it, and lock order matches writers
-// (database before ledger).
-func copyChat(ctx context.Context, from, to string, onStep func(step string)) ([]string, error) {
-	notify := func(step string) {
-		if onStep != nil {
-			onStep(step)
-		}
-	}
-	dbs, err := listChatDatabases(from)
-	if err != nil {
-		return nil, err
-	}
+// ledger is lost, damaged or empty and cannot say.
+func copyChat(ctx context.Context, from, to string, dbs []chatDBEntry) ([]string, error) {
 	defer func() {
 		for i := len(dbs) - 1; i >= 0; i-- {
 			if dbs[i].free != nil {
@@ -203,7 +183,6 @@ func copyChat(ctx context.Context, from, to string, onStep func(step string)) ([
 		}
 	}()
 
-	notify("before_claim_dbs")
 	for i := range dbs {
 		free, err := claimFile(ctx, dbs[i].srcPath, true)
 		if err != nil {
@@ -211,7 +190,6 @@ func copyChat(ctx context.Context, from, to string, onStep func(step string)) ([
 		}
 		dbs[i].free = free
 	}
-	notify("after_claim_dbs")
 
 	var files []string
 	var known map[string]bool
@@ -228,7 +206,6 @@ func copyChat(ctx context.Context, from, to string, onStep func(step string)) ([
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	notify("after_copy_ledger")
 
 	copiedKeys := make(map[string]bool, len(dbs))
 	copied, err := copyListedDatabases(ctx, dbs, to, known, copiedKeys)
@@ -236,7 +213,6 @@ func copyChat(ctx context.Context, from, to string, onStep func(step string)) ([
 		return nil, err
 	}
 	files = append(files, copied...)
-	notify("after_copy_dbs")
 
 	// A database activated between the first listing and copying the ledger
 	// appears in known without having been claimed above. Re-list the folder

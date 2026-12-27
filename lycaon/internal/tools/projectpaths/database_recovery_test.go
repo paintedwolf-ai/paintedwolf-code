@@ -92,3 +92,31 @@ func TestDatabaseRecoveryRootsProjection(t *testing.T) {
 		t.Fatalf("read-only only: got=%+v ok=%v", got, ok)
 	}
 }
+
+func TestDeviceDatabaseChecksOnlyKnownOperands(t *testing.T) {
+	d := workspace.NewDirectory(t.TempDir(), nil)
+	t.Cleanup(func() { testutil.FailErr(t, "close directory", d.Close()) })
+	scope := workspace.Scope{Project: "p", Session: "s1", Actor: "agent"}
+	frame, err := d.Capture(t.Context(), recoveryTestRegistry{workspace.Inventory{Scope: scope}}, scope)
+	testutil.FailErr(t, "capture", err)
+	paths := &ProgramPaths{}
+	paths.context.Host.Databases = frame
+	paths.cwd.Resolved.Abs = t.TempDir()
+	managed := "@" + frame.Namespace() + "/records.db"
+	for _, tc := range []struct {
+		args   []string
+		file   string
+		device bool
+	}{
+		{[]string{"-separator", "value", "file.db"}, "file.db", true},
+		{[]string{"-cmd", ".mode json", "file.db"}, "", true},
+		{[]string{"-init", "config.sql", "file.db"}, "", true},
+		{[]string{"-newline", "line", managed}, "", false},
+		{[]string{"-unknown=" + managed, "file.db"}, "", false},
+		{[]string{"-readonly", managed}, "", false},
+	} {
+		if file, device := DeviceDatabaseOperand(paths, tc.args); file != tc.file || device != tc.device {
+			t.Errorf("%q: file %q, device %t", tc.args, file, device)
+		}
+	}
+}

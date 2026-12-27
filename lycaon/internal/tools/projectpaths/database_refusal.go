@@ -247,8 +247,8 @@ func databaseRaw(p *ProgramPaths, value string) (string, bool) {
 	if p.Cwd().Abs == dir && (raw == "." || raw == "") {
 		raw = dir
 	}
-	if len(raw) > 1 && raw[len(raw)-1] == filepath.Separator {
-		raw = raw[:len(raw)-1]
+	if strings.EqualFold(raw, dir+string(filepath.Separator)) {
+		raw = dir
 	}
 	if !filepath.IsAbs(raw) {
 		raw = p.Cwd().Abs + string(filepath.Separator) + raw

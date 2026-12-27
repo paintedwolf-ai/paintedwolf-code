@@ -12,10 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
-// storedLayout is the host tables that hold data in a saved database: its own
-// records and the edit request tables. It is what a database is known by, so a
-// change here needs an upgrade step in openCatalog once it was released.
-func (s *workspaceStore) storedLayout(alias string) map[string]string {
+func quote(name string) string { return "\"" + strings.ReplaceAll(name, "\"", "\"\"") + "\"" }
+
+func storedLayout() map[string]string {
 	layout := map[string]string{}
 	for _, ddl := range strings.Split(privateSchema, ";") {
 		if ddl = strings.TrimSpace(ddl); ddl != "" {
@@ -23,16 +22,11 @@ func (s *workspaceStore) storedLayout(alias string) map[string]string {
 			layout[name] = ddl
 		}
 	}
-	for _, o := range s.policy.Objects {
-		if o.Kind == schema.Intent && !o.Records && !s.leases[alias].Records {
-			layout[o.Name] = o.PhysicalSQL()
-		}
-	}
 	return layout
 }
 
-func (s *workspaceStore) layoutDigest(alias string) string {
-	layout := s.storedLayout(alias)
+func layoutDigest() string {
+	layout := storedLayout()
 	hash := sha256.New()
 	for _, name := range slices.Sorted(maps.Keys(layout)) {
 		_, _ = fmt.Fprintf(hash, "%s\x00", layout[name])
@@ -104,7 +98,7 @@ func (s *workspaceStore) presentDerived(ctx context.Context, alias string) (map[
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	stored, present := s.storedLayout(alias), map[string]string{}
+	stored, present := storedLayout(), map[string]string{}
 	for rows.Next() {
 		var name, sql string
 		if err := rows.Scan(&name, &sql); err != nil {
@@ -136,10 +130,7 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 	if err := s.checkVersion(ctx, alias); err != nil {
 		return err
 	}
-	required := s.storedLayout(alias)
-	if err := s.checkpointLayout(ctx, alias, required); err != nil {
-		return err
-	}
+	required := storedLayout()
 	// #nosec G202 -- Only the quoted schema alias varies.
 	rows, err := s.c.QueryContext(ctx, "SELECT type,name,sql FROM "+quote(alias)+".sqlite_schema WHERE sql IS NOT NULL")
 	if err != nil {
