@@ -14,7 +14,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -75,6 +74,8 @@ func (r *Reader) EachChange(ctx context.Context, roots []projectroot.RootRef, br
 }
 
 func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, branch string, visit func(Change) error) error {
+	tree := branchTree{branch: branch}
+	defer tree.close()
 	err := r.EachIdentity(ctx, roots, func(entry Entry) error {
 		if sandbox.OmitWorkerPath(entry.ScopeRel) {
 			return nil
@@ -83,7 +84,11 @@ func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, br
 		if err != nil {
 			return err
 		}
-		kind, mode, err := statChange(base, rel, entry.File)
+		current, err := tree.lookup(filepath.Join(base, rel))
+		if err != nil {
+			return err
+		}
+		kind, mode, err := statChange(current, entry.File)
 		if err != nil {
 			return err
 		}
@@ -102,7 +107,7 @@ func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, br
 		if err != nil {
 			return err
 		}
-		present, err := overlayContent(file.Info, nil)
+		present, err := overlayContent(file.Info)
 		if err != nil {
 			return err
 		}
@@ -113,12 +118,11 @@ func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, br
 	})
 }
 
-func overlayContent(info os.FileInfo, err error) (bool, error) {
-	if PathGone(err) {
+// Folders have no body but can replace a recorded entry. Temporary
+// nodes have neither a body nor a place in the published result.
+func overlayContent(info os.FileInfo) (bool, error) {
+	if info == nil {
 		return false, nil
-	}
-	if err != nil {
-		return false, err
 	}
 	kind := layeredfs.KindFromMode(info.Mode())
 	if kind == "" {
@@ -128,10 +132,12 @@ func overlayContent(info os.FileInfo, err error) (bool, error) {
 }
 
 // Time selects which bodies need comparison. An unpinned body cannot prove equality.
-func statChange(base, rel string, before File) (ChangeKind, os.FileMode, error) {
-	abs := filepath.Join(base, rel)
-	after, err := os.Lstat(abs)
-	present, err := overlayContent(after, err)
+func statChange(current branchEntry, before File) (ChangeKind, os.FileMode, error) {
+	after := current.info
+	if after != nil && after.IsDir() {
+		return ChangeModified, after.Mode(), nil
+	}
+	present, err := overlayContent(after)
 	if err != nil {
 		return "", 0, err
 	}
@@ -143,7 +149,7 @@ func statChange(base, rel string, before File) (ChangeKind, os.FileMode, error) 
 		return ChangeModified, mode, nil
 	}
 	if mode&os.ModeSymlink != 0 {
-		target, err := os.Readlink(abs)
+		target, err := current.parent.Readlink(current.name)
 		if err != nil {
 			return "", 0, err
 		}
@@ -151,7 +157,7 @@ func statChange(base, rel string, before File) (ChangeKind, os.FileMode, error) 
 			return ChangeModified, mode, nil
 		}
 	} else if after.ModTime().UnixNano() != before.MtimeNano {
-		equal, err := matchesBody(base, rel, before)
+		equal, err := matchesBody(current, before)
 		if err != nil {
 			return "", 0, err
 		}
@@ -192,15 +198,20 @@ func (r *Reader) ComparePath(ctx context.Context, roots []projectroot.RootRef, b
 	if err != nil {
 		return PathComparison{}, err
 	}
+	tree := branchTree{branch: branch}
+	defer tree.close()
+	current, err := tree.lookup(abs)
+	if err != nil {
+		return PathComparison{}, err
+	}
 	if inBaseline {
-		out.Kind, _, err = statChange(base, rel, before)
+		out.Kind, _, err = statChange(current, before)
 		if err != nil {
 			return PathComparison{}, err
 		}
 	} else {
-		info, err := os.Lstat(abs)
-		out.Absent = PathGone(err)
-		present, err := overlayContent(info, err)
+		out.Absent = current.info == nil
+		present, err := overlayContent(current.info)
 		if err != nil {
 			return PathComparison{}, err
 		}
@@ -212,7 +223,7 @@ func (r *Reader) ComparePath(ctx context.Context, roots []projectroot.RootRef, b
 		return out, nil
 	}
 	out.Before, out.HasBefore = r.baselineText(ctx, path, before, inBaseline)
-	out.After, out.HasAfter = liveText(base, rel, out.Kind)
+	out.After, out.HasAfter = liveText(current, out.Kind)
 	return out, nil
 }
 
@@ -234,11 +245,11 @@ func (r *Reader) baselineText(ctx context.Context, path string, before File, inB
 // liveText reads a regular file. The open does not block, so a FIFO with no writer
 // answers at once. A file it cannot read as text within the branch has no text to
 // compare.
-func liveText(base, rel string, kind ChangeKind) (string, bool) {
+func liveText(current branchEntry, kind ChangeKind) (string, bool) {
 	if kind == ChangeDeleted {
 		return "", true
 	}
-	file, err := fseffect.OpenRead(fseffect.Location{Root: base, Rel: rel})
+	file, err := current.open()
 	if err != nil {
 		return "", false
 	}
@@ -275,18 +286,23 @@ func (r *Reader) MoveUnchanged(ctx context.Context, roots []projectroot.RootRef,
 	if err != nil {
 		return false, err
 	}
-	same, err := matchesBody(base, rel, before)
-	if PathGone(err) {
-		return false, nil
+	tree := branchTree{branch: branch}
+	defer tree.close()
+	current, err := tree.lookup(filepath.Join(base, rel))
+	if err != nil {
+		return false, err
 	}
-	return same, err
+	return matchesBody(current, before)
 }
 
-func matchesBody(base, rel string, before File) (bool, error) {
+func matchesBody(current branchEntry, before File) (bool, error) {
+	if current.info == nil || !current.info.Mode().IsRegular() {
+		return false, nil
+	}
 	if before.Opaque || before.SHA256 == "" {
 		return false, nil
 	}
-	file, err := fseffect.OpenRead(fseffect.Location{Root: base, Rel: rel})
+	file, err := current.open()
 	if err != nil {
 		return false, err
 	}

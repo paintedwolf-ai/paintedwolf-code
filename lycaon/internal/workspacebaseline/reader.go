@@ -29,7 +29,7 @@ type File struct {
 	Size      int64
 	MtimeNano int64
 	SHA256    string
-	// Opaque bodies are not pinned: symlinks, and baseline files over MaxContentBytes.
+	// Opaque bodies are not pinned: folders, symlinks, and baseline files over MaxContentBytes.
 	Opaque bool
 	// Mode is the permission bits and file type as os.FileMode.
 	Mode uint32

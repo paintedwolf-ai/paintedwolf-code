@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
 // BranchUsesCheckpoints reports that a branch's result is captured by checkpoint, so its claim records
@@ -605,19 +606,19 @@ func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot 
 	out := make([]recovery.ChangedWorkingFile, 0, len(changed))
 	for _, qp := range changed {
 		abs := filepath.Join(workspaces[qp.RootID], filepath.FromSlash(qp.Rel))
-		present, err := entryInBranchTree(workspaces[qp.RootID], abs)
+		info, err := workspacebaseline.BranchEntryInfo(workspaces[qp.RootID], abs)
 		if err != nil {
 			return nil, err
 		}
 		// A directory has no bytes to keep; its changed children are entries themselves.
-		if info, err := os.Lstat(abs); present && err == nil && info.IsDir() {
+		if info != nil && info.IsDir() {
 			continue
 		}
-		if !present && reader.IsDirectoryBase(view.ViewID, qp) {
+		if info == nil && reader.IsDirectoryBase(view.ViewID, qp) {
 			continue
 		}
 		file := recovery.ChangedWorkingFile{Path: qp}
-		if present {
+		if info != nil {
 			file.Source = abs
 		}
 		out = append(out, file)

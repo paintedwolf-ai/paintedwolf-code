@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -95,54 +94,18 @@ func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots [
 		if err != nil {
 			return err
 		}
-		present, err := entryInBranchTree(root, location.Abs)
+		info, err := workspacebaseline.BranchEntryInfo(root, location.Abs)
 		if err != nil {
 			return err
 		}
 		file := recovery.ChangedWorkingFile{Path: layeredfs.QualifiedPath{RootID: location.RootID, Rel: location.Rel}}
-		if present {
+		if info != nil {
 			file.Source = location.Abs
 		}
 		changed = append(changed, file)
 		return nil
 	})
 	return changed, err
-}
-
-// entryInBranchTree reports whether abs names an entry held by the tree itself. A symlink above
-// it means the entry lives wherever the link points, which is never the worker's to retain;
-// the link is its own changed path.
-func entryInBranchTree(root, abs string) (bool, error) {
-	rel, err := filepath.Rel(root, abs)
-	if err != nil {
-		return false, err
-	}
-	dir := root
-	for _, part := range strings.Split(filepath.Dir(rel), string(filepath.Separator)) {
-		if part == "." {
-			continue
-		}
-		dir = filepath.Join(dir, part)
-		info, err := os.Lstat(dir)
-		if entryAbsent(err) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if !info.IsDir() {
-			return false, nil
-		}
-	}
-	_, err = os.Lstat(abs)
-	if entryAbsent(err) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-func entryAbsent(err error) bool {
-	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 func unresolvedRetention(jobID, viewID, root string, err error) error {
