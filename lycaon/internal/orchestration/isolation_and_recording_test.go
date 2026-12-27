@@ -183,7 +183,7 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 			if _, err := makeOrch("stop_before_dispatch").Run(ctx, req); err == nil {
 				t.Fatal("expected canceled error when stopping before dispatch")
 			}
-			_, err := workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, func(context.Context) (map[string]struct{}, error) {
+			_, err = workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, func(context.Context) (map[string]struct{}, error) {
 				return map[string]struct{}{}, nil
 			})
 			testutil.FailErr(t, "reconcile in pre-job gap", err)
