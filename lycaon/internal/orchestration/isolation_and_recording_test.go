@@ -69,14 +69,18 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 
 			branchDir := filepath.Join(testbaseline.DataDir(t, f.sqlDB), "worker-branches")
 			wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+			recovery, err := wsMgr.CheckpointCoordinator()
+			testutil.FailErr(t, "CheckpointCoordinator", err)
+			wsMgr.WithRecovery(recovery)
 			sqlQueue := f.queue.(*worker.SQLQueue)
 			sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
 			sqlQueue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 			sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
 			sqlQueue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-				Lanes:   workerlane.New(wsMgr, f.records),
-				Records: f.records,
-				State:   workerlane.NewM14State(f.tasks),
+				Lanes:       workerlane.New(wsMgr, f.records),
+				Records:     f.records,
+				Checkpoints: recovery,
+				State:       workerlane.NewM14State(f.tasks),
 			})
 
 			var run *api.WorkflowRun
@@ -324,14 +328,18 @@ func TestIsolatedReadOnlyJobCompletionInspectsFolderForChanges(t *testing.T) {
 
 			branchDir := filepath.Join(testbaseline.DataDir(t, f.sqlDB), "worker-branches")
 			wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+			recovery, err := wsMgr.CheckpointCoordinator()
+			testutil.FailErr(t, "CheckpointCoordinator", err)
+			wsMgr.WithRecovery(recovery)
 			sqlQueue := f.queue.(*worker.SQLQueue)
 			sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
 			sqlQueue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 			sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
 			sqlQueue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-				Lanes:   workerlane.New(wsMgr, f.records),
-				Records: f.records,
-				State:   workerlane.NewM14State(f.tasks),
+				Lanes:       workerlane.New(wsMgr, f.records),
+				Records:     f.records,
+				Checkpoints: recovery,
+				State:       workerlane.NewM14State(f.tasks),
 			})
 
 			jobID, err := f.queue.Enqueue(ctx, api.WorkerTask{
@@ -438,14 +446,18 @@ func TestIsolatedReadOnlyJobWithChangesHasNoOpenResultAcrossTerminalStates(t *te
 
 			branchDir := filepath.Join(testbaseline.DataDir(t, f.sqlDB), "worker-branches")
 			wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+			recovery, err := wsMgr.CheckpointCoordinator()
+			testutil.FailErr(t, "CheckpointCoordinator", err)
+			wsMgr.WithRecovery(recovery)
 			sqlQueue := f.queue.(*worker.SQLQueue)
 			sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
 			sqlQueue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 			sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
 			sqlQueue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-				Lanes:   workerlane.New(wsMgr, f.records),
-				Records: f.records,
-				State:   workerlane.NewM14State(f.tasks),
+				Lanes:       workerlane.New(wsMgr, f.records),
+				Records:     f.records,
+				Checkpoints: recovery,
+				State:       workerlane.NewM14State(f.tasks),
 			})
 
 			jobID, err := f.queue.Enqueue(ctx, api.WorkerTask{
@@ -501,8 +513,11 @@ func TestIsolatedReadOnlyJobWithChangesHasNoOpenResultAcrossTerminalStates(t *te
 			if !ok || stored == nil {
 				t.Fatalf("stored job %s missing", jobID)
 			}
-			if stored.MergeStatus != "" {
-				t.Fatalf("%s isolated read merge_status = %q, want empty", terminal, stored.MergeStatus)
+			if stored.MergeStatus == api.WorkerMergeStatusPending {
+				t.Fatalf("%s isolated read merge_status = %q, must never be pending", terminal, stored.MergeStatus)
+			}
+			if terminal == "completed" && stored.MergeStatus != "" {
+				t.Fatalf("completed isolated read merge_status = %q, want empty", stored.MergeStatus)
 			}
 			assertNoPendingOverlaysForSession(t, ctx, f)
 		})

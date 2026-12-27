@@ -411,9 +411,7 @@ func TestUpgrade102BackfillsPausedChildIDAndPreventsDuplicateChildAfterHoldResum
 
 	// Upgrade the real 1.0.2 store to current revision.
 	testutil.FailErr(t, "UpgradeStaged 1.0.2 store", db.UpgradeStaged(ctx, storePath))
-	sqlDB, err := db.Open(storePath)
-	testutil.FailErr(t, "open upgraded store", err)
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := testdbfixture.OpenPath(t, storePath)
 
 	// Verify backfill touched ONLY the paused_on_child parent that had a child.
 	wfStore := testRunStore(t, sqlDB)
