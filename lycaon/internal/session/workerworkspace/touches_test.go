@@ -39,7 +39,7 @@ func TestTouchLedgerCompletenessTracksFreshRunningClearedAndRestartedRounds(t *t
 	// Fresh round with writes: complete until cleared.
 	ledger.BeginJob("job-written")
 	ledger.RecordTouch("job-written", layeredfs.QualifiedPath{Rel: "src/changed.go"}, nil, "")
-	if paths, complete := ledger.Lookup("job-written"); !reflect.DeepEqual(paths, []string{"src/changed.go"}) || !complete {
+	if paths, complete := ledger.Lookup("job-written"); !reflect.DeepEqual(paths, []layeredfs.QualifiedPath{{Rel: "src/changed.go"}}) || !complete {
 		t.Fatalf("written round = (%v, %v), want ([src/changed.go], true)", paths, complete)
 	}
 
@@ -52,7 +52,7 @@ func TestTouchLedgerCompletenessTracksFreshRunningClearedAndRestartedRounds(t *t
 	// Resumed round after restart (new ledger, no BeginJob): new write recorded, but incomplete (gap).
 	restarted := NewTouchLedger()
 	restarted.RecordTouch("job-restarted", layeredfs.QualifiedPath{Rel: "src/after_restart.go"}, nil, "")
-	if paths, complete := restarted.Lookup("job-restarted"); !reflect.DeepEqual(paths, []string{"src/after_restart.go"}) || complete {
+	if paths, complete := restarted.Lookup("job-restarted"); !reflect.DeepEqual(paths, []layeredfs.QualifiedPath{{Rel: "src/after_restart.go"}}) || complete {
 		t.Fatalf("restarted round = (%v, %v), want ([src/after_restart.go], false)", paths, complete)
 	}
 }

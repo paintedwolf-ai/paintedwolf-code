@@ -44,7 +44,7 @@ func checkWorkerTouches(r *invariants.Run) {
 			fn := f.EnclosingFunc(ref.Pos)
 			want := owners[ref.Object]
 			if ref.Object == begin && path.Dir(f.Rel) == tools+"/native" {
-				want = tools + "/native:applyWorkerEffect"
+				want = tools + "/native:beginWorkerEffect"
 			}
 			if ref.Object == concrete {
 				r.ReportAt(ref.Pos, f.Site(ref.Pos), "use the worker write coordinator at commit")

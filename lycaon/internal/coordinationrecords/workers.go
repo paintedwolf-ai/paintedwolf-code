@@ -208,6 +208,20 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 	var out []recordrelations.WorkerPathsRow
 	var gaps []recordrelations.Incomplete
 	hidden := false
+	addRow := func(taskID, rootID, rel, kind string) {
+		k := key{taskID, rootID, rel, kind}
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, recordrelations.WorkerPathsRow{
+			TaskId:       taskID,
+			RootId:       strPtr(rootID),
+			Path:         rel,
+			Kind:         kind,
+			RowUntrusted: true,
+		})
+	}
 	add := func(taskID, taskRootID, kind string, paths []string) {
 		for _, raw := range paths {
 			if raw == "" {
@@ -222,18 +236,7 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			if rel == "" {
 				rel = raw
 			}
-			k := key{taskID, rootID, rel, kind}
-			if seen[k] {
-				continue
-			}
-			seen[k] = true
-			out = append(out, recordrelations.WorkerPathsRow{
-				TaskId:       taskID,
-				RootId:       strPtr(rootID),
-				Path:         rel,
-				Kind:         kind,
-				RowUntrusted: true,
-			})
+			addRow(taskID, rootID, rel, kind)
 		}
 	}
 	for _, task := range tasks {
@@ -259,7 +262,14 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 				Count:   1,
 			})
 		}
-		add(task.ID, rootID, "touched", touchedPaths)
+		for _, path := range touchedPaths {
+			_, attached := projectroot.RootRefByID(d.Roots, path.RootID)
+			if path.RootID == "" || len(d.Roots) != 0 && !attached || d.VisibleRoots != nil && !d.VisibleRoots[path.RootID] {
+				hidden = true
+				continue
+			}
+			addRow(task.ID, path.RootID, path.Rel, "touched")
+		}
 		if task.Result != nil && task.Result.CompletionReport != nil {
 			add(task.ID, rootID, "reported", task.Result.CompletionReport.FilesModified)
 		}

@@ -74,6 +74,10 @@ func (t windowsTarget) Lstat() (os.FileInfo, error) {
 }
 
 func openWindowsParent(loc Location, create, write bool) (*windowsParent, error) {
+	return DirectoryObserver(nil).openWindowsParent(loc, create, write)
+}
+
+func (observe DirectoryObserver) openWindowsParent(loc Location, create, write bool) (*windowsParent, error) {
 	clean, err := cleanLocation(loc)
 	if err != nil {
 		return nil, err
@@ -102,6 +106,9 @@ func openWindowsParent(loc Location, create, write bool) (*windowsParent, error)
 			created = openErr == nil
 		}
 		if created {
+			if observe != nil {
+				observe(filepath.Join(currentPath, component))
+			}
 			if syncErr := windows.FlushFileBuffers(handle); syncErr != nil {
 				_ = windows.CloseHandle(next)
 				_ = windows.CloseHandle(handle)
@@ -248,7 +255,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 	if req.Source == nil {
 		return nil, Result{}, fmt.Errorf("atomic filesystem effect request is incomplete")
 	}
-	parent, err := openWindowsParent(req.Location, true, true)
+	parent, err := req.DirectoryCreated.openWindowsParent(req.Location, true, true)
 	if err != nil {
 		return nil, Result{}, err
 	}
@@ -514,32 +521,32 @@ func RenameGuarded(root, fromRel, toRel, expected string) error {
 }
 
 // RelocateGuarded moves an identified entry between held roots without replacing a destination.
-func RelocateGuarded(from, to Location, expected string) error {
+func (observe DirectoryObserver) RelocateGuarded(from, to Location, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return relocateEntry(from, to, false, true, expected)
+	return observe.relocateEntry(from, to, false, true, expected)
 }
 
 // ReplaceByRelocateGuarded moves an identified entry over a destination.
-func ReplaceByRelocateGuarded(from, to Location, expected string) error {
+func (observe DirectoryObserver) ReplaceByRelocateGuarded(from, to Location, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return relocateEntry(from, to, true, true, expected)
+	return observe.relocateEntry(from, to, true, true, expected)
 }
 
 func renameEntry(root, fromRel, toRel string, replace, syncParents bool, expected string) error {
-	return relocateEntry(Location{Root: root, Rel: fromRel}, Location{Root: root, Rel: toRel}, replace, syncParents, expected)
+	return DirectoryObserver(nil).relocateEntry(Location{Root: root, Rel: fromRel}, Location{Root: root, Rel: toRel}, replace, syncParents, expected)
 }
 
-func relocateEntry(source, destination Location, replace, syncParents bool, expected string) error {
+func (observe DirectoryObserver) relocateEntry(source, destination Location, replace, syncParents bool, expected string) error {
 	from, err := openWindowsParent(source, false, true)
 	if err != nil {
 		return err
 	}
 	defer from.close()
-	to, err := openWindowsParent(destination, true, true)
+	to, err := observe.openWindowsParent(destination, true, true)
 	if err != nil {
 		return err
 	}
