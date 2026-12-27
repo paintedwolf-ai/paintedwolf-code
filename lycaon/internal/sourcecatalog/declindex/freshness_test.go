@@ -161,13 +161,12 @@ func TestTombstonesWhenFileReplacedOrUnreadable(t *testing.T) {
 
 	seedWatched := func(t *testing.T) (*Manager, string, Query) {
 		t.Helper()
-		rootDir, dbDir := t.TempDir(), t.TempDir()
+		rootDir := t.TempDir()
 		subDir := filepath.Join(rootDir, "sub")
 		testutil.FailErr(t, "mkdir sub", os.MkdirAll(subDir, 0o755))
 		testutil.FailErr(t, "write sub/a.go", os.WriteFile(filepath.Join(subDir, "a.go"), []byte("DECL function StaleSym\n"), 0o600))
 		testutil.FailErr(t, "write keep.go", os.WriteFile(filepath.Join(rootDir, "keep.go"), []byte("DECL function KeepSym\n"), 0o600))
-		mgr := NewManager(Host{DirPath: func() (string, error) { return dbDir, nil }})
-		t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+		mgr := newTestManager(t)
 		q := Query{
 			ProjectID:  "p-tomb",
 			RootID:     "r-tomb",
@@ -347,13 +346,12 @@ func seedWatchedSubdir(t *testing.T, subName string) (*Manager, string, Query) {
 	t.Helper()
 	ctx := t.Context()
 	proof := WatchProof{BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
-	rootDir, dbDir := fspath.CanonicalPath(t.TempDir()), t.TempDir()
+	rootDir := fspath.CanonicalPath(t.TempDir())
 	subDir := filepath.Join(rootDir, subName)
 	testutil.FailErr(t, "mkdir "+subName, os.MkdirAll(subDir, 0o755))
 	testutil.FailErr(t, "write "+subName+"/a.go", os.WriteFile(filepath.Join(subDir, "a.go"), []byte("DECL function SubSym\n"), 0o600))
 	testutil.FailErr(t, "write keep.go", os.WriteFile(filepath.Join(rootDir, "keep.go"), []byte("DECL function KeepSym\n"), 0o600))
-	mgr := NewManager(Host{DirPath: func() (string, error) { return dbDir, nil }})
-	t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+	mgr := newTestManager(t)
 	q := Query{
 		ProjectID:  "p-listing",
 		RootID:     "r-listing",
@@ -610,7 +608,7 @@ func TestBoundaryIdentityCachesAndIsolatesCoverage(t *testing.T) {
 
 func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 	ctx := t.Context()
-	rootDir, dbDir := t.TempDir(), t.TempDir()
+	rootDir := t.TempDir()
 	keepNames := []string{"keep0.go", "keep1.go", "keep2.go"}
 	for i, name := range keepNames {
 		testutil.FailErr(t, "seed permanent file", os.WriteFile(filepath.Join(rootDir, name), []byte(fmt.Sprintf("DECL function Keep%d\n", i)), 0o600))
@@ -618,7 +616,7 @@ func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 	testutil.FailErr(t, "seed sub dir", os.MkdirAll(filepath.Join(rootDir, "sub"), 0o700))
 	testutil.FailErr(t, "seed sub file", os.WriteFile(filepath.Join(rootDir, "sub", "in.go"), []byte("DECL function SubIn\n"), 0o600))
 
-	mgr := NewManager(Host{DirPath: func() (string, error) { return dbDir, nil }})
+	mgr := newTestManager(t)
 	fullQ := Query{
 		ProjectID: "p", RootID: "r", RootPath: rootDir,
 		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
@@ -732,9 +730,9 @@ func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 
 func TestCoveredLookupSkipsDirtyMapSnapshot(t *testing.T) {
 	ctx := t.Context()
-	rootDir, dbDir := t.TempDir(), t.TempDir()
+	rootDir := t.TempDir()
 	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(rootDir, "a.go"), []byte("DECL function Alpha\n"), 0o600))
-	mgr := NewManager(Host{DirPath: func() (string, error) { return dbDir, nil }})
+	mgr := newTestManager(t)
 	q := Query{
 		ProjectID: "p", RootID: "r", RootPath: rootDir,
 		Scope:      Scope{HumanAudience: true, IncludeHidden: true},

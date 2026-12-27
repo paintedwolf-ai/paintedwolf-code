@@ -26,8 +26,8 @@ func TestSymbolProgressRetainsPendingOutlines(t *testing.T) {
 		return hits, projectsource.DeclarationCoverage{}, nil
 	}
 	state := &Progress{}
-	req := Request{Query: "Target", Exact: true, Limit: 200, Progress: state, Wall: testSymbolWall, OutlineWall: testSymbolWall}
-	for attempt, want := range []int{48, 96, 99} {
+	req := Request{Query: "Target", Exact: true, Limit: MaxLimit, Progress: state, Wall: testSymbolWall, OutlineWall: testSymbolWall}
+	for attempt, want := range []int{OutlineFileCap, 2 * OutlineFileCap, len(files)} {
 		result, err := Run(t.Context(), p, req, discover)
 		testutil.FailErr(t, "advance symbols", err)
 		if len(result.Symbols) != want || result.Incomplete() != (attempt < 2) {
