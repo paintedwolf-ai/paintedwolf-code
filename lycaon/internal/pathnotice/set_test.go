@@ -39,8 +39,11 @@ func (h *heard) await(t *testing.T, path string) {
 
 func follow(t *testing.T, s *Set, path string, wantAdded bool) {
 	t.Helper()
-	added, err := s.Arm(path)
-	testutil.FailErr(t, "follow "+filepath.Base(path), err)
+	res := s.Follow([]string{path})
+	if err := res.Missed[filepath.Clean(path)]; err != nil {
+		t.Fatalf("follow %s: %v", filepath.Base(path), err)
+	}
+	added := len(res.Added) == 1 && res.Added[0] == filepath.Clean(path)
 	if added != wantAdded {
 		t.Fatalf("following %s anew = %v, want %v", filepath.Base(path), added, wantAdded)
 	}
@@ -144,9 +147,9 @@ func TestReplacementNotifiesOtherSetAfterUnlock(t *testing.T) {
 			// Re-entering the hub from notify would deadlock if h.mu were still held.
 			first.Close()
 		},
-		paths: make(map[string]uint64),
+		paths: make(map[string]struct{}),
 	}
-	second := &Set{hub: h, notify: func(string) {}, paths: make(map[string]uint64)}
+	second := &Set{hub: h, notify: func(string) {}, paths: make(map[string]struct{})}
 	t.Cleanup(first.Close)
 	t.Cleanup(second.Close)
 
@@ -160,37 +163,44 @@ func TestReplacementNotifiesOtherSetAfterUnlock(t *testing.T) {
 }
 
 // Sets share what they follow: closing one keeps the path for the other, a
-// path that is not armed again is given back, and a full hub still admits a
-// path that it already follows.
+// path dropped from Follow is given back, and a full hub still admits a path
+// that it already follows.
 func TestSetsShareFollowedPaths(t *testing.T) {
 	root := t.TempDir()
-	h := &hub{entries: make(map[string]*entry), byID: make(map[int]map[*entry]struct{})}
+	h := &hub{limit: 8, entries: make(map[string]*entry), byID: make(map[int]map[*entry]struct{})}
 	set := func() *Set {
-		return &Set{hub: h, notify: func(string) {}, paths: make(map[string]uint64)}
+		return &Set{hub: h, notify: func(string) {}, paths: make(map[string]struct{})}
 	}
 	first, second := set(), set()
 	t.Cleanup(first.Close)
 	t.Cleanup(second.Close)
-	follow(t, first, root, true)
-	for n := len(h.entries); n < maxPaths; n++ {
+	firstPaths := []string{root}
+	for n := 1; n < h.limit; n++ {
 		path := filepath.Join(root, fmt.Sprint(n))
 		testutil.FailErr(t, "create folder", os.Mkdir(path, 0o700))
-		follow(t, first, path, true)
+		firstPaths = append(firstPaths, path)
+	}
+	res := first.Follow(firstPaths)
+	if len(res.Added) != h.limit || len(res.Missed) != 0 {
+		t.Fatalf("initial fill = added %d missed %v, want %d added", len(res.Added), res.Missed, h.limit)
 	}
 	beyond := t.TempDir()
-	if _, err := second.Arm(beyond); !errors.Is(err, ErrLimit) {
-		t.Fatalf("a new path past the limit = %v, want ErrLimit", err)
+	res = second.Follow([]string{beyond})
+	if !errors.Is(res.Missed[beyond], ErrLimit) {
+		t.Fatalf("a new path past the limit = %v, want ErrLimit", res.Missed[beyond])
 	}
 	follow(t, second, root, true)
 	first.Close()
 	if h.entries[root] == nil {
 		t.Fatal("closing one set stopped the notices of another")
 	}
-	follow(t, second, beyond, true)
-	second.Keep()
-	second.Keep()
+	res = second.Follow([]string{root, beyond})
+	if len(res.Added) != 1 || res.Added[0] != beyond || len(res.Missed) != 0 {
+		t.Fatalf("follow root+beyond = added %v missed %v, want added [%s]", res.Added, res.Missed, beyond)
+	}
+	second.Follow(nil)
 	if h.entries[root] != nil || h.entries[beyond] != nil || len(h.entries) != 0 {
-		t.Fatal("a path that was not armed again is still followed")
+		t.Fatal("a path dropped from Follow is still followed")
 	}
 	follow(t, second, beyond, true)
 	testutil.FailErr(t, "remove folder", os.Remove(beyond))
@@ -199,4 +209,67 @@ func TestSetsShareFollowedPaths(t *testing.T) {
 		defer h.mu.Unlock()
 		return len(h.entries) == 0 && h.kernel == nil
 	})
+}
+
+// Follow releases dropped paths before arming new ones so swapping near the
+// limit succeeds, keeps paths present in both lists without a gap, and reports
+// paths that truly exceed the limit.
+func TestFollowReleasesDroppedBeforeArmingKeepsSharedAndReportsOverflow(t *testing.T) {
+	root := t.TempDir()
+	h := &hub{limit: 6, entries: make(map[string]*entry), byID: make(map[int]map[*entry]struct{})}
+	other := &Set{hub: h, notify: func(string) {}, paths: make(map[string]struct{})}
+	paneHeard := &heard{}
+	pane := &Set{hub: h, notify: paneHeard.notify, paths: make(map[string]struct{})}
+	t.Cleanup(other.Close)
+	t.Cleanup(pane.Close)
+
+	mkdir := func(name string) string {
+		p := filepath.Join(root, name)
+		testutil.FailErr(t, "mkdir "+name, os.Mkdir(p, 0o700))
+		return p
+	}
+	held := []string{mkdir("h0"), mkdir("h1"), mkdir("h2")}
+	res := other.Follow(held)
+	if len(res.Added) != 3 || len(res.Missed) != 0 {
+		t.Fatalf("other follow = added %d missed %v", len(res.Added), res.Missed)
+	}
+
+	kept := mkdir("kept")
+	oldA, oldB := mkdir("old-a"), mkdir("old-b")
+	newA, newB := mkdir("new-a"), mkdir("new-b")
+	overflow := mkdir("overflow")
+
+	res = pane.Follow([]string{kept, oldA, oldB})
+	if len(res.Added) != 3 || len(res.Missed) != 0 {
+		t.Fatalf("pane initial follow = added %v missed %v", res.Added, res.Missed)
+	}
+	h.mu.Lock()
+	keptEntry := h.entries[kept]
+	h.mu.Unlock()
+
+	// Swap oldA+oldB for newA+newB at exact limit (3 + 3 = 6), keeping kept.
+	res = pane.Follow([]string{kept, newA, newB})
+	if len(res.Missed) != 0 {
+		t.Fatalf("swap near limit missed %v, want none", res.Missed)
+	}
+	if len(res.Added) != 2 || res.Added[0] != newA || res.Added[1] != newB {
+		t.Fatalf("swap near limit added = %v, want [%s %s]", res.Added, newA, newB)
+	}
+	h.mu.Lock()
+	keptAfter := h.entries[kept]
+	h.mu.Unlock()
+	if keptAfter != keptEntry {
+		t.Fatal("kept path lost and recreated its registration during Follow")
+	}
+	testutil.FailErr(t, "write in kept", os.WriteFile(filepath.Join(kept, "touch"), []byte("x"), 0o600))
+	paneHeard.await(t, kept)
+
+	// Truly over the limit: 3 (other) + 4 (pane) = 7 > 6.
+	res = pane.Follow([]string{kept, newA, newB, overflow})
+	if len(res.Added) != 0 {
+		t.Fatalf("overflow follow added = %v, want empty", res.Added)
+	}
+	if !errors.Is(res.Missed[overflow], ErrLimit) {
+		t.Fatalf("overflow missed[%s] = %v, want ErrLimit", overflow, res.Missed[overflow])
+	}
 }

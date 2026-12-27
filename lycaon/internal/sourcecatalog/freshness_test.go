@@ -177,11 +177,22 @@ func TestWriteDuringRewalkKeepsPathsBelowPreviousBoundaries(t *testing.T) {
 // stays settled past the unwatched reuse window, ignores changes elsewhere in
 // the root, and reconciles a change below it without walking again.
 func TestSubtreeGenerationFollowsItsAttachedRootWatcher(t *testing.T) {
-	catalog, root, walks := countedCatalog(t, nil)
+	root := Root{ID: "root", Path: t.TempDir()}
+	repochangetest.Acquire(t)
+	writeCatalogFile(t, root.Path, "src/a.txt")
+	repochangetest.ControlStream(t, root.Path, repochange.SettleQuiet)
+	repochange.EnsureRoot(t.Context(), root.Path)
+	t.Cleanup(func() { repochange.CloseRoot(root.Path) })
+	testutil.WaitFor(t, "root watch is complete", func() bool { return repochange.Coverage(root.Path).Complete })
+
+	catalog := New()
+	var walks atomic.Int32
+	catalog.build = func(ctx context.Context, roots []Root, policy walkPolicy) (Snapshot, error) {
+		walks.Add(1)
+		return buildSnapshot(ctx, roots, policy)
+	}
 	now := time.Now()
 	catalog.now = func() time.Time { return now }
-	writeCatalogFile(t, root.Path, "src/a.txt")
-	repochange.SettleRootStatus(t.Context(), root.Path, 5*time.Second)
 	scoped := Root{ID: "root\x00src", Path: filepath.Join(root.Path, "src"), Within: root.Path}
 	_, err := readList(t.Context(), catalog, "p", []Root{scoped})
 	testutil.FailErr(t, "subtree generation", err)

@@ -4,7 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,4 +74,168 @@ func TestProjectStopPreservesReboundRootWhileOldCallbackDrains(t *testing.T) {
 	case <-t.Context().Done():
 		t.Fatalf("test ended before rebound stream observed %q: %v", "changed.txt", t.Context().Err())
 	}
+}
+
+func TestEnsureProjectWatchTransfersFirstTimestampAndKeepsLifetimeBusy(t *testing.T) {
+	lifetime := &WatchLifetime{}
+	t.Cleanup(func() {
+		lifetime.Stop(context.Background())
+		_ = lifetime.Wait(context.Background())
+	})
+	rootA, rootB := t.TempDir(), t.TempDir()
+	projectID := t.Name()
+	oldRoots := []RootSpec{{ID: "rA", WorkspaceID: "ws", Path: rootA}}
+	newRoots := []RootSpec{
+		{ID: "rA-new", WorkspaceID: "ws", Path: rootA},
+		{ID: "rB", WorkspaceID: "ws", Path: rootB},
+	}
+
+	var oldCalls, newCalls int
+	var mu sync.Mutex
+	var gotBatches []ExternalBatch
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", oldRoots, func(_ context.Context, _ string, _ ExternalBatch) {
+		mu.Lock()
+		oldCalls++
+		mu.Unlock()
+	})
+	watchRegMu.Lock()
+	oldWatch := watchers[watchKey{projectID, ""}]
+	watchRegMu.Unlock()
+
+	earlier := time.Now().Add(-2 * time.Second)
+	oldWatch.changes.mu.Lock()
+	oldWatch.changes.first = earlier
+	oldWatch.changes.idle = make(chan struct{})
+	oldWatch.changes.active = 1
+	oldWatch.changes.headMoved = true
+	oldWatch.changes.mu.Unlock()
+	epochBefore := lifetime.Epoch()
+
+	if !EnsureProjectWatch(t.Context(), lifetime, projectID, "", newRoots, func(_ context.Context, _ string, batch ExternalBatch) {
+		mu.Lock()
+		newCalls++
+		gotBatches = append(gotBatches, batch)
+		mu.Unlock()
+	}) {
+		t.Fatal("root replacement did not report new binding")
+	}
+
+	if !lifetime.Busy() {
+		t.Fatal("lifetime Busy dropped to false across pending batch transfer")
+	}
+	if lifetime.Epoch() <= epochBefore {
+		t.Fatalf("lifetime Epoch did not advance on moved batch: before=%d after=%d", epochBefore, lifetime.Epoch())
+	}
+
+	watchRegMu.Lock()
+	newWatch := watchers[watchKey{projectID, ""}]
+	watchRegMu.Unlock()
+	newWatch.changes.mu.Lock()
+	transferredFirst := newWatch.changes.first
+	newWatch.changes.mu.Unlock()
+	if !transferredFirst.Equal(earlier) {
+		t.Fatalf("transferred first timestamp = %v, want %v", transferredFirst, earlier)
+	}
+
+	testutil.FailErr(t, "wait for moved batch delivery", lifetime.Wait(t.Context()))
+	mu.Lock()
+	defer mu.Unlock()
+	if oldCalls != 0 {
+		t.Fatalf("old observer called %d times after replacement, want 0", oldCalls)
+	}
+	if newCalls != 1 || len(gotBatches) != 1 || !gotBatches[0].HeadMoved {
+		t.Fatalf("new observer calls=%d batches=%+v, want 1 HeadMoved batch", newCalls, gotBatches)
+	}
+}
+
+func TestWatchLifetimeWaitDoesNotReturnEarlyAcrossReplacement(t *testing.T) {
+	lifetime := &WatchLifetime{}
+	t.Cleanup(func() {
+		lifetime.Stop(context.Background())
+		_ = lifetime.Wait(context.Background())
+	})
+	rootA, rootB := t.TempDir(), t.TempDir()
+	projectID := t.Name()
+	oldRoots := []RootSpec{{ID: "rA", WorkspaceID: "ws", Path: rootA}}
+	newRoots := []RootSpec{
+		{ID: "rA-new", WorkspaceID: "ws", Path: rootA},
+		{ID: "rB", WorkspaceID: "ws", Path: rootB},
+	}
+
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", oldRoots, func(context.Context, string, ExternalBatch) {})
+	watchRegMu.Lock()
+	oldWatch := watchers[watchKey{projectID, ""}]
+	watchRegMu.Unlock()
+
+	oldWatch.changes.mu.Lock()
+	oldWatch.changes.first = time.Now()
+	oldWatch.changes.idle = make(chan struct{})
+	oldWatch.changes.active = 1
+	oldWatch.changes.headMoved = true
+	oldWatch.changes.mu.Unlock()
+
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- lifetime.Wait(t.Context())
+	}()
+
+	// Ensure Wait has snapshotted oldWatch.changes and blocked in wait().
+	buf := make([]byte, 1<<18)
+	testutil.WaitFor(t, "Wait blocked on old converger", func() bool {
+		n := runtime.Stack(buf, true)
+		return strings.Contains(string(buf[:n]), "(*changeConverger).wait(")
+	})
+
+	delivered, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
+
+	var busyDropped atomic.Bool
+	stopPoll := make(chan struct{})
+	pollDone := make(chan struct{})
+	go func() {
+		defer close(pollDone)
+		for {
+			select {
+			case <-stopPoll:
+				return
+			default:
+				if !lifetime.Busy() {
+					busyDropped.Store(true)
+				}
+			}
+		}
+	}()
+
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", newRoots, func(_ context.Context, _ string, _ ExternalBatch) {
+		close(delivered)
+		<-release
+	})
+
+	select {
+	case err := <-waitDone:
+		close(stopPoll)
+		<-pollDone
+		t.Fatalf("Wait returned before replacement observer delivered moved batch (err=%v)", err)
+	case <-delivered:
+	case <-t.Context().Done():
+		close(stopPoll)
+		<-pollDone
+		t.Fatalf("timed out waiting for replacement delivery: %v", t.Context().Err())
+	}
+
+	close(stopPoll)
+	<-pollDone
+	if busyDropped.Load() {
+		t.Fatal("Busy transiently returned false across watch replacement handoff")
+	}
+
+	select {
+	case err := <-waitDone:
+		t.Fatalf("Wait returned while replacement observer was still running (err=%v)", err)
+	default:
+	}
+
+	releaseOnce()
+	testutil.FailErr(t, "Wait after release", <-waitDone)
 }
