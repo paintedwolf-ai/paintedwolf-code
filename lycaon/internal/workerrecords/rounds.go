@@ -261,7 +261,7 @@ func (s *Store) StartWorkerRound(
 		return WorkerReceipt{}, RoundReceipt{}, err
 	}
 	if review {
-		if _, _, err := accountResultInTx(ctx, q, tx, now, actor, reviewOp, reviewSubject.ResultID); err != nil {
+		if _, err := accountResultInTx(ctx, q, tx, now, actor, reviewOp, reviewSubject.ResultID); err != nil {
 			return WorkerReceipt{}, RoundReceipt{}, err
 		}
 	}
@@ -432,7 +432,7 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		}
 		receipt := RoundStartReceipt{RoundReceipt: RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID}, InstructionSeq: seq}
 		if start.AccountResultID != "" {
-			if _, accounted, err := accountResultInTx(ctx, q, tx, now, actor, Op{ID: start.AccountOperationID}, start.AccountResultID); err != nil {
+			if accounted, err := accountResultInTx(ctx, q, tx, now, actor, Op{ID: start.AccountOperationID}, start.AccountResultID); err != nil {
 				return RoundStartReceipt{}, err
 			} else if accounted {
 				receipt.AccountedResultID = start.AccountResultID
