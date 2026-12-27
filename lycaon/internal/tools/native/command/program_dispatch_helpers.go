@@ -32,8 +32,8 @@ func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram
 	if len(argv) == 0 {
 		return refusedResult(policycode.CommandOperandInvalid), fmt.Errorf("nested command requires a program")
 	}
-	streams.Output = d.syncWriter(streams.Output)
-	streams.Error = d.syncWriter(streams.Error)
+	// Shared destinations serialize writes. A write can block while another
+	// child needs dispatch state to record a refusal or finish.
 	request := nestedRequest(parent, argv, environment)
 	nested := func(call commandprogram.CallOutcome, err error) (toolcontract.ProducerResult, error) {
 		return call.Checked(err).Control(), err
@@ -87,24 +87,6 @@ func nestedRequest(parent commandprogram.OperationRequest, argv commandprogram.F
 
 func leadingOptionCommand(name string) bool {
 	return name == "echo" || name == "printf" || name == "ps" || name == "jobs"
-}
-
-func (d *ProgramDispatcher) syncWriter(w io.Writer) io.Writer {
-	if w == nil {
-		return nil
-	}
-	return &lockedWriter{mu: &d.shared.mu, w: w}
-}
-
-type lockedWriter struct {
-	mu *sync.Mutex
-	w  io.Writer
-}
-
-func (l *lockedWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.Write(p)
 }
 
 var (
