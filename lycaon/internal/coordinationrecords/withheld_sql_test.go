@@ -26,7 +26,6 @@ func (b reachRecordsBroker) Open(_ context.Context, operand string, _ bool) (*sh
 		RecordReaders: b.readers,
 		Reach:         b.reach,
 		Validate:      func(context.Context) error { return nil },
-		Authorize:     func(context.Context, string) error { return nil },
 		Close:         func() error { return nil },
 	}, nil
 }
