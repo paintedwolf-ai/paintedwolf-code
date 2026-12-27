@@ -233,7 +233,7 @@ func TestServeRecoveryHoldsBrokenEndedChildParentWhileHealthyParentResumes(t *te
 	parent1, _ := startPausedParentWithCompletedChild()
 	parent2, _ := startPausedParentWithCompletedChild()
 
-	// Point parent1 at an unavailable workflow version so ReconcileTerminalRun fails on parent1 only.
+	// Point parent1 at an unavailable workflow version so ReconcileRun fails on parent1 only.
 	_, err = sqlDB.ExecContext(ctx, `UPDATE workflow_runs SET workflow_id = 'missing-flow', workflow_version = '9.9.9' WHERE id = ?`, parent1.ID)
 	testutil.FailErr(t, "invalidate parent1 workflow definition", err)
 
@@ -517,7 +517,7 @@ func TestResumeHeldParentReconcilesTerminalChildWithoutReinvoking(t *testing.T) 
 	parent.PauseReason = "transient recovery error"
 	testutil.FailErr(t, "hold parent", wfStore.State.Update(ctx, parent))
 	// Keep child_run.id from StartChild and clear only child_run.status as if
-	// RecoverTerminalChildren failed before recording the child's terminal status.
+	// RecoverOpenRuns failed before recording the child's terminal status.
 	vars, err := wfStore.Runs.GetScaffoldVars(ctx, parent.ID)
 	testutil.FailErr(t, "get parent vars", err)
 	delete(vars, "child_run")

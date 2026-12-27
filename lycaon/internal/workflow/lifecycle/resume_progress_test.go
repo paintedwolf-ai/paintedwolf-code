@@ -184,10 +184,10 @@ func TestResumeFinishesWithHostContextWhenRequestCanceledAfterCommit(t *testing.
 		t.Fatalf("resumed status = %q, want running", resumed.Status)
 	}
 	if wakes != 1 {
-		t.Fatalf("OnRunResumed wakes = %d, want 1", wakes)
+		t.Fatalf("EnsurePhaseWork wakes = %d, want 1", wakes)
 	}
 	if wakeCtxErr != nil {
-		t.Fatalf("OnRunResumed received canceled context: %v", wakeCtxErr)
+		t.Fatalf("EnsurePhaseWork received canceled context: %v", wakeCtxErr)
 	}
 }
 

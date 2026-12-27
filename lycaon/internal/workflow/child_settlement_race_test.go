@@ -98,7 +98,7 @@ func TestDelayedChildASettlementDoesNotDisturbPhaseBChild(t *testing.T) {
 		t.Fatal("expected phase_a child run")
 	}
 
-	// Hold a delayed ReconcileTerminalRun(childA) callback until phase_b has started childB.
+	// Hold a delayed ReconcileRun(childA) call until phase_b has started childB.
 	delayedEntered := make(chan struct{})
 	releaseDelayed := make(chan struct{})
 	delayedDone := make(chan error, 1)
@@ -235,7 +235,7 @@ func TestInvokeOnPhaseEnterRaceWhenAutoAdvanceAlreadyFinishedChild(t *testing.T)
 
 	parentID := <-hookEntered
 
-	// Before the initial InvokeOnPhaseEnter runs, auto-advance starts child-x and child-x completes.
+	// Before the initial ReconcileRun runs, auto-advance starts child-x and child-x completes.
 	_, err := f.mgr.Phases.TryAutoAdvance(ctx, parentID)
 	testutil.FailErr(t, "TryAutoAdvance starts child", err)
 	child1, err := f.wfStore.Runs.LatestChildByParentRunID(ctx, parentID)
@@ -246,7 +246,7 @@ func TestInvokeOnPhaseEnterRaceWhenAutoAdvanceAlreadyFinishedChild(t *testing.T)
 	_, err = f.mgr.Phases.Advance(ctx, child1.ID)
 	testutil.FailErr(t, "complete child1", err)
 
-	// Now release StartHuman so its delayed InvokeOnPhaseEnter runs.
+	// Now release StartHuman so its delayed ReconcileRun runs.
 	close(releaseHook)
 	testutil.FailErr(t, "StartHuman after child already finished", <-startDone)
 
@@ -325,7 +325,7 @@ func TestInvokeOnPhaseEnterRaceWhenParentAlreadyMovedToNextPhase(t *testing.T) {
 
 	parentID := <-hookEntered
 
-	// Move parent to phase_b before phase_a's InvokeOnPhaseEnter runs.
+	// Move parent to phase_b before phase_a's ReconcileRun runs.
 	_, err := f.mgr.Phases.FireTransition(ctx, parentID, "skip_to_b", workflowdef.TransitionActorHuman)
 	testutil.FailErr(t, "transition to phase_b", err)
 

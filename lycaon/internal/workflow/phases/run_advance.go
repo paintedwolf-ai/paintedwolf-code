@@ -155,65 +155,11 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		if runstate.RunHasBlueprint(run) {
 			_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 		}
-		var enterErr error
-		enteredDef, hasEnteredDef := manifest.PhaseByID(next)
-		if hasEnteredDef && !terminalSink {
-			m.Entries.Trigger(ctx, run, projectDir, enteredDef)
-			rc := &RunContext{
-				SessionID:       run.SessionID,
-				RunID:           run.ID,
-				WorkflowID:      run.WorkflowID,
-				WorkflowVersion: run.WorkflowVersion,
-				Phase:           next,
-				PreviousPhase:   prevPhase,
-			}
-			sameReenter := strings.TrimSpace(prevPhase) == strings.TrimSpace(next) && prevPhase != ""
-			if sameReenter {
-				if m.PhaseReenterHook != nil {
-					m.PhaseReenterHook(ctx, rc, enteredDef)
-				}
-			} else if m.PhaseEnterHook != nil {
-				enterErr = m.PhaseEnterHook(ctx, rc, enteredDef)
-			}
+		entered, err := m.finishPhaseEntry(ctx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, auto)
+		if err != nil {
+			return &before, err
 		}
-		pendingChildInvoke := hasEnteredDef && !terminalSink && NeedsPhaseEnterChildInvoke(enteredDef, vars)
-		if pendingChildInvoke && !runstate.InReconcileStep(ctx) && m.Settlement != nil {
-			reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
-			if err != nil && enterErr == nil {
-				enterErr = err
-			}
-			if reconciled != nil {
-				run = reconciled
-			}
-		}
-		if prevPhase != run.CurrentPhase {
-			if pendingChildInvoke && runstate.InReconcileStep(ctx) {
-				// ReconcileRun will invoke the phase-entry child next; publish
-				// session state without firing a premature parent wake.
-				m.Publication.PublishSession(ctx, run)
-			} else {
-				// Publish every committed phase transition.
-				m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
-			}
-		} else {
-			m.Publication.PublishSession(ctx, run)
-			if auto {
-				m.invokePhaseAutoAdvancedIfConfigured(ctx, manifest, run, prevPhase)
-			}
-		}
-		if enterErr != nil {
-			return &before, enterErr
-		}
-		if terminalSink && !runstate.InReconcileStep(ctx) && m.Settlement != nil {
-			reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
-			if err != nil {
-				return &before, err
-			}
-			if reconciled != nil {
-				return reconciled, nil
-			}
-		}
-		return run, nil
+		return entered, nil
 	}
 	run.UpdatedAt = time.Now().UTC()
 	var endBoundary *api.Message
@@ -241,6 +187,77 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
 		} else {
 			m.Publication.PublishSession(ctx, run)
+		}
+	}
+	return run, nil
+}
+
+// finishPhaseEntry runs post-commit phase entry hooks, phase-entry child
+// reconciliation, publication, and terminal settlement in one shared order.
+func (m *Service) finishPhaseEntry(
+	ctx context.Context,
+	run *api.WorkflowRun,
+	manifest workflowdef.Manifest,
+	projectDir, prevPhase, next string,
+	vars map[string]any,
+	terminalSink, auto bool,
+) (*api.WorkflowRun, error) {
+	var enterErr error
+	enteredDef, hasEnteredDef := manifest.PhaseByID(next)
+	if hasEnteredDef && !terminalSink {
+		m.Entries.Trigger(ctx, run, projectDir, enteredDef)
+		rc := &RunContext{
+			SessionID:       run.SessionID,
+			RunID:           run.ID,
+			WorkflowID:      run.WorkflowID,
+			WorkflowVersion: run.WorkflowVersion,
+			Phase:           next,
+			PreviousPhase:   prevPhase,
+		}
+		sameReenter := strings.TrimSpace(prevPhase) == strings.TrimSpace(next) && prevPhase != ""
+		if sameReenter {
+			if m.PhaseReenterHook != nil {
+				m.PhaseReenterHook(ctx, rc, enteredDef)
+			}
+		} else if m.PhaseEnterHook != nil {
+			enterErr = m.PhaseEnterHook(ctx, rc, enteredDef)
+		}
+	}
+	pendingChildInvoke := hasEnteredDef && !terminalSink && NeedsPhaseEnterChildInvoke(enteredDef, vars)
+	if pendingChildInvoke && !runstate.InReconcileStep(ctx) && m.Settlement != nil {
+		reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
+		if err != nil && enterErr == nil {
+			enterErr = err
+		}
+		if reconciled != nil {
+			run = reconciled
+		}
+	}
+	if prevPhase != run.CurrentPhase {
+		if runstate.SuppressReconcileWake(ctx) || (pendingChildInvoke && runstate.InReconcileStep(ctx)) {
+			// Initial activation or ReconcileRun child invocation handles any
+			// wake; publish session state without firing a premature wake.
+			m.Publication.PublishSession(ctx, run)
+		} else {
+			// Publish every committed phase transition.
+			m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
+		}
+	} else {
+		m.Publication.PublishSession(ctx, run)
+		if auto {
+			m.invokePhaseAutoAdvancedIfConfigured(ctx, manifest, run, prevPhase)
+		}
+	}
+	if enterErr != nil {
+		return nil, enterErr
+	}
+	if terminalSink && !runstate.InReconcileStep(ctx) && m.Settlement != nil {
+		reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
+		if err != nil {
+			return nil, err
+		}
+		if reconciled != nil {
+			return reconciled, nil
 		}
 	}
 	return run, nil

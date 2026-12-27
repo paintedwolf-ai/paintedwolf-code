@@ -3,9 +3,11 @@ package workerruntime
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -68,8 +70,12 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Workflows.Manager.Children.EnsurePhaseWork = r.EnsureWorkflowPhaseActive
 	deps.Workflows.Manager.Children.OnRunCompleted = r.OnWorkflowRunCompleted
 	if r.Queue != nil {
-		r.Queue.SetOnJobHeldByPause(func(ctx context.Context, runID string) {
-			_, _ = deps.Workflows.Manager.Children.ReconcileRun(ctx, runID)
+		r.Queue.SetOnJobHeldByPause(func(ctx context.Context, jobID, runID string) error {
+			_, err := deps.Workflows.Manager.Children.ReconcileRun(ctx, runID)
+			if err != nil {
+				slog.ErrorContext(ctx, "workerruntime: reconcile paused run for held job", "job_id", jobID, "run_id", runID, "err", err)
+			}
+			return err
 		})
 	}
 	deps.Workflows.Manager.Approvals.OnHumanApprovalAdvanced = r.OnWorkflowHumanApprovalAdvanced
