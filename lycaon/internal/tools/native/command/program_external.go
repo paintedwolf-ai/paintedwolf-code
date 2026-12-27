@@ -42,8 +42,6 @@ type ExternalStages struct {
 	window *programWindow
 }
 
-var _ commandprogram.ExternalLauncher = ExternalStages{}
-
 // Launch runs argv (after an optional "external --") with the request's
 // streams and settles with the process's actual status.
 func (l ExternalStages) Launch(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
