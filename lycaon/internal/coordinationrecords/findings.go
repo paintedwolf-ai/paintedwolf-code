@@ -21,21 +21,21 @@ func (d Deps) readSharedFindings(ctx context.Context, req recordrelations.Reques
 		if hasID {
 			parsedSeq, ok := findings.ParseFindingID(rootSession, filterID)
 			if !ok || (hasSeq && filterSeq != parsedSeq) {
-				return nil, nil
+				return nil, nil, nil
 			}
 			targetSeq = parsedSeq
 		}
 		if targetSeq <= 0 {
-			return nil, nil
+			return nil, nil, nil
 		}
 		f, err := d.Findings.Get(ctx, rootSession, targetSeq)
 		if errors.Is(err, findings.ErrNotFound) {
-			return nil, nil
+			return nil, nil, nil
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return []recordrelations.SharedFindingsRow{sharedFindingRow(rootSession, f)}, nil
+		return []recordrelations.SharedFindingsRow{sharedFindingRow(rootSession, f)}, nil, nil
 	}
 	items, err := d.Findings.List(ctx, rootSession, 0)
 	if err != nil {
