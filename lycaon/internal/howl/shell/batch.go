@@ -30,7 +30,8 @@ func (s *session) script(ctx context.Context, r io.Reader) error {
 	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true, line: s.progress.lines + 1}
 	err := b.run(ctx, s)
 	if err != nil && b.hasSQL {
-		// The statement could not even be read, so it is where the script stopped.
+		// This input stopped before statement or dot could count it.
+		s.statements++
 		s.begin(ctx, b.first, b.text.String()[b.start:])
 	}
 	// Each command argument starts a line of its own.

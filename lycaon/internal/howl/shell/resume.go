@@ -61,7 +61,6 @@ type progress struct {
 	at      Position
 	unit    Resume
 	commits int
-	begun   int
 	lines   int
 	line    int
 	seen    map[string]int
@@ -76,7 +75,6 @@ func (s *session) begin(ctx context.Context, line int, text string) {
 	p.at = Position{Line: line, Text: excerpt(text)}
 	p.at.Repeat = p.seen[p.at.Text]
 	p.seen[p.at.Text]++
-	p.begun++
 	p.commits = len(s.result.Commits)
 	if s.store.autocommit() {
 		p.unit = Resume{Position: p.at, Lost: s.connected.lost(ctx, &s.store, len(s.bindings) > 0)}
@@ -230,7 +228,7 @@ func (c *connected) lost(ctx context.Context, store *workspaceStore, parameters 
 
 // resume reports the first statement whose effect is not saved.
 func (s *session) resume(ctx context.Context) Resume {
-	if s.progress.begun > 0 && len(s.result.Commits) > s.progress.commits {
+	if s.statements > 0 && len(s.result.Commits) > s.progress.commits {
 		return Resume{Position: s.progress.at, Saved: true, Lost: s.connected.lost(ctx, &s.store, len(s.bindings) > 0)}
 	}
 	return s.progress.unit
@@ -240,7 +238,7 @@ func (s *session) resume(ctx context.Context) Resume {
 // needs no place to continue from.
 func (s *session) stopped(ctx context.Context, err error) *StatementError {
 	stop := &StatementError{Index: max(1, s.statements), At: s.progress.at, Err: err}
-	if resume := s.resume(context.WithoutCancel(ctx)); s.progress.begun > 1 || resume.Saved {
+	if resume := s.resume(context.WithoutCancel(ctx)); s.statements > 1 || resume.Saved {
 		stop.Resume = &resume
 	}
 	return stop
