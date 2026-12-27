@@ -13,7 +13,10 @@ import (
 // framePredicates answers test, [ and [[ file predicates from the statement's
 // directory frame through the program's own path binding: scope and
 // confinement refusals stay typed, a missing entry is false.
-type framePredicates struct{ paths *projectpaths.ProgramPaths }
+type framePredicates struct {
+	paths *projectpaths.ProgramPaths
+	run   *programRun
+}
 
 var _ commandprogram.PredicateFiles = framePredicates{}
 
@@ -23,6 +26,9 @@ func (p framePredicates) TestPath(ctx context.Context, _ toolcontract.OperationI
 	}
 	if path == "" {
 		return false, nil
+	}
+	if err := p.run.checkFile(ctx, p.paths, operator, path, false); err != nil {
+		return false, err
 	}
 	bound, err := p.paths.Bind(ctx, path, false)
 	if err != nil {
@@ -36,5 +42,5 @@ func (p framePredicates) TestPath(ctx context.Context, _ toolcontract.OperationI
 
 // PredicateFiles binds file predicates to this frame's current directory.
 func (d *ProgramDispatcher) PredicateFiles() commandprogram.PredicateFiles {
-	return framePredicates{paths: d.paths}
+	return framePredicates{paths: d.paths, run: d.run}
 }

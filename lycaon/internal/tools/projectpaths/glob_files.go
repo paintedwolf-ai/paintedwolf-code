@@ -19,7 +19,17 @@ import (
 // match only when an ordinary read operand of it would be admitted. Symbolic
 // links are entries, never directories, so a walk never traverses one, except
 // along an attached root's own parent chain.
-type GlobFiles struct{ Paths *ProgramPaths }
+type GlobFiles struct {
+	Paths     *ProgramPaths
+	CheckRead func(context.Context, string) error
+}
+
+func (g GlobFiles) checkRead(ctx context.Context, path string) error {
+	if g.CheckRead == nil {
+		return nil
+	}
+	return g.CheckRead(ctx, globOperand(path))
+}
 
 var _ commandsurface.GlobFiles = GlobFiles{}
 
@@ -43,6 +53,9 @@ func (g GlobFiles) ListDir(ctx context.Context, dir string, maximum int) ([]comm
 			}
 		}
 		return out, nil
+	}
+	if err := g.checkRead(ctx, dir); err != nil {
+		return nil, err
 	}
 	bound, err := g.Paths.Bind(ctx, globOperand(dir), false)
 	if err != nil || bound.Null {
@@ -83,6 +96,9 @@ func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobE
 	if g.rootParent(path) {
 		return commandsurface.GlobEntry{Dir: true}, true, ctx.Err()
 	}
+	if err := g.checkRead(ctx, path); err != nil {
+		return commandsurface.GlobEntry{}, false, err
+	}
 	bound, err := g.Paths.Bind(ctx, globOperand(path), false)
 	if err != nil {
 		if refusal := globRefusal(err); refusal != nil {
@@ -112,6 +128,9 @@ func (g GlobFiles) Admit(ctx context.Context, path string) (bool, error) {
 	}
 	if g.rootParent(path) {
 		return ctx.Err() == nil, ctx.Err()
+	}
+	if err := g.checkRead(ctx, path); err != nil {
+		return false, err
 	}
 	bound, err := g.Paths.Bind(ctx, globOperand(path), false)
 	if err == nil && bound.Null {

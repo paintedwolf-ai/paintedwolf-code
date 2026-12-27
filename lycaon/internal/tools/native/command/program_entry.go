@@ -294,6 +294,9 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	sources := owners.sourceCapture()
+	if sources != nil {
+		sources = scopedSource{sources, paths, run}
+	}
 	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, owners, paths, dispatcher, publication, sources, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
 	callTC := tc
 	run.isolateEvaluationEffects()
@@ -348,7 +351,9 @@ func buildProgramEvaluationPorts(
 	stdout, stderr io.Writer,
 ) commandprogram.EvaluationPorts {
 	return commandprogram.EvaluationPorts{
-		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
+		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths, CheckRead: func(ctx context.Context, path string) error {
+			return run.checkFile(ctx, paths, "glob", path, false)
+		}},
 		Publication: publication, Input: dispatcher.publication.wrapInput(owners.Input, paths), Sources: sources,
 		DocumentUnresolvable: func(body string) bool {
 			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)

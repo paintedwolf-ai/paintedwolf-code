@@ -278,7 +278,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
 	}
-	if reader, only := d.recordsOnly(ctx); only {
+	if reader, only := d.run.recordsOnly(ctx); only {
 		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil {
 			reject := recordsScopeReject(spec.Name, reader)
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, reject, streams))
@@ -388,6 +388,9 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		return commandprogram.Produced(refusedResult(reject.Code), reject)
 	}
 	spec := d.run.commands[external]
+	if reader, only := d.run.recordsOnly(ctx); only {
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(external, reader), streams))
+	}
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
 		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), projectpaths.RefuseArguments(external, spec.Argv))
@@ -498,7 +501,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	prepared, err := operation.Prepare(ctx, d.paths, d, prepareReq)
 	if err != nil {
-		if reader, only := d.recordsOnly(ctx); only {
+		if reader, only := d.run.recordsOnly(ctx); only {
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(spec.Name, reader), streams))
 		}
 		if gap := unsupportedForm(spec, err); gap != nil && (operation.Tool != "" || len(operation.Tools) > 0) && d.GapLaunchable(request) {
@@ -522,7 +525,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
-	if reader, only := d.recordsOnly(ctx); only {
+	if reader, only := d.run.recordsOnly(ctx); only {
 		if scopeErr := checkRecordsScopePrepared(ctx, d, spec, mode, request, prepared, reader); scopeErr != nil {
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, scopeErr, streams))
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/watchkind"
 )
@@ -265,10 +266,10 @@ func (e *Metadata) SetPolicy(policy platform.PolicyEngine) {
 	}
 }
 
-// ProfileCommandScope reports whether profileID may only read records, and as
+// ProfileCommandScope reports whether this invocation may only read records, and as
 // which reader. A profile that cannot be resolved has the narrowest scope. A
 // host without profiles limits none.
-func (e *Metadata) ProfileCommandScope(ctx context.Context, sessionID, profileID string) (reader string, recordsOnly bool) {
+func (e *Metadata) ProfileCommandScope(ctx context.Context, tc tools.ToolContext) (reader string, recordsOnly bool) {
 	if e == nil {
 		return "", false
 	}
@@ -276,7 +277,11 @@ func (e *Metadata) ProfileCommandScope(ctx context.Context, sessionID, profileID
 	if !ok {
 		return "", false
 	}
-	reach, ok := source.ProfileRecordsReach(ctx, sessionID, profileID, recordrelations.Topology{})
+	topology := recordaccess.Topology(tc)
+	reach, ok := source.ProfileRecordsReach(ctx, topology.SessionID, tc.ProfileID(), topology)
+	if !ok {
+		reach.Topology = topology
+	}
 	return reach.ReaderRole(), !ok || reach.CommandScope == recordrelations.CommandScopeRecords
 }
 

@@ -33,6 +33,9 @@ type trackedOutputPublication struct {
 }
 
 func (p *trackedOutputPublication) CheckOutput(ctx context.Context, destination commandprogram.OutputDestination) error {
+	if err := p.run.checkFile(ctx, p.paths, "redirect", destination.Target.Value, true); err != nil {
+		return err
+	}
 	if checker, ok := p.inner.(commandprogram.OutputPreflight); ok {
 		return checker.CheckOutput(ctx, destination)
 	}
@@ -40,6 +43,9 @@ func (p *trackedOutputPublication) CheckOutput(ctx context.Context, destination 
 }
 
 func (p *trackedOutputPublication) Open(ctx context.Context, destination commandprogram.OutputDestination) (commandprogram.StagedOutput, error) {
+	if err := p.run.checkFile(ctx, p.paths, "redirect", destination.Target.Value, true); err != nil {
+		return nil, err
+	}
 	if len(p.run.requestedWriteRoots) > 0 {
 		destination.RequestedWriteRoots = append([]string(nil), p.run.requestedWriteRoots...)
 	}
@@ -67,6 +73,9 @@ type trackedInputRedirection struct {
 }
 
 func (in *trackedInputRedirection) OpenInput(ctx context.Context, destination commandprogram.InputDestination) (io.ReadCloser, error) {
+	if err := in.run.checkFile(ctx, in.paths, "redirect", destination.Target.Value, false); err != nil {
+		return nil, err
+	}
 	rc, err := in.inner.OpenInput(ctx, destination)
 	if err != nil || rc == nil {
 		return rc, err
@@ -111,7 +120,27 @@ func (p *programPublication) wrapInput(in commandprogram.InputRedirection, paths
 	if in == nil || p == nil || p.run == nil {
 		return in
 	}
-	return &trackedInputRedirection{inner: in, paths: paths, run: p.run}
+	input := &trackedInputRedirection{inner: in, paths: paths, run: p.run}
+	if source, ok := in.(commandprogram.SourceCapture); ok {
+		return struct {
+			commandprogram.InputRedirection
+			commandprogram.SourceCapture
+		}{input, scopedSource{source, paths, p.run}}
+	}
+	return input
+}
+
+type scopedSource struct {
+	source commandprogram.SourceCapture
+	paths  *projectpaths.ProgramPaths
+	run    *programRun
+}
+
+func (s scopedSource) Capture(ctx context.Context, inv toolcontract.OperationInvocation, req commandprogram.SourceCaptureRequest) (commandprogram.CapturedSource, error) {
+	if err := s.run.checkFile(ctx, s.paths, "source", req.Path.Value, false); err != nil {
+		return commandprogram.CapturedSource{}, err
+	}
+	return s.source.Capture(ctx, inv, req)
 }
 
 func classifyOutputStream(w io.Writer) outputStreamClass {
