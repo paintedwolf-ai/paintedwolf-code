@@ -4,7 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,4 +146,96 @@ func TestEnsureProjectWatchTransfersFirstTimestampAndKeepsLifetimeBusy(t *testin
 	if newCalls != 1 || len(gotBatches) != 1 || !gotBatches[0].HeadMoved {
 		t.Fatalf("new observer calls=%d batches=%+v, want 1 HeadMoved batch", newCalls, gotBatches)
 	}
+}
+
+func TestWatchLifetimeWaitDoesNotReturnEarlyAcrossReplacement(t *testing.T) {
+	lifetime := &WatchLifetime{}
+	t.Cleanup(func() {
+		lifetime.Stop(context.Background())
+		_ = lifetime.Wait(context.Background())
+	})
+	rootA, rootB := t.TempDir(), t.TempDir()
+	projectID := t.Name()
+	oldRoots := []RootSpec{{ID: "rA", WorkspaceID: "ws", Path: rootA}}
+	newRoots := []RootSpec{
+		{ID: "rA-new", WorkspaceID: "ws", Path: rootA},
+		{ID: "rB", WorkspaceID: "ws", Path: rootB},
+	}
+
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", oldRoots, func(context.Context, string, ExternalBatch) {})
+	watchRegMu.Lock()
+	oldWatch := watchers[watchKey{projectID, ""}]
+	watchRegMu.Unlock()
+
+	oldWatch.changes.mu.Lock()
+	oldWatch.changes.first = time.Now()
+	oldWatch.changes.idle = make(chan struct{})
+	oldWatch.changes.active = 1
+	oldWatch.changes.headMoved = true
+	oldWatch.changes.mu.Unlock()
+
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- lifetime.Wait(t.Context())
+	}()
+
+	// Ensure Wait has snapshotted oldWatch.changes and blocked in wait().
+	buf := make([]byte, 1<<18)
+	testutil.WaitFor(t, "Wait blocked on old converger", func() bool {
+		n := runtime.Stack(buf, true)
+		return strings.Contains(string(buf[:n]), "(*changeConverger).wait(")
+	})
+
+	delivered, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
+
+	var busyDropped atomic.Bool
+	stopPoll := make(chan struct{})
+	pollDone := make(chan struct{})
+	go func() {
+		defer close(pollDone)
+		for {
+			select {
+			case <-stopPoll:
+				return
+			default:
+				if !lifetime.Busy() {
+					busyDropped.Store(true)
+				}
+			}
+		}
+	}()
+
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", newRoots, func(_ context.Context, _ string, _ ExternalBatch) {
+		close(delivered)
+		<-release
+	})
+
+	select {
+	case err := <-waitDone:
+		close(stopPoll)
+		<-pollDone
+		t.Fatalf("Wait returned before replacement observer delivered moved batch (err=%v)", err)
+	case <-delivered:
+	case <-t.Context().Done():
+		close(stopPoll)
+		<-pollDone
+		t.Fatalf("timed out waiting for replacement delivery: %v", t.Context().Err())
+	}
+
+	close(stopPoll)
+	<-pollDone
+	if busyDropped.Load() {
+		t.Fatal("Busy transiently returned false across watch replacement handoff")
+	}
+
+	select {
+	case err := <-waitDone:
+		t.Fatalf("Wait returned while replacement observer was still running (err=%v)", err)
+	default:
+	}
+
+	releaseOnce()
+	testutil.FailErr(t, "Wait after release", <-waitDone)
 }

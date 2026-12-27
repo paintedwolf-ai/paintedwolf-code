@@ -86,21 +86,30 @@ func (o *WatchLifetime) Stop(ctx context.Context) {
 
 // Wait drains admitted work before dropping every captured host callback.
 func (o *WatchLifetime) Wait(ctx context.Context) error {
-	watchRegMu.Lock()
-	var pending []*changeConverger
-	for _, watch := range watchers {
-		if watch.lifetime == o {
-			pending = append(pending, watch.changes)
+	for {
+		epoch := o.Epoch()
+		watchRegMu.Lock()
+		var pending []*changeConverger
+		for _, watch := range watchers {
+			if watch.lifetime == o {
+				pending = append(pending, watch.changes)
+			}
 		}
-	}
-	watchRegMu.Unlock()
-	for _, changes := range pending {
-		if err := changes.wait(ctx); err != nil {
+		watchRegMu.Unlock()
+		for _, changes := range pending {
+			if err := changes.wait(ctx); err != nil {
+				return err
+			}
+		}
+		if err := o.work.Wait(ctx); err != nil {
 			return err
 		}
-	}
-	if err := o.work.Wait(ctx); err != nil {
-		return err
+		if o.Epoch() == epoch && !o.Busy() {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	if !o.stopped.Load() {
 		return nil
@@ -150,15 +159,9 @@ func (o *WatchLifetime) Busy() bool {
 		return true
 	}
 	watchRegMu.Lock()
-	var pending []*changeConverger
+	defer watchRegMu.Unlock()
 	for _, watch := range watchers {
-		if watch.lifetime == o {
-			pending = append(pending, watch.changes)
-		}
-	}
-	watchRegMu.Unlock()
-	for _, changes := range pending {
-		if changes.busy() {
+		if watch.lifetime == o && watch.changes.busy() {
 			return true
 		}
 	}
