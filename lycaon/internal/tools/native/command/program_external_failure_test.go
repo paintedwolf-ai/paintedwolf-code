@@ -2,6 +2,7 @@ package command
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -9,9 +10,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -105,7 +108,8 @@ func TestObservationMergePreservesEarlierRefusalsAndFailedStagesAcrossPipeline(t
 	}
 }
 
-func TestExternalSocketStopFollowsProcessOutput(t *testing.T) {
+func externalStopBinding(t *testing.T) toolcontract.BoundOperation {
+	t.Helper()
 	definition, err := compiledExternalDefinition()
 	testutil.FailErr(t, "load external command", err)
 	facts := definition.ReadOnlyFacts()
@@ -122,6 +126,11 @@ func TestExternalSocketStopFollowsProcessOutput(t *testing.T) {
 	}
 	bound, err := toolcontract.BindOperation(definition, inv, spec.Name, spec.Effects[0].Mode, nil)
 	testutil.FailErr(t, "bind external command", err)
+	return bound
+}
+
+func TestExternalSocketStopFollowsProcessOutput(t *testing.T) {
+	bound := externalStopBinding(t)
 	for _, warning := range []string{"", "child warning\n"} {
 		d := &ProgramDispatcher{shared: &dispatchShared{}}
 		var output strings.Builder
@@ -136,8 +145,46 @@ func TestExternalSocketStopFollowsProcessOutput(t *testing.T) {
 			t.Fatalf("process output %q and socket stop became %q", warning, output.String())
 		}
 		first := d.firstRejection()
-		if !errors.Is(cause, reject) || first == nil || first.operation.Invocation() != inv {
+		if !errors.Is(cause, reject) || first == nil || first.operation.Invocation() != bound.Invocation() {
 			t.Fatalf("lost external rejection: %v, first=%+v", cause, first)
 		}
+	}
+}
+
+func TestHostStopKeepsChildAndReasonAfterOutput(t *testing.T) {
+	bound := externalStopBinding(t)
+	const warning = "child warning\n"
+	for _, producer := range []toolcontract.ProducerResult{
+		{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectAttempted},
+		{Terminal: toolcontract.ProducerCompleted, Status: 7, Complete: true, EffectCertainty: toolcontract.EffectAttempted},
+		{Terminal: toolcontract.ProducerFailed, Status: 1, StopCode: policycode.SandboxSocketPathChanged, EffectCertainty: toolcontract.EffectAttempted},
+	} {
+		t.Run(fmt.Sprintf("%s-%d", producer.Terminal, producer.Status), func(t *testing.T) {
+			d := &ProgramDispatcher{shared: &dispatchShared{}}
+			var output strings.Builder
+			stderr := &trackingWriter{w: &output}
+			_, err := io.WriteString(stderr, warning)
+			testutil.FailErr(t, "write child warning", err)
+			code := policycode.ApprovalDenied
+			host := guidance.NewRefusal(code, "checkpoint decision").WithCause(&toolrejection.ToolReject{Code: code})
+			result := toolexecution.NativeInvocationResult{Producer: producer, OwnerInvoked: true, HostStopCode: code.String()}
+			var other error
+			if !producer.StopCode.IsZero() {
+				other = &toolrejection.ToolReject{Code: producer.StopCode}
+			}
+			cause := d.noteStatementStop(bound, result.Producer, stderr, errors.Join(other, host))
+			first := d.firstRejection()
+			if first == nil || first.operation.Invocation() != bound.Invocation() || !errors.Is(cause, host) {
+				t.Fatalf("host denial lost its child: %+v, %v", first, cause)
+			}
+			reject := toolrejection.AsToolReject(first.cause)
+			if reject == nil || reject.Code != code || reject.Data["reason"] != host.Body {
+				t.Fatalf("wrong feedback for host denial: %+v", reject)
+			}
+			line, ok := strings.CutPrefix(output.String(), warning)
+			if !ok || strings.Count(line, "\n") != 1 || !strings.Contains(line, host.Body) || !strings.Contains(line, code.String()) {
+				t.Fatalf("warning and host reason became %q", output.String())
+			}
+		})
 	}
 }
