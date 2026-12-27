@@ -379,3 +379,62 @@ func TestTwoFolderScanQueryPaginationAndCursorScope(t *testing.T) {
 		t.Fatal("scan_query accepted cursor with mismatched filter scope")
 	}
 }
+
+func TestScanPackPropagatesRootIDResolutionErrors(t *testing.T) {
+	t.Run("required_roots_error_propagates", func(t *testing.T) {
+		ctx := t.Context()
+		sqlDB := testdbfixture.Open(t, "corrupt-root-ids.db")
+		store := scanbase.NewSQLStore(sqlDB)
+		dirA, err := scanbase.CanonicalPath(t.TempDir())
+		testutil.FailErr(t, "canonical dirA", err)
+		t0 := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+
+		insertCompleteScan(t, store, "scan-corrupt-a", "pass-corrupt", dirA, "snap-a", "lycaon-sast", t0, nil)
+		testutil.FailErr(t, "InsertFullPass", store.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+			ID: "pass-corrupt", CanonicalPath: dirA, Scanners: []string{"lycaon-sast"},
+			Trigger: api.ScanTriggerPhaseEnter, RequestedAt: t0,
+			RequiredRoots: []scanbase.RequiredRoot{
+				{RootID: "root-a", Incarnation: "inc-a", ProjectID: "proj-1", CanonicalPath: dirA, Scanners: []string{"lycaon-sast"}},
+			},
+			StartOrder: 1,
+		}))
+		_, err = sqlDB.ExecContext(ctx, `UPDATE security_full_passes SET required_roots_json = 'not-json' WHERE id = ?`, "pass-corrupt")
+		testutil.FailErr(t, "corrupt required_roots_json", err)
+
+		reg := tools.NewRegistry()
+		scantoolapi.RegisterScanQueryTool(reg, scanbase.NewCoordinator(store, nil, nil), store.FullPasses, nil)
+		tctx := tools.ToolContext{ProjectDir: dirA}
+
+		if _, err := reg.Run(ctx, "scan_summary", map[string]any{"scan_ids": []any{"scan-corrupt-a"}}, tctx); err == nil {
+			t.Fatal("scan_summary silently dropped RequiredRootsForPass error")
+		}
+		if _, err := reg.Run(ctx, "scan_query", map[string]any{"scan_ids": []any{"scan-corrupt-a"}}, tctx); err == nil {
+			t.Fatal("scan_query silently dropped RequiredRootsForPass error")
+		}
+	})
+
+	t.Run("pass_ids_for_scan_error_propagates", func(t *testing.T) {
+		ctx := t.Context()
+		readsDB := testdbfixture.Open(t, "reads-ok.db")
+		readsStore := scanbase.NewSQLStore(readsDB)
+		passesDB := testdbfixture.Open(t, "passes-closed.db")
+		passesStore := scanbase.NewSQLStore(passesDB)
+		dirA, err := scanbase.CanonicalPath(t.TempDir())
+		testutil.FailErr(t, "canonical dirA", err)
+		t0 := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+
+		insertCompleteScan(t, readsStore, "scan-closed-a", "", dirA, "snap-a", "lycaon-sast", t0, nil)
+		testutil.FailErr(t, "close passesDB", passesDB.Close())
+
+		reg := tools.NewRegistry()
+		scantoolapi.RegisterScanQueryTool(reg, scanbase.NewCoordinator(readsStore, nil, nil), passesStore.FullPasses, nil)
+		tctx := tools.ToolContext{ProjectDir: dirA}
+
+		if _, err := reg.Run(ctx, "scan_summary", map[string]any{"scan_ids": []any{"scan-closed-a"}}, tctx); err == nil {
+			t.Fatal("scan_summary silently dropped PassIDsForScan error")
+		}
+		if _, err := reg.Run(ctx, "scan_query", map[string]any{"scan_ids": []any{"scan-closed-a"}}, tctx); err == nil {
+			t.Fatal("scan_query silently dropped PassIDsForScan error")
+		}
+	})
+}

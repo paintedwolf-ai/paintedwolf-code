@@ -275,7 +275,10 @@ func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req sc
 	if err != nil {
 		return nil, err
 	}
-	rootIDs := resolvePackRootIDs(ctx, v.FullPasses, records)
+	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
+	if err != nil {
+		return nil, err
+	}
 	folders, guidance, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
 	if err != nil {
 		return nil, err
