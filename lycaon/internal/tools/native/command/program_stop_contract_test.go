@@ -462,6 +462,17 @@ func (w *bgStopTestWaits) Block(context.Context, commandprogram.WaitState) (func
 	return func() { once.Do(func() { w.open.Add(-1) }) }, nil
 }
 
+type bgStopTestFiles struct{}
+
+func (bgStopTestFiles) ReservedFolder(string) bool { return false }
+func (bgStopTestFiles) ListDir(context.Context, string, int) ([]commandsurface.GlobEntry, error) {
+	return nil, nil
+}
+func (bgStopTestFiles) Entry(context.Context, string) (commandsurface.GlobEntry, bool, error) {
+	return commandsurface.GlobEntry{}, false, nil
+}
+func (bgStopTestFiles) Admit(context.Context, string) (bool, error) { return true, nil }
+
 func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) {
 	const source = "{ sleep 1 & } > file"
 	dir := t.TempDir()
@@ -501,13 +512,18 @@ func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) 
 	pub := &bgStopTestPublication{dir: dir, stagedPath: stagedPath}
 	waits := &bgStopTestWaits{}
 	root := toolcontract.OperationInvocation{
-		SessionID:    "sess-bg-stop",
-		SourceUnitID: "submitted",
-		Identity:     toolcontract.ExecutionIdentity{ProgramID: "prog-bg-stop-before-ready", ExecutionID: "root"},
+		Kind:          toolcontract.ProgramChildInvocation,
+		SessionID:     "sess-bg-stop",
+		SourceUnitID:  "submitted",
+		Span:          toolcontract.SourceSpan{Line: 1, Column: 1},
+		CatalogDigest: lease.Plan.CatalogDigest,
+		Identity:      toolcontract.ExecutionIdentity{ProgramID: "prog-bg-stop-before-ready", ExecutionID: "root"},
 	}
 	ports := commandprogram.EvaluationPorts{
 		Invocation:  root,
 		Dispatch:    dispatch,
+		Binder:      commandprogram.CatalogBinder{},
+		Files:       bgStopTestFiles{},
 		Publication: pub,
 		Supervision: runSupervision{ProgramSupervisor: supervisor, run: &programRun{source: source}},
 		Waits:       waits,
@@ -516,11 +532,21 @@ func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) 
 
 	evalDone := make(chan error, 1)
 	go func() {
-		_, runErr := commandprogram.Evaluate(admitted, lease.Plan, ports)
+		_, runErr := supervisor.RunProgram(admitted, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
+			_, evalErr := commandprogram.Evaluate(runCtx, lease.Plan, ports)
+			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted}, evalErr
+		})
 		evalDone <- runErr
 	}()
 
-	handle := testutil.Receive(t, "paused between acceptance and ready", paused)
+	var handle string
+	select {
+	case handle = <-paused:
+	case runErr := <-evalDone:
+		t.Fatalf("Evaluate ended before beforeSetStop fired: err=%v", runErr)
+	case <-t.Context().Done():
+		t.Fatalf("timed out waiting for beforeSetStop: %v", t.Context().Err())
+	}
 	supervisor.StopProgram(root.Identity.ProgramID, bgprocess.TerminationStoppedByUser)
 	close(release)
 
