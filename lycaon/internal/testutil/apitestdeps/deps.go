@@ -368,6 +368,11 @@ func fillSessions(t *testing.T, d *Deps) {
 		if d.Sessions.ToolPolicy.Pipeline == nil {
 			oartest.InstallStockCloseoutPolicy(t, d.Sessions)
 		}
+		sessions := d.Sessions
+		t.Cleanup(func() {
+			sessions.BeginEngineShutdown()
+			testutil.FailErr(t, "drain test session host", sessions.WaitForEngineShutdown(context.Background()))
+		})
 	}()
 	if d.Sessions != nil {
 		return
