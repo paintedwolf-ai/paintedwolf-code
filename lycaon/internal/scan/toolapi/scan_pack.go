@@ -361,7 +361,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 				errMsg = recErr
 			}
 		}
-		if rec.Status == api.CodeScanStatusPending || rec.Status == api.CodeScanStatusRunning {
+		if rec.Status.IsActive() {
 			anyRunning = true
 		}
 		perScan = append(perScan, row)
