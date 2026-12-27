@@ -12,12 +12,13 @@ import (
 
 type deniedLaunch struct {
 	Dispatch
-	status int
+	status   int
+	explicit bool
 }
 
 func (d deniedLaunch) Fork(ctx context.Context) (Dispatch, func(), error) {
 	child, release, err := d.Dispatch.Fork(ctx)
-	return deniedLaunch{child, d.status}, release, err
+	return deniedLaunch{child, d.status, d.explicit}, release, err
 }
 
 func (d deniedLaunch) Launch(ctx context.Context, req OperationRequest, streams Streams) (CallOutcome, error) {
@@ -31,11 +32,16 @@ func (d deniedLaunch) Launch(ctx context.Context, req OperationRequest, streams 
 	if _, err := io.WriteString(streams.Output, "replacement\n"); err != nil {
 		return Produced(ownerResult(err), err)
 	}
-	return CallOutcome{Producer: toolcontract.ProducerResult{
+	call := CallOutcome{Producer: toolcontract.ProducerResult{
 		Status: d.status, Terminal: toolcontract.ProducerCompleted, Complete: true,
 		PublicationEligible: d.status == 0, EffectCertainty: toolcontract.EffectAttempted,
 		Evidence: toolcontract.OperationEvidence{EvidenceRef: "attempt"},
-	}}, &codedError{policycode.ApprovalDenied}
+	}}
+	if d.explicit {
+		call.HostStop = policycode.ApprovalDenied
+		return call, nil
+	}
+	return call, &codedError{policycode.ApprovalDenied}
 }
 
 func TestHostDenialStopsPublicationAndAdmission(t *testing.T) {
@@ -53,24 +59,27 @@ func TestHostDenialStopsPublicationAndAdmission(t *testing.T) {
 			"negation":  "! fail > out",
 			"expansion": "echo $(fail) > out",
 			"stream":    "cat <(fail) > out",
+			"wait":      "fail > out & wait",
 		} {
-			t.Run(fmt.Sprintf("%s-%d", name, status), func(t *testing.T) {
-				f := newEvalFixture(t)
-				f.ports.Dispatch = deniedLaunch{f.ports.Dispatch, status}
-				f.publication.published = map[string]string{"out": "original"}
-				out, err := f.run(t, t.Context(), "set +e; echo early > prior; "+body+"; echo later > after; exit 0")
-				files := f.publication.published
-				if out.Stop == nil || out.Stop.Result.StopCode != policycode.ApprovalDenied || files["out"] != "original" || files["prior"] != "early\n" || len(files) != 2 {
-					t.Fatalf("host stop=%+v files=%q calls=%q err=%v", out.Stop, files, f.log.argv(), err)
-				}
-				for _, child := range out.Children {
-					r := child.Result
-					if r.Evidence.EvidenceRef == "attempt" && r.Status == status && r.Terminal == toolcontract.ProducerCompleted && r.EffectCertainty == toolcontract.EffectAttempted {
-						return
+			for _, explicit := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s-%d-explicit=%t", name, status, explicit), func(t *testing.T) {
+					f := newEvalFixture(t)
+					f.ports.Dispatch = deniedLaunch{f.ports.Dispatch, status, explicit}
+					f.publication.published = map[string]string{"out": "original"}
+					out, err := f.run(t, t.Context(), "set +e; echo early > prior; "+body+"; echo later > after; exit 0")
+					files := f.publication.published
+					if out.Stop == nil || out.Stop.Result.StopCode != policycode.ApprovalDenied || files["out"] != "original" || files["prior"] != "early\n" || len(files) != 2 {
+						t.Fatalf("host stop=%+v files=%q calls=%q err=%v", out.Stop, files, f.log.argv(), err)
 					}
-				}
-				t.Fatalf("lost the actual command result: %+v", out.Children)
-			})
+					for _, child := range out.Children {
+						r := child.Result
+						if r.Evidence.EvidenceRef == "attempt" && r.Status == status && r.Terminal == toolcontract.ProducerCompleted && r.EffectCertainty == toolcontract.EffectAttempted {
+							return
+						}
+					}
+					t.Fatalf("lost the actual command result: %+v", out.Children)
+				})
+			}
 		}
 	}
 }
