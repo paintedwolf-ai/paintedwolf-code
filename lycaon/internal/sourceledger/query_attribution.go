@@ -75,14 +75,11 @@ func (s *History) queryAttributionSnapshot(
 	rootID, path, wantVersionID string,
 ) (AttributionResult, bool, error) {
 	empty := AttributionResult{Intervals: []AttributionInterval{}}
-	if s.sqlDB == nil {
-		return empty, false, fmt.Errorf("ledger not configured")
-	}
-	tx, err := db.BeginReadSnapshot(ctx, s.sqlDB)
+	tx, done, err := s.readSnapshot(ctx)
 	if err != nil {
 		return empty, false, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer done()
 	q := s.queries.WithTx(tx)
 	comp := s.comparisons
 	if comp != nil {

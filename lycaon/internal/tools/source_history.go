@@ -30,6 +30,44 @@ type SourceHistory struct {
 	Tree SourceTreeReader
 }
 
+// SourceReadViewOpener opens one consistent read view over the ledger.
+type SourceReadViewOpener interface {
+	OpenReadView(ctx context.Context) (*sourceledger.ReadView, error)
+}
+
+// SourceHistoryReadViewWrapper lets a decorator wrap a read view while keeping
+// the ledger's single underlying snapshot transaction.
+type SourceHistoryReadViewWrapper interface {
+	OpenHistoryReadView(ctx context.Context, base SourceHistory) (SourceHistory, func() error, error)
+}
+
+// OpenReadView returns a copy of h pinned to one consistent read view of the
+// ledger, together with a close function. When h.Files does not support read
+// views, it returns h unchanged with a no-op close function.
+func (h SourceHistory) OpenReadView(ctx context.Context) (SourceHistory, func() error, error) {
+	noop := func() error { return nil }
+	if wrapper, ok := h.Files.(SourceHistoryReadViewWrapper); ok {
+		return wrapper.OpenHistoryReadView(ctx, h)
+	}
+	opener, ok := h.Files.(SourceReadViewOpener)
+	if !ok {
+		return h, noop, nil
+	}
+	rv, err := opener.OpenReadView(ctx)
+	if err != nil {
+		return SourceHistory{}, noop, err
+	}
+	out := h
+	out.Files = rv.History
+	if _, isLedger := h.Comparison.(*sourceledger.Comparisons); isLedger {
+		out.Comparison = rv.Comparisons
+	}
+	if _, isLedger := h.Git.(*sourceledger.Git); isLedger {
+		out.Git = rv.Git
+	}
+	return out, rv.Close, nil
+}
+
 // SourceTree names a worker branch and the manifest sealed when its leg began.
 type SourceTree struct {
 	BaselinePath, BranchRoot string
