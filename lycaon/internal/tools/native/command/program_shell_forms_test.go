@@ -16,6 +16,8 @@ import (
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/gitcmd"
@@ -186,8 +188,13 @@ func nestedOutputFixture(t *testing.T, bisect bool) *programtest.Fixture {
 	f := programtest.New(t, options)
 	env, err := hostenv.NewOwners(hostos.Host{}, time.Now, f.Runtime.Boundary)
 	testutil.FailErr(t, "environment commands", err)
-	f.Runtime.Builtins = func(tc tools.ToolContext, bindings command.NativeBindings) map[string]commandprogram.OperationDispatcher {
-		return env.Builtins(tc, bindings)
+	compose := f.Runtime.Owners
+	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := compose(tc, paths, memory, admission)
+		owners.Builtins = func(ports command.BuiltinPorts) (map[string]commandprogram.OperationDispatcher, func(), error) {
+			return env.Builtins(ports.ToolContext, ports.Bindings), nil, nil
+		}
+		return owners, err
 	}
 	return f
 }
@@ -196,23 +203,28 @@ func nestedOutputFixture(t *testing.T, bisect bool) *programtest.Fixture {
 // dispatch state, a second level would lock itself out on the same write.
 func checkNestedDestination(t *testing.T, f *programtest.Fixture, leaf string, refuse bool) {
 	t.Helper()
-	builtins := f.Runtime.Builtins
-	defer func() { f.Runtime.Builtins = builtins }()
+	compose := f.Runtime.Owners
+	defer func() { f.Runtime.Owners = compose }()
 	var once sync.Once
 	var called, available, recorded bool
-	f.Runtime.Builtins = func(tc tools.ToolContext, bindings command.NativeBindings) map[string]commandprogram.OperationDispatcher {
-		commands := builtins(tc, bindings)
-		commands["env"] = command.DuringNestedWrite(commands["env"], func(d *command.ProgramDispatcher, ctx context.Context, parent commandprogram.OperationRequest) {
-			once.Do(func() {
-				called, available = true, d.DispatchAvailable()
-				if available && refuse {
-					done := make(chan bool)
-					go func() { done <- d.RecordSiblingRefusal(ctx, parent) }()
-					recorded = <-done
-				}
+	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := compose(tc, paths, memory, admission)
+		bind := owners.Builtins
+		owners.Builtins = func(ports command.BuiltinPorts) (map[string]commandprogram.OperationDispatcher, func(), error) {
+			commands, release, err := bind(ports)
+			commands["env"] = command.DuringNestedWrite(commands["env"], func(d *command.ProgramDispatcher, ctx context.Context, parent commandprogram.OperationRequest) {
+				once.Do(func() {
+					called, available = true, d.DispatchAvailable()
+					if available && refuse {
+						done := make(chan bool)
+						go func() { done <- d.RecordSiblingRefusal(ctx, parent) }()
+						recorded = <-done
+					}
+				})
 			})
-		})
-		return commands
+			return commands, release, err
+		}
+		return owners, err
 	}
 	raw, err := f.Call(t, t.Context(), "env "+leaf)
 	testutil.FailErr(t, "single nested write", err)
@@ -260,5 +272,26 @@ func TestNestedCommandDestinations(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestProgramEntryRefusesCompetingBindingsBeforeRecording(t *testing.T) {
+	for _, name := range []string{"timeout", "sleep", "env", "date"} {
+		t.Run(name, func(t *testing.T) {
+			f := nestedOutputFixture(t, false)
+			compose := f.Runtime.Owners
+			f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+				owners, err := compose(tc, paths, memory, admission)
+				if err != nil {
+					return command.ProgramOwners{}, err
+				}
+				owners.Natives[name] = firstLineOperation()
+				return owners, nil
+			}
+			_, err := f.Call(t, t.Context(), "true")
+			if rows := f.Programs(t); err == nil || len(rows) != 0 {
+				t.Fatalf("competing %s binding: err=%v program receipts=%v", name, err, rows)
+			}
+		})
 	}
 }

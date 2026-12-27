@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -64,8 +63,6 @@ type ProgramRuntime struct {
 	Provenance ProgramProvenance
 	// SourceObserver confirms delivered source windows into the evidence ledger.
 	SourceObserver invocation.ProgramSourceObserver
-	// Builtins supplies host utilities for one invocation.
-	Builtins func(tools.ToolContext, NativeBindings) map[string]commandprogram.OperationDispatcher
 	// Owners composes one program's host owner set from its root directory frame.
 	Owners func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (ProgramOwners, error)
 	// Ports reads host listeners and their holders for lsof.
@@ -517,38 +514,33 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	builtins := jobBuiltins(jobs, run.commands)
 	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview}
-	natives := map[string]NativeOperation{
-		"kill":        killOperation(jobs, run.commands["kill"]),
-		"lsof":        listeners.operation(run.commands["lsof"]),
-		"pgrep":       pgrepOperation(jobs, run.commands["pgrep"]),
-		"pkill":       pkillOperation(jobs, run.commands["pkill"]),
-		"sleep":       sleepOperation(run.commands["sleep"]),
-		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonRunner, run),
-		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner),
+	builtins := make(map[string]commandprogram.OperationDispatcher, len(sessionBuiltins))
+	for name, bind := range sessionBuiltins {
+		builtins[name] = bind(jobs, run.commands[name], r.clock())
+	}
+	natives := make(map[string]NativeOperation, len(sessionNatives)+len(owners.Natives))
+	for name, bind := range sessionNatives {
+		natives[name] = bind(run, listeners, run.commands[name])
+	}
+	for name, native := range owners.Natives {
+		if _, taken := natives[name]; taken || builtins[name] != nil {
+			return nil, nil, duplicateCommand(name)
+		}
+		natives[name] = native
 	}
 	dispatcher := newProgramDispatcher(run, builtins, natives, paths, owners)
-	builtins["timeout"] = timeoutBuiltin(run.commands["timeout"], r.clock())
-	natives["nohup"] = nohupOperation(run.commands["nohup"])
-	maps.Copy(natives, owners.Natives)
-	if r.Builtins != nil {
-		for name, builtin := range r.Builtins(tc, dispatcher) {
-			if _, taken := builtins[name]; !taken {
-				builtins[name] = builtin
-			}
-		}
-	}
 	if owners.Builtins != nil {
-		utilities, releaseUtilities, err := owners.Builtins(BuiltinPorts{ToolContext: tc, Memory: memory, Admission: r.sessionResources(tc.Identity.SessionID)})
+		utilities, releaseUtilities, err := owners.Builtins(BuiltinPorts{Bindings: dispatcher, ToolContext: tc, Memory: memory, Admission: r.sessionResources(tc.Identity.SessionID)})
 		releaseSurface = releaseUtilities
 		if err != nil {
 			return nil, nil, err
 		}
 		for name, builtin := range utilities {
-			if _, taken := builtins[name]; !taken {
-				builtins[name] = builtin
+			if _, taken := natives[name]; taken || builtins[name] != nil {
+				return nil, nil, duplicateCommand(name)
 			}
+			builtins[name] = builtin
 		}
 	}
 	active := []toolcontract.OperationDefinition{external}
