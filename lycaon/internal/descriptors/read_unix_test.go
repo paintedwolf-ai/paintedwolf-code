@@ -63,7 +63,7 @@ func TestReadFileContextAndFileReadyAfterExternalInheritance(t *testing.T) {
 	}
 
 	// Buffered bytes: FileReady is true without consuming bytes, and ReadFileContext reads them.
-	_, err = w.Write([]byte("hi"))
+	_, err = w.WriteString("hi")
 	testutil.FailErr(t, "write pipe", err)
 	if !FileReady(r) {
 		t.Fatal("pipe with buffered bytes reported FileReady = false")
