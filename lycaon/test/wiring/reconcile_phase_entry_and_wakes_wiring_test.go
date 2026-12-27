@@ -42,11 +42,7 @@ func TestPhaseEntryGateAcrossRequestStatesAndRestarts(t *testing.T) {
 	for _, shape := range shapes {
 		for _, state := range states {
 			t.Run(shape.name+"/"+state.name, func(t *testing.T) {
-				legOpt := WithAutoCompleteLegs()
-				if outcome.fail {
-					legOpt = WithFailingLegs()
-				}
-				h := BuildForTest(t, legOpt, WithRecordingLLM())
+				h := BuildForTest(t, WithAutoCompleteLegs(), WithRecordingLLM())
 				limits := &enabledLoopLimits{}
 				limits.enabled.Store(false)
 				h.Sessions.Manager.Limits.SetProvider(limits)
@@ -771,7 +767,7 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 				}
 
 				tctx := WiringToolContext(sess.ID, dir)
-				tctx.Identity.AgentRole = "coordinator"
+				tctx.Identity.Agent = "coordinator"
 				tctx.Identity.ToolCallID = "call-" + mode.name + "-" + outcome.name
 				switch mode.name {
 				case "tool_advance":
@@ -839,7 +835,7 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 		testutil.FailErr(t, "StartHuman", err)
 
 		tctx := WiringToolContext(sess.ID, dir)
-		tctx.Identity.AgentRole = "coordinator"
+		tctx.Identity.Agent = "coordinator"
 		tctx.Identity.ToolCallID = "call-two-met-phases"
 		_, err = h.ToolRegistry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
 		testutil.FailErr(t, "workflow_advance through two met phases", err)
