@@ -106,7 +106,7 @@ func TestPanickedPromotionStopsRenewingItsLease(t *testing.T) {
 				t.Fatalf("panic = %v, want the promotion's own", recovered)
 			}
 		}()
-		defer claim.stopOnPanic()
+		defer claim.stop()
 		panic(errPromoteCrash)
 	}()
 	testutil.AwaitClosed(t, "lease heartbeat ends", claim.heartbeatDone)
