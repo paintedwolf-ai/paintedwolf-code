@@ -2,19 +2,22 @@ package cadence
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/project"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SecurityOverview reports the project baseline, full passes, and scanner readiness.
-// projectPaths lists every attached folder of the project; when omitted, only
-// projectDir is included.
-func (c *Service) SecurityOverview(ctx context.Context, projectDir string, labels map[string]string, projectPaths ...string) (api.SecurityOverview, error) {
+// projectPaths lists every attached folder of the project.
+func (c *Service) SecurityOverview(ctx context.Context, projectDir string, labels map[string]string, projectPaths []string) (api.SecurityOverview, error) {
 	return buildSecurityOverview(ctx, c, projectDir, labels, projectPaths)
 }
 
@@ -29,11 +32,16 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 	}
 	allowedPaths := []string{canonical}
 	for _, p := range projectPaths {
-		if strings.TrimSpace(p) == "" {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
 			continue
 		}
-		cp, err := scanbase.CanonicalPath(p)
+		cp, err := scanbase.CanonicalPath(trimmed)
 		if err != nil {
+			if errors.Is(err, project.ErrPathNotFound) || errors.Is(err, os.ErrNotExist) {
+				allowedPaths = append(allowedPaths, filepath.Clean(trimmed))
+				continue
+			}
 			return out, err
 		}
 		allowedPaths = append(allowedPaths, cp)

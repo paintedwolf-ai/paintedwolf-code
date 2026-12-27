@@ -13,6 +13,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
+// ScanPackGuidance is a guidance summary tagged with its project folder root_id.
+type ScanPackGuidance struct {
+	api.ScanGuidanceSummary
+	RootID string `json:"root_id,omitempty"`
+}
+
+// ScanPackFinding is a security finding tagged with its project folder root_id.
 type ScanPackFinding struct {
 	api.SecurityFinding
 	RootID string `json:"root_id,omitempty"`
@@ -187,38 +194,43 @@ func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, rec
 }
 
 // guidanceForTaggedFindings matches each finding strictly against its own
-// folder's guidance, never across folders.
-func guidanceForTaggedFindings(folders []folderMergedFindings, page []ScanPackFinding) []api.ScanGuidanceSummary {
+// folder's guidance, never across folders, tagging each row with its root_id.
+func guidanceForTaggedFindings(folders []folderMergedFindings, page []ScanPackFinding) []ScanPackGuidance {
 	byRoot := make(map[string][]api.SecurityFinding, len(folders))
 	for _, item := range page {
 		byRoot[item.RootID] = append(byRoot[item.RootID], item.SecurityFinding)
 	}
-	out := []api.ScanGuidanceSummary{}
+	out := []ScanPackGuidance{}
 	for _, folder := range folders {
 		findings := byRoot[folder.RootID]
 		if len(findings) == 0 {
 			continue
 		}
-		out = append(out, scanbase.GuidanceForFindings(findings, folder.Guidance)...)
+		for _, g := range scanbase.GuidanceForFindings(findings, folder.Guidance) {
+			out = append(out, ScanPackGuidance{ScanGuidanceSummary: g, RootID: folder.RootID})
+		}
 	}
 	return out
 }
 
-// flattenFolderGuidance collects each folder's guidance in folder order without
-// merging or deduplicating across folders.
-func flattenFolderGuidance(folders []folderMergedFindings) []api.ScanGuidanceSummary {
-	out := []api.ScanGuidanceSummary{}
+// previewGuidanceByRoot collects each folder's deduplicated guidance list tagged
+// with its root_id, sorts across all folders by severity, and cuts to limit when
+// limit > 0.
+func previewGuidanceByRoot(folders []folderMergedFindings, limit int) []ScanPackGuidance {
+	var out []ScanPackGuidance
 	for _, folder := range folders {
-		out = append(out, scanbase.GuidanceForFindings(nil, folder.Guidance)...)
+		for _, g := range folder.Guidance {
+			out = append(out, ScanPackGuidance{ScanGuidanceSummary: g, RootID: folder.RootID})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(string(out[i].Severity))) <
+			api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(string(out[j].Severity)))
+	})
+	if limit > 0 && len(out) > limit {
+		return out[:limit]
 	}
 	return out
-}
-
-func packFolderGuidance(folders []folderMergedFindings, merged []ScanPackFinding) []api.ScanGuidanceSummary {
-	if len(merged) == 0 {
-		return flattenFolderGuidance(folders)
-	}
-	return guidanceForTaggedFindings(folders, merged)
 }
 
 func flattenFolderFindings(folders []folderMergedFindings) []ScanPackFinding {
@@ -260,11 +272,4 @@ func dedupePackGuidance(rows []api.ScanGuidanceSummary) []api.ScanGuidanceSummar
 		out = append(out, row)
 	}
 	return out
-}
-
-func previewPackGuidance(rows []api.ScanGuidanceSummary, limit int) []api.ScanGuidanceSummary {
-	if len(rows) <= limit {
-		return rows
-	}
-	return rows[:limit]
 }

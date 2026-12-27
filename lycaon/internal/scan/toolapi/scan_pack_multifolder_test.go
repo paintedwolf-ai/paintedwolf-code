@@ -2,6 +2,7 @@ package toolapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -503,4 +504,125 @@ func TestTwoFolderScanQueryAndReceiptKeepGuidancePerFolder(t *testing.T) {
 		receipt.GuidancePreview[1].Fix != "advice-for-folder-b" {
 		t.Fatalf("FullPassReceipt guidance_preview = %+v, want both folder-a and folder-b advice", receipt.GuidancePreview)
 	}
+}
+
+func TestScanPackGuidancePreviewDedupsSortsAcrossFoldersAndTagsRootID(t *testing.T) {
+	t.Run("multiple_findings_one_rule_gives_one_preview_row", func(t *testing.T) {
+		ctx := t.Context()
+		reg, _, store, dirA := registerNativeScanTools(t)
+		dirB, err := scanbase.CanonicalPath(t.TempDir())
+		testutil.FailErr(t, "canonical dirB", err)
+		tctx := scanToolContext("sess-1", dirA)
+
+		var findingsA []api.SecurityFinding
+		for line := 10; line < 15; line++ {
+			findingsA = append(findingsA, findingstest.Finding("r.sql", api.FindingLevelHigh, "sql injection", "app.go", line))
+		}
+		seedTwoFolderPass(t, store, "pass-dedup", dirA, dirB, "scan-dedup-a", "scan-dedup-b", findingsA, nil, false)
+		testutil.FailErr(t, "SaveIngest dedup-a", store.Findings.SaveIngest(ctx, "scan-dedup-a", evidence.Record{
+			GateVerdict: string(evidence.GateVerdictPassed),
+			Artifacts: map[string]any{
+				"guidance": []api.ScanGuidanceSummary{{
+					Code: "G1", RuleID: "r.sql", Severity: api.ScanGuidanceSeverityError,
+					File: "app.go", Line: 10, Count: 5, Message: "use params", Fix: "use params",
+				}},
+			},
+		}))
+
+		raw, err := reg.Run(ctx, "scan_summary", map[string]any{"pass_id": "pass-dedup"}, tctx)
+		testutil.FailErr(t, "scan_summary", err)
+		var resp map[string]any
+		testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(raw), &resp))
+		preview, _ := resp["guidance_preview"].([]any)
+		if len(preview) != 1 {
+			t.Fatalf("guidance_preview len = %d, want 1 deduplicated row (got %#v)", len(preview), preview)
+		}
+		row, _ := preview[0].(map[string]any)
+		if row["root_id"] != "root-a" {
+			t.Fatalf("guidance_preview[0].root_id = %v, want root-a", row["root_id"])
+		}
+	})
+
+	t.Run("error_in_second_folder_outranks_twelve_warnings_in_first", func(t *testing.T) {
+		ctx := t.Context()
+		reg, _, store, dirA := registerNativeScanTools(t)
+		dirB, err := scanbase.CanonicalPath(t.TempDir())
+		testutil.FailErr(t, "canonical dirB", err)
+		tctx := scanToolContext("sess-1", dirA)
+
+		seedTwoFolderPass(t, store, "pass-sev", dirA, dirB, "scan-sev-a", "scan-sev-b", nil, nil, false)
+		var warningsA []api.ScanGuidanceSummary
+		for i := range 13 {
+			warningsA = append(warningsA, api.ScanGuidanceSummary{
+				Code: fmt.Sprintf("W%02d", i), RuleID: fmt.Sprintf("r.warn.%02d", i),
+				Severity: api.ScanGuidanceSeverityWarning, File: "a.go", Line: i + 1,
+				Message: "warning", Fix: "warning",
+			})
+		}
+		testutil.FailErr(t, "SaveIngest sev-a", store.Findings.SaveIngest(ctx, "scan-sev-a", evidence.Record{
+			GateVerdict: string(evidence.GateVerdictPassed),
+			Artifacts:   map[string]any{"guidance": warningsA},
+		}))
+		testutil.FailErr(t, "SaveIngest sev-b", store.Findings.SaveIngest(ctx, "scan-sev-b", evidence.Record{
+			GateVerdict: string(evidence.GateVerdictPassed),
+			Artifacts: map[string]any{
+				"guidance": []api.ScanGuidanceSummary{{
+					Code: "E01", RuleID: "r.err.01", Severity: api.ScanGuidanceSeverityError,
+					File: "b.go", Line: 1, Message: "folder-b error", Fix: "folder-b error",
+				}},
+			},
+		}))
+
+		raw, err := reg.Run(ctx, "scan_summary", map[string]any{"pass_id": "pass-sev"}, tctx)
+		testutil.FailErr(t, "scan_summary", err)
+		var resp map[string]any
+		testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(raw), &resp))
+		preview, _ := resp["guidance_preview"].([]any)
+		if len(preview) != 12 {
+			t.Fatalf("guidance_preview len = %d, want 12 (got %#v)", len(preview), preview)
+		}
+		first, _ := preview[0].(map[string]any)
+		if first["code"] != "E01" || first["root_id"] != "root-b" {
+			t.Fatalf("guidance_preview[0] = %#v, want E01 from root-b ahead of root-a warnings", first)
+		}
+	})
+
+	t.Run("both_folders_on_one_page_tag_root_id", func(t *testing.T) {
+		ctx := t.Context()
+		reg, _, store, dirA := registerNativeScanTools(t)
+		dirB, err := scanbase.CanonicalPath(t.TempDir())
+		testutil.FailErr(t, "canonical dirB", err)
+		tctx := scanToolContext("sess-1", dirA)
+
+		shared := findingstest.Finding("r.sql", api.FindingLevelHigh, "sql injection", "app.go", 12)
+		seedTwoFolderPass(t, store, "pass-both", dirA, dirB, "scan-both-a", "scan-both-b", []api.SecurityFinding{shared}, []api.SecurityFinding{shared}, false)
+		for scanID, advice := range map[string]string{"scan-both-a": "advice-a", "scan-both-b": "advice-b"} {
+			testutil.FailErr(t, "SaveIngest "+scanID, store.Findings.SaveIngest(ctx, scanID, evidence.Record{
+				GateVerdict: string(evidence.GateVerdictPassed),
+				Artifacts: map[string]any{
+					"guidance": []api.ScanGuidanceSummary{{
+						Code: "G1", RuleID: "r.sql", Severity: api.ScanGuidanceSeverityError,
+						File: "app.go", Line: 12, Message: advice, Fix: advice,
+					}},
+				},
+			}))
+		}
+
+		raw, err := reg.Run(ctx, "scan_query", map[string]any{
+			"scan_ids": []any{"scan-both-a", "scan-both-b"},
+			"limit":    10,
+		}, tctx)
+		testutil.FailErr(t, "scan_query", err)
+		var resp map[string]any
+		testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(raw), &resp))
+		guidance, _ := resp["guidance"].([]any)
+		if len(guidance) != 2 {
+			t.Fatalf("guidance len = %d, want 2 (got %#v)", len(guidance), guidance)
+		}
+		g0, _ := guidance[0].(map[string]any)
+		g1, _ := guidance[1].(map[string]any)
+		if g0["root_id"] != "root-a" || g0["fix"] != "advice-a" || g1["root_id"] != "root-b" || g1["fix"] != "advice-b" {
+			t.Fatalf("guidance rows = %#v, want root-a/advice-a and root-b/advice-b", guidance)
+		}
+	})
 }

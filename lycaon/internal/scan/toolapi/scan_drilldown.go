@@ -261,13 +261,13 @@ func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids
 
 // ScanPackQueryResponse mirrors api.ScanQueryResponse with root_id on each finding.
 type ScanPackQueryResponse struct {
-	ScanID        string                    `json:"scan_id"`
-	Findings      []ScanPackFinding         `json:"findings,omitempty"`
-	Guidance      []api.ScanGuidanceSummary `json:"guidance"`
-	TotalMatch    int                       `json:"total_match"`
-	Truncated     bool                      `json:"truncated,omitempty"`
-	NextCursor    string                    `json:"next_cursor,omitempty"`
-	FixedFindings []api.SecurityFinding     `json:"fixed_findings,omitempty"`
+	ScanID        string                `json:"scan_id"`
+	Findings      []ScanPackFinding     `json:"findings,omitempty"`
+	Guidance      []ScanPackGuidance    `json:"guidance"`
+	TotalMatch    int                   `json:"total_match"`
+	Truncated     bool                  `json:"truncated,omitempty"`
+	NextCursor    string                `json:"next_cursor,omitempty"`
+	FixedFindings []api.SecurityFinding `json:"fixed_findings,omitempty"`
 }
 
 func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req scanbase.QueryRequest) (*ScanPackQueryResponse, error) {
@@ -307,21 +307,10 @@ func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req sc
 			NextCursor: nextCursor,
 		}, nil
 	}
-	matchedGuidance := flattenFolderGuidance(folders)
-	start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(matchedGuidance))
-	if err != nil {
-		return nil, err
-	}
-	pageGuidance := matchedGuidance[start:end]
-	if pageGuidance == nil {
-		pageGuidance = []api.ScanGuidanceSummary{}
-	}
 	return &ScanPackQueryResponse{
 		ScanID:     packID,
-		Guidance:   pageGuidance,
-		TotalMatch: len(matchedGuidance),
-		Truncated:  truncated,
-		NextCursor: nextCursor,
+		Guidance:   []ScanPackGuidance{},
+		TotalMatch: 0,
 	}, nil
 }
 

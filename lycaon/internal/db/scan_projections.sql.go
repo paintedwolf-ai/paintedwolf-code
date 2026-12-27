@@ -89,32 +89,18 @@ WITH input AS (
  SELECT a.id FROM security_assessments a
  WHERE a.canonical_path = ?2
    AND NOT EXISTS (
-     SELECT 1 FROM security_full_passes p
-     WHERE p.id = a.id
-       AND json_valid(p.required_roots_json)
-       AND json_type(p.required_roots_json) = 'array'
-       AND EXISTS (
-         SELECT 1 FROM json_each(p.required_roots_json) rr
-         WHERE rr.type = 'object'
-           AND CAST(COALESCE(json_extract(rr.value, '$.canonical_path'), '') AS TEXT) != ''
-           AND CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) NOT IN (SELECT canonical_path FROM allowed)
-       )
+     SELECT 1 FROM security_full_pass_folders f
+     WHERE f.pass_id = a.id
+       AND f.canonical_path NOT IN (SELECT canonical_path FROM allowed)
    )
  ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1
 ), complete AS (
  SELECT b.id FROM security_assessments b
  WHERE b.canonical_path = ?2 AND b.is_complete = 1
    AND NOT EXISTS (
-     SELECT 1 FROM security_full_passes p
-     WHERE p.id = b.id
-       AND json_valid(p.required_roots_json)
-       AND json_type(p.required_roots_json) = 'array'
-       AND EXISTS (
-         SELECT 1 FROM json_each(p.required_roots_json) rr
-         WHERE rr.type = 'object'
-           AND CAST(COALESCE(json_extract(rr.value, '$.canonical_path'), '') AS TEXT) != ''
-           AND CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) NOT IN (SELECT canonical_path FROM allowed)
-       )
+     SELECT 1 FROM security_full_pass_folders f
+     WHERE f.pass_id = b.id
+       AND f.canonical_path NOT IN (SELECT canonical_path FROM allowed)
    )
  ORDER BY b.created_at DESC, b.rowid DESC LIMIT 2
 )
@@ -346,25 +332,15 @@ WITH input AS (
 SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
 FROM security_full_passes AS p
 WHERE p.canonical_path IN (SELECT canonical_path FROM allowed)
-  AND (
-    (p.required_roots_json = '[]' AND p.canonical_path = ?1)
-    OR (
-      json_valid(p.required_roots_json)
-      AND json_type(p.required_roots_json) = 'array'
-      AND EXISTS (
-        SELECT 1 FROM json_each(p.required_roots_json) AS rr
-        WHERE rr.type = 'object'
-          AND CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) = ?1
-      )
-    )
+  AND EXISTS (
+    SELECT 1 FROM security_full_pass_folders f
+    WHERE f.pass_id = p.id
+      AND f.canonical_path = ?1
   )
   AND NOT EXISTS (
-    SELECT 1 FROM json_each(p.required_roots_json) AS rr
-    WHERE json_valid(p.required_roots_json)
-      AND json_type(p.required_roots_json) = 'array'
-      AND rr.type = 'object'
-      AND CAST(COALESCE(json_extract(rr.value, '$.canonical_path'), '') AS TEXT) != ''
-      AND CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) NOT IN (SELECT canonical_path FROM allowed)
+    SELECT 1 FROM security_full_pass_folders f
+    WHERE f.pass_id = p.id
+      AND f.canonical_path NOT IN (SELECT canonical_path FROM allowed)
   )
 ORDER BY p.requested_at DESC, p.rowid DESC
 LIMIT ?2
@@ -377,8 +353,9 @@ type ProjectFolderFullPassesParams struct {
 }
 
 // ProjectFolderFullPasses returns recent full passes for folder_path belonging
-// to a project with allowed_paths_json, newest first. Uses the same folder-subset
-// rule before LIMIT as BoardAssessmentCandidates and searches via idx_security_full_passes_path.
+// to a project with allowed_paths_json, newest first. Uses security_full_pass_folders
+// with the same folder-subset rule before LIMIT as BoardAssessmentCandidates and
+// searches via idx_security_full_passes_path.
 func (q *Queries) ProjectFolderFullPasses(ctx context.Context, arg ProjectFolderFullPassesParams) ([]SecurityFullPasses, error) {
 	rows, err := q.db.QueryContext(ctx, projectFolderFullPasses, arg.FolderPath, arg.MaxPasses, arg.AllowedPathsJson)
 	if err != nil {
