@@ -74,7 +74,7 @@ func TestEachFolderAnswersForItsNames(t *testing.T) {
 				txn.targets.folding = test.volume
 				err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{
 					writeChange(filepath.Join(test.folder, pair[0]), "one"), writeChange(filepath.Join(test.folder, pair[1]), "two"),
-				})
+				}, nil)
 				if !errors.Is(err, test.want) {
 					t.Fatalf("landing = %v, want %v", err, test.want)
 				}
@@ -208,7 +208,7 @@ func landInTwoSpellings(t *testing.T, folder func(*testing.T, string) string, fo
 		txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "direct"})
 		testutil.FailErr(t, "begin", err)
 		txn.targets.folding = folding
-		err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{writeChange("Name", "one"), writeChange("name", "two")})
+		err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{writeChange("Name", "one"), writeChange("name", "two")}, nil)
 		after := projectState(t, primary, true)
 		t.Logf("landing: %v\nbefore %v\nafter  %v", err, before, after)
 		if err == nil {

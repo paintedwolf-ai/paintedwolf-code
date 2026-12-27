@@ -19,7 +19,7 @@ func TestApplyCheckpointRefusesSaveBetweenCheckAndRecord(t *testing.T) {
 	store, err := NewStore(filepath.Join(t.TempDir(), "store"))
 	testutil.FailErr(t, "new store", err)
 	core, err := layeredfs.New(layeredfs.Config{
-		ViewID:     "view-n826",
+		ViewID:     "view-save-before-record",
 		BackingDir: t.TempDir(),
 		Roots:      []layeredfs.RootSpec{{ID: "primary", TrunkPath: primary, IsPrimary: true}},
 	})
@@ -33,7 +33,7 @@ func TestApplyCheckpointRefusesSaveBetweenCheckAndRecord(t *testing.T) {
 		WorkerID: "w1", TaskID: "t1", ProjectID: "p1", SourceGeneration: "g1", Core: core, Store: store,
 	})
 	testutil.FailErr(t, "new publisher", err)
-	_, err = pub.Publish(ctx, PublishRequest{CheckpointID: "cp-n826", Trigger: TriggerWorkerCompletion})
+	_, err = pub.Publish(ctx, PublishRequest{CheckpointID: "cp-save-before-record", Trigger: TriggerWorkerCompletion})
 	testutil.FailErr(t, "publish", err)
 
 	promoter, err := NewPromoter(PromoterConfig{
@@ -41,16 +41,16 @@ func TestApplyCheckpointRefusesSaveBetweenCheckAndRecord(t *testing.T) {
 	})
 	testutil.FailErr(t, "new promoter", err)
 	preview, err := promoter.Preview(ctx, PreviewRequest{
-		CheckpointID: "cp-n826", ExpectedWorkerID: "w1", ExpectedProjectID: "p1",
+		CheckpointID: "cp-save-before-record", ExpectedWorkerID: "w1", ExpectedProjectID: "p1",
 	})
 	testutil.FailErr(t, "preview", err)
 
 	savedA := false
 	txn, err := BeginTransaction(TransactionConfig{
 		Dir: filepath.Join(t.TempDir(), "tx"),
-		ID:  "tx-n826",
-		BeforeRecord: func() error {
-			if !savedA {
+		ID:  "tx-save-before-record",
+		Reached: func(step TransactionStep, _ string) error {
+			if step == StepRecordingTargets && !savedA {
 				savedA = true
 				return os.WriteFile(filepath.Join(primary, "a.txt"), []byte("user-saved-a\n"), 0o644)
 			}
@@ -64,7 +64,7 @@ func TestApplyCheckpointRefusesSaveBetweenCheckAndRecord(t *testing.T) {
 		t.Fatalf("ApplyCheckpoint err = %v, want ErrStalePreviewTargetChanged", err)
 	}
 	if !savedA {
-		t.Fatal("expected BeforeRecord hook to fire")
+		t.Fatal("expected StepRecordingTargets hook to fire")
 	}
 	gotA, err := os.ReadFile(filepath.Join(primary, "a.txt"))
 	testutil.FailErr(t, "read a.txt", err)

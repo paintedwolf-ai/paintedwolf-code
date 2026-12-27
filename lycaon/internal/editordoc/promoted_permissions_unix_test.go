@@ -53,7 +53,7 @@ func checkRestrictedPromotion(t *testing.T, mode os.FileMode, dirty, commit bool
 		Mode:        mode,
 		MergedBytes: []byte(landed),
 	}
-	testutil.FailErr(t, "land file", txn.ApplyChanges(ctx, map[string]string{f.rootID: f.root}, []checkpoint.PlannedChange{change}))
+	testutil.FailErr(t, "land file", txn.ApplyChanges(ctx, map[string]string{f.rootID: f.root}, []checkpoint.PlannedChange{change}, nil))
 	info, err := os.Stat(file)
 	testutil.FailErr(t, "check landed permissions", err)
 	if info.Mode().Perm() != mode {

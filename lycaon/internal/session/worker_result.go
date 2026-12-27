@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"sync"
 
@@ -25,13 +24,12 @@ type capturedEndState struct {
 
 // WorkerResult keeps path discovery and content reads on the same publication.
 type WorkerResult struct {
-	task        *api.WorkerTask
-	evidence    workspace.BranchEvidence
-	store       *checkpoint.Store
-	capture     bool
-	scanOverlay func(context.Context, string, string, []projectroot.RootRef, func(workspacebaseline.OverlayChange) error) error
-	mu          sync.Mutex
-	captured    *capturedEndState
+	task     *api.WorkerTask
+	evidence workspace.BranchEvidence
+	store    *checkpoint.Store
+	capture  bool
+	mu       sync.Mutex
+	captured *capturedEndState
 }
 
 func OpenWorkerResult(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (*WorkerResult, error) {
@@ -99,21 +97,11 @@ func (r *WorkerResult) capturedState(ctx context.Context) (*capturedEndState, er
 	}
 	var changes []workspacebaseline.Change
 	byPath := make(map[layeredfs.QualifiedPath]workspacebaseline.OverlayChange)
-	scan := r.scanOverlay
-	if scan == nil {
-		scan = workspacebaseline.EachOverlayChange
-	}
-	err := scan(ctx, r.task.WorkspaceBaselinePath, r.task.WorkspaceOverlayPath, roots, func(change workspacebaseline.OverlayChange) error {
-		file := change.Final
-		if file.Deleted {
-			if !change.BaseExists {
-				return fmt.Errorf("deleted overlay entry %q has no baseline", change.Rel)
-			}
-			file = change.Base
+	err := workspacebaseline.EachOverlayChange(ctx, r.task.WorkspaceBaselinePath, r.task.WorkspaceOverlayPath, roots, func(change workspacebaseline.OverlayChange) error {
+		entry, err := overlayChangeEntry(change)
+		if err != nil {
+			return err
 		}
-		entry := resultChange(change.RootID, change.Rel, change.Final.Deleted, change.BaseExists)
-		entry.FileType = os.FileMode(file.Mode).Type()
-		entry.Path = projectroot.BaselineDisplayPath(roots, entry.RootID, entry.ScopeRel)
 		changes = append(changes, entry)
 		byPath[layeredfs.QualifiedPath{RootID: change.RootID, Rel: change.Rel}] = change
 		return nil
@@ -133,7 +121,11 @@ func (r *WorkerResult) Changes(ctx context.Context) (workspace.BranchChanges, er
 		if readErr != nil {
 			return workspace.BranchChanges{}, readErr
 		}
-		changes, err = workspace.BaselineChanges(state.roots, slices.Clone(state.changes))
+		files := slices.Clone(state.changes)
+		for i := range files {
+			files[i].Path = projectroot.BaselineDisplayPath(state.roots, files[i].RootID, files[i].ScopeRel)
+		}
+		changes, err = workspace.BaselineChanges(state.roots, files)
 	} else {
 		changes, err = workspace.InspectBranch(ctx, r.task.WorkspaceRoot, workspace.ReviewBranch, r.evidence)
 	}

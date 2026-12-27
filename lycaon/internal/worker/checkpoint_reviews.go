@@ -2,8 +2,6 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"maps"
 	"sync"
 
@@ -12,26 +10,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type shownFileState struct {
-	projectExists bool
-	projectHash   string
-	hasWorker     bool
-	workerExists  bool
-	workerHash    string
+type reviewedFileObservations struct {
+	project   promotePrimarySnapshot
+	hasWorker bool
+	worker    promotePrimarySnapshot
 }
 
-func (s shownFileState) matches(projectExists bool, project []byte, live *liveLanding) bool {
-	if s.projectExists != projectExists {
+func (o reviewedFileObservations) matches(project promotePrimarySnapshot, live *liveLanding) bool {
+	if !o.project.matches(project) {
 		return false
 	}
-	if projectExists && s.projectHash != sha256HexBytes(project) {
-		return false
-	}
-	if s.hasWorker {
-		if live == nil || s.workerExists != live.worker.exists {
-			return false
-		}
-		if live.worker.exists && s.workerHash != sha256HexBytes(live.worker.content) {
+	if o.hasWorker {
+		if live == nil || !o.worker.matches(live.worker) {
 			return false
 		}
 	}
@@ -40,7 +30,7 @@ func (s shownFileState) matches(projectExists bool, project []byte, live *liveLa
 
 type storedPromoteReview struct {
 	preview *checkpoint.PromotionPreview
-	shown   map[string]shownFileState
+	shown   map[string]reviewedFileObservations
 }
 
 type checkpointReviews struct {
@@ -54,13 +44,13 @@ func (r *checkpointReviews) get(jobID string) *checkpoint.PromotionPreview {
 	return r.byJob[jobID].preview
 }
 
-func (r *checkpointReviews) shownFiles(jobID string) map[string]shownFileState {
+func (r *checkpointReviews) shownFiles(jobID string) map[string]reviewedFileObservations {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return maps.Clone(r.byJob[jobID].shown)
 }
 
-func (r *checkpointReviews) replace(jobID string, preview *checkpoint.PromotionPreview, shown map[string]shownFileState) {
+func (r *checkpointReviews) replace(jobID string, preview *checkpoint.PromotionPreview, shown map[string]reviewedFileObservations) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if preview == nil && len(shown) == 0 {
@@ -76,7 +66,7 @@ func (r *checkpointReviews) replace(jobID string, preview *checkpoint.PromotionP
 	}
 }
 
-func (r *checkpointReviews) mergeShown(jobID string, preview *checkpoint.PromotionPreview, shown map[string]shownFileState) {
+func (r *checkpointReviews) mergeShown(jobID string, preview *checkpoint.PromotionPreview, shown map[string]reviewedFileObservations) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	cur := r.byJob[jobID]
@@ -85,7 +75,7 @@ func (r *checkpointReviews) mergeShown(jobID string, preview *checkpoint.Promoti
 	}
 	if len(shown) > 0 {
 		if cur.shown == nil {
-			cur.shown = make(map[string]shownFileState, len(shown))
+			cur.shown = make(map[string]reviewedFileObservations, len(shown))
 		}
 		maps.Copy(cur.shown, shown)
 	}
@@ -99,11 +89,11 @@ func (r *checkpointReviews) mergeShown(jobID string, preview *checkpoint.Promoti
 	r.byJob[jobID] = cur
 }
 
-func (a PromoteAssessment) shownFiles() map[string]shownFileState {
+func (a PromoteAssessment) shownFiles() map[string]reviewedFileObservations {
 	if len(a.primary) == 0 {
 		return nil
 	}
-	shown := make(map[string]shownFileState, len(a.primary))
+	shown := make(map[string]reviewedFileObservations, len(a.primary))
 	for path, snap := range a.primary {
 		if snap.unread {
 			continue
@@ -112,28 +102,17 @@ func (a PromoteAssessment) shownFiles() map[string]shownFileState {
 		if !snap.exists && live == nil {
 			continue
 		}
-		state := shownFileState{projectExists: snap.exists}
-		if snap.exists {
-			state.projectHash = sha256HexBytes(snap.content)
-		}
+		obs := reviewedFileObservations{project: snap}
 		if live != nil {
-			state.hasWorker = true
-			state.workerExists = live.worker.exists
-			if live.worker.exists {
-				state.workerHash = sha256HexBytes(live.worker.content)
-			}
+			obs.hasWorker = true
+			obs.worker = live.worker
 		}
-		shown[path] = state
+		shown[path] = obs
 	}
 	if len(shown) == 0 {
 		return nil
 	}
 	return shown
-}
-
-func sha256HexBytes(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
 }
 
 func promotionCheckpointID(ctx context.Context, task *api.WorkerTask, review *checkpoint.PromotionPreview) (string, error) {

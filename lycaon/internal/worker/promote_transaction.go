@@ -62,7 +62,7 @@ func (tx *promoteTransaction) apply(ctx context.Context, promote PromoteRoots, t
 		}
 		return nil
 	}
-	return tx.txn.ApplyChangesVerified(ctx, roots, changes, verify)
+	return tx.txn.ApplyChanges(ctx, roots, changes, verify)
 }
 
 // promoteChanges states byte plans as the transaction's target changes.

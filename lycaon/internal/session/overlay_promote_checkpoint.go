@@ -145,7 +145,7 @@ func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task 
 		return errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	sourceID := preview.SourceCheckpointID()
-	store, _, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, sourceID)
+	_, _, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, sourceID)
 	if err != nil {
 		return errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
 	}
@@ -155,14 +155,6 @@ func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task 
 	if err := RevalidateTaskCheckpointPreview(ctx, task, roots, preview); err != nil {
 		return errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
 	}
-	txID := "tx-" + sourceID
-	rec, exists, err := store.LoadPromotionRecord(txID)
-	if err != nil {
-		return errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))
-	}
-	if exists && rec.State == checkpoint.PromotionStateApplied {
-		return nil
-	}
-	_, err = txn.ApplyCheckpoint(ctx, promoter, checkpoint.ApplyRequest{TransactionID: txID, Preview: preview, ImportGitRefs: true})
+	_, err = txn.ApplyCheckpoint(ctx, promoter, checkpoint.ApplyRequest{TransactionID: "tx-" + sourceID, Preview: preview, ImportGitRefs: true})
 	return err
 }

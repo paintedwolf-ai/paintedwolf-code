@@ -32,6 +32,7 @@ type TransactionStep string
 const (
 	StepPermissionsChanged TransactionStep = "permissions-changed"
 	StepPrepared           TransactionStep = "prepared"
+	StepRecordingTargets   TransactionStep = "recording-targets"
 	StepOriginalRetained   TransactionStep = "original-retained"
 	StepApplying           TransactionStep = "applying"
 	StepTargetMutated      TransactionStep = "target-mutated"
@@ -59,10 +60,9 @@ type TransactionConfig struct {
 	AuthorizedGitDirs     []string
 	AuthorizedRootGitDirs map[string]AuthorizedGitDir
 	// ReadLanded observes the written contents before the final permissions can block reads.
-	ReadLanded   func(map[string]LandedChange) error
-	Reached      func(step TransactionStep, path string) error
-	BeforeRecord func() error
-	RetainLink   func(fseffect.HardLinkRequest) error
+	ReadLanded func(map[string]LandedChange) error
+	Reached    func(step TransactionStep, path string) error
+	RetainLink func(fseffect.HardLinkRequest) error
 }
 
 // Transaction is the one promotion transaction. Every target effect has a durable undo before it
@@ -242,13 +242,9 @@ func syncDirIfPresent(dir string) error {
 	return nil
 }
 
-// ApplyChanges applies exact changes the caller already decided, under this transaction's undo.
-func (txn *Transaction) ApplyChanges(ctx context.Context, roots map[string]string, changes []PlannedChange) error {
-	return txn.ApplyChangesVerified(ctx, roots, changes, nil)
-}
-
-// ApplyChangesVerified records all target originals, runs verify before the first write, and applies changes.
-func (txn *Transaction) ApplyChangesVerified(ctx context.Context, roots map[string]string, changes []PlannedChange, verify func() error) error {
+// ApplyChanges records all target originals, runs verify (when non-nil) before the first write,
+// and applies the caller's exact changes under this transaction's undo.
+func (txn *Transaction) ApplyChanges(ctx context.Context, roots map[string]string, changes []PlannedChange, verify func() error) error {
 	if err := applyTransactionChanges(ctx, txn, roots, changes, verify); err != nil {
 		return errors.Join(err, txn.rollback(context.WithoutCancel(ctx)))
 	}

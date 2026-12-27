@@ -445,7 +445,7 @@ type promoteWork struct {
 	task         *api.WorkerTask
 	checkpointID string
 	review       *checkpoint.PromotionPreview
-	shownFiles   map[string]shownFileState
+	shownFiles   map[string]reviewedFileObservations
 	roots        []projectroot.RootRef
 	entries      []workercompletion.ChangedEntry
 	paths        []string
