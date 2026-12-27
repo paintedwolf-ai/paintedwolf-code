@@ -122,9 +122,9 @@ func FindAllByRootPath(list []Project, resolved string) []Project {
 		return nil
 	}
 	var single, multi []Project
-	for i := range list {
+	for _, p := range list {
 		matched := false
-		for _, r := range list[i].Roots {
+		for _, r := range p.Roots {
 			if r.Path == resolved {
 				matched = true
 				break
@@ -133,10 +133,10 @@ func FindAllByRootPath(list []Project, resolved string) []Project {
 		if !matched {
 			continue
 		}
-		if IsSingleRootForPath(&list[i], resolved) {
-			single = append(single, list[i])
+		if IsSingleRootForPath(&p, resolved) {
+			single = append(single, p)
 		} else {
-			multi = append(multi, list[i])
+			multi = append(multi, p)
 		}
 	}
 	return append(single, multi...)
