@@ -452,6 +452,7 @@ func promoteSyntheticFiles(t *testing.T, jobID string, count, fileBytes int) (ap
 	roots := []projectroot.RootRef{{
 		ID: rootID, Label: "project", Path: primary, IsPrimary: true,
 	}}
+	testutil.FailErr(t, "create project books folder", os.Mkdir(filepath.Join(primary, "books"), 0755))
 	binding, _, err := manager.CreateWorkerBranch(ctx, roots, rootID, jobID)
 	testutil.FailErr(t, "create worker branch", err)
 	overlay := binding.Root

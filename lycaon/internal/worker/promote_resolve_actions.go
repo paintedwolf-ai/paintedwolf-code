@@ -81,20 +81,27 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 		return promoteMutation{}, false, err
 	}
 	project, err := promote.observeProject(task, identity)
-	if store != nil && action == api.WorkerPromoteResolutionActionKeepTheirs {
-		if entry.Path.RootID == "" {
-			return promoteMutation{}, false, fmt.Errorf("no checkpoint entry for %q", path)
-		}
-		if errors.Is(err, errNotRegular) || !entry.Deleted && entry.Kind != layeredfs.EntryAbsent && entry.Kind != layeredfs.EntryRegular {
-			return promoteMutation{path: path, rootID: identity.RootID, notFile: true}, true, nil
-		}
+	// Only the checkpoint can decide whether a non-file or a parent
+	// replaced by a directory can receive this choice. No text comes
+	// from behind a link, including for a manual replacement.
+	special := store != nil && errors.Is(err, errNotRegular)
+	if special {
+		err = nil
 	}
 	if err != nil {
 		return promoteMutation{}, false, err
 	}
+	if store != nil && action == api.WorkerPromoteResolutionActionKeepTheirs {
+		if entry.Path.RootID == "" {
+			return promoteMutation{}, false, fmt.Errorf("no checkpoint entry for %q", path)
+		}
+		if special || !entry.Deleted && entry.Kind != layeredfs.EntryAbsent && entry.Kind != layeredfs.EntryRegular {
+			return promoteMutation{path: path, rootID: identity.RootID, notFile: true}, true, nil
+		}
+	}
 	original, originalExists, originalMode := project.content, project.exists, project.mode
 	plan := promoteMutation{
-		path: path, rootID: identity.RootID, original: original, originalExists: originalExists, originalMode: originalMode, targetExists: true,
+		path: path, rootID: identity.RootID, notFile: special, original: original, originalExists: originalExists, originalMode: originalMode, targetExists: true,
 	}
 	if store == nil {
 		var baseline *workspacebaseline.Reader

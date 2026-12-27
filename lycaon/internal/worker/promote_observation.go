@@ -5,16 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
-	"io"
-	"maps"
-	"os"
-	"path/filepath"
 )
 
 var errNotRegular = errors.New("promotion requires a regular file and folders without links")
@@ -31,7 +32,7 @@ func observePromoteFile(root, abs string) (promotePrimarySnapshot, error) {
 	}
 	defer func() { _ = tree.Close() }()
 	file, parent, dir, err := tree.OpenCanonicalEntry(rel)
-	if errors.Is(err, os.ErrNotExist) {
+	if workspacebaseline.PathGone(err) {
 		return promotePrimarySnapshot{}, nil
 	}
 	if dir || errors.Is(err, fseffect.ErrSymlink) || errors.Is(err, fseffect.ErrInvalidPath) {
@@ -66,6 +67,7 @@ func observePromoteFile(root, abs string) (promotePrimarySnapshot, error) {
 	}
 	return promotePrimarySnapshot{exists: true, content: body, mode: info.Mode().Perm(), attrs: attrs, id: id, parent: parent}, nil
 }
+
 func (p PromoteRoots) observeProject(task *api.WorkerTask, id promoteIdentity) (promotePrimarySnapshot, error) {
 	root, err := p.primaryRootAt(task, id)
 	if err != nil {
@@ -73,6 +75,7 @@ func (p PromoteRoots) observeProject(task *api.WorkerTask, id promoteIdentity) (
 	}
 	return observePromoteFile(root, id.Primary)
 }
+
 func (s promotePrimarySnapshot) matches(other promotePrimarySnapshot) bool {
 	return s.exists == other.exists && s.id == other.id && s.parent == other.parent && s.mode == other.mode && bytes.Equal(s.content, other.content) && maps.EqualFunc(s.attrs, other.attrs, bytes.Equal)
 }
