@@ -34,10 +34,38 @@ func (c *Coordinator) LoadLandingReceipt(checkpointID string) (LandingReceipt, b
 	return loadLandingReceipt(c, checkpointID)
 }
 
+// CheckpointLanded reports whether checkpointID has a durable landing receipt or applied promotion
+// record. Either record being unreadable returns an error so nothing lands on uncertain state.
+func (c *Coordinator) CheckpointLanded(checkpointID string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return CheckpointLanded(c.cfg.CheckpointStore, c.landingsDir, checkpointID)
+}
+
+// CheckpointLanded checks both the landing receipt and the checkpoint's own applied promotion record.
+func CheckpointLanded(store *checkpoint.Store, landingsDir, checkpointID string) (bool, error) {
+	if store == nil {
+		return false, fmt.Errorf("recovery: checkpoint store is required")
+	}
+	_, hasReceipt, rErr := loadLandingReceiptFromDir(landingsDir, checkpointID)
+	if rErr != nil {
+		return false, fmt.Errorf("read landing receipt for %s: %w", checkpointID, rErr)
+	}
+	promRec, hasProm, pErr := store.LoadPromotionRecord("tx-" + checkpointID)
+	if pErr != nil {
+		return false, fmt.Errorf("read promotion record for %s: %w", checkpointID, pErr)
+	}
+	return hasReceipt || (hasProm && promRec.State == checkpoint.PromotionStateApplied), nil
+}
+
 func loadLandingReceipt(c *Coordinator, checkpointID string) (LandingReceipt, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	raw, err := os.ReadFile(filepath.Join(c.landingsDir, checkpointID+".json"))
+	return loadLandingReceiptFromDir(c.landingsDir, checkpointID)
+}
+
+func loadLandingReceiptFromDir(landingsDir, checkpointID string) (LandingReceipt, bool, error) {
+	raw, err := os.ReadFile(filepath.Join(landingsDir, checkpointID+".json"))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return LandingReceipt{}, false, nil

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -157,8 +158,23 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 
 // RevalidatePreviewTargets checks the bound target facts still hold.
 func (pr *Promoter) RevalidatePreviewTargets(preview *PromotionPreview) error {
+	pr.targets.holdRoots()
+	defer pr.targets.releaseRoots()
 	plan := newTargetPlan(pr.targets)
 	for _, obs := range preview.TargetObservations {
+		if obs.ExactName {
+			if strings.TrimSpace(pr.targets.roots[obs.Path.RootID]) == "" {
+				continue
+			}
+			cur, err := pr.targets.observeExactTarget(obs.Path)
+			if err != nil {
+				return err
+			}
+			if !sameTargetObservation(obs, cur) {
+				return fmt.Errorf("%w: path %s:%s changed before apply", ErrStalePreviewTargetChanged, obs.Path.RootID, obs.Path.Rel)
+			}
+			continue
+		}
 		target, err := plan.locate(obs.Path)
 		if err != nil {
 			return err

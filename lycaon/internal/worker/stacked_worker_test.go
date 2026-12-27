@@ -414,9 +414,18 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 		t.Fatalf("manifest omits the secondary root's commit %s: %+v", commit, manifest.PrivateGit.Roots)
 	}
 
+	_, _, promoter, ok, err := session.NewTaskCheckpointPromoter(t.Context(), task, roots, "")
+	testutil.FailErr(t, "new promoter", err)
+	if !ok {
+		t.Fatal("promoter not created")
+	}
+	preview, err := promoter.Preview(t.Context(), checkpoint.PreviewRequest{
+		CheckpointID: manifest.CheckpointID, ExpectedWorkerID: manifest.WorkerID, ExpectedProjectID: task.ProjectID,
+	})
+	testutil.FailErr(t, "preview", err)
 	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(base, "tx"), ID: "roots"})
 	testutil.FailErr(t, "begin", err)
-	testutil.FailErr(t, "apply", session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, "", nil))
+	testutil.FailErr(t, "apply", session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, preview))
 	imported := gittest.Run(t, roots[1].Path, "for-each-ref", "--format=%(objectname)", "refs/lycaon/workers/"+binding.ID)
 	if !strings.Contains(imported, commit) {
 		t.Fatalf("secondary ref not imported: %q", imported)

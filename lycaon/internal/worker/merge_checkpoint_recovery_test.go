@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -271,7 +272,7 @@ func checkInterruptedLanding(t *testing.T, stacked bool) {
 	}
 	tx, err := beginPromoteTransaction(t.TempDir(), task.ID, nil)
 	testutil.FailErr(t, "begin separate application", err)
-	if err := session.ApplyTaskCheckpoint(ctx, tx.txn, task, svc.taskRootRefs(ctx, task), manifest.CheckpointID, nil); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
+	if err := session.ApplyTaskCheckpoint(ctx, tx.txn, task, svc.taskRootRefs(ctx, task), &checkpoint.PromotionPreview{CheckpointID: manifest.CheckpointID}); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
 		t.Fatalf("applying a missing selection returned %v", err)
 	}
 	testutil.FailErr(t, "close separate application", tx.txn.Rollback(ctx))
@@ -293,4 +294,143 @@ func checkInterruptedLanding(t *testing.T, stacked bool) {
 	if stacked {
 		assertFileHolds(t, filepath.Join(f.source, "child.go"), "package child\n")
 	}
+}
+
+func TestOnePreviewPerLandingRefusesMidLandingProjectEdits(t *testing.T) {
+	for _, stacked := range []bool{false, true} {
+		for _, mode := range []string{"mergeable", "breaks_syntax"} {
+			name := "plain/" + mode
+			if stacked {
+				name = "stacked/" + mode
+			}
+			t.Run(name, func(t *testing.T) {
+				ctx := t.Context()
+				selector := fixtureMountedSelector()
+				f := layeredWorkerAt(t, selector, t.TempDir(), workspace.Filesystem{})
+				base := "package main\nvar a = 1\n// first\n// middle\n// last\nvar b = 2\n"
+				testutil.FailErr(t, "seed main", os.WriteFile(filepath.Join(f.source, "main.go"), []byte(base), 0o644))
+
+				var task *api.WorkerTask
+				workerText := strings.Replace(base, "a = 1", "a = 3", 1)
+				if mode == "breaks_syntax" {
+					workerText = strings.Replace(base, "var a", "/* var a", 1) + "*/\n"
+				}
+				if !stacked {
+					task = f.claim(t)
+					task = f.completeWithChange(t, task, func() {
+						writeThroughClaimedView(t, selector, task, "main.go", workerText)
+					})
+				} else {
+					parent := f.claim(t)
+					parent = f.completeWithChange(t, parent, func() {
+						writeThroughClaimedView(t, selector, parent, "parent.go", "package main\nvar p = 1\n")
+					})
+					child := f.claimChild(t, parent.ID)
+					task = f.completeWithChange(t, child, func() {
+						writeThroughClaimedView(t, selector, child, "main.go", workerText)
+					})
+				}
+
+				laterProject := strings.Replace(base, "b = 2", "b = 4", 1)
+				if mode == "breaks_syntax" {
+					laterProject = strings.Replace(base, "middle", "*/ broken", 1)
+				}
+				edited := false
+				svc := newMergeServiceForFixture(t, f)
+				svc.Captures = promoteCaptureHook(func() {
+					if edited {
+						return
+					}
+					edited = true
+					testutil.FailErr(t, "edit project between check and write", os.WriteFile(filepath.Join(f.source, "main.go"), []byte(laterProject), 0o644))
+				})
+
+				_, err := svc.PromoteOverlay(ctx, "", task.ID, api.PromoteOverlayInput{})
+				if !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
+					t.Fatalf("first attempt err = %v, want ErrStalePreviewTargetChanged", err)
+				}
+				// Nothing written; project keeps its edit and task stays pending.
+				assertFileHolds(t, filepath.Join(f.source, "main.go"), laterProject)
+				gotTask, ok := f.queue.Get(task.ID)
+				if !ok || gotTask.MergeStatus != api.WorkerMergeStatusPending {
+					t.Fatalf("task status = %v (ok=%v), want pending", gotTask, ok)
+				}
+
+				// Next attempt without mid-landing mutation sees the new project content.
+				svc.Captures = nil
+				res, err := svc.PromoteOverlay(ctx, "", task.ID, api.PromoteOverlayInput{})
+				if mode == "breaks_syntax" {
+					overlayRequireRejectCode(t, err, policycode.OverlayPromoteSyntaxUnhealthy.String())
+					assertFileHolds(t, filepath.Join(f.source, "main.go"), laterProject)
+					return
+				}
+				testutil.FailErr(t, "second attempt lands both", err)
+				if res.Status != api.WorkerMergeStatusMerged {
+					t.Fatalf("status = %v, want merged", res.Status)
+				}
+				want := strings.Replace(workerText, "b = 2", "b = 4", 1)
+				assertFileHolds(t, filepath.Join(f.source, "main.go"), want)
+				if stacked {
+					assertFileHolds(t, filepath.Join(f.source, "parent.go"), "package main\nvar p = 1\n")
+				}
+			})
+		}
+	}
+}
+
+func TestRevalidateTaskCheckpointPreviewRejectsNil(t *testing.T) {
+	if err := session.RevalidateTaskCheckpointPreview(t.Context(), &api.WorkerTask{ID: "empty"}, nil, nil); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
+		t.Fatalf("nil preview err = %v, want ErrStalePreviewCheckpointChanged", err)
+	}
+}
+
+func TestStackedReviewShownThenLandedAndParentEditInvalidates(t *testing.T) {
+	ctx := t.Context()
+	selector := fixtureMountedSelector()
+	f := layeredWorkerAt(t, selector, t.TempDir(), workspace.Filesystem{})
+	testutil.FailErr(t, "seed parent file", os.WriteFile(filepath.Join(f.source, "parent.go"), []byte("package main\nvar p = 1\n"), 0o644))
+	testutil.FailErr(t, "seed child file", os.WriteFile(filepath.Join(f.source, "child.go"), []byte("package main\nvar c = 1\n"), 0o644))
+
+	parent := f.claim(t)
+	parent = f.completeWithChange(t, parent, func() {
+		writeThroughClaimedView(t, selector, parent, "parent.go", "package main\nvar p = 2\n")
+	})
+	svc := newMergeServiceForFixture(t, f)
+	parentRes, err := svc.PromoteOverlay(ctx, "", parent.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(t, "land parent", err)
+	if parentRes.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("parent status = %v", parentRes.Status)
+	}
+
+	child := f.claimChild(t, parent.ID)
+	child = f.completeWithChange(t, child, func() {
+		writeThroughClaimedView(t, selector, child, "child.go", "package main\nvar c = 2\n")
+	})
+	// Conflict on child.go so a stacked review is stored with BranchCheckpointID != CheckpointID.
+	testutil.FailErr(t, "edit child.go in project", os.WriteFile(filepath.Join(f.source, "child.go"), []byte("package main\nvar c = 9\n"), 0o644))
+	_, err = svc.PromoteOverlay(ctx, "", child.ID, api.PromoteOverlayInput{})
+	overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+
+	// 617 D: Editing the landed parent's file between review and landing invalidates the stored review.
+	testutil.FailErr(t, "edit parent.go after review", os.WriteFile(filepath.Join(f.source, "parent.go"), []byte("package main\nvar p = 99\n"), 0o644))
+	_, err = svc.PromoteOverlay(ctx, "", child.ID, api.PromoteOverlayInput{
+		Resolutions: []api.WorkerPromoteResolution{{Path: "child.go", Action: api.WorkerPromoteResolutionActionKeepTheirs}},
+	})
+	if !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
+		t.Fatalf("parent edit between review and landing err = %v, want ErrStalePreviewTargetChanged", err)
+	}
+
+	// Restore parent.go and clear stale review, show review anew, then land with resolution (617 E).
+	svc.reviews.replace(child.ID, nil, nil)
+	_, err = svc.PromoteOverlay(ctx, "", child.ID, api.PromoteOverlayInput{})
+	overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+	res, err := svc.PromoteOverlay(ctx, "", child.ID, api.PromoteOverlayInput{
+		Resolutions: []api.WorkerPromoteResolution{{Path: "child.go", Action: api.WorkerPromoteResolutionActionKeepTheirs}},
+	})
+	testutil.FailErr(t, "land stacked result after stored review", err)
+	if res.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("status = %v, want merged", res.Status)
+	}
+	assertFileHolds(t, filepath.Join(f.source, "child.go"), "package main\nvar c = 2\n")
+	assertFileHolds(t, filepath.Join(f.source, "parent.go"), "package main\nvar p = 99\n")
 }
