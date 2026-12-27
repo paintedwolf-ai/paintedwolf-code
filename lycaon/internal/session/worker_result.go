@@ -1,7 +1,6 @@
 package session
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -121,28 +120,40 @@ func (r *WorkerResult) PublishedBytes(ctx context.Context, rootID, rel string) (
 		}
 		return nil, false, fmt.Errorf("path %q absent from worker checkpoint", rel)
 	}
-	blobs := workspacebaseline.ContentStore(r.task.WorkspaceOverlayPath)
-	overlay, err := workspacebaseline.Open(ctx, r.task.WorkspaceOverlayPath, blobs)
-	if err != nil {
+	var (
+		found   bool
+		deleted bool
+		body    []byte
+		readErr error
+	)
+	errFound := errors.New("found")
+	err := workspacebaseline.EachOverlayChange(ctx, r.task.WorkspaceBaselinePath, r.task.WorkspaceOverlayPath, r.evidence.Roots, func(change workspacebaseline.OverlayChange) error {
+		if change.RootID != rootID || change.Rel != rel {
+			return nil
+		}
+		found = true
+		if change.Final.Deleted {
+			deleted = true
+			return errFound
+		}
+		if change.Final.Opaque || change.Final.SHA256 == "" {
+			readErr = fmt.Errorf("no captured regular file for %q", rel)
+			return errFound
+		}
+		body, readErr = change.Body(change.Final.SHA256)
+		return errFound
+	})
+	if err != nil && !errors.Is(err, errFound) {
 		return nil, false, err
 	}
-	defer func() { _ = overlay.Close() }()
-	file, found, err := overlay.LookupIdentity(ctx, r.evidence.Roots, rootID, rel)
-	if err != nil {
-		return nil, false, err
+	if readErr != nil {
+		return nil, false, readErr
 	}
 	if !found {
 		return nil, false, fmt.Errorf("path %q absent from worker capture", rel)
 	}
-	if file.Deleted {
+	if deleted {
 		return nil, false, nil
 	}
-	if file.Opaque || file.SHA256 == "" {
-		return nil, false, fmt.Errorf("no captured regular file for %q", rel)
-	}
-	var body bytes.Buffer
-	if err := blobs.CopySHA(ctx, file.SHA256, &body); err != nil {
-		return nil, false, err
-	}
-	return body.Bytes(), true, nil
+	return body, true, nil
 }

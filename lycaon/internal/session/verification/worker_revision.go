@@ -48,11 +48,17 @@ func (m *Service) SettledWorkerChecks(ctx context.Context, task *api.WorkerTask)
 		return empty, nil, err
 	}
 	ids, canCompare := proof.CheckIDs()
-	if !canCompare || ctx.Err() != nil {
+	if err := ctx.Err(); err != nil {
+		return empty, nil, err
+	}
+	if !canCompare {
 		return empty, nil, nil
 	}
 	revision, digest := m.SettledRevision(ctx, task.WorkspaceRoot)
-	if ctx.Err() != nil || revision == "" || digest == "" {
+	if err := ctx.Err(); err != nil {
+		return empty, nil, err
+	}
+	if revision == "" || digest == "" {
 		return empty, nil, nil
 	}
 	return workercompletion.SourceRevision{Revision: revision, RootDigest: digest}, ids, nil

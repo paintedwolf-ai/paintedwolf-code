@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fileclone"
-	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -162,17 +162,15 @@ func TestCloneSampleChecksKindBeforeAndAfterListing(t *testing.T) {
 	if sample != path || err != nil {
 		t.Fatalf("regular sample: %q %v", sample, err)
 	}
-	tree, err := os.OpenRoot(root)
+	tree, err := fseffect.OpenReadRoot(root)
 	testutil.FailErr(t, "hold source", err)
 	defer func() { _ = tree.Close() }()
-	parents := fspath.ParentChain{Root: tree}
-	defer parents.Close()
 	swapped := false
 	sample, _, err = adapter.FirstRegularFile(t.Context(), root, func(name string, _ os.DirEntry) (bool, error) {
 		testutil.FailErr(t, "remove candidate", os.Remove(name))
 		testutil.FailErr(t, "substitute pipe", unix.Mkfifo(name, 0600))
 		swapped = true
-		return readableSample(&parents, filepath.Base(name))
+		return readableSample(tree, filepath.Base(name))
 	})
 	if !swapped || sample != "" || err != nil {
 		t.Fatalf("swapped sample: %q %v swapped=%v", sample, err, swapped)
