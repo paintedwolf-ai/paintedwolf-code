@@ -143,7 +143,16 @@ func (r *blockingProjectRegistry) Get(ctx context.Context, id string) (*project.
 
 func TestHeldWorkspaceInventoryDoesNotReopenStoppedOrSuspendedWatch(t *testing.T) {
 	t.Run("stop_project_watch", func(t *testing.T) {
-		server := newSourceHandlerFixture(t, func(d *Deps) { d.WatchNeedsSeed = func(string) bool { return false } })
+		reg := &blockingProjectRegistry{
+			Registry:  projecttest.NewRegistry(t),
+			entered:   make(chan struct{}),
+			cancelled: make(chan struct{}),
+			release:   make(chan struct{}),
+		}
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+			d.ProjectRegistry = reg
+		})
 		root := t.TempDir()
 		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
 		testutil.FailErr(t, "create project", err)
@@ -155,13 +164,6 @@ func TestHeldWorkspaceInventoryDoesNotReopenStoppedOrSuspendedWatch(t *testing.T
 		testutil.FailErr(t, "wait initial watch work", server.Watch.Wait(t.Context()))
 		server.Views.background.Wait(t.Context())
 
-		reg := &blockingProjectRegistry{
-			Registry:  server.Watch.ProjectRegistry,
-			entered:   make(chan struct{}),
-			cancelled: make(chan struct{}),
-			release:   make(chan struct{}),
-		}
-		server.Watch.ProjectRegistry = reg
 		reg.armed.Store(true)
 
 		server.Watch.observeWorkspaceChanges(t.Context(), p, sourcefeed.ExternalBatch{Resync: true})
@@ -192,7 +194,16 @@ func TestHeldWorkspaceInventoryDoesNotReopenStoppedOrSuspendedWatch(t *testing.T
 	})
 
 	t.Run("suspend_and_resume", func(t *testing.T) {
-		server := newSourceHandlerFixture(t, func(d *Deps) { d.WatchNeedsSeed = func(string) bool { return false } })
+		reg := &blockingProjectRegistry{
+			Registry:  projecttest.NewRegistry(t),
+			entered:   make(chan struct{}),
+			cancelled: make(chan struct{}),
+			release:   make(chan struct{}),
+		}
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+			d.ProjectRegistry = reg
+		})
 		root := t.TempDir()
 		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
 		testutil.FailErr(t, "create project", err)
@@ -204,13 +215,6 @@ func TestHeldWorkspaceInventoryDoesNotReopenStoppedOrSuspendedWatch(t *testing.T
 		testutil.FailErr(t, "wait initial watch work", server.Watch.Wait(t.Context()))
 		server.Views.background.Wait(t.Context())
 
-		reg := &blockingProjectRegistry{
-			Registry:  server.Watch.ProjectRegistry,
-			entered:   make(chan struct{}),
-			cancelled: make(chan struct{}),
-			release:   make(chan struct{}),
-		}
-		server.Watch.ProjectRegistry = reg
 		reg.armed.Store(true)
 
 		server.Watch.observeWorkspaceChanges(t.Context(), p, sourcefeed.ExternalBatch{Resync: true})
@@ -334,7 +338,16 @@ func TestStopProjectWatchSealsCallbackInventoryAndRetainsDrainingGroupOnCancel(t
 	})
 
 	t.Run("canceled_stop_keeps_draining_group_for_next_stop", func(t *testing.T) {
-		server := newSourceHandlerFixture(t, func(d *Deps) { d.WatchNeedsSeed = func(string) bool { return false } })
+		reg := &blockingProjectRegistry{
+			Registry:  projecttest.NewRegistry(t),
+			entered:   make(chan struct{}),
+			cancelled: make(chan struct{}),
+			release:   make(chan struct{}),
+		}
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+			d.ProjectRegistry = reg
+		})
 		root := t.TempDir()
 		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
 		testutil.FailErr(t, "create project", err)
@@ -345,13 +358,6 @@ func TestStopProjectWatchSealsCallbackInventoryAndRetainsDrainingGroupOnCancel(t
 		}
 		testutil.FailErr(t, "wait initial watch work", server.Watch.Wait(t.Context()))
 
-		reg := &blockingProjectRegistry{
-			Registry:  server.Watch.ProjectRegistry,
-			entered:   make(chan struct{}),
-			cancelled: make(chan struct{}),
-			release:   make(chan struct{}),
-		}
-		server.Watch.ProjectRegistry = reg
 		reg.armed.Store(true)
 
 		server.Watch.observeWorkspaceChanges(t.Context(), p, sourcefeed.ExternalBatch{Resync: true})
