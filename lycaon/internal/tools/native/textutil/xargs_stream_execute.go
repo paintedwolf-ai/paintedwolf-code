@@ -50,7 +50,7 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 		return err
 	}
 	ctx := x.inv.ctx
-	childCtx, cancelChildren := context.WithCancel(ctx)
+	childCtx, cancelChildren := context.WithCancelCause(ctx)
 	parserCtx, stopParser := context.WithCancel(ctx)
 	input.ctx = parserCtx
 	handoff := newXargsHandoff(x.inv.request.Wait)
@@ -68,7 +68,7 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 	held := map[*batchRun]func(){}
 	defer func() {
 		stopParser()
-		cancelChildren()
+		cancelChildren(errBatchDeliveryStopped)
 		_ = x.inv.streams.Input.Close()
 		workers.Wait()
 		for item := range handoff.next {
@@ -152,7 +152,8 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 					streams.Output, streams.Error = run.out, run.err
 				}
 				x.trace(streams.Error, run.argv)
-				run.outcome = batchResult(x.inv.ports.Nested.RunNested(childCtx, parent, run.argv, x.environment(), streams.WithActivity(childActivity)))
+				result, err := x.inv.ports.Nested.RunNested(childCtx, parent, run.argv, x.environment(), streams.WithActivity(childActivity))
+				run.outcome = completedBatch(childCtx, result, err)
 				handoff.childDone(run.done, run.outcome.stopsAdmission())
 			}()
 		case <-done:
@@ -173,7 +174,7 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 			active[0] = nil
 			active = active[1:]
 			if deliveryErr != nil || errors.Is(run.outcome.failure, commandprogram.ErrConsumerClosed) {
-				cancelChildren()
+				cancelChildren(errBatchDeliveryStopped)
 				next = nil
 			}
 		}
