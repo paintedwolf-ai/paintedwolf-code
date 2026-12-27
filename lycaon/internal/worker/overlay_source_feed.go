@@ -202,7 +202,10 @@ func (s *MergeService) promotedSourceFacts(
 			BeforeSHA256: before.sha, AfterSHA256: after.sha,
 			Before: before.body, After: after.body,
 			BeforeSize: before.size, AfterSize: after.size}
-		if documents != nil && !link {
+		if documents != nil && documents.hold != nil && !link {
+			if after.kind == sourceledger.EntryKindFile {
+				documents.hold.ObserveLanded(ctx, editordoc.PathRef{RootID: target.rootID, Path: target.relPath}, after.sha)
+			}
 			documents.syncs = append(documents.syncs, editordoc.PromotedDocumentSync{
 				RootID: target.rootID, Path: target.relPath,
 				SessionID: sessionID, JobID: task.ID, Turn: userTurn,

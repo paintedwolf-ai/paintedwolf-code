@@ -261,6 +261,8 @@ func assertPromotionSnapshots(t *testing.T, out api.WorkerMergeResult) {
 // mockDocumentSynchronizer records the hold lifecycle a promotion drives.
 type mockDocumentSynchronizer struct {
 	held      []editordoc.PathRef
+	observed  editordoc.PathRef
+	hash      string
 	synced    []editordoc.PromotedDocumentSync
 	res       editordoc.PromotedDocumentResult
 	events    []string
@@ -273,6 +275,11 @@ func (m *mockDocumentSynchronizer) HoldPromotedDocuments(_ context.Context, _ *p
 	m.held = append(m.held, refs...)
 	m.events = append(m.events, "hold")
 	return m, nil
+}
+
+func (m *mockDocumentSynchronizer) ObserveLanded(_ context.Context, ref editordoc.PathRef, hash string) {
+	m.events = append(m.events, "observe")
+	m.observed, m.hash = ref, hash
 }
 
 func (m *mockDocumentSynchronizer) Stage(_ context.Context, syncs []editordoc.PromotedDocumentSync) map[editordoc.PathRef]editordoc.PromotedDocumentResult {
@@ -388,7 +395,7 @@ func TestPromoteOverlaySynchronizesEditorDocuments(t *testing.T) {
 	if len(syncStub.held) != 1 || syncStub.held[0] != (editordoc.PathRef{RootID: rootID, Path: "edited.go"}) {
 		t.Fatalf("held = %+v", syncStub.held)
 	}
-	if got := strings.Join(syncStub.events, ","); got != "hold,stage,commit,release" || !syncStub.releases[0] {
+	if got := strings.Join(syncStub.events, ","); got != "hold,observe,stage,commit,release" || !syncStub.releases[0] {
 		t.Fatalf("hold lifecycle = %s releases=%v", got, syncStub.releases)
 	}
 	synced := syncStub.synced[0]
@@ -400,6 +407,9 @@ func TestPromoteOverlaySynchronizesEditorDocuments(t *testing.T) {
 		t.Fatalf("expected 1 ledger record, got %d", len(ledger.records))
 	}
 	rec := ledger.records[0]
+	if syncStub.observed != syncStub.held[0] || syncStub.hash == "" || syncStub.hash != rec.AfterSHA256 {
+		t.Fatalf("editor observed %+v at %q, history recorded %q", syncStub.observed, syncStub.hash, rec.AfterSHA256)
+	}
 	if rec.TextBefore == nil || rec.TextBefore.Revision != 1 || rec.TextAfter == nil || rec.TextAfter.Revision != 2 {
 		t.Fatalf("TextBefore/TextAfter not passed to record: before=%+v after=%+v", rec.TextBefore, rec.TextAfter)
 	}
