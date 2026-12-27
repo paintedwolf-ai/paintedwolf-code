@@ -11,13 +11,35 @@ import (
 	"github.com/lycaon/lycaon/internal/workscope"
 )
 
+type drainingProjectWork struct {
+	projectID string
+	group     *workscope.Group
+	cleanup   sync.Once
+}
+
+func (s *Watch) hasDrainingProjectWorkLocked(projectID string) bool {
+	for draining := range s.drainingWatchWork {
+		if draining.projectID == projectID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Watch) forgetDrainingProjectWork(ctx context.Context, draining *drainingProjectWork) {
+	_ = draining.group.Wait(ctx)
+	s.watchBindingMu.Lock()
+	delete(s.drainingWatchWork, draining)
+	s.watchBindingMu.Unlock()
+}
+
 func (s *Watch) beginProjectWatchWork(parent context.Context, projectID string) (context.Context, func(), error) {
 	watchCtx, finishWatch, err := s.watchWork.Begin(context.WithoutCancel(parent))
 	if err != nil {
 		return nil, nil, err
 	}
 	s.watchBindingMu.Lock()
-	if s.suspendedWatches[projectID] > 0 {
+	if s.suspendedWatches[projectID] > 0 || s.hasDrainingProjectWorkLocked(projectID) {
 		s.watchBindingMu.Unlock()
 		finishWatch()
 		return nil, nil, context.Canceled
@@ -42,26 +64,17 @@ func (s *Watch) beginProjectWatchWork(parent context.Context, projectID string) 
 	}, nil
 }
 
-func (s *Watch) stopProjectWatchWork(ctx context.Context, projectID string) error {
-	s.watchBindingMu.Lock()
-	group := s.projectWatchWork[projectID]
-	delete(s.projectWatchWork, projectID)
-	if group != nil {
-		group.Stop()
-	}
-	s.watchBindingMu.Unlock()
-	if group == nil {
-		return nil
-	}
-	return group.Wait(ctx)
-}
-
 func (s *Watch) stopAllProjectWatchWork() {
 	s.watchBindingMu.Lock()
-	groups := make([]*workscope.Group, 0, len(s.projectWatchWork))
+	groups := make([]*workscope.Group, 0, len(s.projectWatchWork)+len(s.drainingWatchWork))
 	for _, group := range s.projectWatchWork {
 		if group != nil {
 			groups = append(groups, group)
+		}
+	}
+	for draining := range s.drainingWatchWork {
+		if draining.group != nil {
+			groups = append(groups, draining.group)
 		}
 	}
 	s.projectWatchWork = nil
@@ -74,7 +87,7 @@ func (s *Watch) stopAllProjectWatchWork() {
 func (s *Watch) bindWorkspaceWatch(ctx context.Context, p *project.Project) (bound bool, active bool, state *projectWatchCoverage, boundGen uint64) {
 	s.watchBindingMu.Lock()
 	defer s.watchBindingMu.Unlock()
-	if s.suspendedWatches[p.ID] > 0 {
+	if s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID) {
 		return false, false, nil, 0
 	}
 	current, err := s.ProjectRegistry.Get(ctx, p.ID)
@@ -97,9 +110,9 @@ func (s *Watch) watchBindingCurrent(ctx context.Context, p *project.Project) boo
 		return false
 	}
 	s.watchBindingMu.Lock()
-	suspended := s.suspendedWatches[p.ID] > 0
+	blocked := s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID)
 	s.watchBindingMu.Unlock()
-	if suspended {
+	if blocked {
 		return false
 	}
 	current, err := s.ProjectRegistry.Get(ctx, p.ID)
@@ -107,9 +120,9 @@ func (s *Watch) watchBindingCurrent(ctx context.Context, p *project.Project) boo
 		return false
 	}
 	s.watchBindingMu.Lock()
-	suspended = s.suspendedWatches[p.ID] > 0
+	blocked = s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID)
 	s.watchBindingMu.Unlock()
-	return !suspended
+	return !blocked
 }
 
 // RebindProjectWatch updates an active project watch to the project's current
@@ -124,7 +137,7 @@ func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) erro
 	s.watchBindingMu.Lock()
 	defer s.watchBindingMu.Unlock()
 	s.retainProjectWatchCoverageRoots(p.ID, p.Roots)
-	if s.suspendedWatches[p.ID] > 0 {
+	if s.suspendedWatches[p.ID] > 0 || s.hasDrainingProjectWorkLocked(p.ID) {
 		return nil
 	}
 	current, err := s.ProjectRegistry.Get(ctx, p.ID)
@@ -141,12 +154,12 @@ func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) erro
 	return nil
 }
 
-// StopProjectWatch drains the project's watch work, stops its source watch,
-// and clears its tracked coverage state.
+// StopProjectWatch seals project watch work, drains project work and feed
+// callbacks, and then allows new starts again.
 func (s *Watch) StopProjectWatch(ctx context.Context, projectID string) error {
-	s.clearProjectWatchCoverage(projectID)
-	waitErr := s.stopProjectWatchWork(ctx, projectID)
-	return errors.Join(waitErr, sourcefeed.StopProjectWatch(ctx, projectID))
+	resume, err := s.SuspendProjectWatch(ctx, projectID)
+	resume()
+	return err
 }
 
 // SuspendProjectWatch closes binding admission, drains project watch work, and
@@ -158,10 +171,19 @@ func (s *Watch) SuspendProjectWatch(ctx context.Context, projectID string) (func
 	}
 	s.suspendedWatches[projectID]++
 	s.clearProjectWatchCoverage(projectID)
-	group := s.projectWatchWork[projectID]
-	delete(s.projectWatchWork, projectID)
-	if group != nil {
-		group.Stop()
+	if active := s.projectWatchWork[projectID]; active != nil {
+		delete(s.projectWatchWork, projectID)
+		active.Stop()
+		if s.drainingWatchWork == nil {
+			s.drainingWatchWork = make(map[*drainingProjectWork]struct{})
+		}
+		s.drainingWatchWork[&drainingProjectWork{projectID: projectID, group: active}] = struct{}{}
+	}
+	var draining []*drainingProjectWork
+	for item := range s.drainingWatchWork {
+		if item.projectID == projectID {
+			draining = append(draining, item)
+		}
 	}
 	s.watchBindingMu.Unlock()
 	resume := sync.OnceFunc(func() {
@@ -174,8 +196,16 @@ func (s *Watch) SuspendProjectWatch(ctx context.Context, projectID string) (func
 		}
 	})
 	var waitErr error
-	if group != nil {
-		waitErr = group.Wait(ctx)
+	for _, item := range draining {
+		if err := item.group.Wait(ctx); err != nil {
+			waitErr = errors.Join(waitErr, err)
+			detached := context.WithoutCancel(ctx)
+			item.cleanup.Do(func() { go s.forgetDrainingProjectWork(detached, item) })
+			continue
+		}
+		s.watchBindingMu.Lock()
+		delete(s.drainingWatchWork, item)
+		s.watchBindingMu.Unlock()
 	}
 	return resume, errors.Join(waitErr, sourcefeed.StopProjectWatch(ctx, projectID))
 }
