@@ -34,7 +34,7 @@ type promoteMutation struct {
 }
 
 var (
-	errHunkConflictReopen = errors.New("section resolution left conflict open or project changed")
+	errHunkConflictReopen  = errors.New("section resolution left conflict open or project changed")
 	errCheckpointStoreRead = errors.New("open checkpoint store")
 )
 
