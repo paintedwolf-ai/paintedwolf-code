@@ -49,10 +49,14 @@ func newShownFiles(documents *editordoc.Service, projects project.Registry, view
 // refresh follows the files that windows show now.
 func (s *shownFiles) refresh(ctx context.Context) {
 	s.background.Go(ctx, func(ctx context.Context) {
+		if ctx.Err() != nil {
+			return
+		}
 		s.following.Lock()
 		defer s.following.Unlock()
+		prev := s.files
 		s.files = s.onScreen(ctx)
-		s.follow(ctx)
+		s.follow(ctx, prev)
 	})
 }
 
@@ -70,7 +74,7 @@ func (s *shownFiles) heard(path string) {
 func (s *shownFiles) settle(ctx context.Context) {
 	for {
 		s.following.Lock()
-		s.follow(ctx)
+		s.follow(ctx, s.files)
 		s.following.Unlock()
 		s.mu.Lock()
 		if len(s.changed) == 0 || ctx.Err() != nil {
@@ -84,8 +88,10 @@ func (s *shownFiles) settle(ctx context.Context) {
 
 // follow requires s.following. Each file is followed before it is reported, so
 // whoever reads it then has not missed a later change. The folder announces
-// another file that takes the name.
-func (s *shownFiles) follow(ctx context.Context) {
+// another file that takes the name. A path entering s.files is reported once
+// even when Arm fails (for example, when already deleted), while renewals of a
+// path already in prev are not re-reported.
+func (s *shownFiles) follow(ctx context.Context, prev map[string]shownFile) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -96,7 +102,8 @@ func (s *shownFiles) follow(ctx context.Context) {
 	for path, file := range s.files {
 		_, _ = s.set.Arm(filepath.Dir(path))
 		added, _ := s.set.Arm(path)
-		if _, heard := changed[path]; added || heard {
+		_, wasShown := prev[path]
+		if _, heard := changed[path]; added || heard || !wasShown {
 			repochange.NotifyWorktreeDebounced(ctx, file.root, []string{file.rel}, repochange.SourceWatcher)
 		}
 	}
