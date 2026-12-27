@@ -234,7 +234,11 @@ func startAtomicTask(
 		return task, created, runstate.RefuseToolCall("task", err)
 	}
 	if deps.TaskReceipt != nil && strings.TrimSpace(tctx.Identity.ToolCallID) != "" {
-		if stored, rErr := deps.TaskReceipt(ctx, tctx.Identity.SessionID, tctx.Identity.ToolCallID); rErr == nil && stored != nil {
+		stored, rErr := deps.TaskReceipt(ctx, tctx.Identity.SessionID, tctx.Identity.ToolCallID)
+		if rErr != nil {
+			return task, created, runstate.RefuseToolCall("task", rErr)
+		}
+		if stored != nil {
 			return *stored, created, nil
 		}
 	}

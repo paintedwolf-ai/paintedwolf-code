@@ -197,31 +197,32 @@ describe("History round entry actions", () => {
     await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
   });
 
-  it("renders identical workspace actions from GET list and live SSE stream across all four workspace kinds", async () => {
+  it("renders identical workspace actions from GET list and live SSE stream across all workspace kinds and scopes", async () => {
     const cases = [
-      { kind: "project" as const, wantProjectLine: true, wantShowInFiles: true },
-      { kind: "own_folder" as const, wantProjectLine: false, wantShowInFiles: true },
-      { kind: "reviewed_state" as const, wantProjectLine: false, wantShowInFiles: false },
-      { kind: "unreadable" as const, wantProjectLine: false, wantShowInFiles: false },
-      { kind: undefined, wantProjectLine: false, wantShowInFiles: false },
+      { name: "project read", kind: "project" as const, mode: "read" as const, wantProjectLine: true, wantShowInFiles: true },
+      { name: "own_folder write", kind: "own_folder" as const, mode: "write" as const, wantProjectLine: false, wantShowInFiles: true },
+      { name: "own_folder isolated read-only", kind: "own_folder" as const, mode: "read" as const, wantProjectLine: false, wantShowInFiles: false },
+      { name: "reviewed_state", kind: "reviewed_state" as const, mode: "read" as const, wantProjectLine: false, wantShowInFiles: false },
+      { name: "unreadable", kind: "unreadable" as const, mode: "read" as const, wantProjectLine: false, wantShowInFiles: false },
+      { name: "undefined kind", kind: undefined, mode: "read" as const, wantProjectLine: false, wantShowInFiles: false },
     ];
 
     for (const tc of cases) {
       const job = round(1);
 
-      // 1. From GET /workers list (has scope).
+      // 1. From GET /workers list.
       const listWorker = liveWorker(job, {
-        agent_type: tc.kind === "own_folder" ? "implementer" : "explorer",
-        scope: { mode: tc.kind === "own_folder" ? "write" : "read" },
+        agent_type: tc.mode === "write" ? "implementer" : "explorer",
+        scope: { mode: tc.mode },
         workspace_kind: tc.kind,
       });
       const listView = renderDrawer(listWorker, history([job], listWorker.agent_type));
       await waitFor(() => expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-copy-job-id")).toBeTruthy());
-      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-uses-project-files")), `list:${String(tc.kind)}`).toBe(tc.wantProjectLine);
-      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-show-in-files")), `list:${String(tc.kind)}`).toBe(tc.wantShowInFiles);
+      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-uses-project-files")), `list:${tc.name}`).toBe(tc.wantProjectLine);
+      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-show-in-files")), `list:${tc.name}`).toBe(tc.wantShowInFiles);
       listView.unmount();
 
-      // 2. From live SSE updateWorker event (no scope field on WorkerEvent).
+      // 2. From live SSE updateWorker event.
       const app = createAppStore();
       app.actions.updateWorker({
         worker_id: job.worker_id,
@@ -232,8 +233,9 @@ describe("History round entry actions", () => {
         agent_type: listWorker.agent_type,
         status: "running",
         workspace_kind: tc.kind,
+        scope: { mode: tc.mode },
       });
-      // A subsequent event without workspace_kind must not clear a known kind.
+      // A subsequent event without workspace_kind or scope must not clear known values.
       app.actions.updateWorker({
         worker_id: job.worker_id,
         label: "Worker",
@@ -245,11 +247,12 @@ describe("History round entry actions", () => {
       });
       const liveRow = app.state.workers.find((w) => w.id === job.worker_id)!;
       expect(liveRow.workspace_kind).toBe(tc.kind);
+      expect(liveRow.scope?.mode).toBe(tc.mode);
 
       const liveView = renderDrawer(liveRow, history([job], liveRow.agent_type));
       await waitFor(() => expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-copy-job-id")).toBeTruthy());
-      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-uses-project-files")), `live:${String(tc.kind)}`).toBe(tc.wantProjectLine);
-      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-show-in-files")), `live:${String(tc.kind)}`).toBe(tc.wantShowInFiles);
+      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-uses-project-files")), `live:${tc.name}`).toBe(tc.wantProjectLine);
+      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-show-in-files")), `live:${tc.name}`).toBe(tc.wantShowInFiles);
       liveView.unmount();
     }
   });

@@ -812,6 +812,7 @@ export function createAppStore(
             ...mergedWorkerProgressFromEvent(row, event),
             context_usage: event.context_usage ?? row.context_usage,
             workspace_kind: event.workspace_kind ?? row.workspace_kind,
+            scope: event.scope ?? row.scope,
             workspace_preparation:
               event.workspace_preparation ??
               (event.status === WORKER_STATUS.RUNNING
@@ -845,6 +846,7 @@ export function createAppStore(
           parent_session_id: event.parent_session_id?.trim() || undefined,
           brief: event.brief?.trim() || undefined,
           workspace_kind: event.workspace_kind,
+          scope: event.scope,
           merge_status: event.merge_status,
           dependencies: event.dependencies,
           result: event.result,

@@ -4,20 +4,29 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -588,6 +597,67 @@ func TestRosterWorkspaceStateReadFailureAndReleasedIsolatedReader(t *testing.T) 
 		testutil.FailErr(t, "board", err)
 		if len(board) != 1 || board[0].WorkspaceState != "" || board[0].WorkspaceLabel != "" {
 			t.Fatalf("released isolated reader = %+v, want empty workspace state/label", board)
+		}
+	})
+
+	t.Run("real TaskReads reports preparing while ClaimWorkerBranch copy is running", func(t *testing.T) {
+		f := newFixture(t)
+		projDir := t.TempDir()
+		testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(projDir, "main.go"), []byte("package main\n"), 0o600))
+		projects := projecttest.NewMemoryRegistry()
+		proj, err := projects.Create(t.Context(), projDir, "prep-proj")
+		testutil.FailErr(t, "create project", err)
+		testdbseed.InsertProject(t, f.db, proj.ID)
+		testdbseed.InsertSession(t, f.db, "coord-prep", proj.ID)
+
+		svcs := worker.NewSQLServices(f.db, 2)
+		dataDir := db.DataDir(f.db)
+		svcs.Queue.Branches.SetProjectStore(projects)
+		svcs.Queue.Branches.SetBaselineStore(workspacebaseline.New(f.db, sourceblob.New(filepath.Join(dataDir, "source-content")), filepath.Join(dataDir, "worker-baselines")))
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		mgr := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{
+			CloneFile: func(src, dst string) (bool, error) {
+				once.Do(func() { close(entered) })
+				<-release
+				return false, nil
+			},
+		})
+		svcs.Queue.Branches.SetWorkerWorkspaceManager(mgr)
+		f.source.Reader.Jobs = svcs.Tasks
+
+		childID := "child-prep-real"
+		_, err = f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+			VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord-prep', 'implementer', ?, ?, ?, 'coord-prep', NULL)`, childID, proj.ID, now(), now(), now())
+		testutil.FailErr(t, "insert child", err)
+		coord := workerrecords.Actor{SessionID: "coord-prep", Role: workerrecords.RoleCoordinator, PrincipalID: "coord-prep"}
+		w, err := f.records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "w-prep"}, workerrecords.WorkerSpec{
+			Name: "prep-real", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: api.WorkerTaskCharter{Goal: "edit"}, ChildSessionID: childID,
+		})
+		testutil.FailErr(t, "create worker", err)
+		jobID, err := svcs.Queue.EnqueueWithProjectID(t.Context(), proj.ID, api.WorkerTask{
+			ParentSessionID: "coord-prep", ChildSessionID: childID, AgentType: "implementer",
+			Prompt: "edit", Brief: "edit", WorkspacePath: projDir, WorkspaceRootID: proj.Roots[0].ID,
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
+		})
+		testutil.FailErr(t, "enqueue job", err)
+		_, err = f.records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "r-prep"}, w.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+		testutil.FailErr(t, "admit round", err)
+
+		claimErrCh := make(chan error, 1)
+		go func() {
+			_, cErr := svcs.Queue.Branches.ClaimWorkerBranch(t.Context(), jobID)
+			claimErrCh <- cErr
+		}()
+		<-entered
+		board, bErr := f.source.Board(t.Context(), "coord-prep")
+		close(release)
+		testutil.FailErr(t, "ClaimWorkerBranch", <-claimErrCh)
+		testutil.FailErr(t, "Board during preparation", bErr)
+		if len(board) != 1 || board[0].WorkspaceState != api.WorkerRosterWorkspaceStatePreparing {
+			t.Fatalf("board during real copy = %+v, want preparing", board)
 		}
 	})
 }

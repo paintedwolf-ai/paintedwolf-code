@@ -10,16 +10,20 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/api/workersource"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -27,11 +31,11 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
-	"time"
 )
 
 type stubRestoreSessions struct {
@@ -367,4 +371,101 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 			t.Fatalf("scoped roots = %+v", scoped.Roots)
 		}
 	})
+}
+
+func TestResolveNavigationFourKindsSameFileContent(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "nav_four_kinds.db")
+	repos := store.NewRepositories(sqlDB)
+	projDir := t.TempDir()
+	testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(projDir, "shared.txt"), []byte("project text\n"), 0o600))
+	projects := projecttest.NewMemoryRegistry()
+	proj, err := projects.Create(t.Context(), projDir, "nav-four")
+	testutil.FailErr(t, "create project", err)
+	testdbseed.InsertProject(t, sqlDB, proj.ID)
+	testdbseed.InsertSession(t, sqlDB, "s1", proj.ID)
+	sess, err := repos.Sessions.Get(t.Context(), "s1")
+	testutil.FailErr(t, "get session", err)
+
+	svcs := worker.NewSQLServices(sqlDB, 4)
+	mgr := workspace.NewManager(filepath.Join(db.DataDir(sqlDB), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	svcs.Queue.Branches.SetWorkerWorkspaceManager(mgr)
+	roots := []projectroot.RootRef{{ID: proj.Roots[0].ID, Label: proj.Roots[0].Label, Path: projDir, IsPrimary: true}}
+	branch, _, err := mgr.CreateWorkerBranch(t.Context(), roots, proj.Roots[0].ID, "job-write")
+	testutil.FailErr(t, "create worker branch", err)
+	testutil.FailErr(t, "write worker file", os.WriteFile(filepath.Join(branch.Root, "shared.txt"), []byte("worker folder text\n"), 0o600))
+
+	writeID, err := svcs.Queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
+		ID: "job-write", AgentType: "implementer", Prompt: "w", Brief: "w", ProjectID: proj.ID, ParentSessionID: "s1",
+		WorkspacePath: projDir, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: branch.Root},
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue write", err)
+	workertest.BindBranch(t, sqlDB, writeID, branch.Root)
+
+	projReadID, err := svcs.Queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
+		ID: "job-proj-read", AgentType: "explorer", Prompt: "r", Brief: "r", ProjectID: proj.ID, ParentSessionID: "s1",
+		WorkspacePath: projDir, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue project read", err)
+
+	isoReadID, err := svcs.Queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
+		ID: "job-iso-read", AgentType: "explorer", Prompt: "ir", Brief: "ir", ProjectID: proj.ID, ParentSessionID: "s1",
+		WorkspacePath: projDir, WorkerFolders: wire.WorkerFolders{IsolatedWorkspace: true},
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue isolated read", err)
+
+	unreadableID, err := svcs.Queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
+		ID: "job-unreadable", AgentType: "explorer", Prompt: "u", Brief: "u", ProjectID: proj.ID, ParentSessionID: "s1",
+		WorkspacePath: projDir, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue unreadable", err)
+	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '[]' WHERE id = ?`, unreadableID)
+	testutil.FailErr(t, "corrupt scope_json", err)
+
+	records := workerrecords.New(sqlDB)
+	seedReviewerRoundForNavTest(t, sqlDB, records, proj.ID, "rev-four", "job-reviewer", &workerrecords.ReviewSubject{
+		ResultID: "res-w1", WorkerID: "w1", JobID: writeID, CheckpointID: "cp-exact-7",
+	})
+
+	ww := workerworkspace.New(workerworkspace.Dependencies{
+		Database: sqlDB, Sessions: repos.Sessions, Tasks: svcs.Tasks, Branches: svcs.Queue.Branches, Projects: projects,
+	})
+	nav := &Navigation{Tasks: svcs.Tasks, Records: records, WorkerWorkspaces: ww, sourceWorkspace: &sourceapi.Workspace{}}
+	person := people.Person{ID: sess.OwnerPersonID}
+	ref := []wire.NavigationReference{{ID: "ref-shared", ProjectID: proj.ID, Path: "shared.txt", Status: wire.NavigationPending}}
+
+	cases := []struct {
+		name           string
+		jobID          string
+		wantStatus     wire.NavigationStatus
+		wantWorkerID   string
+		wantCheckpoint string
+		wantFileText   string
+	}{
+		{name: "project reader opens project text", jobID: projReadID, wantStatus: wire.NavigationResolved, wantFileText: "project text\n"},
+		{name: "write own_folder opens worker folder text", jobID: writeID, wantStatus: wire.NavigationResolved, wantWorkerID: writeID, wantFileText: "worker folder text\n"},
+		{name: "isolated read own_folder returns unavailable", jobID: isoReadID, wantStatus: wire.NavigationUnavailable, wantWorkerID: isoReadID},
+		{name: "reviewed_state resolves to exact stored checkpoint", jobID: "job-reviewer", wantStatus: wire.NavigationResolved, wantWorkerID: writeID, wantCheckpoint: "cp-exact-7"},
+		{name: "unreadable job returns unavailable", jobID: unreadableID, wantStatus: wire.NavigationUnavailable, wantWorkerID: unreadableID},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := nav.ResolveNavigationJob(t.Context(), person, "s1", proj, tc.jobID, ref)
+			if len(out) != 1 || out[0].Status != tc.wantStatus || out[0].WorkerID != tc.wantWorkerID || out[0].CheckpointID != tc.wantCheckpoint {
+				t.Fatalf("out = %+v, want status=%q worker=%q cp=%q", out, tc.wantStatus, tc.wantWorkerID, tc.wantCheckpoint)
+			}
+			if tc.wantFileText != "" {
+				dir := projDir
+				if out[0].WorkspaceKey != "" {
+					dir = branch.Root
+				}
+				gotBytes, rErr := os.ReadFile(filepath.Join(dir, out[0].Path))
+				testutil.FailErr(t, "read resolved file", rErr)
+				if string(gotBytes) != tc.wantFileText {
+					t.Fatalf("resolved file text = %q, want %q", string(gotBytes), tc.wantFileText)
+				}
+			}
+		})
+	}
 }
