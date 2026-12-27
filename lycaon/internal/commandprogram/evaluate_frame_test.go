@@ -11,6 +11,31 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
+func TestChildWildcardMatchesCountAgainstTheProgram(t *testing.T) {
+	f := newEvalFixture(t)
+	limit := expansionLimitsFixture(t).globMatches
+	f.log.globs = memoryFiles{"": nil, "a": namedEntries("m", int(limit)), "b": namedEntries("m", 1)}
+	ctx := t.Context()
+	e := &evaluation{ports: f.ports, programName: "wildcards"}
+	e.waits = newExecutionWaits(ctx, SystemClock(), nil, func(error) {})
+	parent, closeParent, err := e.rootFrame(ctx)
+	testutil.FailErr(t, "create parent frame", err)
+	defer closeParent()
+	child, closeChild, err := parent.isolate(ctx, nil)
+	testutil.FailErr(t, "fork child frame", err)
+	defer closeChild()
+	fields, err := child.state.expander.ExpandFields(ctx, child.scope(), parsedWords(t, ": a/*")[1])
+	testutil.FailErr(t, "expand child wildcard", err)
+	if int64(len(fields)) != limit {
+		t.Fatalf("child matched %d files, want %d", len(fields), limit)
+	}
+	_, err = parent.state.expander.ExpandFields(ctx, parent.scope(), parsedWords(t, ": b/*")[1])
+	var refused *ExpansionError
+	if !errors.As(err, &refused) || refused.Limit != "glob_matches" || refused.Maximum != limit {
+		t.Fatalf("parent expansion past the shared match limit: %v", err)
+	}
+}
+
 func TestIsolatedFrameRefusesPrefixAdmissionBeforeDispatchFork(t *testing.T) {
 	const entryBytes = int64(variableBytes + len("NAME") + len("value"))
 	for _, tc := range []struct {

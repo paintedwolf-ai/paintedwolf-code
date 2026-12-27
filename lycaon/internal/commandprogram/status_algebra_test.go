@@ -96,10 +96,7 @@ func evaluateWithStubOwners(t *testing.T, program string, workspace map[string]r
 		},
 		Dispatch:    stubOwners{files: files, jobs: jobs},
 		Binder:      commandprogram.CatalogBinder{},
-		Files:       noGlobFiles{},
-		Publication: discardedOutputs{},
 		Supervision: jobs,
-		Predicates:  commandprogram.PredicateRuntime{Files: stubPaths{files: files}},
 		Memory:      memory,
 		Streams:     commandprogram.Streams{Input: commandprogram.NullInput(), Output: &stdout, Error: io.Discard},
 	}
@@ -116,6 +113,14 @@ func evaluateWithStubOwners(t *testing.T, program string, workspace map[string]r
 type stubOwners struct {
 	files map[string]string
 	jobs  *runningJobs
+}
+
+func (o stubOwners) Files() commandprogram.FrameFiles {
+	return commandprogram.FrameFiles{
+		FileIO:     commandprogram.FileIO{Publication: discardedOutputs{}},
+		Globs:      noGlobFiles{},
+		Predicates: stubPaths{files: o.files},
+	}
 }
 
 func (o stubOwners) Fork(context.Context) (commandprogram.Dispatch, func(), error) {

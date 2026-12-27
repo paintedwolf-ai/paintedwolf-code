@@ -31,12 +31,12 @@ func (d *bb04FSDispatch) Fork(context.Context) (Dispatch, func(), error) {
 	return &bb04FSDispatch{root: d.root, cwd: d.cwd}, func() {}, nil
 }
 
-func (d *bb04FSDispatch) PredicateFiles() PredicateFiles {
-	return bb04FSPredicates{root: d.cwd}
-}
-
-func (d *bb04FSDispatch) Redirections() (InputRedirection, OutputPublication) {
-	return bb04FSInput{cwd: d.cwd}, bb04FSPublication{cwd: d.cwd}
+func (d *bb04FSDispatch) Files() FrameFiles {
+	return FrameFiles{
+		FileIO:     FileIO{Input: bb04FSInput{cwd: d.cwd}, Publication: bb04FSPublication{cwd: d.cwd}},
+		Globs:      memoryFiles{},
+		Predicates: bb04FSPredicates{root: d.cwd},
+	}
 }
 
 func (d *bb04FSDispatch) InvokeEvaluator(ctx context.Context, request OperationRequest, streams Streams, body func(context.Context, Streams) (toolcontract.ProducerResult, error)) (CallOutcome, error) {

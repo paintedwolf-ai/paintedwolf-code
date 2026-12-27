@@ -156,6 +156,10 @@ func (d *childDispatch) echo(request commandprogram.OperationRequest, streams co
 	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectNone}, nil
 }
 
+func (d *childDispatch) Files() commandprogram.FrameFiles {
+	return commandprogram.FrameFiles{Globs: commandsurface.OSGlobFiles{Dir: d.h.root}}
+}
+
 func (d *childDispatch) Fork(context.Context) (commandprogram.Dispatch, func(), error) {
 	return d, func() {}, nil
 }

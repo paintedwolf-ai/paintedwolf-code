@@ -51,7 +51,6 @@ var catalogEvaluationLimits = sync.OnceValues(func() (evaluationLimits, error) {
 type evaluation struct {
 	ports       EvaluationPorts
 	waits       *executionWaits
-	expander    *WordExpander
 	limits      evaluationLimits
 	programName string
 

@@ -84,13 +84,8 @@ func (f *frame) source(ctx context.Context, s commandsurface.Statement, fields F
 		return err
 	}
 	defer run.close(ctx)
-	sources := f.e.ports.Sources
-	if inputs, _ := f.redirections(); inputs != nil {
-		if sc, ok := inputs.(SourceCapture); ok {
-			sources = sc
-		}
-	}
-	parsed, captured, err := LoadSourceUnit(ctx, sources, run.inv, operands[0], f.e.ports.Memory)
+	files := f.state.dispatch.Files()
+	parsed, captured, err := LoadSourceUnit(ctx, files.Sources, run.inv, operands[0], f.e.ports.Memory)
 	if captured.Pin.SourceID != "" {
 		f.e.recordSource(run.inv.Identity.ExecutionID, captured.Pin)
 	}
@@ -104,7 +99,7 @@ func (f *frame) source(ctx context.Context, s commandsurface.Statement, fields F
 		return f.stateRefusal(s.SyntaxLocation, err)
 	}
 	defer func() { finalErr = errors.Join(finalErr, lease.Close()) }()
-	if err := preflight(lease.Plan.Statements, f.e.ports); err != nil {
+	if err := preflight(lease.Plan.Statements, f.e.ports, files); err != nil {
 		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandSyntaxUnsupported, EffectCertainty: toolcontract.EffectNone}, err)
 		var refusal *EvaluationRefusal
 		errors.As(err, &refusal)

@@ -268,22 +268,31 @@ func (d *ProgramDispatcher) structuralDefinition(construct string) (toolcontract
 // it owns: child effect classification and publication of its own writes.
 func newProgramDispatcher(run *programRun, builtins map[string]commandprogram.OperationDispatcher, natives map[string]NativeOperation, paths *projectpaths.ProgramPaths, owners ProgramOwners) *ProgramDispatcher {
 	binder := commandprogram.CatalogBinder{}
-	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: binder, paths: paths, shared: &dispatchShared{}, redirections: owners.Redirections, declareLaunch: owners.DeclareLaunch,
+	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: binder, paths: paths, shared: &dispatchShared{}, bindFileIO: owners.BindFileIO, declareLaunch: owners.DeclareLaunch,
 		effects: &childEffects{binder: binder, commands: run.commands, natives: natives, builtins: builtins}}
 	dispatcher.publication = &programPublication{run: run, children: dispatcher, shared: dispatcher.shared}
 	return dispatcher
 }
 
-var _ commandprogram.FrameRedirections = (*ProgramDispatcher)(nil)
-
-// Redirections binds redirect targets from this frame's current directory.
-func (d *ProgramDispatcher) Redirections() (commandprogram.InputRedirection, commandprogram.OutputPublication) {
-	if d.redirections == nil {
-		return nil, nil
+// Files supplies the evaluator's view of this directory frame. Wildcards
+// follow cd in the frame, while prepared redirects retain the reached path.
+func (d *ProgramDispatcher) Files() commandprogram.FrameFiles {
+	files := commandprogram.FrameFiles{
+		Globs: projectpaths.GlobFiles{Paths: d.paths, CheckRead: func(ctx context.Context, path string) error {
+			return d.run.checkFile(ctx, d.paths, "glob", path, false)
+		}},
+		Predicates: framePredicates{paths: d.paths, run: d.run},
 	}
-	forkPaths := d.paths.Fork()
-	in, out := d.redirections(forkPaths, d.publication.admission())
-	return d.publication.wrapInput(in, forkPaths), d.publication.wrapOutput(out, forkPaths)
+	if d.bindFileIO != nil {
+		paths := d.paths.Fork()
+		bound := d.bindFileIO(paths, d.publication.admission())
+		files.Input = d.publication.wrapInput(bound.Input, paths)
+		files.Publication = d.publication.wrapOutput(bound.Publication, paths)
+		if bound.Sources != nil {
+			files.Sources = scopedSource{bound.Sources, paths, d.run}
+		}
+	}
+	return files
 }
 
 func (run *programRun) recordsOnly(ctx context.Context) (reader string, only bool) {

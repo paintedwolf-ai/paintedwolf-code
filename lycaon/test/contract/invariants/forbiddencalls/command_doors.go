@@ -30,6 +30,15 @@ func readCreditMethods(r *invariants.Run) []invariants.Identity {
 }
 
 var commandDoors = []invariants.Invariant{{
+	Name:  "command-files-belong-to-the-directory-frame",
+	Claim: "Evaluation ports cannot retain file operations beside dispatch because a child can change directory independently.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl(commandEvaluatorDir, "EvaluationPorts"),
+		invariants.Decl(commandEvaluatorDir, "FrameFiles"),
+		invariants.Decl(commandEvaluatorDir, "FileIO"),
+	},
+	Check: checkCommandFilePorts,
+}, {
 	Name:  "command-session-database-proof-owner",
 	Claim: "A database batch proves that its command may reach the session database, so only the operation that authorizes the database seals one.",
 	Anchors: []invariants.Anchor{
@@ -122,6 +131,43 @@ var commandDoors = []invariants.Invariant{{
 		}
 	},
 }}
+
+func checkCommandFilePorts(r *invariants.Run) {
+	scope := r.TypedPackage(commandEvaluatorDir).Types.Scope()
+	fields := func(name string) *types.Struct {
+		s, ok := scope.Lookup(name).Type().Underlying().(*types.Struct)
+		if !ok {
+			r.Fatalf("commandprogram.%s is not a struct", name)
+		}
+		return s
+	}
+	var operations []*types.Interface
+	for _, name := range []string{"FrameFiles", "FileIO"} {
+		for field := range fields(name).Fields() {
+			if op, ok := field.Type().Underlying().(*types.Interface); ok {
+				operations = append(operations, op)
+			}
+		}
+	}
+	r.Expect(len(operations), "frame file operations")
+	fileAccess := func(t types.Type) bool {
+		for _, op := range operations {
+			if types.Implements(t, op) || types.Implements(types.NewPointer(t), op) {
+				return true
+			}
+		}
+		return false
+	}
+	for field := range fields("EvaluationPorts").Fields() {
+		t := field.Type()
+		if ptr, ok := types.Unalias(t).(*types.Pointer); ok {
+			t = ptr.Elem()
+		}
+		if fileAccess(t) || types.Identical(t, scope.Lookup("FrameFiles").Type()) || types.Identical(t, scope.Lookup("FileIO").Type()) {
+			r.ReportAt(field.Pos(), "EvaluationPorts."+field.Name(), "obtain file operations from the current dispatch frame")
+		}
+	}
+}
 
 // Include the receiver: a sibling dispatcher with a Launch method is not
 // the external stage launcher.

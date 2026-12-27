@@ -417,6 +417,7 @@ type StartedJob struct {
 // (parentheses, substitutions, pipeline stages, background jobs); cd inside the
 // fork never reaches the parent. Release returns the fork's capture.
 type Dispatch interface {
+	Files() FrameFiles
 	Invoke(context.Context, OperationRequest, Streams) (CallOutcome, error)
 	Launch(context.Context, OperationRequest, Streams) (CallOutcome, error)
 	Fork(context.Context) (Dispatch, func(), error)
@@ -435,16 +436,20 @@ type NativeGaps interface {
 	GapLaunchable(OperationRequest) bool
 }
 
-// FramePredicates is implemented by a Dispatch frame whose file predicates
-// resolve operands from that frame's current directory.
-type FramePredicates interface {
-	PredicateFiles() PredicateFiles
+// FrameFiles binds evaluator file operations to the dispatcher's own directory.
+// Globs follow cd. FileIO captures the directory when a statement prepares its
+// descriptors, so an open destination stays put even if the statement moves.
+type FrameFiles struct {
+	FileIO
+	Globs      commandsurface.GlobFiles
+	Predicates PredicateFiles
 }
 
-// FrameRedirections is implemented by a Dispatch frame whose redirect owners
-// resolve targets from that frame's current directory.
-type FrameRedirections interface {
-	Redirections() (InputRedirection, OutputPublication)
+// FileIO captures scripts and opens redirected streams.
+type FileIO struct {
+	Input       InputRedirection
+	Publication OutputPublication
+	Sources     SourceCapture
 }
 
 // InputDestination is one reached `<` redirection after target expansion.

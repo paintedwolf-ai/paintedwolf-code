@@ -430,7 +430,7 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 	var subject string
 	prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
 		var err error
-		subject, err = g.e.expander.ExpandScalar(ctx, g.scope(), c.Word)
+		subject, err = g.state.expander.ExpandScalar(ctx, g.scope(), c.Word)
 		return err
 	})
 	if prevented || err != nil {
@@ -445,7 +445,7 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 			var value PredicateValue
 			prevented, err := f.expanding(item.SyntaxLocation, func(g *frame) error {
 				var err error
-				value, err = g.e.expander.ExpandPattern(ctx, g.scope(), word)
+				value, err = g.state.expander.ExpandPattern(ctx, g.scope(), word)
 				return err
 			})
 			if prevented || err != nil {

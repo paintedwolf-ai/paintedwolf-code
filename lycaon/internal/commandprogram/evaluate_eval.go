@@ -39,7 +39,7 @@ func (f *frame) eval(ctx context.Context, s commandsurface.Statement, fields Fie
 		return signal{}, f.stateRefusal(s.SyntaxLocation, err)
 	}
 	defer func() { _ = lease.Close() }()
-	if err := preflight(lease.Plan.Statements, f.e.ports); err != nil {
+	if err := preflight(lease.Plan.Statements, f.e.ports, f.state.dispatch.Files()); err != nil {
 		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandSyntaxUnsupported, EffectCertainty: toolcontract.EffectNone}, err)
 		var refusal *EvaluationRefusal
 		if errors.As(err, &refusal) {
