@@ -225,16 +225,24 @@ func assertRelationConsistentState(
 		if len(rows) != 2 {
 			t.Fatalf("SourceFiles rows = %+v, want 2 files", rows)
 		}
+		v1Heads := make(map[string]string, len(rows))
 		for _, r := range rows {
 			if r.ChangeCount != 1 || r.LastActor == nil || *r.LastActor != string(sourceledger.ActorUser) {
 				t.Fatalf("SourceFiles mixed state row = %+v, want consistent v1 count=1 actor=user", r)
 			}
+			if r.HeadVersionId == nil || r.CurrentVersionId == nil || *r.HeadVersionId != *r.CurrentVersionId {
+				t.Fatalf("SourceFiles torn head/current version on %s: head=%v current=%v", r.Path, r.HeadVersionId, r.CurrentVersionId)
+			}
+			v1Heads[r.Path] = *r.HeadVersionId
 		}
 		afterRows, _, err := readers.SourceFiles(ctx, recordrelations.Request{})
 		testutil.FailErr(t, "SourceFiles after update", err)
 		for _, r := range afterRows {
 			if r.ChangeCount != 2 || r.LastActor == nil || *r.LastActor != string(sourceledger.ActorYou) {
 				t.Fatalf("SourceFiles after update row = %+v, want count=2 actor=you", r)
+			}
+			if r.HeadVersionId == nil || r.CurrentVersionId == nil || *r.HeadVersionId != *r.CurrentVersionId || *r.HeadVersionId == v1Heads[r.Path] {
+				t.Fatalf("SourceFiles after update head/current on %s: head=%v current=%v v1=%s", r.Path, r.HeadVersionId, r.CurrentVersionId, v1Heads[r.Path])
 			}
 		}
 
