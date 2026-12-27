@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -156,6 +157,16 @@ func TestPresenceDraftsIgnoreUnknownJobs(t *testing.T) {
 	testutil.FailErr(t, "ready files for unknown job", err)
 	if files != nil {
 		t.Fatalf("unknown job drafted %+v", files)
+	}
+}
+
+func TestPresenceDraftsReportUnreadableJob(t *testing.T) {
+	store := testdbfixture.Open(t, "draft-tasks.db")
+	tasks := worker.NewSQLServices(store, 1).Tasks
+	drafts := presenceDrafts{tasks: tasks.Get, projects: project.NewSQLRegistry(store)}
+	testutil.FailErr(t, "disconnect task store", store.Close())
+	if files, err := drafts.ReadyFiles(t.Context(), draftJobID); err == nil {
+		t.Fatalf("unreadable job returned %+v without error", files)
 	}
 }
 
