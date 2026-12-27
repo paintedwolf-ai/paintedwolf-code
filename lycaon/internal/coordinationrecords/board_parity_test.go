@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -445,5 +446,41 @@ func TestWorkerPathsTouchedByRoundDistinguishesUnchangedClearedAndRestarted(t *t
 	}
 	if len(gapSubjects) != 2 || gapSubjects["job-r4-cleared"] != recordrelations.ReasonNotRetained || gapSubjects["job-r5-restarted"] != recordrelations.ReasonNotRetained {
 		t.Fatalf("gaps = %+v, want not_retained gaps only for job-r4-cleared and job-r5-restarted", gaps)
+	}
+}
+
+func TestWorkerTouchedPathsKeepTheirRootsAfterLabelsChange(t *testing.T) {
+	ledger := workerworkspace.NewTouchLedger()
+	ledger.BeginJob("job")
+	roots := []projectroot.RootRef{{ID: "a", Label: "first", IsPrimary: true}, {ID: "b", Label: "old"}}
+	for _, root := range roots {
+		ledger.RecordTouch("job", layeredfs.QualifiedPath{RootID: root.ID, Rel: "same.txt"}, roots, "a")
+	}
+	roots[1].Label = "new"
+	roots = append(roots, projectroot.RootRef{ID: "c", Label: "old"})
+	src := &stubWorkerSource{touches: ledger, tasks: []api.WorkerTask{{ID: "job", WorkspaceRootID: "a"}}}
+	for _, tc := range []struct {
+		reach map[string]bool
+		want  []string
+	}{
+		{nil, []string{"a", "b"}},
+		{map[string]bool{"b": true}, []string{"b"}},
+		{map[string]bool{"c": true}, nil},
+	} {
+		d := Deps{RootSessionID: "session", Workers: src, Roots: roots, VisibleRoots: tc.reach}
+		rows, gaps, err := d.readWorkerPaths(t.Context(), recordrelations.Request{})
+		if err != nil || (len(gaps) > 0) != (tc.reach != nil) {
+			t.Fatalf("reach %v gaps %+v error %v", tc.reach, gaps, err)
+		}
+		var got []string
+		for _, row := range rows {
+			if row.Path != "same.txt" || row.RootId == nil {
+				t.Fatalf("lost identity: %+v", row)
+			}
+			got = append(got, *row.RootId)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("reach %v got %v want %v", tc.reach, got, tc.want)
+		}
 	}
 }
