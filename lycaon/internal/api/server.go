@@ -81,26 +81,25 @@ type Server struct {
 	Admin         administrativeHandlers
 	Routes        routeHandlers
 
-	Sources         sourceapi.Handler
-	router          chi.Router
-	background      taskgroup.Group
-	responses       httpio.Responder
-	apiToken        string
-	rateLimits      *rateLimitState
-	recovery        *recoveryState
-	restorePending  atomic.Bool
-	sourcesReleased atomic.Bool
-	Search          searchadmin.Handler
-	sessionStore    sessionstore.SessionRepository
-	peopleStore     *peoplestore.Store
-	personActions   *personactions.Store
-	sessions        *session.Host
-	watches         *watch.Store
-	fileBriefings   *filebriefing.Service
-	repoProvider    repoinfo.Provider
-	events          events.ReplayHub
-	eventPublisher  *events.Publisher
-	eventOutbox     interface {
+	Sources        sourceapi.Handler
+	router         chi.Router
+	background     taskgroup.Group
+	responses      httpio.Responder
+	apiToken       string
+	rateLimits     *rateLimitState
+	recovery       *recoveryState
+	restorePending atomic.Bool
+	Search         searchadmin.Handler
+	sessionStore   sessionstore.SessionRepository
+	peopleStore    *peoplestore.Store
+	personActions  *personactions.Store
+	sessions       *session.Host
+	watches        *watch.Store
+	fileBriefings  *filebriefing.Service
+	repoProvider   repoinfo.Provider
+	events         events.ReplayHub
+	eventPublisher *events.Publisher
+	eventOutbox    interface {
 		Wait(context.Context) error
 		Epoch() uint64
 		Busy() bool

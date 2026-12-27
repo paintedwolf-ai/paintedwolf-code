@@ -6,43 +6,29 @@ import (
 	"weak"
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestStopBackgroundOnCleanupReleasesOnceAndAllowsServerGC(t *testing.T) {
-	var nilServer *hostapi.Server
-	nilServer.ReleaseSourcesOnce(func() {
-		t.Fatal("nil server should not invoke release callback")
-	})
-
 	var ref weak.Pointer[hostapi.Server]
-	var calls int
 
 	t.Run("subtest", func(t *testing.T) {
-		srv := NewTestServer(t)
-		srv.ReleaseSourcesOnce(nil)
-		// Registered before the outer StopBackgroundOnCleanup so LIFO teardown
-		// runs StopBackgroundOnCleanup first, then verifies a later hook is skipped.
+		sqlDB := testdbfixture.Open(t, "projects.db")
+		// NewTestServer registers the outer StopBackgroundOnCleanup before sqlDB
+		// is closed below; the inner StopBackgroundOnCleanup runs first in LIFO
+		// order while sqlDB is open, then sqlDB closes, then the outer teardown
+		// must succeed without reading the closed registry again.
+		srv := NewTestServer(t, func(d *hostapi.Dependencies) {
+			d.Core.Projects = project.NewSQLRegistry(sqlDB)
+		})
 		t.Cleanup(func() {
-			srv.ReleaseSourcesOnce(func() {
-				calls++
-			})
+			testutil.FailErr(t, "close project registry db", sqlDB.Close())
 		})
 		StopBackgroundOnCleanup(t, srv)
 		ref = weak.Make(srv)
 	})
-
-	if calls != 0 {
-		t.Fatalf("second teardown invoked release callback %d times after first cleanup", calls)
-	}
-
-	// Verify repeated ReleaseSourcesOnce on a fresh server invokes fn only once.
-	var fresh hostapi.Server
-	var freshCalls int
-	fresh.ReleaseSourcesOnce(func() { freshCalls++ })
-	fresh.ReleaseSourcesOnce(func() { freshCalls++ })
-	if freshCalls != 1 {
-		t.Fatalf("fresh server ReleaseSourcesOnce ran %d times, want 1", freshCalls)
-	}
 
 	for range 20 {
 		runtime.GC()
