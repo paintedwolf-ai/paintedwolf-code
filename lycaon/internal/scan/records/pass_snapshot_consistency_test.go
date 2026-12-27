@@ -111,6 +111,7 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 
 		reqRoots := []scanbase.RequiredRoot{{
 			RootID: rootID, Incarnation: "inc-1", ProjectID: projectID, CanonicalPath: rootPath,
+			Scanners: []string{"opengrep"},
 		}}
 		testutil.FailErr(t, "insert pass", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
 			ID: passID, CanonicalPath: rootPath, Scanners: []string{"opengrep"},

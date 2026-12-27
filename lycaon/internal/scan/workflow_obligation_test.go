@@ -294,11 +294,20 @@ type frozenPassLedger struct {
 	stubWorkflowScanLedger
 }
 
-func (l frozenPassLedger) PassRecord(_ context.Context, passID string) (*PassRecord, error) {
+func (l frozenPassLedger) PassWithScans(_ context.Context, passID string) (*PassWithScans, error) {
 	if passID != "pass-1" {
 		return nil, nil
 	}
-	return &PassRecord{PassID: "pass-1", HasFrozenRoots: true, RequiredRoots: []RequiredRoot{{RootID: "root-a"}}}, nil
+	var scans []api.CodeScan
+	for _, sc := range l.scans {
+		if sc.AssessmentID == passID {
+			scans = append(scans, sc)
+		}
+	}
+	return &PassWithScans{
+		Pass:  PassRecord{PassID: "pass-1", HasFrozenRoots: true, RequiredRoots: []RequiredRoot{{RootID: "root-a"}}},
+		Scans: scans,
+	}, nil
 }
 
 // The gate decides from what it read. An unread run or proof is neither a
