@@ -286,10 +286,9 @@ func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 	return nil, "reexport_limit"
 }
 
-// webExportStatement inspects a JS/TS export_statement node from its syntax
-// tree, returning its exported declaration or value node (or 0) and whether
-// the statement is a default export (handling arbitrary whitespace between
-// `export` and `default`).
+// webExportStatement inspects a JS/TS export_statement node from its parsed
+// syntax tree, returning its exported declaration or value node (or 0) and
+// whether the statement carries a direct `default` keyword token.
 func (u *unit) webExportStatement(i int) (decl int, isDefault bool) {
 	if i <= 0 || u.nodes[i].Kind != "export_statement" {
 		return 0, false
@@ -298,9 +297,7 @@ func (u *unit) webExportStatement(i int) (decl int, isDefault bool) {
 	if decl <= 0 {
 		return 0, false
 	}
-	lead := strings.Fields(u.text[u.nodes[i].Start:u.nodes[decl].Start])
-	isDefault = len(lead) >= 2 && lead[0] == "export" && lead[1] == "default"
-	return decl, isDefault
+	return decl, u.nodes[i].DefaultExport
 }
 
 // defaultExports returns the named function or class declarations directly

@@ -142,23 +142,32 @@ func TestWebDefaultImportsAcrossGrammars(t *testing.T) {
 			}
 
 			for _, ws := range []struct {
-				name, decl string
+				name      string
+				decl      string
+				isDefault bool
 			}{
-				{name: "two_spaces", decl: "export  default function greet() { return 1; }\n"},
-				{name: "newline", decl: "export default\nfunction greet() { return 1; }\n"},
+				{name: "two_spaces", decl: "export  default function greet() { return 1; }\n", isDefault: true},
+				{name: "newline", decl: "export default\nfunction greet() { return 1; }\n", isDefault: true},
+				{name: "comment_after_default", decl: "export default/* comment */ function greet() { return 1; }\n", isDefault: true},
+				{name: "comment_between_keywords", decl: "export /* comment */ default function greet() { return 1; }\n", isDefault: true},
+				{name: "comment_word_default_on_named", decl: "export /* default */ function greet() { return 1; }\n", isDefault: false},
 			} {
-				t.Run("default_export_whitespace_"+ws.name, func(t *testing.T) {
+				t.Run("default_export_syntax_"+ws.name, func(t *testing.T) {
 					w := workspace{
 						"mod" + g.ext:   ws.decl,
 						"def" + g.ext:   "import React from './mod';\nexport function run() { return React(); }\n",
 						"named" + g.ext: "import { greet } from './mod';\nexport function run() { return greet(); }\n",
 					}
 					c := managed(t, w)
-					if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='def"+g.ext+"'"); got != "def.run|mod.greet\n" {
-						t.Errorf("default import calls = %q, want def.run|mod.greet", got)
+					wantDef, wantNamed := "def.run|mod.greet\n", ""
+					if !ws.isDefault {
+						wantDef, wantNamed = "", "named.run|mod.greet\n"
 					}
-					if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='named"+g.ext+"'"); got != "0\n" {
-						t.Errorf("named import of default export resolved calls = %q, want 0", got)
+					if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='def"+g.ext+"'"); got != wantDef {
+						t.Errorf("default import calls = %q, want %q", got, wantDef)
+					}
+					if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='named"+g.ext+"'"); got != wantNamed {
+						t.Errorf("named import calls = %q, want %q", got, wantNamed)
 					}
 				})
 			}
