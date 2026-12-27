@@ -384,7 +384,7 @@ it("keeps a fetched completion across delayed progress and remount", async () =>
  const first = mount();
  await waitFor(() => expect(first.container.textContent).toBe("completed"));
  for (const revision of [16, 18]) {
-  observeCommandActivity({ session_id: "session", tool_call_id: "parked", tool_name: "command", activity_id: "lease", kind: "running_tool", status: "running", role: "coordinator", seq: revision, epoch: "epoch-1", started_at: "2026-11-13T05:09:44Z", progress: { phase: "executing", files_searched: 0, files_skipped: 0, matches: 0, command_program: { ...active, activity_revision: revision } } });
+  observeCommandActivity({ session_id: "session", tool_call_id: "parked", tool_name: "command", activity_id: "lease", kind: "running_tool", status: "active", role: "coordinator", seq: revision, epoch: "epoch-1", started_at: "2026-11-13T05:09:44Z", progress: { phase: "executing", files_searched: 0, files_skipped: 0, matches: 0, command_program: { ...active, activity_revision: revision } } });
   expect(first.container.textContent).toBe("completed");
  }
  first.unmount();
