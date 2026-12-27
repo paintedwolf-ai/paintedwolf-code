@@ -157,8 +157,7 @@ func TestPythonPackageMarkersConsistentAcrossWideAndExactScans(t *testing.T) {
 		refPath := filepath.Join(root, ".git", filepath.FromSlash(branch))
 		origRef, err := os.ReadFile(refPath)
 		testutil.FailErr(t, "read orig ref", err)
-		testutil.FailErr(t, "remove ref", os.Remove(refPath))
-		testutil.FailErr(t, "dir in place of ref", os.Mkdir(refPath, 0700))
+		testutil.FailErr(t, "empty loose ref", os.WriteFile(refPath, nil, 0600))
 
 		tc := testfixture.Context(root)
 		tc.Identity.ProjectID = "p"
@@ -170,7 +169,6 @@ func TestPythonPackageMarkersConsistentAcrossWideAndExactScans(t *testing.T) {
 			t.Fatalf("first diagnostics = %v, want [history_read_failed]", got)
 		}
 
-		testutil.FailErr(t, "remove dir", os.Remove(refPath))
 		testutil.FailErr(t, "restore ref", os.WriteFile(refPath, origRef, 0600))
 
 		second, err := src.Load(t.Context(), []string{"changes"})
@@ -224,5 +222,49 @@ func TestExactLookupBeforeAndAfterPartialWideScanOversizedInit(t *testing.T) {
 		if got := qualifiedFunctionNames(rows, "src/pkg/core.py"); !slices.Equal(got, []string{"pkg.core.f"}) {
 			t.Fatalf("%s definitions = %v, want [pkg.core.f]", label, got)
 		}
+	}
+}
+
+func TestWithheldMarkerMatchesBetweenLiveAndComparisonBase(t *testing.T) {
+	defaultLimits := toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20}
+	root := t.TempDir()
+	testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Join(root, "src", "pkg"), 0700))
+	testutil.FailErr(t, "write init", os.WriteFile(filepath.Join(root, "src", "pkg", "__init__.py"), []byte("# init\n"), 0600))
+	testutil.FailErr(t, "write core v1", os.WriteFile(filepath.Join(root, "src", "pkg", "core.py"), []byte("def f(): return 1\n"), 0600))
+	gittest.InitCommit(t, root, "base")
+	testutil.FailErr(t, "write core v2", os.WriteFile(filepath.Join(root, "src", "pkg", "core.py"), []byte("def f(): return 2\n"), 0600))
+
+	// Read scope allows directory listing of src/pkg, while Boundary.AssertReadScope
+	// withholds reading src/pkg/__init__.py's content on both live and history sides.
+	withholdBoundary := sandbox.NewBoundary(sandbox.Config{
+		ProjectRootRequired: true,
+		RejectSymlinkEscape: true,
+	}, []sandbox.ToolProfile{{
+		ID:        toolprofiles.DefaultToolProfileID,
+		Tools:     map[string]bool{"read": true, "survey_repo": true},
+		ReadGlobs: []string{"src/pkg/core.py", ".git"},
+	}})
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	v, src := scopedSourceWithOptions(t, root, tc, testfixture.Boundary(t), defaultLimits)
+	v.Boundary = withholdBoundary
+	scope, err := withholdBoundary.CompileReadScope(t.Context(), root, tc.ProfileID())
+	testutil.FailErr(t, "compile withhold scope", err)
+	v.Scope.Key = scope.Key
+
+	liveSnap, err := src.Load(t.Context(), []string{"definitions"})
+	testutil.FailErr(t, "live Load(definitions)", err)
+	if got := qualifiedFunctionNames(liveSnap.Tables["definitions"], "src/pkg/core.py"); !slices.Equal(got, []string{"pkg.core.f"}) {
+		t.Fatalf("live definitions = %v, want [pkg.core.f]", got)
+	}
+
+	changesSnap, err := src.Load(t.Context(), []string{"changes"})
+	testutil.FailErr(t, "Load(changes)", err)
+	var changes []string
+	for _, row := range changesSnap.Tables["changes"] {
+		changes = append(changes, row[1].(string)+":"+row[2].(string))
+	}
+	if !slices.Equal(changes, []string{"modified:pkg.core.f"}) {
+		t.Fatalf("changes = %v, want [modified:pkg.core.f] (diagnostics=%v)", changes, changesSnap.Tables["diagnostics"])
 	}
 }

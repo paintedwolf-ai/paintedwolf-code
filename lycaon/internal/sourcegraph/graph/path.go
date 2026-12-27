@@ -103,9 +103,8 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	return result, nil
 }
 
-// resolvePythonPackages resolves the __init__.py marker state for every
-// enclosing directory of the Python files in files. When the view implements
-// PythonPackageView, the view answers directly for both wide and narrow scans.
+// resolvePythonPackages asks the view for the __init__.py marker state of
+// every enclosing directory of the Python files in files.
 func (s *Source) resolvePythonPackages(ctx context.Context, files []File) (pythonPackages, error) {
 	dirs := map[string]struct{}{}
 	for _, f := range files {
@@ -117,38 +116,16 @@ func (s *Source) resolvePythonPackages(ctx context.Context, files []File) (pytho
 		}
 	}
 	pk := pythonPackages{}
-	if len(dirs) == 0 {
-		return pk, nil
-	}
-	if pv, ok := s.view.(PythonPackageView); ok {
-		for _, dir := range slices.Sorted(maps.Keys(dirs)) {
-			if prev, seen := s.packages[dir]; seen && prev != PackageMarkerUnknown {
-				pk[dir] = prev
-				continue
-			}
-			state, err := pv.PythonPackageMarker(ctx, dir)
-			if err != nil {
-				return nil, err
-			}
-			pk[dir] = state
+	for _, dir := range slices.Sorted(maps.Keys(dirs)) {
+		if prev, seen := s.packages[dir]; seen && prev != PackageMarkerUnknown {
+			pk[dir] = prev
+			continue
 		}
-		return pk, nil
-	}
-	present := map[string]bool{}
-	for _, f := range files {
-		if f.Lang == "python" && stdpath.Base(f.Path) == "__init__.py" {
-			present[stdpath.Dir(f.Path)] = true
+		state, err := s.view.PythonPackageMarker(ctx, dir)
+		if err != nil {
+			return nil, err
 		}
-	}
-	for dir := range dirs {
-		switch {
-		case present[dir]:
-			pk[dir] = PackageMarkerPresent
-		case s.partial:
-			pk[dir] = PackageMarkerUnknown
-		default:
-			pk[dir] = PackageMarkerAbsent
-		}
+		pk[dir] = state
 	}
 	return pk, nil
 }
