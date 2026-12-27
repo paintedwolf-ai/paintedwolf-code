@@ -94,7 +94,17 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 		if !descriptors.opened.Load() && !descriptors.prevented && err == nil {
 			_, err = (&evaluatorOperation{frame: &inner, statement: s, fields: Fields{{Value: ":", Span: s.Span}}}).invoke(ctx)
 		}
-		descriptors.closeEndpoints()
+		if inputErr := descriptors.closeEndpoints(); inputErr != nil {
+			inner.publish.mark(false)
+			if err == nil {
+				err = inputErr
+			}
+			_ = inner.state.control.Record(inner.parent.Identity.ExecutionID, toolcontract.ProducerResult{
+				Status:          1,
+				Terminal:        toolcontract.ProducerFailed,
+				EffectCertainty: toolcontract.EffectNone,
+			}, true, false)
+		}
 	}
 	if procErr := inner.procSubst.finish(ctx, &inner, err); procErr != nil && err == nil {
 		err = procErr

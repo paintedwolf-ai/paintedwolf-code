@@ -199,6 +199,7 @@ type descriptorScope struct {
 	staged         []*stagedRedirect
 	err            error
 	inputs         []*sharedInput
+	inputErr       error
 	input          InputRedirection
 	output         OutputPublication
 	releases       []func()
@@ -385,9 +386,13 @@ func (s *descriptorScope) open(ctx context.Context) (Streams, error) {
 }
 
 // closeEndpoints closes opened inputs and process-substitution writers before
-// waiting on process substitutions to finish.
-func (s *descriptorScope) closeEndpoints() {
+// waiting on process substitutions to finish, returning any non-EOF read error
+// observed by an OS-pipe copier on those inputs.
+func (s *descriptorScope) closeEndpoints() error {
 	for _, input := range s.inputs {
+		if err := input.sourceErr(); err != nil {
+			s.inputErr = errors.Join(s.inputErr, err)
+		}
 		_ = input.closeScope()
 	}
 	s.inputs = nil
@@ -396,6 +401,7 @@ func (s *descriptorScope) closeEndpoints() {
 			_ = ps.closeOnce()
 		}
 	}
+	return s.inputErr
 }
 
 // retain keeps inherited descriptors alive while a supervised child uses them.
@@ -438,6 +444,16 @@ func (s *descriptorScope) finish(ctx context.Context, publish bool) error {
 			_ = input.closeScope()
 		}
 	}()
+	inputErr := s.inputErr
+	for _, input := range s.inputs {
+		if err := input.sourceErr(); err != nil {
+			inputErr = errors.Join(inputErr, err)
+		}
+	}
+	if inputErr != nil {
+		eligible = false
+		s.frame.publish.mark(false)
+	}
 	var first error
 	for _, out := range s.staged {
 		_, stopped := s.frame.state.latch.Stop()
@@ -445,7 +461,7 @@ func (s *descriptorScope) finish(ctx context.Context, publish bool) error {
 			first = err
 		}
 	}
-	return first
+	return errors.Join(first, inputErr)
 }
 
 func assignsStdinStatement(s commandsurface.Statement) bool {

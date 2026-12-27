@@ -138,6 +138,14 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 				_ = pipes[i].CloseProducer(results[i].incomplete())
 			}
 			if stageInputs[i] != nil {
+				if inputErr := stageInputs[i].sourceErr(); inputErr != nil {
+					results[i].err = errors.Join(results[i].err, inputErr)
+					results[i].result.PublicationEligible = false
+					if results[i].result.Status == 0 {
+						results[i].result.Status = 1
+						results[i].result.Terminal = toolcontract.ProducerFailed
+					}
+				}
 				_ = stageInputs[i].closeScope()
 			}
 		}(i)

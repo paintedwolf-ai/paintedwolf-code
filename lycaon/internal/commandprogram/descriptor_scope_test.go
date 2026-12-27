@@ -5,10 +5,13 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 type closeCheckingInput struct {
@@ -109,5 +112,81 @@ func TestDeferredDescriptorLivesThroughBackgroundChildren(t *testing.T) {
 				t.Fatalf("result=%+v published=%v abandoned=%v", result, f.publication.published, f.publication.abandoned)
 			}
 		})
+	}
+}
+
+type failingReadCloser struct {
+	prefix *strings.Reader
+	err    error
+	closed bool
+}
+
+func (r *failingReadCloser) Read(p []byte) (int, error) {
+	if r.prefix.Len() > 0 {
+		return r.prefix.Read(p)
+	}
+	return 0, r.err
+}
+
+func (r *failingReadCloser) Close() error { r.closed = true; return nil }
+
+type singleInputOpener struct {
+	name string
+	in   io.ReadCloser
+}
+
+func (o singleInputOpener) OpenInput(_ context.Context, dest InputDestination) (io.ReadCloser, error) {
+	if dest.Target.Value != o.name {
+		return nil, errors.New("unexpected input")
+	}
+	return o.in, nil
+}
+
+type realExternalCatDispatch struct {
+	Dispatch
+}
+
+func (d realExternalCatDispatch) Launch(ctx context.Context, _ OperationRequest, streams Streams) (CallOutcome, error) {
+	stdin := streams.Input
+	if osIn, ok := streams.Input.(OSFileInput); ok {
+		file, err := osIn.MaterializeOSFile()
+		if err != nil {
+			return Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
+		}
+		stdin = file
+	}
+	cmd := exec.CommandContext(ctx, "sh", "-c", "cat")
+	cmd.Stdin = stdin
+	cmd.Stdout = streams.Output
+	cmd.Stderr = streams.Error
+	if err := cmd.Run(); err != nil {
+		return Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
+	}
+	return Produced(completed(0), nil)
+}
+
+func TestExternalDrainOfFailingRedirectedInputDoesNotPublishOrSucceed(t *testing.T) {
+	f := newEvalFixture(t)
+	f.publication.published["dest.txt"] = "original\n"
+	boom := errors.New("disk read failed")
+	in := &failingReadCloser{prefix: strings.NewReader("prefix\n"), err: boom}
+	f.log.bindings.Input = singleInputOpener{name: "failing.txt", in: in}
+	f.ports.Dispatch = realExternalCatDispatch{Dispatch: f.ports.Dispatch}
+
+	out, err := f.run(t, t.Context(), "external -- cat < failing.txt > dest.txt")
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want %v (out=%+v)", err, boom, out)
+	}
+	if out.Status == 0 {
+		t.Fatalf("status = 0, want nonzero failure (out=%+v)", out)
+	}
+	if got := f.publication.published["dest.txt"]; got != "original\n" {
+		t.Fatalf("dest.txt = %q, want unchanged %q", got, "original\n")
+	}
+	if !slices.Contains(f.publication.abandoned, "dest.txt") {
+		t.Fatalf("abandoned = %v, want dest.txt", f.publication.abandoned)
+	}
+	if !in.closed {
+		t.Fatal("failing redirected input was not closed")
 	}
 }
