@@ -173,26 +173,33 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		return d.validateCandidateAlternative(ctx, request, argv)
 	}, PrepareReviewed: func(context.Context, map[string]any, tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 		return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			return d.runProducer(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				streams.Error = markingWriter{w: nonNilWriter(streams.Error), tracker: tracker}
+			return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				return body(ctx, tc, streams)
 			})
 		}}, nil
 	}}
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	result, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
-	if reject := toolrejection.AsToolReject(runErr); reject != nil && (!result.OwnerInvoked || result.Producer.Terminal == toolcontract.ProducerRefused) {
-		if !tracker.wrote {
-			d.writeStatementRefusal(streams, spec.Name, runErr)
-		}
-		runErr = d.shared.note(bound, runErr)
-	}
+	runErr = d.noteStatementStop(bound, result.Producer, tracker, runErr)
 	return result.Producer, joinSettle(runErr, d.settle(ctx, child, result.Producer, result.OwnerInvoked || marker.OwnerStartRecorded, result.HostStopCode))
+}
+
+// InvokeNative screens the error before we report it. A typed stop can
+// follow partial work, even when the producer was never refused.
+func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation, result toolcontract.ProducerResult, stderr *trackingWriter, cause error) error {
+	reject := toolrejection.AsToolReject(cause)
+	if reject == nil || result.Status == 0 || result.StopCode.IsZero() || reject.Code != result.StopCode {
+		return cause
+	}
+	if !stderr.wrote {
+		d.writeStatementRefusal(commandprogram.Streams{Error: stderr.w}, bound.Command(), cause)
+	}
+	return d.shared.note(bound, cause)
 }
 
 // runProducer opens the evaluator's descriptor scope only after reached-owner
 // admission and accepted-draft preparation. Capture then owns the actual streams.
-func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
+func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, stderr *trackingWriter, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
 	if err := d.publication.publishAccepted(ctx, request.Invocation); err != nil {
 		result := ownerFailure(err)
 		// Preparation has its own child receipt; this producer never ran.
@@ -212,6 +219,10 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 			d.run.finishOpTracker(ctx, tracker, outputStreamClass{}, false, outputStreamClass{}, false)
 			return ownerFailure(err), err
 		}
+		// Keep the redirected descriptor for diagnostics after child capture closes.
+		if stderr != nil {
+			stderr.w = nonNilWriter(streams.Error)
+		}
 	}
 	outClass := classifyOutputStream(streams.Output)
 	errClass := classifyOutputStream(streams.Error)
@@ -228,6 +239,9 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	}()
 	streams, finishProvenance := d.run.wrapProducerStreams(ctx, tracker, outClass, errClass, streams)
 	defer finishProvenance()
+	if stderr != nil {
+		streams.Error = markingWriter{w: nonNilWriter(streams.Error), tracker: stderr}
+	}
 	return body(ctx, streams)
 }
 
