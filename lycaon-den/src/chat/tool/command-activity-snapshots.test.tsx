@@ -370,3 +370,26 @@ it("prevents out-of-order downgrade when older settled or active responses resol
  expect(get).toHaveBeenCalledTimes(3);
  remounted.unmount();
 });
+
+it("keeps a fetched completion across delayed progress and remount", async () => {
+ const active = saved("running", false);
+ const completed = { ...saved("completed", true), id: active.id, activity_revision: 18 };
+ const entry = row(active, "parked");
+ const get = vi.fn().mockResolvedValue({ program: completed, activities: completed.activities, executions: [], nodes: [] });
+ vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));
+ const mount = () => render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [entry], () => "session");
+  return <span>{snapshot(entry.part)?.state}</span>;
+ });
+ const first = mount();
+ await waitFor(() => expect(first.container.textContent).toBe("completed"));
+ for (const revision of [16, 18]) {
+  observeCommandActivity({ session_id: "session", tool_call_id: "parked", tool_name: "command", activity_id: "lease", kind: "running_tool", status: "running", role: "coordinator", seq: revision, epoch: "epoch-1", started_at: "2026-11-13T05:09:44Z", progress: { phase: "executing", files_searched: 0, files_skipped: 0, matches: 0, command_program: { ...active, activity_revision: revision } } });
+  expect(first.container.textContent).toBe("completed");
+ }
+ first.unmount();
+ const again = mount();
+ expect(again.container.textContent).toBe("completed");
+ expect(get).toHaveBeenCalledTimes(1);
+ again.unmount();
+});
