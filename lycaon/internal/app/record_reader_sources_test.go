@@ -846,7 +846,7 @@ func TestAppReviewSourceRunsRequiresSummary(t *testing.T) {
 	// returns zero rows (never a placeholder row).
 	manifest := workflowdef.Manifest{
 		ID:      "wf-review",
-		Version: "1",
+		Version: "1.0.0",
 		Phases:  []string{"implement", "review"},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{ID: "implement", Next: "review"},
