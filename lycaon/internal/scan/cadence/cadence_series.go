@@ -102,14 +102,17 @@ func clearSeriesDemand(row *scanbase.SeriesRow) {
 	releaseClaim(row)
 }
 
-// requestFullLocked makes the series owe passID its full scan and folds in pending paths.
+// requestFullLocked makes the series owe passID its full scan without
+// overwriting an older waiting pass.
 func (p seriesPlanner) requestFullLocked(ctx context.Context, row *scanbase.SeriesRow, passID string, trigger api.ScanTrigger) error {
 	if row == nil {
 		return nil
 	}
 	now := nowUTC(p.c)
 	row.ClearUnavailable()
-	row.DesiredPassID = passID
+	if row.DesiredPassID == "" {
+		row.DesiredPassID = passID
+	}
 	row.DesiredPaths = nil
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, trigger)
 	p.arm(row, now, 0)

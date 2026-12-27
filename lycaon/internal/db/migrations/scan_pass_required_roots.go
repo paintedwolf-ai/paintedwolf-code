@@ -23,10 +23,11 @@ func ScanPassRequiredRoots() Part {
 
 // passRoot is the frozen root of a pass in this revision's encoding.
 type passRoot struct {
-	RootID        string `json:"root_id"`
-	Incarnation   string `json:"incarnation"`
-	ProjectID     string `json:"project_id"`
-	CanonicalPath string `json:"canonical_path"`
+	RootID        string          `json:"root_id"`
+	Incarnation   string          `json:"incarnation"`
+	ProjectID     string          `json:"project_id"`
+	CanonicalPath string          `json:"canonical_path"`
+	Scanners      json.RawMessage `json:"scanners"`
 }
 
 // migrateScanPassRequiredRoots gives a recorded pass the one project folder at
@@ -54,7 +55,7 @@ func migrateScanPassRequiredRoots(ctx context.Context, tx *sql.Tx) error {
 
 func passesOfOneRoot(ctx context.Context, tx *sql.Tx) (map[string]passRoot, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT p.id, r.id, r.project_id, r.path
+		SELECT p.id, p.scanners_json, r.id, r.project_id, r.path
 		FROM security_full_passes p
 		JOIN project_roots r ON r.path = p.canonical_path AND r.kind != 'outside'
 		WHERE julianday(r.added_at) <= julianday(p.requested_at)
@@ -68,10 +69,15 @@ func passesOfOneRoot(ctx context.Context, tx *sql.Tx) (map[string]passRoot, erro
 	defer func() { _ = rows.Close() }()
 	out := map[string]passRoot{}
 	for rows.Next() {
-		var id string
+		var id, scannersJSON string
 		var root passRoot
-		if err := rows.Scan(&id, &root.RootID, &root.ProjectID, &root.CanonicalPath); err != nil {
+		if err := rows.Scan(&id, &scannersJSON, &root.RootID, &root.ProjectID, &root.CanonicalPath); err != nil {
 			return nil, err
+		}
+		if json.Valid([]byte(scannersJSON)) {
+			root.Scanners = json.RawMessage(scannersJSON)
+		} else {
+			root.Scanners = json.RawMessage("[]")
 		}
 		life := sha256.Sum256([]byte(root.RootID + "\x00" + root.CanonicalPath))
 		root.Incarnation = hex.EncodeToString(life[:8])

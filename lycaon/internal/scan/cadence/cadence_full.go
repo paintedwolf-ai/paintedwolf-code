@@ -70,15 +70,6 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 }
 
 func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []string, bind scanbase.FullScanContext) ([]scanbase.RequiredRoot, error) {
-	if len(bind.RequiredRoots) > 0 {
-		roots := append([]scanbase.RequiredRoot(nil), bind.RequiredRoots...)
-		for i := range roots {
-			if roots[i].ProjectID == "" {
-				roots[i].ProjectID = bind.ProjectID
-			}
-		}
-		return scanbase.ValidateRequiredRoots(roots)
-	}
 	if len(allPaths) > 1 {
 		if f.c.RootIdentity == nil {
 			return nil, fmt.Errorf("multi-root pass requires root identity resolution")
@@ -126,25 +117,43 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 	if err != nil {
 		return "", err
 	}
-	members, err := f.members(ctx, canonical, series, scannerIDs)
+	members, primaryCovered, err := f.members(ctx, canonical, series, scannerIDs, bind.Categories)
 	if err != nil {
 		return "", err
 	}
 	additional := make([]rootMembers, 0, len(allPaths)-1)
 	for _, path := range allPaths[1:] {
-		extra := rootMembers{}
+		extra := rootMembers{path: path}
 		if extra.series, err = seriesPlanner(f).syncLocked(ctx, path); err != nil {
 			return "", err
 		}
-		if extra.scanners, err = f.members(ctx, path, extra.series, scannerIDs); err != nil {
+		if extra.scanners, extra.covered, err = f.members(ctx, path, extra.series, scannerIDs, bind.Categories); err != nil {
 			return "", err
 		}
-		for i := range validatedRoots {
-			if validatedRoots[i].CanonicalPath == path && !slices.Equal(extra.scanners, members) {
-				validatedRoots[i].Scanners = extra.scanners
+		additional = append(additional, extra)
+	}
+	if len(scannerIDs) == 0 && len(bind.Categories) > 0 {
+		anyCovered := map[api.ScanCategory]bool{}
+		for _, c := range primaryCovered {
+			anyCovered[c] = true
+		}
+		for _, extra := range additional {
+			for _, c := range extra.covered {
+				anyCovered[c] = true
 			}
 		}
-		additional = append(additional, extra)
+		if len(anyCovered) == 0 {
+			return "", fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, bind.Categories)
+		}
+		setRootCoverage(validatedRoots, canonical, members, primaryCovered, anyCovered)
+		for _, extra := range additional {
+			setRootCoverage(validatedRoots, extra.path, extra.scanners, extra.covered, anyCovered)
+		}
+	} else {
+		setRootScanners(validatedRoots, canonical, members)
+		for _, extra := range additional {
+			setRootScanners(validatedRoots, extra.path, extra.scanners)
+		}
 	}
 	wanted := scanbase.PassTargets(canonical, members, validatedRoots)
 	passes, err := f.c.fullPasses.FullPassesForPath(ctx, canonical)
@@ -161,7 +170,9 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 		}
 		if rErr == nil && scanbase.RequiredRootsEqual(openRoots, validatedRoots) {
 			if !passStarting(*open, series) && len(allPaths) == 1 {
-				widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, unionSorted(open.ScannerIDs(), members))
+				widenedScanners := unionSorted(open.ScannerIDs(), members)
+				widenedRoots := widenRequiredRoots(openRoots, widenedScanners)
+				widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, widenedScanners, widenedRoots)
 				if err != nil {
 					return "", err
 				}
@@ -169,7 +180,7 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 					return open.ID, f.oweLocked(ctx, series, members, open.ID, trigger)
 				}
 			}
-			if open.Covers(wanted) {
+			if scanbase.PassServesRequest(openRoots, validatedRoots) && open.Covers(wanted) {
 				return open.ID, nil
 			}
 		}
@@ -203,12 +214,62 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 }
 
 type rootMembers struct {
+	path     string
 	series   []scanbase.SeriesRow
 	scanners []string
+	covered  []api.ScanCategory
 }
 
-// members validates named scanners or selects all runnable scanners when unnamed.
-func (f fullPassAdmission) members(ctx context.Context, canonical string, series []scanbase.SeriesRow, scannerIDs []string) ([]string, error) {
+func setRootCoverage(roots []scanbase.RequiredRoot, path string, scanners []string, covered []api.ScanCategory, anyCovered map[api.ScanCategory]bool) {
+	coveredSet := make(map[api.ScanCategory]bool, len(covered))
+	for _, c := range covered {
+		coveredSet[c] = true
+	}
+	var missing []api.ScanCategory
+	for c := range anyCovered {
+		if !coveredSet[c] {
+			missing = append(missing, c)
+		}
+	}
+	slices.Sort(missing)
+	for i := range roots {
+		if roots[i].CanonicalPath != path {
+			continue
+		}
+		roots[i].MissingCategories = missing
+		roots[i].Scanners = rootScannerList(scanners)
+	}
+}
+
+func setRootScanners(roots []scanbase.RequiredRoot, path string, scanners []string) {
+	for i := range roots {
+		if roots[i].CanonicalPath != path {
+			continue
+		}
+		roots[i].Scanners = rootScannerList(scanners)
+	}
+}
+
+func rootScannerList(scanners []string) []string {
+	out := scanbase.UniqueSortedStrings(scanners)
+	if out == nil {
+		return []string{}
+	}
+	return out
+}
+
+func widenRequiredRoots(openRoots []scanbase.RequiredRoot, widenedScanners []string) []scanbase.RequiredRoot {
+	if len(openRoots) == 0 {
+		return nil
+	}
+	out := slices.Clone(openRoots)
+	out[0].Scanners = rootScannerList(unionSorted(out[0].Scanners, widenedScanners))
+	return out
+}
+
+// members validates named scanners, selects a folder's runnable scanners for
+// categories, or selects all runnable scanners when unnamed.
+func (f fullPassAdmission) members(ctx context.Context, canonical string, series []scanbase.SeriesRow, scannerIDs []string, categories []api.ScanCategory) ([]string, []api.ScanCategory, error) {
 	bySeries := make(map[string]scanbase.SeriesRow, len(series))
 	for _, row := range series {
 		bySeries[row.ScannerID] = row
@@ -218,13 +279,47 @@ func (f fullPassAdmission) members(ctx context.Context, canonical string, series
 		for _, id := range named {
 			row, selected := bySeries[id]
 			if !selected {
-				return nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: "not selected for this project"}
+				return nil, nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: "not selected for this project"}
 			}
 			if _, err := f.resolveExecution(ctx, canonical, row); err != nil {
-				return nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: err.Error()}
+				return nil, nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: err.Error()}
 			}
 		}
-		return named, nil
+		return named, nil, nil
+	}
+	if len(categories) > 0 {
+		if len(series) == 0 {
+			return nil, nil, scanbase.ErrSelectionUnread
+		}
+		want := make(map[api.ScanCategory]bool, len(categories))
+		for _, c := range categories {
+			want[c] = true
+		}
+		members := make([]string, 0, len(series))
+		coveredSet := make(map[api.ScanCategory]bool, len(categories))
+		for _, row := range series {
+			var matched []api.ScanCategory
+			for _, c := range row.Categories {
+				if want[c] {
+					matched = append(matched, c)
+				}
+			}
+			if len(matched) == 0 {
+				continue
+			}
+			if _, err := f.resolveExecution(ctx, canonical, row); err == nil {
+				members = append(members, row.ScannerID)
+				for _, c := range matched {
+					coveredSet[c] = true
+				}
+			}
+		}
+		covered := make([]api.ScanCategory, 0, len(coveredSet))
+		for c := range coveredSet {
+			covered = append(covered, c)
+		}
+		slices.Sort(covered)
+		return scanbase.UniqueSortedStrings(members), covered, nil
 	}
 	members := make([]string, 0, len(series))
 	for _, row := range series {
@@ -233,9 +328,9 @@ func (f fullPassAdmission) members(ctx context.Context, canonical string, series
 		}
 	}
 	if len(members) == 0 {
-		return nil, scanbase.ErrNoScannerAvailable
+		return nil, nil, scanbase.ErrNoScannerAvailable
 	}
-	return scanbase.UniqueSortedStrings(members), nil
+	return scanbase.UniqueSortedStrings(members), nil, nil
 }
 
 func (f fullPassAdmission) oweLocked(ctx context.Context, series []scanbase.SeriesRow, members []string, passID string, trigger api.ScanTrigger) error {
