@@ -176,7 +176,7 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		switch {
 		case prepErr == nil:
 			loadedPrep = &workerrecords.Preparation{
-				SourceResultID:    prep.SourceResultID,
+				SourceResultID:    db.StringFromNull(prep.SourceResultID),
 				PreparationRef:    prep.PreparationRef,
 				BindingGeneration: prep.BindingGeneration,
 			}
