@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -27,16 +28,16 @@ func countChildrenByParent(t *testing.T, wfStore *runstate.Repository, sessionID
 
 type barrierStartChild struct {
 	runstate.StartsRepository
-	once    sync.Once
+	held    atomic.Bool
 	entered chan struct{}
 	release chan struct{}
 }
 
 func (b *barrierStartChild) StartChild(ctx context.Context, parent, child *api.WorkflowRun, mutation runstate.ChildStartMutation) error {
-	b.once.Do(func() {
+	if b.held.CompareAndSwap(false, true) {
 		close(b.entered)
 		<-b.release
-	})
+	}
 	return b.StartsRepository.StartChild(ctx, parent, child, mutation)
 }
 
