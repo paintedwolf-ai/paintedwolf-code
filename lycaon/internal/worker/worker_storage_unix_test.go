@@ -912,7 +912,7 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 						case "oversized":
 							f, openErr := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
 							testutil.FailErr(t, "open huge", openErr)
-							_, writeErr := f.Write([]byte("more"))
+							_, writeErr := f.WriteString("more")
 							testutil.FailErr(t, "append huge", writeErr)
 							testutil.FailErr(t, "close huge", f.Close())
 						}

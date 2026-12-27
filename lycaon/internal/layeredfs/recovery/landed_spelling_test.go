@@ -85,41 +85,48 @@ func TestParentThatChangedOnlyTheCaseIsLanded(t *testing.T) {
 }
 
 func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
-	setup := func(t *testing.T, seed func(project string), parentWork, childWork func(*layeredfs.Core) error) (*recoveryFixture, string, *checkpoint.Promoter) {
-		t.Helper()
-		fx := newRecoveryFixture(t)
-		project := t.TempDir()
-		seed(project)
-		root := layeredfs.RootSpec{ID: "primary", Label: "primary", TrunkPath: project, IsPrimary: true}
-		publish := func(id string, parents []string, work func(*layeredfs.Core) error) {
-			core, err := layeredfs.New(layeredfs.Config{ViewID: id, BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{root}})
-			testutil.FailErr(t, "new core "+id, err)
-			defer func() { _ = core.ReleaseView() }()
-			testutil.FailErr(t, "work "+id, work(core))
-			publisher, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
-				Core: core, Store: fx.cpStore, WorkerID: "worker-" + id, TaskID: "task", ProjectID: "project", SourceGeneration: "gen",
-				SelectedRoots: []layeredfs.RootSpec{root}, ParentCheckpoints: parents,
-			})
-			testutil.FailErr(t, "publisher "+id, err)
-			_, err = publisher.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: id})
-			testutil.FailErr(t, "publish "+id, err)
-		}
-		publish("parent", nil, parentWork)
-		publish("child", []string{"parent"}, childWork)
-		promoter, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{Store: fx.cpStore, TargetRoots: map[string]string{"primary": project}, PrimaryRoot: "primary"})
-		testutil.FailErr(t, "promoter", err)
-		return fx, project, promoter
-	}
+	runStackedAncestorEvidenceErrorCases(t)
+	runStackedAncestorEvidenceStateCases(t)
+	runStackedAncestorEvidenceLinkAndDetachCases(t)
+}
 
-	recordReceipt := func(t *testing.T, fx *recoveryFixture) {
-		t.Helper()
-		testutil.FailErr(t, "record receipt", fx.coord.RecordCheckpointLanded(recovery.LandingReceipt{
-			CheckpointID: "parent", TransactionID: "tx-parent", WorkerID: "worker-parent", ProjectID: "project",
-		}))
+func setupStackedAncestorEvidenceFixture(t *testing.T, seed func(project string), parentWork, childWork func(*layeredfs.Core) error) (*recoveryFixture, string, *checkpoint.Promoter) {
+	t.Helper()
+	fx := newRecoveryFixture(t)
+	project := t.TempDir()
+	seed(project)
+	root := layeredfs.RootSpec{ID: "primary", Label: "primary", TrunkPath: project, IsPrimary: true}
+	publish := func(id string, parents []string, work func(*layeredfs.Core) error) {
+		core, err := layeredfs.New(layeredfs.Config{ViewID: id, BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{root}})
+		testutil.FailErr(t, "new core "+id, err)
+		defer func() { _ = core.ReleaseView() }()
+		testutil.FailErr(t, "work "+id, work(core))
+		publisher, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+			Core: core, Store: fx.cpStore, WorkerID: "worker-" + id, TaskID: "task", ProjectID: "project", SourceGeneration: "gen",
+			SelectedRoots: []layeredfs.RootSpec{root}, ParentCheckpoints: parents,
+		})
+		testutil.FailErr(t, "publisher "+id, err)
+		_, err = publisher.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: id})
+		testutil.FailErr(t, "publish "+id, err)
 	}
+	publish("parent", nil, parentWork)
+	publish("child", []string{"parent"}, childWork)
+	promoter, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{Store: fx.cpStore, TargetRoots: map[string]string{"primary": project}, PrimaryRoot: "primary"})
+	testutil.FailErr(t, "promoter", err)
+	return fx, project, promoter
+}
 
+func recordParentLandingReceipt(t *testing.T, fx *recoveryFixture) {
+	t.Helper()
+	testutil.FailErr(t, "record receipt", fx.coord.RecordCheckpointLanded(recovery.LandingReceipt{
+		CheckpointID: "parent", TransactionID: "tx-parent", WorkerID: "worker-parent", ProjectID: "project",
+	}))
+}
+
+func runStackedAncestorEvidenceErrorCases(t *testing.T) {
+	t.Helper()
 	t.Run("unreadable_receipt_errors", func(t *testing.T) {
-		fx, project, promoter := setup(t,
+		fx, project, promoter := setupStackedAncestorEvidenceFixture(t,
 			func(project string) {
 				testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(project, "a.txt"), []byte("base\n"), 0o644))
 			},
@@ -142,7 +149,7 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 	})
 
 	t.Run("unreadable_promotion_record_errors", func(t *testing.T) {
-		fx, project, promoter := setup(t,
+		fx, project, promoter := setupStackedAncestorEvidenceFixture(t,
 			func(project string) {
 				testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(project, "a.txt"), []byte("base\n"), 0o644))
 			},
@@ -169,7 +176,7 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 	t.Run("unreadable_file_and_folder_and_deletion_folder_error_naming_path", func(t *testing.T) {
 		for _, tc := range []string{"file", "folder_above", "deletion_folder"} {
 			t.Run(tc, func(t *testing.T) {
-				fx, project, promoter := setup(t,
+				fx, project, promoter := setupStackedAncestorEvidenceFixture(t,
 					func(project string) {
 						testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(project, "sub"), 0o755))
 						testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(project, "sub", "a.txt"), []byte("base\n"), 0o644))
@@ -186,7 +193,7 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 						return err
 					},
 				)
-				recordReceipt(t, fx)
+				recordParentLandingReceipt(t, fx)
 				if tc == "file" {
 					testutil.FailErr(t, "write parent", os.WriteFile(filepath.Join(project, "sub", "a.txt"), []byte("parent\n"), 0o644))
 					testutil.FailErr(t, "chmod file 000", os.Chmod(filepath.Join(project, "sub", "a.txt"), 0o000))
@@ -207,10 +214,13 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 			})
 		}
 	})
+}
 
+func runStackedAncestorEvidenceStateCases(t *testing.T) {
+	t.Helper()
 	t.Run("target_states_content_deleted_edited_perms_link_link_above", func(t *testing.T) {
 		// Edited since / deleted since -> stays landed; back at base by content -> folded back in.
-		fx, project, promoter := setup(t,
+		fx, project, promoter := setupStackedAncestorEvidenceFixture(t,
 			func(project string) {
 				testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(project, "a.txt"), []byte("base\n"), 0o644))
 			},
@@ -223,7 +233,7 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 				return err
 			},
 		)
-		recordReceipt(t, fx)
+		recordParentLandingReceipt(t, fx)
 		check := func(label string, wantLanded []string) {
 			t.Helper()
 			plan, err := fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
@@ -249,7 +259,7 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 	})
 
 	t.Run("back_at_base_by_permissions_only", func(t *testing.T) {
-		fx, project, promoter := setup(t,
+		fx, project, promoter := setupStackedAncestorEvidenceFixture(t,
 			func(project string) {
 				testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(project, "a.txt"), []byte("same\n"), 0o644))
 			},
@@ -263,7 +273,7 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 				return err
 			},
 		)
-		recordReceipt(t, fx)
+		recordParentLandingReceipt(t, fx)
 		testutil.FailErr(t, "apply perm", os.Chmod(filepath.Join(project, "a.txt"), 0o755))
 		plan, err := fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
 			ChildCheckpointID: "child", TargetRoots: map[string]string{"primary": project}, Promoter: promoter,
@@ -283,7 +293,7 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 	})
 
 	t.Run("back_at_base_by_link_text", func(t *testing.T) {
-		fx, project, promoter := setup(t,
+		fx, project, promoter := setupStackedAncestorEvidenceFixture(t,
 			func(project string) {
 				testutil.FailErr(t, "seed link", os.Symlink("old-target", filepath.Join(project, "l")))
 			},
@@ -299,7 +309,7 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 				return err
 			},
 		)
-		recordReceipt(t, fx)
+		recordParentLandingReceipt(t, fx)
 		testutil.FailErr(t, "rm link", os.Remove(filepath.Join(project, "l")))
 		testutil.FailErr(t, "new link", os.Symlink("new-target", filepath.Join(project, "l")))
 		plan, err := fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
@@ -319,11 +329,14 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 			t.Fatalf("reverted link landed = %v, want empty", plan.LandedAncestors)
 		}
 	})
+}
 
+func runStackedAncestorEvidenceLinkAndDetachCases(t *testing.T) {
+	t.Helper()
 	t.Run("link_above_entry_never_followed", func(t *testing.T) {
 		outside := t.TempDir()
 		testutil.FailErr(t, "seed outside", os.WriteFile(filepath.Join(outside, "a.txt"), []byte("base\n"), 0o644))
-		fx, project, promoter := setup(t,
+		fx, project, promoter := setupStackedAncestorEvidenceFixture(t,
 			func(project string) {
 				testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(project, "sub"), 0o755))
 				testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(project, "sub", "a.txt"), []byte("base\n"), 0o644))
@@ -337,7 +350,7 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 				return err
 			},
 		)
-		recordReceipt(t, fx)
+		recordParentLandingReceipt(t, fx)
 		// Replace sub with a symlink pointing to outside/ where a.txt has "base\n": must NOT follow link!
 		testutil.FailErr(t, "rm sub", os.RemoveAll(filepath.Join(project, "sub")))
 		testutil.FailErr(t, "link sub", os.Symlink(outside, filepath.Join(project, "sub")))
@@ -380,7 +393,7 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 			_, err := c.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "b.txt"}, []byte("child\n"), 0o644)
 			return err
 		})
-		recordReceipt(t, fx)
+		recordParentLandingReceipt(t, fx)
 		// Only primary is still attached; extra is detached.
 		promoter, err := checkpoint.NewPromoter(checkpoint.PromoterConfig{Store: fx.cpStore, TargetRoots: map[string]string{"primary": primaryDir}, PrimaryRoot: "primary"})
 		testutil.FailErr(t, "promoter", err)
