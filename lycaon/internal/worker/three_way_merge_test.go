@@ -148,7 +148,7 @@ func TestAssessPromotePaths3WayDetectsDeletedBranchFile(t *testing.T) {
 	testutil.FailErr(t, "write primary", os.WriteFile(filepath.Join(primary, "main.go"), []byte(baseBody), 0o644))
 
 	baseline := map[string]testbaseline.File{
-		"main.go": {MtimeNano: 1, Content: baseBody},
+		"main.go": {MtimeNano: 1, Mode: 0o644, Content: baseBody},
 	}
 	raw := testbaseline.FromFiles(t, "root", baseline)
 	testutil.FailErr(t, "write metadata", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot), workspace.JobMeta{

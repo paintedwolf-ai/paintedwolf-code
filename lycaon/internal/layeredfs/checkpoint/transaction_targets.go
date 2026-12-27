@@ -180,8 +180,10 @@ func (txn *Transaction) captureScope(path layeredfs.QualifiedPath, images map[la
 
 // addTargets records undo for every path these changes touch, durably before any of them happens.
 func (txn *Transaction) addTargets(changes []PlannedChange, names *targetNames) error {
-	if err := txn.reach(StepRecordingTargets, ""); err != nil {
-		return err
+	if txn.cfg.BeforeRecord != nil {
+		if err := txn.cfg.BeforeRecord(); err != nil {
+			return err
+		}
 	}
 	txn.keepOriginals = true
 	defer func() { txn.keepOriginals = false }()

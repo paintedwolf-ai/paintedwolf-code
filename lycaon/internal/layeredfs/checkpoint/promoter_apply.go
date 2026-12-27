@@ -124,7 +124,7 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 		return nil, err
 	}
 	verify := func() error {
-		return verifyRecordedPreview(txn.journal.Targets, pr, req.Preview)
+		return verifyRecordedPreview(txn.journal.Targets, txn.respelled, pr, req.Preview)
 	}
 	if err := txn.mutateTargets(ctx, changes, verify, req.FaultInjector); err != nil {
 		return nil, err
@@ -156,8 +156,11 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	return &rec, nil
 }
 
-func verifyRecordedPreview(targets []targetUndo, pr *Promoter, preview *PromotionPreview) error {
+func verifyRecordedPreview(targets []targetUndo, respelled map[layeredfs.QualifiedPath]bool, pr *Promoter, preview *PromotionPreview) error {
 	for _, target := range targets {
+		if respelled[target.Path] {
+			continue
+		}
 		if obs, ok := preview.TargetObservations[pathKey(target.Path)]; ok && !obs.ExactName {
 			if !sameTargetImageAndObservation(target.Before, obs) {
 				return fmt.Errorf("%w: path %s:%s changed before apply", ErrStalePreviewTargetChanged, obs.Path.RootID, obs.Path.Rel)
