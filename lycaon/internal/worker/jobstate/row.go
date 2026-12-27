@@ -3,6 +3,7 @@ package jobstate
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -141,7 +142,10 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 			return fmt.Errorf("worker prerequisite %s: %w", row.ID, err)
 		}
 		upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status), MergeStatus: mergeStatus}
-		if upstream.Scope, err = storedScope(row.ScopeJson); err != nil {
+		scope, scopeErr := storedScope(row.ScopeJson)
+		upstream.Scope = scope
+		_, _, reviewErr := workerrecords.DecodeReviewSubject(row.CurrentJobID, row.ReviewSubjectJson)
+		if err := errors.Join(scopeErr, reviewErr); err != nil {
 			reason := fmt.Errorf("worker prerequisite %s: %w", row.ID, err)
 			if claiming {
 				return reason

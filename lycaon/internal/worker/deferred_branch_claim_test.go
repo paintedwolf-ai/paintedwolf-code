@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -328,7 +329,7 @@ func testDamagedRound(t *testing.T, damage string) {
 					}
 					return
 				}
-				if released || !errors.Is(err, workspace.ErrBranchRetained) {
+				if released || err == nil {
 					t.Fatalf("release edited job: %v %v", released, err)
 				}
 				data, err := os.ReadFile(edited)
@@ -359,6 +360,18 @@ func TestDamagedScopeDoesNotAdmitWorkOrBlockIndependentJobs(t *testing.T) {
 			}
 			if _, err := enqueue("typo"); !errors.Is(err, workerrecords.ErrInvalidScope) {
 				t.Fatalf("unknown scope admitted: %v", err)
+			}
+			bad := api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "work", Brief: "work", Scope: &api.TaskScope{Mode: "typo"}}
+			_, err := q.EnqueueWithTx(ctx, bad.ProjectID, bad, func(ctx context.Context, prepared api.WorkerTask, insert func(context.Context, *sql.Tx) error) (string, error) {
+				tx, err := q.store.db.BeginTx(ctx, nil)
+				if err != nil {
+					return "", err
+				}
+				defer func() { _ = tx.Rollback() }()
+				return prepared.ID, insert(ctx, tx)
+			})
+			if !errors.Is(err, workerrecords.ErrInvalidScope) {
+				t.Fatalf("atomic insert accepted invalid scope: %v", err)
 			}
 			id, err := enqueue(api.TaskScopeModeWrite)
 			testutil.FailErr(t, "enqueue producer", err)

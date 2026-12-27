@@ -337,3 +337,45 @@ func TestDamagedReviewLeavesOtherWorkersRunnable(t *testing.T) {
 		})
 	}
 }
+
+func TestClaimRequiresReadablePrerequisiteAssignment(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	ctx, q := t.Context(), f.queue
+	insert := func(id, child string) {
+		t.Helper()
+		testutil.FailErr(t, "insert "+id, q.store.InsertTask(ctx, api.WorkerTask{ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: child, AgentType: "repo-researcher", Status: api.WorkerStatusPending, ExecutionTarget: api.ExecutionTargetLocal, Prompt: "read", Brief: "read", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}))
+	}
+	insert("producer", "child")
+	_, err := f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "review"}, f.workerID, workerrecords.RoundSpec{JobID: "producer", ExecutionTarget: "local", ReviewSubject: []byte(`{"result_id":"result","checkpoint_id":"cp"}`)})
+	testutil.FailErr(t, "admit producer", err)
+	_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',result_json='{"status":"complete"}' WHERE id='producer'`)
+	testutil.FailErr(t, "complete producer", err)
+	insert("dependent", "")
+	_, err = f.db.ExecContext(ctx, `INSERT INTO worker_prerequisites(worker_job_id,prerequisite_id) VALUES('dependent','producer')`)
+	testutil.FailErr(t, "bind dependent", err)
+	req := ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}
+	verify := func(ready bool) {
+		t.Helper()
+		producer, found, err := q.store.readTask(ctx, "producer")
+		if err != nil || !found || api.WorkerOutputReady(producer) != ready {
+			t.Fatalf("producer: %+v %v", producer, err)
+		}
+		dependent, found, err := q.store.readTask(ctx, "dependent")
+		if err != nil || !found || dependent.Status != api.WorkerStatusPending || len(dependent.Dependencies) != 1 || dependent.Dependencies[0].State != api.WorkerOutputState(producer) || (dependent.Failure == nil) != ready {
+			t.Fatalf("dependent: %+v %v", dependent, err)
+		}
+	}
+	verify(true)
+	_, err = f.db.ExecContext(ctx, `UPDATE worker_rounds SET review_subject_json='{}' WHERE job_id='producer'`)
+	testutil.FailErr(t, "damage producer review", err)
+	if job, err := q.ClaimNext(ctx, req); job != nil || !errors.Is(err, workerrecords.ErrReviewSubjectUnreadable) {
+		t.Fatalf("damaged assignment admitted: %+v %v", job, err)
+	}
+	verify(false)
+	insert("independent", "")
+	job, err := q.ClaimNext(ctx, req)
+	if err != nil || job == nil || job.ID != "independent" {
+		t.Fatalf("healthy job skipped: %+v %v", job, err)
+	}
+	verify(false)
+}

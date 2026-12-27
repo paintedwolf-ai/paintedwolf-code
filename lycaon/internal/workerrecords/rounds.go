@@ -404,7 +404,7 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 	if start.JobID == "" || start.Instruction == "" || !knownExecutionTarget(start.ExecutionTarget) {
 		return RoundStartReceipt{}, ErrInvalidRound
 	}
-	if (start.AgentType == "") != (start.ScopeMode == "") || (start.ScopeMode != "" && start.ScopeMode != ScopeRead && start.ScopeMode != ScopeWrite) {
+	if (start.AgentType == "") != (start.ScopeMode == "") || (start.ScopeMode != "" && !api.TaskScopeMode(start.ScopeMode).Valid()) {
 		return RoundStartReceipt{}, ErrInvalidProfile
 	}
 	return run(ctx, s, actor, op, "start_round", []any{workerID, start}, func(q *db.Queries, tx *sql.Tx) (RoundStartReceipt, error) {
