@@ -34,7 +34,7 @@ func (e *Engine) LookupPath(_ context.Context, qpath layeredfs.QualifiedPath) (I
 		return InventoryEntry{}, err
 	}
 	if e.core != nil {
-		attr, err := e.core.Lstat(nq)
+		attr, err := e.core.LstatAttrs(nq)
 		if e.tracker != nil {
 			e.tracker.ObserveLookupResult(nq, attr, err)
 		}
@@ -111,7 +111,7 @@ var mountedEvidenceReadLimit int64 = 64 << 20
 
 func (e *Engine) readMountedOrCore(nq layeredfs.QualifiedPath) ([]byte, layeredfs.LayerSource, fs.FileMode, int64, uint64, uint64, error) {
 	if e.core != nil {
-		attr, sErr := e.core.Lstat(nq)
+		attr, sErr := e.core.LstatAttrs(nq)
 		if sErr != nil {
 			if errors.Is(sErr, fs.ErrNotExist) {
 				return nil, layeredfs.LayerTrunk, 0, 0, 0, 0, sErr

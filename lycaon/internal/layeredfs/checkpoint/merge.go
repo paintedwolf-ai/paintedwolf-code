@@ -43,6 +43,7 @@ type ConflictResolution struct {
 
 // PromotionConflict records recoverable conflict evidence and supported resolutions.
 type PromotionConflict struct {
+	MetadataConflict     bool                      `json:"-"`
 	Path                 layeredfs.QualifiedPath   `json:"path"`
 	Kind                 ConflictKind              `json:"kind"`
 	Message              string                    `json:"message"`

@@ -9,9 +9,9 @@ import (
 
 // landingMetadata takes the project's values where the worker made no edit.
 // A worker resolution decides only the fields that both changed differently.
-func landingMetadata(entry ManifestEntry, base layeredfs.BaseCapture, cur TargetObservation) (layeredfs.ChangeFinalAttr, bool) {
+func landingMetadata(entry ManifestEntry, base layeredfs.BaseCapture, cur TargetObservation, choice ResolutionChoice) (layeredfs.ChangeFinalAttr, bool) {
 	final := entry.Final
-	if entry.Deleted || (entry.Kind != layeredfs.EntryRegular && entry.Kind != layeredfs.EntryDirectory) || cur.Kind == layeredfs.EntryAbsent || cur.Kind == layeredfs.EntrySymlink {
+	if entry.Deleted || (entry.Kind != layeredfs.EntryRegular && entry.Kind != layeredfs.EntryDirectory) || base.Kind != entry.Kind || cur.Kind != entry.Kind {
 		return final, false
 	}
 	conflict := false
@@ -20,6 +20,9 @@ func landingMetadata(entry ManifestEntry, base layeredfs.BaseCapture, cur Target
 		final.Mode = final.Mode&^0777 | cur.Mode.Perm()
 	case cur.Mode.Perm() != base.Mode.Perm() && cur.Mode.Perm() != final.Mode.Perm():
 		conflict = true
+		if choice == ResolutionManualBytes {
+			final.Mode = cur.Mode
+		}
 	}
 	attrs := make(map[string][]byte, len(cur.Xattrs))
 	maps.Copy(attrs, cur.Xattrs)
@@ -27,6 +30,9 @@ func landingMetadata(entry ManifestEntry, base layeredfs.BaseCapture, cur Target
 		if _, ok := final.Xattrs[name]; !ok {
 			if _, present := cur.Xattrs[name]; present && !sameAttribute(base.Xattrs, cur.Xattrs, name) {
 				conflict = true
+				if choice == ResolutionManualBytes {
+					continue
+				}
 			}
 			delete(attrs, name)
 		}
@@ -37,6 +43,9 @@ func landingMetadata(entry ManifestEntry, base layeredfs.BaseCapture, cur Target
 		}
 		if !sameAttribute(base.Xattrs, cur.Xattrs, name) && !sameAttribute(final.Xattrs, cur.Xattrs, name) {
 			conflict = true
+			if choice == ResolutionManualBytes {
+				continue
+			}
 		}
 		attrs[name] = value
 	}

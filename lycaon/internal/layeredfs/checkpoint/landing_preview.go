@@ -103,7 +103,7 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	}
 
 	raw := entry
-	final, overlap := landingMetadata(entry, origin.Base, cur)
+	final, overlap := landingMetadata(entry, origin.Base, cur, resolution.Choice)
 	entry.Final = final
 	var change PlannedChange
 	var conflict *PromotionConflict
@@ -128,6 +128,9 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 		} else if overlap {
 			conflict = newConflict(raw, cur, ConflictContentOverlap, overlapMessage)
 		}
+	}
+	if conflict != nil && overlap {
+		conflict.MetadataConflict = true
 	}
 	removes := respelled || removesTree(change.Action)
 	if conflict != nil {
