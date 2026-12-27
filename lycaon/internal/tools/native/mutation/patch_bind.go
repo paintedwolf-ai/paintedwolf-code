@@ -1,15 +1,10 @@
 package mutation
 
 import (
-	"context"
-	"errors"
-	"os"
 	"path"
 	"path/filepath"
 	"strconv"
-	"syscall"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -73,7 +68,7 @@ func (inv *invocation) bindPatchSection(file patchapply.File, dir string, operan
 		} else if !stripSet && !file.Git {
 			selected, err := inv.defaultPatchName(dir, *name)
 			if err != nil {
-				return nil, patchSelectionError(*name, err)
+				return nil, selectionError(*name, err)
 			}
 			*name = selected
 		}
@@ -89,7 +84,7 @@ func (inv *invocation) bindPatchSection(file patchapply.File, dir string, operan
 		operand := inDir(inv.paths, dir, *name)
 		bound, err := inv.bindStructured(operand)
 		if err != nil {
-			return nil, patchSelectionError(operand, err)
+			return nil, selectionError(operand, err)
 		}
 		*name = bound.Resolved.Abs
 	}
@@ -99,27 +94,6 @@ func (inv *invocation) bindPatchSection(file patchapply.File, dir string, operan
 	}
 	section.target = PatchTarget{OldAbs: oldName, NewAbs: newName}
 	return section, nil
-}
-
-// Binding failed before draft saves or publication. Report ordinary file
-// errors using the command operand, without exposing the resolved host path.
-func patchSelectionError(operand string, err error) error {
-	var pathErr *projectpaths.PathError
-	if toolrejection.AsToolReject(err) != nil || errors.As(err, &pathErr) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return err
-	}
-	var errno syscall.Errno
-	if errors.Is(err, os.ErrNotExist) {
-		errno = syscall.ENOENT
-	} else if !errors.As(err, &errno) {
-		return err
-	}
-	switch errno {
-	case syscall.ENOENT, syscall.ENOTDIR, syscall.ENAMETOOLONG, syscall.ELOOP, syscall.EACCES:
-		return &projectpaths.UtilityError{Operand: operand, Message: projectpaths.UtilityMessage(errno)}
-	default:
-		return err
-	}
 }
 
 func (inv *invocation) defaultPatchName(dir, name string) (string, error) {

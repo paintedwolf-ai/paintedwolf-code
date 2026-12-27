@@ -156,6 +156,15 @@ func (op *CopyOperation) CopyPair(ctx context.Context, pair FilePair, tctx tools
 	return result, err
 }
 
+// A destination link counts as an existing entry regardless of its target.
+func destinationExists(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, pair FilePair, maxBytes int64, result *CopyResult) error {
 	t, in := op.tool, op.input
 	prof := tctx.ProfileID()
@@ -170,7 +179,11 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 		return err
 	}
 	if in.NoClobber {
-		if _, err := os.Lstat(dstResolved.Abs); err == nil {
+		exists, err := destinationExists(dstResolved.Abs)
+		if err != nil {
+			return err
+		}
+		if exists {
 			if err := op.retainResult(ctx, pair); err != nil {
 				return err
 			}

@@ -3,7 +3,6 @@ package native
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -64,7 +63,11 @@ func (p *copyPage) Add(pair FilePair, maximum int64) error {
 
 func (p *copyPage) AddResolved(pair FilePair, from, to projectpaths.Resolved, maximum int64, guaranteedNew bool) error {
 	if !guaranteedNew {
-		if _, err := os.Lstat(to.Abs); err == nil {
+		exists, err := destinationExists(to.Abs)
+		if err != nil {
+			return err
+		}
+		if exists {
 			if err := p.Flush(); err != nil {
 				return err
 			}
@@ -73,8 +76,6 @@ func (p *copyPage) AddResolved(pair FilePair, from, to projectpaths.Resolved, ma
 			if len(p.result.Copied) > before {
 				p.operation.used.Bytes += p.result.Copied[len(p.result.Copied)-1].Bytes
 			}
-			return err
-		} else if !os.IsNotExist(err) {
 			return err
 		}
 	}

@@ -28,8 +28,11 @@ func (r *fileMutation) move() error {
 	}
 	destination := operands[len(operands)-1]
 	sources := operands[:len(operands)-1]
-	info, statErr := os.Stat(entryAbs(r.repo.Root, destination))
-	directory := statErr == nil && info.IsDir()
+	info, found, err := r.p.paths.LookupOperand(r.ctx, entryAbs(r.repo.Root, destination))
+	if err != nil {
+		return err
+	}
+	directory := found && info.Mode.IsDir()
 	rawDestination := r.p.Argv.Operands()[len(operands)-1].Value
 	if !directory && len(sources) == 1 && strings.HasSuffix(rawDestination, "/") {
 		r.fail(128, "fatal: destination directory does not exist, source=%s, destination=%s", sources[0], rawDestination)

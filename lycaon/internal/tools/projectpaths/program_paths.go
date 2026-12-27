@@ -245,7 +245,7 @@ func (p *ProgramPaths) LookupOperand(ctx context.Context, operand string) (fseff
 	if bound.Resolved.External {
 		return fseffect.EntryStat{}, false, surveyPathEscapeReject(operand)
 	}
-	return bound.stat(true, true)
+	return bound.Lookup(true)
 }
 
 // Bind resolves one exact native operand. A write binding checks mutation scope

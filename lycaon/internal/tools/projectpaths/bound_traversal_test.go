@@ -208,11 +208,11 @@ func TestLookupDistinguishesConcealedMetadataFromAbsence(t *testing.T) {
 	}
 	denied := bound
 	denied.admitRead = func(string) error { return os.ErrNotExist }
-	if _, _, err := denied.stat(true, true); !errors.Is(err, os.ErrNotExist) {
+	if _, _, err := denied.Lookup(true); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("admission error became absence: %v", err)
 	}
 	testutil.FailErr(t, "conceal directory", os.Mkdir(filepath.Join(dir, "recovery"), 0o700))
-	if _, _, err := bound.stat(true, true); err == nil || errors.Is(err, os.ErrNotExist) {
+	if _, _, err := bound.Lookup(true); err == nil || errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("concealed directory proved absence: %v", err)
 	}
 	if visible, err := bound.TestPath("-d"); visible || err != nil {
