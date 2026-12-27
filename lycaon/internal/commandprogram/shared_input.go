@@ -177,6 +177,17 @@ func (s *sharedInput) MaterializeOSFile() (*os.File, error) {
 	return r, nil
 }
 
+// sourceErr reports any non-EOF read error observed by the OS-pipe copier.
+// It returns immediately without waiting on a silent producer; when an external
+// process drained the OS pipe to EOF, the copier recorded sourceErr before
+// closing the pipe's write end.
+func (s *sharedInput) sourceErr() error {
+	s.mu.Lock()
+	err := s.copyErr
+	s.mu.Unlock()
+	return err
+}
+
 // closeScope ends the scope's input: cancels any copier, closes the OS pipe
 // read end (waking any blocked write with EPIPE), and closes the underlying
 // source. It never waits on a silent producer.
