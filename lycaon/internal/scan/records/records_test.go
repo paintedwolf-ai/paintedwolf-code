@@ -215,7 +215,7 @@ func (s *stubAccounting) PreviewAccounting(_ context.Context, _ string, scope sc
 }
 
 func allPaths(context.Context) (func(string) bool, error) {
-	return func(string) bool { return true }, nil
+	return nil, nil
 }
 
 func sessionScope(scope scanrecords.SessionSummaryScope) func(context.Context) (scanrecords.SessionSummaryScope, error) {

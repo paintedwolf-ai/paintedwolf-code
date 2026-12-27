@@ -201,7 +201,8 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 		visible, withheld := scope.narrow(scans)
 		counts, known := openCounts(visible)
 		if req.Reads("open_count") {
-			gaps = append(gaps, scanGap(recordrelations.ReasonNotRetained, pass.PassID, visible, countsUnchecked)...)
+			unchecked := func(s api.CodeScan) bool { return scanfindings.InventoryScope{}.Counts(s).Unchecked }
+			gaps = append(gaps, scanGap(recordrelations.ReasonNotRetained, pass.PassID, visible, unchecked)...)
 			gaps = append(gaps, withheldGap(pass.PassID, withheld)...)
 		}
 		for _, level := range closedSeverities {
@@ -267,7 +268,7 @@ func openCounts(scans []api.CodeScan) (map[string]int64, bool) {
 		if s.Status != api.CodeScanStatusComplete {
 			continue
 		}
-		if countsUnchecked(s) {
+		if scanfindings.InventoryScope{}.Counts(s).Unchecked {
 			return nil, false
 		}
 		if len(s.Findings) == 0 {
