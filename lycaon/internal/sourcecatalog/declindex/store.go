@@ -86,82 +86,109 @@ func (m *Manager) pathAllowed(rel string, scope Scope) bool {
 
 // StoreFor returns or creates the declaration Store for a canonical root key.
 func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath string) (*Store, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	m.mu.Lock()
-	if m.isRootFenced(projectID, rootPath) {
-		m.mu.Unlock()
-		return nil, pagedview.ErrExpired
-	}
-	if m.stores == nil {
-		m.stores = make(map[string]*Store)
-	}
-	if existing, ok := m.stores[key]; ok && existing != nil {
-		if existing.isRetiring() {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		m.mu.Lock()
+		if m.isRootFenced(projectID, rootPath) {
 			m.mu.Unlock()
 			return nil, pagedview.ErrExpired
-		}
-		if !existing.IsRetired() {
-			existing.lastUsedNano.Store(time.Now().UnixNano())
-			m.mu.Unlock()
-			return existing, nil
-		}
-	}
-	m.mu.Unlock()
-
-	dir, err := m.host.DirPath()
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	sum := sha256.Sum256([]byte(schema + "\x00" + key))
-	file := filepath.Join(dir, hex.EncodeToString(sum[:])+declarationFileSuffix)
-
-	var admitted *Store
-	insert := func() error {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if m.isRootFenced(projectID, rootPath) {
-			return pagedview.ErrExpired
 		}
 		if m.stores == nil {
 			m.stores = make(map[string]*Store)
 		}
+		var waitDone <-chan struct{}
 		if existing, ok := m.stores[key]; ok && existing != nil {
-			if existing.isRetiring() {
+			existing.mu.Lock()
+			retiring := existing.retiring
+			retired := existing.retired
+			retireDone := existing.retireDone
+			existing.mu.Unlock()
+			if retiring {
+				waitDone = retireDone
+			} else if !retired {
+				existing.lastUsedNano.Store(time.Now().UnixNano())
+				m.mu.Unlock()
+				return existing, nil
+			}
+		}
+		m.mu.Unlock()
+		if waitDone != nil {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-waitDone:
+				continue
+			}
+		}
+
+		dir, err := m.host.DirPath()
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256([]byte(schema + "\x00" + key))
+		file := filepath.Join(dir, hex.EncodeToString(sum[:])+declarationFileSuffix)
+
+		var admitted *Store
+		var retryWait <-chan struct{}
+		insert := func() error {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.isRootFenced(projectID, rootPath) {
 				return pagedview.ErrExpired
 			}
-			if !existing.IsRetired() {
-				existing.lastUsedNano.Store(time.Now().UnixNano())
-				admitted = existing
-				return nil
+			if m.stores == nil {
+				m.stores = make(map[string]*Store)
 			}
+			if existing, ok := m.stores[key]; ok && existing != nil {
+				existing.mu.Lock()
+				retiring := existing.retiring
+				retired := existing.retired
+				retireDone := existing.retireDone
+				existing.mu.Unlock()
+				if retiring {
+					retryWait = retireDone
+					return nil
+				}
+				if !retired {
+					existing.lastUsedNano.Store(time.Now().UnixNano())
+					admitted = existing
+					return nil
+				}
+			}
+			s := &Store{
+				manager:   m,
+				projectID: projectID,
+				rootID:    rootID,
+				rootPath:  rootPath,
+				file:      file,
+			}
+			s.lastUsedNano.Store(time.Now().UnixNano())
+			m.stores[key] = s
+			admitted = s
+			return nil
 		}
-		s := &Store{
-			manager:   m,
-			projectID: projectID,
-			rootID:    rootID,
-			rootPath:  rootPath,
-			file:      file,
-		}
-		s.lastUsedNano.Store(time.Now().UnixNano())
-		m.stores[key] = s
-		admitted = s
-		return nil
-	}
-	if m.host.AdmitStore != nil {
-		if err := m.host.AdmitStore(ctx, rootPath, file, insert); err != nil {
+		if m.host.AdmitStore != nil {
+			if err := m.host.AdmitStore(ctx, rootPath, file, insert); err != nil {
+				return nil, err
+			}
+		} else if err := insert(); err != nil {
 			return nil, err
+		}
+		if retryWait != nil {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-retryWait:
+				continue
+			}
 		}
 		return admitted, nil
 	}
-	if err := insert(); err != nil {
-		return nil, err
-	}
-	return admitted, nil
 }
 
 func (m *Manager) maxOpenStores() int {

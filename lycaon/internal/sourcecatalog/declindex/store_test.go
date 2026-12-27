@@ -127,11 +127,13 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 		store.dbMu.Unlock()
 		return waiting
 	})
-	if _, fenceErr := mgr.Enumerate(ctx, "p1|r1", Query{
+	canceledCtx, cancelLookup := context.WithCancel(ctx)
+	cancelLookup()
+	if _, cancelErr := mgr.Enumerate(canceledCtx, "p1|r1", Query{
 		ProjectID: "p1", RootID: "r1", RootPath: rootDir, Extractor: extV2,
-	}); !errors.Is(fenceErr, pagedview.ErrExpired) {
+	}); !errors.Is(cancelErr, context.Canceled) {
 		releaseReader()
-		t.Fatalf("expected pagedview.ErrExpired for concurrent same-key lookup during retirement, got %v", fenceErr)
+		t.Fatalf("expected context.Canceled for canceled lookup during unfenced retirement, got %v", cancelErr)
 	}
 	if _, statErr := os.Stat(store.file); statErr != nil {
 		releaseReader()

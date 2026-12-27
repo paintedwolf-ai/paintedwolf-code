@@ -410,9 +410,13 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 		if found, ok := c.trees[key].(*summaryStore); ok && found != nil {
 			found.mu.Lock()
 			retired := found.retired
+			retireGate := found.retireGate
 			found.mu.Unlock()
 			if retired {
-				return nil, storeAdmission{}, pagedview.ErrExpired
+				if retireGate == nil {
+					return nil, storeAdmission{}, pagedview.ErrExpired
+				}
+				return nil, storeAdmission{gate: retireGate}, nil
 			}
 			found.lastUsed = time.Now()
 			return found, storeAdmission{}, nil
