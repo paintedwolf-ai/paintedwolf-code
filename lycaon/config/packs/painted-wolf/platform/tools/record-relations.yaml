@@ -609,6 +609,7 @@ relations:
       - { field: api.CodeScan.findings_count, column: finding_count }
       - { field: api.CodeScan.findings_by_level, column: severity }
       - { field: toolapi.ScanPackPerScan.scanner_id, column: scanner }
+      - { field: toolapi.ScanPackPerScan.root_id, drop: related }
       - { field: toolapi.ScanPackPerScan.categories, drop: related }
       - { field: toolapi.ScanPackPerScan.status, column: state }
       - { field: toolapi.ScanPackPerScan.findings_count, column: finding_count }
