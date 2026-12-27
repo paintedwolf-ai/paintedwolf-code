@@ -145,8 +145,11 @@ func checkPackViews(project, rootID string, legs []*api.WorkerTask) error {
 			return fmt.Errorf("leg %s lacks a private view of %s", leg.ID, rootID)
 		}
 		seed, err := os.ReadFile(filepath.Join(views[i], "seed.txt"))
-		if err != nil || string(seed) != "v1" {
-			return fmt.Errorf("leg %s read seed %q: %v", leg.ID, seed, err)
+		if err != nil {
+			return fmt.Errorf("leg %s read seed: %w", leg.ID, err)
+		}
+		if string(seed) != "v1" {
+			return fmt.Errorf("leg %s read seed %q, want v1", leg.ID, seed)
 		}
 	}
 	views = append(views, project)
@@ -159,8 +162,10 @@ func checkPackViews(project, rootID string, legs []*api.WorkerTask) error {
 			if i == j {
 				continue
 			}
-			if _, err := os.Lstat(filepath.Join(other, "private.txt")); !os.IsNotExist(err) {
-				return fmt.Errorf("leg %s marker not isolated from %q: %v", leg.ID, other, err)
+			if _, err := os.Lstat(filepath.Join(other, "private.txt")); err == nil {
+				return fmt.Errorf("leg %s marker visible in %q", leg.ID, other)
+			} else if !os.IsNotExist(err) {
+				return fmt.Errorf("leg %s check marker in %q: %w", leg.ID, other, err)
 			}
 		}
 		if err := os.Remove(marker); err != nil {
