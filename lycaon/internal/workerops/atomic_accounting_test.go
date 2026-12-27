@@ -22,6 +22,64 @@ func (pendingChecklist) Snapshot(context.Context, string) (progress.Snapshot, er
 	return progress.Snapshot{Rows: []progress.Row{{State: progress.ProgressStatePending}}}, nil
 }
 
+type refusedRelease struct {
+	*fixture
+	err error
+}
+
+func (r refusedRelease) ReleaseAdmitted(context.Context, string) error { return r.err }
+
+func TestInstructChecklistFollowsCommitWhenReleaseFails(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	f.job(t, "job-1", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
+	_, err := f.records.AdmitRound(ctx, f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{
+		JobID: "job-1", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit round", err)
+	f.settle(t, "job-1", string(api.CompletionLegStatusComplete), "")
+	checklist := progressclosure.New(f.records)
+	checklist.SetNames(f.records)
+	checklist.SetProgress(pendingChecklist{})
+	checklist.Arm(ctx, f.coord.SessionID, "job-1")
+	f.svc.Accounted = checklist.Release
+	stop := errors.New("refused release")
+	f.svc.Held = refusedRelease{f, stop}
+	in := workerops.Instruction{
+		Worker: "surveyor", Instructions: "follow up", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
+	}
+	start := func(operation workerrecords.Op, jobID string) error {
+		_, err := f.svc.Instruct(ctx, f.coord, operation, in, func(context.Context, workerops.RoundJob) (string, string, error) {
+			f.job(t, jobID, api.WorkerStatusHeld, "")
+			return jobID, "local", nil
+		})
+		return err
+	}
+	rollback := errors.New("refused commit")
+	broken := op("rollback")
+	broken.Hook = func(context.Context, *sql.Tx, any) error { return rollback }
+	if err := start(broken, "abandoned"); !errors.Is(err, rollback) {
+		t.Fatalf("rolled back instruction = %v", err)
+	}
+	if _, armed := checklist.Baseline(f.coord.SessionID); !armed {
+		t.Fatal("rollback released the checklist")
+	}
+	for attempt := range 2 {
+		if err := start(op("commit"), "job-2"); !errors.Is(err, stop) {
+			t.Fatalf("release %d = %v", attempt, err)
+		}
+		if _, armed := checklist.Baseline(f.coord.SessionID); armed {
+			t.Errorf("committed instruction %d left the prior result outstanding", attempt)
+		}
+		if attempt == 0 {
+			checklist.Arm(ctx, f.coord.SessionID, "job-1")
+			if _, armed := checklist.Baseline(f.coord.SessionID); !armed {
+				t.Fatal("could not reproduce an interrupted checklist delivery")
+			}
+		}
+	}
+}
+
 func TestInstructReplaySignalsAccountedProgress(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
