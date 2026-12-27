@@ -40,20 +40,20 @@ func (m *Service) WorkerJobChecks(ctx context.Context, task *api.WorkerTask) (wo
 
 // SettledWorkerChecks runs under the worker settlement lock. Reading the
 // records first avoids surveying the folder when nothing can be compared.
-func (m *Service) SettledWorkerChecks(ctx context.Context, task *api.WorkerTask) (workercompletion.SourceRevision, []string) {
+func (m *Service) SettledWorkerChecks(ctx context.Context, task *api.WorkerTask) (workercompletion.SourceRevision, []string, error) {
 	var empty workercompletion.SourceRevision
 	proof, err := m.WorkerJobChecks(ctx, task)
 	if err != nil {
 		slog.WarnContext(ctx, "worker checks unavailable at settlement", "job_id", task.ID, "error", err)
-		return empty, nil
+		return empty, nil, err
 	}
 	ids, canCompare := proof.CheckIDs()
 	if !canCompare || ctx.Err() != nil {
-		return empty, nil
+		return empty, nil, nil
 	}
 	revision, digest := m.SettledRevision(ctx, task.WorkspaceRoot)
 	if ctx.Err() != nil || revision == "" || digest == "" {
-		return empty, nil
+		return empty, nil, nil
 	}
-	return workercompletion.SourceRevision{Revision: revision, RootDigest: digest}, ids
+	return workercompletion.SourceRevision{Revision: revision, RootDigest: digest}, ids, nil
 }

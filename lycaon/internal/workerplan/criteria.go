@@ -28,6 +28,7 @@ const (
 	detailFileUnmodified  = "file_unmodified"
 	detailRunFailed       = "run_failed"
 	detailRunMissing      = "run_missing"
+	detailRunUnreadable   = "run_unreadable"
 	detailTargetEmpty     = "target_empty"
 )
 
@@ -69,6 +70,7 @@ type DeliveryInput struct {
 	Summary       string
 	ModifiedPaths []string
 	SurveyError   error
+	CheckError    error
 	ChangeReport  *api.WorkerChangeReport
 	Recorded      []workerrecords.CriterionOutcome
 }
@@ -105,22 +107,28 @@ func (s *Service) EvaluateCriteria(ctx context.Context, in DeliveryInput) ([]wor
 		recorded[previous.Criterion] = previous
 	}
 	var checks []workercompletion.WorkerInvocationReceipt
+	var checkErr error
 	loaded := false
 	out := make([]workerrecords.CriterionOutcome, 0, len(in.Worker.Criteria))
 	for _, criterion := range in.Worker.Criteria {
 		var detail string
-		if cmd, ok := strings.CutPrefix(criterion, criterionTestPass); ok {
+		cmd, test := strings.CutPrefix(criterion, criterionTestPass)
+		switch {
+		case test && recorded[criterion].Detail == detailRunUnreadable:
+			// Later receipts cannot establish what was readable at delivery.
+			detail = detailRunUnreadable
+		case test:
 			if !loaded {
-				checks = s.deliveryChecks(ctx, in)
+				checks, checkErr = s.deliveryChecks(ctx, in)
 				loaded = true
 			}
-			detail = checkTestPass(cmd, checks)
-		} else if len(recorded) != 0 {
+			detail = checkTestPass(cmd, checks, checkErr)
+		case len(recorded) != 0:
 			if previous, ok := recorded[criterion]; ok {
 				out = append(out, previous)
 			}
 			continue
-		} else {
+		default:
 			var err error
 			detail, err = s.evaluateOne(ctx, criterion, in, changed)
 			if err != nil {
@@ -185,21 +193,27 @@ func (s *Service) checkFileModified(ctx context.Context, target string, in Deliv
 
 // The same receipt IDs and source identity must still support a pass at
 // closeout, including when delivery recorded a pass before IDs were stored.
-func (s *Service) deliveryChecks(ctx context.Context, in DeliveryInput) []workercompletion.WorkerInvocationReceipt {
+func (s *Service) deliveryChecks(ctx context.Context, in DeliveryInput) ([]workercompletion.WorkerInvocationReceipt, error) {
+	if in.CheckError != nil {
+		return nil, in.CheckError
+	}
 	if in.Job == nil || in.Job.ChildSessionID == "" || in.Job.ID == "" || in.ChangeReport == nil || len(in.ChangeReport.SettledCheckIds) == 0 {
-		return nil
+		return nil, nil
 	}
 	proof, err := s.checks.WorkerJobChecks(ctx, in.Job)
 	if err != nil {
 		slog.WarnContext(ctx, "evaluate round criteria", "job_id", in.Job.ID, "err", err)
-		return nil
+		return nil, err
 	}
-	return proof.WithSettledChecks(in.ChangeReport).CurrentChecks()
+	return proof.WithSettledChecks(in.ChangeReport).CurrentChecks(), nil
 }
 
-func checkTestPass(cmd string, checks []workercompletion.WorkerInvocationReceipt) string {
+func checkTestPass(cmd string, checks []workercompletion.WorkerInvocationReceipt, err error) string {
 	if strings.TrimSpace(cmd) == "" {
 		return detailTargetEmpty
+	}
+	if err != nil {
+		return detailRunUnreadable
 	}
 	passed := false
 	for _, check := range checks {
