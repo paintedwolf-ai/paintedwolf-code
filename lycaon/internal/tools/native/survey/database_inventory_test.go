@@ -204,8 +204,8 @@ func TestDatabaseInventoryConfirmReadVerifiesDisk(t *testing.T) {
 
 	t.Run("watched folder edit with held-back report revokes", func(t *testing.T) {
 		for _, tcCase := range []struct {
-			name   string
-			status repochange.SettleStatus
+			name    string
+			status  repochange.SettleStatus
 			useReal bool
 		}{
 			{name: "real-watcher-unnotified-edit", useReal: true},
