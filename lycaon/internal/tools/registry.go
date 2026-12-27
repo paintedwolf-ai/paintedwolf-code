@@ -139,7 +139,8 @@ type ToolInvocationOut struct {
 // WorkerWriteCoordinator coordinates isolated worker writes.
 type WorkerWriteCoordinator interface {
 	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, relPath string) error
-	AfterWorkerWrite(ctx context.Context, tctx ToolContext, relPath string)
+	AfterWorkerWrite(ctx context.Context, tctx ToolContext, facts WorkerFileObservationFacts)
+	BeginWorkerEffect(jobID string) func(untracked bool)
 	ReleaseReservations(ctx context.Context, parentSessionID, jobID string) error
 	// EnsureBranch prepares a write worker's private branch.
 	EnsureBranch(ctx context.Context, tctx ToolContext) (ToolContext, error)
@@ -154,11 +155,9 @@ type WorkerFileObservationFacts struct {
 	Complete                                bool
 }
 
-// WorkerObservationCoordinator receives structured read/write observation facts
-// for isolated worker workspaces without re-reading files from disk.
+// WorkerObservationCoordinator receives read facts from isolated workers.
 type WorkerObservationCoordinator interface {
 	ObserveWorkerRead(ctx context.Context, tctx ToolContext, facts WorkerFileObservationFacts)
-	ObserveWorkerWrite(ctx context.Context, tctx ToolContext, facts WorkerFileObservationFacts)
 }
 
 // PrimaryMutation identifies one primary-tree path for rewind checkpoints.
