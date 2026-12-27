@@ -375,13 +375,12 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 
 func TestResolveNavigationFourKindsSameFileContent(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "nav_four_kinds.db")
-	repos := store.NewRepositories(sqlDB)
+	repos := store.NewSQL(sqlDB)
 	projDir := t.TempDir()
 	testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(projDir, "shared.txt"), []byte("project text\n"), 0o600))
-	projects := projecttest.NewMemoryRegistry()
-	proj, err := projects.Create(t.Context(), projDir, "nav-four")
+	projects := project.NewSQLRegistry(sqlDB)
+	proj, err := projecttest.CreateWithRoot(t.Context(), projects, projDir)
 	testutil.FailErr(t, "create project", err)
-	testdbseed.InsertProject(t, sqlDB, proj.ID)
 	testdbseed.InsertSession(t, sqlDB, "s1", proj.ID)
 	sess, err := repos.Sessions.Get(t.Context(), "s1")
 	testutil.FailErr(t, "get session", err)

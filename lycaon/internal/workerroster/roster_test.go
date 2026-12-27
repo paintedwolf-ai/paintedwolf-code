@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -604,10 +605,9 @@ func TestRosterWorkspaceStateReadFailureAndReleasedIsolatedReader(t *testing.T) 
 		f := newFixture(t)
 		projDir := t.TempDir()
 		testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(projDir, "main.go"), []byte("package main\n"), 0o600))
-		projects := projecttest.NewMemoryRegistry()
-		proj, err := projects.Create(t.Context(), projDir, "prep-proj")
+		projects := project.NewSQLRegistry(f.db)
+		proj, err := projecttest.CreateWithRoot(t.Context(), projects, projDir)
 		testutil.FailErr(t, "create project", err)
-		testdbseed.InsertProject(t, f.db, proj.ID)
 		testdbseed.InsertSession(t, f.db, "coord-prep", proj.ID)
 
 		svcs := worker.NewSQLServices(f.db, 2)
