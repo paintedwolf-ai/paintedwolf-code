@@ -184,16 +184,27 @@ func (s *shownFiles) onScreen(ctx context.Context) map[string]map[shownFile]stru
 		}
 	}
 	for projectID, reports := range s.views.Live() {
+		// A document can move between reads. Every window in this pass
+		// must use the same observation, including a failed one.
+		docs := make(map[shownDocKey]struct{})
+		diffs := make(map[shownDiffKey]struct{})
+		for _, report := range reports {
+			if editor := report.View.Editor; editor != nil && s.documents != nil {
+				docs[shownDocKey{projectID: projectID, docID: editor.DocumentID}] = struct{}{}
+			}
+			// A worker's own changes to its files announce themselves.
+			if diff := report.View.Diff; diff != nil && diff.WorkspaceKey == "" {
+				diffs[shownDiffKey{projectID: projectID, rootID: diff.RootID, rel: diff.Path}] = struct{}{}
+			}
+		}
 		p, err := s.projects.Get(ctx, projectID)
 		if err != nil {
 			if !errors.Is(err, project.ErrNotFound) {
-				for _, report := range reports {
-					if editor := report.View.Editor; editor != nil {
-						keepDoc(shownDocKey{projectID: projectID, docID: editor.DocumentID})
-					}
-					if diff := report.View.Diff; diff != nil && diff.WorkspaceKey == "" {
-						keepDiff(shownDiffKey{projectID: projectID, rootID: diff.RootID, rel: diff.Path})
-					}
+				for key := range docs {
+					keepDoc(key)
+				}
+				for key := range diffs {
+					keepDiff(key)
 				}
 			}
 			continue
@@ -212,27 +223,25 @@ func (s *shownFiles) onScreen(ctx context.Context) map[string]map[shownFile]stru
 			}
 			return shownEntry{}, false
 		}
-		for _, report := range reports {
-			if editor := report.View.Editor; editor != nil && s.documents != nil {
-				key := shownDocKey{projectID: projectID, docID: editor.DocumentID}
-				d, docErr := s.documents.CurrentSnapshot(ctx, projectID, editor.DocumentID)
-				if docErr == nil {
-					if d.BranchID == p.BranchForRoot(d.RootID) {
-						if entry, ok := resolve(d.RootID, d.Path); ok {
-							addEntry(entry)
-							byDoc[key] = entry
-						}
-					}
-				} else if !errors.Is(docErr, editordoc.ErrNotFound) {
+		for key := range docs {
+			d, err := s.documents.CurrentSnapshot(ctx, projectID, key.docID)
+			if err != nil {
+				if !errors.Is(err, editordoc.ErrNotFound) {
 					keepDoc(key)
 				}
+				continue
 			}
-			// A worker's own changes to its files announce themselves.
-			if diff := report.View.Diff; diff != nil && diff.WorkspaceKey == "" {
-				if entry, ok := resolve(diff.RootID, diff.Path); ok {
+			if d.BranchID == p.BranchForRoot(d.RootID) {
+				if entry, ok := resolve(d.RootID, d.Path); ok {
 					addEntry(entry)
-					byDiff[shownDiffKey{projectID: projectID, rootID: diff.RootID, rel: diff.Path}] = entry
+					byDoc[key] = entry
 				}
+			}
+		}
+		for key := range diffs {
+			if entry, ok := resolve(key.rootID, key.rel); ok {
+				addEntry(entry)
+				byDiff[key] = entry
 			}
 		}
 	}
