@@ -280,7 +280,7 @@ func (s *MergeService) assessChildRebases(ctx context.Context, sessionID, parent
 		}
 		assessment, aerr := s.assessChildRebase(ctx, sessionID, child)
 		if aerr != nil {
-			return nil, nil, aerr
+			return nil, nil, fmt.Errorf("assess child %s: %w", child.ID, aerr)
 		}
 		if len(assessment.Conflicts) > 0 {
 			outcome.Status = api.WorkerMergeStatusRebasing
