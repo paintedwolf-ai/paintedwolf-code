@@ -437,7 +437,7 @@ func (s *descriptorScope) finish(ctx context.Context, publish bool) error {
 	}()
 	defer func() {
 		for _, input := range s.inputs {
-			_ = input.Close()
+			_ = input.closeScope()
 		}
 	}()
 	var first error
