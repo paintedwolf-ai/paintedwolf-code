@@ -32,7 +32,6 @@ type TransactionStep string
 const (
 	StepPermissionsChanged TransactionStep = "permissions-changed"
 	StepPrepared           TransactionStep = "prepared"
-	StepRecordingTargets   TransactionStep = "recording-targets"
 	StepOriginalRetained   TransactionStep = "original-retained"
 	StepApplying           TransactionStep = "applying"
 	StepTargetMutated      TransactionStep = "target-mutated"
@@ -60,9 +59,10 @@ type TransactionConfig struct {
 	AuthorizedGitDirs     []string
 	AuthorizedRootGitDirs map[string]AuthorizedGitDir
 	// ReadLanded observes the written contents before the final permissions can block reads.
-	ReadLanded func(map[string]LandedChange) error
-	Reached    func(step TransactionStep, path string) error
-	RetainLink func(fseffect.HardLinkRequest) error
+	ReadLanded   func(map[string]LandedChange) error
+	Reached      func(step TransactionStep, path string) error
+	BeforeRecord func() error
+	RetainLink   func(fseffect.HardLinkRequest) error
 }
 
 // Transaction is the one promotion transaction. Every target effect has a durable undo before it

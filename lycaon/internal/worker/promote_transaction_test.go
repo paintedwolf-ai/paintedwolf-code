@@ -382,8 +382,8 @@ func TestPromoteTransactionRefusesSaveBetweenCheckAndRecord(t *testing.T) {
 
 	savedA := false
 	tx, err := beginPromoteTransactionWith(t.TempDir(), task.ID, plans, checkpoint.TransactionConfig{
-		Reached: func(step checkpoint.TransactionStep, _ string) error {
-			if step == checkpoint.StepRecordingTargets && !savedA {
+		BeforeRecord: func() error {
+			if !savedA {
 				savedA = true
 				return os.WriteFile(filepath.Join(primary, "a.txt"), []byte("user-saved-a\n"), 0o644)
 			}
@@ -396,7 +396,7 @@ func TestPromoteTransactionRefusesSaveBetweenCheckAndRecord(t *testing.T) {
 		t.Fatal("expected promoteTransaction.apply to refuse save made before recording")
 	}
 	if !savedA {
-		t.Fatal("expected StepRecordingTargets hook to fire")
+		t.Fatal("expected BeforeRecord hook to fire")
 	}
 	gotA, err := os.ReadFile(filepath.Join(primary, "a.txt"))
 	testutil.FailErr(t, "read a.txt", err)

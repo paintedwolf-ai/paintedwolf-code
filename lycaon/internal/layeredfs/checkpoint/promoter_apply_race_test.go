@@ -49,8 +49,8 @@ func TestApplyCheckpointRefusesSaveBetweenCheckAndRecord(t *testing.T) {
 	txn, err := BeginTransaction(TransactionConfig{
 		Dir: filepath.Join(t.TempDir(), "tx"),
 		ID:  "tx-n826",
-		Reached: func(step TransactionStep, _ string) error {
-			if step == StepRecordingTargets && !savedA {
+		BeforeRecord: func() error {
+			if !savedA {
 				savedA = true
 				return os.WriteFile(filepath.Join(primary, "a.txt"), []byte("user-saved-a\n"), 0o644)
 			}
@@ -64,7 +64,7 @@ func TestApplyCheckpointRefusesSaveBetweenCheckAndRecord(t *testing.T) {
 		t.Fatalf("ApplyCheckpoint err = %v, want ErrStalePreviewTargetChanged", err)
 	}
 	if !savedA {
-		t.Fatal("expected StepRecordingTargets hook to fire")
+		t.Fatal("expected BeforeRecord hook to fire")
 	}
 	gotA, err := os.ReadFile(filepath.Join(primary, "a.txt"))
 	testutil.FailErr(t, "read a.txt", err)
