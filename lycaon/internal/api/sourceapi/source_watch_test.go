@@ -224,7 +224,7 @@ func TestScheduleSourceWatchDuringCanceledStopStartsOnceStopEnds(t *testing.T) {
 	case <-t.Context().Done():
 		t.Fatal("watch start requested during canceled stop was not carried out after stop ended")
 	}
-	if !repochange.Coverage(root).Watching {
-		t.Fatal("remembered watch start did not bind root watcher")
+	if server.Watch.ensureWorkspaceWatch(t.Context(), p) {
+		t.Fatal("remembered watch start did not bind project watch")
 	}
 }
