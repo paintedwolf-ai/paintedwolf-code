@@ -129,7 +129,7 @@ func TestWorkerArtifactUsesObservedBaselineInsteadOfPrimaryDirt(t *testing.T) {
 	}{
 		{"changed worker", workercompletion.WorkspaceChangeObservation{Paths: []string{"material.txt"}}, api.CitationGroundingCheckStatusPassed, ""},
 		{"unchanged worker", workercompletion.WorkspaceChangeObservation{}, api.CitationGroundingCheckStatusFailed, "WORKER_SUMMARY_NO_ARTIFACT"},
-		{"unavailable baseline", workercompletion.WorkspaceChangeObservation{Err: errors.New("baseline unavailable")}, api.CitationGroundingCheckStatusAdvisory, ""},
+		{"unavailable baseline", workercompletion.WorkspaceChangeObservation{Err: errors.New("baseline unavailable")}, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eval, err := workercompletion.EvaluateWorkerSummary(t.Context(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
@@ -138,6 +138,12 @@ func TestWorkerArtifactUsesObservedBaselineInsteadOfPrimaryDirt(t *testing.T) {
 				ChildMessages: commandRanMessages(), ProjectDir: t.TempDir(),
 				WorkspaceCheck: stubWorkspaceChecker{changed: true}, WorkspaceChanges: &tc.changes,
 			}))
+			if tc.changes.Err != nil {
+				if !errors.Is(err, tc.changes.Err) || !eval.HintCode.IsZero() {
+					t.Fatalf("unreadable baseline: %+v, %v", eval, err)
+				}
+				return
+			}
 			testutil.FailErr(t, "evaluate worker baseline", err)
 			if check := artifactCheck(t, eval.Grounding); check.Status != tc.want || eval.HintCode.String() != tc.code {
 				t.Fatalf("artifact check=%+v code=%s, want %s/%s", check, eval.HintCode, tc.want, tc.code)
