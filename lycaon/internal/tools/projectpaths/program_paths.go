@@ -58,12 +58,6 @@ func (e *PathError) Facts() map[string]any {
 	return facts
 }
 
-// RefusedFor reports an operand refused for this reason.
-func RefusedFor(err error, reason OperandReason) bool {
-	var refused *PathError
-	return errors.As(err, &refused) && refused.Reason == reason
-}
-
 // BoundPath keeps root identity separate from native and display spellings.
 // Resolved contains addressed coordinates; Open and MutationTarget establish
 // reached identity at the effect boundary. Conversion grants no authority.
