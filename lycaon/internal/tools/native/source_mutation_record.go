@@ -55,16 +55,10 @@ func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation 
 	return journal, err
 }
 
-func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, apply func() error) error {
+func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, apply func() (writeOutcome, error)) error {
 	err := checkAgentMutationPolicies(ctx, tc, mutation)
 	if err == nil {
-		err = apply()
-	}
-	if err == nil {
-		observeCommittedWorkerWrite(ctx, tc, mutation.AbsPath, "", 0)
-		if mutation.FromAbsPath != "" {
-			observeCommittedWorkerWrite(ctx, tc, mutation.FromAbsPath, "", 0)
-		}
+		err = applyWorkerEffect(ctx, tc, mutation, apply)
 	}
 	return finishAgentMutation(ctx, tc, mutation, journal, err)
 }

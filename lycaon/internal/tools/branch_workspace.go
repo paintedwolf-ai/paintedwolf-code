@@ -58,7 +58,7 @@ func AgentCommandLaunch(tctx ToolContext, subject string, confinement *confine.C
 	if coord := tctx.Source.WorkerCoord; coord != nil && job != "" && branch != "" {
 		launch.BeginWriteAccess = func(box *confine.Confinement) func(bool) {
 			if canWriteBranch(box, branch) {
-				return coord.BeginWorkerProcess(job)
+				return coord.BeginWorkerEffect(job)
 			}
 			return nil
 		}

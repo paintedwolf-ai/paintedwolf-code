@@ -81,7 +81,7 @@ type launchObserver struct {
 	job string
 }
 
-func (o *launchObserver) BeginWorkerProcess(job string) func(bool) {
+func (o *launchObserver) BeginWorkerEffect(job string) func(bool) {
 	o.job = job
 	return nil
 }

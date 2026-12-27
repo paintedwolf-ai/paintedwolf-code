@@ -27,7 +27,7 @@ func checkWorkerTouches(r *invariants.Run) {
 	record := invariants.Identity{Pkg: internalPath + "session/workerworkspace", Recv: "TouchLedger", Name: "RecordTouch"}
 	concrete := invariants.Identity{Pkg: record.Pkg, Recv: "Service", Name: "AfterWorkerWrite"}
 	after := invariants.Identity{Pkg: internalPath + "tools", Recv: "WorkerWriteCoordinator", Name: "AfterWorkerWrite"}
-	begin := invariants.Identity{Pkg: internalPath + "tools", Recv: "WorkerWriteCoordinator", Name: "BeginWorkerProcess"}
+	begin := invariants.Identity{Pkg: internalPath + "tools", Recv: "WorkerWriteCoordinator", Name: "BeginWorkerEffect"}
 	launch := invariants.Identity{Pkg: internalPath + "exec", Name: "AgentLaunch"}
 	owners := map[invariants.Identity]string{
 		record: workspace + ":Service.AfterWorkerWrite",
@@ -43,6 +43,9 @@ func checkWorkerTouches(r *invariants.Run) {
 			}
 			fn := f.EnclosingFunc(ref.Pos)
 			want := owners[ref.Object]
+			if ref.Object == begin && path.Dir(f.Rel) == tools+"/native" {
+				want = tools + "/native:applyWorkerEffect"
+			}
 			if ref.Object == concrete {
 				r.ReportAt(ref.Pos, f.Site(ref.Pos), "use the worker write coordinator at commit")
 				return

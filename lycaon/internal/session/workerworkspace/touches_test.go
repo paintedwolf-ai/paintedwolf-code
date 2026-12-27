@@ -66,28 +66,28 @@ func TestWorkerLaunchCoverageBelongsToOneRound(t *testing.T) {
 			t.Fatalf("complete = %v, want %v", complete, want)
 		}
 	}
-	first := svc.BeginWorkerProcess("job")
-	second := svc.BeginWorkerProcess("job")
+	first := svc.BeginWorkerEffect("job")
+	second := svc.BeginWorkerEffect("job")
 	check(false)
 	second(false)
 	check(false)
 	first(false)
 	check(true)
 
-	late := svc.BeginWorkerProcess("job")
+	late := svc.BeginWorkerEffect("job")
 	svc.Touches.ClearJob("job")
 	check(false)
 	svc.Touches.BeginJob("job")
 	late(true)
 	check(true)
 
-	first = svc.BeginWorkerProcess("job")
-	second = svc.BeginWorkerProcess("job")
+	first = svc.BeginWorkerEffect("job")
+	second = svc.BeginWorkerEffect("job")
 	first(true)
 	second(false)
 	svc.Touches.BeginJob("job")
 	check(false)
-	if settle := svc.BeginWorkerProcess("job"); settle != nil {
+	if settle := svc.BeginWorkerEffect("job"); settle != nil {
 		t.Fatal("a later launch can still settle a known gap")
 	}
 }

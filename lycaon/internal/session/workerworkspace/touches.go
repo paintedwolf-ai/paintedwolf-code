@@ -17,9 +17,9 @@ type TouchLedger struct {
 }
 
 type roundTouches struct {
-	paths     map[layeredfs.QualifiedPath]string
-	complete  bool
-	launching int
+	paths    map[layeredfs.QualifiedPath]string
+	complete bool
+	pending  int
 }
 
 // NewTouchLedger creates an empty touch ledger.
@@ -75,9 +75,9 @@ func (l *TouchLedger) touched(jobID string, path layeredfs.QualifiedPath) bool {
 	return ok
 }
 
-// BeginWorkerProcess suspends completeness before releasing a writable process.
-// Only a proven refusal restores it. A late result belongs to the original round.
-func (m *Service) BeginWorkerProcess(jobID string) func(mayHaveRun bool) {
+// BeginWorkerEffect suspends completeness until a program launch or filesystem
+// change settles. A late result belongs only to the original round.
+func (m *Service) BeginWorkerEffect(jobID string) func(untracked bool) {
 	l := m.Touches
 	if l == nil {
 		return nil
@@ -88,12 +88,12 @@ func (m *Service) BeginWorkerProcess(jobID string) func(mayHaveRun bool) {
 	if round == nil || !round.complete {
 		return nil
 	}
-	round.launching++
-	return func(mayHaveRun bool) {
+	round.pending++
+	return func(untracked bool) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		round.launching--
-		if mayHaveRun {
+		round.pending--
+		if untracked {
 			round.complete = false
 		}
 	}
@@ -115,7 +115,7 @@ func (l *TouchLedger) Lookup(jobID string) ([]string, bool) {
 		out = append(out, p)
 	}
 	sort.Strings(out)
-	return out, round.complete && round.launching == 0
+	return out, round.complete && round.pending == 0
 }
 
 // Paths returns sorted touched paths for jobID.
