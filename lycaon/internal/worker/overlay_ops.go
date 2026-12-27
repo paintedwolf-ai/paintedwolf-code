@@ -236,7 +236,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	defer claim.stopOnPanic()
+	defer claim.stop()
 	revertPending := func() error { return s.releaseMergeClaim(ctx, claim) }
 	if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, work.review); err != nil {
 		return api.WorkerMergeResult{}, errors.Join(err, revertPending())
@@ -367,7 +367,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	if err != nil {
 		return out, err
 	}
-	defer claim.stopOnPanic()
+	defer claim.stop()
 	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, work.overlayID)
 	if err != nil {
 		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
