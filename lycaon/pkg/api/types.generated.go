@@ -13545,8 +13545,10 @@ type WorkerHistoryRound struct {
 	ResultHandle        string                  `json:"result_handle,omitempty"`
 	ResultDisposition   WorkerResultDisposition `json:"result_disposition,omitempty"`
 	ShelveReason        string                  `json:"shelve_reason,omitempty"`
-	CheckpointID        string                  `json:"checkpoint_id,omitempty"`
-	ReviewOf            string                  `json:"review_of,omitempty"`
+	// Whether the round changed files. Absent when the result or its change history is unknown.
+	Changed      *bool  `json:"changed,omitempty"`
+	CheckpointID string `json:"checkpoint_id,omitempty"`
+	ReviewOf     string `json:"review_of,omitempty"`
 	// The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
 	Brief         string             `json:"brief,omitempty"`
 	Result        *WorkerResult      `json:"result,omitempty"`

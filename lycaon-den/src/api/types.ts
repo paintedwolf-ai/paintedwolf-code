@@ -11616,6 +11616,8 @@ export interface components {
             result_handle?: string;
             result_disposition?: components["schemas"]["WorkerResultDisposition"];
             shelve_reason?: string;
+            /** @description Whether the round changed files. Absent when the result or its change history is unknown. */
+            changed?: boolean;
             checkpoint_id?: string;
             /** Format: uuid */
             review_of?: string;
