@@ -184,12 +184,21 @@ func migrateSessionWorkers(ctx context.Context, tx *sql.Tx, sessionID string) er
 		groups[key] = append(groups[key], job)
 	}
 	counters := map[string]int{}
+	usedNames := map[string]bool{}
 	boundWork := map[string]bool{}
 	for _, key := range order {
 		group := groups[key]
 		agentType := legacyAgentType(group[len(group)-1].agentType)
-		counters[agentType]++
-		name := legacyWorkerName(agentType, counters[agentType])
+		var name string
+		for {
+			counters[agentType]++
+			candidate := legacyWorkerName(agentType, counters[agentType])
+			if !usedNames[candidate] {
+				usedNames[candidate] = true
+				name = candidate
+				break
+			}
+		}
 		if err := insertLegacyWorker(ctx, tx, sessionID, name, group, boundWork); err != nil {
 			return err
 		}

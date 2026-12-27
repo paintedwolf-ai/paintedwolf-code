@@ -627,7 +627,7 @@ func projectManifestPhases(run *api.WorkflowRun, manifest workflowdef.Manifest) 
 	}
 	out := make([]coordinationrecords.WorkflowPhaseRecord, 0, len(manifest.PhaseDefs))
 	for idx, def := range manifest.PhaseDefs {
-		nextPhase, _ := manifest.NextPhase(def.ID)
+		nextPhase, _ := manifest.ResolveAdvanceTargetForRun(run, def.ID)
 		out = append(out, coordinationrecords.WorkflowPhaseRecord{
 			RunID:                 run.ID,
 			PhaseID:               def.ID,
