@@ -176,8 +176,8 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 				enterErr = m.PhaseEnterHook(ctx, rc, enteredDef)
 			}
 		}
-		if hasEnteredDef && !terminalSink && !runstate.InReconcileStep(ctx) && m.Settlement != nil &&
-			NeedsPhaseEnterChildInvoke(enteredDef, vars) {
+		pendingChildInvoke := hasEnteredDef && !terminalSink && NeedsPhaseEnterChildInvoke(enteredDef, vars)
+		if pendingChildInvoke && !runstate.InReconcileStep(ctx) && m.Settlement != nil {
 			reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
 			if err != nil && enterErr == nil {
 				enterErr = err
@@ -187,8 +187,14 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			}
 		}
 		if prevPhase != run.CurrentPhase {
-			// Publish every committed phase transition.
-			m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
+			if pendingChildInvoke && runstate.InReconcileStep(ctx) {
+				// ReconcileRun will invoke the phase-entry child next; publish
+				// session state without firing a premature parent wake.
+				m.Publication.PublishSession(ctx, run)
+			} else {
+				// Publish every committed phase transition.
+				m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
+			}
 		} else {
 			m.Publication.PublishSession(ctx, run)
 			if auto {
