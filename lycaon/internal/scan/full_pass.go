@@ -216,15 +216,6 @@ func fullPassMemberPhase(passID string, scan *api.CodeScan, series SeriesRow, ob
 	}
 }
 
-func (s *FullPassStore) inReadTx(ctx context.Context, fn func(qtx *db.Queries) error) error {
-	tx, err := s.tx.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	return fn(s.tx.queries.WithTx(tx))
-}
-
 // MemberObligations answers, per (pass, folder, scanner), which scanners are
 // still owed a scan (put-back claims first, then not-yet-started passes oldest
 // first). Unreadable stored targets are returned explicitly with CorruptErr.
@@ -689,7 +680,7 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 	)
 	// Read obligations before scans inside one read snapshot so a concurrent scan
 	// bind cannot leave scans empty while obligations already report done.
-	if err := s.inReadTx(ctx, func(qtx *db.Queries) error {
+	if err := s.readSnapshot(ctx, func(qtx *db.Queries) error {
 		var err error
 		obligations, err = s.memberObligationsWith(ctx, qtx, row.ID, "", "")
 		if err != nil {
