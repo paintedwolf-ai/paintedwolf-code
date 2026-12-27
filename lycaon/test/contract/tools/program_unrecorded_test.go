@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -112,5 +114,25 @@ func TestCommandWithAnUnrecordedResult(t *testing.T) {
 			}
 			check()
 		})
+	}
+}
+
+func TestRefusedCommandWithAnUnrecordedResult(t *testing.T) {
+	f := toolfixture.NewProgramFixture(t)
+	db, root := f.Seed.Database, f.Seed.Dir
+	_, err := db.ExecContext(t.Context(), `CREATE TRIGGER fail_refusal BEFORE UPDATE OF state ON invocation_program_executions
+		WHEN NEW.state='refused'
+		BEGIN SELECT RAISE(ABORT, 'cannot settle refusal'); END`)
+	contractcheck.FailErr(t, "interrupt refusal settlement", err)
+	tc := gitProgramContext(root)
+	tc.Identity.Agent = "implement"
+	_, err = f.Invoke(t, `cat "$db/`+workspace.RecordsName+`" || echo unexpected > later`, tc)
+	var missing *commandprogram.ResultNotRecorded
+	reject := toolrejection.AsToolReject(err)
+	if !errors.As(err, &missing) || reject == nil || reject.Code != policycode.CommandDatabaseOperandProtected {
+		t.Fatalf("refused command lost its reason or receipt failure: reject=%+v missing=%+v err=%v", reject, missing, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "later")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("later destination: %v", err)
 	}
 }
