@@ -34,3 +34,23 @@ func OpenReadChild(parent *os.Root, name string) (*os.File, error) {
 	defer func() { _ = dir.Close() }()
 	return openReadChild(dir, name)
 }
+
+// OpenRegularChild requires the file seen in the listing, even across a rename.
+func OpenRegularChild(parent *os.Root, name string, observed os.FileInfo) (*os.File, error) {
+	if observed == nil || !observed.Mode().IsRegular() {
+		return nil, os.ErrInvalid
+	}
+	f, err := OpenReadChild(parent, name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && (!info.Mode().IsRegular() || !os.SameFile(observed, info)) {
+		err = ErrPredicateChanged
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
