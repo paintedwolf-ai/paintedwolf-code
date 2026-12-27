@@ -246,3 +246,41 @@ func TestWorkerMergeStatusBoundaryReadsAndWrites(t *testing.T) {
 		t.Fatal("FromRow accepted unknown persisted merge_status on prerequisite; expected error")
 	}
 }
+
+func TestDamagedEventRollsBackOnlyTheAffectedClaim(t *testing.T) {
+	for _, damage := range []string{"candidate", "dependent"} {
+		t.Run(damage, func(t *testing.T) {
+			ctx := t.Context()
+			database := testdbfixture.Open(t, "events.db")
+			testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+			q := NewSQLServices(database, 2).Queue
+			q.SetEventOutbox(eventoutbox.New(database, nil))
+			root := t.TempDir()
+			enqueue := func(after ...string) string {
+				id, err := q.Enqueue(ctx, api.WorkerTask{WorkspacePath: root, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, Prompt: "review module", Brief: "review module", AgentType: "implementer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AfterWorkers: after})
+				testutil.FailErr(t, "enqueue", err)
+				return id
+			}
+			first := enqueue()
+			bad := first
+			if damage == "dependent" {
+				bad = enqueue(first)
+			}
+			_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET merge_status='typo' WHERE id=?`, bad)
+			testutil.FailErr(t, "damage event source", err)
+			if job, err := q.ClaimNext(ctx, ClaimRequest{}); job != nil || !errors.Is(err, jobstate.ErrUnreadableAssignment) {
+				t.Fatalf("unreported event failure: %+v %v", job, err)
+			}
+			other := enqueue()
+			if job, err := q.ClaimNext(ctx, ClaimRequest{}); err != nil || job == nil || job.ID != other {
+				t.Fatalf("independent claim: %+v %v", job, err)
+			}
+			var status string
+			var attempts int
+			testutil.FailErr(t, "inspect rollback", database.QueryRowContext(ctx, `SELECT status,(SELECT count(*) FROM worker_attempts WHERE worker_job_id=worker_jobs.id) FROM worker_jobs WHERE id=?`, first).Scan(&status, &attempts))
+			if status != "pending" || attempts != 0 {
+				t.Fatalf("rolled back claim: %s with %d attempts", status, attempts)
+			}
+		})
+	}
+}

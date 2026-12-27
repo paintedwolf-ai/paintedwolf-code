@@ -61,12 +61,9 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	}
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
 	assignmentErr := readOutput(&task, r.ScopeJson, r.MergeStatus, r.ResultJson)
-	if assignmentErr != nil && claiming {
-		return nil, fmt.Errorf("%w for job %s: %w", ErrUnreadableAssignment, r.ID, assignmentErr)
-	}
 	// An unknown phase cannot cross the wire or be omitted as if no overlay existed.
-	if errors.Is(assignmentErr, errInvalidMerge) {
-		return nil, fmt.Errorf("worker job %s: %w", r.ID, assignmentErr)
+	if assignmentErr != nil && (claiming || errors.Is(assignmentErr, errInvalidMerge)) {
+		return nil, fmt.Errorf("%w for job %s: %w", ErrUnreadableAssignment, r.ID, assignmentErr)
 	}
 	var failure api.WorkerFailure
 	if err := db.UnmarshalJSON(r.FailureJson, &failure); err == nil && r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
