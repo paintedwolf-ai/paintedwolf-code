@@ -23,10 +23,6 @@ func (copyStaticSource) Load(context.Context, []string) (relation.Snapshot, erro
 	return relation.Snapshot{ID: "pinned", Tables: map[string][][]any{}}, nil
 }
 func (copyStaticSource) EditCapabilities(context.Context) ([][]any, error) { return nil, nil }
-func (copyStaticSource) Preview(context.Context, relation.Intent) (relation.Preview, error) {
-	return relation.Preview{}, nil
-}
-
 type copyBudget struct{}
 
 func (copyBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }

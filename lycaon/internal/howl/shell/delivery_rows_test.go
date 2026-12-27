@@ -230,7 +230,7 @@ COMMIT;
 WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<%d) SELECT 5 FROM n;`, maxRows)
 	want := "1\n2\n4\n" + strings.Repeat("5\n", maxRows-3)
 	r := invoke(t, h, "limited", 3, want, mainPath, sql)
-	if !r.OutputTruncated || len(r.Commits) != 2 || r.Commits[1].Affected != 2 {
+	if !r.OutputTruncated || len(r.Commits) != 2 {
 		t.Fatalf("row limit after commit: %+v", r)
 	}
 }

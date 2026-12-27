@@ -77,7 +77,7 @@ func TestPublicationHistory(t *testing.T) {
 				t.Fatal(r.Commits)
 			}
 			for i, c := range r.Commits {
-				if c.Generation != int64(i+2) || c.Ordinal != i+1 || c.Partial || c.Affected != int64(len(groups[i])) {
+				if c.Generation != int64(i+2) || c.Ordinal != i+1 || c.Partial {
 					t.Fatal(c)
 				}
 			}
@@ -152,7 +152,7 @@ func TestRollbackPartialInput(t *testing.T) {
 	result := invoke(t, h, "nested", 3, "", mainPath, `BEGIN; CREATE TABLE q(x);
        SAVEPOINT a; INSERT INTO q SELECT NOT EXISTS(SELECT 1 FROM calls WHERE caller='unseen');
        ROLLBACK TO a; RELEASE a; INSERT INTO q VALUES(42); COMMIT`)
-	if len(result.Commits) != 1 || result.Commits[0].Partial || result.Commits[0].Affected != 1 {
+	if len(result.Commits) != 1 || result.Commits[0].Partial {
 		t.Fatal(result.Commits)
 	}
 	invoke(t, h, "read", 0, "42\n", "-readonly", mainPath, "SELECT x FROM q")

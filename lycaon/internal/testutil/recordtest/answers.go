@@ -113,7 +113,6 @@ func (b broker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, e
 		Acquire:     func(context.Context) (func(), error) { return func() {}, nil },
 		Publish:     func(context.Context, int64, func() error) error { return nil },
 		Initialized: func(context.Context) error { return nil },
-		Authorize:   func(context.Context, string) error { return nil },
 		Validate:    func(context.Context) error { return nil },
 		Close:       func() error { return nil },
 		New:         true, Memory: true, ReadOnly: true,

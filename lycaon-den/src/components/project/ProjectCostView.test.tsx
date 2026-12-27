@@ -543,8 +543,7 @@ it("pages cost rows on the server and exports every page independently of the vi
   fireEvent.click(screen.getByTestId("project-cost-export"));
   await waitFor(() => expect(downloadExport).toHaveBeenCalled());
   const calls = vi.mocked(downloadExport).mock.calls;
-  const source = calls[calls.length - 1]![0];
-  const blob = typeof source === "function" ? await source() : source;
+  const blob = calls[calls.length - 1]![0];
   const csv = await new Promise<string>((resolve) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.readAsText(blob); });
   expect(csv).toContain("Build account settings");
   expect(csv).toContain("Review accessibility");
