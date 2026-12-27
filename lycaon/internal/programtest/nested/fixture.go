@@ -45,7 +45,7 @@ func New(t *testing.T, bisect bool) *programtest.Fixture {
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
-				return command.NativePrepared{Command: p.Command, Review: p.Review, Invoke: p.InvokeOwner}, nil
+				return command.NativePrepared{Command: p.Command, Mode: p.Mode, Review: p.Review, Invoke: p.InvokeOwner}, nil
 			}}}
 		}
 	}
