@@ -108,6 +108,9 @@ func (m *Service) RecordSourceRunTerminal(
 		},
 		RecordedAt: recordedAt.UTC().Format(time.RFC3339Nano),
 	}
+	if jobID := workercontext.Job(ctx); jobID != "" {
+		rec.Artifacts["worker_job_id"] = jobID
+	}
 	if run.ProgramID != "" {
 		rec.Artifacts["verdict_scope"] = "program"
 		rec.Artifacts["program_id"] = run.ProgramID

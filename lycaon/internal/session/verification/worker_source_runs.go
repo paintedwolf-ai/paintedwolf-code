@@ -44,13 +44,21 @@ func (m *Service) WorkerSourceRuns(ctx context.Context, sessionID string) ([]wor
 		if owner != sessionID || strings.TrimSpace(id) == "" || !toolcontract.IsClass(producer, toolcontract.ClassProgramExecution) {
 			continue
 		}
+		var jobID string
+		if raw, present := record.Artifacts["worker_job_id"]; present {
+			value, ok := raw.(string)
+			if !ok || value == "" || strings.TrimSpace(value) != value {
+				return nil, errors.New("invalid worker job in check record")
+			}
+			jobID = value
+		}
 		command, _ := record.Artifacts["command"].(string)
 		cwd, _ := record.Artifacts["cwd"].(string)
 		revision, _ := record.Artifacts["source_revision"].(string)
 		root, _ := record.Artifacts["source_root_digest"].(string)
 		isCheck, _ := record.Artifacts["is_check"].(bool)
 		out = append(out, workercompletion.WorkerInvocationReceipt{
-			ID: "source-run:" + id, CheckID: id, Tool: producer, Command: command, Cwd: cwd, IsCheck: isCheck,
+			ID: "source-run:" + id, WorkerJobID: jobID, CheckID: id, Tool: producer, Command: command, Cwd: cwd, IsCheck: isCheck,
 			Status: api.InvocationStatusCompleted, EvidenceKind: "source_run", Verdict: record.GateVerdict,
 			SourceRevision: revision, SourceRootDigest: root,
 		})

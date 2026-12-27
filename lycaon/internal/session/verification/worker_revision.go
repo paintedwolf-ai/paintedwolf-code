@@ -33,7 +33,7 @@ func (m *Service) SettledWorkerChecks(ctx context.Context, task *api.WorkerTask)
 		slog.WarnContext(ctx, "worker checks unavailable at settlement", "job_id", task.ID, "error", err)
 		return empty, nil
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(messages, empty).WithJobSourceRuns(messages, runs)
+	proof := workercompletion.BuildWorkerCompletionProof(messages, empty).WithJobSourceRuns(task.ID, messages, runs)
 	command := m.SourceVerifyCommand(ctx, task.WorkspacePath)
 	proof.DeclaredCommand = &command
 	ids := proof.CheckIDs()

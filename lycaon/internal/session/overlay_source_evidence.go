@@ -53,7 +53,7 @@ func OverlaySourceProofForEntries(
 	}
 	declaredCommand = strings.TrimSpace(declaredCommand)
 	proof.DeclaredCommand = &declaredCommand
-	proof = proof.WithJobSourceRuns(childMessages, runs)
+	proof = proof.WithJobSourceRuns(task.ID, childMessages, runs)
 	if task.Result != nil && task.Result.ChangeReport != nil && !task.Result.ChangeReport.WorkspaceDirty {
 		proof = proof.WithSettledChecks(task.Result.ChangeReport)
 	}

@@ -43,6 +43,7 @@ type SourceRevision struct {
 
 // WorkerInvocationReceipt is a host-observed terminal receipt.
 type WorkerInvocationReceipt struct {
+	WorkerJobID      string               `json:"-"`
 	CheckID          string               `json:"check_id,omitempty"`
 	IsCheck          bool                 `json:"is_check,omitempty"`
 	Command          string               `json:"command,omitempty"`
