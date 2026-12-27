@@ -51,9 +51,10 @@ func (c *countingPassStore) ListScopedScans(ctx context.Context, projectID, root
 	return c.FullPassStore.ListScopedScans(ctx, projectID, rootID, incarnation, canonicalPath, limit, hydrateFindings)
 }
 
-func (c *countingPassStore) PassScans(ctx context.Context, passID string) ([]api.CodeScan, error) {
+func (c *countingPassStore) ListPassesWithScansForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassWithScans, error) {
+	c.listForScopeCalls.Add(1)
 	c.passScansCalls.Add(1)
-	return c.FullPassStore.PassScans(ctx, passID)
+	return c.FullPassStore.ListPassesWithScansForScope(ctx, projectID, rootID, incarnation, canonicalPath)
 }
 
 func openRealScanRecordsStore(t *testing.T) (db.Handle, *scanbase.SQLStore, *scanbase.CoordinatorImpl) {

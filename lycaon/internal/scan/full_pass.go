@@ -630,22 +630,28 @@ func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.Cod
 	passID = strings.TrimSpace(passID)
 	var out []api.CodeScan
 	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
-		rows, err := qtx.ListFullPassScans(ctx, passID)
-		if err != nil {
-			return err
-		}
-		out = make([]api.CodeScan, 0, len(rows))
-		for _, row := range rows {
-			scan := codeScanFromRow(row)
-			if _, err := hydrateStoredScan(ctx, qtx, scan, s.reads != nil); err != nil {
-				return err
-			}
-			scan.AssessmentID = passID
-			out = append(out, *scan)
-		}
-		return nil
+		var err error
+		out, err = s.passScansWith(ctx, qtx, passID)
+		return err
 	})
 	return out, err
+}
+
+func (s *FullPassStore) passScansWith(ctx context.Context, qtx *db.Queries, passID string) ([]api.CodeScan, error) {
+	rows, err := qtx.ListFullPassScans(ctx, passID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.CodeScan, 0, len(rows))
+	for _, row := range rows {
+		scan := codeScanFromRow(row)
+		if _, err := hydrateStoredScan(ctx, qtx, scan, s.reads != nil); err != nil {
+			return nil, err
+		}
+		scan.AssessmentID = passID
+		out = append(out, *scan)
+	}
+	return out, nil
 }
 
 // PassIDsForScan returns the passes a scan answers, including passes that

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -179,6 +180,11 @@ func TestScanRunsStoredCountsConsistentAndScoped(t *testing.T) {
 	seedScanWithFindings(t, ctx, sqlStore, "scan-zero", "assess-zero", rootPath, "gitleaks",
 		api.ScanTargetFull, nil, "", nil, 0, t0.Add(2*time.Minute))
 
+	// Standalone scan outside any pass (eligible for scan_detail retention
+	// pruning because it has no assessment_scan_bindings row).
+	seedScanWithFindings(t, ctx, sqlStore, "scan-unbound", "assess-unbound", rootPath, "semgrep",
+		api.ScanTargetFull, nil, "", []api.SecurityFinding{pkgFinding, privateFinding}, 0, t0.Add(3*time.Minute))
+
 	reqRoots := []scanbase.RequiredRoot{{
 		RootID: rootID, Incarnation: "inc-1", ProjectID: projectID, CanonicalPath: rootPath,
 	}}
@@ -212,8 +218,11 @@ func TestScanRunsStoredCountsConsistentAndScoped(t *testing.T) {
 	}
 
 	unlimited := bindFor(allPaths)
-	pkgOnly := bindFor(func(context.Context) (func(string) bool, error) {
-		return func(rel string) bool { return strings.HasPrefix(rel, "pkg/") }, nil
+	pkgOnly := bindFor(func(context.Context) (scanfindings.PathScope, error) {
+		return scanfindings.PathScope{
+			Readable:   func(rel string) bool { return strings.HasPrefix(rel, "pkg/") },
+			Restricted: true,
+		}, nil
 	})
 
 	t.Run("unlimited list equals single for carried-over and zero findings", func(t *testing.T) {
@@ -223,13 +232,14 @@ func TestScanRunsStoredCountsConsistentAndScoped(t *testing.T) {
 		assertLimitedKeptScanCounts(t, ctx, passes, pkgOnly)
 	})
 
-	// Prune scan-part in SQLite and verify unlimited vs limited readers.
+	// Prune scan-unbound (a retention-eligible scan outside any pass) in SQLite
+	// and verify unlimited vs limited readers.
 	prunedAt := t0.Add(2 * time.Hour).UTC().Format(time.RFC3339)
-	_, err := store.ExecContext(ctx, `UPDATE code_scans SET result_json=NULL,ingest_json=NULL,guidance_json=NULL,source_snapshot_id='' WHERE id=?`, "scan-part")
+	_, err := store.ExecContext(ctx, `UPDATE code_scans SET result_json=NULL,ingest_json=NULL,guidance_json=NULL,source_snapshot_id='' WHERE id=?`, "scan-unbound")
 	testutil.FailErr(t, "clear scan detail columns", err)
-	_, err = store.ExecContext(ctx, `DELETE FROM scan_finding_sets WHERE scan_id=?`, "scan-part")
+	_, err = store.ExecContext(ctx, `DELETE FROM scan_finding_sets WHERE scan_id=?`, "scan-unbound")
 	testutil.FailErr(t, "delete finding set", err)
-	_, err = store.ExecContext(ctx, `INSERT INTO history_pruned_bodies(class,owner_id,project_id,pruned_at,reason) VALUES('scan_detail',?,?,?,'retention_policy')`, "scan-part", projectID, prunedAt)
+	_, err = store.ExecContext(ctx, `INSERT INTO history_pruned_bodies(class,owner_id,project_id,pruned_at,reason) VALUES('scan_detail',?,?,?,'retention_policy')`, "scan-unbound", projectID, prunedAt)
 	testutil.FailErr(t, "insert pruned marker", err)
 
 	t.Run("pruned scan agrees for unlimited and hides counts for limited reader", func(t *testing.T) {
@@ -313,16 +323,16 @@ func assertPrunedScanCounts(t *testing.T, ctx context.Context, unlimited, pkgOnl
 	// Unlimited reader still sees 2 stored in list, single, and totals.
 	unlimList, _, err := recordtest.Query(ctx, unlimited, false, scanRunsAllColumnsSQL(""))
 	testutil.FailErr(t, "unlimited pruned list", err)
-	unlimSingle, _, err := recordtest.Query(ctx, unlimited, false, scanRunsAllColumnsSQL("scan_id = 'scan-part'"))
+	unlimSingle, _, err := recordtest.Query(ctx, unlimited, false, scanRunsAllColumnsSQL("scan_id = 'scan-unbound'"))
 	testutil.FailErr(t, "unlimited pruned single", err)
-	if got := rowByFirstField(unlimList, "scan-part"); got != unlimSingle {
+	if got := rowByFirstField(unlimList, "scan-unbound"); got != unlimSingle {
 		t.Errorf("unlimited pruned list vs single mismatch:\nlist:   %s\nsingle: %s", got, unlimSingle)
 	}
 	if fields := strings.Split(unlimSingle, "|"); fields[17] != "2" {
 		t.Errorf("unlimited pruned findings_stored = %s, want 2", fields[17])
 	}
 	unlimTotals, unlimTotRes, err := recordtest.Query(ctx, unlimited, false,
-		"SELECT SUM(finding_count), MIN(scope_complete), MAX(is_subtotal) FROM scan_totals('scan-part') WHERE finding_count > 0")
+		"SELECT SUM(finding_count), MIN(scope_complete), MAX(is_subtotal) FROM scan_totals('scan-unbound') WHERE finding_count > 0")
 	testutil.FailErr(t, "unlimited pruned totals", err)
 	if unlimTotals != "2|0|1" || !hasGapReason(unlimTotRes.Coverage, recordrelations.ReasonNotRetained) {
 		t.Errorf("unlimited pruned totals = %q coverage=%+v, want 2|0|1 with not_retained", unlimTotals, unlimTotRes.Coverage)
@@ -333,10 +343,10 @@ func assertPrunedScanCounts(t *testing.T, ctx context.Context, unlimited, pkgOnl
 		"SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs ORDER BY scan_id")
 	testutil.FailErr(t, "limited pruned list", err)
 	limSingle, limSingleRes, err := recordtest.Query(ctx, pkgOnly, false,
-		"SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs WHERE scan_id = 'scan-part'")
+		"SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs WHERE scan_id = 'scan-unbound'")
 	testutil.FailErr(t, "limited pruned single", err)
-	if got := rowByFirstField(limList, "scan-part"); got != "scan-part|<NULL>|<NULL>" || limSingle != "scan-part|<NULL>|<NULL>" {
-		t.Errorf("limited pruned scan-part list=%q single=%q, want scan-part|<NULL>|<NULL>", got, limSingle)
+	if got := rowByFirstField(limList, "scan-unbound"); got != "scan-unbound|<NULL>|<NULL>" || limSingle != "scan-unbound|<NULL>|<NULL>" {
+		t.Errorf("limited pruned scan-unbound list=%q single=%q, want scan-unbound|<NULL>|<NULL>", got, limSingle)
 	}
 	if !hasGapReason(limListRes.Coverage, recordrelations.ReasonNotRetained) {
 		t.Errorf("limited pruned list coverage = %+v, want not_retained", limListRes.Coverage)
@@ -346,7 +356,7 @@ func assertPrunedScanCounts(t *testing.T, ctx context.Context, unlimited, pkgOnl
 	}
 
 	limTotals, limTotRes, err := recordtest.Query(ctx, pkgOnly, false,
-		"SELECT finding_count FROM scan_totals('scan-part') WHERE finding_count > 0")
+		"SELECT finding_count FROM scan_totals('scan-unbound') WHERE finding_count > 0")
 	testutil.FailErr(t, "limited pruned totals", err)
 	if limTotals != "" {
 		t.Errorf("limited pruned scan_totals leaked finding_count rows:\n%s", limTotals)

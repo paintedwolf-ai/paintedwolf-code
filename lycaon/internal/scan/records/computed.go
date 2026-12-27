@@ -148,7 +148,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 	if err != nil {
 		return nil, nil, err
 	}
-	i := slices.IndexFunc(passes, func(pass scanbase.PassRecord) bool { return pass.PassID == passID })
+	i := slices.IndexFunc(passes, func(item scanbase.PassWithScans) bool { return item.Pass.PassID == passID })
 	if i < 0 {
 		return nil, nil, &scanbase.DrilldownReject{Code: policycode.ScanPassNotFound, Data: map[string]any{"pass_id": passID}}
 	}
@@ -156,17 +156,14 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 	if err != nil {
 		return nil, nil, err
 	}
-	allScans, err := p.Passes.PassScans(ctx, passID)
-	if err != nil {
-		return nil, nil, err
-	}
+	pass, allScans := passes[i].Pass, passes[i].Scans
 	scans, withheld := visible.Scans(allScans)
-	owed, err := passes[i].OwedScans(scope.RootID, scans)
+	owed, err := pass.OwedScans(scope.RootID, scans)
 	if err != nil {
 		return nil, nil, err
 	}
 	incomplete = append(incomplete, scanGaps(scope.RootID, withheld, scans, owed)...)
-	root, _ := passes[i].RequiredRoot(scope.RootID)
+	root, _ := pass.RequiredRoot(scope.RootID)
 	covered, err := scanbase.AnswerRequiredRoot(passID, root, scans)
 	if err != nil {
 		return nil, nil, err
@@ -199,7 +196,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 	if len(owed) == 0 {
 		return rows, incomplete, nil
 	}
-	phases, err := p.unstartedPhases(ctx, scope, passes[i])
+	phases, err := p.unstartedPhases(ctx, scope, pass)
 	if err != nil {
 		return nil, nil, err
 	}

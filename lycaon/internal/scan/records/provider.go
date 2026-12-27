@@ -20,8 +20,8 @@ import (
 // closedSeverities is the closed severity vocabulary emitted by scan_status.
 var closedSeverities = api.AllFindingLevelValues()
 
-// Readable compiles the reader's path filter for one root.
-type Readable = func(context.Context) (func(rel string) bool, error)
+// Readable compiles the reader's path scope for one root.
+type Readable = func(context.Context) (scanfindings.PathScope, error)
 
 // RootScope binds a root database's scan readers to one root's identity and
 // to what the reader may see of it.
@@ -37,11 +37,15 @@ type RootScope struct {
 }
 
 func (s RootScope) inventory(ctx context.Context) (scanfindings.InventoryScope, error) {
-	readable, err := s.Readable(ctx)
+	ps, err := s.Readable(ctx)
 	if err != nil {
 		return scanfindings.InventoryScope{}, err
 	}
-	return scanfindings.InventoryScope{RootPath: s.CanonicalPath, Readable: readable}, nil
+	return scanfindings.InventoryScope{
+		RootPath:   s.CanonicalPath,
+		Readable:   ps.Readable,
+		Restricted: ps.Restricted,
+	}, nil
 }
 
 // SessionSummaryScope authorizes session-level scan_status summary reads
@@ -78,11 +82,12 @@ func (s SessionSummaryScope) narrow(scans []api.CodeScan) (kept []api.CodeScan, 
 // In production, *scan.FullPassStore implements this directly.
 type PassStore interface {
 	ListPassesForProject(ctx context.Context, projectID string) ([]scanbase.PassRecord, error)
+	ListPassesWithScansForProject(ctx context.Context, projectID string) ([]scanbase.PassWithScans, error)
 	ListPassesForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassRecord, error)
+	ListPassesWithScansForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassWithScans, error)
 	ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error)
 	ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
 	PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error)
-	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
 	PassIDsForScan(ctx context.Context, scanID string) ([]string, error)
 	FullPass(ctx context.Context, passID string) (*scanbase.FullPass, error)
 }
@@ -193,7 +198,7 @@ type resolvedScanPass struct {
 type statementScopeCache struct {
 	mu           sync.Mutex
 	stmt         *recordrelations.StatementScope
-	passes       []scanbase.PassRecord
+	passes       []scanbase.PassWithScans
 	passesLoaded bool
 	scanPass     map[string]resolvedScanPass
 }

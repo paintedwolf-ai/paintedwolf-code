@@ -100,15 +100,38 @@ func (s *stubPassStore) ListPassesForProject(_ context.Context, projectID string
 	return out, nil
 }
 
+func (s *stubPassStore) ListPassesWithScansForProject(ctx context.Context, projectID string) ([]scanbase.PassWithScans, error) {
+	passes, err := s.ListPassesForProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]scanbase.PassWithScans, 0, len(passes))
+	for _, p := range passes {
+		out = append(out, scanbase.PassWithScans{
+			Pass:  p,
+			Scans: append([]api.CodeScan(nil), s.passScans[p.PassID]...),
+		})
+	}
+	return out, nil
+}
+
 func (s *stubPassStore) PassIDsWithoutRoots(context.Context, string) ([]string, error) {
 	return nil, nil
 }
 
-func (s *stubPassStore) PassScans(_ context.Context, passID string) ([]api.CodeScan, error) {
-	if s.passScans == nil {
-		return nil, nil
+func (s *stubPassStore) ListPassesWithScansForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassWithScans, error) {
+	passes, err := s.ListPassesForScope(ctx, projectID, rootID, incarnation, canonicalPath)
+	if err != nil {
+		return nil, err
 	}
-	return append([]api.CodeScan(nil), s.passScans[passID]...), nil
+	out := make([]scanbase.PassWithScans, 0, len(passes))
+	for _, p := range passes {
+		out = append(out, scanbase.PassWithScans{
+			Pass:  p,
+			Scans: append([]api.CodeScan(nil), s.passScans[p.PassID]...),
+		})
+	}
+	return out, nil
 }
 
 func (s *stubPassStore) PassIDsForScan(_ context.Context, scanID string) ([]string, error) {
@@ -214,8 +237,8 @@ func (s *stubAccounting) PreviewAccounting(_ context.Context, _ string, scope sc
 	return s.preview, s.err
 }
 
-func allPaths(context.Context) (func(string) bool, error) {
-	return nil, nil
+func allPaths(context.Context) (scanfindings.PathScope, error) {
+	return scanfindings.PathScope{}, nil
 }
 
 func sessionScope(scope scanrecords.SessionSummaryScope) func(context.Context) (scanrecords.SessionSummaryScope, error) {

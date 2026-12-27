@@ -14,9 +14,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// statementPasses returns the authorized passes for scope, sharing bounded work
-// only within an explicit SQL statement lifetime.
-func (p *Provider) statementPasses(ctx context.Context, scope RootScope, cache *statementScopeCache) ([]scanbase.PassRecord, error) {
+// statementPasses returns the authorized passes together with their hydrated
+// scans from one snapshot, sharing bounded work only within an explicit SQL
+// statement lifetime.
+func (p *Provider) statementPasses(ctx context.Context, scope RootScope, cache *statementScopeCache) ([]scanbase.PassWithScans, error) {
 	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" || scope.CanonicalPath == "" {
 		return nil, nil
 	}
@@ -30,7 +31,7 @@ func (p *Provider) statementPasses(ctx context.Context, scope RootScope, cache *
 		}
 		cache.mu.Unlock()
 	}
-	passes, err := p.loadRootPasses(ctx, scope)
+	passes, err := p.loadRootPassesWithScans(ctx, scope)
 	if err != nil {
 		return nil, err
 	}

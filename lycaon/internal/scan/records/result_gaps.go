@@ -35,7 +35,7 @@ func notCompletedGap(subject string, count int64) []recordrelations.Incomplete {
 
 // folderGaps reports what the answer about a whole folder lacks, given its
 // scans. cut says that the listing may lack the scan of the whole folder.
-func (p *Provider) folderGaps(ctx context.Context, scope RootScope, passes []scanbase.PassRecord, scans []api.CodeScan, cut bool) ([]recordrelations.Incomplete, error) {
+func (p *Provider) folderGaps(ctx context.Context, scope RootScope, passes []scanbase.PassWithScans, scans []api.CodeScan, cut bool) ([]recordrelations.Incomplete, error) {
 	work, err := p.owedWork(ctx, scope, passes, scans)
 	if err != nil {
 		return nil, err
@@ -79,7 +79,7 @@ func (p *Provider) runGaps(ctx context.Context, scope RootScope, run runPasses) 
 type runPasses struct {
 	// folder holds every pass of the folder and own those of the run's scans,
 	// newest first.
-	folder, own []scanbase.PassRecord
+	folder, own []scanbase.PassWithScans
 	// scans holds the run's scans and all others of its own passes. Each names
 	// the newest pass it answers, as in the folder's listing, and none when it
 	// ran outside every pass.
@@ -91,7 +91,7 @@ func (r runPasses) newestPassID() string {
 	if len(r.own) == 0 {
 		return ""
 	}
-	return r.own[0].PassID
+	return r.own[0].Pass.PassID
 }
 
 func (p *Provider) runPasses(ctx context.Context, scope RootScope, cache *statementScopeCache, scans []api.CodeScan) (runPasses, error) {
@@ -99,9 +99,9 @@ func (p *Provider) runPasses(ctx context.Context, scope RootScope, cache *statem
 	if err != nil || len(passes) == 0 {
 		return runPasses{scans: scans}, err
 	}
-	answered := func(s api.CodeScan) ([]scanbase.PassRecord, error) {
+	answered := func(s api.CodeScan) ([]scanbase.PassWithScans, error) {
 		ids, err := p.Passes.PassIDsForScan(ctx, s.ID)
-		return slices.DeleteFunc(slices.Clone(passes), func(pass scanbase.PassRecord) bool { return !slices.Contains(ids, pass.PassID) }), err
+		return slices.DeleteFunc(slices.Clone(passes), func(item scanbase.PassWithScans) bool { return !slices.Contains(ids, item.Pass.PassID) }), err
 	}
 	ownIDs := map[string]bool{}
 	for _, s := range scans {
@@ -109,21 +109,17 @@ func (p *Provider) runPasses(ctx context.Context, scope RootScope, cache *statem
 		if err != nil {
 			return runPasses{}, err
 		}
-		for _, pass := range answers {
-			ownIDs[pass.PassID] = true
+		for _, item := range answers {
+			ownIDs[item.Pass.PassID] = true
 		}
 	}
 	run := runPasses{folder: passes, scans: slices.Clone(scans)}
-	for _, pass := range passes {
-		if !ownIDs[pass.PassID] {
+	for _, item := range passes {
+		if !ownIDs[item.Pass.PassID] {
 			continue
 		}
-		run.own = append(run.own, pass)
-		recorded, err := p.Passes.PassScans(ctx, pass.PassID)
-		if err != nil {
-			return runPasses{}, err
-		}
-		recorded, _ = scanfindings.InventoryScope{RootPath: scope.CanonicalPath}.Scans(recorded)
+		run.own = append(run.own, item)
+		recorded, _ := scanfindings.InventoryScope{RootPath: scope.CanonicalPath}.Scans(item.Scans)
 		for _, other := range recorded {
 			if !slices.ContainsFunc(run.scans, func(known api.CodeScan) bool { return known.ID == other.ID }) {
 				run.scans = append(run.scans, other)
@@ -137,7 +133,7 @@ func (p *Provider) runPasses(ctx context.Context, scope RootScope, cache *statem
 		}
 		run.scans[i].AssessmentID = ""
 		if len(answers) > 0 {
-			run.scans[i].AssessmentID = answers[0].PassID
+			run.scans[i].AssessmentID = answers[0].Pass.PassID
 		}
 	}
 	return run, nil
@@ -146,21 +142,21 @@ func (p *Provider) runPasses(ctx context.Context, scope RootScope, cache *statem
 // owedWork is what today's answer about the folder rests on: its scans, dated
 // by when a pass last confirmed them, and what the passes owe it and never
 // began. A scanner that is no longer selected owes nothing.
-func (p *Provider) owedWork(ctx context.Context, scope RootScope, passes []scanbase.PassRecord, scans []api.CodeScan) ([]api.CodeScan, error) {
+func (p *Provider) owedWork(ctx context.Context, scope RootScope, passes []scanbase.PassWithScans, scans []api.CodeScan) ([]api.CodeScan, error) {
 	confirmed, err := p.withReplacements(ctx, scope, scans)
 	if err != nil {
 		return nil, err
 	}
 	for i, s := range confirmed {
-		at := slices.IndexFunc(passes, func(pass scanbase.PassRecord) bool { return pass.PassID == s.AssessmentID })
+		at := slices.IndexFunc(passes, func(item scanbase.PassWithScans) bool { return item.Pass.PassID == s.AssessmentID })
 		if at < 0 {
 			continue
 		}
-		if confirmed[i], err = passes[at].Confirm(s); err != nil {
+		if confirmed[i], err = passes[at].Pass.Confirm(s); err != nil {
 			return nil, err
 		}
 	}
-	owed, err := p.owedScans(ctx, scope, passes, confirmed)
+	owed, err := p.owedScans(scope, passes, confirmed)
 	if err != nil {
 		return nil, err
 	}
@@ -212,11 +208,11 @@ func scanGaps(subject string, withheld bool, scans, owed []api.CodeScan) []recor
 
 // owedScans stands in for what the passes owe the folder and never began,
 // except where one of its scans has since covered it.
-func (p *Provider) owedScans(ctx context.Context, scope RootScope, passes []scanbase.PassRecord, scans []api.CodeScan) ([]api.CodeScan, error) {
+func (p *Provider) owedScans(scope RootScope, passes []scanbase.PassWithScans, scans []api.CodeScan) ([]api.CodeScan, error) {
 	var out []api.CodeScan
-	for _, pass := range passes {
-		listed := slices.DeleteFunc(slices.Clone(scans), func(s api.CodeScan) bool { return s.AssessmentID != pass.PassID })
-		owed, err := pass.OwedScans(scope.RootID, listed)
+	for _, item := range passes {
+		listed := slices.DeleteFunc(slices.Clone(scans), func(s api.CodeScan) bool { return s.AssessmentID != item.Pass.PassID })
+		owed, err := item.Pass.OwedScans(scope.RootID, listed)
 		if err != nil {
 			return nil, err
 		}
@@ -224,12 +220,8 @@ func (p *Provider) owedScans(ctx context.Context, scope RootScope, passes []scan
 			continue
 		}
 		// A scan is listed under one pass and may answer several.
-		own, err := p.Passes.PassScans(ctx, pass.PassID)
-		if err != nil {
-			return nil, err
-		}
-		own, _ = scanfindings.InventoryScope{RootPath: scope.CanonicalPath}.Scans(own)
-		if owed, err = pass.OwedScans(scope.RootID, own); err != nil {
+		own, _ := scanfindings.InventoryScope{RootPath: scope.CanonicalPath}.Scans(item.Scans)
+		if owed, err = item.Pass.OwedScans(scope.RootID, own); err != nil {
 			return nil, err
 		}
 		out = append(out, owed...)

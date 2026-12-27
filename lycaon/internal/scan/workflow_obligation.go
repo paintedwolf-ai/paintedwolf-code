@@ -23,9 +23,8 @@ type WorkflowRunScanLister interface {
 type WorkflowPassReader interface {
 	FullPassesForWorkflowRun(ctx context.Context, workflowRunID string) ([]FullPass, error)
 	RequiredRootsForPass(ctx context.Context, passID string) ([]RequiredRoot, bool, error)
-	PassRecord(ctx context.Context, passID string) (*PassRecord, error)
+	PassWithScans(ctx context.Context, passID string) (*PassWithScans, error)
 	ListPassRootProofs(ctx context.Context, passID string) ([]PassRootProof, error)
-	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
 }
 
 type WorkflowRunLookup func(ctx context.Context, workflowRunID string) (*api.WorkflowRun, error)
@@ -350,14 +349,15 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 	}
 	for _, fp := range passes {
 		passID := fp.ID
-		recPtr, err := o.Passes.PassRecord(ctx, passID)
+		bundle, err := o.Passes.PassWithScans(ctx, passID)
 		if err != nil {
 			return err
 		}
-		if recPtr == nil {
+		if bundle == nil {
 			return &GateProofError{Reason: "pass_record_missing"}
 		}
-		passRec := *recPtr
+		passRec := bundle.Pass
+		passScans := bundle.Scans
 		if !passRec.HasFrozenRoots {
 			// Genuine historical row without frozen required roots.
 			continue
@@ -374,14 +374,15 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 			if storedProofs, err = o.Passes.ListPassRootProofs(ctx, passID); err != nil {
 				return err
 			}
-			refreshed, err := o.Passes.PassRecord(ctx, passID)
+			refreshed, err := o.Passes.PassWithScans(ctx, passID)
 			if err != nil {
 				return err
 			}
 			if refreshed == nil {
 				return &GateProofError{Reason: "pass_record_missing"}
 			}
-			passRec = *refreshed
+			passRec = refreshed.Pass
+			passScans = refreshed.Scans
 		}
 		// Filter strictly to the requesting recipient's bound audience so another
 		// recipient's proof cannot satisfy this workflow gate.
@@ -410,10 +411,6 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		}
 		if unrecorded != nil && settled < len(passRec.RequiredRoots) {
 			return fmt.Errorf("record pass proofs: %w", unrecorded)
-		}
-		passScans, err := o.Passes.PassScans(ctx, passID)
-		if err != nil {
-			return err
 		}
 		scansByRoot := map[string][]api.CodeScan{}
 		for _, sc := range passScans {

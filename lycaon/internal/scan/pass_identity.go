@@ -399,6 +399,13 @@ func listPassRootProofs(ctx context.Context, q *db.Queries, passID string) ([]Pa
 	return out, nil
 }
 
+// PassWithScans is one durable scan pass together with the hydrated scans
+// linked to it, read from a single SQLite read snapshot.
+type PassWithScans struct {
+	Pass  PassRecord
+	Scans []api.CodeScan
+}
+
 // ListPassesForProject returns durable scan passes bound explicitly to
 // projectID in SQL without decoding unrelated projects, ordered started_at DESC,
 // start_order DESC, pass_id DESC.
@@ -408,6 +415,16 @@ func (s *FullPassStore) ListPassesForProject(ctx context.Context, projectID stri
 		return nil, nil
 	}
 	return s.passRecords(ctx, db.ListFullPassesInOrderParams{ProjectID: projectID})
+}
+
+// ListPassesWithScansForProject returns durable scan passes for projectID
+// together with each pass's hydrated scans from a single SQLite read snapshot.
+func (s *FullPassStore) ListPassesWithScansForProject(ctx context.Context, projectID string) ([]PassWithScans, error) {
+	projectID = strings.TrimSpace(projectID)
+	if s == nil || s.tx.db == nil || projectID == "" {
+		return nil, nil
+	}
+	return s.passRecordsWithScans(ctx, db.ListFullPassesInOrderParams{ProjectID: projectID})
 }
 
 // PassIDsWithoutRoots names the passes over a folder that were recorded without
@@ -432,6 +449,20 @@ func (s *FullPassStore) ListPassesForScope(ctx context.Context, projectID, rootI
 		return nil, nil
 	}
 	return s.passRecords(ctx, db.ListFullPassesInOrderParams{
+		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: strings.TrimSpace(canonicalPath),
+	})
+}
+
+// ListPassesWithScansForScope returns durable scan passes for the scope
+// together with each pass's hydrated scans from a single SQLite read snapshot.
+func (s *FullPassStore) ListPassesWithScansForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]PassWithScans, error) {
+	projectID = strings.TrimSpace(projectID)
+	rootID = strings.TrimSpace(rootID)
+	incarnation = strings.TrimSpace(incarnation)
+	if s == nil || s.tx.db == nil || projectID == "" || rootID == "" {
+		return nil, nil
+	}
+	return s.passRecordsWithScans(ctx, db.ListFullPassesInOrderParams{
 		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: strings.TrimSpace(canonicalPath),
 	})
 }
@@ -546,6 +577,68 @@ func encodePassOrder(passes []db.ListFullPassesInOrderRow) (string, error) {
 	}
 	encoded, err := literaljson.Marshal(ordered)
 	return string(encoded), err
+}
+
+// PassWithScans reads one durable scan pass together with its hydrated scans
+// from a single SQLite read snapshot. Returns (nil, nil) when unknown.
+func (s *FullPassStore) PassWithScans(ctx context.Context, passID string) (*PassWithScans, error) {
+	passID = strings.TrimSpace(passID)
+	if s == nil || s.tx.db == nil || passID == "" {
+		return nil, nil
+	}
+	var result *PassWithScans
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		row, err := qtx.GetFullPass(ctx, passID)
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		effectiveAt := row.RequestedAt
+		if row.StartedAt != "" {
+			effectiveAt = row.StartedAt
+		}
+		item, err := s.passWithScansFromRow(ctx, qtx, row.ID, row.ScannersJson, row.RequiredRootsJson, effectiveAt, row.StartOrder)
+		if err != nil {
+			return err
+		}
+		result = &item
+		return nil
+	})
+	return result, err
+}
+
+func (s *FullPassStore) passRecordsWithScans(ctx context.Context, scope db.ListFullPassesInOrderParams) ([]PassWithScans, error) {
+	var out []PassWithScans
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		raw, err := qtx.ListFullPassesInOrder(ctx, scope)
+		if err != nil {
+			return err
+		}
+		out = make([]PassWithScans, 0, len(raw))
+		for _, r := range raw {
+			item, err := s.passWithScansFromRow(ctx, qtx, r.ID, r.ScannersJson, r.RequiredRootsJson, r.EffectiveAt, r.StartOrder)
+			if err != nil {
+				return err
+			}
+			out = append(out, item)
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *FullPassStore) passWithScansFromRow(ctx context.Context, qtx *db.Queries, id, scannersJSON, requiredRootsJSON, effectiveAt string, startOrder int64) (PassWithScans, error) {
+	rec, err := s.passRecordFromRow(ctx, qtx, id, scannersJSON, requiredRootsJSON, effectiveAt, startOrder)
+	if err != nil {
+		return PassWithScans{}, err
+	}
+	scans, err := s.passScansWith(ctx, qtx, id)
+	if err != nil {
+		return PassWithScans{}, err
+	}
+	return PassWithScans{Pass: rec, Scans: scans}, nil
 }
 
 // PassRecord reads one durable scan pass with its frozen required roots by ID.

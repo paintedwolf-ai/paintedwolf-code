@@ -40,13 +40,22 @@ func (s stubWorkflowScanLedger) RequiredRootsForPass(_ context.Context, passID s
 	return nil, false, nil
 }
 
-func (s stubWorkflowScanLedger) PassRecord(_ context.Context, passID string) (*PassRecord, error) {
+func (s stubWorkflowScanLedger) PassWithScans(_ context.Context, passID string) (*PassWithScans, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
 	for _, p := range s.passes {
 		if p.ID == passID {
-			return &PassRecord{PassID: p.ID, HasFrozenRoots: false}, nil
+			var scans []api.CodeScan
+			for _, sc := range s.scans {
+				if sc.AssessmentID == passID {
+					scans = append(scans, sc)
+				}
+			}
+			return &PassWithScans{
+				Pass:  PassRecord{PassID: p.ID, HasFrozenRoots: false},
+				Scans: scans,
+			}, nil
 		}
 	}
 	return nil, nil
@@ -54,19 +63,6 @@ func (s stubWorkflowScanLedger) PassRecord(_ context.Context, passID string) (*P
 
 func (s stubWorkflowScanLedger) ListPassRootProofs(context.Context, string) ([]PassRootProof, error) {
 	return nil, s.err
-}
-
-func (s stubWorkflowScanLedger) PassScans(_ context.Context, passID string) ([]api.CodeScan, error) {
-	if s.err != nil {
-		return nil, s.err
-	}
-	var out []api.CodeScan
-	for _, sc := range s.scans {
-		if sc.AssessmentID == passID {
-			out = append(out, sc)
-		}
-	}
-	return out, nil
 }
 
 func TestWorkflowObligationValidateParams(t *testing.T) {

@@ -28,7 +28,7 @@ import (
 
 func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase.SQLStore, proj *project.Project, root project.Root, canonicalPath string, t0 time.Time) {
 	t.Helper()
-	seedScan := func(id, assessID, scanner string, target api.ScanTargetKind, targetPaths []string, baseSnap string, findings []api.SecurityFinding, at time.Time) {
+	seedScan := func(id, assessID, scanner string, target api.ScanTargetKind, targetPaths []string, baseSnap string, findings []api.SecurityFinding, warnings []api.ScanWarning, at time.Time) {
 		t.Helper()
 		rec := api.CodeScan{
 			ID: id, AssessmentID: assessID, CanonicalPath: canonicalPath,
@@ -51,7 +51,7 @@ func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase
 		if claimed == nil || claimed.ID != id {
 			t.Fatalf("claimed = %+v, want %s", claimed, id)
 		}
-		won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{FindingsCount: len(findings), Findings: findings})
+		won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{FindingsCount: len(findings), Findings: findings, Warnings: warnings})
 		testutil.FailErr(t, "complete "+id, err)
 		if !won {
 			t.Fatalf("MarkComplete lost for %s", id)
@@ -60,6 +60,7 @@ func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase
 			Artifacts: map[string]any{
 				"findings": findings, "findings_count": len(findings),
 				"findings_stored": len(findings), "findings_merged": 0,
+				"warnings": warnings,
 			},
 		}))
 	}
@@ -77,9 +78,14 @@ func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase
 		Locations:    []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 10}},
 	}
 
-	seedScan("scan-base", "pass-base", "opengrep", api.ScanTargetFull, nil, "", []api.SecurityFinding{privateFinding}, t0)
-	seedScan("scan-part", "pass-part", "opengrep", api.ScanTargetPaths, []string{"pkg/a.go"}, "snap-scan-base", []api.SecurityFinding{pkgFinding}, t0.Add(time.Minute))
-	seedScan("scan-zero", "assess-zero", "gitleaks", api.ScanTargetFull, nil, "", nil, t0.Add(2*time.Minute))
+	partWarnings := []api.ScanWarning{
+		{Kind: api.ScanWarningRuleParseError, File: "pkg/a.go", Message: "pkg warning"},
+		{Kind: api.ScanWarningRuleParseError, File: ".paintedwolf/recovery/snap.go", Message: "recovery warning"},
+	}
+
+	seedScan("scan-base", "pass-base", "opengrep", api.ScanTargetFull, nil, "", []api.SecurityFinding{privateFinding}, nil, t0)
+	seedScan("scan-part", "pass-part", "opengrep", api.ScanTargetPaths, []string{"pkg/a.go", ".paintedwolf/recovery/snap.go"}, "snap-scan-base", []api.SecurityFinding{pkgFinding}, partWarnings, t0.Add(time.Minute))
+	seedScan("scan-zero", "assess-zero", "gitleaks", api.ScanTargetFull, nil, "", nil, nil, t0.Add(2*time.Minute))
 
 	reqRoots := []scanbase.RequiredRoot{{
 		RootID: root.ID, Incarnation: root.Incarnation(), ProjectID: proj.ID, CanonicalPath: canonicalPath,
@@ -171,7 +177,7 @@ func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
 		return false
 	}
 
-	t.Run("profile without read rules is unlimited", func(t *testing.T) {
+	t.Run("profile without read rules retains totals while unconditional path rules still apply", func(t *testing.T) {
 		out, res, err := recordtest.Query(ctx, unlimited, false, countsSQL)
 		testutil.FailErr(t, "unlimited list", err)
 		if got := appRow(out, "scan-part"); got != "scan-part|2|0" {
@@ -181,7 +187,30 @@ func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
 			t.Errorf("unlimited scan-zero = %q, want scan-zero|0|0", got)
 		}
 		if hasGap(res.Coverage, recordrelations.ReasonWithheld) || hasGap(res.Coverage, recordrelations.ReasonNotRetained) {
-			t.Errorf("unlimited coverage = %+v, want no gaps", res.Coverage)
+			t.Errorf("unlimited counts coverage = %+v, want no gaps", res.Coverage)
+		}
+
+		pathsOut, pathsRes, err := recordtest.Query(ctx, unlimited, false, "SELECT target_paths FROM scan_runs WHERE scan_id = 'scan-part'")
+		testutil.FailErr(t, "unlimited target_paths", err)
+		if pathsOut != `["pkg/a.go"]` {
+			t.Errorf("unlimited target_paths = %q, want [\"pkg/a.go\"] (recovery path must be filtered)", pathsOut)
+		}
+		if !hasGap(pathsRes.Coverage, recordrelations.ReasonWithheld) {
+			t.Errorf("unlimited target_paths coverage = %+v, want withheld", pathsRes.Coverage)
+		}
+
+		covOut, covRes, err := recordtest.Query(ctx, unlimited, false, "SELECT path FROM scan_coverage WHERE scan_id = 'scan-part' ORDER BY path")
+		testutil.FailErr(t, "unlimited scan_coverage", err)
+		if covOut != "pkg/a.go" {
+			t.Errorf("unlimited scan_coverage = %q, want pkg/a.go (recovery warning must be filtered)", covOut)
+		}
+		if !hasGap(covRes.Coverage, recordrelations.ReasonWithheld) {
+			t.Errorf("unlimited scan_coverage coverage = %+v, want withheld", covRes.Coverage)
+		}
+
+		unknownReaders := readersFor("unknown-profile")
+		if _, _, err := recordtest.Query(ctx, unknownReaders, false, countsSQL); err == nil {
+			t.Errorf("unknown profile query succeeded, want error")
 		}
 	})
 
