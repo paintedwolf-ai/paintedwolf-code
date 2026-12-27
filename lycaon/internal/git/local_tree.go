@@ -22,7 +22,10 @@ var (
 	// ErrLocalHistoryOutsideFolder reports that .git is not a directory inside
 	// the folder (for example a linked worktree or submodule gitdir file).
 	ErrLocalHistoryOutsideFolder = errors.New("repository history lies outside the folder")
-	errLocalTree                 = errors.New("local revision unavailable")
+	// ErrBlobTooLarge reports that one or more blobs in a tree walk exceeded
+	// the configured byte bound and were skipped while the walk completed.
+	ErrBlobTooLarge = errors.New("blob exceeds byte bound")
+	errLocalTree    = errors.New("local revision unavailable")
 )
 
 // LocalTree reads one pinned tree from the repository's own object store.
@@ -115,7 +118,13 @@ func (t *LocalTree) Current() bool {
 
 func (t *LocalTree) object(id plumbing.Hash, kind plumbing.ObjectType) ([]byte, error) {
 	size, err := t.store.EncodedObjectSize(id)
-	if err != nil || size < 0 || size > t.max {
+	if err != nil || size < 0 {
+		return nil, errLocalTree
+	}
+	if size > t.max {
+		if kind == plumbing.BlobObject {
+			return nil, ErrBlobTooLarge
+		}
 		return nil, errLocalTree
 	}
 	obj, err := t.store.EncodedObject(kind, id)
@@ -143,6 +152,7 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 		oid  plumbing.Hash
 	}
 	stack := []dir{{oid: t.tree}}
+	oversized := false
 	for len(stack) > 0 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -190,6 +200,10 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 					continue
 				}
 				data, err := t.object(hash, plumbing.BlobObject)
+				if errors.Is(err, ErrBlobTooLarge) {
+					oversized = true
+					continue
+				}
 				if err != nil {
 					return err
 				}
@@ -202,5 +216,11 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 			}
 		}
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if oversized {
+		return ErrBlobTooLarge
+	}
+	return nil
 }

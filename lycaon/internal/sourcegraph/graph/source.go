@@ -32,7 +32,6 @@ type Source struct {
 	releases                    []func()
 	inventory                   []File
 	packages                    pythonPackages
-	packageUncertain            bool
 	partial                     bool
 	loaded                      bool
 	closed                      bool
@@ -112,7 +111,6 @@ func (s *Source) Close() error {
 	s.base = nil
 	s.inventory = nil
 	s.packages = nil
-	s.packageUncertain = false
 	s.requirements = GoRequirements{}
 	s.rollback(0)
 	return nil
@@ -362,7 +360,11 @@ func (s *Source) list(ctx context.Context) error {
 		}
 	}
 	if s.packages == nil {
-		s.packages = packagesOf(s.inventory)
+		pk, err := s.resolvePythonPackages(ctx, s.inventory)
+		if err != nil {
+			return err
+		}
+		s.packages = pk
 	}
 	digest, err := s.digest(ctx)
 	if err != nil {

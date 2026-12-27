@@ -148,6 +148,7 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		return relation.Preview{}, err
 	}
 	after := NewSourceWithBudget(s.cache, staged, s.parser, s.transient)
+	after.packages = before.packages
 	defer func() { _ = after.Close() }()
 	if _, err := after.Load(s.freshScope(ctx), required); err != nil {
 		return relation.Preview{}, err
