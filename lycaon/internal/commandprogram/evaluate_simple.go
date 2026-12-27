@@ -440,7 +440,8 @@ func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract
 	f.publish.mark(result.PublicationEligible)
 	f.state.pipeStatus = []int{result.Status}
 	f.state.vars.SetPipeStatus(f.state.pipeStatus)
-	recordErr := f.state.control.Record(child.inv.Identity.ExecutionID, result, true, false)
+	cause := f.interruptionCause(ctx, result, err)
+	recordErr := f.state.control.RecordWithCause(child.inv.Identity.ExecutionID, result, true, false, cause)
 	if stop, stopped := f.state.latch.Stop(); stopped {
 		if stop.ExecutionID == child.inv.Identity.ExecutionID && err != nil {
 			return err
@@ -451,6 +452,27 @@ func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract
 		return ErrConsumerClosed
 	}
 	return recordErr
+}
+
+func (f *frame) interruptionCause(ctx context.Context, result toolcontract.ProducerResult, err error) InterruptionCause {
+	if result.Terminal != toolcontract.ProducerInterrupted || f.producerPipe == nil {
+		return InterruptProgramStopped
+	}
+	if errors.Is(context.Cause(ctx), ErrConsumerClosed) {
+		return InterruptConsumerClosed
+	}
+	if ctx.Err() == nil && f.consumerClosedStream(err) {
+		return InterruptConsumerClosed
+	}
+	return InterruptProgramStopped
+}
+
+func (f *frame) consumerClosedStream(err error) bool {
+	if f.producerPipe != nil && f.producerPipe.Completion().Termination == StreamConsumerClosed && errors.Is(err, ErrConsumerClosed) {
+		return true
+	}
+	var executor ExecutorClosure
+	return errors.As(err, &executor) && executor.ExpectedConsumerClosure()
 }
 
 // controlBuiltin implements exit, return, break and continue. A malformed or

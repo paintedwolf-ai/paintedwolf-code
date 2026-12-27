@@ -83,7 +83,7 @@ type procSubstEntry struct {
 	pipe         *BytePipe
 	run          *childRun
 	frame        *frame
-	cancel       context.CancelFunc
+	cancel       context.CancelCauseFunc
 	done         chan struct{}
 	err          error
 	completionMu sync.Mutex
@@ -129,7 +129,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		return nil, err
 	}
 	run.producer = false
-	subCtx, cancel := context.WithCancel(ctx)
+	subCtx, cancel := context.WithCancelCause(ctx)
 	budget, err := NewByteBudget("stream_bytes", e.limits["stream_bytes"])
 	activity, _ := f.wait.Fork()
 	var pipe *BytePipe
@@ -137,7 +137,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		pipe, err = NewBytePipe(subCtx, budget, nil)
 	}
 	if err != nil {
-		cancel()
+		cancel(nil)
 		activity.finish()
 		run.close(ctx)
 		return nil, err
@@ -148,7 +148,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 	}
 	g, release, err := f.isolate(subCtx, latch)
 	if err != nil {
-		cancel()
+		cancel(nil)
 		activity.finish()
 		_ = pipe.CloseConsumer()
 		run.close(ctx)
@@ -191,7 +191,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		defer g.wait.finish()
 		defer entry.complete()
 		defer release()
-		defer cancel()
+		defer cancel(nil)
 		_, runErr := g.statements(subCtx, part.Statements)
 		if op == "<(" && errors.Is(runErr, ErrConsumerClosed) && pipe.Completion().Termination == StreamConsumerClosed {
 			runErr = nil
@@ -239,11 +239,10 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 		if entry.part.Operator == ">(" {
 			_ = entry.pipe.CloseProducer(incomplete)
 		} else {
-			entry.frame.state.latch.Abandon()
 			_ = entry.pipe.CloseConsumer()
 		}
 		if stmtErr != nil || stopped {
-			entry.cancel()
+			entry.cancel(nil)
 		}
 	}
 	var firstErr error
@@ -444,7 +443,7 @@ func (entry *procSubstEntry) wait(ctx context.Context, activity *ExecutionWait) 
 	unblock, err := activity.Block(ctx, WaitState{})
 	if err != nil {
 		entry.completionMu.Unlock()
-		entry.cancel()
+		entry.cancel(nil)
 		<-entry.done
 		return err
 	}
