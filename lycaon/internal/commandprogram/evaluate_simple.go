@@ -425,16 +425,17 @@ func (f *frame) settle(ctx context.Context, child *childRun, call CallOutcome, e
 		return refusal
 	}
 	if invalid := result.Validate(); invalid != nil {
-		child.settle(ctx, result, errors.Join(err, invalid))
 		_ = f.state.latch.Record(child.inv.Identity.ExecutionID, result, true)
+		child.settle(ctx, result, errors.Join(err, invalid))
 		return errors.Join(err, invalid)
 	}
-	child.settle(ctx, result, err)
 	call = call.Checked(err)
 	f.publish.mark(call.OutputPublishable())
 	f.state.pipeStatus = []int{result.Status}
 	f.state.vars.SetPipeStatus(f.state.pipeStatus)
+	// Preserve an interruption or refusal before closing a child whose receipt failed.
 	recordErr := f.state.control.Record(child.inv.Identity.ExecutionID, call.Control(), true, false)
+	child.settle(ctx, result, err)
 	if stop, stopped := f.state.latch.Stop(); stopped {
 		if stop.ExecutionID == child.inv.Identity.ExecutionID && err != nil {
 			return err

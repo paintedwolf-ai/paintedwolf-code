@@ -146,3 +146,46 @@ func record(r tc.ProgramChildSettlement) tc.ProgramChildSettlement { return r }`
 		}
 	}
 }
+
+func TestCommandAbandonmentRetainsSettlementErrors(t *testing.T) {
+	t.Parallel()
+	const staged = `package commandprogram
+import "context"
+type StagedOutput interface {
+	Publish(context.Context) error
+	Abandon(context.Context) error
+}
+`
+	const source = `package tools
+import (
+	"context"
+	"errors"
+	cp "github.com/lycaon/lycaon/internal/commandprogram"
+)
+type CommandOutputWrite struct { Abandon func(context.Context, error) error }
+type wrapped struct{ CommandOutputWrite }
+type other struct{}
+func (other) Abandon(context.Context) error { return nil }
+func settle(ctx context.Context, out cp.StagedOutput, w wrapped) error {
+	other{}.Abandon(ctx)
+	return errors.Join(out.Abandon(ctx), w.Abandon(ctx, nil))
+}
+`
+	const file = "internal/tools/output.go"
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "command-abandon-errors-are-retained")
+	for _, statement := range []string{"", "out.Abandon(ctx)", "_ = w.Abandon(ctx, nil)", "defer out.Abandon(ctx)", "go w.Abandon(ctx, nil)", "var _ = out.Abandon(ctx)"} {
+		t.Run("discard "+statement, func(t *testing.T) {
+			body := source + "func drop(ctx context.Context, out cp.StagedOutput, w wrapped) { " + statement + " }"
+			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+				"lycaon/" + file:                           body,
+				"lycaon/internal/commandprogram/output.go": staged,
+			}), rule)
+			if statement == "" {
+				invariantstest.Expect(t, result, invariantstest.Passes, 0)
+				return
+			}
+			invariantstest.Expect(t, result, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, result.Violations, file, strings.Count(source, "\n")+1, file+":drop")
+		})
+	}
+}
