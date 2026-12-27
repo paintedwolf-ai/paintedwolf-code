@@ -732,7 +732,7 @@ func TestCoveredLookupSkipsDirtyMapSnapshot(t *testing.T) {
 		ProjectID: "p", RootID: "r", RootPath: rootDir,
 		Scope:      Scope{HumanAudience: true, IncludeHidden: true},
 		Extractor:  stubWatchExtractor{},
-		WatchState: func(context.Context) WatchProof { return WatchProof{Valid: true, Generation: 1} },
+		WatchState: func(context.Context) WatchProof { return WatchProof{Valid: true, Epoch: 1} },
 	}
 	res, err := mgr.Enumerate(ctx, "k", q)
 	testutil.FailErr(t, "warm enumerate", err)
