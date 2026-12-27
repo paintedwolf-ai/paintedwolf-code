@@ -111,7 +111,7 @@ func TestAssessFileContentPresenceBeforeText(t *testing.T) {
 			project := promotePrimarySnapshot{exists: tc.inProject, content: projBytes, mode: tc.projectMode}
 			var live *liveLanding
 			if tc.workerMode != 0 {
-				live = &liveLanding{worker: promoteFileState{exists: tc.inWorker, content: workerBytes, mode: tc.workerMode}}
+				live = &liveLanding{worker: promotePrimarySnapshot{exists: tc.inWorker, content: workerBytes, mode: tc.workerMode}}
 			}
 			v := assessFileContent(ctx, "f.txt", baseline, project, live, workerBytes, tc.inWorker)
 
