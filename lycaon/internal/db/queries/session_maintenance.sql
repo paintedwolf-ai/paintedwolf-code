@@ -9,6 +9,9 @@ WITH requested AS (SELECT CAST(sqlc.arg(ids_json) AS TEXT) AS ids_json)
 SELECT sessions.id FROM sessions CROSS JOIN requested
 WHERE sessions.id IN (SELECT value FROM json_each(requested.ids_json));
 
--- name: ListSessionWorkAreaNames :many
-SELECT scratch_name AS name FROM sessions WHERE scratch_name != ''
-UNION ALL SELECT id FROM sessions;
+-- name: ListSessionWorkAreas :many
+SELECT s.id, s.scratch_name, s.root_session_id, CAST(COALESCE(a.mode, '') AS TEXT) AS effective_mode
+FROM sessions s
+LEFT JOIN session_mode_authority a ON a.session_id = s.id
+WHERE s.root_session_id = sqlc.arg(root_id) OR CAST(sqlc.arg(root_id) AS TEXT) = ''
+ORDER BY s.id;
