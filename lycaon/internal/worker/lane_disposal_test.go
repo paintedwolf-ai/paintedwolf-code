@@ -288,28 +288,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					if end == api.WorkerStatusCanceled {
 						verify(&stopped)
 					}
-					dbPath := filepath.Join(f.db.DataDir(), "store.db")
-					testutil.FailErr(t, "stop before reading retained work", f.db.Close())
-					f.db = testdbfixture.OpenPath(t, dbPath)
-					restarted := NewSQLServices(f.db, 4)
-					again, found, err := restarted.Queue.reads.ReadTask(ctx, task.ID)
-					if err != nil || !found || again.Status != status {
-						t.Fatalf("read retained work after restart = %+v, %v", again, err)
-					}
-					verify(again.Result)
-					notice := "worker_workspace_unavailable"
-					if fault == "missing" {
-						notice = task.WorkspaceRoot
-					}
-					if !strings.Contains(again.Result.Summary, notice) || !strings.Contains(again.Error, notice) || again.Error != got.Error {
-						t.Fatalf("recovery after restart: result=%+v error=%q before=%q", again.Result, again.Error, got.Error)
-					}
-					if status == api.WorkerStatusFailed && (again.Failure == nil || !strings.Contains(again.Failure.Message, notice)) {
-						t.Fatalf("failure card after restart = %+v", again.Failure)
-					}
-					if end == api.WorkerStatusFailed && !strings.HasPrefix(again.Error, "interrupted\n\n") {
-						t.Fatalf("lost original failure: %q", again.Error)
-					}
+					f.verifyRetainedAfterRestart(t, got, end, fault, verify)
 				}
 				if end == api.WorkerStatusCanceled {
 					wantSummary := task.ID
@@ -344,5 +323,31 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func (f *layeredWorkerFixture) verifyRetainedAfterRestart(t *testing.T, got *api.WorkerTask, end api.WorkerStatus, fault string, verify func(*api.WorkerResult)) {
+	t.Helper()
+	dbPath := filepath.Join(f.db.DataDir(), "store.db")
+	testutil.FailErr(t, "stop before reading retained work", f.db.Close())
+	f.db = testdbfixture.OpenPath(t, dbPath)
+	restarted := NewSQLServices(f.db, 4)
+	again, found, err := restarted.Queue.reads.ReadTask(t.Context(), got.ID)
+	if err != nil || !found || again.Status != got.Status {
+		t.Fatalf("read retained work after restart = %+v, %v", again, err)
+	}
+	verify(again.Result)
+	notice := "worker_workspace_unavailable"
+	if fault == "missing" {
+		notice = got.WorkspaceRoot
+	}
+	if !strings.Contains(again.Result.Summary, notice) || !strings.Contains(again.Error, notice) || again.Error != got.Error {
+		t.Fatalf("recovery after restart: result=%+v error=%q before=%q", again.Result, again.Error, got.Error)
+	}
+	if got.Status == api.WorkerStatusFailed && (again.Failure == nil || !strings.Contains(again.Failure.Message, notice)) {
+		t.Fatalf("failure card after restart = %+v", again.Failure)
+	}
+	if end == api.WorkerStatusFailed && !strings.HasPrefix(again.Error, "interrupted\n\n") {
+		t.Fatalf("lost original failure: %q", again.Error)
 	}
 }
