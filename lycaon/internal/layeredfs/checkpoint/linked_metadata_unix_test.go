@@ -15,26 +15,25 @@ import (
 func TestHardLinkChoiceKeepsIndependentFields(t *testing.T) {
 	for _, other := range []string{"a", "z"} {
 		t.Run(other, func(t *testing.T) {
-			root := seedProject(t, map[string]string{"item": "body"})
+			root := seedProject(t, map[string]string{"item": "body", other: "body"})
 			first, second := filepath.Join(root, "item"), filepath.Join(root, other)
-			testutil.FailErr(t, "seed group", os.Link(first, second))
+
 			core, err := layeredfs.New(layeredfs.Config{ViewID: "edits", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: root, IsPrimary: true}}})
 			testutil.FailErr(t, "worker", err)
 			defer func() { _ = core.ReleaseView() }()
-			for _, name := range []string{"item", other} {
-				_, err := core.Lstat(inPrimary(name))
-				testutil.FailErr(t, "read original name", err)
-			}
+			testutil.FailErr(t, "replace other", core.Unlink(inPrimary(other), false))
+			_, err = core.Link(inPrimary("item"), inPrimary(other))
+			testutil.FailErr(t, "join names", err)
 			testutil.FailErr(t, "worker attribute", core.SetXattr(inPrimary("item"), "user.worker", []byte("new"), false))
 			promoter, initial := previewView(t, core, root, func() {
-				testutil.FailErr(t, "split names", os.Remove(second))
-				testutil.FailErr(t, "different project mode", os.WriteFile(second, []byte("body"), 0600))
+
+				testutil.FailErr(t, "different project mode", os.Chmod(second, 0600))
 				for _, name := range []string{first, second} {
 					testutil.FailErr(t, "project attribute", unix.Lsetxattr(name, "user.project", []byte("keep"), 0))
 				}
 			})
 			if len(initial.Conflicts) == 0 {
-				t.Fatal("different modes need a choice")
+				t.Fatalf("different modes need a choice: %+v", initial.PlannedChanges)
 			}
 			apply := ConflictResolution{Choice: ResolutionApplyWorker}
 			preview, err := promoter.Preview(t.Context(), PreviewRequest{CheckpointID: "cp-linked", Resolutions: map[layeredfs.QualifiedPath]ConflictResolution{inPrimary("item"): apply, inPrimary(other): apply}})
