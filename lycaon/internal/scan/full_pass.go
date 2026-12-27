@@ -216,6 +216,15 @@ func fullPassMemberPhase(passID string, scan *api.CodeScan, series SeriesRow, ob
 	}
 }
 
+func (s *FullPassStore) inReadTx(ctx context.Context, fn func(qtx *db.Queries) error) error {
+	tx, err := s.tx.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return fn(s.tx.queries.WithTx(tx))
+}
+
 // MemberObligations answers, per (pass, folder, scanner), which scanners are
 // still owed a scan (put-back claims first, then not-yet-started passes oldest
 // first). Unreadable stored targets are returned explicitly with CorruptErr.
@@ -223,7 +232,11 @@ func (s *FullPassStore) MemberObligations(ctx context.Context, passID, canonical
 	if s == nil || s.tx.db == nil {
 		return nil, nil
 	}
-	rows, err := s.tx.queries.ListFullPassMemberObligations(ctx, db.ListFullPassMemberObligationsParams{
+	return s.memberObligationsWith(ctx, s.tx.queries, passID, canonicalPath, sessionID)
+}
+
+func (s *FullPassStore) memberObligationsWith(ctx context.Context, queries *db.Queries, passID, canonicalPath, sessionID string) ([]FullPassMemberObligation, error) {
+	rows, err := queries.ListFullPassMemberObligations(ctx, db.ListFullPassMemberObligationsParams{
 		PassID:        strings.TrimSpace(passID),
 		CanonicalPath: strings.TrimSpace(canonicalPath),
 		SessionID:     strings.TrimSpace(sessionID),
@@ -670,8 +683,21 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		return FullPass{}, err
 	}
 	targets := PassTargets(row.CanonicalPath, scanners, requiredRoots)
-	scanRows, err := s.tx.queries.ListFullPassScans(ctx, row.ID)
-	if err != nil {
+	var (
+		obligations []FullPassMemberObligation
+		scanRows    []db.CodeScans
+	)
+	// Read obligations before scans inside one read snapshot so a concurrent scan
+	// bind cannot leave scans empty while obligations already report done.
+	if err := s.inReadTx(ctx, func(qtx *db.Queries) error {
+		var err error
+		obligations, err = s.memberObligationsWith(ctx, qtx, row.ID, "", "")
+		if err != nil {
+			return err
+		}
+		scanRows, err = qtx.ListFullPassScans(ctx, row.ID)
+		return err
+	}); err != nil {
 		return FullPass{}, err
 	}
 	// Rows arrive newest first; a replacement run supersedes its predecessor within its (folder, scanner) pair.
@@ -688,10 +714,6 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		// A reused execution is projected in the pass that requested this read.
 		scan.AssessmentID = row.ID
 		newest[key] = scan
-	}
-	obligations, err := s.MemberObligations(ctx, row.ID, "", "")
-	if err != nil {
-		return FullPass{}, err
 	}
 	obligationByTarget := make(map[FullPassTarget]FullPassObligationState, len(obligations))
 	for _, ob := range obligations {

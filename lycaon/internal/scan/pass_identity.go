@@ -640,8 +640,31 @@ func (s *FullPassStore) passRecordFromRow(ctx context.Context, id, scannersJSON,
 // when every required root is then proven and no proof is still owed; passes
 // without frozen roots never are.
 func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, reqRoots []RequiredRoot) (string, bool, int64, error) {
-	obligations, err := s.MemberObligations(ctx, passID, "", "")
-	if err != nil {
+	var (
+		obligations []FullPassMemberObligation
+		scans       []db.CodeScans
+		proofRows   []db.ScanPassRootProofs
+		owedRows    []db.ListOwedPassProofsRow
+	)
+	// Read obligations, scans, and proofs from one snapshot (obligations first)
+	// so a concurrent scan bind cannot split running state across reads.
+	if err := s.inReadTx(ctx, func(qtx *db.Queries) error {
+		var err error
+		obligations, err = s.memberObligationsWith(ctx, qtx, passID, "", "")
+		if err != nil {
+			return err
+		}
+		scans, err = qtx.ListFullPassScans(ctx, passID)
+		if err != nil {
+			return err
+		}
+		proofRows, err = qtx.ListPassRootProofs(ctx, passID)
+		if err != nil {
+			return err
+		}
+		owedRows, err = qtx.ListOwedPassProofs(ctx, passID)
+		return err
+	}); err != nil {
 		return "", false, 0, err
 	}
 	for _, ob := range obligations {
@@ -649,24 +672,25 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, re
 			return PassStateRunning, false, 0, nil
 		}
 	}
-	scans, err := s.tx.queries.ListFullPassScans(ctx, passID)
-	if err != nil {
-		return "", false, 0, err
-	}
 	if slices.ContainsFunc(scans, func(sc db.CodeScans) bool { return api.CodeScanStatus(sc.Status).IsActive() }) {
 		return PassStateRunning, false, 0, nil
 	}
-	proofs, err := s.ListPassRootProofs(ctx, passID)
-	if err != nil {
-		return "", false, 0, err
-	}
-	owed, err := s.OwedPassProofs(ctx, passID)
-	if err != nil {
-		return "", false, 0, err
-	}
-	proofsOwed := int64(len(owed))
-	proofByRoot := make(map[string]PassRootProof, len(proofs))
-	for _, pr := range proofs {
+	proofsOwed := int64(len(owedRows))
+	proofByRoot := make(map[string]PassRootProof, len(proofRows))
+	for _, row := range proofRows {
+		pr := PassRootProof{
+			PassID:            row.PassID,
+			RootID:            row.RootID,
+			Incarnation:       row.Incarnation,
+			Operation:         row.Operation,
+			ResultDigest:      row.ResultDigest,
+			InventoryRevision: row.InventoryRevision,
+			Audience:          row.Audience,
+			Complete:          row.Complete != 0,
+			Withheld:          row.Withheld != 0,
+			ProofDigest:       row.ProofDigest,
+			RecordedAt:        row.RecordedAt,
+		}
 		prev, exists := proofByRoot[pr.RootID]
 		if !exists || pr.Audience == PassCompletionAudience ||
 			(prev.Audience != PassCompletionAudience && (!prev.Complete || prev.Withheld) && (pr.Complete && !pr.Withheld)) {
