@@ -317,3 +317,65 @@ func TestFullPassReceiptRunningAndMissingWithUncovered(t *testing.T) {
 		}
 	})
 }
+
+func TestTwoFolderScanQueryPaginationAndCursorScope(t *testing.T) {
+	ctx := t.Context()
+	reg, _, store, dirA := registerNativeScanTools(t)
+	dirB, err := scanbase.CanonicalPath(t.TempDir())
+	testutil.FailErr(t, "canonical dirB", err)
+	tctx := scanToolContext("sess-1", dirA)
+
+	// Identical findings across both folders (same rule, message, file, line, fingerprint).
+	shared := findingstest.Finding("r.sql", api.FindingLevelHigh, "sql injection", "app.go", 12)
+	seedTwoFolderPass(t, store, "pass-page", dirA, dirB, "scan-page-a", "scan-page-b", []api.SecurityFinding{shared}, []api.SecurityFinding{shared}, false)
+
+	page1Raw, err := reg.Run(ctx, "scan_query", map[string]any{
+		"scan_ids": []any{"scan-page-a", "scan-page-b"},
+		"level":    "high",
+		"limit":    1,
+	}, tctx)
+	testutil.FailErr(t, "scan_query page 1", err)
+	var page1 map[string]any
+	testutil.FailErr(t, "unmarshal page 1", json.Unmarshal([]byte(page1Raw), &page1))
+	if tm, _ := page1["total_match"].(float64); int(tm) != 2 {
+		t.Fatalf("page 1 total_match = %v, want 2", page1["total_match"])
+	}
+	if trunc, _ := page1["truncated"].(bool); !trunc {
+		t.Fatalf("page 1 truncated = %v, want true", page1["truncated"])
+	}
+	cursor, _ := page1["next_cursor"].(string)
+	if cursor == "" {
+		t.Fatalf("page 1 next_cursor is empty (resp=%s)", page1Raw)
+	}
+	f1, _ := page1["findings"].([]any)
+	if len(f1) != 1 || f1[0].(map[string]any)["root_id"] != "root-a" {
+		t.Fatalf("page 1 findings = %#v, want 1 finding for root-a", page1["findings"])
+	}
+
+	page2Raw, err := reg.Run(ctx, "scan_query", map[string]any{
+		"scan_ids": []any{"scan-page-a", "scan-page-b"},
+		"level":    "high",
+		"limit":    1,
+		"cursor":   cursor,
+	}, tctx)
+	testutil.FailErr(t, "scan_query page 2", err)
+	var page2 map[string]any
+	testutil.FailErr(t, "unmarshal page 2", json.Unmarshal([]byte(page2Raw), &page2))
+	if trunc, _ := page2["truncated"].(bool); trunc {
+		t.Fatalf("page 2 truncated = true, want false (resp=%s)", page2Raw)
+	}
+	f2, _ := page2["findings"].([]any)
+	if len(f2) != 1 || f2[0].(map[string]any)["root_id"] != "root-b" {
+		t.Fatalf("page 2 findings = %#v, want 1 finding for root-b", page2["findings"])
+	}
+
+	// Changing a filter with an existing cursor must fail cursor scope validation.
+	if _, err := reg.Run(ctx, "scan_query", map[string]any{
+		"scan_ids": []any{"scan-page-a", "scan-page-b"},
+		"level":    "medium",
+		"limit":    1,
+		"cursor":   cursor,
+	}, tctx); err == nil {
+		t.Fatal("scan_query accepted cursor with mismatched filter scope")
+	}
+}
