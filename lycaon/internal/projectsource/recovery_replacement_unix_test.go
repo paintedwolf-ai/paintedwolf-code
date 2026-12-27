@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -162,6 +163,39 @@ func TestRecoveryAfterUnreadableMove(t *testing.T) {
 			s.Effects.relocate = fseffect.RelocateGuarded
 			undoHistoryHead(t, s, p, removal.Record.OperationID)
 			assertSourceHistoryFile(t, root, "sub/file", "original")
+		})
+	}
+}
+
+func TestRecoveryQuotaRechecksUnreadableSlot(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		t.Run(fmt.Sprint(memory), func(t *testing.T) {
+			s, p, reclaim := movedQuotaFixture(t, memory)
+			_, first := moveQuotaFile(t, s, p, "unreadable")
+			root := t.TempDir()
+			rootID := "second"
+			if !memory {
+				rootID = testdbseed.InsertProjectRoot(t, s.Journal.db, p.ID, root)
+			}
+			other := &Project{ID: p.ID, Roots: []Root{{ID: rootID, ProjectID: p.ID, Path: root}}}
+			_, second := moveQuotaFile(t, s, other, "readable")
+			s.History.SetRecoveryQuotaBytes(1)
+			parent := filepath.Dir(first)
+			testutil.FailErr(t, "hold first folder", os.Rename(parent, parent+".held"))
+			testutil.FailErr(t, "block first lookup", os.Symlink(parent, parent))
+			if err := reclaim(); !errors.Is(err, unix.ELOOP) {
+				t.Fatalf("measurement failure not reported: %v", err)
+			}
+			assertSourceHistoryFile(t, parent+".held", filepath.Base(first), "unreadable")
+			if _, err := os.Lstat(second); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("known over-budget entry not cleared: %v", err)
+			}
+			testutil.FailErr(t, "remove loop", os.Remove(parent))
+			testutil.FailErr(t, "restore folder", os.Rename(parent+".held", parent))
+			testutil.FailErr(t, "reclaim after repair", reclaim())
+			if _, err := os.Lstat(first); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("recovered slot not measured again: %v", err)
+			}
 		})
 	}
 }

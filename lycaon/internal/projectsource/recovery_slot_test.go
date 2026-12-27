@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -125,19 +126,49 @@ func TestRecoverySlotsRemainIndependentAcrossStores(t *testing.T) {
 }
 
 func TestRecoverySlotsReportBrokenPlanAndClearProvenEntry(t *testing.T) {
-	s, p, _, _ := sourceMutationFixture(t)
-	damaged := seedRecoverySlot(t, s, p, "damaged", SourceMutationCommitted, true)
-	good := seedRecoverySlot(t, s, p, "good", SourceMutationCommitted, true)
-	_, err := s.History.db.ExecContext(t.Context(), `UPDATE source_mutations SET plan_json=json_set(plan_json,'$.native_trash.receipt.path',123) WHERE id='damaged'`)
-	testutil.FailErr(t, "damage one plan", err)
-	if err := reclaimMovedAsideRecovery(t.Context(), s); err == nil {
-		t.Error("missing damaged plan error")
-	}
-	if _, err := os.Stat(damaged); err != nil {
-		t.Errorf("lost damaged plan slot: %v", err)
-	}
-	if _, err := os.Stat(good); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("proven slot not cleared: %v", err)
+	for _, column := range []string{"plan_json", "undo_plan_json", "redo_plan_json"} {
+		t.Run(column, func(t *testing.T) {
+			s, p, reclaim := movedQuotaFixture(t, false)
+			root := t.TempDir()
+			otherID := "00000000-0000-4000-8000-000000000002"
+			rootID := testdbseed.InsertProjectRoot(t, s.Journal.db, otherID, root)
+			other := &Project{ID: otherID, Roots: []Root{{ID: rootID, ProjectID: otherID, Path: root, IsPrimary: true}}}
+			held := seedRecoverySlot(t, s, p, "held", SourceMutationCommitted, true)
+			good := seedRecoverySlot(t, s, other, "good", SourceMutationCommitted, true)
+			damagedID, damaged := moveQuotaFile(t, s, p, "damaged")
+			s.History.SetRecoveryQuotaBytes(1)
+
+			table := "source_history_entries"
+			if column == "plan_json" {
+				table = "source_mutations"
+			}
+			// A damaged history record can even describe the other project's
+			// receipt. Clearing that project must not rewrite this record.
+			identity, err := fspath.EntryIdentity(good)
+			testutil.FailErr(t, "identify independent copy", err)
+			_, err = s.History.db.ExecContext(t.Context(), "UPDATE "+table+" SET "+column+"=json_set("+column+",'$.native_trash.receipt.path',?,'$.native_trash.receipt.identity',?,'$.native_trash.size_measured',123) WHERE id=?", good, identity, damagedID)
+			testutil.FailErr(t, "damage one plan", err)
+			var before, after string
+			read := "SELECT " + column + " FROM " + table + " WHERE id=?"
+			testutil.FailErr(t, "read damaged plan", s.History.db.QueryRowContext(t.Context(), read, damagedID).Scan(&before))
+			if err := reclaim(); err == nil {
+				t.Fatal("missing damaged plan error")
+			}
+			testutil.FailErr(t, "read plan after reclamation", s.History.db.QueryRowContext(t.Context(), read, damagedID).Scan(&after))
+			if before != after {
+				t.Error("reclamation rewrote a damaged plan")
+			}
+			assertSourceHistoryFile(t, filepath.Dir(held), filepath.Base(held), "held")
+			assertSourceHistoryFile(t, filepath.Dir(damaged), filepath.Base(damaged), "damaged")
+			if _, err := os.Stat(good); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("independent slot not cleared: %v", err)
+			}
+			row, ok, err := s.Journal.load(t.Context(), "good")
+			testutil.FailErr(t, "read retirement", err)
+			if !ok || !row.Plan.NativeTrash.Reclaimed {
+				t.Fatal("independent retirement missing")
+			}
+		})
 	}
 }
 
