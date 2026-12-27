@@ -178,16 +178,28 @@ func (s *sharedInput) closeScope() error {
 }
 
 type activitySharedInput struct {
-	*sharedInput
-	wait *ExecutionWait
+	shared *sharedInput
+	wait   *ExecutionWait
 }
 
 func (a activitySharedInput) Read(p []byte) (int, error) {
-	return a.sharedInput.read(context.Background(), p, a.wait)
+	return a.shared.read(context.Background(), p, a.wait)
 }
 
 func (a activitySharedInput) ReadContext(ctx context.Context, p []byte) (int, error) {
-	return a.sharedInput.read(ctx, p, a.wait)
+	return a.shared.read(ctx, p, a.wait)
+}
+
+func (a activitySharedInput) InputReady() bool { return a.shared.InputReady() }
+
+func (a activitySharedInput) SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error) {
+	return a.shared.SettledSourceMappings(ctx)
+}
+
+func (a activitySharedInput) PipeIdentity() any { return a.shared.PipeIdentity() }
+
+func (a activitySharedInput) MaterializeOSFile() (*os.File, error) {
+	return a.shared.MaterializeOSFile()
 }
 
 func readOSFileContext(ctx context.Context, f *os.File, b []byte) (int, error) {

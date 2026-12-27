@@ -165,14 +165,14 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 	var procInput *sharedInput
 	if op == "<(" {
 		g.producerPipe = pipe
-		g.io.setReader(0, NullInput())
+		g.io.setStdin(NullInput())
 		g.io.setWriter(1, pipe)
 		subst = NewProcessSubstitution(path, op, func() (io.ReadCloser, bool) {
 			return pipeConsumer{pipe: pipe, wait: f.wait}, true
 		}, nil)
 	} else {
 		procInput = newSharedInput(pipe.ConsumerEnd(), pipe.CloseConsumer)
-		g.io.setReader(0, procInput)
+		g.io.setStdin(procInput)
 		g.io.setWriter(1, &syncWriter{w: f.io.streams.Output})
 		subst = NewProcessSubstitution(path, op, nil, func() (ProcessSubstitutionWriter, bool) {
 			return procSubstPipeWriter{pipe: pipe}, true

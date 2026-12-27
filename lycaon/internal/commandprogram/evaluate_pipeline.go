@@ -113,7 +113,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 			pipe := pipes[i-1]
 			in := newSharedInput(pipe.ConsumerEnd(), pipe.CloseConsumer)
 			stageInputs[i] = in
-			g.io.setReader(0, in)
+			g.io.setStdin(in)
 		}
 		if i < len(pipes) {
 			g.producerPipe = pipes[i]

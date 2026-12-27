@@ -23,11 +23,9 @@ type descriptorFrame struct {
 	scope       *descriptorScope
 }
 
-func (d *descriptorFrame) setReader(fd int, r io.Reader) {
-	d.streams.SetReader(fd, r)
-	if fd >= 0 && fd < len(d.generations) {
-		d.generations[fd]++
-	}
+func (d *descriptorFrame) setStdin(r io.Reader) {
+	d.streams.SetReader(0, r)
+	d.generations[0]++
 }
 func (d *descriptorFrame) setWriter(fd int, w io.Writer) {
 	d.streams.SetWriter(fd, w)
