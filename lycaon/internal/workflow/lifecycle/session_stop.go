@@ -99,7 +99,7 @@ func (m *Commands) stopActiveRun(ctx context.Context, sessionID, reason string) 
 			return active, stopGoesOn, err
 		}
 		if canceled.ParentRunID != nil && strings.TrimSpace(*canceled.ParentRunID) != "" && m.Settlement != nil {
-			_, err = m.Settlement.ReconcileRun(ctx, strings.TrimSpace(*canceled.ParentRunID))
+			_, err = m.Settlement.ReconcileRun(context.WithoutCancel(ctx), strings.TrimSpace(*canceled.ParentRunID))
 		}
 		return active, stopGoesOn, err
 	}

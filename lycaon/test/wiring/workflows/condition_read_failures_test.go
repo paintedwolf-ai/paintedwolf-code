@@ -311,6 +311,7 @@ func seedConditionSources(t *testing.T, h *wiring.Harness, dir string) rules.Eva
 		Ctx: context.WithoutCancel(ctx), SessionID: sess.ID, SessionPosture: sess.Posture, ProjectID: run.ProjectID, ProjectDir: dir,
 		BlueprintPath: blueprint, WorkflowRunID: run.ID, Phase: run.CurrentPhase, PhaseDeclaresHumanApproval: true,
 		Vars: map[string]any{
+			"child_run":      map[string]any{"id": "reads-child-run"},
 			"human_approval": map[string]any{"active": true, "issued": true, "blueprint_path": blueprint, "blueprint_hash": "earlier"},
 			"gates":          map[string]any{"human_approval": true},
 			"worker_cycle":   map[string]any{"evaluating": true, "summary_status": string(api.WorkerStatusComplete)},

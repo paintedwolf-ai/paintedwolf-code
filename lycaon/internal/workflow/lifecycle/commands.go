@@ -154,29 +154,38 @@ func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expecte
 	if target.Revision != expectedRevision {
 		return nil, fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, runID, expectedRevision, target.Revision)
 	}
+	if target.Status.IsTerminal() && target.Status != api.WorkflowRunStatusCanceled {
+		return nil, &runstate.NotRunnableError{RunID: target.ID, Status: target.Status, Reason: string(target.Status)}
+	}
 	if reason != runstate.ExitReasonSupersededByWorkflowStart {
 		m.Scaffold.ClearStartState(ctx, sessionID)
 	}
+	hostCtx := context.WithoutCancel(ctx)
 	if target.ParentRunID != nil && strings.TrimSpace(*target.ParentRunID) != "" {
 		run, err := m.CancelRun(ctx, target.ID, expectedRevision, reason, true)
 		if err != nil {
 			return nil, err
 		}
 		if m.Settlement != nil {
-			return m.Settlement.ReconcileRun(ctx, strings.TrimSpace(*run.ParentRunID))
+			return m.Settlement.ReconcileRun(hostCtx, strings.TrimSpace(*run.ParentRunID))
 		}
 		return run, nil
 	}
 	wasCatalog := !runstate.IsAmbientRun(target)
-	target, err = m.cancelTree(ctx, target, reason)
-	if err != nil {
-		return nil, err
+	if target.Status == api.WorkflowRunStatusCanceled {
+		m.Cleanup.Converge(hostCtx)
+		m.Publication.PublishSession(hostCtx, target)
+	} else {
+		target, err = m.cancelTree(ctx, target, reason)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if wasCatalog && reason != runstate.ExitReasonSupersededByWorkflowStart {
 		// The exit already committed, so a failed respawn is not repairable by
 		// retrying it.
-		if _, err := m.Ambient.EnsureSessionWorkflow(ctx, sessionID); err != nil {
-			slog.ErrorContext(ctx, "respawn ambient run after catalog workflow exit",
+		if _, err := m.Ambient.EnsureSessionWorkflow(hostCtx, sessionID); err != nil {
+			slog.ErrorContext(hostCtx, "respawn ambient run after catalog workflow exit",
 				"session_id", sessionID, "run_id", target.ID, "err", err)
 		}
 	}
@@ -333,10 +342,11 @@ func (m *Commands) cancelTree(ctx context.Context, target *api.WorkflowRun, reas
 	if err != nil {
 		return nil, err
 	}
+	hostCtx := context.WithoutCancel(ctx)
 	for i := range runs {
-		m.AfterCanceled(ctx, &runs[i], reason)
+		m.AfterCanceled(hostCtx, &runs[i], reason)
 	}
-	return m.Runs.Get(ctx, target.ID)
+	return m.Runs.Get(hostCtx, target.ID)
 }
 
 // Cancel terminates a run and scopes worker/delegation teardown.
@@ -348,20 +358,27 @@ func (m *Commands) Cancel(ctx context.Context, runID, reason string) (*api.Workf
 	if err := runstate.VerifyExpectedRevision(ctx, target); err != nil {
 		return nil, err
 	}
-	if target.Status.IsTerminal() {
-		return target, nil
+	if target.Status.IsTerminal() && target.Status != api.WorkflowRunStatusCanceled {
+		return nil, &runstate.NotRunnableError{RunID: target.ID, Status: target.Status, Reason: string(target.Status)}
 	}
+	hostCtx := context.WithoutCancel(ctx)
 	if target.ParentRunID != nil && strings.TrimSpace(*target.ParentRunID) != "" {
 		run, err := m.CancelRun(ctx, target.ID, 0, reason, true)
 		if err != nil {
 			return nil, err
 		}
 		if m.Settlement != nil {
-			if _, err := m.Settlement.ReconcileRun(ctx, strings.TrimSpace(*run.ParentRunID)); err != nil {
+			if _, err := m.Settlement.ReconcileRun(hostCtx, strings.TrimSpace(*run.ParentRunID)); err != nil {
 				return run, err
 			}
 		}
 		return run, nil
+	}
+	if target.Status == api.WorkflowRunStatusCanceled {
+		// Catch up any remaining cleanup for an already-canceled root run.
+		m.Cleanup.Converge(hostCtx)
+		m.Publication.PublishSession(hostCtx, target)
+		return target, nil
 	}
 	return m.cancelTree(ctx, target, reason)
 }
@@ -405,9 +422,6 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 				return run, recErr
 			}
 		}
-		return run, nil
-	}
-	if run.Status == api.WorkflowRunStatusFailed {
 		return run, nil
 	}
 	if run.Status != api.WorkflowRunStatusRunning {

@@ -232,7 +232,7 @@ func TestResumeBetweenPauseErrorAndMarkReleaseContinuesPipeline(t *testing.T) {
 			res, err := inner.Run(runCtx, req)
 			if n == 1 && err != nil {
 				// Resume while the first goroutine STILL holds its activeTopologyRuns mark,
-				// so OnRunResumed's StartOrchestratedTopologyForRun is a no-op and only the
+				// so EnsurePhaseWork's StartOrchestratedTopologyForRun is a no-op and only the
 				// post-releaseMark re-read can restart the pipeline.
 				if _, resumeErr := wfMgr.Controls.Resume(runCtx, req.Input["workflow_run_id"].(string)); resumeErr != nil {
 					t.Errorf("Resume between pause error and mark release: %v", resumeErr)
@@ -327,7 +327,7 @@ func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 		t.Fatalf("dispatched stages after restart while paused = %d (%v), want 3", len(got), got)
 	}
 
-	// Now wire OnRunResumed on the restarted runtime and resume.
+	// Now wire EnsurePhaseWork on the restarted runtime and resume.
 	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ bool) error {
 		return f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
 	}

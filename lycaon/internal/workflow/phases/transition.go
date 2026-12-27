@@ -102,38 +102,11 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	if runstate.RunHasBlueprint(run) {
 		_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 	}
-	var enterErr error
-	if def, ok := manifest.PhaseByID(next); ok && !terminalSink {
-		m.Entries.Trigger(ctx, run, projectDir, def)
-		rc := &RunContext{
-			SessionID:       run.SessionID,
-			RunID:           run.ID,
-			WorkflowID:      run.WorkflowID,
-			WorkflowVersion: run.WorkflowVersion,
-			Phase:           next,
-			PreviousPhase:   prevPhase,
-		}
-		if m.PhaseEnterHook != nil {
-			enterErr = m.PhaseEnterHook(ctx, rc, def)
-		}
+	entered, err := m.finishPhaseEntry(ctx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, false)
+	if err != nil {
+		return nil, err
 	}
-	m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
-	if enterErr != nil {
-		return nil, enterErr
-	}
-	if !runstate.InReconcileStep(ctx) && m.Settlement != nil {
-		enteredDef, hasEnteredDef := manifest.PhaseByID(next)
-		if terminalSink || (hasEnteredDef && NeedsPhaseEnterChildInvoke(enteredDef, vars)) {
-			reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
-			if err != nil {
-				return nil, err
-			}
-			if reconciled != nil {
-				run = reconciled
-			}
-		}
-	}
-	return m.convergeEnteredPhases(ctx, run, manifest)
+	return m.convergeEnteredPhases(ctx, entered, manifest)
 }
 
 // prepareTopologyPhaseEntry clears prior completion marks for a topology-bound

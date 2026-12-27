@@ -63,7 +63,7 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 	var advanced *api.WorkflowRun
 	var err error
 	if m.Settlement != nil {
-		advanced, err = m.Settlement.ReconcileRun(ctx, run.ID)
+		advanced, err = m.Settlement.ReconcileRun(runstate.WithSuppressReconcileWake(ctx), run.ID)
 	} else {
 		advanced, err = m.TryAutoAdvanceThroughCommittedGates(ctx, run.ID, len(manifest.Phases))
 	}
