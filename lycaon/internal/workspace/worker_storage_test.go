@@ -6,6 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -45,5 +49,70 @@ func TestWorkerRootsSeparateDataFromDrafts(t *testing.T) {
 			testutil.FailErr(t, "prepare working folder", err)
 			testutil.FailErr(t, "release working folder", mgr.DestroyWorkerWorkspace(t.Context(), binding))
 		})
+	}
+}
+
+// Both the first placement and the repair of a placed branch have to
+// establish that the second source can be copied too.
+func TestPlacementUsesEverySource(t *testing.T) {
+	failed := errors.New("probe failed")
+	for _, test := range []struct {
+		name       string
+		firstEmpty bool
+		secondErr  error
+	}{{"second unsupported", false, nil}, {"second failed", false, failed}, {"first empty", true, failed}} {
+		t.Run(test.name, func(t *testing.T) {
+			first, second := t.TempDir(), t.TempDir()
+			if !test.firstEmpty {
+				writeTree(t, first, map[string]string{"a": "one"})
+			}
+			writeTree(t, second, map[string]string{"b": "two"})
+			sources := []projectroot.RootRef{{ID: "one", Path: first}, {ID: "two", Path: second}}
+			var seen []string
+			f := newPlacementFixture(t, Filesystem{CloneFile: func(src, dst string) (bool, error) {
+				seen = append(seen, filepath.Base(src))
+				if filepath.Base(src) == "b" {
+					return false, test.secondErr
+				}
+				return true, nil
+			}})
+			branch := filepath.Join(f.mgr.branchRoot, "project", "job")
+			testutil.FailErr(t, "prepare branch folder", os.MkdirAll(filepath.Dir(branch), 0700))
+			for _, rebuild := range []bool{false, true} {
+				seen = nil
+				var decision workerplacement.Decision
+				var err error
+				if rebuild {
+					decision, err = f.mgr.placedBranchClonability(t.Context(), branch, sources)
+				} else {
+					decision, err = f.mgr.decidePlacement(t.Context(), branch, sources, sources)
+				}
+				want := []string{"a", "b"}
+				if test.firstEmpty {
+					want = want[1:]
+				}
+				if !errors.Is(err, test.secondErr) || decision.Clonable || !slices.Equal(seen, want) {
+					t.Errorf("rebuild %v tested %v, got %+v, %v", rebuild, seen, decision, err)
+				}
+			}
+		})
+	}
+}
+
+func TestRebuildAdmitsSourcesOnlyAfterFindingBranchVolume(t *testing.T) {
+	f := newPlacementFixture(t, Filesystem{})
+	t.Setenv(configdir.EnvConfigDir, f.state)
+	data := filepath.Join(f.state, "projects", "example")
+	testutil.FailErr(t, "prepare data", os.MkdirAll(data, 0700))
+	writeTree(t, data, map[string]string{"private": "data"})
+	branch := filepath.Join(f.mgr.branchRoot, "project", "job")
+	sources := []projectroot.RootRef{{ID: "source", Path: filepath.Join(t.TempDir(), "absent")}}
+	if _, err := f.mgr.placedBranchClonability(t.Context(), branch, sources); !errors.Is(err, ErrBranchVolumeUnavailable) {
+		t.Fatalf("missing branch and source: %v", err)
+	}
+	testutil.FailErr(t, "bring back branch", os.MkdirAll(filepath.Dir(branch), 0700))
+	sources[0].Path = data
+	if _, err := f.mgr.placedBranchClonability(t.Context(), branch, sources); !errors.Is(err, layeredfs.ErrInvalidRoot) {
+		t.Fatalf("private data on rebuild: %v", err)
 	}
 }
