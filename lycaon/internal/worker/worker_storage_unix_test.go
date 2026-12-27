@@ -241,7 +241,7 @@ func TestLandWorkerMetadata(t *testing.T) {
 			t.Run(kind+"/"+scenario, func(t *testing.T) { landWorkerMetadata(t, kind, scenario) })
 		}
 	}
-	for _, scenario := range []string{"hard links", "link before", "matching link", "zero mode"} {
+	for _, scenario := range []string{"hard links", "link before", "matching link", "different link", "zero mode"} {
 		t.Run(scenario, func(t *testing.T) { landWorkerMetadata(t, "file", scenario) })
 	}
 }
@@ -252,7 +252,7 @@ func landWorkerMetadata(t *testing.T, kind, scenario string) {
 	switch scenario {
 	case "hard links":
 		sibling = "sibling"
-	case "link before", "matching link":
+	case "link before", "matching link", "different link":
 		sibling = "first"
 	}
 	const key = "user.seed"
@@ -347,10 +347,13 @@ func landWorkerMetadata(t *testing.T, kind, scenario string) {
 		t.Fatalf("missing publication of %s", name)
 	}
 	switch scenario {
-	case "matching link":
+	case "matching link", "different link":
 		other := filepath.Join(source, sibling)
 		testutil.FailErr(t, "write matching file", os.WriteFile(other, []byte("base"), 0644))
 		testutil.FailErr(t, "set matching attribute", unix.Lsetxattr(other, key, []byte(want), 0))
+		if scenario == "different link" {
+			testutil.FailErr(t, "distinct permissions", os.Chmod(other, 0600))
+		}
 	case "other attribute", "hard links", "link before":
 		if sibling != "" {
 			mode = 0600
@@ -371,7 +374,16 @@ func landWorkerMetadata(t *testing.T, kind, scenario string) {
 		testutil.FailErr(t, "change project mode", os.Chmod(target, mode))
 	}
 	result, err := newMergeServiceForFixture(t, f).PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
-	if scenario == "attribute conflict" || scenario == "mode conflict" {
+	if scenario == "different link" {
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		want = "base"
+		info, err := os.Stat(filepath.Join(source, sibling))
+		testutil.FailErr(t, "inspect original second file", err)
+		if info.Mode().Perm() != 0600 {
+			t.Fatalf("changed second permissions: %v", info.Mode())
+		}
+		sibling = ""
+	} else if scenario == "attribute conflict" || scenario == "mode conflict" {
 		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
 		if scenario == "attribute conflict" {
 			want = "person"

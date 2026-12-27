@@ -23,22 +23,21 @@ type landingPreview struct {
 	// removals are the entries by place, for what is in a folder that goes.
 	removals places[ManifestEntry]
 
-	groupPrimary map[string]layeredfs.QualifiedPath
-	evaluated    map[layeredfs.QualifiedPath]evaluatedEntry
-	observed     map[string]TargetObservation
-	warnings     []string
-	planned      []PlannedChange
-	conflicts    []PromotionConflict
-	verify       bool
+	evaluated map[layeredfs.QualifiedPath]evaluatedEntry
+	observed  map[string]TargetObservation
+	warnings  []string
+	planned   []PlannedChange
+	conflicts []PromotionConflict
+	verify    bool
 }
 
 func (pr *Promoter) previewLanding(m Manifest, choices map[layeredfs.QualifiedPath]ConflictResolution) (*landingPreview, error) {
 	plan := newTargetPlan(pr.targets)
 	l := &landingPreview{
 		pr: pr, entries: m.Entries, choices: choices, plan: plan,
-		project:      &projectObserver{targets: pr.targets, now: plan.beforeChanges(), seen: map[layeredfs.QualifiedPath]TargetObservation{}},
-		groupPrimary: map[string]layeredfs.QualifiedPath{}, evaluated: make(map[layeredfs.QualifiedPath]evaluatedEntry, len(m.Entries)),
-		observed: make(map[string]TargetObservation, len(m.Entries)),
+		project:   &projectObserver{targets: pr.targets, now: plan.beforeChanges(), seen: map[layeredfs.QualifiedPath]TargetObservation{}},
+		evaluated: make(map[layeredfs.QualifiedPath]evaluatedEntry, len(m.Entries)),
+		observed:  make(map[string]TargetObservation, len(m.Entries)),
 	}
 	for _, seen := range m.SourceObservations {
 		cur, err := l.project.observe(seen.Path)
@@ -70,6 +69,7 @@ func (pr *Promoter) previewLanding(m Manifest, choices map[layeredfs.QualifiedPa
 	if err := l.refuseTogether(); err != nil {
 		return nil, err
 	}
+	l.joinHardLinks()
 	return l, plan.names.unknown
 }
 
@@ -112,14 +112,9 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 		if change, err = resolvedChange(entry, cur, resolution); err != nil {
 			return err
 		}
-		if group := entry.Final.HardLinkGroup; group != "" && resolution.Choice == ResolutionApplyWorker {
-			if _, primary := l.groupPrimary[group]; !primary {
-				l.groupPrimary[group] = entry.Path
-			}
-		}
 	} else {
 		var merged bool
-		if change, conflict, merged, err = l.pr.evaluateLanding(entry, origin, cur, l.groupPrimary); err != nil {
+		if change, conflict, merged, err = l.pr.evaluateLanding(entry, origin, cur); err != nil {
 			return err
 		}
 		l.verify = l.verify || merged
