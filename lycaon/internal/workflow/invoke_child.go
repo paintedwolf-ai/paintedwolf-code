@@ -425,7 +425,7 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 			return true, advanced, nil
 		}
 	}
-	if m.EnsurePhaseWork != nil {
+	if m.EnsurePhaseWork != nil && !runstate.IsAmbientRun(run) {
 		allowNudge := m.woken.claim(run.ID, run.Revision)
 		if err := m.EnsurePhaseWork(hostCtx, run, allowNudge); err != nil {
 			if allowNudge {
