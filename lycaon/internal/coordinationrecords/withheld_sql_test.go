@@ -250,6 +250,21 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 		{name: "reviewer/review_subjects/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 1, wantWithheld: 1},
 		{name: "reviewer/review_subjects/self", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects WHERE assignment_id = 'assign-1'", wantRows: 1, wantWithheld: 0},
 		{name: "reviewer/review_subjects/all_with_hidden_root", includeHid: true, deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 1, wantWithheld: 1},
+		{name: "reviewer/review_subjects/no_active_run", deps: func(d Deps) Deps {
+			d = asReviewer(d)
+			d.ActiveRunID = ""
+			return d
+		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
+		{name: "reviewer/review_subjects/different_active_run", deps: func(d Deps) Deps {
+			d = asReviewer(d)
+			d.ActiveRunID = "run-other"
+			return d
+		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
+		{name: "reviewer/review_subjects/missing_job_id", deps: func(d Deps) Deps {
+			d = asReviewer(d)
+			d.WorkerJobID = ""
+			return d
+		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
 		{name: "reviewer/workers/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 1},
 		{name: "reviewer/worker_paths/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 1},
 		{name: "reviewer/overlay_paths/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 1},
