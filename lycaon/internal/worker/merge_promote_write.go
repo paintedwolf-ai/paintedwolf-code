@@ -364,14 +364,27 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		out.Reason = api.WorkerPromoteReasonSharedTarget
 	}
 	var unread, tooLarge []string
+	var opaque bool
+	var encoding string
 	text := func(side string, body []byte, read bool) string {
 		switch {
 		case !read:
 			unread = append(unread, side)
 		case len(body) > promoteConflictMaxFileBytes:
 			tooLarge = append(tooLarge, side)
+		default:
+			value, ok := openPromoteText(body)
+			if !ok {
+				opaque = true
+				return ""
+			}
+			if encoding != "" && encoding != value.encoding && !shared {
+				out.Reason = api.WorkerPromoteReasonEncodingChanged
+			}
+			encoding = value.encoding
+			return value.content
 		}
-		return string(body)
+		return ""
 	}
 	stored := func(side, sha string) string {
 		body, err := store.ReadBlob(sha)
@@ -401,11 +414,14 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 	if len(tooLarge) > 0 {
 		out.Summary = append(out.Summary, "too large to show: "+strings.Join(tooLarge, ", "))
 	}
-	if len(unread)+len(tooLarge) > 0 {
+	if opaque && !shared && len(unread) == 0 {
+		out.Reason = api.WorkerPromoteReasonArtifact
+	}
+	if opaque || len(unread)+len(tooLarge) > 0 {
 		out.Base, out.Primary, out.Branch = "", "", ""
 		return out
 	}
-	out.comparable = project && worker && !out.baseUnknown && !shared
+	out.comparable = project && worker && !out.baseUnknown && out.Reason == api.WorkerPromoteReasonThreeWayUnresolved
 	return out
 }
 

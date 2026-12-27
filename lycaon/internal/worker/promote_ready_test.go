@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -294,7 +295,8 @@ func TestDropRefusesUnreadableLiveParent(t *testing.T) {
 				root = project
 			}
 			testutil.FailErr(t, "make parent unreadable", os.Symlink("loop", filepath.Join(root, "loop")))
-			task := &api.WorkerTask{WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}, WorkspacePath: project, WorkspaceOverlayPath: filepath.Join(branch, "overlay")}
+			testbaseline.RecordBranch(t, "root", project, branch)
+			task := &api.WorkerTask{WorkerFolders: testbaseline.Folders(t, branch), WorkspacePath: project}
 			const child = "loop/child"
 			work := promoteWork{task: task, paths: []string{child}}
 			in := api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: child, Action: api.WorkerPromoteResolutionActionDrop}}}
