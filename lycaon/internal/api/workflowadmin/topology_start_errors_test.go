@@ -1,6 +1,4 @@
-//go:build integration
-
-package workflowadmin
+package workflowadmin_test
 
 import (
 	"context"
