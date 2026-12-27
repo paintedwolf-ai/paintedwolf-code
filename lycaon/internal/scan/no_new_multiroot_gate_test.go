@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -14,6 +15,7 @@ import (
 func seedMultirootFullPassForNoNewGate(t *testing.T, store *SQLStore, runID, sessionID, projectID string, roots []RequiredRoot, startedAt time.Time) string {
 	t.Helper()
 	ctx := t.Context()
+	testdbseed.InsertWorkflowRun(t, store.DB(), runID, sessionID, projectID)
 	passID := "pass-no-new-multiroot"
 	testutil.FailErr(t, "insert full pass", store.FullPasses.InsertFullPass(ctx, FullPassDraft{
 		ID:            passID,
@@ -193,14 +195,11 @@ func TestWorkflowNoNewGateWithoutFullCoversAllProjectFolders(t *testing.T) {
 				targetPath = dirB
 			}
 			if tc.introduceIn != "" {
-				sc := &api.CodeScan{
-					ID:               "delta-scan-1",
-					CanonicalPath:    targetPath,
-					ScannerID:        "sast",
-					SourceSnapshotID: "delta-snap-1",
-				}
 				finding := findingstest.Finding("rule-high", api.FindingLevelHigh, "delta high", "b.go", 4)
-				testutil.FailErr(t, "record introduced finding", store.Findings.RecordFindingEvents(ctx, sc, []api.SecurityFinding{finding}, nil, runStarted.Add(time.Second)))
+				sc := authorityScan("delta-scan-1", "delta-assessment-1", targetPath, "delta-snap-1", "sast", api.ScanTargetPaths, nil)
+				testutil.FailErr(t, "insert delta scan", store.Runs.Insert(ctx, sc, []string{"b.go"}, ""))
+				completed := completeNextScan(t, store, finding)
+				testutil.FailErr(t, "record introduced finding", store.Findings.RecordFindingEvents(ctx, &completed, []api.SecurityFinding{finding}, nil, runStarted.Add(time.Second)))
 			}
 			if tc.corruptIn != "" {
 				_, err := store.DB().ExecContext(ctx, `
