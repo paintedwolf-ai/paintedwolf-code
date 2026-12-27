@@ -77,7 +77,8 @@ type noBudget struct{}
 
 func (noBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
 
-// Reference roster model helpers (the expected order, stated separately).
+// Reference roster model helpers (matching workerroster.Source.rows order:
+// attention_rank ASC, updated_at DESC, name ASC).
 func refSortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelations.WorkersRow {
 	out := slices.Clone(rows)
 	sort.Slice(out, func(i, j int) bool {
@@ -88,10 +89,11 @@ func refSortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelation
 		if ai != nil && *ai != *aj {
 			return *ai < *aj
 		}
-		if out[i].UpdatedAt != out[j].UpdatedAt {
-			return out[i].UpdatedAt < out[j].UpdatedAt
+		ui, uj := derefStr(out[i].UpdatedAt), derefStr(out[j].UpdatedAt)
+		if ui != uj {
+			return ui > uj
 		}
-		return out[i].WorkerId < out[j].WorkerId
+		return out[i].Name < out[j].Name
 	})
 	return out
 }
@@ -171,24 +173,9 @@ func build45WorkerFixture() *stubWorkerSource {
 	return src
 }
 
-// TestPackBoardFieldTableParity validates packBoardFieldTable and verifies
-// stable worker IDs are never substituted with display names.
+// TestPackBoardFieldTableParity verifies stable worker IDs are never
+// substituted with display names and unknown round messages fail closed.
 func TestPackBoardFieldTableParity(t *testing.T) {
-	if len(packBoardFieldTable) == 0 {
-		t.Fatal("packBoardFieldTable must not be empty")
-	}
-	for _, entry := range packBoardFieldTable {
-		if len(entry.Levels) == 0 {
-			t.Errorf("field %s has no detail levels", entry.Field)
-		}
-		if entry.NotNeeded != "" {
-			continue
-		}
-		if entry.Relation == "" || entry.Column == "" {
-			t.Errorf("field %s must name either (relation, column) or not-needed reason", entry.Field)
-		}
-	}
-
 	src := build45WorkerFixture()
 	// Add a worker with empty WorkerID and no matching record: must NOT fall back to display Name.
 	src.workers = append(src.workers, api.BoardWorker{Name: "display-only-no-id", State: api.WorkerStateIdle})
@@ -196,12 +183,15 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 	readers := &recordrelations.Readers{}
 	Bind(readers, Deps{SessionID: "sess-1", Workers: src})
 
-	rows, _, err := readers.Workers(t.Context(), recordrelations.Request{})
+	rows, gaps, err := readers.Workers(t.Context(), recordrelations.Request{})
 	if err != nil {
 		t.Fatalf("read workers: %v", err)
 	}
 	if len(rows) != 45 {
 		t.Fatalf("got %d workers, want 45 (unnamed-id worker must be skipped, not keyed by display name)", len(rows))
+	}
+	if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonUnreadable {
+		t.Fatalf("unnamed-id worker gaps = %+v, want 1 unreadable gap", gaps)
 	}
 	if rows[0].State != "asking" || rows[0].Reason == nil || *rows[0].Reason != "approval_wait" {
 		t.Fatalf("asking worker missing reason: got state=%q reason=%v", rows[0].State, rows[0].Reason)
@@ -294,20 +284,34 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 		}
 	}
 
-	// 2. Actual SQL attention query matches independent reference model row-for-row.
+	// 2. Actual SQL attention query matches the board's real roster order
+	// (no nulls-last workaround; listed closed workers rank before working ones).
 	sqlAttention := queryIDs(
-		"SELECT worker_id FROM workers ORDER BY attention_rank IS NULL, attention_rank, updated_at, worker_id LIMIT 20",
+		"SELECT worker_id FROM workers ORDER BY attention_rank, updated_at DESC, name LIMIT 30",
 		shell.Parameters{},
 	)
 	rawRows, _, err := readers.Workers(t.Context(), recordrelations.Request{})
 	if err != nil {
 		t.Fatalf("read workers for oracle: %v", err)
 	}
-	refOrdered := refSortWorkersAttention(rawRows)[:20]
+	refOrdered := refSortWorkersAttention(rawRows)[:30]
 	for i, want := range refOrdered {
 		if sqlAttention[i] != want.WorkerId {
 			t.Fatalf("SQL attention[%d]=%q, oracle=%q", i, sqlAttention[i], want.WorkerId)
 		}
+	}
+	// Listed closed workers must rank ahead of working workers (matching workerroster.priority).
+	var closedRank, workingRank *int64
+	for _, r := range rawRows {
+		if r.State == string(api.WorkerStateClosed) && closedRank == nil {
+			closedRank = r.AttentionRank
+		}
+		if r.State == string(api.WorkerStateWorking) && workingRank == nil {
+			workingRank = r.AttentionRank
+		}
+	}
+	if closedRank == nil || workingRank == nil || *closedRank >= *workingRank {
+		t.Fatalf("listed closed worker rank (%v) must precede working worker rank (%v)", closedRank, workingRank)
 	}
 
 	// 3. Failing control: OFFSET paging over mutable SQL attention order duplicates or skips a moved worker.
@@ -482,5 +486,116 @@ func TestWorkerTouchedPathsKeepTheirRootsAfterLabelsChange(t *testing.T) {
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("reach %v got %v want %v", tc.reach, got, tc.want)
 		}
+	}
+}
+
+type testOverlayGapSource struct {
+	entries []OverlayPathEntry
+}
+
+func (s testOverlayGapSource) OverlayPaths(_ context.Context, _, _, _ string) ([]OverlayPathEntry, []recordrelations.Incomplete, error) {
+	return s.entries, nil, nil
+}
+
+func derefStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func TestRecordReadersReportGapsAndUseNullForUnknownFields(t *testing.T) {
+	// 1. Workers: missing CreatedAt/UpdatedAt/ClosedAt stay NULL (never guessed),
+	// unknown state gets NULL attention_rank (never idle's rank), and unnamed-ID
+	// worker produces an unreadable gap.
+	wSrc := &stubWorkerSource{
+		workers: []api.BoardWorker{
+			{WorkerID: "w-unknown", Name: "u", AgentType: "implementer", State: api.WorkerState("mystery")},
+			{WorkerID: "w-closed", Name: "c", AgentType: "implementer", State: api.WorkerStateClosed, UpdatedAt: "2026-12-22T00:00:00Z"},
+			{Name: "no-id", State: api.WorkerStateIdle},
+		},
+	}
+	readers := &recordrelations.Readers{}
+	Bind(readers, Deps{SessionID: "sess-1", Workers: wSrc})
+
+	wRows, wGaps, err := readers.Workers(t.Context(), recordrelations.Request{})
+	if err != nil {
+		t.Fatalf("Workers err = %v", err)
+	}
+	if len(wRows) != 2 || len(wGaps) != 1 || wGaps[0].Reason != recordrelations.ReasonUnreadable {
+		t.Fatalf("Workers = (%d rows, gaps=%+v), want 2 rows and 1 unreadable gap", len(wRows), wGaps)
+	}
+	byID := map[string]recordrelations.WorkersRow{}
+	for _, r := range wRows {
+		byID[r.WorkerId] = r
+	}
+	if u := byID["w-unknown"]; u.AttentionRank != nil || u.StartedAt != nil || u.UpdatedAt != nil || u.EndedAt != nil {
+		t.Fatalf("w-unknown = %+v, want nil attention_rank/started_at/updated_at/ended_at", u)
+	}
+	if c := byID["w-closed"]; c.StartedAt != nil || c.EndedAt != nil || c.UpdatedAt == nil {
+		t.Fatalf("w-closed = %+v, want nil started_at/ended_at and non-nil updated_at", c)
+	}
+
+	// 2. WorkerReports: ReportEvaluated reflects stored Result.ReportEvaluated,
+	// and RowUntrusted tracks untrusted worker text rather than ReportEvaluated.
+	wSrc.tasks = []api.WorkerTask{
+		{
+			ID:     "t-uneval-with-text",
+			Status: api.WorkerStatusComplete,
+			Result: &api.WorkerResult{
+				ReportEvaluated:  false,
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", Brief: "worker prose"},
+			},
+		},
+		{
+			ID:     "t-eval-no-text",
+			Status: api.WorkerStatusComplete,
+			Result: &api.WorkerResult{
+				ReportEvaluated:  true,
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
+			},
+		},
+		{
+			ID:     "t-eval-no-report",
+			Status: api.WorkerStatusComplete,
+			Result: &api.WorkerResult{
+				ReportEvaluated: true,
+			},
+		},
+	}
+	rRows, _, err := readers.WorkerReports(t.Context(), recordrelations.Request{})
+	if err != nil || len(rRows) != 3 {
+		t.Fatalf("WorkerReports = (%+v, err=%v), want 3 rows", rRows, err)
+	}
+	repByID := map[string]recordrelations.WorkerReportsRow{}
+	for _, r := range rRows {
+		repByID[r.TaskId] = r
+	}
+	if r := repByID["t-uneval-with-text"]; r.ReportEvaluated != 0 || !r.RowUntrusted {
+		t.Fatalf("t-uneval-with-text = (evaluated=%d, untrusted=%v), want (0, true)", r.ReportEvaluated, r.RowUntrusted)
+	}
+	if r := repByID["t-eval-no-text"]; r.ReportEvaluated != 1 || r.RowUntrusted {
+		t.Fatalf("t-eval-no-text = (evaluated=%d, untrusted=%v), want (1, false)", r.ReportEvaluated, r.RowUntrusted)
+	}
+	if r := repByID["t-eval-no-report"]; r.ReportEvaluated != 1 || r.RowUntrusted || r.LegStatus != api.WorkerLegUnreported {
+		t.Fatalf("t-eval-no-report = (evaluated=%d, untrusted=%v, leg_status=%q), want (1, false, %q)", r.ReportEvaluated, r.RowUntrusted, r.LegStatus, api.WorkerLegUnreported)
+	}
+
+	// 3. OverlayPaths: entry with empty fields reports unreadable gap rather than
+	// disappearing silently.
+	oReaders := &recordrelations.Readers{}
+	Bind(oReaders, Deps{
+		SessionID: "sess-1",
+		Overlays: testOverlayGapSource{entries: []OverlayPathEntry{
+			{OverlayID: "ov-1", WorkerID: "w-1", RootID: "r-1", Path: "a.go", ChangeKind: "modified", Complete: true},
+			{OverlayID: "", WorkerID: "w-1", RootID: "r-1", Path: "b.go", ChangeKind: "modified", Complete: true},
+		}},
+	})
+	oRows, oGaps, err := oReaders.OverlayPaths(t.Context(), recordrelations.Request{})
+	if err != nil {
+		t.Fatalf("OverlayPaths err = %v", err)
+	}
+	if len(oRows) != 1 || len(oGaps) != 1 || oGaps[0].Reason != recordrelations.ReasonUnreadable {
+		t.Fatalf("OverlayPaths = (%d rows, gaps=%+v), want 1 row and 1 unreadable gap", len(oRows), oGaps)
 	}
 }

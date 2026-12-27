@@ -33,6 +33,12 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Check:   bindingIdentitiesRefuseUnknownProviders,
 	},
 	{
+		Name:    "record-readers-can-report-gaps",
+		Claim:   "Every coordination record reader carries a gap channel so no reader can drop a row silently.",
+		Anchors: []invariants.Anchor{invariants.Package(coordinationRecordsDir)},
+		Check:   recordReadersCanReportGaps,
+	},
+	{
 		Name:    "security-overlays-only-tighten",
 		Claim:   "Overlay files can tighten a security catalog but never loosen it.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + securityOverlayDir)},

@@ -64,6 +64,24 @@ type Topology struct {
 	ChildWorkerSessions map[string]string
 }
 
+// CanSeeCoordinationRow reports whether this caller may see a coordination or
+// review row belonging to workerID (for workers, worker_paths, overlay_paths)
+// or assignmentID (for review_subjects). Non-workers see all rows within their
+// session; workers see only their own workerID or their assigned assignmentID.
+func (top Topology) CanSeeCoordinationRow(rel Name, workerID, assignmentID string) bool {
+	if !top.IsWorker {
+		return true
+	}
+	switch rel {
+	case ReviewSubjects:
+		aid := strings.TrimSpace(assignmentID)
+		return strings.TrimSpace(top.WorkerID) != "" && aid != "" && top.ReviewAssignments[aid]
+	default:
+		wid := strings.TrimSpace(workerID)
+		return strings.TrimSpace(top.WorkerID) != "" && wid != "" && wid == strings.TrimSpace(top.WorkerID)
+	}
+}
+
 // Reach pins an actor's effective record-kind, execution-capability, command-scope
 // and topology authority for one invocation.
 type Reach struct {
@@ -327,13 +345,22 @@ func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
 
 // FilterReadRows enforces the topology rule of rel's record kind before rows
 // reach SQLite. A pushed equality may reduce reader work, never widen permitted rows.
-func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) []ReadRow {
-	if len(rows) == 0 {
-		return rows
-	}
+// When the relation's completeness allows withheld gaps, it also returns a
+// withheld coverage entry (with constant count 1, never the dropped-row count)
+// whenever the limit applies to this caller or drops rows.
+func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) ([]ReadRow, []CoverageEntry) {
 	meta, ok := Lookup(string(rel))
 	if !ok {
-		return rows
+		return rows, nil
+	}
+	if r.withholdsRelation(meta) {
+		if meta.Completeness.Allows(ReasonWithheld) {
+			return nil, []CoverageEntry{{Relation: meta.Name, Reason: ReasonWithheld, Subject: string(meta.Name), Count: 1}}
+		}
+		return nil, nil
+	}
+	if len(rows) == 0 {
+		return rows, nil
 	}
 	cols := authorityColumns{
 		session:    slices.Index(meta.Columns, "session_id"),
@@ -350,7 +377,28 @@ func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) []ReadR
 			out = append(out, row)
 		}
 	}
-	return out
+	if len(out) < len(rows) && meta.Completeness.Allows(ReasonWithheld) {
+		return out, []CoverageEntry{{Relation: meta.Name, Reason: ReasonWithheld, Subject: string(meta.Name), Count: 1}}
+	}
+	return out, nil
+}
+
+// withholdsRelation reports whether the caller's topology limits the whole
+// relation regardless of whether any rows were produced.
+func (r Reach) withholdsRelation(meta Relation) bool {
+	if !r.Topology.IsWorker {
+		return false
+	}
+	switch meta.Name {
+	case Workflows:
+		return true
+	case Workers, WorkerPaths, OverlayPaths:
+		return strings.TrimSpace(r.Topology.WorkerID) == ""
+	case ReviewSubjects:
+		return strings.TrimSpace(r.Topology.WorkerID) == "" || len(r.Topology.ReviewAssignments) == 0
+	default:
+		return false
+	}
 }
 
 // authorityColumns holds the position of each identity a row can carry, or -1.
@@ -393,7 +441,7 @@ func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, wid
 		if meta.Name == SharedFindings {
 			return true
 		}
-		if top.IsWorker && cols.worker >= 0 && !top.ownsWorker(wid) {
+		if top.IsWorker && cols.worker >= 0 && !top.CanSeeCoordinationRow(meta.Name, wid, "") {
 			return false
 		}
 		if !top.ownsSessionAndWorker(false, sid, wid) {
@@ -406,10 +454,7 @@ func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, wid
 		}
 	case ReviewKind:
 		if top.IsWorker {
-			if cols.assignment < 0 || top.ReviewAssignments == nil {
-				return false
-			}
-			if aid := textAt(row, cols.assignment); aid == "" || !top.ReviewAssignments[aid] {
+			if cols.assignment < 0 || !top.CanSeeCoordinationRow(ReviewSubjects, "", textAt(row, cols.assignment)) {
 				return false
 			}
 		}

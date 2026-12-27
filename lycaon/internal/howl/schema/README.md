@@ -312,7 +312,7 @@ CREATE TABLE scan_passes(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT 
 ## scan_runs
 
 ```sql
-CREATE TABLE scan_runs(scan_id TEXT NOT NULL PRIMARY KEY, pass_id TEXT, scanner TEXT NOT NULL, root_id TEXT, canonical_path TEXT, state TEXT NOT NULL, coverage_state TEXT NOT NULL, fingerprint_scheme TEXT NOT NULL, target_kind TEXT, target_paths TEXT, deleted_paths TEXT, categories TEXT, scan_scope TEXT, finding_set_id TEXT, execution_fingerprint TEXT, source_capture_quality TEXT, source_admission_mode TEXT, findings_stored INTEGER, findings_merged INTEGER, failure_code TEXT, error TEXT, head_sha TEXT, source_snapshot_id TEXT, replacement_scan_id TEXT, workflow_run_id TEXT, delegation_id TEXT, session_id TEXT, trigger TEXT, detail_pruned_at TEXT, long_running_at TEXT, created_at TEXT, started_at TEXT NOT NULL, completed_at TEXT);
+CREATE TABLE scan_runs(scan_id TEXT NOT NULL PRIMARY KEY, pass_id TEXT, scanner TEXT NOT NULL, root_id TEXT, canonical_path TEXT, state TEXT NOT NULL, coverage_state TEXT NOT NULL, fingerprint_scheme TEXT NOT NULL, target_kind TEXT, target_paths TEXT, deleted_paths TEXT, categories TEXT, scan_scope TEXT, finding_set_id TEXT, execution_fingerprint TEXT, source_capture_quality TEXT, source_admission_mode TEXT, findings_stored INTEGER, findings_merged INTEGER, failure_code TEXT, error TEXT, head_sha TEXT, source_snapshot_id TEXT, replacement_scan_id TEXT, workflow_run_id TEXT, delegation_id TEXT, session_id TEXT, trigger TEXT, detail_pruned_at TEXT, long_running_at TEXT, created_at TEXT, started_at TEXT, completed_at TEXT);
 ```
 
 ## scan_findings
@@ -486,7 +486,7 @@ CREATE TABLE sandbox_refusals(task_id TEXT NOT NULL, operation TEXT NOT NULL, ta
 ## records.workers
 
 ```sql
-CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, role TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, workspace_state TEXT, about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, attention_rank INTEGER, started_at TEXT NOT NULL, updated_at TEXT NOT NULL, ended_at TEXT);
+CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, role TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, workspace_state TEXT, about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, attention_rank INTEGER, started_at TEXT, updated_at TEXT, ended_at TEXT);
 ```
 
 ## records.worker_rounds

@@ -12,14 +12,14 @@ import (
 )
 
 // A round without messages and a message between rounds each have their own row.
-func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerRoundsRow, error) {
+func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
 	workerID := strings.TrimSpace(d.WorkerID)
 	if d.IsWorker && workerID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	recs, err := d.Workers.WorkerRecords(ctx, d.effectiveRootSession())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterID, _ := req.Equal["worker_id"].(string)
 	var out []recordrelations.WorkerRoundsRow
@@ -29,17 +29,17 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		}
 		rounds, messages, err := d.Workers.WorkerRounds(ctx, w.ID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out, err = appendRoundHistory(out, w, rounds, messages)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	slices.SortFunc(out, func(a, b recordrelations.WorkerRoundsRow) int {
 		return cmp.Or(cmp.Compare(a.WorkerId, b.WorkerId), compareOrdinal(a.Round, b.Round), compareOrdinal(a.Seq, b.Seq))
 	})
-	return out, nil
+	return out, nil, nil
 }
 
 func compareOrdinal(a, b *int64) int {

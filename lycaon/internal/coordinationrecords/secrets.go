@@ -9,10 +9,10 @@ import (
 
 // readSecrets projects secretcap.Service.List onto secrets rows.
 // Secret values are never fetched or projected.
-func (d Deps) readSecrets(ctx context.Context, req recordrelations.Request) ([]recordrelations.SecretsRow, error) {
+func (d Deps) readSecrets(ctx context.Context, req recordrelations.Request) ([]recordrelations.SecretsRow, []recordrelations.Incomplete, error) {
 	items, err := d.Secrets.List(ctx, d.ProjectID, d.ChatSessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterRef, _ := req.Equal["reference"].(string)
 	filterName, _ := req.Equal["name"].(string)
@@ -53,5 +53,5 @@ func (d Deps) readSecrets(ctx context.Context, req recordrelations.Request) ([]r
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Reference < out[j].Reference })
-	return out, nil
+	return out, nil, nil
 }

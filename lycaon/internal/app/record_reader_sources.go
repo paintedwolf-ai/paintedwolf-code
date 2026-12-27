@@ -236,13 +236,25 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 	}
 	var out []coordinationrecords.OverlayPathEntry
 	var gaps []recordrelations.Incomplete
+	top := recordrelations.Topology{IsWorker: s.isWorker, WorkerID: s.workerID}
+	hidden := false
 	for _, entry := range plan.Entries {
 		id := entry.OverlayID
-		if id == "" || (filterOverlay != "" && id != filterOverlay) || (s.isWorker && !authorizedHandles[id]) {
+		if id == "" || (filterOverlay != "" && id != filterOverlay) {
+			continue
+		}
+		if s.isWorker && !authorizedHandles[id] {
+			if filterWorker == "" || filterWorker != s.workerID {
+				hidden = true
+			}
 			continue
 		}
 		ref, err := s.records.Result(ctx, actor, id)
-		if err == nil && ((s.isWorker && ref.WorkerID != s.workerID) || (filterWorker != "" && ref.WorkerID != filterWorker)) {
+		if err == nil && filterWorker != "" && ref.WorkerID != filterWorker {
+			continue
+		}
+		if err == nil && !top.CanSeeCoordinationRow(recordrelations.OverlayPaths, ref.WorkerID, "") {
+			hidden = true
 			continue
 		}
 		var changes []workspacebaseline.Change
@@ -266,6 +278,9 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 				Path: change.ScopeRel, ChangeKind: kind, Complete: !entry.PreviewStale,
 			})
 		}
+	}
+	if hidden {
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonWithheld, Subject: sessionID, Count: 1})
 	}
 	return out, gaps, nil
 }
@@ -321,38 +336,46 @@ func (s appReviewSource) listAllBindings(ctx context.Context, runID, phase strin
 	return all, nil
 }
 
-func (s appReviewSource) Runs(ctx context.Context, sessionID string) ([]coordinationrecords.ReviewRunRecord, error) {
+func (s appReviewSource) activeRun(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
 	if s.assignments == nil || s.assignments.Runs == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
-	run, err := s.assignments.Runs.ActiveBySession(ctx, sessionID)
+	return s.assignments.Runs.ActiveBySession(ctx, sessionID)
+}
+
+func (s appReviewSource) activeBindings(ctx context.Context, sessionID string) ([]reviewcoverage.Binding, error) {
+	if s.assignments == nil || s.assignments.Records == nil {
+		return nil, nil
+	}
+	run, err := s.activeRun(ctx, sessionID)
 	if err != nil || run == nil {
 		return nil, err
 	}
-	rec := coordinationrecords.ReviewRunRecord{
-		RunID: run.ID,
-		Phase: run.CurrentPhase,
-	}
-	summary, err := s.assignments.Summary(ctx, run)
-	if err != nil {
+	return s.listAllBindings(ctx, run.ID, run.CurrentPhase)
+}
+
+func (s appReviewSource) Runs(ctx context.Context, sessionID string) ([]coordinationrecords.ReviewRunRecord, error) {
+	run, err := s.activeRun(ctx, sessionID)
+	if err != nil || run == nil {
 		return nil, err
 	}
-	if summary != nil {
-		rec.Revision, rec.WorkIDs, rec.Questions, rec.ReviewPrerequisite = summary.Revision, summary.WorkIDs, summary.Questions, summary.ReviewPrerequisite
+	summary, err := s.assignments.Summary(ctx, run)
+	if err != nil || summary == nil {
+		return nil, err
 	}
-	return []coordinationrecords.ReviewRunRecord{rec}, nil
+	return []coordinationrecords.ReviewRunRecord{{
+		RunID:              summary.RunID,
+		Phase:              summary.Phase,
+		Revision:           summary.Revision,
+		WorkIDs:            summary.WorkIDs,
+		Questions:          summary.Questions,
+		ReviewPrerequisite: summary.ReviewPrerequisite,
+	}}, nil
 }
 
 func (s appReviewSource) Assignments(ctx context.Context, sessionID string) ([]coordinationrecords.ReviewAssignmentRecord, error) {
-	if s.assignments == nil || s.assignments.Runs == nil || s.assignments.Records == nil || strings.TrimSpace(sessionID) == "" {
-		return nil, nil
-	}
-	run, err := s.assignments.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil || run == nil {
-		return nil, err
-	}
-	bindings, err := s.listAllBindings(ctx, run.ID, run.CurrentPhase)
-	if err != nil {
+	bindings, err := s.activeBindings(ctx, sessionID)
+	if err != nil || len(bindings) == 0 {
 		return nil, err
 	}
 	out := make([]coordinationrecords.ReviewAssignmentRecord, 0, len(bindings))
@@ -372,15 +395,12 @@ func (s appReviewSource) Assignments(ctx context.Context, sessionID string) ([]c
 }
 
 func (s appReviewSource) Subjects(ctx context.Context, sessionID string) ([]coordinationrecords.ReviewSubjectRecord, error) {
-	if s.assignments == nil || s.assignments.Runs == nil || s.assignments.Records == nil || strings.TrimSpace(sessionID) == "" {
-		return nil, nil
-	}
-	run, err := s.assignments.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil || run == nil {
+	run, err := s.activeRun(ctx, sessionID)
+	if err != nil || run == nil || s.assignments.Records == nil {
 		return nil, err
 	}
 	bindings, err := s.listAllBindings(ctx, run.ID, run.CurrentPhase)
-	if err != nil {
+	if err != nil || len(bindings) == 0 {
 		return nil, err
 	}
 	places := &reviewPathPlaces{source: s, taskRoots: map[string]string{}, scanRoots: map[string]string{}, filters: map[string]func(string) bool{}}
@@ -603,7 +623,7 @@ func projectManifestPhases(run *api.WorkflowRun, manifest workflowdef.Manifest) 
 	}
 	out := make([]coordinationrecords.WorkflowPhaseRecord, 0, len(manifest.PhaseDefs))
 	for idx, def := range manifest.PhaseDefs {
-		nextPhase, _ := manifest.NextPhase(def.ID)
+		nextPhase, _ := manifest.ResolveAdvanceTargetForRun(run, def.ID)
 		out = append(out, coordinationrecords.WorkflowPhaseRecord{
 			RunID:                 run.ID,
 			PhaseID:               def.ID,

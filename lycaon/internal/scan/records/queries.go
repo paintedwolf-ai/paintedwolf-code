@@ -196,9 +196,10 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 		}
 		targets, deleted := visible.PathsReadable(s.TargetPaths), visible.PathsReadable(s.DeletedPaths)
 		hidden = hidden || req.Reads("target_paths") && len(targets) < len(s.TargetPaths) || req.Reads("deleted_paths") && len(deleted) < len(s.DeletedPaths)
-		startedAt := s.CreatedAt.UTC().Format(time.RFC3339)
+		var startedAt *string
 		if s.StartedAt != nil && !s.StartedAt.IsZero() {
-			startedAt = s.StartedAt.UTC().Format(time.RFC3339)
+			v := s.StartedAt.UTC().Format(time.RFC3339)
+			startedAt = &v
 		}
 		var completedAt *string
 		if s.CompletedAt != nil && !s.CompletedAt.IsZero() {
@@ -430,18 +431,6 @@ func (p *Provider) visibleScans(ctx context.Context, scope RootScope, visible sc
 	if err != nil {
 		return nil, nil, err
 	}
-	for i, s := range scans {
-		if !detailPruned(s) {
-			continue
-		}
-		summary, err := p.Coordinator.Summary(ctx, s.ID)
-		if err != nil {
-			return nil, nil, err
-		}
-		if summary != nil {
-			scans[i].FindingsCount = summary.FindingsCount
-		}
-	}
 	scans, withheld := visible.Scans(scans)
 	return scans, append(incomplete, detailGaps(scope.RootID, withheld, scans)...), nil
 }
@@ -518,11 +507,7 @@ func groupsByState(scan api.CodeScan) []stateGroup {
 		seen[g.ID] = true
 		out = append(out, stateGroup{FindingGroup: g, state: "open"})
 	}
-	states := map[string]string{}
-	for _, f := range dismissed {
-		id := scanfindings.FindingGroupID(f)
-		states[id] = max(states[id], string(f.Properties.Lycaon.Disposition))
-	}
+	states := scanfindings.GroupDispositionStates(dismissed)
 	for _, g := range scanfindings.GroupFindings(dismissed, 10) {
 		if !seen[g.ID] {
 			out = append(out, stateGroup{FindingGroup: g, state: states[g.ID]})

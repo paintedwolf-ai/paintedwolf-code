@@ -520,11 +520,7 @@ func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, 
 			return nil, false, gErr
 		}
 		scan := codeScanFromRow(row)
-		if hydrateFindings && s.reads != nil {
-			if _, hErr := s.reads.hydrateScan(ctx, scan); hErr != nil {
-				return nil, false, hErr
-			}
-		} else if hErr := hydrateScanFacts(ctx, s.tx.db, scan); hErr != nil {
+		if _, hErr := hydrateStoredScan(ctx, s.tx.db, s.reads, scan, hydrateFindings); hErr != nil {
 			return nil, false, hErr
 		}
 		scan.AssessmentID = ref.PassID

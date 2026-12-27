@@ -10,17 +10,17 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
-func (d Deps) readReviewRuns(ctx context.Context, req recordrelations.Request) ([]recordrelations.ReviewRunsRow, error) {
+func (d Deps) readReviewRuns(ctx context.Context, req recordrelations.Request) ([]recordrelations.ReviewRunsRow, []recordrelations.Incomplete, error) {
 	if d.ActiveRunErr != nil {
-		return nil, d.ActiveRunErr
+		return nil, nil, d.ActiveRunErr
 	}
 	if d.IsWorker {
 		// Workers read only their own assigned subject, never run summaries.
-		return nil, nil
+		return nil, nil, nil
 	}
 	runs, err := d.Reviews.Runs(ctx, d.effectiveRootSession())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterRun, _ := req.Equal["run_id"].(string)
 	out := make([]recordrelations.ReviewRunsRow, 0, len(runs))
@@ -43,19 +43,19 @@ func (d Deps) readReviewRuns(ctx context.Context, req recordrelations.Request) (
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RunId < out[j].RunId })
-	return out, nil
+	return out, nil, nil
 }
 
-func (d Deps) readReviewAssignments(ctx context.Context, req recordrelations.Request) ([]recordrelations.ReviewAssignmentsRow, error) {
+func (d Deps) readReviewAssignments(ctx context.Context, req recordrelations.Request) ([]recordrelations.ReviewAssignmentsRow, []recordrelations.Incomplete, error) {
 	if d.ActiveRunErr != nil {
-		return nil, d.ActiveRunErr
+		return nil, nil, d.ActiveRunErr
 	}
 	if d.IsWorker {
-		return nil, nil
+		return nil, nil, nil
 	}
 	items, err := d.Reviews.Assignments(ctx, d.effectiveRootSession())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterAssign, _ := req.Equal["assignment_id"].(string)
 	filterRun, _ := req.Equal["run_id"].(string)
@@ -82,7 +82,7 @@ func (d Deps) readReviewAssignments(ctx context.Context, req recordrelations.Req
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AssignmentId < out[j].AssignmentId })
-	return out, nil
+	return out, nil, nil
 }
 
 func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Request) ([]recordrelations.ReviewSubjectsRow, []recordrelations.Incomplete, error) {
@@ -92,8 +92,14 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 	if d.IsWorker {
 		// Fail closed: worker review projection requires complete worker, job,
 		// active-run, and assignment identities; missing any identity never broadens scope.
-		if strings.TrimSpace(d.WorkerID) == "" || strings.TrimSpace(d.WorkerJobID) == "" || strings.TrimSpace(d.ActiveRunID) == "" || len(d.ReviewAssignments) == 0 {
+		// Missing WorkerID or ReviewAssignments is reported as withheld by Reach.withholdsRelation;
+		// missing WorkerJobID or ActiveRunID is reported here so a reviewer whose chat run
+		// ended never sees an empty table that looks complete.
+		if strings.TrimSpace(d.WorkerID) == "" || len(d.ReviewAssignments) == 0 {
 			return nil, nil, nil
+		}
+		if strings.TrimSpace(d.WorkerJobID) == "" || strings.TrimSpace(d.ActiveRunID) == "" {
+			return nil, d.gap(recordrelations.ReasonWithheld, true), nil
 		}
 	}
 	items, err := d.Reviews.Subjects(ctx, d.effectiveRootSession())
@@ -103,11 +109,21 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 	filterAssign, _ := req.Equal["assignment_id"].(string)
 	out := make([]recordrelations.ReviewSubjectsRow, 0, len(items))
 	hidden := false
+	unreadable := false
 	for _, s := range items {
-		if !d.reviewSubjectPermitted(s) {
+		if strings.TrimSpace(s.RunID) == "" || strings.TrimSpace(s.AssignmentID) == "" {
+			if !d.IsWorker {
+				unreadable = true
+			}
 			continue
 		}
 		if filterAssign != "" && s.AssignmentID != filterAssign {
+			continue
+		}
+		if !d.reviewSubjectPermitted(s) {
+			if d.IsWorker {
+				hidden = true
+			}
 			continue
 		}
 		authFacts := d.projectAuthorizedFacts(s.Facts)
@@ -125,7 +141,9 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AssignmentId < out[j].AssignmentId })
-	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
+	gaps := d.gap(recordrelations.ReasonWithheld, hidden)
+	gaps = append(gaps, d.gap(recordrelations.ReasonUnreadable, unreadable)...)
+	return out, gaps, nil
 }
 
 func (d Deps) reviewSubjectPermitted(s ReviewSubjectRecord) bool {
@@ -140,9 +158,9 @@ func (d Deps) reviewSubjectPermitted(s ReviewSubjectRecord) bool {
 		}
 		return true
 	}
-	// Worker projection requires the complete (worker, active run, assignment, job)
-	// relationship; missing or mismatched identities fail closed.
-	if strings.TrimSpace(d.WorkerID) == "" {
+	// Worker projection requires the caller's topology permission plus matching
+	// active run and worker job identities; missing or mismatched identities fail closed.
+	if !d.topology().CanSeeCoordinationRow(recordrelations.ReviewSubjects, d.WorkerID, assignID) {
 		return false
 	}
 	activeRun := strings.TrimSpace(d.ActiveRunID)
@@ -151,10 +169,7 @@ func (d Deps) reviewSubjectPermitted(s ReviewSubjectRecord) bool {
 	}
 	workerJob := strings.TrimSpace(d.WorkerJobID)
 	subjectJob := strings.TrimSpace(s.JobID)
-	if workerJob == "" || subjectJob == "" || subjectJob != workerJob {
-		return false
-	}
-	return d.ReviewAssignments[assignID]
+	return workerJob != "" && subjectJob != "" && subjectJob == workerJob
 }
 
 // reviewPathInReach reports whether a bound path is in a folder in reach. A path

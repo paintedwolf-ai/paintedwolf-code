@@ -85,6 +85,13 @@ const RunClosed WorkflowRunStatus = "closed"
 			},
 		}, failclosed.Family, "internal/dispatch/bind.go:probe"},
 		{argumentCase{
+			"record-readers-can-report-gaps", "internal/coordinationrecords/workers.go",
+			"package coordinationrecords\nimport \"" + module + "internal/recordrelations\"\nvar _ recordrelations.Incomplete\ntype Deps struct{}\nfunc (Deps) readWorkers() ($) { panic(\"\") }\n",
+			"[]int, error", "[]int, []recordrelations.Incomplete, error", 5, map[string]string{
+				"lycaon/internal/recordrelations/readers.go": "package recordrelations\ntype Incomplete struct{}\ntype Readers struct { Workers func() ([]int, []Incomplete, error) }\n",
+			},
+		}, failclosed.Family, "internal/coordinationrecords:Deps.readWorkers"},
+		{argumentCase{
 			"coverage-issue-reasons-follow-typed-checks", "internal/projectroot/coverage.go",
 			"package projectroot\nimport \"errors\"\nvar errFull = errors.New(\"full\")\ntype CoverageIssue struct{ Reason string }\nconst CoverageReasonScreeningIncomplete = \"screening\"\nconst CoverageReasonStorage = \"storage\"\n" +
 				"func probe(err error) CoverageIssue {\n if $ { return CoverageIssue{Reason: CoverageReasonStorage} }\n return CoverageIssue{Reason: CoverageReasonScreeningIncomplete}\n}\n",
