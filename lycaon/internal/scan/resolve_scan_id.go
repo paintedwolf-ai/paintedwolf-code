@@ -9,8 +9,8 @@ import (
 )
 
 // ResolveProjectScanID expands a full UUID or unambiguous short id prefix to the
-// stored scan id for the session project. Empty input returns ("", nil).
-func ResolveProjectScanID(ctx context.Context, coord ScanCoordinator, projectDir, scanID string) (string, error) {
+// stored scan id across the project's folders. Empty input returns ("", nil).
+func ResolveProjectScanID(ctx context.Context, coord ScanCoordinator, projectDirs []string, scanID string) (string, error) {
 	if coord == nil {
 		return "", fmt.Errorf("scan coordinator not configured")
 	}
@@ -21,11 +21,28 @@ func ResolveProjectScanID(ctx context.Context, coord ScanCoordinator, projectDir
 	if len(scanID) < 8 || len(scanID) > 36 {
 		return "", nil
 	}
-	canonical, err := CanonicalPath(projectDir)
+	canonicals, err := canonicalUniquePaths(projectDirs)
 	if err != nil {
 		return "", err
 	}
-	return coord.ResolveID(ctx, canonical, scanID)
+	var match string
+	for _, canonical := range canonicals {
+		id, err := coord.ResolveID(ctx, canonical, scanID)
+		if err != nil {
+			return "", err
+		}
+		if id == "" {
+			continue
+		}
+		if id == scanID {
+			return id, nil
+		}
+		if match != "" && match != id {
+			return "", nil
+		}
+		match = id
+	}
+	return match, nil
 }
 
 // ResolveID finds at most two indexed ids without loading scan evidence.
