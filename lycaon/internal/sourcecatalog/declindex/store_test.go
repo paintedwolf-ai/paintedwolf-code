@@ -123,8 +123,11 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 
 	testutil.WaitFor(t, "retirement waiting for active foreground reader", func() bool {
 		store.dbMu.Lock()
-		waiting := store.IsRetired() && store.isRetiring() && store.dbIdle != nil
+		idleWait := store.dbIdle != nil
 		store.dbMu.Unlock()
+		store.mu.Lock()
+		waiting := store.retired && store.retiring && idleWait
+		store.mu.Unlock()
 		return waiting
 	})
 	canceledCtx, cancelLookup := context.WithCancel(ctx)
@@ -187,8 +190,11 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 	}()
 	testutil.WaitFor(t, "suspend waiting on lease2", func() bool {
 		store2.dbMu.Lock()
-		waiting := store2.isRetiring() && store2.dbIdle != nil
+		idleWait := store2.dbIdle != nil
 		store2.dbMu.Unlock()
+		store2.mu.Lock()
+		waiting := store2.retiring && idleWait
+		store2.mu.Unlock()
 		return waiting
 	})
 
