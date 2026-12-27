@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -371,4 +372,146 @@ func TestProcessSubstitutionOutputStreamCancelCause(t *testing.T) {
 			t.Fatalf("unstarted = %q, want [echo inner_after echo after]", got)
 		}
 	})
+}
+
+func TestClosedStreamPipelineSettlement(t *testing.T) {
+	t.Parallel()
+
+	stageBModes := []struct {
+		name string
+	}{
+		{name: "complete"},
+		{name: "fail"},
+		{name: "interrupted"},
+		{name: "refused"},
+	}
+	readerModes := []struct {
+		name       string
+		closeEarly bool
+	}{
+		{name: "reader_closes_early", closeEarly: true},
+		{name: "reader_reads_to_end", closeEarly: false},
+	}
+	depths := []struct {
+		name   string
+		source string
+	}{
+		{name: "one_level", source: "reader <(echo a; stageA | stageB); echo after"},
+		{name: "two_levels", source: "reader <(relay <(echo a; stageA | stageB)); echo after"},
+	}
+
+	for _, depth := range depths {
+		for _, readerMode := range readerModes {
+			for _, bMode := range stageBModes {
+				wantAfter := true
+				if bMode.name == "refused" {
+					wantAfter = false
+				} else if !readerMode.closeEarly && bMode.name == "interrupted" {
+					wantAfter = false
+				}
+
+				name := depth.name + "/" + readerMode.name + "/b_" + bMode.name
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					f := newEvalFixture(t)
+					aStarted := make(chan struct{})
+					bStarted := make(chan struct{})
+					outerClosed := make(chan struct{})
+					var aOnce, bOnce sync.Once
+
+					handlers := map[string]func(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error){
+						"reader": func(_ context.Context, req OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
+							rc, err := openFirstProcSubst(req)
+							if err != nil {
+								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+							}
+							if readerMode.closeEarly {
+								buf := make([]byte, 2)
+								_, _ = io.ReadFull(rc, buf)
+								<-aStarted
+								<-bStarted
+								_ = rc.Close()
+								close(outerClosed)
+								return completedOutcome(0), nil
+							}
+							_, _ = io.Copy(io.Discard, rc)
+							_ = rc.Close()
+							return completedOutcome(0), nil
+						},
+						"relay": func(_ context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+							rc, err := openFirstProcSubst(req)
+							if err != nil {
+								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+							}
+							defer func() { _ = rc.Close() }()
+							if readerMode.closeEarly {
+								buf := make([]byte, 2)
+								_, _ = io.ReadFull(rc, buf)
+								_, _ = streams.Output.Write(buf)
+								<-outerClosed
+								if _, err := io.WriteString(streams.Output, "more\n"); err != nil {
+									return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
+								}
+								return completedOutcome(0), nil
+							}
+							_, _ = io.Copy(streams.Output, rc)
+							return completedOutcome(0), nil
+						},
+						"stageA": func(ctx context.Context, _ OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+							aOnce.Do(func() { close(aStarted) })
+							if readerMode.closeEarly {
+								<-ctx.Done()
+								return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
+							}
+							_, _ = io.WriteString(streams.Output, "payload\n")
+							return completedOutcome(0), nil
+						},
+						"stageB": func(ctx context.Context, _ OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+							bOnce.Do(func() { close(bStarted) })
+							switch bMode.name {
+							case "complete":
+								_, _ = io.Copy(io.Discard, streams.Input)
+								return completedOutcome(0), nil
+							case "fail":
+								_, _ = io.Copy(io.Discard, streams.Input)
+								return completedOutcome(1), nil
+							case "interrupted":
+								if readerMode.closeEarly {
+									<-ctx.Done()
+									return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
+								}
+								return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, context.Canceled
+							case "refused":
+								if readerMode.closeEarly {
+									<-ctx.Done()
+								}
+								return toolcontract.ProducerResult{
+									Status:          1,
+									Terminal:        toolcontract.ProducerRefused,
+									StopCode:        policycode.SurveyPathEscape,
+									EffectCertainty: toolcontract.EffectNone,
+								}, nil
+							default:
+								t.Fatalf("unknown stageB mode %q", bMode.name)
+								return completedOutcome(0), nil
+							}
+						},
+					}
+					f.ports.Dispatch = &procSubstTestDispatch{Dispatch: f.ports.Dispatch, handlers: handlers}
+
+					out, err := f.run(t, t.Context(), depth.source)
+					gotAfter := strings.Contains(f.stdout.String(), "after\n")
+					if gotAfter != wantAfter {
+						t.Fatalf("after ran = %t, want %t (stdout=%q outcome=%+v err=%v)", gotAfter, wantAfter, f.stdout.String(), out, err)
+					}
+					if wantAfter && (err != nil || out.Stop != nil) {
+						t.Fatalf("unexpected stop: outcome=%+v err=%v", out, err)
+					}
+					if !wantAfter && out.Stop == nil {
+						t.Fatalf("expected host stop, got outcome=%+v err=%v", out, err)
+					}
+				})
+			}
+		}
+	}
 }

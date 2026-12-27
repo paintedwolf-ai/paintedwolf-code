@@ -45,7 +45,7 @@ type OutcomeLatch struct {
 
 // Stream returns the latch of a <(list) producer evaluated under l. Its stops
 // latch l as well, except an interruption caused by the consumer closing the
-// stream: that cancellation ends only the producer.
+// stream and any missing-input stop that follows inside that closed stream.
 func (l *OutcomeLatch) Stream() *OutcomeLatch { return &OutcomeLatch{parent: l} }
 
 // Contained reports a stop that ended only this stream because its reader
@@ -88,7 +88,11 @@ func (l *OutcomeLatch) RecordWithCause(executionID string, result toolcontract.P
 		if first {
 			l.stop = &HostStop{Kind: kind, Cause: stopCause, ExecutionID: executionID, Result: result}
 		}
-		forward := l.parent != nil && !(kind == StopInterrupted && stopCause == InterruptConsumerClosed) && (first || kind != StopInterrupted)
+		contained := l.stop != nil && l.stop.Kind == StopInterrupted && l.stop.Cause == InterruptConsumerClosed
+		forward := l.parent != nil &&
+			!(kind == StopInterrupted && stopCause == InterruptConsumerClosed) &&
+			!(kind == StopRequiredInput && contained) &&
+			(first || kind != StopInterrupted)
 		l.mu.Unlock()
 		if forward {
 			_ = l.parent.RecordWithCause(executionID, result, requiredInputComplete, stopCause)
