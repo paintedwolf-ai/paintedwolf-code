@@ -2,7 +2,6 @@ package workspace_test
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -45,9 +44,9 @@ func TestLosingAnAttachedFolderSavesNoCopy(t *testing.T) {
 		t.Helper()
 		f, err := d.Capture(ctx, r, r.Scope)
 		testutil.FailErr(t, "capture", err)
-		in, err := f.ReviewOperand(f.Entries()[index], budget, true)
+		in, err := operand(t, f, f.Entries()[index], budget, true)
 		testutil.FailErr(t, "open", err)
-		in.AdmitWrite = func(context.Context, shell.Write) error { return nil }
+
 		return in
 	}
 	seed := open(1)

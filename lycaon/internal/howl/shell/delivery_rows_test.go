@@ -172,7 +172,7 @@ func TestDeliveryStagesAllChunksUntilCommit(t *testing.T) {
 		host := &publicationBarrier{testHost: h}
 		out := &claimOutput{host: host}
 		q := fmt.Sprintf("BEGIN; WITH RECURSIVE t(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM t WHERE x<%d) INSERT INTO log SELECT 7 FROM t RETURNING n; %s", n, finish)
-		r, err := Run(t.Context(), Invocation{Broker: host, Budget: host, Stdout: out, Args: []string{"-json", mainPath, q}, OperationID: finish, AdmitWrite: func(context.Context, Write) error { return nil }})
+		r, err := Run(t.Context(), Invocation{Broker: host, Budget: host, Stdout: out, Args: []string{"-json", mainPath, q}, OperationID: finish})
 		want := ""
 		if finish == "COMMIT" {
 			want = "[{\"n\":7}" + strings.Repeat(",\n{\"n\":7}", n-1) + "]\n"

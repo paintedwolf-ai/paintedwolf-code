@@ -61,7 +61,7 @@ func TestPublicationOwnsClaimOutput(t *testing.T) {
 	} {
 		host := &publicationBarrier{testHost: h, deny: tc.deny}
 		output := &claimOutput{host: host}
-		result, err := Run(t.Context(), Invocation{Broker: host, Budget: h, Args: []string{mainPath, tc.sql}, Stdout: output, OperationID: tc.id, AdmitWrite: func(context.Context, Write) error { return nil }})
+		result, err := Run(t.Context(), Invocation{Broker: host, Budget: h, Args: []string{mainPath, tc.sql}, Stdout: output, OperationID: tc.id})
 		if (err != nil) != tc.deny || output.String() != tc.want || host.committed != (tc.want != "") || h.bytes != 0 {
 			t.Fatalf("%s %v %+v %q held=%d", tc.id, err, result, output.String(), h.bytes)
 		}
@@ -77,7 +77,7 @@ func TestCompetingClaims(t *testing.T) {
 	invoke(t, h, "seed", 0, "", mainPath, "BEGIN;CREATE TABLE tasks(id INTEGER PRIMARY KEY,owner TEXT);INSERT INTO tasks VALUES(99,NULL);COMMIT")
 	open := func(id string, out *bytes.Buffer) *session {
 		t.Helper()
-		s, err := openWorkspace(ctx, Invocation{Broker: h, Budget: h, OperationID: id, Stdout: out, Stderr: io.Discard, AdmitWrite: func(context.Context, Write) error { return nil }}, mainPath, false)
+		s, err := openWorkspace(ctx, Invocation{Broker: h, Budget: h, OperationID: id, Stdout: out, Stderr: io.Discard}, mainPath, false)
 		testutil.FailErr(t, "open workspace", err)
 		t.Cleanup(func() {
 			if err := s.close(t.Context()); err != nil {

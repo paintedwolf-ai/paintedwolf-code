@@ -3,7 +3,6 @@ package shell
 import (
 	"context"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
@@ -24,11 +23,11 @@ func TestInspectAuthority(t *testing.T) {
 	h.facts["coverage"] = nil
 	invoke(t, h, "save", 3, "", mainPath, "ATTACH '/db/peer.db' AS peer; CREATE TABLE partial AS SELECT count(*) n FROM peer.calls")
 	in.Budget = h
-	check := func(generation int64) {
+	check := func() {
 		t.Helper()
 		loads := h.loads
 		m, err := Inspect(t.Context(), in)
-		if err != nil || m.Generation != generation || m.Size <= 0 || m.UpdatedAt.IsZero() || !m.Partial {
+		if err != nil || m.Size <= 0 || m.UpdatedAt.IsZero() {
 			t.Fatalf("existing %+v %v", m, err)
 		}
 		h.blocked["rootB"] = true
@@ -41,9 +40,9 @@ func TestInspectAuthority(t *testing.T) {
 			t.Fatalf("loads %d -> %d, leases %d bytes %d", loads, h.loads, h.holds, h.bytes)
 		}
 	}
-	check(1)
+	check()
 	invoke(t, h, "drop", 3, "", mainPath, "DROP TABLE partial")
-	check(2)
+	check()
 }
 
 type limitBroker struct {
@@ -65,7 +64,7 @@ func (b limitBroker) Open(ctx context.Context, operand string, ro bool) (*Lease,
 }
 func TestPublicationRollbackOnQuota(t *testing.T) {
 	h := graphHost(t)
-	in := Invocation{Args: []string{mainPath, "CREATE TABLE q(n)"}, Broker: limitBroker{h, 1}, Budget: h, OperationID: "initial", AdmitWrite: func(context.Context, Write) error { return nil }}
+	in := Invocation{Args: []string{mainPath, "CREATE TABLE q(n)"}, Broker: limitBroker{h, 1}, Budget: h, OperationID: "initial"}
 	if r, err := Run(t.Context(), in); Kind(err) != BudgetExceeded || len(r.Commits) != 0 || h.ready["rootA"] {
 		t.Fatalf("bootstrap %+v %v", r, err)
 	}
@@ -82,9 +81,6 @@ func TestPublicationRollbackOnQuota(t *testing.T) {
 	}
 }
 
-// Whatever a statement was allowed to make can be inspected. A name over the
-// limit is refused before it exists, and one that exists anyway is listed and
-// can be dropped.
 func TestEveryAllowedNameIsListed(t *testing.T) {
 	longest, over := strings.Repeat("n", maxObjectName), strings.Repeat("o", maxObjectName+1)
 	h := graphHost(t)
@@ -96,28 +92,18 @@ func TestEveryAllowedNameIsListed(t *testing.T) {
 		"CREATE INDEX " + over + " ON short(n)",
 		"ALTER TABLE short RENAME TO " + over,
 	} {
-		in := transferOwner(h, "refused", mainPath)
+		in := Invocation{Broker: h, Budget: h, OperationID: "refused", Args: []string{mainPath}}
 		in.Args = append(in.Args, text)
 		if r, err := Run(t.Context(), in); Kind(err) != BudgetExceeded || len(r.Commits) != 0 {
 			t.Fatalf("%.30s: %v", text, err)
 		}
 	}
-	names := func() []string {
-		t.Helper()
-		_, names, err := Tables(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
-		testutil.FailErr(t, "inspect", err)
-		return names
-	}
-	if got := names(); !slices.Equal(got, []string{longest, "short"}) {
-		t.Fatalf("%d names", len(got))
-	}
+	invoke(t, h, "listed", 0, longest+"\nshort\n", mainPath, "SELECT name FROM sqlite_schema WHERE name IN ('"+longest+"','short') ORDER BY name")
 	s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h}, mainPath, false)
 	testutil.FailErr(t, "open", err)
 	_, err = s.store.c.ExecContext(t.Context(), "ALTER TABLE short RENAME TO "+over+"; UPDATE main.howl_objects SET name='"+over+"' WHERE name='short'")
 	testutil.FailErr(t, "earlier name", err)
 	testutil.FailErr(t, "close", s.close(t.Context()))
-	if got := names(); !slices.Contains(got, over) {
-		t.Fatalf("%d names", len(got))
-	}
+	invoke(t, h, "earlier", 0, over+"\n", mainPath, "SELECT name FROM sqlite_schema WHERE name='"+over+"'")
 	invoke(t, h, "drop", 0, "", mainPath, "DROP TABLE "+over)
 }

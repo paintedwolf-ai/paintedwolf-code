@@ -2,7 +2,6 @@ package shell
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -99,7 +98,7 @@ func TestScopedReadPageWork(t *testing.T) {
 	var out bytes.Buffer
 	const exceed = `BEGIN;INSERT INTO notes VALUES(8,'lost') RETURNING value;
  INSERT INTO payload(data) VALUES(zeroblob(4194304)); COMMIT;`
-	r, err := Run(ctx, Invocation{Args: []string{mainPath, exceed}, Budget: h, Broker: h, OperationID: "quota", Binding: "quota-bound", Stdout: &out, AdmitWrite: func(context.Context, Write) error { return nil }})
+	r, err := Run(ctx, Invocation{Args: []string{mainPath, exceed}, Budget: h, Broker: h, OperationID: "quota", Binding: "quota-bound", Stdout: &out})
 	var failure *sqlite.Error
 	if !errors.As(err, &failure) || failure.Code()&255 != lib.SQLITE_FULL || Kind(err) != BudgetExceeded || len(r.Commits) != 0 || r.Status != 1 || out.Len() != 0 {
 		t.Fatalf("quota result %+v err %v cause %v output %q", r, err, failure, out.String())

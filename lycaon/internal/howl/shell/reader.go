@@ -39,8 +39,6 @@ type Parameters struct {
 }
 
 func OpenReader(ctx context.Context, in Invocation) (_ *Reader, err error) {
-	in.Previews = nil
-	in.AdmitWrite = nil
 	if len(in.Args) != 1 {
 		return nil, fail(Admission, "single database required")
 	}

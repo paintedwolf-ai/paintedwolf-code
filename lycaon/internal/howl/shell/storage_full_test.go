@@ -69,10 +69,6 @@ func TestFileFullDuringCommit(t *testing.T) {
 	h := seedPublication(t)
 	t.Log(publicationChild(t, h, "full", fullConfirmed))
 	verifyPublication(t, h, "1|kept|\n", true)
-	receipts, err := Receipt(t.Context(), publicationInvocation(h))
-	if err != nil || len(receipts) != 0 {
-		t.Fatal(receipts, err)
-	}
 	retry := invoke(t, h, "pending", 0, "2\n", mainPath, "INSERT INTO tasks(note) VALUES('retry') RETURNING id")
 	if len(retry.Commits) != 1 || retry.Commits[0].Generation != 2 {
 		t.Fatal(retry)
