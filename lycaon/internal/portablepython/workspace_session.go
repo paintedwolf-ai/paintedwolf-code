@@ -303,9 +303,6 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		closeErr := c.Close()
 		return out, c.Cursor, closeErr
 	case "fetch":
-		if q.Count < 1 || q.Count > 32 {
-			return out, nil, errWorkspace
-		}
 		reply, guard, err := s.fetch(q.Count)
 		if err != nil {
 			_ = c.Close()
@@ -349,7 +346,7 @@ func (s *workspaceSession) replyLimit() int {
 	return min(workspaceResponse, workspaceTotal-s.usage.Bytes)
 }
 
-func (s *workspaceSession) fetch(count int) (workspaceReply, *shell.Cursor, error) {
+func (s *workspaceSession) fetch(count uint8) (workspaceReply, *shell.Cursor, error) {
 	c := s.cursor
 	var out workspaceReply
 	limit := s.replyLimit()
@@ -357,7 +354,7 @@ func (s *workspaceSession) fetch(count int) (workspaceReply, *shell.Cursor, erro
 	if err != nil {
 		return out, c.Cursor, err
 	}
-	for int(out.page.count) < count {
+	for out.page.count < count {
 		row, err := c.nextRow()
 		if err != nil {
 			return out, c.Cursor, err
