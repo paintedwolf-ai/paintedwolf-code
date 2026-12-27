@@ -291,10 +291,10 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (W
 
 // Rounds lists a worker's rounds in order.
 func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Round, error) {
-	return listRounds(ctx, s.q, actor, workerID)
+	return actorRounds(ctx, s.q, actor, workerID)
 }
 
-func listRounds(ctx context.Context, q *db.Queries, actor Actor, workerID string) ([]Round, error) {
+func actorRounds(ctx context.Context, q *db.Queries, actor Actor, workerID string) ([]Round, error) {
 	if err := actor.check(); err != nil {
 		return nil, err
 	}
@@ -302,7 +302,11 @@ func listRounds(ctx context.Context, q *db.Queries, actor Actor, workerID string
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.ListWorkerRounds(ctx, w.ID)
+	return listRounds(ctx, q, w.ID)
+}
+
+func listRounds(ctx context.Context, q *db.Queries, workerID string) ([]Round, error) {
+	rows, err := q.ListWorkerRounds(ctx, workerID)
 	if err != nil {
 		return nil, err
 	}
