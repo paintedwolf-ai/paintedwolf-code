@@ -137,7 +137,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		}
 		changes.Roots = roots
 		for _, file := range files {
-			kind := layeredfs.KindFromMode(file.Mode)
+			kind := layeredfs.KindFromMode(file.FileType)
 			if kind == "" {
 				return BranchChanges{}, fmt.Errorf("unknown file type at %s", file.Path)
 			}
