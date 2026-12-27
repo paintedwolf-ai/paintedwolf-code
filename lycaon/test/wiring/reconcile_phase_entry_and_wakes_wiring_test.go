@@ -373,7 +373,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 		h.Sessions.Manager.Limits.SetProvider(limits)
 		ctx := h.OwnerCtx(t, context.Background())
 		dir := h.ProjectDir(t, "approval-cancel-pre-turn")
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Title: "Approval cancel test", Posture: api.SessionPostureBuild}, dir)
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
 		testutil.FailErr(t, "create session", err)
 
 		h.RegisterManifest(workflowdef.Manifest{
@@ -1049,7 +1049,7 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 	h.Sessions.Manager.Limits.SetProvider(limits)
 	ctx := h.OwnerCtx(t, context.Background())
 	dir := h.ProjectDir(t, "replay-wake-approval")
-	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Title: "Replay approval test", Posture: api.SessionPostureBuild}, dir)
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
 
 	h.RegisterManifest(workflowdef.Manifest{
@@ -1276,7 +1276,7 @@ func awaitCoordinatorRequest(ctx context.Context, rec *llmtest.RecordingClient, 
 		if err != nil {
 			return modelcall.CompletionRequest{}, err
 		}
-		if req.Debug == nil {
+		if len(req.Tools) == 0 {
 			continue
 		}
 		if seen == index {
