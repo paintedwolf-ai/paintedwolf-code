@@ -931,7 +931,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 }
 
 func TestDescriptorAndResolveForJobRequireOwnFolderKind(t *testing.T) {
-	database, repos, projects, q, tasks, p, sess, primary := newWorkspaceFixture(t)
+	database, repos, projects, q, tasks, p, primary, sess := newTestEnv(t)
 	mgr := workspace.NewManager(filepath.Join(db.DataDir(database), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	q.Branches.SetWorkerWorkspaceManager(mgr)
 	roots := []projectroot.RootRef{{ID: p.Roots[0].ID, Label: p.Roots[0].Label, Path: primary, IsPrimary: true}}
@@ -976,10 +976,12 @@ func TestDescriptorAndResolveForJobRequireOwnFolderKind(t *testing.T) {
 	})
 	person := people.Person{ID: sess.OwnerPersonID}
 
-	if _, err := svc.DescriptorForJob(t.Context(), person, p.ID, sess.ID, readJobID); !workerworkspace.IsFaultKind(err, workerworkspace.FaultNotFound) {
+	var fault *workerworkspace.Fault
+	if _, err := svc.DescriptorForJob(t.Context(), person, p.ID, sess.ID, readJobID); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 		t.Fatalf("DescriptorForJob(project round) err = %v, want FaultNotFound", err)
 	}
-	if res, _, err := svc.ResolveForJob(t.Context(), person, p.ID, sess.ID, readJobID); !workerworkspace.IsFaultKind(err, workerworkspace.FaultNotFound) {
+	fault = nil
+	if res, _, err := svc.ResolveForJob(t.Context(), person, p.ID, sess.ID, readJobID); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
 		if res != nil {
 			res.Release()
 		}
