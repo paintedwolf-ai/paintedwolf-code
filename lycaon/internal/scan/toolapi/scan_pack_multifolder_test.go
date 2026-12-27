@@ -392,10 +392,10 @@ func TestScanPackPropagatesRootIDResolutionErrors(t *testing.T) {
 		_, err = store.DB().ExecContext(ctx, `UPDATE security_full_passes SET required_roots_json = '[{"root_id":"root-a"}]' WHERE id = ?`, "pass-corrupt")
 		testutil.FailErr(t, "corrupt required_roots_json", err)
 
-		if _, err := reg.Run(ctx, "scan_summary", map[string]any{"scan_ids": []any{"scan-corrupt-a"}}, tctx); err == nil {
+		if _, err := reg.Run(ctx, "scan_summary", map[string]any{"scan_ids": []any{"scan-corrupt-a", "scan-corrupt-b"}}, tctx); err == nil {
 			t.Fatal("scan_summary silently dropped RequiredRootsForPass error")
 		}
-		if _, err := reg.Run(ctx, "scan_query", map[string]any{"scan_ids": []any{"scan-corrupt-a"}}, tctx); err == nil {
+		if _, err := reg.Run(ctx, "scan_query", map[string]any{"scan_ids": []any{"scan-corrupt-a", "scan-corrupt-b"}}, tctx); err == nil {
 			t.Fatal("scan_query silently dropped RequiredRootsForPass error")
 		}
 	})
@@ -416,10 +416,10 @@ func TestScanPackPropagatesRootIDResolutionErrors(t *testing.T) {
 		_, err = store.DB().ExecContext(ctx, `DROP TABLE assessment_scan_bindings`)
 		testutil.FailErr(t, "drop assessment_scan_bindings", err)
 
-		if _, err := reg.Run(ctx, "scan_summary", map[string]any{"scan_ids": []any{"scan-closed-a"}}, tctx); err == nil {
+		if _, err := reg.Run(ctx, "scan_summary", map[string]any{"scan_ids": []any{"scan-closed-a", "scan-closed-b"}}, tctx); err == nil {
 			t.Fatal("scan_summary silently dropped PassIDsForScan error")
 		}
-		if _, err := reg.Run(ctx, "scan_query", map[string]any{"scan_ids": []any{"scan-closed-a"}}, tctx); err == nil {
+		if _, err := reg.Run(ctx, "scan_query", map[string]any{"scan_ids": []any{"scan-closed-a", "scan-closed-b"}}, tctx); err == nil {
 			t.Fatal("scan_query silently dropped PassIDsForScan error")
 		}
 	})
