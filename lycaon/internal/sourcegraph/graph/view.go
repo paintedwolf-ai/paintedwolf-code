@@ -22,6 +22,9 @@ var (
 	ErrRevoked          = errors.New("source view no longer available")
 	ErrLimit            = errors.New("source work budget reached")
 	ErrSyntax           = errors.New("invalid syntax projection")
+	ErrNoHistory            = errors.New("no earlier state to compare with")
+	ErrHistoryOutsideFolder = errors.New("repository history lies outside the folder")
+	ErrHistoryWithheld      = errors.New("repository history withheld by read boundary")
 )
 
 // Identity is opaque except for the user-facing Label. RootID includes the

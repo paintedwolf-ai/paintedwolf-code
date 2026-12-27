@@ -9,7 +9,7 @@ import (
 
 // Evaluate history lazily, using the same authority and parser budget. IDs
 // never cross snapshots without a correspondence row.
-func (s *Source) compare(ctx context.Context, out rows) error {
+func (s *Source) compare(ctx context.Context, out rows) (bool, error) {
 	for _, name := range historical {
 		out[name] = nil
 	}
@@ -17,21 +17,24 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 	out["diagnostics"] = append([][]any(nil), out["diagnostics"]...)
 	h, ok := s.view.(History)
 	if !ok {
-		return missingBase(out)
+		comparisonDiagnostic(out, "history_unavailable")
+		return true, nil
 	}
 	view, err := h.Base(ctx)
-	if errors.Is(err, ErrRevoked) {
-		return err
+	if err != nil {
+		return classifyBaseError(ctx, out, err)
 	}
-	if err != nil || view == nil {
-		return missingBase(out)
+	if view == nil {
+		comparisonDiagnostic(out, "history_read_failed")
+		return false, nil
 	}
 	id := view.Identity()
 	if id.RootID != s.id.RootID || id.Visibility != s.id.Visibility {
-		return ErrRevoked
+		return false, ErrRevoked
 	}
 	if id.SnapshotID == s.id.SnapshotID {
-		return missingBase(out)
+		comparisonDiagnostic(out, "history_unavailable")
+		return true, nil
 	}
 	mark := len(s.releases)
 	defer func() {
@@ -43,14 +46,14 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 	snapshot, err := base.Load(s.freshScope(ctx), []string{"calls", "returns"})
 	if err != nil {
 		_ = base.Close()
-		return err
+		return false, err
 	}
 	s.releases = append(s.releases, func() { _ = base.Close() })
 	out["base_calls"] = snapshot.Tables["calls"]
 	for _, a := range []*analysis{base.live, s.live} {
 		for _, d := range a.docs {
 			if err := s.charge(ctx, int64(768*len(d.definitions)+128*len(d.unit.nodes))); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
@@ -74,19 +77,44 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 		out.add("coverage", "", name, bit(certain), int64(len(out[name])), nil)
 	}
 	if err := view.Validate(ctx); err != nil {
-		return err
+		return false, err
 	}
 	s.base = view
 	s.baseDigest = snapshot.ContentDigest
-	return nil
+	return true, nil
 }
 
-func missingBase(r rows) error {
+func classifyBaseError(ctx context.Context, out rows, err error) (bool, error) {
+	switch {
+	case errors.Is(err, ErrRevoked):
+		return false, err
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return false, err
+	case ctx.Err() != nil:
+		return false, ctx.Err()
+	case errors.Is(err, ErrNoHistory):
+		comparisonDiagnostic(out, "history_unavailable")
+		return true, nil
+	case errors.Is(err, ErrHistoryOutsideFolder):
+		comparisonDiagnostic(out, "history_outside_folder")
+		return true, nil
+	case errors.Is(err, ErrLimit):
+		comparisonDiagnostic(out, "resource_limit")
+		return false, nil
+	case errors.Is(err, ErrHistoryWithheld):
+		comparisonDiagnostic(out, "history_withheld")
+		return false, nil
+	default:
+		comparisonDiagnostic(out, "history_read_failed")
+		return false, nil
+	}
+}
+
+func comparisonDiagnostic(r rows, reason string) {
 	for _, name := range historical {
 		r.add("coverage", "", name, int64(0), int64(0), nil)
-		r.add("diagnostics", "history_unavailable", "comparison", name, nil, nil, nil, nil, nil, nil)
+		r.add("diagnostics", reason, "comparison", name, nil, nil, nil, nil, nil, nil)
 	}
-	return nil
 }
 
 func declarationSets(a *analysis) map[string][]binding {
