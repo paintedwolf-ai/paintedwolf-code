@@ -33,7 +33,10 @@ type promoteMutation struct {
 	live *liveLanding
 }
 
-var errHunkConflictReopen = errors.New("section resolution left conflict open or project changed")
+var (
+	errHunkConflictReopen = errors.New("section resolution left conflict open or project changed")
+	errCheckpointStoreRead = errors.New("open checkpoint store")
+)
 
 func preparePromoteResolutions(ctx context.Context, work promoteWork, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
 	if len(paths) == 0 {
@@ -46,7 +49,7 @@ func preparePromoteResolutions(ctx context.Context, work promoteWork, paths []st
 	if work.checkpointID != "" {
 		s, manifest, _, err := session.OpenTaskCheckpointStore(ctx, task, work.checkpointID)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errCheckpointStoreRead, err)
 		}
 		store = s
 		entries = make(map[string]checkpoint.ManifestEntry, len(manifest.Entries))
