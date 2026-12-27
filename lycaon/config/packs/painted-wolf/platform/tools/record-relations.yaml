@@ -635,6 +635,8 @@ relations:
       - { field: toolapi.ScanPackToolResult.per_scan, column: scanner }
       - { field: toolapi.ScanPackToolResult.status, drop: derived }
       - { field: toolapi.ScanPackToolResult.coverage_status, drop: derived }
+      - { field: toolapi.ScanPackToolResult.uncovered_roots, drop: related }
+      - { field: toolapi.ScanPackUncoveredRoot.root_id, column: root_id }
       - { field: toolapi.ScanPackUncoveredRoot.missing_categories, drop: related }
       - { field: toolapi.ScanPackToolResult.findings_count, column: finding_count }
       - { field: toolapi.ScanPackToolResult.guidance_preview, drop: prose }
