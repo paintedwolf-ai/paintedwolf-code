@@ -33,17 +33,78 @@ type workspaceRequestFrame struct {
 	Operation  string               `json:"operation"`
 }
 type workspaceReply struct {
-	Error      string        `json:"error,omitempty"`
-	Code       string        `json:"code,omitempty"`
-	Connection string        `json:"connection,omitempty"`
-	Cursor     string        `json:"cursor,omitempty"`
-	Columns    []string      `json:"columns,omitempty"`
-	Rows       [][]wireValue `json:"rows,omitempty"`
-	Done       bool          `json:"done,omitempty"`
+	Error      string   `json:"error,omitempty"`
+	Code       string   `json:"code,omitempty"`
+	Connection string   `json:"connection,omitempty"`
+	Cursor     string   `json:"cursor,omitempty"`
+	Columns    []string `json:"columns,omitempty"`
+	Done       bool     `json:"done,omitempty"`
 	// Incomplete marks rows that a record source could not fully cover.
 	Incomplete bool     `json:"incomplete,omitempty"`
 	Names      []string `json:"names,omitempty"`
 	Kind       string   `json:"kind,omitempty"`
+
+	page workspacePage
+}
+
+// A page accepts whole encoded rows. Keep the closing fields separate so
+// that even the last row may fill the page exactly. In that case the guest
+// learns it reached the end on its next fetch.
+type workspacePage struct {
+	data, end []byte
+	count     int
+}
+
+func (p *workspacePage) add(row []byte, incomplete bool, limit int) (bool, error) {
+	if p.data == nil {
+		p.data = []byte(`{"rows":[`)
+	}
+	end := []byte("]}")
+	if row == nil || incomplete {
+		meta, err := json.Marshal(workspaceReply{Done: row == nil, Incomplete: incomplete})
+		if err != nil {
+			return false, err
+		}
+		// Close the array and append the remaining object fields.
+		end = append([]byte("],"), meta[1:]...)
+	}
+	separator := ""
+	if p.count > 0 && row != nil {
+		separator = ","
+	}
+	if len(p.data)+len(separator)+len(row)+len(end) > limit {
+		return false, nil
+	}
+	p.data = append(p.data, separator...)
+	p.data = append(p.data, row...)
+	p.end = end
+	if row != nil {
+		p.count++
+	}
+	return true, nil
+}
+
+func (r workspaceReply) encode(limit int) ([]byte, bool) {
+	if r.page.data != nil {
+		if r.page.end == nil { // Even an empty page could not admit the first item.
+			return nil, false
+		}
+		return append(r.page.data, r.page.end...), true
+	}
+	data, err := json.Marshal(r)
+	return data, err == nil && len(data) <= limit
+}
+
+func encodeWorkspaceRow(row []any) ([]byte, error) {
+	values := make([]wireValue, len(row))
+	for i, v := range row {
+		cell, err := workspaceValue(v)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = cell
+	}
+	return json.Marshal(values)
 }
 
 // Read exact keys once. The default struct decoder folds case and silently

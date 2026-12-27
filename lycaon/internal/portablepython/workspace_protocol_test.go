@@ -198,8 +198,7 @@ func TestWorkspaceSessionProtocol(t *testing.T) {
 	if _, err := call(workspaceRequestFrame{Action: "fetch", Connection: conn, Cursor: opened.Cursor, Count: 33}); err == nil {
 		t.Fatal("fetched past the page bound")
 	}
-	page, err := call(workspaceRequestFrame{Action: "fetch", Connection: conn, Cursor: opened.Cursor, Count: 32})
-	testutil.FailErr(t, "fetch", err)
+	page := workspaceFetch(t, s, 32)
 	want := [][]wireValue{{{"i", "7"}, {"s", "a"}, {"n", ""}, {"f", "2.5"}, {"b", "AP8="}}}
 	if !page.Done || len(page.Rows) != 1 || !slices.Equal(page.Rows[0], want[0]) || s.cursor != nil {
 		t.Fatalf("page = %+v", page)
@@ -352,7 +351,7 @@ func TestWorkspaceFetchPages(t *testing.T) {
 			switch finish {
 			case "revoke":
 				p.invalid.Store(true)
-				if page := workspaceFetch(t, s, 2); page.Error == "" || len(page.Rows) != 0 || s.reader != nil {
+				if page := workspaceFetch(t, s, 1); page.Error == "" || len(page.Rows) != 0 || s.reader != nil {
 					t.Fatalf("revoked rows=%d error=%q", len(page.Rows), page.Error)
 				}
 				return
@@ -383,4 +382,29 @@ func TestWorkspaceFetchPages(t *testing.T) {
 			t.Fatalf("over limit: %+v usage=%+v", page, s.usage)
 		}
 	})
+}
+
+func TestWorkspacePageBoundary(t *testing.T) {
+	row, err := encodeWorkspaceRow([]any{"&"})
+	testutil.FailErr(t, "encode escaped row", err)
+	const exact = `{"rows":[[{"t":"s","v":"\u0026"}]],"incomplete":true}`
+	for _, limit := range []int{len(exact) - 1, len(exact)} {
+		var reply workspaceReply
+		fits, err := reply.page.add(row, true, limit)
+		testutil.FailErr(t, "add row", err)
+		if fits != (limit == len(exact)) {
+			t.Fatalf("row fits at %d bytes = %t", limit, fits)
+		}
+		if fits {
+			done, err := reply.page.add(nil, true, limit)
+			testutil.FailErr(t, "mark end", err)
+			if done {
+				t.Fatal("accepted end marker beyond the limit")
+			}
+		}
+		data, ok := reply.encode(limit)
+		if ok != fits || ok && string(data) != exact {
+			t.Fatalf("page at %d bytes = %s, accepted=%t", limit, data, ok)
+		}
+	}
 }
