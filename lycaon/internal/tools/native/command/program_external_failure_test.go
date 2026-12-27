@@ -2,11 +2,15 @@ package command
 
 import (
 	"errors"
+	"io"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -94,5 +98,42 @@ func TestObservationMergePreservesEarlierRefusalsAndFailedStagesAcrossPipeline(t
 	}
 	if !slices.Equal(repeated.FailedStages, []string{"/usr/local/bin/gh pr view", "/usr/bin/curl https://api.github.com"}) {
 		t.Fatalf("merged failed stages = %v", repeated.FailedStages)
+	}
+}
+
+func TestExternalSocketStopFollowsProcessOutput(t *testing.T) {
+	definition, err := compiledExternalDefinition()
+	testutil.FailErr(t, "load external command", err)
+	facts := definition.ReadOnlyFacts()
+	spec := facts.Commands[0]
+	inv := toolcontract.OperationInvocation{
+		Kind:          toolcontract.ProgramChildInvocation,
+		ActorID:       "actor",
+		SessionID:     "session",
+		Identity:      toolcontract.ExecutionIdentity{ProgramID: "program", NodeID: "node", ExecutionID: "child"},
+		Scope:         toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope},
+		Span:          toolcontract.SourceSpan{Line: 1, Column: 1, EndByte: 12},
+		SourceUnitID:  "source",
+		CatalogDigest: facts.CatalogDigest,
+	}
+	bound, err := toolcontract.BindOperation(definition, inv, spec.Name, spec.Effects[0].Mode, nil)
+	testutil.FailErr(t, "bind external command", err)
+	for _, warning := range []string{"", "child warning\n"} {
+		d := &ProgramDispatcher{shared: &dispatchShared{}}
+		var output strings.Builder
+		stderr := &trackingWriter{w: &output}
+		_, err := io.WriteString(stderr, warning)
+		testutil.FailErr(t, "write process output", err)
+		reject := capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveChanged, Path: "service.sock"})
+		result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, StopCode: reject.Code, EffectCertainty: toolcontract.EffectAttempted}
+		cause := d.noteStatementStop(bound, result, stderr, reject)
+		line, ok := strings.CutPrefix(output.String(), warning)
+		if !ok || strings.Count(line, "\n") != 1 || !strings.Contains(line, reject.Code.String()) {
+			t.Fatalf("process output %q and socket stop became %q", warning, output.String())
+		}
+		first := d.firstRejection()
+		if !errors.Is(cause, reject) || first == nil || first.operation.Invocation() != inv {
+			t.Fatalf("lost external rejection: %v, first=%+v", cause, first)
+		}
 	}
 }
