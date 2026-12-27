@@ -216,81 +216,14 @@ func TestScanRunsStoredCountsConsistentAndScoped(t *testing.T) {
 		return func(rel string) bool { return strings.HasPrefix(rel, "pkg/") }, nil
 	})
 
-	// 1. Unlimited reader: every column of scan_runs matches between list and
-	//    single-scan query for both the partial scan (2 stored, 0 merged) and
-	//    the zero-finding scan (0 stored, 0 merged — never NULL).
 	t.Run("unlimited list equals single for carried-over and zero findings", func(t *testing.T) {
-		listOut, _, err := recordtest.Query(ctx, unlimited, false, scanRunsAllColumnsSQL(""))
-		testutil.FailErr(t, "unlimited list", err)
-		for _, tc := range []struct {
-			scanID     string
-			wantStored string
-			wantMerged string
-		}{
-			{"scan-part", "2", "0"},
-			{"scan-zero", "0", "0"},
-		} {
-			singleOut, _, err := recordtest.Query(ctx, unlimited, false, scanRunsAllColumnsSQL(fmt.Sprintf("scan_id = '%s'", tc.scanID)))
-			testutil.FailErr(t, "unlimited single "+tc.scanID, err)
-			listRow := rowByFirstField(listOut, tc.scanID)
-			if listRow == "" {
-				t.Fatalf("scan %s missing from list:\n%s", tc.scanID, listOut)
-			}
-			if listRow != singleOut {
-				t.Errorf("%s list vs single mismatch:\nlist:   %s\nsingle: %s", tc.scanID, listRow, singleOut)
-			}
-			fields := strings.Split(singleOut, "|")
-			if fields[17] != tc.wantStored || fields[18] != tc.wantMerged {
-				t.Errorf("%s findings_stored=%s findings_merged=%s, want %s and %s",
-					tc.scanID, fields[17], fields[18], tc.wantStored, tc.wantMerged)
-			}
-		}
+		assertUnlimitedScanRunsCounts(t, ctx, unlimited)
 	})
-
-	// 2. Limited reader (pkg/): kept scans agree across list, single, and totals,
-	//    and listing without reading findings_stored does not hydrate findings.
 	t.Run("limited reader kept scans agree across list single and totals", func(t *testing.T) {
-		passes.hydrateCalls = nil
-		_, _, err := recordtest.Query(ctx, pkgOnly, false, "SELECT scan_id, state FROM scan_runs ORDER BY scan_id")
-		testutil.FailErr(t, "limited list without counts", err)
-		if len(passes.hydrateCalls) != 1 || passes.hydrateCalls[0] {
-			t.Errorf("hydrateCalls without findings_stored = %v, want [false]", passes.hydrateCalls)
-		}
-
-		listCountsSQL := "SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs ORDER BY scan_id"
-		listOut, listRes, err := recordtest.Query(ctx, pkgOnly, false, listCountsSQL)
-		testutil.FailErr(t, "limited list counts", err)
-		if !hasGapReason(listRes.Coverage, recordrelations.ReasonWithheld) {
-			t.Errorf("limited list coverage = %+v, want withheld", listRes.Coverage)
-		}
-
-		singleSQL := "SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs WHERE scan_id = 'scan-part'"
-		singleOut, singleRes, err := recordtest.Query(ctx, pkgOnly, false, singleSQL)
-		testutil.FailErr(t, "limited single scan-part", err)
-		if !hasGapReason(singleRes.Coverage, recordrelations.ReasonWithheld) {
-			t.Errorf("limited single coverage = %+v, want withheld", singleRes.Coverage)
-		}
-		if got := rowByFirstField(listOut, "scan-part"); got != "scan-part|1|<NULL>" || singleOut != "scan-part|1|<NULL>" {
-			t.Errorf("limited scan-part list=%q single=%q, want scan-part|1|<NULL>", got, singleOut)
-		}
-
-		totalsOut, totalsRes, err := recordtest.Query(ctx, pkgOnly, false,
-			"SELECT COALESCE(SUM(finding_count), 0), MIN(scope_complete), MAX(withheld), MAX(is_subtotal) FROM scan_totals('scan-part') WHERE finding_count > 0")
-		testutil.FailErr(t, "limited totals scan-part", err)
-		if totalsOut != "1|0|1|1" {
-			t.Errorf("limited totals scan-part = %q, want 1|0|1|1", totalsOut)
-		}
-		if !hasGapReason(totalsRes.Coverage, recordrelations.ReasonWithheld) {
-			t.Errorf("limited totals coverage = %+v, want withheld", totalsRes.Coverage)
-		}
-
-		// Zero-finding scan: limited reader sees 0 stored (not NULL), NULL merged.
-		if got := rowByFirstField(listOut, "scan-zero"); got != "scan-zero|0|<NULL>" {
-			t.Errorf("limited list scan-zero = %q, want scan-zero|0|<NULL>", got)
-		}
+		assertLimitedKeptScanCounts(t, ctx, passes, pkgOnly)
 	})
 
-	// 3. Prune scan-part in SQLite and verify unlimited vs limited readers.
+	// Prune scan-part in SQLite and verify unlimited vs limited readers.
 	prunedAt := t0.Add(2 * time.Hour).UTC().Format(time.RFC3339)
 	_, err := store.ExecContext(ctx, `UPDATE code_scans SET result_json=NULL,ingest_json=NULL,guidance_json=NULL,source_snapshot_id='' WHERE id=?`, "scan-part")
 	testutil.FailErr(t, "clear scan detail columns", err)
@@ -300,49 +233,125 @@ func TestScanRunsStoredCountsConsistentAndScoped(t *testing.T) {
 	testutil.FailErr(t, "insert pruned marker", err)
 
 	t.Run("pruned scan agrees for unlimited and hides counts for limited reader", func(t *testing.T) {
-		// Unlimited reader still sees 2 stored in list, single, and totals.
-		unlimList, _, err := recordtest.Query(ctx, unlimited, false, scanRunsAllColumnsSQL(""))
-		testutil.FailErr(t, "unlimited pruned list", err)
-		unlimSingle, _, err := recordtest.Query(ctx, unlimited, false, scanRunsAllColumnsSQL("scan_id = 'scan-part'"))
-		testutil.FailErr(t, "unlimited pruned single", err)
-		if got := rowByFirstField(unlimList, "scan-part"); got != unlimSingle {
-			t.Errorf("unlimited pruned list vs single mismatch:\nlist:   %s\nsingle: %s", got, unlimSingle)
-		}
-		if fields := strings.Split(unlimSingle, "|"); fields[17] != "2" {
-			t.Errorf("unlimited pruned findings_stored = %s, want 2", fields[17])
-		}
-		unlimTotals, unlimTotRes, err := recordtest.Query(ctx, unlimited, false,
-			"SELECT SUM(finding_count), MIN(scope_complete), MAX(is_subtotal) FROM scan_totals('scan-part') WHERE finding_count > 0")
-		testutil.FailErr(t, "unlimited pruned totals", err)
-		if unlimTotals != "2|0|1" || !hasGapReason(unlimTotRes.Coverage, recordrelations.ReasonNotRetained) {
-			t.Errorf("unlimited pruned totals = %q coverage=%+v, want 2|0|1 with not_retained", unlimTotals, unlimTotRes.Coverage)
-		}
-
-		// Limited reader (pkg/): counts are unknown (NULL in scan_runs, 0 rows > 0 in scan_totals) with not_retained.
-		limList, limListRes, err := recordtest.Query(ctx, pkgOnly, false,
-			"SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs ORDER BY scan_id")
-		testutil.FailErr(t, "limited pruned list", err)
-		limSingle, limSingleRes, err := recordtest.Query(ctx, pkgOnly, false,
-			"SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs WHERE scan_id = 'scan-part'")
-		testutil.FailErr(t, "limited pruned single", err)
-		if got := rowByFirstField(limList, "scan-part"); got != "scan-part|<NULL>|<NULL>" || limSingle != "scan-part|<NULL>|<NULL>" {
-			t.Errorf("limited pruned scan-part list=%q single=%q, want scan-part|<NULL>|<NULL>", got, limSingle)
-		}
-		if !hasGapReason(limListRes.Coverage, recordrelations.ReasonNotRetained) {
-			t.Errorf("limited pruned list coverage = %+v, want not_retained", limListRes.Coverage)
-		}
-		if !hasGapReason(limSingleRes.Coverage, recordrelations.ReasonNotRetained) {
-			t.Errorf("limited pruned single coverage = %+v, want not_retained", limSingleRes.Coverage)
-		}
-
-		limTotals, limTotRes, err := recordtest.Query(ctx, pkgOnly, false,
-			"SELECT finding_count FROM scan_totals('scan-part') WHERE finding_count > 0")
-		testutil.FailErr(t, "limited pruned totals", err)
-		if limTotals != "" {
-			t.Errorf("limited pruned scan_totals leaked finding_count rows:\n%s", limTotals)
-		}
-		if !hasGapReason(limTotRes.Coverage, recordrelations.ReasonNotRetained) {
-			t.Errorf("limited pruned totals coverage = %+v, want not_retained", limTotRes.Coverage)
-		}
+		assertPrunedScanCounts(t, ctx, unlimited, pkgOnly)
 	})
+}
+
+func assertUnlimitedScanRunsCounts(t *testing.T, ctx context.Context, unlimited *recordrelations.Readers) {
+	t.Helper()
+	listOut, _, err := recordtest.Query(ctx, unlimited, false, scanRunsAllColumnsSQL(""))
+	testutil.FailErr(t, "unlimited list", err)
+	for _, tc := range []struct {
+		scanID     string
+		wantStored string
+		wantMerged string
+	}{
+		{"scan-part", "2", "0"},
+		{"scan-zero", "0", "0"},
+	} {
+		singleOut, _, err := recordtest.Query(ctx, unlimited, false, scanRunsAllColumnsSQL(fmt.Sprintf("scan_id = '%s'", tc.scanID)))
+		testutil.FailErr(t, "unlimited single "+tc.scanID, err)
+		listRow := rowByFirstField(listOut, tc.scanID)
+		if listRow == "" {
+			t.Fatalf("scan %s missing from list:\n%s", tc.scanID, listOut)
+		}
+		if listRow != singleOut {
+			t.Errorf("%s list vs single mismatch:\nlist:   %s\nsingle: %s", tc.scanID, listRow, singleOut)
+		}
+		fields := strings.Split(singleOut, "|")
+		if fields[17] != tc.wantStored || fields[18] != tc.wantMerged {
+			t.Errorf("%s findings_stored=%s findings_merged=%s, want %s and %s",
+				tc.scanID, fields[17], fields[18], tc.wantStored, tc.wantMerged)
+		}
+	}
+}
+
+func assertLimitedKeptScanCounts(t *testing.T, ctx context.Context, passes *hydrateRecordingPassStore, pkgOnly *recordrelations.Readers) {
+	t.Helper()
+	passes.hydrateCalls = nil
+	_, _, err := recordtest.Query(ctx, pkgOnly, false, "SELECT scan_id, state FROM scan_runs ORDER BY scan_id")
+	testutil.FailErr(t, "limited list without counts", err)
+	if len(passes.hydrateCalls) != 1 || passes.hydrateCalls[0] {
+		t.Errorf("hydrateCalls without findings_stored = %v, want [false]", passes.hydrateCalls)
+	}
+
+	listCountsSQL := "SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs ORDER BY scan_id"
+	listOut, listRes, err := recordtest.Query(ctx, pkgOnly, false, listCountsSQL)
+	testutil.FailErr(t, "limited list counts", err)
+	if !hasGapReason(listRes.Coverage, recordrelations.ReasonWithheld) {
+		t.Errorf("limited list coverage = %+v, want withheld", listRes.Coverage)
+	}
+
+	singleSQL := "SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs WHERE scan_id = 'scan-part'"
+	singleOut, singleRes, err := recordtest.Query(ctx, pkgOnly, false, singleSQL)
+	testutil.FailErr(t, "limited single scan-part", err)
+	if !hasGapReason(singleRes.Coverage, recordrelations.ReasonWithheld) {
+		t.Errorf("limited single coverage = %+v, want withheld", singleRes.Coverage)
+	}
+	if got := rowByFirstField(listOut, "scan-part"); got != "scan-part|1|<NULL>" || singleOut != "scan-part|1|<NULL>" {
+		t.Errorf("limited scan-part list=%q single=%q, want scan-part|1|<NULL>", got, singleOut)
+	}
+
+	totalsOut, totalsRes, err := recordtest.Query(ctx, pkgOnly, false,
+		"SELECT COALESCE(SUM(finding_count), 0), MIN(scope_complete), MAX(withheld), MAX(is_subtotal) FROM scan_totals('scan-part') WHERE finding_count > 0")
+	testutil.FailErr(t, "limited totals scan-part", err)
+	if totalsOut != "1|0|1|1" {
+		t.Errorf("limited totals scan-part = %q, want 1|0|1|1", totalsOut)
+	}
+	if !hasGapReason(totalsRes.Coverage, recordrelations.ReasonWithheld) {
+		t.Errorf("limited totals coverage = %+v, want withheld", totalsRes.Coverage)
+	}
+
+	// Zero-finding scan: limited reader sees 0 stored (not NULL), NULL merged.
+	if got := rowByFirstField(listOut, "scan-zero"); got != "scan-zero|0|<NULL>" {
+		t.Errorf("limited list scan-zero = %q, want scan-zero|0|<NULL>", got)
+	}
+}
+
+func assertPrunedScanCounts(t *testing.T, ctx context.Context, unlimited, pkgOnly *recordrelations.Readers) {
+	t.Helper()
+	// Unlimited reader still sees 2 stored in list, single, and totals.
+	unlimList, _, err := recordtest.Query(ctx, unlimited, false, scanRunsAllColumnsSQL(""))
+	testutil.FailErr(t, "unlimited pruned list", err)
+	unlimSingle, _, err := recordtest.Query(ctx, unlimited, false, scanRunsAllColumnsSQL("scan_id = 'scan-part'"))
+	testutil.FailErr(t, "unlimited pruned single", err)
+	if got := rowByFirstField(unlimList, "scan-part"); got != unlimSingle {
+		t.Errorf("unlimited pruned list vs single mismatch:\nlist:   %s\nsingle: %s", got, unlimSingle)
+	}
+	if fields := strings.Split(unlimSingle, "|"); fields[17] != "2" {
+		t.Errorf("unlimited pruned findings_stored = %s, want 2", fields[17])
+	}
+	unlimTotals, unlimTotRes, err := recordtest.Query(ctx, unlimited, false,
+		"SELECT SUM(finding_count), MIN(scope_complete), MAX(is_subtotal) FROM scan_totals('scan-part') WHERE finding_count > 0")
+	testutil.FailErr(t, "unlimited pruned totals", err)
+	if unlimTotals != "2|0|1" || !hasGapReason(unlimTotRes.Coverage, recordrelations.ReasonNotRetained) {
+		t.Errorf("unlimited pruned totals = %q coverage=%+v, want 2|0|1 with not_retained", unlimTotals, unlimTotRes.Coverage)
+	}
+
+	// Limited reader (pkg/): counts are unknown (NULL in scan_runs, 0 rows > 0 in scan_totals) with not_retained.
+	limList, limListRes, err := recordtest.Query(ctx, pkgOnly, false,
+		"SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs ORDER BY scan_id")
+	testutil.FailErr(t, "limited pruned list", err)
+	limSingle, limSingleRes, err := recordtest.Query(ctx, pkgOnly, false,
+		"SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs WHERE scan_id = 'scan-part'")
+	testutil.FailErr(t, "limited pruned single", err)
+	if got := rowByFirstField(limList, "scan-part"); got != "scan-part|<NULL>|<NULL>" || limSingle != "scan-part|<NULL>|<NULL>" {
+		t.Errorf("limited pruned scan-part list=%q single=%q, want scan-part|<NULL>|<NULL>", got, limSingle)
+	}
+	if !hasGapReason(limListRes.Coverage, recordrelations.ReasonNotRetained) {
+		t.Errorf("limited pruned list coverage = %+v, want not_retained", limListRes.Coverage)
+	}
+	if !hasGapReason(limSingleRes.Coverage, recordrelations.ReasonNotRetained) {
+		t.Errorf("limited pruned single coverage = %+v, want not_retained", limSingleRes.Coverage)
+	}
+
+	limTotals, limTotRes, err := recordtest.Query(ctx, pkgOnly, false,
+		"SELECT finding_count FROM scan_totals('scan-part') WHERE finding_count > 0")
+	testutil.FailErr(t, "limited pruned totals", err)
+	if limTotals != "" {
+		t.Errorf("limited pruned scan_totals leaked finding_count rows:\n%s", limTotals)
+	}
+	if !hasGapReason(limTotRes.Coverage, recordrelations.ReasonNotRetained) {
+		t.Errorf("limited pruned totals coverage = %+v, want not_retained", limTotRes.Coverage)
+	}
 }
