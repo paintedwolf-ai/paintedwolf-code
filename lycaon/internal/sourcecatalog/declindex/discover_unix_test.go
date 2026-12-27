@@ -41,7 +41,7 @@ func TestDiscoverFilesFromRootFIFOReplacesFolderReturnsIncompleteWithoutBlocking
 
 		mgr := NewManager(Host{})
 		files, discErrs, incomplete, reasons, _, _, err := discoverFilesFromRoot(
-			context.Background(), osRoot, opener, nil, "sub", ScopeAll, nil, nil, nil, mgr.stampOf, false,
+			context.Background(), osRoot, opener, nil, "sub", Scope{}, nil, nil, nil, mgr.stampOf, false,
 		)
 		testutil.FailErr(t, "discoverFilesFromRoot", err)
 		if !replaced {
@@ -79,7 +79,7 @@ func TestDiscoverFilesFromRootFIFOReplacesFolderReturnsIncompleteWithoutBlocking
 
 		mgr := NewManager(Host{})
 		files, discErrs, incomplete, reasons, _, _, err := discoverFilesFromRoot(
-			context.Background(), osRoot, opener, nil, "sub/a.go", ScopeAll, nil, nil, nil, mgr.stampOf, false,
+			context.Background(), osRoot, opener, nil, "sub/a.go", Scope{}, nil, nil, nil, mgr.stampOf, false,
 		)
 		testutil.FailErr(t, "discoverFilesFromRoot", err)
 		if !replaced {
@@ -116,7 +116,7 @@ func TestDiscoverFilesFromRootFIFOReplacesFolderReturnsIncompleteWithoutBlocking
 
 		mgr := NewManager(Host{})
 		_, discErrs, incomplete, reasons, _, _, err := discoverFilesFromRoot(
-			context.Background(), osRoot, opener, nil, ".", ScopeAll, nil, nil, nil, mgr.stampOf, false,
+			context.Background(), osRoot, opener, nil, ".", Scope{}, nil, nil, nil, mgr.stampOf, false,
 		)
 		testutil.FailErr(t, "discoverFilesFromRoot", err)
 		if !replaced {
@@ -143,12 +143,14 @@ func TestDiscoverFilesFromRootUnlistableParentFolderReportsIncomplete(t *testing
 
 	mgr := NewManager(Host{})
 	ext := &testVersionedExtractor{version: "v1"}
-	res, err := mgr.Enumerate(context.Background(), Query{
-		RootPath:  rootDir,
-		Subtree:   "sub/a.go",
-		Scope:     ScopeAll,
-		Extractor: ext,
-		Admits:    func(rel string) bool { return rel == "sub/a.go" },
+	res, err := mgr.Enumerate(context.Background(), "p1|r1", Query{
+		ProjectID:     "p1",
+		RootID:        "r1",
+		RootPath:      rootDir,
+		SubtreePrefix: "sub/a.go",
+		Scope:         Scope{},
+		Extractor:     ext,
+		Admits:        func(rel string) bool { return rel == "sub/a.go" },
 	})
 	testutil.FailErr(t, "Enumerate", err)
 	if !res.Incomplete || !slices.Contains(res.IncompleteReasons, ReasonPermissionDenied) {
