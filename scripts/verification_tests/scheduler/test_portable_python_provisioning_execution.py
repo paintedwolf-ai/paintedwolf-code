@@ -98,6 +98,8 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
         (self.root / "lycaon/config/runtime/portable-python").mkdir(parents=True)
         (self.root / "lycaon/config/runtime/portable-python/bundled-manifest.yaml").write_text("version: fixture\n")
         shutil.copy2(SCRIPTS / "with-portable-python.sh", self.scripts / "with-portable-python.sh")
+        shutil.copy2(SCRIPTS / "with_portable_python.py", self.scripts / "with_portable_python.py")
+        shutil.copy2(SCRIPTS / "artifact_paths.py", self.scripts / "artifact_paths.py")
         (self.scripts / "with-portable-python.sh").chmod(0o755)
         self.fake_bin = self.root / "bin"
         self.fake_bin.mkdir()
@@ -106,10 +108,6 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
         self._write_executable(
             self.scripts / "test-execution.py",
             "#!/usr/bin/env python3\nimport sys\nsys.exit(0 if sys.argv[1:] == ['holding'] else 1)\n",
-        )
-        self._write_executable(
-            self.scripts / "artifact-paths.sh",
-            f"PW_BUILD_DIR={self.root / 'build'}\n",
         )
         self._write_executable(
             self.py_scripts / "stage-bundled.sh",
@@ -128,24 +126,36 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
             self.fake_bin / "go",
             "#!/usr/bin/env bash\nset -euo pipefail\n"
             'if [[ "${FIXTURE_VERIFY_FAIL:-}" == "1" ]]; then exit 44; fi\n'
-            'ROOT_ARG=""\n'
+            'IMG_ARG=""; ENG_ARG=""\n'
             'while [[ $# -gt 0 ]]; do\n'
-            '  case "$1" in -root) ROOT_ARG="$2"; shift 2 ;; *) shift ;; esac\n'
+            '  case "$1" in -image-dir) IMG_ARG="$2"; shift 2 ;; -engine-dir) ENG_ARG="$2"; shift 2 ;; *) shift ;; esac\n'
             'done\n'
-            '[[ -f "${ROOT_ARG}/portable-python/image/manifest.json" && -f "${ROOT_ARG}/portable-python/engine/lib.so" ]]\n',
+            '[[ -n "${IMG_ARG}" && -n "${ENG_ARG}" && -f "${IMG_ARG}/manifest.json" && -f "${ENG_ARG}/lib.so" ]]\n',
         )
         self._write_executable(
             self.root / "record.py",
-            "#!/usr/bin/env python3\nimport json, os, pathlib, sys\n"
+            "#!/usr/bin/env python3\nimport fcntl, json, os, pathlib, sys\n"
+            "lock_held = False\n"
+            "lock_file = os.environ.get('FIXTURE_CHECK_LOCK', '')\n"
+            "if lock_file:\n"
+            "  fd = os.open(lock_file, os.O_RDWR)\n"
+            "  try:\n"
+            "    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "  except BlockingIOError:\n"
+            "    lock_held = True\n"
+            "  finally:\n"
+            "    os.close(fd)\n"
             f"pathlib.Path({str(self.result_file)!r}).write_text(json.dumps({{\n"
             "  'image': os.environ.get('PW_PORTABLE_PYTHON_IMAGE_DIR', ''),\n"
             "  'engine': os.environ.get('PW_PORTABLE_PYTHON_ENGINE_DIR', ''),\n"
+            "  'lock_held': lock_held,\n"
             "  'args': sys.argv[1:],\n"
             "}))\n",
         )
         self.env = {
             **os.environ,
             "PATH": f"{self.fake_bin}:{os.environ.get('PATH', '')}",
+            "PW_BUILD_DIR": str(self.root / "build"),
         }
         self.env.pop("PW_PORTABLE_PYTHON_IMAGE_DIR", None)
         self.env.pop("PW_PORTABLE_PYTHON_ENGINE_DIR", None)
@@ -167,23 +177,33 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
             text=True,
         )
 
-    def test_clean_stage_then_warm_reuse_stages_only_once(self):
-        first = self.run_wrapper()
+    def test_clean_stage_then_warm_reuse_stages_only_once_and_holds_shared_lock(self):
+        stage_root = self.root / "custom-stage"
+        lock_file = self.root / "custom-stage.lock"
+        first = self.run_wrapper({
+            "PW_PORTABLE_PYTHON_STAGE_ROOT": str(stage_root),
+            "FIXTURE_CHECK_LOCK": str(lock_file),
+        })
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         rec1 = json.loads(self.result_file.read_text())
         self.assertTrue(rec1["image"].endswith("/portable-python/image"))
         self.assertTrue(rec1["engine"].endswith("/portable-python/engine"))
+        self.assertTrue(rec1["lock_held"], "shared kernel lock must be held while consumer runs")
         self.assertEqual(self.stage_count.read_text().splitlines(), ["1"])
 
         self.result_file.unlink()
-        second = self.run_wrapper()
+        second = self.run_wrapper({
+            "PW_PORTABLE_PYTHON_STAGE_ROOT": str(stage_root),
+            "FIXTURE_CHECK_LOCK": str(lock_file),
+        })
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         rec2 = json.loads(self.result_file.read_text())
         self.assertEqual(rec2["image"], rec1["image"])
         self.assertEqual(rec2["engine"], rec1["engine"])
+        self.assertTrue(rec2["lock_held"])
         self.assertEqual(self.stage_count.read_text().splitlines(), ["1"])
 
-    def test_missing_or_unverifiable_runtime_fails_closed_before_running_tests(self):
+    def test_missing_swapped_or_unrelated_existing_dirs_fail_closed_before_running_tests(self):
         res = self.run_wrapper({"FIXTURE_STAGE_FAIL": "1"})
         self.assertNotEqual(res.returncode, 0)
         self.assertFalse(self.result_file.exists())
@@ -192,14 +212,29 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
         self.assertNotEqual(res_partial.returncode, 0)
         self.assertFalse(self.result_file.exists())
 
-        supplied = self.root / "supplied"
+        # Two existing directories outside any portable-python parent must fail verification.
+        dir_a = self.root / "unrelated-a"
+        dir_b = self.root / "unrelated-b"
+        dir_a.mkdir()
+        dir_b.mkdir()
+        res_unrelated = self.run_wrapper({
+            "PW_PORTABLE_PYTHON_IMAGE_DIR": str(dir_a),
+            "PW_PORTABLE_PYTHON_ENGINE_DIR": str(dir_b),
+        })
+        self.assertNotEqual(res_unrelated.returncode, 0)
+        self.assertFalse(self.result_file.exists())
+
+        # Even with a valid bundle under portable-python/, swapping image and engine must fail closed.
+        supplied = self.root / "swapped"
         (supplied / "portable-python/image").mkdir(parents=True)
         (supplied / "portable-python/engine").mkdir(parents=True)
-        res_bad = self.run_wrapper({
-            "PW_PORTABLE_PYTHON_IMAGE_DIR": str(supplied / "portable-python/image"),
-            "PW_PORTABLE_PYTHON_ENGINE_DIR": str(supplied / "portable-python/engine"),
+        (supplied / "portable-python/image/manifest.json").write_text("ok\n")
+        (supplied / "portable-python/engine/lib.so").write_text("ok\n")
+        res_swapped = self.run_wrapper({
+            "PW_PORTABLE_PYTHON_IMAGE_DIR": str(supplied / "portable-python/engine"),
+            "PW_PORTABLE_PYTHON_ENGINE_DIR": str(supplied / "portable-python/image"),
         })
-        self.assertNotEqual(res_bad.returncode, 0)
+        self.assertNotEqual(res_swapped.returncode, 0)
         self.assertFalse(self.result_file.exists())
 
     def test_caller_supplied_verified_bundle_reuses_without_staging(self):
@@ -217,6 +252,52 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
         rec = json.loads(self.result_file.read_text())
         self.assertEqual(rec["image"], str(supplied / "portable-python/image"))
         self.assertEqual(rec["engine"], str(supplied / "portable-python/engine"))
+
+
+class WithPortablePythonInProcessTests(unittest.TestCase):
+    def test_in_process_main_covers_usage_missing_manifest_supplied_and_staging_paths(self):
+        import with_portable_python as wpp
+        from unittest.mock import patch
+
+        self.assertEqual(wpp.main([]), 2)
+        with tempfile.TemporaryDirectory(prefix="pw-wpp-inproc-") as tmp:
+            root = Path(tmp)
+            manifest = root / "manifest.yaml"
+            with patch.dict(os.environ, {wpp.MANIFEST_ENV: str(manifest)}, clear=False):
+                self.assertEqual(wpp.main(["--", "true"]), 1)
+
+            manifest.write_text("version: fixture\n")
+            img = root / "img"
+            eng = root / "eng"
+            img.mkdir()
+            eng.mkdir()
+
+            with patch.dict(os.environ, {wpp.MANIFEST_ENV: str(manifest), wpp.IMAGE_ENV: str(img), wpp.ENGINE_ENV: ""}, clear=False):
+                self.assertEqual(wpp.main(["--", "true"]), 1)
+
+            with patch.dict(os.environ, {wpp.MANIFEST_ENV: str(manifest), wpp.IMAGE_ENV: str(img), wpp.ENGINE_ENV: str(eng)}, clear=False):
+                with patch.object(wpp, "verify_pair", return_value=False):
+                    self.assertEqual(wpp.main(["--", "true"]), 1)
+                with patch.object(wpp, "verify_pair", return_value=True), \
+                        patch.object(wpp, "run_consumer", return_value=0) as run_cmd:
+                    self.assertEqual(wpp.main(["--", "true"]), 0)
+                    run_cmd.assert_called_once()
+
+            stage_root = root / "stage"
+            clean_env = {k: v for k, v in os.environ.items() if k not in {wpp.IMAGE_ENV, wpp.ENGINE_ENV}}
+            clean_env[wpp.MANIFEST_ENV] = str(manifest)
+            clean_env[wpp.STAGE_ROOT_ENV] = str(stage_root)
+            with patch.dict(os.environ, clean_env, clear=True):
+                with patch.object(wpp, "verify_pair", side_effect=[False, False, True]), \
+                        patch.object(wpp.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as stage_run, \
+                        patch.object(wpp, "run_consumer", return_value=0) as run_cmd:
+                    self.assertEqual(wpp.main(["--", "true"]), 0)
+                    stage_run.assert_called_once()
+                    run_cmd.assert_called_once()
+
+                with patch.object(wpp, "verify_pair", side_effect=[False, False]), \
+                        patch.object(wpp.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
+                    self.assertEqual(wpp.main(["--", "true"]), 1)
 
 
 if __name__ == "__main__":

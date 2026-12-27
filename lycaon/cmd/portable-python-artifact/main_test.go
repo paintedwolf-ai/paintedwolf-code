@@ -164,6 +164,13 @@ func TestPortablePythonArtifactInstalledBundle(t *testing.T) {
 	testutil.FailErr(t, "encode build identity", err)
 	testutil.FailErr(t, "verify staged bundle with stamped build identity",
 		run([]string{"-mode", "verify-bundle", "-root", bundle, "-build-identity", id}))
+	stagedImage := filepath.Join(bundle, "portable-python", "image")
+	stagedEngine := filepath.Join(bundle, "portable-python", "engine")
+	testutil.FailErr(t, "verify staged bundle by explicit image and engine directories",
+		run([]string{"-mode", "verify-bundle", "-image-dir", stagedImage, "-engine-dir", stagedEngine}))
+	if err := run([]string{"-mode", "verify-bundle", "-image-dir", stagedEngine, "-engine-dir", stagedImage}); err == nil {
+		t.Fatalf("expected swapped -image-dir / -engine-dir to fail verification")
+	}
 }
 
 func TestVerifyModeWithBuildIdentityRejectsEngineTagMismatch(t *testing.T) {
@@ -268,5 +275,16 @@ portable_python_engine_selection:
 	err = run([]string{"-mode", "verify-bundle", "-manifest", filepath.Join(dir, "missing.yaml"), "-root", root, "-goos", "linux", "-goarch", "amd64", "-build-identity", encoded})
 	if err == nil {
 		t.Fatalf("expected error for missing manifest in verify-bundle")
+	}
+
+	// Explicit -image-dir / -engine-dir must both be supplied and both must verify.
+	err = run([]string{"-mode", "verify-bundle", "-manifest", manifestPath, "-image-dir", engineDir, "-goos", "linux", "-goarch", "amd64"})
+	if err == nil || !strings.Contains(err.Error(), "must both be set together") {
+		t.Fatalf("expected paired flag error, got %v", err)
+	}
+	emptyDir := t.TempDir()
+	err = run([]string{"-mode", "verify-bundle", "-manifest", manifestPath, "-image-dir", emptyDir, "-engine-dir", engineDir, "-goos", "linux", "-goarch", "amd64"})
+	if err == nil {
+		t.Fatalf("expected error for invalid explicit -image-dir / -engine-dir pair")
 	}
 }
