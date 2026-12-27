@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
-	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,12 +29,12 @@ func unreadableMerge(rel string) promotePathVerdict {
 	return promotePathVerdict{unread: true, isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 }
 
-func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, rel string, baseline *workspacebaseline.Reader) (out promotePathVerdict) {
+func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel string, baseline *workspacebaseline.Reader) (out promotePathVerdict) {
 	rel = filepath.ToSlash(rel)
 	if rel == "" {
 		return promotePathVerdict{}
 	}
-	identity, err := promote.locateIdentity(task, rel)
+	identity, err := promote.locateIdentity(promote.task, rel)
 	if err != nil {
 		return unreadableMerge(rel)
 	}
@@ -48,14 +47,9 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	defer func() {
 		out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
 	}()
-	branchAvailable := task.WorkspaceOverlayPath != "" || session.OverlayWorkspaceAvailable(task)
-	var branchBytes []byte
-	var branchPresent bool
-	if branchAvailable {
-		branchBytes, branchPresent, err = promote.resultBytes(ctx, task, identity)
-		if err != nil {
-			return unreadableMerge(rel)
-		}
+	branchBytes, branchPresent, err := promote.resultBytes(ctx, identity)
+	if err != nil {
+		return unreadableMerge(rel)
 	}
 	primaryText, primaryTextOK := openPromoteText(primaryBytes)
 	if !primaryTextOK {
@@ -80,7 +74,7 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	}
 	verdict := assessPromotePathWithContent(ctx,
 		primaryText.content, branchText.content, rel, baseline,
-		branchPresent, branchAvailable,
+		branchPresent,
 	)
 	if verdict.isConflict || verdict.noop || verdict.isDelete || !branchPresent {
 		return verdict
@@ -93,7 +87,7 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	return verdict
 }
 
-func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, branchPresent, branchAvailable bool) promotePathVerdict {
+func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, branchPresent bool) promotePathVerdict {
 	rel = filepath.ToSlash(rel)
 	if rel == "" {
 		return promotePathVerdict{}
@@ -104,7 +98,7 @@ func assessPromotePathWithContent(ctx context.Context, primary, branch, rel stri
 	}
 	if !branchPresent {
 		if primary == base {
-			if branchAvailable && existed {
+			if existed {
 				return promotePathVerdict{isDelete: true}
 			}
 			return promotePathVerdict{noop: true}
@@ -151,11 +145,11 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 	if task == nil {
 		return PromoteAssessment{}, nil
 	}
-	roots := []projectroot.RootRef(nil)
-	if svc != nil {
-		roots = svc.taskRootRefs(ctx, task)
+	roots := svc.taskRootRefs(ctx, task)
+	promote, err := OpenPromoteResult(ctx, task, roots)
+	if err != nil {
+		return PromoteAssessment{}, err
 	}
-	promote := PromoteRootsForTask(task, roots)
 	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
 	if err != nil {
 		return PromoteAssessment{}, fmt.Errorf("worker %s has no valid workspace baseline: %w", task.ID, err)
@@ -164,7 +158,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 	var out PromoteAssessment
 	seenClean := map[string]struct{}{}
 	for _, rel := range mergePaths {
-		verdict := assessPromotePath3Way(ctx, promote, task, rel, baseline)
+		verdict := assessPromotePath3Way(ctx, promote, rel, baseline)
 		if out.primary == nil {
 			out.primary = make(map[string]promotePrimarySnapshot, len(mergePaths))
 		}
@@ -198,10 +192,10 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			})
 		}
 	}
-	if err := out.refuseSharedTargets(promote, task); err != nil {
+	if err := out.refuseSharedTargets(promote.PromoteRoots, task); err != nil {
 		return PromoteAssessment{}, err
 	}
-	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, &out); err != nil {
+	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, promote, &out); err != nil {
 		return PromoteAssessment{}, err
 	}
 	return out, nil
