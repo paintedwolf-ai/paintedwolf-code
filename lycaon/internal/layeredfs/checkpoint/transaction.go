@@ -58,8 +58,10 @@ type TransactionConfig struct {
 	ID                    string
 	AuthorizedGitDirs     []string
 	AuthorizedRootGitDirs map[string]AuthorizedGitDir
-	Reached               func(step TransactionStep, path string) error
-	RetainLink            func(fseffect.HardLinkRequest) error
+	// ReadLanded observes the written contents before the final permissions can block reads.
+	ReadLanded func() error
+	Reached    func(step TransactionStep, path string) error
+	RetainLink func(fseffect.HardLinkRequest) error
 }
 
 // Transaction is the one promotion transaction. Every target effect has a durable undo before it
@@ -309,6 +311,11 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 	}
 	if err := context.Cause(ctx); err != nil {
 		return err
+	}
+	if txn.cfg.ReadLanded != nil {
+		if err := txn.cfg.ReadLanded(); err != nil {
+			return err
+		}
 	}
 	return txn.finishPermissions()
 }

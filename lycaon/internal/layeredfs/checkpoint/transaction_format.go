@@ -124,6 +124,15 @@ func (txn *Transaction) validateJournal(tx transactionJournal) error {
 		if !validImage(target.Before) || !validImage(target.After) {
 			return ErrInvalidManifest
 		}
+		if target.BeforeID != "" && (target.Before.Kind != layeredfs.EntryDirectory || target.Before.Mode == target.Before.workingMode()) {
+			return ErrInvalidManifest
+		}
+		if target.AfterID != "" && target.After.Mode == target.After.workingMode() {
+			return ErrInvalidManifest
+		}
+		if target.ParentOnly && (target.BeforeID == "" || !sameTarget(target.Before, target.After) || target.AfterID != "" && target.BeforeID != target.AfterID) {
+			return ErrInvalidManifest
+		}
 		if target.After.HardLinkSource != nil || target.After.HardLinkGroup != "" || target.After.RetainedSlot != "" {
 			return ErrInvalidManifest
 		}
