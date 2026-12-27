@@ -346,6 +346,8 @@ func EnrichWorkerCompletionReport(report WorkerCompletionReport, proof WorkerCom
 	return report
 }
 
+const noCurrentValidation = "Changed source has no current validation evidence."
+
 func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligation {
 	assessment := proof.Verification
 	blocked := assessment.Valid() && assessment.Method == verification.Blocked
@@ -354,7 +356,7 @@ func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligatio
 	}
 	obligation := EvidenceObligation{
 		Kind: "source_validation", Status: EvidenceStatusUnmet,
-		Reason: "Changed source has no current validation evidence.",
+		Reason: noCurrentValidation,
 	}
 	if blocked {
 		obligation.Reason = assessment.Reason
@@ -362,13 +364,6 @@ func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligatio
 	}
 	failed := false
 	for _, receipt := range currentValidationReceipts(proof) {
-		if !validationReceipt(receipt, proof) {
-			continue
-		}
-		if proof.SourceRevision == "" || proof.SourceRootDigest == "" ||
-			receipt.SourceRevision != proof.SourceRevision || receipt.SourceRootDigest != proof.SourceRootDigest {
-			continue
-		}
 		if receipt.Tool != toolcontract.ToolCompleteLeg && receipt.Verdict != api.SourceVerdictPassed {
 			failed = true
 			continue
