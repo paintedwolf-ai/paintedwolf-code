@@ -460,6 +460,10 @@ func TestClosedStreamPipelineSettlement(t *testing.T) {
 						"stageA": func(ctx context.Context, _ OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
 							aOnce.Do(func() { close(aStarted) })
 							if readerMode.closeEarly {
+								if depth.name == "one_level" {
+									<-outerClosed
+									return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, testExecutorClosure{err: ErrConsumerClosed}
+								}
 								<-ctx.Done()
 								return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 							}
@@ -477,13 +481,23 @@ func TestClosedStreamPipelineSettlement(t *testing.T) {
 								return completedOutcome(1), nil
 							case "interrupted":
 								if readerMode.closeEarly {
+									if depth.name == "one_level" {
+										<-outerClosed
+										_, _ = io.Copy(io.Discard, streams.Input)
+										return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, testExecutorClosure{err: ErrConsumerClosed}
+									}
 									<-ctx.Done()
 									return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 								}
 								return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, context.Canceled
 							case "refused":
 								if readerMode.closeEarly {
-									<-ctx.Done()
+									if depth.name == "one_level" {
+										<-outerClosed
+									} else {
+										<-ctx.Done()
+									}
+									_, _ = io.Copy(io.Discard, streams.Input)
 								}
 								return toolcontract.ProducerResult{
 									Status:          1,
