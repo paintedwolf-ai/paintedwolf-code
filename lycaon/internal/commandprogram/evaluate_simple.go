@@ -171,7 +171,7 @@ func refuseUnsetCredential(f *frame, s commandsurface.Statement, u UnsetExpansio
 	if prefixUnseen {
 		expected = "a bound variable (prefix assignments do not apply to this command's own words)"
 	}
-	return f.expansionRefusal(ctx, s.SyntaxLocation, &ExpansionError{
+	return f.expansionRefusal(context.Background(), s.SyntaxLocation, &ExpansionError{
 		Code:                   policycode.SecretVariableUnset,
 		Span:                   u.Span,
 		Expected:               expected,
