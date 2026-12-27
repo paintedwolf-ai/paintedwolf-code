@@ -233,6 +233,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 				rows[k] = v
 			}
 		}
+		ephemeral := false
 		if history {
 			comparison := s.comparison
 			if comparison == nil {
@@ -243,6 +244,8 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 				}
 				if cache {
 					s.comparison = comparison
+				} else {
+					ephemeral = true
 				}
 			}
 			if s.base != nil {
@@ -258,6 +261,12 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 				}
 			}
 		}
+		if err := s.valid(ctx); err != nil {
+			return relation.Snapshot{}, err
+		}
+		snap := s.snapshot(rows, inventory || body, history)
+		snap.Ephemeral = ephemeral
+		return snap, nil
 	} else {
 		a := newAnalysis(rows, want)
 		if inventory {
