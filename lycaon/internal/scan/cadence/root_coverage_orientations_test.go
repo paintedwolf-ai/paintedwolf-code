@@ -81,9 +81,9 @@ func TestPassRootCoverageBothOrientationsAcrossAllFourLayers(t *testing.T) {
 
 			// Complete all work via normal scheduling.
 			for range 12 {
-		completeCadenceScans(t, f.svc, f.store)
-		f.svc.Tick(t.Context())
-	}
+				completeCadenceScans(t, f.svc, f.store)
+				f.svc.Tick(t.Context())
+			}
 
 			// Verify scheduling ran the exact expected scanners on each root and no obligations remain.
 			finished, err := f.store.FullPasses.FullPass(t.Context(), pass.ID)
