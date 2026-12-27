@@ -3,6 +3,7 @@ package graphsql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -197,5 +198,40 @@ func TestWarmLookup(t *testing.T) {
 			t.Errorf("warm %+v", work)
 		}
 		m.End()
+	}
+}
+
+func TestInterruptedEvidenceReadLeavesNoCachedDigest(t *testing.T) {
+	t.Parallel()
+	f := &fixture{Snapshot: relation.Snapshot{ID: "a", Tables: map[string][][]any{"files": {
+		{"a", "go", "1"}, {"b", "go", "2"},
+	}}}}
+	m, _ := setup(t, f)
+	read := func(interrupt bool) string {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		m.Begin(ctx)
+		defer m.End()
+		if _, err := m.Load("main", []string{"files"}, evidence.Scope{}); err != nil {
+			t.Fatalf("load files: %v", err)
+		}
+		if interrupt {
+			cancel()
+		}
+		value, err := m.EvidenceDigest("main", "files", map[string]bool{"path": true})
+		if interrupt {
+			if !errors.Is(err, context.Canceled) || value != "" {
+				t.Fatalf("interrupted scan = %q, %v", value, err)
+			}
+		} else if err != nil || value == "" {
+			t.Fatalf("completed scan = %q, %v", value, err)
+		}
+		return value
+	}
+	read(true)
+	read(true)
+	if retry, replay := read(false), read(false); retry != replay || f.loads != 1 {
+		t.Fatalf("retry %q and replay %q across %d loads", retry, replay, f.loads)
 	}
 }
