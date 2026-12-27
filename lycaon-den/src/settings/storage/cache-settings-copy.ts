@@ -4,20 +4,20 @@ import { formatBytes } from "../../format/format-bytes.ts";
 /** Advanced → Cache copy; it never names the engine. */
 export const CACHE_SETTINGS_COPY = {
   intro:
-    "Clear caches and saved work on this device. Chats, API keys, projects, and project overlays are not removed.",
+    "Clear caches and scratch on this device. Chats, API keys, projects, and project overlays are not removed.",
   loadError: "Could not load cache status.",
   clearError: "Could not clear cache.",
   clearing: "Clearing…",
   cleared: "Cleared",
   clearAction: "Clear",
   clearAll: "Clear all",
-  clearAllLabel: "Clear all caches and saved work",
-  clearAllHint: "Clears everything listed above.",
+  clearAllLabel: "Clear all caches and scratch",
+  clearAllHint: "Removes every cache and scratch bucket listed above.",
   cancel: "Cancel",
   empty: "Empty",
   present: "Present",
   connectHint: "Connect to the backend to manage cache.",
-  unknownBucketLabel: "Other data",
+  unknownBucketLabel: "Cache",
   durableKeepNote: "Chats, keys, and projects are kept.",
 } as const;
 
@@ -31,12 +31,12 @@ const KNOWN_BUCKET_COPY: Record<LocalDataBucketId, BucketCopy> = {
   },
   source_observations: {
     label: "Project file observations",
-    hint: "File timestamps and digests used to accelerate project refresh.",
+    hint: "Rebuildable file timestamps and digests used to accelerate project refresh.",
     clearLabel: "Clear project file observations",
   },
   source_catalog: {
     label: "Project file index",
-    hint: "File tree, search, and file picker data. Open views keep the data they need until closed. Repository files are kept.",
+    hint: "Rebuildable file tree, search, and file picker data. Open views keep the data they need until closed. Repository files are kept.",
     clearLabel: "Clear project file index",
   },
   fetch_cache: {
@@ -81,22 +81,17 @@ const KNOWN_BUCKET_COPY: Record<LocalDataBucketId, BucketCopy> = {
   },
   worker_branches: {
     label: "Worker branches",
-    hint: "Working copies kept for completed worker changes awaiting review. Running work is kept.",
+    hint: "Working copies kept for completed worker changes awaiting review. Cleared copies are rebuilt when needed; running work is kept.",
     clearLabel: "Clear worker branches",
   },
   session_scratch: {
-    label: "Chat work files",
-    hint: "Scratch files and command output copies. Running chats are kept.",
-    clearLabel: "Clear chat work files",
-  },
-  investigations: {
-    label: "Saved SQL investigations",
-    hint: "Tables and views saved in chats. Running chats are kept.",
-    clearLabel: "Clear saved SQL investigations",
+    label: "Session scratch",
+    hint: "Working files agents keep for each chat, removed when the chat is deleted. Clearing keeps running chats' files; cleared files can't be restored.",
+    clearLabel: "Clear session scratch",
   },
 };
 
-export function isCacheBucket(id: string): id is LocalDataBucketId {
+function isCacheBucket(id: string): id is LocalDataBucketId {
   return Object.hasOwn(KNOWN_BUCKET_COPY, id);
 }
 

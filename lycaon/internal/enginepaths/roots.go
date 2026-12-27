@@ -160,7 +160,7 @@ func ScratchRootUnder(stateRoot string) string {
 // SessionScratchUnder returns one session's private scratch folder. Every
 // session, coordinator or worker, has its own folder directly under the root.
 func SessionScratchUnder(stateRoot, folderName string) string {
-	return filepath.Join(ScratchRootUnder(stateRoot), strings.TrimSpace(folderName))
+	return filepath.Join(ScratchRootUnder(stateRoot), folderName)
 }
 
 // ProgramTempUnder returns the temporary folder programs receive inside one
@@ -187,7 +187,7 @@ func SessionOutputRootUnder(stateRoot string) string {
 
 // SessionOutputUnder returns the host-owned output folder for one session.
 func SessionOutputUnder(stateRoot, folderName string) string {
-	return filepath.Join(SessionOutputRootUnder(stateRoot), strings.TrimSpace(folderName))
+	return filepath.Join(SessionOutputRootUnder(stateRoot), folderName)
 }
 
 // AgentWorkspaceRootsUnder returns state subtrees granted to confined commands.

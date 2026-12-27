@@ -33,7 +33,7 @@ type Registry struct {
 	clearExtensions         ExtensionCacheClear
 	workerBranchesStatus    WorkerBranchesStatus
 	reclaimWorkerBranches   func(context.Context) error
-	reclaimSession          SessionReclaim
+	reclaimSession          func(context.Context) error
 }
 
 // WorkerBranches is the bucket's inventory across every placement.
@@ -56,12 +56,9 @@ func (r *Registry) SetWorkerBranches(status WorkerBranchesStatus, reclaim func(c
 	r.reclaimWorkerBranches = reclaim
 }
 
-// SessionReclaim clears one area of every session that is not in use.
-type SessionReclaim func(context.Context, scratch.Area) error
-
 // SetSessionReclaim configures clearing that keeps the storage of sessions still
 // in use.
-func (r *Registry) SetSessionReclaim(reclaim SessionReclaim) {
+func (r *Registry) SetSessionReclaim(reclaim func(context.Context) error) {
 	if r != nil {
 		r.reclaimSession = reclaim
 	}
@@ -213,9 +210,7 @@ func (r *Registry) Status(ctx context.Context, id string) (Status, error) {
 		}
 		st, err = r.workerBranchesWithoutEngine(ctx)
 	case BucketSessionScratch:
-		st.Present, st.Bytes, err = scratch.New(r.baseDir).Inventory(ctx, scratch.WorkFiles)
-	case BucketInvestigations:
-		st.Present, st.Bytes, err = scratch.New(r.baseDir).Inventory(ctx, scratch.Investigations)
+		st.Present, st.Bytes, err = scratch.New(r.baseDir).Inventory(ctx)
 	default:
 		return Status{}, fmt.Errorf("unknown local-data bucket %q", id)
 	}
@@ -329,15 +324,13 @@ func (r *Registry) ClearOne(ctx context.Context, id string) error {
 		return clearDirContents(r.baseDir, enginepaths.WorkerBranchesRootUnder(r.baseDir))
 	case BucketSessionScratch:
 		if r.reclaimSession != nil {
-			return r.reclaimSession(ctx, scratch.WorkFiles)
+			return r.reclaimSession(ctx)
 		}
 		// Without an engine no session is in use, so every folder is clearable.
-		return clearDirContents(r.baseDir, enginepaths.ScratchRootUnder(r.baseDir))
-	case BucketInvestigations:
-		if r.reclaimSession != nil {
-			return r.reclaimSession(ctx, scratch.Investigations)
-		}
-		return clearDirContents(r.baseDir, filepath.Join(r.baseDir, enginepaths.SessionDatabaseDirName))
+		return errors.Join(
+			clearDirContents(r.baseDir, enginepaths.ScratchRootUnder(r.baseDir)),
+			clearDirContents(r.baseDir, filepath.Join(r.baseDir, enginepaths.SessionDatabaseDirName)),
+		)
 	default:
 		return fmt.Errorf("unknown local-data bucket %q", id)
 	}

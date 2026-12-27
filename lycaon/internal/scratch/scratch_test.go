@@ -69,7 +69,7 @@ func TestEnsureRefusesALinkedScratchRoot(t *testing.T) {
 
 func TestSessionIDsNameOneFolder(t *testing.T) {
 	folders := scratch.New(t.TempDir())
-	for _, id := range []string{"", " ", ".", "..", "a/b", `a\b`, "../chat"} {
+	for _, id := range []string{"", ".", "..", "a/b", `a\b`, "../chat"} {
 		if _, err := folders.Ensure(id); !errors.Is(err, scratch.ErrInvalidSessionID) {
 			t.Fatalf("Ensure(%q) err = %v, want ErrInvalidSessionID", id, err)
 		}
@@ -109,7 +109,7 @@ func TestReclaimKeepsSessionsInUse(t *testing.T) {
 	testutil.FailErr(t, "write busy", os.WriteFile(filepath.Join(busy.Scratch, "live.txt"), []byte("x"), 0o600))
 
 	var released []string
-	kept, err := folders.Reclaim(t.Context(), scratch.WorkFiles, func(id string) (func(), bool) {
+	kept, err := folders.Reclaim(t.Context(), func(id string) (func(), bool) {
 		if id == "busy" {
 			return nil, false
 		}
@@ -132,7 +132,7 @@ func TestReclaimKeepsSessionsInUse(t *testing.T) {
 
 func TestInventoryCountsFilesNotFolders(t *testing.T) {
 	folders := scratch.New(t.TempDir())
-	present, bytes, err := folders.Inventory(t.Context(), scratch.WorkFiles)
+	present, bytes, err := folders.Inventory(t.Context())
 	testutil.FailErr(t, "inventory before any folder", err)
 	if present || bytes != 0 {
 		t.Fatalf("missing root: present=%v bytes=%d", present, bytes)
@@ -140,16 +140,53 @@ func TestInventoryCountsFilesNotFolders(t *testing.T) {
 
 	dir, err := folders.Ensure("chat-1")
 	testutil.FailErr(t, "ensure", err)
-	present, _, err = folders.Inventory(t.Context(), scratch.WorkFiles)
+	present, _, err = folders.Inventory(t.Context())
 	testutil.FailErr(t, "inventory of empty folder", err)
 	if present {
 		t.Fatal("an empty folder reported content")
 	}
 
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir.Scratch, "out.txt"), []byte("hello"), 0o600))
-	present, bytes, err = folders.Inventory(t.Context(), scratch.WorkFiles)
+	present, bytes, err = folders.Inventory(t.Context())
 	testutil.FailErr(t, "inventory", err)
 	if !present || bytes != 5 {
 		t.Fatalf("inventory = present %v, %d bytes; want present, 5 bytes", present, bytes)
+	}
+}
+
+func TestReclaimKeepsTheExactFolderHeld(t *testing.T) {
+	f := scratch.New(t.TempDir())
+	const name = "abcdefghij"
+	dirs, err := f.Ensure(name)
+	testutil.FailErr(t, "create live folders", err)
+	testutil.FailErr(t, "create live database", f.CreateDatabase(name))
+	paths := []string{dirs.Scratch, dirs.Output, dirs.Database}
+	for _, dir := range paths {
+		testutil.FailErr(t, "write live file", os.WriteFile(filepath.Join(dir, "live"), []byte(name), 0o600))
+	}
+	neighbor, err := f.Ensure(" " + name)
+	testutil.FailErr(t, "prepare neighbor", err)
+	testutil.FailErr(t, "prepare neighbor database", f.CreateDatabase(" "+name))
+	for _, dir := range []string{neighbor.Scratch, neighbor.Output, neighbor.Database} {
+		if filepath.Base(dir) != " "+name {
+			t.Fatalf("wrong neighbor: %s", dir)
+		}
+		testutil.FailErr(t, "write neighbor", os.WriteFile(filepath.Join(dir, "live"), []byte("neighbor"), 0o600))
+	}
+	hold := func(id string) (func(), bool) {
+		if id == name {
+			return nil, false
+		}
+		return func() {}, true
+	}
+	_, err = f.Reclaim(t.Context(), hold)
+	testutil.FailErr(t, "reclaim neighbor", err)
+	for _, dir := range paths {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(dir), " "+name)); !os.IsNotExist(err) {
+			t.Errorf("unclaimed neighbor still present beside %s: %v", dir, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "live")); err != nil || string(b) != name {
+			t.Errorf("lost held file under %s: %q %v", dir, b, err)
+		}
 	}
 }

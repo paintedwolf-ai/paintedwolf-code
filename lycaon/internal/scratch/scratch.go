@@ -1,5 +1,5 @@
-// Package scratch owns session work areas: writable intermediates and host-owned
-// command output copies. Both live until chat deletion or idle-session cleanup.
+// Package scratch owns session work files, command output copies and chat
+// databases until chat deletion or idle-session cleanup.
 package scratch
 
 import (
@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -22,7 +21,7 @@ import (
 // ErrInvalidSessionID marks a session id that cannot name one folder.
 var ErrInvalidSessionID = errors.New("invalid session id")
 
-// Folders locates, creates, measures, and removes both session work areas
+// Folders locates, creates, measures, and removes session work areas
 // under one engine state root.
 type Folders struct {
 	stateRoot       string
@@ -92,10 +91,6 @@ func (f *Folders) SessionAreasFor(ctx context.Context, sessionID string) (projec
 
 // Remove deletes the folders of the given sessions. A missing folder is not an error.
 func (f *Folders) Remove(sessionIDs ...string) error {
-	return f.remove(workAreaParents, sessionIDs...)
-}
-
-func (f *Folders) remove(parents []string, sessionIDs ...string) error {
 	var errs []error
 	for _, session := range sessionIDs {
 		id, err := f.sessionID(session)
@@ -104,7 +99,7 @@ func (f *Folders) remove(parents []string, sessionIDs ...string) error {
 			continue
 		}
 		var finish func(bool) error
-		if f.releaseDatabase != nil && slices.Contains(parents, enginepaths.SessionDatabaseDirName) {
+		if f.releaseDatabase != nil {
 			finish, err = f.releaseDatabase(id)
 			if err != nil {
 				errs = append(errs, err)
@@ -112,7 +107,7 @@ func (f *Folders) remove(parents []string, sessionIDs ...string) error {
 			}
 		}
 		success := true
-		for _, parent := range parents {
+		for _, parent := range workAreaParents {
 			location := fseffect.Location{Root: f.stateRoot, Rel: filepath.Join(parent, id)}
 			identity, err := fspath.EntryIdentity(filepath.Join(location.Root, location.Rel))
 			if err == nil {
@@ -136,11 +131,10 @@ func (f *Folders) remove(parents []string, sessionIDs ...string) error {
 // the session is in use; release ends the claim.
 type Hold func(sessionID string) (release func(), ok bool)
 
-// Reclaim removes one area of every session hold claims and keeps the area of
-// sessions in use. It returns the ids it kept.
-func (f *Folders) Reclaim(ctx context.Context, area Area, hold Hold) ([]string, error) {
+// Reclaim removes all work areas of each session hold claims.
+func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 	names := map[string]bool{}
-	for _, parent := range area.parents() {
+	for _, parent := range workAreaParents {
 		root := filepath.Join(f.stateRoot, parent)
 		entries, err := os.ReadDir(root)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -169,7 +163,7 @@ func (f *Folders) Reclaim(ctx context.Context, area Area, hold Hold) ([]string, 
 			kept = append(kept, name)
 			continue
 		}
-		err := f.remove(area.parents(), name)
+		err := f.Remove(name)
 		release()
 		if err != nil {
 			errs = append(errs, err)
@@ -180,8 +174,8 @@ func (f *Folders) Reclaim(ctx context.Context, area Area, hold Hold) ([]string, 
 
 // Inventory reports whether an area of any session holds a file and the bytes
 // its files occupy. Empty folders are not content.
-func (f *Folders) Inventory(ctx context.Context, area Area) (present bool, bytes int64, err error) {
-	for _, parent := range area.parents() {
+func (f *Folders) Inventory(ctx context.Context) (present bool, bytes int64, err error) {
+	for _, parent := range workAreaParents {
 		root := filepath.Join(f.stateRoot, parent)
 		err = filepath.WalkDir(root, func(_ string, d fs.DirEntry, walkErr error) error {
 			if errors.Is(walkErr, fs.ErrNotExist) {
@@ -215,12 +209,11 @@ func (f *Folders) Inventory(ctx context.Context, area Area) (present bool, bytes
 	return present, bytes, err
 }
 
-// sessionID validates one exact child name for both session areas.
-func (f *Folders) sessionID(sessionID string) (string, error) {
+// sessionID validates one exact child name for all session areas.
+func (f *Folders) sessionID(id string) (string, error) {
 	if f == nil || f.stateRoot == "" || f.stateRoot == "." {
 		return "", errors.New("session folders have no engine state root")
 	}
-	id := strings.TrimSpace(sessionID)
 	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) || strings.ContainsRune(id, 0) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidSessionID, sessionID)
 	}
