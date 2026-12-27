@@ -153,9 +153,9 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	}
 	defer releaseDB()
 
-	// Snapshot invalidation sequence WITHOUT consuming it; consumption occurs
-	// only after successful publication of the affected paths/scope.
-	dirty := store.snapshotDirty()
+	// Record only the scalar invalidation sequence before opening a clean index;
+	// copy the dirty/verified maps only if coverage does not answer this lookup.
+	seqBeforeOpen := store.currentInvalidationSeq()
 
 	// Check pinned catalog coverage first to avoid whole-tree rediscovery on warm lookups.
 	var (
@@ -187,6 +187,14 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 			IncompleteReasons: []IncompleteReason{reason},
 			ParserVersion:     parserVersion,
 		}, nil
+	}
+
+	// Snapshot invalidation state WITHOUT consuming it; consumption occurs
+	// only after successful publication of the affected paths/scope.
+	dirty := store.snapshotDirty()
+	settleSeq := dirty.seq
+	if catalogClean && seqBeforeOpen < settleSeq {
+		settleSeq = seqBeforeOpen
 	}
 
 	// Discover the broad authoritative file set (HumanAudience, IncludeHidden=true)
@@ -260,7 +268,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	priorDiscoveryIncomplete := discoveryIncomplete
 	revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, err := m.reconcileStore(
 		ctx, db, store, osRoot, opener, req, extractor, parserVersion, meta.revision,
-		dirty, restrictedCaller, subtree, resolvedSubtree,
+		dirty, settleSeq, restrictedCaller, subtree, resolvedSubtree,
 		broadFiles, broadSet, admittedSet, draftPaths,
 		discoveryErrors, discoveryIncomplete, incompleteReasons,
 	)
@@ -276,32 +284,20 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		}, err
 	}
 
-	if proof.valid() && !priorDiscoveryIncomplete &&
-		!slices.Contains(incompleteReasons, ReasonAuthorityRevoked) &&
-		subtree == "." && len(drafts) == 0 && !m.isRootFenced(req.ProjectID, store.rootPath) {
-		complete := !skippedByAdmits
-		if catalogClean {
-			complete = (req.Admits == nil && req.AdmitsDir == nil) || len(admittedSet) == len(broadSet)
-		}
-		if complete && currentProof(ctx, req, cleanIdx) == proof {
-			var owedReads []string
-			if len(prePublishErrors) > 0 {
-				owedReads = make([]string, 0, len(prePublishErrors))
-				for _, pe := range prePublishErrors {
-					owedReads = append(owedReads, pe.Path)
-				}
-			}
-			store.recordCoverage(coverageSnapshot{
-				proof: proof, parserVersion: parserVersion, revision: revision, verifiedSeq: dirty.seq,
-				verifiedScope: req.Scope.Mask(),
-				owedReads:     owedReads,
-			})
-		}
-	}
-
 	allDiscErrors := make([]DeclarationFileError, 0, len(discoveryErrors)+len(prePublishErrors))
 	allDiscErrors = append(allDiscErrors, discoveryErrors...)
 	allDiscErrors = append(allDiscErrors, prePublishErrors...)
+
+	wholeFolder := subtree == "." && resolvedSubtree == "." && (catalogClean || (!restrictedCaller && !skippedByAdmits))
+	if wholeFolder && (!priorDiscoveryIncomplete || len(discoveryErrors) > 0) &&
+		!store.IsRetired() && !m.isRootFenced(req.ProjectID, store.rootPath) {
+		store.settleAbsentPaths(broadSet, allDiscErrors, settleSeq)
+	}
+
+	m.recordEnumerateCoverage(ctx, store, req, cleanIdx, proof, parserVersion, revision, settleSeq,
+		subtree, priorDiscoveryIncomplete, catalogClean, skippedByAdmits, len(drafts) > 0,
+		len(broadSet), len(admittedSet), incompleteReasons, prePublishErrors)
+
 	res, err := finalizeResult(
 		ctx, db, store, req, extractor, parserVersion, revision, len(broadFiles),
 		resolvedSubtree, drafts, draftPaths, admittedSet, allDiscErrors,
@@ -309,6 +305,51 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	)
 	res.TreeWalks = treeWalks
 	return res, err
+}
+
+func (m *Manager) recordEnumerateCoverage(
+	ctx context.Context,
+	store *Store,
+	req Query,
+	cleanIdx CleanIndex,
+	proof coverageProof,
+	parserVersion string,
+	revision uint64,
+	settleSeq uint64,
+	subtree string,
+	priorDiscoveryIncomplete bool,
+	catalogClean bool,
+	skippedByAdmits bool,
+	hasDrafts bool,
+	broadCount int,
+	admittedCount int,
+	incompleteReasons []IncompleteReason,
+	prePublishErrors []DeclarationFileError,
+) {
+	if !proof.valid() || priorDiscoveryIncomplete ||
+		slices.Contains(incompleteReasons, ReasonAuthorityRevoked) ||
+		subtree != "." || hasDrafts || m.isRootFenced(req.ProjectID, store.rootPath) {
+		return
+	}
+	complete := !skippedByAdmits
+	if catalogClean {
+		complete = (req.Admits == nil && req.AdmitsDir == nil) || admittedCount == broadCount
+	}
+	if !complete || currentProof(ctx, req, cleanIdx) != proof {
+		return
+	}
+	var owedReads []string
+	if len(prePublishErrors) > 0 {
+		owedReads = make([]string, 0, len(prePublishErrors))
+		for _, pe := range prePublishErrors {
+			owedReads = append(owedReads, pe.Path)
+		}
+	}
+	store.recordCoverage(coverageSnapshot{
+		proof: proof, parserVersion: parserVersion, revision: revision, verifiedSeq: settleSeq,
+		verifiedScope: req.Scope.Mask(),
+		owedReads:     owedReads,
+	})
 }
 
 func (m *Manager) reconcileStore(
@@ -322,6 +363,7 @@ func (m *Manager) reconcileStore(
 	parserVersion string,
 	revision uint64,
 	dirty dirtySnapshot,
+	settleSeq uint64,
 	restrictedCaller bool,
 	subtree string,
 	resolvedSubtree string,
@@ -352,7 +394,7 @@ func (m *Manager) reconcileStore(
 			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, tErr
 		}
 		revision = rev
-		store.markPathsCleaned(published, dirty.seq)
+		store.markPathsDeleted(published, settleSeq)
 		for _, p := range published {
 			delete(existing, p)
 		}
@@ -365,7 +407,7 @@ func (m *Manager) reconcileStore(
 	var prePublishErrors []DeclarationFileError
 	if len(stale) > 0 {
 		scanned, rev, pubErrs, pubReasons, scanErr := scanBatches(
-			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, dirty.seq, len(existing) == 0,
+			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, settleSeq, len(existing) == 0,
 			req.Boundary.Path, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.BackgroundWarm,
 		)
 		filesScanned = scanned
