@@ -32,6 +32,7 @@ type RunsRepository interface {
 	ListBySession(ctx context.Context, sessionID string, limit int, statusFilter []api.WorkflowRunStatus) ([]api.WorkflowRun, error)
 	ListRunning(ctx context.Context) ([]api.WorkflowRun, error)
 	ListPausedOnChild(ctx context.Context) ([]api.WorkflowRun, error)
+	ListPausedHoldingWorkers(ctx context.Context) ([]api.WorkflowRun, error)
 	ListPageBySession(ctx context.Context, sessionID string, limit int, statusFilter []string, cursor string) (api.WorkflowRunPage, error)
 	LatestChildByParentRunID(ctx context.Context, parentRunID string) (*api.WorkflowRun, error)
 	GetScaffoldVars(ctx context.Context, workflowRunID string) (map[string]any, error)

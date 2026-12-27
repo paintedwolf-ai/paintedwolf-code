@@ -13,6 +13,7 @@ import (
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowlifecycle "github.com/lycaon/lycaon/internal/workflow/lifecycle"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/publication"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -42,6 +43,7 @@ type Children struct {
 	Phases            *workflowphases.Service
 	Entries           *workflowphases.Entries
 	Publication       *publication.Runs
+	Cleanup           *workflowlifecycle.Cleanup
 	ReviewSpawnFilter func(context.Context, string, string, []string) []string
 	OnRunCompleted    func(context.Context, *api.WorkflowRun)
 	EnsurePhaseWork   func(ctx context.Context, run *api.WorkflowRun, nudgeCoordinator bool) error
@@ -317,7 +319,13 @@ func (m *Children) ReconcileRun(ctx context.Context, runID string) (*api.Workflo
 			return nil, err
 		}
 		last = run
-		if run == nil || run.Status == api.WorkflowRunStatusPaused {
+		if run == nil {
+			return nil, nil
+		}
+		if run.Status == api.WorkflowRunStatusPaused {
+			if err := m.reconcilePausedRun(hostCtx, run.ID); err != nil {
+				return run, err
+			}
 			return run, nil
 		}
 		if run.Status.IsTerminal() {
@@ -361,6 +369,23 @@ func (m *Children) ReconcileRun(ctx context.Context, runID string) (*api.Workflo
 		}
 	}
 	return last, nil
+}
+
+func (m *Children) reconcilePausedRun(hostCtx context.Context, runID string) error {
+	if m.Cleanup == nil || m.Cleanup.Workers == nil {
+		return nil
+	}
+	unlockVars := m.Vars.Lock(runID)
+	defer unlockVars()
+	current, err := m.Runs.Get(hostCtx, runID)
+	if err != nil {
+		return err
+	}
+	if current == nil || current.Status != api.WorkflowRunStatusPaused {
+		return nil
+	}
+	occurrenceID := fmt.Sprintf("hold:run:%s:rev:%d", current.ID, current.Revision)
+	return m.Cleanup.Workers.ReportWorkersHeldByPause(hostCtx, current.ID, occurrenceID)
 }
 
 func (m *Children) reconcilePausedOnChild(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any) (bool, error) {
@@ -528,6 +553,20 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 		return err
 	}
 	reconcileList(running)
+	pausedHolding, err := m.Runs.ListPausedHoldingWorkers(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range pausedHolding {
+		if _, dup := seen[pausedHolding[i].ID]; dup {
+			continue
+		}
+		seen[pausedHolding[i].ID] = struct{}{}
+		if _, err := m.ReconcileRun(ctx, pausedHolding[i].ID); err != nil {
+			slog.WarnContext(ctx, "workflow recovery could not report held workers for paused run",
+				"run_id", pausedHolding[i].ID, "error", err)
+		}
+	}
 	return nil
 }
 

@@ -67,6 +67,11 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Workflows.Manager.Publication.OnPhaseAutoAdvanced = r.OnWorkflowPhaseAutoAdvanced
 	deps.Workflows.Manager.Children.EnsurePhaseWork = r.EnsureWorkflowPhaseActive
 	deps.Workflows.Manager.Children.OnRunCompleted = r.OnWorkflowRunCompleted
+	if r.Queue != nil {
+		r.Queue.SetOnJobHeldByPause(func(ctx context.Context, runID string) {
+			_, _ = deps.Workflows.Manager.Children.ReconcileRun(ctx, runID)
+		})
+	}
 	deps.Workflows.Manager.Approvals.OnHumanApprovalAdvanced = r.OnWorkflowHumanApprovalAdvanced
 	deps.Workflows.Manager.Feedback.OnFeedbackPending = r.OnWorkflowFeedbackPending
 	deps.Workflows.Manager.Asks.OnToolAskOpened = r.OnWorkflowToolAskOpened

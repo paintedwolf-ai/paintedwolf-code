@@ -76,7 +76,7 @@ func newApprovalDigestFixture(t *testing.T) (*childBindingFixture, *api.Workflow
 	f.mgr.Blueprints.Getter = f.mgr.Approvals.Getter
 
 	run, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: manifest.ID, WorkflowVersion: manifest.Version, Request: "approve plan",
+		WorkflowID: manifest.ID, WorkflowVersion: manifest.Version, Request: "approve plan", BlueprintPath: manifest.Blueprint.Path,
 	})
 	testutil.FailErr(t, "start approval run", err)
 	return f, run, planFile

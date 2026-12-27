@@ -185,13 +185,22 @@ func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expecte
 
 // Pause soft-stops a run: holds pending workers, allows advance/skip.
 func (m *Commands) Pause(ctx context.Context, runID, reason string) (*api.WorkflowRun, error) {
-	unlock := m.Vars.Lock(runID)
+	unlock := m.Vars.LockOnce(runID)
 	defer unlock()
 	payload := struct {
 		Reason string `json:"reason"`
 	}{Reason: reason}
 	if replayed, ok, err := m.Journal.Replay(ctx, runID, "pause", payload); err != nil || ok {
-		return replayed, err
+		if err != nil {
+			return nil, err
+		}
+		unlock()
+		if m.Settlement != nil {
+			if _, recErr := m.Settlement.ReconcileRun(ctx, runID); recErr != nil {
+				slog.ErrorContext(ctx, "report the workers held by a pause", "run_id", runID, "err", recErr)
+			}
+		}
+		return replayed, nil
 	}
 	run, err := m.Runs.Get(ctx, runID)
 	if err != nil {
@@ -201,6 +210,12 @@ func (m *Commands) Pause(ctx context.Context, runID, reason string) (*api.Workfl
 		return nil, err
 	}
 	if run.Status == api.WorkflowRunStatusPaused {
+		unlock()
+		if m.Settlement != nil {
+			if _, recErr := m.Settlement.ReconcileRun(ctx, run.ID); recErr != nil {
+				slog.ErrorContext(ctx, "report the workers held by a pause", "run_id", runID, "err", recErr)
+			}
+		}
 		return run, nil
 	}
 	if run.Status != api.WorkflowRunStatusRunning {
@@ -229,16 +244,17 @@ func (m *Commands) Pause(ctx context.Context, runID, reason string) (*api.Workfl
 	if err := m.Journal.Commit(ctx, run, "pause", payload, nil, &boundary, "", workers, teardown); err != nil {
 		return nil, err
 	}
-	if m.Cleanup.Workers != nil && workers.HoldPending {
-		occurrenceID := fmt.Sprintf("hold:run:%s:rev:%d", run.ID, run.Revision)
-		if err := m.Cleanup.Workers.ReportWorkersHeldByPause(ctx, runID, occurrenceID); err != nil {
-			slog.ErrorContext(ctx, "report the workers held by a pause", "run_id", runID, "err", err)
+	hostCtx := context.WithoutCancel(runstate.WithoutExpectedRevision(ctx))
+	if workers.CancelRunning {
+		m.Cleanup.Converge(hostCtx)
+	}
+	m.Publication.PublishSession(hostCtx, run)
+	unlock()
+	if m.Settlement != nil {
+		if _, recErr := m.Settlement.ReconcileRun(hostCtx, run.ID); recErr != nil {
+			slog.ErrorContext(hostCtx, "report the workers held by a pause", "run_id", runID, "err", recErr)
 		}
 	}
-	if workers.CancelRunning {
-		m.Cleanup.Converge(ctx)
-	}
-	m.Publication.PublishSession(ctx, run)
 	return run, nil
 }
 
@@ -358,7 +374,7 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 			m.Vars.Forget(runID)
 		}
 	}()
-	unlock := m.Vars.Lock(runID)
+	unlock := m.Vars.LockOnce(runID)
 	defer unlock()
 	payload := struct {
 		Failure api.WorkflowFailure `json:"failure"`
@@ -431,6 +447,7 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 		_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 	}
 	m.Publication.PublishSession(ctx, run)
+	unlock()
 	if m.Settlement != nil {
 		if _, err := m.Settlement.ReconcileRun(ctx, run.ID); err != nil {
 			return run, err

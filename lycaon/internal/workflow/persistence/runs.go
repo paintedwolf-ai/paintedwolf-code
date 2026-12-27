@@ -103,6 +103,22 @@ func (s *Runs) ListPausedOnChild(ctx context.Context) ([]api.WorkflowRun, error)
 	return runs, nil
 }
 
+func (s *Runs) ListPausedHoldingWorkers(ctx context.Context) ([]api.WorkflowRun, error) {
+	rows, err := s.transactions.queries.ListPausedHoldingWorkersWorkflowRuns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	runs := make([]api.WorkflowRun, 0, len(rows))
+	for _, row := range rows {
+		run, mapErr := runFromRow(row)
+		if mapErr != nil {
+			return nil, mapErr
+		}
+		runs = append(runs, *run)
+	}
+	return runs, nil
+}
+
 func (s *Runs) listBySession(ctx context.Context, queries *db.Queries, sessionID string, limit int, statusFilter []api.WorkflowRunStatus) ([]api.WorkflowRun, error) {
 	if limit <= 0 {
 		limit = 20

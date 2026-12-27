@@ -136,6 +136,7 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	}
 	q.changes.byID(ctx, claimed.ID)
 	q.NotifyRunnable()
+	q.notifyHeldByPause(ctx, claimed.ID)
 	return true, nil
 }
 
@@ -193,6 +194,9 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 	}
 	if len(jobIDs) > 0 {
 		q.NotifyRunnable()
+		for _, jobID := range jobIDs {
+			q.notifyHeldByPause(ctx, jobID)
+		}
 	}
 	return len(jobIDs), nil
 }
