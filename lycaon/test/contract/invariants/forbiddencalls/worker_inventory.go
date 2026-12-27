@@ -20,6 +20,7 @@ var workerInventory = []invariants.Invariant{{
 
 func checkWorkerInventoryMeasuring(r *invariants.Run) {
 	const workspacePkg = internalPath + "workspace"
+	const retentionPkg = internalPath + "branchretention"
 	measureTree := invariants.Identity{Pkg: workspacePkg, Name: "MeasureJobTree"}
 	allowedMeasureCallers := []string{
 		"Sweep",
@@ -29,8 +30,8 @@ func checkWorkerInventoryMeasuring(r *invariants.Run) {
 	for _, f := range r.GoFiles(invariants.Production, "internal") {
 		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 			fn := f.EnclosingFunc(ref.Pos)
-			if fn == nil || !slices.Contains(allowedMeasureCallers, invariants.FuncName(fn)) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "MeasureJobTree must be called only by %v", allowedMeasureCallers)
+			if f.Pkg != retentionPkg || fn == nil || !slices.Contains(allowedMeasureCallers, invariants.FuncName(fn)) {
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "MeasureJobTree must be called only by %s.%v", retentionPkg, allowedMeasureCallers)
 				return
 			}
 			seenPublic++
