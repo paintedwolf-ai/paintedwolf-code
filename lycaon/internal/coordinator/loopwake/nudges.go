@@ -240,7 +240,11 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			return
 		}
 	}
-	state, reason, admErr := l.Admission.decision(ctx, sessionID, dispatchWake)
+	purpose := dispatchWake
+	if pending.workflowRelease {
+		purpose = dispatchWorkflowRelease
+	}
+	state, reason, admErr := l.Admission.decision(ctx, sessionID, purpose)
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
