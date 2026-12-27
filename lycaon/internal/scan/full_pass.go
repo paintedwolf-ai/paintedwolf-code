@@ -170,11 +170,11 @@ func passCoverage(members []FullPassMember) api.ScanCoverageStatus {
 }
 
 // Progress comes from the bound scan or the series that still owes it.
-func fullPassMemberPhase(passID string, scan *api.CodeScan, series SeriesRow, known, busy bool) api.FullPassMemberPhase {
+func fullPassMemberPhase(passID string, scan *api.CodeScan, series SeriesRow, known, busy, unstartedOnPath bool) api.FullPassMemberPhase {
 	switch {
 	case scan != nil:
 		return api.FullPassMemberStarted
-	case !known || !series.OwesPass(passID):
+	case !known || (!series.OwesPass(passID) && (!unstartedOnPath || series.Unavailable())):
 		return api.FullPassMemberNotStarted
 	case series.DispatchPassID == passID:
 		return api.FullPassMemberWaitingForPass
@@ -183,6 +183,53 @@ func fullPassMemberPhase(passID string, scan *api.CodeScan, series SeriesRow, kn
 	default:
 		return api.FullPassMemberWaitingForPass
 	}
+}
+
+// OwedFullPass names one open pass that has not started on a folder and the
+// scanners it still owes there.
+type OwedFullPass struct {
+	ID       string
+	Trigger  api.ScanTrigger
+	Scanners []string
+}
+
+// OwedPassesForPath returns the open passes that still owe canonicalPath a scan,
+// oldest first, with each pass's wanted scanners for that folder.
+func (s *FullPassStore) OwedPassesForPath(ctx context.Context, canonicalPath string) ([]OwedFullPass, error) {
+	if s == nil || s.tx.db == nil || strings.TrimSpace(canonicalPath) == "" {
+		return nil, nil
+	}
+	rows, err := s.tx.queries.ListOwedFullPassesForPath(ctx, canonicalPath)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OwedFullPass, 0, len(rows))
+	for _, row := range rows {
+		var scanners []string
+		if err := json.Unmarshal([]byte(row.ScannersJson), &scanners); err != nil {
+			continue
+		}
+		requiredRoots, err := parseRequiredRoots(row.ID, row.RequiredRootsJson)
+		if err != nil {
+			continue
+		}
+		var forPath []string
+		for _, target := range PassTargets(row.CanonicalPath, scanners, requiredRoots) {
+			if target.CanonicalPath == canonicalPath {
+				forPath = append(forPath, target.ScannerID)
+			}
+		}
+		forPath = UniqueSortedStrings(forPath)
+		if len(forPath) == 0 {
+			continue
+		}
+		out = append(out, OwedFullPass{
+			ID:       row.ID,
+			Trigger:  api.ScanTrigger(row.Trigger),
+			Scanners: forPath,
+		})
+	}
+	return out, nil
 }
 
 type FullPassDraft struct {
@@ -499,8 +546,10 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 	}
 	// Rows arrive newest first; a replacement run supersedes its predecessor within its (folder, scanner) pair.
 	newest := make(map[FullPassTarget]*api.CodeScan, len(scanRows))
+	hasScanOnPath := make(map[string]bool)
 	for _, scanRow := range scanRows {
 		scan := codeScanFromRow(scanRow)
+		hasScanOnPath[scan.CanonicalPath] = true
 		key := FullPassTarget{CanonicalPath: scan.CanonicalPath, ScannerID: scan.ScannerID}
 		if _, seen := newest[key]; seen {
 			continue
@@ -511,6 +560,14 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		// A reused execution is projected in the pass that requested this read.
 		scan.AssessmentID = row.ID
 		newest[key] = scan
+	}
+	primaryPending := row.StartedAt == ""
+	if !primaryPending && !hasScanOnPath[row.CanonicalPath] && len(requiredRoots) > 1 {
+		pending, err := s.tx.queries.FullPassPrimarySnapshotPending(ctx, row.ID)
+		if err != nil {
+			return FullPass{}, err
+		}
+		primaryPending = pending != 0
 	}
 	pass := FullPass{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Trigger: api.ScanTrigger(row.Trigger),
@@ -525,10 +582,18 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		}
 		series, known := root.series[target.ScannerID]
 		scan := newest[target]
+		unstarted := !hasScanOnPath[target.CanonicalPath]
+		if unstarted {
+			if target.CanonicalPath == row.CanonicalPath {
+				unstarted = primaryPending
+			} else if fr, ok := FrozenRootAt(requiredRoots, target.CanonicalPath); ok {
+				unstarted = fr.SnapshotID == ""
+			}
+		}
 		pass.Members = append(pass.Members, FullPassMember{
 			CanonicalPath: target.CanonicalPath,
 			ScannerID:     target.ScannerID,
-			Phase:         fullPassMemberPhase(row.ID, scan, series, known, root.busy[target.ScannerID]),
+			Phase:         fullPassMemberPhase(row.ID, scan, series, known, root.busy[target.ScannerID], unstarted),
 			Scan:          scan,
 		})
 	}

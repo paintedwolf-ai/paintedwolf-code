@@ -144,13 +144,149 @@ SELECT CAST(EXISTS (
   JOIN scan_series AS series
     ON series.desired_pass_id = binding.pass_id OR series.dispatch_pass_id = binding.pass_id
   WHERE binding.session_id = sqlc.arg(session_id)
+) OR EXISTS (
+  SELECT 1 FROM full_pass_session_bindings AS binding
+  JOIN security_full_passes AS p ON p.id = binding.pass_id
+  JOIN scan_series AS s ON s.canonical_path = p.canonical_path
+  WHERE binding.session_id = sqlc.arg(session_id)
+    AND p.required_roots_json = '[]'
+    AND p.started_at = ''
+    AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
+    AND EXISTS (SELECT 1 FROM json_each(p.scanners_json) AS sc WHERE sc.value = s.scanner_id)
+    AND NOT EXISTS (
+      SELECT 1 FROM assessment_scan_bindings AS b
+      JOIN code_scans AS cs ON cs.id = b.scan_id
+      WHERE b.assessment_id = p.id AND cs.canonical_path = p.canonical_path
+    )
+) OR EXISTS (
+  SELECT 1 FROM full_pass_session_bindings AS binding
+  JOIN security_full_passes AS p ON p.id = binding.pass_id
+  CROSS JOIN json_each(p.required_roots_json) AS root
+  JOIN scan_series AS s
+    ON s.canonical_path = CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END
+  WHERE binding.session_id = sqlc.arg(session_id)
+    AND p.required_roots_json != '[]'
+    AND json_valid(p.required_roots_json) AND json_type(p.required_roots_json) = 'array'
+    AND root.type = 'object'
+    AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END, '') AS TEXT) != ''
+    AND (
+      (CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END != p.canonical_path
+        AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.snapshot_id') END, '') AS TEXT) = '')
+      OR
+      (CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END = p.canonical_path
+        AND (p.started_at = '' OR EXISTS (
+          SELECT 1 FROM security_assessments AS a WHERE a.id = p.id AND a.source_snapshot_id = ''
+        )))
+    )
+    AND (
+      (CASE WHEN root.type = 'object' AND json_type(root.value, '$.scanners') = 'array' AND json_array_length(root.value, '$.scanners') > 0 THEN 1 ELSE 0 END = 1
+        AND EXISTS (SELECT 1 FROM json_each(root.value, '$.scanners') AS sc WHERE sc.value = s.scanner_id))
+      OR
+      (CASE WHEN root.type = 'object' AND json_type(root.value, '$.scanners') = 'array' AND json_array_length(root.value, '$.scanners') > 0 THEN 1 ELSE 0 END = 0
+        AND CASE WHEN root.type = 'object' AND json_type(root.value, '$.missing_categories') = 'array' AND json_array_length(root.value, '$.missing_categories') > 0 THEN 1 ELSE 0 END = 0
+        AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
+        AND EXISTS (SELECT 1 FROM json_each(p.scanners_json) AS sc WHERE sc.value = s.scanner_id))
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM assessment_scan_bindings AS b
+      JOIN code_scans AS cs ON cs.id = b.scan_id
+      WHERE b.assessment_id = p.id
+        AND cs.canonical_path = CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END
+    )
 ) AS INTEGER) AS owed;
 
 -- name: FullPassAwaitsScan :one
 SELECT CAST(EXISTS (
-  SELECT 1 FROM scan_series
-  WHERE desired_pass_id = sqlc.arg(pass_id) OR dispatch_pass_id = sqlc.arg(pass_id)
+  SELECT 1 FROM scan_series AS series
+  WHERE series.desired_pass_id = sqlc.arg(pass_id) OR series.dispatch_pass_id = sqlc.arg(pass_id)
+) OR EXISTS (
+  SELECT 1 FROM security_full_passes AS p
+  JOIN scan_series AS s ON s.canonical_path = p.canonical_path
+  WHERE p.id = sqlc.arg(pass_id)
+    AND p.required_roots_json = '[]'
+    AND p.started_at = ''
+    AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
+    AND EXISTS (SELECT 1 FROM json_each(p.scanners_json) AS sc WHERE sc.value = s.scanner_id)
+    AND NOT EXISTS (
+      SELECT 1 FROM assessment_scan_bindings AS b
+      JOIN code_scans AS cs ON cs.id = b.scan_id
+      WHERE b.assessment_id = p.id AND cs.canonical_path = p.canonical_path
+    )
+) OR EXISTS (
+  SELECT 1 FROM security_full_passes AS p
+  CROSS JOIN json_each(p.required_roots_json) AS root
+  JOIN scan_series AS s
+    ON s.canonical_path = CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END
+  WHERE p.id = sqlc.arg(pass_id)
+    AND p.required_roots_json != '[]'
+    AND json_valid(p.required_roots_json) AND json_type(p.required_roots_json) = 'array'
+    AND root.type = 'object'
+    AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END, '') AS TEXT) != ''
+    AND (
+      (CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END != p.canonical_path
+        AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.snapshot_id') END, '') AS TEXT) = '')
+      OR
+      (CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END = p.canonical_path
+        AND (p.started_at = '' OR EXISTS (
+          SELECT 1 FROM security_assessments AS a WHERE a.id = p.id AND a.source_snapshot_id = ''
+        )))
+    )
+    AND (
+      (CASE WHEN root.type = 'object' AND json_type(root.value, '$.scanners') = 'array' AND json_array_length(root.value, '$.scanners') > 0 THEN 1 ELSE 0 END = 1
+        AND EXISTS (SELECT 1 FROM json_each(root.value, '$.scanners') AS sc WHERE sc.value = s.scanner_id))
+      OR
+      (CASE WHEN root.type = 'object' AND json_type(root.value, '$.scanners') = 'array' AND json_array_length(root.value, '$.scanners') > 0 THEN 1 ELSE 0 END = 0
+        AND CASE WHEN root.type = 'object' AND json_type(root.value, '$.missing_categories') = 'array' AND json_array_length(root.value, '$.missing_categories') > 0 THEN 1 ELSE 0 END = 0
+        AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
+        AND EXISTS (SELECT 1 FROM json_each(p.scanners_json) AS sc WHERE sc.value = s.scanner_id))
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM assessment_scan_bindings AS b
+      JOIN code_scans AS cs ON cs.id = b.scan_id
+      WHERE b.assessment_id = p.id
+        AND cs.canonical_path = CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END
+    )
 ) AS INTEGER) AS awaits;
+
+-- name: FullPassPrimarySnapshotPending :one
+SELECT CAST(EXISTS (
+  SELECT 1 FROM security_assessments
+  WHERE id = sqlc.arg(pass_id) AND source_snapshot_id = ''
+) AS INTEGER) AS pending;
+
+-- Open passes that still owe a scan on canonical_path, oldest first.
+-- name: ListOwedFullPassesForPath :many
+SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
+FROM security_full_passes AS p
+WHERE (
+    (p.required_roots_json = '[]'
+      AND p.canonical_path = sqlc.arg(canonical_path)
+      AND p.started_at = '')
+    OR
+    (p.required_roots_json != '[]'
+      AND json_valid(p.required_roots_json)
+      AND json_type(p.required_roots_json) = 'array'
+      AND EXISTS (
+        SELECT 1 FROM json_each(p.required_roots_json) AS root
+        WHERE root.type = 'object'
+          AND CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END = sqlc.arg(canonical_path)
+          AND (
+            (sqlc.arg(canonical_path) != p.canonical_path
+              AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.snapshot_id') END, '') AS TEXT) = '')
+            OR
+            (sqlc.arg(canonical_path) = p.canonical_path
+              AND (p.started_at = '' OR EXISTS (
+                SELECT 1 FROM security_assessments AS a WHERE a.id = p.id AND a.source_snapshot_id = ''
+              )))
+          )
+      ))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM assessment_scan_bindings AS b
+    JOIN code_scans AS cs ON cs.id = b.scan_id
+    WHERE b.assessment_id = p.id AND cs.canonical_path = sqlc.arg(canonical_path)
+  )
+ORDER BY p.start_order ASC, p.requested_at ASC, p.id ASC;
 
 -- name: FullPassOwedForPath :one
 SELECT CAST(EXISTS (
