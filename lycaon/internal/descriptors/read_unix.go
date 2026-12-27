@@ -1,6 +1,6 @@
 //go:build unix
 
-package commandprogram
+package descriptors
 
 import (
 	"context"
@@ -21,11 +21,47 @@ func pollFD(fd uintptr) (int32, error) {
 	return int32(fd), nil
 }
 
-// readOSFileContext reads from f without blocking uninterruptibly on a pipe
+// fdReadable reports whether fd has bytes ready or has reached EOF/hangup
+// without consuming any bytes. Both FileReady and ReadFileContext use it.
+func fdReadable(fd int32) (bool, error) {
+	for {
+		ready := []unix.PollFd{{Fd: fd, Events: unix.POLLIN}}
+		count, err := unix.Poll(ready, 0)
+		if err != nil {
+			if errors.Is(err, syscall.EINTR) {
+				continue
+			}
+			return false, err
+		}
+		return count > 0, nil
+	}
+}
+
+// FileReady reports whether f has bytes buffered or has reached EOF/hangup
+// without consuming any bytes.
+func FileReady(f *os.File) bool {
+	raw, err := f.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var ready bool
+	if ctrlErr := raw.Control(func(fd uintptr) {
+		pfd, perr := pollFD(fd)
+		if perr != nil {
+			return
+		}
+		ready, _ = fdReadable(pfd)
+	}); ctrlErr != nil {
+		return false
+	}
+	return ready
+}
+
+// ReadFileContext reads from f without blocking uninterruptibly on a pipe
 // whose open file description was switched to blocking mode by os/exec.
 // It checks readability via poll(2) before calling syscall.Read so a canceled
 // ctx interrupts a waiting read without closing f or consuming any bytes.
-func readOSFileContext(ctx, scopeCtx context.Context, f *os.File, b []byte) (int, error) {
+func ReadFileContext(ctx, scopeCtx context.Context, f *os.File, b []byte) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -50,40 +86,6 @@ func readOSFileContext(ctx, scopeCtx context.Context, f *os.File, b []byte) (int
 		return 0, ctrlErr
 	}
 	return n, readErr
-}
-
-// fdReadable reports whether fd has bytes ready or has reached EOF/hangup
-// without consuming any bytes. Both InputReady and pollAndReadFD use it.
-func fdReadable(fd int32) (bool, error) {
-	for {
-		ready := []unix.PollFd{{Fd: fd, Events: unix.POLLIN}}
-		count, err := unix.Poll(ready, 0)
-		if err != nil {
-			if errors.Is(err, syscall.EINTR) {
-				continue
-			}
-			return false, err
-		}
-		return count > 0, nil
-	}
-}
-
-func osFileReady(f *os.File) bool {
-	raw, err := f.SyscallConn()
-	if err != nil {
-		return false
-	}
-	var ready bool
-	if ctrlErr := raw.Control(func(fd uintptr) {
-		pfd, perr := pollFD(fd)
-		if perr != nil {
-			return
-		}
-		ready, _ = fdReadable(pfd)
-	}); ctrlErr != nil {
-		return false
-	}
-	return ready
 }
 
 func pollAndReadFD(ctx, scopeCtx context.Context, fd int32, b []byte) (int, error) {

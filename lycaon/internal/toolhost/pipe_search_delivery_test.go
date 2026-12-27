@@ -21,12 +21,12 @@ import (
 // countedInput counts the reads that returned bytes. A pipe hands its reader
 // one producer write at a time, so the count bounds the producer's writes.
 type countedInput struct {
-	io.ReadCloser
+	io.Reader
 	deliveries *int
 }
 
 func (c countedInput) Read(p []byte) (int, error) {
-	n, err := c.ReadCloser.Read(p)
+	n, err := c.Reader.Read(p)
 	if n > 0 {
 		*c.deliveries++
 	}
@@ -55,7 +55,7 @@ func countPipeDeliveries(t *testing.T, env *pipeSemanticsEnv, consumer string) *
 			}
 			invoke := prepared.Invoke
 			prepared.Invoke = func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				streams.Input = countedInput{ReadCloser: streams.Input, deliveries: deliveries}
+				streams.Input = countedInput{Reader: streams.Input, deliveries: deliveries}
 				return invoke(ctx, admitted, streams)
 			}
 			return prepared, nil
