@@ -148,11 +148,11 @@ type retiredSlot struct {
 
 // Only the journal entry that moved this item can retire its slot.
 func recoverySlot(row *sourceMutationRow, live map[string]bool, pass *recoveryPass) *retiredSlot {
-	if pass.held[row.ProjectID] || pass.unsettled[row.ID] || !validRecoveryMove(row) {
+	if pass.held[row.ProjectID] || !validRecoveryMove(row) {
 		return nil
 	}
 	trash := row.Plan.NativeTrash
-	if trash.PutBack || trash.Reclaimed || live[trash.Receipt.Path] {
+	if !trash.canRetire() || live[trash.Receipt.Path] {
 		return nil
 	}
 	return &retiredSlot{id: row.ID, projectID: row.ProjectID, trash: *trash}
@@ -247,16 +247,11 @@ func (p *recoveryPass) loadMutations(ctx context.Context, database db.Handle) ([
 	}
 	defer func() { _ = rows.Close() }()
 	var records []*sourceMutationRow
-	p.absent = make(map[string]bool)
 	for rows.Next() {
 		var row sourceMutationRow
 		var raw string
-		var absent sql.NullString
-		if err := rows.Scan(&row.ID, &row.ProjectID, &row.Kind, &row.Status, &raw, &absent); err != nil {
+		if err := rows.Scan(&row.ID, &row.ProjectID, &row.Kind, &row.Status, &raw); err != nil {
 			return nil, err
-		}
-		if absent.Valid {
-			p.absent[absent.String] = true
 		}
 		if err := json.Unmarshal([]byte(raw), &row.Plan); err != nil {
 			p.hold(row.ProjectID, row.ID, err)
@@ -266,7 +261,7 @@ func (p *recoveryPass) loadMutations(ctx context.Context, database db.Handle) ([
 			p.hold(row.ProjectID, row.ID, errors.New("invalid project mutation plan"))
 			continue
 		}
-		if (row.Status == SourceMutationCommitted && row.Plan.Kind == sourcePlanDelete && row.Plan.Disposal == sourceDisposalDiscard) || unsettledRestore(&row) {
+		if row.Status == SourceMutationCommitted && row.Plan.Disposal == sourceDisposalDiscard {
 			row.Plan.Before, row.Plan.After = nil, nil
 			records = append(records, &row)
 		}
@@ -348,13 +343,8 @@ func reclaimMemoryRecovery(ctx context.Context, s *SourceMutationService) error 
 
 	s.Journal.stateMu.Lock()
 	var rows []*sourceMutationRow
-	pass := recoveryPass{absent: make(map[string]bool)}
+	var pass recoveryPass
 	for _, row := range s.Journal.memory {
-		if trash := row.Plan.NativeTrash; unsettledRestore(row) && trash != nil {
-			if _, found := s.Journal.memory[trash.RecoveryKey]; !found {
-				pass.absent[trash.RecoveryKey] = true
-			}
-		}
 		rows = append(rows, row)
 	}
 	s.Journal.stateMu.Unlock()

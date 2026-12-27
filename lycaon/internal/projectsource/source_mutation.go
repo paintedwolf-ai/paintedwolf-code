@@ -272,6 +272,10 @@ func (s *SourceMutationService) prepareExecution(ctx context.Context, operationI
 		}
 		if row.Status == SourceMutationFailed {
 			row.Status, row.Error = SourceMutationPrepared, ""
+			if usesRecoveryMove(&row.Plan) {
+				// Retrying a terminal attempt must acquire the move again.
+				row.Plan.EffectStarted = false
+			}
 			if err := s.Journal.update(ctx, row); err != nil {
 				return nil, err
 			}
@@ -317,6 +321,12 @@ func (s *SourceMutationService) resume(ctx context.Context, row *sourceMutationR
 	// when resuming. A started move only verifies the two names.
 	if row.Status == SourceMutationPrepared || row.startedRecoveryMove() {
 		if err := s.Effects.applyMutation(ctx, row); err != nil {
+			var refused *restoreRefused
+			if errors.As(err, &refused) {
+				row.Status, row.Error = SourceMutationFailed, err.Error()
+				_, recordErr := s.Journal.recordRestoreStep(context.WithoutCancel(ctx), row, keepAfterRefusal)
+				return nil, errors.Join(refused.error, recordErr)
+			}
 			var applied *sourceeffect.AppliedError
 			if errors.As(err, &applied) {
 				settled := context.WithoutCancel(ctx)
