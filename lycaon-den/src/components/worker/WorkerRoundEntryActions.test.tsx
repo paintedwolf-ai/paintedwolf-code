@@ -197,30 +197,63 @@ describe("History round entry actions", () => {
     await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
   });
 
-  it("shows project-files line and button only for project-reading jobs, not isolated read-only or unreadable jobs", async () => {
-    const job = round(1);
-    const baseReadWorker = { agent_type: "explorer", scope: { mode: "read" as const } };
+  it("renders identical workspace actions from GET list and live SSE stream across all workspace kinds and scopes", async () => {
+    const cases = [
+      { name: "project read", kind: "project" as const, mode: "read" as const, wantProjectLine: true, wantShowInFiles: true },
+      { name: "own_folder write", kind: "own_folder" as const, mode: "write" as const, wantProjectLine: false, wantShowInFiles: true },
+      { name: "own_folder isolated read-only", kind: "own_folder" as const, mode: "read" as const, wantProjectLine: false, wantShowInFiles: false },
+      { name: "reviewed_state", kind: "reviewed_state" as const, mode: "read" as const, wantProjectLine: false, wantShowInFiles: false },
+      { name: "unreadable", kind: "unreadable" as const, mode: "read" as const, wantProjectLine: false, wantShowInFiles: false },
+      { name: "undefined kind", kind: undefined, mode: "read" as const, wantProjectLine: false, wantShowInFiles: false },
+    ];
 
-    // Ordinary reader on project files keeps both line and button.
-    const projectView = renderDrawer(
-      liveWorker(job, { ...baseReadWorker, workspace_kind: "project" }),
-      history([job], "explorer"),
-    );
-    await waitFor(() => expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-uses-project-files")).toBeTruthy());
-    expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-uses-project-files").textContent).toBe("Uses project files");
-    expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-show-in-files")).toBeTruthy();
-    projectView.unmount();
+    for (const tc of cases) {
+      const job = round(1);
 
-    // Same read-only job with its own folder, reviewed state, or unreadable omits both line and button.
-    for (const kind of ["own_folder", "reviewed_state", "unreadable", undefined] as const) {
-      const view = renderDrawer(
-        liveWorker(job, { ...baseReadWorker, workspace_kind: kind }),
-        history([job], "explorer"),
-      );
+      // 1. From GET /workers list.
+      const listWorker = liveWorker(job, {
+        agent_type: tc.mode === "write" ? "implementer" : "explorer",
+        scope: { mode: tc.mode },
+        workspace_kind: tc.kind,
+      });
+      const listView = renderDrawer(listWorker, history([job], listWorker.agent_type));
       await waitFor(() => expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-copy-job-id")).toBeTruthy());
-      expect(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-uses-project-files"), String(kind)).toBeNull();
-      expect(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-show-in-files"), String(kind)).toBeNull();
-      view.unmount();
+      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-uses-project-files")), `list:${tc.name}`).toBe(tc.wantProjectLine);
+      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-show-in-files")), `list:${tc.name}`).toBe(tc.wantShowInFiles);
+      listView.unmount();
+
+      // 2. From live SSE updateWorker event.
+      const app = createAppStore();
+      app.actions.updateWorker({
+        worker_id: job.worker_id,
+        label: "Worker",
+        project_id: "proj-1",
+        parent_session_id: "sess-parent",
+        child_session_id: listWorker.child_session_id,
+        agent_type: listWorker.agent_type,
+        status: "running",
+        workspace_kind: tc.kind,
+        scope: { mode: tc.mode },
+      });
+      // A subsequent event without workspace_kind or scope must not clear known values.
+      app.actions.updateWorker({
+        worker_id: job.worker_id,
+        label: "Worker",
+        project_id: "proj-1",
+        parent_session_id: "sess-parent",
+        child_session_id: listWorker.child_session_id,
+        agent_type: listWorker.agent_type,
+        status: "running",
+      });
+      const liveRow = app.state.workers.find((w) => w.id === job.worker_id)!;
+      expect(liveRow.workspace_kind).toBe(tc.kind);
+      expect(liveRow.scope?.mode).toBe(tc.mode);
+
+      const liveView = renderDrawer(liveRow, history([job], liveRow.agent_type));
+      await waitFor(() => expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-copy-job-id")).toBeTruthy());
+      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-uses-project-files")), `live:${tc.name}`).toBe(tc.wantProjectLine);
+      expect(Boolean(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-show-in-files")), `live:${tc.name}`).toBe(tc.wantShowInFiles);
+      liveView.unmount();
     }
   });
 });

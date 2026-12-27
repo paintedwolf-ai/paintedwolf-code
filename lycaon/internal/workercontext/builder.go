@@ -59,6 +59,7 @@ func (c *CompositeWorkerContext) BuildWorkerPromptContext(ctx context.Context, c
 	out := inject.WorkerLegContext{
 		AgentType:       agentType,
 		TopologyPattern: "pipeline",
+		WorkspaceKind:   api.WorkerWorkspaceKindUnreadable,
 	}
 	var agents profiles.AgentProfileResolver
 	var lister LegToolLister
@@ -82,7 +83,6 @@ func (c *CompositeWorkerContext) BuildWorkerPromptContext(ctx context.Context, c
 			out.LegID = w.WorkflowWorkID
 			out.PhaseID = w.WorkflowPhase
 			out.CompletionCriteria = append([]string(nil), w.Criteria...)
-			out.RequiresIsolation = w.ScopeMode == workerrecords.ScopeWrite
 			legFiles = append([]string(nil), w.Files...)
 			runID = w.WorkflowRunID
 		}
@@ -101,9 +101,8 @@ func (c *CompositeWorkerContext) BuildWorkerPromptContext(ctx context.Context, c
 			if len(legFiles) == 0 {
 				legFiles = append([]string(nil), task.Files...)
 			}
-			if !out.RequiresIsolation && task.Scope != nil && task.Scope.Mode == api.TaskScopeModeWrite {
-				out.RequiresIsolation = true
-			}
+			out.WorkspaceKind = workerrecords.WorkspaceKindOf(task)
+			out.RequiresIsolation = out.WorkspaceKind == api.WorkerWorkspaceKindOwnFolder
 			if c.ReviewSubject != nil {
 				worker, handle, reviewer, err := c.ReviewSubject(ctx, task.ID)
 				if err != nil {

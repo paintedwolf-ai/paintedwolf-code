@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerlane"
@@ -927,6 +928,67 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 		t.Fatalf("EnsureWorkerBranch calls = %d, want 1", got)
 	}
 	testutil.FailErr(t, "exclusive use after Close proves zero leaked leases", workspace.WithExclusiveBranch(db.DataDir(database), b.Root, func() error { return nil }))
+}
+
+func TestDescriptorAndResolveForJobRequireOwnFolderKind(t *testing.T) {
+	database, repos, projects, q, tasks, p, primary, sess := newTestEnv(t)
+	mgr := workspace.NewManager(filepath.Join(db.DataDir(database), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	q.Branches.SetWorkerWorkspaceManager(mgr)
+	roots := []projectroot.RootRef{{ID: p.Roots[0].ID, Label: p.Roots[0].Label, Path: primary, IsPrimary: true}}
+	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-write-round")
+	testutil.FailErr(t, "create branch", err)
+
+	// Round 1 wrote in its own folder; Round 2 of the same worker reads the project.
+	writeJobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "implementer", ID: "job-write-round", Prompt: "w", Brief: "w", ProjectID: p.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: b.Root},
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue write", err)
+	workertest.BindBranch(t, database, writeJobID, b.Root)
+
+	readJobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "explorer", ID: "job-project-round", Prompt: "r", Brief: "r", ProjectID: p.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary,
+		Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue read", err)
+
+	// Bind both jobs under the same worker record so they share a WorkspaceKey.
+	records := workerrecords.New(database)
+	coord := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
+	child := "child-shared-rec"
+	now := timelayout.Format(time.Now().UTC())
+	_, err = database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', ?, 'implementer', ?, ?, ?, ?, NULL)`, child, p.ID, sess.ID, now, now, now, sess.ID)
+	testutil.FailErr(t, "insert child", err)
+	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "w-shared"}, workerrecords.WorkerSpec{
+		Name: "shared-rec", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: wire.WorkerTaskCharter{Goal: "g"}, ChildSessionID: child,
+	})
+	testutil.FailErr(t, "create worker", err)
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "r1"}, w.WorkerID, workerrecords.RoundSpec{JobID: writeJobID, ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit r1", err)
+	_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: writeJobID})
+	testutil.FailErr(t, "settle r1", err)
+	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "r2"}, w.WorkerID, workerrecords.RoundStart{JobID: readJobID, ExecutionTarget: "local", Instruction: "read"})
+	testutil.FailErr(t, "start r2", err)
+
+	svc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: q.Branches, Projects: projects,
+	})
+	person := people.Person{ID: sess.OwnerPersonID}
+
+	var fault *workerworkspace.Fault
+	if _, err := svc.DescriptorForJob(t.Context(), person, p.ID, sess.ID, readJobID); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
+		t.Fatalf("DescriptorForJob(project round) err = %v, want FaultNotFound", err)
+	}
+	fault = nil
+	if res, _, err := svc.ResolveForJob(t.Context(), person, p.ID, sess.ID, readJobID); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
+		if res != nil {
+			res.Release()
+		}
+		t.Fatalf("ResolveForJob(project round) err = %v, want FaultNotFound", err)
+	}
 }
 
 func TestDescriptorLabelNamesTheWorkspaceForPeople(t *testing.T) {

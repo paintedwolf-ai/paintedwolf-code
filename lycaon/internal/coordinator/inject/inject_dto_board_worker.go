@@ -53,6 +53,7 @@ type WorkerLegInjectData struct {
 	WorkflowID          string
 	Phase               string
 	Topology            string
+	WorkspaceKind       string
 	RequiresIsolation   bool
 	FailedLeaves        []string
 	CompletionCriteria  []string
@@ -295,6 +296,7 @@ func BuildWorkerLegInjectData(ctx WorkerLegContext) WorkerLegInjectData {
 		WorkflowID:          strings.TrimSpace(ctx.WorkflowID),
 		Phase:               strings.TrimSpace(ctx.PhaseID),
 		Topology:            strings.TrimSpace(ctx.TopologyPattern),
+		WorkspaceKind:       strings.TrimSpace(string(ctx.WorkspaceKind)),
 		RequiresIsolation:   ctx.RequiresIsolation,
 		FailedLeaves:        append([]string(nil), ctx.FailedLeaves...),
 		CompletionCriteria:  append([]string(nil), ctx.CompletionCriteria...),
@@ -382,6 +384,7 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 		"workflow_id":           data.WorkflowID,
 		"phase":                 data.Phase,
 		"topology":              data.Topology,
+		"workspace_kind":        data.WorkspaceKind,
 		"requires_isolation":    data.RequiresIsolation,
 		"failed_leaves":         failedLeaves,
 		"completion_criteria":   completionCriteria,

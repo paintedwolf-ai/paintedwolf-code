@@ -2,21 +2,33 @@ package workerroster_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -538,4 +550,122 @@ func TestRosterWorkspaceStateDistinguishesReadOnlyIsolatedAndUnreadable(t *testi
 			}
 		})
 	}
+}
+
+type failingJobs struct {
+	err error
+}
+
+func (f failingJobs) Get(string) (*api.WorkerTask, bool) { return nil, false }
+func (f failingJobs) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return nil, false, f.err
+}
+
+func TestRosterWorkspaceStateReadFailureAndReleasedIsolatedReader(t *testing.T) {
+	t.Run("failed ReadTask propagates error instead of unreadable state", func(t *testing.T) {
+		f := newFixture(t)
+		workerID := f.worker(t, "writer", "implementer")
+		f.admit(t, workerID, "job-err", api.WorkerStatusRunning)
+		readErr := errors.New("sqlite busy")
+		f.source.Reader.Jobs = failingJobs{err: readErr}
+		if _, err := f.source.Board(t.Context(), "coord"); !errors.Is(err, readErr) {
+			t.Fatalf("Board() err = %v, want %v", err, readErr)
+		}
+	})
+
+	t.Run("settled isolated reader with released folder is not reported as retained", func(t *testing.T) {
+		f := newFixture(t)
+		child := "child-iso-done"
+		_, err := f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+			VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'explorer', ?, ?, ?, 'coord', NULL)`, child, testdbseed.DefaultProjectID, now(), now(), now())
+		testutil.FailErr(t, "insert child", err)
+		w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-iso-done"}, workerrecords.WorkerSpec{
+			Name: "iso-done", AgentType: "explorer", ScopeMode: workerrecords.ScopeRead, Charter: api.WorkerTaskCharter{Goal: "inspect"}, ChildSessionID: child,
+		})
+		testutil.FailErr(t, "create worker", err)
+		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES ('job-iso-done', ?, 'coord', ?, 'explorer', 'complete', 'p', 'b', ?)`, testdbseed.DefaultProjectID, child, now())
+		testutil.FailErr(t, "insert job", err)
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-iso-done"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-iso-done", ExecutionTarget: "local"})
+		testutil.FailErr(t, "admit round", err)
+		f.settle(t, w.WorkerID, "job-iso-done", "", nil)
+		f.jobs["job-iso-done"] = &api.WorkerTask{
+			ID: "job-iso-done", ParentSessionID: "coord", Status: api.WorkerStatusComplete,
+			Scope:         &api.TaskScope{Mode: api.TaskScopeModeRead},
+			WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true, WorkspaceRoot: ""},
+			WorkspaceKind: api.WorkerWorkspaceKindOwnFolder,
+		}
+		board, err := f.source.Board(t.Context(), "coord")
+		testutil.FailErr(t, "board", err)
+		if len(board) != 1 || board[0].WorkspaceState != "" || board[0].WorkspaceLabel != "" {
+			t.Fatalf("released isolated reader = %+v, want empty workspace state/label", board)
+		}
+	})
+
+	t.Run("real TaskReads reports preparing while ClaimWorkerBranch copy is running", func(t *testing.T) {
+		f := newFixture(t)
+		projDir := t.TempDir()
+		testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(projDir, "main.go"), []byte("package main\n"), 0o600))
+		projects := project.NewSQLRegistry(f.db)
+		proj, err := projecttest.CreateWithRoot(t.Context(), projects, projDir)
+		testutil.FailErr(t, "create project", err)
+		testdbseed.InsertSession(t, f.db, "coord-prep", proj.ID)
+
+		svcs := worker.NewSQLServices(f.db, 2)
+		dataDir := db.DataDir(f.db)
+		svcs.Queue.Branches.SetProjectStore(projects)
+		svcs.Queue.Branches.SetBaselineStore(workspacebaseline.New(f.db, sourceblob.New(filepath.Join(dataDir, "source-content")), filepath.Join(dataDir, "worker-baselines")))
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		mgr := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{
+			CloneFile: func(src, dst string) (bool, error) {
+				if filepath.Base(src) == "main.go" && filepath.Base(dst) == "main.go" {
+					once.Do(func() { close(entered) })
+					<-release
+				}
+				return false, nil
+			},
+		})
+		svcs.Queue.Branches.SetWorkerWorkspaceManager(mgr)
+		svcs.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{Lanes: workerlane.New(mgr, f.records), Records: f.records})
+		f.source.Reader.Jobs = svcs.Tasks
+
+		childID := "child-prep-real"
+		_, err = f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+			VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord-prep', 'implementer', ?, ?, ?, 'coord-prep', NULL)`, childID, proj.ID, now(), now(), now())
+		testutil.FailErr(t, "insert child", err)
+		coord := workerrecords.Actor{SessionID: "coord-prep", Role: workerrecords.RoleCoordinator, PrincipalID: "coord-prep"}
+		w, err := f.records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "w-prep"}, workerrecords.WorkerSpec{
+			Name: "prep-real", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: api.WorkerTaskCharter{Goal: "edit"}, ChildSessionID: childID,
+		})
+		testutil.FailErr(t, "create worker", err)
+		jobID, err := svcs.Queue.EnqueueWithProjectID(t.Context(), proj.ID, api.WorkerTask{
+			ParentSessionID: "coord-prep", ChildSessionID: childID, AgentType: "implementer",
+			Prompt: "edit", Brief: "edit", WorkspacePath: projDir, WorkspaceRootID: proj.Roots[0].ID,
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
+		})
+		testutil.FailErr(t, "enqueue job", err)
+		_, err = f.records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "r-prep"}, w.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+		testutil.FailErr(t, "admit round", err)
+
+		claimErrCh := make(chan error, 1)
+		go func() {
+			_, cErr := svcs.Queue.Branches.ClaimWorkerBranch(t.Context(), jobID)
+			claimErrCh <- cErr
+		}()
+		select {
+		case <-entered:
+		case cErr := <-claimErrCh:
+			t.Fatalf("ClaimWorkerBranch returned before CloneFile: %v", cErr)
+		}
+		board, bErr := f.source.Board(t.Context(), "coord-prep")
+		close(release)
+		testutil.FailErr(t, "ClaimWorkerBranch", <-claimErrCh)
+		testutil.FailErr(t, "Board during preparation", bErr)
+		if len(board) != 1 || board[0].WorkspaceState != api.WorkerRosterWorkspaceStatePreparing {
+			t.Fatalf("board during real copy = %+v, want preparing", board)
+		}
+	})
 }
