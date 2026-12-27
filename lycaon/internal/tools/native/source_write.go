@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -30,9 +31,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type entryRequirement uint8
+
+const (
+	_ entryRequirement = iota
+	directoryEntry
+)
+
 type mutationTarget struct {
-	Abs      string
-	Location fseffect.Location
+	Abs         string
+	Location    fseffect.Location
+	requirement entryRequirement
 }
 
 func resolvedMutationTarget(resolved projectpaths.Resolved) mutationTarget {
@@ -312,6 +321,9 @@ func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target
 
 	if before.release != nil {
 		defer before.release()
+	}
+	if target.requirement == directoryEntry && !before.isDir {
+		return syscall.ENOTDIR
 	}
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}

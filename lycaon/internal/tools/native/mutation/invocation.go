@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -283,6 +284,9 @@ func (inv *invocation) sourcesAndDestination() ([]string, transferDestination, e
 		return nil, transferDestination{}, selectionError(dest, err)
 	}
 	directory := found && info.Mode.IsDir()
+	if !directory && strings.HasSuffix(dest, "/") {
+		return nil, transferDestination{}, selectionError(dest, syscall.ENOENT)
+	}
 	if !directory && len(operands) > 2 {
 		return nil, transferDestination{}, inv.usage(dest, "an existing directory for several sources")
 	}
