@@ -147,6 +147,19 @@ func (s *Store) AccountResult(ctx context.Context, actor Actor, op Op, resultID 
 	})
 }
 
+func accountResultInTx(ctx context.Context, q *db.Queries, tx *sql.Tx, now string, actor Actor, op Op, resultID string) (Disposition, bool, error) {
+	d, err := runInTx(ctx, q, now, actor, op, "account_result", resultID, tx, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
+		return accountResultRow(ctx, q, now, actor, op, resultID)
+	})
+	if errors.Is(err, ErrAlreadyAccounted) {
+		return Disposition{}, false, nil
+	}
+	if err != nil {
+		return Disposition{}, false, err
+	}
+	return d, true, nil
+}
+
 func accountResultRow(ctx context.Context, q *db.Queries, now string, actor Actor, op Op, resultID string) (Disposition, error) {
 	w, _, err := resultOwner(ctx, q, actor, resultID)
 	if err != nil {
@@ -166,10 +179,13 @@ func accountResultRow(ctx context.Context, q *db.Queries, now string, actor Acto
 }
 
 // Change records what happened to a result's changes.
+// When AccountOperationID is set, the result is accounted for in the same
+// transaction as the change state update.
 type Change struct {
-	State          string `json:"state"`
-	LandedChangeID string `json:"landed_change_id,omitempty"`
-	ShelveReason   string `json:"shelve_reason,omitempty"`
+	State              string `json:"state"`
+	LandedChangeID     string `json:"landed_change_id,omitempty"`
+	ShelveReason       string `json:"shelve_reason,omitempty"`
+	AccountOperationID string `json:"account_operation_id,omitempty"`
 }
 
 // SetChange records a result's changes as landed, rejected or shelved.
@@ -178,6 +194,7 @@ type Change struct {
 func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID string, change Change) (Disposition, error) {
 	change.LandedChangeID = strings.TrimSpace(change.LandedChangeID)
 	change.ShelveReason = strings.TrimSpace(change.ShelveReason)
+	change.AccountOperationID = strings.TrimSpace(change.AccountOperationID)
 	switch change.State {
 	case ChangeLanded:
 		if change.LandedChangeID == "" || change.ShelveReason != "" {
@@ -194,7 +211,7 @@ func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID stri
 	default:
 		return Disposition{}, ErrInvalidDisposition
 	}
-	return run(ctx, s, actor, op, "set_change", []any{resultID, change}, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
+	return run(ctx, s, actor, op, "set_change", []any{resultID, change}, func(q *db.Queries, tx *sql.Tx) (Disposition, error) {
 		w, owner, err := openResultWorker(ctx, q, actor, resultID)
 		if err != nil {
 			return Disposition{}, err
@@ -208,16 +225,22 @@ func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID stri
 				return Disposition{}, err
 			}
 		}
+		now := s.stamp()
 		n, err := q.SetWorkerResultChangeState(ctx, db.SetWorkerResultChangeStateParams{
 			ResultID: resultID, WorkerID: w.ID, ChangeState: change.State, OperationID: op.ID,
 			LandedChangeID: nullString(change.LandedChangeID), ShelveReason: change.ShelveReason,
-			ChangedAt: nullString(s.stamp()),
+			ChangedAt: nullString(now),
 		})
 		if err != nil {
 			return Disposition{}, err
 		}
 		if n == 0 {
 			return Disposition{}, ErrDispositionFinal
+		}
+		if change.AccountOperationID != "" {
+			if _, _, err := accountResultInTx(ctx, q, tx, now, actor, Op{ID: change.AccountOperationID}, resultID); err != nil {
+				return Disposition{}, err
+			}
 		}
 		row, err := q.GetWorkerResultDisposition(ctx, resultID)
 		return dispositionFromRow(row), err
