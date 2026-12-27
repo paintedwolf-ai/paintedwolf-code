@@ -29,3 +29,10 @@ type PublicationError struct {
 
 func (e *PublicationError) Error() string { return e.Cause.Error() }
 func (e *PublicationError) Unwrap() error { return e.Cause }
+
+func afterRename(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &PublicationError{Result: Result{Publication: PublicationReplaced}, Cause: err}
+}

@@ -74,14 +74,16 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 		applied := current.Plan.EffectStarted && verifySourceMutationApplied(ctx, &current.Plan, memory) == nil
 		if current.Plan.Kind == "delete" {
 			identity, statErr := fspath.EntryIdentity(current.Plan.AbsPath)
+			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				return statErr
+			}
 			applied = current.Plan.DeleteStarted && (os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(current.Plan.DeleteIdentity, identity)))
-			if applied && current.Plan.NativeTrash != nil && current.Plan.Disposal == sourceDisposalDiscard && !nativeTrashReceiptRecorded(&current.Plan) {
+			if applied && current.Plan.NativeTrash != nil && current.Plan.Disposal == sourceDisposalDiscard {
 				slotPath := filepath.Join(current.Plan.RootPath, settingsoverlay.RecoveryRelPath, recoverySlotName(current.ID))
-				if requireSourceIdentity(slotPath, current.Plan.DeleteIdentity) == nil {
-					current.Plan.NativeTrash.Receipt = desktoptrash.Receipt{
-						Path:     slotPath,
-						Identity: current.Plan.DeleteIdentity,
-					}
+				if err := requireSourceIdentity(slotPath, current.Plan.DeleteIdentity); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrSourceMutationDiverged) {
+					return err
+				} else if err == nil {
+					current.Plan.NativeTrash.Receipt = desktoptrash.NewReceipt(slotPath, current.Plan.DeleteIdentity)
 				} else {
 					applied = false
 				}

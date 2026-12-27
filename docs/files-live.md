@@ -57,7 +57,7 @@ Create, rename, move, duplicate and move to Trash form a bounded lifecycle histo
 
 - Moves are native renames; Undo moves the same entry back and refuses an occupied destination. A cross-filesystem move holds the original until a verified copy is published.
 - Deletion uses the system Trash (Foundation on macOS, the freedesktop.org layout on Linux), never permanent removal as a fallback.
-- An agent's removal inside an attached root moves the entry aside into `.paintedwolf/recovery/` as one undoable action, under a bounded quota.
+- An agent's removal inside an attached root moves the entry aside into `.paintedwolf/recovery/` as one undoable action, under a bounded quota. Only the recorded action can clear its copy.
 - Requests are journaled by operation id. Disconnecting does not cancel one, and startup never replays a deletion that had not started.
 
 ## Files outside the project

@@ -244,7 +244,9 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 	identity, err := fspath.EntryIdentity(plan.AbsPath)
 	if os.IsNotExist(err) && plan.DeleteStarted {
 		if !nativeTrashReceiptRecorded(plan) && plan.Disposal == sourceDisposalDiscard {
-			if held, statErr := fspath.EntryIdentity(recoveryPath); statErr == nil && fspath.SameEntryAcrossRestart(plan.DeleteIdentity, held) {
+			if held, statErr := fspath.EntryIdentity(recoveryPath); statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				return statErr
+			} else if statErr == nil && fspath.SameEntryAcrossRestart(plan.DeleteIdentity, held) {
 				plan.NativeTrash.Receipt = desktoptrash.NewReceipt(recoveryPath, held)
 				if updateErr := s.Journal.update(ctx, row); updateErr != nil {
 					return updateErr
@@ -325,15 +327,14 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 		}
 		receipt, moveErr = move(ctx, plan.AbsPath)
 	}
-	plan.NativeTrash.Receipt = receipt
-	// Persist the recovery location even if the native service lost its final acknowledgement.
-	if err := s.Journal.update(ctx, row); err != nil {
-		return err
-	}
 	if plan.Disposal == sourceDisposalDiscard {
 		current, currentErr := fspath.EntryIdentity(plan.AbsPath)
 		published, publishedErr := fspath.EntryIdentity(recoveryPath)
 		if publishedErr == nil && fspath.SameEntryAcrossRestart(identity, published) && (os.IsNotExist(currentErr) || (currentErr == nil && !fspath.SameEntryAcrossRestart(identity, current))) {
+			plan.NativeTrash.Receipt = desktoptrash.NewReceipt(recoveryPath, published)
+			if err := s.Journal.update(context.WithoutCancel(ctx), row); err != nil {
+				return errors.Join(moveErr, err)
+			}
 			if moveErr != nil {
 				return &sourceeffect.AppliedError{OperationID: row.ID, Cause: moveErr}
 			}
@@ -348,6 +349,11 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 			return &sourceeffect.RecoveryUnavailableError{Cause: moveErr}
 		}
 		return errors.Join(ErrSourceMutationDiverged, moveErr, currentErr, publishedErr)
+	}
+	plan.NativeTrash.Receipt = receipt
+	// Persist the recovery location even if the native service lost its final acknowledgement.
+	if err := s.Journal.update(ctx, row); err != nil {
+		return err
 	}
 	current, statErr := fspath.EntryIdentity(plan.AbsPath)
 	if os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(identity, current)) {
