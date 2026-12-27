@@ -221,9 +221,10 @@ func TestSQLStore_UnboundedListRecentAndSessionNamesPathBeyondOnePage(t *testing
 	const total = 250
 	for i := 1; i <= total; i++ {
 		ref := ""
-		if i == 1 {
+		switch i {
+		case 1:
 			ref = "oldest/early.go"
-		} else if i == total {
+		case total:
 			ref = "newest/late.go"
 		}
 		appendFinding(t, store, "/proj", "worker", fmt.Sprintf("finding-%03d", i), ref)

@@ -1320,85 +1320,86 @@ func TestPreparedCopyStageTempBoundaries(t *testing.T) {
 			t.Fatalf("preserved extra file = %q want %q", gotExtra, wantExtra)
 		}
 	})
+}
 
-	t.Run("temp_file_tracks_first_missing_planned_file_at_each_step", func(t *testing.T) {
-		for _, step := range []string{"first_file", "second_file", "all_files_present"} {
-			t.Run(step, func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				testutil.FailErr(t, "mkdir planned folder", os.MkdirAll(filepath.Join(f.source, "z-sub"), 0o700))
-				testutil.FailErr(t, "write top-level file", os.WriteFile(filepath.Join(f.source, "large.bin"), largeBody, 0o600))
-				testutil.FailErr(t, "write subfolder file", os.WriteFile(filepath.Join(f.source, "z-sub", "second.bin"), largeBody, 0o600))
-				var err error
-				f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
-				testutil.FailErr(t, "rehash draft", err)
+func TestPreparedCopyStageTempTracksFirstMissingPlannedFile(t *testing.T) {
+	largeBody := bytes.Repeat([]byte("b"), 64*1024)
+	for _, step := range []string{"first_file", "second_file", "all_files_present"} {
+		t.Run(step, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			testutil.FailErr(t, "mkdir planned folder", os.MkdirAll(filepath.Join(f.source, "z-sub"), 0o700))
+			testutil.FailErr(t, "write top-level file", os.WriteFile(filepath.Join(f.source, "large.bin"), largeBody, 0o600))
+			testutil.FailErr(t, "write subfolder file", os.WriteFile(filepath.Join(f.source, "z-sub", "second.bin"), largeBody, 0o600))
+			var err error
+			f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
+			testutil.FailErr(t, "rehash draft", err)
 
-				var eng *PromotionEngine
-				switch step {
-				case "first_file":
-					eng = NewPromotionEngine(reg, nil)
-					eng.stageHooks = &stageTestHooks{
-						afterChunk: func(rel string, written int64) error {
-							if rel == "large.bin" && written < int64(len(largeBody)) {
-								return errPromotionCrash
-							}
-							return nil
-						},
-					}
-				case "second_file":
-					eng = NewPromotionEngine(reg, nil)
-					eng.stageHooks = &stageTestHooks{
-						afterChunk: func(rel string, written int64) error {
-							if rel == "z-sub/second.bin" && written < int64(len(largeBody)) {
-								return errPromotionCrash
-							}
-							return nil
-						},
-					}
-				case "all_files_present":
-					eng = NewPromotionEngine(&promotionWrites{
-						Registry: reg,
-						around: func(write string, done bool) error {
-							if write == string(PromotionStaged) && !done {
-								return errPromotionCrash
-							}
-							return nil
-						},
-					}, nil)
+			var eng *PromotionEngine
+			switch step {
+			case "first_file":
+				eng = NewPromotionEngine(reg, nil)
+				eng.stageHooks = &stageTestHooks{
+					afterChunk: func(rel string, written int64) error {
+						if rel == "large.bin" && written < int64(len(largeBody)) {
+							return errPromotionCrash
+						}
+						return nil
+					},
 				}
-				if _, err := eng.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
-					t.Fatalf("stop at %s error = %v want crash", step, err)
+			case "second_file":
+				eng = NewPromotionEngine(reg, nil)
+				eng.stageHooks = &stageTestHooks{
+					afterChunk: func(rel string, written int64) error {
+						if rel == "z-sub/second.bin" && written < int64(len(largeBody)) {
+							return errPromotionCrash
+						}
+						return nil
+					},
 				}
+			case "all_files_present":
+				eng = NewPromotionEngine(&promotionWrites{
+					Registry: reg,
+					around: func(write string, done bool) error {
+						if write == string(PromotionStaged) && !done {
+							return errPromotionCrash
+						}
+						return nil
+					},
+				}, nil)
+			}
+			if _, err := eng.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+				t.Fatalf("stop at %s error = %v want crash", step, err)
+			}
 
-				stage, _ := promotionPaths(f.projectID, f.destination)
-				promo, err := f.reopen(t).GetPromotion(t.Context(), f.projectID)
-				testutil.FailErr(t, "load promotion", err)
-				state, err := loadStageState(promo)
-				testutil.FailErr(t, "load stage state", err)
+			stage, _ := promotionPaths(f.projectID, f.destination)
+			promo, err := f.reopen(t).GetPromotion(t.Context(), f.projectID)
+			testutil.FailErr(t, "load promotion", err)
+			state, err := loadStageState(promo)
+			testutil.FailErr(t, "load stage state", err)
 
-				var wrongPath string
-				switch step {
-				case "first_file":
-					tree, inspectErr := inspectPromotionTree(t.Context(), stage)
-					testutil.FailErr(t, "inspect tree", inspectErr)
-					testutil.FailErr(t, "right temp place accepted at first_file", tree.verifyRemoval(promo))
-					testutil.FailErr(t, "mkdir z-sub for wrong temp check", os.MkdirAll(filepath.Join(stage, "z-sub"), 0o700))
-					wrongPath = filepath.Join(stage, "z-sub", state.TempName)
-				case "second_file":
-					tree, inspectErr := inspectPromotionTree(t.Context(), stage)
-					testutil.FailErr(t, "inspect tree", inspectErr)
-					testutil.FailErr(t, "right temp place accepted at second_file", tree.verifyRemoval(promo))
-					wrongPath = filepath.Join(stage, state.TempName)
-				case "all_files_present":
-					wrongPath = filepath.Join(stage, state.TempName)
-				}
-				testutil.FailErr(t, "write wrong-place temp file", os.WriteFile(wrongPath, []byte("wrong place"), 0o600))
-				if _, err := NewPromotionEngine(f.reopen(t), nil).Cancel(t.Context(), f.projectID); !errors.Is(err, errPreparedCopyChanged) {
-					t.Fatalf("cancel with wrong-place temp file at %s error = %v want errPreparedCopyChanged", step, err)
-				}
-				if _, statErr := os.Lstat(wrongPath); statErr != nil {
-					t.Fatalf("wrong-place temp file at %s was lost: %v", step, statErr)
-				}
-			})
-		}
-	})
+			var wrongPath string
+			switch step {
+			case "first_file":
+				tree, inspectErr := inspectPromotionTree(t.Context(), stage)
+				testutil.FailErr(t, "inspect tree", inspectErr)
+				testutil.FailErr(t, "right temp place accepted at first_file", tree.verifyRemoval(promo))
+				testutil.FailErr(t, "mkdir z-sub for wrong temp check", os.MkdirAll(filepath.Join(stage, "z-sub"), 0o700))
+				wrongPath = filepath.Join(stage, "z-sub", state.TempName)
+			case "second_file":
+				tree, inspectErr := inspectPromotionTree(t.Context(), stage)
+				testutil.FailErr(t, "inspect tree", inspectErr)
+				testutil.FailErr(t, "right temp place accepted at second_file", tree.verifyRemoval(promo))
+				wrongPath = filepath.Join(stage, state.TempName)
+			case "all_files_present":
+				wrongPath = filepath.Join(stage, state.TempName)
+			}
+			testutil.FailErr(t, "write wrong-place temp file", os.WriteFile(wrongPath, []byte("wrong place"), 0o600))
+			if _, err := NewPromotionEngine(f.reopen(t), nil).Cancel(t.Context(), f.projectID); !errors.Is(err, errPreparedCopyChanged) {
+				t.Fatalf("cancel with wrong-place temp file at %s error = %v want errPreparedCopyChanged", step, err)
+			}
+			if _, statErr := os.Lstat(wrongPath); statErr != nil {
+				t.Fatalf("wrong-place temp file at %s was lost: %v", step, statErr)
+			}
+		})
+	}
 }
