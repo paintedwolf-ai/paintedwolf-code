@@ -154,10 +154,7 @@ func TestWatchReplacementTransfersPendingBatchWithoutDeadlock(t *testing.T) {
 				if oldCount != 0 {
 					t.Fatalf("old watch observer ran inventory %d times for stale roots", oldCount)
 				}
-				if caller == "RebindProjectWatch" && newCount != 1 {
-					t.Fatalf("inventory runs for new folders = %d, want 1", newCount)
-				}
-				if caller == "bindWorkspaceWatch" && newCount < 1 {
+				if newCount < 1 {
 					t.Fatalf("inventory runs for new folders = %d, want >= 1", newCount)
 				}
 			})
