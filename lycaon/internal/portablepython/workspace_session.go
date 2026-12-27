@@ -182,7 +182,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 		return []byte(`{"error":"limit"}`), nil, true
 	}
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{
-		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data)/1024+reply.page.count),
+		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data))/1024 + uint64(reply.page.count),
 	})
 	if !s.alive() {
 		s.failed = true
@@ -193,7 +193,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 		_ = s.closeReader()
 		return nil, nil, false
 	}
-	s.usage.Rows += reply.page.count
+	s.usage.Rows += int(reply.page.count)
 	s.usage.Bytes += len(data)
 	return data, guard, isError
 }
@@ -357,7 +357,7 @@ func (s *workspaceSession) fetch(count int) (workspaceReply, *shell.Cursor, erro
 	if err != nil {
 		return out, c.Cursor, err
 	}
-	for out.page.count < count {
+	for int(out.page.count) < count {
 		row, err := c.nextRow()
 		if err != nil {
 			return out, c.Cursor, err
