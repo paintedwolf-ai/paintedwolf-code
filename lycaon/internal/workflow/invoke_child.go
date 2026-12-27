@@ -53,8 +53,8 @@ type Children struct {
 }
 
 const (
-	maxReconcileSteps        = 16
-	maxCompletedGateEntries  = 1024
+	maxReconcileSteps       = 16
+	maxCompletedGateEntries = 1024
 )
 
 type runRevisionGate struct {
