@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -274,5 +275,71 @@ func TestCopyClaimContinuesWhenRefSubfolderDisappears(t *testing.T) {
 	gotCommit := strings.TrimSpace(git(worker, "rev-parse", "refs/heads/zzz-unpacked"))
 	if gotCommit != wantCommit {
 		t.Fatalf("unpacked branch zzz-unpacked = %q, want %q", gotCommit, wantCommit)
+	}
+}
+
+func TestCopyClaimKeepsHeadWithItsBranch(t *testing.T) {
+	for _, scenario := range []string{"switch", "rename", "unborn", "fetch", "unstable"} {
+		t.Run(scenario, func(t *testing.T) {
+			source := t.TempDir()
+			testutil.FailErr(t, "seed tracked file", os.WriteFile(filepath.Join(source, "tracked"), []byte("base\n"), 0644))
+			gittest.InitCommit(t, source, "base")
+			oid := strings.TrimSpace(gittest.Run(t, source, "rev-parse", "HEAD"))
+			branch := strings.TrimSpace(gittest.Run(t, source, "symbolic-ref", "HEAD"))
+			if scenario == "unborn" {
+				branch = "refs/heads/unborn"
+				gittest.Run(t, source, "symbolic-ref", "HEAD", branch)
+			}
+			reads := 0
+			opening := func() error {
+				reads++
+				switch scenario {
+				case "unstable":
+					return runGitInHook(t.Context(), source, "branch", "-m", fmt.Sprintf("moved-%d", reads))
+				case "fetch":
+					return runGitInHook(t.Context(), source, "update-ref", fmt.Sprintf("refs/remotes/origin/fetched-%d", reads), oid)
+				}
+				if reads > 1 {
+					return nil
+				}
+				switch scenario {
+				case "switch":
+					return runGitInHook(t.Context(), source, "checkout", "-b", "another")
+				case "rename":
+					return runGitInHook(t.Context(), source, "branch", "-m", "renamed")
+				}
+				return nil
+			}
+			ctx := privategit.WithRefCaptureHooks(t.Context(), opening, nil)
+			worker, _, err := claimCopy(t, ctx, source)
+			if reads == 0 {
+				t.Fatal("did not read a branch")
+			}
+			if scenario == "unstable" {
+				if !errors.Is(err, layeredfs.ErrGitPending) {
+					t.Fatalf("unstable branch: %v", err)
+				}
+				return
+			}
+			testutil.FailErr(t, "copy", err)
+			if scenario == "rename" {
+				branch = "refs/heads/renamed"
+			}
+			if got := strings.TrimSpace(gittest.Run(t, worker, "symbolic-ref", "HEAD")); got != branch {
+				t.Fatalf("branch %q, want %q", got, branch)
+			}
+			if scenario == "unborn" {
+				if got := gittest.Run(t, worker, "for-each-ref", "--format=%(refname)", branch); strings.TrimSpace(got) != "" {
+					t.Fatalf("unexpected branch: %s", got)
+				}
+				return
+			}
+			if got := strings.TrimSpace(gittest.Run(t, worker, "rev-parse", "HEAD")); got != oid {
+				t.Fatalf("commit %q, want %q", got, oid)
+			}
+			if status := gittest.Run(t, worker, "status", "--porcelain"); strings.TrimSpace(status) != "" {
+				t.Fatalf("dirty copied checkout: %s", status)
+			}
+		})
 	}
 }
