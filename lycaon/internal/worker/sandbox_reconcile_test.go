@@ -28,7 +28,6 @@ func TestSettlementWithoutDisposalEvidence(t *testing.T) {
 				}
 				selector.Confinement = nil
 				f := newLayeredWorkerFixture(t, selector)
-				f.manager.WithRecovery(openFixtureRecovery(t, f.branches))
 				task := f.claim(t)
 				q := f.queue
 				root := task.WorkspaceRoot

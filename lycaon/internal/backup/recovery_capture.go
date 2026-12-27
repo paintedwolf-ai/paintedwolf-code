@@ -73,6 +73,9 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 		if rel == storeRelPath {
 			continue
 		}
+		if _, ok := storableArchivePath(rel); !ok {
+			return Manifest{}, usage, fmt.Errorf("%w: entry path cannot be stored: %q", ErrCaptureIncomplete, rel)
+		}
 		path := filepath.Join(opts.ConfigDir, filepath.FromSlash(rel))
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
@@ -114,7 +117,10 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 		}
 	}
 	for rel, file := range files {
-		dest := filepath.Join(destination, filepath.FromSlash(rel))
+		dest, err := joinUnder(destination, rel)
+		if err != nil {
+			return Manifest{}, usage, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
+		}
 		if rel != storeRelPath && file.path != dest {
 			shared, err := copySnapshotSource(ctx, file, dest)
 			if err != nil {

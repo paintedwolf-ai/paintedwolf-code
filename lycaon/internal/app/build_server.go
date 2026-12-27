@@ -351,13 +351,11 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		return err
 	}
 	b.events.Agents.SetAnchors(presenceAnchors{service: editorDocuments})
-	b.events.Agents.SetDrafts(presenceDrafts{projects: b.storage.Projects, documents: editorDocuments,
-		tasks: func(jobID string) (*wire.WorkerTask, bool) {
-			if b.workerRuntime == nil || b.workerRuntime.Tasks == nil {
-				return nil, false
-			}
-			return b.workerRuntime.Tasks.Get(jobID)
-		}})
+	drafts := presenceDrafts{projects: b.storage.Projects, documents: editorDocuments}
+	if b.workerRuntime != nil && b.workerRuntime.Tasks != nil {
+		drafts.readTask = b.workerRuntime.Tasks.ReadTask
+	}
+	b.events.Agents.SetDrafts(drafts)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Presence starts empty; drafts awaiting promotion outlive it.
 		Name: "agent-presence-worker-drafts", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
@@ -393,16 +391,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 				if b.boards == nil || b.boards.Findings == nil {
 					return false, nil
 				}
-				stored, err := b.boards.Findings.List(ctx, sessionID, 0)
-				if err != nil {
-					return false, err
-				}
-				for _, finding := range stored {
-					if findings.RefNamesPath(finding.Ref, path) {
-						return true, nil
-					}
-				}
-				return false, nil
+				return findings.SessionNamesPath(ctx, b.boards.Findings, sessionID, path)
 			},
 			DocumentRevision: func(ctx context.Context, projectID, rootID, path string) (int64, bool, error) {
 				p, err := b.storage.Projects.Get(ctx, projectID)

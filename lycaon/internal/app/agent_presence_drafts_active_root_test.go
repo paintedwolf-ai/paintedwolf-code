@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -70,11 +71,11 @@ func TestPresenceDraftsResolveBaselineSpellingsAgainstTheSessionFolder(t *testin
 	task := &wire.WorkerTask{ID: "job-draft-active", ProjectID: projectID,
 		WorkspaceRootID: secondaryID, WorkspacePath: primaryDir, WorkerFolders: testbaseline.Folders(t, branch),
 		WorkspaceBaselinePath: baselineRef, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}}
-	drafts := presenceDrafts{tasks: func(jobID string) (*wire.WorkerTask, bool) {
+	drafts := presenceDrafts{readTask: func(_ context.Context, jobID string) (*wire.WorkerTask, bool, error) {
 		if jobID != task.ID {
-			return nil, false
+			return nil, false, nil
 		}
-		return task, true
+		return task, true, nil
 	}, projects: projects, documents: documents}
 
 	files, err := drafts.ReadyFiles(t.Context(), task.ID)

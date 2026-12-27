@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/google/uuid"
@@ -70,11 +71,14 @@ func (tree *promotionTree) matches(plan *stageManifest, state *stageState, compl
 	if complete && (plan.RootMode != tree.RootMode || len(expected) != len(tree.Entries)) {
 		return errPreparedCopyChanged
 	}
-	if state.Removal != nil && state.TempName != "" {
-		present := make(map[string]bool, len(tree.Entries))
+	var present map[string]bool
+	if state.TempName != "" && (state.Removal != nil || !complete) {
+		present = make(map[string]bool, len(tree.Entries))
 		for _, entry := range tree.Entries {
 			present[entry.Rel] = true
 		}
+	}
+	if state.Removal != nil && state.TempName != "" {
 		for _, entry := range plan.Entries {
 			if entry.Kind != "dir" {
 				alias := entry.RemovalPath(state.TempName)
@@ -86,17 +90,17 @@ func (tree *promotionTree) matches(plan *stageManifest, state *stageState, compl
 			}
 		}
 	}
-	var plannedDirs map[string]bool
+	expectedTempFile := ""
 	if !complete && state.Removal == nil && state.TempName != "" {
-		plannedDirs = make(map[string]bool)
 		for _, entry := range plan.Entries {
-			if entry.Kind == "dir" {
-				plannedDirs[entry.Rel] = true
+			if entry.Kind == "file" && !present[entry.Rel] {
+				expectedTempFile = path.Join(path.Dir(entry.Rel), state.TempName)
+				break
 			}
 		}
 	}
 	for _, got := range tree.Entries {
-		if !complete && state.Removal == nil && isStageTempEntry(got, plannedDirs, state.TempName, initGit) {
+		if !complete && state.Removal == nil && isStageTempEntry(got, expectedTempFile, state.TempName, initGit) {
 			continue
 		}
 		want, ok := expected[got.Rel]

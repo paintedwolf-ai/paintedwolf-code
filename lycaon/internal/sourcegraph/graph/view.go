@@ -18,10 +18,13 @@ const (
 
 var (
 	// ErrInventoryPartial may accompany a valid subset of files. Other errors abort the invocation.
-	ErrInventoryPartial = errors.New("incomplete file enumeration")
-	ErrRevoked          = errors.New("source view no longer available")
-	ErrLimit            = errors.New("source work budget reached")
-	ErrSyntax           = errors.New("invalid syntax projection")
+	ErrInventoryPartial     = errors.New("incomplete file enumeration")
+	ErrRevoked              = errors.New("source view no longer available")
+	ErrLimit                = errors.New("source work budget reached")
+	ErrSyntax               = errors.New("invalid syntax projection")
+	ErrNoHistory            = errors.New("no earlier state to compare with")
+	ErrHistoryOutsideFolder = errors.New("repository history lies outside the folder")
+	ErrHistoryWithheld      = errors.New("repository history withheld by read boundary")
 )
 
 // Identity is opaque except for the user-facing Label. RootID includes the
