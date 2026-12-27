@@ -281,7 +281,7 @@ func scopedRoots(roots []Root) bool {
 }
 
 func treeStoreEvictableLocked(store projectionStore) bool {
-	if store.core().building {
+	if store.core().retired || store.core().building {
 		return false
 	}
 	if index, ok := store.(*indexStore); ok {

@@ -578,11 +578,3 @@ func (c *TreeStores) drainDeclarations(ctx context.Context) error {
 func (c *TreeStores) clearDeclarationStores(ctx context.Context) {
 	c.declManager().Clear(ctx)
 }
-
-func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) error {
-	return c.declManager().ReleaseRoot(ctx, rootPath)
-}
-
-func (c *TreeStores) suspendProjectDeclarations(projectID string) {
-	c.declManager().SuspendProject(projectID)
-}

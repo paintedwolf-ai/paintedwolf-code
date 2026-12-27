@@ -341,7 +341,7 @@ func TestReleaseRootCancelsAndWaitsForInFlightWarm(t *testing.T) {
 	})
 	testutil.AwaitClosed(t, "background warm started", started)
 
-	testutil.FailErr(t, "ReleaseRoot", m.ReleaseRoot(t.Context(), root))
+	testutil.FailErr(t, "RetireBinding", m.RetireBinding("", root, true, false))
 	if !warmExited.Load() {
 		t.Fatal("ReleaseRoot returned while background warm goroutine was still running")
 	}

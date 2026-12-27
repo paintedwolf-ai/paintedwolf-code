@@ -115,25 +115,28 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 	_, _, releaseReader, err := store.acquireDB(ctx, "v2")
 	testutil.FailErr(t, "acquire foreground reader lease", err)
 
-	canceledCtx, cancel := context.WithCancel(ctx)
-	cancel()
 	retireDone := make(chan struct{})
 	go func() {
-		testutil.FailErr(t, "release root with canceled context", mgr.ReleaseRoot(canceledCtx, rootDir))
+		testutil.FailErr(t, "retire root binding", mgr.RetireBinding("", rootDir, true, false))
 		close(retireDone)
 	}()
 
 	testutil.WaitFor(t, "retirement waiting for active foreground reader", func() bool {
 		store.dbMu.Lock()
-		waiting := store.IsRetired() && store.isRetiring() && store.dbIdle != nil
+		idleWait := store.dbIdle != nil
 		store.dbMu.Unlock()
+		store.mu.Lock()
+		waiting := store.retired && store.retiring && idleWait
+		store.mu.Unlock()
 		return waiting
 	})
-	if _, fenceErr := mgr.Enumerate(ctx, "p1|r1", Query{
+	canceledCtx, cancelLookup := context.WithCancel(ctx)
+	cancelLookup()
+	if _, cancelErr := mgr.Enumerate(canceledCtx, "p1|r1", Query{
 		ProjectID: "p1", RootID: "r1", RootPath: rootDir, Extractor: extV2,
-	}); !errors.Is(fenceErr, pagedview.ErrExpired) {
+	}); !errors.Is(cancelErr, context.Canceled) {
 		releaseReader()
-		t.Fatalf("expected pagedview.ErrExpired for concurrent same-key lookup during retirement, got %v", fenceErr)
+		t.Fatalf("expected context.Canceled for canceled lookup during unfenced retirement, got %v", cancelErr)
 	}
 	if _, statErr := os.Stat(store.file); statErr != nil {
 		releaseReader()
@@ -182,19 +185,22 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 
 	suspendDone := make(chan struct{})
 	go func() {
-		mgr.SuspendProject("p1")
+		_ = mgr.RetireBinding("p1", "", false, false)
 		close(suspendDone)
 	}()
 	testutil.WaitFor(t, "suspend waiting on lease2", func() bool {
 		store2.dbMu.Lock()
-		waiting := store2.isRetiring() && store2.dbIdle != nil
+		idleWait := store2.dbIdle != nil
 		store2.dbMu.Unlock()
+		store2.mu.Lock()
+		waiting := store2.retiring && idleWait
+		store2.mu.Unlock()
 		return waiting
 	})
 
 	releaseDone := make(chan struct{})
 	go func() {
-		testutil.FailErr(t, "release root during suspend", mgr.ReleaseRoot(ctx, rootDir))
+		testutil.FailErr(t, "release root during suspend", mgr.RetireBinding("", rootDir, true, false))
 		close(releaseDone)
 	}()
 	testutil.WaitFor(t, "release escalated retireUnlink", func() bool {
@@ -720,7 +726,7 @@ func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
 	s2, err := mgr.StoreFor(t.Context(), "k-2", "p", "r-2", roots[2])
 	testutil.FailErr(t, "store 2", err)
 	s2File := s2.File()
-	testutil.FailErr(t, "release evicted root 2", mgr.ReleaseRoot(t.Context(), roots[2]))
+	testutil.FailErr(t, "release evicted root 2", mgr.RetireBinding("", roots[2], true, false))
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if _, statErr := os.Stat(s2File + suffix); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("expected %s to be unlinked after ReleaseRoot on evicted store, stat err=%v", s2File+suffix, statErr)
