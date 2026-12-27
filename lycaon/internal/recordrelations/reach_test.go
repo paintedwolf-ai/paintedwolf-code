@@ -355,21 +355,27 @@ func withheldRoleFixtures() []withheldRoleFixture {
 
 	return []withheldRoleFixture{
 		{
-			name:          "coordinator",
-			reach:         coordinator,
-			ownRow:        func(m recordrelations.Relation) recordrelations.ReadRow { return makeReachRow(m, "sess-coord", "", "", "root-vis", "assign-1", "sb-coord") },
+			name:  "coordinator",
+			reach: coordinator,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
+				return makeReachRow(m, "sess-coord", "", "", "root-vis", "assign-1", "sb-coord")
+			},
 			wholeWithheld: map[recordrelations.Name]bool{},
 		},
 		{
-			name:          "worker",
-			reach:         worker,
-			ownRow:        func(m recordrelations.Relation) recordrelations.ReadRow { return makeReachRow(m, "sess-w1", "w-1", "leg-1", "root-vis", "assign-1", "sb-w1") },
+			name:  "worker",
+			reach: worker,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
+				return makeReachRow(m, "sess-w1", "w-1", "leg-1", "root-vis", "assign-1", "sb-w1")
+			},
 			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true, recordrelations.ReviewSubjects: true},
 		},
 		{
-			name:   "worker_missing_id",
-			reach:  workerMissingID,
-			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow { return makeReachRow(m, "sess-w1", "w-1", "leg-1", "root-vis", "assign-1", "sb-w1") },
+			name:  "worker_missing_id",
+			reach: workerMissingID,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
+				return makeReachRow(m, "sess-w1", "w-1", "leg-1", "root-vis", "assign-1", "sb-w1")
+			},
 			wholeWithheld: map[recordrelations.Name]bool{
 				recordrelations.Workflows:      true,
 				recordrelations.Workers:        true,
@@ -379,21 +385,27 @@ func withheldRoleFixtures() []withheldRoleFixture {
 			},
 		},
 		{
-			name:          "reviewer",
-			reach:         reviewer,
-			ownRow:        func(m recordrelations.Relation) recordrelations.ReadRow { return makeReachRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev") },
+			name:  "reviewer",
+			reach: reviewer,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
+				return makeReachRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev")
+			},
 			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true},
 		},
 		{
-			name:          "reviewer_missing_active_run",
-			reach:         reviewerMissingRun,
-			ownRow:        func(m recordrelations.Relation) recordrelations.ReadRow { return makeReachRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev") },
+			name:  "reviewer_missing_active_run",
+			reach: reviewerMissingRun,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
+				return makeReachRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev")
+			},
 			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true, recordrelations.ReviewSubjects: true},
 		},
 		{
-			name:          "reviewer_missing_job_id",
-			reach:         reviewerMissingJob,
-			ownRow:        func(m recordrelations.Relation) recordrelations.ReadRow { return makeReachRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev") },
+			name:  "reviewer_missing_job_id",
+			reach: reviewerMissingJob,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
+				return makeReachRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev")
+			},
 			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true, recordrelations.ReviewSubjects: true},
 		},
 	}
