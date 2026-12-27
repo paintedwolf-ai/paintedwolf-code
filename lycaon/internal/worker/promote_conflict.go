@@ -237,7 +237,7 @@ func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment
 	if len(assessment.Conflicts) > 0 {
 		out.ConflictDigest = buildConflictDigest(assessment.Conflicts)
 	}
-	order, promoteAfter, blockedBy, _ := aggregateOverlayPromoteOrder(assessment.PathOrders)
+	order, promoteAfter, blockedBy := aggregateOverlayPromoteOrder(assessment.PathOrders)
 	if order != api.WorkerPromoteOrderIndependent || len(promoteAfter) > 0 || len(blockedBy) > 0 {
 		out.PromoteOrder = order
 		out.PromoteAfter = promoteAfter

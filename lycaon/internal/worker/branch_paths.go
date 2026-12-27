@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/workspacebaseline"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,23 +36,38 @@ func PromoteRootsForTask(task *api.WorkerTask, roots []projectroot.RootRef) Prom
 	}
 }
 
+// PromoteResult binds the chosen publication to its project locations.
+type PromoteResult struct {
+	PromoteRoots
+	*session.WorkerResult
+	task *api.WorkerTask
+}
+
+func OpenPromoteResult(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (*PromoteResult, error) {
+	result, err := session.OpenWorkerResult(ctx, task, roots, "")
+	if err != nil {
+		return nil, err
+	}
+	return &PromoteResult{PromoteRoots: PromoteRootsForTask(task, roots), WorkerResult: result, task: task}, nil
+}
+
 // ReadPairBytes loads exact primary and branch bytes for a qualified promote path.
-func (p PromoteRoots) ReadPairBytes(ctx context.Context, task *api.WorkerTask, qualifiedPath string) (primary, branch []byte, branchPresent bool, err error) {
+func (p *PromoteResult) ReadPairBytes(ctx context.Context, qualifiedPath string) (primary, branch []byte, branchPresent bool, err error) {
 	qualifiedPath = filepath.ToSlash(qualifiedPath)
 	if qualifiedPath == "" {
 		return nil, nil, false, nil
 	}
-	id, err := p.locateIdentity(task, qualifiedPath)
+	id, err := p.locateIdentity(p.task, qualifiedPath)
 	if err != nil {
 		return nil, nil, false, err
 	}
-	return p.ReadPairBytesAt(ctx, task, id.RootID, id.ScopeRel)
+	return p.ReadPairBytesAt(ctx, id.RootID, id.ScopeRel)
 }
 
 // ReadPairBytesAt loads exact primary and branch bytes for a structured root
 // identity without re-resolving display strings.
-func (p PromoteRoots) ReadPairBytesAt(ctx context.Context, task *api.WorkerTask, rootID, scopeRel string) (primary, branch []byte, branchPresent bool, err error) {
-	id, err := p.identityAt(task, rootID, scopeRel)
+func (p *PromoteResult) ReadPairBytesAt(ctx context.Context, rootID, scopeRel string) (primary, branch []byte, branchPresent bool, err error) {
+	id, err := p.identityAt(p.task, rootID, scopeRel)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -60,43 +75,19 @@ func (p PromoteRoots) ReadPairBytesAt(ctx context.Context, task *api.WorkerTask,
 	if err != nil && !os.IsNotExist(err) {
 		return nil, nil, false, err
 	}
-	branchData, present, err := p.resultBytes(ctx, task, id)
+	branchData, present, err := p.resultBytes(ctx, id)
 	return primaryData, branchData, present, err
 }
 
-// A capture records changes only. A missing entry is not a deletion.
-func (p PromoteRoots) resultBytes(ctx context.Context, task *api.WorkerTask, id promoteIdentity) ([]byte, bool, error) {
-	if task.WorkspaceOverlayPath == "" {
-		data, err := readPromoteFile(id.Branch)
-		if os.IsNotExist(err) {
-			return nil, false, nil
-		}
-		return data, err == nil, err
+func (p *PromoteResult) resultBytes(ctx context.Context, id promoteIdentity) ([]byte, bool, error) {
+	if !p.Live() {
+		return p.PublishedBytes(ctx, id.RootID, id.ScopeRel)
 	}
-	blobs := workspacebaseline.ContentStore(task.WorkspaceOverlayPath)
-	overlay, err := workspacebaseline.Open(ctx, task.WorkspaceOverlayPath, blobs)
-	if err != nil {
-		return nil, false, err
-	}
-	defer func() { _ = overlay.Close() }()
-	file, found, err := overlay.LookupIdentity(ctx, p.Roots, id.RootID, id.ScopeRel)
-	if err != nil {
-		return nil, false, err
-	}
-	if !found {
-		return nil, false, fmt.Errorf("path %q absent from worker capture", id.ScopeRel)
-	}
-	if file.Deleted {
+	data, err := readPromoteFile(id.Branch)
+	if os.IsNotExist(err) {
 		return nil, false, nil
 	}
-	if file.Opaque || file.SHA256 == "" {
-		return nil, false, fmt.Errorf("no captured regular file for %q", id.ScopeRel)
-	}
-	var body bytes.Buffer
-	if err := blobs.CopySHA(ctx, file.SHA256, &body); err != nil {
-		return nil, false, err
-	}
-	return body.Bytes(), true, nil
+	return data, err == nil, err
 }
 
 // promoteIdentity is the structured location of one promote path: the root it

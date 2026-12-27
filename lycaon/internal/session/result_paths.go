@@ -18,12 +18,12 @@ func ResultPaths(ctx context.Context, task *api.WorkerTask, round workerrecords.
 	if task.ID != round.JobID || task.WorkspaceRoot == "" || round.SettledAt == "" {
 		return nil, errors.New("worker result has no settled branch")
 	}
-	if task.WorkspaceOverlayPath != "" {
-		return capturedResultPaths(ctx, task)
-	}
 	selected, err := selectPublication(task, round, true)
 	if err != nil {
 		return nil, err
+	}
+	if selected.capture {
+		return capturedResultPaths(ctx, task)
 	}
 	if selected.id == "" {
 		release, err := workspace.AcquireBranchUse(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot)
@@ -39,7 +39,7 @@ func ResultPaths(ctx context.Context, task *api.WorkerTask, round workerrecords.
 			BaselinePath: task.WorkspaceBaselinePath, BranchRoot: task.WorkspaceRoot, Roots: roots,
 		})
 	}
-	_, manifest, err := selected.meta.OpenPublication(task.WorkspaceStateRoot, selected.id)
+	_, manifest, _, err := selected.open(task, "")
 	if err != nil {
 		return nil, err
 	}
