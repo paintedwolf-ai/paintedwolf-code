@@ -275,9 +275,21 @@ func TestReadTaskCarriesRunningPreparationForOwnFolderJobs(t *testing.T) {
 	if !ok || task == nil || task.WorkspaceKind != api.WorkerWorkspaceKindOwnFolder {
 		t.Fatalf("initial ReadTask = (%+v, %v), want own_folder", task, ok)
 	}
-	prepCtx, stop := q.Branches.withWorkspacePreparation(t.Context(), task)
+	baseCtx := t.Context()
+	prepCtx, stop := q.Branches.withWorkspacePreparation(baseCtx, task)
 	defer stop()
-	workspace.ReportPreparation(prepCtx, workspace.PreparationProgress{Strategy: "copy", Stage: "copying", Files: 3, Bytes: 120})
+	if prepCtx == baseCtx {
+		t.Fatal("withWorkspacePreparation did not attach reporter for isolated read-only job")
+	}
+	projectTask := &api.WorkerTask{ID: "j-proj", WorkspaceKind: api.WorkerWorkspaceKindProject}
+	projCtx, stopProj := q.Branches.withWorkspacePreparation(baseCtx, projectTask)
+	defer stopProj()
+	if projCtx != baseCtx {
+		t.Fatal("withWorkspacePreparation attached reporter for project-reading job")
+	}
+	q.Branches.mu.Lock()
+	q.Branches.preparations[id] = &api.WorkspacePreparation{Strategy: api.WorkspaceProvisionStrategyCopy, Stage: "copying", Files: 3, Bytes: 120}
+	q.Branches.mu.Unlock()
 
 	live, ok, err := q.reads.ReadTask(t.Context(), id)
 	testutil.FailErr(t, "ReadTask during preparation", err)

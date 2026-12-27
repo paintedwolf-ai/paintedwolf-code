@@ -2,6 +2,7 @@ package sessionadmin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -235,8 +236,10 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 		_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 			VALUES (?, ?, 's1', ?, 'reviewer', 'running', 'p', 'b', ?)`, jobID, proj.ID, childID, now)
 		testutil.FailErr(t, "insert reviewer job", err)
+		rawSubject, err := json.Marshal(subject)
+		testutil.FailErr(t, "marshal review subject", err)
 		_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "r-" + jobID}, w.WorkerID, workerrecords.RoundSpec{
-			JobID: jobID, ExecutionTarget: "local", ReviewSubject: subject,
+			JobID: jobID, ExecutionTarget: "local", ReviewSubject: rawSubject,
 		})
 		testutil.FailErr(t, "admit reviewer round", err)
 	}
