@@ -419,3 +419,46 @@ func TestShownFilesFollowNotifiesSubtreeOnAncestorNoticeAndSkipsUnrelated(t *tes
 	}
 	sf.set.Keep()
 }
+
+func TestAncestorDirsOutsideInOrder(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "proj")
+	cases := []struct {
+		name     string
+		filePath string
+		want     []string
+	}{
+		{
+			name:     "direct child of root",
+			filePath: filepath.Join(root, "notes.txt"),
+			want:     []string{root},
+		},
+		{
+			name:     "nested file lists root before deeper folders",
+			filePath: filepath.Join(root, "a", "b", "c", "deep.txt"),
+			want: []string{
+				root,
+				filepath.Join(root, "a"),
+				filepath.Join(root, "a", "b"),
+				filepath.Join(root, "a", "b", "c"),
+			},
+		},
+		{
+			name:     "path outside root falls back to direct parent",
+			filePath: filepath.Join(filepath.Dir(root), "other", "x.txt"),
+			want:     []string{filepath.Join(filepath.Dir(root), "other")},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ancestorDirs(root, tc.filePath)
+			if len(got) != len(tc.want) {
+				t.Fatalf("ancestorDirs(%q, %q) = %v, want %v", root, tc.filePath, got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("ancestorDirs(%q, %q)[%d] = %q, want %q (full=%v)", root, tc.filePath, i, got[i], tc.want[i], got)
+				}
+			}
+		})
+	}
+}
