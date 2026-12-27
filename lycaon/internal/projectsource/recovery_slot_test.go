@@ -147,3 +147,25 @@ func TestRecoverySlotsReconstructInterruptedMoveForUndo(t *testing.T) {
 	undoHistoryHead(t, s, p, "interrupted")
 	assertSourceHistoryFile(t, root, "interrupted", "interrupted")
 }
+
+func TestRecoveryFromEarlierDatabaseLeavesLaterMovesInPlace(t *testing.T) {
+	s, p, _, _ := sourceMutationFixture(t)
+	old := seedRecoverySlot(t, s, p, "old", SourceMutationCommitted, true)
+	backup := filepath.Join(t.TempDir(), "backup.db")
+	_, err := s.History.db.ExecContext(t.Context(), "VACUUM INTO ?", backup)
+	testutil.FailErr(t, "save earlier database", err)
+	later := seedRecoverySlot(t, s, p, "later", SourceMutationCommitted, true)
+	restored, err := db.Open(backup)
+	testutil.FailErr(t, "open earlier database", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close earlier store", restored.Close()) })
+	service := NewSourceMutationService(restored, nil)
+	t.Cleanup(func() { testutil.FailErr(t, "close restored service", service.Close()) })
+	testutil.FailErr(t, "clear earlier slots", reclaimMovedAsideRecovery(t.Context(), service))
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("earlier slot not cleared: %v", err)
+	}
+	data, err := os.ReadFile(later)
+	if err != nil || string(data) != "later" {
+		t.Errorf("later move lost: %q %v", data, err)
+	}
+}
