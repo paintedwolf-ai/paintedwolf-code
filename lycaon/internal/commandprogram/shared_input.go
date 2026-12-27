@@ -30,6 +30,7 @@ type sharedInput struct {
 	osRead   *os.File
 	scopeCtx context.Context
 	cancel   context.CancelFunc
+	copyErr  error
 	closed   bool
 }
 
@@ -56,7 +57,16 @@ func (s *sharedInput) read(ctx context.Context, p []byte, wait *ExecutionWait) (
 	src := s.src
 	s.mu.Unlock()
 	if osRead != nil {
-		return readOSFileContext(ctx, scopeCtx, osRead, p)
+		n, err := readOSFileContext(ctx, scopeCtx, osRead, p)
+		if errors.Is(err, io.EOF) {
+			s.mu.Lock()
+			copyErr := s.copyErr
+			s.mu.Unlock()
+			if copyErr != nil {
+				return n, copyErr
+			}
+		}
+		return n, err
 	}
 	if closed {
 		return 0, io.EOF
@@ -76,7 +86,7 @@ func (s *sharedInput) InputReady() bool {
 	src := s.src
 	s.mu.Unlock()
 	if osRead != nil {
-		return false
+		return osFileReady(osRead)
 	}
 	return inputReady(src)
 }
@@ -135,16 +145,30 @@ func (s *sharedInput) MaterializeOSFile() (*os.File, error) {
 	s.cancel = cancel
 	src := s.src
 	go func() {
-		defer func() { _ = w.Close() }()
+		var sourceErr error
+		defer func() {
+			if sourceErr != nil {
+				s.mu.Lock()
+				if !s.closed {
+					s.copyErr = sourceErr
+				}
+				s.mu.Unlock()
+			}
+			_ = w.Close()
+		}()
 		var buf [32 << 10]byte
 		for {
 			n, rerr := readContext(copyCtx, src, buf[:])
 			if n > 0 {
 				if _, werr := writeAll(w, buf[:n]); werr != nil {
+					// Early consumer closure (EPIPE) is not a source error.
 					return
 				}
 			}
 			if rerr != nil {
+				if !errors.Is(rerr, io.EOF) && copyCtx.Err() == nil {
+					sourceErr = rerr
+				}
 				return
 			}
 		}

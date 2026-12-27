@@ -52,6 +52,40 @@ func readOSFileContext(ctx, scopeCtx context.Context, f *os.File, b []byte) (int
 	return n, readErr
 }
 
+// fdReadable reports whether fd has bytes ready or has reached EOF/hangup
+// without consuming any bytes. Both InputReady and pollAndReadFD use it.
+func fdReadable(fd int32) (bool, error) {
+	for {
+		ready := []unix.PollFd{{Fd: fd, Events: unix.POLLIN}}
+		count, err := unix.Poll(ready, 0)
+		if err != nil {
+			if errors.Is(err, syscall.EINTR) {
+				continue
+			}
+			return false, err
+		}
+		return count > 0, nil
+	}
+}
+
+func osFileReady(f *os.File) bool {
+	raw, err := f.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var ready bool
+	if ctrlErr := raw.Control(func(fd uintptr) {
+		pfd, perr := pollFD(fd)
+		if perr != nil {
+			return
+		}
+		ready, _ = fdReadable(pfd)
+	}); ctrlErr != nil {
+		return false
+	}
+	return ready
+}
+
 func pollAndReadFD(ctx, scopeCtx context.Context, fd int32, b []byte) (int, error) {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -62,15 +96,11 @@ func pollAndReadFD(ctx, scopeCtx context.Context, fd int32, b []byte) (int, erro
 		}
 		// Fast path: if bytes or EOF are already buffered, read immediately
 		// without allocating a wakeup pipe.
-		ready := []unix.PollFd{{Fd: fd, Events: unix.POLLIN}}
-		count, err := unix.Poll(ready, 0)
+		ready, err := fdReadable(fd)
 		if err != nil {
-			if errors.Is(err, syscall.EINTR) {
-				continue
-			}
 			return 0, err
 		}
-		if count == 0 {
+		if !ready {
 			if err := waitFDReadable(ctx, scopeCtx, fd); err != nil {
 				return 0, err
 			}
