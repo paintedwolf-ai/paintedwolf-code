@@ -172,13 +172,15 @@ func settle(ctx context.Context, out cp.StagedOutput, w wrapped) error {
 }
 `
 	const file = "internal/tools/output.go"
+	const stagedPath = "lycaon/internal/commandprogram/output.go"
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "command-abandon-errors-are-retained")
 	for _, statement := range []string{"", "out.Abandon(ctx)", "_ = w.Abandon(ctx, nil)", "defer out.Abandon(ctx)", "go w.Abandon(ctx, nil)", "var _ = out.Abandon(ctx)"} {
 		t.Run("discard "+statement, func(t *testing.T) {
+			t.Parallel()
 			body := source + "func drop(ctx context.Context, out cp.StagedOutput, w wrapped) { " + statement + " }"
 			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
-				"lycaon/" + file:                           body,
-				"lycaon/internal/commandprogram/output.go": staged,
+				"lycaon/" + file: body,
+				stagedPath:       staged,
 			}), rule)
 			if statement == "" {
 				invariantstest.Expect(t, result, invariantstest.Passes, 0)
@@ -212,6 +214,7 @@ func normal() { recoverySlot().remove(); _ = unrelated{} }
 		{"project-source-removal-requires-reviewed-entry", "func bypass() { fs.TreeRemoval{}.Remove(\"slot\") }"},
 	} {
 		t.Run(tc.bypass, func(t *testing.T) {
+			t.Parallel()
 			rule := invariantstest.Rule(t, forbiddencalls.Family, tc.rule)
 			files := map[string]string{
 				"lycaon/" + file: source,

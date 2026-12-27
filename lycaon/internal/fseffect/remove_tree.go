@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path"
@@ -64,7 +63,7 @@ func treeWalkError(err error) error {
 		}
 		return errors.Join(failures...)
 	}
-	return fmt.Errorf("missing entry during tree removal: %v", err)
+	return errors.New("missing entry during tree removal: " + err.Error())
 }
 
 // keep collects err when removal continues past it and returns it otherwise.

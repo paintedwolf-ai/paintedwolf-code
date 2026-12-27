@@ -269,7 +269,7 @@ func TestUnsettledRestoreKeepsMove(t *testing.T) {
 				s, p, reclaim := movedQuotaFixture(t, memory)
 				id, slot := moveQuotaFile(t, s, p, "item")
 				const undo = "unfinished"
-				stop := errors.New("stop after restore")
+				stop := new("stop after restore")
 				s.Effects.relocate = func(from, to fseffect.Location, expected string) error {
 					testutil.FailErr(t, "perform restore", fseffect.RelocateGuarded(from, to, expected))
 					panic(stop)

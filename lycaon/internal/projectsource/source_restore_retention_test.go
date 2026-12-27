@@ -127,7 +127,7 @@ func TestFailedRestoreReturnsMoveToQuota(t *testing.T) {
 
 func interruptRestore(t *testing.T, s *SourceMutationService, p *Project, op string, req SourceHistoryMutationRequest) {
 	t.Helper()
-	stop := errors.New("stop before relocation")
+	stop := new("stop before relocation")
 	s.Effects.relocate = func(from, to fseffect.Location, expected string) error { panic(stop) }
 	func() {
 		defer func() {

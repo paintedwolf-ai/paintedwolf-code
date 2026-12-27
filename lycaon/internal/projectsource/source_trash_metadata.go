@@ -47,11 +47,16 @@ func persistMutationTrashState(ctx context.Context, database db.Handle, slot *re
 	if trash.Reclaimed {
 		// The project predicate can use the index. CASE also guards the
 		// JSON reads from damaged plans outside this project.
-		for _, column := range []string{"undo_plan_json", "redo_plan_json"} {
-			query := `UPDATE source_history_entries SET ` + column + `=json_set(` + column + `,'$.native_trash',json(?))
+		for _, query := range []string{
+			`UPDATE source_history_entries SET undo_plan_json=json_set(undo_plan_json,'$.native_trash',json(?))
  WHERE project_id=? AND CASE WHEN project_id=? THEN
- json_extract(` + column + `,'$.native_trash.receipt.path')=? AND
- json_extract(` + column + `,'$.native_trash.receipt.identity')=? ELSE 0 END`
+ json_extract(undo_plan_json,'$.native_trash.receipt.path')=? AND
+ json_extract(undo_plan_json,'$.native_trash.receipt.identity')=? ELSE 0 END`,
+			`UPDATE source_history_entries SET redo_plan_json=json_set(redo_plan_json,'$.native_trash',json(?))
+ WHERE project_id=? AND CASE WHEN project_id=? THEN
+ json_extract(redo_plan_json,'$.native_trash.receipt.path')=? AND
+ json_extract(redo_plan_json,'$.native_trash.receipt.identity')=? ELSE 0 END`,
+		} {
 			if _, err := tx.ExecContext(dbCtx, query, string(trashJSON), slot.projectID, slot.projectID, trash.Receipt.Path, trash.Receipt.Identity); err != nil {
 				return err
 			}
