@@ -15,13 +15,28 @@ import (
 )
 
 func TestCommandWithAnUnrecordedResult(t *testing.T) {
-	for _, tc := range []struct{ name, body, operation string }{
-		{"simple", "cat input > out", "read"},
-		{"group", "{ cat input; } > out", "read"},
-		{"subshell", "(cat input) > out", toolcontract.ProgramConstructOperation("( )")},
-		{"loop", "for x in a b; do cat input > out; done", "read"},
-		{"pipeline", "cat input | head > out", "read"},
-		{"batch", "echo input | xargs cat > out", "read"},
+	pipeline := toolcontract.ProgramConstructOperation(toolcontract.ConstructPipeline)
+	subshell := toolcontract.ProgramConstructOperation("( )")
+	for _, tc := range []struct {
+		name, body, operation string
+		redirect              string
+		written               bool
+	}{
+		{"simple", "cat input > out", "read", "", false},
+		{"group_first", "{ cat input; head input; } > out", "read", "", false},
+		{"group_last", "{ cat input; head input; } > out", "head", "", false},
+		{"subshell_inner", "(cat input) > out", "read", "", false},
+		{"subshell", "(cat input) > out", subshell, "", false},
+		{"loop", "for x in a b; do cat input; done > out", "read", "", false},
+		{"first_stage", "cat input | head > out", "read", "", false},
+		{"last_stage", "cat input | head > out", "head", "", false},
+		{"pipeline", "cat input | head > out", pipeline, "", false},
+		{"batch_child", "echo input | xargs cat > out", "read", "", false},
+		{"batch", "echo input | xargs cat > out", "xargs", "", false},
+		{"batch_pipeline", "echo input | xargs cat > out", pipeline, "", false},
+		{"written", "cat input > out", "write", "written", true},
+		{"withheld", "false > out", "write", "withheld", false},
+		{"inner_write", "(cat input > out; cat out)", subshell, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := toolfixture.NewProgramFixture(t)
@@ -31,7 +46,7 @@ func TestCommandWithAnUnrecordedResult(t *testing.T) {
 			contractcheck.FailErr(t, "prepare source", os.WriteFile(in, []byte("replacement\n"), 0o600))
 			contractcheck.FailErr(t, "prepare destination", os.WriteFile(dest, []byte("original\n"), 0o600))
 			_, err := db.ExecContext(ctx, `CREATE TRIGGER fail_child_receipt BEFORE UPDATE OF state ON invocation_program_executions
-				WHEN NEW.state='completed' AND NEW.operation_id='`+tc.operation+`'
+				WHEN NEW.state IN ('completed','failed') AND NEW.operation_id='`+tc.operation+`'
 				BEGIN SELECT RAISE(ABORT, 'cannot settle child'); END`)
 			contractcheck.FailErr(t, "interrupt settlement", err)
 			call := gitProgramContext(root)
@@ -45,15 +60,25 @@ func TestCommandWithAnUnrecordedResult(t *testing.T) {
 				t.Fatalf("missing unsettled %s: %v, states %s, program %s, err %v", tc.operation, err, states, out.State, runErr)
 			}
 			reject := toolrejection.AsToolReject(runErr)
-			if reject == nil || reject.Code != policycode.ToolOwnerFailed || reject.BeforeEffect || reject.Data["command_exit_recorded"] != true || reject.Data["command_exit_status"] != 0 {
-				t.Errorf("missing command status on recording failure: %+v", reject)
+			if reject == nil || reject.Code != policycode.ToolOwnerFailed || reject.BeforeEffect {
+				t.Errorf("recording failure lost: %+v", reject)
+			} else if tc.redirect != "" {
+				if reject.Data["command_redirect_outcome"] != tc.redirect {
+					t.Errorf("wrong destination outcome: %+v", reject.Data)
+				}
+			} else if reject.Data["command_exit_recorded"] != true || reject.Data["command_exit_status"] != 0 {
+				t.Errorf("missing command status on recording failure: %+v", reject.Data)
+			}
+			want := "original\n"
+			if tc.written {
+				want = "replacement\n"
 			}
 			check := func() {
 				t.Helper()
 				content, err := os.ReadFile(dest)
 				contractcheck.FailErr(t, "read destination", err)
 				_, statErr := os.Stat(later)
-				if string(content) != "original\n" || !errors.Is(statErr, os.ErrNotExist) || runErr == nil {
+				if string(content) != want || !errors.Is(statErr, os.ErrNotExist) || runErr == nil {
 					t.Errorf("after failing to record %s: out=%q, later=%v, program error=%v", tc.operation, content, statErr, runErr)
 				}
 			}
