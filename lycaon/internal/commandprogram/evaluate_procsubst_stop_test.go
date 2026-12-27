@@ -249,7 +249,7 @@ func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 				<-holding
 				<-outerClosed
 				if _, err := io.WriteString(streams.Output, "more\n"); err != nil {
-					return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, testExecutorClosure{err: err}
+					return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, testExecutorClosure{err: err}
 				}
 				return completedOutcome(0), nil
 			},
@@ -359,7 +359,7 @@ func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 				<-holding
 				<-readerDone
 				if _, err := io.WriteString(streams.Output, "more\n"); err != nil {
-					return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, testExecutorClosure{err: err}
+					return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, testExecutorClosure{err: err}
 				}
 				return completedOutcome(0), nil
 			},
