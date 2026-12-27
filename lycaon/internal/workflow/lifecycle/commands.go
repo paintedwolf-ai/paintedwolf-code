@@ -168,19 +168,7 @@ func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expecte
 		return run, nil
 	}
 	wasCatalog := !runstate.IsAmbientRun(target)
-	posture := m.BaselinePosture(ctx, target, api.SessionPostureSpec)
-	teardowns, err := m.Cleanup.ForSession(ctx, sessionID, reason)
-	if err != nil {
-		return nil, err
-	}
-	runs, err := m.Trees.CancelActiveTree(ctx, target, reason, posture, teardowns)
-	if err != nil {
-		return nil, err
-	}
-	for i := range runs {
-		m.AfterCanceled(ctx, &runs[i], reason)
-	}
-	target, err = m.Runs.Get(ctx, target.ID)
+	target, err = m.cancelTree(ctx, target, reason)
 	if err != nil {
 		return nil, err
 	}
@@ -317,18 +305,49 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 	return run, nil
 }
 
-// Cancel terminates a run and scopes worker/delegation teardown.
-func (m *Commands) Cancel(ctx context.Context, runID, reason string) (*api.WorkflowRun, error) {
-	run, err := m.CancelRun(ctx, runID, 0, reason, true)
+// cancelTree terminates target together with any active child runs under it
+// and runs post-cancellation cleanup for every canceled run.
+func (m *Commands) cancelTree(ctx context.Context, target *api.WorkflowRun, reason string) (*api.WorkflowRun, error) {
+	posture := m.BaselinePosture(ctx, target, api.SessionPostureSpec)
+	teardowns, err := m.Cleanup.ForSession(ctx, target.SessionID, reason)
 	if err != nil {
 		return nil, err
 	}
-	if run.ParentRunID != nil && strings.TrimSpace(*run.ParentRunID) != "" && m.Settlement != nil {
-		if _, err := m.Settlement.ReconcileRun(ctx, strings.TrimSpace(*run.ParentRunID)); err != nil {
-			return run, err
-		}
+	runs, err := m.Trees.CancelActiveTree(ctx, target, reason, posture, teardowns)
+	if err != nil {
+		return nil, err
 	}
-	return run, nil
+	for i := range runs {
+		m.AfterCanceled(ctx, &runs[i], reason)
+	}
+	return m.Runs.Get(ctx, target.ID)
+}
+
+// Cancel terminates a run and scopes worker/delegation teardown.
+func (m *Commands) Cancel(ctx context.Context, runID, reason string) (*api.WorkflowRun, error) {
+	target, err := m.Runs.Get(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if err := runstate.VerifyExpectedRevision(ctx, target); err != nil {
+		return nil, err
+	}
+	if target.Status.IsTerminal() {
+		return target, nil
+	}
+	if target.ParentRunID != nil && strings.TrimSpace(*target.ParentRunID) != "" {
+		run, err := m.CancelRun(ctx, target.ID, 0, reason, true)
+		if err != nil {
+			return nil, err
+		}
+		if m.Settlement != nil {
+			if _, err := m.Settlement.ReconcileRun(ctx, strings.TrimSpace(*run.ParentRunID)); err != nil {
+				return run, err
+			}
+		}
+		return run, nil
+	}
+	return m.cancelTree(ctx, target, reason)
 }
 
 // Fail settles a host-held run after its topology machinery cannot continue.
