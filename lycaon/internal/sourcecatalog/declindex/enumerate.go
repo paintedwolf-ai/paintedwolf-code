@@ -174,9 +174,9 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	if seq, snapshotID, owed, ok := store.matchesCoverage(proof, meta, req); ok {
 		return m.enumerateCovered(ctx, db, store, req, extractor, parserVersion, cleanIdx, proof, meta, seq, snapshotID, owed, subtree, drafts, draftPaths)
 	}
-	// Without a clean catalog only a tree walk can list the files, and a
-	// warm-only caller asked for what the store already proves.
-	if req.WarmOnly && !catalogClean {
+	// A warm-only caller asks only for what the store already proves; do not
+	// run catalog discovery or stat files when coverage does not match.
+	if req.WarmOnly {
 		reason := ReasonUnproven
 		if proof.valid() {
 			reason = ReasonUncovered
@@ -276,7 +276,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		}, err
 	}
 
-	if proof.valid() && !req.WarmOnly && !priorDiscoveryIncomplete &&
+	if proof.valid() && !priorDiscoveryIncomplete &&
 		!slices.Contains(incompleteReasons, ReasonAuthorityRevoked) &&
 		subtree == "." && len(drafts) == 0 && !m.isRootFenced(req.ProjectID, store.rootPath) {
 		complete := !skippedByAdmits
@@ -341,7 +341,7 @@ func (m *Manager) reconcileStore(
 	scanGen := store.nextGeneration()
 
 	tombstones := computeTombstones(existing, broadSet, unsettled, subtree, resolvedSubtree, restrictedCaller, req, m.pathAllowed)
-	if len(tombstones) > 0 && !req.WarmOnly {
+	if len(tombstones) > 0 {
 		if store.IsRetired() || m.isRootFenced(req.ProjectID, store.rootPath) {
 			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, pagedview.ErrExpired
 		}
@@ -363,12 +363,7 @@ func (m *Manager) reconcileStore(
 
 	filesScanned := 0
 	var prePublishErrors []DeclarationFileError
-	if req.WarmOnly {
-		if len(stale) > 0 || len(tombstones) > 0 {
-			discoveryIncomplete = true
-			incompleteReasons = appendUniqueReason(incompleteReasons, ReasonUncovered)
-		}
-	} else if len(stale) > 0 {
+	if len(stale) > 0 {
 		scanned, rev, pubErrs, pubReasons, scanErr := scanBatches(
 			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, dirty.seq, len(existing) == 0,
 			req.Boundary.Path, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.BackgroundWarm,
