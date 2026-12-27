@@ -237,7 +237,7 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.Costs = deps.readCosts
 		target.CostPricing = deps.readCostPricing
 	}
-	if deps.WorkflowResolver != nil || deps.WorkflowDrafts != nil || deps.WorkflowTemplates != nil {
+	if deps.WorkflowResolver != nil || deps.WorkflowDrafts != nil || deps.WorkflowTemplates != nil || deps.IsWorker {
 		target.Workflows = deps.readWorkflows
 	}
 	if deps.WorkflowRuns != nil {

@@ -99,7 +99,7 @@ func TestSourceFilesReportsWhatItCouldNotRead(t *testing.T) {
 	testutil.FailErr(t, "worker branch", err)
 	testutil.FailErr(t, "worker create", store.Record(t.Context(), sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "w.go", EntryKind: sourceledger.EntryKindFile},
-		ProjectID:      "p1", Branch: workerBranch, Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent, SessionID: "s1", Turn: 1,
+		ProjectID:      "p1", BranchID: workerBranch, Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent, SessionID: "s1", Turn: 1,
 		After: []byte("package w\n"), TS: time.Date(2026, 12, 22, 1, 5, 0, 0, time.UTC),
 	}))
 

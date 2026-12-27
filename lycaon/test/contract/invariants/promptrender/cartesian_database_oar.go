@@ -166,7 +166,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 }
 
 // listScansQuery is the read an unknown scan id recovers with.
-const listScansQuery = "SELECT scan_id, scanner, state FROM scan_runs ORDER BY started_at DESC LIMIT 20"
+const listScansQuery = "SELECT scan_id, scanner, state FROM scan_runs ORDER BY created_at DESC LIMIT 20"
 
 type databaseStopCase struct {
 	kind              shell.ErrorKind

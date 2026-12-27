@@ -644,6 +644,7 @@ func TestPrunedScanPreservesDetailPrunedAtInListSingleAndTotals(t *testing.T) {
 		RootIncarnation: "inc-1",
 		CanonicalPath:   "/repo/prune",
 		Audience:        "coordinator",
+		Readable:        func(string) bool { return true },
 	}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scope, "sess-prune")
@@ -757,6 +758,7 @@ func TestScanRunsStartedAtIsNullUntilStarted(t *testing.T) {
 		RootIncarnation: "inc-1",
 		CanonicalPath:   "/repo/started",
 		Audience:        "coordinator",
+		Readable:        func(string) bool { return true },
 	}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scope, "sess-started")
