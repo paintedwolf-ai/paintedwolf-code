@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // exactReadRelative validates representation without collapsing components.
@@ -22,7 +24,7 @@ func exactReadRelative(rel string) (string, error) {
 // OpenReadChild opens one name under a held directory without following a link.
 // A rename may change which version is opened, so inspect only the returned file.
 func OpenReadChild(parent *os.Root, name string) (*os.File, error) {
-	if name == "." || !filepath.IsLocal(name) || filepath.Base(name) != name {
+	if !fspath.DirectChild(name) {
 		return nil, ErrInvalidPath
 	}
 	dir, err := parent.Open(".")

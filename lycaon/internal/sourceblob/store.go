@@ -214,7 +214,7 @@ func (s *Store) PutFile(ctx context.Context, abs string) (Capture, error) {
 
 // PutChild captures only the named regular entry of a held directory.
 func (s *Store) PutChild(ctx context.Context, parent *os.Root, name string) (Capture, error) {
-	if filepath.Base(name) != name || !filepath.IsLocal(name) || name == "." {
+	if !fspath.DirectChild(name) {
 		return Capture{}, os.ErrInvalid
 	}
 	return s.putFile(ctx, name, parent.Lstat, func(leaf string) (*os.File, error) { return fseffect.OpenReadChild(parent, leaf) }, nil)

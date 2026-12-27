@@ -4,10 +4,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/workerplacement"
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // A file or link replacing a folder takes the old descendants out of the
@@ -18,73 +17,16 @@ type branchEntry struct {
 	info   os.FileInfo
 }
 
-// A manifest visits names in order. Keep only their common parent
-// chain, releasing a directory as soon as the walk leaves it.
 type branchTree struct {
-	branch     string
-	chain      []*os.Root
-	components []string
+	branch  string
+	parents fspath.ParentChain
 }
 
 func (t *branchTree) close() {
-	for _, dir := range t.chain {
-		_ = dir.Close()
+	t.parents.Close()
+	if t.parents.Root != nil {
+		_ = t.parents.Root.Close()
 	}
-	t.chain = nil
-	t.components = nil
-}
-
-func (t *branchTree) parent(rel string, create bool) (*os.Root, error) {
-	if rel == "." || !filepath.IsLocal(rel) || filepath.Clean(rel) != rel {
-		return nil, os.ErrInvalid
-	}
-	if len(t.chain) == 0 {
-		root, err := os.OpenRoot(t.branch)
-		if err != nil {
-			return nil, err
-		}
-		t.chain = append(t.chain, root)
-	}
-	var parts []string
-	if dir := filepath.Dir(rel); dir != "." {
-		parts = strings.Split(dir, string(filepath.Separator))
-	}
-	shared := 0
-	for shared < len(parts) && shared < len(t.components) && parts[shared] == t.components[shared] {
-		shared++
-	}
-	for _, dir := range t.chain[shared+1:] {
-		_ = dir.Close()
-	}
-	t.chain = t.chain[:shared+1]
-	t.components = t.components[:shared]
-	dir := t.chain[shared]
-	for _, part := range parts[shared:] {
-		info, err := dir.Lstat(part)
-		if errors.Is(err, os.ErrNotExist) {
-			if !create {
-				return nil, nil
-			}
-			if err := dir.Mkdir(part, 0750); err != nil {
-				return nil, err
-			}
-		} else if err != nil {
-			return nil, err
-		} else if !info.IsDir() {
-			if create {
-				return nil, os.ErrInvalid
-			}
-			return nil, nil
-		}
-		child, err := workerplacement.OpenDirectory(dir, part)
-		if err != nil {
-			return nil, err
-		}
-		t.chain = append(t.chain, child)
-		t.components = append(t.components, part)
-		dir = child
-	}
-	return dir, nil
 }
 
 func (t *branchTree) lookup(abs string) (branchEntry, error) {
@@ -92,7 +34,13 @@ func (t *branchTree) lookup(abs string) (branchEntry, error) {
 	if err != nil {
 		return branchEntry{}, err
 	}
-	parent, err := t.parent(rel, false)
+	if t.parents.Root == nil {
+		t.parents.Root, err = os.OpenRoot(t.branch)
+		if err != nil {
+			return branchEntry{}, err
+		}
+	}
+	parent, err := t.parents.Parent(rel, false)
 	if err != nil || parent == nil {
 		return branchEntry{}, err
 	}

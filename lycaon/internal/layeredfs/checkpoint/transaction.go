@@ -77,8 +77,6 @@ type Transaction struct {
 	keepOriginals bool
 	closed        bool
 
-	// links are the targets that were links. A name beneath one exists only once the link is replaced.
-	links map[layeredfs.QualifiedPath]bool
 	// respelled are the targets that have another target's place in another spelling. Such a target
 	// exists only while the project lists it in its own spelling.
 	respelled map[layeredfs.QualifiedPath]bool
@@ -179,7 +177,7 @@ func newTransaction(cfg TransactionConfig, journal transactionJournal) *Transact
 	for id, root := range journal.Roots {
 		roots[id] = root.Path
 	}
-	links, respelled := map[layeredfs.QualifiedPath]bool{}, map[layeredfs.QualifiedPath]bool{}
+	respelled := map[layeredfs.QualifiedPath]bool{}
 	spellings := map[layeredfs.QualifiedPath]layeredfs.QualifiedPath{}
 	for i, target := range journal.Targets {
 		index[target.Path] = i
@@ -189,15 +187,12 @@ func newTransaction(cfg TransactionConfig, journal transactionJournal) *Transact
 			respelled[other], respelled[target.Path] = true, true
 		}
 		spellings[place] = target.Path
-		if target.Before.Kind == layeredfs.EntrySymlink {
-			links[target.Path] = true
-		}
 	}
 	targets := &promotionTargets{roots: roots}
 	targets.holdRoots()
 	return &Transaction{
 		cfg: cfg, dir: cfg.Dir, journal: journal, index: index, targets: targets,
-		links: links, respelled: respelled,
+		respelled: respelled,
 	}
 }
 
