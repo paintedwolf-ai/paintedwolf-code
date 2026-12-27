@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,21 +40,42 @@ type ScanVisible func(ctx context.Context, candidate api.CodeScan) (bool, error)
 // is called only for candidates that are otherwise compatible, and any error
 // ends the search.
 func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan, visible ScanVisible) (*api.CodeScan, error) {
-	if s == nil {
+	if s == nil || latest.ID == "" {
 		return nil, nil
 	}
-	if latest.ID == "" {
-		return nil, nil
-	}
-	rows, err := s.tx.queries.ListScansByCanonicalPath(ctx, latest.CanonicalPath)
-	if err != nil {
-		return nil, err
-	}
-	scans := codeScansFromRows(rows)
-	for index := range scans {
-		if err := hydrateScanFacts(ctx, s.tx.db, &scans[index]); err != nil {
-			return nil, err
+	var scans []api.CodeScan
+	var hydrated *api.CodeScan
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		rows, err := qtx.ListScansByCanonicalPath(ctx, latest.CanonicalPath)
+		if err != nil {
+			return err
 		}
+		scans = codeScansFromRows(rows)
+		for index := range scans {
+			if err := hydrateScanFacts(ctx, qtx, &scans[index]); err != nil {
+				return err
+			}
+		}
+		if visible != nil {
+			return nil
+		}
+		seenLatest := false
+		for index := range scans {
+			candidate := &scans[index]
+			if !seenLatest {
+				seenLatest = candidate.ID == latest.ID
+				continue
+			}
+			if !CompatibleBaseline(*candidate, latest) {
+				continue
+			}
+			hydrated, err = hydrateStoredScan(ctx, qtx, candidate, true)
+			return err
+		}
+		return nil
+	})
+	if err != nil || visible == nil {
+		return hydrated, err
 	}
 	seenLatest := false
 	for index := range scans {
@@ -65,16 +87,14 @@ func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan, v
 		if !CompatibleBaseline(*candidate, latest) {
 			continue
 		}
-		if visible != nil {
-			ok, err := visible(ctx, *candidate)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				continue
-			}
+		ok, err := visible(ctx, *candidate)
+		if err != nil {
+			return nil, err
 		}
-		return s.hydrateScan(ctx, candidate)
+		if !ok {
+			continue
+		}
+		return s.Get(ctx, candidate.ID)
 	}
 	return nil, nil
 }

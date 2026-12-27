@@ -48,21 +48,21 @@ func rollupFindings(findings []api.SecurityFinding) findingRollup {
 	return r
 }
 
-func refreshAssessmentRollups(ctx context.Context, runner db.DBTX, q *db.Queries, series *SeriesStore, scanID string) error {
+func refreshAssessmentRollups(ctx context.Context, q *db.Queries, series *SeriesStore, scanID string) error {
 	ids, err := q.ScanAssessmentIDs(ctx, scanID)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		if err := refreshAssessmentRollup(ctx, runner, q, series, id); err != nil {
+		if err := refreshAssessmentRollup(ctx, q, series, id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func refreshAssessmentRollup(ctx context.Context, runner db.DBTX, q *db.Queries, series *SeriesStore, id string) error {
-	pass, err := readFullPassByIDWith(ctx, runner, q, series, id)
+func refreshAssessmentRollup(ctx context.Context, q *db.Queries, series *SeriesStore, id string) error {
+	pass, err := readFullPassByIDWith(ctx, q, series, id)
 	if errors.Is(err, ErrCorruptPassRoots) {
 		if err := q.SetAssessmentComplete(ctx, db.SetAssessmentCompleteParams{AssessmentID: id, IsComplete: 0}); err != nil {
 			return err

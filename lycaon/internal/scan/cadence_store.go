@@ -127,7 +127,11 @@ func (s *SeriesStore) ListRoots(ctx context.Context) ([]string, error) {
 }
 
 func (s *SeriesStore) ListSeriesForPath(ctx context.Context, canonicalPath string) ([]SeriesRow, error) {
-	rows, err := s.tx.queries.ListScanSeriesForPath(ctx, canonicalPath)
+	return listSeriesForPath(ctx, s.tx.queries, s, canonicalPath)
+}
+
+func listSeriesForPath(ctx context.Context, q *db.Queries, s *SeriesStore, canonicalPath string) ([]SeriesRow, error) {
+	rows, err := q.ListScanSeriesForPath(ctx, canonicalPath)
 	if err != nil {
 		return nil, err
 	}

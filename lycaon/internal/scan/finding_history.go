@@ -122,11 +122,11 @@ func (s *FindingStore) FixedFindingsSince(ctx context.Context, canonicalPath, sc
 	return out, nil
 }
 
-func (s *FindingStore) attachFindingHistory(ctx context.Context, canonicalPath, scannerID string, findings []api.SecurityFinding) error {
+func attachFindingHistory(ctx context.Context, q *db.Queries, canonicalPath, scannerID string, findings []api.SecurityFinding) error {
 	if len(findings) == 0 || strings.TrimSpace(scannerID) == "" {
 		return nil
 	}
-	rows, err := s.tx.queries.ListScanFindingIntroductions(ctx, db.ListScanFindingIntroductionsParams{
+	rows, err := q.ListScanFindingIntroductions(ctx, db.ListScanFindingIntroductionsParams{
 		CanonicalPath: canonicalPath, ScannerID: scannerID,
 	})
 	if err != nil {

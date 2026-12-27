@@ -9,7 +9,7 @@ import (
 )
 
 // refreshBoardComparisons publishes comparisons alongside the assessment change.
-func refreshBoardComparisons(ctx context.Context, runner db.DBTX, q *db.Queries, series *SeriesStore, scanID string) error {
+func refreshBoardComparisons(ctx context.Context, q *db.Queries, series *SeriesStore, scanID string) error {
 	paths, err := q.ScanAssessmentCanonicalPaths(ctx, scanID)
 	if err != nil {
 		return err
@@ -22,14 +22,14 @@ func refreshBoardComparisons(ctx context.Context, runner db.DBTX, q *db.Queries,
 		paths = []string{rows[0].CanonicalPath}
 	}
 	for _, canonicalPath := range paths {
-		if err := refreshBoardComparisonsForPath(ctx, runner, q, series, canonicalPath); err != nil {
+		if err := refreshBoardComparisonsForPath(ctx, q, series, canonicalPath); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func refreshBoardComparisonsForPath(ctx context.Context, runner db.DBTX, q *db.Queries, series *SeriesStore, canonicalPath string) error {
+func refreshBoardComparisonsForPath(ctx context.Context, q *db.Queries, series *SeriesStore, canonicalPath string) error {
 	assessments, err := q.ComparisonAssessmentCandidates(ctx, canonicalPath)
 	if err != nil {
 		return err
@@ -60,7 +60,7 @@ func refreshBoardComparisonsForPath(ctx context.Context, runner db.DBTX, q *db.Q
 		if err := json.Unmarshal([]byte(assessment.RequiredScannersJson), &required); err != nil {
 			return err
 		}
-		isComplete, _, err := assessmentEstablishesAuthority(ctx, runner, q, series, assessment.ID, required, members)
+		isComplete, _, err := assessmentEstablishesAuthority(ctx, q, series, assessment.ID, required, members)
 		if err != nil {
 			return err
 		}

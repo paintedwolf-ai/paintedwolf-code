@@ -27,47 +27,49 @@ type severityCount struct {
 	count    int64
 }
 
-// severityCounts splits a scan's findings by severity, or gives one total
-// without a severity when the scan has no split.
-func severityCounts(s api.CodeScan) []severityCount {
-	if len(s.FindingsByLevel) == 0 {
-		return []severityCount{{count: int64(s.FindingsCount)}}
+// severityCounts splits a reader's visible scan counts by severity, or gives
+// one total without a severity when there is no split or counts are unknown.
+func severityCounts(counts scanfindings.ScanCounts) []severityCount {
+	if !counts.Known {
+		return []severityCount{{count: 0}}
 	}
-	counts := map[string]int64{}
-	for lvl, n := range s.FindingsByLevel {
-		counts[normalizeSeverity(api.FindingLevel(lvl))] += int64(n)
+	if len(counts.ByLevel) == 0 {
+		var total int64
+		if counts.Stored != nil {
+			total = *counts.Stored
+		}
+		return []severityCount{{count: total}}
+	}
+	bySeverity := map[string]int64{}
+	for lvl, n := range counts.ByLevel {
+		bySeverity[normalizeSeverity(api.FindingLevel(lvl))] += int64(n)
 	}
 	var out []severityCount
 	for _, level := range closedSeverities {
 		sev := string(level)
-		if n, ok := counts[sev]; ok {
+		if n, ok := bySeverity[sev]; ok {
 			out = append(out, severityCount{severity: stringPtr(sev), count: n})
 		}
 	}
 	return out
 }
 
-// countsUnchecked reports that a scan's findings are no longer stored, so its
-// counts cannot be narrowed to a reader or to open findings.
-func countsUnchecked(s api.CodeScan) bool {
-	return s.DetailPrunedAt != "" && s.FindingsCount > 0
-}
-
 // visibleScan reads one scan as the reader sees it. Counts that cannot be
 // checked leave its coverage unknown, so no answer about it claims to be whole.
-func (p *Provider) visibleScan(ctx context.Context, visible scanfindings.InventoryScope, scanID string) (*api.CodeScan, bool, error) {
+func (p *Provider) visibleScan(ctx context.Context, visible scanfindings.InventoryScope, scanID string) (*api.CodeScan, scanfindings.ScanCounts, error) {
 	rec, err := p.Coordinator.Get(ctx, scanID)
 	if err != nil || rec == nil {
-		return nil, false, err
+		return nil, scanfindings.ScanCounts{}, err
+	}
+	counts := visible.Counts(*rec)
+	if counts.Unchecked || !counts.Known {
+		rec.CoverageStatus = ""
 	}
 	if rec.DetailPrunedAt != "" {
-		if countsUnchecked(*rec) {
-			rec.CoverageStatus = ""
-		}
-		return rec, false, nil
+		return rec, counts, nil
 	}
-	scoped, withheld := visible.Scan(*rec)
-	return &scoped, withheld, nil
+	scoped, _ := visible.Scan(*rec)
+	return &scoped, counts, nil
 }
 
 func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanTotalsRow, []recordrelations.Incomplete, error) {
@@ -86,7 +88,7 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *s
 	if !allowed {
 		return nil, nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": scanID}}
 	}
-	rec, withheld, err := p.visibleScan(ctx, visible, scanID)
+	rec, counts, err := p.visibleScan(ctx, visible, scanID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -97,12 +99,12 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *s
 	if err != nil {
 		return nil, nil, err
 	}
-	answer := answerScope{withheld: withheld,
-		complete: rec.Status == api.CodeScanStatusComplete && rec.CoverageStatus == api.ScanCoverageComplete && !withheld}
+	answer := answerScope{withheld: counts.Withheld,
+		complete: rec.Status == api.CodeScanStatusComplete && rec.CoverageStatus == api.ScanCoverageComplete && !counts.Withheld}
 	scopeComplete, withheldFlag, isSubtotal := answer.flags()
 	var rows []recordrelations.ScanTotalsRow
 	var canonical []string
-	for _, c := range severityCounts(*rec) {
+	for _, c := range severityCounts(counts) {
 		canonical = append(canonical, fmt.Sprintf("%s|%s|%s|%d", rec.ScannerID, rec.Status, textOrEmpty(c.severity), c.count))
 		rows = append(rows, recordrelations.ScanTotalsRow{
 			RootId:        scope.RootID,
@@ -123,7 +125,7 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *s
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, slices.Concat(unrecorded, scanGaps(scope.RootID, withheld, []api.CodeScan{*rec}, nil)), nil
+	return rows, slices.Concat(unrecorded, scanGaps(scope.RootID, counts.Withheld, []api.CodeScan{*rec}, nil)), nil
 }
 
 func (s RootScope) proofDigest(answer answerScope, proof scanbase.PassProof) string {
@@ -170,7 +172,10 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		return nil, nil, err
 	}
 	incomplete = append(incomplete, notCompletedGap(scope.RootID, covered.MissingCategoryCount)...)
-	answer := answerScope{complete: covered.Complete && !withheld && !slices.ContainsFunc(scans, countsUnchecked), withheld: withheld}
+	answer := answerScope{
+		complete: covered.Complete && !withheld && !slices.ContainsFunc(scans, func(s api.CodeScan) bool { return visible.Counts(s).Unchecked }),
+		withheld: withheld,
+	}
 	digest := scope.proofDigest(answer, scanbase.PassProof{
 		Operation:         "scan_totals_for_pass",
 		ResultDigest:      covered.ResultDigest,
@@ -187,7 +192,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 	}
 	var rows []recordrelations.ScanTotalsForPassRow
 	for _, s := range scans {
-		for _, c := range severityCounts(s) {
+		for _, c := range severityCounts(visible.Counts(s)) {
 			rows = append(rows, row(s.ID, s.ScannerID, string(s.Status), c))
 		}
 	}

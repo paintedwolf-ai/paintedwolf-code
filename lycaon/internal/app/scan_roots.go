@@ -133,8 +133,26 @@ func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, ep
 		RootIncarnation: p.Roots[attached].Incarnation(),
 		CanonicalPath:   scanRootPath(root.Path),
 		Audience:        scanbase.SessionProofAudience(tctx.Identity.SessionID),
-		Readable:        rootReadable(r.host, tctx, root),
+		Readable:        scanRootReadable(r.host, tctx, root),
 	}, true
+}
+
+// scanRootReadable returns the profile's path filter for scan visibility, or
+// nil when the reader has no path restrictions in root.
+func scanRootReadable(host *toolhost.Runtime, tctx tools.ToolContext, root projectroot.RootRef) scanrecords.Readable {
+	return func(ctx context.Context) (func(string) bool, error) {
+		scope, err := host.Boundary.CompileReadScope(ctx, root.Path, tctx.ProfileID())
+		if err != nil {
+			return nil, err
+		}
+		if !scope.Restricted {
+			return nil, nil
+		}
+		if scope.Filter == nil {
+			return func(string) bool { return false }, nil
+		}
+		return func(rel string) bool { return scope.Filter(rel, false) }, nil
+	}
 }
 
 // visible reports whether a session may read the folder rootID at all.
@@ -230,7 +248,7 @@ func (r scanRoots) sessionScope(ctx context.Context, tctx tools.ToolContext) (sc
 			if root.Kind == project.RootKindOutside || strings.TrimSpace(root.Path) == "" {
 				continue
 			}
-			readable, err := rootReadable(r.host, tctx, projectroot.RootRef{ID: root.ID, Path: root.Path})(ctx)
+			readable, err := scanRootReadable(r.host, tctx, projectroot.RootRef{ID: root.ID, Path: root.Path})(ctx)
 			if err != nil {
 				return scope, err
 			}
