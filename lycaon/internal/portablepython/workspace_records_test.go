@@ -500,3 +500,62 @@ except sqlite3.DatabaseError as e:
 		t.Fatalf("expected exactly 1 delivered row before revocation, got %d", resp.Workspace.Rows)
 	}
 }
+
+// The second arm first reaches the shallow source. Its row spills to the
+// next page, but a factory can stop the program on the first page.
+func TestWorkspaceRecordsWarningBeforeSpill(t *testing.T) {
+	svc := requireRecordsGuestService(t)
+	broker := &recordsGuestBroker{
+		rootReaders: &recordrelations.Readers{
+			GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
+				rows := []recordrelations.GitCommitsRow{{Sha: "c1", Subject: "first", ParentCount: 1}}
+				return rows, []recordrelations.Incomplete{{Reason: recordrelations.ReasonShallowHistory, Subject: "main", Count: 1}}, nil
+			},
+		},
+		reach: &recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{SessionID: "s1"}},
+	}
+	code := `import sqlite3, warnings
+query = """SELECT replace(hex(zeroblob(50000)), '0', '&')
+           UNION ALL SELECT replace(hex(zeroblob(50000)), '0', '<') FROM git_commits"""
+class Stop(Exception):
+    pass
+def stop(cursor, row):
+    assert row == ("&" * 100000,)
+    raise Stop
+
+with sqlite3.connect("$db/root.db") as db:
+    for early in (True, False):
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            cursor = db.execute(query)
+            assert not cursor.incomplete
+            if early:
+                cursor.row_factory = stop
+                try:
+                    cursor.fetchmany(2)
+                    raise AssertionError("factory did not stop")
+                except Stop:
+                    pass
+            else:
+                assert cursor.fetchall() == [("&" * 100000,), ("<" * 100000,)]
+            assert cursor.incomplete, early
+            assert [w.category for w in seen] == [sqlite3.PartialResultWarning]
+            cursor.close()
+`
+	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
+		RawArgs: map[string]any{"code": code},
+		CallID:  "shallow-history", Actor: "coordinator", View: "primary", Surface: "agent",
+		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: t.TempDir()}},
+		Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
+			return Databases{
+				Namespace: "db", Order: []string{"root.db"}, Roots: map[string]string{"root.db": "root.db"},
+				Broker: broker, Budget: p, Validate: context.Context.Err, Refusal: testGuestRefusal,
+			}
+		}},
+	})
+	testutil.FailErr(t, "fetch across shallow history", err)
+	if resp.ExitCode != 0 || !resp.CleanCompletion || resp.Workspace.Partial != 2 || resp.Workspace.Rows != 3 || p.held.Load() != 0 {
+		t.Fatalf("exit=%d stderr=%q usage=%+v held=%d", resp.ExitCode, resp.Stderr, resp.Workspace, p.held.Load())
+	}
+}
