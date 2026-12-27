@@ -319,7 +319,7 @@ func (t *StartWorkerTx) Workers(ctx context.Context, actor Actor) ([]Worker, err
 
 // Rounds lists a worker's rounds as seen by the transaction.
 func (t *StartWorkerTx) Rounds(ctx context.Context, actor Actor, workerID string) ([]Round, error) {
-	return listRounds(ctx, t.q, actor, workerID)
+	return actorRounds(ctx, t.q, actor, workerID)
 }
 
 // CloseIfOpen closes a worker inside the transaction if it is still open.

@@ -309,6 +309,12 @@ const (
 	WorkspaceProvisionDirectCopy WorkspaceProvisionStrategy = "direct_copy"
 )
 
+// WorkerSourceCall identifies the originating tool call for idempotent enqueue.
+type WorkerSourceCall struct {
+	ID         string `json:"-"`
+	ArgsDigest string `json:"-"`
+}
+
 // WorkerFolders pairs the physical branch with the installation that owns
 // its records. A branch on a second disk cannot identify that installation.
 type WorkerFolders struct {
@@ -338,18 +344,18 @@ type WorkerTask struct {
 	DelegationID      string                  `json:"delegation_id,omitempty"`
 	LegID             string                  `json:"leg_id,omitempty"`
 	ParentSessionID   string                  `json:"parent_session_id,omitempty"`
-	SourceToolCallID  string                  `json:"-"`
-	SourceArgsDigest  string                  `json:"-"`
+	SourceCall        WorkerSourceCall        `json:"-"`
 	WorkflowRunID     string                  `json:"workflow_run_id,omitempty"`
 	WorkflowPhase     string                  `json:"workflow_phase,omitempty"`
 	WorkflowWorkID    string                  `json:"workflow_work_id,omitempty"`
 	AgentType         string                  `json:"agent_type"`
 	Status            WorkerStatus            `json:"status"`
 	// HoldReason is a workerstate.HoldReason.
-	HoldReason      string          `json:"-"`
-	ExecutionTarget ExecutionTarget `json:"execution_target,omitempty"`
-	RunnerID        string          `json:"runner_id,omitempty"`
-	ClaimedBy       string          `json:"claimed_by,omitempty"`
+	HoldReason        string          `json:"-"`
+	IsolatedWorkspace bool            `json:"-"`
+	ExecutionTarget   ExecutionTarget `json:"execution_target,omitempty"`
+	RunnerID          string          `json:"runner_id,omitempty"`
+	ClaimedBy         string          `json:"claimed_by,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
 	ClaimToken     string      `json:"-"`
 	Attempt        int         `json:"-"`

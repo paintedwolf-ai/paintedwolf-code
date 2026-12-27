@@ -97,32 +97,34 @@ func (r *Reader) showRefVerify(ctx context.Context, repoRoot, ref string) (showR
 type mergeBaseOutcome uint8
 
 const (
-	mergeBaseAncestor mergeBaseOutcome = iota
-	mergeBaseNotAncestor
+	mergeBaseFound mergeBaseOutcome = iota
+	mergeBaseMissing
 	mergeBaseUnknownObject
 	mergeBaseUnreadable
 )
 
-// mergeBaseIsAncestor runs `git merge-base --is-ancestor <sha> <tip>` and
-// interprets its exit code in one place: 0 means ancestor, 1 means not
-// ancestor, 128 means missing object or unreadable history, and anything else
-// is unreadable.
-func (r *Reader) mergeBaseIsAncestor(ctx context.Context, repoRoot, sha, tipSHA string) (mergeBaseOutcome, error) {
-	_, code, err := r.runBounded(ctx, repoRoot, []string{"merge-base", "--is-ancestor", sha, tipSHA})
+// A common base can be a different commit. Exit 128 leaves the object
+// identity unresolved until the caller checks the requested commit.
+func (r *Reader) mergeBase(ctx context.Context, repoRoot, sha, tipSHA string) (string, mergeBaseOutcome, error) {
+	out, code, err := r.runBounded(ctx, repoRoot, []string{"merge-base", sha, tipSHA})
 	if err != nil {
 		if isFatalError(ctx, err) {
-			return mergeBaseUnreadable, err
+			return "", mergeBaseUnreadable, err
 		}
-		return mergeBaseUnreadable, nil
+		return "", mergeBaseUnreadable, nil
 	}
 	switch code {
 	case 0:
-		return mergeBaseAncestor, nil
+		base := strings.TrimSuffix(string(out), "\n")
+		if len(base) != len(tipSHA) || !isCanonicalHex(base) {
+			return "", mergeBaseUnreadable, nil
+		}
+		return base, mergeBaseFound, nil
 	case 1:
-		return mergeBaseNotAncestor, nil
+		return "", mergeBaseMissing, nil
 	case 128:
-		return mergeBaseUnknownObject, nil
+		return "", mergeBaseUnknownObject, nil
 	default:
-		return mergeBaseUnreadable, nil
+		return "", mergeBaseUnreadable, nil
 	}
 }

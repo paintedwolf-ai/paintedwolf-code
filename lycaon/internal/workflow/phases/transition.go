@@ -62,6 +62,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 
 	// Target proofs start empty.
 	vars = clearChoiceEntryProofs(vars, target)
+	vars, workerMutation := prepareTopologyPhaseEntry(vars, target)
 	run.CurrentPhase = next
 	vars, err = ApplyPhaseOnEnter(ctx, PhaseEnterRequest{
 		SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
@@ -92,7 +93,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 		run.EndMessageID = boundary.ID
 		messages = append(messages, boundary)
 	}
-	if err := m.Journal.CommitMessages(ctx, run, "fire_transition", payload, vars, messages, posture, runstate.WorkerMutation{}, nil); err != nil {
+	if err := m.Journal.CommitMessages(ctx, run, "fire_transition", payload, vars, messages, posture, workerMutation, nil); err != nil {
 		return nil, err
 	}
 	m.Feedback.NotifyPending(ctx, run.SessionID, vars)
@@ -131,6 +132,16 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	return m.convergeEnteredPhases(ctx, run, manifest)
 }
 
+// prepareTopologyPhaseEntry clears prior completion marks for a topology-bound
+// phase and requests superseding any open workers of that phase in the same
+// transition transaction.
+func prepareTopologyPhaseEntry(vars map[string]any, target workflowdef.PhaseDef) (map[string]any, runstate.WorkerMutation) {
+	if !target.TopologyBound() {
+		return vars, runstate.WorkerMutation{}
+	}
+	return runstate.ClearTopologyStages(vars, target.BoundStages()), runstate.WorkerMutation{SupersedePhase: target.ID}
+}
+
 // clearChoiceEntryProofs resets evidence scoped to the target phase.
 func clearChoiceEntryProofs(vars map[string]any, target workflowdef.PhaseDef) map[string]any {
 	vars = runstate.CloneVars(vars)
@@ -141,7 +152,6 @@ func clearChoiceEntryProofs(vars map[string]any, target workflowdef.PhaseDef) ma
 		}
 		vars = runstate.SetGateSatisfied(vars, gate, false)
 	}
-	vars = runstate.ClearTopologyStages(vars, target.BoundStages())
 	conditions.DeleteDotPath(vars, "phase_skipped."+target.ID)
 	vars = runstate.SetHostVar(vars, runstate.ReviewLoopAttemptPath(target.ID), "0")
 	return vars

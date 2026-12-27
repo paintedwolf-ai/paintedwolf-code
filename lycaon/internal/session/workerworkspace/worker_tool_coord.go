@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
@@ -181,7 +182,7 @@ func (m *Service) OnWorkerBranch(ctx context.Context, sess *api.Session) (string
 	return "", false
 }
 
-// BeforeWorkerWrite rejects read-scoped worker file mutations and records live touches.
+// BeforeWorkerWrite checks scope and reserves the target for this worker.
 func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, relPath string) error {
 	if m == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
 		return nil
@@ -208,10 +209,6 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 			}
 		}
 	}
-	if m.Touches != nil {
-		m.Touches.RecordTouch(tctx.Identity.WorkerJobID, relPath)
-	}
-	m.RecordUpperWrite(tctx.Identity.WorkerJobID, "", "", tctx.Source.WorkerBranchRoot, tctx.Source.Roots, relPath)
 	sessionID := strings.TrimSpace(tctx.Identity.HandoffSessionID)
 	agent := strings.TrimSpace(tctx.Identity.HandoffAgentID)
 	if sessionID == "" || agent == "" || m.calls == nil {
@@ -221,15 +218,18 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	return err
 }
 
-// AfterWorkerWrite refreshes the board so pulse lines show live touches.
-func (m *Service) AfterWorkerWrite(ctx context.Context, tctx tools.ToolContext, relPath string) {
-	if m != nil && relPath != "" {
-		m.RecordUpperWrite(tctx.Identity.WorkerJobID, "", "", tctx.Source.WorkerBranchRoot, tctx.Source.Roots, relPath)
-	}
-	if m == nil || m.events == nil || strings.TrimSpace(tctx.Identity.ProjectID) == "" {
+// AfterWorkerWrite makes the committed path visible before publishing the board.
+func (m *Service) AfterWorkerWrite(ctx context.Context, tctx tools.ToolContext, facts tools.WorkerFileObservationFacts) {
+	if m == nil {
 		return
 	}
-	m.events.PublishBoard(ctx, strings.TrimSpace(tctx.Identity.ProjectID), strings.TrimSpace(tctx.Identity.HandoffSessionID))
+	job := tctx.Identity.WorkerJobID
+	m.RecordUpperWriteWithFacts(job, tctx.Identity.SessionID, tctx.ActiveRootPath(), tctx.Source.WorkerBranchRoot, tctx.Source.Roots, facts)
+	path := layeredfs.QualifiedPath{RootID: facts.RootID, Rel: facts.RelPath}
+	m.Touches.RecordTouch(job, path, tctx.Source.Roots, tctx.Source.ActiveRootID)
+	if m.events != nil && strings.TrimSpace(tctx.Identity.ProjectID) != "" {
+		m.events.PublishBoard(ctx, strings.TrimSpace(tctx.Identity.ProjectID), strings.TrimSpace(tctx.Identity.HandoffSessionID))
+	}
 }
 
 // EnsureBranch ensures a write worker has an isolated branch.
