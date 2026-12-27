@@ -230,9 +230,7 @@ func TestRecoveryVerifiesRecordedMove(t *testing.T) {
 				}
 				want := row.Plan.NativeTrash.Receipt
 				testutil.FailErr(t, "record pending move", s.Journal.update(t.Context(), row))
-				if err := s.Recover(t.Context()); err != nil && !errors.Is(err, ErrSourceMutationDiverged) {
-					t.Fatalf("unexpected recovery failure: %v", err)
-				}
+				testutil.FailErr(t, "settle changed recovery move", s.Recover(t.Context()))
 				row, ok, err = s.Journal.load(t.Context(), id)
 				testutil.FailErr(t, "load recovery outcome", err)
 				if !ok || row.Status != SourceMutationDiverged || row.Plan.NativeTrash == nil || row.Plan.NativeTrash.Receipt != want {
