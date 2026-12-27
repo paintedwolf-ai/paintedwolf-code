@@ -501,10 +501,7 @@ except sqlite3.DatabaseError as e:
 	}
 }
 
-// The second arm first reaches the shallow source. Its row spills to the
-// next page, but a factory can stop the program on the first page.
-func TestWorkspaceRecordsWarningBeforeSpill(t *testing.T) {
-	svc := requireRecordsGuestService(t)
+func shallowRecordsDatabase(p *deviceProbe) Databases {
 	broker := &recordsGuestBroker{
 		rootReaders: &recordrelations.Readers{
 			GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
@@ -514,6 +511,16 @@ func TestWorkspaceRecordsWarningBeforeSpill(t *testing.T) {
 		},
 		reach: &recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{SessionID: "s1"}},
 	}
+	return Databases{
+		Namespace: "db", Order: []string{"root.db"}, Roots: map[string]string{"root.db": "root.db"},
+		Broker: broker, Budget: p, Validate: context.Context.Err, Refusal: testGuestRefusal,
+	}
+}
+
+// The second arm first reaches the shallow source. Its row spills to the
+// next page, but a factory can stop the program on the first page.
+func TestWorkspaceRecordsWarningBeforeSpill(t *testing.T) {
+	svc := requireRecordsGuestService(t)
 	code := `import sqlite3, warnings
 query = """SELECT replace(hex(zeroblob(50000)), '0', '&')
            UNION ALL SELECT replace(hex(zeroblob(50000)), '0', '<') FROM git_commits"""
@@ -548,14 +555,41 @@ with sqlite3.connect("$db/root.db") as db:
 		CallID:  "shallow-history", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: t.TempDir()}},
 		Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
-			return Databases{
-				Namespace: "db", Order: []string{"root.db"}, Roots: map[string]string{"root.db": "root.db"},
-				Broker: broker, Budget: p, Validate: context.Context.Err, Refusal: testGuestRefusal,
-			}
+			return shallowRecordsDatabase(p)
 		}},
 	})
 	testutil.FailErr(t, "fetch across shallow history", err)
 	if resp.ExitCode != 0 || !resp.CleanCompletion || resp.Workspace.Partial != 2 || resp.Workspace.Rows != 3 || p.held.Load() != 0 {
 		t.Fatalf("exit=%d stderr=%q usage=%+v held=%d", resp.ExitCode, resp.Stderr, resp.Workspace, p.held.Load())
+	}
+}
+
+// Only the row and the warning fit. If even the warning would not fit,
+// the first fetch must stop before reading the shallow history.
+func TestWorkspaceRecordsWarningAtEnd(t *testing.T) {
+	for _, wantGap := range []bool{false, true} {
+		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+		s := newWorkspaceSession(t.Context(), shallowRecordsDatabase(p), pythonruntime.NewStopLatch(nil), p)
+		d := &workspaceDevice{session: s}
+		t.Cleanup(func() { _ = d.close() })
+		_, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "@db/root.db"})
+		testutil.FailErr(t, "connect", err)
+		const sql = "SELECT 'first' UNION ALL SELECT sha FROM git_commits WHERE sha = 'missing'"
+		_, cursor, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: sql})
+		testutil.FailErr(t, "execute", err)
+		if cursor.Incomplete() {
+			t.Fatal("reached shallow history before fetch")
+		}
+		n := len(`{"rows":[[{"t":"s","v":"first"}]]}`)
+		partial := 0
+		if wantGap {
+			n += len(`,"incomplete":true`)
+			partial++
+		}
+		s.usage.Bytes = workspaceTotal - n
+		page := workspaceFetch(t, s, 2)
+		if page.Done || len(page.Rows) != 1 || page.Incomplete != wantGap || cursor.Incomplete() != wantGap || s.usage.Partial != partial {
+			t.Fatalf("gap=%t: page=%+v cursor gap=%t usage=%+v", wantGap, page, cursor.Incomplete(), s.usage)
+		}
 	}
 }

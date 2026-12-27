@@ -300,9 +300,10 @@ func TestWorkspaceNamesTheStatementLimit(t *testing.T) {
 }
 
 type fetchedRows struct {
-	Rows  [][]wireValue
-	Done  bool
-	Error string
+	Rows       [][]wireValue
+	Done       bool
+	Incomplete bool
+	Error      string
 }
 
 func workspaceFetch(t *testing.T, s *workspaceSession, count int) fetchedRows {
@@ -389,14 +390,14 @@ func TestWorkspacePageBoundary(t *testing.T) {
 	testutil.FailErr(t, "encode escaped row", err)
 	const exact = `{"rows":[[{"t":"s","v":"\u0026"}]],"incomplete":true}`
 	for _, limit := range []int{len(exact) - 1, len(exact)} {
-		var reply workspaceReply
-		fits, err := reply.page.add(row, true, limit)
+		reply := workspaceReply{Incomplete: true}
+		fits, err := reply.addRow(row, limit)
 		testutil.FailErr(t, "add row", err)
 		if fits != (limit == len(exact)) {
 			t.Fatalf("row fits at %d bytes = %t", limit, fits)
 		}
 		if fits {
-			done, err := reply.page.add(nil, true, limit)
+			done, err := reply.addRow(nil, limit)
 			testutil.FailErr(t, "mark end", err)
 			if done {
 				t.Fatal("accepted end marker beyond the limit")
