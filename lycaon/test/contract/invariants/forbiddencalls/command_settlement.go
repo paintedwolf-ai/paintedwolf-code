@@ -39,7 +39,51 @@ var commandSettlement = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		requireCommandMethodBoundary(r, invocationDir, "SQLRecorder", "SettleChild", commandDispatchDir, "ProgramDispatcher.settleWith")
 	},
+}, {
+	Name:  "command-publication-includes-host-decision",
+	Claim: "Child receipts and the evaluator decide publication from the same call outcome.",
+	Anchors: []invariants.Anchor{
+		invariants.Func(commandEvaluatorDir, "CallOutcome.Settlement"),
+		invariants.Func(commandEvaluatorDir, "frame.settle"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/commandprogram/call_outcome.go:CallOutcome.Settlement", Reason: "projects the host stop and publication decision into the receipt"},
+	},
+	Check: checkCommandPublication,
 }}
+
+func checkCommandPublication(r *invariants.Run) {
+	contract := r.TypedPackage("internal/toolcontract").Types.Scope()
+	field := func(record, name string) types.Object {
+		obj, _, _ := types.LookupFieldOrMethod(contract.Lookup(record).Type(), true, nil, name)
+		return obj
+	}
+	eligible := field("ProducerResult", "PublicationEligible")
+	publish := field("ProgramChildSettlement", "OutputPublishable")
+	stop := field("ProgramChildSettlement", "HostStopCode")
+	for _, pkg := range r.TypedPackages(commandEvaluatorDir, commandDispatchDir) {
+		for _, f := range pkg.Files {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				id, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				switch pkg.Info.Uses[id] {
+				case eligible:
+					fn := f.EnclosingFunc(id.Pos())
+					if fn == nil || f.Dir != commandEvaluatorDir || invariants.FuncName(fn) != "frame.settle" {
+						return true
+					}
+				case publish, stop:
+				default:
+					return true
+				}
+				r.ReportAt(id.Pos(), commandSite(f, id.Pos()), "use the call outcome instead of %s during settlement", id.Name)
+				return true
+			})
+		}
+	}
+}
 
 func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, methodName, scopeDir, boundary string) {
 	declaring := r.TypedPackage(declaringDir)
