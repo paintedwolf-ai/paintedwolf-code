@@ -662,7 +662,11 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, re
 		if err != nil {
 			return err
 		}
-		owedRows, err = qtx.ListOwedPassProofs(ctx, passID)
+		owedRows, err = qtx.ListOwedPassProofs(ctx, db.ListOwedPassProofsParams{
+			PassID:                strings.TrimSpace(passID),
+			HostAudience:          PassCompletionAudience,
+			SessionAudienceSuffix: sessionProofAudienceSuffix,
+		})
 		return err
 	}); err != nil {
 		return "", false, 0, err
