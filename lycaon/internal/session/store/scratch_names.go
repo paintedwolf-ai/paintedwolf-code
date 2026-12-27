@@ -24,7 +24,13 @@ func (s *sqlSessions) SessionFor(ctx context.Context, name string) (string, bool
 }
 
 func (s *sqlSessions) WorkAreas(ctx context.Context, rootID string) ([]scratch.WorkArea, error) {
-	rows, err := s.core.queries.ListSessionWorkAreas(ctx, rootID)
+	if rootID == "" {
+		return workAreas(s.core.queries.ListSessionWorkAreas(ctx))
+	}
+	return workAreas(s.core.queries.ListChatWorkAreas(ctx, rootID))
+}
+
+func workAreas[T db.ListSessionWorkAreasRow | db.ListChatWorkAreasRow](rows []T, err error) ([]scratch.WorkArea, error) {
 	if err != nil {
 		return nil, err
 	}
