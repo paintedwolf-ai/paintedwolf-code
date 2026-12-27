@@ -174,6 +174,8 @@ export function workerStoreFingerprint(worker: WorkerTask): string {
     String(worker.context_usage?.prompt_tokens ?? ""),
     String(worker.context_usage?.window ?? ""),
     String(worker.context_usage?.compaction_threshold ?? ""),
+    worker.workspace_kind ?? "",
+    worker.scope?.mode ?? "",
     worker.workspace_preparation?.strategy ?? "",
     worker.workspace_preparation?.stage ?? "",
     String(worker.workspace_preparation?.files ?? ""),

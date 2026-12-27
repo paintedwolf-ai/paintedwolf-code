@@ -234,7 +234,18 @@ func priority(s workerstate.State) int {
 
 func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (Row, error) {
 	w := snap.Worker
-	wsState, err := s.workspaceState(ctx, actor, snap)
+	var latestJob *api.WorkerTask
+	latest, hasLatest := snap.Latest()
+	if hasLatest && s.Reader.Jobs != nil {
+		job, found, readErr := s.Reader.Jobs.ReadTask(ctx, latest.JobID)
+		if readErr != nil {
+			return Row{}, readErr
+		}
+		if found {
+			latestJob = job
+		}
+	}
+	wsState, err := s.workspaceState(ctx, actor, snap, latestJob)
 	if err != nil {
 		return Row{}, err
 	}
@@ -248,14 +259,12 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		WorkspaceLabel: workspaceLabel(wsState),
 		UpdatedAt:      latestActivityAt(snap),
 	}
-	if latest, has := snap.Latest(); has {
+	if hasLatest {
 		row.LatestJobID = latest.JobID
 		row.Round = int(latest.Ordinal)
-		if s.Reader.Jobs != nil {
-			if job, found := s.Reader.Jobs.Get(latest.JobID); found && job != nil {
-				row.ParkedReason = job.ParkedReason
-				row.ParkedUntilAt = job.ParkedUntilAt
-			}
+		if latestJob != nil {
+			row.ParkedReason = latestJob.ParkedReason
+			row.ParkedUntilAt = latestJob.ParkedUntilAt
 		}
 	}
 	unread, err := s.Reader.Records.UnreadCoordinatorCount(ctx, actor, w.ID)
@@ -308,7 +317,7 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	return row, nil
 }
 
-func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (api.WorkerRosterWorkspaceState, error) {
+func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot, latestJob *api.WorkerTask) (api.WorkerRosterWorkspaceState, error) {
 	if snap.Facts.Recovery || snap.View.State == workerstate.Recovering {
 		return api.WorkerRosterWorkspaceStateRecovering, nil
 	}
@@ -317,16 +326,7 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 		return "", err
 	}
 	latest, hasLatest := snap.Latest()
-	var latestJob *api.WorkerTask
 	if hasLatest {
-		if s.Reader.Jobs != nil {
-			var found bool
-			var readErr error
-			latestJob, found, readErr = s.Reader.Jobs.ReadTask(ctx, latest.JobID)
-			if readErr != nil || !found {
-				latestJob = nil
-			}
-		}
 		switch workerrecords.WorkspaceKindOf(latestJob) {
 		case api.WorkerWorkspaceKindUnreadable:
 			return api.WorkerRosterWorkspaceStateUnreadable, nil
@@ -339,6 +339,9 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 	}
 	if hasLatest && latest.SettledAt == "" && latestJob != nil && latestJob.WorkspacePreparation != nil {
 		return api.WorkerRosterWorkspaceStatePreparing, nil
+	}
+	if hasLatest && latest.SettledAt != "" && latestJob != nil && !latestJob.EffectiveScope().IsWrite() && strings.TrimSpace(latestJob.WorkspaceRoot) == "" {
+		return "", nil
 	}
 	if !hadPrep && len(snap.Rounds) == 0 {
 		return api.WorkerRosterWorkspaceStatePreparing, nil

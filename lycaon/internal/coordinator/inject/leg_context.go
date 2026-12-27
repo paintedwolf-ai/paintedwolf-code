@@ -10,6 +10,7 @@ type WorkerLegContext struct {
 	PhaseID            string
 	TopologyPattern    string
 	CompletionCriteria []string
+	WorkspaceKind      api.WorkerWorkspaceKind
 	RequiresIsolation  bool
 	FailedLeaves       []string
 	Checklist          []string

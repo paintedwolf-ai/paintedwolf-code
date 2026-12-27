@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/navigationref"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -66,7 +67,7 @@ func (m *Service) NavigationRefs(ctx context.Context, sessionID string, msgs []a
 					if ownerSessionID == sess.ID && strings.TrimSpace(task.ChildSessionID) != "" {
 						ownerSessionID = strings.TrimSpace(task.ChildSessionID)
 					}
-					if task.EffectiveScope().IsWrite() {
+					if workerrecords.WorkspaceKindOf(task) == api.WorkerWorkspaceKindOwnFolder {
 						if branchRoots, err := workspace.BranchRootAddresses(task.WorkspaceRoot); err == nil {
 							contextProject.Roots = append(contextProject.Roots, navigationRootAliases(branchRoots)...)
 						}

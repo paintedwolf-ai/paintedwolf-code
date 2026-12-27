@@ -104,6 +104,8 @@ func JobEvent(task api.WorkerTask) api.WorkerEvent {
 		ToolLoopsUsed:        task.ToolLoopsUsed,
 		ToolCallsUsed:        task.ToolCallsUsed,
 		ContextUsage:         task.ContextUsage,
+		WorkspaceKind:        task.WorkspaceKind,
+		Scope:                task.Scope,
 		WorkspacePreparation: task.WorkspacePreparation,
 		Result:               task.Result,
 		Failure:              task.Failure,
