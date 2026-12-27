@@ -71,11 +71,16 @@ func checkHeldJobStop(t *testing.T, reason bgprocess.TerminationReason, stopAtPu
 	admitted, err := jobs.BeginProgram(ctx, command.ProgramJobOrigin{Tool: "command", ToolCallID: "call", RootSessionID: session})
 	contractcheck.FailErr(t, "admit program", err)
 	root := toolcontract.OperationInvocation{SessionID: session, Identity: toolcontract.ExecutionIdentity{ProgramID: program}}
-	var bodyRan bool
+	var bodyCalls int
+	var workRan bool
 	_, runErr := supervisor.RunProgram(admitted, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
 		identity = context.WithoutCancel(runCtx)
 		_, err := supervisor.StartJob(runCtx, root, "held job", nil, func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			bodyRan = true
+			bodyCalls++
+			if jobCtx.Err() != nil {
+				return toolcontract.ProducerResult{}, jobCtx.Err()
+			}
+			workRan = true
 			if !stopAtPublication {
 				stop()
 			}
@@ -90,7 +95,7 @@ func checkHeldJobStop(t *testing.T, reason bgprocess.TerminationReason, stopAtPu
 	}
 	snapshot, err := registry.Snapshot(ctx, session, handle, 0)
 	contractcheck.FailErr(t, "read held job outcome", err)
-	if !stopped || snapshot.TerminationReason != reason || bodyRan == stopAtPublication {
-		t.Errorf("%s (stop at publication=%t): held job stopped=%t reason=%q body ran=%t", reason, stopAtPublication, stopped, snapshot.TerminationReason, bodyRan)
+	if !stopped || snapshot.TerminationReason != reason || bodyCalls != 1 || workRan == stopAtPublication {
+		t.Errorf("%s (stop at publication=%t): held job stopped=%t reason=%q body calls=%d work ran=%t", reason, stopAtPublication, stopped, snapshot.TerminationReason, bodyCalls, workRan)
 	}
 }

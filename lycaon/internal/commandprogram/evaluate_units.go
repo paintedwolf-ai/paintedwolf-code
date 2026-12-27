@@ -36,7 +36,7 @@ func (e *evaluation) Substitute(ctx context.Context, scope ExpansionScope, reque
 	defer run.close(ctx)
 	g, release, err := f.isolate(ctx, nil)
 	if err != nil {
-		return toolcontract.ProducerResult{}, f.expansionRefusal(part.SyntaxLocation, err)
+		return toolcontract.ProducerResult{}, f.expansionRefusal(ctx, part.SyntaxLocation, err)
 	}
 	defer release()
 	g.parent, g.loops, g.returnable = run.inv, 0, false
@@ -101,7 +101,7 @@ func (f *frame) source(ctx context.Context, s commandsurface.Statement, fields F
 	_ = parsed.Close()
 	if err != nil {
 		run.settle(ctx, ownerResult(err), err)
-		return f.stateRefusal(s.SyntaxLocation, err)
+		return f.stateRefusal(ctx, s.SyntaxLocation, err)
 	}
 	defer func() { finalErr = errors.Join(finalErr, lease.Close()) }()
 	if err := preflight(lease.Plan.Statements, f.e.ports); err != nil {
@@ -172,7 +172,7 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 	job, release, err := f.isolate(ctx, &OutcomeLatch{})
 	if err != nil {
 		run.close(ctx)
-		return f.stateRefusal(s.SyntaxLocation, err)
+		return f.stateRefusal(ctx, s.SyntaxLocation, err)
 	}
 	job.wait, _ = f.wait.Fork()
 	job.io.wait = job.wait
@@ -198,17 +198,22 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 		err = errors.Join(err, releaseDescriptors(jobCtx, eligible))
 		return result, err
 	})
+	if started.Accepted {
+		f.starts.handOver(statementPlace{f.parent.SourceUnitID, s.Span})
+		run.record.JobHandle = started.Handle
+		f.e.mu.Lock()
+		f.e.jobs = append(f.e.jobs, started.Handle)
+		f.e.mu.Unlock()
+	}
 	if err != nil {
-		_ = releaseDescriptors(ctx, false)
-		job.wait.finish()
-		release()
+		if !started.Accepted {
+			_ = releaseDescriptors(ctx, false)
+			job.wait.finish()
+			release()
+		}
 		return f.settle(ctx, run, ownerResult(err), err)
 	}
-	run.record.JobHandle = started.Handle
 	f.state.lastJob, f.state.hasJob = started.ID, true
-	f.e.mu.Lock()
-	f.e.jobs = append(f.e.jobs, started.Handle)
-	f.e.mu.Unlock()
 	return f.settle(ctx, run, ordinaryResult(0), nil)
 }
 

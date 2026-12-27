@@ -87,14 +87,14 @@ func (f *frame) expandWords(ctx context.Context, words []commandsurface.Deferred
 // substitutions it reaches retained. A nonzero unit prevents the containing
 // command and becomes its status; prevented reports that the command must not
 // run. Expansion refusals latch at the word.
-func (f *frame) expanding(loc commandsurface.SyntaxLocation, expand func(scope *frame) error) (prevented bool, err error) {
+func (f *frame) expanding(ctx context.Context, loc commandsurface.SyntaxLocation, expand func(scope *frame) error) (prevented bool, err error) {
 	prev := f.substs
 	var tracker substitutionStatus
 	f.substs = &tracker
 	expandErr := expand(f)
 	f.substs = prev
 	if expandErr != nil {
-		return true, f.expansionRefusal(loc, expandErr)
+		return true, f.expansionRefusal(ctx, loc, expandErr)
 	}
 	if !tracker.hasFailure {
 		return false, nil
@@ -109,7 +109,7 @@ func (f *frame) expanding(loc commandsurface.SyntaxLocation, expand func(scope *
 
 // expansionRefusal latches a typed expansion or variable refusal at its word.
 // A failed substitution unit has already latched its own host stop.
-func (f *frame) expansionRefusal(loc commandsurface.SyntaxLocation, err error) error {
+func (f *frame) expansionRefusal(ctx context.Context, loc commandsurface.SyntaxLocation, err error) error {
 	var substitution *SubstitutionError
 	if errors.As(err, &substitution) {
 		if _, stopped := f.state.latch.Stop(); !stopped {
@@ -117,7 +117,7 @@ func (f *frame) expansionRefusal(loc commandsurface.SyntaxLocation, err error) e
 		}
 		return err
 	}
-	return f.stateRefusal(loc, err)
+	return f.stateRefusal(ctx, loc, err)
 }
 
 // simple expands one reached simple command and selects its owner. A failed
@@ -131,7 +131,7 @@ func (f *frame) simple(ctx context.Context, s commandsurface.Statement, c comman
 		copied.io = scope.base
 		expansion = &copied
 	}
-	prevented, err := expansion.expanding(s.SyntaxLocation, func(g *frame) error {
+	prevented, err := expansion.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 		var err error
 		if fields, err = g.expandWords(ctx, c.Words); err == nil {
 			assigns, err = expandAssignmentList(ctx, g, c.Assignments)
@@ -171,13 +171,18 @@ func refuseUnsetCredential(f *frame, s commandsurface.Statement, u UnsetExpansio
 	if prefixUnseen {
 		expected = "a bound variable (prefix assignments do not apply to this command's own words)"
 	}
-	return f.expansionRefusal(s.SyntaxLocation, &ExpansionError{
+	expErr := &ExpansionError{
 		Code:                   policycode.SecretVariableUnset,
 		Span:                   u.Span,
 		Expected:               expected,
 		UnsetVariable:          u.Name,
 		PrefixAssignmentUnseen: prefixUnseen,
-	})
+	}
+	loc := s.SyntaxLocation
+	if u.Span != (toolcontract.SourceSpan{}) {
+		loc.Span = u.Span
+	}
+	return f.refuse(loc, expErr.Code, expErr.Expected, expErr)
 }
 
 func checkUnsetCredentialEnvAssignments(f *frame, s commandsurface.Statement, assigns []assignment, prefixNames map[string]bool) error {
@@ -288,7 +293,7 @@ func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, 
 		res, err := f.predicates().TestExpression(ctx, inv, c)
 		var substitution *SubstitutionError
 		if errors.As(err, &substitution) {
-			unexpanded = f.expansionRefusal(s.SyntaxLocation, err)
+			unexpanded = f.expansionRefusal(ctx, s.SyntaxLocation, err)
 			return ownerResult(err), unexpanded
 		}
 		var expErr *ExpansionError
@@ -296,7 +301,7 @@ func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, 
 			if expErr.Span.EndByte == 0 {
 				expErr.Span = s.Span
 			}
-			return ownerResult(expErr), f.expansionRefusal(s.SyntaxLocation, expErr)
+			return ownerResult(expErr), f.expansionRefusal(ctx, s.SyntaxLocation, expErr)
 		}
 		return res, err
 	})
@@ -388,7 +393,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	environment, unresolved, releaseEnvironment, err := f.environment(ctx, assigns)
 	if err != nil {
 		child.close(ctx)
-		return f.expansionRefusal(s.SyntaxLocation, err)
+		return f.expansionRefusal(ctx, s.SyntaxLocation, err)
 	}
 	defer releaseEnvironment()
 	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.streamsFor(s),
@@ -398,7 +403,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 		result, err = f.state.dispatch.Invoke(ctx, request, f.io.streams)
 		if syncErr := f.syncDirectory(ctx, spec.Name == "cd" && err == nil && result.Status == 0); syncErr != nil {
 			child.settle(ctx, result, errors.Join(err, syncErr))
-			return f.expansionRefusal(s.SyntaxLocation, syncErr)
+			return f.expansionRefusal(ctx, s.SyntaxLocation, syncErr)
 		}
 	} else {
 		if err := f.e.charge(f, s.SyntaxLocation, "concurrent_processes", 1); err != nil {
@@ -440,7 +445,8 @@ func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract
 	f.publish.mark(result.PublicationEligible)
 	f.state.pipeStatus = []int{result.Status}
 	f.state.vars.SetPipeStatus(f.state.pipeStatus)
-	recordErr := f.state.control.Record(child.inv.Identity.ExecutionID, result, true, false)
+	cause := interruptionCause(ctx, f.producerPipe, result, err)
+	recordErr := f.state.control.RecordWithCause(child.inv.Identity.ExecutionID, result, true, false, cause)
 	if stop, stopped := f.state.latch.Stop(); stopped {
 		if stop.ExecutionID == child.inv.Identity.ExecutionID && err != nil {
 			return err
@@ -451,6 +457,30 @@ func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract
 		return ErrConsumerClosed
 	}
 	return recordErr
+}
+
+func interruptionCause(ctx context.Context, producerPipe *BytePipe, result toolcontract.ProducerResult, err error) InterruptionCause {
+	if result.Terminal != toolcontract.ProducerInterrupted {
+		return InterruptProgramStopped
+	}
+	if ctx.Err() != nil {
+		if errors.Is(context.Cause(ctx), ErrConsumerClosed) {
+			return InterruptConsumerClosed
+		}
+		return InterruptProgramStopped
+	}
+	if producerPipe != nil && consumerClosedStream(producerPipe, err) {
+		return InterruptConsumerClosed
+	}
+	return InterruptProgramStopped
+}
+
+func consumerClosedStream(producerPipe *BytePipe, err error) bool {
+	if producerPipe != nil && producerPipe.Completion().Termination == StreamConsumerClosed && errors.Is(err, ErrConsumerClosed) {
+		return true
+	}
+	var executor ExecutorClosure
+	return errors.As(err, &executor) && executor.ExpectedConsumerClosure()
 }
 
 // controlBuiltin implements exit, return, break and continue. A malformed or
@@ -525,7 +555,7 @@ func (f *frame) unset(s commandsurface.Statement, fields Fields) error {
 
 func (f *frame) exportDeclaration(ctx context.Context, s commandsurface.Statement, c commandsurface.EnvironmentDeclaration) error {
 	var assigns, names []assignment
-	prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
+	prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 		var err error
 		if assigns, err = expandAssignmentList(ctx, g, c.Assignments); err != nil {
 			return err
@@ -561,12 +591,12 @@ func (f *frame) exportDeclaration(ctx context.Context, s commandsurface.Statemen
 	}
 	for _, a := range assigns {
 		if err := a.apply(ctx, f.state.vars); err != nil {
-			return f.expansionRefusal(a.loc, err)
+			return f.expansionRefusal(ctx, a.loc, err)
 		}
 	}
 	for _, a := range all {
 		if err := f.state.vars.Export(ctx, a.name); err != nil {
-			return f.expansionRefusal(a.loc, err)
+			return f.expansionRefusal(ctx, a.loc, err)
 		}
 	}
 	return f.builtinStatus(s.SyntaxLocation, "export", 0)

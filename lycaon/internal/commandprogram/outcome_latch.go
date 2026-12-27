@@ -18,10 +18,19 @@ const (
 	StopOwner         HostStopKind = "owner_stop"
 )
 
-// HostStop retains the first stopping fact. It is neither a new effect owner nor
+// InterruptionCause distinguishes why a stream or command was interrupted.
+type InterruptionCause uint8
+
+const (
+	InterruptProgramStopped InterruptionCause = iota
+	InterruptConsumerClosed
+)
+
+// HostStop retains the first stopping fact. It is neither a new effect domain nor
 // a replacement for the original domain's rejection and recovery evidence.
 type HostStop struct {
 	Kind        HostStopKind
+	Cause       InterruptionCause
 	ExecutionID string
 	Result      toolcontract.ProducerResult
 }
@@ -29,32 +38,29 @@ type HostStop struct {
 // OutcomeLatch guards further admission, independently of conditionals, negation
 // or explicit exit. Existing operations still settle through their own domains.
 type OutcomeLatch struct {
-	mu        sync.Mutex
-	stop      *HostStop
-	parent    *OutcomeLatch
-	abandoned bool
+	mu     sync.Mutex
+	stop   *HostStop
+	parent *OutcomeLatch
 }
 
 // Stream returns the latch of a <(list) producer evaluated under l. Its stops
-// latch l as well, except an interruption after the consumer abandoned the
-// stream: that cancellation ends only the producer.
+// latch l as well, except an interruption caused by the consumer closing the
+// stream and any missing-input stop that follows inside that closed stream.
 func (l *OutcomeLatch) Stream() *OutcomeLatch { return &OutcomeLatch{parent: l} }
 
-// Abandon records that the stream's consumer closed it.
-func (l *OutcomeLatch) Abandon() {
-	l.mu.Lock()
-	l.abandoned = true
-	l.mu.Unlock()
-}
-
-// Contained reports a stop that ended only this abandoned stream.
+// Contained reports a stop that ended only this stream because its reader
+// closed it.
 func (l *OutcomeLatch) Contained() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.abandoned && l.stop != nil && l.stop.Kind == StopInterrupted
+	return l.stop != nil && l.stop.Kind == StopInterrupted && l.stop.Cause == InterruptConsumerClosed
 }
 
 func (l *OutcomeLatch) Record(executionID string, result toolcontract.ProducerResult, requiredInputComplete bool) error {
+	return l.RecordWithCause(executionID, result, requiredInputComplete, InterruptProgramStopped)
+}
+
+func (l *OutcomeLatch) RecordWithCause(executionID string, result toolcontract.ProducerResult, requiredInputComplete bool, cause InterruptionCause) error {
 	err := result.Validate()
 	if executionID == "" {
 		err = fmt.Errorf("producer result requires execution identity")
@@ -73,14 +79,23 @@ func (l *OutcomeLatch) Record(executionID string, result toolcontract.ProducerRe
 		kind = StopRequiredInput
 	}
 	if kind != "" {
+		stopCause := InterruptProgramStopped
 		l.mu.Lock()
-		if l.stop == nil {
-			l.stop = &HostStop{Kind: kind, ExecutionID: executionID, Result: result}
+		if kind == StopInterrupted && l.parent != nil {
+			stopCause = cause
 		}
-		forward := l.parent != nil && !(l.abandoned && kind == StopInterrupted)
+		first := l.stop == nil
+		if first {
+			l.stop = &HostStop{Kind: kind, Cause: stopCause, ExecutionID: executionID, Result: result}
+		}
+		contained := l.stop != nil && l.stop.Kind == StopInterrupted && l.stop.Cause == InterruptConsumerClosed
+		forward := l.parent != nil &&
+			!(kind == StopInterrupted && stopCause == InterruptConsumerClosed) &&
+			!(kind == StopRequiredInput && contained) &&
+			(first || kind != StopInterrupted)
 		l.mu.Unlock()
 		if forward {
-			_ = l.parent.Record(executionID, result, requiredInputComplete)
+			_ = l.parent.RecordWithCause(executionID, result, requiredInputComplete, stopCause)
 		}
 	}
 	return err

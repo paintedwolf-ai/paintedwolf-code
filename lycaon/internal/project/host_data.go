@@ -127,10 +127,10 @@ func HostSubdir(dataDir, projectID, rel string) (string, error) {
 // PathKeyedHostDataDir returns a stable host-data tree for a workspace path when
 // no project_id is available (e.g. code_scans keyed by canonical_path).
 func PathKeyedHostDataDir(dataDir, workspacePath string) string {
-	workspacePath = filepath.Clean(strings.TrimSpace(workspacePath))
-	if workspacePath == "" {
+	if strings.TrimSpace(workspacePath) == "" {
 		return ""
 	}
+	workspacePath = filepath.Clean(workspacePath)
 	sum := sha256.Sum256([]byte(workspacePath))
 	return HostDataDir(dataDir, "path-"+hex.EncodeToString(sum[:8]))
 }

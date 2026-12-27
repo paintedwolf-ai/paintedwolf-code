@@ -177,8 +177,11 @@ func strandedCopy(_ context.Context, promotion *Promotion) string {
 
 // SamePath reports whether two paths resolve to the same directory.
 func SamePath(a, b string) bool {
-	a = filepath.Clean(strings.TrimSpace(a))
-	b = filepath.Clean(strings.TrimSpace(b))
+	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
+		return false
+	}
+	a = filepath.Clean(a)
+	b = filepath.Clean(b)
 	if a == b {
 		return true
 	}

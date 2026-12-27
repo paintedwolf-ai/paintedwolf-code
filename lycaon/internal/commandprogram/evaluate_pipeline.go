@@ -93,7 +93,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	for i := range stages {
 		g, release, err := f.isolate(pctx, nil)
 		if err != nil {
-			return f.stateRefusal(s.SyntaxLocation, err)
+			return f.stateRefusal(pctx, s.SyntaxLocation, err)
 		}
 		releases = append(releases, release)
 		g.wait = activities[i]
@@ -157,8 +157,8 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 		}
 	}
 	out, settleErr := SettlePipeline(run.inv.Identity.ExecutionID, outcomes, f.state.latch)
-	if ctxErr := ctx.Err(); ctxErr != nil && stageErr == nil {
-		stageErr = f.interrupt(ctxErr)
+	if ctx.Err() != nil && stageErr == nil {
+		stageErr = f.interrupt(ctx)
 	}
 	allowPublication := out.PublicationEligible && stageErr == nil && settleErr == nil
 	if allowPublication && f.pipelineRedirects != nil {
@@ -176,12 +176,16 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 		Status: out.Status, Terminal: toolcontract.ProducerCompleted, EffectCertainty: toolcontract.EffectNone,
 		Complete: out.Complete, PublicationEligible: out.PublicationEligible, PublicationBasis: out.PublicationBasis,
 	}
+	cause := InterruptProgramStopped
 	if stop, ok := f.state.latch.Stop(); ok {
 		aggregate = stop.Result
+		if stop.Kind == StopInterrupted {
+			cause = stop.Cause
+		}
 	}
 	run.record.ConsumerClosedExecutions = out.ConsumerClosedExecutions
 	run.settle(ctx, aggregate, errors.Join(stageErr, settleErr))
-	if err := f.state.control.Record(run.inv.Identity.ExecutionID, aggregate, true, false); err != nil {
+	if err := f.state.control.RecordWithCause(run.inv.Identity.ExecutionID, aggregate, true, false, cause); err != nil {
 		return err
 	}
 	if stop, ok := f.state.latch.Stop(); ok {
@@ -234,7 +238,7 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 	var redirects []*descriptorScope
 	g.pipelineRedirects = &redirects
 	_, err := g.statement(ctx, s)
-	if errors.Is(err, ErrConsumerClosed) && g.producerPipe != nil && g.producerPipe.Completion().Termination == StreamConsumerClosed {
+	if consumerClosedStream(g.producerPipe, err) {
 		err = nil
 	}
 	if trapErr := runExitTrap(ctx, g, err); trapErr != nil && err == nil {
