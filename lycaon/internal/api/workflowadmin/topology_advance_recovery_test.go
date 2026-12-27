@@ -3,7 +3,6 @@ package workflowadmin_test
 import (
 	"context"
 	"errors"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -581,7 +580,6 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 	testutil.FailErr(t, "reload triage run", err)
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, current)
 	// While the second pipeline still holds its mark, no third goroutine may start concurrently.
-	runtime.Gosched()
 	mu.Lock()
 	gotWhileHeld := triageCalls
 	mu.Unlock()
@@ -593,6 +591,13 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 	case <-secondDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for second pipeline to complete")
+	}
+	testutil.FailErr(t, "wait for background work", f.server.WaitForBackground(ctx))
+	mu.Lock()
+	gotAfterDone := triageCalls
+	mu.Unlock()
+	if gotAfterDone != 1 {
+		t.Fatalf("triage pipeline invocations after background work finished = %d, want 1", gotAfterDone)
 	}
 }
 
