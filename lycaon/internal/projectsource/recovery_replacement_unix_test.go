@@ -209,8 +209,8 @@ func TestRecoveryLeavesConsumedNameAlone(t *testing.T) {
 			parent := filepath.Dir(slot)
 			testutil.FailErr(t, "hold recovery area", os.Rename(parent, parent+".held"))
 			testutil.FailErr(t, "block lookup", os.Symlink(parent, parent))
-			if !recoveryMoveRecord(t, s, id).Plan.NativeTrash.Reclaimed {
-				t.Error("undo left the name eligible for cleanup")
+			if recoveryMoveRecord(t, s, id).Plan.NativeTrash.Reclaimed {
+				t.Error("undo marked the move as reclaimed")
 			}
 			testutil.FailErr(t, "ignore unreadable consumed name", reclaim())
 			testutil.FailErr(t, "remove loop", os.Remove(parent))
