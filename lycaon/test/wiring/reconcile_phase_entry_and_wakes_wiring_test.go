@@ -940,7 +940,7 @@ func testReplayWakeFireTransition(t *testing.T) {
 	readErr := errors.New("obligation read failed")
 	var failOnce atomic.Bool
 	failOnce.Store(true)
-	h.Workflows.Manager.Obligations.Runs = &failOnceActiveRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
+	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	limits.enabled.Store(true)
@@ -999,7 +999,7 @@ func testReplayWakeAdvance(t *testing.T) {
 	readErr := errors.New("obligation read failed")
 	var failOnce atomic.Bool
 	failOnce.Store(true)
-	h.Workflows.Manager.Obligations.Runs = &failOnceActiveRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
+	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	limits.enabled.Store(true)
@@ -1086,7 +1086,7 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 	readErr := errors.New("obligation read failed")
 	var failOnce atomic.Bool
 	failOnce.Store(true)
-	h.Workflows.Manager.Obligations.Runs = &failOnceActiveRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
+	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	if _, err := h.Workflows.Manager.Approvals.ApprovePlan(ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID, run.Revision, digest); !errors.Is(err, readErr) {
@@ -1125,7 +1125,7 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 	}
 
 	// A later explicit stop stays effective, and Pause -> Resume does not carry AfterApprovalCancel or PhaseEntryPrompt.
-	h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.MarkExplicitlyStopped(sess.ID)
+	h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.StopSleep(ctx, sess.ID)
 	_, err = h.Workflows.Manager.Controls.Pause(ctx, run.ID, "pause after approval")
 	testutil.FailErr(t, "Pause", err)
 	seqResume := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
@@ -1215,7 +1215,7 @@ func testReplayWakeResume(t *testing.T) {
 	readErr := errors.New("obligation read failed")
 	var failOnce atomic.Bool
 	failOnce.Store(true)
-	h.Workflows.Manager.Obligations.Runs = &failOnceActiveRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
+	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	limits.enabled.Store(true)
