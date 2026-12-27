@@ -85,6 +85,9 @@ func (s *workspaceStore) inspect(ctx context.Context, out *Metadata) error {
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
+	if err := s.addHistory(ctx, deps); err != nil {
+		return err
+	}
 	st, err := os.Lstat(s.leases["main"].Path)
 	if err != nil {
 		return classify(Unreadable, err)

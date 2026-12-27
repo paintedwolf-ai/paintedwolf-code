@@ -45,6 +45,34 @@ func TestInspectAuthority(t *testing.T) {
 	check()
 }
 
+func TestInspectDamagedHistory(t *testing.T) {
+	for name, damage := range map[string]string{
+		"missing first": "DELETE FROM howl_commits WHERE generation=1",
+		"missing last":  "DELETE FROM howl_commits WHERE generation=2",
+		"unreadable":    "UPDATE howl_commits SET inputs='{'",
+		"wrong owner":   "UPDATE howl_commits SET inputs='{}'",
+		"unknown peer":  `UPDATE howl_commits SET inputs='{"rootA":0,"rootB":null}' WHERE generation=1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := graphHost(t)
+			invoke(t, h, "save", 0, "", mainPath, "CREATE TABLE t(x); DROP TABLE t")
+			in := Invocation{Args: []string{mainPath}, Broker: h, Budget: h}
+			ctx := t.Context()
+			s, err := openWorkspace(ctx, in, mainPath, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = s.store.c.ExecContext(ctx, damage)
+			if closeErr := s.close(ctx); err != nil || closeErr != nil {
+				t.Fatal(err, closeErr)
+			}
+			if m, err := Inspect(ctx, in); Kind(err) != Recovery || m != (Metadata{}) {
+				t.Fatalf("damaged history: %+v %v", m, err)
+			}
+		})
+	}
+}
+
 type limitBroker struct {
 	*testHost
 	limit int64
