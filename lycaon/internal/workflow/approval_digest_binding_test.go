@@ -104,7 +104,8 @@ func TestApprovePlanRejectsWhenFileChangesBetweenReads(t *testing.T) {
 		},
 	}
 
-	_, err := f.mgr.Approvals.ApprovePlan(ctx, run.ProjectID, run.BlueprintPath, f.dir, run.ID, run.Revision, reviewedDigest)
+	callerCtx := workflowCaller(t, f.sessStore)
+	_, err := f.mgr.Approvals.ApprovePlan(callerCtx, run.ProjectID, run.BlueprintPath, f.dir, run.ID, run.Revision, reviewedDigest)
 	if !errors.Is(err, runstate.ErrBlueprintApprovalConflict) {
 		t.Fatalf("ApprovePlan err = %v, want ErrBlueprintApprovalConflict", err)
 	}
@@ -130,18 +131,18 @@ func TestApprovePlanRejectsWhenFileChangesBetweenReads(t *testing.T) {
 }
 
 func TestApprovePlanPlainApprovalAndReplay(t *testing.T) {
-	ctx := t.Context()
 	f, run, _ := newApprovalDigestFixture(t)
 	reviewedDigest := workflowdef.HashBlueprintContent(conditionstest.PlanStub)
 
-	approved, err := f.mgr.Approvals.ApprovePlan(ctx, run.ProjectID, run.BlueprintPath, f.dir, run.ID, run.Revision, reviewedDigest)
+	callerCtx := workflowCaller(t, f.sessStore)
+	approved, err := f.mgr.Approvals.ApprovePlan(callerCtx, run.ProjectID, run.BlueprintPath, f.dir, run.ID, run.Revision, reviewedDigest)
 	testutil.FailErr(t, "ApprovePlan", err)
 	if approved.CurrentPhase != "done" || approved.Status != api.WorkflowRunStatusComplete {
 		t.Fatalf("approved run = (%q, %q), want (done, complete)", approved.CurrentPhase, approved.Status)
 	}
 
 	// Replay with the same reviewed revision and digest returns cleanly without error.
-	replayed, err := f.mgr.Approvals.ApprovePlan(ctx, run.ProjectID, run.BlueprintPath, f.dir, run.ID, run.Revision, reviewedDigest)
+	replayed, err := f.mgr.Approvals.ApprovePlan(callerCtx, run.ProjectID, run.BlueprintPath, f.dir, run.ID, run.Revision, reviewedDigest)
 	testutil.FailErr(t, "ApprovePlan replay", err)
 	if replayed.ID != approved.ID || replayed.CurrentPhase != "done" || replayed.Revision != approved.Revision {
 		t.Fatalf("replayed run = (%q, rev %d), want (done, rev %d)", replayed.CurrentPhase, replayed.Revision, approved.Revision)

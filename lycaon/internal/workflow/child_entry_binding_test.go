@@ -23,10 +23,11 @@ import (
 )
 
 type childBindingFixture struct {
-	mgr     *RunManager
-	wfStore *runstate.Repository
-	sess    *api.Session
-	dir     string
+	mgr       *RunManager
+	wfStore   *runstate.Repository
+	sessStore *store.Repositories
+	sess      *api.Session
+	dir       string
 }
 
 func newChildBindingFixture(t *testing.T, manifests ...workflowdef.Manifest) *childBindingFixture {
@@ -48,7 +49,7 @@ func newChildBindingFixture(t *testing.T, manifests ...workflowdef.Manifest) *ch
 
 	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	return &childBindingFixture{mgr: mgr, wfStore: wfStore, sess: sess, dir: dir}
+	return &childBindingFixture{mgr: mgr, wfStore: wfStore, sessStore: sessStore, sess: sess, dir: dir}
 }
 
 func simpleChildManifest(id string) workflowdef.Manifest {
