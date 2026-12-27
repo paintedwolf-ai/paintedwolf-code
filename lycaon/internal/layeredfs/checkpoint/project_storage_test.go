@@ -65,3 +65,31 @@ func TestLandingChecksEveryResolvedTargetBeforeWriting(t *testing.T) {
 		})
 	}
 }
+
+func TestLandingAroundHostStorage(t *testing.T) {
+	for _, action := range []PlannedActionKind{ActionMkdir, ActionDelete, ActionReplaceWithDirectory} {
+		t.Run(string(action), func(t *testing.T) {
+			root := t.TempDir()
+			folder := filepath.Join(root, "outer")
+			state := filepath.Join(folder, "host")
+			t.Setenv(configdir.EnvConfigDir, state)
+			testutil.FailErr(t, "prepare storage", os.MkdirAll(state, 0700))
+			txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "publish"})
+			testutil.FailErr(t, "begin", err)
+			err = txn.ApplyChanges(t.Context(), map[string]string{"primary": root}, []PlannedChange{{Path: inPrimary("outer"), Action: action, Mode: 0750}})
+			if action == ActionMkdir {
+				testutil.FailErr(t, "change mode", err)
+				testutil.FailErr(t, "commit", txn.Commit())
+				info, err := os.Stat(folder)
+				testutil.FailErr(t, "read mode", err)
+				if info.Mode().Perm() != 0750 {
+					t.Fatalf("mode = %v", info.Mode())
+				}
+			} else if !errors.Is(err, layeredfs.ErrInvalidRoot) {
+				t.Fatalf("removing storage returned %v", err)
+			}
+			_, err = os.Stat(state)
+			testutil.FailErr(t, "storage survives", err)
+		})
+	}
+}
