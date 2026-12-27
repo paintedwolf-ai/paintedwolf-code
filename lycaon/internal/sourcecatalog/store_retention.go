@@ -311,10 +311,8 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	retirement := c.beginRootRetirement("", rootPath)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
-	// Join in-flight tree index walks first so warmAttached cannot start a new
-	// declaration warm after releaseDeclarationRoot retires the store.
-	treeErr := retirement.finish(ctx)
 	declErr := c.releaseDeclarationRoot(ctx, rootPath)
+	treeErr := retirement.finish(ctx)
 	return errors.Join(declErr, treeErr)
 }
 
