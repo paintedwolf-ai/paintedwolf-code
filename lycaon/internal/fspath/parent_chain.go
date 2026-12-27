@@ -21,6 +21,9 @@ func OpenDirectory(parent *os.Root, name string, observed os.FileInfo) (*os.Root
 	}
 	child, err := parent.OpenRoot(DirectoryRootPath(name))
 	if err != nil {
+		if observed != nil && errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("directory disappeared: %s", name)
+		}
 		return nil, err
 	}
 	held, err := child.Stat(".")
@@ -29,7 +32,7 @@ func OpenDirectory(parent *os.Root, name string, observed os.FileInfo) (*os.Root
 	}
 	if err != nil || !observed.IsDir() || !os.SameFile(observed, held) {
 		_ = child.Close()
-		if err != nil {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
 		return nil, fmt.Errorf("directory changed: %s", name)

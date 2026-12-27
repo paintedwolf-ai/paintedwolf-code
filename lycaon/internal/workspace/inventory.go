@@ -137,7 +137,7 @@ func listJobTreesUnder(ctx context.Context, base branchBase) ([]JobTree, error) 
 }
 
 func listProjectJobTrees(ctx context.Context, base branchBase, projectKey string) ([]JobTree, error) {
-	project, err := workerplacement.OpenDirectory(base.root, projectKey)
+	project, err := fspath.OpenDirectory(base.root, projectKey, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func measureJobTree(ctx context.Context, project *os.Root, tree JobTree, beforeE
 		out.Measured = true
 		return out, nil
 	}
-	meta, err := workerplacement.OpenDirectory(project, tree.JobID+enginepaths.JobMetaDirSuffix)
+	meta, err := fspath.OpenDirectory(project, tree.JobID+enginepaths.JobMetaDirSuffix, nil)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		if errors.Is(err, ErrBranchVolumeUnavailable) || checkProject(project) != nil {
 			out.Presence = VolumeUnavailable
@@ -304,7 +304,7 @@ func measureDirAllocatedBytes(ctx context.Context, parent *os.Root, name string,
 	if err := ctx.Err(); err != nil {
 		return dirMeasurement{}, err
 	}
-	root, err := workerplacement.OpenDirectory(parent, name)
+	root, err := fspath.OpenDirectory(parent, name, nil)
 	if errors.Is(err, os.ErrNotExist) {
 		return dirMeasurement{bytes: 0, complete: true}, nil
 	}

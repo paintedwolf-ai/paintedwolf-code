@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workcount"
-	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 type branchClaimRecord struct {
@@ -383,7 +382,7 @@ func (m *Manager) createBranchSkeleton(
 	}
 	binding := &Binding{ID: jobID, StateRoot: m.stateRoot, Root: branchRoot, preparing: identity}
 	meta.Preparing = identity
-	dir, err := workerplacement.OpenDirectory(project, metaName)
+	dir, err := fspath.OpenDirectory(project, metaName, nil)
 	if err != nil {
 		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, nil))
 	}

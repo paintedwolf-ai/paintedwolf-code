@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // StoredBytes counts the contents of reachable folders, excluding names
@@ -37,7 +38,7 @@ func (v *Volumes) TreeBytes(ctx context.Context, branch PlacedBranch) (int64, er
 	if base == nil || v.Branches[BranchKey(branch.ProjectKey, branch.JobID)] != branch.Folder.ID {
 		return 0, nil
 	}
-	project, err := OpenDirectory(base, branch.ProjectKey)
+	project, err := fspath.OpenDirectory(base, branch.ProjectKey, nil)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
@@ -45,7 +46,7 @@ func (v *Volumes) TreeBytes(ctx context.Context, branch PlacedBranch) (int64, er
 		return 0, err
 	}
 	defer func() { _ = project.Close() }()
-	tree, err := OpenDirectory(project, branch.JobID)
+	tree, err := fspath.OpenDirectory(project, branch.JobID, nil)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}

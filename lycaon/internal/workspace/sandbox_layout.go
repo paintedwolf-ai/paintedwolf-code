@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -181,7 +182,7 @@ func (m *Manager) prepareReserved(ctx context.Context, logical *provisionLock, r
 			unresolvedMirror = !errors.Is(err, os.ErrExist)
 			return nil, err
 		}
-		mirror, err = workerplacement.OpenDirectory(logical.project, name)
+		mirror, err = fspath.OpenDirectory(logical.project, name, nil)
 		if err != nil {
 			unresolvedMirror = true
 			return nil, err
@@ -343,7 +344,7 @@ func createBranchDirectories(project *os.Root, name string, sources []projectroo
 	if err := project.Mkdir(name, 0o750); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	tree, err := workerplacement.OpenDirectory(project, name)
+	tree, err := fspath.OpenDirectory(project, name, nil)
 	if err != nil {
 		return err
 	}

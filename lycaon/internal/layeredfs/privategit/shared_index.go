@@ -74,6 +74,7 @@ func stageCapturedIndex(source, stage *os.Root, listed bool, requirement metadat
 }
 
 func openIndexFile(source *os.Root, name string, requirement metadataRequirement) (*os.File, fs.FileInfo, error) {
+	// Shared index names use Git’s grammar even on hosts where a backslash is a legal filename byte.
 	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
 		return nil, nil, ErrUnauthorizedGitTarget
 	}
