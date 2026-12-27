@@ -18,7 +18,6 @@ func seedMultirootFullPassForNoNewGate(t *testing.T, store *SQLStore, runID, ses
 	testutil.FailErr(t, "insert full pass", store.FullPasses.InsertFullPass(ctx, FullPassDraft{
 		ID:            passID,
 		CanonicalPath: roots[0].CanonicalPath,
-		ProjectID:     projectID,
 		Trigger:       api.ScanTriggerPhaseEnter,
 		Scanners:      []string{"sast"},
 		RequestedAt:   startedAt,
@@ -54,7 +53,7 @@ func seedMultirootFullPassForNoNewGate(t *testing.T, store *SQLStore, runID, ses
 			InventoryRevision: ans.InventoryRevision,
 			ScopeComplete:     true,
 		}
-		proof.Digest = SignPassProof(proof)
+		proof.Digest = ComputeProofDigest(proof)
 		testutil.FailErr(t, "record proof "+root.RootID, store.FullPasses.RecordPassRootProof(ctx, PassRootProof{
 			PassID:            passID,
 			RootID:            root.RootID,
@@ -65,7 +64,7 @@ func seedMultirootFullPassForNoNewGate(t *testing.T, store *SQLStore, runID, ses
 			InventoryRevision: proof.InventoryRevision,
 			ProofDigest:       proof.Digest,
 			Complete:          true,
-			RecordedAt:        startedAt.Add(time.Duration(i+1) * time.Second),
+			RecordedAt:        timelayout.Format(startedAt.Add(time.Duration(i+1) * time.Second).UTC()),
 		}))
 	}
 	return passID
