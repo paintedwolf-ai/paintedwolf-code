@@ -31,6 +31,8 @@ type Source struct {
 	version                     string
 	releases                    []func()
 	inventory                   []File
+	packages                    pythonPackages
+	packageUncertain            bool
 	partial                     bool
 	loaded                      bool
 	closed                      bool
@@ -109,6 +111,8 @@ func (s *Source) Close() error {
 	s.comparison = nil
 	s.base = nil
 	s.inventory = nil
+	s.packages = nil
+	s.packageUncertain = false
 	s.requirements = GoRequirements{}
 	s.rollback(0)
 	return nil
@@ -255,7 +259,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 	} else {
 		a := newAnalysis(rows, want)
 		if inventory {
-			a.files(s.inventory, s.partial)
+			a.files(s.inventory, s.partial, s.packages)
 		}
 		a.finish()
 	}
@@ -304,7 +308,7 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 		s.addCapabilities(ctx, rows)
 	}
 	a := newAnalysis(rows, want)
-	a.files(s.inventory, s.partial)
+	a.files(s.inventory, s.partial, s.packages)
 	for _, rel := range semantic {
 		if want[rel] {
 			rows[rel] = nil
@@ -353,14 +357,17 @@ func (s *Source) list(ctx context.Context) error {
 			return ErrRevoked
 		}
 	}
+	if s.packages == nil {
+		s.packages = packagesOf(s.inventory)
+	}
 	digest, err := s.digest(ctx)
 	if err != nil {
 		return err
 	}
 	s.inventoryDigest = digest
-	// A wider scan can supply files that an incomplete path lookup missed.
+	// A wider scan can supply files or package markers that an incomplete path lookup missed.
 	maps.DeleteFunc(s.paths, func(_ string, subset *Source) bool {
-		return subset.partial && len(subset.inventory) == 0
+		return subset.partial
 	})
 	s.loaded = true
 	return nil

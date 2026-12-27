@@ -39,12 +39,12 @@ func newAnalysis(r rows, request demand) *analysis {
 	return &analysis{request: request, rows: r, counts: map[scope]tally{}, modules: map[namespace][]*document{}}
 }
 
-func (a *analysis) files(files []File, partial bool) {
+func (a *analysis) files(files []File, partial bool, pk pythonPackages) {
 	if a.request["files"] {
 		a.rows["files"] = nil
 	}
 	a.counts[scope{"", "files"}] = tally{count: int64(len(files)), partial: partial}
-	a.pythonPackages = packagesOf(files)
+	a.pythonPackages = pk
 	if a.request["files"] {
 		for _, f := range files {
 			a.rows.add("files", f.Path, f.Lang, f.Digest)
