@@ -32,10 +32,7 @@ func (r *Reader) Commits(ctx context.Context, req recordrelations.Request) ([]re
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil
 	}
-	gaps, err := r.shallowGaps(ctx, state, repo)
-	if err != nil {
-		return nil, nil, err
-	}
+	gaps := r.shallowGaps(state, repo)
 	if state == gitstate.RepoUnreadable {
 		return nil, gaps, nil
 	}
@@ -79,9 +76,7 @@ func (r *Reader) Commits(ctx context.Context, req recordrelations.Request) ([]re
 		if !reachable {
 			return nil, gaps, nil
 		}
-		out, code, err := r.runBounded(ctx, repo.Root, []string{
-			"log", "-z", "-n", "1", "--no-walk=unsorted", "--format=" + commitLogFormat, sha, "--",
-		})
+		out, code, err := r.runBounded(ctx, repo.Root, commitLogArgs(1, "--no-walk=unsorted", sha))
 		if err != nil {
 			if isFatalError(ctx, err) {
 				return nil, nil, err
@@ -185,11 +180,15 @@ func (r *Reader) gap(reason recordrelations.IncompleteReason) recordrelations.In
 	return recordrelations.Incomplete{Reason: reason, Subject: r.cfg.RootID, Count: 1}
 }
 
+func commitLogArgs(limit int, selection ...string) []string {
+	args := []string{"log", "-z", "-n", strconv.Itoa(limit), "--encoding=UTF-8", "--format=" + commitLogFormat}
+	return append(append(args, selection...), "--")
+}
+
 // logCommits reads at most limit commits in Git's order. Commits left out by a
 // limit are reported, and those read before it are returned.
 func (r *Reader) logCommits(ctx context.Context, repoRoot string, limit int, selection ...string) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
-	args := append([]string{"log", "-z", "-n", strconv.Itoa(limit + 1), "--format=" + commitLogFormat}, selection...)
-	out, code, err := r.runPrefix(ctx, repoRoot, append(args, "--"))
+	out, code, err := r.runPrefix(ctx, repoRoot, commitLogArgs(limit+1, selection...))
 	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
 	}
