@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -919,7 +920,14 @@ func TestReconcileSkipsRetiringTreeFilesWhileWriterHeld(t *testing.T) {
 			idxStore, err := catalog.Trees.indexStore(ctx, "project", root)
 			testutil.FailErr(t, "index store", err)
 			treeFile := idxStore.core().file
-			testutil.FailErr(t, "age tree file", os.Chtimes(treeFile, old, old))
+			ageSQLiteFiles := func(base string) {
+				for _, f := range enginepaths.SQLiteFiles(base) {
+					if err := os.Chtimes(f, old, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("age %s: %v", f, err)
+					}
+				}
+			}
+			ageSQLiteFiles(treeFile)
 
 			// Hold the tree store's write lock so retirement pauses before done.
 			releaseWriter, err := idxStore.writer.Lock(ctx)
@@ -973,6 +981,7 @@ func TestReconcileSkipsRetiringTreeFilesWhileWriterHeld(t *testing.T) {
 			if resume := <-done; resume != nil {
 				resume()
 			}
+			ageSQLiteFiles(treeFile)
 
 			removedAfter, err := catalog.Trees.ReconcileTreeStores(ctx)
 			testutil.FailErr(t, "reconcile after tree retirement finished", err)
