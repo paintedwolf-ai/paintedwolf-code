@@ -121,6 +121,25 @@ func TestDatabaseHistoryClassifiesNoHistoryWithheldLimitReadFailureAndCancel(t *
 		}
 	})
 
+	t.Run("linked_worktree_history_outside_folder", func(t *testing.T) {
+		mainRoot := t.TempDir()
+		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(mainRoot, "a.py"), []byte("def f(): return 1\n"), 0600))
+		gittest.InitCommit(t, mainRoot, "base")
+		wtRoot := filepath.Join(t.TempDir(), "linked-wt")
+		gittest.Run(t, mainRoot, "worktree", "add", "-b", "wt-branch", wtRoot)
+		testutil.FailErr(t, "edit worktree file", os.WriteFile(filepath.Join(wtRoot, "a.py"), []byte("def f(): return 2\n"), 0600))
+		tc := testfixture.Context(wtRoot)
+		tc.Identity.ProjectID = "p"
+		_, src := scopedSourceWithOptions(t, wtRoot, tc, testfixture.Boundary(t), defaultLimits)
+
+		snap, err := src.Load(t.Context(), []string{"changes"})
+		testutil.FailErr(t, "load changes in linked worktree", err)
+		got := comparisonDiagnosticReasons(snap.Tables["diagnostics"])
+		if !slices.Equal(got, []string{"history_outside_folder"}) {
+			t.Fatalf("diagnostics reasons = %v, want [history_outside_folder]", got)
+		}
+	})
+
 	t.Run("dot_git_withheld_by_boundary", func(t *testing.T) {
 		root := t.TempDir()
 		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "a.py"), []byte("def f(): return 1\n"), 0600))

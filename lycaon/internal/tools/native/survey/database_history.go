@@ -51,6 +51,9 @@ func (v *DatabaseView) Base(ctx context.Context) (graph.View, error) {
 		if errors.Is(err, git.ErrNoLocalHistory) {
 			return nil, errors.Join(graph.ErrNoHistory, err)
 		}
+		if errors.Is(err, git.ErrLocalHistoryOutsideFolder) {
+			return nil, errors.Join(graph.ErrHistoryOutsideFolder, err)
+		}
 		return nil, err
 	}
 	v.ensureScope()

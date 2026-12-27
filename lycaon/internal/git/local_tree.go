@@ -19,7 +19,10 @@ var (
 	// ErrNoLocalHistory reports that the root has no local Git metadata or no
 	// committed revision yet to compare against.
 	ErrNoLocalHistory = errors.New("no local repository history")
-	errLocalTree      = errors.New("local revision unavailable")
+	// ErrLocalHistoryOutsideFolder reports that .git is not a directory inside
+	// the folder (for example a linked worktree or submodule gitdir file).
+	ErrLocalHistoryOutsideFolder = errors.New("repository history lies outside the folder")
+	errLocalTree                 = errors.New("local revision unavailable")
 )
 
 // LocalTree reads one pinned tree from the repository's own object store.
