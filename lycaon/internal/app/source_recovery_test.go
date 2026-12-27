@@ -114,8 +114,13 @@ func (f *sourceRecoveryApp) interruptedUndo(t *testing.T, unreadable bool) strin
 		RootPath: root.Path, Memory: memory, ReviewedKind: fseffect.RemoveFile, ReviewedSHA256: textfile.SHA256([]byte("saved")),
 		Record: sourceledger.RecordInput{
 			RecordLocation: sourceledger.RecordLocation{RootID: root.ID, Path: "folder/item"},
-			ProjectID: f.project.ID, Op: api.SourceChangeOpDelete, Origin: api.SourceChangeOriginAgent,
-			SessionID: uuid.NewString(), Turn: 1, ToolCallID: uuid.NewString(), ToolName: "delete",
+			ProjectID:      f.project.ID,
+			Op:             api.SourceChangeOpDelete,
+			Origin:         api.SourceChangeOriginAgent,
+			SessionID:      uuid.NewString(),
+			Turn:           1,
+			ToolCallID:     uuid.NewString(),
+			ToolName:       "delete",
 		},
 		Change: sourcefeed.Change{ProjectID: f.project.ID, WorkspaceID: f.project.WorkspaceID(), WorkspaceKind: api.SourceWorkspaceKindProject},
 	})

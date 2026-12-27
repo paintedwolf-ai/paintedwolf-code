@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -185,7 +186,7 @@ func ordinary(err error) (string, bool) {
 // settle turns the utility's ordinary status or stop into one producer
 // result carrying the utility's evidence.
 func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
-	if failure, ok := err.(*projectpaths.UtilityError); ok {
+	if failure := errornode.Direct[*projectpaths.UtilityError](err); failure != nil {
 		inv.fail(failure.Operand, failure.Message)
 		err = nil
 	}

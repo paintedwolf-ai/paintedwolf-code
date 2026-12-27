@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/ingestion"
@@ -383,7 +384,7 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 	// A refusal screened against the program after a lost receipt already
 	// carries its recording failure. Rendering again would drop that cause.
 	var missing *commandprogram.ResultNotRecorded
-	if _, rendered := err.(*guidance.Refusal); rendered && errors.As(err, &missing) {
+	if rendered := errornode.Direct[*guidance.Refusal](err); rendered != nil && errors.As(rendered, &missing) {
 		return out, err
 	}
 	if tr := toolrejection.AsToolReject(err); tr != nil {
