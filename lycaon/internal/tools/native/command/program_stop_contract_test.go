@@ -516,7 +516,7 @@ func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) 
 
 	evalDone := make(chan error, 1)
 	go func() {
-		_, runErr := commandprogram.Evaluate(admitted, lease.Snapshot(), ports)
+		_, runErr := commandprogram.Evaluate(admitted, lease.Plan, ports)
 		evalDone <- runErr
 	}()
 
