@@ -874,6 +874,7 @@ func TestAppReviewSourceRunsRequiresSummary(t *testing.T) {
 	cov := &workflowreview.Coverage{
 		Runs:        runRepo,
 		Resolver:    resolver,
+		Inventory:   emptyScanInventory{},
 		WorkerTasks: workerTasks,
 	}
 	assigns := &workflowreview.Assignments{
@@ -940,4 +941,14 @@ func (m *mutableWorkflowRunRepo) Get(_ context.Context, _ string) (*api.Workflow
 
 func (m *mutableWorkflowRunRepo) GetScaffoldVars(_ context.Context, _ string) (map[string]any, error) {
 	return map[string]any{}, nil
+}
+
+type emptyScanInventory struct{}
+
+func (emptyScanInventory) RunScans(_ context.Context, _ string) ([]api.CodeScan, error) {
+	return nil, nil
+}
+
+func (emptyScanInventory) Scan(_ context.Context, _ string) (*api.CodeScan, error) {
+	return nil, nil
 }
