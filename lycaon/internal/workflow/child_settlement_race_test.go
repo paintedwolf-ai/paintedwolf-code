@@ -876,6 +876,66 @@ func TestReconcilePausedRunReportsHeldWorkersAcrossFailureStartupLateHoldAndResu
 	})
 }
 
+func TestFailChildResumesWaitingParentInProductWiring(t *testing.T) {
+	ctx := t.Context()
+	parentManifest := workflowdef.Manifest{
+		ID:       "parent-fail-child-resumes",
+		Version:  "1.0.0",
+		Name:     "Parent Fail Child Resumes",
+		Phases:   []string{"execute", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:            "execute",
+				ActivityLabel: "Execute",
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
+					WorkflowID: "child-x", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
+				},
+				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
+				Gates:         []string{"child_run_complete"},
+				Next:          "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+	f := newChildBindingFixture(t, parentManifest, simpleChildManifest("child-x"))
+
+	parent, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: parentManifest.ID, WorkflowVersion: parentManifest.Version, Request: "fail child",
+	})
+	testutil.FailErr(t, "start parent", err)
+	child, err := f.wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
+	testutil.FailErr(t, "get child", err)
+	if child == nil {
+		t.Fatal("expected active child run")
+	}
+
+	failedChild, err := f.mgr.Controls.Fail(ctx, child.ID, api.WorkflowFailure{Code: "boom", Message: "child failed"})
+	testutil.FailErr(t, "Fail child", err)
+	if failedChild.Status != api.WorkflowRunStatusFailed {
+		t.Fatalf("child status = %q, want failed", failedChild.Status)
+	}
+
+	resumedParent, err := f.wfStore.Runs.Get(ctx, parent.ID)
+	testutil.FailErr(t, "reload parent after child Fail", err)
+	if resumedParent.Status != api.WorkflowRunStatusRunning || resumedParent.CurrentPhase != "execute" {
+		t.Fatalf("parent = (%q, %q), want (running, execute)", resumedParent.Status, resumedParent.CurrentPhase)
+	}
+	vars, err := f.wfStore.Runs.GetScaffoldVars(ctx, parent.ID)
+	testutil.FailErr(t, "get parent vars", err)
+	if status, _ := runstate.DotPathString(vars, "child_run.status"); status != string(api.WorkflowRunStatusFailed) {
+		t.Fatalf("child_run.status = %q, want failed", status)
+	}
+
+	// Repeating Fail on the already-failed child settles cleanly without hanging.
+	repeated, err := f.mgr.Controls.Fail(ctx, child.ID, api.WorkflowFailure{Code: "boom", Message: "child failed"})
+	testutil.FailErr(t, "repeat Fail child", err)
+	if repeated.Status != api.WorkflowRunStatusFailed {
+		t.Fatalf("repeated child status = %q, want failed", repeated.Status)
+	}
+}
+
 func TestCancelParentPausedOnChildCancelsChildAndWorkersTogether(t *testing.T) {
 	ctx := t.Context()
 	parentManifest := workflowdef.Manifest{

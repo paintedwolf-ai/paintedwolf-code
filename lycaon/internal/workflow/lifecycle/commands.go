@@ -380,7 +380,16 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 		Failure api.WorkflowFailure `json:"failure"`
 	}{Failure: failure}
 	if replayed, ok, err := m.Journal.Replay(ctx, runID, "fail", payload); err != nil || ok {
-		return replayed, err
+		if err != nil {
+			return nil, err
+		}
+		unlock()
+		if m.Settlement != nil {
+			if _, recErr := m.Settlement.ReconcileRun(ctx, runID); recErr != nil {
+				return replayed, recErr
+			}
+		}
+		return replayed, nil
 	}
 	run, err := m.Runs.Get(ctx, runID)
 	if err != nil {
@@ -388,6 +397,15 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 	}
 	if err := runstate.VerifyExpectedRevision(ctx, run); err != nil {
 		return nil, err
+	}
+	if run.Status == api.WorkflowRunStatusFailed {
+		unlock()
+		if m.Settlement != nil {
+			if _, recErr := m.Settlement.ReconcileRun(ctx, run.ID); recErr != nil {
+				return run, recErr
+			}
+		}
+		return run, nil
 	}
 	if run.Status == api.WorkflowRunStatusFailed {
 		return run, nil
