@@ -442,6 +442,9 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 		{api.WorkerStatusComplete, "", "ledger without transcript"},
 		{api.WorkerStatusComplete, "", "conflicting job"},
 		{api.WorkerStatusComplete, "", "delayed terminal"},
+		{api.WorkerStatusComplete, "", "inexact before settlement"},
+		{api.WorkerStatusComplete, "", "inexact after settlement"},
+		{api.WorkerStatusComplete, "", "retry after inexact"},
 		{api.WorkerStatusComplete, "", "other job"},
 		{api.WorkerStatusComplete, "", "late"},
 		{api.WorkerStatusComplete, "", "duplicate"},
@@ -486,6 +489,11 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 					SourceRevision: "settled", SourceRootDigest: "root",
 				})
 			}
+			inexact := func() {
+				host.Verification.RecordSourceRunEvidence(workercontext.WithJob(ctx, task.ID), child.ID, child, verification.ProducerVerify, tools.SourceRunCapture{
+					CheckID: "mixed", Command: "check", IsCheck: true, Cwd: ".", Verdict: api.SourceVerdictUnverifiable,
+				})
+			}
 			invoke := func(id string) {
 				testutil.FailErr(t, "record invocation", repos.Transcript.AppendMessages(ctx, child.ID, api.Message{
 					ID: id, WorkerID: task.ID, Role: api.MessageRoleTool,
@@ -502,7 +510,15 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 				if tc.checks == "other job" {
 					record("previous")
 				}
-			case "ledger without transcript":
+			case "inexact before settlement":
+				record(task.ID)
+				inexact()
+				wantIDs = []string{"source-run:check", "source-run:mixed"}
+			case "retry after inexact":
+				inexact()
+				record(task.ID)
+				wantIDs = []string{"source-run:mixed", "source-run:check"}
+			case "ledger without transcript", "inexact after settlement":
 				record(task.ID)
 				wantIDs = []string{"source-run:check"}
 			case "conflicting job":
@@ -568,6 +584,8 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			switch tc.checks {
 			case "late":
 				invoke("delayed")
+			case "inexact after settlement":
+				inexact()
 			case "duplicate", "delayed terminal":
 				record(task.ID)
 			}
@@ -612,7 +630,8 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 				}
 				if tc.end == api.WorkerStatusComplete {
 					want := workercompletion.EvidenceStatusUnmet
-					if tc.checks == "invocation" || tc.checks == "ledger" || tc.checks == "ledger without transcript" {
+					switch tc.checks {
+					case "invocation", "ledger", "ledger without transcript", "retry after inexact":
 						want = workercompletion.EvidenceStatusSatisfied
 					}
 					// The assistant-report parser discards host-only obligations.
