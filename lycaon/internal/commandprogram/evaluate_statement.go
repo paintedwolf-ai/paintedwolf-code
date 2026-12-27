@@ -44,8 +44,8 @@ func (f *frame) statements(ctx context.Context, list []commandsurface.Statement)
 // so even an empty loop body is bounded by host counters. Inside a pipeline
 // stage, eligible redirect scopes are deferred to the enclosing pipeline fence.
 func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig signal, err error) {
-	if err := ctx.Err(); err != nil {
-		return signal{}, f.interrupt(context.Cause(ctx))
+	if ctx.Err() != nil {
+		return signal{}, f.interrupt(ctx)
 	}
 	run, err := f.state.control.ShouldRun(StatusSequence)
 	if err != nil || !run {
@@ -262,8 +262,8 @@ func (f *frame) loopBody(ctx context.Context, body []commandsurface.Statement) (
 func (f *frame) whileLoop(ctx context.Context, s commandsurface.Statement, c commandsurface.WhileLoop) (signal, error) {
 	status := 0
 	for {
-		if err := ctx.Err(); err != nil {
-			return signal{}, f.interrupt(err)
+		if ctx.Err() != nil {
+			return signal{}, f.interrupt(ctx)
 		}
 		if err := f.e.charge(f, s.SyntaxLocation, "loop_iterations", 1); err != nil {
 			return signal{}, err
@@ -291,7 +291,7 @@ func (f *frame) forLoop(ctx context.Context, s commandsurface.Statement, c comma
 	items := f.positional
 	if !c.Positional {
 		var fields Fields
-		prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
+		prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 			var err error
 			fields, err = g.expandWords(ctx, c.Items)
 			return err
@@ -303,14 +303,14 @@ func (f *frame) forLoop(ctx context.Context, s commandsurface.Statement, c comma
 	}
 	status := 0
 	for _, item := range items {
-		if err := ctx.Err(); err != nil {
-			return signal{}, f.interrupt(err)
+		if ctx.Err() != nil {
+			return signal{}, f.interrupt(ctx)
 		}
 		if err := f.e.charge(f, s.SyntaxLocation, "loop_iterations", 1); err != nil {
 			return signal{}, err
 		}
 		if err := f.state.vars.Assign(ctx, c.Variable, item); err != nil {
-			return signal{}, f.expansionRefusal(s.SyntaxLocation, err)
+			return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, err)
 		}
 		sig, done, err := f.loopBody(ctx, c.Body)
 		status = f.state.control.Status()
@@ -341,7 +341,7 @@ func (f *frame) isolated(ctx context.Context, s commandsurface.Statement, list [
 	defer run.close(ctx)
 	g, release, err := f.isolate(ctx, nil)
 	if err != nil {
-		return f.stateRefusal(s.SyntaxLocation, err)
+		return f.stateRefusal(ctx, s.SyntaxLocation, err)
 	}
 	defer release()
 	g.parent, g.loops, g.returnable, g.pipelineRedirects = run.inv, 0, false, f.pipelineRedirects
@@ -400,7 +400,7 @@ func (s *frameState) compoundStatus(loc commandsurface.SyntaxLocation, command s
 
 // stateRefusal turns an expansion, variable or memory admission refusal into a
 // latched stop located at the refused word when the refusal names one.
-func (f *frame) stateRefusal(loc commandsurface.SyntaxLocation, err error) error {
+func (f *frame) stateRefusal(ctx context.Context, loc commandsurface.SyntaxLocation, err error) error {
 	var expansion *ExpansionError
 	if errors.As(err, &expansion) {
 		if expansion.Span != (toolcontract.SourceSpan{}) {
@@ -417,7 +417,11 @@ func (f *frame) stateRefusal(loc commandsurface.SyntaxLocation, err error) error
 		return f.refuse(loc, policycode.CommandLimitExceeded, "bounded program memory", err)
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return f.interrupt(err)
+		if ctx.Err() != nil {
+			return f.interrupt(ctx)
+		}
+		_ = f.state.latch.RecordWithCause(uuid.NewString(), toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, true, InterruptProgramStopped)
+		return err
 	}
 	return err
 }
@@ -426,7 +430,7 @@ func (f *frame) stateRefusal(loc commandsurface.SyntaxLocation, err error) error
 // in order and runs the first matching body; no match is status 0.
 func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c commandsurface.CaseStatement) (signal, error) {
 	var subject string
-	prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
+	prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 		var err error
 		subject, err = g.e.expander.ExpandScalar(ctx, g.scope(), c.Word)
 		return err
@@ -435,13 +439,13 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 		return signal{}, err
 	}
 	if toolcontract.SecretReferenceTokenPattern.MatchString(subject) {
-		return signal{}, f.expansionRefusal(s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
+		return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
 	}
 	patterns := f.predicates().Patterns
 	for _, item := range c.Items {
 		for _, word := range item.Patterns {
 			var value PredicateValue
-			prevented, err := f.expanding(item.SyntaxLocation, func(g *frame) error {
+			prevented, err := f.expanding(ctx, item.SyntaxLocation, func(g *frame) error {
 				var err error
 				value, err = g.e.expander.ExpandPattern(ctx, g.scope(), word)
 				return err
@@ -451,7 +455,7 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 			}
 			matched, err := patterns.MatchPredicate(ctx, "glob", subject, value)
 			if err != nil {
-				return signal{}, f.stateRefusal(item.SyntaxLocation, err)
+				return signal{}, f.stateRefusal(ctx, item.SyntaxLocation, err)
 			}
 			if matched {
 				*f.rest = item.Body

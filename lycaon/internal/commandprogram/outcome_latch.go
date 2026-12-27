@@ -80,14 +80,15 @@ func (l *OutcomeLatch) RecordWithCause(executionID string, result toolcontract.P
 	}
 	if kind != "" {
 		stopCause := InterruptProgramStopped
-		if kind == StopInterrupted {
+		l.mu.Lock()
+		if kind == StopInterrupted && l.parent != nil {
 			stopCause = cause
 		}
-		l.mu.Lock()
-		if l.stop == nil {
+		first := l.stop == nil
+		if first {
 			l.stop = &HostStop{Kind: kind, Cause: stopCause, ExecutionID: executionID, Result: result}
 		}
-		forward := l.parent != nil && !(kind == StopInterrupted && stopCause == InterruptConsumerClosed)
+		forward := l.parent != nil && !(kind == StopInterrupted && stopCause == InterruptConsumerClosed) && (first || kind != StopInterrupted)
 		l.mu.Unlock()
 		if forward {
 			_ = l.parent.RecordWithCause(executionID, result, requiredInputComplete, stopCause)

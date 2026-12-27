@@ -80,7 +80,7 @@ func (o *evaluatorOperation) execute(ctx context.Context, f *frame) (signal, err
 	if len(fields) == 0 {
 		for _, a := range assigns {
 			if err := a.apply(ctx, f.state.vars); err != nil {
-				return signal{}, f.expansionRefusal(a.loc, err)
+				return signal{}, f.expansionRefusal(ctx, a.loc, err)
 			}
 		}
 		return signal{}, f.builtinStatus(s.SyntaxLocation, "assignment", 0)

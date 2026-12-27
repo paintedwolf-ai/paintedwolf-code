@@ -36,7 +36,7 @@ func (f *frame) eval(ctx context.Context, s commandsurface.Statement, fields Fie
 	_ = parsed.Close()
 	if err != nil {
 		run.settle(ctx, ownerResult(err), err)
-		return signal{}, f.stateRefusal(s.SyntaxLocation, err)
+		return signal{}, f.stateRefusal(ctx, s.SyntaxLocation, err)
 	}
 	defer func() { _ = lease.Close() }()
 	if err := preflight(lease.Plan.Statements, f.e.ports); err != nil {
