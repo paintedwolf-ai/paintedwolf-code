@@ -36,6 +36,7 @@ type entryRequirement uint8
 const (
 	_ entryRequirement = iota
 	directoryEntry
+	absentEntry
 )
 
 type mutationTarget struct {
@@ -209,7 +210,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 		mode = *req.Mode
 	}
 	replacement, result, err := fseffect.StageReplace(fseffect.ReplaceRequest{
-		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CopyBuffer: stage.copyBuffer,
+		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, NoReplace: req.KnownAbsent, CopyBuffer: stage.copyBuffer,
 		ReviewStaged: func(target fseffect.Target, staged fseffect.Result) error {
 			if req.BeforeCommit != nil {
 				if err := req.BeforeCommit(target, staged); err != nil {
@@ -459,6 +460,9 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	}
 	if before.release != nil {
 		defer before.release()
+	}
+	if to.requirement == absentEntry && before.exists {
+		return fseffect.ErrDestinationExists
 	}
 	beforeSize := before.size
 	if before.isDir && displacedBytes > 0 {

@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -169,7 +170,7 @@ func ordinary(err error) (string, bool) {
 		return reason, ok
 	}
 	var pathErr *projectpaths.PathError
-	if errors.As(err, &pathErr) {
+	if errors.As(err, &pathErr) || errors.Is(err, fseffect.ErrDestinationExists) {
 		return "", false
 	}
 	if errors.Is(err, os.ErrNotExist) {
@@ -230,12 +231,12 @@ func (inv *invocation) outcome(err error) (toolcontract.ProducerResult, error) {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: reject.Code, EffectCertainty: certainty}, err
 	}
 	var pathErr *projectpaths.PathError
-	if errors.As(err, &pathErr) {
+	if errors.As(err, &pathErr) || errors.Is(err, fseffect.ErrDestinationExists) {
 		err = wrapPathError(inv.name(), err)
 		_, _ = fmt.Fprintf(inv.stderr, "%s: %s [%s]\n", inv.name(), pathErr.Error(), pathErr.Code)
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: pathErr.Code, EffectCertainty: certainty}, err
 	}
-	if certainty == toolcontract.EffectNone && !errors.Is(err, commandprogram.ErrConsumerClosed) {
+	if certainty == toolcontract.EffectNone && !errors.Is(err, commandprogram.ErrConsumerClosed) && !errors.Is(err, fseffect.ErrDestinationExists) {
 		certainty = toolcontract.EffectUnknown
 	}
 	_, _ = fmt.Fprintf(inv.stderr, "%s: %s\n", inv.name(), err.Error())

@@ -215,7 +215,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		if err := commitStagedFile(parent, tmpName, req.noReplace); err != nil {
+		if err := commitStagedFile(parent, tmpName, req.NoReplace); err != nil {
 			return result, err
 		}
 		committed = true
@@ -256,7 +256,7 @@ func commitStagedFile(parent *openedParent, tmpName string, noReplace bool) erro
 	if noReplace {
 		if err := renameNoReplace(parent.fd, tmpName, parent.fd, parent.name); err != nil {
 			if errors.Is(err, unix.EEXIST) || errors.Is(err, os.ErrExist) {
-				return fmt.Errorf("commit exclusive create: %w", os.ErrExist)
+				return ErrDestinationExists
 			}
 			return fmt.Errorf("commit exclusive create: %w", err)
 		}
