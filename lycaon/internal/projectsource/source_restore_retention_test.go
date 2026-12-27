@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func retryFailedRestore(t *testing.T, s *SourceMutationService, p *Project) string {
+func refuseRestore(t *testing.T, s *SourceMutationService, p *Project) string {
 	t.Helper()
 	id, _ := moveQuotaFile(t, s, p, "item")
 	failure := errors.New("relocation refused")
@@ -26,6 +26,12 @@ func retryFailedRestore(t *testing.T, s *SourceMutationService, p *Project) stri
 	if row := recoveryMoveRecord(t, s, "failed"); row.Status != SourceMutationFailed || !row.Plan.EffectStarted {
 		t.Fatal("first restore did not reach relocation")
 	}
+	return id
+}
+
+func retryFailedRestore(t *testing.T, s *SourceMutationService, p *Project) string {
+	t.Helper()
+	id := refuseRestore(t, s, p)
 	undoHistoryHead(t, s, p, id)
 	if !recoveryMoveRecord(t, s, id).Plan.NativeTrash.PutBack {
 		t.Fatal("second restore did not settle the move")
@@ -257,4 +263,47 @@ func TestRestoreStartRollsBackWithMove(t *testing.T) {
 	_, err = s.Journal.db.ExecContext(t.Context(), "DROP TRIGGER reject_start")
 	testutil.FailErr(t, "permit move update", err)
 	undoHistoryHead(t, s, p, id)
+}
+
+func TestRestoreRetryUsesCurrentHead(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		for _, advanced := range []bool{false, true} {
+			for _, operation := range []string{"failed", "new"} {
+				t.Run(fmt.Sprintf("memory=%t/advanced=%t/%s", memory, advanced, operation), func(t *testing.T) {
+					s, p, _ := movedQuotaFixture(t, memory)
+					id := refuseRestore(t, s, p)
+					move := recoveryMoveRecord(t, s, id)
+					slot := move.Plan.NativeTrash.Receipt.Path
+					root := p.Roots[0].Path
+					var next, nextSlot string
+					if advanced {
+						next, nextSlot = moveQuotaFile(t, s, p, "later")
+					}
+					_, err := s.Undo(t.Context(), operation, p, SourceHistoryMutationRequest{ExpectedEntryID: id})
+					state, stateErr := s.History.State(t.Context(), p.ID)
+					testutil.FailErr(t, "read history after retry", stateErr)
+					if advanced {
+						if !errors.Is(err, ErrSourceHistoryChanged) || state.Undo == nil || state.Undo.ID != next || state.Redo != nil {
+							t.Fatalf("stale Undo: err=%v state=%+v", err, state)
+						}
+						for name, path := range map[string]string{"item": slot, "later": nextSlot} {
+							assertSourceHistoryFile(t, filepath.Dir(path), filepath.Base(path), name)
+							if _, err := os.Lstat(filepath.Join(root, name)); !errors.Is(err, os.ErrNotExist) {
+								t.Fatalf("restored %s out of order: %v", name, err)
+							}
+						}
+						return
+					}
+					testutil.FailErr(t, "retry current Undo", err)
+					if state.Undo != nil || state.Redo == nil || state.Redo.ID != id {
+						t.Fatalf("retry changed wrong entry: %+v", state)
+					}
+					assertSourceHistoryFile(t, root, "item", "item")
+					if _, err := os.Lstat(slot); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("restored copy still at slot: %v", err)
+					}
+				})
+			}
+		}
+	}
 }

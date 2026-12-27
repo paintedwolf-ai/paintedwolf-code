@@ -224,3 +224,43 @@ func TestRecoveryLeavesConsumedNameAlone(t *testing.T) {
 		})
 	}
 }
+
+func TestRestoreUnreadableDestinationKeepsClaim(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		for _, status := range []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied} {
+			t.Run(fmt.Sprintf("memory=%t/%s", memory, status), func(t *testing.T) {
+				s, p, reclaim := movedQuotaFixture(t, memory)
+				root := p.Roots[0].Path
+				parent := filepath.Join(root, "folder")
+				testutil.FailErr(t, "make parent", os.Mkdir(parent, 0o700))
+				id, slot := moveQuotaFile(t, s, p, "folder/item")
+				if status == SourceMutationPrepared {
+					interruptRestore(t, s, p, "restore", SourceHistoryMutationRequest{ExpectedEntryID: id})
+				} else {
+					interruptAppliedRestore(t, s, p, id)
+				}
+				testutil.FailErr(t, "save parent", os.Rename(parent, parent+".saved"))
+				testutil.FailErr(t, "make parent unreadable", os.Symlink(parent, parent))
+				if err := s.Recover(t.Context()); !errors.Is(err, unix.ELOOP) || errors.Is(err, ErrSourceMutationDiverged) {
+					t.Errorf("recovery after failed lookup = %v", err)
+				}
+				if got := recoveryMoveRecord(t, s, "restore").Status; got != status {
+					t.Errorf("failed read changed %s to %s", status, got)
+				}
+				s.History.SetRecoveryQuotaBytes(1)
+				testutil.FailErr(t, "respect held copy under quota", reclaim())
+				if move := recoveryMoveRecord(t, s, id).Plan.NativeTrash; move.PuttingBack != "restore" || move.Reclaimed || move.PutBack {
+					t.Fatalf("failed read settled move: %+v", move)
+				}
+				testutil.FailErr(t, "remove loop", os.Remove(parent))
+				testutil.FailErr(t, "restore parent", os.Rename(parent+".saved", parent))
+				testutil.FailErr(t, "recover with readable destination", s.Recover(t.Context()))
+				if status == SourceMutationPrepared {
+					assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "folder/item")
+					undoHistoryHead(t, s, p, id)
+				}
+				assertSourceHistoryFile(t, parent, "item", "folder/item")
+			})
+		}
+	}
+}
