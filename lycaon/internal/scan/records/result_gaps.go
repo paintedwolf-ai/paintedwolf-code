@@ -201,7 +201,8 @@ func notStartedGap(subject string, count int64) []recordrelations.Incomplete {
 // detailGaps reports findings that are no longer kept, and those the reader may
 // not see.
 func detailGaps(subject string, withheld bool, scans []api.CodeScan) []recordrelations.Incomplete {
-	return append(scanGap(recordrelations.ReasonNotRetained, subject, scans, countsUnchecked), withheldGap(subject, withheld)...)
+	unchecked := func(s api.CodeScan) bool { return scanfindings.InventoryScope{}.Counts(s).Unchecked }
+	return append(scanGap(recordrelations.ReasonNotRetained, subject, scans, unchecked), withheldGap(subject, withheld)...)
 }
 
 // scanGaps reports everything an answer about these scans' findings lacks.

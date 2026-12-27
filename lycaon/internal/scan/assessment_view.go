@@ -43,119 +43,115 @@ func (s *FindingStore) AssessmentView(ctx context.Context, canonicalPaths []stri
 	if err != nil {
 		return AssessmentView{}, err
 	}
-	tx, err := db.BeginReadSnapshot(ctx, s.tx.db)
-	if err != nil {
-		return AssessmentView{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	qtx := s.tx.queries.WithTx(tx)
-
-	var rows []db.BoardAssessmentCandidatesRow
-	seenAssessments := make(map[string]struct{})
-	for _, path := range paths {
-		part, err := qtx.BoardAssessmentCandidates(ctx, db.BoardAssessmentCandidatesParams{
-			CanonicalPath:    path,
-			AllowedPathsJson: string(allowedJSON),
-		})
-		if err != nil {
-			return AssessmentView{}, err
+	var view AssessmentView
+	err = s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		var rows []db.BoardAssessmentCandidatesRow
+		seenAssessments := make(map[string]struct{})
+		for _, path := range paths {
+			part, err := qtx.BoardAssessmentCandidates(ctx, db.BoardAssessmentCandidatesParams{
+				CanonicalPath:    path,
+				AllowedPathsJson: string(allowedJSON),
+			})
+			if err != nil {
+				return err
+			}
+			for _, candidate := range part {
+				if _, seen := seenAssessments[candidate.ID]; seen {
+					continue
+				}
+				seenAssessments[candidate.ID] = struct{}{}
+				rows = append(rows, candidate)
+			}
 		}
-		for _, candidate := range part {
-			if _, seen := seenAssessments[candidate.ID]; seen {
+		sort.Slice(rows, func(i, j int) bool {
+			if rows[i].CreatedAt == rows[j].CreatedAt {
+				return rows[i].AdmissionOrder > rows[j].AdmissionOrder
+			}
+			return rows[i].CreatedAt > rows[j].CreatedAt
+		})
+		assessments := make([]assessmentRow, 0, len(rows))
+		assessmentIDs := make([]string, 0, len(rows))
+		for _, stored := range rows {
+			row := assessmentRow{id: stored.ID}
+			if err := json.Unmarshal([]byte(stored.RequiredScannersJson), &row.required); err != nil {
+				return err
+			}
+			assessments = append(assessments, row)
+			assessmentIDs = append(assessmentIDs, row.id)
+		}
+		if len(assessmentIDs) == 0 {
+			return nil
+		}
+		bindings, err := qtx.ListAssessmentScanBindings(ctx, assessmentIDs)
+		if err != nil {
+			return err
+		}
+		scanIDs := make([]string, 0, len(bindings))
+		seenScanIDs := make(map[string]struct{}, len(bindings))
+		for _, binding := range bindings {
+			if _, seen := seenScanIDs[binding.ScanID]; seen {
 				continue
 			}
-			seenAssessments[candidate.ID] = struct{}{}
-			rows = append(rows, candidate)
+			seenScanIDs[binding.ScanID] = struct{}{}
+			scanIDs = append(scanIDs, binding.ScanID)
 		}
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].CreatedAt == rows[j].CreatedAt {
-			return rows[i].AdmissionOrder > rows[j].AdmissionOrder
-		}
-		return rows[i].CreatedAt > rows[j].CreatedAt
-	})
-	assessments := make([]assessmentRow, 0, len(rows))
-	assessmentIDs := make([]string, 0, len(rows))
-	for _, stored := range rows {
-		row := assessmentRow{id: stored.ID}
-		if err := json.Unmarshal([]byte(stored.RequiredScannersJson), &row.required); err != nil {
-			return AssessmentView{}, err
-		}
-		assessments = append(assessments, row)
-		assessmentIDs = append(assessmentIDs, row.id)
-	}
-	if len(assessmentIDs) == 0 {
-		return AssessmentView{}, nil
-	}
-	bindings, err := qtx.ListAssessmentScanBindings(ctx, assessmentIDs)
-	if err != nil {
-		return AssessmentView{}, err
-	}
-	scanIDs := make([]string, 0, len(bindings))
-	seenScanIDs := make(map[string]struct{}, len(bindings))
-	for _, binding := range bindings {
-		if _, seen := seenScanIDs[binding.ScanID]; seen {
-			continue
-		}
-		seenScanIDs[binding.ScanID] = struct{}{}
-		scanIDs = append(scanIDs, binding.ScanID)
-	}
-	allScans, err := metadataWith(ctx, qtx, scanIDs)
-	if err != nil {
-		return AssessmentView{}, err
-	}
-	scansByID := make(map[string]api.CodeScan, len(allScans))
-	for index := range allScans {
-		scansByID[allScans[index].ID] = allScans[index]
-	}
-	byAssessment := make(map[string][]api.CodeScan, len(assessments))
-	for _, binding := range bindings {
-		scan, ok := scansByID[binding.ScanID]
-		if !ok {
-			continue
-		}
-		scan.AssessmentID = binding.AssessmentID
-		byAssessment[binding.AssessmentID] = append(byAssessment[binding.AssessmentID], scan)
-	}
-	view := AssessmentView{}
-	var currentPass, latestPass *FullPass
-	for _, assessment := range assessments {
-		members := byAssessment[assessment.id]
-		complete, pass, err := assessmentEstablishesAuthority(ctx, tx, qtx, s.tx.series, assessment.id, assessment.required, members)
+		allScans, err := metadataWith(ctx, qtx, scanIDs)
 		if err != nil {
-			return AssessmentView{}, err
+			return err
 		}
-		if view.LatestAttemptID == "" {
-			view.LatestAttemptID = assessment.id
-			view.LatestAttempt = append([]api.CodeScan(nil), members...)
-			latestPass = pass
+		scansByID := make(map[string]api.CodeScan, len(allScans))
+		for index := range allScans {
+			scansByID[allScans[index].ID] = allScans[index]
 		}
-		if view.CurrentID == "" && complete {
-			view.CurrentID = assessment.id
-			view.Current = append([]api.CodeScan(nil), members...)
-			currentPass = pass
-		} else if view.CurrentID != "" && view.PreviousID == "" && complete {
-			view.PreviousID = assessment.id
-			view.Previous = append([]api.CodeScan(nil), members...)
+		byAssessment := make(map[string][]api.CodeScan, len(assessments))
+		for _, binding := range bindings {
+			scan, ok := scansByID[binding.ScanID]
+			if !ok {
+				continue
+			}
+			scan.AssessmentID = binding.AssessmentID
+			byAssessment[binding.AssessmentID] = append(byAssessment[binding.AssessmentID], scan)
 		}
-		if view.CurrentID != "" && view.PreviousID != "" && view.LatestAttemptID != "" {
-			break
+		var currentPass, latestPass *FullPass
+		for _, assessment := range assessments {
+			members := byAssessment[assessment.id]
+			complete, pass, err := assessmentEstablishesAuthority(ctx, qtx, s.tx.series, assessment.id, assessment.required, members)
+			if err != nil {
+				return err
+			}
+			if view.LatestAttemptID == "" {
+				view.LatestAttemptID = assessment.id
+				view.LatestAttempt = append([]api.CodeScan(nil), members...)
+				latestPass = pass
+			}
+			if view.CurrentID == "" && complete {
+				view.CurrentID = assessment.id
+				view.Current = append([]api.CodeScan(nil), members...)
+				currentPass = pass
+			} else if view.CurrentID != "" && view.PreviousID == "" && complete {
+				view.PreviousID = assessment.id
+				view.Previous = append([]api.CodeScan(nil), members...)
+			}
+			if view.CurrentID != "" && view.PreviousID != "" && view.LatestAttemptID != "" {
+				break
+			}
 		}
-	}
-	if view.CurrentSummary, err = assessmentSummaryWith(ctx, qtx, view.CurrentID, view.Current, currentPass); err != nil {
-		return AssessmentView{}, err
-	}
-	if view.LatestSummary, err = assessmentSummaryWith(ctx, qtx, view.LatestAttemptID, view.LatestAttempt, latestPass); err != nil {
-		return AssessmentView{}, err
-	}
-	return view, nil
+		if view.CurrentSummary, err = assessmentSummaryWith(ctx, qtx, view.CurrentID, view.Current, currentPass); err != nil {
+			return err
+		}
+		if view.LatestSummary, err = assessmentSummaryWith(ctx, qtx, view.LatestAttemptID, view.LatestAttempt, latestPass); err != nil {
+			return err
+		}
+		return nil
+	})
+	return view, err
 }
 
 // assessmentEstablishesAuthority answers whether an assessment is complete:
 // full-pass assessments delegate to FullPass.EstablishesAuthority, and delta
 // assessments check their required scanners directly.
-func assessmentEstablishesAuthority(ctx context.Context, runner db.DBTX, q *db.Queries, series *SeriesStore, assessmentID string, required []string, scans []api.CodeScan) (bool, *FullPass, error) {
-	pass, err := readFullPassByIDWith(ctx, runner, q, series, assessmentID)
+func assessmentEstablishesAuthority(ctx context.Context, q *db.Queries, series *SeriesStore, assessmentID string, required []string, scans []api.CodeScan) (bool, *FullPass, error) {
+	pass, err := readFullPassByIDWith(ctx, q, series, assessmentID)
 	if errors.Is(err, ErrCorruptPassRoots) {
 		return false, nil, nil
 	}

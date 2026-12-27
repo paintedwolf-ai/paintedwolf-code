@@ -480,5 +480,5 @@ func TestScanOfAPassWithUnreadableRootsReportsTheCorruption(t *testing.T) {
 }
 
 func allPaths(context.Context) (func(string) bool, error) {
-	return func(string) bool { return true }, nil
+	return nil, nil
 }
