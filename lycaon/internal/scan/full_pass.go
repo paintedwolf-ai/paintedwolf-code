@@ -240,15 +240,6 @@ func fullPassMemberPhase(passID string, scan *api.CodeScan, series SeriesRow, ob
 	}
 }
 
-func (s *FullPassStore) inReadTx(ctx context.Context, fn func(tx *sql.Tx, qtx *db.Queries) error) error {
-	tx, err := s.tx.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	return fn(tx, s.tx.queries.WithTx(tx))
-}
-
 // MemberObligations answers, per (pass, folder, scanner), which scanners are
 // still owed a scan (put-back claims first, then not-yet-started passes oldest
 // first). Unreadable stored targets are returned explicitly with CorruptErr.
@@ -790,15 +781,12 @@ func (s *FullPassStore) fullPasses(ctx context.Context, rows []db.SecurityFullPa
 }
 
 func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPasses, roots map[string]fullPassRoot) (FullPass, error) {
-	var pass FullPass
-	if err := s.inReadTx(ctx, func(tx *sql.Tx, qtx *db.Queries) error {
-		var err error
-		pass, err = readFullPassWith(ctx, tx, qtx, s.series, row, roots)
-		return err
-	}); err != nil {
+	tx, err := db.BeginReadSnapshot(ctx, s.tx.db)
+	if err != nil {
 		return FullPass{}, err
 	}
-	return pass, nil
+	defer func() { _ = tx.Rollback() }()
+	return readFullPassWith(ctx, tx, s.tx.queries.WithTx(tx), s.series, row, roots)
 }
 
 // ErrSecurityScannersOff means the device has security scanning turned off.
