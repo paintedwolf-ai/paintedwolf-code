@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -99,10 +101,16 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 			}
 			return ws.Satisfied, nil
 		},
-		ChildRunStatus: func(ctx context.Context, parentRunID string) (string, error) {
-			child, err := r.Store.Runs.LatestChildByParentRunID(ctx, parentRunID)
-			if err != nil || child == nil {
+		ChildRunStatus: func(ctx context.Context, childRunID string) (string, error) {
+			child, err := r.Store.Runs.Get(ctx, childRunID)
+			if errors.Is(err, runstate.ErrNotFound) {
+				return "", nil
+			}
+			if err != nil {
 				return "", err
+			}
+			if child == nil {
+				return "", nil
 			}
 			return string(child.Status), nil
 		},
