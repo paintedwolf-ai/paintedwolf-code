@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -25,20 +26,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
-	ctx := t.Context()
-	store := testdbfixture.Open(t, "scan-app-scope.db")
-	projDir := t.TempDir()
-	projects := project.NewSQLRegistry(store)
-	proj, err := projecttest.CreateWithRoot(ctx, projects, projDir)
-	testutil.FailErr(t, "create project", err)
-	root := proj.Roots[0]
-	canonicalPath := scanRootPath(root.Path)
-
-	sqlStore := scanbase.NewSQLStore(store)
-	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
-	t0 := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
-
+func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase.SQLStore, proj *project.Project, root project.Root, canonicalPath string, t0 time.Time) {
+	t.Helper()
 	seedScan := func(id, assessID, scanner string, target api.ScanTargetKind, targetPaths []string, baseSnap string, findings []api.SecurityFinding, at time.Time) {
 		t.Helper()
 		rec := api.CodeScan{
@@ -103,15 +92,40 @@ func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
 		ID: "pass-part", CanonicalPath: canonicalPath, Scanners: []string{"opengrep", "gitleaks"},
 		Trigger: api.ScanTriggerManual, RequestedAt: t0.Add(time.Minute), RequiredRoots: reqRoots, StartOrder: 2,
 	}))
-	for _, link := range []struct {
-		passID, scanID string
-	}{
+	for _, link := range []struct{ passID, scanID string }{
 		{"pass-base", "scan-base"},
 		{"pass-part", "scan-part"},
 		{"pass-part", "scan-zero"},
 	} {
 		testutil.FailErr(t, "bind "+link.scanID, sqlStore.FullPasses.BindFullPassScan(ctx, link.passID, link.scanID))
 	}
+}
+
+func pruneAppScopeTestScan(t *testing.T, ctx context.Context, store *db.Store, projID, scanID string, at time.Time) {
+	t.Helper()
+	prunedAt := at.UTC().Format(time.RFC3339)
+	_, err := store.ExecContext(ctx, `UPDATE code_scans SET result_json=NULL,ingest_json=NULL,guidance_json=NULL,source_snapshot_id='' WHERE id=?`, scanID)
+	testutil.FailErr(t, "clear detail", err)
+	_, err = store.ExecContext(ctx, `DELETE FROM scan_finding_sets WHERE scan_id=?`, scanID)
+	testutil.FailErr(t, "delete finding set", err)
+	_, err = store.ExecContext(ctx, `INSERT INTO history_pruned_bodies(class,owner_id,project_id,pruned_at,reason) VALUES('scan_detail',?,?,?,'retention_policy')`, scanID, projID, prunedAt)
+	testutil.FailErr(t, "insert pruned marker", err)
+}
+
+func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "scan-app-scope.db")
+	projDir := t.TempDir()
+	projects := project.NewSQLRegistry(store)
+	proj, err := projecttest.CreateWithRoot(ctx, projects, projDir)
+	testutil.FailErr(t, "create project", err)
+	root := proj.Roots[0]
+	canonicalPath := scanRootPath(root.Path)
+
+	sqlStore := scanbase.NewSQLStore(store)
+	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
+	t0 := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
+	seedAppScopeTestScans(t, ctx, sqlStore, proj, root, canonicalPath, t0)
 
 	profiles := []sandbox.ToolProfile{
 		{ID: "unlimited", Tools: map[string]bool{"read": true}},
@@ -123,7 +137,6 @@ func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
 
 	roots := scanRoots{projects: projects, host: &toolhost.Runtime{Boundary: boundary}}
 	prov := &scanrecords.Provider{Coordinator: coord, Passes: sqlStore.FullPasses}
-
 	readersFor := func(profileID string) *recordrelations.Readers {
 		t.Helper()
 		tctx := tools.ToolContext{
@@ -139,11 +152,8 @@ func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
 		return readers
 	}
 
-	unlimited := readersFor("unlimited")
-	pkgOnly := readersFor("pkg-only")
-	unresolved := readersFor("unresolved")
+	unlimited, pkgOnly, unresolved := readersFor("unlimited"), readersFor("pkg-only"), readersFor("unresolved")
 	countsSQL := "SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs ORDER BY scan_id"
-
 	appRow := func(out, scanID string) string {
 		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 			if strings.HasPrefix(line, scanID+"|") {
@@ -184,7 +194,6 @@ func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
 		if !hasGap(res.Coverage, recordrelations.ReasonWithheld) {
 			t.Errorf("pkg-only coverage = %+v, want withheld", res.Coverage)
 		}
-
 		unresOut, unresRes, err := recordtest.Query(ctx, unresolved, false, countsSQL)
 		testutil.FailErr(t, "unresolved list", err)
 		if got := appRow(unresOut, "scan-part"); got != "scan-part|0|<NULL>" {
@@ -195,14 +204,7 @@ func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
 		}
 	})
 
-	// Prune scan-part and verify unlimited profile still sees 2 while pkg-only sees NULL + not_retained.
-	prunedAt := t0.Add(2 * time.Hour).UTC().Format(time.RFC3339)
-	_, err = store.ExecContext(ctx, `UPDATE code_scans SET result_json=NULL,ingest_json=NULL,guidance_json=NULL,source_snapshot_id='' WHERE id=?`, "scan-part")
-	testutil.FailErr(t, "clear detail", err)
-	_, err = store.ExecContext(ctx, `DELETE FROM scan_finding_sets WHERE scan_id=?`, "scan-part")
-	testutil.FailErr(t, "delete finding set", err)
-	_, err = store.ExecContext(ctx, `INSERT INTO history_pruned_bodies(class,owner_id,project_id,pruned_at,reason) VALUES('scan_detail',?,?,?,'retention_policy')`, "scan-part", proj.ID, prunedAt)
-	testutil.FailErr(t, "insert pruned marker", err)
+	pruneAppScopeTestScan(t, ctx, store, proj.ID, "scan-part", t0.Add(2*time.Hour))
 
 	t.Run("pruned scan agrees for unlimited app profile and hides counts for pkg-only", func(t *testing.T) {
 		out, _, err := recordtest.Query(ctx, unlimited, false, countsSQL)
