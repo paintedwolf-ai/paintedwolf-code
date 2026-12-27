@@ -220,3 +220,87 @@ func TestShownFileWatchSurvivesTransientProjectReadFailure(t *testing.T) {
 	testutil.FailErr(t, "modify first.txt after transient failure", os.WriteFile(firstPath, []byte("first-after-error"), 0o600))
 	waitText(p1.ID, firstDoc.ID, "first-after-error")
 }
+
+func TestOverlappingProjectsBothHearShownFileChanges(t *testing.T) {
+	database := testdbfixture.Open(t, "editor-overlap.db")
+	var documents *editordoc.Service
+	srv := newTestServer(t, func(d *Dependencies) {
+		ledger := sourceledger.New(database, t.TempDir(), sourceledger.Timing{})
+		documents = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
+		d.Source.EditorDocuments = documents
+		d.Source.ProjectViews = viewstate.New(nil)
+	})
+
+	parentRoot := t.TempDir()
+	childRoot := filepath.Join(parentRoot, "sub")
+	testutil.FailErr(t, "mkdir child root", os.MkdirAll(childRoot, 0o750))
+	repochangetest.ControlStream(t, parentRoot, repochange.SettleUnproven)
+	repochangetest.ControlStream(t, childRoot, repochange.SettleUnproven)
+
+	pParent, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, parentRoot)
+	testutil.FailErr(t, "create parent project", err)
+	testdbseed.InsertProjectRootWithID(t, database, pParent.ID, pParent.Roots[0].ID, parentRoot)
+	srv.Sources.Watch.EnsureSourceWatch(t.Context(), pParent.ID)
+	t.Cleanup(func() { sourcefeed.StopProjectWatch(context.Background(), pParent.ID) })
+
+	pChild, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, childRoot)
+	testutil.FailErr(t, "create child project", err)
+	testdbseed.InsertProjectRootWithID(t, database, pChild.ID, pChild.Roots[0].ID, childRoot)
+	srv.Sources.Watch.EnsureSourceWatch(t.Context(), pChild.ID)
+	t.Cleanup(func() { sourcefeed.StopProjectWatch(context.Background(), pChild.ID) })
+
+	sharedPath := filepath.Join(childRoot, "shared.txt")
+	otherPath := filepath.Join(childRoot, "other.txt")
+	testutil.FailErr(t, "write shared.txt", os.WriteFile(sharedPath, []byte("v1"), 0o600))
+	testutil.FailErr(t, "write other.txt", os.WriteFile(otherPath, []byte("other-v1"), 0o600))
+
+	parentDoc, err := documents.Open(t.Context(), pParent, "sub/shared.txt", pParent.Roots[0].ID, "", "win-parent", nil)
+	testutil.FailErr(t, "open parent doc", err)
+	childDoc, err := documents.Open(t.Context(), pChild, "shared.txt", pChild.Roots[0].ID, "", "win-child", nil)
+	testutil.FailErr(t, "open child doc", err)
+	childOtherDoc, err := documents.Open(t.Context(), pChild, "other.txt", pChild.Roots[0].ID, "", "win-child", nil)
+	testutil.FailErr(t, "open child other doc", err)
+
+	parentPerson := uuid.NewString()
+	childPerson := uuid.NewString()
+	testutil.FailErr(t, "report parent view", srv.Sources.Editor.ProjectViews.Replace(pParent.ID, parentPerson,
+		wire.ReplaceProjectViewRequest{ClientID: "win-parent", Editor: &wire.ViewReportEditor{DocumentID: parentDoc.ID}}))
+	testutil.FailErr(t, "report child view", srv.Sources.Editor.ProjectViews.Replace(pChild.ID, childPerson,
+		wire.ReplaceProjectViewRequest{ClientID: "win-child", Editor: &wire.ViewReportEditor{DocumentID: childDoc.ID}}))
+	srv.Sources.Editor.OnViewReplaced(t.Context())
+
+	waitText := func(projectID, docID, want string) {
+		t.Helper()
+		testutil.WaitFor(t, "document shows "+want, func() bool {
+			current, readErr := documents.CurrentSnapshot(t.Context(), projectID, docID)
+			testutil.FailErr(t, "read document", readErr)
+			return !current.Absent && current.Draft == want
+		})
+	}
+
+	// Both overlapping projects must hear a disk change to the same file.
+	testutil.FailErr(t, "write v2", os.WriteFile(sharedPath, []byte("v2"), 0o600))
+	waitText(pParent.ID, parentDoc.ID, "v2")
+	waitText(pChild.ID, childDoc.ID, "v2")
+
+	// Hide the child window by switching it to other.txt; parent still hears v3.
+	testutil.FailErr(t, "change other.txt", os.WriteFile(otherPath, []byte("other-v2"), 0o600))
+	testutil.FailErr(t, "switch child window to other.txt", srv.Sources.Editor.ProjectViews.Replace(pChild.ID, childPerson,
+		wire.ReplaceProjectViewRequest{ClientID: "win-child", Editor: &wire.ViewReportEditor{DocumentID: childOtherDoc.ID}}))
+	srv.Sources.Editor.OnViewReplaced(t.Context())
+	waitText(pChild.ID, childOtherDoc.ID, "other-v2")
+
+	testutil.FailErr(t, "write v3 while child hidden", os.WriteFile(sharedPath, []byte("v3"), 0o600))
+	waitText(pParent.ID, parentDoc.ID, "v3")
+
+	// Show shared.txt in the child window again: it must be reported once and
+	// catch up to v3, and both projects must hear a subsequent v4 change.
+	testutil.FailErr(t, "show shared.txt in child again", srv.Sources.Editor.ProjectViews.Replace(pChild.ID, childPerson,
+		wire.ReplaceProjectViewRequest{ClientID: "win-child", Editor: &wire.ViewReportEditor{DocumentID: childDoc.ID}}))
+	srv.Sources.Editor.OnViewReplaced(t.Context())
+	waitText(pChild.ID, childDoc.ID, "v3")
+
+	testutil.FailErr(t, "write v4", os.WriteFile(sharedPath, []byte("v4"), 0o600))
+	waitText(pParent.ID, parentDoc.ID, "v4")
+	waitText(pChild.ID, childDoc.ID, "v4")
+}

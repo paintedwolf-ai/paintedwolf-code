@@ -87,17 +87,26 @@ func TestShownFilesOnScreenKeepsUnreadAndDropsGoneOrUnshown(t *testing.T) {
 
 	// Initial readable pass tracks both documents and the diff.
 	got := sf.onScreen(t.Context())
-	if len(got) != 3 || got[pathOne].rel != "one.txt" || got[pathTwo].rel != "two.txt" || got[pathDiff].rel != diffRel {
+	if len(got) != 3 {
 		t.Fatalf("initial onScreen = %+v, want all three", got)
+	}
+	if _, ok := got[pathOne][shownFile{root: rootDir, rel: "one.txt"}]; !ok {
+		t.Fatalf("initial onScreen missing %s: %+v", pathOne, got)
+	}
+	if _, ok := got[pathTwo][shownFile{root: rootDir, rel: "two.txt"}]; !ok {
+		t.Fatalf("initial onScreen missing %s: %+v", pathTwo, got)
+	}
+	if _, ok := got[pathDiff][shownFile{root: rootDir, rel: diffRel}]; !ok {
+		t.Fatalf("initial onScreen missing %s: %+v", pathDiff, got)
 	}
 
 	// Transient document read error on doc-1 keeps doc-1 alongside doc-2 and diff.
 	docs.errs[docOne] = errors.New("temporary doc read failure")
 	got = sf.onScreen(t.Context())
-	if _, ok := got[pathOne]; !ok {
+	if _, ok := got[pathOne][shownFile{root: rootDir, rel: "one.txt"}]; !ok {
 		t.Fatalf("transient doc read error dropped %s: %+v", pathOne, got)
 	}
-	if _, ok := got[pathTwo]; !ok {
+	if _, ok := got[pathTwo][shownFile{root: rootDir, rel: "two.txt"}]; !ok {
 		t.Fatalf("transient doc read error dropped %s: %+v", pathTwo, got)
 	}
 	delete(docs.errs, docOne)
@@ -110,10 +119,10 @@ func TestShownFilesOnScreenKeepsUnreadAndDropsGoneOrUnshown(t *testing.T) {
 	if _, ok := got[pathOne]; ok {
 		t.Fatalf("unshown doc-1 was kept during project read error: %+v", got)
 	}
-	if _, ok := got[pathTwo]; !ok {
+	if _, ok := got[pathTwo][shownFile{root: rootDir, rel: "two.txt"}]; !ok {
 		t.Fatalf("transient project read error dropped still-shown %s: %+v", pathTwo, got)
 	}
-	if _, ok := got[pathDiff]; !ok {
+	if _, ok := got[pathDiff][shownFile{root: rootDir, rel: diffRel}]; !ok {
 		t.Fatalf("transient project read error dropped still-shown %s: %+v", pathDiff, got)
 	}
 	delete(projects.errs, projID)
@@ -124,7 +133,7 @@ func TestShownFilesOnScreenKeepsUnreadAndDropsGoneOrUnshown(t *testing.T) {
 	if _, ok := got[pathTwo]; ok {
 		t.Fatalf("editordoc.ErrNotFound did not drop %s: %+v", pathTwo, got)
 	}
-	if _, ok := got[pathDiff]; !ok {
+	if _, ok := got[pathDiff][shownFile{root: rootDir, rel: diffRel}]; !ok {
 		t.Fatalf("diff should remain while project is present: %+v", got)
 	}
 	delete(docs.errs, docTwo)
@@ -134,5 +143,53 @@ func TestShownFilesOnScreenKeepsUnreadAndDropsGoneOrUnshown(t *testing.T) {
 	got = sf.onScreen(t.Context())
 	if len(got) != 0 {
 		t.Fatalf("project.ErrNotFound left %+v, want empty", got)
+	}
+}
+
+func TestShownFilesOnScreenKeepsAllOverlappingProjectAddresses(t *testing.T) {
+	parentRoot := t.TempDir()
+	childRoot := filepath.Join(parentRoot, "sub")
+	sharedPath := filepath.Join(childRoot, "shared.txt")
+
+	projects := &stubShownProjects{
+		projects: map[string]*project.Project{
+			"p-parent": {ID: "p-parent", Roots: []project.Root{{ID: "r-parent", Path: parentRoot, IsPrimary: true}}},
+			"p-child":  {ID: "p-child", Roots: []project.Root{{ID: "r-child", Path: childRoot, IsPrimary: true}}},
+		},
+		errs: map[string]error{},
+	}
+	docs := &stubShownDocs{
+		docs: map[string]*editordoc.Document{
+			"doc-parent": {ID: "doc-parent", ProjectID: "p-parent", RootID: "r-parent", Path: "sub/shared.txt"},
+			"doc-child":  {ID: "doc-child", ProjectID: "p-child", RootID: "r-child", Path: "shared.txt"},
+		},
+		errs: map[string]error{},
+	}
+	views := viewstate.New(nil)
+	testutil.FailErr(t, "show parent", views.Replace("p-parent", "u1", wire.ReplaceProjectViewRequest{
+		ClientID: "w1", Editor: &wire.ViewReportEditor{DocumentID: "doc-parent"},
+	}))
+	testutil.FailErr(t, "show child", views.Replace("p-child", "u2", wire.ReplaceProjectViewRequest{
+		ClientID: "w2", Editor: &wire.ViewReportEditor{DocumentID: "doc-child"},
+	}))
+
+	sf := &shownFiles{documents: docs, projects: projects, views: views}
+	got := sf.onScreen(t.Context())
+	targets := got[sharedPath]
+	if len(targets) != 2 {
+		t.Fatalf("overlapping targets for %s = %+v, want 2", sharedPath, targets)
+	}
+	if _, ok := targets[shownFile{root: parentRoot, rel: "sub/shared.txt"}]; !ok {
+		t.Fatalf("missing parent address in %+v", targets)
+	}
+	if _, ok := targets[shownFile{root: childRoot, rel: "shared.txt"}]; !ok {
+		t.Fatalf("missing child address in %+v", targets)
+	}
+
+	// Transient read failure on parent keeps both addresses under the one path.
+	projects.errs["p-parent"] = errors.New("temporary parent read error")
+	got = sf.onScreen(t.Context())
+	if len(got[sharedPath]) != 2 {
+		t.Fatalf("transient parent error lost overlapping address: %+v", got[sharedPath])
 	}
 }
