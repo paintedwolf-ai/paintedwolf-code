@@ -121,6 +121,7 @@ type Node struct {
 	Kind, Field        string
 	Start, End, Parent int
 	Line, Column       int
+	DefaultExport      bool
 }
 
 // Declaration captures a host definition tag sharing the same parse.
