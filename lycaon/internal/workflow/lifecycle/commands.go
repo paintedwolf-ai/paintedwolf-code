@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +33,31 @@ type Commands struct {
 	Ambient      Ambient
 	SessionExit  ExitBarrier
 	OnRunResumed func(context.Context, *api.WorkflowRun)
+	resumed      resumeWakeGate
+}
+
+type resumeWakeGate struct {
+	mu  sync.Mutex
+	rev map[string]int64
+}
+
+func (g *resumeWakeGate) claim(runID string, rev int64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.rev == nil {
+		g.rev = make(map[string]int64)
+	}
+	if prev, ok := g.rev[runID]; ok && prev == rev {
+		return false
+	}
+	g.rev[runID] = rev
+	return true
+}
+
+func (g *resumeWakeGate) forget(runID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.rev, runID)
 }
 
 func (m *Commands) RootRun(ctx context.Context, run *api.WorkflowRun) *api.WorkflowRun {
@@ -257,7 +283,11 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 	unlock := m.Vars.LockOnce(runID)
 	defer unlock()
 	if replayed, ok, err := m.Journal.Replay(ctx, runID, "resume", struct{}{}); err != nil || ok {
-		return replayed, err
+		if err != nil {
+			return nil, err
+		}
+		unlock()
+		return m.ensureResumedRunning(ctx, runID, replayed)
 	}
 	run, err := m.Runs.Get(ctx, runID)
 	if err != nil {
@@ -267,7 +297,8 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 		return nil, err
 	}
 	if run.Status == api.WorkflowRunStatusRunning {
-		return run, nil
+		unlock()
+		return m.finishResume(context.WithoutCancel(runstate.WithoutExpectedRevision(ctx)), run)
 	}
 	if run.Status.IsTerminal() {
 		return nil, &runstate.NotRunnableError{RunID: runID, Status: run.Status, Reason: string(run.Status)}
@@ -289,29 +320,49 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 	if err := m.Journal.Commit(ctx, run, "resume", struct{}{}, nil, &boundary, "", runstate.WorkerMutation{}, nil); err != nil {
 		return nil, err
 	}
-	m.Publication.PublishSession(ctx, run)
+	hostCtx := context.WithoutCancel(runstate.WithoutExpectedRevision(ctx))
+	m.Publication.PublishSession(hostCtx, run)
 	unlock()
+	return m.finishResume(hostCtx, run)
+}
+
+func (m *Commands) ensureResumedRunning(ctx context.Context, runID string, fallback *api.WorkflowRun) (*api.WorkflowRun, error) {
+	hostCtx := context.WithoutCancel(runstate.WithoutExpectedRevision(ctx))
+	current, err := m.Runs.Get(hostCtx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if current.Status != api.WorkflowRunStatusRunning {
+		return fallback, nil
+	}
+	return m.finishResume(hostCtx, current)
+}
+
+func (m *Commands) finishResume(hostCtx context.Context, run *api.WorkflowRun) (*api.WorkflowRun, error) {
 	// Work or a child run started for this phase entry may have settled while paused.
-	resumeCtx := runstate.WithoutExpectedRevision(ctx)
-	if vars, varsErr := m.Runs.GetScaffoldVars(resumeCtx, run.ID); varsErr != nil {
+	if vars, varsErr := m.Runs.GetScaffoldVars(hostCtx, run.ID); varsErr != nil {
 		return nil, varsErr
 	} else if childID, _ := runstate.DotPathString(vars, "child_run.id"); strings.TrimSpace(childID) != "" && m.Settlement != nil {
-		child, childErr := m.Runs.Get(resumeCtx, strings.TrimSpace(childID))
+		child, childErr := m.Runs.Get(hostCtx, strings.TrimSpace(childID))
 		if childErr != nil && !errors.Is(childErr, runstate.ErrNotFound) {
 			return nil, childErr
 		}
 		if child != nil && child.Status.IsTerminal() {
-			if err := m.Settlement.ReconcileTerminalRun(resumeCtx, child); err != nil {
+			if err := m.Settlement.ReconcileTerminalRun(hostCtx, child); err != nil {
 				return nil, err
 			}
 		}
 	}
-	resumed, err := m.Phases.TryAutoAdvance(resumeCtx, run.ID)
+	resumed, err := m.Phases.TryAutoAdvance(hostCtx, run.ID)
 	if err != nil {
 		return nil, err
 	}
-	if resumed.Status == api.WorkflowRunStatusRunning && resumed.CurrentPhase == run.CurrentPhase && m.OnRunResumed != nil {
-		m.OnRunResumed(resumeCtx, resumed)
+	if resumed.Status == api.WorkflowRunStatusRunning {
+		if resumed.CurrentPhase != run.CurrentPhase {
+			m.resumed.claim(resumed.ID, resumed.Revision)
+		} else if m.OnRunResumed != nil && m.resumed.claim(resumed.ID, resumed.Revision) {
+			m.OnRunResumed(hostCtx, resumed)
+		}
 	}
 	return resumed, nil
 }
@@ -334,6 +385,7 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 	defer func() {
 		if didFail {
 			m.Vars.Forget(runID)
+			m.resumed.forget(runID)
 		}
 	}()
 	unlock := m.Vars.Lock(runID)
@@ -421,6 +473,7 @@ func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision
 	defer func() {
 		if didCancel {
 			m.Vars.Forget(runID)
+			m.resumed.forget(runID)
 		}
 	}()
 	unlock := m.Vars.Lock(runID)

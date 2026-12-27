@@ -2,11 +2,13 @@ package lifecycle_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflow "github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowlifecycle "github.com/lycaon/lycaon/internal/workflow/lifecycle"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -111,5 +113,135 @@ func TestResumeRetainsUnfinishedPhaseWithoutReenteringIt(t *testing.T) {
 	testutil.FailErr(t, "replay resume", err)
 	if wakes != 1 || entries != 0 {
 		t.Fatal("resume replay restarted the phase")
+	}
+}
+
+type cancelOnPublishSession struct {
+	workflowlifecycle.Publication
+	cancel func()
+}
+
+func (c *cancelOnPublishSession) PublishSession(ctx context.Context, run *api.WorkflowRun) {
+	c.cancel()
+	c.Publication.PublishSession(ctx, run)
+}
+
+type failOnceVarsReader struct {
+	workflowlifecycle.RunReader
+	failed bool
+	err    error
+}
+
+func (f *failOnceVarsReader) GetScaffoldVars(ctx context.Context, workflowRunID string) (map[string]any, error) {
+	if !f.failed {
+		f.failed = true
+		return nil, f.err
+	}
+	return f.RunReader.GetScaffoldVars(ctx, workflowRunID)
+}
+
+func TestResumeFinishesWithHostContextWhenRequestCanceledAfterCommit(t *testing.T) {
+	mgr, _, _, _ := testManagerWithRegistry(t)
+	ctx := t.Context()
+	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
+		WorkflowID: "options", WorkflowVersion: "1.0.1", Request: "Inspect the fixture.",
+	})
+	testutil.FailErr(t, "start run", err)
+	paused, err := mgr.Controls.Pause(ctx, run.ID, "review")
+	testutil.FailErr(t, "pause run", err)
+
+	reqCtx, cancelReq := context.WithCancel(runstate.WithExpectedRevision(ctx, paused.Revision))
+	defer cancelReq()
+	mgr.Controls.Publication = &cancelOnPublishSession{
+		Publication: mgr.Controls.Publication,
+		cancel:      cancelReq,
+	}
+
+	wakes := 0
+	var wakeCtxErr error
+	mgr.Controls.OnRunResumed = func(resumeCtx context.Context, _ *api.WorkflowRun) {
+		wakes++
+		wakeCtxErr = resumeCtx.Err()
+	}
+
+	resumed, err := mgr.Controls.Resume(reqCtx, run.ID)
+	testutil.FailErr(t, "resume when request canceled after commit", err)
+	if reqCtx.Err() == nil {
+		t.Fatal("expected request context to be canceled right after commit")
+	}
+	if resumed.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("resumed status = %q, want running", resumed.Status)
+	}
+	if wakes != 1 {
+		t.Fatalf("OnRunResumed wakes = %d, want 1", wakes)
+	}
+	if wakeCtxErr != nil {
+		t.Fatalf("OnRunResumed received canceled context: %v", wakeCtxErr)
+	}
+}
+
+func TestResumeRecoversAfterPostCommitReadFailureWithoutDoubleNudge(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		replay bool
+	}{
+		{"replay_same_revision", true},
+		{"already_running", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, _, _, _ := testManagerWithRegistry(t)
+			ctx := t.Context()
+			run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
+				WorkflowID: "options", WorkflowVersion: "1.0.1", Request: "Inspect the fixture.",
+			})
+			testutil.FailErr(t, "start run", err)
+			paused, err := mgr.Controls.Pause(ctx, run.ID, "review")
+			testutil.FailErr(t, "pause run", err)
+
+			transientErr := errors.New("transient vars read failed")
+			mgr.Controls.Runs = &failOnceVarsReader{
+				RunReader: mgr.Controls.Runs,
+				err:       transientErr,
+			}
+
+			wakes := 0
+			mgr.Controls.OnRunResumed = func(context.Context, *api.WorkflowRun) { wakes++ }
+
+			commandCtx := runstate.WithExpectedRevision(ctx, paused.Revision)
+			if _, err := mgr.Controls.Resume(commandCtx, run.ID); !errors.Is(err, transientErr) {
+				t.Fatalf("first Resume err = %v, want %v", err, transientErr)
+			}
+			if wakes != 0 {
+				t.Fatalf("wakes after failed post-commit read = %d, want 0", wakes)
+			}
+			afterCommit, err := mgr.Store.Runs.Get(ctx, run.ID)
+			testutil.FailErr(t, "reload committed run", err)
+			if afterCommit.Status != api.WorkflowRunStatusRunning {
+				t.Fatalf("committed run status = %q, want running", afterCommit.Status)
+			}
+
+			retryCtx := ctx
+			if tc.replay {
+				retryCtx = commandCtx
+			}
+			recovered, err := mgr.Controls.Resume(retryCtx, run.ID)
+			testutil.FailErr(t, "retry Resume", err)
+			if recovered.Status != api.WorkflowRunStatusRunning || recovered.Revision != afterCommit.Revision {
+				t.Fatalf("recovered = (%q, rev %d), want (running, rev %d)", recovered.Status, recovered.Revision, afterCommit.Revision)
+			}
+			if wakes != 1 {
+				t.Fatalf("wakes after recovery Resume = %d, want 1", wakes)
+			}
+
+			// Asking Resume again must not transition or nudge the coordinator a second time.
+			again, err := mgr.Controls.Resume(retryCtx, run.ID)
+			testutil.FailErr(t, "third Resume", err)
+			if again.Revision != afterCommit.Revision {
+				t.Fatalf("third Resume revision = %d, want %d", again.Revision, afterCommit.Revision)
+			}
+			if wakes != 1 {
+				t.Fatalf("wakes after third Resume = %d, want 1 (no double nudge)", wakes)
+			}
+		})
 	}
 }
