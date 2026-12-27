@@ -77,7 +77,8 @@ type noBudget struct{}
 
 func (noBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
 
-// Reference roster model helpers (the expected order, stated separately).
+// Reference roster model helpers (matching workerroster.Source.rows order:
+// attention_rank ASC, updated_at DESC, name ASC).
 func refSortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelations.WorkersRow {
 	out := slices.Clone(rows)
 	sort.Slice(out, func(i, j int) bool {
@@ -90,9 +91,9 @@ func refSortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelation
 		}
 		ui, uj := derefStr(out[i].UpdatedAt), derefStr(out[j].UpdatedAt)
 		if ui != uj {
-			return ui < uj
+			return ui > uj
 		}
-		return out[i].WorkerId < out[j].WorkerId
+		return out[i].Name < out[j].Name
 	})
 	return out
 }
@@ -283,20 +284,34 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 		}
 	}
 
-	// 2. Actual SQL attention query matches independent reference model row-for-row.
+	// 2. Actual SQL attention query matches the board's real roster order
+	// (no nulls-last workaround; listed closed workers rank before working ones).
 	sqlAttention := queryIDs(
-		"SELECT worker_id FROM workers ORDER BY attention_rank IS NULL, attention_rank, updated_at, worker_id LIMIT 20",
+		"SELECT worker_id FROM workers ORDER BY attention_rank, updated_at DESC, name LIMIT 30",
 		shell.Parameters{},
 	)
 	rawRows, _, err := readers.Workers(t.Context(), recordrelations.Request{})
 	if err != nil {
 		t.Fatalf("read workers for oracle: %v", err)
 	}
-	refOrdered := refSortWorkersAttention(rawRows)[:20]
+	refOrdered := refSortWorkersAttention(rawRows)[:30]
 	for i, want := range refOrdered {
 		if sqlAttention[i] != want.WorkerId {
 			t.Fatalf("SQL attention[%d]=%q, oracle=%q", i, sqlAttention[i], want.WorkerId)
 		}
+	}
+	// Listed closed workers must rank ahead of working workers (matching workerroster.priority).
+	var closedRank, workingRank *int64
+	for _, r := range rawRows {
+		if r.State == string(api.WorkerStateClosed) && closedRank == nil {
+			closedRank = r.AttentionRank
+		}
+		if r.State == string(api.WorkerStateWorking) && workingRank == nil {
+			workingRank = r.AttentionRank
+		}
+	}
+	if closedRank == nil || workingRank == nil || *closedRank >= *workingRank {
+		t.Fatalf("listed closed worker rank (%v) must precede working worker rank (%v)", closedRank, workingRank)
 	}
 
 	// 3. Failing control: OFFSET paging over mutable SQL attention order duplicates or skips a moved worker.

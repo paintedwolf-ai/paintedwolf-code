@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -794,5 +795,133 @@ func TestScanRunsStartedAtIsNullUntilStarted(t *testing.T) {
 	}
 	if byID[startedID].StartedAt == nil || *byID[startedID].StartedAt != startedTS {
 		t.Fatalf("started scan StartedAt = %v, want %q", byID[startedID].StartedAt, startedTS)
+	}
+}
+
+// TestScanGroupsMixedDismissedDispositionsReportsMixed verifies that a group
+// whose dismissed findings carry different dispositions reports "mixed" (in
+// either finding order) rather than picking one disposition by string max,
+// while a group with uniform dispositions reports that shared disposition.
+func TestScanGroupsMixedDismissedDispositionsReportsMixed(t *testing.T) {
+	makeFinding := func(ruleID, fp string, disp api.FindingDisposition) api.SecurityFinding {
+		return api.SecurityFinding{
+			RuleID:       ruleID,
+			Level:        api.FindingLevelHigh,
+			Message:      "finding " + fp,
+			Fingerprints: api.SecurityFindingFingerprints{Primary: fp},
+			Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+			Locations:    []api.SecurityFindingLocation{{URI: "a.go", StartLine: 1}},
+			Properties: &api.SecurityFindingProperties{
+				Lycaon: &api.LycaonFindingProperties{
+					Disposition: disp,
+				},
+			},
+		}
+	}
+
+	// Mixed dispositions in both orders produce "mixed".
+	for _, tc := range []struct {
+		name     string
+		findings []api.SecurityFinding
+		want     string
+	}{
+		{
+			name: "accepted_risk then fp",
+			findings: []api.SecurityFinding{
+				makeFinding("rule.mixed", "fp-1", api.FindingDispositionAcceptedRisk),
+				makeFinding("rule.mixed", "fp-2", api.FindingDispositionFP),
+			},
+			want: scanfindings.GroupStateMixed,
+		},
+		{
+			name: "fp then accepted_risk",
+			findings: []api.SecurityFinding{
+				makeFinding("rule.mixed", "fp-1", api.FindingDispositionFP),
+				makeFinding("rule.mixed", "fp-2", api.FindingDispositionAcceptedRisk),
+			},
+			want: scanfindings.GroupStateMixed,
+		},
+		{
+			name: "uniform accepted_risk",
+			findings: []api.SecurityFinding{
+				makeFinding("rule.uniform", "fp-3", api.FindingDispositionAcceptedRisk),
+				makeFinding("rule.uniform", "fp-4", api.FindingDispositionAcceptedRisk),
+			},
+			want: string(api.FindingDispositionAcceptedRisk),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store, sqlStore, coord := openRealScanRecordsStore(t)
+			t0 := time.Date(2026, 12, 22, 4, 0, 0, 0, time.UTC)
+			scanID := "scan-disp-" + tc.findings[0].Fingerprints.Primary
+			testutil.FailErr(t, "insert scan", sqlStore.Runs.Insert(ctx, api.CodeScan{
+				ID:               scanID,
+				AssessmentID:     "assess-disp",
+				CanonicalPath:    "/repo/disp",
+				SourceSnapshotID: "snap-disp",
+				ScannerID:        "opengrep",
+				Categories:       []api.ScanCategory{api.ScanCategorySAST},
+				Status:           api.CodeScanStatusPending,
+				Trigger:          api.ScanTriggerManual,
+				TargetKind:       api.ScanTargetFull,
+				ExecutionManifest: &api.ScanExecutionManifest{
+					SchemaVersion:         "v1",
+					ScannerID:             "opengrep",
+					Engine:                "test",
+					Driver:                "test",
+					ScopeKind:             string(scancatalog.ScopeSourceDriver),
+					DefinitionFingerprint: strings.Repeat("a", 64),
+					FingerprintScheme:     api.ScanFingerprintScheme,
+				},
+				ExecutionFingerprint: strings.Repeat("d", 64),
+				FingerprintScheme:    api.ScanFingerprintScheme,
+				SourceCaptureQuality: "exact",
+				SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
+				CreatedAt:            t0,
+			}, nil, ""))
+			claimed, err := sqlStore.Runs.ClaimNext(ctx)
+			testutil.FailErr(t, "claim scan", err)
+			won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{
+				FindingsCount: len(tc.findings),
+				Findings:      tc.findings,
+			})
+			testutil.FailErr(t, "complete scan", err)
+			if !won {
+				t.Fatal("MarkComplete lost")
+			}
+			reqRoots := []scanbase.RequiredRoot{{
+				RootID: "root-disp", Incarnation: "inc-1", ProjectID: "proj-disp", CanonicalPath: "/repo/disp",
+			}}
+			testutil.FailErr(t, "insert pass", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+				ID: "pass-disp", CanonicalPath: "/repo/disp", Scanners: []string{"opengrep"},
+				Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
+			}))
+			bindScanToPass(t, ctx, store, "pass-disp", "/repo/disp", scanID, t0)
+
+			prov := &scanrecords.Provider{
+				Coordinator: coord,
+				Passes:      sqlStore.FullPasses,
+			}
+			scope := scanrecords.RootScope{
+				ProjectID:       "proj-disp",
+				RootID:          "root-disp",
+				RootIncarnation: "inc-1",
+				CanonicalPath:   "/repo/disp",
+				Audience:        "coordinator",
+				Readable:        allPaths,
+			}
+			readers := &recordrelations.Readers{}
+			prov.BindRoot(readers, scope, "sess-disp")
+
+			rows, _, err := readers.ScanGroups(ctx, recordrelations.Request{Equal: map[string]any{"scan_id": scanID}})
+			testutil.FailErr(t, "read scan_groups", err)
+			if len(rows) != 1 {
+				t.Fatalf("scan_groups rows = %+v, want 1 group", rows)
+			}
+			if rows[0].State != tc.want {
+				t.Fatalf("scan_groups state = %q, want %q", rows[0].State, tc.want)
+			}
+		})
 	}
 }
