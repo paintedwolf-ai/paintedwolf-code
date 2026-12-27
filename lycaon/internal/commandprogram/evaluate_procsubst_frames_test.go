@@ -28,8 +28,9 @@ func openFirstWriteProcSubst(req OperationRequest) (io.WriteCloser, error) {
 	return wc, nil
 }
 
-func isolatedFrameHandlers(clock Clock, holding, outerClosed chan struct{}, onReaderClosed func()) map[string]func(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error) {
+func isolatedFrameHandlers(clock Clock, holding, passStarted, outerClosed chan struct{}, onReaderClosed func()) map[string]func(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error) {
 	var holdOnce sync.Once
+	var passOnce sync.Once
 	holdFn := func(ctx context.Context, _ OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
 		holdOnce.Do(func() { close(holding) })
 		<-ctx.Done()
@@ -44,6 +45,9 @@ func isolatedFrameHandlers(clock Clock, holding, outerClosed chan struct{}, onRe
 			buf := make([]byte, 2)
 			_, _ = io.ReadFull(rc, buf)
 			<-holding
+			if passStarted != nil {
+				<-passStarted
+			}
 			_ = rc.Close()
 			if onReaderClosed != nil {
 				onReaderClosed()
@@ -73,6 +77,9 @@ func isolatedFrameHandlers(clock Clock, holding, outerClosed chan struct{}, onRe
 			})
 		},
 		"pass": func(ctx context.Context, _ OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+			if passStarted != nil {
+				passOnce.Do(func() { close(passStarted) })
+			}
 			buf := make([]byte, 64)
 			for {
 				if ctx.Err() != nil {
@@ -98,9 +105,10 @@ func isolatedFrameHandlers(clock Clock, holding, outerClosed chan struct{}, onRe
 func TestProcessSubstitutionIsolatedFramesCancelCause(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name   string
-		source string
-		want   []string
+		name     string
+		source   string
+		waitPass bool
+		want     []string
 	}{
 		{
 			name:   "direct",
@@ -118,14 +126,16 @@ func TestProcessSubstitutionIsolatedFramesCancelCause(t *testing.T) {
 			want:   []string{"echo inner_after", "echo outer_after", "echo after"},
 		},
 		{
-			name:   "pipe_first",
-			source: "readfirst <(relay <(echo a; hold | pass; echo inner_after); echo outer_after); echo after",
-			want:   []string{"echo inner_after", "echo outer_after", "echo after"},
+			name:     "pipe_first",
+			source:   "readfirst <(relay <(echo a; hold | pass; echo inner_after); echo outer_after); echo after",
+			waitPass: true,
+			want:     []string{"echo inner_after", "echo outer_after", "echo after"},
 		},
 		{
-			name:   "pipe_last",
-			source: "readfirst <(relay <(echo a; pass | hold; echo inner_after); echo outer_after); echo after",
-			want:   []string{"echo inner_after", "echo outer_after", "echo after"},
+			name:     "pipe_last",
+			source:   "readfirst <(relay <(echo a; pass | hold; echo inner_after); echo outer_after); echo after",
+			waitPass: true,
+			want:     []string{"echo inner_after", "echo outer_after", "echo after"},
 		},
 		{
 			name:   "function",
@@ -149,10 +159,14 @@ func TestProcessSubstitutionIsolatedFramesCancelCause(t *testing.T) {
 			t.Parallel()
 			f := newEvalFixture(t)
 			holding := make(chan struct{})
+			var passStarted chan struct{}
+			if tc.waitPass {
+				passStarted = make(chan struct{})
+			}
 			outerClosed := make(chan struct{})
 			f.ports.Dispatch = &procSubstTestDispatch{
 				Dispatch: f.ports.Dispatch,
-				handlers: isolatedFrameHandlers(SystemClock(), holding, outerClosed, nil),
+				handlers: isolatedFrameHandlers(SystemClock(), holding, passStarted, outerClosed, nil),
 			}
 			out, err := f.run(t, t.Context(), tc.source)
 			if err != nil || out.Stop != nil {
@@ -172,10 +186,14 @@ func TestProcessSubstitutionIsolatedFramesCancelCause(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			holding := make(chan struct{})
+			var passStarted chan struct{}
+			if tc.waitPass {
+				passStarted = make(chan struct{})
+			}
 			outerClosed := make(chan struct{})
 			f.ports.Dispatch = &procSubstTestDispatch{
 				Dispatch: f.ports.Dispatch,
-				handlers: isolatedFrameHandlers(SystemClock(), holding, outerClosed, cancel),
+				handlers: isolatedFrameHandlers(SystemClock(), holding, passStarted, outerClosed, cancel),
 			}
 			out, err := f.run(t, ctx, tc.source)
 			if err == nil && out.Stop == nil {
