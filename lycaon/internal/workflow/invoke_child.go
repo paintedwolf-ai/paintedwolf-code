@@ -384,6 +384,10 @@ func (m *Children) reconcilePausedRun(hostCtx context.Context, runID string) err
 	if current == nil || current.Status != api.WorkflowRunStatusPaused {
 		return nil
 	}
+	holds, err := m.Runs.HoldsWorkers(hostCtx, current.ID)
+	if err != nil || !holds {
+		return err
+	}
 	occurrenceID := fmt.Sprintf("hold:run:%s:rev:%d", current.ID, current.Revision)
 	return m.Cleanup.Workers.ReportWorkersHeldByPause(hostCtx, current.ID, occurrenceID)
 }
