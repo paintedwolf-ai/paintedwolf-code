@@ -110,6 +110,7 @@ func TestFailedHistoryReadIsNotReusedByNextStatement(t *testing.T) {
 		if err != nil {
 			t.Fatalf("query changes: %v", err)
 		}
+		defer func() { _ = rows.Close() }()
 		var changes []string
 		for rows.Next() {
 			var kind, name string
@@ -118,13 +119,14 @@ func TestFailedHistoryReadIsNotReusedByNextStatement(t *testing.T) {
 			}
 			changes = append(changes, kind+":"+name)
 		}
-		if err := rows.Close(); err != nil {
-			t.Fatalf("close changes: %v", err)
+		if err := rows.Err(); err != nil {
+			t.Fatalf("rows changes: %v", err)
 		}
 		drows, err := conn.QueryContext(t.Context(), `SELECT DISTINCT reason FROM diagnostics WHERE stage = 'comparison'`)
 		if err != nil {
 			t.Fatalf("query diagnostics: %v", err)
 		}
+		defer func() { _ = drows.Close() }()
 		var reasons []string
 		for drows.Next() {
 			var reason string
@@ -133,8 +135,8 @@ func TestFailedHistoryReadIsNotReusedByNextStatement(t *testing.T) {
 			}
 			reasons = append(reasons, reason)
 		}
-		if err := drows.Close(); err != nil {
-			t.Fatalf("close diagnostics: %v", err)
+		if err := drows.Err(); err != nil {
+			t.Fatalf("rows diagnostics: %v", err)
 		}
 		slices.Sort(reasons)
 		return changes, reasons
