@@ -190,7 +190,11 @@ func TestAppendWorkerSummaryWriteWorkerOpenStatus(t *testing.T) {
 	})
 	testutil.FailErr(t, "EnqueueWithProjectID", err)
 	bindWorkerFixture(t, database, jobID, overlay, primary, api.WorkerMergeStatusPending)
+	// The worker folder contains a change, but this historical round has no
+	// stored inspection. A later folder cannot prove what the worker delivered.
+	var grounding api.CitationGrounding
 	status, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		GroundingOut:   &grounding,
 		JobID:          jobID,
 		ChildSessionID: child.ID,
 		AgentType:      "implementer",
@@ -199,6 +203,15 @@ func TestAppendWorkerSummaryWriteWorkerOpenStatus(t *testing.T) {
 		Status:         "complete",
 	})
 	testutil.FailErr(t, "AppendWorkerSummary", err)
+	var artifact api.CitationGroundingCheckStatus
+	for _, check := range grounding.Checks {
+		if check.ID == "implementer_artifact" {
+			artifact = check.Status
+		}
+	}
+	if artifact != api.CitationGroundingCheckStatusAdvisory {
+		t.Fatalf("historical worker artifact = %q, want unknown", artifact)
+	}
 	if status != "open" {
 		t.Fatalf("status = %q want open", status)
 	}

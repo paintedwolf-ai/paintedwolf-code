@@ -35,13 +35,13 @@ func (m *Summaries) committedProof(ctx context.Context, task *api.WorkerTask, me
 	proof := workercompletion.BuildWorkerCompletionProof(messages, workercompletion.SourceRevision{})
 	var err error
 	if report == nil {
-		err = errors.New("worker change report unavailable")
+		err = workercompletion.ErrNoSettledObservation
 	} else {
 		proof.ChangedPaths = report.ChangedPaths
 		proof.Changed = report.Changed
 		proof.WorkspaceDirty = report.WorkspaceDirty
 		if (report.WorkspaceDirty || len(report.ChangedPaths) > 0) && report.Changed == nil {
-			err = errors.New("worker change details unavailable")
+			err = workercompletion.ErrNoSettledObservation
 		}
 	}
 	proof, observation := m.validationProof(ctx, task, messages, projectDir, proof, err)
