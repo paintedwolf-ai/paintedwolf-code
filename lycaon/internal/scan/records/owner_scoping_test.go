@@ -36,11 +36,6 @@ type countingPassStore struct {
 	passScansCalls    atomic.Int64
 }
 
-func (c *countingPassStore) ListPassesForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassRecord, error) {
-	c.listForScopeCalls.Add(1)
-	return c.FullPassStore.ListPassesForScope(ctx, projectID, rootID, incarnation, canonicalPath)
-}
-
 func (c *countingPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
 	c.resolveScanCalls.Add(1)
 	return c.FullPassStore.ResolveScanPassForScope(ctx, projectID, rootID, incarnation, canonicalPath, scanID)
@@ -51,10 +46,10 @@ func (c *countingPassStore) ListScopedScans(ctx context.Context, projectID, root
 	return c.FullPassStore.ListScopedScans(ctx, projectID, rootID, incarnation, canonicalPath, limit, hydrateFindings)
 }
 
-func (c *countingPassStore) ListPassesWithScansForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassWithScans, error) {
+func (c *countingPassStore) ListScopedSnapshot(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, opts scanbase.ScopedPassOptions) (scanbase.ScopedPassSnapshot, error) {
 	c.listForScopeCalls.Add(1)
 	c.passScansCalls.Add(1)
-	return c.FullPassStore.ListPassesWithScansForScope(ctx, projectID, rootID, incarnation, canonicalPath)
+	return c.FullPassStore.ListScopedSnapshot(ctx, projectID, rootID, incarnation, canonicalPath, limit, opts)
 }
 
 func openRealScanRecordsStore(t *testing.T) (db.Handle, *scanbase.SQLStore, *scanbase.CoordinatorImpl) {

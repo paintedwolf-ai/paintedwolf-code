@@ -14,38 +14,92 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// statementPasses returns the authorized passes together with their hydrated
-// scans from one snapshot, sharing bounded work only within an explicit SQL
-// statement lifetime.
-func (p *Provider) statementPasses(ctx context.Context, scope RootScope, cache *statementScopeCache) ([]scanbase.PassWithScans, error) {
-	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" || scope.CanonicalPath == "" {
-		return nil, nil
+func cacheSatisfiesSnapshot(cache *statementScopeCache, opts scanbase.ScopedPassOptions) bool {
+	if !cache.passesLoaded {
+		return false
+	}
+	if opts.IncludeFolderScans && (!cache.folderScansLoaded || (opts.HydrateFolderFindings && !cache.folderFindingsHydrated)) {
+		return false
+	}
+	if opts.DetailPassID == "*" {
+		for _, item := range cache.passes {
+			if !item.FindingsHydrated {
+				return false
+			}
+		}
+	} else if opts.DetailPassID != "" {
+		if i := slices.IndexFunc(cache.passes, func(item scanbase.PassWithScans) bool { return item.Pass.PassID == opts.DetailPassID }); i >= 0 && !cache.passes[i].FindingsHydrated {
+			return false
+		}
+	}
+	if opts.DetailLatest && len(cache.passes) > 0 && !cache.passes[0].FindingsHydrated {
+		return false
+	}
+	if opts.DetailCurrent {
+		if i := slices.IndexFunc(cache.passes, func(item scanbase.PassWithScans) bool { return item.Pass.Complete }); i >= 0 && !cache.passes[i].FindingsHydrated {
+			return false
+		}
+	}
+	return true
+}
+
+// statementSnapshot returns the root scope's passes and (optionally) its
+// bounded folder scans from a single SQLite read snapshot, sharing that
+// snapshot across relations within one SQL statement lifetime.
+func (p *Provider) statementSnapshot(ctx context.Context, scope RootScope, cache *statementScopeCache, opts scanbase.ScopedPassOptions) (scanbase.ScopedPassSnapshot, error) {
+	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" {
+		return scanbase.ScopedPassSnapshot{}, nil
 	}
 	stmt := recordrelations.StatementScopeFrom(ctx)
 	if cache != nil && stmt != nil {
 		cache.mu.Lock()
-		if cache.stmt == stmt && cache.passesLoaded {
-			passes := cache.passes
+		if cache.stmt == stmt && cacheSatisfiesSnapshot(cache, opts) {
+			snap := scanbase.ScopedPassSnapshot{
+				Passes:    cache.passes,
+				Scans:     cache.folderScans,
+				Truncated: cache.folderTruncated,
+			}
 			cache.mu.Unlock()
-			return passes, nil
+			return snap, nil
 		}
 		cache.mu.Unlock()
 	}
-	passes, err := p.loadRootPassesWithScans(ctx, scope)
-	if err != nil {
-		return nil, err
+	limit := p.ScopedScanLimit
+	if limit <= 0 {
+		limit = 500
 	}
+	snap, err := p.Passes.ListScopedSnapshot(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, limit, opts)
+	if err != nil {
+		return scanbase.ScopedPassSnapshot{}, err
+	}
+	filtered := make([]scanbase.PassWithScans, 0, len(snap.Passes))
+	for _, item := range snap.Passes {
+		if passMatchesScope(item.Pass, scope) {
+			filtered = append(filtered, item)
+		}
+	}
+	snap.Passes = filtered
 	if cache != nil && stmt != nil {
 		cache.mu.Lock()
 		if cache.stmt != stmt {
 			cache.stmt = stmt
 			cache.scanPass = make(map[string]resolvedScanPass)
+			cache.folderScans = nil
+			cache.folderTruncated = false
+			cache.folderScansLoaded = false
+			cache.folderFindingsHydrated = false
 		}
-		cache.passes = passes
+		cache.passes = snap.Passes
 		cache.passesLoaded = true
+		if opts.IncludeFolderScans {
+			cache.folderScans = snap.Scans
+			cache.folderTruncated = snap.Truncated
+			cache.folderScansLoaded = true
+			cache.folderFindingsHydrated = opts.HydrateFolderFindings
+		}
 		cache.mu.Unlock()
 	}
-	return passes, nil
+	return snap, nil
 }
 
 // matchAuthorizedPassForScan queries the durable owner directly for the single
@@ -178,7 +232,7 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 			scans = []api.CodeScan{*rec}
 		}
 	} else {
-		needFindings := visible.Limited() && req.Reads("findings_stored")
+		needFindings := visible.Readable != nil && (req.Reads("findings_stored") || req.Reads("findings_merged"))
 		scans, incomplete, err = p.listRootScans(ctx, scope, needFindings)
 		if err != nil {
 			return nil, nil, err
@@ -324,15 +378,18 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, cache *st
 		}
 		incomplete = resultGaps(scope.RootID, work)
 	} else {
-		var err error
-		if scans, incomplete, err = p.listRootScans(ctx, scope, true); err != nil {
-			return nil, nil, err
-		}
-		passes, err := p.statementPasses(ctx, scope, cache)
+		snap, err := p.statementSnapshot(ctx, scope, cache, scanbase.ScopedPassOptions{
+			IncludeFolderScans:    true,
+			HydrateFolderFindings: true,
+		})
 		if err != nil {
 			return nil, nil, err
 		}
-		gaps, err := p.folderGaps(ctx, scope, passes, scans, len(incomplete) > 0)
+		scans = snap.Scans
+		if snap.Truncated {
+			incomplete = []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1}}
+		}
+		gaps, err := p.folderGaps(ctx, scope, snap.Passes, scans, snap.Truncated)
 		if err != nil {
 			return nil, nil, err
 		}

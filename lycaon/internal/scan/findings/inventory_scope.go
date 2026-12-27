@@ -146,15 +146,79 @@ func storedFindingTotal(scan api.CodeScan) (total int, hasSet bool) {
 	return scan.FindingsCount, true
 }
 
-// Counts returns the finding counts of scan as this reader may see them:
-// narrowed where findings are retained and loaded to be checked, full for an
-// unlimited reader, and unknown (nil) when findings cannot be checked.
-func (s InventoryScope) Counts(scan api.CodeScan) ScanCounts {
+// ViewScan is the single scope answer for one scan: it returns the scan
+// narrowed to readable findings alongside the counts and withheld flags the
+// reader may see. Unrestricted profiles keep stored totals when details are
+// pruned, while retained findings in unconditionally excluded paths are
+// dropped and reported as withheld consistently across every surface.
+func (s InventoryScope) ViewScan(scan api.CodeScan) (api.CodeScan, ScanCounts) {
 	total, hasSet := storedFindingTotal(scan)
 	if !hasSet {
-		return ScanCounts{}
+		return scan, ScanCounts{}
 	}
 	pruned := scan.DetailPrunedAt != ""
+	if pruned {
+		if !s.Limited() {
+			stored := int64(total)
+			merged := int64(scan.FindingsMerged)
+			byLevel := scan.FindingsByLevel
+			if len(byLevel) == 0 && len(scan.Findings) > 0 {
+				byLevel = CountFindingsByLevel(scan.Findings)
+			}
+			return scan, ScanCounts{
+				Stored:    &stored,
+				Merged:    &merged,
+				ByLevel:   byLevel,
+				Known:     true,
+				Unchecked: total > 0,
+			}
+		}
+		if total == 0 {
+			zero := int64(0)
+			return scan, ScanCounts{Stored: &zero, Known: true, MergedWithheld: true}
+		}
+		return scan, ScanCounts{Unchecked: true, MergedWithheld: true}
+	}
+	if total == 0 {
+		zero := int64(0)
+		if !s.Limited() {
+			merged := int64(scan.FindingsMerged)
+			return scan, ScanCounts{Stored: &zero, Merged: &merged, Known: true}
+		}
+		return scan, ScanCounts{Stored: &zero, Known: true, MergedWithheld: true}
+	}
+	if s.Readable != nil {
+		if len(scan.Findings) == 0 {
+			return scan, ScanCounts{Withheld: true, MergedWithheld: true}
+		}
+		kept := s.Findings(scan.Findings)
+		dropped := len(kept) < len(scan.Findings)
+		stored := int64(len(kept))
+		byLevel := CountFindingsByLevel(kept)
+		scoped := scan
+		if dropped {
+			scoped.Findings = kept
+			scoped.FindingsCount = len(kept)
+			scoped.FindingsStored = len(kept)
+			scoped.FindingsByLevel = byLevel
+		}
+		if !s.Limited() && !dropped {
+			merged := int64(scan.FindingsMerged)
+			return scoped, ScanCounts{
+				Stored:  &stored,
+				Merged:  &merged,
+				ByLevel: byLevel,
+				Known:   true,
+			}
+		}
+		return scoped, ScanCounts{
+			Stored:         &stored,
+			ByLevel:        byLevel,
+			Known:          true,
+			Withheld:       dropped,
+			MergedWithheld: true,
+		}
+	}
 	if !s.Limited() {
 		stored := int64(total)
 		merged := int64(scan.FindingsMerged)
@@ -162,51 +226,27 @@ func (s InventoryScope) Counts(scan api.CodeScan) ScanCounts {
 		if len(byLevel) == 0 && len(scan.Findings) > 0 {
 			byLevel = CountFindingsByLevel(scan.Findings)
 		}
-		return ScanCounts{
-			Stored:    &stored,
-			Merged:    &merged,
-			ByLevel:   byLevel,
-			Known:     true,
-			Unchecked: pruned && total > 0,
+		return scan, ScanCounts{
+			Stored:  &stored,
+			Merged:  &merged,
+			ByLevel: byLevel,
+			Known:   true,
 		}
 	}
-	if pruned {
-		if total == 0 {
-			zero := int64(0)
-			return ScanCounts{Stored: &zero, Known: true, MergedWithheld: true}
-		}
-		return ScanCounts{Unchecked: true, MergedWithheld: true}
-	}
-	if total == 0 {
-		zero := int64(0)
-		return ScanCounts{Stored: &zero, Known: true, MergedWithheld: true}
-	}
-	if len(scan.Findings) == 0 {
-		return ScanCounts{Withheld: true, MergedWithheld: true}
-	}
-	kept := s.Findings(scan.Findings)
-	stored := int64(len(kept))
-	return ScanCounts{
-		Stored:         &stored,
-		ByLevel:        CountFindingsByLevel(kept),
-		Known:          true,
-		Withheld:       len(kept) < len(scan.Findings),
-		MergedWithheld: true,
-	}
+	return scan, ScanCounts{Withheld: true, MergedWithheld: true}
+}
+
+// Counts returns the finding counts of scan as this reader may see them.
+func (s InventoryScope) Counts(scan api.CodeScan) ScanCounts {
+	_, counts := s.ViewScan(scan)
+	return counts
 }
 
 // Scan drops the findings the reader may not see and counts the rest again.
-// It reports whether anything was dropped.
+// It reports whether anything was dropped or withheld.
 func (s InventoryScope) Scan(scan api.CodeScan) (api.CodeScan, bool) {
-	kept := s.Findings(scan.Findings)
-	if len(kept) == len(scan.Findings) {
-		return scan, false
-	}
-	scan.Findings = kept
-	scan.FindingsCount = len(kept)
-	scan.FindingsStored = len(kept)
-	scan.FindingsByLevel = CountFindingsByLevel(kept)
-	return scan, true
+	scoped, counts := s.ViewScan(scan)
+	return scoped, counts.Withheld
 }
 
 // Scans keeps the root's scans, each narrowed to what the reader may see. It

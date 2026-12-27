@@ -97,12 +97,12 @@ func (c *Service) ReconcilePassRootProofs(ctx context.Context, passID string) er
 	if c == nil || c.fullPasses == nil || strings.TrimSpace(passID) == "" {
 		return nil
 	}
-	passScans, err := c.fullPasses.PassScans(ctx, passID)
-	if err != nil {
+	bundle, err := c.fullPasses.PassWithScans(ctx, passID)
+	if err != nil || bundle == nil {
 		return err
 	}
 	paths := make(map[string]bool)
-	for _, sc := range passScans {
+	for _, sc := range bundle.Scans {
 		if sc.CanonicalPath != "" {
 			paths[sc.CanonicalPath] = true
 		}
@@ -143,28 +143,18 @@ func (c *Service) reconcileOwedProofs(ctx context.Context) {
 // recipient once no scan of the root is running. With keepSettled, complete and
 // withheld proofs already stored are kept.
 func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonicalPath, fallbackSessionID string, keepSettled bool) error {
-	frozenRoots, hasFrozen, err := c.fullPasses.RequiredRootsForPass(ctx, passID)
-	if err != nil || !hasFrozen {
+	bundle, err := c.fullPasses.PassWithScans(ctx, passID)
+	if err != nil || bundle == nil || !bundle.Pass.HasFrozenRoots {
 		return err
 	}
-	root, ok := scanbase.FrozenRootAt(frozenRoots, canonicalPath)
+	root, ok := scanbase.FrozenRootAt(bundle.Pass.RequiredRoots, canonicalPath)
 	if !ok {
 		return nil
 	}
-	passScans, err := c.fullPasses.PassScans(ctx, passID)
-	if err != nil {
-		return err
+	if bundle.OwesOnPath(canonicalPath) {
+		return nil
 	}
-	if c.fullPasses != nil {
-		owes, err := c.fullPasses.PassOwesOnPath(ctx, passID, canonicalPath)
-		if err != nil {
-			return err
-		}
-		if owes {
-			return nil
-		}
-	}
-	rootScans := slices.DeleteFunc(passScans, func(s api.CodeScan) bool { return s.CanonicalPath != canonicalPath })
+	rootScans := slices.DeleteFunc(slices.Clone(bundle.Scans), func(s api.CodeScan) bool { return s.CanonicalPath != canonicalPath })
 	answer, err := scanbase.AnswerRequiredRoot(passID, root, rootScans)
 	if err != nil || answer.Running || len(rootScans) == 0 {
 		return err

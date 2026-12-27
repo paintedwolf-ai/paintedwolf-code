@@ -251,3 +251,148 @@ func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
 		}
 	})
 }
+
+// TestUnrestrictedProfileExcludesRecoveryPathConsistently verifies that an
+// unrestricted profile with a finding in an unconditionally excluded path
+// (recovery folder) gets consistent visible counts and withheld reporting across
+// scan_runs, scan_totals, scan_findings, and scan_totals_for_pass, including
+// the zero-visible case.
+func TestUnrestrictedProfileExcludesRecoveryPathConsistently(t *testing.T) {
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "scan-app-excluded-path.db")
+	projDir := t.TempDir()
+	projects := project.NewSQLRegistry(store)
+	proj, err := projecttest.CreateWithRoot(ctx, projects, projDir)
+	testutil.FailErr(t, "create project", err)
+	root := proj.Roots[0]
+	canonicalPath := scanRootPath(root.Path)
+
+	sqlStore := scanbase.NewSQLStore(store)
+	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
+	t0 := time.Date(2026, 4, 2, 14, 0, 0, 0, time.UTC)
+
+	seedComplete := func(passID, scanID string, order int64, findings []api.SecurityFinding, at time.Time) {
+		t.Helper()
+		rec := api.CodeScan{
+			ID: scanID, AssessmentID: passID, CanonicalPath: canonicalPath,
+			SourceSnapshotID: "snap-" + scanID, ScannerID: "opengrep",
+			Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
+			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
+			TargetKind: api.ScanTargetFull,
+			ExecutionManifest: &api.ScanExecutionManifest{
+				SchemaVersion: "v1", ScannerID: "opengrep", Engine: "test", Driver: "test",
+				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+				FingerprintScheme: api.ScanFingerprintScheme,
+			},
+			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
+			CreatedAt: at,
+		}
+		testutil.FailErr(t, "insert "+scanID, sqlStore.Runs.Insert(ctx, rec, nil, ""))
+		claimed, err := sqlStore.Runs.ClaimNext(ctx)
+		testutil.FailErr(t, "claim "+scanID, err)
+		won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{FindingsCount: len(findings), Findings: findings})
+		testutil.FailErr(t, "complete "+scanID, err)
+		if !won {
+			t.Fatalf("MarkComplete lost for %s", scanID)
+		}
+		testutil.FailErr(t, "save ingest "+scanID, sqlStore.Findings.SaveIngest(ctx, scanID, evidence.Record{
+			Artifacts: map[string]any{
+				"findings": findings, "findings_count": len(findings),
+				"findings_stored": len(findings), "findings_merged": 0,
+			},
+		}))
+		reqRoots := []scanbase.RequiredRoot{{
+			RootID: root.ID, Incarnation: root.Incarnation(), ProjectID: proj.ID, CanonicalPath: canonicalPath,
+			Scanners: []string{"opengrep"},
+		}}
+		testutil.FailErr(t, "insert "+passID, sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+			ID: passID, CanonicalPath: canonicalPath, Scanners: []string{"opengrep"},
+			Trigger: api.ScanTriggerManual, RequestedAt: at, RequiredRoots: reqRoots, StartOrder: order,
+		}))
+		testutil.FailErr(t, "bind "+scanID, sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
+	}
+
+	ordinary := api.SecurityFinding{
+		RuleID: "rule.pkg", Level: api.FindingLevelHigh, Message: "pkg finding",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-pkg"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 10}},
+	}
+	excluded := api.SecurityFinding{
+		RuleID: "rule.recovery", Level: api.FindingLevelHigh, Message: "recovery finding",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-rec"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: ".paintedwolf/recovery/leak.go", StartLine: 3}},
+	}
+
+	seedComplete("pass-mixed", "scan-mixed", 1, []api.SecurityFinding{ordinary, excluded}, t0)
+	seedComplete("pass-zero-vis", "scan-zero-vis", 2, []api.SecurityFinding{excluded}, t0.Add(time.Minute))
+
+	profiles := []sandbox.ToolProfile{{ID: "unlimited", Tools: map[string]bool{"read": true}}}
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
+	boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
+
+	roots := scanRoots{projects: projects, host: &toolhost.Runtime{Boundary: boundary}}
+	prov := &scanrecords.Provider{Coordinator: coord, Passes: sqlStore.FullPasses}
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-unlim", ProjectID: proj.ID, Agent: "unlimited"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: root.ID, Path: root.Path}}},
+	}
+	scope, ok := roots.scope(ctx, tctx, root.ID, "")
+	if !ok {
+		t.Fatal("scanRoots.scope(unlimited) = false, want true")
+	}
+	readers := &recordrelations.Readers{}
+	prov.BindRoot(readers, scope, "sess-unlim")
+
+	hasWithheld := func(cov []recordrelations.CoverageEntry) bool {
+		for _, c := range cov {
+			if c.Reason == recordrelations.ReasonWithheld {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, tc := range []struct {
+		name         string
+		passID       string
+		scanID       string
+		wantCount    string
+		wantFindings string
+	}{
+		{"one_ordinary_one_excluded", "pass-mixed", "scan-mixed", "1", "pkg/a.go"},
+		{"zero_visible_all_excluded", "pass-zero-vis", "scan-zero-vis", "0", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runsOut, runsRes, err := recordtest.Query(ctx, readers, false,
+				"SELECT COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs WHERE scan_id = '"+tc.scanID+"'")
+			testutil.FailErr(t, "scan_runs", err)
+			if runsOut != tc.wantCount+"|<NULL>" || !hasWithheld(runsRes.Coverage) {
+				t.Errorf("scan_runs = %q coverage=%+v, want %s|<NULL> + withheld", runsOut, runsRes.Coverage, tc.wantCount)
+			}
+
+			totalsOut, totalsRes, err := recordtest.Query(ctx, readers, false,
+				"SELECT finding_count, scope_complete, withheld, is_subtotal FROM scan_totals('"+tc.scanID+"')")
+			testutil.FailErr(t, "scan_totals", err)
+			if totalsOut != tc.wantCount+"|0|1|1" || !hasWithheld(totalsRes.Coverage) {
+				t.Errorf("scan_totals = %q coverage=%+v, want %s|0|1|1 + withheld", totalsOut, totalsRes.Coverage, tc.wantCount)
+			}
+
+			passOut, passRes, err := recordtest.Query(ctx, readers, false,
+				"SELECT finding_count, scope_complete, withheld, is_subtotal FROM scan_totals_for_pass('"+tc.passID+"')")
+			testutil.FailErr(t, "scan_totals_for_pass", err)
+			if passOut != tc.wantCount+"|0|1|1" || !hasWithheld(passRes.Coverage) {
+				t.Errorf("scan_totals_for_pass = %q coverage=%+v, want %s|0|1|1 + withheld", passOut, passRes.Coverage, tc.wantCount)
+			}
+
+			findOut, findRes, err := recordtest.Query(ctx, readers, false,
+				"SELECT path FROM scan_findings WHERE scan_id = '"+tc.scanID+"'")
+			testutil.FailErr(t, "scan_findings", err)
+			if findOut != tc.wantFindings || !hasWithheld(findRes.Coverage) {
+				t.Errorf("scan_findings = %q coverage=%+v, want %q + withheld", findOut, findRes.Coverage, tc.wantFindings)
+			}
+		})
+	}
+}
