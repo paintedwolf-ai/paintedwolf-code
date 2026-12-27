@@ -84,6 +84,9 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 		}
 		stagedFiles[fe.RelPath] = src
 	}
+	if err := validateNoPathPrefixConflicts(pendingSet); err != nil {
+		return nil, err
+	}
 
 	dirSet := make(map[string]struct{}, len(marker.ReplaceRelDirs))
 	for _, dir := range marker.ReplaceRelDirs {

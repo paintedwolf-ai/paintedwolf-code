@@ -249,7 +249,7 @@ func (s branchCapture) includes(rel string, directory bool) bool {
 		return s.all || s.roots[jobID]
 	}
 	root := branchTreeRoot(rel)
-	if root == "" {
+	if root == "" || (rel == root && !directory) {
 		return false
 	}
 	if s.all {

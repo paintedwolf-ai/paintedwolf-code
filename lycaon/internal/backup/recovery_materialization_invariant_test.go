@@ -48,20 +48,26 @@ func TestRecoveryMaterializationRefusesIncompleteSourcesWithoutPublishing(t *tes
 func TestRecoverySymlinkCapturesOnlyItsTargetText(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	link := filepath.Join(root, "link")
+	const rel = "worker-branches/0123456789abcdef/job/link"
+	link := filepath.Join(root, filepath.FromSlash(rel))
+	testutil.FailErr(t, "mkdir branch", os.MkdirAll(filepath.Dir(link), 0o700))
 	target := filepath.Join(root, "unrelated-user-data")
 	testutil.FailErr(t, "seed unselected data", os.WriteFile(target, []byte("unselected bytes"), 0o600))
 	testutil.FailErr(t, "seed retained link", os.Symlink(target, link))
 	destination := filepath.Join(root, "snapshot")
-	shared, err := copySnapshotSource(t.Context(), archiveSource{path: link, kind: fileKindSymlink}, destination)
+	shared, err := copySnapshotSource(t.Context(), root, rel, archiveSource{path: link, kind: fileKindSymlink}, destination)
 	testutil.FailErr(t, "capture link representation", err)
 	got, err := os.ReadFile(destination)
 	testutil.FailErr(t, "read captured representation", err)
 	if shared || string(got) != target {
 		t.Fatalf("symlink capture followed unselected data: shared=%v, content=%q", shared, got)
 	}
-	if _, err := copySnapshotSource(t.Context(), archiveSource{path: filepath.Join(root, "absent-link"), kind: fileKindSymlink}, filepath.Join(root, "absent-capture")); !os.IsNotExist(err) {
+	if _, err := copySnapshotSource(t.Context(), root, rel, archiveSource{path: filepath.Join(root, "absent-link"), kind: fileKindSymlink}, filepath.Join(root, "absent-capture")); !os.IsNotExist(err) {
 		t.Fatalf("missing link was materialized: %v", err)
+	}
+	// A non-tree absolute symlink is rejected at capture time.
+	if _, err := copySnapshotSource(t.Context(), root, "drafts/link", archiveSource{path: link, kind: fileKindSymlink}, filepath.Join(root, "rejected")); err == nil {
+		t.Fatal("non-tree absolute symlink was accepted during recovery capture")
 	}
 }
 
@@ -137,7 +143,7 @@ func TestRecoveryCapturePreservesSourceBodiesAfterLiveCollection(t *testing.T) {
 	before, err := os.Stat(source.path)
 	testutil.FailErr(t, "inspect live body", err)
 	dest := filepath.Join(t.TempDir(), filepath.FromSlash(rel))
-	shared, err := copySnapshotSource(t.Context(), source, dest)
+	shared, err := copySnapshotSource(t.Context(), root, rel, source, dest)
 	testutil.FailErr(t, "capture retained source", err)
 	after, err := os.Stat(dest)
 	testutil.FailErr(t, "inspect retained body", err)
