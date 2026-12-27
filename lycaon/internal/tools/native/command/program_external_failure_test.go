@@ -26,13 +26,17 @@ func TestExternalLaunchFailurePreservesTypedRefusal(t *testing.T) {
 		{&confine.SocketResolveError{Code: confine.SocketResolveChanged}, policycode.SandboxSocketPathChanged},
 		{absent, policycode.SandboxSocketPathRefused},
 	} {
-		got := externalLaunchFailure(errors.Join(errors.New("launch admission"), tc.err), fallback)
+		got, cause := externalLaunchFailure(errors.Join(errors.New("launch admission"), tc.err), fallback)
+		if reject := toolrejection.AsToolReject(cause); reject == nil || reject.Code != tc.code {
+			t.Fatalf("launch cause = %T, want rejection %s", cause, tc.code)
+		}
 		if got.Status != 2 || got.Terminal != toolcontract.ProducerRefused || got.StopCode != tc.code || got.EffectCertainty != toolcontract.EffectNone || got.PublicationEligible {
 			t.Fatalf("typed launch refusal = %+v, want %s without effect or publication", got, tc.code)
 		}
 	}
-	if ordinary := externalLaunchFailure(errors.New("executable unavailable"), fallback); ordinary != fallback {
-		t.Fatalf("ordinary launch failure = %+v, want %+v", ordinary, fallback)
+	err := errors.New("executable unavailable")
+	if ordinary, cause := externalLaunchFailure(err, fallback); ordinary != fallback || !errors.Is(cause, err) {
+		t.Fatalf("ordinary launch failure = %+v, %v, want %+v and original error", ordinary, cause, fallback)
 	}
 }
 
