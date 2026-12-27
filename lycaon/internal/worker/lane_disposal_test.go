@@ -450,6 +450,13 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			host := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 			host.Workers.Summaries.SetTasks(f.queue.reads)
 			host.Workers.Results.SetWorkers(f.queue.reads)
+			host.Verification.SetRevisionSource(func(context.Context, string) (string, string) {
+				if tc.fault != "" {
+					return "incomplete", ""
+				}
+				return "settled", "root"
+			})
+			f.queue.Branches.SetSettledRevision(host.Verification.SettledRevision)
 			task := f.claimForDelivery(t, repos)
 			root := task.WorkspaceRoot
 			testutil.FailErr(t, "delete scoped file", os.Remove(filepath.Join(root, "main.go")))
@@ -481,6 +488,13 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 				verifyInspectedKinds(t, got, id)
 			}
 			report := got.Result.ChangeReport
+			revision, digest := "", ""
+			if tc.fault == "" && tc.end != api.WorkerStatusCanceled {
+				revision, digest = "settled", "root"
+			}
+			if report.SourceRevision != revision || report.SourceRootDigest != digest {
+				t.Errorf("settled identity: %+v", report)
+			}
 			if report.WorkspaceDirty != (tc.fault != "") || len(report.DiffStat) != 0 {
 				t.Errorf("saved state or stale diff: %+v", report)
 			}

@@ -342,39 +342,44 @@ func (s *statCapture) holdBaseBytes(ctx context.Context, pristinePath string) (s
 	return held, os.Chmod(held, 0o600)
 }
 
-// changedPaths lists what differs from the exact base right now, without touching Core. Unchanged
+// changedEntries lists what differs from the exact base right now, without touching Core. Unchanged
 // stats answer for themselves here too.
-func (s *statCapture) changedPaths(ctx context.Context, roots []PreparedRoot) ([]layeredfs.QualifiedPath, error) {
+func (s *statCapture) changedEntries(ctx context.Context, roots []PreparedRoot) ([]layeredfs.PathChange, error) {
 	s.stats = CaptureStats{}
 	before := s.meter.read.Load()
 	defer func() { s.stats.ContentBytesRead = s.meter.read.Load() - before }()
-	var out []layeredfs.QualifiedPath
+	var out []layeredfs.PathChange
 	for _, r := range roots {
 		visits, gone, err := s.walkRoot(ctx, r.RootID, r.WorkspacePath)
 		if err != nil {
 			return nil, err
 		}
-		for _, rec := range gone {
-			if _, refreshed := s.refreshed[rec.qualified()]; refreshed {
-				continue
-			}
-			hasBase, err := s.hasEffectiveBase(rec.qualified())
-			if err != nil {
-				return nil, err
-			}
-			if hasBase {
-				out = append(out, rec.qualified())
-			}
-		}
 		visited := make(map[layeredfs.QualifiedPath]struct{}, len(visits))
 		for _, v := range visits {
 			visited[v.qp] = struct{}{}
+		}
+		for _, rec := range gone {
+			if _, replaced := visited[rec.qualified()]; replaced {
+				continue
+			}
+			if _, refreshed := s.refreshed[rec.qualified()]; refreshed {
+				continue
+			}
+			kind, err := s.effectiveBaseKind(rec.qualified())
+			if err != nil {
+				return nil, err
+			}
+			if kind != layeredfs.EntryAbsent {
+				out = append(out, layeredfs.PathChange{Path: rec.qualified(), Kind: kind, Deleted: true})
+			}
+		}
+		for _, v := range visits {
 			differs, err := s.differsFromBase(ctx, v)
 			if err != nil {
 				return nil, err
 			}
 			if differs {
-				out = append(out, v.qp)
+				out = append(out, layeredfs.PathChange{Path: v.qp, Kind: layeredfs.KindFromMode(v.info.Mode())})
 			}
 		}
 		captured, err := s.capturedDifferences(ctx, r, visited)
@@ -383,16 +388,16 @@ func (s *statCapture) changedPaths(ctx context.Context, roots []PreparedRoot) ([
 		}
 		out = append(out, captured...)
 	}
-	slices.SortFunc(out, func(a, b layeredfs.QualifiedPath) int {
-		return cmp.Or(cmp.Compare(a.RootID, b.RootID), cmp.Compare(a.Rel, b.Rel))
+	slices.SortFunc(out, func(a, b layeredfs.PathChange) int {
+		return cmp.Or(cmp.Compare(a.Path.RootID, b.Path.RootID), cmp.Compare(a.Path.Rel, b.Path.Rel))
 	})
 	return slices.Compact(out), nil
 }
 
 // capturedDifferences answers for paths an earlier capture took in, whose stat now matches the
 // capture rather than the base, and for bases it removed.
-func (s *statCapture) capturedDifferences(ctx context.Context, r PreparedRoot, visited map[layeredfs.QualifiedPath]struct{}) ([]layeredfs.QualifiedPath, error) {
-	var out []layeredfs.QualifiedPath
+func (s *statCapture) capturedDifferences(ctx context.Context, r PreparedRoot, visited map[layeredfs.QualifiedPath]struct{}) ([]layeredfs.PathChange, error) {
+	var out []layeredfs.PathChange
 	root, err := os.OpenRoot(r.WorkspacePath)
 	if err != nil {
 		return nil, err
@@ -409,18 +414,22 @@ func (s *statCapture) capturedDifferences(ctx context.Context, r PreparedRoot, v
 		visited[qp] = struct{}{}
 		rel := filepath.FromSlash(qp.Rel)
 		info, err := root.Lstat(rel)
+		change := layeredfs.PathChange{Path: qp}
 		var differs bool
 		switch {
 		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
-			differs, err = s.hasEffectiveBase(qp)
+			change.Kind, err = s.effectiveBaseKind(qp)
+			change.Deleted = true
+			differs = change.Kind != layeredfs.EntryAbsent
 		case err == nil:
+			change.Kind = layeredfs.KindFromMode(info.Mode())
 			differs, err = s.differsFromBase(ctx, statVisit{qp: qp, path: filepath.Join(r.WorkspacePath, rel), info: info})
 		}
 		if err != nil {
 			return err
 		}
 		if differs {
-			out = append(out, qp)
+			out = append(out, change)
 		}
 		return nil
 	}

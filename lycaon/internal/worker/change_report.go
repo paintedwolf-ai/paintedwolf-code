@@ -39,7 +39,7 @@ func hostCancellationResult(ctx context.Context, task api.WorkerTask, deps Chang
 	// happens only the receipts are known.
 	var report api.WorkerChangeReport
 	if needsRoundInspection(&task) {
-		proof := workercompletion.BuildWorkerCompletionProof(deps.messages(ctx, task.ChildSessionID), nil, workercompletion.SourceRevision{})
+		proof := workercompletion.BuildWorkerCompletionProof(deps.messages(ctx, task.ChildSessionID), workercompletion.SourceRevision{})
 		report = api.WorkerChangeReport{
 			MutationTools: proof.MutationTools, SurveyTools: proof.SurveyTools,
 			ReceiptCount: proof.ReceiptCount, WorkspaceDirty: true,
@@ -74,16 +74,10 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	childMessages := deps.messages(ctx, task.ChildSessionID)
 	revision, rootDigest := invocation.SourceRevisionForRoot(task.WorkspaceRoot)
 	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
-	var suggested []string
-	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
-		suggested = paths
-	} else {
-		suggested = task.Files
-	}
 	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(
 		childMessages,
 		entries,
-		suggested,
+		taskSuggestedPaths(&task),
 		workercompletion.SourceRevision{Revision: revision, RootDigest: rootDigest},
 	)
 	if summaryErr != nil {
@@ -161,6 +155,11 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 			}
 			if !out.Status.IsTerminal() {
 				outcome = api.ActionResultOutcomeCancellationRequested
+			}
+			// Settlement hashes belong to the host's verification record.
+			out.Report.SourceRevision, out.Report.SourceRootDigest = "", ""
+			if out.Result.ChangeReport != nil {
+				out.Result.ChangeReport = &out.Report
 			}
 			result["status"], result["change_report"], result["result"] = out.Status, out.Report, out.Result
 			return nil

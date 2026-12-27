@@ -40,10 +40,25 @@ type BranchEvidence struct {
 	Roots             []projectroot.RootRef
 }
 
+type BranchEntry struct {
+	Path         string
+	PreviousPath string
+	Kind         layeredfs.EntryKind
+	Deleted      bool
+}
+
 type BranchChanges struct {
-	Paths    []string
+	Entries  []BranchEntry
 	Roots    []projectroot.RootRef
 	verified verifiedTree
+}
+
+func (changes BranchChanges) Paths() []string {
+	paths := make([]string, len(changes.Entries))
+	for i, entry := range changes.Entries {
+		paths[i] = entry.Path
+	}
+	return paths
 }
 
 // InspectBranch compares the current tree with its own base. A published
@@ -68,11 +83,14 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 					return BranchChanges{}, err
 				}
 			}
-			paths := make([]layeredfs.QualifiedPath, 0, len(evidence.Checkpoint.Entries))
+			entries := make([]layeredfs.PathChange, 0, len(evidence.Checkpoint.Entries))
 			for _, entry := range evidence.Checkpoint.Entries {
-				paths = append(paths, entry.Path)
+				entries = append(entries, layeredfs.PathChange{
+					Path: entry.Path, Deleted: entry.Deleted,
+					Kind: layeredfs.ObservedKind(entry.Kind, entry.Base.Kind, entry.Deleted),
+				})
 			}
-			return branchChanges(roots, paths)
+			return branchChanges(roots, entries)
 		}
 	case ReleaseEmptyBranch:
 		meta, err := ReadBranchMeta(evidence.StateRoot, root)
@@ -113,10 +131,17 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 			return BranchChanges{}, err
 		}
 		defer func() { _ = baseline.Close() }()
-		changes.Roots = roots
-		changes.Paths, err = baseline.Changes(ctx, roots, root)
+		files, err := baseline.ChangeSet(ctx, roots, root)
 		if err != nil {
 			return BranchChanges{}, err
+		}
+		changes.Roots = roots
+		for _, file := range files {
+			kind := layeredfs.KindFromMode(file.Mode)
+			if kind == "" {
+				return BranchChanges{}, fmt.Errorf("unknown file type at %s", file.Path)
+			}
+			changes.Entries = append(changes.Entries, BranchEntry{Path: file.Path, Kind: kind, Deleted: file.Kind == workspacebaseline.ChangeDeleted})
 		}
 	}
 	if layered && use == SettleBranch {
@@ -129,7 +154,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		}
 	}
 	if use == ReleaseEmptyBranch {
-		if len(changes.Paths) != 0 {
+		if len(changes.Entries) != 0 {
 			return BranchChanges{}, ErrBranchRetained
 		}
 		return accountBranchFiles(ctx, root, use, evidence)
@@ -137,36 +162,62 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 	return changes, nil
 }
 
-func branchChanges(roots []projectroot.RootRef, paths []layeredfs.QualifiedPath) (BranchChanges, error) {
+func branchChanges(roots []projectroot.RootRef, changes []layeredfs.PathChange) (BranchChanges, error) {
 	out := BranchChanges{Roots: roots}
-	seen := make(map[string]bool, len(paths))
-	for _, q := range paths {
+	display := func(q layeredfs.QualifiedPath) (string, error) {
 		if _, err := projectroot.ActiveRoot(roots, q.RootID); err != nil {
-			return BranchChanges{}, err
+			return "", err
 		}
 		if q.Rel == "" || q.Rel == "." || consumer.IsInternalStoragePath(q.Rel) {
-			continue
+			return "", nil
 		}
-		path := projectroot.BaselineDisplayPath(roots, q.RootID, q.Rel)
-		if !seen[path] {
-			seen[path] = true
-			out.Paths = append(out.Paths, path)
+		return projectroot.BaselineDisplayPath(roots, q.RootID, q.Rel), nil
+	}
+	// A later write may have recreated a rename source. Its own observation
+	// takes precedence over the deletion implied by the move.
+	byPath := make(map[string]BranchEntry, len(changes))
+	for _, change := range changes {
+		path, err := display(change.Path)
+		if err != nil {
+			return BranchChanges{}, err
+		}
+		entry := BranchEntry{Path: path, Kind: change.Kind, Deleted: change.Deleted}
+		if change.PreviousPath != nil {
+			previous, err := display(*change.PreviousPath)
+			if err != nil {
+				return BranchChanges{}, err
+			}
+			entry.PreviousPath = previous
+			if _, seen := byPath[previous]; !seen && previous != "" {
+				byPath[previous] = BranchEntry{Path: previous, Kind: change.Kind, Deleted: true}
+			}
+		}
+		if path != "" {
+			byPath[path] = entry
 		}
 	}
-	sort.Strings(out.Paths)
+	for _, entry := range byPath {
+		switch entry.Kind {
+		case layeredfs.EntryRegular, layeredfs.EntryDirectory, layeredfs.EntrySymlink:
+			out.Entries = append(out.Entries, entry)
+		default:
+			return BranchChanges{}, fmt.Errorf("unknown entry kind %q at %s", entry.Kind, entry.Path)
+		}
+	}
+	sort.Slice(out.Entries, func(i, j int) bool { return out.Entries[i].Path < out.Entries[j].Path })
 	return out, nil
 }
 
-func viewChanges(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) ([]layeredfs.QualifiedPath, bool, error) {
+func viewChanges(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) ([]layeredfs.PathChange, bool, error) {
 	if start := evidence.StartCheckpointID; start != "" {
 		paths, err := changesSincePublication(ctx, evidence.StateRoot, root, start)
 		return paths, true, err
 	}
 	if eng, ok := consumer.LookupBranchEngine(root); ok && eng != nil {
-		paths, err := eng.DivergencePaths(ctx)
+		paths, err := eng.DivergenceChanges(ctx)
 		return paths, true, err
 	}
-	return materializedDivergencePaths(ctx, evidence.StateRoot, root, use, evidence.Storage)
+	return materializedChanges(ctx, evidence.StateRoot, root, use, evidence.Storage)
 }
 
 func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) (BranchChanges, error) {

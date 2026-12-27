@@ -306,7 +306,7 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 	save := func() error {
 		inspected := false
 		err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
-			kept = q.Branches.keepChanges(ctx, task)
+			kept = q.Branches.keepChanges(ctx, task, false)
 			inspected = true
 		})
 		if err == nil && !inspected && task.WorkspaceRoot != "" {

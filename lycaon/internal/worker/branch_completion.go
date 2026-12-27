@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -19,9 +22,11 @@ type RoundChanges struct {
 	Paths    []string
 	Err      error
 	observed bool
+	changed  *api.ChangedPathSummary
+	source   workercompletion.SourceRevision
 }
 
-func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask) RoundChanges {
+func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask, verify bool) RoundChanges {
 	root := strings.TrimSpace(task.WorkspaceRoot)
 	if root == "" || !ownsMutableWorkspace(task) {
 		return RoundChanges{}
@@ -38,7 +43,47 @@ func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask) 
 		}
 	}
 	changes, err := workspace.InspectBranch(ctx, root, workspace.SettleBranch, evidence)
-	return RoundChanges{Paths: changes.Paths, Err: err, observed: err == nil}
+	if err != nil {
+		return RoundChanges{Err: err}
+	}
+	if len(changes.Entries) == 0 {
+		return RoundChanges{observed: true}
+	}
+	entries, err := session.WorkerChangedEntries(changes.Entries)
+	if err != nil {
+		return RoundChanges{Err: err}
+	}
+	summary, err := workercompletion.SummarizeChangedEntries(entries, taskSuggestedPaths(task))
+	if err != nil {
+		return RoundChanges{Err: err}
+	}
+	result := RoundChanges{Paths: changes.Paths(), observed: true, changed: &summary}
+	if verify && task.ParentSessionID != "" {
+		result.source = b.roundSource(ctx, root)
+	}
+	return result
+}
+
+func (b *BranchService) roundSource(ctx context.Context, root string) workercompletion.SourceRevision {
+	b.mu.Lock()
+	read := b.settledRevision
+	b.mu.Unlock()
+	if read == nil {
+		return workercompletion.SourceRevision{}
+	}
+	// A watcher without an ordering barrier requires a confirming survey.
+	// Leave the rest of the terminal deadline for saving the worker's data.
+	budget := workerOutcomeDeliveryLimit / 4
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)/4)
+	}
+	probe, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	revision, digest := read(probe, root)
+	if probe.Err() != nil || revision == "" || digest == "" {
+		return workercompletion.SourceRevision{}
+	}
+	return workercompletion.SourceRevision{Revision: revision, RootDigest: digest}
 }
 
 type branchCompletion struct {
@@ -55,7 +100,7 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	if err != nil {
 		return branchCompletion{}, err
 	}
-	changes := b.inspectRound(ctx, task)
+	changes := b.inspectRound(ctx, task, jobComplete)
 	if !ownsMutableWorkspace(task) || !jobComplete {
 		return branchCompletion{task: task, changes: changes}, nil
 	}
@@ -149,12 +194,12 @@ func needsRoundInspection(task *api.WorkerTask) bool {
 	return ownsMutableWorkspace(task) && strings.TrimSpace(task.WorkspaceRoot) != "" && strings.TrimSpace(task.WorkspaceOverlayPath) == ""
 }
 
-func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) keptChanges {
+func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask, verify bool) keptChanges {
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return keptChanges{}
 	}
 	if needsRoundInspection(task) {
-		changes := b.inspectRound(ctx, task)
+		changes := b.inspectRound(ctx, task, verify)
 		if changes.Err != nil {
 			workerWorkspaceLog.Warn("keeping unverified branch", "job_id", task.ID, "error", changes.Err)
 			return keptChanges{changes: changes, unsaved: changes.Err}

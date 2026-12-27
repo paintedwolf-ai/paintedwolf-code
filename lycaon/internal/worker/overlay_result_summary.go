@@ -112,7 +112,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 	}
 
 	pathStatuses := effectivePathStatuses(out)
-	changedEntries, err := effectiveChangedEntries(out, pathStatuses)
+	changedEntries, err := effectiveChangedEntries(out)
 	if err != nil {
 		return OverlayToolResult{}, err
 	}
@@ -522,12 +522,13 @@ func buildStatusCountsByKind(
 	all = make(map[api.WorkerPromotePathOutcome]int)
 	for _, row := range statuses {
 		all[row.Status]++
-		if kindByPath[row.Path] == workercompletion.ChangedEntryKindDirectory {
+		switch kindByPath[row.Path] {
+		case workercompletion.ChangedEntryKindDirectory:
 			if dirs == nil {
 				dirs = make(map[api.WorkerPromotePathOutcome]int)
 			}
 			dirs[row.Status]++
-		} else {
+		case workercompletion.ChangedEntryKindFile, workercompletion.ChangedEntryKindSymlink:
 			if files == nil {
 				files = make(map[api.WorkerPromotePathOutcome]int)
 			}
@@ -572,35 +573,14 @@ func buildNonCleanReadyCandidates(resolutions []api.WorkerReadyResolution) []api
 	return out
 }
 
-func effectiveChangedEntries(out api.WorkerMergeResult, statuses []api.WorkerPromotePathStatus) ([]workercompletion.ChangedEntry, error) {
-	if len(out.ChangedEntries) > 0 {
-		entries := make([]workercompletion.ChangedEntry, 0, len(out.ChangedEntries))
-		for _, e := range out.ChangedEntries {
-			kind, err := workercompletion.ParseChangedEntryKind(e.Kind)
-			if err != nil {
-				return nil, fmt.Errorf("overlay changed path %q: %w", e.Path, err)
-			}
-			entries = append(entries, workercompletion.ChangedEntry{
-				Path:    e.Path,
-				Kind:    kind,
-				Deleted: e.Deleted,
-			})
+func effectiveChangedEntries(out api.WorkerMergeResult) ([]workercompletion.ChangedEntry, error) {
+	entries := make([]workercompletion.ChangedEntry, 0, len(out.ChangedEntries))
+	for _, e := range out.ChangedEntries {
+		kind, err := workercompletion.ParseChangedEntryKind(e.Kind)
+		if err != nil {
+			return nil, fmt.Errorf("overlay changed path %q: %w", e.Path, err)
 		}
-		return entries, nil
-	}
-	if len(statuses) > 0 {
-		entries := make([]workercompletion.ChangedEntry, 0, len(statuses))
-		for _, s := range statuses {
-			entries = append(entries, workercompletion.ChangedEntry{
-				Path: s.Path,
-				Kind: workercompletion.ChangedEntryKindFile,
-			})
-		}
-		return entries, nil
-	}
-	entries := make([]workercompletion.ChangedEntry, 0, len(out.Paths))
-	for _, p := range out.Paths {
-		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+		entries = append(entries, workercompletion.ChangedEntry{Path: e.Path, Kind: kind, Deleted: e.Deleted})
 	}
 	return entries, nil
 }
@@ -617,13 +597,9 @@ func buildPromotePathManifestRows(
 	if len(statuses) > 0 {
 		rows := make([]PromotePathManifestRow, 0, len(statuses))
 		for _, s := range statuses {
-			kind, ok := kindByPath[s.Path]
-			if !ok {
-				kind = workercompletion.ChangedEntryKindFile
-			}
 			rows = append(rows, PromotePathManifestRow{
 				Outcome: s.Status,
-				Kind:    kind,
+				Kind:    kindByPath[s.Path],
 				InScope: workercompletion.MatchesSuggestedPath(s.Path, suggested),
 				Path:    s.Path,
 			})
@@ -772,10 +748,13 @@ func attachOverlayChangedEntries(out *api.WorkerMergeResult, entries []workercom
 }
 
 func taskSuggestedPaths(task *api.WorkerTask) []string {
-	if task == nil || task.Scope == nil {
+	if task == nil {
 		return nil
 	}
-	return append([]string(nil), task.Scope.Normalized().Paths...)
+	if paths := task.EffectiveScope().Paths; len(paths) != 0 {
+		return paths
+	}
+	return task.Files
 }
 
 func normalizeOverlayFilterPath(raw string) string {

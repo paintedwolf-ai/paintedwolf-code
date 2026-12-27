@@ -91,7 +91,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	kept := keptChanges{changes: RoundChanges{Err: runErr}, unsaved: runErr}
 	_, missing := errors.AsType[*workspace.MissingRepositoryError](runErr)
 	if !missing {
-		kept = q.Branches.keepChanges(ctx, task)
+		kept = q.Branches.keepChanges(ctx, task, true)
 	}
 	kept.describe(q.failureCatalog, task.WorkspaceRoot)
 	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
