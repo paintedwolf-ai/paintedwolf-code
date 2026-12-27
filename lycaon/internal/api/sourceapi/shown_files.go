@@ -2,6 +2,7 @@ package sourceapi
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"path/filepath"
 	"sync"
@@ -14,19 +15,39 @@ import (
 	"github.com/lycaon/lycaon/internal/viewstate"
 )
 
+type shownDocumentReader interface {
+	CurrentSnapshot(ctx context.Context, projectID, documentID string) (*editordoc.Document, error)
+}
+
+type shownDocKey struct {
+	projectID, docID string
+}
+
+type shownDiffKey struct {
+	projectID, rootID, rel string
+}
+
+type shownEntry struct {
+	path string
+	file shownFile
+}
+
 // shownFiles hears from the kernel when a file on someone's screen changes and
 // reports it as the file watcher would, so the screen stays right when macOS
 // loses the watcher's event.
 type shownFiles struct {
-	documents  *editordoc.Service
+	documents  shownDocumentReader
 	projects   project.Registry
 	views      *viewstate.Service
 	background *taskgroup.Group
 	set        *pathnotice.Set
+	notify     func(ctx context.Context, root, rel string)
 
 	// following is held while files are followed, never while mu is.
 	following sync.Mutex
-	files     map[string]shownFile
+	files     map[string]map[shownFile]struct{}
+	byDoc     map[shownDocKey]shownEntry
+	byDiff    map[shownDiffKey]shownEntry
 
 	mu       sync.Mutex
 	changed  map[string]struct{}
@@ -36,7 +57,20 @@ type shownFiles struct {
 type shownFile struct{ root, rel string }
 
 func newShownFiles(documents *editordoc.Service, projects project.Registry, views *viewstate.Service, background *taskgroup.Group) *shownFiles {
-	s := &shownFiles{documents: documents, projects: projects, views: views, background: background, changed: make(map[string]struct{})}
+	var docs shownDocumentReader
+	if documents != nil {
+		docs = documents
+	}
+	s := &shownFiles{
+		documents:  docs,
+		projects:   projects,
+		views:      views,
+		background: background,
+		changed:    make(map[string]struct{}),
+		notify: func(ctx context.Context, root, rel string) {
+			repochange.NotifyWorktreeDebounced(ctx, root, []string{rel}, repochange.SourceWatcher)
+		},
+	}
 	s.set = pathnotice.New(s.heard)
 	context.AfterFunc(background.Context(), func() {
 		s.following.Lock()
@@ -54,9 +88,7 @@ func (s *shownFiles) refresh(ctx context.Context) {
 		}
 		s.following.Lock()
 		defer s.following.Unlock()
-		prev := s.files
-		s.files = s.onScreen(ctx)
-		s.follow(ctx, prev)
+		s.syncFollowing(ctx)
 	})
 }
 
@@ -74,7 +106,7 @@ func (s *shownFiles) heard(path string) {
 func (s *shownFiles) settle(ctx context.Context) {
 	for {
 		s.following.Lock()
-		s.follow(ctx, s.files)
+		s.syncFollowing(ctx)
 		s.following.Unlock()
 		s.mu.Lock()
 		if len(s.changed) == 0 || ctx.Err() != nil {
@@ -86,12 +118,26 @@ func (s *shownFiles) settle(ctx context.Context) {
 	}
 }
 
+// syncFollowing requires s.following. It re-reads what windows show now so
+// expired reports drop their watches while transient read failures retain
+// previously followed entries, then arms and reports any newly shown or
+// changed addresses.
+func (s *shownFiles) syncFollowing(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	prev := s.files
+	s.files = s.onScreen(ctx)
+	s.follow(ctx, prev)
+}
+
 // follow requires s.following. Each file is followed before it is reported, so
 // whoever reads it then has not missed a later change. The folder announces
-// another file that takes the name. A path entering s.files is reported once
-// even when Arm fails (for example, when already deleted). Renewing an
-// existing watch alone does not trigger a report.
-func (s *shownFiles) follow(ctx context.Context, prev map[string]shownFile) {
+// another file that takes the name. One kernel watch serves every project root
+// showing the same path; a newly shown root/path address is reported once even
+// when Arm fails (for example, when already deleted), while renewals of an
+// address already in prev are not re-reported.
+func (s *shownFiles) follow(ctx context.Context, prev map[string]map[shownFile]struct{}) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -99,43 +145,98 @@ func (s *shownFiles) follow(ctx context.Context, prev map[string]shownFile) {
 	changed := maps.Clone(s.changed)
 	clear(s.changed)
 	s.mu.Unlock()
-	for path, file := range s.files {
+	for path, targets := range s.files {
 		_, _ = s.set.Arm(filepath.Dir(path))
 		added, _ := s.set.Arm(path)
-		_, wasShown := prev[path]
-		if _, heard := changed[path]; added || heard || !wasShown {
-			repochange.NotifyWorktreeDebounced(ctx, file.root, []string{file.rel}, repochange.SourceWatcher)
+		_, heard := changed[path]
+		prevTargets := prev[path]
+		for file := range targets {
+			if _, wasShown := prevTargets[file]; added || heard || !wasShown {
+				s.notify(ctx, file.root, file.rel)
+			}
 		}
 	}
 	s.set.Keep()
 }
 
-func (s *shownFiles) onScreen(ctx context.Context) map[string]shownFile {
-	files := make(map[string]shownFile)
+func (s *shownFiles) onScreen(ctx context.Context) map[string]map[shownFile]struct{} {
+	files := make(map[string]map[shownFile]struct{})
+	byDoc := make(map[shownDocKey]shownEntry)
+	byDiff := make(map[shownDiffKey]shownEntry)
+	addEntry := func(entry shownEntry) {
+		targets := files[entry.path]
+		if targets == nil {
+			targets = make(map[shownFile]struct{})
+			files[entry.path] = targets
+		}
+		targets[entry.file] = struct{}{}
+	}
+	keepDoc := func(key shownDocKey) {
+		if prev, ok := s.byDoc[key]; ok {
+			addEntry(prev)
+			byDoc[key] = prev
+		}
+	}
+	keepDiff := func(key shownDiffKey) {
+		if prev, ok := s.byDiff[key]; ok {
+			addEntry(prev)
+			byDiff[key] = prev
+		}
+	}
 	for projectID, reports := range s.views.Live() {
 		p, err := s.projects.Get(ctx, projectID)
-		if err != nil || p == nil {
-			continue
-		}
-		add := func(rootID, rel string) {
-			for _, root := range p.Roots {
-				if root.ID == rootID {
-					files[filepath.Join(root.Path, filepath.FromSlash(rel))] = shownFile{root.Path, rel}
+		if err != nil {
+			if !errors.Is(err, project.ErrNotFound) {
+				for _, report := range reports {
+					if editor := report.View.Editor; editor != nil {
+						keepDoc(shownDocKey{projectID: projectID, docID: editor.DocumentID})
+					}
+					if diff := report.View.Diff; diff != nil && diff.WorkspaceKey == "" {
+						keepDiff(shownDiffKey{projectID: projectID, rootID: diff.RootID, rel: diff.Path})
+					}
 				}
 			}
+			continue
+		}
+		if p == nil {
+			continue
+		}
+		resolve := func(rootID, rel string) (shownEntry, bool) {
+			for _, root := range p.Roots {
+				if root.ID == rootID {
+					return shownEntry{
+						path: filepath.Join(root.Path, filepath.FromSlash(rel)),
+						file: shownFile{root: root.Path, rel: rel},
+					}, true
+				}
+			}
+			return shownEntry{}, false
 		}
 		for _, report := range reports {
 			if editor := report.View.Editor; editor != nil && s.documents != nil {
-				d, err := s.documents.CurrentSnapshot(ctx, projectID, editor.DocumentID)
-				if err == nil && d.BranchID == p.BranchForRoot(d.RootID) {
-					add(d.RootID, d.Path)
+				key := shownDocKey{projectID: projectID, docID: editor.DocumentID}
+				d, docErr := s.documents.CurrentSnapshot(ctx, projectID, editor.DocumentID)
+				if docErr == nil {
+					if d.BranchID == p.BranchForRoot(d.RootID) {
+						if entry, ok := resolve(d.RootID, d.Path); ok {
+							addEntry(entry)
+							byDoc[key] = entry
+						}
+					}
+				} else if !errors.Is(docErr, editordoc.ErrNotFound) {
+					keepDoc(key)
 				}
 			}
 			// A worker's own changes to its files announce themselves.
 			if diff := report.View.Diff; diff != nil && diff.WorkspaceKey == "" {
-				add(diff.RootID, diff.Path)
+				if entry, ok := resolve(diff.RootID, diff.Path); ok {
+					addEntry(entry)
+					byDiff[shownDiffKey{projectID: projectID, rootID: diff.RootID, rel: diff.Path}] = entry
+				}
 			}
 		}
 	}
+	s.byDoc = byDoc
+	s.byDiff = byDiff
 	return files
 }
