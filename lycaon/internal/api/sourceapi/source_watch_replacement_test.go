@@ -69,6 +69,14 @@ func (r *recordingWatchInventory) snapshotObserved() []sourceledger.PathRef {
 	return append([]sourceledger.PathRef(nil), r.observed...)
 }
 
+func waitWatchIdle(t *testing.T, watch *Watch) {
+	t.Helper()
+	testutil.FailErr(t, "wait watch", watch.Wait(t.Context()))
+	for watch.Busy() {
+		testutil.FailErr(t, "wait watch idle", watch.Wait(t.Context()))
+	}
+}
+
 func TestWatchReplacementTransfersPendingBatchWithoutDeadlock(t *testing.T) {
 	callers := []string{"bindWorkspaceWatch", "RebindProjectWatch"}
 	events := []struct {
@@ -95,7 +103,7 @@ func TestWatchReplacementTransfersPendingBatchWithoutDeadlock(t *testing.T) {
 				if !server.Watch.ensureWorkspaceWatch(t.Context(), p) {
 					t.Fatal("initial watch binding failed")
 				}
-				testutil.FailErr(t, "wait initial watch work", server.Watch.Wait(t.Context()))
+				waitWatchIdle(t, server.Watch)
 				inv.resetRequests()
 
 				_, err = server.Watch.ProjectRegistry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: rootB})
@@ -131,7 +139,7 @@ func TestWatchReplacementTransfersPendingBatchWithoutDeadlock(t *testing.T) {
 					t.Fatalf("%s deadlocked during replacement with pending %s", caller, ev.name)
 				}
 
-				testutil.FailErr(t, "wait after replacement", server.Watch.Wait(t.Context()))
+				waitWatchIdle(t, server.Watch)
 				testutil.FailErr(t, "stop project watch", server.Watch.StopProjectWatch(t.Context(), p.ID))
 
 				reqs := inv.snapshotRequests()
@@ -180,7 +188,7 @@ func TestWatchReplacementFiltersPendingPathsToKeptFolders(t *testing.T) {
 	if !server.Watch.ensureWorkspaceWatch(t.Context(), pBoth) {
 		t.Fatal("initial watch binding failed")
 	}
-	testutil.FailErr(t, "wait initial watch work", server.Watch.Wait(t.Context()))
+	waitWatchIdle(t, server.Watch)
 
 	// Queue waiting paths in both folders, then detach rootDetach and replace.
 	repochangetest.Publish(t, repochange.Event{
@@ -199,7 +207,7 @@ func TestWatchReplacementFiltersPendingPathsToKeptFolders(t *testing.T) {
 	pKept, err := server.Watch.ProjectRegistry.Get(t.Context(), p.ID)
 	testutil.FailErr(t, "get project after detach", err)
 	testutil.FailErr(t, "rebind project watch", server.Watch.RebindProjectWatch(t.Context(), pKept))
-	testutil.FailErr(t, "wait for moved batch", server.Watch.Wait(t.Context()))
+	waitWatchIdle(t, server.Watch)
 	testutil.FailErr(t, "stop project watch", server.Watch.StopProjectWatch(t.Context(), p.ID))
 
 	observed := inv.snapshotObserved()
@@ -245,7 +253,7 @@ func TestWatchReplacementReturnsWhileDeliveryHeldAndStopWaits(t *testing.T) {
 	if !server.Watch.ensureWorkspaceWatch(t.Context(), pBoth) {
 		t.Fatal("initial watch binding failed")
 	}
-	testutil.FailErr(t, "wait initial watch work", server.Watch.Wait(t.Context()))
+	waitWatchIdle(t, server.Watch)
 
 	// Hold an active delivery inside ObservePaths.
 	testutil.FailErr(t, "write trigger file", os.WriteFile(filepath.Join(rootA, "held.txt"), []byte("held\n"), 0o600))
