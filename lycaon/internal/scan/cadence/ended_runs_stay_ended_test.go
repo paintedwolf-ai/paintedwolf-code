@@ -6,6 +6,7 @@ import (
 	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -225,35 +226,50 @@ func TestTwoLiveRunsQueueInOrderAndDeletingOldestKeepsOrderMonotonic(t *testing.
 	f := newTwoFolderFixture(t)
 	f.registry.byPath = map[string][]string{
 		f.pathA: {"lycaon-sast", "lycaon-secrets"},
+		f.pathB: {"lycaon-sast", "lycaon-secrets"},
 	}
 	occupyRootScanner(t, f.store, f.pathA, "lycaon-sast")
 
-	p1, err := f.svc.RequestFull(ctx, f.dirA, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
-		SessionID: "sess-a", WorkflowRunID: "wf-a", ProjectID: "proj-two",
-	})
+	bind := scanbase.FullScanContext{
+		SessionID:           "sess-a",
+		WorkflowRunID:       "wf-a",
+		ProjectID:           "proj-two",
+		AdditionalRootPaths: []string{f.dirB},
+	}
+	p1, err := f.svc.RequestFull(ctx, f.dirA, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, bind)
 	testutil.FailErr(t, "RequestFull P1", err)
 	testutil.FailErr(t, "RetireRoot A", f.svc.RetireRoot(ctx, f.dirA, nil))
 	f.svc.RootAttached(f.dirA)
 	f.svc.NoteTree(ctx, f.dirA, 1)
 
+	rowAfterReattach, err := f.store.Series.GetSeries(ctx, f.pathA, "lycaon-sast")
+	testutil.FailErr(t, "GetSeries after reattach", err)
+	if rowAfterReattach == nil || rowAfterReattach.OwesFromOrder <= p1.StartOrder {
+		t.Fatalf("series owes_from_order after reattach = %+v, want > %d", rowAfterReattach, p1.StartOrder)
+	}
+
 	// Delete the oldest pass from security_full_passes; the next order must not move backwards.
 	_, err = f.database.ExecContext(ctx, `DELETE FROM security_full_passes WHERE id = ?`, p1.ID)
 	testutil.FailErr(t, "delete oldest pass", err)
 
-	q1, err := f.svc.RequestFull(ctx, f.dirA, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
-		SessionID: "sess-a", WorkflowRunID: "wf-a", ProjectID: "proj-two",
-	})
+	// Two-folder passes never widen in place, so q1 and q2 are two distinct live passes.
+	q1, err := f.svc.RequestFull(ctx, f.dirA, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, bind)
 	testutil.FailErr(t, "RequestFull Q1", err)
-	// Start Q1 on a separate scanner or keep Q1 waiting while requesting a non-joinable Q2.
-	q2, err := f.svc.RequestFull(ctx, f.dirA, []string{"lycaon-sast", "lycaon-secrets"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
-		SessionID: "sess-a", WorkflowRunID: "wf-b", ProjectID: "proj-two",
-	})
+	bind2 := bind
+	bind2.WorkflowRunID = "wf-b"
+	q2, err := f.svc.RequestFull(ctx, f.dirA, []string{"lycaon-sast", "lycaon-secrets"}, api.ScanTriggerPhaseEnter, bind2)
 	testutil.FailErr(t, "RequestFull Q2", err)
+	if q2.ID == q1.ID {
+		t.Fatalf("expected two distinct passes, got same id %s", q1.ID)
+	}
+	if q1.StartOrder < rowAfterReattach.OwesFromOrder || q2.StartOrder <= q1.StartOrder {
+		t.Fatalf("orders q1=%d q2=%d owes_from=%d, want q1 >= owes_from and q2 > q1", q1.StartOrder, q2.StartOrder, rowAfterReattach.OwesFromOrder)
+	}
 
 	owed, err := f.store.FullPasses.OwedPassesForPath(ctx, f.pathA)
 	testutil.FailErr(t, "OwedPassesForPath after delete", err)
-	if len(owed) == 0 || owed[0].ID != q1.ID {
-		t.Fatalf("owed passes = %+v, want %s first", owed, q1.ID)
+	if len(owed) != 2 || owed[0].ID != q1.ID || owed[1].ID != q2.ID {
+		t.Fatalf("owed passes = %+v, want [%s %s] in order", owed, q1.ID, q2.ID)
 	}
 
 	_, err = f.database.ExecContext(ctx, `UPDATE code_scans SET status = 'complete', completed_at = '2026-01-01T00:00:01Z' WHERE id = 'busy-lycaon-sast'`)
@@ -269,6 +285,72 @@ func TestTwoLiveRunsQueueInOrderAndDeletingOldestKeepsOrderMonotonic(t *testing.
 		if len(scans) == 0 || scans[0].Status != api.CodeScanStatusComplete {
 			t.Fatalf("pass %s scans = %+v, want complete scan", id, scans)
 		}
+	}
+}
+
+func TestUnavailableConfigFaultRecoveryDoesNotReviveClearedPass(t *testing.T) {
+	ctx := t.Context()
+	f := newTwoFolderFixture(t)
+	f.registry.byPath = map[string][]string{
+		f.pathA: {"lycaon-sast"},
+	}
+	occupyRootScanner(t, f.store, f.pathA, "lycaon-sast")
+
+	passP, err := f.svc.RequestFull(ctx, f.dirA, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
+		SessionID: "sess-a", WorkflowRunID: "wf-a", ProjectID: "proj-two",
+	})
+	testutil.FailErr(t, "RequestFull P", err)
+
+	row, err := f.store.Series.GetSeries(ctx, f.pathA, "lycaon-sast")
+	testutil.FailErr(t, "GetSeries before fault", err)
+	if row == nil {
+		t.Fatal("expected series row before config fault")
+	}
+	row.DispatchToken = "tok-fault"
+	row.DispatchPassID = passP.ID
+	testutil.FailErr(t, "seed dispatch claim", f.store.Series.UpsertSeries(ctx, *row))
+
+	markUnavailableDispatch(ctx, f.svc, *row, &scancatalog.ConfigFaultError{
+		Reason: scancatalog.ConfigFaultExecutableUnavailable,
+		Detail: "scanner binary missing",
+	})
+
+	owedAfterFault, err := f.store.FullPasses.OwedPassesForPath(ctx, f.pathA)
+	testutil.FailErr(t, "OwedPassesForPath after fault", err)
+	if len(owedAfterFault) != 0 {
+		t.Fatalf("owed passes after unavailable fault = %+v, want none", owedAfterFault)
+	}
+
+	// Simulate config fault recovery and free the busy scanner.
+	_, err = f.database.ExecContext(ctx, `UPDATE code_scans SET status = 'complete', completed_at = '2026-01-01T00:00:01Z' WHERE id = 'busy-lycaon-sast'`)
+	testutil.FailErr(t, "complete busy scan", err)
+	recovered, err := f.store.Series.GetSeries(ctx, f.pathA, "lycaon-sast")
+	testutil.FailErr(t, "GetSeries for recovery", err)
+	recovered.ClearUnavailable()
+	testutil.FailErr(t, "clear unavailable state", f.store.Series.UpsertSeries(ctx, *recovered))
+
+	passQ, err := f.svc.RequestFull(ctx, f.dirA, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
+		SessionID: "sess-a", WorkflowRunID: "wf-b", ProjectID: "proj-two",
+	})
+	testutil.FailErr(t, "RequestFull Q", err)
+	if passQ.ID == passP.ID {
+		t.Fatalf("RequestFull Q reused pass P (%s) cleared by config fault", passP.ID)
+	}
+
+	for range 12 {
+		completeCadenceScans(t, f.svc, f.store)
+		f.svc.Tick(ctx)
+	}
+
+	qScans, err := f.store.FullPasses.PassScans(ctx, passQ.ID)
+	testutil.FailErr(t, "PassScans Q", err)
+	if len(qScans) != 1 || qScans[0].Status != api.CodeScanStatusComplete {
+		t.Fatalf("Q scans = %+v, want 1 complete scan", qScans)
+	}
+	pScans, err := f.store.FullPasses.PassScans(ctx, passP.ID)
+	testutil.FailErr(t, "PassScans P", err)
+	if len(pScans) != 0 {
+		t.Fatalf("pass P cleared by config fault revived with %d scans: %+v", len(pScans), pScans)
 	}
 }
 

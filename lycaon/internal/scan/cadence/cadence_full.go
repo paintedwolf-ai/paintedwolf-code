@@ -386,7 +386,7 @@ func canWidenPass(pass scanbase.FullPass, series []scanbase.SeriesRow, members [
 		if !ok {
 			return false
 		}
-		if row.DesiredPassID != "" && row.DesiredPassID != pass.ID && pass.StartOrder < row.OwesFromOrder {
+		if row.DesiredPassID != pass.ID && row.DispatchPassID != pass.ID && pass.StartOrder < row.OwesFromOrder {
 			return false
 		}
 	}

@@ -49,7 +49,13 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 			if err := p.c.series.UpsertSeries(ctx, created); err != nil {
 				return nil, err
 			}
-			row = &created
+			row, err = p.c.series.GetSeries(ctx, canonical, scanner.ID)
+			if err != nil {
+				return nil, err
+			}
+			if row == nil {
+				row = &created
+			}
 		} else if !scanbase.SameCategories(row.Categories, scanner.Categories) {
 			row.Categories = append([]api.ScanCategory(nil), scanner.Categories...)
 			row.UpdatedAt = now
