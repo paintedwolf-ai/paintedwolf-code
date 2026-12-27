@@ -275,3 +275,189 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 		t.Fatalf("ask calls after unreviewed follow-up = %v, want still 1", seenKinds)
 	}
 }
+
+// TestFilterReadRowsWithheldEveryRelationByRole checks every catalog relation
+// for coordinator, worker, incomplete-identity worker, and reviewer roles,
+// asserting exact single withheld coverage (count 1) wherever Reach limits the
+// relation or drops rows on a relation whose completeness allows withheld, and
+// zero coverage on delivery_only relations or unlimited reads.
+func TestFilterReadRowsWithheldEveryRelationByRole(t *testing.T) {
+	makeRow := func(meta recordrelations.Relation, sid, wid, leg, root, assign, sb string) recordrelations.ReadRow {
+		vals := make([]any, len(meta.Columns))
+		set := func(col, v string) {
+			if idx := slices.Index(meta.Columns, col); idx >= 0 {
+				vals[idx] = v
+			}
+		}
+		set("session_id", sid)
+		set("worker_id", wid)
+		set("leg_id", leg)
+		set("root_id", root)
+		set("assignment_id", assign)
+		set("sandbox_id", sb)
+		return recordrelations.ReadRow{Values: vals}
+	}
+
+	coordinator := recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID:           "sess-coord",
+			RootSessionID:       "sess-coord",
+			SandboxID:           "sb-coord",
+			VisibleRoots:        map[string]bool{"root-vis": true},
+			ChildWorkerSessions: map[string]string{"w-1": "sess-w1"},
+		},
+	}
+	worker := recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID:     "sess-w1",
+			RootSessionID: "sess-coord",
+			WorkerID:      "w-1",
+			WorkerJobID:   "job-1",
+			LegID:         "leg-1",
+			SandboxID:     "sb-w1",
+			IsWorker:      true,
+			VisibleRoots:  map[string]bool{"root-vis": true},
+		},
+	}
+	workerMissingID := recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID:     "sess-w1",
+			RootSessionID: "sess-coord",
+			WorkerJobID:   "job-1",
+			IsWorker:      true,
+			VisibleRoots:  map[string]bool{"root-vis": true},
+		},
+	}
+	reviewer := recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID:         "sess-rev",
+			RootSessionID:     "sess-coord",
+			WorkerID:          "w-rev",
+			WorkerJobID:       "job-rev",
+			ActiveRunID:       "run-1",
+			LegID:             "leg-rev",
+			SandboxID:         "sb-rev",
+			IsWorker:          true,
+			VisibleRoots:      map[string]bool{"root-vis": true},
+			ReviewAssignments: map[string]bool{"assign-1": true},
+		},
+	}
+	reviewerMissingRun := reviewer
+	reviewerMissingRun.Topology.ActiveRunID = ""
+	reviewerMissingJob := reviewer
+	reviewerMissingJob.Topology.WorkerJobID = ""
+
+	roles := []struct {
+		name            string
+		reach           recordrelations.Reach
+		ownRow          func(recordrelations.Relation) recordrelations.ReadRow
+		wholeWithheld   map[recordrelations.Name]bool
+	}{
+		{
+			name:  "coordinator",
+			reach: coordinator,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
+				return makeRow(m, "sess-coord", "", "", "root-vis", "assign-1", "sb-coord")
+			},
+			wholeWithheld: map[recordrelations.Name]bool{},
+		},
+		{
+			name:  "worker",
+			reach: worker,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
+				return makeRow(m, "sess-w1", "w-1", "leg-1", "root-vis", "assign-1", "sb-w1")
+			},
+			wholeWithheld: map[recordrelations.Name]bool{
+				recordrelations.Workflows:      true,
+				recordrelations.ReviewSubjects: true,
+			},
+		},
+		{
+			name:  "worker_missing_id",
+			reach: workerMissingID,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
+				return makeRow(m, "sess-w1", "w-1", "leg-1", "root-vis", "assign-1", "sb-w1")
+			},
+			wholeWithheld: map[recordrelations.Name]bool{
+				recordrelations.Workflows:      true,
+				recordrelations.Workers:        true,
+				recordrelations.WorkerPaths:    true,
+				recordrelations.OverlayPaths:   true,
+				recordrelations.ReviewSubjects: true,
+			},
+		},
+		{
+			name:  "reviewer",
+			reach: reviewer,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
+				return makeRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev")
+			},
+			wholeWithheld: map[recordrelations.Name]bool{
+				recordrelations.Workflows: true,
+			},
+		},
+		{
+			name:  "reviewer_missing_active_run",
+			reach: reviewerMissingRun,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
+				return makeRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev")
+			},
+			wholeWithheld: map[recordrelations.Name]bool{
+				recordrelations.Workflows:      true,
+				recordrelations.ReviewSubjects: true,
+			},
+		},
+		{
+			name:  "reviewer_missing_job_id",
+			reach: reviewerMissingJob,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
+				return makeRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev")
+			},
+			wholeWithheld: map[recordrelations.Name]bool{
+				recordrelations.Workflows:      true,
+				recordrelations.ReviewSubjects: true,
+			},
+		},
+	}
+
+	checkSingleWithheld := func(t *testing.T, label string, rel recordrelations.Name, cov []recordrelations.CoverageEntry, want bool) {
+		t.Helper()
+		if !want {
+			if len(cov) != 0 {
+				t.Errorf("%s: got coverage %+v, want none", label, cov)
+			}
+			return
+		}
+		if len(cov) != 1 || cov[0].Relation != rel || cov[0].Reason != recordrelations.ReasonWithheld || cov[0].Count != 1 {
+			t.Errorf("%s: got coverage %+v, want single withheld entry with count 1", label, cov)
+		}
+	}
+
+	for _, role := range roles {
+		for _, meta := range recordrelations.All() {
+			allowsWithheld := meta.Completeness.Allows(recordrelations.ReasonWithheld)
+			whole := role.wholeWithheld[meta.Name]
+
+			// Empty input: only whole-relation withholding emits withheld (when allowed).
+			gotEmpty, covEmpty := role.reach.FilterReadRows(meta.Name, nil, "")
+			if len(gotEmpty) != 0 {
+				t.Errorf("%s/%s empty: got %d rows, want 0", role.name, meta.Name, len(gotEmpty))
+			}
+			checkSingleWithheld(t, role.name+"/"+string(meta.Name)+"/empty", meta.Name, covEmpty, whole && allowsWithheld)
+
+			// Own + foreign row: withheld iff whole-relation withheld OR a row was dropped, and allowed by completeness.
+			foreign := makeRow(meta, "sess-foreign", "w-foreign", "leg-foreign", "root-hidden", "assign-foreign", "sb-foreign")
+			input := []recordrelations.ReadRow{role.ownRow(meta), foreign}
+			got, cov := role.reach.FilterReadRows(meta.Name, input, "")
+			if whole && len(got) != 0 {
+				t.Errorf("%s/%s whole-withheld: got %d rows, want 0", role.name, meta.Name, len(got))
+			}
+			wantWithheld := allowsWithheld && (whole || len(got) < len(input))
+			checkSingleWithheld(t, role.name+"/"+string(meta.Name)+"/mixed", meta.Name, cov, wantWithheld)
+		}
+	}
+}

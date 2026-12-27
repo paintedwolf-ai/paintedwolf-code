@@ -479,6 +479,8 @@ type InvocationHost struct {
 	SandboxID string `json:"-"`
 	// ReviewAssignments pins authoritative review assignment IDs for a reviewer worker.
 	ReviewAssignments map[string]bool `json:"-"`
+	// ActiveRunID pins the workflow run ID bound to a reviewer worker's assignment.
+	ActiveRunID string `json:"-"`
 	// ChildWorkerSessions maps each authoritative descendant worker ID to its paired
 	// child session ID (empty when no child session is bound).
 	ChildWorkerSessions map[string]string `json:"-"`

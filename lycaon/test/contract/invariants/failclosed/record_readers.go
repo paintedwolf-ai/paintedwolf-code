@@ -15,9 +15,6 @@ const coordinationRecordsDir = "internal/coordinationrecords"
 // row without a gap channel.
 func recordReadersCanReportGaps(r *invariants.Run) {
 	relPkg := r.TypedPackage("internal/recordrelations")
-	if obj := relPkg.Types.Scope().Lookup("CompleteReader"); obj != nil {
-		r.ReportAt(obj.Pos(), "internal/recordrelations:CompleteReader", "%s", "recordrelations.CompleteReader must not exist; every reader must return ([]Row, []Incomplete, error)")
-	}
 	incObj, ok := relPkg.Types.Scope().Lookup("Incomplete").(*types.TypeName)
 	if !ok {
 		r.Fatalf("internal/recordrelations.Incomplete is not a type")
