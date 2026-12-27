@@ -307,7 +307,7 @@ func (j *runningJobs) RunProgram(ctx context.Context, _ toolcontract.OperationIn
 func (j *runningJobs) StartJob(ctx context.Context, _ toolcontract.OperationInvocation, _ *commandprogram.StatementStarts, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
 	j.mu.Lock()
 	id := strconv.Itoa(len(j.order) + 1)
-	job := commandprogram.StartedJob{ID: id, Handle: "job-" + id}
+	job := commandprogram.StartedJob{ID: id, Handle: "job-" + id, Accepted: true}
 	done := make(chan int, 1)
 	j.order, j.done[id] = append(j.order, id), done
 	j.mu.Unlock()

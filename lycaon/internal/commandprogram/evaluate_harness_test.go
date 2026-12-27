@@ -386,7 +386,7 @@ func (j *fakeJobs) RunProgram(ctx context.Context, _ toolcontract.OperationInvoc
 func (j *fakeJobs) StartJob(_ context.Context, _ toolcontract.OperationInvocation, starts *StatementStarts, run func(context.Context, string, Streams) (toolcontract.ProducerResult, error)) (StartedJob, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	started := StartedJob{ID: fmt.Sprint(len(j.runs) + 1), Handle: fmt.Sprintf("job-%d", len(j.runs)+1)}
+	started := StartedJob{ID: fmt.Sprint(len(j.runs) + 1), Handle: fmt.Sprintf("job-%d", len(j.runs)+1), Accepted: true}
 	j.starts = append(j.starts, starts)
 	j.runs = append(j.runs, func(ctx context.Context, streams Streams) (toolcontract.ProducerResult, error) {
 		return run(ctx, started.Handle, streams)

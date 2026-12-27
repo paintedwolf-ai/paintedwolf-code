@@ -198,13 +198,17 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 		err = errors.Join(err, releaseDescriptors(jobCtx, eligible))
 		return result, err
 	})
+	if started.Accepted {
+		f.starts.handOver(statementPlace{f.parent.SourceUnitID, s.Span})
+	}
 	if err != nil {
-		_ = releaseDescriptors(ctx, false)
-		job.wait.finish()
-		release()
+		if !started.Accepted {
+			_ = releaseDescriptors(ctx, false)
+			job.wait.finish()
+			release()
+		}
 		return f.settle(ctx, run, ownerResult(err), err)
 	}
-	f.starts.handOver(statementPlace{f.parent.SourceUnitID, s.Span})
 	run.record.JobHandle = started.Handle
 	f.state.lastJob, f.state.hasJob = started.ID, true
 	f.e.mu.Lock()

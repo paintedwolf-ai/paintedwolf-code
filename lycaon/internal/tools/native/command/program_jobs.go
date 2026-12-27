@@ -256,7 +256,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 		j.mu.Unlock()
 		release()
 		close(ready)
-		return commandprogram.StartedJob{}, err
+		return commandprogram.StartedJob{}, commandStartError(err)
 	}
 	if j.numbers == nil {
 		j.numbers = map[string]int{}
@@ -292,9 +292,9 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 	case <-tracker.ready:
 	case <-done:
 	case <-ctx.Done():
-		return commandprogram.StartedJob{}, ctx.Err()
+		return commandprogram.StartedJob{Handle: handle, Accepted: true}, ctx.Err()
 	}
-	return commandprogram.StartedJob{ID: strconv.Itoa(j.publicID(handle)), Handle: handle}, nil
+	return commandprogram.StartedJob{ID: strconv.Itoa(j.publicID(handle)), Handle: handle, Accepted: true}, nil
 }
 
 // publicID exposes the real process PID when one started. Native jobs use a
