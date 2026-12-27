@@ -93,14 +93,9 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	byPath := make(map[string]recordrelations.GitStatusRow)
 	var skipped int64
 	for _, entry := range entries {
-		mapped, kind := r.mapRepoPath(entry.path, subPrefix)
-		if kind != repoPathVisible {
-			if !hasPathFilter && kind == repoPathUnnameable {
-				skipped++
-			}
-			continue
-		}
-		if hasPathFilter && mapped != pathFilter {
+		mapped, idxStatus, wtStatus, emit, unlisted := r.projectStatusEntry(entry, subPrefix, pathFilter, hasPathFilter)
+		skipped += unlisted
+		if !emit {
 			continue
 		}
 		existing, exists := byPath[mapped]
@@ -114,8 +109,8 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 		row := recordrelations.GitStatusRow{
 			RootId:         r.cfg.RootID,
 			Path:           mapped,
-			IndexStatus:    entry.indexStatus,
-			WorktreeStatus: entry.worktreeStatus,
+			IndexStatus:    idxStatus,
+			WorktreeStatus: wtStatus,
 			HasEditorDraft: hasDraft,
 		}
 		if exists {
@@ -165,6 +160,61 @@ type porcelainStatusEntry struct {
 	indexStatus    string
 	worktreeStatus string
 	path           string
+	oldPath        string
+}
+
+func (r *Reader) projectStatusEntry(entry porcelainStatusEntry, subPrefix, pathFilter string, hasPathFilter bool) (string, string, string, bool, int64) {
+	dstPath, dstKind := r.mapRepoPath(entry.path, subPrefix)
+	hasOld := entry.oldPath != ""
+	var srcPath string
+	var srcKind repoPathKind
+	if hasOld {
+		srcPath, srcKind = r.mapRepoPath(entry.oldPath, subPrefix)
+	}
+
+	if dstKind == repoPathVisible {
+		if hasPathFilter && dstPath != pathFilter {
+			return "", "", "", false, 0
+		}
+		var unlisted int64
+		if hasOld && srcKind == repoPathUnnameable {
+			unlisted++
+		}
+		return dstPath, entry.indexStatus, entry.worktreeStatus, true, unlisted
+	}
+
+	if hasOld && srcKind == repoPathVisible {
+		if hasPathFilter && srcPath != pathFilter {
+			return "", "", "", false, 0
+		}
+		var unlisted int64
+		if dstKind == repoPathUnnameable {
+			unlisted++
+		}
+		idx, wt := "", ""
+		if entry.indexStatus == "R" {
+			idx = "D"
+		}
+		if entry.worktreeStatus == "R" {
+			wt = "D"
+		}
+		if idx == "" && wt == "" {
+			return "", "", "", false, unlisted
+		}
+		return srcPath, idx, wt, true, unlisted
+	}
+
+	if hasPathFilter {
+		return "", "", "", false, 0
+	}
+	var unlisted int64
+	if dstKind == repoPathUnnameable {
+		unlisted++
+	}
+	if hasOld && srcKind == repoPathUnnameable {
+		unlisted++
+	}
+	return "", "", "", false, unlisted
 }
 
 func parsePorcelainStatusZ(raw []byte) ([]porcelainStatusEntry, bool) {
@@ -182,18 +232,19 @@ func parsePorcelainStatusZ(raw []byte) ([]porcelainStatusEntry, bool) {
 			return out, true
 		}
 		x, y := tok[0], tok[1]
-		path := string(tok[3:])
-		out = append(out, porcelainStatusEntry{
+		entry := porcelainStatusEntry{
 			indexStatus:    statusChar(x),
 			worktreeStatus: statusChar(y),
-			path:           path,
-		})
+			path:           string(tok[3:]),
+		}
 		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
 			if i+1 >= len(tokens) {
 				return out, true
 			}
 			i++
+			entry.oldPath = string(tokens[i])
 		}
+		out = append(out, entry)
 	}
 	return out, false
 }

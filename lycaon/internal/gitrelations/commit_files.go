@@ -241,24 +241,39 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 
 	var diff commitDiff
 	for _, entry := range entries {
-		mappedPath, kind := r.mapRepoPath(entry.path, subPrefix)
-		if kind != repoPathVisible {
-			if !hasPathFilter && kind == repoPathUnnameable {
-				diff.unnameable++
-			}
-			continue
+		row, emit, unlisted := r.projectCommitFileEntry(entry, stats, subPrefix, sha, pathFilter, hasPathFilter)
+		diff.unnameable += unlisted
+		if emit {
+			diff.rows = append(diff.rows, row)
 		}
-		if hasPathFilter && mappedPath != pathFilter {
-			continue
+	}
+	if err := r.chargeCommitFiles(ctx, len(diff.rows)); err != nil {
+		return commitDiff{}, false, err
+	}
+	return diff, false, nil
+}
+
+func (r *Reader) projectCommitFileEntry(entry nameStatusEntry, stats map[string]numstatEntry, subPrefix, sha, pathFilter string, hasPathFilter bool) (recordrelations.GitCommitFilesRow, bool, int64) {
+	dstPath, dstKind := r.mapRepoPath(entry.path, subPrefix)
+	hasOld := entry.oldPath != ""
+	var srcPath string
+	var srcKind repoPathKind
+	if hasOld {
+		srcPath, srcKind = r.mapRepoPath(entry.oldPath, subPrefix)
+	}
+
+	if dstKind == repoPathVisible {
+		if hasPathFilter && dstPath != pathFilter {
+			return recordrelations.GitCommitFilesRow{}, false, 0
 		}
 		var oldPtr *string
-		if entry.oldPath != "" {
-			mappedOld, oldKind := r.mapRepoPath(entry.oldPath, subPrefix)
-			switch oldKind {
+		var unlisted int64
+		if hasOld {
+			switch srcKind {
 			case repoPathVisible:
-				oldPtr = &mappedOld
+				oldPtr = &srcPath
 			case repoPathUnnameable:
-				diff.unnameable++
+				unlisted++
 			}
 		}
 		var addedPtr, deletedPtr *int64
@@ -266,20 +281,47 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 			a, d := st.added, st.deleted
 			addedPtr, deletedPtr = &a, &d
 		}
-		diff.rows = append(diff.rows, recordrelations.GitCommitFilesRow{
+		return recordrelations.GitCommitFilesRow{
 			RootId:  r.cfg.RootID,
 			Sha:     sha,
-			Path:    mappedPath,
+			Path:    dstPath,
 			Status:  entry.status,
 			OldPath: oldPtr,
 			Added:   addedPtr,
 			Deleted: deletedPtr,
-		})
+		}, true, unlisted
 	}
-	if err := r.chargeCommitFiles(ctx, len(diff.rows)); err != nil {
-		return commitDiff{}, false, err
+
+	if hasOld && srcKind == repoPathVisible {
+		if hasPathFilter && srcPath != pathFilter {
+			return recordrelations.GitCommitFilesRow{}, false, 0
+		}
+		var unlisted int64
+		if dstKind == repoPathUnnameable {
+			unlisted++
+		}
+		if entry.status != "R" {
+			return recordrelations.GitCommitFilesRow{}, false, unlisted
+		}
+		return recordrelations.GitCommitFilesRow{
+			RootId: r.cfg.RootID,
+			Sha:    sha,
+			Path:   srcPath,
+			Status: "D",
+		}, true, unlisted
 	}
-	return diff, false, nil
+
+	if hasPathFilter {
+		return recordrelations.GitCommitFilesRow{}, false, 0
+	}
+	var unlisted int64
+	if dstKind == repoPathUnnameable {
+		unlisted++
+	}
+	if hasOld && srcKind == repoPathUnnameable {
+		unlisted++
+	}
+	return recordrelations.GitCommitFilesRow{}, false, unlisted
 }
 
 func parseNameStatusZ(raw []byte) ([]nameStatusEntry, bool) {
