@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -34,7 +35,7 @@ func (r workerRoster) WorkerRecords(context.Context, string) ([]workerrecords.Wo
 	return nil, nil
 }
 
-func (r workerRoster) WorkerTouchedPaths(context.Context, string) ([]string, bool, error) {
+func (r workerRoster) WorkerTouchedPaths(context.Context, string) ([]layeredfs.QualifiedPath, bool, error) {
 	return nil, true, nil
 }
 
@@ -222,7 +223,7 @@ func (e emptySources) WorkerRounds(context.Context, string) ([]workerrecords.Rou
 	return nil, nil, e.err
 }
 
-func (e emptySources) WorkerTouchedPaths(context.Context, string) ([]string, bool, error) {
+func (e emptySources) WorkerTouchedPaths(context.Context, string) ([]layeredfs.QualifiedPath, bool, error) {
 	return nil, true, e.err
 }
 

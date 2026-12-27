@@ -81,8 +81,8 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	if err != nil {
 		return err
 	}
-	err = applyPreparedAgentMutation(ctx, tc, change, journal, func() error {
-		return fseffect.Link(fseffect.LinkRequest{Location: loc, Target: in.Target, Replace: in.Force,
+	err = applyPreparedAgentMutation(ctx, tc, change, journal, func() (writeOutcome, error) {
+		return entryOutcome(fseffect.Link(fseffect.LinkRequest{Location: loc, Target: in.Target, Replace: in.Force,
 			BeforeCommit: func(_ fseffect.Target) error {
 				if err := ctx.Err(); err != nil {
 					return err
@@ -107,7 +107,7 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 				}
 				return nil
 			},
-		})
+		}))
 	})
 	if err != nil {
 		return err
