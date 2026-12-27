@@ -61,3 +61,47 @@ func TestVerificationOrdinaryCommandIsNotCheckEvidence(t *testing.T) {
 		t.Fatal("nominated check did not count")
 	}
 }
+
+func TestWorkerCheckOrderAcrossTranscriptAndLedger(t *testing.T) {
+	check := func(id, command, verdict string) workercompletion.WorkerInvocationReceipt {
+		r := workercompletion.WorkerInvocationReceipt{
+			ID: id, CheckID: id, WorkerJobID: "job", Tool: "verify", Command: command, Cwd: ".",
+			Status: api.InvocationStatusCompleted, Verdict: verdict,
+		}
+		if verdict == api.SourceVerdictPassed {
+			r.SourceRevision, r.SourceRootDigest = "rev", "root"
+		}
+		return r
+	}
+	pass := check("one", "check", api.SourceVerdictPassed)
+	mixed := check("two", "check", api.SourceVerdictUnverifiable)
+	launch := check("one", "check", "")
+	other := check("two", "other", api.SourceVerdictUnverifiable)
+	type attempts []workercompletion.WorkerInvocationReceipt
+	for _, tc := range []struct {
+		name       string
+		transcript attempts
+		ledger     attempts
+		want       string
+	}{
+		{"paired launch", attempts{launch}, attempts{pass}, workercompletion.EvidenceStatusSatisfied},
+		{"distinct commands", attempts{other}, attempts{pass}, workercompletion.EvidenceStatusSatisfied},
+		{"independent attempts", attempts{mixed}, attempts{pass}, workercompletion.EvidenceStatusUnmet},
+		{"later transcript", attempts{pass, mixed}, attempts{pass}, workercompletion.EvidenceStatusUnmet},
+		{"later ledger", attempts{mixed}, attempts{mixed, pass}, workercompletion.EvidenceStatusSatisfied},
+		{"transcript retry", attempts{mixed, pass}, attempts{mixed}, workercompletion.EvidenceStatusSatisfied},
+		{"disagreeing order", attempts{pass, mixed}, attempts{mixed, pass}, workercompletion.EvidenceStatusUnmet},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proof := workercompletion.WorkerCompletionProof{
+				Changed: &api.ChangedPathSummary{Files: 1}, InvocationReceipts: tc.transcript,
+				SourceRevision: "rev", SourceRootDigest: "root",
+			}
+			joined := proof.WithJobSourceRuns("job", nil, tc.ledger)
+			status, _, refs := workercompletion.SourceEvidenceView(joined)
+			if status != tc.want || (status == workercompletion.EvidenceStatusSatisfied && (len(refs) != 1 || refs[0] != "one")) {
+				t.Fatalf("got %s with refs %v, want %s", status, refs, tc.want)
+			}
+		})
+	}
+}
