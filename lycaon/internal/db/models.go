@@ -2856,6 +2856,12 @@ type WorkerResults struct {
 	CreatedAt       string         `json:"created_at"`
 }
 
+type WorkerRoundChanges struct {
+	JobID      string      `json:"job_id"`
+	History    string      `json:"history"`
+	FileResult interface{} `json:"file_result"`
+}
+
 type WorkerRounds struct {
 	WorkerID            string         `json:"worker_id"`
 	Ordinal             int64          `json:"ordinal"`
