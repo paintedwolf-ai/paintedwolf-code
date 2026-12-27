@@ -106,11 +106,6 @@ func (r *targetRoot) Rename(oldname, newname string) error {
 	return r.root.Rename(oldname, newname)
 }
 
-func (r *targetRoot) Link(oldname, newname string) error {
-	r.observe.saw("link")
-	return r.root.Link(oldname, newname)
-}
-
 func (r *targetRoot) Symlink(oldname, newname string) error {
 	r.observe.saw("symlink")
 	return r.root.Symlink(oldname, newname)

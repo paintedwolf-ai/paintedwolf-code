@@ -109,7 +109,7 @@ func (txn *Transaction) changeMode(path layeredfs.QualifiedPath, image targetIma
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	file, err := root.Open(path.Rel)
+	file, err := root.openEntry(path.Rel)
 	if err != nil {
 		return err
 	}

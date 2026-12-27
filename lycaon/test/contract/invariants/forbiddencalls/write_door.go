@@ -186,7 +186,6 @@ var doorExemptions = []invariants.Exemption{
 	{Key: "internal/backup/stage.go", Reason: "streams into an exclusive staging tree the caller promotes"},
 	{Key: "internal/howl/workspace/saved_copy.go", Reason: "copies damaged chat databases into the staging tree the caller promotes"},
 	{Key: "internal/extpacks/install.go", Reason: "copies a source tree into staging before package_transaction promotes it"},
-	{Key: "internal/workspacebaseline/materialize.go", Reason: "rebuilds an unpublished branch under its provision lock; SnapshotComplete publishes the assembled tree"},
 
 	// Desktop trash relocations and spec metadata outside workspace transactions.
 	{Key: "internal/desktoptrash/trash_linux.go", Reason: "implements FreeDesktop Trash specification by writing .trashinfo and relocating to files directory"},

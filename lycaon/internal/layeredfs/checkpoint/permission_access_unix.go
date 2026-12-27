@@ -5,7 +5,7 @@ package checkpoint
 import (
 	"errors"
 	"os"
-	"path/filepath"
+
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -20,13 +20,15 @@ func managedFolder(info os.FileInfo) bool {
 }
 
 func openRecordedTarget(root *targetRoot, t targetUndo) (*targetUndo, error) {
-	chain := fspath.ParentChain{Root: root.root}
-	defer chain.Close()
-	dir, err := chain.Parent(t.Path.Rel, false)
-	if err != nil || dir == nil {
+	at, err := root.entry(t.Path.Rel)
+	if err != nil {
 		return nil, err
 	}
-	parent, err := dir.Open(".")
+	defer at.close()
+	if at.parent == nil {
+		return nil, nil
+	}
+	parent, err := at.parent.Open(".")
 	if isAbsent(err) {
 		return nil, nil
 	}
@@ -34,7 +36,7 @@ func openRecordedTarget(root *targetRoot, t targetUndo) (*targetUndo, error) {
 		return nil, err
 	}
 	defer func() { _ = parent.Close() }()
-	fd, name := int(parent.Fd()), filepath.Base(t.Path.Rel)
+	fd, name := int(parent.Fd()), at.name
 	id, err := fspath.EntryIdentityAt(fd, name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil

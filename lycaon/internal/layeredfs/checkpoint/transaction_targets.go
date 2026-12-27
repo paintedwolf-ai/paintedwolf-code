@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -23,17 +21,18 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 	defer func() { _ = root.Close() }()
 	// Canonical targets have already resolved all project links. An old
 	// or new link above this name hides the entry on this side of the change.
-	chain := fspath.ParentChain{Root: root.root}
-	defer chain.Close()
-	parent, err := chain.Parent(path.Rel, false)
-	if err != nil || parent == nil {
-		return targetImage{Kind: layeredfs.EntryAbsent}, err
+	entry, err := root.entry(path.Rel)
+	if err != nil {
+		return targetImage{}, err
+	}
+	defer entry.close()
+	if entry.parent == nil {
+		return targetImage{Kind: layeredfs.EntryAbsent}, nil
 	}
 	if other, err := txn.inOtherSpelling(root, path); err != nil || other {
 		return targetImage{Kind: layeredfs.EntryAbsent}, err
 	}
-	leaf := filepath.Base(path.Rel)
-	at := targetRoot{root: parent, held: true, observe: root.observe}
+	leaf, at := entry.name, entry.parent
 	info, err := at.Lstat(leaf)
 	if err != nil {
 		if isAbsent(err) {
@@ -51,8 +50,7 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 	if !info.Mode().IsRegular() && !info.Mode().IsDir() {
 		return targetImage{}, fmt.Errorf("checkpoint: unsupported target entry type %s", info.Mode())
 	}
-	at.observe.saw("open")
-	file, err := fseffect.OpenReadChild(parent, leaf)
+	file, err := entry.open()
 	if err != nil {
 		return targetImage{}, err
 	}
@@ -122,7 +120,15 @@ func (txn *Transaction) inOtherSpelling(root *targetRoot, path layeredfs.Qualifi
 		if !txn.respelled[path] {
 			return false, nil
 		}
-		names, err := root.names(filepath.Dir(path.Rel))
+		at, err := root.entry(path.Rel)
+		if err != nil {
+			return false, err
+		}
+		defer at.close()
+		if at.parent == nil {
+			return true, nil
+		}
+		names, err := at.parent.names(".")
 		return !slices.Contains(names, filepath.Base(path.Rel)), err
 	}
 	for folder := range foldersAbove(path) {
@@ -152,7 +158,7 @@ func (txn *Transaction) captureScope(path layeredfs.QualifiedPath, images map[la
 	if err != nil {
 		return err
 	}
-	entries, err := root.Open(path.Rel)
+	entries, err := root.openEntry(path.Rel)
 	if err != nil {
 		_ = root.Close()
 		return err

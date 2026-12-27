@@ -71,7 +71,7 @@ func (txn *Transaction) hasSurvivingInRootPeer(rootID, identity string, after ma
 		if _, modified := after[qp]; modified {
 			return nil
 		}
-		file, openErr := root.Open(rel)
+		file, openErr := root.openEntry(rel)
 		if openErr != nil {
 			return nil //nolint:nilerr // An entry that cannot be read is not a peer.
 		}
@@ -235,7 +235,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 		MergedBytes: original,
 		Xattrs:      before.Xattrs,
 	}
-	if err := txn.targets.writeTargetRegular(root, change); err != nil {
+	if err := txn.targets.applyPlannedChange(change); err != nil {
 		return err
 	}
 	return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
@@ -300,7 +300,7 @@ func (txn *Transaction) findHardLinkPeer(root *targetRoot, skipRel string, want 
 		if walkErr != nil || rel == "." || rel == skipRel || entry.IsDir() || !entry.Type().IsRegular() {
 			return nil //nolint:nilerr // An entry that cannot be read is not a peer.
 		}
-		file, openErr := root.Open(rel)
+		file, openErr := root.openEntry(rel)
 		if openErr != nil {
 			return nil //nolint:nilerr // An entry that cannot be read is not a peer.
 		}
@@ -340,7 +340,15 @@ func (txn *Transaction) removeTargetEntry(path layeredfs.QualifiedPath) error {
 	}
 	defer func() { _ = root.Close() }()
 
-	if err := root.Remove(path.Rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+	at, err := root.entry(path.Rel)
+	if err != nil {
+		return err
+	}
+	defer at.close()
+	if at.parent == nil {
+		return nil
+	}
+	if err := at.parent.Remove(at.name); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -366,7 +374,7 @@ func (txn *Transaction) finalizeRestoredDirectories(shallowToDeep []targetUndo) 
 }
 
 func restoreTargetFileMetadata(root *targetRoot, rel string, mode os.FileMode, xattrs map[string][]byte) error {
-	file, err := root.Open(rel)
+	file, err := root.openEntry(rel)
 	if err != nil {
 		return err
 	}
