@@ -123,34 +123,58 @@ func (a listedArea) parent() string {
 	return filepath.Join(a.location.Root, filepath.Dir(a.location.Rel))
 }
 
-func (f *Folders) removeAreas(name string, areas listedAreas) error {
-	var finish func(bool) error
-	if f.releaseDatabase != nil {
-		var err error
-		finish, err = f.releaseDatabase(name)
+func (f *Folders) removeAreas(ctx context.Context, name string, areas listedAreas) error {
+	var dbArea *listedArea
+	var otherAreas listedAreas
+	for i := range areas {
+		if filepath.Dir(areas[i].location.Rel) == enginepaths.SessionDatabaseDirName {
+			dbArea = &areas[i]
+		} else {
+			otherAreas = append(otherAreas, areas[i])
+		}
+	}
+	clearDB, err := f.databaseClearSelected(name, dbArea)
+	if err != nil {
+		return err
+	}
+	if !clearDB {
+		return otherAreas.remove()
+	}
+	var finish func() error
+	if f.databases != nil {
+		finish, err = f.databases.Clear(ctx, name)
 		if err != nil {
 			return err
 		}
 	}
-	err := areas.remove()
-	if finish == nil {
-		return err
+	var dbErr error
+	if dbArea != nil {
+		dbErr = listedAreas{*dbArea}.remove()
 	}
-	// A database created between listing and the claim was never selected.
-	// Its name history must survive with it.
-	if err == nil {
-		path, lookupErr := f.DatabasePath(name)
-		if lookupErr == nil {
-			_, lookupErr = os.Lstat(path)
-		}
-		switch {
-		case lookupErr == nil:
-			err = fmt.Errorf("session database still present: %s", path)
-		case !errors.Is(lookupErr, fs.ErrNotExist):
-			err = lookupErr
-		}
+	otherErr := otherAreas.remove()
+	var finishErr error
+	if dbErr == nil && finish != nil {
+		finishErr = finish()
 	}
-	return errors.Join(err, finish(err == nil))
+	return errors.Join(dbErr, otherErr, finishErr)
+}
+
+// databaseClearSelected compares the chat database currently on disk under the
+// claim with what was listed. A database created or replaced after listing was
+// never selected and keeps its view and name history.
+func (f *Folders) databaseClearSelected(name string, dbArea *listedArea) (bool, error) {
+	path, err := f.DatabasePath(name)
+	if err != nil {
+		return false, err
+	}
+	currentID, err := fspath.EntryIdentity(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return dbArea != nil && dbArea.identity == currentID, nil
 }
 
 func (areas listedAreas) remove() error {
@@ -205,7 +229,7 @@ func (f *Folders) removeGroups(ctx context.Context, groups map[string]listedArea
 		if err != nil {
 			return errors.Join(append(errs, err)...)
 		}
-		errs = append(errs, f.removeAreas(name, groups[name]))
+		errs = append(errs, f.removeAreas(ctx, name, groups[name]))
 		unlock()
 	}
 	return errors.Join(errs...)

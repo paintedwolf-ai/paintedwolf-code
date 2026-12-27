@@ -42,6 +42,7 @@ func (plan xargsPlan) replaced(inv *invocation, command commandprogram.Fields, l
 type batchRun struct {
 	argv     commandprogram.Fields
 	out, err *meteredBuffer
+	traceErr error
 	outcome  batchOutcome
 	done     chan struct{}
 }
@@ -117,10 +118,12 @@ func batchFailure(first, second error) error {
 }
 
 // trace writes the batch command line to stderr under -t.
-func (x xargsRun) trace(w io.Writer, argv commandprogram.Fields) {
-	if x.inv.flag("-t") {
-		_, _ = io.WriteString(w, strings.Join(argv.Values(), " ")+"\n")
+func (x xargsRun) trace(w io.Writer, argv commandprogram.Fields) error {
+	if !x.inv.flag("-t") {
+		return nil
 	}
+	_, err := io.WriteString(w, strings.Join(argv.Values(), " ")+"\n")
+	return err
 }
 
 func (x xargsRun) environment() map[string]string {

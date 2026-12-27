@@ -57,6 +57,13 @@ func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if f.databases != nil {
+		for _, name := range f.databases.Pending() {
+			if _, ok := groups[name]; !ok {
+				groups[name] = nil
+			}
+		}
+	}
 	var kept []string
 	var errs []error
 	for _, name := range slices.Sorted(maps.Keys(groups)) {
@@ -143,7 +150,7 @@ func (chat *chatAreas) reclaim(ctx context.Context, f *Folders, hold Hold, group
 	}
 	var errs []error
 	for _, name := range chat.names {
-		if err := f.removeAreas(name, groups[name]); err != nil {
+		if err := f.removeAreas(ctx, name, groups[name]); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -159,5 +166,5 @@ func (f *Folders) removeUnassigned(ctx context.Context, name string, areas liste
 	if _, found, err := f.names.SessionFor(ctx, name); err != nil || found {
 		return err
 	}
-	return f.removeAreas(name, areas)
+	return f.removeAreas(ctx, name, areas)
 }
