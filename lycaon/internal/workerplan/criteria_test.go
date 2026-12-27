@@ -132,7 +132,7 @@ func TestUnreadableEvidenceKeepsTestUnknownAndPreservesSurveyErrors(t *testing.T
 		ChangeReport: &api.WorkerChangeReport{SourceRevision: "rev", SourceRootDigest: "root", SettledCheckIds: []string{"first"}},
 	})
 	testutil.FailErr(t, "evaluate unavailable test", err)
-	if len(out) != 1 || out[0].Passed || out[0].Detail != "run_missing" {
+	if len(out) != 1 || out[0].Passed || out[0].Detail != "run_unreadable" {
 		t.Fatalf("unavailable check = %+v", out)
 	}
 	in := workerplan.DeliveryInput{
@@ -216,7 +216,40 @@ func TestRoundTestPassRequiresSettledChecks(t *testing.T) {
 	}
 }
 
+type checkHistory struct {
+	transcript.Transcript
+	inspector.EvidenceStore
+	fail string
+}
+
+func (h *checkHistory) GetWorkerJobMessages(ctx context.Context, id, job string) ([]api.Message, error) {
+	if h.fail == "transcript" {
+		h.fail = ""
+		return nil, errors.New("transcript unavailable")
+	}
+	return h.Transcript.GetWorkerJobMessages(ctx, id, job)
+}
+
+func (h *checkHistory) ReadAll(ctx context.Context, dir, run, slot string, gate evidence.GateType) ([]evidence.Record, error) {
+	if h.fail == "evidence" {
+		h.fail = ""
+		return nil, errors.New("evidence unavailable")
+	}
+	return h.EvidenceStore.ReadAll(ctx, dir, run, slot, gate)
+}
+
 func TestRoundCriterionReadsTheSettledTranscriptWithoutSurveyingAgain(t *testing.T) {
+	for _, step := range []string{"settlement", "delivery", "closeout"} {
+		for _, source := range []string{"transcript", "evidence"} {
+			t.Run(step+"/"+source, func(t *testing.T) { exerciseRoundCheck(t, step, source) })
+		}
+	}
+	t.Run("missing", func(t *testing.T) { exerciseRoundCheck(t, "missing", "") })
+	t.Run("readable", func(t *testing.T) { exerciseRoundCheck(t, "readable", "") })
+}
+
+func exerciseRoundCheck(t *testing.T, step, source string) {
+	t.Helper()
 	env := newPlanEnv(t)
 	const command = "go test ./..."
 	const criterion = "test:pass:" + command
@@ -224,9 +257,10 @@ func TestRoundCriterionReadsTheSettledTranscriptWithoutSurveyingAgain(t *testing
 	env.startRound(t, w.ID, "checked")
 	testdbseed.InsertChildSession(t, env.db, "child", env.coord.SessionID)
 	repos := store.NewSQL(env.db)
-	checks := verification.New(repos.Sessions, repos.Transcript, nil, transcript.New(repos.Sessions, repos.Transcript, nil, nil, nil))
+	history := &checkHistory{Transcript: repos.Transcript, EvidenceStore: inspector.NewJSONLStore(inspector.DefaultEvidenceDir)}
+	checks := verification.New(repos.Sessions, history, nil, transcript.New(repos.Sessions, history, nil, nil, nil))
 	checks.SetDataDir(t.TempDir())
-	checks.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+	checks.SetEvidenceStore(history)
 	deps := env.deps()
 	deps.Checks = checks
 	svc, err := workerplan.New(deps)
@@ -244,33 +278,70 @@ func TestRoundCriterionReadsTheSettledTranscriptWithoutSurveyingAgain(t *testing
 			},
 		}))
 	}
-	record("settled")
+	if step != "missing" {
+		record("settled")
+	}
 	surveys := 0
 	checks.SetRevisionSource(func(context.Context, string) (string, string) {
 		surveys++
 		return "rev", "root"
 	})
-	source, ids := checks.SettledWorkerChecks(t.Context(), task)
-	report := &api.WorkerChangeReport{SourceRevision: source.Revision, SourceRootDigest: source.RootDigest, SettledCheckIds: ids}
+	wantSurveys := 1
+	var detail string
+	switch step {
+	case "settlement":
+		history.fail, detail, wantSurveys = source, "run_unreadable", 0
+	case "delivery":
+		detail = "run_unreadable"
+	case "missing":
+		detail, wantSurveys = "run_missing", 0
+	}
+	revision, ids, checkErr := checks.SettledWorkerChecks(t.Context(), task)
+	if (checkErr != nil) != (step == "settlement") || len(ids) != wantSurveys {
+		t.Fatalf("settled checks = %v, error = %v", ids, checkErr)
+	}
+	report := &api.WorkerChangeReport{SourceRevision: revision.Revision, SourceRootDigest: revision.RootDigest, SettledCheckIds: ids}
+	if step == "delivery" {
+		history.fail = source
+	}
 	out, err := svc.EvaluateRoundDelivery(t.Context(), workerplan.DeliveryInput{
-		Job: task, JobComplete: true, Summary: "Delivered", ChangeReport: report,
+		Job: task, JobComplete: true, Summary: "Delivered", ChangeReport: report, CheckError: checkErr,
 	})
 	testutil.FailErr(t, "evaluate round", err)
-	if len(out) != 2 || !out[0].Passed || !out[1].Passed {
-		t.Fatalf("delivery outcomes = %+v", out)
+	if len(out) != 2 || !out[0].Passed || out[1].Passed != (detail == "") || out[1].Detail != detail {
+		t.Fatalf("delivery outcomes = %+v, want check detail %q", out, detail)
 	}
 	env.recordOutcomes(t, env.settleRound(t, task.ID), out...)
 	task.Result = &api.WorkerResult{ChangeReport: report}
 	env.jobs[task.ID] = task
-	if verdict := env.closeout(t); !verdict.OK {
+	assertUnmet := func(v workerplan.CloseoutVerdict, want string) {
+		t.Helper()
+		if v.OK || len(v.Unmet) != 1 || v.Unmet[0] != criterion || len(v.Outcomes) != 2 ||
+			!v.Outcomes[0].Passed || v.Outcomes[1].Passed || v.Outcomes[1].Detail != want {
+			t.Fatalf("closeout = %+v, want only the check unmet with %q", v, want)
+		}
+	}
+	if step == "closeout" {
+		history.fail = source
+		verdict, err := svc.CheckSessionCloseout(t.Context(), env.coord.SessionID, "/repo")
+		testutil.FailErr(t, "close out during outage", err)
+		assertUnmet(verdict, "run_unreadable")
+	}
+	if history.fail != "" {
+		t.Fatalf("did not read %s during %s", history.fail, step)
+	}
+	if detail != "" {
+		assertUnmet(env.closeout(t), detail)
+	} else if verdict := env.closeout(t); !verdict.OK {
 		t.Fatalf("matching checks = %+v", verdict)
 	}
 	record("late")
-	if verdict := env.closeout(t); verdict.OK || len(verdict.Unmet) != 1 || verdict.Unmet[0] != criterion {
-		t.Fatalf("late check invalidated the wrong outcomes: %+v", verdict)
+	if detail == "" {
+		detail = "run_missing"
 	}
-	if surveys != 1 {
-		t.Fatalf("settlement, delivery and closeout made %d surveys", surveys)
+	assertUnmet(env.closeout(t), detail)
+	if surveys != wantSurveys {
+		t.Fatalf("settlement, delivery and closeout made %d surveys, want %d", surveys, wantSurveys)
 	}
 }
 
