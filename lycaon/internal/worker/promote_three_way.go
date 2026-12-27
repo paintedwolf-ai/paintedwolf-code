@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -91,9 +92,13 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 			}
 		}
 	}
+	var branchMode os.FileMode
+	if live != nil {
+		branchMode = live.worker.mode.Perm()
+	}
 	verdict := assessPromotePathWithContent(ctx,
 		primaryText.content, branchText.content, rel, baseline,
-		project.exists, branchPresent,
+		project.exists, branchPresent, project.mode.Perm(), branchMode,
 	)
 	if verdict.noop && live != nil && branchPresent && project.exists && live.mode != project.mode {
 		verdict.noop = false
@@ -110,7 +115,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 	return verdict
 }
 
-func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, primaryPresent, branchPresent bool) promotePathVerdict {
+func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, primaryPresent, branchPresent bool, primaryMode, branchMode os.FileMode) promotePathVerdict {
 	rel = filepath.ToSlash(rel)
 	if rel == "" {
 		return promotePathVerdict{}
@@ -119,11 +124,19 @@ func assessPromotePathWithContent(ctx context.Context, primary, branch, rel stri
 	if err != nil {
 		return unreadableMerge(rel)
 	}
+	var baseMode os.FileMode
+	if existed {
+		baseFile, _, err := baseline.Lookup(ctx, rel)
+		if err != nil {
+			return unreadableMerge(rel)
+		}
+		baseMode = os.FileMode(baseFile.Mode).Perm()
+	}
 	switch {
 	case !branchPresent && !primaryPresent:
 		return promotePathVerdict{noop: true}
 	case !branchPresent:
-		if existed && primary == base {
+		if existed && primary == base && (primaryMode == 0 || baseMode == 0 || primaryMode.Perm() == baseMode) {
 			return promotePathVerdict{isDelete: true}
 		}
 		return promotePathVerdict{
@@ -140,7 +153,7 @@ func assessPromotePathWithContent(ctx context.Context, primary, branch, rel stri
 		if !existed {
 			return promotePathVerdict{merged: branch}
 		}
-		if branch == base {
+		if branch == base && (branchMode == 0 || baseMode == 0 || branchMode.Perm() == baseMode) {
 			return promotePathVerdict{noop: true}
 		}
 		conflict := PromoteConflict{
