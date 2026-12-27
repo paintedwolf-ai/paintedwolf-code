@@ -234,8 +234,6 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 	out := promotePlans{
 		siblings: PromoteAssessment{unreadSiblings: assessment.unreadSiblings, listUnread: assessment.listUnread},
 		all:      mergePlans,
-		chosen:   resolutionPlans,
-		choices:  choices,
 		dropped:  droppedValidated,
 		bound:    assessment.bound,
 	}
@@ -344,9 +342,6 @@ func (s *MergeService) buildValidatedPromotePlans(
 	}
 	resolutionPlans, err := preparePromoteResolutions(ctx, work, validated, resolutionByPath)
 	if err != nil {
-		if errors.Is(err, errCheckpointStoreRead) {
-			return promotePlans{}, nil, api.WorkerMergeResult{}, err
-		}
 		if errors.Is(err, errHunkConflictReopen) {
 			return promotePlans{}, nil, api.WorkerMergeResult{}, err
 		}
