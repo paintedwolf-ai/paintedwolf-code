@@ -53,14 +53,14 @@ func TestPhaseEntryGateAcrossRequestStatesAndRestarts(t *testing.T) {
 
 				wfID := "gate-" + shape.name
 				reqSpec := &workflowdef.ManifestRequest{
-					Cadence:  workflowdef.RequestCadencePerRun,
+					Cadence:  workflowdef.RequestCadenceOnce,
 					Question: "What should this workflow focus on?",
 				}
 				switch shape.name {
 				case "child":
 					childManifest := workflowdef.Manifest{
 						ID: "gate-child-target", Version: "1.0.0", Name: "Gate Child Target",
-						Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadencePerRun, Default: "wrong default text"},
+						Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "wrong default text"},
 						Phases:   []string{"work", "done"},
 						Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 						PhaseDefs: []workflowdef.PhaseDef{
@@ -105,15 +105,6 @@ func TestPhaseEntryGateAcrossRequestStatesAndRestarts(t *testing.T) {
 				if wfID == "options" {
 					wfVersion = activeWorkflowVersion(t, h, "options")
 				}
-
-				var workerStarts atomic.Int32
-				origTopo := h.Workers.Runtime.Dependencies().StartOrchestratedTopology
-				deps := h.Workers.Runtime.Dependencies()
-				deps.StartOrchestratedTopology = func(tCtx context.Context, sid string, r *api.WorkflowRun) error {
-					workerStarts.Add(1)
-					return origTopo(tCtx, sid, r)
-				}
-				h.Workers.Runtime.SetDependencies(deps)
 
 				startReq := api.StartWorkflowRunRequest{WorkflowID: wfID, WorkflowVersion: wfVersion}
 				if state.name == "begun" {
@@ -161,8 +152,10 @@ func TestPhaseEntryGateAcrossRequestStatesAndRestarts(t *testing.T) {
 					if childCount != 0 {
 						t.Fatalf("open request started %d children on restart, want 0", childCount)
 					}
-					if workerStarts.Load() != 0 {
-						t.Fatalf("open request started workers %d times on restart, want 0", workerStarts.Load())
+					tasks, tErr := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
+					testutil.FailErr(t, "list tasks for open request", tErr)
+					if len(tasks) != 0 {
+						t.Fatalf("open request started %d worker tasks on restart, want 0", len(tasks))
 					}
 					if wakesAfterFirst != 0 || wakesAfterSecond != 0 {
 						t.Fatalf("open request woke coordinator (%d, %d), want (0, 0)", wakesAfterFirst, wakesAfterSecond)
@@ -199,7 +192,9 @@ func TestPhaseEntryGateAcrossRequestStatesAndRestarts(t *testing.T) {
 						}
 					case "workers":
 						waitTopologyStageComplete(t, h.Workflows.Manager, run.ID, orchestration.TopologyBindStageFanOut)
-						if workerStarts.Load() == 0 {
+						tasks, tErr := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
+						testutil.FailErr(t, "list tasks for workers shape", tErr)
+						if len(tasks) == 0 {
 							t.Fatal("expected workers to start for options fan_out")
 						}
 					case "neither":
@@ -302,15 +297,13 @@ func TestChildFirstPhaseStartsWorkersWithoutRestart(t *testing.T) {
 		transientErr := errors.New("transient worker start failure")
 		var failOnce atomic.Bool
 		failOnce.Store(true)
-		origTopo := h.Workers.Runtime.Dependencies().StartOrchestratedTopology
-		deps := h.Workers.Runtime.Dependencies()
-		deps.StartOrchestratedTopology = func(tCtx context.Context, sid string, r *api.WorkflowRun) error {
+		origEnsure := h.Workflows.Manager.Children.EnsurePhaseWork
+		h.Workflows.Manager.Children.EnsurePhaseWork = func(tCtx context.Context, r *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
 			if r.WorkflowID == "options" && failOnce.Swap(false) {
-				return transientErr
+				return workflow.WakeOutcomeError, transientErr
 			}
-			return origTopo(tCtx, sid, r)
+			return origEnsure(tCtx, r, req)
 		}
-		h.Workers.Runtime.SetDependencies(deps)
 
 		_, err = h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 			WorkflowID: "parent-calls-options-retry", WorkflowVersion: "1.0.0", Request: "Compare postgres and sqlite",
@@ -359,13 +352,13 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 
 		h.RegisterManifest(workflowdef.Manifest{
 			ID: "approval-wake-flow", Version: "1.0.0", Name: "Approval Wake Flow",
-			Blueprint: &workflowdef.ManifestBlueprint{Path: ".paintedwolf/plans/approval-wake.md", Required: true},
+			Blueprint: &workflowdef.BlueprintDef{Path: ".paintedwolf/plans/approval-wake.md"},
 			Phases:    []string{"approve", "execute", "done"},
 			Controls:  workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 			PhaseDefs: []workflowdef.PhaseDef{
 				{
 					ID: "approve", ActivityLabel: "Approve",
-					HumanApproval: &workflowdef.HumanApprovalSpec{Required: true},
+					HumanApproval: &workflowdef.HumanApprovalConfig{Readiness: "plan_has_tasks"},
 					CompleteWhen:  "gates_satisfied",
 					Gates:         []string{"human_approval"},
 					Next:          "execute",
@@ -471,9 +464,9 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 						{
 							ID: "start", ActivityLabel: "Start",
 							OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true},
-							Transitions: []workflowdef.PhaseTransition{
-								{ID: "to_next", Target: "next_phase", Actor: workflowdef.TransitionActorHuman},
-								{ID: "to_child", Target: "wait_child", Actor: workflowdef.TransitionActorHuman},
+							Transitions: []workflowdef.PhaseTransitionDef{
+								{ID: "to_next", To: "next_phase", Actors: []string{workflowdef.TransitionActorHuman}},
+								{ID: "to_child", To: "wait_child", Actors: []string{workflowdef.TransitionActorHuman}},
 							},
 							Next: "next_phase",
 						},

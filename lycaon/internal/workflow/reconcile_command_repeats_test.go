@@ -225,7 +225,7 @@ func TestCommandRepeatsReconcileAfterFollowUpFailure(t *testing.T) {
 			PhaseDefs: []workflowdef.PhaseDef{
 				{
 					ID: "first", ActivityLabel: "First", Next: "done",
-					Transitions: []workflowdef.PhaseTransition{{ID: "go_alt", Target: "alt", Actor: workflowdef.TransitionActorHuman}},
+					Transitions: []workflowdef.PhaseTransitionDef{{ID: "go_alt", To: "alt", Actors: []string{workflowdef.TransitionActorHuman}}},
 				},
 				{ID: "alt", ActivityLabel: "Alt", Next: "done"},
 				{ID: "done", ActivityLabel: "Done", Terminal: true},
