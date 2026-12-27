@@ -17,9 +17,19 @@ func (c *TreeStores) watchNewIndexRoot(ctx context.Context, projectID string, ro
 		return pagedview.ErrExpired
 	}
 	workcount.LockCounted(ctx, &c.mu)
-	found := c.trees[key] != nil
+	existing := c.trees[key]
+	retired := false
+	if existing != nil {
+		core := existing.core()
+		core.mu.Lock()
+		retired = core.retired
+		core.mu.Unlock()
+	}
 	c.mu.Unlock()
-	if found {
+	if retired {
+		return pagedview.ErrExpired
+	}
+	if existing != nil {
 		return nil
 	}
 	gate := &treeGate{root: root.watchRoot()}
