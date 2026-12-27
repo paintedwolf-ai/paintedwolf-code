@@ -726,7 +726,7 @@ func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
 	s2, err := mgr.StoreFor(t.Context(), "k-2", "p", "r-2", roots[2])
 	testutil.FailErr(t, "store 2", err)
 	s2File := s2.File()
-	testutil.FailErr(t, "release evicted root 2", mgr.RetireBinding("", roots[2], true, false))
+	testutil.FailErr(t, "release evicted root 2", mgr.RetireBinding("", roots[2], true, false, false))
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if _, statErr := os.Stat(s2File + suffix); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("expected %s to be unlinked after ReleaseRoot on evicted store, stat err=%v", s2File+suffix, statErr)
