@@ -19,10 +19,13 @@ modelIndependentWebE2e("long SQL stays readable beside the database decision", a
   };
   await page.route(`**/v1/sessions/${session}/databases`, (route) =>
     route.fulfill({ json: { entries: [row], coverage: { gaps: [] } } }));
+  await page.getByTestId("project-files-entry").click();
+  await expect(page.getByTestId("files-tree")).toBeVisible();
   await page.evaluate((id) => {
     const h = (window as unknown as { __harness: { openReviewLens(id: string, scope: { kind: string }): unknown } }).__harness;
     h.openReviewLens(id, { kind: "session" });
   }, project.id);
+  await expect(page.getByTestId("review-lens")).toBeVisible();
   await page.getByRole("button", { name: "Database reviews" }).click();
   const box = page.getByRole("region", { name: "SQL statement" });
   const allow = page.getByRole("button", { name: "Authorize one retry" });
