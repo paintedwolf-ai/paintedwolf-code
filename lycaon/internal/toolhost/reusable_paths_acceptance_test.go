@@ -332,7 +332,7 @@ func TestPatchInputKeepsDatabaseAddressUnderDirectory(t *testing.T) {
 }
 
 func TestUncertainTargetLeavesFilesAlone(t *testing.T) {
-	for _, command := range []string{"cp", "cp -n", "mv", "mv -n", "ln -sf", "git mv -f", "rmdir", "patch", "yq -i"} {
+	for _, command := range []string{"cp", "cp -n", "mv", "mv -n", "ln -sf", "git mv -f", "rmdir", "patch", "yq -i", "find -H", "find -L"} {
 		for _, tc := range []struct{ name, target string }{
 			{"refused", ".paintedwolf/recovery"},
 			{"hidden", ".paintedwolf"},
@@ -340,16 +340,32 @@ func TestUncertainTargetLeavesFilesAlone(t *testing.T) {
 			{"loop", ".loop"},
 			{"managed", "@db/project.db"},
 		} {
+			// A literal symlink target has no command database namespace.
+			if strings.HasPrefix(command, "find ") && tc.name == "managed" {
+				continue
+			}
 			t.Run(command+"/"+tc.name, func(t *testing.T) {
 				checkUnchangedTarget(t, command, tc.target)
 			})
 		}
 	}
 	for _, command := range []string{"cp", "mv", "ln -sf", "git mv -f", "rmdir"} {
+		t.Run(command+"/missing directory", func(t *testing.T) {
+			checkUnchangedTarget(t, command, "missing/")
+		})
 		t.Run(command+"/file as directory", func(t *testing.T) {
 			checkUnchangedTarget(t, command, "dest/")
 		})
 	}
+	t.Run("find/dangling", func(t *testing.T) {
+		f := newComposedProgramFixture(t)
+		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(f.Dir, "folder"), 0o700))
+		testutil.FailErr(t, "create dangling link", os.Symlink("missing", filepath.Join(f.Dir, "folder", "entry")))
+		out := callComposedProgram(t, f, "find -L folder -type l -exec touch marker \\;")
+		if _, err := os.Stat(filepath.Join(f.Dir, "marker")); err != nil || out.Status != 0 {
+			t.Fatalf("dangling link did not run action: %v status=%d stderr=%q", err, out.Status, out.Stderr)
+		}
+	})
 	t.Run("rmdir/link as directory", func(t *testing.T) {
 		checkUnchangedTarget(t, "rmdir", "alias/")
 	})
@@ -370,6 +386,13 @@ func checkUnchangedTarget(t *testing.T, command, target string) {
 	testutil.FailErr(t, "create loop", os.Symlink(".loop", filepath.Join(f.Dir, ".loop")))
 	script := command + " source " + target
 	switch command {
+	case "find -L", "find -H":
+		testutil.FailErr(t, "make search link", os.Symlink("../"+target, filepath.Join(f.Dir, "folder", "entry")))
+		start := "folder"
+		if command == "find -H" {
+			start = "folder/entry"
+		}
+		script = command + " " + start + " -type l -exec touch marker \\; -delete"
 	case "rmdir":
 		script = command + " " + target
 	case "patch":
