@@ -127,3 +127,29 @@ func TestRestoreDivergenceRollsBackWithHistory(t *testing.T) {
 		t.Fatalf("settle divergence after rollback: %v", err)
 	}
 }
+
+func TestUnavailableUndoDoesNotReleaseUnconfirmedMove(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		t.Run(fmt.Sprint(memory), func(t *testing.T) {
+			s, p, reclaim := movedQuotaFixture(t, memory)
+			id, slot := moveQuotaFile(t, s, p, "item")
+			testutil.FailErr(t, "move recovery entry aside", os.Rename(slot, slot+".saved"))
+			_, err := s.Undo(t.Context(), "restore", p, SourceHistoryMutationRequest{ExpectedEntryID: id})
+			if !errors.Is(err, ErrSourceTrashUnavailable) {
+				t.Fatalf("missing recovery entry = %v", err)
+			}
+			state, err := s.History.State(t.Context(), p.ID)
+			testutil.FailErr(t, "read unavailable action", err)
+			if state.Undo != nil || state.Redo != nil {
+				t.Fatalf("unavailable action still offered: %+v", state)
+			}
+			testutil.FailErr(t, "return unconfirmed copy", os.Rename(slot+".saved", slot))
+			s.History.SetRecoveryQuotaBytes(1)
+			testutil.FailErr(t, "apply quota without a settlement", reclaim())
+			assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
+			if move := recoveryMoveRecord(t, s, id).Plan.NativeTrash; move.PutBack || move.Reclaimed || move.PuttingBack != "restore" {
+				t.Fatalf("availability settled the move: %+v", move)
+			}
+		})
+	}
+}
