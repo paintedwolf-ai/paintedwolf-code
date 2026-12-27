@@ -2651,6 +2651,21 @@ CREATE TABLE IF NOT EXISTS scan_pass_root_proofs (
 CREATE INDEX IF NOT EXISTS idx_security_full_passes_path
     ON security_full_passes(canonical_path, requested_at DESC, id DESC);
 
+-- Fixed folders of each full pass, guarded against malformed JSON. Passes
+-- stored without required_roots_json entries belong to their own canonical_path.
+CREATE VIEW IF NOT EXISTS security_full_pass_folders AS
+SELECT p.id AS pass_id, p.canonical_path AS canonical_path
+FROM security_full_passes AS p
+WHERE p.required_roots_json = '[]'
+UNION ALL
+SELECT p.id AS pass_id,
+       CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) AS canonical_path
+FROM security_full_passes AS p,
+     json_each(CASE WHEN json_valid(p.required_roots_json) AND json_type(p.required_roots_json) = 'array' THEN p.required_roots_json ELSE '[]' END) AS rr
+WHERE p.required_roots_json != '[]'
+  AND rr.type = 'object'
+  AND CAST(COALESCE(json_extract(rr.value, '$.canonical_path'), '') AS TEXT) != '';
+
 -- Pending requesters inherit the scan bindings when the pass starts.
 CREATE TABLE IF NOT EXISTS full_pass_session_bindings (
     pass_id TEXT NOT NULL REFERENCES security_full_passes(id) ON DELETE CASCADE,

@@ -2,21 +2,26 @@ package cadence
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/project"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SecurityOverview reports the project baseline, full passes, and scanner readiness.
-func (c *Service) SecurityOverview(ctx context.Context, projectDir string, labels map[string]string) (api.SecurityOverview, error) {
-	return buildSecurityOverview(ctx, c, projectDir, labels)
+// projectPaths lists every attached folder of the project.
+func (c *Service) SecurityOverview(ctx context.Context, projectDir string, labels map[string]string, projectPaths []string) (api.SecurityOverview, error) {
+	return buildSecurityOverview(ctx, c, projectDir, labels, projectPaths)
 }
 
-func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, labels map[string]string) (api.SecurityOverview, error) {
+func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, labels map[string]string, projectPaths []string) (api.SecurityOverview, error) {
 	out := api.SecurityOverview{Enabled: securityOn(c), Scanners: []api.SecurityScannerState{}}
 	if !configured(c) {
 		return out, nil
@@ -24,6 +29,22 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 	canonical, err := scanbase.CanonicalPath(projectDir)
 	if err != nil {
 		return out, err
+	}
+	allowedPaths := []string{canonical}
+	for _, p := range projectPaths {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		cp, err := scanbase.CanonicalPath(trimmed)
+		if err != nil {
+			if errors.Is(err, project.ErrPathNotFound) || errors.Is(err, os.ErrNotExist) {
+				allowedPaths = append(allowedPaths, filepath.Clean(trimmed))
+				continue
+			}
+			return out, err
+		}
+		allowedPaths = append(allowedPaths, cp)
 	}
 	reconcileUnavailable(ctx, c)
 	series, err := c.series.ListSeriesForPath(ctx, canonical)
@@ -42,7 +63,7 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 	for _, scan := range open {
 		activeScanners[scan.ScannerID] = true
 	}
-	passes, err := c.fullPasses.FullPassesForPath(ctx, canonical)
+	passes, err := c.fullPasses.FullPassesForProjectFolder(ctx, canonical, allowedPaths)
 	if err != nil {
 		return out, err
 	}

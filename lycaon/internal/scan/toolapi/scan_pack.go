@@ -44,19 +44,19 @@ type ScanPackUncoveredRoot struct {
 }
 
 type ScanPackToolResult struct {
-	PassID          string                    `json:"pass_id,omitempty"`
-	ScanIDs         []string                  `json:"scan_ids"`
-	PerScan         []ScanPackPerScan         `json:"per_scan"`
-	Status          api.CodeScanStatus        `json:"status"`
-	CoverageStatus  api.ScanCoverageStatus    `json:"coverage_status,omitempty"`
-	UncoveredRoots  []ScanPackUncoveredRoot   `json:"uncovered_roots,omitempty"`
-	FindingsCount   int                       `json:"findings_count,omitempty"`
-	Error           string                    `json:"error,omitempty"`
-	GuidancePreview []api.ScanGuidanceSummary `json:"guidance_preview,omitempty"`
-	FindingsStored  int                       `json:"findings_stored,omitempty"`
-	Findings        []ScanPackFinding         `json:"findings,omitempty"`
-	Message         string                    `json:"message,omitempty"`
-	WaitTimedOut    bool                      `json:"wait_timed_out,omitempty"`
+	PassID          string                  `json:"pass_id,omitempty"`
+	ScanIDs         []string                `json:"scan_ids"`
+	PerScan         []ScanPackPerScan       `json:"per_scan"`
+	Status          api.CodeScanStatus      `json:"status"`
+	CoverageStatus  api.ScanCoverageStatus  `json:"coverage_status,omitempty"`
+	UncoveredRoots  []ScanPackUncoveredRoot `json:"uncovered_roots,omitempty"`
+	FindingsCount   int                     `json:"findings_count,omitempty"`
+	Error           string                  `json:"error,omitempty"`
+	GuidancePreview []ScanPackGuidance      `json:"guidance_preview,omitempty"`
+	FindingsStored  int                     `json:"findings_stored,omitempty"`
+	Findings        []ScanPackFinding       `json:"findings,omitempty"`
+	Message         string                  `json:"message,omitempty"`
+	WaitTimedOut    bool                    `json:"wait_timed_out,omitempty"`
 }
 
 type ReceiptOptions struct {
@@ -166,16 +166,17 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 			if err != nil {
 				return "", err
 			}
-			folders, guidance, err := aggregateScanPackByRoot(ctx, v.Reads, hydrated, rootIDs)
+			folders, err := aggregateScanPackByRoot(ctx, v.Reads, hydrated, rootIDs)
 			if err != nil {
 				return "", err
 			}
 			merged := flattenFolderFindings(folders)
 			out.FindingsStored = len(merged)
-			out.GuidancePreview = previewPackGuidance(guidance, 12)
 			if options.full {
 				out.Findings = merged
-				out.GuidancePreview = guidance
+				out.GuidancePreview = previewGuidanceByRoot(folders, 0)
+			} else {
+				out.GuidancePreview = previewGuidanceByRoot(folders, 12)
 			}
 		}
 		out.Message = finishedPassCompleteMessage(out, len(out.ScanIDs))
@@ -376,16 +377,17 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		Error:         errMsg,
 	}
 	if !anyRunning && !anyFailed && len(records) == len(scanIDs) {
-		folders, guidance, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
+		folders, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
 		if err != nil {
 			return ScanPackToolResult{}, err
 		}
 		merged := flattenFolderFindings(folders)
 		out.FindingsStored = len(merged)
-		out.GuidancePreview = previewPackGuidance(guidance, 12)
 		if options.full {
 			out.Findings = merged
-			out.GuidancePreview = guidance
+			out.GuidancePreview = previewGuidanceByRoot(folders, 0)
+		} else {
+			out.GuidancePreview = previewGuidanceByRoot(folders, 12)
 		}
 	}
 	switch {

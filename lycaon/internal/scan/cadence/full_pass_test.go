@@ -105,7 +105,7 @@ func TestFullPassWaitsForABusyScannerThenStartsTogether(t *testing.T) {
 	if !due.IsZero() {
 		t.Fatalf("a waiting pass reads as due at %q; the cadence would spin", due)
 	}
-	waiting, err := cadence.SecurityOverview(t.Context(), dir, nil)
+	waiting, err := cadence.SecurityOverview(t.Context(), dir, nil, []string{dir})
 	testutil.FailErr(t, "overview while waiting", err)
 	if waiting.Running == nil || waiting.Running.AssessmentID != pass.ID || waiting.Running.StartedAt != nil {
 		t.Fatalf("overview while waiting = %+v", waiting.Running)
@@ -125,7 +125,7 @@ func TestFullPassWaitsForABusyScannerThenStartsTogether(t *testing.T) {
 	requireOneGeneration(t, *started)
 
 	completeCadenceScans(t, cadence, store)
-	after, err := cadence.SecurityOverview(t.Context(), dir, nil)
+	after, err := cadence.SecurityOverview(t.Context(), dir, nil, []string{dir})
 	testutil.FailErr(t, "overview after", err)
 	if after.Running != nil || after.LastFull == nil || after.LastFull.AssessmentID != pass.ID || after.LastFull.CompletedAt == nil {
 		t.Fatalf("overview after the pass = running %+v last %+v", after.Running, after.LastFull)
@@ -185,7 +185,7 @@ func TestFullPassRequestBeyondAStartedPassRecordsAnotherThatWaits(t *testing.T) 
 	if phase := memberPhases(second)["lycaon-sast"]; phase != api.FullPassMemberWaitingForScanner {
 		t.Fatalf("sast phase = %s, want it waiting for its running scan", phase)
 	}
-	overview, err := cadence.SecurityOverview(t.Context(), dir, nil)
+	overview, err := cadence.SecurityOverview(t.Context(), dir, nil, []string{dir})
 	testutil.FailErr(t, "overview", err)
 	if overview.Running == nil || overview.Running.AssessmentID != second.ID {
 		t.Fatalf("overview running = %+v, want the newest pass", overview.Running)

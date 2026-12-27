@@ -190,7 +190,10 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 		if err != nil {
 			return nil, nil, err
 		}
-		awaited, ended := missingResults(pass, scans)
+		awaited, ended, err := missingResults(pass, scans)
+		if err != nil {
+			return nil, nil, err
+		}
 		awaited += pass.ProofsOwed
 		if awaited > 0 {
 			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: awaited})
@@ -240,10 +243,14 @@ func wants(req recordrelations.Request, column string, value any) bool {
 
 // missingResults counts the scanners that owe the pass a root's result: those
 // it still awaits, and those whose newest work ended without one.
-func missingResults(pass scanbase.PassRecord, scans []api.CodeScan) (awaited, ended int64) {
+func missingResults(pass scanbase.PassRecord, scans []api.CodeScan) (awaited, ended int64, err error) {
 	for _, root := range pass.RequiredRoots {
-		ended += int64(len(root.MissingCategories))
 		rootScans, _ := scanfindings.InventoryScope{RootPath: root.CanonicalPath}.Scans(scans)
+		covered, err := scanbase.AnswerRequiredRoot(pass.PassID, root, rootScans)
+		if err != nil {
+			return 0, 0, err
+		}
+		ended += covered.MissingCategoryCount
 		wanted := pass.WantedScanners(root.RootID)
 		missing := scanbase.MissingPassResults(wanted, rootScans)
 		for _, scannerID := range wanted {
@@ -257,7 +264,7 @@ func missingResults(pass scanbase.PassRecord, scans []api.CodeScan) (awaited, en
 			}
 		}
 	}
-	return awaited, ended
+	return awaited, ended, nil
 }
 
 // openCounts counts open findings by severity. It reports false when a scan's

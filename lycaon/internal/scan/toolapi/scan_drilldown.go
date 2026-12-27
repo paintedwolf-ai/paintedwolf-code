@@ -261,13 +261,13 @@ func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids
 
 // ScanPackQueryResponse mirrors api.ScanQueryResponse with root_id on each finding.
 type ScanPackQueryResponse struct {
-	ScanID        string                    `json:"scan_id"`
-	Findings      []ScanPackFinding         `json:"findings,omitempty"`
-	Guidance      []api.ScanGuidanceSummary `json:"guidance"`
-	TotalMatch    int                       `json:"total_match"`
-	Truncated     bool                      `json:"truncated,omitempty"`
-	NextCursor    string                    `json:"next_cursor,omitempty"`
-	FixedFindings []api.SecurityFinding     `json:"fixed_findings,omitempty"`
+	ScanID        string                `json:"scan_id"`
+	Findings      []ScanPackFinding     `json:"findings,omitempty"`
+	Guidance      []ScanPackGuidance    `json:"guidance"`
+	TotalMatch    int                   `json:"total_match"`
+	Truncated     bool                  `json:"truncated,omitempty"`
+	NextCursor    string                `json:"next_cursor,omitempty"`
+	FixedFindings []api.SecurityFinding `json:"fixed_findings,omitempty"`
 }
 
 func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req scanbase.QueryRequest) (*ScanPackQueryResponse, error) {
@@ -279,50 +279,36 @@ func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req sc
 	if err != nil {
 		return nil, err
 	}
-	folders, guidance, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
+	folders, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
 	if err != nil {
 		return nil, err
 	}
 	packID := scanPackIdentity(scanIDs)
 	req.ScanID = packID
 
-	var (
-		allTagged []ScanPackFinding
-		allPlain  []api.SecurityFinding
-	)
+	var allTagged []ScanPackFinding
 	for _, folder := range folders {
 		for _, f := range scanbase.FilterAndDedupeFindings(folder.Findings, req) {
 			allTagged = append(allTagged, ScanPackFinding{SecurityFinding: f, RootID: folder.RootID})
-			allPlain = append(allPlain, f)
 		}
 	}
-	if len(allTagged) > 0 {
-		start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(allTagged))
-		if err != nil {
-			return nil, err
-		}
-		return &ScanPackQueryResponse{
-			ScanID:     packID,
-			Findings:   allTagged[start:end],
-			Guidance:   scanbase.GuidanceForFindings(allPlain[start:end], guidance),
-			TotalMatch: len(allTagged),
-			Truncated:  truncated,
-			NextCursor: nextCursor,
-		}, nil
-	}
-	matchedGuidance := scanbase.GuidanceForFindings(nil, guidance)
-	start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(matchedGuidance))
+	start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(allTagged))
 	if err != nil {
 		return nil, err
 	}
-	pageGuidance := matchedGuidance[start:end]
-	if pageGuidance == nil {
-		pageGuidance = []api.ScanGuidanceSummary{}
+	if len(allTagged) == 0 {
+		return &ScanPackQueryResponse{
+			ScanID:     packID,
+			Guidance:   []ScanPackGuidance{},
+			TotalMatch: 0,
+		}, nil
 	}
+	page := allTagged[start:end]
 	return &ScanPackQueryResponse{
 		ScanID:     packID,
-		Guidance:   pageGuidance,
-		TotalMatch: len(matchedGuidance),
+		Findings:   page,
+		Guidance:   guidanceForTaggedFindings(folders, page),
+		TotalMatch: len(allTagged),
 		Truncated:  truncated,
 		NextCursor: nextCursor,
 	}, nil

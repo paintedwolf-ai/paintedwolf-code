@@ -13,6 +13,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
+// ScanPackGuidance is a guidance summary tagged with its project folder root_id.
+type ScanPackGuidance struct {
+	api.ScanGuidanceSummary
+	RootID string `json:"root_id,omitempty"`
+}
+
+// ScanPackFinding is a security finding tagged with its project folder root_id.
 type ScanPackFinding struct {
 	api.SecurityFinding
 	RootID string `json:"root_id,omitempty"`
@@ -133,20 +140,21 @@ func resolvePackRootIDs(ctx context.Context, passes *scanbase.FullPassStore, rec
 type folderMergedFindings struct {
 	RootID   string
 	Findings []api.SecurityFinding
+	Guidance []api.ScanGuidanceSummary
 }
 
-// aggregateScanPackByRoot merges findings per folder. Within each folder every
-// scan must share one source snapshot and path scope; findings from different
-// folders are never merged together.
-func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, records []*api.CodeScan, rootIDs map[string]string) ([]folderMergedFindings, []api.ScanGuidanceSummary, error) {
+// aggregateScanPackByRoot merges findings and guidance per folder. Within each
+// folder every scan must share one source snapshot and path scope; findings and
+// guidance from different folders are never merged together.
+func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, records []*api.CodeScan, rootIDs map[string]string) ([]folderMergedFindings, error) {
 	if store == nil || len(records) == 0 {
-		return nil, nil, nil
+		return nil, nil
 	}
 	var order []string
 	grouped := make(map[string][]*api.CodeScan)
 	for _, record := range records {
 		if record == nil || record.Status != api.CodeScanStatusComplete {
-			return nil, nil, fmt.Errorf("scan pack contains an incomplete scan")
+			return nil, fmt.Errorf("scan pack contains an incomplete scan")
 		}
 		path := strings.TrimSpace(record.CanonicalPath)
 		if _, seen := grouped[path]; !seen {
@@ -155,13 +163,12 @@ func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, rec
 		grouped[path] = append(grouped[path], record)
 	}
 	out := make([]folderMergedFindings, 0, len(order))
-	var guidance []api.ScanGuidanceSummary
 	for _, path := range order {
 		group := grouped[path]
 		snapshotID := group[0].SourceSnapshotID
 		basePaths, err := store.LoadPaths(ctx, group[0].ID)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		baseScope := scanPathsIdentity(basePaths)
 		var folderFindings []api.SecurityFinding
@@ -169,10 +176,10 @@ func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, rec
 		for _, record := range group {
 			paths, err := store.LoadPaths(ctx, record.ID)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			if record.SourceSnapshotID != snapshotID || scanPathsIdentity(paths) != baseScope {
-				return nil, nil, fmt.Errorf("scan pack members do not share one source snapshot and path scope")
+				return nil, fmt.Errorf("scan pack members do not share one source snapshot and path scope")
 			}
 			folderFindings = append(folderFindings, record.Findings...)
 			folderGuidance = append(folderGuidance, record.Guidance...)
@@ -180,11 +187,50 @@ func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, rec
 		out = append(out, folderMergedFindings{
 			RootID:   rootIDForPath(rootIDs, path),
 			Findings: scanfindings.MergeByAdvisory(folderFindings),
+			Guidance: dedupePackGuidance(folderGuidance),
 		})
-		guidance = append(guidance, dedupePackGuidance(folderGuidance)...)
 	}
-	sortPackGuidance(guidance)
-	return out, guidance, nil
+	return out, nil
+}
+
+// guidanceForTaggedFindings matches each finding strictly against its own
+// folder's guidance, never across folders, tagging each row with its root_id.
+func guidanceForTaggedFindings(folders []folderMergedFindings, page []ScanPackFinding) []ScanPackGuidance {
+	byRoot := make(map[string][]api.SecurityFinding, len(folders))
+	for _, item := range page {
+		byRoot[item.RootID] = append(byRoot[item.RootID], item.SecurityFinding)
+	}
+	out := []ScanPackGuidance{}
+	for _, folder := range folders {
+		findings := byRoot[folder.RootID]
+		if len(findings) == 0 {
+			continue
+		}
+		for _, g := range scanbase.GuidanceForFindings(findings, folder.Guidance) {
+			out = append(out, ScanPackGuidance{ScanGuidanceSummary: g, RootID: folder.RootID})
+		}
+	}
+	return out
+}
+
+// previewGuidanceByRoot collects each folder's deduplicated guidance list tagged
+// with its root_id, sorts across all folders by severity, and cuts to limit when
+// limit > 0.
+func previewGuidanceByRoot(folders []folderMergedFindings, limit int) []ScanPackGuidance {
+	var out []ScanPackGuidance
+	for _, folder := range folders {
+		for _, g := range folder.Guidance {
+			out = append(out, ScanPackGuidance{ScanGuidanceSummary: g, RootID: folder.RootID})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(string(out[i].Severity))) <
+			api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(string(out[j].Severity)))
+	})
+	if limit > 0 && len(out) > limit {
+		return out[:limit]
+	}
+	return out
 }
 
 func flattenFolderFindings(folders []folderMergedFindings) []ScanPackFinding {
@@ -226,11 +272,4 @@ func dedupePackGuidance(rows []api.ScanGuidanceSummary) []api.ScanGuidanceSummar
 		out = append(out, row)
 	}
 	return out
-}
-
-func previewPackGuidance(rows []api.ScanGuidanceSummary, limit int) []api.ScanGuidanceSummary {
-	if len(rows) <= limit {
-		return rows
-	}
-	return rows[:limit]
 }

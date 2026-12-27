@@ -17,9 +17,12 @@ type PassRootAnswer struct {
 	// Complete means every wanted scanner completed with complete coverage.
 	Complete bool
 	// ResultsAvailable means every wanted scanner completed with usable coverage.
-	ResultsAvailable  bool
-	ResultDigest      string
-	InventoryRevision string
+	ResultsAvailable bool
+	// MissingCategoryCount is the number of requested categories that had no
+	// scanner on this root.
+	MissingCategoryCount int64
+	ResultDigest         string
+	InventoryRevision    string
 }
 
 // CoverageUsable reports whether a completed scan's coverage produced usable
@@ -63,7 +66,8 @@ func AnswerRequiredRoot(passID string, root RequiredRoot, scans []api.CodeScan) 
 	if err != nil {
 		return PassRootAnswer{}, err
 	}
-	if len(root.MissingCategories) > 0 {
+	answer.MissingCategoryCount = int64(len(root.MissingCategories))
+	if answer.MissingCategoryCount > 0 {
 		answer.Complete = false
 	}
 	return answer, nil
