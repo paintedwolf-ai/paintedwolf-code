@@ -91,3 +91,54 @@ func TestReplacementHidesOldDescendants(t *testing.T) {
 		})
 	}
 }
+
+// The display-keyed format could save content from behind a replacement
+// link, or omit the row entirely when its metadata matched the baseline.
+func TestLegacyReplacementDoesNotRestoreHiddenBodies(t *testing.T) {
+	storage := t.TempDir()
+	blobs := sourceblob.New(filepath.Join(storage, "source-content"))
+	store := workspacebaseline.New(nil, blobs, filepath.Join(storage, "manifests"))
+	branch := t.TempDir()
+	writeFile(t, filepath.Join(branch, "item", "child"), []byte("original"), 0644)
+	writeFile(t, filepath.Join(branch, "retained"), []byte("retain"), 0644)
+	ctx := t.Context()
+	ref, err := store.Capture(ctx, "worker", workspacebaseline.Branch(singleRoots(), branch))
+	testutil.FailErr(t, "capture", err)
+	reader, err := workspacebaseline.Open(ctx, ref, blobs)
+	testutil.FailErr(t, "reader", err)
+	defer func() { _ = reader.Close() }()
+	var rows []workspacebaseline.Entry
+	err = reader.EachIdentity(ctx, singleRoots(), func(e workspacebaseline.Entry) error { rows = append(rows, e); return nil })
+	testutil.FailErr(t, "baseline rows", err)
+	baseline := filepath.Join(storage, "manifests", "old.db")
+	writeLegacyManifest(t, baseline, rows)
+	target := t.TempDir()
+	control := filepath.Join(target, "child")
+	writeFile(t, control, []byte("outside"), 0600)
+	link := workspacebaseline.Entry{Path: "item", File: workspacebaseline.File{Opaque: true, Mode: uint32(os.ModeSymlink | 0777), LinkTarget: target}}
+	hidden := workspacebaseline.Entry{Path: "item/child", File: rows[1].File}
+	gone := workspacebaseline.Entry{Path: hidden.Path, File: workspacebaseline.File{Deleted: true}}
+	for name, overlay := range map[string][]workspacebaseline.Entry{"unchanged": {link}, "added first": {hidden, link}, "added last": {link, hidden}, "deleted": {link, gone}} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "overlay.db")
+			writeLegacyManifest(t, path, overlay)
+			seen := map[string]workspacebaseline.OverlayChange{}
+			err := workspacebaseline.EachOverlayChange(t.Context(), baseline, path, singleRoots(), func(c workspacebaseline.OverlayChange) error {
+				seen[c.Rel] = c
+				return nil
+			})
+			testutil.FailErr(t, "review", err)
+			if len(seen) != 2 || !os.FileMode(seen["item"].Base.Mode).IsDir() || !seen["item/child"].Final.Deleted || seen["item/child"].Final.SHA256 != "" {
+				t.Fatalf("review: %+v", seen)
+			}
+			out := t.TempDir()
+			_, err = workspacebaseline.Materialize(t.Context(), baseline, path, blobs, singleRoots(), out, nil)
+			testutil.FailErr(t, "restore", err)
+			if dest, err := os.Readlink(filepath.Join(out, "item")); err != nil || dest != target {
+				t.Fatalf("target %q %v", dest, err)
+			}
+			assertBody(t, filepath.Join(out, "retained"), "retain")
+			assertBody(t, control, "outside")
+		})
+	}
+}
