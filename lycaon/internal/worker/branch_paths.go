@@ -28,7 +28,7 @@ func PromoteRootsForTask(task *api.WorkerTask, roots []projectroot.RootRef) Prom
 	if task == nil {
 		return PromoteRoots{}
 	}
-	branch := strings.TrimSpace(task.WorkspaceRoot)
+	branch := task.WorkspaceRoot
 	return PromoteRoots{
 		Roots:        append([]projectroot.RootRef(nil), roots...),
 		BranchRoot:   branch,
@@ -71,23 +71,16 @@ func (p *PromoteResult) ReadPairBytesAt(ctx context.Context, rootID, scopeRel st
 	if err != nil {
 		return nil, nil, false, err
 	}
-	primaryData, err := readPromoteFile(id.Primary)
-	if err != nil && !os.IsNotExist(err) {
+	project, err := p.observeProject(p.task, id)
+	if err != nil {
 		return nil, nil, false, err
 	}
-	branchData, present, err := p.resultBytes(ctx, id)
-	return primaryData, branchData, present, err
-}
-
-func (p *PromoteResult) resultBytes(ctx context.Context, id promoteIdentity) ([]byte, bool, error) {
 	if !p.Live() {
-		return p.PublishedBytes(ctx, id.RootID, id.ScopeRel)
+		body, present, err := p.PublishedBytes(ctx, id.RootID, id.ScopeRel)
+		return project.content, body, present, err
 	}
-	data, err := readPromoteFile(id.Branch)
-	if os.IsNotExist(err) {
-		return nil, false, nil
-	}
-	return data, err == nil, err
+	branch, err := observePromoteFile(p.BranchRoot, id.Branch)
+	return project.content, branch.content, branch.exists, err
 }
 
 // promoteIdentity is the structured location of one promote path: the root it

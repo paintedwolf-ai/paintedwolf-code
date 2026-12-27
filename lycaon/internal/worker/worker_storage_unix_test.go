@@ -544,13 +544,33 @@ func TestLandingHistory(t *testing.T) {
 					history.versionErr = errors.Join(sql.ErrNoRows, failure)
 				}
 				in := api.PromoteOverlayInput{}
-				if scenario == "from link" {
+				if scenario == "from link" && folder != "live" {
 					in.Resolutions = []api.WorkerPromoteResolution{{Path: name, Action: api.WorkerPromoteResolutionActionKeepTheirs}}
 				}
 				result, err := svc.PromoteOverlay(t.Context(), "", task.ID, in)
 				row, ok := f.queue.reads.Get(task.ID)
 				if !ok {
 					t.Fatal("lost worker")
+				}
+				if folder == "live" && (link || scenario == "from link" || scenario == "large") {
+					overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+					if row.MergeStatus != api.WorkerMergeStatusPending || len(history.records) != 0 || result.OverlayPromotion != nil {
+						t.Fatal("refusal changed history or claim")
+					}
+					switch scenario {
+					case "from link":
+						got, err := os.Readlink(path)
+						if err != nil || got != target {
+							t.Fatalf("link changed: %q %v", got, err)
+						}
+					case "to link":
+						assertFileHolds(t, path, "original")
+					default:
+						if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+							t.Fatalf("refused landing left entry: %v", err)
+						}
+					}
+					return
 				}
 				if history.orderErr != nil || history.versionErr != nil {
 					if err == nil || row.MergeStatus != api.WorkerMergeStatusPending || len(history.records) != 0 {

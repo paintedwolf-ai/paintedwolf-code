@@ -88,7 +88,7 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 			return nil, fmt.Errorf("promote assessment has no primary snapshot for %q", path)
 		}
 		plan := promoteMutation{
-			path: path, original: append([]byte(nil), snapshot.content...),
+			path: path, live: assessment.live[path], original: append([]byte(nil), snapshot.content...),
 			originalExists: snapshot.exists, originalMode: snapshot.mode,
 		}
 		if _, drop := deleted[path]; drop {

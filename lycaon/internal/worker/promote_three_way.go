@@ -2,7 +2,9 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -23,6 +25,7 @@ type promotePathVerdict struct {
 	// isDelete distinguishes tombstones from absent create intents.
 	isDelete bool
 	primary  promotePrimarySnapshot
+	live     *liveLanding
 }
 
 func unreadableMerge(rel string) promotePathVerdict {
@@ -39,17 +42,29 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 		return unreadableMerge(rel)
 	}
 	rel = projectroot.BaselineDisplayPath(promote.Roots, identity.RootID, identity.ScopeRel)
-	primaryBytes, primaryExists, primaryMode, err := readOptionalPromoteFile(identity.Primary)
+	project, err := promote.observeProject(promote.task, identity)
 	if err != nil {
-		return unreadableMerge(rel)
+		return promoteReadConflict(rel, err)
 	}
-	out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
-	defer func() {
-		out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
-	}()
-	branchBytes, branchPresent, err := promote.resultBytes(ctx, identity)
-	if err != nil {
-		return unreadableMerge(rel)
+	var live *liveLanding
+	defer func() { out.primary = project; out.live = live }()
+	primaryBytes := project.content
+	var branchBytes []byte
+	var branchPresent bool
+	if promote.Live() {
+		live, err = observeLiveLanding(ctx, promote.PromoteRoots, identity, project, baseline, rel, checkpoint.ResolutionApplyWorker)
+		if err != nil {
+			return promoteReadConflict(rel, err)
+		}
+		if live.overlap {
+			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved}}
+		}
+		branchBytes, branchPresent = live.worker.content, live.worker.exists
+	} else {
+		branchBytes, branchPresent, err = promote.PublishedBytes(ctx, identity.RootID, identity.ScopeRel)
+		if err != nil {
+			return unreadableMerge(rel)
+		}
 	}
 	primaryText, primaryTextOK := openPromoteText(primaryBytes)
 	if !primaryTextOK {
@@ -76,6 +91,10 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 		primaryText.content, branchText.content, rel, baseline,
 		branchPresent,
 	)
+	if verdict.noop && live != nil && branchPresent && (!project.exists || live.mode != project.mode) {
+		verdict.noop = false
+		verdict.merged = branchText.content
+	}
 	if verdict.isConflict || verdict.noop || verdict.isDelete || !branchPresent {
 		return verdict
 	}
@@ -161,8 +180,10 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 		verdict := assessPromotePath3Way(ctx, promote, rel, baseline)
 		if out.primary == nil {
 			out.primary = make(map[string]promotePrimarySnapshot, len(mergePaths))
+			out.live = make(map[string]*liveLanding)
 		}
 		out.primary[rel] = verdict.primary
+		out.live[rel] = verdict.live
 		if verdict.isDelete {
 			// DeletedPaths drives primary removal.
 			if _, ok := seenClean[rel]; !ok {
@@ -231,4 +252,11 @@ func encodingConflict(rel string, primary, branch promoteText) PromoteConflict {
 				" — choose the representation explicitly",
 		},
 	}
+}
+
+func promoteReadConflict(rel string, err error) promotePathVerdict {
+	if errors.Is(err, errNotRegular) {
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonArtifact}}
+	}
+	return unreadableMerge(rel)
 }

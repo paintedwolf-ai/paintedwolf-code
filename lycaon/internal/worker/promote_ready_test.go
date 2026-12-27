@@ -192,7 +192,7 @@ func applyTestPromoteResolution(task *api.WorkerTask, roots []projectroot.RootRe
 		return nil
 	}
 	promote := PromoteRootsForTask(task, roots)
-	plan, mutates, err := preparePromoteResolution(promote, task, res, nil, checkpoint.ManifestEntry{})
+	plan, mutates, err := preparePromoteResolution(context.Background(), promote, task, res, nil, checkpoint.ManifestEntry{})
 	if err != nil || !mutates {
 		return err
 	}

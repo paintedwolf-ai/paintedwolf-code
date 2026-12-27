@@ -78,9 +78,10 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 			if change.MergedBytes == nil {
 				change.MergedBytes = []byte{}
 			}
-			change.Mode = 0o600
-			if plan.originalExists {
-				change.Mode = plan.originalMode.Perm()
+			change.Mode = plan.originalMode.Perm()
+			if plan.live != nil {
+				change.Mode = plan.live.mode.Perm()
+				change.Xattrs = plan.live.project.attrs
 			}
 		}
 		changes = append(changes, change)
@@ -126,11 +127,21 @@ func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan prom
 	if err != nil {
 		return err
 	}
-	content, exists, mode, err := readOptionalPromoteFile(identity.Primary)
+	project, err := promote.observeProject(task, identity)
 	if err != nil {
 		return err
 	}
-	if !promoteStateMatches(exists, mode, content, plan.originalExists, plan.originalMode, contentSHA256(plan.original)) {
+	if plan.live != nil {
+		worker, err := observePromoteFile(promote.BranchRoot, identity.Branch)
+		if err != nil {
+			return err
+		}
+		if !plan.live.worker.matches(worker) || !plan.live.project.matches(project) {
+			return fmt.Errorf("file changed while promoting %q", plan.path)
+		}
+		return nil
+	}
+	if !promoteStateMatches(project.exists, project.mode, project.content, plan.originalExists, plan.originalMode, contentSHA256(plan.original)) {
 		return fmt.Errorf("primary changed while promoting %q", plan.path)
 	}
 	return nil
