@@ -28,15 +28,15 @@ const PassCompletionAudience = "host:pass_completion"
 // RequiredRoot identifies one logical project root frozen into a scan pass at
 // start time. Physical filesystem paths are never used as root IDs; CanonicalPath
 // and SnapshotID are host-private dispatch/membership bindings omitted from SQL
-// pass views. Scanners is set when this root is owed other scanners than the
-// pass names.
+// pass views. Scanners is the exact scanner list this root owes the pass.
 type RequiredRoot struct {
-	RootID        string   `json:"root_id"`
-	Incarnation   string   `json:"incarnation"`
-	ProjectID     string   `json:"project_id,omitempty"`
-	CanonicalPath string   `json:"canonical_path,omitempty"`
-	SnapshotID    string   `json:"snapshot_id,omitempty"`
-	Scanners      []string `json:"scanners,omitempty"`
+	RootID            string             `json:"root_id"`
+	Incarnation       string             `json:"incarnation"`
+	ProjectID         string             `json:"project_id,omitempty"`
+	CanonicalPath     string             `json:"canonical_path,omitempty"`
+	SnapshotID        string             `json:"snapshot_id,omitempty"`
+	Scanners          []string           `json:"scanners"`
+	MissingCategories []api.ScanCategory `json:"missing_categories,omitempty"`
 }
 
 // PassRecord is the durable host record of one scan pass and its frozen
@@ -109,18 +109,22 @@ func ValidateRequiredRoots(roots []RequiredRoot) ([]RequiredRoot, error) {
 				prev.ProjectID = proj
 			}
 			if len(prev.Scanners) == 0 {
-				prev.Scanners = r.Scanners
+				prev.Scanners = normalizeRootScanners(r.Scanners)
+			}
+			if len(prev.MissingCategories) == 0 {
+				prev.MissingCategories = normalizeScanCategories(r.MissingCategories)
 			}
 			seen[id] = prev
 			continue
 		}
 		seen[id] = RequiredRoot{
-			RootID:        id,
-			Incarnation:   inc,
-			ProjectID:     proj,
-			CanonicalPath: cp,
-			SnapshotID:    snap,
-			Scanners:      r.Scanners,
+			RootID:            id,
+			Incarnation:       inc,
+			ProjectID:         proj,
+			CanonicalPath:     cp,
+			SnapshotID:        snap,
+			Scanners:          normalizeRootScanners(r.Scanners),
+			MissingCategories: normalizeScanCategories(r.MissingCategories),
 		}
 	}
 	out := make([]RequiredRoot, 0, len(seen))
@@ -150,6 +154,48 @@ func FrozenRootAt(frozen []RequiredRoot, canonicalPath string) (RequiredRoot, bo
 		return RequiredRoot{}, false
 	}
 	return frozen[i], true
+}
+
+// RequiredRoot returns the frozen root entry for rootID.
+func (p PassRecord) RequiredRoot(rootID string) (RequiredRoot, bool) {
+	i := slices.IndexFunc(p.RequiredRoots, func(r RequiredRoot) bool { return r.RootID == rootID })
+	if i < 0 {
+		return RequiredRoot{}, false
+	}
+	return p.RequiredRoots[i], true
+}
+
+// PassServesRequest reports whether an open pass with openRoots serves a
+// request with reqRoots: same roots, every requested scanner per root included
+// in the open root's scanners, and the same missing categories per root.
+func PassServesRequest(openRoots, reqRoots []RequiredRoot) bool {
+	if !RequiredRootsEqual(openRoots, reqRoots) {
+		return false
+	}
+	byID := make(map[string]RequiredRoot, len(openRoots))
+	for _, r := range openRoots {
+		byID[r.RootID] = r
+	}
+	for _, req := range reqRoots {
+		open := byID[req.RootID]
+		if !slices.Equal(normalizeScanCategories(open.MissingCategories), normalizeScanCategories(req.MissingCategories)) {
+			return false
+		}
+		for _, scannerID := range req.WantedScanners() {
+			if !slices.Contains(open.WantedScanners(), scannerID) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func normalizeRootScanners(in []string) []string {
+	out := UniqueSortedStrings(in)
+	if out == nil {
+		return []string{}
+	}
+	return out
 }
 
 // RequiredRootsEqual reports whether a and b describe the exact same set of
@@ -195,13 +241,9 @@ func (s *FullPassStore) BindPassRootSnapshot(ctx context.Context, passID, canoni
 			}
 			return err
 		}
-		var parsed []RequiredRoot
-		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-			return fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, passID, err)
-		}
-		validated, err := ValidateRequiredRoots(parsed)
+		validated, err := parseRequiredRoots(passID, raw)
 		if err != nil {
-			return fmt.Errorf("pass %s: %w", passID, err)
+			return err
 		}
 		matchedIdx := -1
 		for i, r := range validated {
@@ -245,6 +287,11 @@ func parseRequiredRoots(passID, raw string) ([]RequiredRoot, error) {
 	var parsed []RequiredRoot
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 		return nil, fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, passID, err)
+	}
+	for _, r := range parsed {
+		if r.Scanners == nil {
+			return nil, fmt.Errorf("%w: pass %s: root %q missing scanners", ErrCorruptPassRoots, passID, r.RootID)
+		}
 	}
 	validated, err := ValidateRequiredRoots(parsed)
 	if err != nil {
@@ -593,12 +640,14 @@ func (s *FullPassStore) passRecordFromRow(ctx context.Context, id, scannersJSON,
 // when every required root is then proven and no proof is still owed; passes
 // without frozen roots never are.
 func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, reqRoots []RequiredRoot) (string, bool, int64, error) {
-	awaits, err := s.tx.queries.FullPassAwaitsScan(ctx, passID)
+	obligations, err := s.MemberObligations(ctx, passID, "", "")
 	if err != nil {
 		return "", false, 0, err
 	}
-	if awaits != 0 {
-		return PassStateRunning, false, 0, nil
+	for _, ob := range obligations {
+		if ob.State == FullPassObligationNotStarted || ob.State == FullPassObligationPutBack {
+			return PassStateRunning, false, 0, nil
+		}
 	}
 	scans, err := s.tx.queries.ListFullPassScans(ctx, passID)
 	if err != nil {

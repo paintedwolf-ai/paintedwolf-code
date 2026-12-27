@@ -31,7 +31,7 @@ func (s *workflowScanLedger) FullPassesForWorkflowRun(context.Context, string) (
 
 type workflowFindingHistory struct{}
 
-func (workflowFindingHistory) IntroducedSince(context.Context, string, time.Time, api.FindingLevel) (int, error) {
+func (workflowFindingHistory) IntroducedSince(context.Context, []string, time.Time, api.FindingLevel) (int, error) {
 	return 1, nil
 }
 

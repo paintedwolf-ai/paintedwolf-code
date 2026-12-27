@@ -35,6 +35,7 @@ type SeriesRow struct {
 	LastSuccessfulScanID            string
 	LastCoveredSnapshotID           string
 	LastCoveredExecutionFingerprint string
+	OwesFromOrder                   int64
 	ConsecutiveFailures             int
 	UnavailableReason               scancatalog.ConfigFaultReason
 	UnavailableDetail               string
@@ -44,11 +45,6 @@ type SeriesRow struct {
 
 func (row SeriesRow) WantsDispatch() bool {
 	return row.DesiredPassID != "" || len(row.DesiredPaths) > 0 || row.DesiredTrigger != ""
-}
-
-// OwesPass reports whether the series still owes passID its member scan.
-func (row SeriesRow) OwesPass(passID string) bool {
-	return passID != "" && (row.DesiredPassID == passID || row.DispatchPassID == passID)
 }
 
 func seriesFromRow(row db.ScanSeries) SeriesRow {
@@ -69,6 +65,7 @@ func seriesFromRow(row db.ScanSeries) SeriesRow {
 		LastSuccessfulScanID:            row.LastSuccessfulScanID,
 		LastCoveredSnapshotID:           row.LastCoveredSnapshotID,
 		LastCoveredExecutionFingerprint: row.LastCoveredExecutionFingerprint,
+		OwesFromOrder:                   row.OwesFromOrder,
 		UpdatedAt:                       parseCadenceTime(row.UpdatedAt),
 	}
 }
@@ -196,6 +193,29 @@ func (s *SeriesStore) DeleteSeries(ctx context.Context, canonicalPath, scannerID
 		CanonicalPath: canonicalPath, ScannerID: scannerID,
 	})
 	return finishDeleteSeries(s, canonicalPath, scannerID, err)
+}
+
+// MarkSeriesUnavailable clears pass demand and dispatch claims, advances
+// owes_from_order in one write, and records the in-memory config-fault state.
+func (s *SeriesStore) MarkSeriesUnavailable(ctx context.Context, row SeriesRow) error {
+	err := s.tx.queries.MarkScanSeriesUnavailable(ctx, db.MarkScanSeriesUnavailableParams{
+		DesiredPathsJson: seriesPathsJSON(row.DesiredPaths),
+		DesiredTrigger:   string(row.DesiredTrigger),
+		UpdatedAt:        formatCadenceTime(row.UpdatedAt),
+		CanonicalPath:    row.CanonicalPath,
+		ScannerID:        row.ScannerID,
+	})
+	return finishUpsertSeries(s, row, err)
+}
+
+// ClearSeriesDemand clears pending demand and advances owes_from_order in one write.
+func (s *SeriesStore) ClearSeriesDemand(ctx context.Context, row SeriesRow) error {
+	err := s.tx.queries.ClearScanSeriesDemand(ctx, db.ClearScanSeriesDemandParams{
+		UpdatedAt:     formatCadenceTime(row.UpdatedAt),
+		CanonicalPath: row.CanonicalPath,
+		ScannerID:     row.ScannerID,
+	})
+	return finishUpsertSeries(s, row, err)
 }
 
 func (s *SeriesStore) UpsertSeries(ctx context.Context, row SeriesRow) error {
