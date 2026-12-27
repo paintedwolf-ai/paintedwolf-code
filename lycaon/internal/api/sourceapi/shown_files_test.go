@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathnotice"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/viewstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -200,6 +201,7 @@ func TestShownFilesOnScreenKeepsAllOverlappingProjectAddresses(t *testing.T) {
 }
 
 func TestShownFilesSettleDropsExpiredWindowAndKeepsLiveSibling(t *testing.T) {
+	repochangetest.Acquire(t)
 	rootDir := t.TempDir()
 	filePath := filepath.Join(rootDir, "one.txt")
 	testutil.FailErr(t, "write one.txt", os.WriteFile(filePath, []byte("initial"), 0o600))
