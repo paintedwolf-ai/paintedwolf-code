@@ -84,16 +84,13 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		return false, err
 	}
 	kept := keptChanges{changes: RoundChanges{Err: runErr}, unsaved: runErr}
-	_, missing := errors.AsType[*workspace.MissingRepositoryError](runErr)
-	if !missing {
+	if _, missing := errors.AsType[*workspace.MissingRepositoryError](runErr); !missing {
 		kept = q.Branches.keepChanges(ctx, task)
-		if _, missing = errors.AsType[*workspace.MissingRepositoryError](kept.unsaved); missing {
-			runErr = kept.unsaved
-		}
 	}
+	kept.describe(q.failureCatalog, task.WorkspaceRoot)
 	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
-	if missing && failure != nil && failure.Message != "" {
-		msg = recoveryNotice(failure)
+	if _, missing := errors.AsType[*workspace.MissingRepositoryError](runErr); missing && kept.notice != nil {
+		msg, failure = recoveryNotice(kept.notice), kept.notice
 	}
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, kept.changes, false, "", nil)
 	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
