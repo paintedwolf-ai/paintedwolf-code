@@ -61,20 +61,16 @@ func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID 
 			sample, _ := BoundRejectPathList(work.paths)
 			return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNoPaths, map[string]any{"job_id": overlayID, "remaining_overlay_paths": sample})
 		}
-		return s.finalizeEmptyPromote(ctx, work, in.Detail)
+		return s.finalizeEmptyPromote(ctx, work, plans.bound, in.Detail)
 	}
 	return s.applyPromoteOverlayPlans(ctx, work, in, plans, applied)
 }
 
 // promotePlans are the file effects a promotion validates. A checkpoint lands them itself, so its
-// transaction is given only the choices, and one plan orders everything that is written.
+// transaction is given only the bound preview, and one plan orders everything that is written.
 type promotePlans struct {
 	siblings PromoteAssessment
 	all      []promoteMutation
-	// chosen are the effects that resolutions decide.
-	chosen []promoteMutation
-	// choices are the resolutions as a checkpoint takes them.
-	choices map[string]checkpoint.ConflictResolution
 	// dropped are the paths resolved with drop; they are never applied.
 	dropped []string
 	// bound holds the single validated preview (and stacked plan, if stacked) for checkpoint landings.
@@ -372,10 +368,7 @@ func (s *MergeService) buildValidatedPromotePlans(
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSyntaxUnhealthy, issue.rejectData(work.overlayID))
 	}
 	appliedValidated, droppedValidated := partitionPromoteResolutions(validated, resolutionByPath)
-	out := promotePlans{siblings: PromoteAssessment{unreadSiblings: assessment.unreadSiblings, listUnread: assessment.listUnread}, all: plans, chosen: resolutionPlans, dropped: droppedValidated}
-	if work.checkpointID != "" {
-		out.choices = checkpointChoices(validated, resolutionByPath, resolutionPlans)
-	}
+	out := promotePlans{siblings: PromoteAssessment{unreadSiblings: assessment.unreadSiblings, listUnread: assessment.listUnread}, all: plans, dropped: droppedValidated}
 	return out, unionPromotePaths(assessment.CleanPaths, appliedValidated), api.WorkerMergeResult{}, nil
 }
 
@@ -540,7 +533,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 }
 
 // finalizeEmptyPromote closes an overlay with no changes.
-func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWork, detail string) (api.WorkerMergeResult, error) {
+func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWork, bound *boundCheckpointPlan, detail string) (api.WorkerMergeResult, error) {
 	out := api.WorkerMergeResult{JobID: work.overlayID, Mode: "merge", AgentType: work.task.AgentType}
 	claim, claimCtx, err := s.beginMergeClaim(ctx, work.overlayID)
 	if err != nil {
@@ -552,14 +545,8 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
 	}
 	out.Rebased = rebased
-	var bound *boundCheckpointPlan
 	if work.checkpointID != "" {
-		var ok bool
-		bound, ok, err = s.buildBoundCheckpointPlan(claimCtx, work.task, work.roots, work.checkpointID, nil)
-		if err != nil {
-			return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
-		}
-		if !ok || bound == nil || bound.preview == nil {
+		if bound == nil || bound.preview == nil {
 			return out, errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, s.releaseMergeClaim(ctx, claim))
 		}
 		if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, bound.preview); err != nil {

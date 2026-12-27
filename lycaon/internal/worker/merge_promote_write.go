@@ -322,6 +322,13 @@ func (s *MergeService) buildBoundCheckpointPlan(ctx context.Context, task *api.W
 		return nil, ok, err
 	}
 	bound := &boundCheckpointPlan{store: store, manifest: manifest, promoter: promoter}
+	if s != nil && s.Workspace != nil {
+		coordinator, err := s.Workspace.CheckpointCoordinator()
+		if err != nil {
+			return nil, true, err
+		}
+		bound.coordinator = coordinator
+	}
 	if len(manifest.ParentCheckpoints) > 0 {
 		plan, coordinator, err := s.stackedPromotionPlan(ctx, task, roots, manifest, promoter, choices)
 		if err != nil {
@@ -546,7 +553,7 @@ func applyTaskCheckpoint(ctx context.Context, tx *promoteTransaction, task *api.
 		return errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	if bound.stacked == nil {
-		return session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, bound.preview)
+		return session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, bound.preview, bound.coordinator)
 	}
 	targetRoots, _, err := session.TargetRootsForTaskCheckpoint(task, roots, bound.manifest)
 	if err != nil {

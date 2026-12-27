@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -257,7 +258,7 @@ func commitTaskCheckpoint(t *testing.T, task *api.WorkerTask, roots []projectroo
 	}
 	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "promotion"})
 	testutil.FailErr(t, "begin transaction", err)
-	if err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, preview); err != nil {
+	if err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, preview, nil); err != nil {
 		return err
 	}
 	return txn.Commit()
@@ -623,5 +624,80 @@ func TestCheckpointPathRoundTrip(t *testing.T) {
 	unknown := layeredfs.QualifiedPath{RootID: "absent", Rel: "@root/a"}
 	if got := session.QualifyCheckpointPath(unknown, all); got != unknown.Rel {
 		t.Fatalf("checkpoint from unknown root displayed as %q", got)
+	}
+}
+
+func TestApplyTaskCheckpointHonorsCoordinatorLandingsLayout(t *testing.T) {
+	ctx := t.Context()
+	primary, overlay, recoveryRoot := t.TempDir(), t.TempDir(), t.TempDir()
+	roots := checkpointRoots(primary)
+	folders := testbaseline.Folders(t, overlay)
+	store, err := checkpoint.NewStore(filepath.Join(recoveryRoot, "checkpoints"))
+	testutil.FailErr(t, "open checkpoint store", err)
+	coord, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
+		RootDir:         filepath.Join(recoveryRoot, "state"),
+		CheckpointStore: store,
+	})
+	testutil.FailErr(t, "open recovery coordinator", err)
+
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID: "view-landings-layout", BackingDir: t.TempDir(),
+		Roots: []layeredfs.RootSpec{{ID: "primary", TrunkPath: primary, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "create layeredfs core", err)
+	t.Cleanup(func() { _ = core.ReleaseView() })
+	pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+		WorkerID: "job-landings-layout", TaskID: "job-landings-layout", ProjectID: testdbseed.DefaultProjectID,
+		SourceGeneration: "gen-landings-layout", Core: core, Store: store,
+	})
+	testutil.FailErr(t, "create checkpoint publisher", err)
+	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "result.txt"}, []byte("from-worker\n"), 0o644)
+	testutil.FailErr(t, "write worker file", err)
+	manifest, err := pub.Publish(ctx, checkpoint.PublishReasonWorkerComplete, nil)
+	testutil.FailErr(t, "publish checkpoint", err)
+
+	meta := workspace.JobMeta{
+		SnapshotComplete:          true,
+		LastPublishedCheckpointID: manifest.CheckpointID,
+		CheckpointStoreDir:        store.RootDir(),
+		Roots:                     []workspace.JobMetaRoot{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}},
+	}
+	testutil.FailErr(t, "write job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(folders.WorkspaceRoot)), meta))
+	task := &api.WorkerTask{
+		ID: "job-landings-layout", ProjectID: testdbseed.DefaultProjectID,
+		WorkspaceRootID: "primary", WorkspacePath: primary, WorkerFolders: folders,
+	}
+
+	_, _, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, manifest.CheckpointID)
+	testutil.FailErr(t, "new promoter", err)
+	if !ok {
+		t.Fatal("expected checkpoint promoter")
+	}
+	preview, err := promoter.Preview(ctx, checkpoint.PreviewRequest{
+		CheckpointID: manifest.CheckpointID, ExpectedWorkerID: manifest.WorkerID, ExpectedProjectID: task.ProjectID,
+	})
+	testutil.FailErr(t, "preview checkpoint", err)
+
+	// Record the landing receipt in the real <root>/state/landings layout.
+	testutil.FailErr(t, "record landing receipt", coord.RecordCheckpointLanded(recovery.LandingReceipt{
+		CheckpointID: manifest.CheckpointID,
+		WorkerID:     manifest.WorkerID,
+		ProjectID:    testdbseed.DefaultProjectID,
+	}))
+
+	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "landed-layout"})
+	testutil.FailErr(t, "begin transaction", err)
+	testutil.FailErr(t, "apply already-landed checkpoint", session.ApplyTaskCheckpoint(ctx, txn, task, roots, preview, coord))
+	testutil.FailErr(t, "commit transaction", txn.Commit())
+
+	// Already-landed checkpoint must be a no-op and leave primary untouched.
+	if _, err := os.Stat(filepath.Join(primary, "result.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("result.txt should not be rewritten after landing receipt, stat err = %v", err)
+	}
+
+	// RevalidateTaskCheckpointPreview must return ErrStalePreviewCheckpointChanged when the task has no checkpoint (!ok).
+	noCPTask := &api.WorkerTask{ID: "job-no-cp", ProjectID: testdbseed.DefaultProjectID, WorkspaceRootID: "primary", WorkspacePath: primary}
+	if err := session.RevalidateTaskCheckpointPreview(ctx, noCPTask, roots, preview); !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
+		t.Fatalf("revalidate missing checkpoint err = %v, want ErrStalePreviewCheckpointChanged", err)
 	}
 }

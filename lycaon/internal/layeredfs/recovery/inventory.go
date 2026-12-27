@@ -49,9 +49,13 @@ func CheckpointLanded(store *checkpoint.Store, landingsDir, checkpointID string)
 	if store == nil {
 		return false, fmt.Errorf("recovery: checkpoint store is required")
 	}
-	_, hasReceipt, rErr := loadLandingReceiptFromDir(landingsDir, checkpointID)
-	if rErr != nil {
-		return false, fmt.Errorf("read landing receipt for %s: %w", checkpointID, rErr)
+	hasReceipt := false
+	if strings.TrimSpace(landingsDir) != "" {
+		var rErr error
+		_, hasReceipt, rErr = loadLandingReceiptFromDir(landingsDir, checkpointID)
+		if rErr != nil {
+			return false, fmt.Errorf("read landing receipt for %s: %w", checkpointID, rErr)
+		}
 	}
 	promRec, hasProm, pErr := store.LoadPromotionRecord("tx-" + checkpointID)
 	if pErr != nil {

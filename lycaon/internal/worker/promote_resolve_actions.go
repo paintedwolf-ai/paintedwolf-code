@@ -154,17 +154,6 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 			}
 		} else if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
 			plan.targetExists = false
-		} else {
-			plan.target, err = store.ReadBlob(entry.Final.SHA256)
-			if err == nil && project.exists && entry.Kind == layeredfs.EntryRegular && !entry.DirectoryReplaced && entry.Base.Kind == layeredfs.EntryRegular && len(entry.CandidateBases) == 0 && entry.Base.SHA256 != "" {
-				var baseBytes []byte
-				baseBytes, err = store.ReadBlob(entry.Base.SHA256)
-				if err == nil {
-					if merged, clean := checkpoint.ThreeWayMergeLines(baseBytes, original, plan.target); clean {
-						plan.target = merged
-					}
-				}
-			}
 		}
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
 		if len(res.Hunks) > 0 {
