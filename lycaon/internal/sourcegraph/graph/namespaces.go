@@ -101,6 +101,7 @@ func resolvePathOrigins[T any](paths []string, incomplete bool, lookup func(stri
 	for _, p := range paths {
 		v, state := lookup(p)
 		switch state {
+		case pathAbsent:
 		case pathUnusable:
 			complete = false
 		case pathUsable:
