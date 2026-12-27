@@ -196,25 +196,7 @@ func (d *document) languageImport(i int) bool {
 			d.gap(i, "imports", "unsupported_import")
 			return true
 		}
-		target := d.unit.name(children[0])
-		var candidates []string
-		module := target
-		if strings.Contains(target, ":") {
-			candidates = []string{}
-		} else {
-			cleaned := path.Clean(path.Join(path.Dir(d.unit.file.Path), target))
-			if cleaned != "." && cleaned != ".." && !strings.HasPrefix(cleaned, "../") {
-				if strings.HasSuffix(cleaned, ".dart") {
-					candidates = []string{cleaned}
-				} else {
-					candidates = []string{cleaned + ".dart"}
-				}
-				module = strings.ReplaceAll(strings.TrimSuffix(cleaned, ".dart"), "/", ".")
-			} else {
-				candidates = []string{}
-				module = ""
-			}
-		}
+		candidates, module := resolveDartImportPaths(d.unit.file.Path, d.unit.name(children[0]))
 		switch c := children[1]; {
 		case d.unit.nodes[c].Kind == "identifier":
 			d.bindWithPaths(i, module, candidates, "", false, "", d.unit.name(c))
@@ -259,6 +241,22 @@ func (d *document) languageImport(i int) bool {
 		return false
 	}
 	return true
+}
+
+func resolveDartImportPaths(filePath, target string) (candidates []string, displayModule string) {
+	if strings.Contains(target, ":") {
+		return []string{}, target
+	}
+	cleaned := path.Clean(path.Join(path.Dir(filePath), target))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return []string{}, ""
+	}
+	if strings.HasSuffix(cleaned, ".dart") {
+		candidates = []string{cleaned}
+	} else {
+		candidates = []string{cleaned + ".dart"}
+	}
+	return candidates, strings.ReplaceAll(strings.TrimSuffix(cleaned, ".dart"), "/", ".")
 }
 
 func (d *document) static(b binding) bool {
