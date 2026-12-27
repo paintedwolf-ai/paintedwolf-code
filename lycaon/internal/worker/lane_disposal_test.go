@@ -1,9 +1,11 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -14,11 +16,17 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -413,5 +421,181 @@ func (f *layeredWorkerFixture) verifyRetainedAfterRestart(t *testing.T, got *api
 	}
 	if end == api.WorkerStatusFailed && !strings.HasPrefix(again.Error, "interrupted\n\n") {
 		t.Fatalf("lost original failure: %q", again.Error)
+	}
+}
+
+func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
+	for _, tc := range []struct {
+		end   api.WorkerStatus
+		fault string
+	}{
+		{api.WorkerStatusComplete, ""},
+		{api.WorkerStatusFailed, ""},
+		{api.WorkerStatusCanceled, ""},
+		{api.WorkerStatusFailed, "save"},
+		{api.WorkerStatusCanceled, "save"},
+		{api.WorkerStatusFailed, "inspection"},
+	} {
+		t.Run(string(tc.end)+"/"+tc.fault, func(t *testing.T) {
+			ctx := t.Context()
+			selector := platform.NewSelector(platform.Config{})
+			selector.BudgetFor = func(class adapter.BudgetClass) adapter.BudgetFact {
+				return adapter.BudgetFact{Class: class, Limit: 1 << 20, EntryCost: 1}
+			}
+			selector.Confinement = nil
+			f := newLayeredWorkerFixture(t, selector)
+			recovery := openFixtureRecovery(t, f.branches)
+			f.manager.WithRecovery(recovery)
+			repos := store.NewSQL(f.db)
+			host := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+			host.Workers.Summaries.SetTasks(f.queue.reads)
+			host.Workers.Results.SetWorkers(f.queue.reads)
+			task := f.claimForDelivery(t, repos)
+			root := task.WorkspaceRoot
+			testutil.FailErr(t, "delete scoped file", os.Remove(filepath.Join(root, "main.go")))
+			testutil.FailErr(t, "rename file", os.Rename(filepath.Join(root, "gone.go"), filepath.Join(root, "after.go")))
+			testutil.FailErr(t, "make folder", os.Mkdir(filepath.Join(root, "empty"), 0o755))
+			testutil.FailErr(t, "add symlink", os.Symlink("after.go", filepath.Join(root, "link")))
+			verifyInspectedKinds(t, task, "")
+			meta := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerRecord.Name())
+			if tc.fault == "inspection" {
+				testutil.FailErr(t, "hide branch record", os.Rename(meta, meta+".offline"))
+			} else if tc.fault == "save" {
+				dir := recovery.CheckpointStore().RootDir()
+				testutil.FailErr(t, "disconnect checkpoint store", os.Rename(dir, dir+".offline"))
+				testutil.FailErr(t, "block checkpoint store", os.WriteFile(dir, nil, 0o600))
+			}
+			f.settleForDelivery(t, task, tc.end)
+			if tc.fault == "inspection" {
+				testutil.FailErr(t, "restore branch record", os.Rename(meta+".offline", meta))
+			}
+			got, ok := f.queue.reads.Get(task.ID)
+			if !ok || got.Result == nil || got.Result.ChangeReport == nil {
+				t.Fatalf("missing settlement: %+v", got)
+			}
+			if tc.fault == "" {
+				_, id, ok := workspace.BranchCheckpoint(root)
+				if !ok || id == "" {
+					t.Fatal("worker did not publish its changes")
+				}
+				verifyInspectedKinds(t, got, id)
+			}
+			report := got.Result.ChangeReport
+			if report.WorkspaceDirty != (tc.fault != "") || len(report.DiffStat) != 0 {
+				t.Errorf("saved state or stale diff: %+v", report)
+			}
+			if tc.fault == "inspection" {
+				if report.Changed != nil || len(report.ChangedPaths) != 0 {
+					t.Errorf("unreadable inspection supplied evidence: %+v", report)
+				}
+			} else {
+				checkObservedTotals(t, report.Changed)
+			}
+			testutil.FailErr(t, "later edit", os.WriteFile(filepath.Join(root, "later.go"), []byte("package later\n"), 0o600))
+			host.Verification.SetRevisionSource(func(context.Context, string) (string, string) {
+				t.Error("delivery requested the revision of a later round")
+				return "later", "other"
+			})
+			input, ok := host.Workers.Results.TaskByID(task.ID)
+			if !ok {
+				t.Fatal("missing delivery input")
+			}
+			if tc.end == api.WorkerStatusFailed {
+				err := host.Workers.Results.ProjectFailure(ctx, input, errors.New(got.Error))
+				testutil.FailErr(t, "project failed worker", err)
+			} else {
+				_, err := host.Workers.Results.ProjectResult(ctx, input, *got.Result)
+				testutil.FailErr(t, "project worker", err)
+			}
+			msgs, err := repos.Transcript.GetMessages(ctx, got.ParentSessionID)
+			testutil.FailErr(t, "read parent", err)
+			for _, msg := range msgs {
+				if msg.WorkerSummary == nil || msg.WorkerSummary.WorkerID != task.ID {
+					continue
+				}
+				env, parsed := workercompletion.ParseWorkerCompletionEnvelope(msg.WorkerSummary.Envelope)
+				if !parsed || env.Proof.WorkspaceDirty != report.WorkspaceDirty || !reflect.DeepEqual(env.Proof.Changed, report.Changed) {
+					t.Fatalf("parent proof %+v, committed %+v", env.Proof, report)
+				}
+				return
+			}
+			t.Fatal("no parent envelope")
+		})
+	}
+}
+
+func (f *layeredWorkerFixture) claimForDelivery(t *testing.T, repos *store.Repositories) *api.WorkerTask {
+	t.Helper()
+	ctx := t.Context()
+	parent, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	child, err := repos.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create child", err)
+	id, err := f.queue.Enqueue(ctx, api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
+		ParentSessionID: parent.ID, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
+		AgentType: "implementer", Prompt: "Update main.go", Brief: "Update main.go",
+	})
+	testutil.FailErr(t, "enqueue", err)
+	claim, err := f.queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim", err)
+	testutil.FailErr(t, "bind child", f.queue.SetChildSessionID(ctx, id, child.ID))
+	task, err := f.queue.Branches.ClaimWorkerBranch(ctx, id)
+	testutil.FailErr(t, "claim branch", err)
+	task.ClaimToken = claim.ClaimToken
+	return task
+}
+
+func (f *layeredWorkerFixture) settleForDelivery(t *testing.T, task *api.WorkerTask, end api.WorkerStatus) {
+	t.Helper()
+	ctx := t.Context()
+	f.queue.SetFailureRenderer(recoveryRenderer{})
+	paths := []string{"after.go", "empty", "gone.go", "link", "main.go"}
+	earlier := &api.WorkerChangeReport{ChangedPaths: paths, Changed: &api.ChangedPathSummary{Files: len(paths)}, DiffStat: []api.WorkerDiffStat{{Path: "main.go", Insertions: 3}}}
+	var won bool
+	var err error
+	switch end {
+	case api.WorkerStatusComplete:
+		won, err = f.queue.Complete(ctx, task, api.WorkerResult{Status: "complete", Summary: "Updated sources", ReportEvaluated: true, ChangeReport: earlier})
+	case api.WorkerStatusCanceled:
+		result := api.WorkerResult{Status: "canceled", ChangeReport: earlier}
+		testutil.FailErr(t, "cancel", f.queue.Cancel(ctx, task.ID, &result))
+		checkObservedTotals(t, result.ChangeReport.Changed)
+		return
+	case api.WorkerStatusFailed:
+		won, err = f.queue.Fail(ctx, task, errors.New("interrupted"))
+	default:
+		t.Fatalf("unexpected ending: %s", end)
+	}
+	if err != nil || !won {
+		t.Fatalf("settlement: won=%v err=%v", won, err)
+	}
+}
+
+func checkObservedTotals(t *testing.T, changed *api.ChangedPathSummary) {
+	t.Helper()
+	if changed == nil || changed.Files != 4 || changed.Deleted != 2 || changed.Directories != 1 || len(changed.Sample) != 5 || changed.Sample[0] != "main.go" {
+		t.Errorf("settled summary: %+v", changed)
+	}
+}
+
+func verifyInspectedKinds(t *testing.T, task *api.WorkerTask, id string) {
+	t.Helper()
+	entries, err := session.InspectOverlayChangedEntries(t.Context(), task, nil, id)
+	testutil.FailErr(t, "inspect changes", err)
+	want := map[string]workercompletion.ChangedEntryKind{
+		"after.go": workercompletion.ChangedEntryKindFile,
+		"empty":    workercompletion.ChangedEntryKindDirectory,
+		"gone.go":  workercompletion.ChangedEntryKindFile,
+		"link":     workercompletion.ChangedEntryKindSymlink,
+		"main.go":  workercompletion.ChangedEntryKindFile,
+	}
+	if len(entries) != len(want) {
+		t.Errorf("inspected entries: %+v", entries)
+	}
+	for _, entry := range entries {
+		if want[entry.Path] != entry.Kind || entry.Deleted != (entry.Path == "main.go" || entry.Path == "gone.go") {
+			t.Errorf("inspected entry: %+v", entry)
+		}
 	}
 }
