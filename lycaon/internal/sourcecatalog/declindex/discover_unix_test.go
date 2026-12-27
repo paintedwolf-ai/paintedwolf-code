@@ -162,7 +162,7 @@ func TestOpenNoFollowDirectoryRejectsSymlinksAndTraversal(t *testing.T) {
 	rootDir := t.TempDir()
 	realDir := filepath.Join(rootDir, "real")
 	testutil.FailErr(t, "mkdir real", os.MkdirAll(filepath.Join(realDir, "child"), 0o700))
-	testutil.FailErr(t, "symlink link", os.Symlink(realDir, filepath.Join(rootDir, "link")))
+	testutil.FailErr(t, "symlink link", os.Symlink("real", filepath.Join(rootDir, "link")))
 
 	osRoot, err := os.OpenRoot(rootDir)
 	testutil.FailErr(t, "OpenRoot", err)
