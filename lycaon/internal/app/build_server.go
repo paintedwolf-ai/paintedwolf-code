@@ -127,7 +127,7 @@ func (b *serveBuilder) wireServer() error {
 				} else {
 					err = sourcefeed.StopProjectWatch(ctx, projectID)
 				}
-				sourcecatalog.Process().Trees.SuspendProjectStores(projectID)
+				sourcecatalog.Process().Trees.SuspendProjectStores(ctx, projectID)
 				return err
 			},
 		},
