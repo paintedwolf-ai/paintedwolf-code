@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
+	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -837,4 +838,100 @@ func TestProjectManifestPhasesMatchesResolveAdvanceTargetForRun(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAppReviewSourceRunsRequiresSummary(t *testing.T) {
+	ctx := t.Context()
+	// Before the review phase: Assignments.Summary returns nil, so review_runs
+	// returns zero rows (never a placeholder row).
+	manifest := workflowdef.Manifest{
+		ID:      "wf-review",
+		Version: "1",
+		Phases:  []string{"implement", "review"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "implement", Next: "review"},
+			{ID: "review", Terminal: true, ReviewLoop: &workflowdef.ReviewLoopDef{DefaultAgents: []string{"reviewer"}}},
+		},
+	}
+	resolver := &workflowcatalog.Resolver{
+		Overlay: workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+			workflowdef.ManifestKey(manifest.ID, manifest.Version): manifest,
+		}),
+	}
+	implementRun := &api.WorkflowRun{
+		ID:              "run-rev-1",
+		SessionID:       "sess-coord",
+		WorkflowID:      manifest.ID,
+		WorkflowVersion: manifest.Version,
+		CurrentPhase:    "implement",
+	}
+	runRepo := &mutableWorkflowRunRepo{run: implementRun}
+	workerTasks := func(context.Context, string) ([]api.WorkerTask, error) { return nil, nil }
+	cov := &workflowreview.Coverage{
+		Runs:        runRepo,
+		Resolver:    resolver,
+		WorkerTasks: workerTasks,
+	}
+	assigns := &workflowreview.Assignments{
+		Runs:        runRepo,
+		Resolver:    resolver,
+		Coverage:    cov,
+		WorkerTasks: workerTasks,
+	}
+	cov.Assignments = assigns
+
+	readers := &recordrelations.Readers{}
+	coordinationrecords.Bind(readers, coordinationrecords.Deps{
+		SessionID:   "sess-coord",
+		ActiveRunID: implementRun.ID,
+		Reviews:     appReviewSource{assignments: assigns},
+	})
+
+	beforeRows, _, err := readers.ReviewRuns(ctx, recordrelations.Request{})
+	if err != nil {
+		t.Fatalf("ReviewRuns before review phase err = %v", err)
+	}
+	if len(beforeRows) != 0 {
+		t.Fatalf("ReviewRuns before review phase = %+v, want 0 rows", beforeRows)
+	}
+
+	// Same run in the review phase: Summary returns a review summary, so
+	// review_runs returns one row built from the summary.
+	reviewRun := *implementRun
+	reviewRun.CurrentPhase = "review"
+	runRepo.run = &reviewRun
+
+	inRows, _, err := readers.ReviewRuns(ctx, recordrelations.Request{})
+	if err != nil {
+		t.Fatalf("ReviewRuns in review phase err = %v", err)
+	}
+	if len(inRows) != 1 || inRows[0].RunId != reviewRun.ID || inRows[0].Phase != "review" {
+		t.Fatalf("ReviewRuns in review phase = %+v, want 1 row for run-rev-1/review", inRows)
+	}
+
+	// Failed Summary read stays an error.
+	assigns.WorkerTasks = func(context.Context, string) ([]api.WorkerTask, error) {
+		return nil, errors.New("worker task store down")
+	}
+	cov.WorkerTasks = assigns.WorkerTasks
+	if _, _, err := readers.ReviewRuns(ctx, recordrelations.Request{}); err == nil {
+		t.Fatal("ReviewRuns with failing Summary = nil error, want error")
+	}
+}
+
+type mutableWorkflowRunRepo struct {
+	runstate.RunsRepository
+	run *api.WorkflowRun
+}
+
+func (m *mutableWorkflowRunRepo) ActiveBySession(_ context.Context, _ string) (*api.WorkflowRun, error) {
+	return m.run, nil
+}
+
+func (m *mutableWorkflowRunRepo) Get(_ context.Context, _ string) (*api.WorkflowRun, error) {
+	return m.run, nil
+}
+
+func (m *mutableWorkflowRunRepo) GetScaffoldVars(_ context.Context, _ string) (map[string]any, error) {
+	return map[string]any{}, nil
 }

@@ -92,10 +92,10 @@ func workflowRowFromSummary(source string, w api.WorkflowSummary) recordrelation
 	}
 }
 
-func (d Deps) readWorkflowRunDetails(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkflowRunDetailsRow, error) {
+func (d Deps) readWorkflowRunDetails(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkflowRunDetailsRow, []recordrelations.Incomplete, error) {
 	runs, err := d.WorkflowRuns.Runs(ctx, d.effectiveRootSession())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterID, _ := req.Equal["id"].(string)
 	out := make([]recordrelations.WorkflowRunDetailsRow, 0, len(runs))
@@ -127,13 +127,13 @@ func (d Deps) readWorkflowRunDetails(ctx context.Context, req recordrelations.Re
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Id < out[j].Id })
-	return out, nil
+	return out, nil, nil
 }
 
-func (d Deps) readWorkflowPhases(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkflowPhasesRow, error) {
+func (d Deps) readWorkflowPhases(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkflowPhasesRow, []recordrelations.Incomplete, error) {
 	runs, err := d.WorkflowRuns.Runs(ctx, d.effectiveRootSession())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterRunID, _ := req.Equal["run_id"].(string)
 	var out []recordrelations.WorkflowPhasesRow
@@ -143,7 +143,7 @@ func (d Deps) readWorkflowPhases(ctx context.Context, req recordrelations.Reques
 		}
 		phases, err := d.WorkflowRuns.Phases(ctx, r.ID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, p := range phases {
 			out = append(out, recordrelations.WorkflowPhasesRow{
@@ -164,5 +164,5 @@ func (d Deps) readWorkflowPhases(ctx context.Context, req recordrelations.Reques
 		}
 		return out[i].Ordinal < out[j].Ordinal
 	})
-	return out, nil
+	return out, nil, nil
 }

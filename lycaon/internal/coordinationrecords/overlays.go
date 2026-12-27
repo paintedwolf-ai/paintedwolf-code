@@ -26,6 +26,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 	seen := map[key]bool{}
 	var out []recordrelations.OverlayPathsRow
 	hidden := false
+	unreadable := false
 
 	for _, e := range entries {
 		overlayID := strings.TrimSpace(e.OverlayID)
@@ -33,6 +34,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		rootID := strings.TrimSpace(e.RootID)
 		p := cleanOverlayPath(e.Path)
 		if overlayID == "" || workerID == "" || p == "" {
+			unreadable = true
 			continue
 		}
 		if filterOverlay != "" && overlayID != filterOverlay {
@@ -79,7 +81,9 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		}
 		return out[i].Path < out[j].Path
 	})
-	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
+	gaps := d.gap(recordrelations.ReasonWithheld, hidden)
+	gaps = append(gaps, d.gap(recordrelations.ReasonUnreadable, unreadable)...)
+	return out, gaps, nil
 }
 
 func cleanOverlayPath(raw string) string {

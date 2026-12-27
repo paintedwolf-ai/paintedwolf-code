@@ -8,14 +8,14 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
-func (d Deps) readSharedFindings(ctx context.Context, req recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
+func (d Deps) readSharedFindings(ctx context.Context, req recordrelations.Request) ([]recordrelations.SharedFindingsRow, []recordrelations.Incomplete, error) {
 	rootSession := d.effectiveRootSession()
 	if rootSession == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	items, err := d.Findings.List(ctx, rootSession, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterSeq, hasSeq := req.Equal["seq"].(int64)
 	filterID, hasID := req.Equal["finding_id"].(string)
@@ -44,5 +44,5 @@ func (d Deps) readSharedFindings(ctx context.Context, req recordrelations.Reques
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
-	return out, nil
+	return out, nil, nil
 }
