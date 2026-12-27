@@ -9,8 +9,8 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool_owner
 message: Subsystem owner failed to settle the action
-what: '{% if paintedwolf.command_redirect_outcome %}{% if paintedwolf.command_redirect_outcome == "written" %}The destination was written.{% elif paintedwolf.command_redirect_outcome == "withheld" %}Nothing was written to the destination.{% else %}It is unknown whether the destination was written.{% endif %} The redirect result could not be recorded. No further command was started.{% elif paintedwolf.command_exit_recorded %}The command ended with status {{ paintedwolf.command_exit_status }}. Its result could not be recorded. No further command was started.{% else %}The operation failed.{% endif %}'
-cause: '{% if not paintedwolf.command_exit_recorded and not paintedwolf.command_redirect_outcome %}{{ paintedwolf.rejection_reason }}{% endif %}'
+what: '{% if paintedwolf.command_redirect_outcome %}Output to this destination: {{ paintedwolf.command_redirect_outcome }}. The redirect result could not be recorded. No further command was started.{% else %}{% if paintedwolf.command_exit_recorded %}The command ended with status {{ paintedwolf.command_exit_status }}. Its result could not be recorded. No further command was started.{% else %}The operation failed.{% endif %}{% endif %}'
+cause: '{% if not paintedwolf.command_exit_recorded %}{% if not paintedwolf.command_redirect_outcome %}{{ paintedwolf.rejection_reason }}{% endif %}{% endif %}'
 why: ''
 fix: '{% if paintedwolf.extraction_started %}Extraction stopped in {{ paintedwolf.dest }} after committing {{ paintedwolf.extracted_entries }} entries ({{ paintedwolf.extracted_bytes }} bytes).{% if paintedwolf.extracted_paths_sample %} Completed path sample: {{ paintedwolf.extracted_paths_sample }}.{% endif %}{% if paintedwolf.extracted_paths_omitted %} Additional completed paths: {{ paintedwolf.extracted_paths_omitted }}.{% endif %} Preserve these changes and any created directories.{% endif %}'
 instead: ''
