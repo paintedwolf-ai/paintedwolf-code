@@ -208,8 +208,8 @@ func normal() { recoverySlot().remove(); _ = unrelated{} }
 		{"retired-slot-requires-journal-proof", "func bypass() { _ = new(alias) }"},
 		{"retired-slot-requires-journal-proof", "func bypass() { var slot alias; slot.remove() }"},
 		{"retired-slot-requires-journal-proof", "func bypass() { _ = alias(unrelated{}) }"},
-		{"project-source-removal-requires-reviewed-entry", "func bypass() { drop := fs.RemoveTreeGuarded; drop("slot") }"},
-		{"project-source-removal-requires-reviewed-entry", "func bypass() { fs.TreeRemoval{}.Remove("slot") }"},
+		{"project-source-removal-requires-reviewed-entry", "func bypass() { drop := fs.RemoveTreeGuarded; drop(\"slot\") }"},
+		{"project-source-removal-requires-reviewed-entry", "func bypass() { fs.TreeRemoval{}.Remove(\"slot\") }"},
 	} {
 		t.Run(tc.bypass, func(t *testing.T) {
 			rule := invariantstest.Rule(t, forbiddencalls.Family, tc.rule)
@@ -239,12 +239,10 @@ func (SourceEffects) disposeSourceEntry() { fs.RemoveTreeGuarded("entry") }
 `,
 			}
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Passes, 0)
-			files["lycaon/"+file] += tc.bypass + "
-"
+			files["lycaon/"+file] += tc.bypass + "\n"
 			got := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 			invariantstest.Expect(t, got, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, got.Violations, file, strings.Count(source, "
-")+1, file+":bypass")
+			invariantstest.ExpectSite(t, got.Violations, file, strings.Count(source, "\n")+1, file+":bypass")
 		})
 	}
 }
