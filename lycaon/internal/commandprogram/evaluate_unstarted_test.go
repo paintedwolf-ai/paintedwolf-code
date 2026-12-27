@@ -161,6 +161,7 @@ func TestUnstartedStatementsAreComplete(t *testing.T) {
 		"f() { echo one; }; { f; } > refused; echo two":                                             {"f", "echo two"},
 		"f() { echo one; }; f; { f; } > refused; echo two":                                          {"f", "echo two"},
 		"case a in b) echo one;; a) rm x; echo two;; esac; echo three":                              {"echo two", "echo three"},
+		"case a in b) echo one;; $(rm x)) echo two;; *) echo three;; esac; echo four":               {"echo two", "echo three", "echo four"},
 		"echo one & rm x; echo two":                                                                 {"echo two"},
 		"rm x":                                                                                      {},
 		"trap 'echo one; echo two' 0; rm x":                                                         {"echo one", "echo two"},

@@ -440,7 +440,8 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 		return signal{}, f.expansionRefusal(s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
 	}
 	patterns := f.predicates().Patterns
-	for _, item := range c.Items {
+	for i, item := range c.Items {
+		*f.rest = caseBodies(c.Items[i:])
 		for _, word := range item.Patterns {
 			var value PredicateValue
 			prevented, err := f.expanding(item.SyntaxLocation, func(g *frame) error {
