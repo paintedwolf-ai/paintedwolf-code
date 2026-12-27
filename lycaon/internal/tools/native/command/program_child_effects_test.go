@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -153,4 +154,48 @@ func TestNestedRequestDerivesItsOwnAuthority(t *testing.T) {
 	if err := child.CheckOutputAdmission(t.Context()); err != nil || child.StreamPreparation != nil || opened != 0 {
 		t.Fatalf("child stream preparation %v opened %d err %v, want the parent's prepared streams only", child.StreamPreparation, opened, err)
 	}
+}
+
+// DuringNestedWrite observes the destination before the first nested dispatch.
+// The caller can check state access without risking recursive lock acquisition.
+func DuringNestedWrite(env commandprogram.OperationDispatcher, check func(*ProgramDispatcher, context.Context, commandprogram.OperationRequest)) commandprogram.OperationDispatcher {
+	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		probe := func() { check(request.Nested.(*ProgramDispatcher), ctx, request) }
+		streams.Output = nestedDestination{streams.Output, probe}
+		streams.Error = nestedDestination{streams.Error, probe}
+		return env.Invoke(ctx, request, streams)
+	})
+}
+
+type nestedDestination struct {
+	io.Writer
+	probe func()
+}
+
+func (w nestedDestination) Write(p []byte) (int, error) {
+	w.probe()
+	return w.Writer.Write(p)
+}
+
+// DispatchAvailable checks that a synchronous write leaves the dispatcher free.
+func (d *ProgramDispatcher) DispatchAvailable() bool {
+	if !d.shared.mu.TryLock() {
+		return false
+	}
+	d.shared.mu.Unlock()
+	return true
+}
+
+// RecordSiblingRefusal exercises child preparation, refusal and settlement.
+func (d *ProgramDispatcher) RecordSiblingRefusal(ctx context.Context, parent commandprogram.OperationRequest) bool {
+	spec := d.run.commands["date"]
+	argv := valueFields([]string{"date", "--unknown-option"})
+	request := nestedRequest(parent, argv, environmentMap(parent.Environment))
+	_, cause := d.binder.Bind(spec, argv)
+	if cause == nil {
+		return false
+	}
+	result, err := d.refuseArgv(ctx, spec, request, cause, commandprogram.Streams{Error: io.Discard})
+	record := d.firstRejection()
+	return err != nil && result.Terminal == toolcontract.ProducerRefused && record != nil && record.operation.Command() == "date"
 }
