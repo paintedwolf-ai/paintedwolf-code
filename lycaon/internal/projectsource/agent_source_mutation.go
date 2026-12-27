@@ -157,8 +157,9 @@ func (m *agentSourceMutation) Finish(ctx context.Context, effectErr error) error
 		return effectErr
 	}
 	if effectErr != nil {
-		// Filesystem finalization can fail after the file change takes effect.
-		if err := observeAgentEffect(m.row.Plan.AgentEffect); err != nil {
+		// A competing create can publish identical bytes. Only an uncertain
+		// publication needs evidence from the destination.
+		if errors.Is(effectErr, fseffect.ErrDestinationExists) || observeAgentEffect(m.row.Plan.AgentEffect) != nil {
 			m.row.Status, m.row.Error = SourceMutationDiverged, effectErr.Error()
 			return errors.Join(effectErr, m.service.Journal.update(ctx, m.row))
 		}

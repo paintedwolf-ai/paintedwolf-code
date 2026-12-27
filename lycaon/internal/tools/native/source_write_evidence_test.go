@@ -104,6 +104,25 @@ func TestLargeStreamRecordsDigestAndSizeWithoutRetainingBody(t *testing.T) {
 	}
 }
 
+func TestExclusiveMoveRefusesAnOccupantAtRecapture(t *testing.T) {
+	dir := t.TempDir()
+	from := testMutationTarget(filepath.Join(dir, "source"))
+	to := testMutationTarget(filepath.Join(dir, "destination"))
+	to.requirement = absentEntry
+	testutil.FailErr(t, "seed source", os.WriteFile(from.Abs, []byte("source"), 0o600))
+	testutil.FailErr(t, "create competing file", os.WriteFile(to.Abs, []byte("keep"), 0o600))
+	err := renameAgentEntry(t.Context(), nativefixture.Context(dir), from, to, 0, programDoorMemory(t), nil)
+	if !errors.Is(err, fseffect.ErrDestinationExists) {
+		t.Fatalf("move error = %v", err)
+	}
+	for path, want := range map[string]string{from.Abs: "source", to.Abs: "keep"} {
+		content, err := os.ReadFile(path)
+		if err != nil || string(content) != want {
+			t.Fatalf("after move %s = %q, %v", path, content, err)
+		}
+	}
+}
+
 func TestDirectoryRemovalRefusesAFileAtRecapture(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "selected")

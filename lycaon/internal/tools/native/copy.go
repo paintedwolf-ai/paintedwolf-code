@@ -263,7 +263,7 @@ func (op *CopyOperation) stageCopyFileWithinLimit(ctx context.Context, tctx tool
 	}
 	mode := info.Mode().Perm()
 	stage, result, err := stageAgentStream(ctx, tctx, agentStreamRequest{
-		Mode: &mode, Memory: op.memory, CopyBuffer: copyBuffer, KnownAbsent: knownAbsent,
+		Mode: &mode, Memory: op.memory, CopyBuffer: copyBuffer, KnownAbsent: knownAbsent || op.input.NoClobber,
 		Target: target, Source: contextio.Reader{Context: ctx, Source: io.LimitReader(in, readLimit)},
 		BeforeCommit: func(_ fseffect.Target, staged fseffect.Result) error {
 			if staged.Bytes <= maxBytes {

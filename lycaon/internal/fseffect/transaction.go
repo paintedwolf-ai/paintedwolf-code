@@ -12,6 +12,8 @@ import (
 )
 
 var (
+	// ErrDestinationExists means exclusive publication left an occupant intact.
+	ErrDestinationExists = fmt.Errorf("commit exclusive create: %w", os.ErrExist)
 	// ErrInvalidPath marks an absolute, empty, or traversing relative path.
 	ErrInvalidPath = errors.New("filesystem effect path is invalid")
 	// ErrSymlink marks a path component that would require symlink traversal.
@@ -61,7 +63,8 @@ type ReplaceRequest struct {
 	ReviewStaged func(Target, Result) error
 	// BeforeCommit revalidates the destination under the lock.
 	BeforeCommit func(Target, Result) error
-	noReplace    bool
+	// NoReplace requires the held rename to leave an existing entry intact.
+	NoReplace bool
 }
 
 // RemoveRequest describes a descriptor-relative deletion.
@@ -196,7 +199,7 @@ func Replace(req ReplaceRequest) (Result, error) {
 
 // CreateExclusive publishes without replacing an existing entry.
 func CreateExclusive(req ReplaceRequest) (Result, error) {
-	req.noReplace = true
+	req.NoReplace = true
 	return replace(req, nil)
 }
 
