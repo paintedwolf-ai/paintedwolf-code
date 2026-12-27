@@ -294,28 +294,9 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		store.settleAbsentPaths(broadSet, allDiscErrors, settleSeq)
 	}
 
-	if proof.valid() && !priorDiscoveryIncomplete &&
-		!slices.Contains(incompleteReasons, ReasonAuthorityRevoked) &&
-		subtree == "." && len(drafts) == 0 && !m.isRootFenced(req.ProjectID, store.rootPath) {
-		complete := !skippedByAdmits
-		if catalogClean {
-			complete = (req.Admits == nil && req.AdmitsDir == nil) || len(admittedSet) == len(broadSet)
-		}
-		if complete && currentProof(ctx, req, cleanIdx) == proof {
-			var owedReads []string
-			if len(prePublishErrors) > 0 {
-				owedReads = make([]string, 0, len(prePublishErrors))
-				for _, pe := range prePublishErrors {
-					owedReads = append(owedReads, pe.Path)
-				}
-			}
-			store.recordCoverage(coverageSnapshot{
-				proof: proof, parserVersion: parserVersion, revision: revision, verifiedSeq: settleSeq,
-				verifiedScope: req.Scope.Mask(),
-				owedReads:     owedReads,
-			})
-		}
-	}
+	m.recordEnumerateCoverage(ctx, store, req, cleanIdx, proof, parserVersion, revision, settleSeq,
+		subtree, priorDiscoveryIncomplete, catalogClean, skippedByAdmits, len(drafts) > 0,
+		len(broadSet), len(admittedSet), incompleteReasons, prePublishErrors)
 
 	res, err := finalizeResult(
 		ctx, db, store, req, extractor, parserVersion, revision, len(broadFiles),
@@ -324,6 +305,51 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	)
 	res.TreeWalks = treeWalks
 	return res, err
+}
+
+func (m *Manager) recordEnumerateCoverage(
+	ctx context.Context,
+	store *Store,
+	req Query,
+	cleanIdx CleanIndex,
+	proof coverageProof,
+	parserVersion string,
+	revision uint64,
+	settleSeq uint64,
+	subtree string,
+	priorDiscoveryIncomplete bool,
+	catalogClean bool,
+	skippedByAdmits bool,
+	hasDrafts bool,
+	broadCount int,
+	admittedCount int,
+	incompleteReasons []IncompleteReason,
+	prePublishErrors []DeclarationFileError,
+) {
+	if !proof.valid() || priorDiscoveryIncomplete ||
+		slices.Contains(incompleteReasons, ReasonAuthorityRevoked) ||
+		subtree != "." || hasDrafts || m.isRootFenced(req.ProjectID, store.rootPath) {
+		return
+	}
+	complete := !skippedByAdmits
+	if catalogClean {
+		complete = (req.Admits == nil && req.AdmitsDir == nil) || admittedCount == broadCount
+	}
+	if !complete || currentProof(ctx, req, cleanIdx) != proof {
+		return
+	}
+	var owedReads []string
+	if len(prePublishErrors) > 0 {
+		owedReads = make([]string, 0, len(prePublishErrors))
+		for _, pe := range prePublishErrors {
+			owedReads = append(owedReads, pe.Path)
+		}
+	}
+	store.recordCoverage(coverageSnapshot{
+		proof: proof, parserVersion: parserVersion, revision: revision, verifiedSeq: settleSeq,
+		verifiedScope: req.Scope.Mask(),
+		owedReads:     owedReads,
+	})
 }
 
 func (m *Manager) reconcileStore(
