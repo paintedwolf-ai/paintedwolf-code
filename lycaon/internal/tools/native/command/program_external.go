@@ -63,13 +63,13 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	}
 	policyTargets := []agentpolicy.Target{{RootID: rootID, Path: cwd, Mutation: true}}
 	if err := tctx.CheckPolicyTargets(ctx, policyTargets); err != nil {
-		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged)), err
+		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged))
 	}
 	if err := tools.ValidateWorkerBranch(ctx, tctx); err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.CommandOperandInvalid)), err
+		return externalLaunchFailure(err, refusedResult(policycode.CommandOperandInvalid))
 	}
 	commandLine := (lycexec.Stage{Name: argv[0], Args: argv[1:]}).CommandLine()
 	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, nil, commandLine, "command", true)
@@ -77,7 +77,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied)), err
+		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied))
 	}
 	defer bound.close(context.WithoutCancel(ctx))
 	boundary := confine.BoundaryOf(bound.confinement)
@@ -105,13 +105,13 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		opts.Stdin = &lycexec.StdinSpec{Reader: streams.Input}
 	}
 	if err := tctx.CheckPolicyTargets(ctx, policyTargets); err != nil {
-		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged)), err
+		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged))
 	}
 	if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied)), err
+		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied))
 	}
 	launchArgv, cleanupArgv, refused, err := l.launchArgv(ctx, tctx, fields)
 	if err != nil {
@@ -122,7 +122,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.ToolOwnerFailed)), err
+		return externalLaunchFailure(err, refusedResult(policycode.ToolOwnerFailed))
 	}
 	release, err := l.window.enter(ctx, tctx, boundary)
 	if err != nil {
@@ -210,13 +210,13 @@ func (l ExternalStages) startFailure(ctx context.Context, err error, program str
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(ctx.Err(), err)
 	}
 	if reject := projectpaths.StartFolderReject(ctx, err, l.Cwd.DisplayPath); reject != nil {
-		return externalLaunchFailure(reject, refusedResult(policycode.CwdOutOfScope)), reject
+		return externalLaunchFailure(reject, refusedResult(policycode.CwdOutOfScope))
 	}
 	if errors.Is(err, exec.ErrNotFound) || confine.IsCommandNotFound(err) {
 		_, _ = fmt.Fprintf(stderr, "bash: %s: command not found\n", program)
 		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
-	return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}), err
+	return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone})
 }
 
 // Installed reports whether the confined launch would find name: the same
@@ -268,7 +268,8 @@ func (l ExternalStages) launchArgv(ctx context.Context, tctx tools.ToolContext, 
 	argv, removeVersions, err := sourcerelations.StageExternalVersionArgs(ctx, l.Boundary, tctx, argv)
 	if err != nil {
 		closeFIFOs()
-		return nil, nil, externalLaunchFailure(err, refusedResult(policycode.CommandRecordsNotAvailable)), err
+		result, cause := externalLaunchFailure(err, refusedResult(policycode.CommandRecordsNotAvailable))
+		return nil, nil, result, cause
 	}
 	return argv, func() { removeVersions(); closeFIFOs() }, toolcontract.ProducerResult{}, nil
 }
@@ -344,15 +345,15 @@ func nonNilWriter(w io.Writer) io.Writer {
 	return w
 }
 
-func externalLaunchFailure(err error, fallback toolcontract.ProducerResult) toolcontract.ProducerResult {
+func externalLaunchFailure(err error, fallback toolcontract.ProducerResult) (toolcontract.ProducerResult, error) {
 	var socketErr *confine.SocketResolveError
 	if errors.As(err, &socketErr) {
-		return refusedResult(capabilityrequest.SocketResolveReject(socketErr).Code)
+		err = capabilityrequest.SocketResolveReject(socketErr)
 	}
 	if rejection := toolrejection.AsToolReject(err); rejection != nil {
-		return refusedResult(rejection.Code)
+		return refusedResult(rejection.Code), err
 	}
-	return fallback
+	return fallback, err
 }
 
 func refusedResult(code policycode.Code) toolcontract.ProducerResult {
