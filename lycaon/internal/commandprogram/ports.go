@@ -415,6 +415,9 @@ type StartedJob struct {
 	ID string
 	// Handle is the session registry handle receipts, command_output and Den address.
 	Handle string
+	// Accepted reports that supervision accepted the job, even if the caller's
+	// context was canceled right after.
+	Accepted bool
 }
 
 // Dispatch reaches operation owners and confined launch from one directory

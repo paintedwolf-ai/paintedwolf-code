@@ -83,7 +83,7 @@ type procSubstEntry struct {
 	pipe         *BytePipe
 	run          *childRun
 	frame        *frame
-	cancel       context.CancelFunc
+	cancel       context.CancelCauseFunc
 	done         chan struct{}
 	err          error
 	completionMu sync.Mutex
@@ -129,7 +129,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		return nil, err
 	}
 	run.producer = false
-	subCtx, cancel := context.WithCancel(ctx)
+	subCtx, cancel := context.WithCancelCause(ctx)
 	budget, err := NewByteBudget("stream_bytes", e.limits["stream_bytes"])
 	activity, _ := f.wait.Fork()
 	var pipe *BytePipe
@@ -137,7 +137,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		pipe, err = NewBytePipe(subCtx, budget, nil)
 	}
 	if err != nil {
-		cancel()
+		cancel(nil)
 		activity.finish()
 		run.close(ctx)
 		return nil, err
@@ -148,11 +148,11 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 	}
 	g, release, err := f.isolate(subCtx, latch)
 	if err != nil {
-		cancel()
+		cancel(nil)
 		activity.finish()
 		_ = pipe.CloseConsumer()
 		run.close(ctx)
-		return nil, f.expansionRefusal(part.SyntaxLocation, err)
+		return nil, f.expansionRefusal(subCtx, part.SyntaxLocation, err)
 	}
 	g.wait = activity
 	g.io.wait = activity
@@ -191,7 +191,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		defer g.wait.finish()
 		defer entry.complete()
 		defer release()
-		defer cancel()
+		defer cancel(nil)
 		_, runErr := g.statements(subCtx, part.Statements)
 		if op == "<(" && errors.Is(runErr, ErrConsumerClosed) && pipe.Completion().Termination == StreamConsumerClosed {
 			runErr = nil
@@ -230,20 +230,20 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 	if len(entries) == 0 {
 		return nil
 	}
-	_, stopped := f.state.latch.Stop()
+	stop, stopped := f.state.latch.Stop()
 	var incomplete error
 	if stmtErr != nil || stopped {
 		incomplete = errStageIncomplete
 	}
+	cancelCause := procSubstCancelCause(ctx, stop, stopped)
 	for _, entry := range entries {
 		if entry.part.Operator == ">(" {
 			_ = entry.pipe.CloseProducer(incomplete)
 		} else {
-			entry.frame.state.latch.Abandon()
 			_ = entry.pipe.CloseConsumer()
 		}
 		if stmtErr != nil || stopped {
-			entry.cancel()
+			entry.cancel(cancelCause)
 		}
 	}
 	var firstErr error
@@ -258,6 +258,19 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 		}
 	}
 	return firstErr
+}
+
+func procSubstCancelCause(ctx context.Context, stop HostStop, stopped bool) error {
+	if stopped {
+		if stop.Kind == StopInterrupted && stop.Cause == InterruptConsumerClosed {
+			return ErrConsumerClosed
+		}
+		return &AdmissionStoppedError{Stop: stop}
+	}
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	return ErrConsumerClosed
 }
 
 func (entry *procSubstEntry) settle(ctx context.Context, f *frame) error {
@@ -281,6 +294,9 @@ func (entry *procSubstEntry) settle(ctx context.Context, f *frame) error {
 	if stop, ok := f.state.latch.Stop(); ok {
 		if err != nil {
 			return err
+		}
+		if f.state.latch.Contained() {
+			return ErrConsumerClosed
 		}
 		return &AdmissionStoppedError{Stop: stop}
 	}
@@ -327,7 +343,7 @@ func (e *evaluation) releaseProcSubstFD(fd int) {
 
 func runArithmeticCommand(ctx context.Context, f *frame, s commandsurface.Statement, c commandsurface.ArithmeticCommand) error {
 	var value int64
-	prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
+	prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 		var evalErr error
 		value, evalErr = g.e.expander.EvaluateArithmeticCommand(ctx, g.scope(), c)
 		return evalErr
@@ -444,7 +460,11 @@ func (entry *procSubstEntry) wait(ctx context.Context, activity *ExecutionWait) 
 	unblock, err := activity.Block(ctx, WaitState{})
 	if err != nil {
 		entry.completionMu.Unlock()
-		entry.cancel()
+		cancelErr := err
+		if cause := context.Cause(ctx); cause != nil && errors.Is(err, ctx.Err()) {
+			cancelErr = cause
+		}
+		entry.cancel(cancelErr)
 		<-entry.done
 		return err
 	}

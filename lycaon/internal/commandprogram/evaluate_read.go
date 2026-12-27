@@ -88,7 +88,7 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		}
 		if toolcontract.SecretReferenceTokenPattern.MatchString(string(record.text)) {
 			opaqueErr := opaqueSecretError(s.Span, "", "read")
-			return ownerResult(opaqueErr), f.expansionRefusal(s.SyntaxLocation, opaqueErr)
+			return ownerResult(opaqueErr), f.expansionRefusal(ctx, s.SyntaxLocation, opaqueErr)
 		}
 		ifs, set := f.scope().Variable("IFS")
 		if !set {
@@ -97,7 +97,7 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		values := splitReadFields(record.text, record.escaped, len(names), !hasTargets && raw, ifs)
 		for i, name := range names {
 			if err := f.state.vars.Assign(ctx, name, values[i]); err != nil {
-				return ownerResult(err), f.expansionRefusal(s.SyntaxLocation, err)
+				return ownerResult(err), f.expansionRefusal(ctx, s.SyntaxLocation, err)
 			}
 		}
 		status := 0

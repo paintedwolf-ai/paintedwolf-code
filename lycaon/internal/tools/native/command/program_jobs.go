@@ -233,18 +233,14 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 			if stopCtx.Err() != nil {
 				cancel(context.Cause(stopCtx))
 			}
-			if ctx.Err() != nil {
-				status := j.signalStatus(handle)
-				result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}
-				j.record(handle, result, ctx.Err())
-				interrupted := bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: api.CommandActivityStateInterrupted}
-				interrupted.ProgramStop.Unstarted = rest.unstarted()
-				return interrupted, ctx.Err()
-			}
+			stoppedBefore := ctx.Err() != nil
 			result, err := run(ctx, handle, commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr})
-			if ctx.Err() != nil && (result.Terminal == "" || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			if ctx.Err() != nil && (stoppedBefore || result.Terminal == "" || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 				status := j.signalStatus(handle)
 				result = toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: reportedEffectCertainty(result.EffectCertainty)}
+				if err == nil {
+					err = ctx.Err()
+				}
 			}
 			j.record(handle, result, err)
 			settled := bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: jobActivityState(result, err)}
@@ -256,7 +252,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 		j.mu.Unlock()
 		release()
 		close(ready)
-		return commandprogram.StartedJob{}, err
+		return commandprogram.StartedJob{}, commandStartError(err)
 	}
 	if j.numbers == nil {
 		j.numbers = map[string]int{}
@@ -292,9 +288,9 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 	case <-tracker.ready:
 	case <-done:
 	case <-ctx.Done():
-		return commandprogram.StartedJob{}, ctx.Err()
+		return commandprogram.StartedJob{Handle: handle, Accepted: true}, ctx.Err()
 	}
-	return commandprogram.StartedJob{ID: strconv.Itoa(j.publicID(handle)), Handle: handle}, nil
+	return commandprogram.StartedJob{ID: strconv.Itoa(j.publicID(handle)), Handle: handle, Accepted: true}, nil
 }
 
 // publicID exposes the real process PID when one started. Native jobs use a

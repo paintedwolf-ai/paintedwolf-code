@@ -3,12 +3,15 @@ package command
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -37,12 +40,17 @@ func TestHoldWinsAdmissionHandshake(t *testing.T) {
 		}
 		jobs.mu.Unlock()
 
+		var bodyCalled atomic.Int32
 		var bodyStarted atomic.Bool
 		root := toolcontract.OperationInvocation{SessionID: "sess-1", Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-handshake-1", ExecutionID: "root"}}
 		runDone := make(chan error, 1)
 		go func() {
 			_, runErr := supervisor.RunProgram(admitted, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
 				_, startErr := supervisor.StartJob(runCtx, root, "held-job", nil, func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+					bodyCalled.Add(1)
+					if jobCtx.Err() != nil {
+						return toolcontract.ProducerResult{Terminal: toolcontract.ProducerInterrupted}, jobCtx.Err()
+					}
 					bodyStarted.Store(true)
 					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted}, nil
 				})
@@ -62,6 +70,9 @@ func TestHoldWinsAdmissionHandshake(t *testing.T) {
 		}
 		if c.TerminationReason != bgprocess.TerminationStoppedByUser {
 			t.Fatalf("job termination reason = %q, want stopped_by_user", c.TerminationReason)
+		}
+		if bodyCalled.Load() != 1 {
+			t.Fatalf("job body called %d times, want 1", bodyCalled.Load())
 		}
 		if bodyStarted.Load() {
 			t.Fatal("job body started new work despite pending stop")
@@ -358,5 +369,217 @@ func TestProgramExplicitStopOverlappingSessionTeardown(t *testing.T) {
 	}
 	if !registry.HasRunning("sess-sibling") {
 		t.Fatal("sibling session job was unexpectedly stopped by sess-overlap teardown")
+	}
+}
+
+type bgStopTestDispatch struct {
+	mu       sync.Mutex
+	forked   int
+	released int
+	ranSleep atomic.Int32
+}
+
+func (d *bgStopTestDispatch) Invoke(_ context.Context, req commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	if len(req.Argv) > 0 && req.Argv[0].Value == "sleep" {
+		d.ranSleep.Add(1)
+	}
+	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
+}
+
+func (d *bgStopTestDispatch) Launch(_ context.Context, req commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	if len(req.Argv) > 0 && req.Argv[0].Value == "sleep" {
+		d.ranSleep.Add(1)
+	}
+	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
+}
+
+func (d *bgStopTestDispatch) Fork(context.Context) (commandprogram.Dispatch, func(), error) {
+	d.mu.Lock()
+	d.forked++
+	d.mu.Unlock()
+	var once sync.Once
+	return d, func() {
+		once.Do(func() {
+			d.mu.Lock()
+			d.released++
+			d.mu.Unlock()
+		})
+	}, nil
+}
+
+func (*bgStopTestDispatch) InvokeEvaluator(ctx context.Context, _ commandprogram.OperationRequest, streams commandprogram.Streams, fn func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
+	return fn(ctx, streams)
+}
+
+type bgStopTestStaged struct {
+	file       *os.File
+	stagedPath string
+	targetPath string
+}
+
+func (s *bgStopTestStaged) Write(p []byte) (int, error) { return s.file.Write(p) }
+
+func (s *bgStopTestStaged) Publish(context.Context) (commandprogram.OutputPublished, error) {
+	if err := s.file.Close(); err != nil {
+		return commandprogram.OutputPublished{}, err
+	}
+	return commandprogram.OutputPublished{}, os.Rename(s.stagedPath, s.targetPath)
+}
+
+func (s *bgStopTestStaged) Abandon(context.Context) error {
+	_ = s.file.Close()
+	err := os.Remove(s.stagedPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+type bgStopTestPublication struct {
+	dir        string
+	stagedPath string
+}
+
+func (p *bgStopTestPublication) Open(_ context.Context, dest commandprogram.OutputDestination) (commandprogram.StagedOutput, error) {
+	f, err := os.Create(p.stagedPath)
+	if err != nil {
+		return nil, err
+	}
+	return &bgStopTestStaged{
+		file:       f,
+		stagedPath: p.stagedPath,
+		targetPath: filepath.Join(p.dir, dest.Target.Value),
+	}, nil
+}
+
+type bgStopTestWaits struct {
+	open atomic.Int32
+}
+
+func (w *bgStopTestWaits) Block(context.Context, commandprogram.WaitState) (func(), error) {
+	w.open.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { w.open.Add(-1) }) }, nil
+}
+
+type bgStopTestFiles struct{}
+
+func (bgStopTestFiles) ReservedFolder(string) bool { return false }
+func (bgStopTestFiles) ListDir(context.Context, string, int) ([]commandsurface.GlobEntry, error) {
+	return nil, nil
+}
+func (bgStopTestFiles) Entry(context.Context, string) (commandsurface.GlobEntry, bool, error) {
+	return commandsurface.GlobEntry{}, false, nil
+}
+func (bgStopTestFiles) Admit(context.Context, string) (bool, error) { return true, nil }
+
+func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) {
+	const source = "{ sleep 1 & } > file"
+	dir := t.TempDir()
+	targetPath := filepath.Join(dir, "file")
+	stagedPath := filepath.Join(dir, "file.staged")
+	testutil.FailErr(t, "seed target file", os.WriteFile(targetPath, []byte("original\n"), 0o600))
+
+	completed := make(chan bgprocess.Completion, 2)
+	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+		Complete: func(_ context.Context, c bgprocess.Completion) { completed <- c },
+	})
+	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+	supervisor := &ProgramSupervisor{Background: registry}
+	jobs := supervisor.Jobs("sess-bg-stop", "proj-1")
+	admitted, err := jobs.BeginProgram(t.Context(), ProgramJobOrigin{Tool: "command", ToolCallID: "call-bg-stop", RootSessionID: "sess-bg-stop"})
+	testutil.FailErr(t, "begin program", err)
+
+	paused := make(chan string, 1)
+	release := make(chan struct{})
+	jobs.mu.Lock()
+	jobs.beforeSetStop = func(handle string) {
+		paused <- handle
+		<-release
+	}
+	jobs.mu.Unlock()
+
+	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1 << 20, State: 1 << 20})
+	testutil.FailErr(t, "new program memory", err)
+	parsed, err := commandsurface.ParseAdmitted(t.Context(), memory, []byte(source), commandsurface.ParseOptions{SourceName: "submitted"})
+	testutil.FailErr(t, "parse program", err)
+	t.Cleanup(func() { _ = parsed.Close() })
+	lease, err := parsed.SnapshotWithMemory(t.Context(), memory)
+	testutil.FailErr(t, "snapshot program", err)
+	t.Cleanup(func() { _ = lease.Close() })
+
+	dispatch := &bgStopTestDispatch{}
+	pub := &bgStopTestPublication{dir: dir, stagedPath: stagedPath}
+	waits := &bgStopTestWaits{}
+	root := toolcontract.OperationInvocation{
+		Kind:          toolcontract.ProgramChildInvocation,
+		Identity:      toolcontract.ExecutionIdentity{ProgramID: "prog-bg-stop-before-ready", NodeID: "program", ExecutionID: "root"},
+		ActorID:       "person-1",
+		SessionID:     "sess-bg-stop",
+		Scope:         toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: "proj-1", RootID: "root-1", BranchID: "trunk", Directory: dir},
+		SourceUnitID:  "submitted",
+		Span:          toolcontract.SourceSpan{Line: 1, Column: 1},
+		CatalogDigest: lease.Plan.CatalogDigest,
+	}
+	ports := commandprogram.EvaluationPorts{
+		Invocation:  root,
+		Dispatch:    dispatch,
+		Binder:      commandprogram.CatalogBinder{},
+		Files:       bgStopTestFiles{},
+		Publication: pub,
+		Supervision: runSupervision{ProgramSupervisor: supervisor, run: &programRun{source: source}},
+		Waits:       waits,
+		Memory:      memory,
+	}
+
+	evalDone := make(chan error, 1)
+	go func() {
+		_, runErr := supervisor.RunProgram(admitted, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
+			_, evalErr := commandprogram.Evaluate(runCtx, lease.Plan, ports)
+			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted}, evalErr
+		})
+		evalDone <- runErr
+	}()
+
+	var handle string
+	select {
+	case handle = <-paused:
+	case runErr := <-evalDone:
+		t.Fatalf("Evaluate ended before beforeSetStop fired: err=%v", runErr)
+	case <-t.Context().Done():
+		t.Fatalf("timed out waiting for beforeSetStop: %v", t.Context().Err())
+	}
+	supervisor.StopProgram(root.Identity.ProgramID, bgprocess.TerminationStoppedByUser)
+	close(release)
+
+	<-evalDone
+	c := testutil.Receive(t, "job completion", completed)
+	if c.Handle != handle {
+		t.Fatalf("completed handle = %q, want %q", c.Handle, handle)
+	}
+	if dispatch.ranSleep.Load() != 0 {
+		t.Fatalf("sleep ran %d times despite stop before ready", dispatch.ranSleep.Load())
+	}
+	if _, statErr := os.Stat(stagedPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("staged redirect file still exists after stopped background job: err=%v", statErr)
+	}
+	gotTarget, err := os.ReadFile(targetPath)
+	testutil.FailErr(t, "read target file", err)
+	if string(gotTarget) != "original\n" {
+		t.Fatalf("target file = %q, want %q", string(gotTarget), "original\n")
+	}
+	if openWaits := waits.open.Load(); openWaits != 0 {
+		t.Fatalf("open waits = %d, want 0", openWaits)
+	}
+	dispatch.mu.Lock()
+	forked, released := dispatch.forked, dispatch.released
+	dispatch.mu.Unlock()
+	if forked != released {
+		t.Fatalf("isolated frame leak: forked=%d released=%d", forked, released)
+	}
+	snap, err := registry.Output.ReadRawOutput("sess-bg-stop", handle, 0)
+	testutil.FailErr(t, "read stopped job output", err)
+	if snap.Unstarted.Count == 0 || snap.Unstarted.First != "sleep 1" {
+		t.Fatalf("unstarted statements = %+v, want First=%q Count>=1", snap.Unstarted, "sleep 1")
 	}
 }

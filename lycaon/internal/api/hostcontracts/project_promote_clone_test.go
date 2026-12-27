@@ -562,3 +562,78 @@ func TestRepeatedSaveFinishesPendingCancelWithConflict(t *testing.T) {
 		t.Fatalf("installed idea.txt = %q err=%v", got, readErr)
 	}
 }
+
+func TestPromoteAttachAndRetryRefuseTrailingSpaceFolderAndSymlink(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+
+	parent := t.TempDir()
+	plain := filepath.Join(parent, "work")
+	spaced := filepath.Join(parent, "work ")
+	symlinkToSpaced := filepath.Join(parent, "link-work")
+	testutil.FailErr(t, "mkdir plain", os.MkdirAll(plain, 0o700))
+	testutil.FailErr(t, "mkdir spaced", os.MkdirAll(spaced, 0o700))
+	testutil.FailErr(t, "symlink spaced", os.Symlink(spaced, symlinkToSpaced))
+
+	wantPlain, err := filepath.EvalSymlinks(plain)
+	testutil.FailErr(t, "eval plain", err)
+
+	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft project", err)
+	testutil.FailErr(t, "seed draft file", os.WriteFile(filepath.Join(p.Roots[0].Path, "notes.md"), []byte("exact folder"), 0o644))
+
+	// Saving to work  or to a symlink resolving to work  is refused and leaves work untouched.
+	for _, target := range []string{spaced, symlinkToSpaced} {
+		if code := requestPromotion(t.Context(), srv, p.ID, target); code != http.StatusBadRequest {
+			t.Fatalf("save to %q status = %d, want 400 Bad Request", target, code)
+		}
+		if _, statErr := os.Stat(filepath.Join(wantPlain, "notes.md")); !os.IsNotExist(statErr) {
+			t.Fatalf("sibling folder %q unexpectedly received notes.md after refused save to %q", wantPlain, target)
+		}
+		got := readProject(t, srv, p.ID)
+		if !got.IsDraft || got.Promotion != nil {
+			t.Fatalf("project after refused save to %q = draft:%t promo:%#v, want untouched draft", target, got.IsDraft, got.Promotion)
+		}
+	}
+
+	// Queue a save to work, then retry with work  and with the symlink: both are refused and leave work untouched.
+	engine := project.NewPromotionEngine(reg, nil)
+	promo, err := engine.Create(t.Context(), p.ID, plain, false)
+	testutil.FailErr(t, "queue promotion to plain folder", err)
+	if promo.DestinationPath != wantPlain {
+		t.Fatalf("queued destination = %q, want %q", promo.DestinationPath, wantPlain)
+	}
+	for _, target := range []string{spaced, symlinkToSpaced} {
+		if code := requestPromotion(t.Context(), srv, p.ID, target); code != http.StatusBadRequest && code != http.StatusConflict {
+			t.Fatalf("retry with %q status = %d, want 400 Bad Request or 409 Conflict", target, code)
+		}
+		if _, statErr := os.Stat(filepath.Join(wantPlain, "notes.md")); !os.IsNotExist(statErr) {
+			t.Fatalf("sibling folder %q unexpectedly changed on refused retry with %q", wantPlain, target)
+		}
+	}
+
+	// Completing the save to work succeeds, and attaching work  or the symlink is refused.
+	if code := requestPromotion(t.Context(), srv, p.ID, plain); code != http.StatusCreated {
+		t.Fatalf("retry with plain folder status = %d, want 201 Created", code)
+	}
+	saved := readProject(t, srv, p.ID)
+	if saved.IsDraft || len(saved.Roots) != 1 || saved.Roots[0].Path != wantPlain {
+		t.Fatalf("saved project = draft:%t roots:%+v, want saved into %q", saved.IsDraft, saved.Roots, wantPlain)
+	}
+	for _, target := range []string{spaced, symlinkToSpaced} {
+		body, err := json.Marshal(map[string]any{"path": target})
+		testutil.FailErr(t, "marshal attach root", err)
+		attachReq := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/roots", strings.NewReader(string(body)))
+		attachReq.Header.Set("Content-Type", "application/json")
+		attachW := httptest.NewRecorder()
+		srv.ServeHTTP(attachW, attachReq)
+		if attachW.Code != http.StatusBadRequest {
+			t.Fatalf("attach %q status = %d body = %s, want 400 Bad Request", target, attachW.Code, attachW.Body.String())
+		}
+	}
+	afterAttach := readProject(t, srv, p.ID)
+	if len(afterAttach.Roots) != 1 || afterAttach.Roots[0].Path != wantPlain {
+		t.Fatalf("roots after refused attaches = %+v, want only %q", afterAttach.Roots, wantPlain)
+	}
+}
