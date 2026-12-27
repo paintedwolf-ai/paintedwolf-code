@@ -1,0 +1,149 @@
+package projectsource
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/desktoptrash"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func seedRecoverySlot(t *testing.T, s *SourceMutationService, p *Project, id string, status SourceMutationStatus, receipt bool) string {
+	t.Helper()
+	root := p.Roots[0].Path
+	original := filepath.Join(root, id)
+	testutil.FailErr(t, "seed original", os.WriteFile(original, []byte(id), 0600))
+	plan, err := s.prepareAgentRemoval(t.Context(), id, agentRemoval(t, p, id, ""))
+	testutil.FailErr(t, "prepare retained deletion", err)
+	if plan.NativeTrash == nil {
+		t.Fatal("missing recovery plan")
+	}
+	testutil.FailErr(t, "prepare recovery area", prepareRecoveryArea(root))
+	slot := filepath.Join(settingsoverlay.RecoveryDir(root), recoverySlotName(id))
+	plan.DeleteIdentity, err = fspath.EntryIdentity(original)
+	testutil.FailErr(t, "identify selected file", err)
+	plan.EffectStarted, plan.DeleteStarted = true, true
+	testutil.FailErr(t, "publish held entry", os.Rename(original, slot))
+	if receipt {
+		plan.NativeTrash.Receipt = desktoptrash.NewReceipt(slot, plan.DeleteIdentity)
+	}
+	at := time.Now().UTC().Add(-2 * db.DefaultOperationJournalRetention)
+	testutil.FailErr(t, "store recovery record", s.Journal.insert(t.Context(), &sourceMutationRow{ID: id, ProjectID: p.ID, Kind: "delete", Status: status, Plan: *plan, CreatedAt: at, UpdatedAt: at}))
+	return slot
+}
+
+func TestRecoverySlotsNeedCommittedProof(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		t.Run(fmt.Sprintf("memory=%t", memory), func(t *testing.T) {
+			s, p, _, _ := sourceMutationFixture(t)
+			if memory {
+				s = NewSourceMutationService(nil, nil)
+			}
+			kept := map[string]string{}
+			for _, status := range []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied, SourceMutationFailed, SourceMutationDiverged, SourceMutationCommitted} {
+				for _, receipt := range []bool{false, true} {
+					if status == SourceMutationCommitted && receipt {
+						continue
+					}
+					id := fmt.Sprintf("%s-%t", status, receipt)
+					kept[id] = seedRecoverySlot(t, s, p, id, status, receipt)
+				}
+			}
+			slot := seedRecoverySlot(t, s, p, "different", SourceMutationCommitted, true)
+			testutil.FailErr(t, "set aside original", os.Rename(slot, slot+".saved"))
+			testutil.FailErr(t, "replace slot", os.WriteFile(slot, []byte("different"), 0600))
+			kept["different"] = slot
+			cleared := seedRecoverySlot(t, s, p, "retired", SourceMutationCommitted, true)
+			for range 2 {
+				if memory {
+					testutil.FailErr(t, "clear memory", reclaimMemoryRecovery(t.Context(), s))
+				} else {
+					testutil.FailErr(t, "clear store", reclaimMovedAsideRecovery(t.Context(), s))
+				}
+			}
+			if _, err := os.Lstat(cleared); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("retired slot survived: %v", err)
+			}
+			for id, path := range kept {
+				got, err := os.ReadFile(path)
+				if err != nil || string(got) != id {
+					t.Errorf("lost %s: %q, %v", id, got, err)
+				}
+				row, found, err := s.Journal.load(t.Context(), id)
+				if err != nil || !found || row.Plan.NativeTrash.Reclaimed {
+					t.Errorf("lost or cleared record for %s: %v", id, err)
+				}
+			}
+			if memory {
+				return
+			}
+			cfg := db.DefaultRetention()
+			cfg.Enabled = true
+			_, err := db.RunMaintenancePass(t.Context(), s.History.db, cfg, true)
+			testutil.FailErr(t, "run journal retention", err)
+			for id := range kept {
+				if _, found, err := s.Journal.load(t.Context(), id); err != nil || !found {
+					t.Errorf("retention lost %s: %v", id, err)
+				}
+			}
+			if _, found, err := s.Journal.load(t.Context(), "retired"); err != nil || found {
+				t.Errorf("cleared record still present: %v", err)
+			}
+		})
+	}
+}
+
+func TestRecoverySlotsRemainIndependentAcrossStores(t *testing.T) {
+	a, p, root, _ := sourceMutationFixture(t)
+	b, q, _, _ := sourceMutationFixture(t)
+	q.Roots[0].Path = root
+	first := seedRecoverySlot(t, a, p, "first", SourceMutationCommitted, true)
+	second := seedRecoverySlot(t, b, q, "second", SourceMutationCommitted, true)
+	testutil.FailErr(t, "clear first store", reclaimMovedAsideRecovery(t.Context(), a))
+	if _, err := os.Stat(first); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("first not cleared: %v", err)
+	}
+	if _, err := os.Stat(second); err != nil {
+		t.Fatalf("first store removed second's entry: %v", err)
+	}
+	later := seedRecoverySlot(t, a, p, "later", SourceMutationCommitted, true)
+	testutil.FailErr(t, "clear second store", reclaimMovedAsideRecovery(t.Context(), b))
+	if _, err := os.Stat(second); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("second not cleared: %v", err)
+	}
+	if _, err := os.Stat(later); err != nil {
+		t.Fatalf("second store removed first's entry: %v", err)
+	}
+}
+
+func TestRecoverySlotsReportBrokenPlanAndClearProvenEntry(t *testing.T) {
+	s, p, _, _ := sourceMutationFixture(t)
+	damaged := seedRecoverySlot(t, s, p, "damaged", SourceMutationCommitted, true)
+	good := seedRecoverySlot(t, s, p, "good", SourceMutationCommitted, true)
+	_, err := s.History.db.ExecContext(t.Context(), `UPDATE source_mutations SET plan_json=json_set(plan_json,'$.native_trash.receipt.path',123) WHERE id='damaged'`)
+	testutil.FailErr(t, "damage one plan", err)
+	if err := reclaimMovedAsideRecovery(t.Context(), s); err == nil {
+		t.Error("missing damaged plan error")
+	}
+	if _, err := os.Stat(damaged); err != nil {
+		t.Errorf("lost damaged plan slot: %v", err)
+	}
+	if _, err := os.Stat(good); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("proven slot not cleared: %v", err)
+	}
+}
+
+func TestRecoverySlotsReconstructInterruptedMoveForUndo(t *testing.T) {
+	s, p, root, _ := sourceMutationFixture(t)
+	seedRecoverySlot(t, s, p, "interrupted", SourceMutationPrepared, false)
+	testutil.FailErr(t, "recover after rename", s.Recover(t.Context()))
+	undoHistoryHead(t, s, p, "interrupted")
+	assertSourceHistoryFile(t, root, "interrupted", "interrupted")
+}
