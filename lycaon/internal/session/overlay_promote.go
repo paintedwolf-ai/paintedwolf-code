@@ -39,8 +39,11 @@ type taskPublication struct {
 }
 
 func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (taskPublication, error) {
-	if task == nil || task.WorkspaceRoot == "" || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
+	if task == nil || task.WorkspaceRoot == "" {
 		return taskPublication{}, nil
+	}
+	if task.WorkspaceOverlayPath != "" {
+		return taskPublication{id: workspace.SealedCheckpointID(task.WorkspaceOverlayPath)}, nil
 	}
 	roundCheckpointsMu.RLock()
 	read := roundCheckpoints
@@ -109,10 +112,13 @@ func openTaskPublication(ctx context.Context, task *api.WorkerTask, checkpointID
 			return nil, checkpoint.Manifest{}, selected.start, false, nil
 		}
 		checkpointID = selected.id
-	} else if selected.id == "" {
+	} else if selected.id == "" || task.WorkspaceOverlayPath != "" && checkpointID != selected.id {
 		return nil, checkpoint.Manifest{}, "", false, checkpoint.ErrStalePreviewCheckpointChanged
 	}
 	store, manifest, err := selected.meta.OpenPublication(task.WorkspaceStateRoot, checkpointID)
+	if err == nil && task.WorkspaceOverlayPath != "" && (manifest.TaskID != task.ID || manifest.ProjectID != task.ProjectID) {
+		err = checkpoint.ErrInvalidManifest
+	}
 	if checkpointID == selected.id {
 		err = observeResult(task, err)
 	}
@@ -145,6 +151,23 @@ func inspectWorkerResult(ctx context.Context, task *api.WorkerTask, roots []proj
 	}
 	if task == nil || task.WorkspaceRoot == "" {
 		return workspace.BranchChanges{}, nil, errors.New("worker overlay unavailable")
+	}
+	if task.WorkspaceOverlayPath != "" && checkpointID == "" {
+		changes, err := capturedResultPaths(ctx, task)
+		if err != nil {
+			return workspace.BranchChanges{}, nil, err
+		}
+		if len(roots) == 0 {
+			roots, err = workspace.LoadBranchRoots(task.WorkspaceRoot)
+			if err != nil {
+				return workspace.BranchChanges{}, nil, err
+			}
+		}
+		var paths []string
+		for _, change := range changes {
+			paths = append(paths, projectroot.BaselineDisplayPath(roots, change.RootID, change.ScopeRel))
+		}
+		return workspace.BranchChanges{Roots: roots, Paths: FilterOverlayPromoteCandidatePathsForRoots(roots, paths)}, nil, nil
 	}
 	evidence := workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Baseline: task.WorkspaceBaselinePath, Roots: roots}
 	_, manifest, start, published, err := openTaskPublication(ctx, task, checkpointID)

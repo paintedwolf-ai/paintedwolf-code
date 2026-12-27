@@ -25,6 +25,11 @@ type SealedOverlay struct {
 	ParentCheckpointID string
 }
 
+// SealedCheckpointID names the publication of an immutable overlay.
+func SealedCheckpointID(overlayPath string) string {
+	return "sealed-" + filepath.Base(overlayPath)
+}
+
 // CheckpointCoordinator returns the recovery coordinator this Manager's checkpoints live under.
 func (m *Manager) CheckpointCoordinator() (*recovery.Coordinator, error) {
 	services, err := m.layered()
@@ -43,8 +48,11 @@ func (m *Manager) PublishSealedOverlayCheckpoint(ctx context.Context, sealed Sea
 		return "", err
 	}
 	store := services.recovery.CheckpointStore()
-	checkpointID := "sealed-" + filepath.Base(sealed.OverlayPath)
-	if _, err := store.LoadManifest(checkpointID); err == nil {
+	checkpointID := SealedCheckpointID(sealed.OverlayPath)
+	if existing, err := store.LoadManifest(checkpointID); err == nil {
+		if existing.TaskID != sealed.JobID || existing.ProjectID != sealed.ProjectID {
+			return "", checkpoint.ErrInvalidManifest
+		}
 		return checkpointID, nil
 	} else if !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
 		return "", err
