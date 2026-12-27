@@ -4,7 +4,10 @@ package worker
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -449,5 +453,130 @@ func TestBaselineLandingPreservesProjectMetadata(t *testing.T) {
 	n, err := unix.Lgetxattr(path, "user.person", buf)
 	if err != nil || string(buf[:n]) != "person" {
 		t.Fatalf("attribute: %d, %v", n, err)
+	}
+}
+
+type landingHistory struct {
+	*sourceledger.Store
+	records              []sourceledger.RecordInput
+	orderErr, versionErr error
+}
+
+func (h *landingHistory) Prepare(ctx context.Context, records []sourceledger.RecordInput) (sourceledger.PreparedRecording, error) {
+	h.records = append(h.records, records...)
+	return h.Store.Prepare(ctx, records)
+}
+func (h *landingHistory) JobPathFirstWriteOrder(context.Context, string, string) ([]string, error) {
+	return nil, h.orderErr
+}
+func (h *landingHistory) JobVersionForPath(context.Context, string, string, string, string) (string, string, error) {
+	return "", "", h.versionErr
+}
+
+func TestLandingHistory(t *testing.T) {
+	for _, folder := range []string{"baseline", "mounted"} {
+		for _, scenario := range []string{"missing", "order", "version", "wrapped", "joined", "large", "new link", "outside link", "to link", "from link"} {
+			t.Run(folder+"/"+scenario, func(t *testing.T) {
+				source, err := filepath.EvalSymlinks(t.TempDir())
+				testutil.FailErr(t, "resolve project", err)
+				name := "value"
+				path := filepath.Join(source, name)
+				target := "main.go"
+				if scenario == "outside link" {
+					target = filepath.Join(t.TempDir(), "outside")
+					testutil.FailErr(t, "write unrelated file", os.WriteFile(target, []byte("unrelated"), 0600))
+				}
+				if scenario == "from link" {
+					testutil.FailErr(t, "seed link", os.Symlink(target, path))
+				}
+				if scenario == "to link" {
+					testutil.FailErr(t, "seed ordinary file", os.WriteFile(path, []byte("original"), 0644))
+				}
+				f := layeredWorkerAt(t, fixtureMountedSelector(), source, workspace.Filesystem{})
+				if folder == "baseline" {
+					f.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{f.manager})
+				}
+				task := f.claim(t)
+				w := workerFolder{t: t, root: task.WorkspaceRoot}
+				if folder == "mounted" {
+					w.view = requireMountedView(t, f.selector, w.root)
+				}
+				link := scenario == "outside link" || scenario == "new link" || scenario == "to link"
+				body := []byte("written")
+				if scenario == "large" {
+					body = bytes.Repeat([]byte("x"), sourceblob.MaxRevisionContentBytes+1)
+				}
+				f.completeWithChange(t, task, func() {
+					if scenario == "from link" || scenario == "to link" {
+						w.remove(name)
+					}
+					if link {
+						if w.view == nil {
+							err = os.Symlink(target, filepath.Join(w.root, name))
+						} else {
+							_, err = w.view.Core.Symlink(target, w.path(name))
+						}
+						testutil.FailErr(t, "create link", err)
+					} else {
+						w.writeBytes(name, body)
+					}
+				})
+				svc := newMergeServiceForFixture(t, f)
+				history := &landingHistory{Store: sourceledger.New(f.db, filepath.Join(testbaseline.DataDir(t, f.db), "source-content"), sourceledger.Timing{})}
+				svc.SourceLedger, svc.SourceHistory = history, history
+				failure := errors.New("history unreadable")
+				switch scenario {
+				case "missing":
+					svc.SourceHistory = history.Walk
+				case "order":
+					history.orderErr = failure
+				case "version":
+					history.versionErr = failure
+				case "wrapped":
+					history.versionErr = fmt.Errorf("other read: %w", sql.ErrNoRows)
+				case "joined":
+					history.versionErr = errors.Join(sql.ErrNoRows, failure)
+				}
+				result, err := svc.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
+				row, ok := f.queue.reads.Get(task.ID)
+				if !ok {
+					t.Fatal("lost worker")
+				}
+				if history.orderErr != nil || history.versionErr != nil {
+					if err == nil || row.MergeStatus != api.WorkerMergeStatusPending || len(history.records) != 0 {
+						t.Fatalf("history failure: err=%v claim=%v records=%d", err, row.MergeStatus, len(history.records))
+					}
+					if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("left project change: %v", err)
+					}
+					return
+				}
+				testutil.FailErr(t, "land", err)
+				if row.MergeStatus != api.WorkerMergeStatusMerged || len(history.records) != 1 {
+					t.Fatalf("claim=%v records=%d", row.MergeStatus, len(history.records))
+				}
+				r := history.records[0]
+				if link {
+					if r.EntryKind != sourceledger.EntryKindLink || string(r.After) != target || r.AfterSize != int64(len(target)) || result.OverlayPromotion != nil {
+						t.Fatalf("link: kind=%q size=%d snapshot=%v", r.EntryKind, r.AfterSize, result.OverlayPromotion != nil)
+					}
+					got, err := os.Readlink(path)
+					if err != nil || got != target {
+						t.Fatalf("link target %q, %v", got, err)
+					}
+				} else {
+					if r.EntryKind != sourceledger.EntryKindFile || r.AfterSHA256 != sourceblob.ContentSHA(body) || r.AfterSize != int64(len(body)) {
+						t.Fatalf("file: kind=%q size=%d", r.EntryKind, r.AfterSize)
+					}
+					if scenario == "from link" && (string(r.Before) != target || result.OverlayPromotion != nil) {
+						t.Fatalf("before link: size=%d snapshot=%v", r.BeforeSize, result.OverlayPromotion != nil)
+					}
+					data, err := os.ReadFile(path)
+					if err != nil || !bytes.Equal(data, body) {
+						t.Fatalf("landed %d bytes, %v", len(data), err)
+					}
+				}
+			})
+		}
 	}
 }
