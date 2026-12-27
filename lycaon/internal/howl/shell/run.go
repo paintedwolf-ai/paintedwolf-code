@@ -103,7 +103,11 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	}
 	if errors.Is(err, errQuit) {
 		err = nil
-	} else if err != nil {
+	}
+	if err == nil && s.store.tx.dirty {
+		err = fail(UncommittedTransaction, "input ended before commit")
+	}
+	if err != nil {
 		err = s.stopped(ctx, err)
 	}
 	return s.result, err
@@ -391,7 +395,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
 		return s.emit(ctx, deps, b, mappings)
 	}}
-	out, err := s.opts.render(ctx, rows, s.output.room(), maxRows-s.delivered, &delivery, &credit)
+	out, err := s.opts.render(ctx, rows, s.output.room(), s.output.rowsLeft(), &delivery, &credit)
 	// Stream all completed rows, including a final partial batch or JSON
 	// terminator. A failed write is never retried by flush.
 	if streamErr := errors.Join(err, delivery.flush()); streamErr != nil {
@@ -403,7 +407,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		}
 		return streamErr
 	}
-	s.delivered += out.rows
+	s.countRows(out.rows)
 	if out.truncated {
 		s.store.tracing = nil
 		if len(p.Writes) > 0 {
@@ -443,9 +447,9 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	chunkBase := int64(s.output.delivered)
+	chunkBase := int64(s.output.delivered.bytes)
 	n, err := s.store.in.Stdout.Write(admitted)
-	s.output.delivered += n
+	s.output.delivered.bytes += n
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
 	}
@@ -456,7 +460,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 		for _, m := range mappings {
 			m.OutputStartByte += chunkBase
 			m.OutputEndByte += chunkBase
-			if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.output.delivered) {
+			if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.output.delivered.bytes) {
 				_ = recorder.RecordSourceMapping(m)
 			}
 		}

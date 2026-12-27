@@ -245,7 +245,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		}
 		s := c.owner.s
 		c.captureCoverage(s.records.StatementCoverage())
-		if s.delivered >= maxRows {
+		if s.output.rowsLeft() <= 0 {
 			return fail(BudgetExceeded, "row limit")
 		}
 		values := make([]any, len(cols))
@@ -262,7 +262,6 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		if err := s.store.authorize(ctx, deps); err != nil {
 			return err
 		}
-		s.delivered++
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -270,6 +269,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 			c.owner.s.store.tracing = nil
 			return nil
 		case c.row <- values:
+			s.output.delivered.rows++
 		}
 	}
 }

@@ -205,3 +205,28 @@ func TestTempTableFilledFromGraphCountsAsLostRows(t *testing.T) {
 		}
 	})
 }
+
+func TestUnfinishedSavepointKeepsOnlyEarlierReceipt(t *testing.T) {
+	h := fixtureHost(t)
+	invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE work(id INTEGER)")
+	run := func() (Result, error) {
+		return Run(t.Context(), Invocation{
+			Args:        []string{mainPath},
+			Stdin:       strings.NewReader("INSERT INTO work VALUES (1);\nSAVEPOINT batch;\nINSERT INTO work VALUES (2);"),
+			Broker:      h,
+			Budget:      h,
+			OperationID: "batch",
+		})
+	}
+	first, err := run()
+	var stop *StatementError
+	if Kind(err) != UncommittedTransaction || !errors.As(err, &stop) || stop.At.Line != 3 ||
+		stop.Resume == nil || stop.Resume.Line != 2 || stop.Resume.Saved || len(first.Commits) != 1 {
+		t.Fatalf("unfinished savepoint: result=%+v stop=%+v err=%v", first, stop, err)
+	}
+	again, err := run()
+	if Kind(err) != AlreadyPublished || len(again.Commits) != 1 || again.Commits[0] != first.Commits[0] {
+		t.Fatalf("repeated delivery: result=%+v err=%v, want receipt %+v", again, err, first.Commits)
+	}
+	invoke(t, h, "check", 0, "1\n", mainPath, "SELECT id FROM work")
+}
