@@ -104,15 +104,33 @@ func TestReachRulesAndWidening(t *testing.T) {
 	if len(gotWorker) != 1 || gotWorker[0].Values[0] != "h1" {
 		t.Fatalf("worker filtered observations = %v, want only h1", gotWorker)
 	}
-	if len(covWorker) != 1 || covWorker[0].Reason != recordrelations.ReasonWithheld || covWorker[0].Count != 1 {
-		t.Fatalf("worker dropped rows coverage = %+v, want single withheld entry with count 1", covWorker)
+	if len(covWorker) != 0 {
+		t.Fatalf("delivery_only observations coverage = %+v, want empty", covWorker)
 	}
 	gotWide, covWide := rootSess.FilterReadRows(recordrelations.Observations, rows, "project")
 	if len(gotWide) != 2 || gotWide[0].Values[0] != "h1" || gotWide[1].Values[0] != "h2" {
 		t.Fatalf("root widened observations = %v, want h1 and h2 (root-hidden excluded)", gotWide)
 	}
-	if len(covWide) != 1 || covWide[0].Reason != recordrelations.ReasonWithheld || covWide[0].Count != 1 {
-		t.Fatalf("root widened dropped root-hidden coverage = %+v, want single withheld entry with count 1", covWide)
+	if len(covWide) != 0 {
+		t.Fatalf("delivery_only observations widened coverage = %+v, want empty", covWide)
+	}
+	// On a retained_body relation (workers), dropping another worker's row reports withheld with constant count 1.
+	wMeta, ok := recordrelations.Lookup(string(recordrelations.Workers))
+	if !ok {
+		t.Fatal("workers missing")
+	}
+	makeWorkerRow := func(wid string) recordrelations.ReadRow {
+		row := make([]any, len(wMeta.Columns))
+		row[slices.Index(wMeta.Columns, "worker_id")] = wid
+		return recordrelations.ReadRow{Values: row}
+	}
+	wRows := []recordrelations.ReadRow{makeWorkerRow("worker-1"), makeWorkerRow("worker-2"), makeWorkerRow("worker-3")}
+	gotWorkers, covWorkers := worker.FilterReadRows(recordrelations.Workers, wRows, "")
+	if len(gotWorkers) != 1 || gotWorkers[0].Values[0] != "worker-1" {
+		t.Fatalf("worker filtered workers = %v, want only worker-1", gotWorkers)
+	}
+	if len(covWorkers) != 1 || covWorkers[0].Reason != recordrelations.ReasonWithheld || covWorkers[0].Count != 1 || covWorkers[0].Relation != recordrelations.Workers {
+		t.Fatalf("workers dropped-row coverage = %+v, want single withheld entry with count 1", covWorkers)
 	}
 }
 
@@ -137,8 +155,8 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 
 	// Empty-ID worker fails closed (never skips comparisons).
 	emptyWorker := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{IsWorker: true}}
-	if got, cov := emptyWorker.FilterReadRows(recordrelations.Observations, rows, ""); len(got) != 0 || len(cov) != 1 || cov[0].Reason != recordrelations.ReasonWithheld {
-		t.Fatalf("empty-ID worker admitted %d rows (cov=%+v), want 0 with withheld", len(got), cov)
+	if got, cov := emptyWorker.FilterReadRows(recordrelations.Observations, rows, ""); len(got) != 0 || len(cov) != 0 {
+		t.Fatalf("empty-ID worker admitted %d observations rows (cov=%+v), want 0 with no coverage on delivery_only", len(got), cov)
 	}
 	// Relation-level withholding reports withheld even with zero rows and never leaks existence.
 	for _, rel := range []recordrelations.Name{recordrelations.Workflows, recordrelations.Workers, recordrelations.WorkerPaths, recordrelations.OverlayPaths, recordrelations.ReviewSubjects} {

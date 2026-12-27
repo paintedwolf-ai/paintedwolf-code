@@ -375,7 +375,6 @@ func hydrateStoredScan(ctx context.Context, handle db.DBTX, reads *ReadStore, sc
 		}
 		scan.Findings = findings
 		scan.FindingsStored = len(findings)
-		scan.FindingsCount = len(findings)
 		scan.FindingsByLevel = scanfindings.CountFindingsByLevel(findings)
 		scan.CoverageStatus = coverage
 	}
