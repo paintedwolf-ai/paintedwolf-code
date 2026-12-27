@@ -399,7 +399,7 @@ func (v *DatabaseView) probePackageMarker(ctx context.Context, dir string) (grap
 	}
 	var root *os.Root
 	var err error
-	if v.rootInfo != nil {
+	if v.rootIdentity != nil {
 		root, err = v.openVerifiedRoot()
 		if errors.Is(err, graph.ErrRevoked) {
 			return graph.PackageMarkerUnknown, err
