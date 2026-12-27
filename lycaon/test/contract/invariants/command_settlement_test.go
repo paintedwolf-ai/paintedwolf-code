@@ -134,8 +134,11 @@ func (frame) settle(c CallOutcome, x other) bool { return x.PublicationEligible 
 		{"_ = tc.ProgramChildSettlement{HostStopCode: c.Stop}; return true", invariantstest.Violates, 1},
 	} {
 		result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
-			"lycaon/" + file: strings.Replace(source, "return x.PublicationEligible", test.decision, 1),
-			"lycaon/internal/toolcontract/receipt.go": contract,
+			"lycaon/" + file:                                  strings.Replace(source, "return x.PublicationEligible", test.decision, 1),
+			"lycaon/internal/toolcontract/receipt.go":         contract,
+			"lycaon/internal/tools/native/command/receipt.go": `package command
+import tc "github.com/lycaon/lycaon/internal/toolcontract"
+func record(r tc.ProgramChildSettlement) bool { return r.Result.PublicationEligible }`,
 		}), rule)
 		invariantstest.Expect(t, result, test.want, test.count)
 		if test.count != 0 {
