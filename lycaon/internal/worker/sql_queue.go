@@ -96,9 +96,9 @@ func (q *SQLQueue) SetRoundDeliveryHooks(
 // SQLServices binds queue transitions, task reads and promotion persistence
 // to one installation.
 type SQLServices struct {
-	Queue          *SQLQueue
-	Tasks          *TaskReads
-	Promotions     *PromotionStore
+	Queue      *SQLQueue
+	Tasks      *TaskReads
+	Promotions *PromotionStore
 }
 
 // NewSQLServices constructs components sharing persistence and committed notifications.

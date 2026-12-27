@@ -83,6 +83,7 @@ func (s staticSource) Load(_ context.Context, tables []string) (relation.Snapsho
 }
 
 func (s staticSource) EditCapabilities(context.Context) ([][]any, error) { return nil, nil }
+
 type unlimitedBudget struct{}
 
 func (unlimitedBudget) Reserve(context.Context, string, int64) (func(), error) {

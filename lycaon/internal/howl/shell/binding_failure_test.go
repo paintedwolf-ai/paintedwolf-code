@@ -73,7 +73,6 @@ func (b *strikingBroker) Open(ctx context.Context, operand string, readonly bool
 	return l, nil
 }
 
-
 const peerPath = "/db/peer.db"
 
 // databaseRoutes are the ways an invocation reaches a database.
@@ -124,7 +123,6 @@ func databaseRoutes() map[string]func(context.Context, Invocation) error {
 			_, err := Inspect(ctx, in)
 			return err
 		},
-
 	}
 }
 

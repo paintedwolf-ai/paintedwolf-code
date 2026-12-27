@@ -165,8 +165,7 @@ func (areas listedAreas) remove() error {
 }
 
 // Remove releases the listed work areas of deleted chats.
-func (f *Folders) Remove(names ...string) error {
-	ctx := context.Background()
+func (f *Folders) Remove(ctx context.Context, names ...string) error {
 	listed, err := f.listAreas(ctx, workAreaParents)
 	if err != nil {
 		return err

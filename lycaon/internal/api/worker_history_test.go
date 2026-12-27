@@ -87,16 +87,16 @@ func newWorkerHistoryTestEnv(t *testing.T) *workerHistoryTestEnv {
 	})
 
 	return &workerHistoryTestEnv{
-		srv:            srv,
-		sqlDB:          sqlDB,
-		store:          st,
-		projects:       projReg,
-		queue:          queue,
-		tasks:          tasks,
-		records:        records,
-		projectID:      proj.ID,
-		sessionID:      sess.ID,
-		childID:        child.ID,
+		srv:       srv,
+		sqlDB:     sqlDB,
+		store:     st,
+		projects:  projReg,
+		queue:     queue,
+		tasks:     tasks,
+		records:   records,
+		projectID: proj.ID,
+		sessionID: sess.ID,
+		childID:   child.ID,
 	}
 }
 

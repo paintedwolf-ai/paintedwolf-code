@@ -11,10 +11,10 @@ import (
 )
 
 type transaction struct {
-	dirty    bool
-	deps     proof
-	marks    []mark
-	outer    bool
+	dirty bool
+	deps  proof
+	marks []mark
+	outer bool
 	// Copy-on-write lets each savepoint retain the temporary table state.
 	tempFilled map[string]bool
 }

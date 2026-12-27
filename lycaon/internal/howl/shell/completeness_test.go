@@ -92,7 +92,7 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 			h.records = testCompletenessReaders(shallow, testCompletenessCommitRows)
 			res, err := Run(ctx, Invocation{
 				Args: []string{mainPath, rt.sql}, Broker: h, Budget: h, OperationID: "sd05-inc",
-				Stdout:     io.Discard, Stderr: io.Discard,
+				Stdout: io.Discard, Stderr: io.Discard,
 			})
 			testutil.FailErr(t, rt.name, err)
 			assertStructuredGap(t, "incomplete "+rt.name, res, "rootA", recordrelations.GitCommits, recordrelations.ReasonShallowHistory)
@@ -103,7 +103,7 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 			h.records = testCompletenessReaders(nil, testCompletenessCommitRows)
 			res, err := Run(ctx, Invocation{
 				Args: []string{mainPath, rt.sql}, Broker: h, Budget: h, OperationID: "sd05-ok",
-				Stdout:     io.Discard, Stderr: io.Discard,
+				Stdout: io.Discard, Stderr: io.Discard,
 			})
 			testutil.FailErr(t, rt.name, err)
 			if res.Status != 0 || res.IncompleteEvidence || res.Partial() || len(res.Coverage) != 0 {
@@ -124,7 +124,7 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 			var stdout bytes.Buffer
 			res, err := Run(ctx, Invocation{
 				Args: []string{flag, mainPath, "SELECT sha FROM git_commits"}, Broker: h, Budget: h, OperationID: "sd05-fmt-" + flag,
-				Stdout:     &stdout, Stderr: io.Discard,
+				Stdout: &stdout, Stderr: io.Discard,
 			})
 			testutil.FailErr(t, flag, err)
 			assertStructuredGap(t, "output-form "+flag, res, "rootA", recordrelations.GitCommits, recordrelations.ReasonShallowHistory)
@@ -139,7 +139,7 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 		h.records = testCompletenessReaders(shallow, testCompletenessCommitRows)
 		res, err := Run(ctx, Invocation{
 			Args: []string{mainPath, "SELECT sha FROM git_commits; SELECT name FROM git_refs"}, Broker: h, Budget: h, OperationID: "sd05-bind",
-			Stdout:     io.Discard, Stderr: io.Discard,
+			Stdout: io.Discard, Stderr: io.Discard,
 		})
 		testutil.FailErr(t, "statement-binding", err)
 		assertStructuredGap(t, "statement-binding", res, "rootA", recordrelations.GitCommits, recordrelations.ReasonShallowHistory)
@@ -161,7 +161,7 @@ func TestRecordCompletenessRealCutDeliveryAndPerRuleComposition(t *testing.T) {
 		h.records = testCompletenessReaders(nil, many)
 		res, err := Run(ctx, Invocation{
 			Args: []string{mainPath, "SELECT sha FROM git_commits"}, Broker: h, Budget: h, OperationID: "sd05-cut",
-			Stdout:     io.Discard, Stderr: io.Discard,
+			Stdout: io.Discard, Stderr: io.Discard,
 		})
 		testutil.FailErr(t, "cut delivery", err)
 		if !res.OutputTruncated {
@@ -174,7 +174,7 @@ func TestRecordCompletenessRealCutDeliveryAndPerRuleComposition(t *testing.T) {
 		h2.records = testCompletenessReaders(nil, testCompletenessCommitRows)
 		res2, err := Run(ctx, Invocation{
 			Args: []string{mainPath, "SELECT sha FROM git_commits"}, Broker: h2, Budget: h2, OperationID: "sd05-uncut",
-			Stdout:     io.Discard, Stderr: io.Discard,
+			Stdout: io.Discard, Stderr: io.Discard,
 		})
 		testutil.FailErr(t, "uncut control", err)
 		if res2.Status != 0 || res2.OutputTruncated || len(res2.Coverage) != 0 {
@@ -188,7 +188,7 @@ func TestRecordCompletenessRealCutDeliveryAndPerRuleComposition(t *testing.T) {
 		res, err := Run(ctx, Invocation{
 			Args:   []string{mainPath, "CREATE VIEW v_commits_by_parents AS SELECT parent_count, count(*) AS n FROM git_commits GROUP BY parent_count; SELECT parent_count, n FROM v_commits_by_parents"},
 			Broker: h, Budget: h, OperationID: "sd05-saved-group",
-			Stdout:     io.Discard, Stderr: io.Discard,
+			Stdout: io.Discard, Stderr: io.Discard,
 		})
 		testutil.FailErr(t, "saved-view-grouped-aggregate", err)
 		assertStructuredGap(t, "saved-view-grouped-aggregate", res, "rootA", recordrelations.GitCommits, recordrelations.ReasonShallowHistory)
@@ -230,7 +230,7 @@ func TestRecordCompletenessAttachedRootProvenanceAndAuthorization(t *testing.T) 
 	res, err := Run(ctx, Invocation{
 		Args:   []string{mainPath, "ATTACH '/db/peer.db' AS peer; SELECT sha FROM peer.git_commits"},
 		Broker: broker, Budget: h, OperationID: "sd05-attach-peer",
-		Stdout:     io.Discard, Stderr: io.Discard,
+		Stdout: io.Discard, Stderr: io.Discard,
 	})
 	testutil.FailErr(t, "attached peer read", err)
 	assertStructuredGap(t, "attached peer", res, "rootB", recordrelations.GitCommits, recordrelations.ReasonShallowHistory)
@@ -257,7 +257,7 @@ func TestRecordCompletenessAttachedRootProvenanceAndAuthorization(t *testing.T) 
 	_, revErr := Run(ctx, Invocation{
 		Args:   []string{mainPath, "ATTACH '/db/peer.db' AS peer; SELECT sha FROM peer.git_commits; SELECT name FROM peer.git_refs"},
 		Broker: brokerRev, Budget: hRev, OperationID: "sd05-attach-revoked",
-		Stdout:     io.Discard, Stderr: io.Discard,
+		Stdout: io.Discard, Stderr: io.Discard,
 	})
 	if revErr == nil {
 		t.Fatal("control failed: revoked peer root allowed follow-up read")
@@ -286,7 +286,7 @@ func TestRecordCompletenessCrossAliasCoverageAndRevocation(t *testing.T) {
 	var stdout bytes.Buffer
 	s, err := openWorkspace(ctx, Invocation{
 		Broker: broker, Budget: h, OperationID: "sd05-cross-alias-coverage",
-		Stdout:     &stdout, Stderr: io.Discard,
+		Stdout: &stdout, Stderr: io.Discard,
 	}, mainPath, false)
 	testutil.FailErr(t, "open session", err)
 	s.opts.format = format{mode: "list", sep: "|"}
@@ -376,7 +376,7 @@ func TestRecordCompletenessUnqualifiedAttachedCoverageAndRevocation(t *testing.T
 	var stdout bytes.Buffer
 	s, err := openWorkspace(ctx, Invocation{
 		Broker: broker, Budget: h, OperationID: "sd05-unqualified-coverage",
-		Stdout:     &stdout, Stderr: io.Discard,
+		Stdout: &stdout, Stderr: io.Discard,
 	}, mainPath, false)
 	testutil.FailErr(t, "open session", err)
 	s.opts.format = format{mode: "list", sep: "|"}
@@ -672,7 +672,7 @@ func TestRecordCompletenessCursorAndHiddenRows(t *testing.T) {
 		h.records = testCompletenessReaders(nil, nil)
 		res, err := Run(ctx, Invocation{
 			Args: []string{mainPath, "SELECT sha FROM git_commits"}, Broker: h, Budget: h, OperationID: "sd05-hidden",
-			Stdout:     io.Discard, Stderr: io.Discard,
+			Stdout: io.Discard, Stderr: io.Discard,
 		})
 		testutil.FailErr(t, "hidden", err)
 		if res.Status != 0 || res.IncompleteEvidence || len(res.Coverage) != 0 {
@@ -682,7 +682,7 @@ func TestRecordCompletenessCursorAndHiddenRows(t *testing.T) {
 		h.records = testCompletenessReaders([]recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: "main", Count: 1}}, nil)
 		res, err = Run(ctx, Invocation{
 			Args: []string{mainPath, "SELECT sha FROM git_commits"}, Broker: h, Budget: h, OperationID: "sd05-missing",
-			Stdout:     io.Discard, Stderr: io.Discard,
+			Stdout: io.Discard, Stderr: io.Discard,
 		})
 		testutil.FailErr(t, "missing", err)
 		assertStructuredGap(t, "missing visible evidence", res, "rootA", recordrelations.GitCommits, recordrelations.ReasonLedgerUnavailable)

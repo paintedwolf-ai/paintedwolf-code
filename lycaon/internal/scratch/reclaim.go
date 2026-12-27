@@ -98,7 +98,12 @@ func (chat *chatAreas) reclaim(ctx context.Context, f *Folders, hold Hold, group
 	if !ok {
 		return false, nil
 	}
-	defer release()
+	releases := []func(){release}
+	defer func() {
+		for _, unlock := range slices.Backward(releases) {
+			unlock()
+		}
+	}()
 	current, err := f.names.WorkAreas(ctx, root.ID)
 	if err != nil || !slices.Equal(current, chat.members) {
 		return false, err
@@ -112,7 +117,7 @@ func (chat *chatAreas) reclaim(ctx context.Context, f *Folders, hold Hold, group
 			if !idle {
 				return false, nil
 			}
-			defer unlock()
+			releases = append(releases, unlock)
 		}
 		if err := f.requireMoved(member.ID, member.ScratchName); err != nil {
 			return false, err
@@ -130,7 +135,7 @@ func (chat *chatAreas) reclaim(ctx context.Context, f *Folders, hold Hold, group
 		if err != nil {
 			return false, err
 		}
-		defer unlock()
+		releases = append(releases, unlock)
 	}
 	checked, err := f.names.WorkAreas(ctx, root.ID)
 	if err != nil || !slices.Equal(current, checked) {

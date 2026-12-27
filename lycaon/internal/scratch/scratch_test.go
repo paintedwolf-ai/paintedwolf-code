@@ -76,7 +76,7 @@ func TestSessionIDsNameOneFolder(t *testing.T) {
 		if _, err := folders.Ensure(id); !errors.Is(err, scratch.ErrInvalidSessionID) {
 			t.Fatalf("Ensure(%q) err = %v, want ErrInvalidSessionID", id, err)
 		}
-		if err := folders.Remove(id); !errors.Is(err, scratch.ErrInvalidSessionID) {
+		if err := folders.Remove(t.Context(), id); !errors.Is(err, scratch.ErrInvalidSessionID) {
 			t.Fatalf("Remove(%q) err = %v, want ErrInvalidSessionID", id, err)
 		}
 	}
@@ -92,7 +92,7 @@ func TestRemoveDeletesOnlyNamedSessions(t *testing.T) {
 	testutil.FailErr(t, "ensure chat-2", err)
 	testutil.FailErr(t, "write other", os.WriteFile(filepath.Join(other.Scratch, "keep.txt"), []byte("x"), 0o600))
 
-	testutil.FailErr(t, "remove tree", folders.Remove("chat-1", "worker-1", "never-created"))
+	testutil.FailErr(t, "remove tree", folders.Remove(t.Context(), "chat-1", "worker-1", "never-created"))
 	for _, dir := range []string{coordinator.Scratch, coordinator.Output, worker.Scratch, worker.Output} {
 		if _, err := os.Stat(dir); !os.IsNotExist(err) {
 			t.Fatalf("%q survived Remove: %v", dir, err)

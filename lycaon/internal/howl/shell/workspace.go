@@ -35,7 +35,6 @@ type workspaceStore struct {
 	generations map[string]int64
 	// tempGrowth holds temp pages beyond tempHeadroom, one tempStep each.
 	tempGrowth []func()
-
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.

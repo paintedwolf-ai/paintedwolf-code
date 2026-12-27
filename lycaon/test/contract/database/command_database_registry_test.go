@@ -119,7 +119,7 @@ func composedRegistry(t *testing.T, python bool) {
 		}
 		pythonRegistryProbe(t, f, service, sess)
 		unchanged(t)
-		testutil.FailErr(t, "cleanup", folders.Remove("abcdefghij"))
+		testutil.FailErr(t, "cleanup", folders.Remove(t.Context(), "abcdefghij"))
 		return
 	}
 	exerciseFreshAsk(t, ctx, f, home)
@@ -137,7 +137,7 @@ func composedRegistry(t *testing.T, python bool) {
 	j.restrictedPeer(t, ctx, sess)
 	registrySQLStreams(t, f)
 	j.rename(t, ctx, sess)
-	testutil.FailErr(t, "dispose", folders.Remove("abcdefghij"))
+	testutil.FailErr(t, "dispose", folders.Remove(t.Context(), "abcdefghij"))
 }
 
 type databaseJourney struct {

@@ -159,15 +159,15 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	script string
 	before func(*testing.T, databaseWorld)
 }{
-	shell.ReadOnly:       {script: `sqlite3 -readonly "$db/root.db" 'CREATE TABLE x(i)'`},
-	shell.Unsupported:    {script: `sqlite3 "$db/root.db" '.shell ls'`},
-	shell.Syntax:         {script: `sqlite3 "$db/root.db" 'SELECT ('`},
-	shell.UnknownObject:  {script: `sqlite3 "$db/root.db" 'SELECT i FROM absent'`},
-	shell.AttachRefused:  {script: `sqlite3 "$db/root.db" "ATTACH './other.db' AS other"`},
-	shell.Admission:    {script: `sqlite3 "$db/root.db" 'DELETE FROM calls'`},
+	shell.ReadOnly:               {script: `sqlite3 -readonly "$db/root.db" 'CREATE TABLE x(i)'`},
+	shell.Unsupported:            {script: `sqlite3 "$db/root.db" '.shell ls'`},
+	shell.Syntax:                 {script: `sqlite3 "$db/root.db" 'SELECT ('`},
+	shell.UnknownObject:          {script: `sqlite3 "$db/root.db" 'SELECT i FROM absent'`},
+	shell.AttachRefused:          {script: `sqlite3 "$db/root.db" "ATTACH './other.db' AS other"`},
+	shell.Admission:              {script: `sqlite3 "$db/root.db" 'DELETE FROM calls'`},
 	shell.UncommittedTransaction: {script: `sqlite3 "$db/root.db" 'BEGIN; INSERT INTO kept VALUES(2)'`},
-	shell.Execution:           {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(1)'`},
-	shell.BudgetExceeded:      {script: `sqlite3 "$db/root.db" 'SELECT length(zeroblob(2000000000))'`},
+	shell.Execution:              {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(1)'`},
+	shell.BudgetExceeded:         {script: `sqlite3 "$db/root.db" 'SELECT length(zeroblob(2000000000))'`},
 	// Each new scope check sees a different definition. A notice alone
 	// could describe an old edit and must not stop the second statement.
 	shell.SourceChanged: {script: `sqlite3 "$db/root.db" "SELECT count(*) FROM definitions WHERE path='source.go'; SELECT count(*) FROM definitions"`, before: func(t *testing.T, w databaseWorld) {

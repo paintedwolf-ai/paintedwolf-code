@@ -4,9 +4,9 @@ import (
 	"context"
 	"io"
 	"maps"
-	"strings"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
