@@ -55,9 +55,9 @@ func TestCompareClassifiesBaseErrorsAndDoesNotCacheFailures(t *testing.T) {
 			return baseFn(ctx, live.id)
 		}
 		cache := NewCacheWithBudget(nil)
-		t.Cleanup(cache.Close)
+		t.Cleanup(func() { _ = cache.Close() })
 		src := NewSourceWithBudget(cache, h, declParser{}, cache.memory.external)
-		t.Cleanup(src.Close)
+		t.Cleanup(func() { _ = src.Close() })
 		return src, h
 	}
 
