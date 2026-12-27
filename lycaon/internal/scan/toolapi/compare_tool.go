@@ -61,6 +61,9 @@ func runScanCompare(
 	}
 	resolvedNew, err := scanbase.ResolveProjectScanID(ctx, coord, projectDirs, newScanID)
 	if err != nil {
+		if errors.Is(err, scanbase.ErrAmbiguousScanID) {
+			return "", fmt.Errorf("new_scan_id: %w", err)
+		}
 		return "", err
 	}
 	if resolvedNew == "" {
@@ -72,6 +75,9 @@ func runScanCompare(
 	if oldScanID != "" {
 		resolvedOldExplicit, err := scanbase.ResolveProjectScanID(ctx, coord, projectDirs, oldScanID)
 		if err != nil {
+			if errors.Is(err, scanbase.ErrAmbiguousScanID) {
+				return "", fmt.Errorf("old_scan_id: %w", err)
+			}
 			return "", err
 		}
 		if resolvedOldExplicit == "" {
