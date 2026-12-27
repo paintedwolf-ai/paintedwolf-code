@@ -62,7 +62,7 @@ func TestPhaseEntryGateAcrossRequestStatesAndRestarts(t *testing.T) {
 						ID: "gate-child-target", Version: "1.0.0", Name: "Gate Child Target",
 						Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "wrong default text"},
 						Phases:   []string{"work", "done"},
-						Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
+						Controls: workflowdef.ManifestControls{},
 						PhaseDefs: []workflowdef.PhaseDef{
 							{ID: "work", ActivityLabel: "Work", OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true}, Next: "done"},
 							{ID: "done", ActivityLabel: "Done", Terminal: true},
@@ -93,7 +93,7 @@ func TestPhaseEntryGateAcrossRequestStatesAndRestarts(t *testing.T) {
 						ID: wfID, Version: "1.0.0", Name: "Gate Plain",
 						Request:  reqSpec,
 						Phases:   []string{"first", "done"},
-						Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
+						Controls: workflowdef.ManifestControls{},
 						PhaseDefs: []workflowdef.PhaseDef{
 							{ID: "first", ActivityLabel: "First", OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true}, Next: "done"},
 							{ID: "done", ActivityLabel: "Done", Terminal: true},
@@ -365,7 +365,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 				},
 				{
 					ID: "execute", ActivityLabel: "Execute",
-					AdvancePolicy: api.AdvanceWhenGateMetCoordinator,
+					AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 					OnEnter:       workflowdef.PhaseOnEnter{PromptCoordinator: true},
 					Next:          "done",
 				},
@@ -451,7 +451,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 				h.RegisterManifest(workflowdef.Manifest{
 					ID: "wake-child", Version: "1.0.0", Name: "Wake Child",
 					Phases:   []string{"child_work", "done"},
-					Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
+					Controls: workflowdef.ManifestControls{},
 					PhaseDefs: []workflowdef.PhaseDef{
 						{ID: "child_work", ActivityLabel: "Child Work", Next: "done"},
 						{ID: "done", ActivityLabel: "Done", Terminal: true},
@@ -460,17 +460,17 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 				startAdvancePolicy := api.AdvanceWhenGateMetCoordinator
 				var startGates []string
 				if trigger == "auto_advance" {
-					startAdvancePolicy = api.AdvanceWhenGateMetHost
+					startAdvancePolicy = api.AdvanceWhenGateMetAuto
 					startGates = []string{"hitl_consulted"}
 				}
 				h.RegisterManifest(workflowdef.Manifest{
 					ID: "wake-flow", Version: "1.0.0", Name: "Wake Flow",
 					Phases:   []string{"start", "next_phase", "wait_child", "after_child", "done"},
-					Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
+					Controls: workflowdef.ManifestControls{},
 					PhaseDefs: []workflowdef.PhaseDef{
 						{
 							ID: "start", ActivityLabel: "Start",
-							AdvancePolicy: startAdvancePolicy,
+							AdvanceWhenGateMet: startAdvancePolicy,
 							CompleteWhen:  "gates_satisfied",
 							Gates:         startGates,
 							OnEnter:       workflowdef.PhaseOnEnter{PromptCoordinator: true},
@@ -487,7 +487,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 						},
 						{
 							ID: "wait_child", ActivityLabel: "Wait Child",
-							AdvancePolicy:  api.AdvanceWhenGateMetHost,
+							AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 							InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{WorkflowID: "wake-child", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone},
 							InvokeTrigger:  workflowdef.InvokeTriggerPhaseEnter,
 							CompleteWhen:   "gates_satisfied",
@@ -626,7 +626,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 		h.RegisterManifest(workflowdef.Manifest{
 			ID: "obligation-err-flow", Version: "1.0.0", Name: "Obligation Error Flow",
 			Phases:   []string{"work", "done"},
-			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
+			Controls: workflowdef.ManifestControls{},
 			PhaseDefs: []workflowdef.PhaseDef{
 				{ID: "work", ActivityLabel: "Work", OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true}, Next: "done"},
 				{ID: "done", ActivityLabel: "Done", Terminal: true},
