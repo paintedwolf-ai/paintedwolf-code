@@ -212,3 +212,31 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 		}
 	})
 }
+
+func TestChildRunStatusReadErrorPropagates(t *testing.T) {
+	t.Parallel()
+	evalChildComplete := func(rt *Runtime, childID string) (bool, error) {
+		return rt.Conditions.Evaluate("child_run_complete", conditions.EvalContext{
+			ProjectID: testdbseed.DefaultProjectID,
+			SessionID: "session",
+			Vars: map[string]any{
+				"child_run": map[string]any{"id": childID},
+			},
+		})
+	}
+
+	rt, _, closeDB := buildWorkerCycleConditionRuntime(t, false, false)
+	// Not found is a valid "not complete" answer with no error.
+	ok, err := evalChildComplete(rt, "missing-child-run")
+	testutil.FailErr(t, "not found child run", err)
+	if ok {
+		t.Fatal("missing child run must not satisfy child_run_complete")
+	}
+
+	// A real storage read error must propagate rather than turning into "no status".
+	closeDB()
+	ok, err = evalChildComplete(rt, "unreadable-child-run")
+	if err == nil || ok {
+		t.Fatalf("closed db child_run_complete returned ok=%t err=%v, want false and non-nil error", ok, err)
+	}
+}

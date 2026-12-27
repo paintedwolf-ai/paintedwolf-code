@@ -291,8 +291,21 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 	}
 	m.Publication.PublishSession(ctx, run)
 	unlock()
-	// Work may settle while paused without another completion event after resume.
+	// Work or a child run started for this phase entry may have settled while paused.
 	resumeCtx := runstate.WithoutExpectedRevision(ctx)
+	if vars, varsErr := m.Runs.GetScaffoldVars(resumeCtx, run.ID); varsErr != nil {
+		return nil, varsErr
+	} else if childID, _ := runstate.DotPathString(vars, "child_run.id"); strings.TrimSpace(childID) != "" && m.Settlement != nil {
+		child, childErr := m.Runs.Get(resumeCtx, strings.TrimSpace(childID))
+		if childErr != nil && !errors.Is(childErr, runstate.ErrNotFound) {
+			return nil, childErr
+		}
+		if child != nil && child.Status.IsTerminal() {
+			if err := m.Settlement.ReconcileTerminalRun(resumeCtx, child); err != nil {
+				return nil, err
+			}
+		}
+	}
 	resumed, err := m.Phases.TryAutoAdvance(resumeCtx, run.ID)
 	if err != nil {
 		return nil, err
@@ -341,11 +354,30 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 	if run.Status == api.WorkflowRunStatusFailed {
 		return run, nil
 	}
-	if run.Status.IsTerminal() {
+	if run.Status != api.WorkflowRunStatusRunning {
 		return nil, &runstate.NotRunnableError{RunID: run.ID, Status: run.Status, Reason: string(run.Status)}
 	}
 	if strings.TrimSpace(failure.Code) == "" || strings.TrimSpace(failure.Message) == "" {
 		return nil, fmt.Errorf("workflow failure requires code and message")
+	}
+	manifest, manifestErr := m.Resolver.ForRun(ctx, run)
+	var workers runstate.WorkerMutation
+	var abortDelegation bool
+	switch {
+	case manifestErr == nil:
+		workers.CancelAll = true
+		abortDelegation = true
+		if ctrl := manifest.Controls.OnStop; ctrl != nil {
+			workers.CancelAll = ctrl.CancelWorkers
+			abortDelegation = ctrl.AbortDelegation
+		}
+	case errors.Is(manifestErr, workflowdef.ErrUnknownWorkflow):
+		// An unavailable or unusable workflow definition still allows the run to
+		// end: stop workers while keeping their changes.
+		workers.CancelAll = true
+		abortDelegation = false
+	default:
+		return nil, manifestErr
 	}
 	now := time.Now().UTC()
 	run.Status = api.WorkflowRunStatusFailed
@@ -357,14 +389,6 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 	boundary := runstate.NewCommandBoundary(run, run.Revision, string(api.WorkflowBoundaryKindFailed), run.CurrentPhase, failure.Message)
 	run.EndMessageID = boundary.ID
 
-	workers := runstate.WorkerMutation{CancelAll: true}
-	abortDelegation := true
-	if manifest, manifestErr := m.Resolver.ForRun(ctx, run); manifestErr == nil {
-		if ctrl := manifest.Controls.OnStop; ctrl != nil {
-			workers.CancelAll = ctrl.CancelWorkers
-			abortDelegation = ctrl.AbortDelegation
-		}
-	}
 	scope := runstate.WorkerCancelNone
 	if workers.CancelAll {
 		scope = runstate.WorkerCancelAll

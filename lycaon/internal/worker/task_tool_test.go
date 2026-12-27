@@ -389,12 +389,14 @@ func TestEnqueueWithTxPropagatesReceiptLookupErrors(t *testing.T) {
 
 		writeCalled := false
 		_, err := q.EnqueueWithTx(canceledCtx, testdbseed.DefaultProjectID, api.WorkerTask{
-			ParentSessionID:  "parent-1",
-			SourceToolCallID: "call-pre-err",
-			SourceArgsDigest: "digest-1",
-			AgentType:        "repo-researcher",
-			Brief:            "work",
-			Prompt:           "work",
+			ParentSessionID: "parent-1",
+			SourceCall: api.WorkerSourceCall{
+				ID:         "call-pre-err",
+				ArgsDigest: "digest-1",
+			},
+			AgentType: "repo-researcher",
+			Brief:     "work",
+			Prompt:    "work",
 		}, func(context.Context, api.WorkerTask, func(context.Context, *sql.Tx) error) (string, error) {
 			writeCalled = true
 			return "job-never", nil
@@ -415,13 +417,15 @@ func TestEnqueueWithTxPropagatesReceiptLookupErrors(t *testing.T) {
 
 		insertErr := errors.New("synthetic insert failure")
 		_, err := q.EnqueueWithTx(callCtx, testdbseed.DefaultProjectID, api.WorkerTask{
-			ParentSessionID:  "parent-1",
-			SourceToolCallID: "call-post-err",
-			SourceArgsDigest: "digest-2",
-			AgentType:        "repo-researcher",
-			WorkspacePath:    dir,
-			Brief:            "work",
-			Prompt:           "work",
+			ParentSessionID: "parent-1",
+			SourceCall: api.WorkerSourceCall{
+				ID:         "call-post-err",
+				ArgsDigest: "digest-2",
+			},
+			AgentType:     "repo-researcher",
+			WorkspacePath: dir,
+			Brief:         "work",
+			Prompt:        "work",
 		}, func(context.Context, api.WorkerTask, func(context.Context, *sql.Tx) error) (string, error) {
 			cancel()
 			return "", insertErr

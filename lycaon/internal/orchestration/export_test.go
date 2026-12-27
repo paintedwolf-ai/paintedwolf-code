@@ -1,21 +1,6 @@
 package orchestration
 
-import (
-	"context"
-	"fmt"
-
-	"github.com/lycaon/lycaon/internal/workspace"
-)
-
-// BindUnitWorkspacesIfIsolatedForTest exposes bindUnitWorkspacesIfIsolated to external tests.
-func (o *OrchestratorImpl) BindUnitWorkspacesIfIsolatedForTest(
-	ctx context.Context,
-	spec TopologySpec,
-	projectDir, batchID string,
-	unitIDs []string,
-) ([]*workspace.Binding, error) {
-	return o.bindUnitWorkspacesIfIsolated(ctx, spec, projectDir, batchID, unitIDs)
-}
+import "fmt"
 
 // pipelineDispatchOrder returns stage names in a valid topological order for tests.
 func pipelineDispatchOrder(stages []PipelineStage) ([]string, error) {
