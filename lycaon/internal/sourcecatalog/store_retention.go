@@ -408,7 +408,6 @@ func (r rootRetirement) finish(ctx context.Context) error {
 	// Retirement cannot be rolled back. Preserve context values while joining
 	// writers even when the initiating request has been canceled.
 	releaseWriters := lockProjectionWriters(context.WithoutCancel(ctx), r.stores)
-	defer releaseWriters()
 	var errs []error
 	if cancelErr != nil {
 		errs = append(errs, cancelErr)
@@ -419,6 +418,7 @@ func (r rootRetirement) finish(ctx context.Context) error {
 			}
 		}
 	}
+	releaseWriters()
 	if r.retireDecls != nil {
 		if declErr := r.retireDecls(); declErr != nil {
 			errs = append(errs, declErr)
