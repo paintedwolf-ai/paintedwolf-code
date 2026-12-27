@@ -17,21 +17,24 @@ func (s *Source) compare(ctx context.Context, out rows) (bool, error) {
 	out["diagnostics"] = append([][]any(nil), out["diagnostics"]...)
 	h, ok := s.view.(History)
 	if !ok {
-		return true, comparisonDiagnostic(out, "history_unavailable")
+		comparisonDiagnostic(out, "history_unavailable")
+		return true, nil
 	}
 	view, err := h.Base(ctx)
 	if err != nil {
 		return classifyBaseError(ctx, out, err)
 	}
 	if view == nil {
-		return false, comparisonDiagnostic(out, "history_read_failed")
+		comparisonDiagnostic(out, "history_read_failed")
+		return false, nil
 	}
 	id := view.Identity()
 	if id.RootID != s.id.RootID || id.Visibility != s.id.Visibility {
 		return false, ErrRevoked
 	}
 	if id.SnapshotID == s.id.SnapshotID {
-		return true, comparisonDiagnostic(out, "history_unavailable")
+		comparisonDiagnostic(out, "history_unavailable")
+		return true, nil
 	}
 	mark := len(s.releases)
 	defer func() {
@@ -90,22 +93,25 @@ func classifyBaseError(ctx context.Context, out rows, err error) (bool, error) {
 	case ctx.Err() != nil:
 		return false, ctx.Err()
 	case errors.Is(err, ErrNoHistory):
-		return true, comparisonDiagnostic(out, "history_unavailable")
+		comparisonDiagnostic(out, "history_unavailable")
+		return true, nil
 	case errors.Is(err, ErrLimit):
-		return false, comparisonDiagnostic(out, "resource_limit")
+		comparisonDiagnostic(out, "resource_limit")
+		return false, nil
 	case errors.Is(err, ErrHistoryWithheld):
-		return false, comparisonDiagnostic(out, "history_withheld")
+		comparisonDiagnostic(out, "history_withheld")
+		return false, nil
 	default:
-		return false, comparisonDiagnostic(out, "history_read_failed")
+		comparisonDiagnostic(out, "history_read_failed")
+		return false, nil
 	}
 }
 
-func comparisonDiagnostic(r rows, reason string) error {
+func comparisonDiagnostic(r rows, reason string) {
 	for _, name := range historical {
 		r.add("coverage", "", name, int64(0), int64(0), nil)
 		r.add("diagnostics", reason, "comparison", name, nil, nil, nil, nil, nil, nil)
 	}
-	return nil
 }
 
 func declarationSets(a *analysis) map[string][]binding {
