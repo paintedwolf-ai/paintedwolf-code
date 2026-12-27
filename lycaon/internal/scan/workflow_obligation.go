@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -114,15 +113,8 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 			return fmt.Errorf("read project roots: %w", err)
 		}
 	}
-	scanners := ListSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
-	if len(scanners) == 0 {
-		return fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, parsed.Categories)
-	}
-	ids := make([]string, 0, len(scanners))
-	for _, meta := range scanners {
-		ids = append(ids, meta.ID)
-	}
-	_, err = o.Full.RequestFull(ctx, projectDir, ids, api.ScanTriggerPhaseEnter, bind)
+	bind.Categories = parsed.Categories
+	_, err = o.Full.RequestFull(ctx, projectDir, nil, api.ScanTriggerPhaseEnter, bind)
 	return err
 }
 
@@ -280,6 +272,19 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 			errMsg = fmt.Sprintf("scanner(s) %s did not start", strings.Join(missingScanners, ", "))
 		}
 	}
+	if len(passes) > 0 {
+		for _, root := range passes[0].RequiredRoots {
+			if len(root.MissingCategories) == 0 {
+				continue
+			}
+			if gate != obligationGateResultsAvailable || len(root.Scanners) == 0 {
+				failed = true
+				if errMsg == "" {
+					errMsg = fmt.Sprintf("root %s has no selected scanner for %s", root.RootID, scanCategoryLabel(root.MissingCategories))
+				}
+			}
+		}
+	}
 	detail := map[string]any{
 		"findings_count": findings,
 		"scans_total":    len(scans),
@@ -288,7 +293,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 		"per_scan":       perScan,
 	}
 	if len(passes) > 0 && passes[0].Finished() {
-		detail["coverage_status"] = passCoverage(passes[0].Members)
+		detail["coverage_status"] = passes[0].Coverage()
 	}
 	switch {
 	case terminal < len(scans) || len(waitingScanners) > 0:
@@ -420,7 +425,7 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		expectedRevisions := make(map[string]string, len(passRec.RequiredRoots))
 		for _, req := range passRec.RequiredRoots {
 			if rootScans := scansByRoot[req.RootID]; len(rootScans) > 0 {
-				answer, err := AnswerPassRoot(passID, passRec.WantedScanners(req.RootID), rootScans)
+				answer, err := AnswerRequiredRoot(passID, req, passRec.Scanners, rootScans)
 				if err != nil {
 					return err
 				}
