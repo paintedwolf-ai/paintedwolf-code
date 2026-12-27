@@ -268,7 +268,7 @@ func openCounts(scans []api.CodeScan) (map[string]int64, bool) {
 		if s.Status != api.CodeScanStatusComplete {
 			continue
 		}
-		if scanfindings.InventoryScope{}.Counts(s).Unchecked {
+		if (scanfindings.InventoryScope{}).Counts(s).Unchecked {
 			return nil, false
 		}
 		if len(s.Findings) == 0 {
