@@ -445,11 +445,11 @@ func TestDirectRecoveryCopyPreservesWorkerLinks(t *testing.T) {
 	testutil.FailErr(t, "inside abs link", os.Symlink(absInsideTarget, filepath.Join(b.Root, "sub", "abs_in")))
 
 	wantLinks := map[string]string{
-		"sub/abs_in":        "../a.txt",
-		"sub/rel_in":        "../a.txt",
-		".venv/bin/python":  "/usr/bin/python3",
-		"sub/rel_out":       "../../../../outside-target",
-		"dangling":          "nowhere.txt",
+		"sub/abs_in":       "../a.txt",
+		"sub/rel_in":       "../a.txt",
+		".venv/bin/python": "/usr/bin/python3",
+		"sub/rel_out":      "../../../../outside-target",
+		"dangling":         "nowhere.txt",
 	}
 
 	opts := backup.CreateOpts{ConfigDir: state, DBPath: dbPath, SQLDB: database, AppVersion: "1.0.0", SchemaUserVersion: db.SchemaVersion}
