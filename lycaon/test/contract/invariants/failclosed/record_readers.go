@@ -1,44 +1,77 @@
 package failclosed
 
 import (
-	"go/ast"
 	"go/types"
+	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"golang.org/x/tools/go/types/typeutil"
 )
 
 const coordinationRecordsDir = "internal/coordinationrecords"
 
-// recordReadersCanReportGaps enforces that every record relation reader wired
-// in internal/coordinationrecords returns ([]Row, []recordrelations.Incomplete, error)
-// directly rather than wrapping a gapless reader with recordrelations.CompleteReader.
+// recordReadersCanReportGaps enforces that every reader slot on
+// recordrelations.Readers and every read* method on coordinationrecords.Deps
+// returns ([]Row, []recordrelations.Incomplete, error) so no reader can drop a
+// row without a gap channel.
 func recordReadersCanReportGaps(r *invariants.Run) {
 	relPkg := r.TypedPackage("internal/recordrelations")
-	completeObj := relPkg.Types.Scope().Lookup("CompleteReader")
-	completeFn, ok := completeObj.(*types.Func)
+	if relPkg.Types.Scope().Lookup("CompleteReader") != nil {
+		r.Report("internal/recordrelations:CompleteReader", "recordrelations.CompleteReader must not exist; every reader must return ([]Row, []Incomplete, error)")
+	}
+	incObj, ok := relPkg.Types.Scope().Lookup("Incomplete").(*types.TypeName)
 	if !ok {
-		r.Fatalf("internal/recordrelations.CompleteReader is not a function")
+		r.Fatalf("internal/recordrelations.Incomplete is not a type")
+	}
+	incSlice := types.NewSlice(incObj.Type())
+
+	readersObj, ok := relPkg.Types.Scope().Lookup("Readers").(*types.TypeName)
+	if !ok {
+		r.Fatalf("internal/recordrelations.Readers is not a type")
+	}
+	readersStruct, ok := readersObj.Type().Underlying().(*types.Struct)
+	if !ok {
+		r.Fatalf("internal/recordrelations.Readers is not a struct")
+	}
+	checked := 0
+	for i := 0; i < readersStruct.NumFields(); i++ {
+		field := readersStruct.Field(i)
+		sig, ok := field.Type().Underlying().(*types.Signature)
+		if !ok {
+			continue
+		}
+		checked++
+		if !returnsIncompleteSlice(sig, incSlice) {
+			r.Report("internal/recordrelations.Readers."+field.Name(), "recordrelations.Readers.%s must return ([]Row, []Incomplete, error)", field.Name())
+		}
 	}
 
 	coordPkg := r.TypedPackage(coordinationRecordsDir)
-	checked := 0
-	for i, file := range coordPkg.Syntax() {
-		if ast.IsGenerated(file) {
+	depsObj, ok := coordPkg.Types.Scope().Lookup("Deps").(*types.TypeName)
+	if !ok {
+		r.Fatalf("%s.Deps is not a type", coordinationRecordsDir)
+	}
+	mset := types.NewMethodSet(depsObj.Type())
+	for i := 0; i < mset.Len(); i++ {
+		fn, ok := mset.At(i).Obj().(*types.Func)
+		if !ok || !strings.HasPrefix(fn.Name(), "read") {
 			continue
 		}
-		rel := coordPkg.Files[i].Rel
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			checked++
-			if typeutil.Callee(coordPkg.Info, call) == completeFn {
-				r.ReportAt(call.Pos(), rel+":CompleteReader", "coordinationrecords reader must return ([]Row, []recordrelations.Incomplete, error) directly instead of wrapping with CompleteReader")
-			}
-			return true
-		})
+		sig, ok := fn.Type().(*types.Signature)
+		if !ok {
+			continue
+		}
+		checked++
+		if !returnsIncompleteSlice(sig, incSlice) {
+			r.Report(coordinationRecordsDir+":Deps."+fn.Name(), "%s.Deps.%s must return ([]Row, []recordrelations.Incomplete, error)", coordinationRecordsDir, fn.Name())
+		}
 	}
-	r.Expect(checked, "call expressions inspected in internal/coordinationrecords")
+	r.Expect(checked, "record reader signatures checked")
+}
+
+func returnsIncompleteSlice(sig *types.Signature, incSlice types.Type) bool {
+	res := sig.Results()
+	if res == nil || res.Len() != 3 {
+		return false
+	}
+	return types.Identical(res.At(1).Type(), incSlice)
 }
