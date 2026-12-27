@@ -239,7 +239,7 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 func snapshotTestScan(id, passID, rootPath, scanner string, at time.Time) api.CodeScan {
 	return api.CodeScan{
 		ID: id, AssessmentID: passID, CanonicalPath: rootPath,
-		SourceSnapshotID: "snap-" + id, ScannerID: scanner,
+		SourceSnapshotID: "snap-" + passID, ScannerID: scanner,
 		Categories: []api.ScanCategory{api.ScanCategorySAST}, Trigger: api.ScanTriggerManual,
 		Status: api.CodeScanStatusPending, TargetKind: api.ScanTargetFull,
 		ExecutionManifest: &api.ScanExecutionManifest{
@@ -378,6 +378,12 @@ func TestUnrelatedHistoricalPassFindingSetNotLoaded(t *testing.T) {
 	seedComplete("pass-old", "scan-old", 1, t0)
 	seedComplete("pass-new", "scan-new", 2, t0.Add(time.Minute))
 
+	testutil.FailErr(t, "record proof pass-new", sqlStore.FullPasses.RecordPassRootProof(ctx, scanbase.PassRootProof{
+		PassID: "pass-new", RootID: rootID, Incarnation: "inc-1",
+		Operation: "scan_totals_for_pass", Audience: scanbase.PassCompletionAudience,
+		Complete: true, RecordedAt: t0.Add(2 * time.Minute).UTC().Format(time.RFC3339),
+	}))
+
 	// Delete the older pass's finding set row without marking it pruned so
 	// hydrating scan-old's findings would fail with sql.ErrNoRows.
 	_, err = rawDB.ExecContext(ctx, `DELETE FROM scan_finding_sets WHERE scan_id = ?`, "scan-old")
@@ -402,7 +408,7 @@ func TestUnrelatedHistoricalPassFindingSetNotLoaded(t *testing.T) {
 	}
 
 	totalsOut, _, err := recordtest.Query(ctx, readers, false,
-		"SELECT finding_count FROM scan_totals_for_pass('pass-new')")
+		"SELECT COALESCE(SUM(finding_count), 0) FROM scan_totals_for_pass('pass-new')")
 	testutil.FailErr(t, "scan_totals_for_pass filtered to pass-new", err)
 	if totalsOut != "1" {
 		t.Errorf("scan_totals_for_pass pass-new = %q, want 1", totalsOut)

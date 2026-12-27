@@ -61,7 +61,7 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 	makeScan := func(id, scanner string, at time.Time) api.CodeScan {
 		return api.CodeScan{
 			ID: id, AssessmentID: passID, CanonicalPath: rootPath,
-			SourceSnapshotID: "snap-" + id, ScannerID: scanner,
+			SourceSnapshotID: "snap-" + passID, ScannerID: scanner,
 			Categories: []api.ScanCategory{api.ScanCategorySAST}, Trigger: api.ScanTriggerManual,
 			Status: api.CodeScanStatusPending, TargetKind: api.ScanTargetFull,
 			ExecutionManifest: &api.ScanExecutionManifest{
