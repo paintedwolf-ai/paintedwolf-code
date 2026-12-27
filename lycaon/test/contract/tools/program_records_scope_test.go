@@ -39,7 +39,7 @@ func TestProgramFilesRespectBothProfiles(t *testing.T) {
 			current = pair.live
 			root := f.Seed.Dir
 			contractcheck.FailErr(t, "prepare script", os.WriteFile(filepath.Join(root, "unit"), []byte("value=one\n"), 0o600))
-			for _, source := range []string{"source ./unit", "read value < unit", "echo updated > destination"} {
+			for _, source := range []string{"source ./unit", "read value < unit", "echo updated > destination", "[[ -f unit ]]", "for name in un*; do value=$name; done"} {
 				tc := gitProgramContext(root)
 				tc.Identity.Agent = open.ID
 				raw, err := f.InvokeToolContext(t, ctx, "command", map[string]any{"command": source}, tc)

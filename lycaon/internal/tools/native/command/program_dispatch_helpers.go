@@ -283,20 +283,23 @@ func (d *ProgramDispatcher) Redirections() (commandprogram.InputRedirection, com
 	}
 	forkPaths := d.paths.Fork()
 	in, out := d.redirections(forkPaths, d.publication.admission())
-	wrappedIn := d.publication.wrapInput(in, forkPaths)
-	wrappedOut := d.publication.wrapOutput(out, forkPaths)
-	if reader, only := d.recordsOnly(context.Background()); only {
-		return recordsScopedInput{inner: wrappedIn, paths: forkPaths, reader: reader}, recordsScopedOutput{reader: reader}
-	}
-	return wrappedIn, wrappedOut
+	return d.publication.wrapInput(in, forkPaths), d.publication.wrapOutput(out, forkPaths)
 }
 
-// recordsOnly reports whether this frame's profile may only read records.
-func (d *ProgramDispatcher) recordsOnly(ctx context.Context) (reader string, only bool) {
-	if d == nil || d.run == nil || d.run.executor == nil {
+func (run *programRun) recordsOnly(ctx context.Context) (reader string, only bool) {
+	if run == nil || run.executor == nil {
 		return "", false
 	}
-	return d.run.executor.Metadata.ProfileCommandScope(ctx, d.run.tc.Identity.SessionID, d.run.tc.ProfileID())
+	return run.executor.Metadata.ProfileCommandScope(ctx, run.tc)
+}
+
+// File operations performed by the evaluator do not pass through native
+// command dispatch. Check the invocation and the live profile at each use.
+func (run *programRun) checkFile(ctx context.Context, paths *projectpaths.ProgramPaths, command, path string, write bool) error {
+	if reader, only := run.recordsOnly(ctx); only && (write || !isAdmittedSkillPath(ctx, paths, path)) {
+		return recordsScopeReject(command, reader)
+	}
+	return nil
 }
 
 func recordsScopeCommand(name string) bool {
@@ -375,34 +378,6 @@ func checkRecordsScopePrepared(
 		}
 	}
 	return nil
-}
-
-type recordsScopedInput struct {
-	inner  commandprogram.InputRedirection
-	paths  *projectpaths.ProgramPaths
-	reader string
-}
-
-func (r recordsScopedInput) OpenInput(ctx context.Context, dest commandprogram.InputDestination) (io.ReadCloser, error) {
-	if !isAdmittedSkillPath(ctx, r.paths, dest.Target.Value) {
-		return nil, recordsScopeReject("redirect", r.reader)
-	}
-	if r.inner == nil {
-		return nil, recordsScopeReject("redirect", r.reader)
-	}
-	return r.inner.OpenInput(ctx, dest)
-}
-
-type recordsScopedOutput struct {
-	reader string
-}
-
-func (r recordsScopedOutput) Open(context.Context, commandprogram.OutputDestination) (commandprogram.StagedOutput, error) {
-	return nil, recordsScopeReject("redirect", r.reader)
-}
-
-func (r recordsScopedOutput) CheckOutput(context.Context, commandprogram.OutputDestination) error {
-	return recordsScopeReject("redirect", r.reader)
 }
 
 // NativeBindings reports whether a program binds a name to a native owner.
