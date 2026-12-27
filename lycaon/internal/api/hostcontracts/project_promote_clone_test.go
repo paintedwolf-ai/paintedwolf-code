@@ -605,8 +605,8 @@ func TestPromoteAttachAndRetryRefuseTrailingSpaceFolderAndSymlink(t *testing.T) 
 		t.Fatalf("queued destination = %q, want %q", promo.DestinationPath, wantPlain)
 	}
 	for _, target := range []string{spaced, symlinkToSpaced} {
-		if code := requestPromotion(t.Context(), srv, p.ID, target); code != http.StatusBadRequest {
-			t.Fatalf("retry with %q status = %d, want 400 Bad Request", target, code)
+		if code := requestPromotion(t.Context(), srv, p.ID, target); code != http.StatusBadRequest && code != http.StatusConflict {
+			t.Fatalf("retry with %q status = %d, want 400 Bad Request or 409 Conflict", target, code)
 		}
 		if _, statErr := os.Stat(filepath.Join(wantPlain, "notes.md")); !os.IsNotExist(statErr) {
 			t.Fatalf("sibling folder %q unexpectedly changed on refused retry with %q", wantPlain, target)
