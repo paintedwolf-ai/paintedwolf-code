@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
@@ -509,4 +511,167 @@ func TestClosedParentFolderRollsBackWhenChildCannotBeRead(t *testing.T) {
 			t.Fatalf("pending result lost: %+v", row)
 		}
 	}
+}
+
+func TestStackedLandingEffectivePlanAndDroppedPaths(t *testing.T) {
+	newStackedPair := func(t *testing.T, childEdit func(t *testing.T, child *api.WorkerTask)) (*layeredWorkerFixture, *api.WorkerTask, *api.WorkerTask) {
+		t.Helper()
+		source := t.TempDir()
+		testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(source, "a.txt"), []byte("base a\n"), 0o644))
+		testutil.FailErr(t, "write b.txt", os.WriteFile(filepath.Join(source, "b.txt"), []byte("base b\n"), 0o644))
+		f := layeredWorkerAt(t, nil, source, workspace.Filesystem{})
+		t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(f.branches))
+		parent := f.claim(t)
+		parent = f.completeWithChange(t, parent, func() {
+			testutil.FailErr(t, "parent a.txt", os.WriteFile(filepath.Join(parent.WorkspaceRoot, "a.txt"), []byte("parent a\n"), 0o644))
+			testutil.FailErr(t, "parent b.txt", os.WriteFile(filepath.Join(parent.WorkspaceRoot, "b.txt"), []byte("parent b\n"), 0o644))
+		})
+		child := f.claimChild(t, parent.ID)
+		child = f.completeWithChange(t, child, func() {
+			childEdit(t, child)
+		})
+		return f, parent, child
+	}
+
+	t.Run("parent_lands_dropping_b_then_reloaded_child_lands", func(t *testing.T) {
+		f, parent, child := newStackedPair(t, func(t *testing.T, child *api.WorkerTask) {
+			testutil.FailErr(t, "child c.txt", os.WriteFile(filepath.Join(child.WorkspaceRoot, "c.txt"), []byte("child c\n"), 0o644))
+		})
+		svc := newMergeServiceForFixture(t, f)
+		out, err := svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "b.txt",
+				Action: api.WorkerPromoteResolutionActionDrop,
+			}},
+		})
+		testutil.FailErr(t, "promote parent dropping b.txt", err)
+		if out.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("parent status = %q, want merged", out.Status)
+		}
+		assertFileHolds(t, filepath.Join(f.source, "a.txt"), "parent a\n")
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "base b\n")
+
+		reloaded := newMergeServiceForFixture(t, f)
+		preview, err := reloaded.PreviewForSession(t.Context(), "", child.ID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview child after reload", err)
+		if slices.Contains(preview.ChangedPaths, "b.txt") || slices.Contains(preview.Paths, "b.txt") {
+			t.Fatalf("dropped parent path b.txt reappeared in child preview: changed=%v paths=%v", preview.ChangedPaths, preview.Paths)
+		}
+		childOut, err := reloaded.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "promote child after reload", err)
+		if childOut.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("child status = %q, want merged", childOut.Status)
+		}
+		assertFileHolds(t, filepath.Join(f.source, "a.txt"), "parent a\n")
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "base b\n")
+		assertFileHolds(t, filepath.Join(f.source, "c.txt"), "child c\n")
+	})
+
+	t.Run("parent_lands_dropping_b_child_edits_b_conflicts_against_parent_final", func(t *testing.T) {
+		f, parent, child := newStackedPair(t, func(t *testing.T, child *api.WorkerTask) {
+			testutil.FailErr(t, "child b.txt", os.WriteFile(filepath.Join(child.WorkspaceRoot, "b.txt"), []byte("child b\n"), 0o644))
+		})
+		svc := newMergeServiceForFixture(t, f)
+		_, err := svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "b.txt",
+				Action: api.WorkerPromoteResolutionActionDrop,
+			}},
+		})
+		testutil.FailErr(t, "promote parent dropping b.txt", err)
+
+		reloaded := newMergeServiceForFixture(t, f)
+		childOut, err := reloaded.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{})
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		if len(childOut.Conflicts) != 1 || childOut.Conflicts[0].Path != "b.txt" {
+			t.Fatalf("expected conflict on b.txt, got %+v", childOut.Conflicts)
+		}
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "base b\n")
+	})
+
+	t.Run("pending_parent_reviewed_and_resolved_through_child_then_parent_lands_explicitly", func(t *testing.T) {
+		f, parent, child := newStackedPair(t, func(t *testing.T, child *api.WorkerTask) {
+			testutil.FailErr(t, "child c.txt", os.WriteFile(filepath.Join(child.WorkspaceRoot, "c.txt"), []byte("child c\n"), 0o644))
+		})
+		// Create a conflict on parent's b.txt while parent's a.txt stays clean.
+		testutil.FailErr(t, "project edit b.txt", os.WriteFile(filepath.Join(f.source, "b.txt"), []byte("project b\n"), 0o644))
+
+		svc := newMergeServiceForFixture(t, f)
+		preview, err := svc.PreviewForSession(t.Context(), "", child.ID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview child with pending parent", err)
+		for _, want := range []string{"a.txt", "b.txt", "c.txt"} {
+			if !slices.Contains(preview.ChangedPaths, want) || !slices.Contains(preview.Paths, want) {
+				t.Fatalf("preview missing %q: changed=%v paths=%v", want, preview.ChangedPaths, preview.Paths)
+			}
+		}
+		if len(preview.Conflicts) != 1 || preview.Conflicts[0].Path != "b.txt" {
+			t.Fatalf("preview conflicts = %+v, want b.txt", preview.Conflicts)
+		}
+
+		// Resolve parent's conflicting b.txt by dropping it while landing clean a.txt and c.txt.
+		childOut, err := svc.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "b.txt",
+				Action: api.WorkerPromoteResolutionActionDrop,
+			}},
+		})
+		testutil.FailErr(t, "promote child dropping parent b.txt", err)
+		if childOut.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("child status = %q, want merged", childOut.Status)
+		}
+		assertFileHolds(t, filepath.Join(f.source, "a.txt"), "parent a\n")
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "project b\n")
+		assertFileHolds(t, filepath.Join(f.source, "c.txt"), "child c\n")
+
+		// A later explicit landing of the parent itself is a fresh request and lands b.txt.
+		parentOut, err := svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "b.txt",
+				Action: api.WorkerPromoteResolutionActionKeepTheirs,
+			}},
+		})
+		testutil.FailErr(t, "explicitly promote parent after child", err)
+		if parentOut.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("parent status = %q, want merged", parentOut.Status)
+		}
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "parent b\n")
+	})
+
+	t.Run("parent_drops_b_and_writes_a_then_a_undone_on_trunk_reloaded_child_reapplies_only_a", func(t *testing.T) {
+		f, parent, child := newStackedPair(t, func(t *testing.T, child *api.WorkerTask) {
+			testutil.FailErr(t, "child c.txt", os.WriteFile(filepath.Join(child.WorkspaceRoot, "c.txt"), []byte("child c\n"), 0o644))
+		})
+		svc := newMergeServiceForFixture(t, f)
+		_, err := svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "b.txt",
+				Action: api.WorkerPromoteResolutionActionDrop,
+			}},
+		})
+		testutil.FailErr(t, "promote parent dropping b.txt", err)
+		assertFileHolds(t, filepath.Join(f.source, "a.txt"), "parent a\n")
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "base b\n")
+
+		// Undo a.txt on trunk back to its base.
+		testutil.FailErr(t, "undo a.txt on trunk", os.WriteFile(filepath.Join(f.source, "a.txt"), []byte("base a\n"), 0o644))
+
+		reloaded := newMergeServiceForFixture(t, f)
+		preview, err := reloaded.PreviewForSession(t.Context(), "", child.ID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview child after undo and reload", err)
+		if !slices.Contains(preview.Paths, "a.txt") {
+			t.Fatalf("undone parent path a.txt missing from child preview: %v", preview.Paths)
+		}
+		if slices.Contains(preview.Paths, "b.txt") {
+			t.Fatalf("dropped parent path b.txt reappeared after undo: %v", preview.Paths)
+		}
+
+		childOut, err := reloaded.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "promote child after undo and reload", err)
+		if childOut.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("child status = %q, want merged", childOut.Status)
+		}
+		assertFileHolds(t, filepath.Join(f.source, "a.txt"), "parent a\n")
+		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "base b\n")
+		assertFileHolds(t, filepath.Join(f.source, "c.txt"), "child c\n")
+	})
 }

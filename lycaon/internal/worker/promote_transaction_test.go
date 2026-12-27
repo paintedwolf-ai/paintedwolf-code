@@ -424,12 +424,14 @@ func TestAssessFileContentPresenceBeforeText(t *testing.T) {
 		inBase      bool
 		base        string
 		baseMode    os.FileMode
-		inProject   bool
-		project     string
-		projectMode os.FileMode
-		inWorker    bool
-		worker      string
-		workerMode  os.FileMode
+		inProject      bool
+		project        string
+		projectMode    os.FileMode
+		projectModeSet bool
+		inWorker       bool
+		worker         string
+		workerMode     os.FileMode
+		workerModeSet  bool
 		want        outcome
 		wantMerged  string
 	}{
@@ -449,10 +451,12 @@ func TestAssessFileContentPresenceBeforeText(t *testing.T) {
 		{name: "deleted_project_worker_modified", inBase: true, base: "old\n", inProject: false, inWorker: true, worker: "new\n", want: outConflict},
 		{name: "deleted_project_worker_unchanged_empty", inBase: true, base: "", inProject: false, inWorker: true, worker: "", want: outNoop},
 		{name: "deleted_project_worker_unchanged_nonempty", inBase: true, base: "old\n", inProject: false, inWorker: true, worker: "old\n", want: outNoop},
-		{name: "deleted_project_worker_changed_only_perms", inBase: true, base: "old\n", baseMode: 0o644, inProject: false, inWorker: true, worker: "old\n", workerMode: 0o755, want: outConflict},
+		{name: "deleted_project_worker_changed_only_perms", inBase: true, base: "old\n", baseMode: 0o644, inProject: false, inWorker: true, worker: "old\n", workerMode: 0o755, workerModeSet: true, want: outConflict},
+		{name: "deleted_project_worker_changed_perms_to_0000", inBase: true, base: "old\n", baseMode: 0o644, inProject: false, inWorker: true, worker: "old\n", workerMode: 0o000, workerModeSet: true, want: outConflict},
 		{name: "deleted_worker_project_unchanged_empty", inBase: true, base: "", inProject: true, project: "", inWorker: false, want: outDelete},
 		{name: "deleted_worker_project_unchanged_nonempty", inBase: true, base: "old\n", inProject: true, project: "old\n", inWorker: false, want: outDelete},
-		{name: "deleted_worker_project_changed_only_perms", inBase: true, base: "old\n", baseMode: 0o644, inProject: true, project: "old\n", projectMode: 0o755, inWorker: false, want: outConflict},
+		{name: "deleted_worker_project_changed_only_perms", inBase: true, base: "old\n", baseMode: 0o644, inProject: true, project: "old\n", projectMode: 0o755, projectModeSet: true, inWorker: false, want: outConflict},
+		{name: "deleted_worker_project_changed_perms_to_0000", inBase: true, base: "old\n", baseMode: 0o644, inProject: true, project: "old\n", projectMode: 0o000, projectModeSet: true, inWorker: false, want: outConflict},
 		{name: "deleted_worker_project_modified_empty_base", inBase: true, base: "", inProject: true, project: "filled\n", inWorker: false, want: outConflict},
 		{name: "deleted_worker_project_emptied_nonempty_base", inBase: true, base: "old\n", inProject: true, project: "", inWorker: false, want: outConflict},
 		{name: "present_all_same_empty", inBase: true, base: "", inProject: true, project: "", inWorker: true, worker: "", want: outNoop},
@@ -492,9 +496,13 @@ func TestAssessFileContentPresenceBeforeText(t *testing.T) {
 			if tc.inWorker {
 				workerBytes = []byte(tc.worker)
 			}
-			project := promotePrimarySnapshot{exists: tc.inProject, content: projBytes, mode: tc.projectMode}
+			projMode := tc.projectMode
+			if tc.inProject && !tc.projectModeSet && projMode == 0 {
+				projMode = 0o644
+			}
+			project := promotePrimarySnapshot{exists: tc.inProject, content: projBytes, mode: projMode}
 			var live *liveLanding
-			if tc.workerMode != 0 {
+			if tc.workerModeSet || tc.workerMode != 0 {
 				live = &liveLanding{worker: promotePrimarySnapshot{exists: tc.inWorker, content: workerBytes, mode: tc.workerMode}}
 			}
 			v := assessFileContent(ctx, "f.txt", baseline, project, live, workerBytes, tc.inWorker)

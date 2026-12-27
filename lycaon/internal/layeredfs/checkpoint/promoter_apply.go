@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ type PromotionJournalRecord struct {
 	RefImportStatus     EffectStatus              `json:"ref_import_status"`
 	ImportedRefs        map[string]string         `json:"imported_refs,omitempty"`
 	AppliedPaths        []layeredfs.QualifiedPath `json:"applied_paths,omitempty"`
+	DroppedPaths        []layeredfs.QualifiedPath `json:"dropped_paths,omitempty"`
 	UpdatedAt           time.Time                 `json:"updated_at"`
 }
 
@@ -139,7 +141,8 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	}
 	rec := PromotionJournalRecord{
 		TransactionID: txID, CheckpointID: m.CheckpointID, PreviewID: req.Preview.PreviewID, State: PromotionStateApplied,
-		FilePromotionStatus: EffectCompleted, RefImportStatus: refStatus, UpdatedAt: time.Now().UTC(),
+		FilePromotionStatus: EffectCompleted, RefImportStatus: refStatus,
+		DroppedPaths: slices.Clone(req.Preview.DroppedPaths), UpdatedAt: time.Now().UTC(),
 	}
 	for _, change := range req.Preview.PlannedChanges {
 		rec.AppliedPaths = append(rec.AppliedPaths, change.Path)

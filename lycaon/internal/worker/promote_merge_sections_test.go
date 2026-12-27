@@ -622,3 +622,86 @@ func TestLiveReviewReopensOnPermissionOnlyDriftThroughService(t *testing.T) {
 		assertFileHolds(t, fx.file, workerText)
 	})
 }
+
+func TestLiveReviewReopensOnWholeFileAndCleanPathDriftThroughService(t *testing.T) {
+	newTwoFileLiveFixture := func(t *testing.T) (svc *MergeService, taskID, conflictFile, cleanFile string) {
+		t.Helper()
+		source := t.TempDir()
+		conflictFile = filepath.Join(source, "a.txt")
+		cleanFile = filepath.Join(source, "clean.txt")
+		testutil.FailErr(t, "write base a.txt", os.WriteFile(conflictFile, []byte("1\n2\n3\n"), 0o644))
+		testutil.FailErr(t, "write base clean.txt", os.WriteFile(cleanFile, []byte("line1\nline2\nline3\n"), 0o644))
+		f := layeredWorkerAt(t, nil, source, workspace.Filesystem{})
+		f.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{f.manager})
+		task := f.claim(t)
+		testutil.FailErr(t, "worker a.txt", os.WriteFile(filepath.Join(task.WorkspaceRoot, "a.txt"), []byte("1\nW2\n3\n"), 0o644))
+		testutil.FailErr(t, "worker clean.txt", os.WriteFile(filepath.Join(task.WorkspaceRoot, "clean.txt"), []byte("W1\nline2\nline3\n"), 0o644))
+		f.completeUnsealed(t, task)
+		testutil.FailErr(t, "project a.txt", os.WriteFile(conflictFile, []byte("1\nP2\n3\n"), 0o644))
+		return newMergeServiceForFixture(t, f), task.ID, conflictFile, cleanFile
+	}
+
+	t.Run("whole_file_keep_both_reopens_after_concurrent_project_save", func(t *testing.T) {
+		svc, taskID, conflictFile, cleanFile := newTwoFileLiveFixture(t)
+		_, err := svc.PreviewForSession(t.Context(), "", taskID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview", err)
+
+		testutil.FailErr(t, "concurrent project save on a.txt", os.WriteFile(conflictFile, []byte("1\nCONCURRENT\n3\n"), 0o644))
+
+		out, err := svc.PromoteOverlay(t.Context(), "", taskID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:    "a.txt",
+				Action:  api.WorkerPromoteResolutionActionKeepBoth,
+				Content: "1\nMERGED\n3\n",
+			}},
+		})
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		if len(out.Conflicts) == 0 {
+			t.Fatalf("expected conflict to reopen, got %+v", out)
+		}
+		assertFileHolds(t, conflictFile, "1\nCONCURRENT\n3\n")
+		assertFileHolds(t, cleanFile, "line1\nline2\nline3\n")
+	})
+
+	t.Run("clean_path_beside_conflict_reopens_after_concurrent_project_save", func(t *testing.T) {
+		svc, taskID, conflictFile, cleanFile := newTwoFileLiveFixture(t)
+		_, err := svc.PreviewForSession(t.Context(), "", taskID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview", err)
+
+		// Non-overlapping edit on clean.txt: three-way merge would still be clean if review were not checked.
+		testutil.FailErr(t, "concurrent project save on clean.txt", os.WriteFile(cleanFile, []byte("line1\nline2\nP3\n"), 0o644))
+
+		out, err := svc.PromoteOverlay(t.Context(), "", taskID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "a.txt",
+				Action: api.WorkerPromoteResolutionActionKeepTheirs,
+			}},
+		})
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		if len(out.Conflicts) == 0 {
+			t.Fatalf("expected conflict to reopen, got %+v", out)
+		}
+		assertFileHolds(t, conflictFile, "1\nP2\n3\n")
+		assertFileHolds(t, cleanFile, "line1\nline2\nP3\n")
+	})
+
+	t.Run("unchanged_control_lands_whole_file_keep_both_and_clean_path", func(t *testing.T) {
+		svc, taskID, conflictFile, cleanFile := newTwoFileLiveFixture(t)
+		_, err := svc.PreviewForSession(t.Context(), "", taskID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview", err)
+
+		out, err := svc.PromoteOverlay(t.Context(), "", taskID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:    "a.txt",
+				Action:  api.WorkerPromoteResolutionActionKeepBoth,
+				Content: "1\nMERGED\n3\n",
+			}},
+		})
+		testutil.FailErr(t, "promote unchanged whole_file keep_both", err)
+		if out.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("status = %q, want merged", out.Status)
+		}
+		assertFileHolds(t, conflictFile, "1\nMERGED\n3\n")
+		assertFileHolds(t, cleanFile, "W1\nline2\nline3\n")
+	})
+}

@@ -69,14 +69,14 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 	return assessFileContent(ctx, rel, baseline, project, live, branchBytes, branchPresent)
 }
 
-func snapshotMatchesBaseline(base workspacebaseline.File, basePresent bool, raw []byte, present bool, mode os.FileMode) bool {
+func snapshotMatchesBaseline(base workspacebaseline.File, basePresent bool, raw []byte, present bool, mode os.FileMode, hasMode bool) bool {
 	if !basePresent {
 		return !present
 	}
 	if !present || base.Opaque || !os.FileMode(base.Mode).IsRegular() {
 		return false
 	}
-	if baseMode := os.FileMode(base.Mode).Perm(); mode != 0 && baseMode != 0 && mode.Perm() != baseMode {
+	if hasMode && mode.Perm() != os.FileMode(base.Mode).Perm() {
 		return false
 	}
 	return contentSHA256(raw) == base.SHA256
@@ -97,7 +97,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 	case !branchPresent && !project.exists:
 		return promotePathVerdict{noop: true}
 	case !branchPresent:
-		if basePresent && snapshotMatchesBaseline(baseFile, basePresent, project.content, project.exists, project.mode) {
+		if basePresent && snapshotMatchesBaseline(baseFile, basePresent, project.content, project.exists, project.mode, project.exists) {
 			return promotePathVerdict{isDelete: true}
 		}
 		primaryText, primaryTextOK := openPromoteText(project.content)
@@ -122,7 +122,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 		if live != nil {
 			branchMode = live.worker.mode
 		}
-		if basePresent && snapshotMatchesBaseline(baseFile, basePresent, branchBytes, branchPresent, branchMode) {
+		if basePresent && snapshotMatchesBaseline(baseFile, basePresent, branchBytes, branchPresent, branchMode, live != nil && live.worker.exists) {
 			return promotePathVerdict{noop: true}
 		}
 		branchText, branchTextOK := openPromoteText(branchBytes)

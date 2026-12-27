@@ -16,23 +16,32 @@ import (
 )
 
 // AncestorStillLanded checks whether a recorded ancestor checkpoint still stands on target.
-// An entry where no field changed says nothing. A target that differs from both base and
-// final leaves the ancestor landed. Only an entry whose parent-changed fields all read as in
-// base again undoes the landing. Every observed entry and parent directory listing is returned
-// for preview revalidation.
 func (pr *Promoter) AncestorStillLanded(anc Manifest) (bool, map[string]TargetObservation, error) {
+	stillLanded, _, observations, err := pr.AncestorLandingState(anc, nil)
+	return stillLanded, observations, err
+}
+
+// AncestorLandingState checks whether a recorded ancestor checkpoint still stands on target,
+// returning which non-dropped entries have been taken back to their base. Entries in dropped were
+// left out by choice during landing and are never counted as undone. Every observed entry and
+// parent directory listing is returned for preview revalidation.
+func (pr *Promoter) AncestorLandingState(anc Manifest, dropped map[layeredfs.QualifiedPath]bool) (bool, map[layeredfs.QualifiedPath]bool, map[string]TargetObservation, error) {
 	pr.targets.holdRoots()
 	defer pr.targets.releaseRoots()
 	observations := make(map[string]TargetObservation)
+	var undone map[layeredfs.QualifiedPath]bool
 	stillLanded := true
 	for _, e := range anc.Entries {
+		if dropped[e.Path] {
+			continue
+		}
 		if strings.TrimSpace(pr.targets.roots[e.Path.RootID]) == "" {
 			// A folder no longer attached to the project cannot answer and must not block landing.
 			continue
 		}
 		cur, err := pr.targets.observeExactChain(e.Path, observations)
 		if err != nil {
-			return false, nil, err
+			return false, nil, nil, err
 		}
 		diff := diffParentEntry(e)
 		if diff.empty() {
@@ -40,9 +49,13 @@ func (pr *Promoter) AncestorStillLanded(anc Manifest) (bool, map[string]TargetOb
 		}
 		if targetMatchesChangedBase(cur, e.Base, diff) {
 			stillLanded = false
+			if undone == nil {
+				undone = make(map[layeredfs.QualifiedPath]bool)
+			}
+			undone[e.Path] = true
 		}
 	}
-	return stillLanded, observations, nil
+	return stillLanded, undone, observations, nil
 }
 
 func exactObsKey(qp layeredfs.QualifiedPath) string {
