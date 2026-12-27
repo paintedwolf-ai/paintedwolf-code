@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
@@ -15,6 +16,26 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func maxWakeSequence(wakes []actionoutcome.WakeRecord) uint64 {
+	var max uint64
+	for i := range wakes {
+		if wakes[i].Sequence > max {
+			max = wakes[i].Sequence
+		}
+	}
+	return max
+}
+
+func wakesSince(wakes []actionoutcome.WakeRecord, after uint64) []actionoutcome.WakeRecord {
+	var out []actionoutcome.WakeRecord
+	for i := range wakes {
+		if wakes[i].Sequence > after {
+			out = append(out, wakes[i])
+		}
+	}
+	return out
+}
 
 // TestPhaseEntryGateAcrossRequestStatesAndRestarts verifies that no phase work
 // (child start, workers, or coordinator wake) begins while the start question
@@ -402,7 +423,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 
 		current, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
 		testutil.FailErr(t, "reload run before approve", err)
-		wakesBefore := len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+		seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 
 		advanced, err := h.Workflows.Manager.Approvals.ApprovePlan(
 			ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID,
@@ -430,7 +451,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 		release()
 		h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
-		wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()[wakesBefore:]
+		wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
 		if len(wakes) != 1 {
 			t.Fatalf("approval wakes = %d (%+v), want 1", len(wakes), wakes)
 		}
@@ -445,7 +466,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 		_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, run.ID)
 		testutil.FailErr(t, "second ReconcileRun", err)
 		h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-		wakesAfterSecond := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()[wakesBefore:]
+		wakesAfterSecond := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
 		if len(wakesAfterSecond) != 1 {
 			t.Fatalf("wakes after second ReconcileRun = %d, want 1", len(wakesAfterSecond))
 		}
@@ -525,7 +546,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 				var run *api.WorkflowRun
 				var wantWakes int
 				var wantPhase string
-				var wakesBefore int
+				var seqBefore uint64
 
 				switch trigger {
 				case "person_start":
@@ -545,7 +566,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 					testutil.WaitFor(t, "initial skipped wake settled", func() bool {
 						return len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()) >= 1
 					})
-					wakesBefore = len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+					seqBefore = maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 					limits.enabled.Store(true)
 					planContent := conditionstest.PlanWithTasks
 					_, err = h.Workflows.Blueprints.Update(ctx, sess.ProjectID, run.BlueprintPath, &planContent, nil)
@@ -560,7 +581,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 					})
 					testutil.FailErr(t, "StartHuman", err)
 					h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-					wakesBefore = len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+					seqBefore = maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 					limits.enabled.Store(true)
 					run, err = h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_next", workflowdef.TransitionActorHuman)
 					testutil.FailErr(t, "FireTransition", err)
@@ -576,7 +597,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 					child, cErr := h.Workflows.Manager.Store.Runs.LatestChildByParentRunID(ctx, run.ID)
 					testutil.FailErr(t, "load child", cErr)
 					h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-					wakesBefore = len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+					seqBefore = maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 					limits.enabled.Store(true)
 					_, err = h.Workflows.Manager.Phases.Advance(ctx, child.ID)
 					testutil.FailErr(t, "complete child", err)
@@ -590,7 +611,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 					_, err = h.Workflows.Manager.Controls.Pause(ctx, run.ID, "pause")
 					testutil.FailErr(t, "Pause", err)
 					h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-					wakesBefore = len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+					seqBefore = maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 					limits.enabled.Store(true)
 					run, err = h.Workflows.Manager.Controls.Resume(ctx, run.ID)
 					testutil.FailErr(t, "Resume", err)
@@ -602,7 +623,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 					})
 					testutil.FailErr(t, "StartHuman", err)
 					h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-					wakesBefore = len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+					seqBefore = maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 					limits.enabled.Store(true)
 					testutil.FailErr(t, "RecoverOpenRuns", h.Workflows.Manager.Children.RecoverOpenRuns(ctx))
 					wantWakes = 0
@@ -610,7 +631,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 				}
 
 				h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-				wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()[wakesBefore:]
+				wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
 				if len(wakes) != wantWakes {
 					t.Fatalf("%s wakes = %d (%+v), want %d", trigger, len(wakes), wakes, wantWakes)
 				}
@@ -626,7 +647,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 					_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, run.ID)
 					testutil.FailErr(t, "second ReconcileRun", err)
 					h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-					wakesAfter := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()[wakesBefore:]
+					wakesAfter := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
 					if len(wakesAfter) != wantWakes {
 						t.Fatalf("%s second ReconcileRun emitted extra wakes: %d -> %d", trigger, wantWakes, len(wakesAfter))
 					}
