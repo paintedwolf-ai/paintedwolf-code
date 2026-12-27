@@ -59,11 +59,11 @@ func (p *Provider) runGaps(ctx context.Context, scope RootScope, run runPasses) 
 	if coversFolder(work) {
 		return gaps, nil
 	}
-	recorded, cut, err := p.listRootScans(ctx, scope, false)
-	if err != nil {
-		return nil, err
+	var cut []recordrelations.Incomplete
+	if run.folderTruncated {
+		cut = []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1}}
 	}
-	folder, err := p.folderGaps(ctx, scope, run.folder, recorded, len(cut) > 0)
+	folder, err := p.folderGaps(ctx, scope, run.folder, run.folderScans, run.folderTruncated)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +80,10 @@ type runPasses struct {
 	// folder holds every pass of the folder and own those of the run's scans,
 	// newest first.
 	folder, own []scanbase.PassWithScans
+	// folderScans and folderTruncated are the folder's bounded scan listing
+	// from the same snapshot as folder.
+	folderScans     []api.CodeScan
+	folderTruncated bool
 	// scans holds the run's scans and all others of its own passes. Each names
 	// the newest pass it answers, as in the folder's listing, and none when it
 	// ran outside every pass.
@@ -95,25 +99,29 @@ func (r runPasses) newestPassID() string {
 }
 
 func (p *Provider) runPasses(ctx context.Context, scope RootScope, cache *statementScopeCache, scans []api.CodeScan) (runPasses, error) {
-	passes, err := p.statementPasses(ctx, scope, cache)
-	if err != nil || len(passes) == 0 {
-		return runPasses{scans: scans}, err
+	snap, err := p.statementSnapshot(ctx, scope, cache, scanbase.ScopedPassOptions{IncludeFolderScans: true})
+	if err != nil || len(snap.Passes) == 0 {
+		return runPasses{scans: scans, folderScans: snap.Scans, folderTruncated: snap.Truncated}, err
 	}
-	answered := func(s api.CodeScan) ([]scanbase.PassWithScans, error) {
-		ids, err := p.Passes.PassIDsForScan(ctx, s.ID)
-		return slices.DeleteFunc(slices.Clone(passes), func(item scanbase.PassWithScans) bool { return !slices.Contains(ids, item.Pass.PassID) }), err
+	passes := snap.Passes
+	byScan := make(map[string][]scanbase.PassWithScans)
+	for _, item := range passes {
+		for _, sc := range item.Scans {
+			byScan[sc.ID] = append(byScan[sc.ID], item)
+		}
 	}
 	ownIDs := map[string]bool{}
 	for _, s := range scans {
-		answers, err := answered(s)
-		if err != nil {
-			return runPasses{}, err
-		}
-		for _, item := range answers {
+		for _, item := range byScan[s.ID] {
 			ownIDs[item.Pass.PassID] = true
 		}
 	}
-	run := runPasses{folder: passes, scans: slices.Clone(scans)}
+	run := runPasses{
+		folder:          passes,
+		folderScans:     snap.Scans,
+		folderTruncated: snap.Truncated,
+		scans:           slices.Clone(scans),
+	}
 	for _, item := range passes {
 		if !ownIDs[item.Pass.PassID] {
 			continue
@@ -127,10 +135,7 @@ func (p *Provider) runPasses(ctx context.Context, scope RootScope, cache *statem
 		}
 	}
 	for i := range run.scans {
-		answers, err := answered(run.scans[i])
-		if err != nil {
-			return runPasses{}, err
-		}
+		answers := byScan[run.scans[i].ID]
 		run.scans[i].AssessmentID = ""
 		if len(answers) > 0 {
 			run.scans[i].AssessmentID = answers[0].Pass.PassID

@@ -637,21 +637,31 @@ func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.Cod
 	return out, err
 }
 
-func (s *FullPassStore) passScansWith(ctx context.Context, qtx *db.Queries, passID string) ([]api.CodeScan, error) {
-	rows, err := qtx.ListFullPassScans(ctx, passID)
-	if err != nil {
-		return nil, err
-	}
+func hydratePassScanRows(ctx context.Context, qtx *db.Queries, passID string, rows []db.CodeScans, hydrateFindings bool) ([]api.CodeScan, error) {
 	out := make([]api.CodeScan, 0, len(rows))
 	for _, row := range rows {
 		scan := codeScanFromRow(row)
-		if _, err := hydrateStoredScan(ctx, qtx, scan, s.reads != nil); err != nil {
-			return nil, err
+		if hydrateFindings {
+			if _, err := hydrateStoredScan(ctx, qtx, scan, true); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := hydrateScanFacts(ctx, qtx, scan); err != nil {
+				return nil, err
+			}
 		}
 		scan.AssessmentID = passID
 		out = append(out, *scan)
 	}
 	return out, nil
+}
+
+func (s *FullPassStore) passScansWith(ctx context.Context, qtx *db.Queries, passID string) ([]api.CodeScan, error) {
+	rows, err := qtx.ListFullPassScans(ctx, passID)
+	if err != nil {
+		return nil, err
+	}
+	return hydratePassScanRows(ctx, qtx, passID, rows, s.reads != nil)
 }
 
 // PassIDsForScan returns the passes a scan answers, including passes that
@@ -725,6 +735,50 @@ func fullPassRootWith(ctx context.Context, q *db.Queries, seriesStore *SeriesSto
 	}
 	cache[canonicalPath] = root
 	return root, nil
+}
+
+func memberPhasesWith(
+	ctx context.Context,
+	q *db.Queries,
+	seriesStore *SeriesStore,
+	passID, canonicalPath string,
+	scanners []string,
+	requiredRoots []RequiredRoot,
+	obligations []FullPassMemberObligation,
+	scans []api.CodeScan,
+	roots map[string]fullPassRoot,
+) (map[FullPassTarget]api.FullPassMemberPhase, error) {
+	targets := PassTargets(canonicalPath, scanners, requiredRoots)
+	newest := make(map[FullPassTarget]*api.CodeScan, len(scans))
+	for i := range scans {
+		key := FullPassTarget{CanonicalPath: scans[i].CanonicalPath, ScannerID: scans[i].ScannerID}
+		if _, seen := newest[key]; !seen {
+			newest[key] = &scans[i]
+		}
+	}
+	obligationByTarget := make(map[FullPassTarget]FullPassObligationState, len(obligations))
+	for _, ob := range obligations {
+		if ob.State == FullPassObligationNotStarted || ob.State == FullPassObligationPutBack {
+			obligationByTarget[FullPassTarget{CanonicalPath: ob.CanonicalPath, ScannerID: ob.ScannerID}] = ob.State
+		}
+	}
+	if roots == nil {
+		roots = make(map[string]fullPassRoot)
+	}
+	phases := make(map[FullPassTarget]api.FullPassMemberPhase, len(targets))
+	for _, target := range targets {
+		root, err := fullPassRootWith(ctx, q, seriesStore, roots, target.CanonicalPath)
+		if err != nil {
+			return nil, err
+		}
+		series := root.series[target.ScannerID]
+		obligation := obligationByTarget[target]
+		if obligation == "" {
+			obligation = FullPassObligationDone
+		}
+		phases[target] = fullPassMemberPhase(passID, newest[target], series, obligation, root.busy[target.ScannerID])
+	}
+	return phases, nil
 }
 
 func readFullPassWith(ctx context.Context, q *db.Queries, seriesStore *SeriesStore, row db.SecurityFullPasses, roots map[string]fullPassRoot) (FullPass, error) {

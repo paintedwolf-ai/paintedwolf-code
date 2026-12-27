@@ -90,26 +90,16 @@ type stubPassStore struct {
 	passScans map[string][]api.CodeScan
 }
 
-func (s *stubPassStore) ListPassesForProject(_ context.Context, projectID string) ([]scanbase.PassRecord, error) {
-	var out []scanbase.PassRecord
+func (s *stubPassStore) ListPassesWithScansForProject(_ context.Context, projectID string, _ scanbase.PassStatusOptions) ([]scanbase.PassWithScans, error) {
+	var out []scanbase.PassWithScans
 	for _, p := range s.passes {
-		if p.ProjectID == projectID {
-			out = append(out, p)
+		if p.ProjectID != projectID {
+			continue
 		}
-	}
-	return out, nil
-}
-
-func (s *stubPassStore) ListPassesWithScansForProject(ctx context.Context, projectID string) ([]scanbase.PassWithScans, error) {
-	passes, err := s.ListPassesForProject(ctx, projectID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]scanbase.PassWithScans, 0, len(passes))
-	for _, p := range passes {
 		out = append(out, scanbase.PassWithScans{
-			Pass:  p,
-			Scans: append([]api.CodeScan(nil), s.passScans[p.PassID]...),
+			Pass:             p,
+			Scans:            append([]api.CodeScan(nil), s.passScans[p.PassID]...),
+			FindingsHydrated: true,
 		})
 	}
 	return out, nil
@@ -119,32 +109,7 @@ func (s *stubPassStore) PassIDsWithoutRoots(context.Context, string) ([]string, 
 	return nil, nil
 }
 
-func (s *stubPassStore) ListPassesWithScansForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassWithScans, error) {
-	passes, err := s.ListPassesForScope(ctx, projectID, rootID, incarnation, canonicalPath)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]scanbase.PassWithScans, 0, len(passes))
-	for _, p := range passes {
-		out = append(out, scanbase.PassWithScans{
-			Pass:  p,
-			Scans: append([]api.CodeScan(nil), s.passScans[p.PassID]...),
-		})
-	}
-	return out, nil
-}
-
-func (s *stubPassStore) PassIDsForScan(_ context.Context, scanID string) ([]string, error) {
-	var out []string
-	for passID, scans := range s.passScans {
-		if slices.ContainsFunc(scans, func(sc api.CodeScan) bool { return sc.ID == scanID }) {
-			out = append(out, passID)
-		}
-	}
-	return out, nil
-}
-
-func (s *stubPassStore) ListPassesForScope(_ context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassRecord, error) {
+func (s *stubPassStore) scopedPasses(projectID, rootID, incarnation string) []scanbase.PassRecord {
 	source := s.passes
 	if s.rootScope != nil {
 		source = s.rootScope[rootID]
@@ -170,15 +135,44 @@ func (s *stubPassStore) ListPassesForScope(_ context.Context, projectID, rootID,
 		}
 		return cmp.Compare(b.PassID, a.PassID)
 	})
-	return out, nil
+	return out
 }
 
-func (s *stubPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
-	passes, err := s.ListPassesForScope(ctx, projectID, rootID, incarnation, canonicalPath)
-	if err != nil {
-		return "", false, err
-	}
+func (s *stubPassStore) ListScopedSnapshot(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, opts scanbase.ScopedPassOptions) (scanbase.ScopedPassSnapshot, error) {
+	passes := s.scopedPasses(projectID, rootID, incarnation)
+	out := make([]scanbase.PassWithScans, 0, len(passes))
 	for _, p := range passes {
+		var phases map[scanbase.FullPassTarget]api.FullPassMemberPhase
+		if fp := s.fullPass[p.PassID]; fp != nil {
+			phases = make(map[scanbase.FullPassTarget]api.FullPassMemberPhase, len(fp.Members))
+			for _, m := range fp.Members {
+				path := m.CanonicalPath
+				if path == "" {
+					path = fp.CanonicalPath
+				}
+				phases[scanbase.FullPassTarget{CanonicalPath: path, ScannerID: m.ScannerID}] = m.Phase
+			}
+		}
+		out = append(out, scanbase.PassWithScans{
+			Pass:             p,
+			Scans:            append([]api.CodeScan(nil), s.passScans[p.PassID]...),
+			MemberPhases:     phases,
+			FindingsHydrated: true,
+		})
+	}
+	snap := scanbase.ScopedPassSnapshot{Passes: out}
+	if opts.IncludeFolderScans && canonicalPath != "" {
+		scans, truncated, err := s.ListScopedScans(ctx, projectID, rootID, incarnation, canonicalPath, limit, opts.HydrateFolderFindings)
+		if err != nil {
+			return scanbase.ScopedPassSnapshot{}, err
+		}
+		snap.Scans, snap.Truncated = scans, truncated
+	}
+	return snap, nil
+}
+
+func (s *stubPassStore) ResolveScanPassForScope(_ context.Context, projectID, rootID, incarnation, _, scanID string) (string, bool, error) {
+	for _, p := range s.scopedPasses(projectID, rootID, incarnation) {
 		for _, sc := range s.passScans[p.PassID] {
 			if sc.ID == scanID {
 				return p.PassID, true, nil
@@ -188,11 +182,8 @@ func (s *stubPassStore) ResolveScanPassForScope(ctx context.Context, projectID, 
 	return "", false, nil
 }
 
-func (s *stubPassStore) ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, _ bool) ([]api.CodeScan, bool, error) {
-	passes, err := s.ListPassesForScope(ctx, projectID, rootID, incarnation, canonicalPath)
-	if err != nil {
-		return nil, false, err
-	}
+func (s *stubPassStore) ListScopedScans(_ context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, _ bool) ([]api.CodeScan, bool, error) {
+	passes := s.scopedPasses(projectID, rootID, incarnation)
 	if limit <= 0 {
 		limit = 500
 	}

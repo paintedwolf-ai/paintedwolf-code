@@ -61,11 +61,11 @@ func TestDamagedUnrelatedPassDoesNotBlockHealthyGateOrOwedProofs(t *testing.T) {
 		t.Fatalf("owed proofs = %+v, want owed proof for %s %s", owed, pass.ID, f.pathB)
 	}
 
-	// ListPassesForProject / ListPassesForScope for proj-two must succeed despite damaged foreign passes.
-	projPasses, err := f.store.FullPasses.ListPassesForProject(t.Context(), "proj-two")
-	testutil.FailErr(t, "ListPassesForProject with damaged foreign passes", err)
-	if len(projPasses) != 1 || projPasses[0].PassID != pass.ID {
-		t.Fatalf("ListPassesForProject = %+v, want [%s]", projPasses, pass.ID)
+	// ListPassesWithScansForProject / ListPassesForScope for proj-two must succeed despite damaged foreign passes.
+	projPasses, err := f.store.FullPasses.ListPassesWithScansForProject(t.Context(), "proj-two", scanbase.PassStatusOptions{})
+	testutil.FailErr(t, "ListPassesWithScansForProject with damaged foreign passes", err)
+	if len(projPasses) != 1 || projPasses[0].Pass.PassID != pass.ID {
+		t.Fatalf("ListPassesWithScansForProject = %+v, want [%s]", projPasses, pass.ID)
 	}
 
 	// Reconcile owed proofs and verify the workflow gate succeeds despite damaged foreign passes.

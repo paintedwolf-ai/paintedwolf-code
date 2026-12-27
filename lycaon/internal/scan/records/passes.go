@@ -48,49 +48,16 @@ func passMatchesScope(pass scanbase.PassRecord, scope RootScope) bool {
 	return false
 }
 
-func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]scanbase.PassRecord, error) {
-	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" {
-		return nil, nil
-	}
-	passes, err := p.Passes.ListPassesForScope(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]scanbase.PassRecord, 0, len(passes))
-	for _, pass := range passes {
-		if passMatchesScope(pass, scope) {
-			out = append(out, pass)
-		}
-	}
-	return out, nil
-}
-
-func (p *Provider) loadRootPassesWithScans(ctx context.Context, scope RootScope) ([]scanbase.PassWithScans, error) {
-	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" {
-		return nil, nil
-	}
-	passes, err := p.Passes.ListPassesWithScansForScope(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]scanbase.PassWithScans, 0, len(passes))
-	for _, item := range passes {
-		if passMatchesScope(item.Pass, scope) {
-			out = append(out, item)
-		}
-	}
-	return out, nil
-}
-
-func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanPassesRow, []recordrelations.Incomplete, error) {
-	passes, err := p.loadRootPasses(ctx, scope)
+func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanPassesRow, []recordrelations.Incomplete, error) {
+	snap, err := p.statementSnapshot(ctx, scope, cache, scanbase.ScopedPassOptions{DetailPassID: reqString(req, "pass_id")})
 	if err != nil {
 		return nil, nil, err
 	}
-	rows := make([]recordrelations.ScanPassesRow, 0, len(passes))
+	rows := make([]recordrelations.ScanPassesRow, 0, len(snap.Passes))
 	var unrooted int64
 	var gaps []recordrelations.Incomplete
-	for _, pass := range passes {
+	for _, item := range snap.Passes {
+		pass := item.Pass
 		if !pass.HasFrozenRoots {
 			unrooted++
 		}
@@ -112,13 +79,14 @@ func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, _ record
 // ordered started_at DESC, start_order DESC, pass_id DESC. It never assembles
 // an assessment from the newest scan_runs row of each root. Any newer pass
 // whose proofs are still owed is named as a settling gap.
-func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, []recordrelations.Incomplete, error) {
-	passes, err := p.loadRootPasses(ctx, scope)
+func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScope, cache *statementScopeCache, _ recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, []recordrelations.Incomplete, error) {
+	snap, err := p.statementSnapshot(ctx, scope, cache, scanbase.ScopedPassOptions{DetailCurrent: true})
 	if err != nil {
 		return nil, nil, err
 	}
 	var gaps []recordrelations.Incomplete
-	for _, pass := range passes {
+	for _, item := range snap.Passes {
+		pass := item.Pass
 		if !pass.Complete {
 			if pass.ProofsOwed > 0 {
 				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
@@ -138,15 +106,15 @@ func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScop
 
 // readScanLatestAttempt returns the newest pass in any state, ordered
 // started_at DESC, start_order DESC, pass_id DESC.
-func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanLatestAttemptRow, []recordrelations.Incomplete, error) {
-	passes, err := p.loadRootPasses(ctx, scope)
+func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, cache *statementScopeCache, _ recordrelations.Request) ([]recordrelations.ScanLatestAttemptRow, []recordrelations.Incomplete, error) {
+	snap, err := p.statementSnapshot(ctx, scope, cache, scanbase.ScopedPassOptions{DetailLatest: true})
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(passes) == 0 {
+	if len(snap.Passes) == 0 {
 		return nil, nil, nil
 	}
-	pass := passes[0]
+	pass := snap.Passes[0].Pass
 	var gaps []recordrelations.Incomplete
 	if !pass.HasFrozenRoots {
 		gaps = unrecordedPassRoots(scope.RootID, 1)
@@ -171,7 +139,17 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 	if p.Passes == nil || !scope.Authorized || scope.ProjectID == "" {
 		return nil, nil, nil
 	}
-	allPasses, err := p.Passes.ListPassesWithScansForProject(ctx, scope.ProjectID)
+	statusOpts := scanbase.PassStatusOptions{
+		PassID:          reqString(req, "pass_id"),
+		HydrateFindings: req.Reads("open_count"),
+	}
+	if v, ok := req.Equal["current_assessment"].(int64); ok {
+		statusOpts.HasCurrent, statusOpts.WantCurrent = true, v != 0
+	}
+	if v, ok := req.Equal["latest_attempt"].(int64); ok {
+		statusOpts.HasLatest, statusOpts.WantLatest = true, v != 0
+	}
+	allPasses, err := p.Passes.ListPassesWithScansForProject(ctx, scope.ProjectID, statusOpts)
 	if err != nil {
 		return nil, nil, err
 	}

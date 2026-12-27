@@ -61,14 +61,10 @@ func (p *Provider) visibleScan(ctx context.Context, visible scanfindings.Invento
 	if err != nil || rec == nil {
 		return nil, scanfindings.ScanCounts{}, err
 	}
-	counts := visible.Counts(*rec)
+	scoped, counts := visible.ViewScan(*rec)
 	if counts.Unchecked || !counts.Known {
-		rec.CoverageStatus = ""
+		scoped.CoverageStatus = ""
 	}
-	if rec.DetailPrunedAt != "" {
-		return rec, counts, nil
-	}
-	scoped, _ := visible.Scan(*rec)
 	return &scoped, counts, nil
 }
 
@@ -144,11 +140,11 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		return nil, nil, err
 	}
 	passID := reqString(req, "pass_id")
-	passes, err := p.statementPasses(ctx, scope, cache)
+	snap, err := p.statementSnapshot(ctx, scope, cache, scanbase.ScopedPassOptions{DetailPassID: passID})
 	if err != nil {
 		return nil, nil, err
 	}
-	i := slices.IndexFunc(passes, func(item scanbase.PassWithScans) bool { return item.Pass.PassID == passID })
+	i := slices.IndexFunc(snap.Passes, func(item scanbase.PassWithScans) bool { return item.Pass.PassID == passID })
 	if i < 0 {
 		return nil, nil, &scanbase.DrilldownReject{Code: policycode.ScanPassNotFound, Data: map[string]any{"pass_id": passID}}
 	}
@@ -156,8 +152,22 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 	if err != nil {
 		return nil, nil, err
 	}
-	pass, allScans := passes[i].Pass, passes[i].Scans
-	scans, withheld := visible.Scans(allScans)
+	item := snap.Passes[i]
+	pass := item.Pass
+	var scans []api.CodeScan
+	var scanCounts []scanfindings.ScanCounts
+	withheld := false
+	anyUnchecked := false
+	for _, sc := range item.Scans {
+		if visible.RootPath != "" && sc.CanonicalPath != visible.RootPath {
+			continue
+		}
+		scoped, counts := visible.ViewScan(sc)
+		scans = append(scans, scoped)
+		scanCounts = append(scanCounts, counts)
+		withheld = withheld || counts.Withheld
+		anyUnchecked = anyUnchecked || counts.Unchecked
+	}
 	owed, err := pass.OwedScans(scope.RootID, scans)
 	if err != nil {
 		return nil, nil, err
@@ -170,7 +180,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 	}
 	incomplete = append(incomplete, notCompletedGap(scope.RootID, covered.MissingCategoryCount)...)
 	answer := answerScope{
-		complete: covered.Complete && !withheld && !slices.ContainsFunc(scans, func(s api.CodeScan) bool { return visible.Counts(s).Unchecked }),
+		complete: covered.Complete && !withheld && !anyUnchecked,
 		withheld: withheld,
 	}
 	digest := scope.proofDigest(answer, scanbase.PassProof{
@@ -188,20 +198,23 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		}
 	}
 	var rows []recordrelations.ScanTotalsForPassRow
-	for _, s := range scans {
-		for _, c := range severityCounts(visible.Counts(s)) {
+	for idx, s := range scans {
+		for _, c := range severityCounts(scanCounts[idx]) {
 			rows = append(rows, row(s.ID, s.ScannerID, string(s.Status), c))
 		}
 	}
 	if len(owed) == 0 {
 		return rows, incomplete, nil
 	}
-	phases, err := p.unstartedPhases(ctx, scope, pass)
-	if err != nil {
-		return nil, nil, err
+	fallback := api.FullPassMemberWaitingForPass
+	if pass.State != scanbase.PassStateRunning {
+		fallback = api.FullPassMemberNotStarted
 	}
 	for _, s := range owed {
-		phase := phases(s.ScannerID)
+		phase := fallback
+		if mPhase, ok := item.MemberPhase(scope.CanonicalPath, s.ScannerID); ok && mPhase != api.FullPassMemberStarted {
+			phase = mPhase
+		}
 		state := api.CodeScanStatusPending
 		if phase == api.FullPassMemberNotStarted {
 			state = api.CodeScanStatusCanceled
@@ -211,26 +224,6 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		rows = append(rows, r)
 	}
 	return rows, incomplete, nil
-}
-
-// unstartedPhases reports where a scanner without a scan of this root stands.
-func (p *Provider) unstartedPhases(ctx context.Context, scope RootScope, pass scanbase.PassRecord) (func(scanner string) api.FullPassMemberPhase, error) {
-	fullPass, err := p.Passes.FullPass(ctx, pass.PassID)
-	if err != nil {
-		return nil, err
-	}
-	fallback := api.FullPassMemberWaitingForPass
-	if pass.State != scanbase.PassStateRunning {
-		fallback = api.FullPassMemberNotStarted
-	}
-	return func(scanner string) api.FullPassMemberPhase {
-		if fullPass != nil {
-			if m, ok := fullPass.Member(scope.CanonicalPath, scanner); ok && m.Phase != api.FullPassMemberStarted {
-				return m.Phase
-			}
-		}
-		return fallback
-	}, nil
 }
 
 func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanComparisonRow, []recordrelations.Incomplete, error) {

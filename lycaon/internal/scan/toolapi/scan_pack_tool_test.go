@@ -290,7 +290,7 @@ func TestScanPackPassBelongsToTheSessionsProject(t *testing.T) {
 	_, err := reg.Run(t.Context(), "scan_pack", map[string]any{"categories": []any{"all"}}, tctx)
 	testutil.FailErr(t, "scan_pack", err)
 	for projectID, want := range map[string]int{"proj-a": 1, "proj-b": 0} {
-		passes, err := store.FullPasses.ListPassesForProject(t.Context(), projectID)
+		passes, err := store.FullPasses.ListPassesWithScansForProject(t.Context(), projectID, scan.PassStatusOptions{})
 		testutil.FailErr(t, "passes of "+projectID, err)
 		if len(passes) != want {
 			t.Errorf("%s has %d passes, want %d", projectID, len(passes), want)
