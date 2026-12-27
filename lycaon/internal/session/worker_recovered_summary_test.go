@@ -11,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
+	"github.com/lycaon/lycaon/internal/workflow"
+	"github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 )
@@ -56,6 +58,8 @@ func TestRecoverWorkerWithoutSettledObservation(t *testing.T) {
 	}
 	st := store.NewSQL(db)
 	mgr := session.NewHost(st, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	wf := workflow.NewManager(persistence.New(db), st, nil, nil)
+	mgr.SetWorkflowDomains(&session.WorkflowDomains{Policy: wf.Policy, Fanout: wf.Fanout, Runs: wf.Store.Runs})
 	mgr.SetWorkerQueue(reads, q, nil, q.Branches)
 	current := &currentWorkerSettings{}
 	mgr.Verification.SetVerifyConfig(current)
