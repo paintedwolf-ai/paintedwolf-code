@@ -480,7 +480,7 @@ func EachOverlayChange(ctx context.Context, baselinePath, overlayPath string, ro
 		if err != nil {
 			return err
 		}
-		if entry.File.Opaque && entry.File.LinkTarget == "" {
+		if entry.File.Opaque && os.FileMode(entry.File.Mode).IsRegular() {
 			return fmt.Errorf("overlay body for %s was not captured", entry.Path)
 		}
 		return visit(OverlayChange{RootID: entry.RootID, Rel: entry.ScopeRel, Final: entry.File, Base: base, BaseExists: exists, Body: body})
