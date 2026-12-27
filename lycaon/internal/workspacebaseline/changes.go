@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -98,7 +99,7 @@ func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, br
 		if err != nil {
 			return err
 		}
-		if !exists {
+		if !exists && !layeredfs.KindFromMode(file.Info.Mode()).IsSpecial() {
 			return visit(Change{RootID: file.RootID, ScopeRel: file.ScopeRel, Path: file.Path, Kind: ChangeCreated, FileType: file.Info.Mode().Type()})
 		}
 		return nil
@@ -114,7 +115,7 @@ func statChange(abs string, before File) (ChangeKind, os.FileMode, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	if after.IsDir() {
+	if after.IsDir() || layeredfs.KindFromMode(after.Mode()).IsSpecial() {
 		return ChangeDeleted, os.FileMode(before.Mode), nil
 	}
 	if after.Size() != before.Size || after.ModTime().UnixNano() != before.MtimeNano {
@@ -164,7 +165,7 @@ func (r *Reader) ComparePath(ctx context.Context, roots []projectroot.RootRef, b
 			return PathComparison{}, err
 		}
 		out.Absent = err != nil
-		if err == nil && !info.IsDir() {
+		if err == nil && !info.IsDir() && !layeredfs.KindFromMode(info.Mode()).IsSpecial() {
 			out.Kind = ChangeCreated
 		}
 	}

@@ -10,6 +10,7 @@ type PathChange struct {
 	PreviousPath *QualifiedPath
 	Kind         EntryKind
 	Deleted      bool
+	Added        bool
 }
 
 func ObservedKind(kind, base EntryKind, deleted bool) EntryKind {

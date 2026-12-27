@@ -310,6 +310,16 @@ type unrelated struct { inspectEntries func() }
 func (u unrelated) inspectRound() { u.inspectEntries() }
 `,
 	}
+	const deltaFile = "internal/layeredfs/consumer/delta.go"
+	const delta = "lycaon/" + deltaFile
+	files["lycaon/internal/layeredfs/core.go"] = "package layeredfs\ntype Core struct{}\nfunc (*Core) EnumerateChanges(bool){}"
+	files[delta] = `package consumer
+import fs "github.com/lycaon/lycaon/internal/layeredfs"
+type Engine struct{core *fs.Core}
+func(e *Engine) collectChangeDelta(){e.core.EnumerateChanges(false)}
+func(e *Engine) SurveyBranch(){e.collectChangeDelta()}
+func(e *Engine) ComputeDivergence(){e.core.EnumerateChanges(true)}
+`
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-settled-change-proof")
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 	invariantstest.Expect(t, result, invariantstest.Passes, 0)
@@ -325,8 +335,19 @@ func (u unrelated) inspectRound() { u.inspectEntries() }
 }
 `
 	files[summary] = strings.Replace(files[summary], "else { m.committedProof()", "else { m.LiveProof()", 1)
+	files[delta] += `func(e *Engine) report(flag bool){
+e.core.EnumerateChanges(false)
+e.core.EnumerateChanges(flag)
+_=e.core.EnumerateChanges
+e.collectChangeDelta()
+}
+`
 	result = invariants.Evaluate(invariantstest.Fixture(t, files), rule)
-	invariantstest.Expect(t, result, invariantstest.Violates, 5)
+	invariantstest.Expect(t, result, invariantstest.Violates, 9)
+	for _, line := range []int{8, 9, 10} {
+		invariantstest.ExpectSite(t, result.Violations, deltaFile, line, deltaFile+":report:EnumerateChanges")
+	}
+	invariantstest.ExpectSite(t, result.Violations, deltaFile, 11, deltaFile+":report:collectChangeDelta")
 	invariantstest.ExpectSite(t, result.Violations, workerFile, 11, workerFile+":replay:InspectBranch")
 	invariantstest.ExpectSite(t, result.Violations, workerFile, 12, workerFile+":replay:inspectRound")
 	invariantstest.ExpectSite(t, result.Violations, summaryFile, 8, summaryFile+":Append:LiveProof")

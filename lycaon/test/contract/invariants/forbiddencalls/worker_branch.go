@@ -2,6 +2,7 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 
@@ -111,7 +112,7 @@ var workerBranchOwnership = []invariants.Invariant{{
 	Check: checkBranchOwnership,
 }, {
 	Name:  "worker-settled-change-proof",
-	Claim: "Round settlement owns the branch inspection. Only a worker paused for a decision can use live entries and a live source revision to build the parent proof.",
+	Claim: "Round settlement uses the logical checkpoint changes. Only inventory, journal snapshots and mount flushes inspect physical names. Only a worker paused for a decision can use live entries and a live source revision to build the parent proof.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "InspectBranch"),
 		invariants.Func("internal/worker", "BranchService.inspectRound"),
@@ -256,23 +257,65 @@ func sweepReadsReferences(info *types.Info, file *ast.File, ref invariants.Refer
 	return false
 }
 
+// A method value can hide the selection just as a runtime flag can.
+func logicalEnumeration(info *types.Info, file *ast.File, ref invariants.Reference) bool {
+	for node := range ast.Preorder(file) {
+		c, ok := node.(*ast.CallExpr)
+		if !ok || len(c.Args) == 0 || ref.Pos < c.Fun.Pos() || ref.Pos >= c.Fun.End() {
+			continue
+		}
+		fn := calledFunc(info, c)
+		if fn == nil {
+			continue
+		}
+		if id, _, ok := invariants.IdentityOf(fn); !ok || id != ref.Object {
+			continue
+		}
+		v := info.Types[c.Args[len(c.Args)-1]].Value
+		return v != nil && v.Kind() == constant.Bool && constant.BoolVal(v)
+	}
+	return false
+}
+
 func checkWorkerChangeProof(r *invariants.Run) {
+	const layer = internalPath + "layeredfs"
+	const consumer = layer + "/consumer"
+	enumerate := invariants.Identity{Pkg: layer, Recv: "Core", Name: "EnumerateChanges"}
+	inventory := invariants.Identity{Pkg: consumer, Recv: "Engine", Name: "collectChangeDelta"}
 	const worker = internalPath + "worker"
 	const outcomes = internalPath + "session/workeroutcomes"
 	inspect := invariants.Identity{Pkg: internalPath + "workspace", Name: "InspectBranch"}
 	round := invariants.Identity{Pkg: worker, Recv: "BranchService", Name: "inspectRound"}
 	live := invariants.Identity{Pkg: outcomes, Recv: "Summaries", Name: "LiveProof"}
 	for _, pkg := range r.TypedPackages(invariants.Source...) {
-		if pkg.Path != worker && pkg.Path != outcomes {
-			continue
-		}
 		for _, f := range pkg.Files {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				var caller invariants.Identity
 				if fn := f.EnclosingFunc(ref.Pos); fn != nil {
 					caller, _, _ = invariants.IdentityOf(pkg.Info.Defs[fn.Name])
 				}
+				if ref.Object != enumerate && ref.Object != inventory && pkg.Path != worker && pkg.Path != outcomes {
+					return
+				}
 				switch ref.Object {
+				case enumerate:
+					switch caller {
+					case inventory,
+						(invariants.Identity{Pkg: layer, Name: "snapshotJournal"}),
+						(invariants.Identity{Pkg: layer + "/adapter/fuselinux", Name: "collectBoundedFlushPaths"}),
+						(invariants.Identity{Pkg: layer + "/adapter/nfsdarwin", Recv: "Adapter", Name: "syncMountedRootFiles"}):
+						return
+					}
+					if !logicalEnumeration(pkg.Info, f.Syntax(), ref) {
+						r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "use the logical checkpoint list for worker changes")
+					}
+					return
+				case inventory:
+					if caller.Pkg != consumer || caller.Recv != "Engine" || (caller.Name != "BuildOrientationInventory" && caller.Name != "SurveyBranch" && caller.Name != "SearchWorkspace") {
+						r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "only inventory and search need hidden names")
+					}
+					return
+
 				case inspect:
 					if caller == round || caller == (invariants.Identity{Pkg: worker, Name: "verifyDisposedTree"}) ||
 						caller == (invariants.Identity{Pkg: worker, Recv: "SQLStore", Name: "releaseFolder"}) {
@@ -292,7 +335,7 @@ func checkWorkerChangeProof(r *invariants.Run) {
 					}
 				}
 				r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "read the committed worker report instead of %s", ref.Object)
-			}, inspect, round, live, invariants.Identity{Pkg: outcomes, Recv: "SummaryVerification", Name: "Revision"})
+			}, enumerate, inventory, inspect, round, live, invariants.Identity{Pkg: outcomes, Recv: "SummaryVerification", Name: "Revision"})
 			if pkg.Path != outcomes {
 				continue
 			}

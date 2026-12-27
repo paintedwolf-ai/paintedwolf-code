@@ -53,6 +53,16 @@ func branchView(ctx context.Context, stateRoot, branchRoot string) (*branchRead,
 	return view, true, nil
 }
 
+// liveChanges returns the logical list and whether its source is the mounted journal.
+func (r *branchRead) liveChanges(ctx context.Context, root string) ([]layeredfs.PathChange, bool, error) {
+	if eng, found := consumer.LookupBranchEngine(root); found && eng != nil {
+		entries, err := eng.DivergenceChanges(ctx)
+		return entries, true, err
+	}
+	entries, _, err := adapter.NewEagerCopyAdapter().ChangedEntries(ctx, r.ViewID)
+	return entries, false, err
+}
+
 // BranchTreeChanges lists the files a layered branch changed against its base, with how each changed.
 func BranchTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef) (_ []workspacebaseline.Change, _ bool, err error) {
 	view, ok, err := branchView(ctx, stateRoot, branchRoot)
@@ -71,66 +81,24 @@ func BranchTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots 
 		path := projectroot.BaselineDisplayPath(roots, qp.RootID, qp.Rel)
 		changes = append(changes, workspacebaseline.Change{RootID: qp.RootID, ScopeRel: qp.Rel, Path: path, Kind: kind})
 	}
-	// A path the worker created and then removed was never in the base, so it is no change.
-	addDeleted := func(qp layeredfs.QualifiedPath) error {
-		if _, err := projectroot.ActiveRoot(roots, qp.RootID); err != nil {
-			return err
-		}
-		inBase, err := view.Core.HasBase(qp)
-		if err == nil && inBase {
-			add(qp, workspacebaseline.ChangeDeleted)
-		}
-		return err
+	entries, _, err := view.liveChanges(ctx, branchRoot)
+	if err != nil {
+		return nil, true, err
 	}
-	if eng, found := consumer.LookupBranchEngine(branchRoot); found && eng != nil {
-		summary, err := eng.ComputeDivergence(ctx, "")
-		if err != nil {
+	for _, entry := range entries {
+		if entry.Kind == layeredfs.EntryDirectory {
+			continue
+		}
+		if _, err := projectroot.ActiveRoot(roots, entry.Path.RootID); err != nil {
 			return nil, true, err
 		}
-		for _, entry := range summary.Entries {
-			if entry.EntryKind == layeredfs.EntryDirectory {
-				continue
-			}
-			if _, err := projectroot.ActiveRoot(roots, entry.Path.RootID); err != nil {
-				return nil, true, err
-			}
-			switch entry.Kind {
-			case consumer.DivergenceAdded:
-				add(entry.Path, workspacebaseline.ChangeCreated)
-			case consumer.DivergenceDeleted:
-				if err := addDeleted(entry.Path); err != nil {
-					return nil, true, err
-				}
-			case consumer.DivergenceRenamed:
-				if entry.PreviousPath != nil {
-					if err := addDeleted(*entry.PreviousPath); err != nil {
-						return nil, true, err
-					}
-				}
-				add(entry.Path, workspacebaseline.ChangeCreated)
-			case consumer.DivergenceModified, consumer.DivergenceReplacedDir:
-				add(entry.Path, workspacebaseline.ChangeModified)
-			default:
-				return nil, true, fmt.Errorf("workspace: unknown divergence kind %q for %s", entry.Kind, entry.Path)
-			}
-		}
-	} else {
-		changed, _, err := adapter.NewEagerCopyAdapter().ChangedPaths(ctx, view.ViewID)
-		if err != nil {
-			return nil, true, err
-		}
-		for _, qp := range changed {
-			abs, err := workspacebaseline.BranchPathAt(roots, branchRoot, qp.RootID, qp.Rel)
-			if err != nil {
-				return nil, true, err
-			}
-			kind, err := viewChangeKind(view.Core, qp, abs)
-			if err != nil {
-				return nil, true, err
-			}
-			if kind != "" {
-				add(qp, kind)
-			}
+		switch {
+		case entry.Deleted:
+			add(entry.Path, workspacebaseline.ChangeDeleted)
+		case entry.Added || entry.PreviousPath != nil:
+			add(entry.Path, workspacebaseline.ChangeCreated)
+		default:
+			add(entry.Path, workspacebaseline.ChangeModified)
 		}
 	}
 	sort.Slice(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path })
@@ -146,7 +114,7 @@ func viewChangeKind(core *layeredfs.Core, qp layeredfs.QualifiedPath, abs string
 	}
 	live, err := os.Lstat(abs)
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case workspacebaseline.PathGone(err), err == nil && layeredfs.KindFromMode(live.Mode()).IsSpecial():
 		if inBase {
 			return workspacebaseline.ChangeDeleted, nil
 		}
