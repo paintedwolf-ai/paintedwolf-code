@@ -14,7 +14,7 @@ import (
 )
 
 func TestFolderPermissionScope(t *testing.T) {
-	for _, kind := range []string{"links", "folder", "deep", "remove", "remove first", "new child", "foreign child"} {
+	for _, kind := range []string{"links", "folder", "deep", "new child", "foreign child"} {
 		t.Run(kind, func(t *testing.T) {
 			steps := exerciseScope(t, kind, 0, "commit")
 			for i := 0; i <= steps; i++ {
@@ -49,17 +49,10 @@ func exerciseScope(t *testing.T, kind string, stop int, outcome string) int {
 		write("folder/sub/file", "original")
 		testutil.FailErr(t, "restrict", os.Chmod(p("folder/sub"), 0500))
 		defer func() { _ = os.Chmod(p("folder/sub"), 0700) }()
-		if kind == "remove" || kind == "remove first" {
-			changes = []PlannedChange{{Path: inPrimary("folder/sub"), Action: ActionMkdir, Mode: 0750}, deleteChange("folder")}
-			if kind == "remove first" {
-				slices.Reverse(changes)
-			}
-		} else {
-			write("folder/private", "private")
-			testutil.FailErr(t, "private", os.Chmod(p("folder/private"), 0))
-			if kind == "deep" {
-				changes = append(changes, writeChange("folder/sub/file", "new"))
-			}
+		write("folder/private", "private")
+		testutil.FailErr(t, "private", os.Chmod(p("folder/private"), 0))
+		if kind == "deep" {
+			changes = append(changes, writeChange("folder/sub/file", "new"))
 		}
 	}
 	snapshot := func() []string {
@@ -109,10 +102,6 @@ func exerciseScope(t *testing.T, kind string, stop int, outcome string) int {
 				if err != nil || string(body) != want {
 					t.Fatalf("%s: %q %v", rel, body, err)
 				}
-			}
-		case "remove", "remove first":
-			if _, err := os.Stat(p("folder")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("removed folder: %v", err)
 			}
 		default:
 			info, err := os.Stat(p("folder"))
@@ -170,4 +159,49 @@ func exerciseScope(t *testing.T, kind string, stop int, outcome string) int {
 		}
 	}
 	return steps
+}
+
+func TestFolderRemovalAndChildEdit(t *testing.T) {
+	for _, action := range []string{"mode", "source", "write"} {
+		for _, first := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/delete first %v", action, first), func(t *testing.T) {
+				root := seedProject(t, map[string]string{"folder/sub/file": "original", "early": "old"})
+				sub := filepath.Join(root, "folder", "sub")
+				testutil.FailErr(t, "restrict", os.Chmod(sub, 0500))
+				defer func() { _ = os.Chmod(sub, 0700) }()
+				before := projectState(t, root, true)
+				edit := writeChange("folder/sub/file", "changed")
+				switch action {
+				case "mode":
+					edit = PlannedChange{Path: inPrimary("folder/sub"), Action: ActionMkdir, Mode: 0750}
+				case "source":
+					src := inPrimary("folder/sub/file")
+					edit = PlannedChange{Path: inPrimary("other"), Action: ActionHardLink, HardLinkSource: &src}
+				}
+				changes := []PlannedChange{edit, deleteChange("folder")}
+				if first {
+					slices.Reverse(changes)
+				}
+				roots := map[string]string{"primary": root}
+				shared, err := FindSharedTargets(roots, changes)
+				if err != nil || len(shared) != 1 || !shared[0].Inside {
+					t.Fatalf("shared %v %v", shared, err)
+				}
+				tx, err := BeginTransaction(TransactionConfig{ID: "removed", Dir: filepath.Join(t.TempDir(), "tx"), Reached: func(step TransactionStep, path string) error {
+					if step == StepTargetMutated {
+						t.Fatalf("mutated %s", path)
+					}
+					return nil
+				}})
+				testutil.FailErr(t, "begin", err)
+				err = tx.ApplyChanges(t.Context(), roots, append([]PlannedChange{writeChange("early", "new")}, changes...))
+				if !errors.Is(err, ErrSharedTarget) {
+					t.Fatalf("apply: %v", err)
+				}
+				if got := projectState(t, root, true); !slices.Equal(got, before) {
+					t.Fatalf("project %v want %v", got, before)
+				}
+			})
+		}
+	}
 }

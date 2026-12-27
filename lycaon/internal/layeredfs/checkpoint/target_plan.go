@@ -81,8 +81,9 @@ type placedChange struct {
 // currentFolder is what is now where a path needs a folder: a link and where it leads, or something
 // else that nothing can be in.
 type currentFolder struct {
-	link   string
-	blocks bool
+	link      string
+	blocks    bool
+	directory bool
 }
 
 // newTargetPlan names each root by the first ID that names its folder.
@@ -255,6 +256,11 @@ func (p *targetPlan) place(change PlannedChange) error {
 			return nil
 		}
 	}
+	if change.Action == ActionDelete {
+		if _, err := p.currentAt(change.Path); err != nil {
+			return err
+		}
+	}
 	p.at.set(p, change.Path, len(p.placed))
 	if removesTree(change.Action) {
 		p.removed.set(p, change.Path, len(p.placed))
@@ -296,7 +302,7 @@ func (p *targetPlan) sharedTargets() []SharedTarget {
 		if placed.change.Action == ActionDelete {
 			continue
 		}
-		if link, ok := p.linkAboveChange(placed); ok {
+		if link, ok := p.barrierAboveChange(placed); ok {
 			shared = append(shared, SharedTarget{First: link, Second: placed.asked, Inside: true})
 			continue
 		}
@@ -312,14 +318,17 @@ func (p *targetPlan) sharedTargets() []SharedTarget {
 
 // Inspect both spellings: a child placed before the link can already
 // have been resolved through another folder in the original project.
-func (p *targetPlan) linkAboveChange(placed placedChange) (layeredfs.QualifiedPath, bool) {
+func (p *targetPlan) barrierAboveChange(placed placedChange) (layeredfs.QualifiedPath, bool) {
 	for _, path := range []*layeredfs.QualifiedPath{&placed.asked, &placed.change.Path, placed.source, placed.change.HardLinkSource} {
 		if path == nil {
 			continue
 		}
 		for folder := range p.foldersAbove(*path) {
-			if i, ok := p.at.find(p, folder); ok && p.placed[i].change.Action == ActionSymlink {
-				return p.placed[i].asked, true
+			if i, ok := p.at.find(p, folder); ok {
+				parent := p.placed[i]
+				if parent.change.Action == ActionSymlink || parent.change.Action == ActionDelete && p.current[parent.change.Path].directory {
+					return parent.asked, true
+				}
 			}
 		}
 	}
@@ -507,7 +516,8 @@ func (p *targetPlan) currentAt(path layeredfs.QualifiedPath) (currentFolder, err
 			return currentFolder{}, err
 		}
 	default:
-		current.blocks = !info.IsDir()
+		current.directory = info.IsDir()
+		current.blocks = !current.directory
 	}
 	p.current[path] = current
 	return current, nil
