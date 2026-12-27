@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -185,6 +187,17 @@ func TestWorkerReportMatchesSavedChanges(t *testing.T) {
 		{"rename file", func(w workerFolder) {
 			w.rename("main.go", "next.go")
 		}, pending, []workspace.BranchEntry{deleted, {Path: "next.go", Kind: layeredfs.EntryRegular}}},
+		{"reuse source", func(w workerFolder) {
+			w.rename("main.go", "next.go")
+			w.write("main.go")
+			w.rename("main.go", "other.go")
+		}, pending, []workspace.BranchEntry{deleted, {Path: "next.go", Kind: layeredfs.EntryRegular}, {Path: "other.go", Kind: layeredfs.EntryRegular}}},
+		{"reuse intermediate", func(w workerFolder) {
+			w.rename("main.go", "next.go")
+			w.rename("next.go", "final.go")
+			w.write("next.go")
+		}, pending, []workspace.BranchEntry{{Path: "final.go", Kind: layeredfs.EntryRegular}, deleted, {Path: "next.go", Kind: layeredfs.EntryRegular}}},
+		{"nested lock name", func(w workerFolder) { w.write("before/.provision.lock") }, pending, []workspace.BranchEntry{{Path: "before/.provision.lock", Kind: layeredfs.EntryRegular}}},
 		{"rename folder", func(w workerFolder) {
 			w.rename("before", "after")
 		}, pending, []workspace.BranchEntry{
@@ -204,9 +217,38 @@ func TestWorkerReportMatchesSavedChanges(t *testing.T) {
 			t.Run(folder+"/"+tc.name, func(t *testing.T) {
 				f, task, w := claimReportFolder(t, folder)
 				tc.change(w)
+				if folder == "mounted" {
+					target := map[string]string{"reuse source": "next.go", "reuse intermediate": "final.go"}[tc.name]
+					if target != "" {
+						var destinations []string
+						for _, mark := range readWorkerFileLists(t, task).worker.Files {
+							if mark.RenamedFrom == "main.go" {
+								destinations = append(destinations, mark.Path)
+							}
+						}
+						if !slices.Equal(destinations, []string{target}) {
+							t.Errorf("rename destinations %v, want only %s", destinations, target)
+						}
+					}
+				}
 				checkWorkerSave(t, f, task, tc.merge, tc.want)
 			})
 		}
+	}
+}
+
+func TestCopiedWorkerAttributeChangeMatchesSavedChanges(t *testing.T) {
+	for _, name := range []string{"attribute only", "attribute with edits"} {
+		t.Run(name, func(t *testing.T) {
+			f, task, w := claimReportFolder(t, "copy")
+			testutil.FailErr(t, "write portable attribute", unix.Lsetxattr(filepath.Join(w.root, "main.go"), "user.seed", []byte("changed"), 0))
+			want := []workspace.BranchEntry{{Path: "main.go", Kind: layeredfs.EntryRegular}}
+			if name == "attribute with edits" {
+				w.write("next.go")
+				want = append(want, workspace.BranchEntry{Path: "next.go", Kind: layeredfs.EntryRegular})
+			}
+			checkWorkerSave(t, f, task, api.WorkerMergeStatusPending, want)
+		})
 	}
 }
 
