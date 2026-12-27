@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -98,7 +99,12 @@ func TestWatchReplacementTransfersPendingBatchWithoutDeadlock(t *testing.T) {
 				rootA, rootB := t.TempDir(), t.TempDir()
 				p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootA)
 				testutil.FailErr(t, "create project", err)
-				t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+				t.Cleanup(func() {
+					_ = sourcefeed.StopProjectWatch(context.Background(), p.ID)
+					for _, root := range []string{rootA, rootB} {
+						_ = sourcecatalog.Process().Trees.ReleaseTreeRoot(context.Background(), root)
+					}
+				})
 
 				if !server.Watch.ensureWorkspaceWatch(t.Context(), p) {
 					t.Fatal("initial watch binding failed")
@@ -174,7 +180,12 @@ func TestWatchReplacementFiltersPendingPathsToKeptFolders(t *testing.T) {
 
 	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootKeep)
 	testutil.FailErr(t, "create project", err)
-	t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+	t.Cleanup(func() {
+		_ = sourcefeed.StopProjectWatch(context.Background(), p.ID)
+		for _, root := range []string{rootKeep, rootDetach} {
+			_ = sourcecatalog.Process().Trees.ReleaseTreeRoot(context.Background(), root)
+		}
+	})
 	_, err = server.Watch.ProjectRegistry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: rootDetach})
 	testutil.FailErr(t, "attach second root", err)
 	pBoth, err := server.Watch.ProjectRegistry.Get(t.Context(), p.ID)
@@ -240,7 +251,12 @@ func TestWatchReplacementReturnsWhileDeliveryHeldAndStopWaits(t *testing.T) {
 	rootA, rootB := t.TempDir(), t.TempDir()
 	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootA)
 	testutil.FailErr(t, "create project", err)
-	t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+	t.Cleanup(func() {
+		_ = sourcefeed.StopProjectWatch(context.Background(), p.ID)
+		for _, root := range []string{rootA, rootB} {
+			_ = sourcecatalog.Process().Trees.ReleaseTreeRoot(context.Background(), root)
+		}
+	})
 	_, err = server.Watch.ProjectRegistry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: rootB})
 	testutil.FailErr(t, "attach second root", err)
 	pBoth, err := server.Watch.ProjectRegistry.Get(t.Context(), p.ID)
