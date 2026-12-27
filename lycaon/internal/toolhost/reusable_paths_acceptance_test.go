@@ -303,8 +303,8 @@ func checkPatchSelection(t *testing.T, args, parent string, applied bool) {
 	if applied {
 		want = "new\n"
 	}
-	if string(got) != want || (out.Status == 0) != applied || !applied && (out.CompletedEffects != 0 || out.UncertainEffects != 0) {
-		t.Errorf("same-name file=%q status=%d effects=%d stderr=%q refusal=%+v", got, out.Status, out.CompletedEffects, out.Stderr, out.Refusal)
+	if string(got) != want || (out.Status == 0) != applied || !applied && (out.CompletedEffects != 0 || out.UncertainEffects != 0 || strings.Contains(out.Stderr, f.Dir)) {
+		t.Errorf("same-name file=%q status=%d effects=%d uncertain=%d stderr=%q refusal=%+v", got, out.Status, out.CompletedEffects, out.UncertainEffects, out.Stderr, out.Refusal)
 	}
 }
 

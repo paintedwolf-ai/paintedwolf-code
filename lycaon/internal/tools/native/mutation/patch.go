@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // patchSection is one file section bound to its targets and computed result.
@@ -77,6 +78,11 @@ func runPatch(inv *invocation) error {
 		}
 		section, err := inv.bindPatchSection(file, dir, operands, strip, stripSet)
 		if err != nil {
+			var failure *projectpaths.UtilityError
+			if errors.As(err, &failure) {
+				inv.fail(failure.Operand, failure.Message)
+				return nil
+			}
 			return err
 		}
 		sections = append(sections, section)
@@ -104,6 +110,18 @@ func runPatch(inv *invocation) error {
 // is computed. A later section on a file an earlier one produces continues
 // from that result: it takes over the earlier capture and publication.
 func (inv *invocation) capturePatch(sections []*patchSection) error {
+	// Every target must be known before even a draft can be saved.
+	saved := map[string]bool{"": true}
+	for _, section := range sections {
+		for _, abs := range []string{section.target.OldAbs, section.target.NewAbs} {
+			if !saved[abs] {
+				if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, abs, false); err != nil {
+					return err
+				}
+				saved[abs] = true
+			}
+		}
+	}
 	produced := map[string]*patchSection{}
 	execution := inv.request.Invocation.Identity.ExecutionID
 	for _, section := range sections {
