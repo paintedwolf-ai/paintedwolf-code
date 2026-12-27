@@ -42,6 +42,7 @@ func TestPromotePreservesEscapedPrimaryRootNames(t *testing.T) {
 		t.Fatalf("primary = %q", actual)
 	}
 	testutil.FailErr(t, "delete escaped primary path", promote.dropPrimary(task, "./@library/file.txt", nil))
+	testutil.FailErr(t, "roll back already absent primary", applyOriginalPromoteMutation(promote, task, promoteMutation{path: "./@library/file.txt"}, nil))
 	if _, err := os.Stat(filepath.Join(primary, "@library/file.txt")); !os.IsNotExist(err) {
 		t.Fatalf("primary literal still exists: %v", err)
 	}
