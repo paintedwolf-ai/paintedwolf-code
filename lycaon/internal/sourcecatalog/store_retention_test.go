@@ -352,7 +352,7 @@ func TestReconcileRemovesParkedAndDetachedDeclarationStoreAndKeepsInUse(t *testi
 	activeFile := activeStore.File()
 
 	// Park the project, then detach rootDetached while nothing is in memory.
-	cat1.Trees.SuspendProjectStores("p1")
+	cat1.Trees.SuspendProjectStores(ctx, "p1")
 	testutil.FailErr(t, "detach parked root", cat1.Trees.ReleaseTreeRoot(ctx, rootDetached.Path))
 	if _, statErr := os.Stat(detachedFile); statErr != nil {
 		t.Fatalf("expected detached declaration DB to still exist before retention pass: %v", statErr)
@@ -397,7 +397,7 @@ func TestReconcileRemovesParkedAndDetachedDeclarationStoreAndKeepsInUse(t *testi
 
 	// Even after parking cat2, the freshly stamped active declaration DB stays
 	// within retention.
-	cat2.Trees.SuspendProjectStores("p1")
+	cat2.Trees.SuspendProjectStores(ctx, "p1")
 	removed, err = cat2.Trees.reconcileTreeStores(ctx, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile recently-used parked declaration store", err)
 	if removed != 0 {
@@ -949,7 +949,7 @@ func TestReconcileSkipsRetiringTreeFilesWhileWriterHeld(t *testing.T) {
 					done <- resume
 					return
 				}
-				catalog.Trees.SuspendProjectStores("project")
+				catalog.Trees.SuspendProjectStores(ctx, "project")
 				done <- nil
 			}()
 
@@ -1041,7 +1041,7 @@ func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
 					retireDone <- resume
 					return
 				}
-				catalog.Trees.SuspendProjectStores("project")
+				catalog.Trees.SuspendProjectStores(ctx, "project")
 				retireDone <- nil
 			}()
 
@@ -1078,7 +1078,7 @@ func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
 	}
 }
 
-func TestRetiredStoreAdmissionDuringSuspensionFenceAndEviction(t *testing.T) {
+func TestRetiredStoreWaitsOnSuspension(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("suspend_draining_waits_for_tree_and_summary_admission", func(t *testing.T) {
@@ -1108,7 +1108,7 @@ func TestRetiredStoreAdmissionDuringSuspensionFenceAndEviction(t *testing.T) {
 		suspendDone := make(chan struct{})
 		go func() {
 			defer close(suspendDone)
-			catalog.Trees.SuspendProjectStores("project")
+			catalog.Trees.SuspendProjectStores(ctx, "project")
 		}()
 
 		for {
@@ -1207,7 +1207,7 @@ func TestRetiredStoreAdmissionDuringSuspensionFenceAndEviction(t *testing.T) {
 		suspendDone := make(chan struct{})
 		go func() {
 			defer close(suspendDone)
-			catalog.Trees.SuspendProjectStores("project")
+			catalog.Trees.SuspendProjectStores(ctx, "project")
 		}()
 
 		for !declStore.IsRetired() {
@@ -1254,6 +1254,10 @@ func TestRetiredStoreAdmissionDuringSuspensionFenceAndEviction(t *testing.T) {
 			t.Fatalf("unexpected declaration result after suspension drain: %+v", gotDecl.res.Rows)
 		}
 	})
+}
+
+func TestRetiredStoreRefusesOnFenceAndBlocksEviction(t *testing.T) {
+	ctx := t.Context()
 
 	t.Run("fenced_retirement_refuses_tree_summary_and_declaration_admission", func(t *testing.T) {
 		catalog := treeTestCatalog(t)
