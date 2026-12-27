@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -87,89 +86,6 @@ func (f *Folders) SessionAreasFor(ctx context.Context, sessionID string) (projec
 		return projectroot.SessionAreas{}, err
 	}
 	return projectroot.SessionAreas{Scratch: dirs.Scratch, Output: dirs.Output}, nil
-}
-
-// Remove deletes the folders of the given sessions. A missing folder is not an error.
-func (f *Folders) Remove(sessionIDs ...string) error {
-	var errs []error
-	for _, session := range sessionIDs {
-		id, err := f.sessionID(session)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		var finish func(bool) error
-		if f.releaseDatabase != nil {
-			finish, err = f.releaseDatabase(id)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-		}
-		success := true
-		for _, parent := range workAreaParents {
-			location := fseffect.Location{Root: f.stateRoot, Rel: filepath.Join(parent, id)}
-			identity, err := fspath.EntryIdentity(filepath.Join(location.Root, location.Rel))
-			if err == nil {
-				err = fseffect.RemoveTreeGuarded(location, identity)
-			}
-			if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				success = false
-				errs = append(errs, fmt.Errorf("remove session folder %q: %w", id, err))
-			}
-		}
-		if finish != nil {
-			if err := finish(success); err != nil {
-				errs = append(errs, err)
-			}
-		}
-	}
-	return errors.Join(errs...)
-}
-
-// Hold claims a session so its work areas can be removed. It reports false while
-// the session is in use; release ends the claim.
-type Hold func(sessionID string) (release func(), ok bool)
-
-// Reclaim removes all work areas of each session hold claims.
-func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
-	names := map[string]bool{}
-	for _, parent := range workAreaParents {
-		root := filepath.Join(f.stateRoot, parent)
-		entries, err := os.ReadDir(root)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("list session folders: %w", err)
-		}
-		for _, entry := range entries {
-			names[entry.Name()] = true
-		}
-	}
-	ordered := make([]string, 0, len(names))
-	for name := range names {
-		ordered = append(ordered, name)
-	}
-	sort.Strings(ordered)
-	var kept []string
-	var errs []error
-	for _, name := range ordered {
-		if err := ctx.Err(); err != nil {
-			return kept, err
-		}
-		release, ok := hold(name)
-		if !ok {
-			kept = append(kept, name)
-			continue
-		}
-		err := f.Remove(name)
-		release()
-		if err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return kept, errors.Join(errs...)
 }
 
 // Inventory reports whether an area of any session holds a file and the bytes

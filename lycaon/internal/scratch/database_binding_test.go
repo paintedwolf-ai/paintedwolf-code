@@ -19,6 +19,14 @@ type sessionNames struct {
 	err      error
 }
 
+func (n sessionNames) ListSessionWorkAreaNames(context.Context) ([]string, error) {
+	var names []string
+	for name, id := range n.sessions {
+		names = append(names, name, id)
+	}
+	return names, n.err
+}
+
 func (n sessionNames) NameFor(_ context.Context, id string) (string, bool, error) {
 	for name, session := range n.sessions {
 		if session == id {
@@ -201,5 +209,61 @@ func TestRemoveSettlesTheDatabaseReservationWithTheCleanupOutcome(t *testing.T) 
 				}
 			}
 		})
+	}
+}
+
+func TestCleanupKeepsTheReservationForANewDatabase(t *testing.T) {
+	f := scratch.New(t.TempDir())
+	dirs, err := f.Ensure("chat")
+	testutil.FailErr(t, "create work areas", err)
+	var finished []bool
+	testutil.FailErr(t, "bind database release", f.BindDatabases(t.Context(), nil, func(name string) (func(bool) error, error) {
+		testutil.FailErr(t, "create database after listing", f.CreateDatabase(name))
+		return func(success bool) error {
+			finished = append(finished, success)
+			return nil
+		}, nil
+	}))
+	if err := f.Remove("chat"); err == nil || len(finished) != 1 || finished[0] {
+		t.Fatalf("database release: %v, err=%v", finished, err)
+	}
+	if _, err := os.Stat(dirs.Database); err != nil {
+		t.Fatalf("lost new database: %v", err)
+	}
+}
+
+func TestReclaimChecksALoneDatabaseAgainstTheAssignedName(t *testing.T) {
+	f := scratch.New(t.TempDir())
+	f.BindNames(sessionNames{sessions: map[string]string{"a": "session"}})
+	testutil.FailErr(t, "create lone database", f.CreateDatabase("A"))
+	listed, err := f.DatabasePath("A")
+	testutil.FailErr(t, "listed path", err)
+	assigned, err := f.DatabasePath("a")
+	testutil.FailErr(t, "assigned path", err)
+	info, err := os.Stat(listed)
+	testutil.FailErr(t, "check listed database", err)
+	target, err := os.Stat(assigned)
+	if !os.IsNotExist(err) {
+		testutil.FailErr(t, "check assigned database", err)
+	}
+	shared := err == nil && os.SameFile(info, target)
+	if !shared {
+		testutil.FailErr(t, "create distinct assigned database", f.CreateDatabase("a"))
+	}
+	_, err = f.Reclaim(t.Context(), func(name string) (func(), bool) {
+		return func() {}, shared || name != "a"
+	})
+	testutil.FailErr(t, "reclaim unassigned database", err)
+	if _, err := os.Stat(assigned); err != nil {
+		t.Fatalf("assigned database lost: %v", err)
+	}
+	if !shared {
+		if _, err := os.Stat(listed); !os.IsNotExist(err) {
+			t.Fatalf("unassigned database survived: %v", err)
+		}
+	}
+	testutil.FailErr(t, "delete assigned chat", f.Remove("a"))
+	if _, err := os.Stat(assigned); !os.IsNotExist(err) {
+		t.Fatalf("deleted chat retained its database: %v", err)
 	}
 }

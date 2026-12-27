@@ -108,6 +108,7 @@ func TestReclaimKeepsSessionsInUse(t *testing.T) {
 	testutil.FailErr(t, "ensure busy", err)
 	testutil.FailErr(t, "write busy", os.WriteFile(filepath.Join(busy.Scratch, "live.txt"), []byte("x"), 0o600))
 
+	folders.BindNames(sessionNames{sessions: map[string]string{"busy": "id", "idle": "idle-id"}})
 	var released []string
 	kept, err := folders.Reclaim(t.Context(), func(id string) (func(), bool) {
 		if id == "busy" {
@@ -157,6 +158,7 @@ func TestInventoryCountsFilesNotFolders(t *testing.T) {
 func TestReclaimKeepsTheExactFolderHeld(t *testing.T) {
 	f := scratch.New(t.TempDir())
 	const name = "abcdefghij"
+	f.BindNames(sessionNames{sessions: map[string]string{name: "id"}})
 	dirs, err := f.Ensure(name)
 	testutil.FailErr(t, "create live folders", err)
 	testutil.FailErr(t, "create live database", f.CreateDatabase(name))
@@ -188,5 +190,42 @@ func TestReclaimKeepsTheExactFolderHeld(t *testing.T) {
 		if b, err := os.ReadFile(filepath.Join(dir, "live")); err != nil || string(b) != name {
 			t.Errorf("lost held file under %s: %q %v", dir, b, err)
 		}
+	}
+}
+
+func TestReclaimBindsTheListingBeforeTheClaim(t *testing.T) {
+	f := scratch.New(t.TempDir())
+	const name = "abcdefghij"
+	f.BindNames(sessionNames{sessions: map[string]string{name: "session"}})
+	dirs, err := f.Ensure(name)
+	testutil.FailErr(t, "create work areas", err)
+	released := false
+	_, err = f.Reclaim(t.Context(), func(string) (func(), bool) {
+		testutil.FailErr(t, "move listed output", os.Rename(dirs.Output, dirs.Output+"-saved"))
+		testutil.FailErr(t, "replace output", os.Mkdir(dirs.Output, 0700))
+		return func() { released = true }, true
+	})
+	if err == nil || !released {
+		t.Fatalf("changed area: released=%v err=%v", released, err)
+	}
+	for _, path := range []string{dirs.Output, dirs.Output + "-saved"} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("lost %s: %v", path, err)
+		}
+	}
+}
+
+func TestReclaimKeepsWorkWhenAssignmentsAreUnreadable(t *testing.T) {
+	f := scratch.New(t.TempDir())
+	dirs, err := f.Ensure("unassigned")
+	testutil.FailErr(t, "create candidate", err)
+	lookup := errors.New("session list unavailable")
+	f.BindNames(sessionNames{err: lookup})
+	_, err = f.Reclaim(t.Context(), func(string) (func(), bool) { return func() {}, true })
+	if !errors.Is(err, lookup) {
+		t.Fatalf("assignment failure: %v", err)
+	}
+	if _, err := os.Stat(dirs.Scratch); err != nil {
+		t.Fatalf("lost unverified folder: %v", err)
 	}
 }
