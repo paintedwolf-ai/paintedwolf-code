@@ -44,7 +44,7 @@ func TestSharedInputPreservesMappingsBeforeAndDropsAfterMaterialize(t *testing.T
 	}
 	mappings, err := in.SettledSourceMappings(t.Context())
 	testutil.FailErr(t, "settled mappings before materialize", err)
-	if len(mappings) != 1 || mappings[0].SourcePath != candidateMappingFixture().SourcePath {
+	if len(mappings) != 1 || mappings[0].Source != candidateMappingFixture().Source {
 		t.Fatalf("mappings before materialize = %+v", mappings)
 	}
 
