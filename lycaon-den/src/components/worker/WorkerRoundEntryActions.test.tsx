@@ -190,11 +190,38 @@ describe("History round entry actions", () => {
   it("offers the reviewed checkpoint on a reviewer's round entry", async () => {
     const reviewed = "00000000-0000-4000-8000-0000000000a1";
     const job = round(1, { review_of: reviewed });
-    renderDrawer(liveWorker(job, { agent_type: "reviewer", review_of: reviewed }), history([job], "reviewer"));
+    renderDrawer(liveWorker(job, { agent_type: "reviewer", review_of: reviewed, workspace_kind: "reviewed_state" }), history([job], "reviewer"));
     const toggle = await waitFor(() => within(roundEntry(job.worker_id)).getByTestId("worker-open-reviewed-checkpoint"));
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
+  });
+
+  it("shows project-files line and button only for project-reading jobs, not isolated read-only or unreadable jobs", async () => {
+    const job = round(1);
+    const baseReadWorker = { agent_type: "explorer", scope: { mode: "read" as const } };
+
+    // Ordinary reader on project files keeps both line and button.
+    const projectView = renderDrawer(
+      liveWorker(job, { ...baseReadWorker, workspace_kind: "project" }),
+      history([job], "explorer"),
+    );
+    await waitFor(() => expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-uses-project-files")).toBeTruthy());
+    expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-uses-project-files").textContent).toBe("Uses project files");
+    expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-show-in-files")).toBeTruthy();
+    projectView.unmount();
+
+    // Same read-only job with its own folder, reviewed state, or unreadable omits both line and button.
+    for (const kind of ["own_folder", "reviewed_state", "unreadable", undefined] as const) {
+      const view = renderDrawer(
+        liveWorker(job, { ...baseReadWorker, workspace_kind: kind }),
+        history([job], "explorer"),
+      );
+      await waitFor(() => expect(within(roundEntry(job.worker_id)).getByTestId("worker-detail-copy-job-id")).toBeTruthy());
+      expect(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-uses-project-files"), String(kind)).toBeNull();
+      expect(within(roundEntry(job.worker_id)).queryByTestId("worker-detail-show-in-files"), String(kind)).toBeNull();
+      view.unmount();
+    }
   });
 });
 

@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workeridentity"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -388,18 +389,13 @@ func (s *Service) resolveRootSessionID(ctx context.Context, sess *wire.Session) 
 }
 
 // isPrivateWorkingLane reports whether task belongs to a write-scoped private
-// working lane. Reviewers and shared-scope jobs are excluded.
+// working lane listed in Files. Reviewers, project-reading jobs, and isolated
+// read-only jobs are excluded.
 func isPrivateWorkingLane(task *wire.WorkerTask) bool {
-	if task == nil {
+	if workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: task}).Kind != wire.WorkerWorkspaceKindOwnFolder {
 		return false
 	}
-	if !task.EffectiveScope().IsWrite() {
-		return false
-	}
-	if strings.TrimSpace(task.ReviewOf) != "" {
-		return false
-	}
-	return true
+	return task.EffectiveScope().IsWrite()
 }
 
 func (s *Service) buildLaneBinding(

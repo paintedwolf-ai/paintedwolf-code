@@ -301,17 +301,48 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 	if snap.Facts.Recovery || snap.View.State == workerstate.Recovering {
 		return api.WorkerRosterWorkspaceStateRecovering, nil
 	}
-	if snap.Worker.ScopeMode != workerrecords.ScopeWrite {
-		return api.WorkerRosterWorkspaceStateShared, nil
-	}
 	prep, hadPrep, err := s.Reader.Records.LatestPreparation(ctx, actor, snap.Worker.ID)
 	if err != nil {
 		return "", err
 	}
-	if latest, ok := snap.Latest(); ok && latest.SettledAt == "" && s.Reader.Jobs != nil {
-		if job, found := s.Reader.Jobs.Get(latest.JobID); found && job != nil && job.WorkspacePreparation != nil {
-			return api.WorkerRosterWorkspaceStatePreparing, nil
+	var prepPtr *workerrecords.Preparation
+	if hadPrep {
+		prepPtr = &workerrecords.Preparation{
+			SourceResultID:    prep.SourceResultID,
+			PreparationRef:    prep.PreparationRef,
+			BindingGeneration: prep.BindingGeneration,
 		}
+	}
+	latest, hasLatest := snap.Latest()
+	var latestJob *api.WorkerTask
+	if hasLatest {
+		var jobUnreadable bool
+		if s.Reader.Jobs != nil {
+			var found bool
+			var readErr error
+			latestJob, found, readErr = s.Reader.Jobs.ReadTask(ctx, latest.JobID)
+			jobUnreadable = readErr != nil || !found || latestJob == nil
+		} else {
+			jobUnreadable = true
+		}
+		place := workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{
+			Task:        latestJob,
+			Round:       &latest,
+			Preparation: prepPtr,
+			Unreadable:  jobUnreadable,
+		})
+		switch place.Kind {
+		case api.WorkerWorkspaceKindUnreadable:
+			return api.WorkerRosterWorkspaceStateUnreadable, nil
+		case api.WorkerWorkspaceKindProject, api.WorkerWorkspaceKindReviewedState:
+			return api.WorkerRosterWorkspaceStateShared, nil
+		case api.WorkerWorkspaceKindOwnFolder:
+		}
+	} else if snap.Worker.ScopeMode != workerrecords.ScopeWrite && !hadPrep {
+		return api.WorkerRosterWorkspaceStateShared, nil
+	}
+	if hasLatest && latest.SettledAt == "" && latestJob != nil && latestJob.WorkspacePreparation != nil {
+		return api.WorkerRosterWorkspaceStatePreparing, nil
 	}
 	if !hadPrep && len(snap.Rounds) == 0 {
 		return api.WorkerRosterWorkspaceStatePreparing, nil
@@ -329,7 +360,6 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 			return api.WorkerRosterWorkspaceStateReset, nil
 		}
 		// A round in progress replaces the damaged result with its own.
-		latest, _ := snap.Latest()
 		if (change == "" || change == workerrecords.ChangeShelved) && latest.SettledAt != "" && s.ResultUnreadable != nil && s.ResultUnreadable(prior.JobID) {
 			return api.WorkerRosterWorkspaceStateUnreadable, nil
 		}
