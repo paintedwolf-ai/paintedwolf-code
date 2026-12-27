@@ -36,7 +36,7 @@ type Change struct {
 	ScopeRel string
 	Path     string
 	Kind     ChangeKind
-	Mode     os.FileMode // For a deletion the baseline supplies the mode.
+	FileType os.FileMode // Mode type bits, from the baseline for a deletion.
 }
 
 // Changes compares metadata without loading the complete manifest into memory.
@@ -97,7 +97,7 @@ func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, br
 			return err
 		}
 		if kind != "" {
-			if err := visit(Change{RootID: entry.RootID, ScopeRel: entry.ScopeRel, Path: projectroot.BaselineDisplayPath(roots, entry.RootID, entry.ScopeRel), Kind: kind, Mode: mode}); err != nil {
+			if err := visit(Change{RootID: entry.RootID, ScopeRel: entry.ScopeRel, Path: projectroot.BaselineDisplayPath(roots, entry.RootID, entry.ScopeRel), Kind: kind, FileType: mode.Type()}); err != nil {
 				return err
 			}
 		}
@@ -112,7 +112,7 @@ func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, br
 			return err
 		}
 		if !exists {
-			return visit(Change{RootID: file.RootID, ScopeRel: file.ScopeRel, Path: file.Path, Kind: ChangeCreated, Mode: file.Info.Mode()})
+			return visit(Change{RootID: file.RootID, ScopeRel: file.ScopeRel, Path: file.Path, Kind: ChangeCreated, FileType: file.Info.Mode().Type()})
 		}
 		return nil
 	})

@@ -244,4 +244,11 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 	if summary == nil || summary.Files != 3 || summary.Deleted != 1 || summary.Directories != 2 {
 		t.Fatalf("summary = %+v, want Files=3 Deleted=1 Directories=2", summary)
 	}
+	manifest.Entries = []checkpoint.ManifestEntry{{
+		Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "missing"}, Deleted: true,
+		Kind: layeredfs.EntryAbsent, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryAbsent},
+	}}
+	if _, err := workspace.InspectBranch(t.Context(), "", workspace.ReviewBranch, workspace.BranchEvidence{Checkpoint: &manifest, Roots: roots}); err == nil {
+		t.Fatal("accepted a deletion with no recorded kind")
+	}
 }

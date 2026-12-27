@@ -92,8 +92,13 @@ func (e *Engine) deltaFromLiveChanges(
 		source:  AccessSourceIndexOverlay,
 	}
 	renameOrigins := make(map[layeredfs.QualifiedPath]layeredfs.QualifiedPath)
+	removed := make(map[layeredfs.QualifiedPath]layeredfs.EntryKind)
 	for _, op := range ops {
-		if (op.Kind == layeredfs.JournalOpRename || op.Kind == layeredfs.JournalOpRenameOver) && op.SourcePath != nil {
+		if op.Kind == layeredfs.JournalOpUnlink {
+			removed[op.Path] = op.EntryKind
+		}
+		if (op.Kind == layeredfs.JournalOpRename || op.Kind == layeredfs.JournalOpRenameOver || op.Kind == layeredfs.JournalOpReplaceDir) && op.SourcePath != nil {
+			removed[*op.SourcePath] = op.EntryKind
 			renameOrigins[op.Path] = *op.SourcePath
 			if allowedRoots == nil || allowedRoots[op.SourcePath.RootID] {
 				out.deleted[*op.SourcePath] = struct{}{}
@@ -106,6 +111,11 @@ func (e *Engine) deltaFromLiveChanges(
 	for _, ch := range changes {
 		if !ch.LogicalChange && !ch.Deleted && !ch.DirectoryReplaced {
 			continue
+		}
+		// A temporary entry created and removed in this view has no base.
+		// The unlink or rename still identifies the kind that disappeared.
+		if ch.Deleted && ch.Base.Kind == layeredfs.EntryAbsent && ch.Kind == layeredfs.EntryAbsent {
+			ch.Kind = removed[ch.Path]
 		}
 		e.applyChangeToDelta(&out, ch, ch.Final.ModTime, AccessSourceIndexOverlay, renameOrigins, allowedRoots, pathPrefix)
 	}
