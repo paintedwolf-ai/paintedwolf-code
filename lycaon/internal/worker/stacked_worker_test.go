@@ -463,3 +463,41 @@ func TestRefusedLandingKeepsEarlierFileAcrossRestrictedFolder(t *testing.T) {
 		t.Fatalf("child: %v", err)
 	}
 }
+
+func TestClosedParentFolderRollsBackWhenChildCannotBeRead(t *testing.T) {
+	f, task, w := claimReportFolder(t, "mounted")
+	f.completeWithChange(t, task, func() {
+		w.write("main.go")
+		w.write("before/child")
+		_, err := w.view.Core.SetAttr(w.path("before"), layeredfs.SetAttrRequest{Mode: new(os.FileMode(0400))})
+		testutil.FailErr(t, "close parent folder", err)
+	})
+	child := f.claimChild(t, task.ID)
+	view := requireMountedView(t, f.selector, child.WorkspaceRoot)
+	f.completeWithChange(t, child, func() {
+		cw := workerFolder{t: t, root: child.WorkspaceRoot, view: view}
+		_, err := view.Core.SetAttr(cw.path("before"), layeredfs.SetAttrRequest{Mode: new(os.FileMode(0755))})
+		testutil.FailErr(t, "open child's folder", err)
+		cw.writeBytes("before/child", []byte("later"))
+	})
+	svc := newMergeServiceForFixture(t, f)
+	svc.Sessions = overlayPendingSessionLister{queue: f.queue, ids: []string{child.ID}}
+	_, err := svc.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
+	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), child.ID) {
+		t.Errorf("expected unreadable child %s, got %v", child.ID, err)
+	}
+	dir := filepath.Join(f.source, "before")
+	info, err := os.Stat(dir)
+	testutil.FailErr(t, "stat restored folder", err)
+	if info.Mode().Perm() != 0755 {
+		t.Fatalf("folder permissions after rollback: %v", info.Mode())
+	}
+	assertFileHolds(t, filepath.Join(dir, "child"), "original\n")
+	assertFileHolds(t, filepath.Join(f.source, "main.go"), "package main\n")
+	for _, id := range []string{task.ID, child.ID} {
+		row, ok := f.queue.reads.Get(id)
+		if !ok || row.MergeStatus != api.WorkerMergeStatusPending {
+			t.Fatalf("pending result lost: %+v", row)
+		}
+	}
+}
