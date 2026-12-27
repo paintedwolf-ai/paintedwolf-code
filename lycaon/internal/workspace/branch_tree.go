@@ -69,7 +69,7 @@ func BranchTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots 
 			return
 		}
 		path := projectroot.BaselineDisplayPath(roots, qp.RootID, qp.Rel)
-		changes = append(changes, workspacebaseline.Change{Path: path, Kind: kind})
+		changes = append(changes, workspacebaseline.Change{RootID: qp.RootID, ScopeRel: qp.Rel, Path: path, Kind: kind})
 	}
 	// A path the worker created and then removed was never in the base, so it is no change.
 	addDeleted := func(qp layeredfs.QualifiedPath) error {

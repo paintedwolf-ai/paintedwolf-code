@@ -44,23 +44,9 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 		return nil, gaps, nil
 	}
 
-	var pathFilter, repoPathFilter string
-	hasPathFilter := false
-	if pv, ok := req.Equal["path"]; ok {
-		s, isStr := pv.(string)
-		if !isStr {
-			return nil, gaps, nil
-		}
-		mapped, ok := r.toRepoPath(s, subPrefix)
-		if !ok {
-			if unnameable(s, "") {
-				gaps = r.unlisted(gaps, 1)
-			}
-			return nil, gaps, nil
-		}
-		pathFilter = s
-		repoPathFilter = mapped
-		hasPathFilter = true
+	paths, missing := r.changePaths(req, subPrefix)
+	if paths == nil {
+		return nil, r.unlisted(gaps, missing), nil
 	}
 
 	if shaVal, hasSHA := req.Equal["sha"]; hasSHA {
@@ -86,7 +72,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 		if !reachable {
 			return nil, gaps, nil
 		}
-		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter)
+		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, sha, paths)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -102,7 +88,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 
 	limitArg := fmt.Sprintf("%d", r.cfg.MaxCommitFilesWork+1)
 	revArgs := []string{"rev-list", "-n", limitArg}
-	if hasPathFilter || subPrefix != "" {
+	if paths.filter != "" || subPrefix != "" {
 		// Disable history simplification (--full-history) so path-limited and
 		// subdirectory scans preserve reachable side-branch commits even when a
 		// merge retains P1's tree, and include --show-pulls so merges that adopt
@@ -111,8 +97,8 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 		revArgs = append(revArgs, "--full-history", "--show-pulls")
 	}
 	revArgs = append(revArgs, view.tipSHA)
-	if hasPathFilter {
-		revArgs = append(revArgs, "--", ":(literal)"+repoPathFilter)
+	if paths.filter != "" {
+		revArgs = append(revArgs, "--", ":(literal)"+paths.prefix+paths.filter)
 	} else if subPrefix != "" {
 		revArgs = append(revArgs, "--", ":(literal)"+subPrefix)
 	}
@@ -158,7 +144,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 		if err := r.chargeCommit(ctx); err != nil {
 			return nil, nil, err
 		}
-		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter)
+		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, sha, paths)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -204,7 +190,7 @@ func commitDiffArgs(format, sha string) []string {
 	}
 }
 
-func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, pathFilter string, hasPathFilter bool) (commitDiff, bool, error) {
+func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, sha string, paths *changePaths) (commitDiff, bool, error) {
 	statusOut, statusCode, err := r.runBounded(ctx, repoRoot, commitDiffArgs("--name-status", sha))
 	if err != nil {
 		if isFatalError(ctx, err) {
@@ -241,36 +227,26 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 
 	var diff commitDiff
 	for _, entry := range entries {
-		mappedPath, ok := r.mapRepoPath(entry.path, subPrefix)
-		if !ok {
-			if !hasPathFilter && unnameable(entry.path, subPrefix) {
-				diff.unnameable++
-			}
+		change := paths.project(entry.path, entry.oldPath, entry.status == "R")
+		diff.unnameable += change.unnameable
+		if change.path == "" {
 			continue
 		}
-		if hasPathFilter && mappedPath != pathFilter {
-			continue
+		row := recordrelations.GitCommitFilesRow{
+			RootId: r.cfg.RootID,
+			Sha:    sha,
+			Path:   change.path,
+			Status: entry.status,
 		}
-		var oldPtr *string
-		if entry.oldPath != "" {
-			if mappedOld, ok := r.mapRepoPath(entry.oldPath, subPrefix); ok {
-				oldPtr = &mappedOld
-			}
+		if change.oldPath != "" {
+			row.OldPath = &change.oldPath
 		}
-		var addedPtr, deletedPtr *int64
-		if st, ok := stats[entry.path]; ok && !st.binary {
-			a, d := st.added, st.deleted
-			addedPtr, deletedPtr = &a, &d
+		if change.deletion {
+			row.Status = "D"
+		} else if st, ok := stats[entry.path]; ok && !st.binary {
+			row.Added, row.Deleted = &st.added, &st.deleted
 		}
-		diff.rows = append(diff.rows, recordrelations.GitCommitFilesRow{
-			RootId:  r.cfg.RootID,
-			Sha:     sha,
-			Path:    mappedPath,
-			Status:  entry.status,
-			OldPath: oldPtr,
-			Added:   addedPtr,
-			Deleted: deletedPtr,
-		})
+		diff.rows = append(diff.rows, row)
 	}
 	if err := r.chargeCommitFiles(ctx, len(diff.rows)); err != nil {
 		return commitDiff{}, false, err

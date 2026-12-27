@@ -11,6 +11,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
+// SuggestedPaths gives the worker scope precedence over the original file list.
+func SuggestedPaths(task *api.WorkerTask) []string {
+	if task == nil {
+		return nil
+	}
+	if paths := task.EffectiveScope().Paths; len(paths) != 0 {
+		return paths
+	}
+	return task.Files
+}
+
 // ChangedEntryKind classifies a changed path from its manifest entry, never
 // from the shape of the path string.
 type ChangedEntryKind string
@@ -86,16 +97,6 @@ func SummarizeChangedEntriesUnder(entries []ChangedEntry, suggested []string, fo
 		return api.ChangedPathSummary{}, err
 	}
 	return summarizeEntries(cleaned, suggested, folderPrefix), nil
-}
-
-// summarizeChangedPaths summarizes path-only observations, which are files.
-func summarizeChangedPaths(paths []string) api.ChangedPathSummary {
-	entries := make([]ChangedEntry, 0, len(paths))
-	for _, p := range paths {
-		entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
-	}
-	cleaned, _ := cleanChangedEntries(entries)
-	return summarizeEntries(cleaned, nil, "")
 }
 
 func summarizeEntries(cleaned []ChangedEntry, suggested []string, folderPrefix string) api.ChangedPathSummary {
@@ -316,6 +317,20 @@ func matchesSuggested(p string, suggested []string) bool {
 	return false
 }
 
+// EntryPaths projects the path list without inspecting the worker folder again.
+func EntryPaths(entries []ChangedEntry) []string {
+	var paths []string
+	if len(entries) > 0 {
+		paths = make([]string, 0, len(entries))
+		for _, e := range entries {
+			if e.hasPath() {
+				paths = append(paths, e.Path)
+			}
+		}
+	}
+	return paths
+}
+
 // BuildWorkerCompletionProofWithEntries compiles host proof from child history
 // and manifest entries, computing and storing the changed-path summary once.
 // An entry of unknown kind leaves the proof dirty without a summary and returns
@@ -326,17 +341,8 @@ func BuildWorkerCompletionProofWithEntries(
 	suggested []string,
 	currentRevision SourceRevision,
 ) (WorkerCompletionProof, error) {
-	var paths []string
-	if len(entries) > 0 {
-		paths = make([]string, 0, len(entries))
-		for _, e := range entries {
-			if e.hasPath() {
-				paths = append(paths, e.Path)
-			}
-		}
-	}
-	proof := BuildWorkerCompletionProof(childMessages, nil, currentRevision)
-	proof.ChangedPaths = paths
+	proof := BuildWorkerCompletionProof(childMessages, currentRevision)
+	proof.ChangedPaths = EntryPaths(entries)
 	if len(entries) > 0 {
 		summary, err := SummarizeChangedEntries(entries, suggested)
 		if err != nil {

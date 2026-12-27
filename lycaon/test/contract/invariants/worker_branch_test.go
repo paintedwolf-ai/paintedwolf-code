@@ -1,6 +1,7 @@
 package invariants_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -275,4 +276,60 @@ func parents(m JobMeta) []string { return m.ParentCheckpointIDs }
 	for i, method := range []string{"stageWorkerRemoval", "removeReleasedTree", "removeVerifiedTree", "RemoveAll"} {
 		invariantstest.ExpectSite(t, result.Violations, "internal/workspace/remove.go", 4+i, "internal/workspace/remove.go:remove:"+method)
 	}
+}
+
+func TestWorkerSettledChangeProof(t *testing.T) {
+	t.Parallel()
+	const summaryFile = "internal/session/workeroutcomes/proof.go"
+	const summary = "lycaon/" + summaryFile
+	const workerFile = "internal/worker/settle.go"
+	const settlement = "lycaon/" + workerFile
+	files := map[string]string{
+		"lycaon/pkg/api/status.go":             "package api\nconst WorkerSummaryStatusNeedsDecision = \"decision\"",
+		"lycaon/internal/workspace/inspect.go": "package workspace\nfunc InspectBranch() {}",
+		settlement: `package worker
+import tree "github.com/lycaon/lycaon/internal/workspace"
+type BranchService struct{}
+func (*BranchService) inspectRound() { tree.InspectBranch() }
+func (b *BranchService) prepareCompletion() { b.inspectRound() }
+func (b *BranchService) keepChanges() { b.inspectRound() }
+func verifyDisposedTree() { tree.InspectBranch() }
+type SQLStore struct{}
+func (*SQLStore) releaseFolder() { tree.InspectBranch() }
+`,
+		summary: `package workeroutcomes
+import wire "github.com/lycaon/lycaon/pkg/api"
+type SummaryVerification interface { Revision() }
+type Summaries struct { inspectEntries func(); verification SummaryVerification }
+func (m *Summaries) LiveProof() { m.inspectEntries(); m.verification.Revision() }
+func (m *Summaries) committedProof() {}
+func (m *Summaries) Append(status string) {
+	if status == string(wire.WorkerSummaryStatusNeedsDecision) { m.LiveProof() } else { m.committedProof() }
+}
+type unrelated struct { inspectEntries func() }
+func (u unrelated) inspectRound() { u.inspectEntries() }
+`,
+	}
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-settled-change-proof")
+	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+	invariantstest.Expect(t, result, invariantstest.Passes, 0)
+
+	files[settlement] += `func replay(b *BranchService) {
+	_ = tree.InspectBranch
+	b.inspectRound()
+}
+`
+	files[summary] += `func (m *Summaries) repeat() {
+	_ = m.inspectEntries
+	m.verification.Revision()
+}
+`
+	files[summary] = strings.Replace(files[summary], "else { m.committedProof()", "else { m.LiveProof()", 1)
+	result = invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+	invariantstest.Expect(t, result, invariantstest.Violates, 5)
+	invariantstest.ExpectSite(t, result.Violations, workerFile, 11, workerFile+":replay:InspectBranch")
+	invariantstest.ExpectSite(t, result.Violations, workerFile, 12, workerFile+":replay:inspectRound")
+	invariantstest.ExpectSite(t, result.Violations, summaryFile, 8, summaryFile+":Append:LiveProof")
+	invariantstest.ExpectSite(t, result.Violations, summaryFile, 13, summaryFile+":repeat:inspectEntries")
+	invariantstest.ExpectSite(t, result.Violations, summaryFile, 14, summaryFile+":repeat:Revision")
 }

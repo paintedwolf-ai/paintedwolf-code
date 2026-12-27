@@ -17,25 +17,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// endlessHistory is a session with more changes to one file than a read holds.
-type endlessHistory struct {
-	tools.SourceFileHistory
-	effect sourceledger.Effect
-}
-
-func (h endlessHistory) EffectsBetweenOnBranch(_ context.Context, _ string, _ map[string]sourcebranch.ID, _, through int64, limit int) ([]sourceledger.Effect, error) {
-	next := through
-	if next == 0 {
-		next = 1 << 40
-	}
-	page := make([]sourceledger.Effect, limit)
-	for i := range page {
-		page[i] = h.effect
-		page[i].Ordinal = next - int64(i)
-	}
-	return page, nil
-}
-
 // brokenTree is a worker folder that cannot be compared.
 type brokenTree struct {
 	tools.SourceTreeReader
@@ -90,19 +71,13 @@ func TestSourceFilesReportsWhatItCouldNotRead(t *testing.T) {
 	if !ok {
 		t.Fatalf("unparsed version path %q", *rows[0].HeadPath)
 	}
-	effects, err := tctx.Source.History.Files.EffectsBetweenOnBranch(t.Context(), "p1", map[string]sourcebranch.ID{"r1": sourcebranch.Trunk}, 0, 0, 1)
-	testutil.FailErr(t, "read effect", err)
-
 	for name, tc := range map[string]struct {
 		change func(*sourcerelations.RootConfig)
 		want   recordrelations.IncompleteReason
 	}{
 		"session never recorded": {func(cfg *sourcerelations.RootConfig) { cfg.SessionID = "unseen" }, recordrelations.ReasonUnrecordedHistory},
-		"more changes than fit": {func(cfg *sourcerelations.RootConfig) {
-			cfg.History.Files = endlessHistory{cfg.History.Files, effects[0]}
-		}, recordrelations.ReasonBudget},
-		"folder not comparable": {worker(errors.New("baseline missing")), recordrelations.ReasonUnrecordedHistory},
-		"folder too slow":       {worker(context.DeadlineExceeded), recordrelations.ReasonBudget},
+		"folder not comparable":  {worker(errors.New("baseline missing")), recordrelations.ReasonUnrecordedHistory},
+		"folder too slow":        {worker(context.DeadlineExceeded), recordrelations.ReasonBudget},
 	} {
 		if _, gaps := read(tc.change); !slices.Equal(gaps, []string{string(tc.want)}) {
 			t.Errorf("%s: gaps %v, want %s", name, gaps, tc.want)

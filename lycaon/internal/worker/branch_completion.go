@@ -7,19 +7,26 @@ import (
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// RoundChanges carries the evidence used to settle a round to its criteria evaluation.
+// RoundChanges is the final inspection for both the report and the round criteria.
+// An observed empty folder is distinct from a job without a survey.
 type RoundChanges struct {
-	Paths []string
-	Err   error
+	Paths    []string
+	Err      error
+	observed bool
+	changed  *api.ChangedPathSummary
+	source   workercompletion.SourceRevision
+	checkIDs []string
 }
 
-func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask) RoundChanges {
+func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask, verify bool) RoundChanges {
 	root := strings.TrimSpace(task.WorkspaceRoot)
 	if root == "" || !ownsMutableWorkspace(task) {
 		return RoundChanges{}
@@ -36,7 +43,31 @@ func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask) 
 		}
 	}
 	changes, err := workspace.InspectBranch(ctx, root, workspace.SettleBranch, evidence)
-	return RoundChanges{Paths: changes.Paths, Err: err}
+	if err != nil {
+		return RoundChanges{Err: err}
+	}
+	result := RoundChanges{observed: true}
+	if len(changes.Entries) != 0 {
+		entries, err := session.WorkerChangedEntries(changes.Entries)
+		if err != nil {
+			return RoundChanges{Err: err}
+		}
+		summary, err := workercompletion.SummarizeChangedEntries(entries, workercompletion.SuggestedPaths(task))
+		if err != nil {
+			return RoundChanges{Err: err}
+		}
+		result.Paths, result.changed = changes.Paths(), &summary
+	}
+	// A plan can require a check even when this round made no edits.
+	if verify && task.ParentSessionID != "" {
+		b.mu.Lock()
+		read := b.settledChecks
+		b.mu.Unlock()
+		if read != nil {
+			result.source, result.checkIDs = read(ctx, task)
+		}
+	}
+	return result
 }
 
 type branchCompletion struct {
@@ -48,24 +79,19 @@ type branchCompletion struct {
 	checkpointID string
 }
 
-func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.WorkerTask, result *api.WorkerResult) (branchCompletion, error) {
+func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.WorkerTask, jobComplete bool) (branchCompletion, error) {
 	task, err := b.settlementTask(ctx, claimed)
 	if err != nil {
 		return branchCompletion{}, err
 	}
-	changes := b.inspectRound(ctx, task)
-	if !ownsMutableWorkspace(task) || api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision {
+	changes := b.inspectRound(ctx, task, jobComplete)
+	if !ownsMutableWorkspace(task) || !jobComplete {
 		return branchCompletion{task: task, changes: changes}, nil
 	}
 	if changes.Err != nil {
 		return branchCompletion{}, fmt.Errorf("worker %s: inspect changes: %w", task.ID, changes.Err)
 	}
 	if len(changes.Paths) == 0 {
-		// Record the empty survey now. Once a lane is reused its files
-		// cannot answer whether this round left work behind.
-		if task.WorkspaceRoot != "" && result.ChangeReport == nil {
-			result.ChangeReport = &api.WorkerChangeReport{}
-		}
 		mergeStatus := api.WorkerMergeStatusAborted
 		if !task.EffectiveScope().IsWrite() {
 			mergeStatus = ""
@@ -74,12 +100,6 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 			task: task, changes: changes, mergeStatus: mergeStatus,
 			teardown: !b.keepWorkspace(ctx, task),
 		}, nil
-	}
-	if result.ChangeReport == nil {
-		result.ChangeReport = &api.WorkerChangeReport{
-			ChangedPaths:   append([]string(nil), changes.Paths...),
-			WorkspaceDirty: true,
-		}
 	}
 	if !task.EffectiveScope().IsWrite() {
 		// A read-only isolated job cannot be landed or rejected: keep the folder
@@ -117,6 +137,7 @@ type keptChanges struct {
 	changes      RoundChanges
 	checkpointID string
 	unsaved      error
+	notice       *api.WorkerFailure
 	held         bool
 }
 
@@ -153,31 +174,36 @@ func projectDisconnected(root string) bool {
 	return false
 }
 
-func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) keptChanges {
+func needsRoundInspection(task *api.WorkerTask) bool {
+	return ownsMutableWorkspace(task) && strings.TrimSpace(task.WorkspaceRoot) != "" && strings.TrimSpace(task.WorkspaceOverlayPath) == ""
+}
+
+func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask, verify bool) keptChanges {
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return keptChanges{}
 	}
-	if ownsMutableWorkspace(task) && strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
-		changes := b.inspectRound(ctx, task)
+	if needsRoundInspection(task) {
+		changes := b.inspectRound(ctx, task, verify)
 		if changes.Err != nil {
 			workerWorkspaceLog.Warn("keeping unverified branch", "job_id", task.ID, "error", changes.Err)
 			return keptChanges{changes: changes, unsaved: changes.Err}
 		}
-		if len(changes.Paths) != 0 {
-			if !task.EffectiveScope().IsWrite() {
-				// Read-only isolated jobs never publish a landing checkpoint or become pending;
-				// keep the folder on disk and record the observed changes.
-				return keptChanges{changes: changes, held: true}
-			}
-			id, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot)
-			if err == nil && id == "" {
-				err = fmt.Errorf("worker %s has changes without a checkpoint publisher", task.ID)
-			}
-			if err != nil {
-				workerWorkspaceLog.Warn("ended round kept its branch without a checkpoint", "job_id", task.ID, "error", err)
-			}
-			return keptChanges{changes: changes, checkpointID: id, unsaved: err}
+		if len(changes.Paths) == 0 {
+			return keptChanges{changes: changes, held: b.keepWorkspace(ctx, task)}
 		}
+		if !task.EffectiveScope().IsWrite() {
+			// Read-only isolated jobs never publish a landing checkpoint or become pending;
+			// keep the folder on disk and record the observed changes.
+			return keptChanges{changes: changes, held: true}
+		}
+		id, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceStateRoot, task.WorkspaceRoot)
+		if err == nil && id == "" {
+			err = fmt.Errorf("worker %s has changes without a checkpoint publisher", task.ID)
+		}
+		if err != nil {
+			workerWorkspaceLog.Warn("ended round kept its branch without a checkpoint", "job_id", task.ID, "error", err)
+		}
+		return keptChanges{changes: changes, checkpointID: id, unsaved: err}
 	}
 	return keptChanges{held: b.keepWorkspace(ctx, task)}
 }

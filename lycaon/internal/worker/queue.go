@@ -54,7 +54,7 @@ type WorkerQueue interface {
 	// StopExecution fences the job and joins runtime without discarding its workspace.
 	StopExecution(ctx context.Context, id string) error
 	Cancel(ctx context.Context, id string, result *api.WorkerResult) error
-	FinishCanceled(ctx context.Context, id string, result *api.WorkerResult) error
+	FinishCanceled(ctx context.Context, id, reason string, result *api.WorkerResult) error
 	// ReleaseAdmitted makes a job enqueued held claimable once its worker
 	// round is recorded.
 	ReleaseAdmitted(ctx context.Context, id string) error
@@ -161,6 +161,9 @@ func ExecuteFailureCode(err error) string {
 	}
 	if errors.Is(err, workspace.ErrWorkspaceStorageExhausted) {
 		return "worker_workspace_disk_full"
+	}
+	if _, unsaved := errors.AsType[*UnsavedChangesError](err); unsaved {
+		return "worker_workspace_unavailable"
 	}
 	var unreadable *workspace.BranchUnreadableError
 	if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); missing || errors.As(err, &unreadable) || errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {

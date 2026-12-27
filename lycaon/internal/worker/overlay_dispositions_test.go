@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,12 +17,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repochange"
-	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -218,6 +219,9 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	}
 
 	report := BuildChangeReport(ctx, *task, lyingDeps)
+	if report.Changed == nil || report.Changed.Deleted != 2 || report.Changed.Files != len(wantPaths) {
+		t.Errorf("baseline change accounting: %+v", report.Changed)
+	}
 	gotReport := append([]string(nil), report.ChangedPaths...)
 	sort.Strings(gotReport)
 	if !report.WorkspaceDirty || !reflect.DeepEqual(gotReport, wantPaths) {
@@ -592,8 +596,7 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 // Verification receipts & multi-worker overlay merge plan
 // =============================================================================
 
-// Verification receipts name their exact revision and digest, satisfy source
-// evidence while current, and stop counting as current once source changes via edit or landing.
+// A mutable preview requires matching settled checks and fresh trunk observations.
 func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 	ctx := t.Context()
 	f := overlayNewSQLFixture(t, map[string][]byte{
@@ -624,31 +627,26 @@ func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 		t.Fatal("expected non-empty source root digest for worker branch")
 	}
 
-	var currentRev, currentDigest string
-	currentRev, currentDigest = origRev, origDigest
-
-	f.merge.Reports = ChangeReportDeps{
-		Messages: func(context.Context, string) ([]api.Message, error) {
-			return []api.Message{{
-				Role: api.MessageRoleTool,
-				ToolResult: &api.ToolResult{
-					Content: `{"outcome":"passed"}`,
-					Invocation: &api.InvocationReceipt{
-						ID:               "overlay-receipt-1",
-						Tool:             "verify",
-						Status:           api.InvocationStatusCompleted,
-						SourceRevision:   origRev,
-						SourceRootDigest: origDigest,
-						SourceVerdict:    api.SourceVerdictPassed,
-					},
-				},
-			}}, nil
-		},
+	task.ChildSessionID = childSess.ID
+	task.Result = &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{
+		SourceRevision: origRev, SourceRootDigest: origDigest, SettledCheckIds: []string{"overlay-receipt-1"},
+	}}
+	f.merge.Queue = &answerStubQueue{task: task}
+	workspaces := workerworkspace.New(nil, nil, nil)
+	t.Cleanup(workspaces.Close)
+	workspaces.EnsureTracker(task.ID, childSess.ID, f.primary, branch, []projectroot.RootRef{{ID: task.WorkspaceRootID, Path: f.primary, IsPrimary: true}})
+	if _, ok := workspaces.BindVerificationReceipt(task.ID, childSess.ID, task.WorkspacePath, branch, "check", origRev, []string{task.WorkspaceRootID}); !ok {
+		t.Fatal("missing source binding")
+	}
+	receipt := &api.InvocationReceipt{
+		ID: "overlay-receipt-1", ToolCallID: "check", Tool: "verify", Status: api.InvocationStatusCompleted,
+		SourceRevision: origRev, SourceRootDigest: origDigest, SourceVerdict: api.SourceVerdictPassed,
 	}
 	f.merge.Evidence = SourceEvidenceContext{
-		Workspaces: workerworkspace.New(nil, nil, nil),
-		SourceRevision: func(context.Context, *api.WorkerTask) workercompletion.SourceRevision {
-			return workercompletion.SourceRevision{Revision: currentRev, RootDigest: currentDigest}
+		Workspaces: workspaces,
+		SourceRuns: func(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) { return nil, nil },
+		JobMessages: func(context.Context, string, string) ([]api.Message, error) {
+			return []api.Message{{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Invocation: receipt}}}, nil
 		},
 	}
 
@@ -663,29 +661,35 @@ func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 			out.SourceEvidence.SourceRevision, out.SourceEvidence.SourceRootDigest, origRev, origDigest)
 	}
 
-	// 1. Mutating the branch source advances its revision epoch -> receipt stops counting as current.
-	overlayWriteFiles(t, branch, map[string][]byte{
-		"calc.go": []byte("package calc\n// edited after verify\nfunc Add(a, b int) int { return a + b + 1 }\n"),
+	for _, mismatch := range []string{"digest", "revision", "receipt", "dirty"} {
+		before := *task.Result.ChangeReport
+		switch mismatch {
+		case "digest":
+			task.Result.ChangeReport.SourceRootDigest += "-changed"
+		case "revision":
+			task.Result.ChangeReport.SourceRevision += "-changed"
+		case "receipt":
+			task.Result.ChangeReport.SettledCheckIds = []string{"other"}
+		case "dirty":
+			task.Result.ChangeReport.WorkspaceDirty = true
+		}
+		preview, err := f.merge.PreviewForSession(ctx, f.parent, task.ID, "summary", nil)
+		testutil.FailErr(t, "preview mismatched check", err)
+		if preview.SourceEvidence == nil || preview.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet {
+			t.Fatalf("%s evidence = %+v, want unmet", mismatch, preview.SourceEvidence)
+		}
+		task.Result.ChangeReport = &before
+	}
+	// Advance a dependency in the trunk without changing the worker's copy.
+	overlayWriteFiles(t, f.primary, map[string][]byte{"dependency.go": []byte("package calc\n")})
+	repochange.Notify(ctx, repochange.Event{
+		ProjectDir: f.primary, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
+		Changes: []repochange.WorktreeChange{{Path: "dependency.go", Kind: repochange.WorktreeChangeStructural}},
 	})
-	repochangetest.Publish(t, repochange.Event{ProjectDir: branch, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "calc.go", Kind: repochange.WorktreeChangeContent}}})
-	newRev, newDigest := invocation.SourceRevisionForRoot(branch)
-	if newRev == origRev {
-		t.Fatal("expected source revision epoch to advance after edit")
-	}
-	currentRev, currentDigest = newRev, newDigest
-
-	staleRevOut, err := f.merge.PreviewForSession(ctx, f.parent, task.ID, "summary", nil)
-	testutil.FailErr(t, "PreviewForSession stale revision", err)
-	if staleRevOut.SourceEvidence == nil || staleRevOut.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet {
-		t.Fatalf("stale revision evidence = %+v, want unmet after source edit", staleRevOut.SourceEvidence)
-	}
-
-	// 2. Changing the root digest (even with original revision) also invalidates the receipt.
-	currentRev, currentDigest = origRev, origDigest+"-changed"
-	staleDigestOut, err := f.merge.PreviewForSession(ctx, f.parent, task.ID, "summary", nil)
-	testutil.FailErr(t, "PreviewForSession stale digest", err)
-	if staleDigestOut.SourceEvidence == nil || staleDigestOut.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet {
-		t.Fatalf("stale digest evidence = %+v, want unmet after digest change", staleDigestOut.SourceEvidence)
+	stale, err := f.merge.PreviewForSession(ctx, f.parent, task.ID, "summary", nil)
+	testutil.FailErr(t, "preview after trunk change", err)
+	if stale.SourceEvidence == nil || stale.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet {
+		t.Fatalf("validation after trunk change = %+v, want unmet", stale.SourceEvidence)
 	}
 }
 
@@ -777,10 +781,18 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 
 		t1, _ := f.svcs.Queue.reads.Get("overlay-ov-1")
 		t2, _ := f.svcs.Queue.reads.Get("overlay-ov-2")
+		// The folders now agree, but saving either capture would conflict with the other.
+		if t1.WorkspaceOverlayPath == "" || t2.WorkspaceOverlayPath == "" {
+			t.Fatal("both pending workers need a sealed result")
+		}
+		testutil.FailErr(t, "edit after capture", os.WriteFile(filepath.Join(t2.WorkspaceRoot, "shared.go"), []byte("package p\nconst Shared = \"from-1\"\n"), 0o600))
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-1", "summary", nil)
 		testutil.FailErr(t, "preview ov-1", err)
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-2", "summary", nil)
 		testutil.FailErr(t, "preview ov-2", err)
+		if p2.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || len(p2.BlockedBy) != 1 || p2.BlockedBy[0] != "r-ov-1" {
+			t.Fatalf("second capture order = %q, blocked by %v", p2.PromoteOrder, p2.BlockedBy)
+		}
 		if p1.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || len(p1.BlockedBy) != 1 || p1.BlockedBy[0] != "r-ov-2" {
 			t.Fatalf("ov-1 preview order = (%q, blocked_by=%v), want clean_if_first blocked_by [r-ov-2]", p1.PromoteOrder, p1.BlockedBy)
 		}
@@ -813,6 +825,18 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		afterFirstHash := overlayHashTree(t, f.primary)
 
 		// Step 2: Second overlay conflicts — never silently overwrites first overlay's bytes.
+		_, err = f.merge.PromoteOverlay(ctx, f.parent, secondJob, api.PromoteOverlayInput{})
+		if !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
+			t.Fatalf("second save with stale preview: %v", err)
+		}
+		if got := overlayHashTree(t, f.primary); got != afterFirstHash {
+			t.Fatalf("stale preview altered primary tree: %s != %s", got, afterFirstHash)
+		}
+		fresh, err := f.merge.PreviewForSession(ctx, f.parent, secondJob, "summary", nil)
+		testutil.FailErr(t, "refresh second preview", err)
+		if len(fresh.Conflicts) != 1 || fresh.Conflicts[0].Path != "shared.go" {
+			t.Fatalf("refreshed conflicts = %+v", fresh.Conflicts)
+		}
 		_, err = f.merge.PromoteOverlay(ctx, f.parent, secondJob, api.PromoteOverlayInput{})
 		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
 		if got := overlayHashTree(t, f.primary); got != afterFirstHash {

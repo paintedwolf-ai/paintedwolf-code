@@ -29678,7 +29678,7 @@ components:
       description: |
         How a clean overlay path relates to pending sibling overlays on shared
         files. independent — 3-way clean; sibling order does not change outcome.
-        sequential — shares paths with siblings; promote one at a time and re-preview.
+        sequential — promote one at a time and re-preview when changes overlap or advice is incomplete.
         clean_if_first — clean now but conflicts if listed siblings land first.
         clean_after — not clean now; becomes clean after listed siblings promote.
       enum:
@@ -29894,6 +29894,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerPromotePathStatus'
+        siblings_unread:
+          $ref: '#/components/schemas/WorkerSiblingsUnread'
+          x-go-pointer: true
+          description: Present when ordering advice is incomplete. Promote sequentially.
         overlap_overlay_ids:
           type: array
           items:
@@ -30223,6 +30227,10 @@ components:
           $ref: '#/components/schemas/WorkerResultDisposition'
         shelve_reason:
           type: string
+        changed:
+          type: boolean
+          x-go-pointer: true
+          description: Whether the round changed files. Absent when the result or its change history is unknown.
         checkpoint_id:
           type: string
           pattern: ^\S*$
@@ -36206,6 +36214,17 @@ components:
           $ref: '#/components/schemas/ChangedPathSummary'
         workspace_dirty:
           type: boolean
+        source_revision:
+          type: string
+          description: Source content identity at settlement, present only with source_root_digest.
+        source_root_digest:
+          type: string
+          description: Root identity for the settled source revision.
+        settled_check_ids:
+          type: array
+          items:
+            type: string
+          description: Host receipt IDs available for comparison when the worker settled.
         mutation_tools:
           type: array
           items:
@@ -46209,7 +46228,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
+          description: Recorded entries on an absent volume or whose folder cannot be measured right now; not in bytes, and left alone by clearing
     LocalDataStatus:
       x-go-generate: true
       type: object
@@ -50889,3 +50908,21 @@ components:
                 type: string
               why:
                 type: string
+    WorkerSiblingsUnread:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: Pending results whose changes or handles could not be read for ordering.
+      properties:
+        results:
+          type: array
+          description: Known result handles with incomplete information.
+          items:
+            type: string
+        omitted:
+          type: integer
+          minimum: 0
+          description: Number left unnamed, including results whose handles could not be read.
+        list_unread:
+          type: boolean
+          description: True when the pending list itself was unavailable. No count is given.

@@ -113,7 +113,7 @@ Each database has room for a limited number of source proposals. Decided proposa
 
 A request whose source could not be read, because it was busy, unreadable or over a limit, waits and is prepared by a later command. The person can cancel it while it waits. A request whose source was read and does not allow the change is refused with the reason.
 
-A read that cannot cover everything still returns the rows it proved, and says it is incomplete: `sqlite3` exits with status 3, and Python raises `sqlite3.PartialResultError`. A missing row then proves nothing; `coverage` and `diagnostics` name the gaps, and reading one directory with `path LIKE 'dir/%'` needs less analysis. A table saved from an incomplete read stays marked partial.
+When a read is incomplete, `sqlite3` exits with status 3. In Python, incomplete source analysis raises `sqlite3.PartialResultError`. If a record source may be missing rows, Python returns the rows it found, sets `cursor.incomplete` and issues `sqlite3.PartialResultWarning`. A missing row then proves nothing. `coverage` and `diagnostics` name the gaps, and reading one directory with `path LIKE 'dir/%'` needs less analysis. A table saved from an incomplete read stays marked partial.
 
 ## Invariants
 

@@ -181,13 +181,13 @@ func TestOverlayChangedPathsHonorsCallerCancellation(t *testing.T) {
 		WorkerFolders: testbaseline.Folders(t, root), WorkspaceBaselinePath: baseline,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
 	}
-	if paths := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, ""); len(paths) != 1 {
-		t.Fatalf("live inspection paths=%v", paths)
+	if paths, err := session.InspectOverlayChanges(t.Context(), task, nil, ""); err != nil || len(paths) != 1 {
+		t.Fatalf("live inspection paths=%v err=%v", paths, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if paths := session.OverlayWorkspaceChangedPaths(ctx, task, nil, ""); len(paths) != 0 {
-		t.Fatalf("canceled inspection continued: %v", paths)
+	if paths, err := session.InspectOverlayChanges(ctx, task, nil, ""); !errors.Is(err, context.Canceled) || len(paths) != 0 {
+		t.Fatalf("canceled inspection paths=%v err=%v", paths, err)
 	}
 	if _, err := session.OverlaySourceProofWithWorkspaces(ctx, nil, task, nil, nil, "", workercompletion.SourceRevision{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled inspection error = %v", err)
@@ -215,9 +215,10 @@ func TestOverlayChangedPathsIncludesChangesOutsideSuggestedScope(t *testing.T) {
 		WorkspaceBaselinePath: baseline,
 	}
 
-	paths := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, "")
+	paths, inspectErr := session.InspectOverlayChanges(t.Context(), task, nil, "")
+	testutil.FailErr(t, "inspect changes", inspectErr)
 	if len(paths) != 2 || paths[0] != "a.go" || paths[1] != "b.go" {
-		t.Fatalf("OverlayWorkspaceChangedPaths = %v want [a.go b.go]", paths)
+		t.Fatalf("InspectOverlayChanges = %v want [a.go b.go]", paths)
 	}
 	if !session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected overlay awaiting promote")
@@ -249,7 +250,8 @@ func TestOverlayAwaitingPromoteWithAbsolutePathSuggestion(t *testing.T) {
 	if !session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("whole-repo absolute scope overlay must await promote, not abort")
 	}
-	paths := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, "")
+	paths, inspectErr := session.InspectOverlayChanges(t.Context(), task, nil, "")
+	testutil.FailErr(t, "inspect changes", inspectErr)
 	if len(paths) != 2 {
 		t.Fatalf("changed = %v want index.html + src/game.js", paths)
 	}

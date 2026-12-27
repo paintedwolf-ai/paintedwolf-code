@@ -6,6 +6,12 @@ message: >-
   {% if reason == "missing_repository" -%}
   The worker’s Git repository at {{ repository }} is missing. Its latest changes
   have not been saved in a checkpoint. The worker’s files are in {{ folder }}.
+  {%- elif reason == "inspection_failed" -%}
+  Painted Wolf Code could not check the worker’s files for changes.
+  The files remain in {{ folder }} without a new checkpoint.
+  {%- elif reason == "save_failed" -%}
+  Painted Wolf Code could not save the worker’s changes in a checkpoint.
+  The edited files remain in {{ folder }}.
   {%- elif reason == "borrowed_objects" -%}
   This project's repository borrows Git objects from {{ folder }}, which is not
   one of the project's folders. No worker changes were applied to the project.
@@ -18,7 +24,7 @@ message: >-
   round. No worker changes were applied to the project.
   {%- endif %}
 suggested_action: >-
-  {% if reason == "missing_repository" -%}
+  {% if reason == "missing_repository" or reason == "inspection_failed" or reason == "save_failed" -%}
   Copy the files you need and continue with a new worker.
   {%- elif reason == "borrowed_objects" -%}
   Attach the folder that holds {{ folder }} to the project so the coordinator
@@ -46,3 +52,11 @@ scenarios:
     vars:
       reason: unreadable
       folder: /Users/ada/Library/Application Support/Painted Wolf/workers/7c1e
+  - id: inspection_failed
+    vars:
+      reason: inspection_failed
+      folder: /work/worker
+  - id: save_failed
+    vars:
+      reason: save_failed
+      folder: /work/worker

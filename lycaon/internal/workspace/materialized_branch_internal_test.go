@@ -104,8 +104,8 @@ func TestCompletionCheckpointTakesBaseBytesFromThePristineTree(t *testing.T) {
 
 	changes, err := InspectBranch(t.Context(), binding.Root, ReviewBranch, BranchEvidence{StateRoot: binding.StateRoot})
 	testutil.FailErr(t, "divergence", err)
-	if strings.Join(changes.Paths, ",") != "gone.go,main.go" {
-		t.Fatalf("divergence paths=%v", changes.Paths)
+	if strings.Join(changes.Paths(), ",") != "gone.go,main.go" {
+		t.Fatalf("divergence paths=%v", changes.Paths())
 	}
 
 	publishedID, err := PublishBranchCheckpoint(t.Context(), mgr.stateRoot, binding.Root)

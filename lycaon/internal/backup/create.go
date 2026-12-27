@@ -197,11 +197,15 @@ func collectDurableDir(ctx context.Context, configDir, relDir string, files map[
 		if err != nil {
 			return err
 		}
-		if !branches.includes(filepath.ToSlash(rel), entry.IsDir()) {
+		slashRel := filepath.ToSlash(rel)
+		if !branches.includes(slashRel, entry.IsDir()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if _, ok := storableArchivePath(slashRel); !ok {
+			return fmt.Errorf("entry path cannot be stored: %q", slashRel)
 		}
 		if entry.IsDir() {
 			return nil
@@ -216,16 +220,16 @@ func collectDurableDir(ctx context.Context, configDir, relDir string, files map[
 		} else if !info.Mode().IsRegular() {
 			return fmt.Errorf("durable path is not a regular file: %s", path)
 		}
-		if _, exists := files[filepath.ToSlash(rel)]; exists {
+		if _, exists := files[slashRel]; exists {
 			return nil
 		}
 		if len(files)+1 >= entryLimit {
 			return fmt.Errorf("archive contains too many entries")
 		}
-		if strings.HasPrefix(filepath.ToSlash(rel), enginepaths.WorkerBranchesDirName+"/") && workerMetadataPath(filepath.ToSlash(rel), false) && kind != fileKindRegular {
+		if strings.HasPrefix(slashRel, enginepaths.WorkerBranchesDirName+"/") && workerMetadataPath(slashRel, false) && kind != fileKindRegular {
 			return fmt.Errorf("worker layout metadata must be a regular file")
 		}
-		files[filepath.ToSlash(rel)] = archiveSource{path: path, kind: kind, mode: info.Mode().Perm(), shareBody: immutableRecoveryBody(rel, info)}
+		files[slashRel] = archiveSource{path: path, kind: kind, mode: info.Mode().Perm(), shareBody: immutableRecoveryBody(rel, info)}
 		return nil
 	})
 	if err != nil {

@@ -598,18 +598,6 @@ func autoContinuePtrTime(t time.Time) *time.Time {
 	return &u
 }
 
-func claimLoopWorker(t *testing.T, q worker.WorkerQueue, task wire.WorkerTask) string {
-	t.Helper()
-	jobID, err := q.Enqueue(t.Context(), task)
-	testutil.FailErr(t, "enqueue loop worker", err)
-	claimed, err := q.ClaimNext(t.Context(), worker.ClaimRequest{ExecutionTarget: wire.ExecutionTargetLocal})
-	testutil.FailErr(t, "claim loop worker", err)
-	if claimed == nil || claimed.ID != jobID {
-		t.Fatalf("expected to claim worker job %s, got %v", jobID, claimed)
-	}
-	return jobID
-}
-
 // simulateWorkerJobComplete applies the queue and session terminal hooks.
 func simulateWorkerJobComplete(t *testing.T, mgr *session.Host, q worker.WorkerQueue, tasks worker.WorkerTasks, jobID string) {
 	t.Helper()
@@ -684,6 +672,7 @@ func TestImplementWorkerSummaryPartialSkipsLoopWake(t *testing.T) {
 	status, err := mgr.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		Status:         string(wire.WorkerSummaryStatusComplete),
 		Summary:        "Created game.py",
+		ChangeReport:   &wire.WorkerChangeReport{Changed: &wire.ChangedPathSummary{}},
 		JobID:          jobID,
 		AgentType:      orchestration.ProfileImplementer,
 		ChildSessionID: child.ID,

@@ -31,21 +31,9 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 		return nil, gaps, nil
 	}
 
-	var pathFilter string
-	hasPathFilter := false
-	if pv, ok := req.Equal["path"]; ok {
-		s, isStr := pv.(string)
-		if !isStr {
-			return nil, gaps, nil
-		}
-		if _, ok := r.toRepoPath(s, subPrefix); !ok {
-			if unnameable(s, "") {
-				gaps = r.unlisted(gaps, 1)
-			}
-			return nil, gaps, nil
-		}
-		pathFilter = s
-		hasPathFilter = true
+	projection, missing := r.changePaths(req, subPrefix)
+	if projection == nil {
+		return nil, r.unlisted(gaps, missing), nil
 	}
 
 	// Never restrict git status by destination pathspec before rename detection:
@@ -93,16 +81,12 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	byPath := make(map[string]recordrelations.GitStatusRow)
 	var skipped int64
 	for _, entry := range entries {
-		mapped, ok := r.mapRepoPath(entry.path, subPrefix)
-		if !ok {
-			if !hasPathFilter && unnameable(entry.path, subPrefix) {
-				skipped++
-			}
+		change := projection.project(entry.path, entry.oldPath, entry.indexStatus == "R" || entry.worktreeStatus == "R")
+		skipped += change.unnameable
+		if change.path == "" {
 			continue
 		}
-		if hasPathFilter && mapped != pathFilter {
-			continue
-		}
+		mapped := change.path
 		existing, exists := byPath[mapped]
 		if !exists && len(byPath) >= r.cfg.MaxStatusEntries {
 			return nil, nil, ErrWorkBudget
@@ -118,6 +102,10 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 			WorktreeStatus: entry.worktreeStatus,
 			HasEditorDraft: hasDraft,
 		}
+		if change.deletion {
+			row.IndexStatus = deletionStatus(entry.indexStatus)
+			row.WorktreeStatus = deletionStatus(entry.worktreeStatus)
+		}
 		if exists {
 			row.IndexStatus = mergeStatusField(existing.IndexStatus, row.IndexStatus)
 			row.WorktreeStatus = mergeStatusField(existing.WorktreeStatus, row.WorktreeStatus)
@@ -126,7 +114,7 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	}
 
 	for draftPath := range drafts {
-		if hasPathFilter && draftPath != pathFilter {
+		if !projection.matches(draftPath) {
 			continue
 		}
 		if r.cfg.PathVisible != nil && !r.cfg.PathVisible(draftPath) {
@@ -165,6 +153,14 @@ type porcelainStatusEntry struct {
 	indexStatus    string
 	worktreeStatus string
 	path           string
+	oldPath        string
+}
+
+func deletionStatus(status string) string {
+	if status == "R" {
+		return "D"
+	}
+	return ""
 }
 
 func parsePorcelainStatusZ(raw []byte) ([]porcelainStatusEntry, bool) {
@@ -182,18 +178,19 @@ func parsePorcelainStatusZ(raw []byte) ([]porcelainStatusEntry, bool) {
 			return out, true
 		}
 		x, y := tok[0], tok[1]
-		path := string(tok[3:])
-		out = append(out, porcelainStatusEntry{
+		entry := porcelainStatusEntry{
 			indexStatus:    statusChar(x),
 			worktreeStatus: statusChar(y),
-			path:           path,
-		})
+			path:           string(tok[3:]),
+		}
 		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
 			if i+1 >= len(tokens) {
 				return out, true
 			}
 			i++
+			entry.oldPath = string(tokens[i])
 		}
+		out = append(out, entry)
 	}
 	return out, false
 }

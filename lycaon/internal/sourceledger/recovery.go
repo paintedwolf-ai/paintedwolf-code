@@ -58,7 +58,7 @@ type Retention struct {
 	sqlDB     db.Handle
 }
 
-func (s *Retention) withTx(tx *sql.Tx) comparisonsRetentionPort {
+func (s *Retention) withReadTx(tx *sql.Tx) *Retention {
 	if s == nil || tx == nil {
 		return s
 	}
@@ -66,4 +66,8 @@ func (s *Retention) withTx(tx *sql.Tx) comparisonsRetentionPort {
 	cp.queries = s.queries.WithTx(tx)
 	cp.sqlDB = nil
 	return &cp
+}
+
+func (s *Retention) withTx(tx *sql.Tx) comparisonsRetentionPort {
+	return s.withReadTx(tx)
 }

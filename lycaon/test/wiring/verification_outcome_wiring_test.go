@@ -632,6 +632,41 @@ func extractWatchHandle(req modelcall.CompletionRequest) string {
 	return ""
 }
 
+func reportChecklistHandoff(t *testing.T, h *Harness, session string, messages []wire.Message, script *scriptedTurnLLM) {
+	t.Helper()
+	requests := script.snapshotRequests()
+	t.Logf("script received %d requests", len(requests))
+	report := func(source string, rows []wire.Message) {
+		for _, m := range rows {
+			r := m.ToolResult
+			if r == nil {
+				continue
+			}
+			t.Logf("%s call=%q outcome=%q codes=%v", source, r.ToolCallID, r.Outcome, r.Codes)
+			if r.ToolCallID == "checklist-bg" {
+				t.Logf("%s job result=%.2048q message=%.2048q", source, r.Content, m.Content)
+			}
+		}
+	}
+	report("transcript", messages)
+	if len(requests) >= 5 {
+		report("request for command_output", requests[4].Messages)
+	}
+	var executions string
+	err := h.DB.QueryRowContext(t.Context(), `
+		SELECT json_group_array(json_object('program', p.id, 'state', p.state, 'stop', p.stop_code,
+			'child', e.state, 'child_stop', e.stop_code, 'job', e.job_handle,
+			'watch', w.handle, 'watch_state', w.state, 'completion', c.outcome))
+		FROM invocation_receipts r
+		LEFT JOIN invocation_programs p ON p.parent_receipt_id = r.id
+		LEFT JOIN invocation_program_executions e ON e.program_id = p.id
+		LEFT JOIN watch_registrations w ON w.session_id = r.session_id AND w.derived_command_handle = e.job_handle
+		LEFT JOIN command_completions c ON c.session_id = r.session_id AND c.handle = e.job_handle
+		WHERE r.session_id = ? AND r.tool_call_id = 'checklist-bg'`, session).Scan(&executions)
+	testutil.FailErr(t, "read checklist job handoff", err)
+	t.Logf("checklist-bg executions %s", executions)
+}
+
 // Progress and terminal timing: checklist edits cannot satisfy an objective;
 // duplicate completion wakes on a watched handle are counted once; inline code
 // `[verify: project]` stays literal; host summary survives reload.
@@ -712,11 +747,12 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 		_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Run check and report.")
 		testutil.FailErr(t, "prompt", err)
 
-		if actualHandle == "" {
-			t.Fatalf("expected real handle returned from background watched job")
-		}
 		msgsBefore, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 		testutil.FailErr(t, "get messages for command_output check", err)
+		if actualHandle == "" {
+			reportChecklistHandoff(t, h, sess.ID, msgsBefore, script)
+			t.Fatal("expected real handle returned from background watched job")
+		}
 		for _, m := range msgsBefore {
 			if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == "checklist-out" &&
 				m.ToolResult.Outcome == wire.ToolResultOutcomeCompleted && strings.Contains(m.Content, actualHandle) {

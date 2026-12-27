@@ -61,8 +61,8 @@ func TestCreateWorkerBranchMultiRoot(t *testing.T) {
 		testutil.FailErr(t, "edit secondary file", os.WriteFile(filepath.Join(binding.Root, secondaryDir, "b.txt"), []byte(content), 0o644))
 		changes, err := workspace.InspectBranch(t.Context(), binding.Root, workspace.SettleBranch, workspace.BranchEvidence{StateRoot: binding.StateRoot, StartCheckpointID: start})
 		testutil.FailErr(t, "inspect secondary file", err)
-		if len(changes.Paths) != 1 || changes.Paths[0] != "@b/b.txt" {
-			t.Errorf("secondary change since %q: %v", start, changes.Paths)
+		if len(changes.Paths()) != 1 || changes.Paths()[0] != "@b/b.txt" {
+			t.Errorf("secondary change since %q: %v", start, changes.Paths())
 		}
 		start, err = workspace.PublishBranchCheckpoint(t.Context(), base, binding.Root)
 		testutil.FailErr(t, "publish secondary change", err)

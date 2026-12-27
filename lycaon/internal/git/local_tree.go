@@ -15,7 +15,15 @@ import (
 	"github.com/go-git/go-git/v5/storage/filesystem"
 )
 
-var errLocalTree = errors.New("local revision unavailable")
+var (
+	// ErrNoLocalHistory reports that the root has no local Git metadata or no
+	// committed revision yet to compare against.
+	ErrNoLocalHistory = errors.New("no local repository history")
+	// ErrLocalHistoryOutsideFolder reports that .git is not a directory inside
+	// the folder (for example a linked worktree or submodule gitdir file).
+	ErrLocalHistoryOutsideFolder = errors.New("repository history lies outside the folder")
+	errLocalTree                 = errors.New("local revision unavailable")
+)
 
 // LocalTree reads one pinned tree from the repository's own object store.
 // It has no revision expression, transport, checkout or hook execution path.
@@ -73,6 +81,9 @@ func (t *LocalTree) Revision() string { return t.head.String() }
 func (t *LocalTree) current() (plumbing.Hash, error) {
 	ref, err := t.store.Reference(plumbing.HEAD)
 	if err != nil {
+		if errors.Is(err, plumbing.ErrReferenceNotFound) {
+			return plumbing.ZeroHash, ErrNoLocalHistory
+		}
 		return plumbing.ZeroHash, errLocalTree
 	}
 	if ref.Type() == plumbing.SymbolicReference {
@@ -80,6 +91,9 @@ func (t *LocalTree) current() (plumbing.Hash, error) {
 			return plumbing.ZeroHash, errLocalTree
 		}
 		ref, err = t.store.Reference(ref.Target())
+		if errors.Is(err, plumbing.ErrReferenceNotFound) {
+			return plumbing.ZeroHash, ErrNoLocalHistory
+		}
 	}
 	if err != nil || ref.Type() != plumbing.HashReference || ref.Hash().IsZero() {
 		return plumbing.ZeroHash, errLocalTree

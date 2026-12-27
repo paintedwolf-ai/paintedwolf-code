@@ -58,9 +58,13 @@ func (m *Service) RecordSourceRunEvidence(
 	if strings.TrimSpace(run.Command) == "" {
 		return
 	}
-	runID := sessiontree.RootID(ctx, m.sessionStore, sessionID)
-	if strings.TrimSpace(runID) == "" {
-		runID = sessionID
+	if m.sessionStore == nil || sessionID == "" || sess.ID != sessionID {
+		return
+	}
+	runID, err := sessiontree.ResolveRoot(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		slog.WarnContext(ctx, "Cannot locate verification records", "session_id", sessionID, "error", err)
+		return
 	}
 	m.RecordSourceRunTerminal(ctx, sess, runID, tool, run, time.Now().UTC())
 }
@@ -107,6 +111,9 @@ func (m *Service) RecordSourceRunTerminal(
 			"cwd":        run.Cwd,
 		},
 		RecordedAt: recordedAt.UTC().Format(time.RFC3339Nano),
+	}
+	if jobID := workercontext.Job(ctx); jobID != "" {
+		rec.Artifacts["worker_job_id"] = jobID
 	}
 	if run.ProgramID != "" {
 		rec.Artifacts["verdict_scope"] = "program"
