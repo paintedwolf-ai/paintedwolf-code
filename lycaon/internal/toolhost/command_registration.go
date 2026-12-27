@@ -594,8 +594,8 @@ func registerCommandToolsWithPython(
 		Ports:          service,
 		FailureTracker: ft,
 		PortablePython: pyHandler,
-		Builtins: func(tc tools.ToolContext, nested commandprogram.NestedCommand, bound command.NativeBindings) map[string]commandprogram.OperationDispatcher {
-			return hostUtilities.Builtins(tc, nested, bound)
+		Builtins: func(tc tools.ToolContext, bound command.NativeBindings) map[string]commandprogram.OperationDispatcher {
+			return hostUtilities.Builtins(tc, bound)
 		},
 	}
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}

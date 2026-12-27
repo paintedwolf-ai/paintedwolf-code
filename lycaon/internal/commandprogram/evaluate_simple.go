@@ -74,7 +74,7 @@ func ResolveCommand(argv Fields) (toolcontract.CommandSpecification, bool, error
 func (f *frame) expandWords(ctx context.Context, words []commandsurface.DeferredWord) (Fields, error) {
 	var out Fields
 	for _, word := range words {
-		fields, err := f.e.expander.ExpandFields(ctx, f.scope(), word)
+		fields, err := f.state.expander.ExpandFields(ctx, f.scope(), word)
 		if err != nil {
 			return nil, err
 		}
@@ -267,18 +267,10 @@ func checkUnsetExternalCredentialSlots(f *frame, s commandsurface.Statement, fie
 }
 
 func (f *frame) predicates() PredicateRuntime {
-	runtime := f.e.ports.Predicates
-	runtime.Expansion, runtime.Scope = f.e.expander, f.scope()
-	if frame, ok := f.state.dispatch.(FramePredicates); ok {
-		runtime.Files = frame.PredicateFiles()
+	return PredicateRuntime{
+		Expansion: f.state.expander, Scope: f.scope(), Files: f.state.dispatch.Files().Predicates,
+		Memory: f.e.ports.Memory, Patterns: NativePredicatePatterns{Memory: f.e.ports.Memory},
 	}
-	if runtime.Memory == nil && !runtime.LocalBoundsOnly {
-		runtime.Memory = f.e.ports.Memory
-	}
-	if runtime.Patterns == nil {
-		runtime.Patterns = NativePredicatePatterns{Memory: runtime.Memory, LocalBoundsOnly: runtime.LocalBoundsOnly}
-	}
-	return runtime
 }
 
 func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, c commandsurface.TestExpression) error {
@@ -433,16 +425,17 @@ func (f *frame) settle(ctx context.Context, child *childRun, call CallOutcome, e
 		return refusal
 	}
 	if invalid := result.Validate(); invalid != nil {
-		child.settle(ctx, result, errors.Join(err, invalid))
 		_ = f.state.latch.Record(child.inv.Identity.ExecutionID, result, true)
+		child.settle(ctx, result, errors.Join(err, invalid))
 		return errors.Join(err, invalid)
 	}
-	child.settle(ctx, result, err)
 	call = call.Checked(err)
 	f.publish.mark(call.OutputPublishable())
 	f.state.pipeStatus = []int{result.Status}
 	f.state.vars.SetPipeStatus(f.state.pipeStatus)
+	// Preserve an interruption or refusal before closing a child whose receipt failed.
 	recordErr := f.state.control.Record(child.inv.Identity.ExecutionID, call.Control(), true, false)
+	child.settle(ctx, result, err)
 	if stop, stopped := f.state.latch.Stop(); stopped {
 		if stop.ExecutionID == child.inv.Identity.ExecutionID && err != nil {
 			return err
@@ -533,12 +526,12 @@ func (f *frame) exportDeclaration(ctx context.Context, s commandsurface.Statemen
 			return err
 		}
 		for _, word := range c.Words {
-			field, err := f.e.expander.ExpandScalarField(ctx, g.scope(), word)
+			field, err := g.state.expander.ExpandScalarField(ctx, g.scope(), word)
 			if err != nil {
 				return err
 			}
 			if name, val, hasValue := strings.Cut(field.Value, "="); hasValue {
-				assigns = append(assigns, assignment{loc: word.SyntaxLocation, name: name, value: val, missingFolder: g.e.expander.missingFolder(field.SliceFrom(len(name) + 1))})
+				assigns = append(assigns, assignment{loc: word.SyntaxLocation, name: name, value: val, missingFolder: g.state.expander.missingFolder(field.SliceFrom(len(name) + 1))})
 			} else {
 				names = append(names, assignment{loc: word.SyntaxLocation, name: name})
 			}

@@ -63,11 +63,11 @@ func New(database *db.Store, outbox *eventoutbox.Outbox, workersCfg worker.Worke
 	queue.SetWorkersConfig(workersCfg)
 	records := workerrecords.New(database)
 	return &Runtime{
-		Queue:          queue,
-		Tasks:          services.Tasks,
-		Promotions:     services.Promotions,
-		Records:        records,
-		Topology:       workertopology.New(records, queue, services.Tasks),
+		Queue:      queue,
+		Tasks:      services.Tasks,
+		Promotions: services.Promotions,
+		Records:    records,
+		Topology:   workertopology.New(records, queue, services.Tasks),
 	}
 }
 

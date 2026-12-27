@@ -120,6 +120,7 @@ type ResultNotRecorded struct {
 	ExecutionID string
 	Result      toolcontract.ProducerResult
 	Cause       error
+	Redirect    string
 }
 
 func (e *ResultNotRecorded) Error() string { return "command result could not be recorded" }

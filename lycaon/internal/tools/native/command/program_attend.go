@@ -449,8 +449,13 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		if ctx.Err() != nil || result.Terminal == toolcontract.ProducerInterrupted {
 			return programSettlement{}, errors.Join(ctx.Err(), evalErr, settleErr)
 		}
+		if reject := toolrejection.AsToolReject(evalErr); result.Terminal == toolcontract.ProducerRefused && reject != nil {
+			return programSettlement{}, e.unrecordedRefusal(feedbackCtx, reject, errors.Join(evalErr, settleErr))
+		}
 		failure := toolrejection.OwnerFailure(run.tool, run.tool, missing)
-		if missing.Result.Terminal == toolcontract.ProducerCompleted {
+		if missing.Redirect != "" {
+			failure.Data["command_redirect_outcome"] = missing.Redirect
+		} else if missing.Result.Terminal == toolcontract.ProducerCompleted {
 			failure.Data["command_exit_recorded"] = true
 			failure.Data["command_exit_status"] = missing.Result.Status
 		}

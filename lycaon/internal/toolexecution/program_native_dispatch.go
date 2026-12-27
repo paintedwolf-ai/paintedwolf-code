@@ -367,13 +367,20 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if invalid := result.Producer.Validate(); invalid != nil {
 		return result, errors.Join(err, invalid)
 	}
-	if rejected := toolrejection.AsToolReject(err); rejected != nil && (!ownerStarted || result.Producer.Terminal == toolcontract.ProducerRefused) {
+	rejected := toolrejection.AsToolReject(err)
+	if rejected != nil && (!ownerStarted || result.Producer.Terminal == toolcontract.ProducerRefused) {
 		rejected = toolrejection.CompleteFailureMetadata(rejected, facts.Identity, facts.Contract.Owner)
 		err = e.Rejections.settleReject(ctx, facts.Identity, surface.profile, canonical, rejected)
 	}
 	// A checkpoint can be denied even when the process succeeds. Keep that
 	// decision separate from producer settlement and first in the error chain.
 	if e.Rejections.takeCapabilityDenial(tc.Identity.SessionID, tc.Identity.ToolCallID, tc.EffectActionID()) {
+		// The HTTP utility already stopped for this denied destination.
+		// Preserve its status and the host facts attached to the refusal.
+		if result.Producer.Terminal == toolcontract.ProducerRefused && result.Producer.Status != 0 &&
+			result.Producer.StopCode == policycode.HttpRequestHostDenied && rejected != nil && rejected.Code == result.Producer.StopCode {
+			return result, err
+		}
 		result.HostStop = e.Approvals.approvalRefusal(policycode.ApprovalDenied)
 		err = errors.Join(result.HostStop, err)
 	}

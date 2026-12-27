@@ -120,14 +120,14 @@ func TestClearedDatabasesReopenEmpty(t *testing.T) {
 	ctx, in := c.command(t)
 	reader, err := shell.OpenReader(ctx, in)
 	testutil.FailErr(t, "open saved table", err)
-	if err := c.folders.Remove(savedChatName); !errors.Is(err, workspace.ErrBusy) {
+	if err := c.folders.Remove(t.Context(), savedChatName); !errors.Is(err, workspace.ErrBusy) {
 		t.Errorf("clear during use: %v", err)
 	}
 	testutil.FailErr(t, "release reader", reader.Close())
 	if rows, err := c.run(t, read); err != nil || rows != "a|checked\n" {
 		t.Fatalf("after a refused clear: %q %v", rows, err)
 	}
-	testutil.FailErr(t, "clear", c.folders.Remove(savedChatName))
+	testutil.FailErr(t, "clear", c.folders.Remove(t.Context(), savedChatName))
 	if left := stored(); left != 0 {
 		t.Fatalf("clearing left %d bytes", left)
 	}

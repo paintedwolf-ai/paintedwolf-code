@@ -69,7 +69,11 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		crossRoot := srcResolved.External != dstResolved.External || srcResolved.Root.ID != dstResolved.Root.ID ||
 			filepath.Clean(srcResolved.Root.Path) != filepath.Clean(dstResolved.Root.Path)
 		if in.NoClobber {
-			if _, err := os.Lstat(dstResolved.Abs); err == nil {
+			exists, err := destinationExists(dstResolved.Abs)
+			if err != nil {
+				return result, err
+			}
+			if exists {
 				result.Skipped = append(result.Skipped, FilePair{From: fromSlash, To: toSlash})
 				continue
 			}
@@ -129,7 +133,11 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				}
 			}
 		}
-		if err := renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy); err != nil {
+		destination := resolvedMutationTarget(dstResolved)
+		if in.NoClobber {
+			destination.requirement = absentEntry
+		}
+		if err := renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), destination, displacedBytes, in.Memory, reviewDisplacedPolicy); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})

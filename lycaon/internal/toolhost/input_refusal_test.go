@@ -55,10 +55,11 @@ func TestCommandInputResourceRefusalPreservesActualStopAndPriorEffects(t *testin
 				if err != nil {
 					return bound, err
 				}
-				redirections := bound.Redirections
-				bound.Redirections = func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication) {
-					input, output := redirections(frame, admit)
-					return constrainedRedirectInput{InputRedirection: input, open: func(ctx context.Context, d commandprogram.InputDestination) (io.ReadCloser, error) {
+				bind := bound.BindFileIO
+				bound.BindFileIO = func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
+					files := bind(frame, admit)
+					input := files.Input
+					files.Input = constrainedRedirectInput{InputRedirection: input, open: func(ctx context.Context, d commandprogram.InputDestination) (io.ReadCloser, error) {
 						usage := pool.InUse()
 						var release func()
 						var err error
@@ -73,7 +74,8 @@ func TestCommandInputResourceRefusalPreservesActualStopAndPriorEffects(t *testin
 						observed = toolrejection.AsToolReject(err)
 						errors.As(err, &original)
 						return reader, err
-					}}, output
+					}}
+					return files
 				}
 				return bound, nil
 			}

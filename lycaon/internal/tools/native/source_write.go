@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -30,9 +31,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type entryRequirement uint8
+
+const (
+	_ entryRequirement = iota
+	directoryEntry
+	absentEntry
+)
+
 type mutationTarget struct {
-	Abs      string
-	Location fseffect.Location
+	Abs         string
+	Location    fseffect.Location
+	requirement entryRequirement
 }
 
 func resolvedMutationTarget(resolved projectpaths.Resolved) mutationTarget {
@@ -116,10 +126,10 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 			return checkAgentMutationPolicies(ctx, tctx, mutation)
 		},
 	}
-	_, err := publishReplacement(ctx, tctx, target.Abs, func() (fseffect.Result, error) {
+	result, err := publishReplacement(ctx, tctx, target.Abs, func() (fseffect.Result, error) {
 		return fseffect.Replace(request)
 	}, func() { delivery.Commit(ctx) })
-	return finishAgentMutation(ctx, tctx, mutation, journal, err)
+	return finishAgentMutation(ctx, tctx, mutation, journal, &result.Publication, err)
 }
 
 // newFileMode is a request's creation mode; zero leaves the ordinary mode.
@@ -200,7 +210,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 		mode = *req.Mode
 	}
 	replacement, result, err := fseffect.StageReplace(fseffect.ReplaceRequest{
-		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CopyBuffer: stage.copyBuffer,
+		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, NoReplace: req.KnownAbsent, CopyBuffer: stage.copyBuffer,
 		ReviewStaged: func(target fseffect.Target, staged fseffect.Result) error {
 			if req.BeforeCommit != nil {
 				if err := req.BeforeCommit(target, staged); err != nil {
@@ -313,6 +323,9 @@ func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target
 	if before.release != nil {
 		defer before.release()
 	}
+	if target.requirement == directoryEntry && !before.isDir {
+		return syscall.ENOTDIR
+	}
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}
 	if err := measureAgentRemoval(ctx, tctx, target, &mutation, target.Location.Rel); err != nil {
@@ -369,7 +382,7 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 	if mutation.Recursive {
 		identity, idErr := fspath.EntryIdentity(target.Abs)
 		if idErr != nil {
-			_ = finishAgentMutation(ctx, tctx, mutation, journal, idErr)
+			_ = finishAgentMutation(ctx, tctx, mutation, journal, nil, idErr)
 			return idErr
 		}
 		return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
@@ -447,6 +460,9 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	}
 	if before.release != nil {
 		defer before.release()
+	}
+	if to.requirement == absentEntry && before.exists {
+		return fseffect.ErrDestinationExists
 	}
 	beforeSize := before.size
 	if before.isDir && displacedBytes > 0 {
@@ -703,7 +719,7 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 		completions[i].Attempted = true
 		result, err := stream.publish(ctx, tc)
 		completions[i].Result = result
-		completions[i].Err = finishAgentMutation(ctx, tc, stream.mutation, stream.journal, err)
+		completions[i].Err = finishAgentMutation(ctx, tc, stream.mutation, stream.journal, &result.Publication, err)
 		if completions[i].Err != nil {
 			return completions, completions[i].Err
 		}
@@ -714,5 +730,5 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 // Commit publishes and settles one attributed stream.
 func (s *agentStreamStage) Commit(ctx context.Context, tc tools.ToolContext) (fseffect.Result, error) {
 	result, err := s.publish(ctx, tc)
-	return result, finishAgentMutation(ctx, tc, s.mutation, s.journal, err)
+	return result, finishAgentMutation(ctx, tc, s.mutation, s.journal, &result.Publication, err)
 }

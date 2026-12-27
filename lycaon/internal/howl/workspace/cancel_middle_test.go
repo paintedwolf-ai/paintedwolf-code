@@ -65,7 +65,6 @@ func TestCanceledFirstWriteLeavesDatabaseReadableAtEveryStep(t *testing.T) {
 		in.Args = append(in.Args, "CREATE TABLE note(body); INSERT INTO note VALUES('ok');")
 		in.OperationID, in.Stdout = "first-write", &out
 
-
 		ctx, cancel := newCutContext(t.Context(), checks)
 		defer cancel()
 		_, _ = shell.Run(ctx, in)

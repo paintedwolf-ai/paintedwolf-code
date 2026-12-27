@@ -193,7 +193,7 @@ func TestRemoveSettlesTheDatabaseReservationWithTheCleanupOutcome(t *testing.T) 
 			testutil.FailErr(t, "ensure", err)
 			testutil.FailErr(t, "create", f.CreateDatabase("chat"))
 
-			err = f.Remove("chat")
+			err = f.Remove(t.Context(), "chat")
 			if !errors.Is(err, tc.want) || tc.want == nil && err != nil {
 				t.Fatalf("remove err = %v, want %v", err, tc.want)
 			}
@@ -227,7 +227,7 @@ func TestCleanupKeepsTheReservationForANewDatabase(t *testing.T) {
 			return nil
 		}, nil
 	}))
-	if err := f.Remove("chat"); err == nil || len(finished) != 1 || finished[0] {
+	if err := f.Remove(t.Context(), "chat"); err == nil || len(finished) != 1 || finished[0] {
 		t.Fatalf("database release: %v, err=%v", finished, err)
 	}
 	if _, err := os.Stat(dirs.Database); err != nil {
@@ -265,7 +265,7 @@ func TestReclaimChecksALoneDatabaseAgainstTheAssignedName(t *testing.T) {
 			t.Fatalf("unassigned database survived: %v", err)
 		}
 	}
-	testutil.FailErr(t, "delete assigned chat", f.Remove("a"))
+	testutil.FailErr(t, "delete assigned chat", f.Remove(t.Context(), "a"))
 	if _, err := os.Stat(assigned); !os.IsNotExist(err) {
 		t.Fatalf("deleted chat retained its database: %v", err)
 	}

@@ -77,18 +77,16 @@ type NativePrepared struct {
 	LaunchesConfined bool
 }
 
-// ProgramOwners is one program's host owner set. Publication and Input serve
-// redirections.
+// BindFileIO captures one directory for source and redirection operations.
+type BindFileIO func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) commandprogram.FileIO
+
+// ProgramOwners binds operations for one program.
 type ProgramOwners struct {
 	PublishDocument func(context.Context, tools.ToolContext, *toolcontract.ProgramMemory, tools.EditorDocumentPublication) (tools.EditorDocumentApplied, error)
 	Natives         map[string]NativeOperation
-	Publication     func(tools.CommandOutputAdmission) commandprogram.OutputPublication
-	Input           commandprogram.InputRedirection
-	Sources         commandprogram.SourceCapture
-	// Redirections binds redirect owners to a directory frame after cd.
-	Redirections  func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication)
-	Builtins      func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
-	DeclareLaunch func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
+	BindFileIO      BindFileIO
+	Builtins        func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
+	DeclareLaunch   func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
 }
 
 // BuiltinPorts are one program's resources for in-process utility owners.
@@ -96,8 +94,7 @@ type BuiltinPorts struct {
 	ToolContext tools.ToolContext
 	Memory      *toolcontract.ProgramMemory
 	ProgramID   string
-	Nested      commandprogram.NestedCommand
-	Publication commandprogram.OutputPublication
+	Bindings    NativeBindings
 	Admission   tooloutput.SpillAdmission
 }
 
@@ -113,8 +110,7 @@ type ProgramDispatcher struct {
 	effects  *childEffects
 	// publication is the program's document and redirected output writer.
 	publication *programPublication
-	// redirections binds redirect owners to this frame's directory.
-	redirections func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication)
+	bindFileIO  BindFileIO
 	// paths is this directory frame; cd moves it and Fork copies it.
 	paths         *projectpaths.ProgramPaths
 	shared        *dispatchShared
@@ -278,7 +274,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
 	}
-	if reader, only := d.recordsOnly(ctx); only {
+	if reader, only := d.run.recordsOnly(ctx); only {
 		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil {
 			reject := recordsScopeReject(spec.Name, reader)
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, reject, streams))
@@ -388,6 +384,9 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		return commandprogram.Produced(refusedResult(reject.Code), reject)
 	}
 	spec := d.run.commands[external]
+	if reader, only := d.run.recordsOnly(ctx); only {
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(external, reader), streams))
+	}
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
 		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), projectpaths.RefuseArguments(external, spec.Argv))
@@ -498,7 +497,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	prepared, err := operation.Prepare(ctx, d.paths, d, prepareReq)
 	if err != nil {
-		if reader, only := d.recordsOnly(ctx); only {
+		if reader, only := d.run.recordsOnly(ctx); only {
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(spec.Name, reader), streams))
 		}
 		if gap := unsupportedForm(spec, err); gap != nil && (operation.Tool != "" || len(operation.Tools) > 0) && d.GapLaunchable(request) {
@@ -522,7 +521,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
-	if reader, only := d.recordsOnly(ctx); only {
+	if reader, only := d.run.recordsOnly(ctx); only {
 		if scopeErr := checkRecordsScopePrepared(ctx, d, spec, mode, request, prepared, reader); scopeErr != nil {
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, scopeErr, streams))
 		}
@@ -842,7 +841,18 @@ func (d *ProgramDispatcher) settleWith(ctx context.Context, child programChild, 
 	}
 	settlement.DetailReference = child.reference
 	if err := d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement); err != nil {
-		return &commandprogram.ResultNotRecorded{ExecutionID: child.id, Result: settlement.Result, Cause: err}
+		missing := &commandprogram.ResultNotRecorded{ExecutionID: child.id, Result: settlement.Result, Cause: err}
+		if child.bound.Publication() == toolcontract.RedirectPublication {
+			switch {
+			case settlement.PublishedRevision != "":
+				missing.Redirect = "written"
+			case !settlement.OwnerInvoked:
+				missing.Redirect = "withheld"
+			default:
+				missing.Redirect = "unknown"
+			}
+		}
+		return missing
 	}
 	return nil
 }

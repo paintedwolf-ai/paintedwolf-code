@@ -325,10 +325,10 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		if req.noReplace {
+		if req.NoReplace {
 			if err := renameWindowsEntry(windows.Handle(tmp.Fd()), parent.handle, parent.name, false); err != nil {
 				if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_FILE_EXISTS) || errors.Is(err, os.ErrExist) {
-					return result, fmt.Errorf("commit exclusive create: %w", os.ErrExist)
+					return result, ErrDestinationExists
 				}
 				return result, fmt.Errorf("commit exclusive create: %w", err)
 			}

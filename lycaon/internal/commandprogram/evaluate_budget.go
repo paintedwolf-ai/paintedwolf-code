@@ -51,7 +51,6 @@ var catalogEvaluationLimits = sync.OnceValues(func() (evaluationLimits, error) {
 type evaluation struct {
 	ports       EvaluationPorts
 	waits       *executionWaits
-	expander    *WordExpander
 	limits      evaluationLimits
 	programName string
 
@@ -171,6 +170,10 @@ func (c *childRun) close(ctx context.Context) {
 		return
 	}
 	c.settled = true
+	var missing *ResultNotRecorded
+	if errors.As(c.record.Diagnostic, &missing) {
+		c.frame.state.latch.recordingFailed(missing.ExecutionID, missing)
+	}
 	if c.recorded {
 		//nolint:contextcheck // Settling the child receipt detaches from caller cancellation while retaining child values.
 		err := c.frame.e.ports.Executions.SettleExecution(context.WithoutCancel(c.ctx), c.inv, c.record)

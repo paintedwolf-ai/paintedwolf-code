@@ -34,6 +34,8 @@ type dispatchCall struct {
 }
 
 type dispatchLog struct {
+	bindings FileIO
+	globs    memoryFiles
 	mu       sync.Mutex
 	files    map[string]string
 	calls    []dispatchCall
@@ -84,6 +86,10 @@ func (e *codedError) PolicyCode() policycode.Code { return e.code }
 type fakeDispatch struct {
 	log *dispatchLog
 	cwd string
+}
+
+func (d *fakeDispatch) Files() FrameFiles {
+	return FrameFiles{FileIO: d.log.bindings, Globs: d.log.globs}
 }
 
 func (d *fakeDispatch) Fork(context.Context) (Dispatch, func(), error) {
@@ -410,8 +416,8 @@ func newEvalFixture(t testing.TB) *evalFixture {
 	f := &evalFixture{log: log, stdout: stdout, publication: &fakePublication{}, sources: &fakeSources{files: map[string]string{}, changes: map[string]string{}}, jobs: &fakeJobs{}}
 	root := fixtureInvocation()
 	root.SourceUnitID = "program"
-	f.ports = EvaluationPorts{Invocation: root, Dispatch: &fakeDispatch{log: log, cwd: "/project"}, Binder: CatalogBinder{}, Files: memoryFiles{},
-		Publication: f.publication, Input: fakeInput{"input.txt": "from file\n"}, Sources: f.sources, Supervision: f.jobs,
+	log.bindings = FileIO{Publication: f.publication, Input: fakeInput{"input.txt": "from file\n"}, Sources: f.sources}
+	f.ports = EvaluationPorts{Invocation: root, Dispatch: &fakeDispatch{log: log, cwd: "/project"}, Binder: CatalogBinder{}, Supervision: f.jobs,
 		Memory: fixtureScratch(t), Streams: Streams{Input: NullInput(), Output: stdout, Error: io.Discard}}
 	return f
 }

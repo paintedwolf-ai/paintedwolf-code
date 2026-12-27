@@ -55,15 +55,16 @@ func (p *Plan) NewObjectName() string {
 	if !p.DDL {
 		return ""
 	}
+	create := []sqlite.AuthorizerActionCode{
+		sqlite.AuthCreateTable, sqlite.AuthCreateTempTable, sqlite.AuthCreateView, sqlite.AuthCreateTempView,
+		sqlite.AuthCreateIndex, sqlite.AuthCreateTempIndex,
+	}
 	for a := range p.actions {
-		switch a.Code {
-		case sqlite.AuthCreateTable, sqlite.AuthCreateTempTable, sqlite.AuthCreateView, sqlite.AuthCreateTempView,
-			sqlite.AuthCreateIndex, sqlite.AuthCreateTempIndex:
-			if p.Writes[Object{Fold(a.Database), Fold(a.X)}] {
-				return Fold(a.X)
-			}
-		case sqlite.AuthAlterTable:
+		if a.Code == sqlite.AuthAlterTable {
 			return p.RenamedTable()
+		}
+		if slices.Contains(create, a.Code) && p.Writes[Object{Fold(a.Database), Fold(a.X)}] {
+			return Fold(a.X)
 		}
 	}
 	return ""

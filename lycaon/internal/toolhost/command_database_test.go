@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
@@ -666,6 +668,56 @@ func TestProgramDatabaseLimitsAttributeEveryOmission(t *testing.T) {
 			}
 			if files, prefix := limited.Summary(); files != tc.wantFiles || prefix != tc.wantPrefix {
 				t.Fatalf("summary = (%d, %v), want (%d, %v)", files, prefix, tc.wantFiles, tc.wantPrefix)
+			}
+		})
+	}
+}
+
+func TestDatabaseAddressSpellings(t *testing.T) {
+	for _, state := range []string{"available", "unreadable"} {
+		t.Run(state, func(t *testing.T) {
+			f, _, frame, launches := recordsFixture(t, []string{"project"})
+			normal := policycode.CommandDatabaseOperandProtected
+			if state == "unreadable" {
+				configure := f.Configure
+				f.Configure = func(tc *tools.ToolContext) {
+					configure(tc)
+					tc.Host.Databases = nil
+					tc.Host.DatabaseFault = workspace.ErrUnreadable
+				}
+				normal = policycode.CommandDatabaseStateUnverified
+			}
+			var tc tools.ToolContext
+			f.Configure(&tc)
+			label := "@" + frame.Namespace()
+			for _, prefix := range []string{
+				label, "/" + label, strings.ToUpper(label), "file:" + label,
+				"file:///" + label, "file://localhost/" + label, "file:%40" + frame.Namespace(), "$" + frame.Namespace(),
+			} {
+				want := normal
+				if state == "available" && prefix == "file:///"+label {
+					// Repeated leading separators are a managed but noncanonical address.
+					want = policycode.CommandDatabaseNameUnknown
+				}
+				if state == "unreadable" {
+					_, err := projectpaths.NewProgramPaths(t.Context(), f.Boundary, tc, prefix)
+					reject := toolrejection.AsToolReject(err)
+					if reject == nil || reject.Code != want || reject.Data["database_reason"] != string(shell.Unreadable) {
+						t.Errorf("cwd %q: %v", prefix, err)
+					}
+				}
+				for _, name := range []string{"cat", "yq"} {
+					script := name + " \"" + prefix + "/project.db\""
+					out := callComposedProgram(t, f, script)
+					if out.Refusal == nil || out.Refusal.Code != want.String() || out.Status == 0 || out.CompletedEffects != 0 || out.Stdout != "" ||
+						state == "unreadable" && out.Refusal.Details["database_reason"] != string(shell.Unreadable) {
+						t.Errorf("%s: status=%d stop=%s refusal=%+v", script, out.Status, out.StopCode, out.Refusal)
+					}
+				}
+			}
+			testutil.FailErr(t, "write local input", os.WriteFile(filepath.Join(f.Dir, "input.yaml"), []byte("answer: 42\n"), 0o600))
+			if out := callComposedProgram(t, f, "yq '.answer' input.yaml"); out.Status != 0 || out.Stdout != "42\n" || launches.Load() != 0 {
+				t.Fatalf("ordinary expression: stdout=%q status=%d launches=%d", out.Stdout, out.Status, launches.Load())
 			}
 		})
 	}

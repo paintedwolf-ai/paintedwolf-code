@@ -25,7 +25,7 @@ func (o *stagedRedirect) finish(ctx context.Context, publish bool) error {
 	if !publish {
 		err := o.output.Abandon(ctx)
 		o.run.settle(ctx, toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
-		return nil
+		return err
 	}
 	published, err := o.output.Publish(ctx)
 	if err != nil {
@@ -153,7 +153,7 @@ func (g *frame) redirectFailure(ctx context.Context, child *childRun, operator, 
 // preflight refuses, before the first statement, every reachable construct
 // this evaluation cannot run: reserved function names and constructs whose
 // owner port is absent. Nothing has been dispatched when it refuses.
-func preflight(list []commandsurface.Statement, ports EvaluationPorts) error {
+func preflight(list []commandsurface.Statement, ports EvaluationPorts, files FrameFiles) error {
 	var err error
 	refuse := func(loc commandsurface.SyntaxLocation, expected string) {
 		if err == nil {
@@ -167,7 +167,7 @@ func preflight(list []commandsurface.Statement, ports EvaluationPorts) error {
 			}
 			switch c := s.Command.(type) {
 			case commandsurface.SimpleCommand:
-				if len(c.Words) == 0 || ports.Sources != nil {
+				if len(c.Words) == 0 || files.Sources != nil {
 					return
 				}
 				if name, _ := commandsurface.StaticWordText(c.Words[0]); name == "source" {
@@ -182,11 +182,11 @@ func preflight(list []commandsurface.Statement, ports EvaluationPorts) error {
 		Redirect: func(r commandsurface.ProgramRedirect) {
 			switch r.Operator {
 			case "<":
-				if ports.Input == nil || r.Descriptor == 1 || r.Descriptor == 2 {
+				if files.Input == nil || r.Descriptor == 1 || r.Descriptor == 2 {
 					refuse(r.SyntaxLocation, "< with an input owner on descriptor 0")
 				}
 			case ">", ">>", "&>", "&>>":
-				if ports.Publication == nil || r.Descriptor == 0 {
+				if files.Publication == nil || r.Descriptor == 0 {
 					refuse(r.SyntaxLocation, "output redirection with a publication owner on descriptor 1 or 2")
 				}
 			}
@@ -200,15 +200,4 @@ func copiedDescriptor(r commandsurface.ProgramRedirect) int {
 	text, _ := commandsurface.StaticWordText(r.Target)
 	descriptor, _ := strconv.Atoi(text)
 	return descriptor
-}
-
-// redirections are the redirect owners for this frame: a directory frame that
-// binds its own targets supplies them, so cd moves redirect resolution too.
-func (g *frame) redirections() (InputRedirection, OutputPublication) {
-	if frame, ok := g.state.dispatch.(FrameRedirections); ok {
-		if input, output := frame.Redirections(); input != nil && output != nil {
-			return input, output
-		}
-	}
-	return g.e.ports.Input, g.e.ports.Publication
 }

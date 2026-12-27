@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -50,6 +51,18 @@ type batchOutcome struct {
 	failure error
 }
 
+var errBatchDeliveryStopped = errors.New("batch output delivery stopped")
+
+// Closing the output cancels outstanding batches. Only the interruption
+// caused by that cleanup belongs to the delivery error already retained.
+func completedBatch(ctx context.Context, result toolcontract.ProducerResult, err error) batchOutcome {
+	if context.Cause(ctx) == errBatchDeliveryStopped && err == context.Canceled &&
+		result.Terminal == toolcontract.ProducerInterrupted && result.StopCode == policycode.ToolOwnerInterrupted {
+		return batchOutcome{}
+	}
+	return batchResult(result, err)
+}
+
 func batchResult(result toolcontract.ProducerResult, failure error) batchOutcome {
 	if failure != nil || result.Terminal != toolcontract.ProducerCompleted || !result.StopCode.IsZero() {
 		return batchOutcome{stopped: &result, failure: failure}
@@ -88,7 +101,18 @@ func (b *batchOutcome) include(next batchOutcome) {
 func (x xargsRun) deliver(run *batchRun) error {
 	_, outErr := x.inv.out.Write(run.out.Bytes())
 	_, err := x.inv.streams.Error.Write(run.err.Bytes())
-	return errors.Join(outErr, err)
+	return batchFailure(outErr, err)
+}
+
+// Only a direct pipe error identifies the consumer that closed it.
+func batchFailure(first, second error) error {
+	if first == nil {
+		return second
+	}
+	if second == nil {
+		return first
+	}
+	return errors.Join(first, second)
 }
 
 // trace writes the batch command line to stderr under -t.

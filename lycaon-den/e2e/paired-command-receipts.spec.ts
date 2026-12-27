@@ -113,13 +113,11 @@ for (const scenario of ["read", "save", "stopped", "file"] as const) {
           const body = await apiJson<{ messages: Message[] }>(request, "GET", `/v1/sessions/${session}/messages`);
           return body.messages.find((m) => m.tool_result?.tool_call_id === id)?.tool_result;
         };
-        // The mock stays paused after execution so the first capture shows the live transcript.
         const turn = await nextTurn();
         const tool = await result();
         const receipt = tool?.command_program;
         if (!receipt || receipt.status_code === undefined) throw new Error("Missing settled command receipt for " + label);
         writeFileSync(path.join(dir, label + "-receipt.json"), JSON.stringify(receipt, null, 2));
-        const live = await capture(page, dir, label + "-live", id);
         if (progress && receipt.status_code === 0) {
           await driver.completed(await driver.invoke("update_progress", {
             update: [{ id: progress, state: "done" }],
@@ -128,6 +126,8 @@ for (const scenario of ["read", "save", "stopped", "file"] as const) {
         } else {
           await finish(scenario === "stopped" ? "The check failed." : "The command finished.", turn);
         }
+        await expect(liveChatStage(page).getByTestId("composer-send")).toBeVisible();
+        const live = await capture(page, dir, label + "-live", id);
         await page.reload();
         await waitHarnessConnected(page);
         if (await settledChatSessionId(page) !== session) await openSessionRow(page, session);

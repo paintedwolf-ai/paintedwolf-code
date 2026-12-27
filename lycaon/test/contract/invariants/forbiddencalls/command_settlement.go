@@ -27,6 +27,14 @@ var commandSettlement = []invariants.Invariant{{
 		requireCommandMethodBoundary(r, commandEvaluatorDir, "StagedOutput", "Publish", commandEvaluatorDir, "stagedRedirect.finish")
 	},
 }, {
+	Name:  "command-abandon-errors-are-retained",
+	Claim: "Withholding an output can fail to record its result, so callers must handle that error.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl(commandEvaluatorDir, "StagedOutput.Abandon"),
+		invariants.Decl("internal/tools", "CommandOutputWrite.Abandon"),
+	},
+	Check: checkAbandonErrors,
+}, {
 	Name:  "command-child-receipts-settle-through-dispatcher",
 	Claim: "The dispatcher settles child receipts so every child result follows the same lifecycle.",
 	Anchors: []invariants.Anchor{
@@ -102,6 +110,53 @@ func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, met
 					return true
 				}
 				r.ReportAt(sel.Pos(), commandSite(f, sel.Pos()), "%s.%s must be reached through %s", typeName, methodName, boundary)
+				return true
+			})
+		}
+	}
+}
+
+func checkAbandonErrors(r *invariants.Run) {
+	output := r.TypedPackage(commandEvaluatorDir).Types.Scope().Lookup("StagedOutput").Type().Underlying().(*types.Interface)
+	write := r.TypedPackage("internal/tools").Types.Scope().Lookup("CommandOutputWrite").Type()
+	abandon, _, _ := types.LookupFieldOrMethod(write, true, nil, "Abandon")
+	for _, pkg := range r.TypedPackages(commandEvaluatorDir, "internal/tools") {
+		for _, f := range pkg.Files {
+			check := func(expr ast.Expr) {
+				call, ok := ast.Unparen(expr).(*ast.CallExpr)
+				if !ok {
+					return
+				}
+				sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Abandon" {
+					return
+				}
+				use := pkg.Info.Selections[sel]
+				if use != nil && (use.Obj() == abandon || types.Implements(use.Recv(), output)) {
+					r.ReportAt(call.Pos(), commandSite(f, call.Pos()), "retain the error from withholding command output")
+				}
+			}
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				switch stmt := n.(type) {
+				case *ast.ExprStmt:
+					check(stmt.X)
+				case *ast.DeferStmt:
+					check(stmt.Call)
+				case *ast.GoStmt:
+					check(stmt.Call)
+				case *ast.AssignStmt:
+					for i, rhs := range stmt.Rhs {
+						if id, ok := stmt.Lhs[i].(*ast.Ident); ok && id.Name == "_" {
+							check(rhs)
+						}
+					}
+				case *ast.ValueSpec:
+					for i, value := range stmt.Values {
+						if stmt.Names[i].Name == "_" {
+							check(value)
+						}
+					}
+				}
 				return true
 			})
 		}

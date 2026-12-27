@@ -59,8 +59,8 @@ func (p *deviceProbe) Open(ctx context.Context, path string, ro bool) (*shell.Le
 	}
 	p.leases.Add(1)
 	return &shell.Lease{RootID: "root", New: true, ReadOnly: true, Memory: true, Source: p,
-		Validate:  func(ctx context.Context) error { return ctx.Err() },
-		Close:     func() error { p.leases.Add(-1); return nil }}, nil
+		Validate: func(ctx context.Context) error { return ctx.Err() },
+		Close:    func() error { p.leases.Add(-1); return nil }}, nil
 }
 
 func newDeviceProbe(t *testing.T) (*workspaceDevice, *deviceProbe) {

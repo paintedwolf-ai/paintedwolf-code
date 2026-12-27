@@ -132,31 +132,22 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
 			Natives:         map[string]command.NativeOperation{},
-			Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
-				return &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, Admission: admit, ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
-			},
-			Input:   &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, ReviewRead: t.reviewRead},
-			Sources: &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, ReviewRead: t.reviewRead},
 			Builtins: func(ports command.BuiltinPorts) (map[string]commandprogram.OperationDispatcher, func(), error) {
 				builtinTC := ports.ToolContext
 				builtinPub := &mutation.Publication{Owners: mutationOwners, Program: program, Tools: builtinTC, Admission: directProgramOutputAdmission(&builtinTC), ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
-				text := textutil.Ports{ToolContext: ports.ToolContext, Memory: ports.Memory, Admission: ports.Admission, Nested: ports.Nested, Publication: builtinPub, Spills: spills}
+				text := textutil.Ports{ToolContext: ports.ToolContext, Memory: ports.Memory, Admission: ports.Admission, Publication: builtinPub, Spills: spills}
 				release := func() { _ = baseSpills.Close() }
 				builtins := textOwners.Builtins(text)
-				var bound hostenv.NativeBindings
-				if b, ok := ports.Nested.(hostenv.NativeBindings); ok {
-					bound = b
-				}
-				for name, builtin := range hostenvOwners.Builtins(ports.ToolContext, ports.Nested, bound) {
+				for name, builtin := range hostenvOwners.Builtins(ports.ToolContext, ports.Bindings) {
 					if _, taken := builtins[name]; !taken {
 						builtins[name] = builtin
 					}
 				}
 				return builtins, release, nil
 			},
-			Redirections: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication) {
+			BindFileIO: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
 				publication := &mutation.Publication{Owners: mutationOwners, Program: mutation.Program{Paths: frame}, Tools: frame.ToolContext(), Admission: admit, ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
-				return publication, publication
+				return commandprogram.FileIO{Input: publication, Publication: publication, Sources: publication}
 			},
 		}
 		// Every sqlite3 of one command shares it: what one read, none may save.
@@ -231,9 +222,8 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			tool, _ := queryOwners.Operation(name)
 			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return queryOwners.SelectMode(argv)
-			}, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				//nolint:contextcheck // Query target preparation uses the bound ProgramPaths frame context.
-				prepared, err := queryOwners.Prepare(query.Program{Paths: frame}, request)
+			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, err := queryOwners.Prepare(ctx, query.Program{Paths: frame}, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
@@ -281,9 +271,8 @@ func (t programOwnerTools) gitOperation() (func(*mutation.Owners) command.Native
 		}
 	}
 	return func(filesystem *mutation.Owners) command.NativeOperation {
-		return command.NativeOperation{Tools: identities, DisallowGap: func(argv commandprogram.Fields) bool { return gitcmd.ValidateGlobalConfig(argv) != nil }, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-			nested, _ := dispatch.(commandprogram.NestedCommand)
-			prepared, err := owners.PrepareGit(frame, filesystem, nested, request)
+		return command.NativeOperation{Tools: identities, DisallowGap: func(argv commandprogram.Fields) bool { return gitcmd.ValidateGlobalConfig(argv) != nil }, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := owners.PrepareGit(frame, filesystem, request)
 			if err != nil {
 				return command.NativePrepared{}, err
 			}

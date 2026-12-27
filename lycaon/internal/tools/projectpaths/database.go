@@ -128,33 +128,30 @@ func databaseWord(p *ProgramPaths, args []string) (string, bool) {
 // DatabaseAddress includes SQLite URI aliases solely for classification.
 // Never reinterpret them as a native spelling or pass them to a process.
 func DatabaseAddress(p *ProgramPaths, word string) bool {
-	if _, ok := DatabasePath(p, word); ok {
-		return true
+	managed := func(value string) bool {
+		if p.context.Host.DatabaseFault == nil {
+			_, ok := DatabasePath(p, value)
+			return ok
+		}
+		// Without the inventory the exact label is unknown. Recognize the
+		// reserved namespace grammar in both label and rooted addresses.
+		raw := filepath.FromSlash(value)
+		raw = raw[len(filepath.VolumeName(raw)):]
+		reserved := func(path string) bool {
+			label, _, _ := strings.Cut(strings.TrimLeft(filepath.ToSlash(path), "/"), "/")
+			name, ok := strings.CutPrefix(label, "@")
+			return ok && workspace.NamespaceName(strings.ToLower(name))
+		}
+		return reserved(raw) || strings.HasPrefix(raw, string(filepath.Separator)) && reserved(filepath.Clean(raw))
 	}
-	if p.context.Host.DatabaseFault != nil && faultedAddress(word) {
+	if managed(word) {
 		return true
 	}
 	decoded, uri := databaseURI(word)
 	if !uri {
 		return false
 	}
-	if _, managed := DatabasePath(p, decoded); managed {
-		return true
-	}
-	if filepath.VolumeName(DatabaseDir(p.ToolContext())) != "" {
-		if _, managed := DatabasePath(p, strings.TrimPrefix(decoded, "/")); managed {
-			return true
-		}
-	}
-	return false
-}
-
-// faultedAddress recognizes a database address without the namespace, which a
-// chat whose databases could not be read does not have.
-func faultedAddress(word string) bool {
-	name, ok := strings.CutPrefix(word, "@")
-	name, _, _ = strings.Cut(filepath.ToSlash(name), "/")
-	return ok && workspace.NamespaceName(name)
+	return managed(decoded) || filepath.Separator == '\\' && managed(strings.TrimPrefix(decoded, "/"))
 }
 
 func DatabaseOperand(p *ProgramPaths, operand string) (string, workspace.Entry, error) {

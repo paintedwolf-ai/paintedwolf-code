@@ -23,6 +23,7 @@ func (copyStaticSource) Load(context.Context, []string) (relation.Snapshot, erro
 	return relation.Snapshot{ID: "pinned", Tables: map[string][][]any{}}, nil
 }
 func (copyStaticSource) EditCapabilities(context.Context) ([][]any, error) { return nil, nil }
+
 type copyBudget struct{}
 
 func (copyBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
@@ -97,7 +98,7 @@ func (b *copyFixtureBroker) Open(_ context.Context, operand string, readonly boo
 			return nil
 		},
 		Validate: func(context.Context) error { return nil },
-		Close: func() error { return nil },
+		Close:    func() error { return nil },
 	}, nil
 }
 

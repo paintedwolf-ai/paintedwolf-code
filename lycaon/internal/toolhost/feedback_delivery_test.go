@@ -49,15 +49,17 @@ func TestCommandFeedbackDeliveryFailurePreservesActualPartialResult(t *testing.T
 					if err != nil || native {
 						return bound, err
 					}
-					redirections := bound.Redirections
-					bound.Redirections = func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication) {
-						input, output := redirections(frame, admit)
-						return constrainedRedirectInput{InputRedirection: input, open: func(ctx context.Context, d commandprogram.InputDestination) (io.ReadCloser, error) {
+					bind := bound.BindFileIO
+					bound.BindFileIO = func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
+						files := bind(frame, admit)
+						input := files.Input
+						files.Input = constrainedRedirectInput{InputRedirection: input, open: func(ctx context.Context, d commandprogram.InputDestination) (io.ReadCloser, error) {
 							release, err := pool.Reserve(ctx, limits.Working-pool.InUse().Working-((32<<10)-1))
 							testutil.FailErr(t, "pool.Reserve failed", err)
 							defer release()
 							return input.OpenInput(ctx, d)
-						}}, output
+						}}
+						return files
 					}
 					return bound, nil
 				}

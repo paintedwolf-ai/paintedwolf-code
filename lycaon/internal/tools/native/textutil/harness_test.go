@@ -163,7 +163,7 @@ func (h *harness) seed(name, content string) {
 }
 
 func (h *harness) ports() Ports {
-	return Ports{ToolContext: h.tc, Memory: h.memory, Spills: h.spills, Admission: h.quota, Nested: h.nested, Publication: h.publication}
+	return Ports{ToolContext: h.tc, Memory: h.memory, Spills: h.spills, Admission: h.quota, Publication: h.publication}
 }
 
 func (h *harness) read(name string) string {
@@ -224,7 +224,7 @@ func (h *harness) bind(source string) (commandprogram.OperationRequest, func()) 
 			ActorID: "actor", SessionID: "session", Scope: toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: "project"},
 			SourceUnitID: "inline", Span: statement.Span, CatalogDigest: toolcontract.LanguageCatalogDigest(),
 		},
-		OperationID: argv[0].Value, Statement: statement, Argv: argv, Environment: environment, UnresolvedEnvironment: unresolved,
+		OperationID: argv[0].Value, Nested: h.nested, Statement: statement, Argv: argv, Environment: environment, UnresolvedEnvironment: unresolved,
 	}
 	return request, func() {
 		releaseEnvironment()
