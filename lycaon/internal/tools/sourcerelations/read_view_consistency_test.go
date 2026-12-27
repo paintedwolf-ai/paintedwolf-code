@@ -17,6 +17,22 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type observedHistory struct {
+	*sourceledger.History
+	opened func(*sourceledger.ReadView) error
+}
+
+func (h observedHistory) OpenReadView(ctx context.Context) (*sourceledger.ReadView, error) {
+	view, err := h.History.OpenReadView(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.opened(view); err != nil {
+		return nil, errors.Join(err, view.Close())
+	}
+	return view, nil
+}
+
 func TestAllFourRelationsReadOneConsistentStateAcrossConcurrentTwoFileChange(t *testing.T) {
 	for _, relation := range []string{"source_lines", "source_files", "source_changes", "source_diff"} {
 		t.Run(relation, func(t *testing.T) {
@@ -55,11 +71,15 @@ func TestAllFourRelationsReadOneConsistentStateAcrossConcurrentTwoFileChange(t *
 			}))
 
 			var fired atomic.Bool
-			commitTwoFileUpdate := func() {
+			commitTwoFileUpdate := func(view *sourceledger.ReadView) error {
 				if !fired.CompareAndSwap(false, true) {
-					return
+					return nil
 				}
-				err := store.RecordBatch(ctx, []sourceledger.RecordInput{
+				// SQLite chooses a snapshot on the first read of a deferred transaction.
+				if _, err := view.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt"); err != nil {
+					return err
+				}
+				return store.RecordBatch(ctx, []sourceledger.RecordInput{
 					{
 						RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "a.txt", EntryKind: sourceledger.EntryKindFile},
 						ProjectID:      "p1",
@@ -85,23 +105,19 @@ func TestAllFourRelationsReadOneConsistentStateAcrossConcurrentTwoFileChange(t *
 						TS:             at.Add(time.Second),
 					},
 				})
-				if err != nil {
-					t.Errorf("concurrent two-file update: %v", err)
-				}
 			}
 
+			history := tctx.Source.History
+			history.Files = observedHistory{History: store.History, opened: commitTwoFileUpdate}
 			readers := &recordrelations.Readers{}
 			sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
-				ProjectID: "p1",
-				SessionID: "s1",
-				Root:      tctx.Source.Roots[0],
-				AllRoots:  tctx.Source.Roots,
-				Branch:    sourcebranch.Trunk,
-				History:   tctx.Source.History,
-				Readable: func(context.Context) (func(string) bool, error) {
-					commitTwoFileUpdate()
-					return func(string) bool { return true }, nil
-				},
+				ProjectID:    "p1",
+				SessionID:    "s1",
+				Root:         tctx.Source.Roots[0],
+				AllRoots:     tctx.Source.Roots,
+				Branch:       sourcebranch.Trunk,
+				History:      history,
+				Readable:     everyPath,
 				SettleBudget: time.Millisecond,
 			})
 
@@ -126,7 +142,7 @@ func assertRelationConsistentState(
 			t.Fatalf("SourceLines gaps = %+v, want none", gaps)
 		}
 		if !fired.Load() {
-			t.Fatal("concurrent update hook did not fire")
+			t.Fatal("two-file update did not run")
 		}
 		if len(rows) != 2 {
 			t.Fatalf("SourceLines rows = %+v, want 2 v1 rows (one per file)", rows)
@@ -149,7 +165,7 @@ func assertRelationConsistentState(
 			t.Fatalf("SourceFiles gaps = %+v, want none", gaps)
 		}
 		if !fired.Load() {
-			t.Fatal("concurrent update hook did not fire")
+			t.Fatal("two-file update did not run")
 		}
 		if len(rows) != 2 {
 			t.Fatalf("SourceFiles rows = %+v, want 2 files", rows)
@@ -182,7 +198,7 @@ func assertRelationConsistentState(
 			t.Fatalf("SourceChanges gaps = %+v, want none", gaps)
 		}
 		if !fired.Load() {
-			t.Fatal("concurrent update hook did not fire")
+			t.Fatal("two-file update did not run")
 		}
 		if len(rows) != 2 {
 			t.Fatalf("SourceChanges rows = %d, want 2 v1 effects", len(rows))
@@ -211,7 +227,7 @@ func assertRelationConsistentState(
 			t.Fatalf("SourceDiff gaps = %+v, want none", gaps)
 		}
 		if !fired.Load() {
-			t.Fatal("concurrent update hook did not fire")
+			t.Fatal("two-file update did not run")
 		}
 		if len(rows) != 1 || rows[0].Text != "a-v1" || rows[0].Actor == nil || *rows[0].Actor != string(sourceledger.ActorUser) {
 			t.Fatalf("SourceDiff rows = %+v, want single v1 user line", rows)
@@ -239,12 +255,12 @@ func (w *scriptedWindows) OpenSessionWindows(string, string) []sourceledger.Sess
 }
 
 func TestReadViewOpensAfterSettleNotWhileWaiting(t *testing.T) {
-	_, _, _, tctx := newLedgerFixture(t)
+	store, _, _, tctx := newLedgerFixture(t)
 	ctx := t.Context()
 
 	settledCh := make(chan struct{})
 	var settledDone atomic.Bool
-	var openedBeforeSettle atomic.Bool
+	var opened atomic.Bool
 	var calls atomic.Int32
 
 	win := &scriptedWindows{
@@ -262,28 +278,30 @@ func TestReadViewOpensAfterSettleNotWhileWaiting(t *testing.T) {
 
 	history := tctx.Source.History
 	history.Windows = win
+	history.Files = observedHistory{History: store.History, opened: func(*sourceledger.ReadView) error {
+		if !settledDone.Load() {
+			return errors.New("read view opened before settle completed")
+		}
+		opened.Store(true)
+		return nil
+	}}
 
 	readers := &recordrelations.Readers{}
 	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
-		ProjectID: "p1",
-		SessionID: "s1",
-		Root:      tctx.Source.Roots[0],
-		AllRoots:  tctx.Source.Roots,
-		Branch:    sourcebranch.Trunk,
-		History:   history,
-		Readable: func(context.Context) (func(string) bool, error) {
-			if !settledDone.Load() {
-				openedBeforeSettle.Store(true)
-			}
-			return func(string) bool { return true }, nil
-		},
+		ProjectID:    "p1",
+		SessionID:    "s1",
+		Root:         tctx.Source.Roots[0],
+		AllRoots:     tctx.Source.Roots,
+		Branch:       sourcebranch.Trunk,
+		History:      history,
+		Readable:     everyPath,
 		SettleBudget: time.Second,
 	})
 
 	_, _, err := readers.SourceLines(ctx, recordrelations.Request{})
 	testutil.FailErr(t, "SourceLines", err)
-	if openedBeforeSettle.Load() {
-		t.Fatal("ReadView was opened before settle completed")
+	if !opened.Load() {
+		t.Fatal("did not open a read view")
 	}
 }
 

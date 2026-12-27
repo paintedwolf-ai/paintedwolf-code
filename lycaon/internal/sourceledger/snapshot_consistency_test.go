@@ -14,6 +14,37 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// Read a real file on the transaction that the history query will use.
+// This lets a writer commit between reads without changing the ledger.
+type snapshotAfterHead struct {
+	db.Handle
+	after func(context.Context) error
+}
+
+func (s snapshotAfterHead) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
+	tx, err := db.BeginReadSnapshot(ctx, s.Handle)
+	if err != nil {
+		return nil, err
+	}
+	_, err = db.New(tx).GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{
+		ProjectID: "p1", BranchID: sourcebranch.Trunk.String(), RootID: "r1", Path: "a.txt",
+	})
+	if err == nil {
+		err = s.after(ctx)
+	}
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	return tx, nil
+}
+
+func historyAfterHead(store *Store, after func(context.Context) error) *History {
+	reader := *store.History
+	reader.sqlDB = snapshotAfterHead{Handle: store.sqlDB, after: after}
+	return &reader
+}
+
 func TestQueryRootEffectsReadSnapshotAllowsConcurrentWriteAndHidesIt(t *testing.T) {
 	store, ctx := openLedger(t)
 	mustRecord(t, store, ctx, RecordInput{
@@ -25,44 +56,29 @@ func TestQueryRootEffectsReadSnapshotAllowsConcurrentWriteAndHidesIt(t *testing.
 		After:          []byte("line1\n"),
 	})
 
-	hookFired := false
-	writeErrCh := make(chan error, 1)
-	store.History.readSnapshotHook = func(stage string) {
-		if stage != "after_revision" || hookFired {
-			return
+	reader := historyAfterHead(store, func(ctx context.Context) error {
+		err := store.Record(ctx, RecordInput{
+			RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
+			ProjectID:      "p1",
+			Op:             api.SourceChangeOpWrite,
+			Origin:         api.SourceChangeOriginAgent,
+			SessionID:      "s-concurrent",
+			OperationID:    "op-2",
+			Before:         []byte("line1\n"),
+			After:          []byte("line1\nline2\n"),
+		})
+		if err == nil {
+			_, err = store.History.sqlDB.ExecContext(ctx, `UPDATE source_operations SET actor_label = 'mutated-after-snapshot' WHERE project_id = 'p1'`)
 		}
-		hookFired = true
-		go func() {
-			err := store.Record(ctx, RecordInput{
-				RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
-				ProjectID:      "p1",
-				Op:             api.SourceChangeOpWrite,
-				Origin:         api.SourceChangeOriginAgent,
-				SessionID:      "s-concurrent",
-				OperationID:    "op-2",
-				Before:         []byte("line1\n"),
-				After:          []byte("line1\nline2\n"),
-			})
-			if err == nil {
-				_, err = store.History.sqlDB.ExecContext(ctx, `UPDATE source_operations SET actor_label = 'mutated-after-snapshot' WHERE project_id = 'p1'`)
-			}
-			writeErrCh <- err
-		}()
-		if err := <-writeErrCh; err != nil {
-			t.Errorf("concurrent write while QueryRootEffects open: %v", err)
-		}
-	}
-	defer func() { store.History.readSnapshotHook = nil }()
+		return err
+	})
 
-	snap, err := store.History.QueryRootEffects(ctx, RootEffectsQuery{
+	snap, err := reader.QueryRootEffects(ctx, RootEffectsQuery{
 		ProjectID: "p1",
 		Branch:    sourcebranch.Trunk,
 		RootID:    "r1",
 	})
 	testutil.FailErr(t, "QueryRootEffects", err)
-	if !hookFired {
-		t.Fatal("readSnapshotHook never fired")
-	}
 	if len(snap.Effects) != 1 || snap.Effects[0].Op != api.SourceChangeOpCreate || snap.Effects[0].Origin != api.SourceChangeOriginUser {
 		t.Fatalf("snapshot saw effects %+v, want only the initial user create", snap.Effects)
 	}
@@ -80,6 +96,9 @@ func TestQueryRootEffectsReadSnapshotAllowsConcurrentWriteAndHidesIt(t *testing.
 	testutil.FailErr(t, "QueryRootEffects after concurrent write", err)
 	if len(after.Effects) != 2 {
 		t.Fatalf("post-write snapshot saw %d effects, want 2", len(after.Effects))
+	}
+	if snap.Ordinal < snap.Effects[0].Ordinal || snap.Ordinal >= after.Effects[1].Ordinal {
+		t.Fatalf("snapshot revision %d does not separate effects %d and %d", snap.Ordinal, snap.Effects[0].Ordinal, after.Effects[1].Ordinal)
 	}
 	if len(after.Effects[0].Contributors) == 0 || after.Effects[0].Contributors[0].ActorLabel != "mutated-after-snapshot" {
 		t.Fatalf("post-write snapshot contributors = %+v, want mutated-after-snapshot", after.Effects[0].Contributors)
@@ -102,49 +121,32 @@ func TestAttributionReadSnapshotConsistentAcrossConcurrentWrite(t *testing.T) {
 			testutil.FailErr(t, "resolve v1 head", err)
 			v1VersionID := v1Head.VersionID
 
-			hookFired := false
-			store.History.readSnapshotHook = func(stage string) {
-				if stage != "after_head" || hookFired {
-					return
-				}
-				hookFired = true
-				done := make(chan error, 1)
-				go func() {
-					err := store.Record(context.Background(), RecordInput{
-						RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
-						ProjectID:      "p1",
-						Op:             api.SourceChangeOpWrite,
-						Origin:         api.SourceChangeOriginAgent,
-						SessionID:      "s-next",
-						OperationID:    "op-v2",
-						Before:         []byte("alpha\n"),
-						After:          []byte("beta\n"),
-					})
-					done <- err
-				}()
-				if err := <-done; err != nil {
-					t.Errorf("concurrent write during %s: %v", mode, err)
-				}
-			}
+			reader := historyAfterHead(store, func(ctx context.Context) error {
+				return store.Record(ctx, RecordInput{
+					RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
+					ProjectID:      "p1",
+					Op:             api.SourceChangeOpWrite,
+					Origin:         api.SourceChangeOriginAgent,
+					SessionID:      "s-next",
+					OperationID:    "op-v2",
+					Before:         []byte("alpha\n"),
+					After:          []byte("beta\n"),
+				})
+			})
 
 			var (
 				res   AttributionResult
 				known bool
 			)
 			if mode == "VersionAttribution" {
-				res, known, err = store.History.VersionAttribution(ctx, "p1", v1VersionID)
+				res, known, err = reader.VersionAttribution(ctx, "p1", v1VersionID)
 				testutil.FailErr(t, "VersionAttribution", err)
 				if !known {
 					t.Fatal("VersionAttribution returned known=false while v1 was head in snapshot")
 				}
 			} else {
-				res, err = store.History.QueryAttribution(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt")
+				res, err = reader.QueryAttribution(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt")
 				testutil.FailErr(t, "QueryAttribution", err)
-			}
-			store.History.readSnapshotHook = nil
-
-			if !hookFired {
-				t.Fatal("after_head hook never fired")
 			}
 			if res.VersionID != v1VersionID {
 				t.Fatalf("%s returned version %q, want %q", mode, res.VersionID, v1VersionID)
@@ -221,38 +223,41 @@ func TestQueryAttributionSavedTextNeverDeadlocksReaderPool(t *testing.T) {
 
 	var arrived atomic.Int32
 	release := make(chan struct{})
-	store.History.readSnapshotHook = func(stage string) {
-		if stage != "after_head" {
-			return
-		}
+	reader := historyAfterHead(store, func(ctx context.Context) error {
 		if arrived.Add(1) == poolSize {
 			close(release)
 		}
-		<-release
-	}
-	defer func() { store.History.readSnapshotHook = nil }()
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
 
 	callCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
+	type result struct {
+		attribution AttributionResult
+		err         error
+	}
+	results := make(chan result, callers)
 	var wg sync.WaitGroup
-	errs := make(chan error, callers)
 	for range callers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			res, err := store.History.QueryAttribution(callCtx, "p1", sourcebranch.Trunk, "r1", "a.txt")
-			if err != nil {
-				errs <- err
-				return
-			}
-			assertSavedAgentLine(t, res)
-		}()
+		wg.Go(func() {
+			res, err := reader.QueryAttribution(callCtx, "p1", sourcebranch.Trunk, "r1", "a.txt")
+			results <- result{res, err}
+		})
 	}
 	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Fatalf("concurrent QueryAttribution with saved text failed: %v", err)
+	close(results)
+	for res := range results {
+		testutil.FailErr(t, "concurrent QueryAttribution with saved text", res.err)
+		assertSavedAgentLine(t, res.attribution)
+	}
+	if got := arrived.Load(); got != callers {
+		t.Fatalf("opened %d read transactions, want %d", got, callers)
 	}
 }
 

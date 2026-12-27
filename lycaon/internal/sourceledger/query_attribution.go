@@ -125,10 +125,6 @@ func (s *History) queryAttributionSnapshot(
 		return empty, false, nil
 	}
 
-	if s.readSnapshotHook != nil {
-		s.readSnapshotHook("after_head")
-	}
-
 	out := AttributionResult{
 		FileID:     head.FileID,
 		VersionID:  head.VersionID,
