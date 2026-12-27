@@ -116,7 +116,9 @@ func TestCommittedLaneOnReturningDisk(t *testing.T) {
 			testutil.FailErr(t, "legacy layout", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), workspace.JobMeta{
 				Roots: []workspace.JobMetaRoot{{ID: "primary", Label: "project", Path: project, IsPrimary: true}}, SnapshotComplete: true,
 			}))
-			if workspace.BranchUsesCheckpoints(root) {
+			checkpoints, formatErr := workspace.BranchUsesCheckpoints(root)
+			testutil.FailErr(t, "read folder format", formatErr)
+			if checkpoints {
 				t.Fatal("expected a legacy baseline")
 			}
 		} else {

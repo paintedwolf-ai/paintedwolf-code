@@ -41,8 +41,14 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 	jobID = strings.TrimSpace(jobID)
 	root = strings.TrimSpace(root)
 	baselinePath = strings.TrimSpace(baselinePath)
-	if jobID == "" || root == "" || (baselinePath == "" && !workspace.BranchUsesCheckpoints(root)) {
+	if jobID == "" || root == "" {
 		return false, nil
+	}
+	if baselinePath == "" {
+		checkpoints, err := workspace.BranchUsesCheckpoints(root)
+		if err != nil || !checkpoints {
+			return false, err
+		}
 	}
 	baselineID, relpath, err := s.workspaceIdentity(root, baselinePath)
 	if err != nil {

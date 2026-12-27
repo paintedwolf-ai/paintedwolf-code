@@ -70,7 +70,9 @@ func TestClaimNextDoesNotProvisionBranch(t *testing.T) {
 	if strings.TrimSpace(claimed.WorkspaceRoot) == "" {
 		t.Fatal("ClaimWorkerBranch must set WorkspaceRoot")
 	}
-	if claimed.WorkspaceBaselinePath != "" || !workspace.BranchUsesCheckpoints(claimed.WorkspaceRoot) {
+	checkpoints, formatErr := workspace.BranchUsesCheckpoints(claimed.WorkspaceRoot)
+	testutil.FailErr(t, "read folder format", formatErr)
+	if claimed.WorkspaceBaselinePath != "" || !checkpoints {
 		t.Fatal("checkpoint worker must not bind a legacy baseline")
 	}
 	if _, err := os.Stat(claimed.WorkspaceRoot); err != nil {

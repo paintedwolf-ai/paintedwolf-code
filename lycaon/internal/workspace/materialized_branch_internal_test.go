@@ -566,7 +566,7 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if string(raw) != "package edited\n" {
 		t.Fatalf("rebuilt = %q", raw)
 	}
-	if !adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
+	if present, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)); err != nil || !present {
 		t.Fatal("the rebuilt branch has no manifest")
 	}
 	testutil.FailErr(t, "second edit", os.WriteFile(filepath.Join(root, "kept", "untouched.go"), []byte("package changed\n"), 0o644))
@@ -649,7 +649,9 @@ func TestABranchWithoutAManifestKeepsItsBaselinePath(t *testing.T) {
 	if err != nil || publishedID != "" {
 		t.Fatalf("published=%v err=%v", publishedID, err)
 	}
-	if BranchUsesCheckpoints(root) {
+	checkpoints, formatErr := BranchUsesCheckpoints(root)
+	testutil.FailErr(t, "read folder format", formatErr)
+	if checkpoints {
 		t.Fatal("a retained materialized branch keeps its baseline")
 	}
 	if _, handled, err := viewChanges(t.Context(), root, ReviewBranch, BranchEvidence{StateRoot: state}); handled || err != nil {

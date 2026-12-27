@@ -268,7 +268,11 @@ func branchCaptureView(ctx context.Context, stateRoot, branchRoot string) (view 
 	if ok && rec.layered != nil {
 		return rec.layered, true, nil
 	}
-	if materializedBranchLostItsView(branchRoot) {
+	checkpoints, err := BranchUsesCheckpoints(branchRoot)
+	if err != nil {
+		return nil, true, branchUnreadable(ctx, stateRoot, branchRoot, err)
+	}
+	if checkpoints {
 		// An empty baseline would seal the whole tree as this worker's change.
 		return nil, true, branchUnreadable(ctx, stateRoot, branchRoot, errors.New("no view to capture through"))
 	}

@@ -57,9 +57,6 @@ func pathHasDirSegment(relSlash, dirName string) bool {
 // OmitWorkerPath keeps Git, project policy and worker placement out of worker results.
 func OmitWorkerPath(rel string) bool {
 	rel = enginepaths.NormalizeRepoRel(rel)
-	if rel == "" || rel == "." {
-		return true
-	}
 	for part := range strings.SplitSeq(rel, "/") {
 		if ShouldSkipDirBaseName(part) {
 			return true
