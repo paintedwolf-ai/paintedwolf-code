@@ -46,12 +46,15 @@ func (k keptChanges) report(result api.WorkerResult) api.WorkerResult {
 		report.ChangedPaths = slices.Compact(paths)
 	}
 	result.ChangeReport = &report
-	if notice := k.notice; notice != nil && notice.Message != "" {
-		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + recoveryNotice(notice))
+	if notice := k.recoveryNotice(); notice != "" {
+		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + notice)
 	}
 	return result
 }
 
-func recoveryNotice(failure *api.WorkerFailure) string {
-	return strings.TrimSpace(failure.Message + " " + failure.SuggestedAction)
+func (k keptChanges) recoveryNotice() string {
+	if k.notice == nil {
+		return ""
+	}
+	return strings.TrimSpace(k.notice.Message + " " + k.notice.SuggestedAction)
 }
