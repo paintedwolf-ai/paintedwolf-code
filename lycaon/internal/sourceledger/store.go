@@ -101,8 +101,11 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	s.Git.inventory = s.Inventory
 	s.History.commands = s.Commands
 	s.History.comparisons = s.Comparisons
+	s.History.viewComparisons = s.Comparisons
 	s.History.git = s.Git
+	s.History.viewGit = s.Git
 	s.History.retention = s.Retention
+	s.History.viewRetention = s.Retention
 	s.History.walk = s.Walk
 	s.Walk.commands = s.Commands
 	s.Walk.git = s.Git

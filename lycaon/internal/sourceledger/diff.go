@@ -313,7 +313,7 @@ type Comparisons struct {
 	walk      comparisonsWalkPort
 }
 
-func (s *Comparisons) withTx(tx *sql.Tx) historyComparisonsPort {
+func (s *Comparisons) withReadTx(tx *sql.Tx) *Comparisons {
 	if s == nil || tx == nil {
 		return s
 	}
@@ -327,6 +327,10 @@ func (s *Comparisons) withTx(tx *sql.Tx) historyComparisonsPort {
 		cp.retention = s.retention.withTx(tx)
 	}
 	return &cp
+}
+
+func (s *Comparisons) withTx(tx *sql.Tx) historyComparisonsPort {
+	return s.withReadTx(tx)
 }
 
 type comparisonsWalkPort interface {

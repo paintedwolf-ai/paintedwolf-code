@@ -278,3 +278,124 @@ func TestQueryAttributionSavedTextWithSingleFreeConnection(t *testing.T) {
 	testutil.FailErr(t, "QueryAttribution with single free reader connection", err)
 	assertSavedAgentLine(t, res)
 }
+
+func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
+	store, ctx := openLedger(t)
+	testutil.FailErr(t, "seed two files", store.RecordBatch(ctx, []RecordInput{
+		{
+			RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt", EntryKind: EntryKindFile},
+			ProjectID:      "p1",
+			Op:             api.SourceChangeOpCreate,
+			Origin:         api.SourceChangeOriginUser,
+			OperationID:    "op-seed-a",
+			After:          []byte("a1\n"),
+		},
+		{
+			RecordLocation: RecordLocation{RootID: "r1", Path: "b.txt", EntryKind: EntryKindFile},
+			ProjectID:      "p1",
+			Op:             api.SourceChangeOpCreate,
+			Origin:         api.SourceChangeOriginUser,
+			OperationID:    "op-seed-b",
+			After:          []byte("b1\n"),
+		},
+	}))
+
+	// Hold 7 of the 8 reader pool connections so the ReadView has only one
+	// connection available and any nested second-connection attempt would block.
+	const holdCount = 7
+	held := make([]*sql.Tx, 0, holdCount)
+	defer func() {
+		for _, tx := range held {
+			_ = tx.Rollback()
+		}
+	}()
+	for range holdCount {
+		tx, err := db.BeginReadSnapshot(ctx, store.sqlDB)
+		testutil.FailErr(t, "hold reader snapshot", err)
+		held = append(held, tx)
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	rv, err := store.OpenReadView(callCtx)
+	testutil.FailErr(t, "OpenReadView", err)
+	defer func() { _ = rv.Close() }()
+
+	// Nested OpenReadView reuses the same snapshot without taking a second connection.
+	nested, err := rv.History.OpenReadView(callCtx)
+	testutil.FailErr(t, "nested OpenReadView", err)
+	testutil.FailErr(t, "close nested ReadView", nested.Close())
+
+	paths, err := rv.History.PresentFiles(callCtx, "p1", sourcebranch.Trunk, "r1")
+	testutil.FailErr(t, "PresentFiles in ReadView", err)
+	if len(paths) != 2 {
+		t.Fatalf("PresentFiles = %v, want 2 files", paths)
+	}
+
+	// Commit a two-file update while the ReadView is open.
+	testutil.FailErr(t, "concurrent two-file write", store.RecordBatch(callCtx, []RecordInput{
+		{
+			RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt", EntryKind: EntryKindFile},
+			ProjectID:      "p1",
+			Op:             api.SourceChangeOpWrite,
+			Origin:         api.SourceChangeOriginAgent,
+			SessionID:      "s-next",
+			OperationID:    "op-update-a",
+			Before:         []byte("a1\n"),
+			After:          []byte("a1\na2\n"),
+		},
+		{
+			RecordLocation: RecordLocation{RootID: "r1", Path: "b.txt", EntryKind: EntryKindFile},
+			ProjectID:      "p1",
+			Op:             api.SourceChangeOpWrite,
+			Origin:         api.SourceChangeOriginAgent,
+			SessionID:      "s-next",
+			OperationID:    "op-update-b",
+			Before:         []byte("b1\n"),
+			After:          []byte("b1\nb2\n"),
+		},
+	}))
+
+	// Every read inside the open view must still observe only the pre-write state.
+	for _, rel := range []string{"a.txt", "b.txt"} {
+		attr, err := rv.History.QueryAttribution(callCtx, "p1", sourcebranch.Trunk, "r1", rel)
+		testutil.FailErr(t, "QueryAttribution "+rel, err)
+		if len(attr.Intervals) != 1 || attr.Intervals[0].Origin != api.SourceChangeOriginUser {
+			t.Fatalf("%s attribution inside ReadView = %+v, want single user interval", rel, attr.Intervals)
+		}
+		head, err := rv.History.ResolveHead(callCtx, "p1", sourcebranch.Trunk, "r1", rel)
+		testutil.FailErr(t, "ResolveHead "+rel, err)
+		vis, err := rv.History.IsVersionVisibleOnBranch(callCtx, "p1", sourcebranch.Trunk, "r1", rel, head.VersionID, "", "", nil)
+		testutil.FailErr(t, "IsVersionVisibleOnBranch "+rel, err)
+		if !vis {
+			t.Fatalf("%s version %s not visible in ReadView", rel, head.VersionID)
+		}
+		cmp, err := rv.Comparisons.CompareVersionPair(callCtx, "p1", "", head.VersionID)
+		testutil.FailErr(t, "CompareVersionPair "+rel, err)
+		if cmp.After.Content != rel[:1]+"1\n" {
+			t.Fatalf("%s content in ReadView = %q, want %q", rel, cmp.After.Content, rel[:1]+"1\n")
+		}
+	}
+	snap, err := rv.History.QueryRootEffects(callCtx, RootEffectsQuery{ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1"})
+	testutil.FailErr(t, "QueryRootEffects in ReadView", err)
+	if len(snap.Effects) != 2 {
+		t.Fatalf("QueryRootEffects in ReadView = %d effects, want 2", len(snap.Effects))
+	}
+	if _, err := rv.Git.GitTransitionsByIDs(callCtx, []string{"missing-tr"}); err != nil {
+		t.Fatalf("GitTransitionsByIDs in ReadView: %v", err)
+	}
+
+	testutil.FailErr(t, "close ReadView", rv.Close())
+	testutil.FailErr(t, "idempotent second Close", rv.Close())
+
+	// A new ReadView sees the updated state for both files.
+	rv2, err := store.OpenReadView(callCtx)
+	testutil.FailErr(t, "OpenReadView after write", err)
+	defer func() { _ = rv2.Close() }()
+	snap2, err := rv2.History.QueryRootEffects(callCtx, RootEffectsQuery{ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1"})
+	testutil.FailErr(t, "QueryRootEffects in second ReadView", err)
+	if len(snap2.Effects) != 4 {
+		t.Fatalf("QueryRootEffects after close = %d effects, want 4", len(snap2.Effects))
+	}
+}

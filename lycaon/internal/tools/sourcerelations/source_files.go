@@ -20,8 +20,8 @@ const (
 
 func (b *rootBinder) readSourceFiles(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceFilesRow, []recordrelations.Incomplete, error) {
 	var rowWindows [][]string
-	return readWithWindowGaps(ctx, b, func() ([]recordrelations.SourceFilesRow, []recordrelations.Incomplete, error) {
-		return b.fileRows(ctx, req, &rowWindows)
+	return readWithWindowGaps(ctx, b, func(view *rootBinder) ([]recordrelations.SourceFilesRow, []recordrelations.Incomplete, error) {
+		return view.fileRows(ctx, req, &rowWindows)
 	}, func(rows []recordrelations.SourceFilesRow, open map[string]bool) {
 		for i := range rows {
 			if i >= len(rowWindows) {

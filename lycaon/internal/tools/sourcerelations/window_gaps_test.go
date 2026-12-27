@@ -194,3 +194,60 @@ func TestAllFourHistoryTablesReportCommandStartedDuringRead(t *testing.T) {
 		}
 	})
 }
+
+func TestWindowGapsCountsFailureInEitherObservation(t *testing.T) {
+	store, _, _, tctx := newLedgerFixture(t)
+	ctx := t.Context()
+
+	cases := []struct {
+		name         string
+		beforeFailed bool
+		afterFailed  bool
+	}{
+		{name: "fails_during_read", beforeFailed: false, afterFailed: true},
+		{name: "failed_before_read", beforeFailed: true, afterFailed: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			win := &toggleWindows{}
+			win.setOpen([]sourceledger.SessionWindow{{ID: "w-1", Incomplete: tc.beforeFailed}})
+
+			history := tctx.Source.History
+			history.Windows = win
+			history.Files = &hookedFiles{
+				SourceFileHistory: store.History,
+				onRead: func() {
+					win.setOpen([]sourceledger.SessionWindow{{ID: "w-1", Incomplete: tc.afterFailed}})
+				},
+			}
+
+			readers := &recordrelations.Readers{}
+			sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
+				ProjectID:    "p1",
+				SessionID:    "s1",
+				Root:         tctx.Source.Roots[0],
+				AllRoots:     tctx.Source.Roots,
+				Branch:       sourcebranch.Trunk,
+				History:      history,
+				Readable:     everyPath,
+				SettleBudget: time.Millisecond,
+			})
+
+			_, gaps, err := readers.SourceChanges(ctx, recordrelations.Request{})
+			testutil.FailErr(t, "SourceChanges", err)
+			if hasSettlingGap(gaps) {
+				t.Fatalf("gaps = %+v, must not report settling when command failed in either observation", gaps)
+			}
+			var unrecordedCount int64
+			for _, g := range gaps {
+				if g.Reason == recordrelations.ReasonUnrecordedHistory {
+					unrecordedCount += g.Count
+				}
+			}
+			if unrecordedCount != 1 {
+				t.Fatalf("gaps = %+v, want ReasonUnrecordedHistory count 1", gaps)
+			}
+		})
+	}
+}
