@@ -621,7 +621,7 @@ func TestRosterWorkspaceStateReadFailureAndReleasedIsolatedReader(t *testing.T) 
 		var once sync.Once
 		mgr := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{
 			CloneFile: func(src, dst string) (bool, error) {
-				if filepath.Base(src) == "main.go" {
+				if filepath.Base(src) == "main.go" && filepath.Base(dst) == "main.go" {
 					once.Do(func() { close(entered) })
 					<-release
 				}
