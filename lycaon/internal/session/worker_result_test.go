@@ -113,6 +113,7 @@ func TestWorkerResultPublishedBytesIgnoresRawRowsBelowReplacedParent(t *testing.
 	hiddenSHA := hex.EncodeToString(sum[:])
 	_, _, _, err = blobs.Put(ctx, hiddenSHA, hiddenBody)
 	testutil.FailErr(t, "store hidden blob", err)
+	testutil.FailErr(t, "make overlay writable", os.Chmod(capture.Path, 0o600))
 	dbConn, err := sql.Open("sqlite", capture.Path)
 	testutil.FailErr(t, "open overlay db", err)
 	defer func() { _ = dbConn.Close() }()
@@ -124,6 +125,7 @@ func TestWorkerResultPublishedBytesIgnoresRawRowsBelowReplacedParent(t *testing.
 	`, uint32(0o644), hiddenSHA, uint32(0o644), hiddenSHA)
 	testutil.FailErr(t, "inject hidden overlay rows", err)
 	testutil.FailErr(t, "close overlay db", dbConn.Close())
+	testutil.FailErr(t, "restore overlay permissions", os.Chmod(capture.Path, 0o400))
 
 	result := &WorkerResult{
 		task: &api.WorkerTask{
