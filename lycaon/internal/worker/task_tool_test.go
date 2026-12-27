@@ -118,7 +118,7 @@ func (c *captureQueue) EnqueueWithTx(
 	projectID string,
 	task api.WorkerTask,
 	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
-) (string, error) {
+) (api.WorkerTask, error) {
 	*c.out = task
 	return c.WorkerQueue.EnqueueWithTx(ctx, projectID, task, write)
 }

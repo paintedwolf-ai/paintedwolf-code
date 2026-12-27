@@ -95,7 +95,7 @@ func TestInstructReplaySignalsAccountedProgress(t *testing.T) {
 			in := workerops.Instruction{
 				Worker: "surveyor", Instructions: "follow up", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 			}
-			enqueue := func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, insert workerops.JobInsert) error) error {
+			enqueue := func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, insert workerops.JobInsert) error) (api.WorkerTask, error) {
 				if tc.prior != "" {
 					_, err := f.records.AccountResult(ctx, f.coord, op(tc.prior), "result-job-1")
 					testutil.FailErr(t, "account between read and start", err)

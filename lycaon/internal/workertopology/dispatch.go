@@ -56,8 +56,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		return &unit, nil
 	}
 
-	var dispatchedTask api.WorkerTask
-	jobID, err := r.Queue.EnqueueWithTx(ctx, batchCopy.ProjectID, buildDispatchTask(batchCopy, unitCopy), func(ctx context.Context, prepared api.WorkerTask, insertJob func(ctx context.Context, tx *sql.Tx) error) (string, error) {
+	stored, err := r.Queue.EnqueueWithTx(ctx, batchCopy.ProjectID, buildDispatchTask(batchCopy, unitCopy), func(ctx context.Context, prepared api.WorkerTask, insertJob func(ctx context.Context, tx *sql.Tx) error) (string, error) {
 		res, err := r.Records.StartWorkerRound(ctx, workerrecords.StartWorkerRequest{
 			Actor:            actor,
 			RoundOp:          roundOp,
@@ -74,17 +73,16 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		if err != nil {
 			return "", err
 		}
-		dispatchedTask = prepared
 		return res.Round.JobID, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	wsRoot := dispatchedTask.WorkspaceRoot
+	wsRoot := stored.WorkspaceRoot
 	if wsRoot == "" {
-		wsRoot = dispatchedTask.WorkspacePath
+		wsRoot = stored.WorkspacePath
 	}
-	unit := r.recordDispatchedUnit(batchID, unitID, jobID, dispatchedTask.WorkspaceRootID, wsRoot)
+	unit := r.recordDispatchedUnit(batchID, unitID, stored.ID, stored.WorkspaceRootID, wsRoot)
 	return &unit, nil
 }
 

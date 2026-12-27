@@ -23,21 +23,24 @@ func (q *SQLQueue) Enqueue(ctx context.Context, task api.WorkerTask) (string, er
 
 // EnqueueWithProjectID enqueues a task scoped to a project id.
 func (q *SQLQueue) EnqueueWithProjectID(ctx context.Context, projectID string, task api.WorkerTask) (string, error) {
-	return q.EnqueueWithTx(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, _ func(ctx context.Context, tx *sql.Tx) error) (string, error) {
+	stored, err := q.EnqueueWithTx(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, _ func(ctx context.Context, tx *sql.Tx) error) (string, error) {
 		return prepared.ID, q.store.InsertTask(ctx, prepared)
 	})
+	return stored.ID, err
 }
 
 // EnqueueWithTx runs queue admission and preparation, then lets write insert
 // the task row inside the caller's SQL transaction alongside worker and round
 // records. Board notifications and worker wakeups run after write commits.
+// When the call's receipt already exists (on entry or after a losing write),
+// EnqueueWithTx skips write and returns the actual stored task.
 func (q *SQLQueue) EnqueueWithTx(
 	ctx context.Context,
 	projectID string,
 	task api.WorkerTask,
 	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
-) (string, error) {
-	var jobID string
+) (api.WorkerTask, error) {
+	var stored api.WorkerTask
 	err := q.WithTaskAdmission(ctx, task, func() error {
 		current, ok, err := q.idempotentTask(ctx, task)
 		if err != nil {
@@ -48,7 +51,7 @@ func (q *SQLQueue) EnqueueWithTx(
 			if err == nil && current.Status == api.WorkerStatusPending {
 				q.NotifyRunnable()
 			}
-			jobID = current.ID
+			stored = *current
 			return err
 		}
 		if err := q.PrepareEnqueue(ctx, projectID, &task); err != nil {
@@ -67,18 +70,18 @@ func (q *SQLQueue) EnqueueWithTx(
 				if receiptErr == nil && current.Status == api.WorkerStatusPending {
 					q.NotifyRunnable()
 				}
-				jobID = current.ID
+				stored = *current
 				return receiptErr
 			}
 			return err
 		}
 		task.ID = id
-		jobID = id
+		stored = task
 		q.changes.board(ctx, task, task.ProjectID)
 		q.NotifyRunnable()
 		return nil
 	})
-	return jobID, err
+	return stored, err
 }
 
 func (q *SQLQueue) idempotentTask(ctx context.Context, task api.WorkerTask) (*api.WorkerTask, bool, error) {

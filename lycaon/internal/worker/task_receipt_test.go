@@ -95,7 +95,7 @@ func (q endingQueue) EnqueueWithTx(
 	projectID string,
 	task api.WorkerTask,
 	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
-) (string, error) {
+) (api.WorkerTask, error) {
 	return q.WorkerQueue.EnqueueWithTx(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error) {
 		q.end()
 		return write(ctx, prepared, insert)

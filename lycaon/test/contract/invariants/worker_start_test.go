@@ -19,6 +19,8 @@ func (*Queries) InsertWorkerJob() error { return nil }
 		"lycaon/internal/workerrecords/store.go": `package workerrecords
 type Store struct{}
 func (*Store) StartWorkerRound() error { return nil }
+func (*Store) AdmitRound() error { return nil }
+func (*Store) StartRound() error { return nil }
 `,
 		"lycaon/internal/worker/queue.go": `package worker
 import "github.com/lycaon/lycaon/internal/db"
@@ -61,4 +63,20 @@ func rogue(q worker.WorkerQueue) error { return q.Enqueue() }
 		invariantstest.Expect(t, result, invariantstest.Violates, 0)
 		invariantstest.ExpectSite(t, result.Violations, "internal/other/start.go", 3, "internal/other/start.go:rogue")
 	})
+
+	for _, method := range []string{"AdmitRound", "StartRound"} {
+		t.Run("rejects production "+method+" outside fixtures", func(t *testing.T) {
+			files := make(map[string]string, len(baseFiles)+1)
+			for k, v := range baseFiles {
+				files[k] = v
+			}
+			files["lycaon/internal/other/round.go"] = `package other
+import "github.com/lycaon/lycaon/internal/workerrecords"
+func rogue(s *workerrecords.Store) error { return s.` + method + `() }
+`
+			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+			invariantstest.Expect(t, result, invariantstest.Violates, 0)
+			invariantstest.ExpectSite(t, result.Violations, "internal/other/round.go", 3, "internal/other/round.go:rogue")
+		})
+	}
 }

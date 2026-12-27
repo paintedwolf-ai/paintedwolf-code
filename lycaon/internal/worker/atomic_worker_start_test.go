@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -235,5 +236,96 @@ func TestTaskSameCallRetryAfterWriteFailureLeavesOneClaimableRound(t *testing.T)
 				t.Fatalf("%s: claimed job = %s, want %s", tc.name, claimed.ID, j1.ID)
 			}
 		})
+	}
+}
+
+type cancelAfterEnqueueQueue struct {
+	WorkerQueue
+	afterEnqueue func()
+}
+
+func (q cancelAfterEnqueueQueue) EnqueueWithTx(
+	ctx context.Context,
+	projectID string,
+	task api.WorkerTask,
+	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
+) (api.WorkerTask, error) {
+	stored, err := q.WorkerQueue.EnqueueWithTx(ctx, projectID, task, write)
+	if err == nil && q.afterEnqueue != nil {
+		q.afterEnqueue()
+	}
+	return stored, err
+}
+
+func TestTaskStartReplayedInsideQueueWithoutSubsequentReadsStillIdentifiesWorker(t *testing.T) {
+	ctx := t.Context()
+	f := roundsNewRoundsFixture(t, 4)
+
+	args := map[string]any{
+		"agent_type": "repo-researcher",
+		"name":       "scout",
+		"brief":      map[string]any{"goal": "inspect the repo", "done_when": []any{"Return grounded results."}},
+		"scope":      map[string]any{"mode": "read"},
+	}
+	const callID = "n856-same-call"
+	firstRaw, firstEffects, err := f.runTool(t, "task", callID, args, false)
+	testutil.FailErr(t, "initial task start", err)
+	if firstEffects.Dispatch == nil || firstEffects.Dispatch.WorkerID == "" {
+		t.Fatalf("initial task dispatch = %+v, want job ID", firstEffects.Dispatch)
+	}
+	firstJobID := firstEffects.Dispatch.WorkerID
+
+	// Simulate a replay that misses in replayTaskCall, hits the committed receipt
+	// inside EnqueueWithTx, and has no subsequent reads available afterwards.
+	callCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var receiptCalls atomic.Int32
+	reg := tools.NewDefaultRegistry()
+	plan := plantest.New(t, plantest.Deps(f.records))
+	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
+		Queue:         cancelAfterEnqueueQueue{WorkerQueue: f.queue, afterEnqueue: cancel},
+		Agents:        orchestrationtest.Registry(t),
+		Workers:       DefaultWorkersConfig(),
+		WorkerRecords: f.records,
+		Reviews:       f.ops,
+		Plan:          plan,
+		TaskReceipt: func(context.Context, string, string) (*api.WorkerTask, error) {
+			if receiptCalls.Add(1) == 1 {
+				return nil, nil
+			}
+			return nil, errors.New("subsequent receipt read unavailable")
+		},
+	}))
+
+	secondEffects := &tools.ToolInvocationOut{}
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "rounds-coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
+		Source: tools.InvocationSource{
+			ActiveRootID: "rounds-root",
+			Roots:        []projectroot.RootRef{{ID: "rounds-root", Label: "root", Path: f.rootDir, IsPrimary: true}},
+		},
+		Effects: tools.InvocationEffects{Out: secondEffects},
+	}
+	secondRaw, err := reg.Run(callCtx, "task", args, tctx)
+	if err != nil {
+		t.Fatalf("replayed task call returned error when subsequent reads were unavailable: %v", err)
+	}
+	var firstOut, secondOut map[string]any
+	testutil.FailErr(t, "decode first output", json.Unmarshal([]byte(firstRaw), &firstOut))
+	testutil.FailErr(t, "decode second output", json.Unmarshal([]byte(secondRaw), &secondOut))
+	if secondOut["worker"] != "scout" {
+		t.Fatalf("replayed task output worker = %v, want scout (raw=%s)", secondOut["worker"], secondRaw)
+	}
+	if secondOut["workspace_kind"] != firstOut["workspace_kind"] {
+		t.Fatalf("replayed task workspace_kind = %v, want %v (raw=%s)", secondOut["workspace_kind"], firstOut["workspace_kind"], secondRaw)
+	}
+	if secondEffects.Dispatch == nil || secondEffects.Dispatch.WorkerID != firstJobID {
+		t.Fatalf("replayed task dispatch = %+v, want job %s", secondEffects.Dispatch, firstJobID)
+	}
+	var workerCount, jobCount int
+	testutil.FailErr(t, "count workers", f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM workers`).Scan(&workerCount))
+	testutil.FailErr(t, "count jobs", f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_jobs`).Scan(&jobCount))
+	if workerCount != 1 || jobCount != 1 {
+		t.Fatalf("workers=%d jobs=%d, want 1 and 1", workerCount, jobCount)
 	}
 }

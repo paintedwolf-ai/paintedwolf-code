@@ -84,8 +84,9 @@ type JobInsert func(ctx context.Context, tx *sql.Tx) error
 
 // Enqueuer prepares and admits a round's job on the worker's child session,
 // then runs write with the prepared job id, execution target, and transactional
-// insert callback.
-type Enqueuer func(ctx context.Context, job RoundJob, write func(ctx context.Context, jobID, executionTarget string, insert JobInsert) error) error
+// insert callback, returning the stored worker task (whether freshly written or
+// observed as an existing receipt when write was skipped).
+type Enqueuer func(ctx context.Context, job RoundJob, write func(ctx context.Context, jobID, executionTarget string, insert JobInsert) error) (api.WorkerTask, error)
 
 // AgentLane reports whether an agent writes, and whether it is known.
 type AgentLane func(agentType string) (write, ok bool)
@@ -223,8 +224,11 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			accountResultID = result.ResultID
 		}
 	}
-	var receipt Receipt
-	if err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope}, func(ctx context.Context, jobID, target string, insert JobInsert) error {
+	var (
+		receipt Receipt
+		wrote   bool
+	)
+	stored, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope}, func(ctx context.Context, jobID, target string, insert JobInsert) error {
 		res, err := s.Reader.Records.StartWorkerRound(ctx, workerrecords.StartWorkerRequest{
 			Actor:            actor,
 			RoundOp:          op,
@@ -239,9 +243,32 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			return err
 		}
 		receipt = s.startedReceipt(actor.SessionID, snap, *res.RoundStart)
+		wrote = true
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		return Receipt{}, err
+	}
+	if !wrote {
+		if prior, ok, rErr := s.replay(ctx, actor, op, snap); rErr == nil && ok {
+			return prior, nil
+		}
+		workerName := stored.WorkerName
+		if workerName == "" {
+			workerName = snap.Worker.Name
+		}
+		agentType := stored.AgentType
+		if agentType == "" {
+			agentType = w.AgentType
+		}
+		childSessionID := stored.ChildSessionID
+		if childSessionID == "" {
+			childSessionID = w.ChildSessionID
+		}
+		return Receipt{
+			Worker: workerName, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working,
+			Round: int64(stored.Round), JobID: stored.ID, ChildSessionID: childSessionID, AgentType: agentType,
+		}, nil
 	}
 	return receipt, nil
 }
