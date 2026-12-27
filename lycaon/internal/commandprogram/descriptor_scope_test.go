@@ -167,7 +167,7 @@ func (d realExternalCatDispatch) Launch(ctx context.Context, _ OperationRequest,
 
 func TestExternalDrainOfFailingRedirectedInputDoesNotPublishOrSucceed(t *testing.T) {
 	f := newEvalFixture(t)
-	f.publication.published["dest.txt"] = "original\n"
+	f.publication.published = map[string]string{"dest.txt": "original\n"}
 	boom := errors.New("disk read failed")
 	in := &failingReadCloser{prefix: strings.NewReader("prefix\n"), err: boom}
 	f.log.bindings.Input = singleInputOpener{name: "failing.txt", in: in}
