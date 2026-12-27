@@ -20,7 +20,13 @@ func managedFolder(info os.FileInfo) bool {
 }
 
 func openRecordedTarget(root *targetRoot, t targetUndo) (*targetUndo, error) {
-	parent, err := root.Open(filepath.Dir(t.Path.Rel))
+	chain := fspath.ParentChain{Root: root.root}
+	defer chain.Close()
+	dir, err := chain.Parent(t.Path.Rel, false)
+	if err != nil || dir == nil {
+		return nil, err
+	}
+	parent, err := dir.Open(".")
 	if isAbsent(err) {
 		return nil, nil
 	}

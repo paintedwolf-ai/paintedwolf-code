@@ -251,7 +251,7 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 		if err != nil {
 			return err
 		}
-		if current.Kind != layeredfs.EntryAbsent && !sameTarget(current, target.Before) && !sameTarget(current, target.After) {
+		if current.Kind != layeredfs.EntryAbsent && !target.holds(current) {
 			return fmt.Errorf("checkpoint: hard-link target diverged during recovery: %s", pathKey(target.Path))
 		}
 		if sameTarget(current, target.Before) && txn.targetMatchesBeforeInode(target, current) {
