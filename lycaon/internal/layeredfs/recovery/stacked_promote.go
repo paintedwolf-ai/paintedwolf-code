@@ -58,7 +58,7 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 	chain := slices.Clone(newestToOldest)
 	slices.Reverse(chain)
 
-	landedSet := make(map[string]bool)
+	ancestorStates := make(map[string]ancestorLandingState)
 	ancestorObservations := make(map[string]checkpoint.TargetObservation)
 	var resolvedIDs, landedIDs, unlandedIDs []string
 	for i, m := range chain {
@@ -66,7 +66,7 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 		if i == len(chain)-1 {
 			continue
 		}
-		hasFact, err := c.CheckpointLanded(m.CheckpointID)
+		hasFact, dropped, err := c.loadCheckpointLandingOutcome(m.CheckpointID)
 		if err != nil {
 			return nil, err
 		}
@@ -74,13 +74,17 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 			unlandedIDs = append(unlandedIDs, m.CheckpointID)
 			continue
 		}
-		stillLanded, obs, err := req.Promoter.AncestorStillLanded(m)
+		stillLanded, undone, obs, err := req.Promoter.AncestorLandingState(m, dropped)
 		if err != nil {
 			return nil, err
 		}
 		maps.Copy(ancestorObservations, obs)
+		ancestorStates[m.CheckpointID] = ancestorLandingState{
+			landed:  true,
+			dropped: dropped,
+			undone:  undone,
+		}
 		if stillLanded {
-			landedSet[m.CheckpointID] = true
 			landedIDs = append(landedIDs, m.CheckpointID)
 		} else {
 			unlandedIDs = append(unlandedIDs, m.CheckpointID)
@@ -88,7 +92,7 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 	}
 
 	childManifest := chain[len(chain)-1]
-	effective := composeEffectiveStackedManifest(childManifest, chain, landedSet)
+	effective := composeEffectiveStackedManifest(childManifest, chain, ancestorStates)
 	if err := saveManifestToCheckpointStore(c, effective); err != nil {
 		return nil, err
 	}
@@ -202,6 +206,7 @@ func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *S
 			ProjectID:         plan.EffectiveManifest.ProjectID,
 			ParentCheckpoints: plan.EffectiveManifest.ParentCheckpoints,
 			ImportedRefs:      rec.ImportedRefs,
+			DroppedPaths:      slices.Clone(rec.DroppedPaths),
 			LandedAt:          time.Now().UTC(),
 		}); err != nil {
 			return err

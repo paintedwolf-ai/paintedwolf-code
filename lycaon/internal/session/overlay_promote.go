@@ -292,6 +292,16 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 	return WorkerChangedEntries(changes.Entries)
 }
 
+// InspectManifestChangedEntries translates one checkpoint manifest (standalone or composed)
+// into changed entries using the same root admission and path formatting as preview paths.
+func InspectManifestChangedEntries(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, store *checkpoint.Store, manifest checkpoint.Manifest) ([]workercompletion.ChangedEntry, error) {
+	changes, err := CheckpointResult(task, roots, store, manifest).Changes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return WorkerChangedEntries(changes.Entries)
+}
+
 // WorkerChangedEntries translates inspected kinds into the report vocabulary.
 func WorkerChangedEntries(entries []workspace.BranchEntry) ([]workercompletion.ChangedEntry, error) {
 	out := make([]workercompletion.ChangedEntry, 0, len(entries))

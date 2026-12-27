@@ -76,6 +76,7 @@ type PromotionPreview struct {
 	// Kept are changes that nobody chose to leave out and that stay out because of what was kept: a
 	// folder with a kept path in it stays, and so does what is in a kept folder.
 	Kept                 []layeredfs.QualifiedPath `json:"kept,omitempty"`
+	DroppedPaths         []layeredfs.QualifiedPath `json:"dropped_paths,omitempty"`
 	RequiresVerification bool                      `json:"requires_verification"`
 	CreatedAt            time.Time                 `json:"created_at"`
 }
@@ -147,6 +148,7 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 		PlannedChanges:       landing.planned,
 		Conflicts:            landing.conflicts,
 		Kept:                 landing.kept.unchosen,
+		DroppedPaths:         landing.dropped,
 		RequiresVerification: landing.verify || len(landing.conflicts) > 0,
 		CreatedAt:            time.Now().UTC(),
 	}, nil

@@ -99,9 +99,10 @@ type LandingReceipt struct {
 	WorkerID          string            `json:"worker_id"`
 	TaskID            string            `json:"task_id,omitempty"`
 	ProjectID         string            `json:"project_id"`
-	ParentCheckpoints []string          `json:"parent_checkpoints,omitempty"`
-	ImportedRefs      map[string]string `json:"imported_refs,omitempty"`
-	LandedAt          time.Time         `json:"landed_at"`
+	ParentCheckpoints []string                  `json:"parent_checkpoints,omitempty"`
+	ImportedRefs      map[string]string         `json:"imported_refs,omitempty"`
+	DroppedPaths      []layeredfs.QualifiedPath `json:"dropped_paths,omitempty"`
+	LandedAt          time.Time                 `json:"landed_at"`
 }
 
 // WorkerLifecycleJournal persists durable state across preparation, publication, promotion, and release.
