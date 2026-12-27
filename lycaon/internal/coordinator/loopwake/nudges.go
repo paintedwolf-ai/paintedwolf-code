@@ -479,7 +479,7 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 	if l.Turns.Active(sessionID) {
 		return
 	}
-	if l.Turns.hostTurnBlocked(ctx, sessionID) && !l.hasReadyWorkflowRelease(sessionID) {
+	if l.Turns.hostTurnBlocked(ctx, sessionID) && !l.HasReadyWorkflowRelease(sessionID) {
 		l.notifyLoopQuiescent(ctx, sessionID)
 		return
 	}
@@ -508,7 +508,12 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		l.drainPending(ctx, sessionID, postTurn)
 	})
 }
-func (l *Nudges) hasReadyWorkflowRelease(sessionID string) bool {
+// HasReadyWorkflowRelease reports whether a workflow-release wake sits ready at
+// the head of sessionID's pending queue.
+func (l *Nudges) HasReadyWorkflowRelease(sessionID string) bool {
+	if l == nil {
+		return false
+	}
 	value, ok := l.pendingQueues.Load(sessionID)
 	if !ok {
 		return false
@@ -539,12 +544,15 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 	if _, draining := l.pendingDrain.LoadOrStore(sessionID, struct{}{}); draining {
 		return
 	}
+	reschedule := true
 	defer func() {
 		l.pendingDrain.Delete(sessionID)
-		l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
+		if reschedule {
+			l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
+		}
 	}()
 	for {
-		if l.Turns.hostTurnBlocked(ctx, sessionID) && !l.hasReadyWorkflowRelease(sessionID) {
+		if l.Turns.hostTurnBlocked(ctx, sessionID) && !l.HasReadyWorkflowRelease(sessionID) {
 			return
 		}
 		if _, ready := l.Deliveries.waitWinner(sessionID); ready {
@@ -561,6 +569,7 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 		}
 		pending.postTurnDrain = pending.postTurnDrain || postTurnDrain
 		if !l.Turns.runPromptSync(ctx, sessionID, pending) {
+			reschedule = false
 			return
 		}
 	}
