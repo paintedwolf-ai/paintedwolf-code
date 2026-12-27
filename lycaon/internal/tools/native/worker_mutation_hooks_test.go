@@ -5,8 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -138,4 +141,59 @@ func TestWorkerMutationSeparatesRefusalFromUncertainPublication(t *testing.T) {
 	if !errors.Is(err, syncErr) || spy.after != 0 || spy.pending || !spy.untracked {
 		t.Fatalf("uncertain publication: err=%v observer=%+v", err, spy)
 	}
+}
+
+type observingWorker struct {
+	workerCoordSpy
+	t *testing.T
+}
+
+func (s *observingWorker) AfterWorkerWrite(ctx context.Context, tc tools.ToolContext, facts tools.WorkerFileObservationFacts) {
+	if _, err := os.Stat(facts.AbsPath); err != nil || !s.pending {
+		s.t.Errorf("observing %q after publication: pending=%v stat=%v", facts.AbsPath, s.pending, err)
+	}
+	s.workerCoordSpy.AfterWorkerWrite(ctx, tc, facts)
+}
+
+func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
+	branch := t.TempDir()
+	spy := &observingWorker{t: t}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{WorkerJobID: "worker"},
+		Source: tools.InvocationSource{
+			Roots: []projectroot.RootRef{{ID: "root", Path: branch, IsPrimary: true}},
+			WorkerBranchRoot: branch, WorkerCoord: spy,
+		},
+	}
+	target := func(rel string) mutationTarget {
+		return mutationTarget{Abs: filepath.Join(branch, rel), Location: fseffect.Location{Root: branch, Rel: rel}}
+	}
+	check := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, facts := range spy.writeFacts {
+			got = append(got, facts.RelPath)
+		}
+		if !slices.Equal(got, want) || spy.pending || spy.untracked {
+			t.Errorf("commits %q want %q pending %v gap %v", got, want, spy.pending, spy.untracked)
+		}
+		spy.writeFacts = nil
+	}
+	_, err := mkdirAgentPath(t.Context(), tc, target("a/b"), 0o755)
+	testutil.FailErr(t, "nested directories", err)
+	check("a", "a/b")
+	_, err = mkdirAgentPath(t.Context(), tc, target("a/c"), 0o755)
+	testutil.FailErr(t, "existing parent", err)
+	check("a/c")
+	testutil.FailErr(t, "text", applyAgentFile(t.Context(), tc, target("a/file"), []byte("data"), nil, ""))
+	check("a/file")
+	_, err = applyAgentStream(t.Context(), tc, agentStreamRequest{Target: target("nested/file"), Source: strings.NewReader("data"), KnownAbsent: true})
+	testutil.FailErr(t, "stream", err)
+	check("nested", "nested/file")
+	refusal := errors.New("refused")
+	err = applyAgentFileAdmitted(t.Context(), tc, target("other/sub/no"), []byte("blocked"), nil, "", func() error { return refusal })
+	if !errors.Is(err, refusal) {
+		t.Fatalf("expected refusal, got %v", err)
+	}
+	check("other", "other/sub")
 }
