@@ -129,7 +129,7 @@ func readSymlinkTargetBounded(path, rel string) ([]byte, error) {
 // Only retained trees (working tree or comparison copy) can traverse parents,
 // and only before any alias.
 func confinedTreeLink(rel, target string) bool {
-	tree, _ := retainedTreeRoot(rel)
+	tree := retainedTreeRoot(rel)
 	if tree == "" || strings.Contains(target, `\`) {
 		return false
 	}
