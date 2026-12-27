@@ -167,17 +167,32 @@ scoped_passes AS (
     AND (
       (p.started_at = '' AND (
         p.canonical_path = filter.canonical_path
-        OR (p.required_roots_json != '[]' AND instr(p.required_roots_json, filter.canonical_path) > 0)
+        OR (
+          p.required_roots_json != '[]'
+          AND json_valid(p.required_roots_json)
+          AND json_type(p.required_roots_json) = 'array'
+          AND EXISTS (
+            SELECT 1 FROM json_each(p.required_roots_json) AS rr
+            WHERE rr.type = 'object'
+              AND CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) = filter.canonical_path
+          )
+        )
       ))
       OR (
         p.started_at != ''
         AND p.required_roots_json != '[]'
-        AND instr(p.required_roots_json, filter.canonical_path) > 0
+        AND json_valid(p.required_roots_json)
+        AND json_type(p.required_roots_json) = 'array'
         AND NOT EXISTS (
           SELECT 1 FROM assessment_scan_bindings AS b
           CROSS JOIN code_scans AS cs ON cs.id = b.scan_id
           WHERE b.assessment_id = p.id
             AND cs.canonical_path = filter.canonical_path
+        )
+        AND EXISTS (
+          SELECT 1 FROM json_each(p.required_roots_json) AS rr
+          WHERE rr.type = 'object'
+            AND CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) = filter.canonical_path
         )
       )
     )
