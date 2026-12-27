@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -105,20 +106,33 @@ type manifestState struct {
 	vendor bool
 }
 
+const confirmReadSettleWait = 750 * time.Millisecond
+
 // confirmRead refuses to mix states of the project: what earlier statements and
-// this one read must still be on disk. An unmoved change counter spares the
-// comparison only when the folder stayed fully watched from before the first
-// read through after the last. A moved counter says nothing about the files
-// read, because a report can arrive long after its write.
+// this one read must still be on disk. Skipping the disk comparison requires
+// that the folder stayed fully watched throughout, the watcher barrier settles
+// quiet after the last read, and the change counter has not moved. Everything
+// else reads and compares without waiting for reports.
 func (v *DatabaseView) confirmRead(ctx context.Context, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
-	epoch := repochange.CurrentEpoch(v.Root.Path)
+	settle := v.settleRoot
+	if settle == nil {
+		settle = repochange.SettleRootStatus
+	}
 	complete := repochange.Coverage(v.Root.Path).Complete
 	if !complete {
 		v.watched = false
 	}
-	if epoch == v.epoch && v.watched && complete {
-		return nil
+	if v.watched && complete {
+		if settle(ctx, v.Root.Path, confirmReadSettleWait) == repochange.SettleQuiet &&
+			repochange.Coverage(v.Root.Path).Complete &&
+			repochange.CurrentEpoch(v.Root.Path) == v.epoch {
+			return nil
+		}
+		if !repochange.Coverage(v.Root.Path).Complete {
+			v.watched = false
+		}
 	}
+	epoch := repochange.CurrentEpoch(v.Root.Path)
 	if err := v.verifyRead(ctx, selected, added, moduleItem, manifests, completeListing); err != nil {
 		return err
 	}
