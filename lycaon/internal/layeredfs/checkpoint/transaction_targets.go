@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -19,13 +21,20 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 		return targetImage{}, err
 	}
 	defer func() { _ = root.Close() }()
-	if beneath, err := txn.beneathLink(root, path); err != nil || beneath {
+	// Canonical targets have already resolved all project links. An old
+	// or new link above this name hides the entry on this side of the change.
+	chain := fspath.ParentChain{Root: root.root}
+	defer chain.Close()
+	parent, err := chain.Parent(path.Rel, false)
+	if err != nil || parent == nil {
 		return targetImage{Kind: layeredfs.EntryAbsent}, err
 	}
 	if other, err := txn.inOtherSpelling(root, path); err != nil || other {
 		return targetImage{Kind: layeredfs.EntryAbsent}, err
 	}
-	info, err := root.Lstat(path.Rel)
+	leaf := filepath.Base(path.Rel)
+	at := targetRoot{root: parent, held: true, observe: root.observe}
+	info, err := at.Lstat(leaf)
 	if err != nil {
 		if isAbsent(err) {
 			return targetImage{Kind: layeredfs.EntryAbsent}, nil
@@ -33,7 +42,7 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 		return targetImage{}, err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
-		link, err := root.Readlink(path.Rel)
+		link, err := at.Readlink(leaf)
 		if err != nil {
 			return targetImage{}, err
 		}
@@ -42,7 +51,8 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 	if !info.Mode().IsRegular() && !info.Mode().IsDir() {
 		return targetImage{}, fmt.Errorf("checkpoint: unsupported target entry type %s", info.Mode())
 	}
-	file, err := root.Open(path.Rel)
+	at.observe.saw("open")
+	file, err := fseffect.OpenReadChild(parent, leaf)
 	if err != nil {
 		return targetImage{}, err
 	}
@@ -102,23 +112,6 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 	return image, nil
 }
 
-// beneathLink reports that a link this transaction replaces is still in place above path.
-func (txn *Transaction) beneathLink(root *targetRoot, path layeredfs.QualifiedPath) (bool, error) {
-	for folder := range foldersAbove(path) {
-		if !txn.links[folder] {
-			continue
-		}
-		info, err := root.Lstat(folder.Rel)
-		if isAbsent(err) {
-			continue
-		}
-		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
-			return err == nil, err
-		}
-	}
-	return false, nil
-}
-
 // inOtherSpelling reports that the project lists path, or a folder above it, in the spelling of
 // another target.
 func (txn *Transaction) inOtherSpelling(root *targetRoot, path layeredfs.QualifiedPath) (bool, error) {
@@ -149,9 +142,6 @@ func (txn *Transaction) captureTree(path layeredfs.QualifiedPath, images map[lay
 		return err
 	}
 	images[path] = image
-	if image.Kind == layeredfs.EntrySymlink && txn.keepOriginals {
-		txn.links[path] = true
-	}
 	if image.Kind != layeredfs.EntryDirectory {
 		return nil
 	}

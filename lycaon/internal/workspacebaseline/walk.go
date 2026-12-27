@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 // Branch walks the prepared workspace with the worker's file inclusion policy.
@@ -81,7 +81,7 @@ func walkRoot(ctx context.Context, root, mapped string, entire bool, visit func(
 	}
 	defer func(parent *os.Root) { _ = parent.Close() }(opened)
 	if mapped != "" {
-		child, err := workerplacement.OpenDirectory(opened, mapped)
+		child, err := fspath.OpenDirectory(opened, mapped, nil)
 		if err != nil {
 			return err
 		}
@@ -125,7 +125,7 @@ func (w branchWalker) directory(parent *os.Root, rel string) error {
 				return err
 			}
 			if info.IsDir() {
-				child, err := workerplacement.OpenDirectory(parent, entry.Name())
+				child, err := fspath.OpenDirectory(parent, entry.Name(), info)
 				if err != nil {
 					return err
 				}

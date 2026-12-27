@@ -11,9 +11,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fileclone"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
-	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 // MaterializeReport describes one rebuilt branch tree.
@@ -61,7 +61,7 @@ func Materialize(ctx context.Context, baselinePath, overlayPath string, blobs *s
 	if err != nil {
 		return MaterializeReport{}, err
 	}
-	tree := branchTree{branch: branch, chain: []*os.Root{root}}
+	tree := branchTree{branch: branch, parents: fspath.ParentChain{Root: root}}
 	defer tree.close()
 	if err := checkSkeleton(root, roots); err != nil {
 		return MaterializeReport{}, err
@@ -72,7 +72,7 @@ func Materialize(ctx context.Context, baselinePath, overlayPath string, blobs *s
 		if err := ctx.Err(); err != nil {
 			return MaterializeReport{}, err
 		}
-		parent, err := tree.parent(e.rel, true)
+		parent, err := tree.parents.Parent(e.rel, true)
 		if err != nil {
 			return MaterializeReport{}, err
 		}
@@ -124,7 +124,7 @@ func Materialize(ctx context.Context, baselinePath, overlayPath string, blobs *s
 	}
 	for i := len(folders) - 1; i >= 0; i-- {
 		e := folders[i]
-		parent, err := tree.parent(e.rel, false)
+		parent, err := tree.parents.Parent(e.rel, false)
 		if err != nil {
 			return MaterializeReport{}, err
 		}
@@ -164,7 +164,7 @@ func checkSkeleton(root *os.Root, roots []projectroot.RootRef) error {
 		if !allowed[e.Name()] || !e.IsDir() {
 			return fmt.Errorf("rebuild destination is not empty: %q", e.Name())
 		}
-		child, err := workerplacement.OpenDirectory(root, e.Name())
+		child, err := fspath.OpenDirectory(root, e.Name(), nil)
 		if err != nil {
 			return err
 		}

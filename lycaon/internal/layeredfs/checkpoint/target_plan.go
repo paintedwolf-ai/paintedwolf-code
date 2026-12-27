@@ -74,6 +74,7 @@ type targetPlan struct {
 
 type placedChange struct {
 	asked  layeredfs.QualifiedPath
+	source *layeredfs.QualifiedPath
 	change PlannedChange
 }
 
@@ -213,13 +214,20 @@ func (p *targetPlan) placeAll(changes []PlannedChange) error {
 func (p *targetPlan) place(change PlannedChange) error {
 	asked := change.Path
 	var err error
-	if change.Path, err = p.locate(asked); err != nil {
+	// A removal names an entry of the project that was reviewed. A new
+	// link cannot move that removal into a different folder.
+	lookup := p
+	if change.Action == ActionDelete {
+		lookup = p.beforeChanges()
+	}
+	if change.Path, err = lookup.locate(asked); err != nil {
 		return err
 	}
 	// Setting an existing folder's mode leaves its contents in place.
 	if change.Action != ActionMkdir && change.Action != ActionNoop && p.plane.Meets(filepath.Join(p.locations[change.Path.RootID], change.Path.Rel)) {
 		return fmt.Errorf("%w: %s", layeredfs.ErrInvalidRoot, pathKey(asked))
 	}
+	originalSource := change.HardLinkSource
 	if change.HardLinkSource != nil {
 		source, err := p.locate(*change.HardLinkSource)
 		if err != nil {
@@ -237,7 +245,7 @@ func (p *targetPlan) place(change PlannedChange) error {
 		switch {
 		case renamed && earlier.change.Path == change.Path:
 			// The project has the new spelling already.
-			earlier.asked, earlier.change = asked, replacingTree(change)
+			earlier.asked, earlier.change, earlier.source = asked, replacingTree(change), originalSource
 			return nil
 		case renamed:
 		case sameOutcome(earlier.change, change):
@@ -251,30 +259,21 @@ func (p *targetPlan) place(change PlannedChange) error {
 	if removesTree(change.Action) {
 		p.removed.set(p, change.Path, len(p.placed))
 	}
-	p.placed = append(p.placed, placedChange{asked: asked, change: change})
+	p.placed = append(p.placed, placedChange{asked: asked, source: originalSource, change: change})
 	return nil
 }
 
-// changes are the placed changes under their targets' names, each target once. A deletion in an
-// inner root goes with the folder around that root.
+// changes are the placed changes under their targets' names, each target once. A folder removal
+// takes its reviewed descendants with it, including across nested roots.
 func (p *targetPlan) changes() []PlannedChange {
 	out := make([]PlannedChange, 0, len(p.placed))
 	for _, placed := range p.placed {
-		if placed.change.Action == ActionDelete && p.goesWithOuterRoot(placed.change.Path) {
+		if placed.change.Action == ActionDelete && p.removedAbove(placed.change.Path) {
 			continue
 		}
 		out = append(out, placed.change)
 	}
 	return out
-}
-
-func (p *targetPlan) goesWithOuterRoot(path layeredfs.QualifiedPath) bool {
-	for folder := range p.foldersAbove(path) {
-		if _, removed := p.removed.find(p, folder); removed && folder.RootID != path.RootID {
-			return true
-		}
-	}
-	return false
 }
 
 // respellings are the targets that two changes name in two spellings.
@@ -297,6 +296,10 @@ func (p *targetPlan) sharedTargets() []SharedTarget {
 		if placed.change.Action == ActionDelete {
 			continue
 		}
+		if link, ok := p.linkAboveChange(placed); ok {
+			shared = append(shared, SharedTarget{First: link, Second: placed.asked, Inside: true})
+			continue
+		}
 		for folder := range p.foldersAbove(placed.change.Path) {
 			i, removed := p.removed.find(p, folder)
 			if removed && !p.askedBeneath(placed.asked, p.placed[i].asked) {
@@ -305,6 +308,22 @@ func (p *targetPlan) sharedTargets() []SharedTarget {
 		}
 	}
 	return shared
+}
+
+// Inspect both spellings: a child placed before the link can already
+// have been resolved through another folder in the original project.
+func (p *targetPlan) linkAboveChange(placed placedChange) (layeredfs.QualifiedPath, bool) {
+	for _, path := range []*layeredfs.QualifiedPath{&placed.asked, &placed.change.Path, placed.source, placed.change.HardLinkSource} {
+		if path == nil {
+			continue
+		}
+		for folder := range p.foldersAbove(*path) {
+			if i, ok := p.at.find(p, folder); ok && p.placed[i].change.Action == ActionSymlink {
+				return p.placed[i].asked, true
+			}
+		}
+	}
+	return layeredfs.QualifiedPath{}, false
 }
 
 // askedBeneath reports that a change asks for a path in the folder that another asks for.
@@ -454,15 +473,11 @@ func (p *targetPlan) spelled(path layeredfs.QualifiedPath) (layeredfs.QualifiedP
 	return p.names.present(path)
 }
 
-// linkAt is where a link at path leads once the placed changes are made, or empty without one.
+// Only an existing project link can be traversed. A new link and
+// a write beneath it conflict, in either placement order.
 func (p *targetPlan) linkAt(path layeredfs.QualifiedPath) (string, error) {
-	if i, known := p.at.find(p, path); known {
-		switch change := p.placed[i].change; change.Action {
-		case ActionSymlink:
-			return change.LinkTarget, nil
-		case ActionDelete, ActionMkdir, ActionReplaceWithDirectory, ActionReplaceDirWithRegular, ActionWriteRegular, ActionHardLink, ActionNoop:
-			return "", nil
-		}
+	if _, known := p.at.find(p, path); known {
+		return "", nil
 	}
 	if p.removedAbove(path) {
 		return "", nil
