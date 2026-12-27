@@ -13,9 +13,10 @@ import (
 )
 
 type ancestorLandingState struct {
-	landed  bool
-	dropped map[layeredfs.QualifiedPath]bool
-	undone  map[layeredfs.QualifiedPath]bool
+	landed    bool
+	hadDirect bool
+	dropped   map[layeredfs.QualifiedPath]bool
+	undone    map[layeredfs.QualifiedPath]bool
 }
 
 func composeEffectiveStackedManifest(
