@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
 )
@@ -41,6 +43,10 @@ func TestCommandWithAnUnrecordedResult(t *testing.T) {
 				var states string
 				_ = db.QueryRowContext(ctx, `SELECT group_concat(operation_id||':'||state) FROM invocation_program_executions`).Scan(&states)
 				t.Fatalf("missing unsettled %s: %v, states %s, program %s, err %v", tc.operation, err, states, out.State, runErr)
+			}
+			reject := toolrejection.AsToolReject(runErr)
+			if reject == nil || reject.Code != policycode.ToolOwnerFailed || reject.BeforeEffect || reject.Data["command_exit_recorded"] != true || reject.Data["command_exit_status"] != 0 {
+				t.Errorf("missing command status on recording failure: %+v", reject)
 			}
 			check := func() {
 				t.Helper()

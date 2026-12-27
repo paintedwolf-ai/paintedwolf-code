@@ -12,16 +12,20 @@ import (
 type CallOutcome struct {
 	Producer toolcontract.ProducerResult
 	HostStop policycode.Code
+	missing  *ResultNotRecorded
 }
 
 func (c CallOutcome) OutputPublishable() bool {
-	return c.HostStop.IsZero() && c.Producer.PublicationEligible
+	return c.missing == nil && c.HostStop.IsZero() && c.Producer.PublicationEligible
 }
 
 // Control is the outcome for the surrounding statement. The child receipt
 // keeps the original status and evidence even when admission has stopped.
 func (c CallOutcome) Control() toolcontract.ProducerResult {
 	r := c.Producer
+	if c.missing != nil && r.Terminal != toolcontract.ProducerInterrupted && c.HostStop.IsZero() && r.StopCode.IsZero() {
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, StopCode: policycode.ToolOwnerFailed, EffectCertainty: r.EffectCertainty}
+	}
 	if !c.HostStop.IsZero() {
 		r.Terminal, r.Status, r.StopCode = toolcontract.ProducerRefused, 2, c.HostStop
 		r.Complete, r.PublicationEligible = false, false
@@ -32,6 +36,9 @@ func (c CallOutcome) Control() toolcontract.ProducerResult {
 // A typed rejection accompanying a completed utility is a host decision
 // even for a dispatcher that did not supply a separate stop.
 func (c CallOutcome) Checked(err error) CallOutcome {
+	if c.missing == nil {
+		errors.As(err, &c.missing)
+	}
 	if c.HostStop.IsZero() && c.Producer.Terminal == toolcontract.ProducerCompleted {
 		var refusal interface{ PolicyCode() policycode.Code }
 		if errors.As(err, &refusal) {

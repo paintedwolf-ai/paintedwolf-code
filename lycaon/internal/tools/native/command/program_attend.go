@@ -444,6 +444,18 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		// The interruption canceled the program; its refusal still renders.
 		feedbackCtx = context.WithoutCancel(ctx)
 	}
+	var missing *commandprogram.ResultNotRecorded
+	if errors.As(evalErr, &missing) {
+		if ctx.Err() != nil || result.Terminal == toolcontract.ProducerInterrupted {
+			return programSettlement{}, errors.Join(ctx.Err(), evalErr, settleErr)
+		}
+		failure := toolrejection.OwnerFailure(run.tool, run.tool, missing)
+		if missing.Result.Terminal == toolcontract.ProducerCompleted {
+			failure.Data["command_exit_recorded"] = true
+			failure.Data["command_exit_status"] = missing.Result.Status
+		}
+		return programSettlement{}, errors.Join(failure, evalErr, settleErr)
+	}
 	jobs := r.Supervisor.Jobs(run.root.SessionID, run.tc.Identity.ProjectID)
 	unstarted := run.unstartedStatements(evaluated.Starts.Unstarted(jobs.startedJobs(ctx)...))
 	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, unstarted, evalErr)

@@ -841,7 +841,10 @@ func (d *ProgramDispatcher) settleWith(ctx context.Context, child programChild, 
 		settlement.AcceptedRevision = settlement.Result.Evidence.EvidenceRef
 	}
 	settlement.DetailReference = child.reference
-	return d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement)
+	if err := d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement); err != nil {
+		return &commandprogram.ResultNotRecorded{ExecutionID: child.id, Result: settlement.Result, Cause: err}
+	}
+	return nil
 }
 
 func ownerFailure(err error) toolcontract.ProducerResult {

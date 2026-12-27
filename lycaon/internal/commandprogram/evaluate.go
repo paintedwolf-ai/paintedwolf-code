@@ -199,7 +199,7 @@ func Evaluate(ctx context.Context, plan commandsurface.ProgramSnapshot, ports Ev
 		failure := failedEntry(ports.Invocation, err)
 		outcome.Status, outcome.Stop = failure.Status, failure.Stop
 	}
-	return outcome, err
+	return outcome, root.state.latch.withRecordingError(err)
 }
 
 func (p EvaluationPorts) validate(plan commandsurface.ProgramSnapshot) error {
