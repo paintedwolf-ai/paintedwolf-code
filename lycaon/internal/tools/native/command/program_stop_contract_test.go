@@ -513,11 +513,13 @@ func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) 
 	waits := &bgStopTestWaits{}
 	root := toolcontract.OperationInvocation{
 		Kind:          toolcontract.ProgramChildInvocation,
+		Identity:      toolcontract.ExecutionIdentity{ProgramID: "prog-bg-stop-before-ready", NodeID: "program", ExecutionID: "root"},
+		ActorID:       "person-1",
 		SessionID:     "sess-bg-stop",
+		Scope:         toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: "proj-1", RootID: "root-1", BranchID: "trunk", Directory: dir},
 		SourceUnitID:  "submitted",
 		Span:          toolcontract.SourceSpan{Line: 1, Column: 1},
 		CatalogDigest: lease.Plan.CatalogDigest,
-		Identity:      toolcontract.ExecutionIdentity{ProgramID: "prog-bg-stop-before-ready", ExecutionID: "root"},
 	}
 	ports := commandprogram.EvaluationPorts{
 		Invocation:  root,
