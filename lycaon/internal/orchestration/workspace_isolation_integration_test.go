@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,7 +33,9 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	sessMgr := session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(nil), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
-	projectDir := testdbseed.OrchestrationWorkspace(t, sqlDB, sess.ID)
+	projectDir := t.TempDir()
+	rootID := testdbseed.InsertProjectRoot(t, sqlDB, sess.ProjectID, projectDir)
+	testdbseed.BindSessionWorkspace(t, sqlDB, sess.ID, projectDir)
 	testutil.FailErr(t, "seed project file", os.WriteFile(filepath.Join(projectDir, "seed.txt"), []byte("v1"), 0o644))
 
 	services := worker.NewSQLServices(sqlDB, 4)
@@ -77,7 +80,7 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 			if len(live) < legs {
 				return unit, nil
 			}
-			if err := checkPackViews(projectDir, live); err != nil {
+			if err := checkPackViews(projectDir, rootID, live); err != nil {
 				return nil, err
 			}
 			for _, leg := range live {
@@ -125,24 +128,36 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	}
 }
 
-func checkPackViews(project string, legs []*api.WorkerTask) error {
-	for _, leg := range legs {
-		root := leg.WorkspaceRoot
-		seed, err := os.ReadFile(filepath.Join(root, "seed.txt"))
+func checkPackViews(project, rootID string, legs []*api.WorkerTask) error {
+	views := make([]string, len(legs))
+	for i, leg := range legs {
+		layout, err := workspace.LoadBranchLayout(leg.WorkspaceRoot)
+		if err != nil {
+			return err
+		}
+		for _, root := range layout.Roots {
+			if root.ID == rootID {
+				views[i] = root.Path
+			}
+		}
+		if views[i] == "" || views[i] == project {
+			return fmt.Errorf("leg %s lacks a private view of %s", leg.ID, rootID)
+		}
+		seed, err := os.ReadFile(filepath.Join(views[i], "seed.txt"))
 		if err != nil || string(seed) != "v1" {
 			return fmt.Errorf("leg %s read seed %q: %v", leg.ID, seed, err)
 		}
-		marker := filepath.Join(root, "private.txt")
+	}
+	views = append(views, project)
+	for i, leg := range legs {
+		marker := filepath.Join(views[i], "private.txt")
 		if err := os.WriteFile(marker, []byte(leg.ID), 0o600); err != nil {
 			return err
 		}
-		others := []string{project}
-		for _, sibling := range legs {
-			if sibling != leg {
-				others = append(others, sibling.WorkspaceRoot)
+		for j, other := range views {
+			if i == j {
+				continue
 			}
-		}
-		for _, other := range others {
 			if _, err := os.Lstat(filepath.Join(other, "private.txt")); !os.IsNotExist(err) {
 				return fmt.Errorf("leg %s marker not isolated from %q: %v", leg.ID, other, err)
 			}
