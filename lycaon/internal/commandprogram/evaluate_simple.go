@@ -171,13 +171,18 @@ func refuseUnsetCredential(f *frame, s commandsurface.Statement, u UnsetExpansio
 	if prefixUnseen {
 		expected = "a bound variable (prefix assignments do not apply to this command's own words)"
 	}
-	return f.expansionRefusal(context.Background(), s.SyntaxLocation, &ExpansionError{
+	expErr := &ExpansionError{
 		Code:                   policycode.SecretVariableUnset,
 		Span:                   u.Span,
 		Expected:               expected,
 		UnsetVariable:          u.Name,
 		PrefixAssignmentUnseen: prefixUnseen,
-	})
+	}
+	loc := s.SyntaxLocation
+	if u.Span != (toolcontract.SourceSpan{}) {
+		loc.Span = u.Span
+	}
+	return f.refuse(loc, expErr.Code, expErr.Expected, expErr)
 }
 
 func checkUnsetCredentialEnvAssignments(f *frame, s commandsurface.Statement, assigns []assignment, prefixNames map[string]bool) error {
