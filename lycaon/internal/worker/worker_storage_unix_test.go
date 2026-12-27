@@ -474,7 +474,7 @@ func (h *landingHistory) JobVersionForPath(context.Context, string, string, stri
 }
 
 func TestLandingHistory(t *testing.T) {
-	for _, folder := range []string{"baseline", "mounted"} {
+	for _, folder := range []string{"baseline", "mounted", "live"} {
 		for _, scenario := range []string{"missing", "order", "version", "wrapped", "joined", "large", "new link", "outside link", "to link", "from link"} {
 			t.Run(folder+"/"+scenario, func(t *testing.T) {
 				source, err := filepath.EvalSymlinks(t.TempDir())
@@ -493,7 +493,7 @@ func TestLandingHistory(t *testing.T) {
 					testutil.FailErr(t, "seed ordinary file", os.WriteFile(path, []byte("original"), 0644))
 				}
 				f := layeredWorkerAt(t, fixtureMountedSelector(), source, workspace.Filesystem{})
-				if folder == "baseline" {
+				if folder != "mounted" {
 					f.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{f.manager})
 				}
 				task := f.claim(t)
@@ -506,7 +506,7 @@ func TestLandingHistory(t *testing.T) {
 				if scenario == "large" {
 					body = bytes.Repeat([]byte("x"), sourceblob.MaxRevisionContentBytes+1)
 				}
-				f.completeWithChange(t, task, func() {
+				write := func() {
 					if scenario == "from link" || scenario == "to link" {
 						w.remove(name)
 					}
@@ -520,7 +520,13 @@ func TestLandingHistory(t *testing.T) {
 					} else {
 						w.writeBytes(name, body)
 					}
-				})
+				}
+				if folder == "live" {
+					write()
+					f.completeUnsealed(t, task)
+				} else {
+					f.completeWithChange(t, task, write)
+				}
 				svc := newMergeServiceForFixture(t, f)
 				history := &landingHistory{Store: sourceledger.New(f.db, filepath.Join(testbaseline.DataDir(t, f.db), "source-content"), sourceledger.Timing{})}
 				svc.SourceLedger, svc.SourceHistory = history, history
@@ -537,7 +543,11 @@ func TestLandingHistory(t *testing.T) {
 				case "joined":
 					history.versionErr = errors.Join(sql.ErrNoRows, failure)
 				}
-				result, err := svc.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
+				in := api.PromoteOverlayInput{}
+				if scenario == "from link" {
+					in.Resolutions = []api.WorkerPromoteResolution{{Path: name, Action: api.WorkerPromoteResolutionActionKeepTheirs}}
+				}
+				result, err := svc.PromoteOverlay(t.Context(), "", task.ID, in)
 				row, ok := f.queue.reads.Get(task.ID)
 				if !ok {
 					t.Fatal("lost worker")

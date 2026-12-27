@@ -188,7 +188,8 @@ func TestLandingRechecksUnsettledWorkerPaths(t *testing.T) {
 	for _, empty := range []bool{false, true} {
 		t.Run(fmt.Sprint(empty), func(t *testing.T) {
 			f, task, w := claimReportFolder(t, "baseline")
-			f.completeWithChange(t, task, func() { w.write("before/child") })
+			w.write("before/child")
+			f.completeUnsealed(t, task)
 			svc := newMergeServiceForFixture(t, f)
 			ctx := t.Context()
 			work, err := svc.resolvePromoteWork(ctx, "", task.ID)
@@ -230,5 +231,15 @@ func TestLandingRechecksUnsettledWorkerPaths(t *testing.T) {
 				t.Fatalf("unplanned path: %v", err)
 			}
 		})
+	}
+}
+
+// completeUnsealed stores the pending result left by ErrOverlayBudgetExceeded.
+func (f *layeredWorkerFixture) completeUnsealed(t *testing.T, task *api.WorkerTask) {
+	t.Helper()
+	done, err := f.queue.store.CompleteJob(t.Context(), task.ID, api.WorkerResult{Status: "complete"}, task.ClaimToken, api.WorkerMergeStatusPending, "", "", "")
+	testutil.FailErr(t, "store unsealed result", err)
+	if !done.Committed || done.Suspended {
+		t.Fatal("unsealed result not pending")
 	}
 }
