@@ -128,7 +128,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 // The new round reuses the worker's child session. Its prompt includes the
 // instruction and any new brief. The conversation carries the rest.
 func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]any) workerops.Enqueuer {
-	return func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, insert workerops.JobInsert) error) error {
+	return func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, insert workerops.JobInsert) error) (api.WorkerTask, error) {
 		w := job.Worker
 		agent, mode := w.AgentType, w.ScopeMode
 		if job.AgentType != "" {
@@ -146,7 +146,7 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		}
 		digest, err := instructArgsDigest(args, tctx)
 		if err != nil {
-			return err
+			return api.WorkerTask{}, err
 		}
 		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 		// The paths a worker was scoped to carry over while its mode holds.
@@ -164,7 +164,7 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			ScopeMode:  string(taskScope.Mode),
 			WritePaths: taskScope.Paths,
 		}); err != nil {
-			return err
+			return api.WorkerTask{}, err
 		}
 		task := api.WorkerTask{
 			ID:              uuid.NewString(),
@@ -190,28 +190,27 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			},
 		}
 		if err := ApplyEnqueueDefaults(&task, scope, deps.Workers); err != nil {
-			return err
+			return api.WorkerTask{}, err
 		}
 		if deps.BindWorkflowTask != nil && (w.WorkflowRunID != "" || w.WorkflowWorkID != "") {
 			if err := deps.BindWorkflowTask(ctx, tctx, w.WorkflowWorkID, &task); err != nil {
-				return err
+				return api.WorkerTask{}, err
 			}
 		}
 		if deps.ComposePrompt != nil {
 			task.Prompt = job.Instructions
 			composed, err := deps.ComposePrompt(ctx, tctx, agent, charter, &task)
 			if err != nil {
-				return err
+				return api.WorkerTask{}, err
 			}
 			task.Prompt = composed
 		}
-		_, err = deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, insertJob func(ctx context.Context, tx *sql.Tx) error) (string, error) {
+		return deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, insertJob func(ctx context.Context, tx *sql.Tx) error) (string, error) {
 			if err := write(ctx, prepared.ID, string(prepared.ExecutionTarget), insertJob); err != nil {
 				return "", err
 			}
 			return prepared.ID, nil
 		})
-		return err
 	}
 }
 

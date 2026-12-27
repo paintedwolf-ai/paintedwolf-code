@@ -190,11 +190,10 @@ func startAtomicTask(
 	}
 
 	var (
-		created     workerrecords.WorkerReceipt
-		startedTask api.WorkerTask
-		wrote       bool
+		created workerrecords.WorkerReceipt
+		wrote   bool
 	)
-	enqueuedID, err := deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, insertJob func(ctx context.Context, tx *sql.Tx) error) (string, error) {
+	stored, err := deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, insertJob func(ctx context.Context, tx *sql.Tx) error) (string, error) {
 		roundSpec, err := buildTaskRoundSpec(prepared, subject)
 		if err != nil {
 			return "", err
@@ -207,7 +206,6 @@ func startAtomicTask(
 			return "", err
 		}
 		created = res.Worker
-		startedTask = prepared
 		wrote = true
 		return prepared.ID, nil
 	})
@@ -225,39 +223,16 @@ func startAtomicTask(
 		deps.Reviews.NoteReviewAccounted(actor.SessionID, subject.JobID)
 	}
 	if wrote {
-		startedTask.ID = enqueuedID
-		startedTask.WorkerRecordID = created.WorkerID
-		startedTask.WorkerName = created.Name
+		stored.WorkerRecordID = created.WorkerID
+		stored.WorkerName = created.Name
 		if subject != nil {
-			startedTask.ReviewOf = subject.ResultID
+			stored.ReviewOf = subject.ResultID
 		}
-		startedTask.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: &startedTask}).Kind
-		return startedTask, created, nil
+		stored.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: &stored}).Kind
+		return stored, created, nil
 	}
-	task.ID = enqueuedID
-	if deps.TaskReceipt != nil && strings.TrimSpace(tctx.Identity.ToolCallID) != "" {
-		if stored, rErr := deps.TaskReceipt(ctx, tctx.Identity.SessionID, tctx.Identity.ToolCallID); rErr == nil && stored != nil {
-			task = *stored
-			if stored.WorkerName != "" {
-				created = workerrecords.WorkerReceipt{WorkerID: stored.WorkerRecordID, Name: stored.WorkerName}
-			}
-		} else {
-			task.WorkspaceKind = api.WorkerWorkspaceKindUnreadable
-		}
-	} else {
-		if subject != nil {
-			task.ReviewOf = subject.ResultID
-		}
-		task.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: &task}).Kind
-	}
-	if created.Name == "" {
-		if round, admitted, rErr := deps.WorkerRecords.RoundByJob(ctx, task.ID); rErr == nil && admitted {
-			if w, wErr := deps.WorkerRecords.Worker(ctx, actor, round.WorkerID); wErr == nil {
-				created = workerrecords.WorkerReceipt{WorkerID: w.ID, Name: w.Name}
-			}
-		}
-	}
-	return task, created, nil
+	created = workerrecords.WorkerReceipt{WorkerID: stored.WorkerRecordID, Name: stored.WorkerName}
+	return stored, created, nil
 }
 
 // bindReviewSubject validates review_of and resolves the sealed result it addresses.

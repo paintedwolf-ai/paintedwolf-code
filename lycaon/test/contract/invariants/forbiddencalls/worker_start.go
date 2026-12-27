@@ -17,9 +17,11 @@ var workerJobStartExceptions = map[string]string{
 
 var workerJobStart = []invariants.Invariant{{
 	Name:  "worker-jobs-start-through-one-door",
-	Claim: "Production code inserts a worker job only through workerrecords.Store.StartWorkerRound inside SQLQueue.EnqueueWithTx so no worker job exists without its round.",
+	Claim: "Production code inserts a worker job and starts its round only through workerrecords.Store.StartWorkerRound inside SQLQueue.EnqueueWithTx so no worker job exists without its round.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workerrecords", "Store.StartWorkerRound"),
+		invariants.Func("internal/workerrecords", "Store.AdmitRound"),
+		invariants.Func("internal/workerrecords", "Store.StartRound"),
 		invariants.Func("internal/worker", "SQLQueue.EnqueueWithTx"),
 		invariants.Func("internal/worker", "insertTask"),
 	},
@@ -29,6 +31,7 @@ var workerJobStart = []invariants.Invariant{{
 func checkWorkerJobStart(r *invariants.Run) {
 	const (
 		dbPkg       = internalPath + "db"
+		recordsPkg  = internalPath + "workerrecords"
 		workerPkg   = internalPath + "worker"
 		topologyPkg = internalPath + "workertopology"
 	)
@@ -50,7 +53,11 @@ func checkWorkerJobStart(r *invariants.Run) {
 		workerPkg: {"SQLQueue.Enqueue"},
 	})
 
-	// 4. Transactional EnqueueWithTx is reached only by the three production starts
+	// 4. Separate round-admission methods are fixture-only; production starts go through StartWorkerRound.
+	checkWorkerStartRefs(r, invariants.Identity{Pkg: recordsPkg, Recv: "Store", Name: "AdmitRound"}, nil)
+	checkWorkerStartRefs(r, invariants.Identity{Pkg: recordsPkg, Recv: "Store", Name: "StartRound"}, nil)
+
+	// 5. Transactional EnqueueWithTx is reached only by the three production starts
 	// (task, instruct_worker, and topology dispatch) and SQLQueue.EnqueueWithProjectID.
 	allowedTxCallers := map[string][]string{
 		workerPkg:   {"SQLQueue.EnqueueWithProjectID", "startAtomicTask", "roundEnqueuer"},
