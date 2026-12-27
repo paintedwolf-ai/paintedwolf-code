@@ -43,23 +43,23 @@ type workspaceStore struct {
 
 // session adds the ephemeral execution and presentation state for one invocation.
 type session struct {
-	store                 workspaceStore
-	prefix                string
-	progress              progress
-	connected             connected
-	pending               []pendingOutput
-	reader                *Cursor
-	params                Parameters
-	arguments             []any
-	opts                  Options
-	bindings              map[string]any
-	delivered, statements int
-	output                outputBytes
-	retired               map[string]bool
-	result                Result
-	module                *graphsql.Module
-	records               *recordsql.Module
-	copyState             *CopyState
+	store      workspaceStore
+	prefix     string
+	progress   progress
+	connected  connected
+	pending    []pendingOutput
+	reader     *Cursor
+	params     Parameters
+	arguments  []any
+	opts       Options
+	bindings   map[string]any
+	statements int
+	output     outputUsage
+	retired    map[string]bool
+	result     Result
+	module     *graphsql.Module
+	records    *recordsql.Module
+	copyState  *CopyState
 	// scripts holds the invocation's whole input, when it is known.
 	scripts []string
 	// askPlanned is the last statement whose approvals were requested.

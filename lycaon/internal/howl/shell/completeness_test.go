@@ -620,8 +620,8 @@ func TestRecordCompletenessCursorAndHiddenRows(t *testing.T) {
 		// and if prefetch already stepped the cursor, its coverage must be bound.
 		cur0, err := r.Execute("SELECT sha FROM git_commits", Parameters{})
 		testutil.FailErr(t, "Execute zero-delivery", err)
-		if r.s.delivered != 0 {
-			t.Fatalf("zero-delivery delivered=%d, want 0", r.s.delivered)
+		if r.s.output.delivered.rows != 0 {
+			t.Fatalf("zero-delivery delivered=%d, want 0", r.s.output.delivered.rows)
 		}
 		if prefetched := r.s.records.StatementCoverage(); len(prefetched) > 0 && (!cur0.Incomplete() || cur0.Status() != 3 || len(cur0.Coverage()) != len(prefetched)) {
 			t.Fatalf("lost prefetch coverage: prefetched=%+v cursor status=%d incomplete=%v cov=%+v", prefetched, cur0.Status(), cur0.Incomplete(), cur0.Coverage())
@@ -633,8 +633,8 @@ func TestRecordCompletenessCursorAndHiddenRows(t *testing.T) {
 		testutil.FailErr(t, "Execute zero-row-incomplete", err)
 		emptyRow, err := curEmpty.Next()
 		testutil.FailErr(t, "Next zero-row-incomplete", err)
-		if emptyRow != nil || r.s.delivered != 0 || curEmpty.Status() != 3 || !curEmpty.Incomplete() || len(curEmpty.Coverage()) != 1 {
-			t.Fatalf("zero-row incomplete: row=%v delivered=%d status=%d incomplete=%v cov=%+v", emptyRow, r.s.delivered, curEmpty.Status(), curEmpty.Incomplete(), curEmpty.Coverage())
+		if emptyRow != nil || r.s.output.delivered.rows != 0 || curEmpty.Status() != 3 || !curEmpty.Incomplete() || len(curEmpty.Coverage()) != 1 {
+			t.Fatalf("zero-row incomplete: row=%v delivered=%d status=%d incomplete=%v cov=%+v", emptyRow, r.s.output.delivered.rows, curEmpty.Status(), curEmpty.Incomplete(), curEmpty.Coverage())
 		}
 		testutil.FailErr(t, "Close zero-row-incomplete", curEmpty.Close())
 
