@@ -202,9 +202,7 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 			// Back up the restored state a second time to verify every required copy
 			// directory (including an empty pristine folder) survived restore.
 			restoredDBPath := filepath.Join(restored, "store.db")
-			restoredDB, err := db.Open(restoredDBPath)
-			testutil.FailErr(t, "open restored store", err)
-			defer func() { _ = restoredDB.Close() }()
+			restoredDB := testdbfixture.OpenPath(t, restoredDBPath)
 			opts2 := backup.CreateOpts{ConfigDir: restored, DBPath: restoredDBPath, SQLDB: restoredDB, AppVersion: "test", SchemaUserVersion: db.SchemaVersion}
 			archive2 := filepath.Join(t.TempDir(), "second.zip")
 			_, err = backup.Create(ctx, opts2, archive2)
