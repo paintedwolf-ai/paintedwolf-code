@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 885 |
+| OAR host facts | 886 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 97 |
 | Reader fact families | 6 |
@@ -220,6 +220,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.command_not_argv` | `bool` | `internal/oar.InvocationFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
 | `paintedwolf.command_operation_reachable` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `TOOL_COMMAND_OPERATION (copy)`, `TOOL_COMMAND_OPERATION (next-steps)` |
 | `paintedwolf.command_redirect_outcome` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `TOOL_OWNER_FAILED (copy)` |
+| `paintedwolf.command_refusal_unrecorded` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `TOOL_OWNER_FAILED (copy)` |
 | `paintedwolf.command_repo_map_reachable` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `SURVEY_BUNDLE_UNKNOWN (copy)` |
 | `paintedwolf.command_sed_reachable` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
 | `paintedwolf.command_surface` | `bool` | `internal/oarcopy.PublishInvocationRecovery` (`lycaon/internal/oarcopy/invocation_facts.go`, `pure_derivation`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `MUTATION_BROKE_PARSE (copy)`, `MUTATION_REPAIR_NOT_IMPROVED (copy)` |
