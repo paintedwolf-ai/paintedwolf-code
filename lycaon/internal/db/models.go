@@ -2857,9 +2857,26 @@ type WorkerResults struct {
 }
 
 type WorkerRoundChanges struct {
-	JobID      string      `json:"job_id"`
-	History    string      `json:"history"`
-	FileResult interface{} `json:"file_result"`
+	WorkerID            string         `json:"worker_id"`
+	Ordinal             int64          `json:"ordinal"`
+	JobID               string         `json:"job_id"`
+	InstructionFirstSeq sql.NullInt64  `json:"instruction_first_seq"`
+	InstructionLastSeq  sql.NullInt64  `json:"instruction_last_seq"`
+	ExecutionTarget     string         `json:"execution_target"`
+	ReviewSubjectJson   string         `json:"review_subject_json"`
+	OperationID         string         `json:"operation_id"`
+	CreatedAt           string         `json:"created_at"`
+	SettledAt           sql.NullString `json:"settled_at"`
+	CheckpointID        sql.NullString `json:"checkpoint_id"`
+	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
+	LegacyFolderOwners  sql.NullInt64  `json:"legacy_folder_owners"`
+	Brief               string         `json:"brief"`
+	ResultID            sql.NullString `json:"result_id"`
+	ChangeState         sql.NullString `json:"change_state"`
+	AccountedAt         sql.NullString `json:"accounted_at"`
+	ShelveReason        sql.NullString `json:"shelve_reason"`
+	History             string         `json:"history"`
+	FileResult          interface{}    `json:"file_result"`
 }
 
 type WorkerRounds struct {
