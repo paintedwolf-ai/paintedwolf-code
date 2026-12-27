@@ -97,15 +97,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 			return nil, err
 		}
 	}
-	corruptPassIDs := make(map[string]error)
-	healthyPasses := make([]scanbase.OwedFullPass, 0, len(owedPasses))
-	for _, pass := range owedPasses {
-		if pass.CorruptErr != nil {
-			corruptPassIDs[pass.ID] = pass.CorruptErr
-			continue
-		}
-		healthyPasses = append(healthyPasses, pass)
-	}
+	corruptPassIDs, healthyPasses := splitCorruptOwedPasses(owedPasses)
 	owedByScanner := make(map[string][]scanbase.OwedFullPass)
 	for _, pass := range healthyPasses {
 		for _, id := range pass.Scanners {
@@ -114,34 +106,8 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 			}
 		}
 	}
-	if len(corruptPassIDs) > 0 {
-		for id, row := range byScanner {
-			if row.DispatchToken != "" {
-				continue
-			}
-			corruptErr, isCorrupt := corruptPassIDs[row.DesiredPassID]
-			if !isCorrupt {
-				continue
-			}
-			slog.WarnContext(ctx, "releasing series from corrupt scan pass", "component", "scan_cadence",
-				"path", canonical, "scanner_id", id, "pass_id", row.DesiredPassID, "error", corruptErr)
-			row.DesiredPassID = ""
-			if queue := owedByScanner[id]; len(queue) > 0 {
-				row.DesiredPassID = queue[0].ID
-				row.DesiredPaths = nil
-				row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, queue[0].Trigger)
-				planner.arm(row, now, 0)
-			} else if len(row.DesiredPaths) == 0 {
-				row.DesiredTrigger = ""
-				row.DirtySinceAt = time.Time{}
-				row.DueAt = time.Time{}
-				row.MaxDueAt = time.Time{}
-			}
-			row.UpdatedAt = now
-			if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
-				return nil, err
-			}
-		}
+	if err := b.releaseCorruptPassRowsLocked(ctx, planner, canonical, now, corruptPassIDs, byScanner, owedByScanner); err != nil {
+		return nil, err
 	}
 	claimed, claimedScanners, reservedScanners, err := b.claimOwedPassesLocked(ctx, now, healthyPasses, byScanner, freeByScanner, owedByScanner)
 	if err != nil {
@@ -184,6 +150,61 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 		claimed = append(claimed, *row)
 	}
 	return claimed, nil
+}
+
+func splitCorruptOwedPasses(owedPasses []scanbase.OwedFullPass) (map[string]error, []scanbase.OwedFullPass) {
+	corrupt := make(map[string]error)
+	healthy := make([]scanbase.OwedFullPass, 0, len(owedPasses))
+	for _, pass := range owedPasses {
+		if pass.CorruptErr != nil {
+			corrupt[pass.ID] = pass.CorruptErr
+			continue
+		}
+		healthy = append(healthy, pass)
+	}
+	return corrupt, healthy
+}
+
+func (b claimBook) releaseCorruptPassRowsLocked(
+	ctx context.Context,
+	planner seriesPlanner,
+	canonical string,
+	now time.Time,
+	corruptPassIDs map[string]error,
+	byScanner map[string]*scanbase.SeriesRow,
+	owedByScanner map[string][]scanbase.OwedFullPass,
+) error {
+	if len(corruptPassIDs) == 0 {
+		return nil
+	}
+	for id, row := range byScanner {
+		if row.DispatchToken != "" {
+			continue
+		}
+		corruptErr, isCorrupt := corruptPassIDs[row.DesiredPassID]
+		if !isCorrupt {
+			continue
+		}
+		slog.WarnContext(ctx, "releasing series from corrupt scan pass", "component", "scan_cadence",
+			"path", canonical, "scanner_id", id, "pass_id", row.DesiredPassID, "error", corruptErr)
+		row.DesiredPassID = ""
+		if queue := owedByScanner[id]; len(queue) > 0 {
+			row.DesiredPassID = queue[0].ID
+			row.DesiredPaths = nil
+			row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, queue[0].Trigger)
+			planner.arm(row, now, 0)
+		} else if len(row.DesiredPaths) == 0 {
+			row.DesiredTrigger = ""
+			row.DirtySinceAt = time.Time{}
+			row.DueAt = time.Time{}
+			row.MaxDueAt = time.Time{}
+		}
+		row.UpdatedAt = now
+		if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (b claimBook) claimOwedPassesLocked(
