@@ -119,11 +119,22 @@ SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_owners, brief
 FROM worker_rounds WHERE job_id = ?;
 
--- name: ListWorkerRounds :many
-SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
+-- name: ReadWorkerRoundByJob :one
+SELECT CAST(COALESCE(c.history, 'unknown') AS TEXT) AS history, CAST(COALESCE(c.file_result, 0) AS INTEGER) AS file_result,
+       r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
+LEFT JOIN worker_round_changes c ON c.job_id = r.job_id
+WHERE r.job_id = ?;
+
+-- name: ListWorkerRounds :many
+SELECT CAST(COALESCE(c.history, 'unknown') AS TEXT) AS history, CAST(COALESCE(c.file_result, 0) AS INTEGER) AS file_result,
+       r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
+       COALESCE(res.id, '') AS result_id
+FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
+LEFT JOIN worker_round_changes c ON c.job_id = r.job_id
 WHERE r.worker_id = ? ORDER BY r.ordinal;
 
 -- name: SettleWorkerRoundByJob :execrows
@@ -480,15 +491,18 @@ SELECT CAST(COALESCE((SELECT latest.job_id FROM worker_rounds origin
 
 
 -- name: ListWorkerRoundsBefore :many
-SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
+SELECT CAST(COALESCE(c.history, 'unknown') AS TEXT) AS history, CAST(COALESCE(c.file_result, 0) AS INTEGER) AS file_result,
+       r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
+LEFT JOIN worker_round_changes c ON c.job_id = r.job_id
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
 ORDER BY r.ordinal DESC LIMIT sqlc.arg(page_limit);
 
 -- name: GetLatestSettledWorkerResultRound :one
-SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
+SELECT CAST(COALESCE(c.history, 'unknown') AS TEXT) AS history, CAST(COALESCE(c.file_result, 0) AS INTEGER) AS file_result,
+       r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
        res.id AS result_id,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state,
@@ -496,19 +510,22 @@ SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_
 FROM worker_rounds r
 JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+LEFT JOIN worker_round_changes c ON c.job_id = r.job_id
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.settled_at IS NOT NULL
 ORDER BY r.ordinal DESC LIMIT 1;
 
 -- name: GetLatestSettledChangedWorkerRoundBefore :one
-SELECT r.ordinal, r.job_id,
+SELECT CAST(COALESCE(c.history, 'unknown') AS TEXT) AS history, CAST(COALESCE(c.file_result, 0) AS INTEGER) AS file_result,
+       r.ordinal, r.job_id, r.checkpoint_id, r.legacy_folder_owners,
        CAST(COALESCE(res.id, '') AS TEXT) AS result_id,
        CAST(COALESCE(r.settled_at, '') AS TEXT) AS settled_at,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state
 FROM worker_rounds r
 LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+LEFT JOIN worker_round_changes c ON c.job_id = r.job_id
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
-  AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
+  AND c.file_result
 ORDER BY r.ordinal DESC LIMIT 1;
 
 -- name: ListRecentSettledWorkerResultIDsBefore :many
@@ -526,14 +543,16 @@ SELECT CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id) AS I
            SELECT 1 FROM worker_rounds r
            JOIN worker_results res ON res.worker_job_id = r.job_id
            LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
+           JOIN worker_round_changes c ON c.job_id = r.job_id
+           WHERE r.worker_id = w.id AND c.file_result
              AND COALESCE(d.change_state, '') = ''
        ) AS INTEGER) AS has_open_changes,
        CAST(EXISTS (
            SELECT 1 FROM worker_rounds r
            JOIN worker_results res ON res.worker_job_id = r.job_id
            JOIN worker_result_dispositions d ON d.result_id = res.id
-           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
+           JOIN worker_round_changes c ON c.job_id = r.job_id
+           WHERE r.worker_id = w.id AND c.file_result
              AND d.change_state = 'shelved'
        ) AS INTEGER) AS has_shelved_changes
 FROM workers w
@@ -571,9 +590,10 @@ GROUP BY w.id, w.name, w.created_at
 ORDER BY oldest_unread_at, w.created_at, w.id;
 
 -- name: GetWorkerRoundWireByJob :one
-SELECT w.id AS worker_record_id, w.name AS worker_name, r.ordinal,
+SELECT CAST(COALESCE(c.file_result, 0) AS INTEGER) AS file_result,
+       w.id AS worker_record_id, w.name AS worker_name, r.ordinal,
        CAST(COALESCE(res.id, '') AS TEXT) AS result_id,
-       r.checkpoint_id, r.review_subject_json,
+       r.review_subject_json,
        CAST(COALESCE(r.settled_at, '') AS TEXT) AS settled_at,
        CAST(COALESCE(d.accounted_at, '') AS TEXT) AS accounted_at,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state,
@@ -582,6 +602,7 @@ FROM worker_rounds r
 JOIN workers w ON w.id = r.worker_id
 LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+LEFT JOIN worker_round_changes c ON c.job_id = r.job_id
 WHERE r.job_id = ?;
 
 -- name: GetArmedWorkerWaitLease :one
