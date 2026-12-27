@@ -120,6 +120,15 @@ func (s *statCapture) walkRoot(ctx context.Context, rootID, workDir string) ([]s
 		}
 		qp := layeredfs.QualifiedPath{RootID: rootID, Rel: filepath.ToSlash(rel)}
 		s.stats.EntriesWalked++
+		// A socket or pipe occupies a name but carries no checkpoint content.
+		// Leave a tracked predecessor unseen so capture and inspection both remove it.
+		kind := layeredfs.KindFromMode(info.Mode())
+		if kind == "" {
+			return fmt.Errorf("unsupported file type %v at %s", info.Mode(), p)
+		}
+		if kind.IsSpecial() {
+			return nil
+		}
 		rec, tracked := s.current[qp]
 		if tracked && !entryKindMatchesMode(rec.Kind, info.Mode()) {
 			return s.noteVisit(&visits, qp, p, info)
@@ -388,6 +397,16 @@ func (s *statCapture) changedEntries(ctx context.Context, roots []PreparedRoot) 
 		}
 		out = append(out, captured...)
 	}
+	for i, entry := range out {
+		if entry.Deleted {
+			continue
+		}
+		baseKind, err := s.effectiveBaseKind(entry.Path)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Added = baseKind == layeredfs.EntryAbsent
+	}
 	slices.SortFunc(out, func(a, b layeredfs.PathChange) int {
 		return cmp.Or(cmp.Compare(a.Path.RootID, b.Path.RootID), cmp.Compare(a.Path.Rel, b.Path.Rel))
 	})
@@ -417,12 +436,15 @@ func (s *statCapture) capturedDifferences(ctx context.Context, r PreparedRoot, v
 		change := layeredfs.PathChange{Path: qp}
 		var differs bool
 		switch {
-		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR), err == nil && layeredfs.KindFromMode(info.Mode()).IsSpecial():
 			change.Kind, err = s.effectiveBaseKind(qp)
 			change.Deleted = true
 			differs = change.Kind != layeredfs.EntryAbsent
 		case err == nil:
 			change.Kind = layeredfs.KindFromMode(info.Mode())
+			if change.Kind == "" {
+				return fmt.Errorf("unsupported file type %v at %s", info.Mode(), rel)
+			}
 			differs, err = s.differsFromBase(ctx, statVisit{qp: qp, path: filepath.Join(r.WorkspacePath, rel), info: info})
 		}
 		if err != nil {

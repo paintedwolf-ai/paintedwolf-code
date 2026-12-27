@@ -181,29 +181,15 @@ func branchChanges(roots []projectroot.RootRef, changes []layeredfs.PathChange) 
 		}
 		return projectroot.BaselineDisplayPath(roots, q.RootID, q.Rel), nil
 	}
-	// A later write may have recreated a rename source. Its own observation
-	// takes precedence over the deletion implied by the move.
-	byPath := make(map[string]BranchEntry, len(changes))
 	for _, change := range changes {
 		path, err := display(change.Path)
 		if err != nil {
 			return BranchChanges{}, err
 		}
+		if path == "" {
+			continue
+		}
 		entry := BranchEntry{Path: path, Kind: change.Kind, Deleted: change.Deleted}
-		if change.PreviousPath != nil {
-			previous, err := display(*change.PreviousPath)
-			if err != nil {
-				return BranchChanges{}, err
-			}
-			if _, seen := byPath[previous]; !seen && previous != "" {
-				byPath[previous] = BranchEntry{Path: previous, Kind: change.Kind, Deleted: true}
-			}
-		}
-		if path != "" {
-			byPath[path] = entry
-		}
-	}
-	for _, entry := range byPath {
 		switch entry.Kind {
 		case layeredfs.EntryRegular, layeredfs.EntryDirectory, layeredfs.EntrySymlink:
 			out.Entries = append(out.Entries, entry)

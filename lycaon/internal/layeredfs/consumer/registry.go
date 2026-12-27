@@ -144,7 +144,7 @@ func (e *Engine) DivergenceChanges(ctx context.Context) ([]layeredfs.PathChange,
 	changes := make([]layeredfs.PathChange, 0, len(sum.Entries))
 	for _, d := range sum.Entries {
 		changes = append(changes, layeredfs.PathChange{
-			Path: d.Path, PreviousPath: d.PreviousPath, Kind: d.EntryKind, Deleted: d.Kind == DivergenceDeleted,
+			Path: d.Path, PreviousPath: d.PreviousPath, Kind: d.EntryKind, Deleted: d.Kind == DivergenceDeleted, Added: d.Kind == DivergenceAdded,
 		})
 	}
 	return changes, nil

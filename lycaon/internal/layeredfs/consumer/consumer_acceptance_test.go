@@ -56,6 +56,10 @@ func TestPrivateCreateDeleteRenameAndDirectoryReplacementConsistency(t *testing.
 		"pkg/sub/child.go":    "package sub\n// MATCH_TOKEN subchild\n",
 	})
 
+	baseLink := layeredfs.QualifiedPath{RootID: "code", Rel: "pkg/api/old-link"}
+	if err := os.Symlink("keep.go", filepath.Join(srcCode, baseLink.Rel)); err != nil {
+		t.Fatal(err)
+	}
 	roots := []layeredfs.RootSpec{{ID: "code", Label: "code", TrunkPath: srcCode, IsPrimary: true}}
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "view-mutations", BackingDir: filepath.Join(tmp, "backing"), Roots: roots,
@@ -101,6 +105,9 @@ func TestPrivateCreateDeleteRenameAndDirectoryReplacementConsistency(t *testing.
 		t.Fatalf("NewEngine: %v", err)
 	}
 
+	if err := core.Unlink(baseLink, false); err != nil {
+		t.Fatal(err)
+	}
 	temp := layeredfs.QualifiedPath{RootID: "code", Rel: "pkg/api/temp-link"}
 	if _, err := core.Symlink("new.go", temp); err != nil {
 		t.Fatalf("create temporary link: %v", err)
@@ -116,7 +123,10 @@ func TestPrivateCreateDeleteRenameAndDirectoryReplacementConsistency(t *testing.
 	for _, ch := range changes {
 		byPath[ch.Path.Rel] = ch
 	}
-	if link := byPath[temp.Rel]; !link.Deleted || link.Kind != layeredfs.EntrySymlink {
+	if link, found := byPath[temp.Rel]; found {
+		t.Fatalf("temporary link reported: %+v", link)
+	}
+	if link := byPath[baseLink.Rel]; !link.Deleted || link.Kind != layeredfs.EntrySymlink {
 		t.Fatalf("deleted link lost its kind: %+v", link)
 	}
 	old := byPath["pkg/api/old_name.go"]
