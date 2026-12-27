@@ -12,11 +12,13 @@ import (
 )
 
 // SecurityOverview reports the project baseline, full passes, and scanner readiness.
-func (c *Service) SecurityOverview(ctx context.Context, projectDir string, labels map[string]string) (api.SecurityOverview, error) {
-	return buildSecurityOverview(ctx, c, projectDir, labels)
+// projectPaths lists every attached folder of the project; when omitted, only
+// projectDir is included.
+func (c *Service) SecurityOverview(ctx context.Context, projectDir string, labels map[string]string, projectPaths ...string) (api.SecurityOverview, error) {
+	return buildSecurityOverview(ctx, c, projectDir, labels, projectPaths)
 }
 
-func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, labels map[string]string) (api.SecurityOverview, error) {
+func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, labels map[string]string, projectPaths []string) (api.SecurityOverview, error) {
 	out := api.SecurityOverview{Enabled: securityOn(c), Scanners: []api.SecurityScannerState{}}
 	if !configured(c) {
 		return out, nil
@@ -24,6 +26,17 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 	canonical, err := scanbase.CanonicalPath(projectDir)
 	if err != nil {
 		return out, err
+	}
+	allowedPaths := []string{canonical}
+	for _, p := range projectPaths {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		cp, err := scanbase.CanonicalPath(p)
+		if err != nil {
+			return out, err
+		}
+		allowedPaths = append(allowedPaths, cp)
 	}
 	reconcileUnavailable(ctx, c)
 	series, err := c.series.ListSeriesForPath(ctx, canonical)
@@ -42,7 +55,7 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 	for _, scan := range open {
 		activeScanners[scan.ScannerID] = true
 	}
-	passes, err := c.fullPasses.FullPassesForPath(ctx, canonical)
+	passes, err := c.fullPasses.FullPassesForProjectFolder(ctx, canonical, allowedPaths)
 	if err != nil {
 		return out, err
 	}

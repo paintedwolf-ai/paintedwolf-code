@@ -78,7 +78,7 @@ func (s *Handler) projectSecurityOverview(r *http.Request, p *project.Project, r
 	if root == "" {
 		return out, nil
 	}
-	overview, err := s.Cadence.SecurityOverview(r.Context(), root, s.scannerLabels(r, p))
+	overview, err := s.Cadence.SecurityOverview(r.Context(), root, s.scannerLabels(r, p), project.RootPaths(p)...)
 	if err != nil {
 		return out, err
 	}

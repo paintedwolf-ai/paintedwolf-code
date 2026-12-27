@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
@@ -423,4 +424,83 @@ func TestScanPackPropagatesRootIDResolutionErrors(t *testing.T) {
 			t.Fatal("scan_query silently dropped PassIDsForScan error")
 		}
 	})
+}
+
+func TestTwoFolderScanQueryAndReceiptKeepGuidancePerFolder(t *testing.T) {
+	ctx := t.Context()
+	reg, _, store, dirA := registerNativeScanTools(t)
+	dirB, err := scanbase.CanonicalPath(t.TempDir())
+	testutil.FailErr(t, "canonical dirB", err)
+	tctx := scanToolContext("sess-1", dirA)
+
+	shared := findingstest.Finding("r.sql", api.FindingLevelHigh, "sql injection", "app.go", 12)
+	seedTwoFolderPass(t, store, "pass-guid", dirA, dirB, "scan-guid-a", "scan-guid-b", []api.SecurityFinding{shared}, []api.SecurityFinding{shared}, false)
+
+	// Attach distinct folder-specific guidance for the exact same rule, file, and line.
+	setGuidance := func(scanID, advice string) {
+		t.Helper()
+		testutil.FailErr(t, "SaveIngest "+scanID, store.Findings.SaveIngest(ctx, scanID, evidence.Record{
+			GateVerdict: string(evidence.GateVerdictPassed),
+			Artifacts: map[string]any{
+				"guidance": []api.ScanGuidanceSummary{{
+					Code: "G1", RuleID: "r.sql", Severity: api.ScanGuidanceSeverityError,
+					File: "app.go", Line: 12, Message: advice, Fix: advice,
+				}},
+			},
+		}))
+	}
+	setGuidance("scan-guid-a", "advice-for-folder-a")
+	setGuidance("scan-guid-b", "advice-for-folder-b")
+
+	// Page 1 (limit 1 -> folder A's finding) must return only folder A's advice.
+	page1Raw, err := reg.Run(ctx, "scan_query", map[string]any{
+		"scan_ids": []any{"scan-guid-a", "scan-guid-b"},
+		"limit":    1,
+	}, tctx)
+	testutil.FailErr(t, "scan_query page 1", err)
+	var page1 struct {
+		Findings   []scantoolapi.ScanPackFinding `json:"findings"`
+		Guidance   []api.ScanGuidanceSummary     `json:"guidance"`
+		NextCursor string                        `json:"next_cursor"`
+	}
+	testutil.FailErr(t, "unmarshal page 1", json.Unmarshal([]byte(page1Raw), &page1))
+	if len(page1.Findings) != 1 || page1.Findings[0].RootID != "root-a" {
+		t.Fatalf("page 1 findings = %+v, want 1 finding for root-a", page1.Findings)
+	}
+	if len(page1.Guidance) != 1 || page1.Guidance[0].Fix != "advice-for-folder-a" {
+		t.Fatalf("page 1 guidance = %+v, want only advice-for-folder-a", page1.Guidance)
+	}
+
+	// Page 2 (limit 1 -> folder B's finding) must return only folder B's advice.
+	page2Raw, err := reg.Run(ctx, "scan_query", map[string]any{
+		"scan_ids": []any{"scan-guid-a", "scan-guid-b"},
+		"limit":    1,
+		"cursor":   page1.NextCursor,
+	}, tctx)
+	testutil.FailErr(t, "scan_query page 2", err)
+	var page2 struct {
+		Findings []scantoolapi.ScanPackFinding `json:"findings"`
+		Guidance []api.ScanGuidanceSummary     `json:"guidance"`
+	}
+	testutil.FailErr(t, "unmarshal page 2", json.Unmarshal([]byte(page2Raw), &page2))
+	if len(page2.Findings) != 1 || page2.Findings[0].RootID != "root-b" {
+		t.Fatalf("page 2 findings = %+v, want 1 finding for root-b", page2.Findings)
+	}
+	if len(page2.Guidance) != 1 || page2.Guidance[0].Fix != "advice-for-folder-b" {
+		t.Fatalf("page 2 guidance = %+v, want only advice-for-folder-b", page2.Guidance)
+	}
+
+	// scan_summary with pass_id and view=full (FullPassReceipt) must keep both folders' guidance.
+	receiptRaw, err := reg.Run(ctx, "scan_summary", map[string]any{
+		"pass_id": "pass-guid",
+		"view":    "full",
+	}, tctx)
+	testutil.FailErr(t, "scan_summary full pass", err)
+	var receipt scantoolapi.ScanPackToolResult
+	testutil.FailErr(t, "unmarshal receipt", json.Unmarshal([]byte(receiptRaw), &receipt))
+	if len(receipt.GuidancePreview) != 2 ||
+		receipt.GuidancePreview[0].Fix != "advice-for-folder-a" ||
+		receipt.GuidancePreview[1].Fix != "advice-for-folder-b" {
+		t.Fatalf("FullPassReceipt guidance_preview = %+v, want both folder-a and folder-b advice", receipt.GuidancePreview)
+	}
 }

@@ -162,6 +162,43 @@ FROM security_assessments c
 WHERE c.id IN (SELECT latest.id FROM latest UNION SELECT complete.id FROM complete)
 ORDER BY c.created_at DESC, c.rowid DESC;
 
+-- ProjectFolderFullPasses returns recent full passes for folder_path belonging
+-- to a project with allowed_paths_json, newest first. Uses the same folder-subset
+-- rule before LIMIT as BoardAssessmentCandidates and searches via idx_security_full_passes_path.
+-- name: ProjectFolderFullPasses :many
+WITH input AS (
+ SELECT CAST(sqlc.arg(allowed_paths_json) AS TEXT) AS allowed_json
+), allowed AS (
+ SELECT CAST(entry.value AS TEXT) AS canonical_path
+ FROM input, json_each(input.allowed_json) AS entry
+ WHERE entry.type = 'text' AND CAST(entry.value AS TEXT) != ''
+)
+SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
+FROM security_full_passes AS p
+WHERE p.canonical_path IN (SELECT canonical_path FROM allowed)
+  AND (
+    (p.required_roots_json = '[]' AND p.canonical_path = sqlc.arg(folder_path))
+    OR (
+      json_valid(p.required_roots_json)
+      AND json_type(p.required_roots_json) = 'array'
+      AND EXISTS (
+        SELECT 1 FROM json_each(p.required_roots_json) AS rr
+        WHERE rr.type = 'object'
+          AND CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) = sqlc.arg(folder_path)
+      )
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(p.required_roots_json) AS rr
+    WHERE json_valid(p.required_roots_json)
+      AND json_type(p.required_roots_json) = 'array'
+      AND rr.type = 'object'
+      AND CAST(COALESCE(json_extract(rr.value, '$.canonical_path'), '') AS TEXT) != ''
+      AND CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) NOT IN (SELECT canonical_path FROM allowed)
+  )
+ORDER BY p.requested_at DESC, p.rowid DESC
+LIMIT sqlc.arg(max_passes);
+
 -- name: AssessmentWarnings :many
 SELECT fs.warnings_json
 FROM assessment_scan_bindings b

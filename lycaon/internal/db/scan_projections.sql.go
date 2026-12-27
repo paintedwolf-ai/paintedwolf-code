@@ -335,6 +335,82 @@ func (q *Queries) InsertFindingEntry(ctx context.Context, arg InsertFindingEntry
 	return err
 }
 
+const projectFolderFullPasses = `-- name: ProjectFolderFullPasses :many
+WITH input AS (
+ SELECT CAST(?3 AS TEXT) AS allowed_json
+), allowed AS (
+ SELECT CAST(entry.value AS TEXT) AS canonical_path
+ FROM input, json_each(input.allowed_json) AS entry
+ WHERE entry.type = 'text' AND CAST(entry.value AS TEXT) != ''
+)
+SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
+FROM security_full_passes AS p
+WHERE p.canonical_path IN (SELECT canonical_path FROM allowed)
+  AND (
+    (p.required_roots_json = '[]' AND p.canonical_path = ?1)
+    OR (
+      json_valid(p.required_roots_json)
+      AND json_type(p.required_roots_json) = 'array'
+      AND EXISTS (
+        SELECT 1 FROM json_each(p.required_roots_json) AS rr
+        WHERE rr.type = 'object'
+          AND CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) = ?1
+      )
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(p.required_roots_json) AS rr
+    WHERE json_valid(p.required_roots_json)
+      AND json_type(p.required_roots_json) = 'array'
+      AND rr.type = 'object'
+      AND CAST(COALESCE(json_extract(rr.value, '$.canonical_path'), '') AS TEXT) != ''
+      AND CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) NOT IN (SELECT canonical_path FROM allowed)
+  )
+ORDER BY p.requested_at DESC, p.rowid DESC
+LIMIT ?2
+`
+
+type ProjectFolderFullPassesParams struct {
+	FolderPath       string `json:"folder_path"`
+	MaxPasses        int64  `json:"max_passes"`
+	AllowedPathsJson string `json:"allowed_paths_json"`
+}
+
+// ProjectFolderFullPasses returns recent full passes for folder_path belonging
+// to a project with allowed_paths_json, newest first. Uses the same folder-subset
+// rule before LIMIT as BoardAssessmentCandidates and searches via idx_security_full_passes_path.
+func (q *Queries) ProjectFolderFullPasses(ctx context.Context, arg ProjectFolderFullPassesParams) ([]SecurityFullPasses, error) {
+	rows, err := q.db.QueryContext(ctx, projectFolderFullPasses, arg.FolderPath, arg.MaxPasses, arg.AllowedPathsJson)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SecurityFullPasses
+	for rows.Next() {
+		var i SecurityFullPasses
+		if err := rows.Scan(
+			&i.ID,
+			&i.CanonicalPath,
+			&i.ScannersJson,
+			&i.Trigger,
+			&i.RequestedAt,
+			&i.StartedAt,
+			&i.RequiredRootsJson,
+			&i.StartOrder,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const putAssessmentRollup = `-- name: PutAssessmentRollup :exec
 INSERT INTO assessment_finding_rollups(assessment_id, member_signature, rollup_json)
 VALUES (?1, ?2, ?3)
