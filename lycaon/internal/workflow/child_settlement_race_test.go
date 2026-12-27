@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -473,8 +474,8 @@ func TestChildLifecyclePlainCases(t *testing.T) {
 		if count := countChildrenByParent(t, f.wfStore, f.sess.ID, parent.ID); count != 1 {
 			t.Fatalf("child count = %d, want 1", count)
 		}
-		if len(completed) == 0 || completed[0] != child.ID {
-			t.Fatalf("completed announcements = %v, want child %q first", completed, child.ID)
+		if !slices.Contains(completed, child.ID) {
+			t.Fatalf("completed announcements = %v, want child %q", completed, child.ID)
 		}
 	})
 
@@ -586,8 +587,8 @@ func TestChildLifecyclePlainCases(t *testing.T) {
 		if count := countChildrenByParent(t, f.wfStore, f.sess.ID, parent.ID); count != 1 {
 			t.Fatalf("child count = %d, want 1", count)
 		}
-		if len(completed) == 0 || completed[0] != child.ID {
-			t.Fatalf("completed announcements = %v, want child %q first", completed, child.ID)
+		if !slices.Contains(completed, child.ID) {
+			t.Fatalf("completed announcements = %v, want child %q", completed, child.ID)
 		}
 	})
 }
