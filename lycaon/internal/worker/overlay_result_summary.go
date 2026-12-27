@@ -416,7 +416,7 @@ func shrinkPriority1ToFit(proj OverlayToolResult, applySpill func(OverlayToolRes
 	if unread := proj.SiblingsUnread; unread != nil {
 		for len(unread.Results) > 0 && !fits(proj) {
 			unread.Results = unread.Results[:len(unread.Results)-1]
-			unread.More++
+			unread.Omitted++
 		}
 	}
 	for len(proj.OverlapOverlayIDs) > 0 && !fits(proj) {
@@ -456,7 +456,7 @@ func capUnreadSiblings(in *api.WorkerSiblingsUnread) *api.WorkerSiblingsUnread {
 	}
 	unread := *in
 	results, omitted := capHandleList(in.Results)
-	unread.Results, unread.More = results, in.More+omitted
+	unread.Results, unread.Omitted = results, in.Omitted+omitted
 	return &unread
 }
 

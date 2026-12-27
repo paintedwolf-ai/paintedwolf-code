@@ -75,7 +75,7 @@ func TestMergeResultNamesOverlapsByHandle(t *testing.T) {
 	if !slices.Equal(out.OverlapOverlayIDs, []string{"result-1"}) {
 		t.Fatalf("overlaps = %v", out.OverlapOverlayIDs)
 	}
-	if gap := out.SiblingsUnread; gap == nil || gap.More != 2 || gap.ListUnread || len(gap.Results) != 0 || out.PromoteOrder != api.WorkerPromoteOrderSequential || out.PathStatus[0].PromoteOrder != out.PromoteOrder || len(out.PathStatus[0].BlockedBy) != 0 {
+	if gap := out.SiblingsUnread; gap == nil || gap.Omitted != 2 || gap.ListUnread || len(gap.Results) != 0 || out.PromoteOrder != api.WorkerPromoteOrderSequential || out.PathStatus[0].PromoteOrder != out.PromoteOrder || len(out.PathStatus[0].BlockedBy) != 0 {
 		t.Fatalf("missing names = %+v, path advice = %+v", gap, out.PathStatus)
 	}
 	if len(out.Rebased) != 1 || out.Rebased[0].OverlayID != "result-1" {
@@ -131,7 +131,7 @@ func TestPromotionAdviceSeparatesMissingEvidenceFromOverlaps(t *testing.T) {
 	}
 	f.merge.Sessions = unreadPendingList{f.svcs.Tasks}
 	out = preview()
-	if gap := out.SiblingsUnread; gap == nil || !gap.ListUnread || gap.More != 0 || len(gap.Results) != 0 || len(out.OverlapOverlayIDs) != 0 || out.PromoteOrder != api.WorkerPromoteOrderSequential {
+	if gap := out.SiblingsUnread; gap == nil || !gap.ListUnread || gap.Omitted != 0 || len(gap.Results) != 0 || len(out.OverlapOverlayIDs) != 0 || out.PromoteOrder != api.WorkerPromoteOrderSequential {
 		t.Fatalf("unknown pending list = %+v, overlaps %v, order %q", gap, out.OverlapOverlayIDs, out.PromoteOrder)
 	}
 	saved, err := f.merge.PromoteOverlay(ctx, f.parent, "chosen", api.PromoteOverlayInput{})
@@ -150,7 +150,7 @@ func TestPromotionAdviceSeparatesMissingEvidenceFromOverlaps(t *testing.T) {
 
 func TestUnreadSiblingHandlesStayBoundedAndCounted(t *testing.T) {
 	for _, size := range []int{32, MaxOverlayResultBytes} {
-		gap := &api.WorkerSiblingsUnread{More: 2}
+		gap := &api.WorkerSiblingsUnread{Omitted: 2}
 		for i := 0; i < MaxOverlayHandleList+3; i++ {
 			gap.Results = append(gap.Results, fmt.Sprintf("%d-%s", i, strings.Repeat("x", size)))
 		}
@@ -162,8 +162,8 @@ func TestUnreadSiblingHandlesStayBoundedAndCounted(t *testing.T) {
 		var wire api.WorkerMergeResult
 		testutil.FailErr(t, "decode summary", json.Unmarshal(raw, &wire))
 		read := wire.SiblingsUnread
-		if len(raw) > MaxOverlayResultBytes || read == nil || len(read.Results) > MaxOverlayHandleList || read.More+len(read.Results) != MaxOverlayHandleList+5 || gap.More != 2 || wire.PromoteOrder != api.WorkerPromoteOrderSequential {
-			t.Fatalf("bytes=%d, original omissions=%d, order=%q", len(raw), gap.More, wire.PromoteOrder)
+		if len(raw) > MaxOverlayResultBytes || read == nil || len(read.Results) > MaxOverlayHandleList || read.Omitted+len(read.Results) != MaxOverlayHandleList+5 || gap.Omitted != 2 || wire.PromoteOrder != api.WorkerPromoteOrderSequential {
+			t.Fatalf("bytes=%d, original omissions=%d, order=%q", len(raw), gap.Omitted, wire.PromoteOrder)
 		}
 	}
 }
@@ -279,7 +279,7 @@ func TestUnreadOrderingEvidenceClearsToolCacheAndPlan(t *testing.T) {
 			tool, err := ProjectOverlayToolResult(out)
 			testutil.FailErr(t, "project preview", err)
 			gap := tool.SiblingsUnread
-			if gap == nil || gap.ListUnread || (id == "broken" && gap.More != 1) || (id == "sibling" && (!slices.Equal(gap.Results, []string{"missing"}) || !slices.Equal(tool.OverlapOverlayIDs, []string{"a"}))) {
+			if gap == nil || gap.ListUnread || (id == "broken" && gap.Omitted != 1) || (id == "sibling" && (!slices.Equal(gap.Results, []string{"missing"}) || !slices.Equal(tool.OverlapOverlayIDs, []string{"a"}))) {
 				t.Fatalf("unread %+v, overlaps %v", gap, tool.OverlapOverlayIDs)
 			}
 			check := func(where string, order api.WorkerPromoteOrderKind, after, blocked []string) {

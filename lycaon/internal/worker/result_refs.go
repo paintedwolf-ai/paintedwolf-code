@@ -97,7 +97,7 @@ func (s *MergeService) resolveOverlaps(ctx context.Context, out *api.WorkerMerge
 	if len(out.UnreadSiblingJobIDs) > 0 && out.SiblingsUnread == nil {
 		unread := idset.UnionSorted(nil, out.UnreadSiblingJobIDs)
 		results := handles.named(unread)
-		out.SiblingsUnread = &api.WorkerSiblingsUnread{Results: results, More: len(unread) - len(results)}
+		out.SiblingsUnread = &api.WorkerSiblingsUnread{Results: results, Omitted: len(unread) - len(results)}
 	}
 	return handles
 }

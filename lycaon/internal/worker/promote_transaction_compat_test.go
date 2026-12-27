@@ -216,7 +216,7 @@ func TestReleasedResultPromotion(t *testing.T) {
 				checkUnread := func(out api.WorkerMergeResult) {
 					t.Helper()
 					gap := out.SiblingsUnread
-					if out.PromoteOrder != api.WorkerPromoteOrderSequential || gap == nil || gap.ListUnread || gap.More != 0 || !slices.Equal(gap.Results, wantUnread) || len(out.OverlapOverlayIDs) != 0 {
+					if out.PromoteOrder != api.WorkerPromoteOrderSequential || gap == nil || gap.ListUnread || gap.Omitted != 0 || !slices.Equal(gap.Results, wantUnread) || len(out.OverlapOverlayIDs) != 0 {
 						t.Fatalf("order %q, unread %+v, overlaps %v", out.PromoteOrder, gap, out.OverlapOverlayIDs)
 					}
 				}

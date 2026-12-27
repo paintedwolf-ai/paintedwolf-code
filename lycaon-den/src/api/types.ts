@@ -20646,7 +20646,7 @@ export interface components {
             /** @description Known result handles with incomplete information. */
             results?: string[];
             /** @description Number left unnamed, including results whose handles could not be read. */
-            more?: number;
+            omitted?: number;
             /** @description True when the pending list itself was unavailable. No count is given. */
             list_unread?: boolean;
         };
