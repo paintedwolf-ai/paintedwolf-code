@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -168,6 +169,7 @@ func TestReleasedResultPromotion(t *testing.T) {
 		services := NewSQLServices(store, 1)
 		branches := services.Queue.Branches
 		baselines := sourceledger.New(store, filepath.Join(state, "source-content"), sourceledger.Timing{}).Baselines
+		t.Cleanup(func() { testutil.FailErr(t, "close baseline store", baselines.Close()) })
 		branches.SetBaselineStore(baselines)
 		branches.SetWorkerWorkspaceManager(earlierFormatBranches{mgr})
 		svc := &MergeService{Queue: services.Tasks, Branches: branches, Store: services.Promotions, Workspace: mgr, DataDir: state}
@@ -187,12 +189,14 @@ func TestReleasedResultPromotion(t *testing.T) {
 				testutil.FailErr(t, "baseline identity", err)
 				name := filepath.Join(root, "answer.txt")
 				testutil.FailErr(t, "write worker result", os.WriteFile(name, []byte(job), 0o600))
+				var overlayPath string
 				var capture any
 				if job == "captured" {
 					roots := []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}}
 					overlay, err := baselines.CaptureOverlay(ctx, job, baseline, roots, root)
 					testutil.FailErr(t, "capture result", err)
-					capture, err = workspacebaseline.ID(overlay.Path)
+					overlayPath = overlay.Path
+					capture, err = workspacebaseline.ID(overlayPath)
 					testutil.FailErr(t, "capture identity", err)
 					testutil.FailErr(t, "later folder contents", os.WriteFile(name, []byte("other worker"), 0o600))
 				}
@@ -225,6 +229,7 @@ func TestReleasedResultPromotion(t *testing.T) {
 					}
 				}
 				if job == "captured" {
+					checkSavedCaptureRetention(t, store, baselines, project, baseline, overlayPath)
 					remaining, err := os.ReadFile(name)
 					testutil.FailErr(t, "read later work", err)
 					if string(remaining) != "other worker" {
@@ -268,4 +273,35 @@ func checkInterruptedComparison(t *testing.T, svc *MergeService, job, root, proj
 		t.Fatalf("lost pending work: %+v", task)
 	}
 	testutil.FailErr(t, "reconnect worker result", os.Rename(root+".held", root))
+}
+
+// A merged status alone cannot prove that every edit made it to the project.
+func checkSavedCaptureRetention(t *testing.T, store *db.Store, baselines *workspacebaseline.Store, project, baseline, overlay string) {
+	t.Helper()
+	ctx := t.Context()
+	orphan := testbaseline.Durable(t, "root", store, "captured", project)
+	old := time.Unix(1000000000, 0)
+	for _, path := range []string{baseline, overlay, orphan} {
+		id, err := workspacebaseline.ID(path)
+		testutil.FailErr(t, "manifest identity", err)
+		_, err = store.ExecContext(ctx, "UPDATE worker_baselines SET created_at = ? WHERE id = ?", old.UTC().Format(time.RFC3339), id)
+		testutil.FailErr(t, "age manifest", err)
+		testutil.FailErr(t, "age file", os.Chtimes(path, old, old))
+	}
+	testutil.FailErr(t, "discard only if unpublished", baselines.Discard(ctx, overlay))
+	testutil.FailErr(t, "prune old captures", baselines.Prune(ctx))
+	if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unreferenced capture survived: %v", err)
+	}
+	roots := []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}}
+	var files []string
+	err := workspacebaseline.EachOverlayChange(ctx, baseline, overlay, roots, func(change workspacebaseline.OverlayChange) error {
+		body, err := change.Body(change.Final.SHA256)
+		files = append(files, change.Rel+"="+string(body))
+		return err
+	})
+	testutil.FailErr(t, "read retained capture", err)
+	if len(files) != 1 || files[0] != "answer.txt=captured" {
+		t.Fatalf("saved capture = %v", files)
+	}
 }
