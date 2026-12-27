@@ -119,23 +119,28 @@ func TestFailedRestoreReturnsMoveToQuota(t *testing.T) {
 	}
 }
 
+func interruptRestore(t *testing.T, s *SourceMutationService, p *Project, op string, req SourceHistoryMutationRequest) {
+	t.Helper()
+	stop := errors.New("stop before relocation")
+	s.Effects.relocate = func(from, to fseffect.Location, expected string) error { panic(stop) }
+	func() {
+		defer func() {
+			if got := recover(); got != stop {
+				t.Fatalf("interruption = %v", got)
+			}
+		}()
+		_, _ = s.Undo(t.Context(), op, p, req)
+	}()
+	s.Effects.relocate = fseffect.RelocateGuarded
+}
+
 func TestInterruptedRestoreBeforeRelocation(t *testing.T) {
 	for _, memory := range []bool{false, true} {
 		t.Run(fmt.Sprint(memory), func(t *testing.T) {
 			s, p, reclaim := movedQuotaFixture(t, memory)
 			id, slot := moveQuotaFile(t, s, p, "item")
-			stop := errors.New("stop before relocation")
-			s.Effects.relocate = func(from, to fseffect.Location, expected string) error { panic(stop) }
 			req := SourceHistoryMutationRequest{ExpectedEntryID: id}
-			func() {
-				defer func() {
-					if got := recover(); got != stop {
-						t.Fatalf("interruption = %v", got)
-					}
-				}()
-				_, _ = s.Undo(t.Context(), "started", p, req)
-			}()
-			s.Effects.relocate = fseffect.RelocateGuarded
+			interruptRestore(t, s, p, "started", req)
 			if !recoveryMoveRecord(t, s, "started").Plan.EffectStarted {
 				t.Fatal("missing restore start")
 			}
@@ -152,8 +157,37 @@ func TestInterruptedRestoreBeforeRelocation(t *testing.T) {
 			if row := recoveryMoveRecord(t, s, "started"); row.Status != SourceMutationFailed {
 				t.Fatalf("interrupted attempt = %s", row.Status)
 			}
+			if memory {
+				delete(s.Journal.memory, "started")
+			} else {
+				runJournalRetention(t, s)
+			}
+			if _, found, err := s.Journal.load(t.Context(), "started"); err != nil || found {
+				t.Fatalf("ended restore not expired: found=%v err=%v", found, err)
+			}
 			undoHistoryHead(t, s, p, id)
 			testutil.FailErr(t, "clean up after retry", reclaim())
+			assertSourceHistoryFile(t, p.Roots[0].Path, "item", "item")
+		})
+	}
+}
+
+func TestRestoreReplayVerifiesBeforeRetry(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		t.Run(fmt.Sprint(memory), func(t *testing.T) {
+			s, p, _ := movedQuotaFixture(t, memory)
+			id, slot := moveQuotaFile(t, s, p, "item")
+			req := SourceHistoryMutationRequest{ExpectedEntryID: id}
+			interruptRestore(t, s, p, "replay", req)
+			if _, err := s.Undo(t.Context(), "replay", p, req); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("in-flight replay = %v", err)
+			}
+			assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
+			if status := recoveryMoveRecord(t, s, "replay").Status; status != SourceMutationFailed {
+				t.Fatalf("unapplied replay = %s", status)
+			}
+			_, err := s.Undo(t.Context(), "replay", p, req)
+			testutil.FailErr(t, "retry after failed replay", err)
 			assertSourceHistoryFile(t, p.Roots[0].Path, "item", "item")
 		})
 	}
