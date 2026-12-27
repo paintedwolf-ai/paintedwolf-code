@@ -157,11 +157,11 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 			Error:     strPtr(task.Error),
 		}
 		if task.Result != nil {
+			row.ReportEvaluated = boolInt64(task.Result.ReportEvaluated)
 			row.HintCode = strPtr(task.Result.HintCode)
 			row.Grounding = jsonPtr(task.Result.Grounding)
 			row.PolicyFeedback = jsonPtr(task.Result.PolicyFeedback)
 			if cr := task.Result.CompletionReport; cr != nil {
-				row.ReportEvaluated = 1
 				if cr.LegStatus != "" {
 					row.LegStatus = string(cr.LegStatus)
 				}
@@ -186,7 +186,8 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 				row.ReceiptCount = int64Ptr(int64(ch.ReceiptCount))
 			}
 		}
-		row.RowUntrusted = row.ReportEvaluated != 0 || row.Failure != nil || row.Error != nil
+		hasWorkerText := task.Result != nil && task.Result.CompletionReport != nil
+		row.RowUntrusted = hasWorkerText || row.Failure != nil || row.Error != nil
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TaskId < out[j].TaskId })
