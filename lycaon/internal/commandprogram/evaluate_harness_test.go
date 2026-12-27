@@ -193,16 +193,20 @@ func (d *fakeDispatch) run(ctx context.Context, req OperationRequest, argv, env 
 		return write(string(data))
 	case "head":
 		in := streams.Input
+		var toClose io.Closer
 		if len(req.Argv) > 1 {
 			if subst := req.Argv[len(req.Argv)-1].ProcessSubstitution(); subst != nil {
 				if reader, ok := subst.OpenReader(); ok {
 					in = reader
+					toClose = reader
 				}
 			}
 		}
 		line, _ := bufio.NewReader(in).ReadString('\n')
 		call.stdin = line
-		_ = in.Close()
+		if toClose != nil {
+			_ = toClose.Close()
+		}
 		return write(line)
 	case "grep":
 		pattern := ""

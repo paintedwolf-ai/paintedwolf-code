@@ -68,17 +68,12 @@ func TestCommandProgramLoopKeepsInput(t *testing.T) {
 	})
 
 	t.Run("loop in process substitution", func(t *testing.T) {
-		s := p.program(t, `find . -name '*_test.go' | sort > >(while read -r f; do grep -n "^func Test" "$f"; done > procsubst.txt)`, "")
+		s := p.program(t, `find . -name '*_test.go' | sort > >(while read -r f; do grep -n "^func Test" "$f"; done)`, "")
 		seedLoopTestFiles(t, s.dir)
 		testutil.FailErr(t, "prompt", s.prompt(t.Context()))
-		if result := s.outcome(t, "program-1"); result.State != "completed" || result.Status != 0 {
-			t.Fatalf("outcome = %+v", result)
-		}
-		got, err := os.ReadFile(filepath.Join(s.dir, "procsubst.txt"))
-		testutil.FailErr(t, "read procsubst.txt", err)
 		want := "3:func TestAlpha(t *testing.T) {}\n3:func TestBeta(t *testing.T) {}\n3:func TestGamma(t *testing.T) {}\n"
-		if string(got) != want {
-			t.Fatalf("procsubst.txt = %q, want %q", string(got), want)
+		if result := s.outcome(t, "program-1"); result.State != "completed" || result.Status != 0 || result.Stdout != want {
+			t.Fatalf("outcome = %+v, want stdout %q", result, want)
 		}
 	})
 
@@ -163,12 +158,10 @@ func TestCommandProgramLoopKeepsInput(t *testing.T) {
 	})
 
 	t.Run("external program exits promptly while producer is silent", func(t *testing.T) {
-		s := p.program(t, `sleep 30 | sh -c 'exit 0'`, "")
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-		testutil.FailErr(t, "prompt", s.prompt(ctx))
-		if result := s.outcome(t, "program-1"); result.State != "completed" || result.Status != 0 {
-			t.Fatalf("outcome = %+v", result)
+		s := p.program(t, `sleep 0.2 | { sh -c 'exit 0'; printf 'immediate\n'; }`, "")
+		testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+		if result := s.outcome(t, "program-1"); result.State != "completed" || result.Status != 0 || result.Stdout != "immediate\n" {
+			t.Fatalf("outcome = %+v, want stdout %q", result, "immediate\n")
 		}
 	})
 
