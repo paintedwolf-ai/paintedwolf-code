@@ -102,7 +102,7 @@ type OverlayPathEntry struct {
 
 // OverlaySource supplies root-resolved overlay paths from the overlay owner.
 type OverlaySource interface {
-	OverlayPaths(ctx context.Context, sessionID string) ([]OverlayPathEntry, error)
+	OverlayPaths(ctx context.Context, sessionID, overlayID, workerID string) ([]OverlayPathEntry, []recordrelations.Incomplete, error)
 }
 
 // OverlayDataUnavailableError reports that an authorized overlay's durable
