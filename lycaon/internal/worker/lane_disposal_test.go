@@ -515,7 +515,10 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 					wantSurveys = 1
 				}
 				f.settleForDelivery(t, task, tc.end)
-				f.checkUnchangedRound(t, host, task.ID, checked, surveys, wantSurveys)
+				f.checkUnchangedRound(t, host, task.ID, checked, wantSurveys)
+				if surveys != wantSurveys {
+					t.Fatalf("surveys after delivery = %d, want %d", surveys, wantSurveys)
+				}
 				return
 			case "none", "other job":
 				wantIDs = nil
@@ -592,7 +595,7 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 	}
 }
 
-func (f *layeredWorkerFixture) checkUnchangedRound(t *testing.T, host *session.Host, id string, checked bool, surveys, wantSurveys int) {
+func (f *layeredWorkerFixture) checkUnchangedRound(t *testing.T, host *session.Host, id string, checked bool, wantSurveys int) {
 	t.Helper()
 	ctx := t.Context()
 	got, ok := f.queue.reads.Get(id)
@@ -610,8 +613,8 @@ func (f *layeredWorkerFixture) checkUnchangedRound(t *testing.T, host *session.H
 		Job:    got, JobComplete: true, ChangeReport: report,
 	})
 	testutil.FailErr(t, "evaluate unchanged delivery", err)
-	if len(out) != 1 || out[0].Passed != checked || surveys != wantSurveys || len(report.SettledCheckIds) != wantSurveys {
-		t.Fatalf("checks: %+v, surveys=%d, report=%+v", out, surveys, report)
+	if len(out) != 1 || out[0].Passed != checked || len(report.SettledCheckIds) != wantSurveys {
+		t.Fatalf("checks: %+v, report=%+v", out, report)
 	}
 }
 
