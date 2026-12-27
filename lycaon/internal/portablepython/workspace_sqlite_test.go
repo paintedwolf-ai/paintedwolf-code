@@ -157,3 +157,50 @@ func TestWorkspaceSQLiteHelpRevocation(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspaceGuestRowIdentity(t *testing.T) {
+	resp := runWorkspaceGuest(t, t.TempDir(), `
+import sqlite3
+def identity(db):
+    db.row_factory = sqlite3.Row
+    cursor = db.cursor()
+    rows = [cursor.execute(sql).fetchone() for sql in (
+        "SELECT 7 AS x, NULL AS y",
+        "SELECT 7 AS x, NULL AS y",
+        "SELECT 7 AS X, NULL AS y",
+        "SELECT 7 AS y, NULL AS x",
+        "SELECT 8 AS x, NULL AS y",
+    )]
+    first = rows[0]
+    values = tuple(first)
+    index = {row: i for i, row in enumerate(rows)}
+    return (first.keys(), first["X"], first[::-1],
+            [first == row for row in rows], [first != row for row in rows],
+            [index[row] for row in rows], first == values, values == first,
+            [hash(row) for row in rows])
+
+with sqlite3.connect(":memory:") as plain, sqlite3.connect("$db/src.db") as managed:
+    want = identity(plain)
+    got = identity(managed)
+    assert got == want, (got, want)
+`)
+	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Rows != 5 {
+		t.Fatalf("exit=%d stop=%+v stderr=%q usage=%+v", resp.ExitCode, resp.Stop, resp.Stderr, resp.Workspace)
+	}
+}
+
+func TestWorkspaceGuestLargeBatches(t *testing.T) {
+	resp := runWorkspaceGuest(t, t.TempDir(), `
+import sqlite3
+with sqlite3.connect("$db/src.db") as db:
+    query = "VALUES (zeroblob(15000)), (zeroblob(120000))"
+    assert db.execute(query).fetchall() == [(bytes(15000),), (bytes(120000),)]
+    query = "WITH sizes(n) AS (VALUES (1),(2),(3),(4),(5),(6),(7),(8)) SELECT n, zeroblob(120000) FROM sizes"
+    cursor = db.execute(query)
+    assert cursor.fetchmany(7) == [(n, bytes(120000)) for n in range(1, 8)]
+    assert cursor.fetchall() == [(8, bytes(120000))]
+`)
+	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Rows != 10 {
+		t.Fatalf("exit=%d stop=%+v stderr=%q usage=%+v", resp.ExitCode, resp.Stop, resp.Stderr, resp.Workspace)
+	}
+}
