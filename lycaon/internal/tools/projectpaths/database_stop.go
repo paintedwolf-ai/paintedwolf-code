@@ -113,9 +113,8 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			data["database_query"] = true
 		}
 	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject,
-		shell.AttachRefused, shell.Missing, shell.Recovery, shell.Stale,
-		shell.ReviewRequired, shell.ReviewsFull, shell.ReviewDenied, shell.Admission,
-		shell.IncompleteSelection, shell.Execution, shell.Uncertain, shell.Unreadable,
+		shell.AttachRefused, shell.Recovery, shell.Stale, shell.Admission,
+		shell.Execution, shell.Uncertain, shell.Unreadable,
 		shell.Busy, shell.SourceChanged, shell.Interrupted, shell.BudgetExceeded,
 		shell.AlreadyPublished:
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
@@ -125,13 +124,12 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 
 // stoppedAt quotes the script back to its author. A place to continue from is
 // exact, so an uncertain commit has none, and damaged data cannot be continued.
-// A review authorizes the whole command again, not the rest of it.
 func stoppedAt(data map[string]any, statement *shell.StatementError, reason shell.ErrorKind) {
 	if at := statement.At; at.Line > 0 {
 		data["database_line"], data["database_text"] = int64(at.Line), codeSpan(at.Text)
 	}
 	resume := statement.Resume
-	if resume == nil || reason == shell.Uncertain || reason == shell.Recovery || reason == shell.ReviewRequired {
+	if resume == nil || reason == shell.Uncertain || reason == shell.Recovery {
 		return
 	}
 	data["database_resume_line"], data["database_resume_text"] = int64(resume.Line), codeSpan(resume.Text)

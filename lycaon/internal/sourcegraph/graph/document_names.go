@@ -51,50 +51,39 @@ func (d *document) labelPlace(i int, name string) place {
 	return d.unit.spelled(i, name, lead)
 }
 
-// usePlace finds a label's name in a reference, which may qualify it.
-func (d *document) usePlace(i int, name string) place {
-	raw, at := d.unit.raw(i), d.unit.whole(i)
-	switch {
-	case d.unit.file.Lang == "xml" && strings.HasPrefix(raw, name+":"):
-		at.end = at.start + len(name)
-		return at
-	case d.unit.file.Lang == "proto" && strings.HasSuffix(raw, "."+name):
-		at.start = at.end - len(name)
-		return at
+func (u *unit) declarationName(i int) int {
+	switch u.file.Lang {
+	case "ocaml":
+		if u.nodes[i].Kind == "value_definition" && u.first[i] > 0 {
+			return u.field(u.first[i], "pattern")
+		}
+
+	case "commonlisp", "scheme":
+		return u.first[i]
+	case "clojure":
+		return u.word(u.next[u.first[i]])
+	case "julia":
+		if u.nodes[i].Kind == "assignment" {
+			return u.first[u.first[i]]
+		}
+	case "elixir":
+		if args := u.next[u.first[i]]; args > 0 && u.first[args] > 0 {
+			return u.first[u.first[args]]
+		}
 	}
-	return d.unit.spelled(i, name, "--from=")
+	name := u.field(i, "name", "declarator", "function", "lhs", "pattern")
+	if name < 0 && has("kotlin powershell", u.file.Lang) {
+		name = u.first[i]
+	}
+	if name > 0 && u.nodes[name].Kind == "function_declarator" {
+		return u.field(name, "declarator")
+	}
+	if name < 0 && u.file.Lang == "cairo" {
+		return u.firstName(i)
+	}
+	return u.word(name)
 }
 
-func (q *selection) renameLabel(b binding, name string) bool {
-	if !has("control stage local anchor field namespace type", b.kind) {
-		return false
-	}
-	d := b.doc
-	if b.kind == "type" && d.unit.file.Lang != "proto" || b.kind == "field" && d.unit.file.Lang != "json" {
-		return false
-	}
-	for _, other := range q.defs {
-		if other.kind != b.kind || other.location() == b.location() {
-			continue
-		}
-		if other.doc != d && b.kind != "local" && b.kind != "type" {
-			continue
-		}
-		if strings.EqualFold(other.name, name) || strings.EqualFold(other.name, b.name) {
-			return false
-		}
-	}
-	if !q.edit(d, b.at, b.name, name, b.id()) {
-		return false
-	}
-	for id, target := range q.refs {
-		if target.id() != b.id() {
-			continue
-		}
-		use := q.nodes[id]
-		if !q.edit(use.doc, use.doc.usePlace(use.index, b.name), b.name, name, use.id()) {
-			return false
-		}
-	}
-	return true
+func (d descriptor) definesLabels() bool {
+	return d.scope == structural && has("anchor stage label_control local_traversal json_pointer namespace imported_message", d.construct)
 }

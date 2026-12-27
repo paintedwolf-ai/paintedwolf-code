@@ -22,12 +22,15 @@ type OpenSource func(ctx context.Context, key, rootID string) (relation.Source, 
 
 type broker struct {
 	frame   *Frame
-	paired  *handoffGuard
 	acquire OpenSource
 	dir     string
 	disk    bool
 	reach   *recordrelations.Reach
 	readers func(Entry) *recordrelations.Readers
+}
+
+func (b *broker) Guard(ctx context.Context, keys []string, publish func() error) error {
+	return b.frame.Guard(ctx, keys, publish)
 }
 
 // BindRecords returns the stored broker with reach and record readers on every
@@ -103,8 +106,8 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 	}
 	var lease *shell.Lease
 	var closed atomic.Bool
-	validate := func(ctx context.Context, key string) error {
-		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
+	validate := func(ctx context.Context) error {
+		return b.frame.Guard(ctx, []string{e.Key}, func() error {
 			if closed.Load() {
 				return errLeaseClosed
 			}
@@ -113,7 +116,7 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 	}
 	err = b.frame.Guard(ctx, []string{e.Key}, func() error {
 		ro := readonly || e.root.ReadOnly
-		candidate := &shell.Lease{RootID: e.Key, ReadOnly: ro || !b.disk, Validate: func(ctx context.Context) error { return validate(ctx, e.Key) }, Authorize: validate}
+		candidate := &shell.Lease{RootID: e.Key, ReadOnly: ro || !b.disk, Validate: validate}
 		unpin, err := b.frame.area.directory.pin(ctx, !candidate.ReadOnly)
 		if err != nil {
 			return err
@@ -158,8 +161,8 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 // read-only, so the connection can hold TEMP objects and nothing else.
 func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error) {
 	var closed atomic.Bool
-	validate := func(ctx context.Context, key string) error {
-		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
+	validate := func(ctx context.Context) error {
+		return b.frame.Guard(ctx, []string{e.Key}, func() error {
 			if closed.Load() {
 				return errLeaseClosed
 			}
@@ -173,7 +176,7 @@ func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error)
 			return err
 		}
 		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true, Reach: b.reach, RecordReaders: b.recordReaders(e),
-			Validate: func(ctx context.Context) error { return validate(ctx, e.Key) }, Authorize: validate,
+			Validate: validate,
 			Close: sync.OnceValue(func() error { closed.Store(true); unpin(); return nil })}
 		return nil
 	})

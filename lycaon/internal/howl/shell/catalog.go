@@ -119,9 +119,6 @@ func (s *session) dot(ctx context.Context, line string) error {
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
-	if err := s.advancePrefix("dot", line, nil); err != nil {
-		return err
-	}
 	if parseErr != nil {
 		return parseErr
 	}

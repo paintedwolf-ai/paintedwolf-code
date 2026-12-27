@@ -61,7 +61,6 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 		in.Stderr = io.Discard
 	}
 	defer func() {
-		result.DamagedRequests = s.store.damaged
 		result, err = finalizeRunResult(ctx, in.Stderr, result, err)
 	}()
 	defer func() {
@@ -70,9 +69,8 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	pending := s.store.deliverIntents(ctx)
 	if err := s.checkDelivery(ctx); err != nil {
-		return s.result, errors.Join(err, pending)
+		return s.result, err
 	}
 	if ctx.Err() != nil {
 		return s.result, ctx.Err()
@@ -164,7 +162,6 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	if err := s.askAhead(ctx, text, toks); err != nil {
 		return err
 	}
-	start := len(s.result.Evidence)
 	err := sqlconn.Meter(ctx, s.store.c, func(ctx context.Context) error {
 		d, err := s.classifyStatement(toks)
 		if err != nil {
@@ -185,7 +182,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return s.executePlan(ctx, p)
 	})
 	if err == nil {
-		return s.advancePrefix("sql", text, s.result.Evidence[start:])
+		return nil
 	}
 	if s.statements == 1 && len(s.opts.Statements) == 1 && strings.TrimSpace(text) == strings.TrimSpace(s.opts.Statements[0]) && Kind(err) == UnknownObject {
 		return s.lookupFailure(toks, err)
@@ -248,23 +245,12 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		if err := s.admitWrite(ctx, p, deps, own); err != nil {
 			return err
 		}
-		if p.Intent != "" && deps.incomplete() {
-			return fail(IncompleteSelection, "incomplete edit selection")
-		}
 		if err := s.executeReporting(ctx, p, deps); err != nil {
 			return err
 		}
-		if p.Persistent() && p.Intent == "" {
+		if p.Persistent() {
 			// The gaps a read reported while it ran belong to the commit too.
 			s.store.tx.mark(deps)
-			if !p.DDL {
-				s.store.tx.affected += s.connected.changes
-			}
-		}
-		if p.Intent != "" {
-			if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
-				return err
-			}
 		}
 		if p.Explain == 0 && len(p.Writes) != 0 {
 			if err := s.store.record(ctx, p, deps); err != nil {

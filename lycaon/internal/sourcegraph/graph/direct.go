@@ -1,6 +1,21 @@
 package graph
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
+
+func identifier(s string) bool {
+	if s == "" || len(s) > 256 {
+		return false
+	}
+	for i, r := range s {
+		if r != '_' && !unicode.IsLetter(r) && (i == 0 || !unicode.IsDigit(r)) {
+			return false
+		}
+	}
+	return true
+}
 
 // A restricted provider can prove a complete, closed set of direct calls
 // without claiming completeness for a program using its dynamic features.

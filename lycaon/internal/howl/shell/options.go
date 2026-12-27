@@ -40,7 +40,6 @@ func (f format) headerAlone() bool { return f.header() && f.headers != headersWi
 
 func Parse(args []string) (Options, error) {
 	opts := Options{format: format{mode: "list", sep: "|"}}
-	var unsupported error
 	for len(args) > 0 {
 		arg := args[0]
 		args = args[1:]
@@ -72,7 +71,7 @@ func Parse(args []string) (Options, error) {
 			args = args[1:]
 		default:
 			if err := opts.setMode(flag); err != nil {
-				unsupported = errors.New("unsupported managed sqlite3 option")
+				return opts, errors.New("unsupported managed sqlite3 option")
 			}
 		}
 	}
@@ -81,7 +80,7 @@ func Parse(args []string) (Options, error) {
 	}
 	opts.Operand = args[0]
 	opts.Statements = args[1:]
-	return opts, unsupported
+	return opts, nil
 }
 func (f *format) setMode(mode string) error {
 	switch mode {

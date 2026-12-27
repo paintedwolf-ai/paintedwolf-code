@@ -34,25 +34,3 @@ func (f *Frame) Metadata(ctx context.Context, dir string, entry Entry, budget re
 	}
 	return shell.Inspect(ctx, shell.Invocation{Args: []string{filepath.Join(dir, current.Name)}, Budget: budget, Broker: broker})
 }
-
-// ReviewOperand supplies no source capability. The operand exists solely
-// inside the broker and cannot be passed to the device filesystem.
-func (f *Frame) ReviewOperand(entry Entry, budget relation.Budget, write bool) (shell.Invocation, error) {
-	var empty shell.Invocation
-	if f == nil || f.area.directory == nil || budget == nil || write && entry.root.ReadOnly {
-		return empty, ErrUnavailable
-	}
-	if current, err := f.Lookup(entry.Name); err != nil {
-		return empty, err
-	} else if current != entry {
-		return empty, ErrStale
-	}
-	dir := filepath.Join(f.area.directory.dir, f.namespace)
-	b, err := f.StoredBroker(dir, write, func(context.Context, string, string) (relation.Source, io.Closer, error) {
-		return metadataSource{}, metadataSource{}, nil
-	})
-	if err != nil {
-		return empty, err
-	}
-	return shell.Invocation{Args: []string{filepath.Join(dir, entry.Name)}, Budget: budget, Broker: b}, nil
-}

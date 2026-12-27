@@ -49,7 +49,6 @@ const (
 	View
 	Index
 	Catalog
-	Intent
 	Record
 )
 
@@ -187,8 +186,6 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 			obj.Kind, obj.Records = Record, true
 		case typ == "table" && isRootRecord(obj.Name):
 			obj.Kind = Record
-		case obj.Name == "rename_requests" || obj.Name == "retarget_requests":
-			obj.Kind = Intent
 		case typ == "table":
 			obj.Kind = Graph
 		default:

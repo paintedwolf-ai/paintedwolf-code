@@ -1,18 +1,7 @@
 package shell
 
-import (
-	"context"
-	"encoding/json"
-	"errors"
-)
+import "encoding/json"
 
-// InputGenerations lists each consulted actor root. A negative generation
-// identifies a historical dependency absent from the live attachments.
-func (c Commit) InputGenerations() map[string]int64 {
-	var out map[string]int64
-	_ = json.Unmarshal([]byte(c.inputs), &out)
-	return out
-}
 func (s *workspaceStore) inputGenerations(deps proof) map[string]int64 {
 	v := map[string]int64{}
 	for _, id := range deps.roots(s.leases["main"].RootID) {
@@ -28,29 +17,4 @@ func (s *workspaceStore) inputGenerations(deps proof) map[string]int64 {
 func (s *workspaceStore) receiptInputs() (string, error) {
 	b, err := json.Marshal(s.inputGenerations(s.tx.deps))
 	return string(b), err
-}
-
-// Receipt checks an exact operation and reviewed request under current
-// authority without opening a writer or attempting any SQL from the caller.
-func Receipt(ctx context.Context, in Invocation) (out []Commit, err error) {
-	if len(in.Args) != 1 || in.OperationID == "" || in.Binding == "" {
-		return nil, fail(Admission, "missing receipt identity")
-	}
-	defer report(ctx, &err)
-	s, err := openWorkspace(ctx, in, in.Args[0], true)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if e := s.close(ctx); e != nil {
-			err = errors.Join(err, e)
-		}
-	}()
-	if err := s.checkDelivery(ctx); err != nil {
-		var replay *AlreadyCommittedError
-		if !errors.As(err, &replay) {
-			return nil, err
-		}
-	}
-	return s.result.Commits, nil
 }

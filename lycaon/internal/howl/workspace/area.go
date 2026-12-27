@@ -120,9 +120,6 @@ func (a *Area) Capture(ctx context.Context) (*Frame, error) {
 			}
 		}
 		frame = &Frame{area: a, epoch: inv.Generation, entries: list.entries, records: list.records, namespace: list.namespace}
-		if a.directory != nil {
-			a.directory.writes.refresh(frame)
-		}
 		return nil
 	})
 	if err != nil {
