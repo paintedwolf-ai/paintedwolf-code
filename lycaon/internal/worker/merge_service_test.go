@@ -181,8 +181,8 @@ func verifiedOverlayService(t *testing.T, workspaces *workerworkspace.Service) *
 		Queue: &mergeQueueStub{task: task}, Branches: &mergeQueueStub{task: task},
 		Reject: mergeRejectFmt(t),
 		Evidence: worker.SourceEvidenceContext{
-			Workspaces:  workspaces,
-			SourceRuns:  func(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) { return nil, nil },
+			Workspaces: workspaces,
+			SourceRuns: func(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) { return nil, nil },
 			JobMessages: func(_ context.Context, child, job string) ([]api.Message, error) {
 				if child != task.ChildSessionID || job != task.ID {
 					t.Fatalf("loaded proof from %s/%s", child, job)

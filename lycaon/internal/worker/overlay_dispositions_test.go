@@ -643,8 +643,8 @@ func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 		SourceRevision: origRev, SourceRootDigest: origDigest, SourceVerdict: api.SourceVerdictPassed,
 	}
 	f.merge.Evidence = SourceEvidenceContext{
-		Workspaces:  workspaces,
-		SourceRuns:  func(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) { return nil, nil },
+		Workspaces: workspaces,
+		SourceRuns: func(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) { return nil, nil },
 		JobMessages: func(context.Context, string, string) ([]api.Message, error) {
 			return []api.Message{{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Invocation: receipt}}}, nil
 		},

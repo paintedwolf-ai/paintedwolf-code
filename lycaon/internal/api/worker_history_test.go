@@ -178,6 +178,62 @@ func TestGetWorkerHistoryValidatesQueryAndScope(t *testing.T) {
 	}
 }
 
+func (e *workerHistoryTestEnv) enqueueHistoryJob(t *testing.T, jobID string, status wire.WorkerStatus, private wire.WorkerChangeReport) {
+	ctx := t.Context()
+	t.Helper()
+	var res *wire.WorkerResult
+	if status == wire.WorkerStatusComplete {
+		res = &wire.WorkerResult{
+			Status:           "complete",
+			ChangeReport:     &private,
+			CompletionReport: &wire.WorkerCompletionReport{LegStatus: "complete"},
+		}
+	}
+	_, err := e.queue.Enqueue(ctx, wire.WorkerTask{
+		ID:              jobID,
+		ProjectID:       e.projectID,
+		ParentSessionID: e.sessionID,
+		ChildSessionID:  e.childID,
+		AgentType:       "implementer",
+		Status:          status,
+		ExecutionTarget: wire.ExecutionTargetLocal,
+		Prompt:          "work " + jobID,
+		Brief:           "Fix retry backoff",
+		Result:          res,
+	})
+	testutil.FailErr(t, "enqueue "+jobID, err)
+}
+
+func (e *workerHistoryTestEnv) settleHistoryRound(t *testing.T, jobID, resultID, checkpointID string) {
+	ctx := t.Context()
+	t.Helper()
+	now := timelayout.Format(time.Now().UTC())
+	_, err := e.sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
+	testutil.FailErr(t, "insert result "+resultID, err)
+	_, err = db.New(e.sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+		SettledAt:    db.NullString(now),
+		CheckpointID: checkpointID,
+		JobID:        jobID,
+	})
+	testutil.FailErr(t, "settle "+jobID, err)
+}
+
+func (e *workerHistoryTestEnv) listedResult(t *testing.T, id string) *wire.WorkerResult {
+	t.Helper()
+	req := newAuthedRequest(http.MethodGet, "/v1/workers?project_id="+e.projectID+"&session_id="+e.sessionID, nil)
+	list := httptest.NewRecorder()
+	e.srv.ServeHTTP(list, req)
+	var jobs wire.WorkerListResponse
+	testutil.FailErr(t, "decode worker list", json.Unmarshal(list.Body.Bytes(), &jobs))
+	for _, job := range jobs.Workers {
+		if job.ID == id {
+			return job.Result
+		}
+	}
+	t.Fatalf("worker %s missing from response %d", id, list.Code)
+	return nil
+}
+
 func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) {
 	ctx := t.Context()
 	env := newWorkerHistoryTestEnv(t)
@@ -201,53 +257,15 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	private := public
 	private.SourceRevision, private.SourceRootDigest = "revision", "root"
 	private.SettledCheckIds = []string{"check"}
-	enqueueTask := func(jobID string, status wire.WorkerStatus) {
-		t.Helper()
-		var res *wire.WorkerResult
-		if status == wire.WorkerStatusComplete {
-			res = &wire.WorkerResult{
-				Status:           "complete",
-				ChangeReport:     &private,
-				CompletionReport: &wire.WorkerCompletionReport{LegStatus: "complete"},
-			}
-		}
-		_, err := env.queue.Enqueue(ctx, wire.WorkerTask{
-			ID:              jobID,
-			ProjectID:       env.projectID,
-			ParentSessionID: env.sessionID,
-			ChildSessionID:  env.childID,
-			AgentType:       "implementer",
-			Status:          status,
-			ExecutionTarget: wire.ExecutionTargetLocal,
-			Prompt:          "work " + jobID,
-			Brief:           "Fix retry backoff",
-			Result:          res,
-		})
-		testutil.FailErr(t, "enqueue "+jobID, err)
-	}
-
-	settleRound := func(jobID, resultID, checkpointID string) {
-		t.Helper()
-		now := timelayout.Format(time.Now().UTC())
-		_, err := env.sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
-		testutil.FailErr(t, "insert result "+resultID, err)
-		_, err = db.New(env.sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
-			SettledAt:    db.NullString(now),
-			CheckpointID: checkpointID,
-			JobID:        jobID,
-		})
-		testutil.FailErr(t, "settle "+jobID, err)
-	}
-
 	job1 := uuid.NewString()
 	res1 := uuid.NewString()
-	enqueueTask(job1, wire.WorkerStatusComplete)
+	env.enqueueHistoryJob(t, job1, wire.WorkerStatusComplete, private)
 	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-1"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID:           job1,
 		ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit round 1", err)
-	settleRound(job1, res1, "cp-1")
+	env.settleHistoryRound(t, job1, res1, "cp-1")
 	_, err = env.records.SetChange(ctx, coord, workerrecords.Op{ID: "shelve-1"}, res1, workerrecords.Change{
 		State:        workerrecords.ChangeShelved,
 		ShelveReason: "defer until API freeze",
@@ -256,7 +274,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 
 	job2 := uuid.NewString()
 	res2 := uuid.NewString()
-	enqueueTask(job2, wire.WorkerStatusComplete)
+	env.enqueueHistoryJob(t, job2, wire.WorkerStatusComplete, private)
 	started2, err := env.records.StartRound(ctx, coord, workerrecords.Op{ID: "start-2"}, created.WorkerID, workerrecords.RoundStart{
 		JobID:           job2,
 		ExecutionTarget: "local",
@@ -267,10 +285,10 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		Body: "Late note arriving as round 2 settled",
 	})
 	testutil.FailErr(t, "append late instruction", err)
-	settleRound(job2, res2, "")
+	env.settleHistoryRound(t, job2, res2, "")
 
 	job3 := uuid.NewString()
-	enqueueTask(job3, wire.WorkerStatusRunning)
+	env.enqueueHistoryJob(t, job3, wire.WorkerStatusRunning, private)
 	started3, err := env.records.StartRound(ctx, coord, workerrecords.Op{ID: "start-3"}, created.WorkerID, workerrecords.RoundStart{
 		JobID:           job3,
 		ExecutionTarget: "local",
@@ -297,21 +315,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 			t.Fatalf("public worker report = %+v, want %+v", *result.ChangeReport, public)
 		}
 	}
-	req := newAuthedRequest(http.MethodGet, "/v1/workers?project_id="+env.projectID+"&session_id="+env.sessionID, nil)
-	list := httptest.NewRecorder()
-	env.srv.ServeHTTP(list, req)
-	var jobs wire.WorkerListResponse
-	testutil.FailErr(t, "decode worker list", json.Unmarshal(list.Body.Bytes(), &jobs))
-	found := false
-	for _, job := range jobs.Workers {
-		if job.ID == job1 {
-			checkReport(job.Result)
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("worker %s missing from response %d", job1, list.Code)
-	}
+	checkReport(env.listedResult(t, job1))
 
 	for _, target := range []string{job1, created.WorkerID, env.childID} {
 		rec, page := env.getHistory(t, url.Values{

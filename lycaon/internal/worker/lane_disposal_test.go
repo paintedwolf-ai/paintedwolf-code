@@ -287,20 +287,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				}
 				if inspectFails || saveFails || fault == "missing" {
 					verify := func(result *api.WorkerResult) {
-						t.Helper()
-						if result == nil || result.ChangeReport == nil || !result.ChangeReport.WorkspaceDirty {
-							t.Fatalf("unpublished change report = %+v", result)
-						}
-						if inspectFails && (len(result.ChangeReport.ChangedPaths) != 0 || result.ChangeReport.Changed != nil) {
-							t.Fatalf("unverified round reported paths: %+v", result.ChangeReport)
-						}
-						if saveFails {
-							if !slices.Contains(result.ChangeReport.ChangedPaths, "main.go") || !strings.Contains(result.Summary, "worker_workspace_unavailable") {
-								t.Fatalf("unpublished file = %+v, summary = %q", result.ChangeReport, result.Summary)
-							}
-						} else if fault == "missing" && !strings.Contains(result.Summary, task.WorkspaceRoot) {
-							t.Fatalf("missing repository recovery folder = %q", result.Summary)
-						}
+						checkUnpublishedResult(t, result, fault, task.WorkspaceRoot, inspectFails, saveFails)
 					}
 					verify(got.Result)
 					if end == api.WorkerStatusCanceled {
@@ -428,6 +415,23 @@ func (f *layeredWorkerFixture) verifyRetainedAfterRestart(t *testing.T, got *api
 	}
 }
 
+func checkUnpublishedResult(t *testing.T, result *api.WorkerResult, fault, root string, inspectFails, saveFails bool) {
+	t.Helper()
+	if result == nil || result.ChangeReport == nil || !result.ChangeReport.WorkspaceDirty {
+		t.Fatalf("unpublished change report = %+v", result)
+	}
+	if inspectFails && (len(result.ChangeReport.ChangedPaths) != 0 || result.ChangeReport.Changed != nil) {
+		t.Fatalf("unverified round reported paths: %+v", result.ChangeReport)
+	}
+	if saveFails {
+		if !slices.Contains(result.ChangeReport.ChangedPaths, "main.go") || !strings.Contains(result.Summary, "worker_workspace_unavailable") {
+			t.Fatalf("unpublished file = %+v, summary = %q", result.ChangeReport, result.Summary)
+		}
+	} else if fault == "missing" && !strings.Contains(result.Summary, root) {
+		t.Fatalf("missing repository recovery folder = %q", result.Summary)
+	}
+}
+
 func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 	for _, tc := range []struct {
 		end    api.WorkerStatus
@@ -511,24 +515,7 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 					wantSurveys = 1
 				}
 				f.settleForDelivery(t, task, tc.end)
-				got, ok := f.queue.reads.Get(task.ID)
-				if !ok || got.Result == nil || got.Result.ChangeReport == nil {
-					t.Fatalf("missing settlement: %+v", got)
-				}
-				report := got.Result.ChangeReport
-				if report.WorkspaceDirty || report.Changed != nil || len(report.ChangedPaths) != 0 || len(report.DiffStat) != 0 {
-					t.Fatalf("unchanged result retained edits: %+v", report)
-				}
-				deps := plantest.Deps(workerrecords.New(f.db))
-				deps.Checks = host.Verification
-				out, err := plantest.New(t, deps).EvaluateCriteria(ctx, workerplan.DeliveryInput{
-					Worker: workerrecords.Worker{Criteria: []string{"test:pass:check"}},
-					Job:    got, JobComplete: true, ChangeReport: report,
-				})
-				testutil.FailErr(t, "evaluate unchanged delivery", err)
-				if len(out) != 1 || out[0].Passed != checked || surveys != wantSurveys || len(report.SettledCheckIds) != wantSurveys {
-					t.Fatalf("checks: %+v, surveys=%d, report=%+v", out, surveys, report)
-				}
+				f.checkUnchangedRound(t, host, task.ID, checked, surveys, wantSurveys)
 				return
 			case "none", "other job":
 				wantIDs = nil
@@ -563,35 +550,7 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			default:
 				invoke("first")
 			}
-			root := task.WorkspaceRoot
-			testutil.FailErr(t, "delete scoped file", os.Remove(filepath.Join(root, "main.go")))
-			testutil.FailErr(t, "rename file", os.Rename(filepath.Join(root, "gone.go"), filepath.Join(root, "after.go")))
-			testutil.FailErr(t, "make folder", os.Mkdir(filepath.Join(root, "empty"), 0o755))
-			testutil.FailErr(t, "add symlink", os.Symlink("after.go", filepath.Join(root, "link")))
-			verifyInspectedKinds(t, task, "")
-			meta := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerRecord.Name())
-			if tc.fault == "inspection" {
-				testutil.FailErr(t, "hide branch record", os.Rename(meta, meta+".offline"))
-			} else if tc.fault == "save" {
-				dir := f.recovery.CheckpointStore().RootDir()
-				testutil.FailErr(t, "disconnect checkpoint store", os.Rename(dir, dir+".offline"))
-				testutil.FailErr(t, "block checkpoint store", os.WriteFile(dir, nil, 0o600))
-			}
-			f.settleForDelivery(t, task, tc.end)
-			if tc.fault == "inspection" {
-				testutil.FailErr(t, "restore branch record", os.Rename(meta+".offline", meta))
-			}
-			got, ok := f.queue.reads.Get(task.ID)
-			if !ok || got.Result == nil || got.Result.ChangeReport == nil {
-				t.Fatalf("missing settlement: %+v", got)
-			}
-			if tc.fault == "" {
-				_, id, ok := workspace.BranchCheckpoint(root)
-				if !ok || id == "" {
-					t.Fatal("worker did not publish its changes")
-				}
-				verifyInspectedKinds(t, got, id)
-			}
+			got := f.settleEditedRound(t, task, tc.end, tc.fault)
 			report := got.Result.ChangeReport
 			revision, digest := "", ""
 			wantSurveys := 0
@@ -627,55 +586,120 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			} else {
 				checkObservedTotals(t, report.Changed)
 			}
-			testutil.FailErr(t, "later edit", os.WriteFile(filepath.Join(root, "later.go"), []byte("package later\n"), 0o600))
-			host.Verification.SetRevisionSource(func(context.Context, string) (string, string) {
-				t.Error("delivery requested the revision of a later round")
-				return "later", "other"
-			})
-			input, ok := host.Workers.Results.TaskByID(task.ID)
-			if !ok {
-				t.Fatal("missing delivery input")
-			}
-			if tc.end == api.WorkerStatusFailed {
-				err := host.Workers.Results.ProjectFailure(ctx, input, errors.New(got.Error))
-				testutil.FailErr(t, "project failed worker", err)
-			} else {
-				_, err := host.Workers.Results.ProjectResult(ctx, input, *got.Result)
-				testutil.FailErr(t, "project worker", err)
-			}
-			msgs, err := repos.Transcript.GetMessages(ctx, got.ParentSessionID)
-			testutil.FailErr(t, "read parent", err)
-			for _, msg := range msgs {
-				if msg.WorkerSummary == nil || msg.WorkerSummary.WorkerID != task.ID {
-					continue
-				}
-				env, parsed := workercompletion.ParseWorkerCompletionEnvelope(msg.WorkerSummary.Envelope)
-				if !parsed || env.Proof.WorkspaceDirty != report.WorkspaceDirty || !reflect.DeepEqual(env.Proof.Changed, report.Changed) {
-					t.Fatalf("parent proof %+v, committed %+v", env.Proof, report)
-				}
-				if tc.end == api.WorkerStatusComplete {
-					want := workercompletion.EvidenceStatusUnmet
-					switch tc.checks {
-					case "invocation", "ledger", "ledger without transcript", "retry after inexact":
-						want = workercompletion.EvidenceStatusSatisfied
-					}
-					// The assistant-report parser discards host-only obligations.
-					doc, ok := workercompletionxml.Unmarshal(msg.WorkerSummary.Envelope)
-					if !ok {
-						t.Fatal("invalid delivered envelope")
-					}
-					var delivered workercompletion.WorkerCompletionReport
-					testutil.FailErr(t, "decode delivered report", json.Unmarshal([]byte(doc.ReportJSON), &delivered))
-					obligations := delivered.EvidenceObligations
-					if len(obligations) != 1 || obligations[0].Status != want {
-						t.Fatalf("parent validation = %+v, want %s", obligations, want)
-					}
-				}
-				return
-			}
-			t.Fatal("no parent envelope")
+			testutil.FailErr(t, "later edit", os.WriteFile(filepath.Join(task.WorkspaceRoot, "later.go"), []byte("package later\n"), 0o600))
+			checkParentDelivery(t, host, repos, got, tc.end, tc.checks)
 		})
 	}
+}
+
+func (f *layeredWorkerFixture) checkUnchangedRound(t *testing.T, host *session.Host, id string, checked bool, surveys, wantSurveys int) {
+	t.Helper()
+	ctx := t.Context()
+	got, ok := f.queue.reads.Get(id)
+	if !ok || got.Result == nil || got.Result.ChangeReport == nil {
+		t.Fatalf("missing settlement: %+v", got)
+	}
+	report := got.Result.ChangeReport
+	if report.WorkspaceDirty || report.Changed != nil || len(report.ChangedPaths) != 0 || len(report.DiffStat) != 0 {
+		t.Fatalf("unchanged result retained edits: %+v", report)
+	}
+	deps := plantest.Deps(workerrecords.New(f.db))
+	deps.Checks = host.Verification
+	out, err := plantest.New(t, deps).EvaluateCriteria(ctx, workerplan.DeliveryInput{
+		Worker: workerrecords.Worker{Criteria: []string{"test:pass:check"}},
+		Job:    got, JobComplete: true, ChangeReport: report,
+	})
+	testutil.FailErr(t, "evaluate unchanged delivery", err)
+	if len(out) != 1 || out[0].Passed != checked || surveys != wantSurveys || len(report.SettledCheckIds) != wantSurveys {
+		t.Fatalf("checks: %+v, surveys=%d, report=%+v", out, surveys, report)
+	}
+}
+
+func (f *layeredWorkerFixture) settleEditedRound(t *testing.T, task *api.WorkerTask, end api.WorkerStatus, fault string) *api.WorkerTask {
+	t.Helper()
+	root := task.WorkspaceRoot
+	testutil.FailErr(t, "delete scoped file", os.Remove(filepath.Join(root, "main.go")))
+	testutil.FailErr(t, "rename file", os.Rename(filepath.Join(root, "gone.go"), filepath.Join(root, "after.go")))
+	testutil.FailErr(t, "make folder", os.Mkdir(filepath.Join(root, "empty"), 0o755))
+	testutil.FailErr(t, "add symlink", os.Symlink("after.go", filepath.Join(root, "link")))
+	verifyInspectedKinds(t, task, "")
+	meta := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerRecord.Name())
+	switch fault {
+	case "inspection":
+		testutil.FailErr(t, "hide branch record", os.Rename(meta, meta+".offline"))
+	case "save":
+		dir := f.recovery.CheckpointStore().RootDir()
+		testutil.FailErr(t, "disconnect checkpoint store", os.Rename(dir, dir+".offline"))
+		testutil.FailErr(t, "block checkpoint store", os.WriteFile(dir, nil, 0o600))
+	}
+	f.settleForDelivery(t, task, end)
+	if fault == "inspection" {
+		testutil.FailErr(t, "restore branch record", os.Rename(meta+".offline", meta))
+	}
+	got, ok := f.queue.reads.Get(task.ID)
+	if !ok || got.Result == nil || got.Result.ChangeReport == nil {
+		t.Fatalf("missing settlement: %+v", got)
+	}
+	if fault == "" {
+		_, id, ok := workspace.BranchCheckpoint(root)
+		if !ok || id == "" {
+			t.Fatal("worker did not publish its changes")
+		}
+		verifyInspectedKinds(t, got, id)
+	}
+	return got
+}
+
+func checkParentDelivery(t *testing.T, host *session.Host, repos *store.Repositories, got *api.WorkerTask, end api.WorkerStatus, checks string) {
+	t.Helper()
+	ctx := t.Context()
+	report := got.Result.ChangeReport
+	host.Verification.SetRevisionSource(func(context.Context, string) (string, string) {
+		t.Error("delivery requested the revision of a later round")
+		return "later", "other"
+	})
+	input, ok := host.Workers.Results.TaskByID(got.ID)
+	if !ok {
+		t.Fatal("missing delivery input")
+	}
+	if end == api.WorkerStatusFailed {
+		err := host.Workers.Results.ProjectFailure(ctx, input, errors.New(got.Error))
+		testutil.FailErr(t, "project failed worker", err)
+	} else {
+		_, err := host.Workers.Results.ProjectResult(ctx, input, *got.Result)
+		testutil.FailErr(t, "project worker", err)
+	}
+	msgs, err := repos.Transcript.GetMessages(ctx, got.ParentSessionID)
+	testutil.FailErr(t, "read parent", err)
+	for _, msg := range msgs {
+		if msg.WorkerSummary == nil || msg.WorkerSummary.WorkerID != got.ID {
+			continue
+		}
+		env, parsed := workercompletion.ParseWorkerCompletionEnvelope(msg.WorkerSummary.Envelope)
+		if !parsed || env.Proof.WorkspaceDirty != report.WorkspaceDirty || !reflect.DeepEqual(env.Proof.Changed, report.Changed) {
+			t.Fatalf("parent proof %+v, committed %+v", env.Proof, report)
+		}
+		if end == api.WorkerStatusComplete {
+			want := workercompletion.EvidenceStatusUnmet
+			switch checks {
+			case "invocation", "ledger", "ledger without transcript", "retry after inexact":
+				want = workercompletion.EvidenceStatusSatisfied
+			}
+			// The assistant-report parser discards host-only obligations.
+			doc, ok := workercompletionxml.Unmarshal(msg.WorkerSummary.Envelope)
+			if !ok {
+				t.Fatal("invalid delivered envelope")
+			}
+			var delivered workercompletion.WorkerCompletionReport
+			testutil.FailErr(t, "decode delivered report", json.Unmarshal([]byte(doc.ReportJSON), &delivered))
+			obligations := delivered.EvidenceObligations
+			if len(obligations) != 1 || obligations[0].Status != want {
+				t.Fatalf("parent validation = %+v, want %s", obligations, want)
+			}
+		}
+		return
+	}
+	t.Fatal("no parent envelope")
 }
 
 func (f *layeredWorkerFixture) claimForDelivery(t *testing.T, repos *store.Repositories) *api.WorkerTask {
