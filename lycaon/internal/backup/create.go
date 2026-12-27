@@ -354,7 +354,7 @@ func archiveLinkTarget(rel, path string) (string, error) {
 	if err != nil || !filepath.IsAbs(target) || filepath.Clean(target) != target {
 		return target, err
 	}
-	tree, _ := retainedTreeRoot(rel)
+	tree := retainedTreeRoot(rel)
 	if tree == "" {
 		return target, nil
 	}

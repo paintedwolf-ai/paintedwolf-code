@@ -156,18 +156,18 @@ func splitWorkerMetadataPath(rel string) (branch, record, rest string, ok bool) 
 	return branch, record, rest, true
 }
 
-// retainedTreeRoot returns the tree root and branch root that rel belongs to
-// when rel is beneath a worker's working tree or its comparison copy
-// (pristine). Other metadata directories are excluded.
-func retainedTreeRoot(rel string) (treeRoot, branchRoot string) {
+// retainedTreeRoot returns the tree root that rel belongs to when rel is
+// beneath a worker's working tree or its comparison copy (pristine). Other
+// metadata directories are excluded.
+func retainedTreeRoot(rel string) string {
 	if root := branchTreeRoot(rel); root != "" {
-		return root, root
+		return root
 	}
 	branch, record, rest, ok := splitWorkerMetadataPath(rel)
 	if !ok || record != enginepaths.WorkerPristine.Name() || rest == "" {
-		return "", ""
+		return ""
 	}
-	return branch + enginepaths.JobMetaDirSuffix + "/" + record, branch
+	return branch + enginepaths.JobMetaDirSuffix + "/" + record
 }
 
 // requiredCopyDirs returns the directories a copied worker branch must have on
