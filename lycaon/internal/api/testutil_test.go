@@ -155,9 +155,7 @@ func stopBackgroundOnCleanup(t *testing.T, srv *Server) {
 		http.DefaultClient.CloseIdleConnections()
 		srv.StopBackground(t.Context())
 		drainBackground(t, srv)
-		srv.ReleaseSourcesOnce(func() {
-			releaseProjectSources(t, srv)
-		})
+		releaseProjectSources(t, srv)
 	})
 }
 
@@ -186,6 +184,7 @@ func releaseProjectSources(t *testing.T, srv *Server) {
 			testutil.FailErr(t, "release catalog root "+path, sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path))
 		}
 	}
+	srv.Sources.Workspace.ProjectRegistry = nil
 }
 
 func drainBackground(t *testing.T, srv *Server) {

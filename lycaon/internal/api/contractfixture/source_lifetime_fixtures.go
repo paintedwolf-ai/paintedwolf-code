@@ -49,6 +49,7 @@ func ReleaseProjectSources(t *testing.T, srv *hostapi.Server) {
 			repochange.CloseRoot(path)
 		}
 	}
+	srv.Sources.Workspace.ProjectRegistry = nil
 }
 
 // StopBackgroundOnCleanup stops background work and releases project sources on
@@ -58,8 +59,6 @@ func StopBackgroundOnCleanup(t *testing.T, srv *hostapi.Server) {
 	t.Cleanup(func() {
 		srv.StopBackground(context.WithoutCancel(t.Context()))
 		DrainBackground(t, srv)
-		srv.ReleaseSourcesOnce(func() {
-			ReleaseProjectSources(t, srv)
-		})
+		ReleaseProjectSources(t, srv)
 	})
 }

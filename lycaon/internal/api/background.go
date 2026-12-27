@@ -33,17 +33,6 @@ func (s *Server) StopBackground(ctx context.Context) {
 	}
 }
 
-// ReleaseSourcesOnce runs fn at most once for this server's lifetime so
-// repeated teardown hooks skip releasing sources after registries close.
-func (s *Server) ReleaseSourcesOnce(fn func()) {
-	if s == nil || fn == nil {
-		return
-	}
-	if s.sourcesReleased.CompareAndSwap(false, true) {
-		fn()
-	}
-}
-
 // WaitForBackground drains every host background participant until a pass
 // admits no new work, or returns ctx's error.
 func (s *Server) WaitForBackground(ctx context.Context) error {
