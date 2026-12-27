@@ -149,7 +149,7 @@ func (p *programPublication) publishDocument(ctx context.Context, parent toolcon
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: p.run.recorder, Inputs: p.run.capture}
 	result, runErr := p.run.executor.InvokeNative(ctx, p.run.frame, p.run.surface, p.run.memory, p.run.progress, marker, effect, p.run.tc)
 	runErr = p.shared.note(bound, runErr)
-	settlement := toolcontract.ProgramChildSettlement{Result: result.Producer, OwnerInvoked: result.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: result.HostStopCode}
+	settlement := toolcontract.ProgramChildSettlement{Result: result.Producer, OwnerInvoked: result.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: result.HostStop.Code().String()}
 	if saved.Saved {
 		settlement.AcceptedRevision = fmt.Sprintf("document:%s@%d", publication.Document.ID, publication.Document.Revision)
 		settlement.PublishedRevision = "sha256:" + saved.Document.BaseSHA256

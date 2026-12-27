@@ -180,23 +180,36 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	}}
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	result, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
-	runErr = d.noteStatementStop(bound, result.Producer, tracker, runErr)
-	return result.Producer, joinSettle(runErr, d.settle(ctx, child, result.Producer, result.OwnerInvoked || marker.OwnerStartRecorded, result.HostStopCode))
+	runErr = d.noteStatementStop(bound, result, tracker, runErr)
+	return result.Producer, joinSettle(runErr, d.settle(ctx, child, result.Producer, result.OwnerInvoked || marker.OwnerStartRecorded, result.HostStop.Code().String()))
 }
 
-// Report a typed stop after admission or after InvokeNative screens the
-// producer error. Earlier work can stand even when the statement stops.
-func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation, result toolcontract.ProducerResult, stderr *trackingWriter, cause error) error {
-	reject := toolrejection.AsToolReject(cause)
-	if reject == nil || result.Status == 0 || result.StopCode.IsZero() || reject.Code != result.StopCode {
+// A host decision can follow a successful command or a different producer
+// failure. Only the selected cause supplies the statement's feedback.
+func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation, result toolexecution.NativeInvocationResult, stderr *trackingWriter, cause error) error {
+	stop, code := cause, result.Producer.StopCode
+	if result.HostStop != nil {
+		stop, code = result.HostStop, result.HostStop.Code()
+	} else if result.Producer.Status == 0 {
 		return cause
 	}
-	// An external process cannot report the host's decision. Its own
-	// stderr can include warnings before the host detects the stop.
-	if !stderr.wrote || toolcontract.IsExternalLaunchForm(bound.Command()) {
-		d.writeStatementRefusal(commandprogram.Streams{Error: stderr.w}, bound.Command(), cause)
+	reject := toolrejection.AsToolReject(stop)
+	if reject == nil || code.IsZero() || reject.Code != code {
+		return cause
 	}
-	return d.shared.note(bound, cause)
+	if host := result.HostStop; host != nil {
+		// Approval outcomes have their own catalog. Keep its explanation in
+		// both the shell diagnostic and the settled command feedback.
+		decision := reject.Clone()
+		decision.Data["reason"] = host.Body
+		writeShellRefusal(stderr.w, bound.Command(), "", code.String(), map[string]string{"cause": host.Body}, nil)
+		return restate(cause, d.shared.note(bound, decision))
+	}
+	// An external process cannot report a host check of its socket binding.
+	if !stderr.wrote || toolcontract.IsExternalLaunchForm(bound.Command()) {
+		d.writeStatementRefusal(commandprogram.Streams{Error: stderr.w}, bound.Command(), stop)
+	}
+	return d.shared.note(bound, stop)
 }
 
 // runProducer opens the evaluator's descriptor scope only after reached-owner
