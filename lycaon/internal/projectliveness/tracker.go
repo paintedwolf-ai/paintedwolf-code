@@ -50,7 +50,9 @@ type projectState struct {
 	asyncPending    bool
 	lastActive      time.Time
 	parkTimer       *time.Timer
-	transitionMu    sync.Mutex
+	// transitionLock is a 1-buffered channel used as a per-project mutex so
+	// waiting transitions are durably blocking under testing/synctest.
+	transitionLock chan struct{}
 }
 
 // Tracker manages project active and parked states.
@@ -193,8 +195,9 @@ func (t *Tracker) getOrCreateLocked(projectID string) *projectState {
 	p := t.projects[projectID]
 	if p == nil {
 		p = &projectState{
-			sessions: make(map[string]int),
-			turns:    make(map[string]int),
+			sessions:       make(map[string]int),
+			turns:          make(map[string]int),
+			transitionLock: make(chan struct{}, 1),
 		}
 		t.projects[projectID] = p
 	}
@@ -247,13 +250,13 @@ func (t *Tracker) ParkNow(ctx context.Context, projectID string) bool {
 
 // driveTransition serializes park and activate callbacks for one project so
 // transitions run one after the other and the latest desired state wins.
-// Lock order is strictly p.transitionMu -> t.mu.
+// Lock order is strictly p.transitionLock -> t.mu.
 func (t *Tracker) driveTransition(ctx context.Context, projectID string, p *projectState) {
 	if t.handler == nil {
 		return
 	}
-	p.transitionMu.Lock()
-	defer p.transitionMu.Unlock()
+	p.transitionLock <- struct{}{}
+	defer func() { <-p.transitionLock }()
 	for {
 		t.mu.Lock()
 		if t.closed || p.parked == p.deliveredParked {
