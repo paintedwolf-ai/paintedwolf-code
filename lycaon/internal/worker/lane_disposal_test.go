@@ -336,6 +336,28 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 	}
 }
 
+func TestCancellationWithoutSpaceForInspectionDiscardsEarlierPaths(t *testing.T) {
+	f := newLayeredWorkerFixture(t, nil)
+	recovery := openFixtureRecovery(t, f.branches)
+	f.manager.WithRecovery(recovery)
+	task := f.claim(t)
+	testutil.FailErr(t, "edit worker file", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package changed\n"), 0o644))
+	if !recovery.ReleaseSpaceReserve() {
+		t.Fatal("could not release the cancellation reserve")
+	}
+	result := api.WorkerResult{Status: "canceled", ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"earlier.go"}, ReceiptCount: 2}}
+	testutil.FailErr(t, "cancel without optional inspection", f.queue.Cancel(t.Context(), task.ID, &result))
+	got, ok := f.queue.reads.Get(task.ID)
+	if !ok || got.Status != api.WorkerStatusCanceled || got.Result == nil || got.MergeStatus == api.WorkerMergeStatusPending {
+		t.Fatalf("uninspected cancellation = %+v", got)
+	}
+	for _, report := range []*api.WorkerChangeReport{result.ChangeReport, got.Result.ChangeReport} {
+		if report == nil || !report.WorkspaceDirty || len(report.ChangedPaths) != 0 || report.Changed != nil || report.ReceiptCount != 2 {
+			t.Fatalf("uninspected changes = %+v", report)
+		}
+	}
+}
+
 func verifyPublishedChanges(t *testing.T, recovery *recovery.Coordinator, got *api.WorkerTask, stopped *api.WorkerResult) {
 	t.Helper()
 	verifySavedRound(t, got.Result)
