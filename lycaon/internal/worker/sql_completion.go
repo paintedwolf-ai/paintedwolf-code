@@ -159,16 +159,19 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	q := s.queries.WithTx(tx)
 	completedAt := timelayout.Format(time.Now().UTC())
 	var resultJSON sql.NullString
-	ownerExists, err := q.WorkerJobHasParentSession(ctx, claimed.ID)
+	hasParent, err := q.WorkerJobHasParentSession(ctx, claimed.ID)
 	if err != nil {
 		return false, err
 	}
-	if ownerExists != 0 {
-		partial, err := failedAttemptResult(ctx, q, claimed.ID)
+	partial := api.WorkerResult{Status: "failed"}
+	if hasParent != 0 {
+		partial, err = failedAttemptResult(ctx, q, claimed.ID)
 		if err != nil {
 			return false, err
 		}
-		resultJSON, err = db.MarshalJSON(partial)
+	}
+	if hasParent != 0 || kept.unsaved != nil {
+		resultJSON, err = db.MarshalJSON(kept.report(partial))
 		if err != nil {
 			return false, err
 		}
