@@ -176,7 +176,10 @@ func (s *MergeService) promotedSourceFacts(
 	if projectID == "" {
 		return promotionSourceFacts{documents: documents}, nil
 	}
-	ordered := orderAppliedByFirstWrite(ctx, s.SourceHistory, projectID, task.ID, applied)
+	ordered, err := orderAppliedByFirstWrite(ctx, s.SourceHistory, projectID, task.ID, applied)
+	if err != nil {
+		return promotionSourceFacts{}, err
+	}
 	txID := uuid.NewString()
 	facts := promotionSourceFacts{
 		records:   make([]sourceledger.RecordInput, 0, len(ordered)),
@@ -228,9 +231,15 @@ func (s *MergeService) promotedSourceFacts(
 		if s.SourceLedger != nil {
 			if resolver := s.SourceHistory; resolver != nil {
 				// The record points at merged bytes while retaining worker attribution.
-				record.FileID, record.DerivedFromVersionID, _ = resolver.JobVersionForPath(
+				version, found, err := resolver.JobVersionForPath(
 					ctx, projectID, task.ID, target.rootID, target.relPath,
 				)
+				if err != nil {
+					return promotionSourceFacts{}, fmt.Errorf("read worker version of %s: %w", target.relPath, err)
+				}
+				if found {
+					record.FileID, record.DerivedFromVersionID = version.FileID, version.VersionID
+				}
 			}
 			facts.records = append(facts.records, record)
 		}
@@ -281,9 +290,9 @@ func orderAppliedByFirstWrite(
 	ledger sourceledger.JobHistory,
 	projectID, jobID string,
 	applied []string,
-) []string {
+) ([]string, error) {
 	if len(applied) == 0 {
-		return nil
+		return nil, nil
 	}
 	pending := make([]string, 0, len(applied))
 	seen := make(map[string]struct{}, len(applied))
@@ -298,11 +307,14 @@ func orderAppliedByFirstWrite(
 		pending = append(pending, p)
 	}
 	if ledger == nil || strings.TrimSpace(projectID) == "" || strings.TrimSpace(jobID) == "" {
-		return pending
+		return pending, nil
 	}
 	firstWrite, err := ledger.JobPathFirstWriteOrder(ctx, projectID, jobID)
-	if err != nil || len(firstWrite) == 0 {
-		return pending
+	if err != nil {
+		return nil, fmt.Errorf("read worker write order: %w", err)
+	}
+	if len(firstWrite) == 0 {
+		return pending, nil
 	}
 	out := make([]string, 0, len(pending))
 	claimed := make(map[string]struct{}, len(pending))
@@ -322,7 +334,7 @@ func orderAppliedByFirstWrite(
 		}
 		out = append(out, p)
 	}
-	return out
+	return out, nil
 }
 
 // readForLedger hashes large files without retaining their content.
