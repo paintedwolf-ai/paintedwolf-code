@@ -22,10 +22,7 @@ var (
 	// ErrLocalHistoryOutsideFolder reports that .git is not a directory inside
 	// the folder (for example a linked worktree or submodule gitdir file).
 	ErrLocalHistoryOutsideFolder = errors.New("repository history lies outside the folder")
-	// ErrBlobTooLarge reports that one or more blobs in a tree walk exceeded
-	// the configured byte bound and were skipped while the walk completed.
-	ErrBlobTooLarge = errors.New("blob exceeds byte bound")
-	errLocalTree    = errors.New("local revision unavailable")
+	errLocalTree                 = errors.New("local revision unavailable")
 )
 
 // LocalTree reads one pinned tree from the repository's own object store.
