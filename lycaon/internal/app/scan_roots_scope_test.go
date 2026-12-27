@@ -374,14 +374,14 @@ func TestUnrestrictedProfileExcludesRecoveryPathConsistently(t *testing.T) {
 			}
 
 			totalsOut, totalsRes, err := recordtest.Query(ctx, readers, false,
-				"SELECT finding_count, scope_complete, withheld, is_subtotal FROM scan_totals('"+tc.scanID+"')")
+				"SELECT COALESCE(SUM(finding_count), 0), MIN(scope_complete), MAX(withheld), MAX(is_subtotal) FROM scan_totals('"+tc.scanID+"')")
 			testutil.FailErr(t, "scan_totals", err)
 			if totalsOut != tc.wantCount+"|0|1|1" || !hasWithheld(totalsRes.Coverage) {
 				t.Errorf("scan_totals = %q coverage=%+v, want %s|0|1|1 + withheld", totalsOut, totalsRes.Coverage, tc.wantCount)
 			}
 
 			passOut, passRes, err := recordtest.Query(ctx, readers, false,
-				"SELECT finding_count, scope_complete, withheld, is_subtotal FROM scan_totals_for_pass('"+tc.passID+"')")
+				"SELECT COALESCE(SUM(finding_count), 0), MIN(scope_complete), MAX(withheld), MAX(is_subtotal) FROM scan_totals_for_pass('"+tc.passID+"')")
 			testutil.FailErr(t, "scan_totals_for_pass", err)
 			if passOut != tc.wantCount+"|0|1|1" || !hasWithheld(passRes.Coverage) {
 				t.Errorf("scan_totals_for_pass = %q coverage=%+v, want %s|0|1|1 + withheld", passOut, passRes.Coverage, tc.wantCount)
