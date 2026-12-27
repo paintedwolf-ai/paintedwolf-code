@@ -74,21 +74,24 @@ func rootIDForPath(rootIDs map[string]string, canonicalPath string) string {
 	return path
 }
 
-func resolvePackRootIDs(ctx context.Context, passes *scanbase.FullPassStore, records []*api.CodeScan) map[string]string {
+func resolvePackRootIDs(ctx context.Context, passes *scanbase.FullPassStore, records []*api.CodeScan) (map[string]string, error) {
 	rootIDs := make(map[string]string, len(records))
 	if passes == nil {
-		return rootIDs
+		return rootIDs, nil
 	}
 	checkedPass := make(map[string]bool)
-	loadPass := func(passID string) {
+	loadPass := func(passID string) error {
 		passID = strings.TrimSpace(passID)
 		if passID == "" || checkedPass[passID] {
-			return
+			return nil
 		}
 		checkedPass[passID] = true
 		roots, ok, err := passes.RequiredRootsForPass(ctx, passID)
-		if err != nil || !ok {
-			return
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
 		}
 		for _, r := range roots {
 			if path := strings.TrimSpace(r.CanonicalPath); path != "" {
@@ -97,6 +100,7 @@ func resolvePackRootIDs(ctx context.Context, passes *scanbase.FullPassStore, rec
 				}
 			}
 		}
+		return nil
 	}
 	for _, rec := range records {
 		if rec == nil {
@@ -106,18 +110,24 @@ func resolvePackRootIDs(ctx context.Context, passes *scanbase.FullPassStore, rec
 			continue
 		}
 		if rec.AssessmentID != "" {
-			loadPass(rec.AssessmentID)
+			if err := loadPass(rec.AssessmentID); err != nil {
+				return nil, err
+			}
 		}
 		if _, exists := rootIDs[strings.TrimSpace(rec.CanonicalPath)]; exists {
 			continue
 		}
-		if ids, err := passes.PassIDsForScan(ctx, rec.ID); err == nil {
-			for _, id := range ids {
-				loadPass(id)
+		ids, err := passes.PassIDsForScan(ctx, rec.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if err := loadPass(id); err != nil {
+				return nil, err
 			}
 		}
 	}
-	return rootIDs
+	return rootIDs, nil
 }
 
 type folderMergedFindings struct {

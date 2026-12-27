@@ -335,7 +335,10 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 			records = append(records, rec)
 		}
 	}
-	rootIDs := resolvePackRootIDs(ctx, v.FullPasses, records)
+	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
+	if err != nil {
+		return ScanPackToolResult{}, err
+	}
 	var (
 		totalFindings int
 		anyFailed     bool
