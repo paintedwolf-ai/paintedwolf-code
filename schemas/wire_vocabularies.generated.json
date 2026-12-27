@@ -468,13 +468,6 @@
         "watch_not_person_owned",
         "watch_keep_unavailable",
         "watch_condition_invalid",
-        "database_access_changed",
-        "database_busy",
-        "database_limit_reached",
-        "database_damaged",
-        "database_commit_unconfirmed",
-        "database_source_refused",
-        "database_unreadable",
         "watch_capacity_reached"
       ],
       "groups": {
@@ -484,23 +477,6 @@
           "attachment_undecodable",
           "attachment_not_found",
           "attachment_unavailable"
-        ],
-        "database_commit_unsettled": [
-          "internal_error",
-          "database_commit_unconfirmed"
-        ],
-        "database_failure": [
-          "database_access_changed",
-          "database_busy",
-          "database_limit_reached",
-          "database_damaged",
-          "database_commit_unconfirmed",
-          "database_source_refused",
-          "database_unreadable"
-        ],
-        "database_receipt_refusal": [
-          "idempotency_conflict",
-          "invalid_request"
         ],
         "document_command_unsettled": [
           "internal_error",
@@ -742,8 +718,7 @@
         "credential_file",
         "key_material",
         "control_plane_read",
-        "control_plane_write",
-        "records"
+        "control_plane_write"
       ]
     },
     "ArtifactRetentionClass": {
@@ -1359,15 +1334,11 @@
         "unknown_object",
         "unknown_name",
         "attach_refused",
-        "missing",
         "recovery",
         "stale",
-        "review_required",
-        "reviews_full",
-        "review_denied",
         "admission",
-        "incomplete_selection",
         "execution",
+        "uncommitted_transaction",
         "uncertain",
         "unreadable",
         "busy",
@@ -1398,12 +1369,9 @@
           "unknown_object",
           "unknown_name",
           "attach_refused",
-          "missing",
           "stale",
-          "reviews_full",
-          "review_denied",
           "admission",
-          "incomplete_selection"
+          "uncommitted_transaction"
         ],
         "state_unverified": [
           "recovery",
@@ -1417,12 +1385,9 @@
           "syntax",
           "unknown_object",
           "attach_refused",
-          "review_required",
-          "reviews_full",
-          "review_denied",
           "admission",
-          "incomplete_selection",
           "execution",
+          "uncommitted_transaction",
           "busy",
           "source_changed",
           "interrupted",
@@ -1435,172 +1400,6 @@
           "source_changed",
           "interrupted",
           "budget_exceeded"
-        ]
-      }
-    },
-    "DatabaseFileResult": {
-      "values": [
-        "saved",
-        "not_saved",
-        "unknown"
-      ]
-    },
-    "DatabaseGapReason": {
-      "values": [
-        "recovery",
-        "limit",
-        "busy",
-        "writing",
-        "changed",
-        "unavailable"
-      ]
-    },
-    "DatabaseGapScope": {
-      "values": [
-        "database",
-        "plans"
-      ]
-    },
-    "DatabaseReviewAction": {
-      "values": [
-        "inspect",
-        "apply",
-        "cancel",
-        "reconcile",
-        "authorize",
-        "decline"
-      ],
-      "groups": {
-        "awaiting_approval": [
-          "authorize",
-          "decline"
-        ],
-        "pending": [
-          "cancel"
-        ],
-        "ready": [
-          "inspect",
-          "apply",
-          "cancel"
-        ],
-        "unsettled": [
-          "reconcile"
-        ]
-      }
-    },
-    "DatabaseReviewOperation": {
-      "values": [
-        "rename",
-        "retarget",
-        "sql"
-      ]
-    },
-    "DatabaseReviewReason": {
-      "values": [
-        "stale_snapshot",
-        "incomplete_inventory",
-        "incomplete_source",
-        "unsafe_rename",
-        "unsafe_retarget",
-        "result_too_large",
-        "binding_changed",
-        "incomplete_recheck",
-        "preview_too_large",
-        "reviews_full",
-        "cannot_validate_source",
-        "destination_scope",
-        "destination_read_only",
-        "destination_too_large",
-        "destination_unavailable",
-        "source_changed",
-        "no_publication",
-        "inspect_source_ledger"
-      ],
-      "groups": {
-        "undecided": [
-          "incomplete_inventory",
-          "incomplete_source",
-          "incomplete_recheck",
-          "destination_scope",
-          "destination_read_only",
-          "destination_too_large",
-          "destination_unavailable"
-        ]
-      }
-    },
-    "DatabaseReviewState": {
-      "values": [
-        "pending",
-        "ready",
-        "refused",
-        "canceled",
-        "applying",
-        "applied",
-        "partial",
-        "unconfirmed",
-        "failed",
-        "awaiting_approval",
-        "authorized",
-        "declined"
-      ],
-      "groups": {
-        "answered": [
-          "applied",
-          "partial",
-          "unconfirmed",
-          "failed"
-        ],
-        "replacing": [
-          "ready",
-          "applying",
-          "applied",
-          "partial",
-          "unconfirmed"
-        ]
-      }
-    },
-    "DatabaseWriteEffect": {
-      "values": [
-        "drop_table",
-        "drop_view",
-        "drop_index",
-        "drop_column",
-        "alter_table",
-        "create_table",
-        "create_view",
-        "create_index",
-        "insert_or_update",
-        "replace",
-        "delete_or_update",
-        "delete_all",
-        "delete_filtered",
-        "delete",
-        "update_or_replace",
-        "update_all",
-        "update_filtered",
-        "update",
-        "insert",
-        "schema_change"
-      ],
-      "groups": {
-        "destructive": [
-          "drop_table",
-          "drop_column",
-          "insert_or_update",
-          "replace",
-          "delete_or_update",
-          "delete_all",
-          "delete_filtered",
-          "delete",
-          "update_or_replace",
-          "update_all",
-          "update_filtered",
-          "update"
-        ],
-        "naming": [
-          "create_table",
-          "create_view",
-          "create_index"
         ]
       }
     },
@@ -2030,8 +1829,7 @@
         "extension_cache",
         "debug_logs",
         "scan_scratch",
-        "session_scratch",
-        "investigations"
+        "session_scratch"
       ]
     },
     "HomeStartDisposition": {
@@ -2392,8 +2190,7 @@
         "debug_logs",
         "scan_scratch",
         "worker_branches",
-        "session_scratch",
-        "investigations"
+        "session_scratch"
       ],
       "groups": {
         "rebuildable": [

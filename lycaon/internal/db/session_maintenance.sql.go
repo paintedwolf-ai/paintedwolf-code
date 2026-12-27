@@ -9,6 +9,49 @@ import (
 	"context"
 )
 
+const listChatWorkAreas = `-- name: ListChatWorkAreas :many
+SELECT s.id, s.scratch_name, s.root_session_id, CAST(COALESCE(a.mode, '') AS TEXT) AS effective_mode
+FROM sessions s
+JOIN session_mode_authority a ON a.session_id = s.id
+WHERE s.root_session_id = ?1
+ORDER BY s.id
+`
+
+type ListChatWorkAreasRow struct {
+	ID            string `json:"id"`
+	ScratchName   string `json:"scratch_name"`
+	RootSessionID string `json:"root_session_id"`
+	EffectiveMode string `json:"effective_mode"`
+}
+
+func (q *Queries) ListChatWorkAreas(ctx context.Context, rootID string) ([]ListChatWorkAreasRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatWorkAreas, rootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChatWorkAreasRow
+	for rows.Next() {
+		var i ListChatWorkAreasRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ScratchName,
+			&i.RootSessionID,
+			&i.EffectiveMode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listExistingSessionIDs = `-- name: ListExistingSessionIDs :many
 WITH requested AS (SELECT CAST(?1 AS TEXT) AS ids_json)
 SELECT sessions.id FROM sessions CROSS JOIN requested
@@ -28,6 +71,48 @@ func (q *Queries) ListExistingSessionIDs(ctx context.Context, idsJson string) ([
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionWorkAreas = `-- name: ListSessionWorkAreas :many
+SELECT s.id, s.scratch_name, s.root_session_id, CAST(COALESCE(a.mode, '') AS TEXT) AS effective_mode
+FROM sessions s
+JOIN session_mode_authority a ON a.session_id = s.id
+ORDER BY s.id
+`
+
+type ListSessionWorkAreasRow struct {
+	ID            string `json:"id"`
+	ScratchName   string `json:"scratch_name"`
+	RootSessionID string `json:"root_session_id"`
+	EffectiveMode string `json:"effective_mode"`
+}
+
+func (q *Queries) ListSessionWorkAreas(ctx context.Context) ([]ListSessionWorkAreasRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionWorkAreas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSessionWorkAreasRow
+	for rows.Next() {
+		var i ListSessionWorkAreasRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ScratchName,
+			&i.RootSessionID,
+			&i.EffectiveMode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

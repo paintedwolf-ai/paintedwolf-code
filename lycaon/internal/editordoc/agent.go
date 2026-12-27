@@ -27,8 +27,7 @@ type AgentEdit struct {
 	ToolCallID       string
 	ToolName         string
 	// Pin anchors the edit and checks for external changes.
-	Pin         *ExecutionPin `json:",omitempty"`
-	RetainDraft bool          `json:",omitempty"`
+	Pin *ExecutionPin `json:",omitempty"`
 }
 
 // An edit held against an externally changed file stays dirty and diverged.

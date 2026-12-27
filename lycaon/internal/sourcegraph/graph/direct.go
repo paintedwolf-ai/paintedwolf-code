@@ -1,6 +1,21 @@
 package graph
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
+
+func identifier(s string) bool {
+	if s == "" || len(s) > 256 {
+		return false
+	}
+	for i, r := range s {
+		if r != '_' && !unicode.IsLetter(r) && (i == 0 || !unicode.IsDigit(r)) {
+			return false
+		}
+	}
+	return true
+}
 
 // A restricted provider can prove a complete, closed set of direct calls
 // without claiming completeness for a program using its dynamic features.
@@ -105,53 +120,6 @@ func (u *unit) callName(i int) int {
 		j = u.first[i]
 	}
 	return u.word(j)
-}
-
-func (u *unit) functionBody(i int) int {
-	if u.file.Lang == "dart" && u.next[i] > 0 && u.nodes[u.next[i]].Kind == "function_body" {
-		return u.next[i]
-	}
-	switch u.file.Lang {
-	case "ocaml":
-		if u.nodes[i].Kind == "value_definition" && u.first[i] > 0 {
-			return u.field(u.first[i], "body")
-		}
-
-	case "julia", "commonlisp", "clojure", "scheme":
-		for j := u.first[i]; j > 0; j = u.next[j] {
-			if u.next[j] == 0 {
-				if u.file.Lang == "scheme" && u.nodes[j].Kind == "list" && u.raw(u.first[j]) == "lambda" {
-					for c := u.first[j]; c != 0; c = u.next[c] {
-						if u.next[c] == 0 {
-							return c
-						}
-					}
-				}
-				return j
-			}
-		}
-	case "elixir":
-		for c := i + 1; c < len(u.nodes) && u.nodes[c].Start < u.nodes[i].End; c++ {
-			if u.nodes[c].Kind == "pair" && strings.TrimSpace(u.raw(u.field(c, "key"))) == "do:" {
-				return u.field(c, "value")
-			}
-		}
-	}
-	if u.file.Lang == "r" {
-		i = u.field(i, "rhs")
-		if i < 0 {
-			return -1
-		}
-	}
-	if body := u.field(i, "body"); body > 0 {
-		return body
-	}
-	for j := u.first[i]; j > 0; j = u.next[j] {
-		if has("block script_block function_body body", u.nodes[j].Kind) {
-			return j
-		}
-	}
-	return -1
 }
 
 func (u *unit) directLeaf(i int) bool {

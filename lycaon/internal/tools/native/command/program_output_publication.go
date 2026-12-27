@@ -58,13 +58,14 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 	if err != nil {
 		return tools.CommandOutputWrite{}, err
 	}
+	child.bound = bound
 	if refusal == nil {
 		refusal = checkProgress(ctx)
 	}
 	if refusal != nil {
 		defer child.release()
 		refusal = p.shared.note(bound, refusal)
-		return tools.CommandOutputWrite{}, joinSettle(refusal, p.children.settle(ctx, child, ownerFailure(refusal), false, ""))
+		return tools.CommandOutputWrite{}, joinSettle(refusal, p.children.settle(ctx, child, commandprogram.CallOutcome{Producer: ownerFailure(refusal)}, false))
 	}
 	var once sync.Once
 	var published commandprogram.OutputPublished
@@ -78,7 +79,9 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 			} else {
 				result.Evidence = toolcontract.OperationEvidence{Owner: operation.Facts().Contract.Owner, Kind: toolcontract.OutputWithheld}
 			}
-			finalErr = p.children.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: result, HostStopCode: result.StopCode.String(), Conflict: revisionConflict(cause)})
+			settlement := commandprogram.CallOutcome{Producer: result, HostStop: result.StopCode}.Settlement(false)
+			settlement.Conflict = revisionConflict(cause)
+			finalErr = p.children.settleWith(ctx, child, settlement)
 			return
 		}
 		effect := toolexecution.NativeEffect{Operation: bound, Argv: &review, Inspection: p.run.capture,
@@ -112,7 +115,10 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 		marker := &invocation.ProgramAdmissionRecorder{Recorder: p.run.recorder, Inputs: p.run.capture}
 		result, err := p.run.executor.InvokeNative(ctx, p.run.frame, p.run.surface, p.run.memory, p.run.progress, marker, effect, p.run.tc)
 		err = p.shared.note(bound, err)
-		finalErr = errors.Join(err, p.children.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: result.Producer, OwnerInvoked: result.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: result.HostStopCode, AcceptedRevision: published.AcceptedRevision, PublishedRevision: published.PublishedRevision, Conflict: revisionConflict(err)}))
+		settlement := result.Outcome().Checked(err).Settlement(result.OwnerInvoked || marker.OwnerStartRecorded)
+		settlement.AcceptedRevision, settlement.PublishedRevision = published.AcceptedRevision, published.PublishedRevision
+		settlement.Conflict = revisionConflict(err)
+		finalErr = errors.Join(err, p.children.settleWith(ctx, child, settlement))
 	}
 	return tools.CommandOutputWrite{Publish: func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {
 		once.Do(func() { settle(ctx, apply, nil) })

@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -28,7 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type observedDatabaseGate struct {
@@ -117,37 +115,8 @@ func TestDatabaseReachAdmission(t *testing.T) {
 	}
 	expectBatch()
 	const drop = `sqlite3 "$db/root.db" 'DROP TABLE invoices'`
-	raw, err := f.Call(t, ctx, drop)
-	testutil.FailErr(t, "expected settled destructive review", err)
-	{
-		var out command.ProgramOutcome
-		testutil.FailErr(t, "denial", json.Unmarshal([]byte(raw), &out))
-		t.Logf("unapproved program=%s status=%d stop=%s committed=%d", out.ProgramID, out.Status, out.StopCode, out.CompletedEffects)
-		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.StopCode != policycode.CommandDatabaseStopped.String() {
-			t.Fatalf("drop before approval %+v", out)
-		}
-	}
-	expectBatch()
-	entry, err := frame.Lookup("root.db")
-	testutil.FailErr(t, "entry", err)
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	testutil.FailErr(t, "limits", err)
-	memory, err := toolcontract.NewProgramMemory(limits)
-	testutil.FailErr(t, "memory", err)
-	budget := projectpaths.DatabaseBudget{Memory: memory}
-	review, err := frame.ReviewOperand(entry, budget, false)
-	testutil.FailErr(t, "inspect", err)
-	metadata, err := shell.Inspect(ctx, review)
-	testutil.FailErr(t, "current", err)
-	queue, err := frame.PendingWrites(ctx, entry, metadata.Generation, budget)
-	testutil.FailErr(t, "pending", err)
-	if len(queue) != 1 || len(queue[0].Impacts) != 1 || queue[0].Impacts[0].Table != "invoices" || queue[0].Impacts[0].Effect != schema.EffectDropTable || queue[0].Impacts[0].Rows != 1 {
-		t.Fatalf("destructive write skipped review %+v", queue)
-	}
-	_, err = frame.DecideWrite(ctx, entry, metadata.Generation, queue[0].ID, queue[0].Digest, true, budget)
-	testutil.FailErr(t, "consent", err)
-	if approved := callComposedProgram(t, f, drop); approved.Status != 0 || approved.CompletedEffects != 1 {
-		t.Fatalf("retry %+v", approved)
+	if got := callComposedProgram(t, f, drop); got.Status != 0 || got.CompletedEffects != 1 || got.UncertainEffects != 0 {
+		t.Fatalf("drop: %+v", got)
 	}
 	expectBatch()
 	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT COUNT(*) FROM sqlite_schema WHERE name='invoices'"`); got.Status != 0 || got.Stdout != "0\n" {

@@ -34,7 +34,6 @@ type Plan struct {
 	ThroughView        map[Object]bool
 	Control, Savepoint string
 	DDL                bool
-	Intent             string
 	actions            map[Action]bool
 }
 
@@ -48,6 +47,40 @@ func (p *Plan) Persistent() bool {
 		}
 	}
 	return false
+}
+
+// NewObjectName returns only the object being named, never an existing
+// table also written by CREATE INDEX. SQLite reports the old name for ALTER.
+func (p *Plan) NewObjectName() string {
+	if !p.DDL {
+		return ""
+	}
+	create := []sqlite.AuthorizerActionCode{
+		sqlite.AuthCreateTable, sqlite.AuthCreateTempTable, sqlite.AuthCreateView, sqlite.AuthCreateTempView,
+		sqlite.AuthCreateIndex, sqlite.AuthCreateTempIndex,
+	}
+	for a := range p.actions {
+		if a.Code == sqlite.AuthAlterTable {
+			return p.RenamedTable()
+		}
+		if slices.Contains(create, a.Code) && p.Writes[Object{Fold(a.Database), Fold(a.X)}] {
+			return Fold(a.X)
+		}
+	}
+	return ""
+}
+
+func (p *Plan) RenamedTable() string {
+	t := p.Tokens
+	if len(t) > 0 && t[len(t)-1] == ";" {
+		t = t[:len(t)-1]
+	}
+	n := len(t)
+	if (n == 6 || n == 8 && t[3] == ".") && Fold(t[0]) == "alter" && Fold(t[1]) == "table" &&
+		Fold(t[n-3]) == "rename" && Fold(t[n-2]) == "to" {
+		return Identifier(t[n-1])
+	}
+	return ""
 }
 
 // Calls reports whether the statement calls the named function.
@@ -346,7 +379,6 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 		if explain != 0 {
 			p.Control = ""
 			p.Savepoint = ""
-			p.Intent = ""
 		}
 		return nil
 	})
@@ -422,7 +454,7 @@ func (a Policy) record(p *Plan, v Action) bool {
 		if x == "sqlite_sequence" {
 			return p.DDL
 		}
-		if a.Objects[x].Kind == schema.Intent || strings.HasPrefix(x, "howl_") || strings.HasPrefix(x, "sqlite_") || strings.HasPrefix(x, "pragma_") {
+		if strings.HasPrefix(x, "howl_") || strings.HasPrefix(x, "sqlite_") || strings.HasPrefix(x, "pragma_") {
 			return false
 		}
 		p.read(o, y)
@@ -443,14 +475,6 @@ func (a Policy) record(p *Plan, v Action) bool {
 	case sqlite.AuthInsert, sqlite.AuthDelete, sqlite.AuthUpdate:
 		if isSchema(x) || x == "sqlite_sequence" {
 			return p.DDL && (db == "temp" || db == "main")
-		}
-		if a.Objects[x].Kind == schema.Intent {
-			if db != "main" || a.ReadOnly || v.Code != sqlite.AuthInsert || v.Origin != "" || p.DDL {
-				return false
-			}
-			p.Intent = x
-			p.Writes[o] = true
-			return true
 		}
 	case sqlite.AuthCreateTable, sqlite.AuthCreateTempTable, sqlite.AuthDropTable, sqlite.AuthDropTempTable, sqlite.AuthCreateView, sqlite.AuthCreateTempView, sqlite.AuthDropView, sqlite.AuthDropTempView:
 		if x == "sqlite_sequence" && v.Code == sqlite.AuthCreateTable {

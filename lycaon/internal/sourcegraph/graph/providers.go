@@ -149,13 +149,13 @@ func enumerated(lang, rel string) (string, string, string) {
 	if rel == "nodes" {
 		return "syntax", "supported", ""
 	}
-	if d.labelEdits() && rel == "definitions" {
+	if d.definesLabels() && rel == "definitions" {
 		return d.construct, "supported", ""
 	}
 	if d.construct == "imported_message" && rel == "imports" {
 		return d.construct, "supported", ""
 	}
-	if d.labelEdits() && rel == "imports" {
+	if d.definesLabels() && rel == "imports" {
 		return d.construct, "inapplicable", "no imports"
 	}
 	if d.scope == structural && has("calls unresolved_calls call_candidates parameters arguments returns", rel) {

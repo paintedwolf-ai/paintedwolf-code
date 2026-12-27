@@ -207,10 +207,10 @@ func TestNativeDispatchBindingSubstitutionsHaveNoEffects(t *testing.T) {
 			}
 			if change == "authorized" {
 				testutil.FailErr(t, "dispatch authorized read", err)
-				if !prepared || !recorded || !opened || !result.OwnerInvoked || !result.OutputPublishable || output.String() != "admitted bytes" {
+				if !prepared || !recorded || !opened || !result.OwnerInvoked || !result.Outcome().OutputPublishable() || output.String() != "admitted bytes" {
 					t.Fatalf("positive effect door did not execute: prepared=%t recorded=%t opened=%t result=%+v output=%q", prepared, recorded, opened, result, output.String())
 				}
-			} else if err == nil || prepared || recorded || opened || result.OwnerInvoked || result.OutputPublishable || output.Len() != 0 {
+			} else if err == nil || prepared || recorded || opened || result.OwnerInvoked || result.Outcome().OutputPublishable() || output.Len() != 0 {
 				t.Fatalf("substituted binding reached effect: err=%v prepared=%t recorded=%t opened=%t result=%+v output=%q", err, prepared, recorded, opened, result, output.String())
 			}
 		})

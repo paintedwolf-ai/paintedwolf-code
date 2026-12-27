@@ -19,7 +19,7 @@ import (
 )
 
 // workspaceStore owns the SQLite connection, lease identities, generation
-// fences, and durable object provenance. Catalog and checkpoint operations
+// fences, and durable object provenance. Catalog operations
 // cannot reach the shell parser, cursor, output queue or command results.
 type workspaceStore struct {
 	tracing     *viewTrace
@@ -35,35 +35,26 @@ type workspaceStore struct {
 	generations map[string]int64
 	// tempGrowth holds temp pages beyond tempHeadroom, one tempStep each.
 	tempGrowth []func()
-	// appends holds the memory for the rows an open transaction added.
-	appends func()
-	// damaged counts the unreadable requests this run removed.
-	damaged int
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.
 type session struct {
-	store                 workspaceStore
-	prefix                string
-	progress              progress
-	connected             connected
-	pending               []pendingOutput
-	reader                *Cursor
-	params                Parameters
-	arguments             []any
-	opts                  Options
-	bindings              map[string]any
-	delivered, statements int
-	output                outputBytes
-	retired               map[string]bool
-	result                Result
-	module                *graphsql.Module
-	records               *recordsql.Module
-	copyState             *CopyState
-	// scripts holds the invocation's whole input, when it is known.
-	scripts []string
-	// askPlanned is the last statement whose approvals were requested.
-	askPlanned int
+	store      workspaceStore
+	progress   progress
+	connected  connected
+	pending    []pendingOutput
+	reader     *Cursor
+	params     Parameters
+	arguments  []any
+	opts       Options
+	bindings   map[string]any
+	statements int
+	output     outputUsage
+	retired    map[string]bool
+	result     Result
+	module     *graphsql.Module
+	records    *recordsql.Module
+	copyState  *CopyState
 	release    func()
 }
 
@@ -221,7 +212,7 @@ func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 }
 
 func validLease(ctx context.Context, l *Lease) error {
-	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || (l.Source == nil) != l.Records {
+	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || (l.Source == nil) != l.Records {
 		return fail(Admission, "invalid database lease")
 	}
 	if l.Records && (!l.New || !l.Memory || !l.ReadOnly) {
@@ -242,9 +233,6 @@ func (s *session) closeConnection(ctx context.Context) error {
 	}
 
 	s.store.releaseTemp(0)
-	if s.store.appends != nil {
-		s.store.appends()
-	}
 	if s.release != nil {
 		s.release()
 	}
@@ -258,9 +246,7 @@ func (s *workspaceStore) autocommit() bool {
 
 const privateSchema = `
 CREATE TABLE howl_owner(id INTEGER PRIMARY KEY CHECK(id=1),root TEXT NOT NULL,digest TEXT NOT NULL,generation INTEGER NOT NULL);
-CREATE TABLE howl_checkpoint(name TEXT COLLATE NOCASE PRIMARY KEY,generation INTEGER NOT NULL,digest TEXT NOT NULL,columns INTEGER NOT NULL,descriptor TEXT NOT NULL);
-CREATE TABLE howl_outbox(id TEXT NOT NULL PRIMARY KEY,payload TEXT NOT NULL);
-CREATE TABLE howl_commits(operation TEXT NOT NULL,ordinal INTEGER NOT NULL,generation INTEGER NOT NULL,partial INTEGER NOT NULL,binding TEXT NOT NULL,inputs TEXT NOT NULL,affected INTEGER NOT NULL,PRIMARY KEY(operation,ordinal));
+CREATE TABLE howl_commits(operation TEXT NOT NULL,ordinal INTEGER NOT NULL,generation INTEGER NOT NULL,partial INTEGER NOT NULL,inputs TEXT NOT NULL,PRIMARY KEY(operation,ordinal));
 CREATE TABLE howl_objects(name TEXT COLLATE NOCASE NOT NULL PRIMARY KEY,kind TEXT NOT NULL,generation INTEGER NOT NULL,evidence TEXT NOT NULL);`
 
 var sessionSetup = fmt.Sprintf(`PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
@@ -393,7 +379,7 @@ func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects
 		}
 	}
 	// #nosec G202 -- quote escapes the database alias. Owner and digest use placeholders.
-	_, err := s.c.ExecContext(ctx, "INSERT INTO "+quote(alias)+".howl_owner VALUES(1,?,?,0)", s.leases[alias].RootID, s.layoutDigest(alias))
+	_, err := s.c.ExecContext(ctx, "INSERT INTO "+quote(alias)+".howl_owner VALUES(1,?,?,0)", s.leases[alias].RootID, layoutDigest())
 	return err
 }
 
@@ -406,7 +392,7 @@ func (s *workspaceStore) identity(ctx context.Context, alias string) error {
 	if err != nil && Kind(err) != Execution {
 		return err
 	}
-	if err != nil || root != s.leases[alias].RootID || digest != s.layoutDigest(alias) || gen < 0 {
+	if err != nil || root != s.leases[alias].RootID || digest != layoutDigest() || gen < 0 {
 		return fail(Recovery, "incompatible or unowned database, recovery required")
 	}
 	if prior, ok := s.generations[alias]; ok && prior != gen {

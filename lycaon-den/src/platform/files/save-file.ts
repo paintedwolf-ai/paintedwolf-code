@@ -12,7 +12,7 @@ export type DownloadExportResult =
 
 /** Canceling the native save dialog returns null. */
 export async function saveBlobWithDialog(
-  blob: Blob | (() => Promise<Blob>),
+  blob: Blob,
   filename: string,
 ): Promise<string | null> {
   const picked = await nativePathDialog("Save export", {
@@ -23,16 +23,8 @@ export async function saveBlobWithDialog(
   if (picked.grant == null) {
     throw new Error("save panel returned no write grant");
   }
-  try {
-    const approved = typeof blob === "function" ? await blob() : blob;
-    const bytes = new Uint8Array(await approved.arrayBuffer());
-    await writeBytesToGrant(picked.grant, bytes);
-  } catch (error) {
-    // A rejected review may leave a newly minted grant unredeemed.
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("discard_save_grant", { grant: picked.grant }).catch(() => {});
-    throw error;
-  }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  await writeBytesToGrant(picked.grant, bytes);
   return picked.path;
 }
 
@@ -53,7 +45,7 @@ function downloadExportViaAnchor(blob: Blob, filename: string): void {
 
 /** Desktop exports use the native save dialog. */
 export async function downloadExport(
-  blob: Blob | (() => Promise<Blob>),
+  blob: Blob,
   filename: string,
 ): Promise<DownloadExportResult> {
   if (isTauriRuntime()) {
@@ -61,7 +53,7 @@ export async function downloadExport(
     if (path == null) return { kind: "cancelled" };
     return { kind: "saved", path };
   }
-  downloadExportViaAnchor(typeof blob === "function" ? await blob() : blob, filename);
+  downloadExportViaAnchor(blob, filename);
   // Browser download has no absolute path; surface the suggested filename.
   return { kind: "saved", path: filename };
 }

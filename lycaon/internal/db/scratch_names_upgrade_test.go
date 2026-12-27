@@ -19,6 +19,10 @@ import (
 
 type scratchQueries struct{ *Queries }
 
+func (scratchQueries) WorkAreas(context.Context, string) ([]scratch.WorkArea, error) {
+	return nil, errors.ErrUnsupported
+}
+
 func (q scratchQueries) NameFor(ctx context.Context, id string) (string, bool, error) {
 	name, err := q.SessionScratchName(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -32,35 +32,38 @@ func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram
 	if len(argv) == 0 {
 		return refusedResult(policycode.CommandOperandInvalid), fmt.Errorf("nested command requires a program")
 	}
-	streams.Output = d.syncWriter(streams.Output)
-	streams.Error = d.syncWriter(streams.Error)
+	// Shared destinations serialize writes. A write can block while another
+	// child needs dispatch state to record a refusal or finish.
 	request := nestedRequest(parent, argv, environment)
+	nested := func(call commandprogram.CallOutcome, err error) (toolcontract.ProducerResult, error) {
+		return call.Checked(err).Control(), err
+	}
 	if resolved, ok, err := commandprogram.ResolveCommand(argv); err == nil && ok && !resolved.ProgramSelector {
 		if bound, err := d.binder.Bind(resolved, argv); err == nil && bound.Help {
 			request.OperationID = resolved.Name
-			return d.Invoke(ctx, request, streams)
+			return nested(d.Invoke(ctx, request, streams))
 		}
 	}
 	spec, native := d.run.commands[argv[0].Value]
 	if !native || spec.ProgramSelector {
 		request.OperationID = toolcontract.ExternalLaunchForm()
-		return d.Launch(ctx, request, streams)
+		return nested(d.Launch(ctx, request, streams))
 	}
 	request.OperationID = spec.Name
 	if !leadingOptionCommand(spec.Name) {
 		if _, err := d.binder.Bind(spec, argv); err != nil {
 			if gap := unsupportedForm(spec, err); gap != nil && d.GapLaunchable(request) {
 				request.Gap = gap
-				return d.Launch(ctx, request, streams)
+				return nested(d.Launch(ctx, request, streams))
 			}
 			return d.refuseArgv(ctx, spec, request, err, streams)
 		}
 	}
-	return d.Invoke(ctx, request, streams)
+	return nested(d.Invoke(ctx, request, streams))
 }
 
-// nestedRequest derives a utility's child request. The child's effect mode
-// and gap come from its own argv, and it writes to the parent's already
+// nestedRequest leaves Nested for bindReachedDirectory in the child frame.
+// The effect mode and gap come from the child argv. The child writes to the
 // prepared streams. A variable keeps its lost reserved folder only while
 // the child inherits the parent's value unchanged.
 func nestedRequest(parent commandprogram.OperationRequest, argv commandprogram.Fields, environment map[string]string) commandprogram.OperationRequest {
@@ -79,29 +82,11 @@ func nestedRequest(parent commandprogram.OperationRequest, argv commandprogram.F
 	child := commandprogram.NextExecution(parent.Invocation, parent.Invocation.Identity.NodeID, parent.Invocation.Span)
 	child.Scope = parent.Invocation.Scope
 	return commandprogram.OperationRequest{Wait: parent.Wait, Invocation: child, OperationID: argv[0].Value, Statement: parent.Statement, Argv: argv,
-		Environment: entries, UnresolvedEnvironment: unresolved, EffectMode: "", Gap: nil, StreamPreparation: nil, Process: parent.Process}
+		Environment: entries, UnresolvedEnvironment: unresolved, EffectMode: "", Gap: nil, Nested: nil, StreamPreparation: nil, Process: parent.Process}
 }
 
 func leadingOptionCommand(name string) bool {
 	return name == "echo" || name == "printf" || name == "ps" || name == "jobs"
-}
-
-func (d *ProgramDispatcher) syncWriter(w io.Writer) io.Writer {
-	if w == nil {
-		return nil
-	}
-	return &lockedWriter{mu: &d.shared.mu, w: w}
-}
-
-type lockedWriter struct {
-	mu *sync.Mutex
-	w  io.Writer
-}
-
-func (l *lockedWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.Write(p)
 }
 
 var (
@@ -181,7 +166,7 @@ func (d *ProgramDispatcher) BeginExecution(ctx context.Context, invocation toolc
 				err = d.start(ctx, child)
 			}
 			if err != nil {
-				_ = d.settle(ctx, child, ownerFailure(err), false, "")
+				err = joinSettle(err, d.settle(ctx, child, commandprogram.CallOutcome{Producer: ownerFailure(err)}, false))
 				child.release()
 				return err
 			}
@@ -220,10 +205,11 @@ func (d *ProgramDispatcher) SettleExecution(ctx context.Context, invocation tool
 		// Descendants own their effects; a structural node only aggregates them.
 		result.EffectCertainty = toolcontract.EffectUnknown
 	}
-	return d.settleWith(ctx, entry.child, toolcontract.ProgramChildSettlement{
-		Result: result, OwnerInvoked: entry.ownerInvoked, JobHandle: record.JobHandle,
-		Conflict: revisionConflict(record.Diagnostic), ConsumerClosedExecutions: record.ConsumerClosedExecutions,
-	})
+	settlement := commandprogram.CallOutcome{Producer: result}.Checked(record.Diagnostic).Settlement(entry.ownerInvoked)
+	settlement.JobHandle = record.JobHandle
+	settlement.Conflict = revisionConflict(record.Diagnostic)
+	settlement.ConsumerClosedExecutions = record.ConsumerClosedExecutions
+	return d.settleWith(ctx, entry.child, settlement)
 }
 
 var compiledStructuralDefinitions sync.Map
@@ -264,35 +250,47 @@ func (d *ProgramDispatcher) structuralDefinition(construct string) (toolcontract
 // it owns: child effect classification and publication of its own writes.
 func newProgramDispatcher(run *programRun, builtins map[string]commandprogram.OperationDispatcher, natives map[string]NativeOperation, paths *projectpaths.ProgramPaths, owners ProgramOwners) *ProgramDispatcher {
 	binder := commandprogram.CatalogBinder{}
-	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: binder, paths: paths, shared: &dispatchShared{}, redirections: owners.Redirections, declareLaunch: owners.DeclareLaunch,
+	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: binder, paths: paths, shared: &dispatchShared{}, bindFileIO: owners.BindFileIO, declareLaunch: owners.DeclareLaunch,
 		effects: &childEffects{binder: binder, commands: run.commands, natives: natives, builtins: builtins}}
 	dispatcher.publication = &programPublication{run: run, children: dispatcher, shared: dispatcher.shared}
 	return dispatcher
 }
 
-var _ commandprogram.FrameRedirections = (*ProgramDispatcher)(nil)
-
-// Redirections binds redirect targets from this frame's current directory.
-func (d *ProgramDispatcher) Redirections() (commandprogram.InputRedirection, commandprogram.OutputPublication) {
-	if d.redirections == nil {
-		return nil, nil
+// Files supplies the evaluator's view of this directory frame. Wildcards
+// follow cd in the frame, while prepared redirects retain the reached path.
+func (d *ProgramDispatcher) Files() commandprogram.FrameFiles {
+	files := commandprogram.FrameFiles{
+		Globs: projectpaths.GlobFiles{Paths: d.paths, CheckRead: func(ctx context.Context, path string) error {
+			return d.run.checkFile(ctx, d.paths, "glob", path, false)
+		}},
+		Predicates: framePredicates{paths: d.paths, run: d.run},
 	}
-	forkPaths := d.paths.Fork()
-	in, out := d.redirections(forkPaths, d.publication.admission())
-	wrappedIn := d.publication.wrapInput(in, forkPaths)
-	wrappedOut := d.publication.wrapOutput(out, forkPaths)
-	if reader, only := d.recordsOnly(context.Background()); only {
-		return recordsScopedInput{inner: wrappedIn, paths: forkPaths, reader: reader}, recordsScopedOutput{reader: reader}
+	if d.bindFileIO != nil {
+		paths := d.paths.Fork()
+		bound := d.bindFileIO(paths, d.publication.admission())
+		files.Input = d.publication.wrapInput(bound.Input, paths)
+		files.Publication = d.publication.wrapOutput(bound.Publication, paths)
+		if bound.Sources != nil {
+			files.Sources = scopedSource{bound.Sources, paths, d.run}
+		}
 	}
-	return wrappedIn, wrappedOut
+	return files
 }
 
-// recordsOnly reports whether this frame's profile may only read records.
-func (d *ProgramDispatcher) recordsOnly(ctx context.Context) (reader string, only bool) {
-	if d == nil || d.run == nil || d.run.executor == nil {
+func (run *programRun) recordsOnly(ctx context.Context) (reader string, only bool) {
+	if run == nil || run.executor == nil {
 		return "", false
 	}
-	return d.run.executor.Metadata.ProfileCommandScope(ctx, d.run.tc.Identity.SessionID, d.run.tc.ProfileID())
+	return run.executor.Metadata.ProfileCommandScope(ctx, run.tc)
+}
+
+// File operations performed by the evaluator do not pass through native
+// command dispatch. Check the invocation and the live profile at each use.
+func (run *programRun) checkFile(ctx context.Context, paths *projectpaths.ProgramPaths, command, path string, write bool) error {
+	if reader, only := run.recordsOnly(ctx); only && (write || !isAdmittedSkillPath(ctx, paths, path)) {
+		return recordsScopeReject(command, reader)
+	}
+	return nil
 }
 
 func recordsScopeCommand(name string) bool {
@@ -371,34 +369,6 @@ func checkRecordsScopePrepared(
 		}
 	}
 	return nil
-}
-
-type recordsScopedInput struct {
-	inner  commandprogram.InputRedirection
-	paths  *projectpaths.ProgramPaths
-	reader string
-}
-
-func (r recordsScopedInput) OpenInput(ctx context.Context, dest commandprogram.InputDestination) (io.ReadCloser, error) {
-	if !isAdmittedSkillPath(ctx, r.paths, dest.Target.Value) {
-		return nil, recordsScopeReject("redirect", r.reader)
-	}
-	if r.inner == nil {
-		return nil, recordsScopeReject("redirect", r.reader)
-	}
-	return r.inner.OpenInput(ctx, dest)
-}
-
-type recordsScopedOutput struct {
-	reader string
-}
-
-func (r recordsScopedOutput) Open(context.Context, commandprogram.OutputDestination) (commandprogram.StagedOutput, error) {
-	return nil, recordsScopeReject("redirect", r.reader)
-}
-
-func (r recordsScopedOutput) CheckOutput(context.Context, commandprogram.OutputDestination) error {
-	return recordsScopeReject("redirect", r.reader)
 }
 
 // NativeBindings reports whether a program binds a name to a native owner.

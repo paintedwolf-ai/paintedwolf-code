@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -31,8 +32,9 @@ import (
 )
 
 type mutationTarget struct {
-	Abs      string
-	Location fseffect.Location
+	Abs       string
+	Location  fseffect.Location
+	noReplace bool
 }
 
 func resolvedMutationTarget(resolved projectpaths.Resolved) mutationTarget {
@@ -116,10 +118,10 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 			return checkAgentMutationPolicies(ctx, tctx, mutation)
 		},
 	}
-	_, err := publishReplacement(ctx, tctx, target.Abs, func() (fseffect.Result, error) {
+	result, err := publishReplacement(ctx, tctx, target.Abs, func() (fseffect.Result, error) {
 		return fseffect.Replace(request)
 	}, func() { delivery.Commit(ctx) })
-	return finishAgentMutation(ctx, tctx, mutation, journal, err)
+	return finishAgentMutation(ctx, tctx, mutation, journal, &result.Publication, err)
 }
 
 // newFileMode is a request's creation mode; zero leaves the ordinary mode.
@@ -200,7 +202,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 		mode = *req.Mode
 	}
 	replacement, result, err := fseffect.StageReplace(fseffect.ReplaceRequest{
-		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CopyBuffer: stage.copyBuffer,
+		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, NoReplace: req.KnownAbsent, CopyBuffer: stage.copyBuffer,
 		ReviewStaged: func(target fseffect.Target, staged fseffect.Result) error {
 			if req.BeforeCommit != nil {
 				if err := req.BeforeCommit(target, staged); err != nil {
@@ -300,11 +302,7 @@ func setAsideUnversionedFile(ctx context.Context, tctx tools.ToolContext, target
 	return nil
 }
 
-func removeAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory) error {
-	return removeAgentPathObserved(ctx, tctx, target, memory, nil)
-}
-
-func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory, onRemoved func(agentFileEvidence)) error {
+func removeAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, kind fseffect.RemovalKind, base string, memory *toolcontract.ProgramMemory, onRemoved func(agentFileEvidence)) error {
 	before, err := captureRemovedEntry(ctx, target.Location, memory, true)
 	if err != nil {
 		return err
@@ -315,6 +313,12 @@ func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target
 	}
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}
+	if !before.exists || mutation.removalKind() != kind || (base != "" && base != before.sha256) {
+		if kind == fseffect.RemoveFolder {
+			return syscall.ENOTDIR
+		}
+		return errMutationSnapshotMoved
+	}
 	if err := measureAgentRemoval(ctx, tctx, target, &mutation, target.Location.Rel); err != nil {
 		return err
 	}
@@ -335,6 +339,9 @@ func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target
 // discardAgentEntry uses the attached root's reviewed recovery plan;
 // outside attached roots it removes the entry through the scoped effect door.
 func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mutation agentMutation) error {
+	if (mutation.IsDir && mutation.RemovalIdentity == "") || (!mutation.IsDir && mutation.BeforeSHA256 == "") {
+		return errMutationSnapshotMoved
+	}
 	if removal, ok := recoverableRemoval(tctx, mutation); ok {
 		if err := checkAgentMutationPolicies(ctx, tctx, mutation); err != nil {
 			return err
@@ -367,16 +374,11 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 		return err
 	}
 	if mutation.Recursive {
-		identity, idErr := fspath.EntryIdentity(target.Abs)
-		if idErr != nil {
-			_ = finishAgentMutation(ctx, tctx, mutation, journal, idErr)
-			return idErr
-		}
 		return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
-			return entryOutcome(fseffect.RemoveTreeGuarded(target.Location, identity))
+			return entryOutcome(fseffect.RemoveTreeGuarded(target.Location, mutation.RemovalIdentity))
 		})
 	}
-	remove := fseffect.RemoveRequest{Location: target.Location}
+	remove := fseffect.RemoveRequest{Kind: mutation.removalKind(), Location: target.Location}
 	if mutation.IsLink {
 		remove.LinkSHA256 = mutation.BeforeSHA256
 	} else if mutation.BeforeSHA256 != "" {
@@ -429,7 +431,7 @@ func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 	return created, effectErr
 }
 
-func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, displacedBytes int64, memory *toolcontract.ProgramMemory, reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error)) error {
+func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) error {
 	identity, err := fspath.EntryIdentity(from.Abs)
 	if err != nil {
 		return err
@@ -448,9 +450,15 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	if before.release != nil {
 		defer before.release()
 	}
+	if to.noReplace && before.exists {
+		return fseffect.ErrDestinationExists
+	}
 	beforeSize := before.size
-	if before.isDir && displacedBytes > 0 {
-		beforeSize = displacedBytes
+	if (before.isDir && after.isDir) != (summary.identity != "") {
+		return errMutationSnapshotMoved
+	}
+	if before.isDir {
+		beforeSize = summary.bytes
 	}
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize,
@@ -463,14 +471,12 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	if before.exists && before.isDir == after.isDir {
 		// Preserve the replaced entry when native recovery is available.
 		displaced := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: to.Abs,
-			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, IsDir: before.isDir, Recursive: before.isDir}
-		if reviewDisplacedPolicy != nil {
-			reviewed, err := reviewDisplacedPolicy()
-			if err != nil {
-				return err
-			}
-			displaced.ReviewedFiles = reviewed
+			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, IsDir: before.isDir, IsLink: before.isLink, RemovalIdentity: summary.identity, Recursive: before.isDir}
+		reviewed, err := summary.review(ctx, tctx, memory)
+		if err != nil {
+			return err
 		}
+		displaced.ReviewedFiles = reviewed
 		if _, ok := recoverableRemoval(tctx, displaced); ok {
 			if err := measureAgentRemoval(ctx, tctx, to, &displaced, to.Location.Rel); err != nil {
 				return err
@@ -487,15 +493,11 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 		} else if !before.isDir {
 			replace = true
 		} else {
-			identity, idErr := fspath.EntryIdentity(to.Abs)
-			if idErr != nil {
-				return idErr
-			}
 			if err := checkAgentMutationPolicies(ctx, tctx, displaced); err != nil {
 				return err
 			}
 			if err := applyWorkerEffect(ctx, tctx, displaced, func() (writeOutcome, error) {
-				return entryOutcome(fseffect.RemoveTreeGuarded(to.Location, identity))
+				return entryOutcome(fseffect.RemoveTreeGuarded(to.Location, summary.identity))
 			}); err != nil {
 				return err
 			}
@@ -557,6 +559,8 @@ func recoverableRemoval(tctx tools.ToolContext, m agentMutation) (sourceeffect.R
 		Record:           in,
 		Change:           change,
 		RootPath:         root.Path,
+		ReviewedKind:     m.removalKind(),
+		ReviewedIdentity: m.RemovalIdentity,
 		ReviewedSHA256:   m.BeforeSHA256,
 		ReviewedFiles:    m.ReviewedFiles,
 		Recursive:        m.Recursive,
@@ -703,7 +707,7 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 		completions[i].Attempted = true
 		result, err := stream.publish(ctx, tc)
 		completions[i].Result = result
-		completions[i].Err = finishAgentMutation(ctx, tc, stream.mutation, stream.journal, err)
+		completions[i].Err = finishAgentMutation(ctx, tc, stream.mutation, stream.journal, &result.Publication, err)
 		if completions[i].Err != nil {
 			return completions, completions[i].Err
 		}
@@ -714,5 +718,5 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 // Commit publishes and settles one attributed stream.
 func (s *agentStreamStage) Commit(ctx context.Context, tc tools.ToolContext) (fseffect.Result, error) {
 	result, err := s.publish(ctx, tc)
-	return result, finishAgentMutation(ctx, tc, s.mutation, s.journal, err)
+	return result, finishAgentMutation(ctx, tc, s.mutation, s.journal, &result.Publication, err)
 }

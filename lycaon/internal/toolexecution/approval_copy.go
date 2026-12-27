@@ -26,7 +26,7 @@ type ApprovalOutcomeRenderer interface {
 	ApprovalOutcome(code string, ctx map[string]any) string
 }
 
-func (e *Approvals) approvalRefusal(code policycode.Code) error {
+func (e *Approvals) approvalRefusal(code policycode.Code) *guidance.Refusal {
 	class := api.FailureClassHostRejection
 	if code == policycode.ApprovalDenied {
 		class = api.FailureClassPolicyRejection

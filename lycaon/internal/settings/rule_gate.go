@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -367,15 +366,6 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 			}
 		}
 		return false
-	case ApprovalCategoryRecords:
-		if action.Resources.ApprovalCategory != string(ApprovalCategoryRecords) {
-			return false
-		}
-		kind, ok := recordrelations.ParseKind(strings.TrimSpace(action.Resources.ApprovalSubject))
-		if !ok {
-			return false
-		}
-		return EvaluateRecordsRules([]ApprovalRule{r}, kind) != ""
 	default:
 		return false
 	}

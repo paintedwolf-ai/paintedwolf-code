@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -161,6 +162,34 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		rendered = toolrejection.RenderReject(prepared.Rejection, nil)
 	}
 	return &ProgramRefusal{Code: reject.Code.String(), Feedback: rendered.Error(), Details: prepared.Rejection.Data}, release, nil
+}
+
+// No child receipt is available to bind native feedback. Screen the refusal
+// against the whole call and retain the settlement failure as its cause.
+func (e *programEvaluation) unrecordedRefusal(ctx context.Context, original *toolrejection.ToolReject, cause error) error {
+	run := e.run
+	reject := normalizeOrchestrateProgramReject(run.tc, original.Clone())
+	reject.BeforeEffect = false
+	reject.Data["command_refusal_unrecorded"] = true
+	run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{Code: reject.Code.String()}
+	delivery, err := run.executor.Rejections.RenderProgramRefusal(ctx, run.frame, run.memory, run.capture, run.tc, restate(cause, reject), nil, run.recorder)
+	if delivery != nil {
+		defer delivery.Close()
+	}
+	var rendered *guidance.Refusal
+	if err == nil {
+		rendered, _ = guidance.RefusalFromError(delivery.Feedback)
+	}
+	if rendered == nil {
+		// A failed screen must not expose the original diagnostic.
+		safe := &toolrejection.ToolReject{Code: reject.Code, Data: map[string]any{"command_refusal_unrecorded": true}}
+		rendered = guidance.NewRefusal(safe.Code, "").WithDetails(safe.Data, nil).WithCause(errors.Join(safe, cause, err))
+	}
+	notice := catalogShellReason(policycode.ToolOwnerFailed.String(), run.tool, map[string]any{"command_refusal_unrecorded": true})
+	if notice != "" {
+		rendered.Body += "\n" + notice
+	}
+	return rendered
 }
 
 // maxUnstartedText bounds the quoted first line of a statement.

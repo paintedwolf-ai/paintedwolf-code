@@ -31,7 +31,6 @@ func (b *guestCopyBroker) Open(_ context.Context, operand string, _ bool) (*shel
 		Records:       true,
 		RecordReaders: b.readers,
 		Validate:      func(context.Context) error { return nil },
-		Authorize:     func(context.Context, string) error { return nil },
 		Close:         func() error { return nil },
 	}, nil
 }

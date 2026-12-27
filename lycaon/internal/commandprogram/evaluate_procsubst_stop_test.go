@@ -24,16 +24,16 @@ func (d *procSubstTestDispatch) Fork(ctx context.Context) (Dispatch, func(), err
 	return &procSubstTestDispatch{Dispatch: forked, handlers: d.handlers}, release, nil
 }
 
-func (d *procSubstTestDispatch) Invoke(ctx context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+func (d *procSubstTestDispatch) Invoke(ctx context.Context, req OperationRequest, streams Streams) (CallOutcome, error) {
 	if res, err, ok := d.handle(ctx, req, streams); ok {
-		return res, err
+		return Produced(res, err)
 	}
 	return d.Dispatch.Invoke(ctx, req, streams)
 }
 
-func (d *procSubstTestDispatch) Launch(ctx context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+func (d *procSubstTestDispatch) Launch(ctx context.Context, req OperationRequest, streams Streams) (CallOutcome, error) {
 	if res, err, ok := d.handle(ctx, req, streams); ok {
-		return res, err
+		return Produced(res, err)
 	}
 	return d.Dispatch.Launch(ctx, req, streams)
 }

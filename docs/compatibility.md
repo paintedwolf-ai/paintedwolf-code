@@ -161,7 +161,7 @@ An unknown format, incompatible entry, or unknown `approval_posture` stops start
 
 ## Ephemeral data
 
-Search, declaration, web and source-observation indexes, model and pricing feeds, downloaded extension bodies, browser cache, scan scratch, rebuildable worker branch trees and unclaimed staging can be cleared and rebuilt. Debug logs can be cleared. Clearing [worker branches](coordination.md) preserves published copies. Recovery manifests are source history. Retained attachments, artifacts, tool-result spills and source history are not scratch. Session scratch and saved investigations are clearable but not caches: nothing rebuilds them, so clearing skips chats with work in flight. The local-data API defines the bucket inventory.
+Search, declaration, web and source-observation indexes, model and pricing feeds, downloaded extension bodies, browser cache, scan scratch, rebuildable worker branch trees and unclaimed staging can be cleared and rebuilt. Debug logs can be cleared. Clearing [worker branches](coordination.md) preserves published copies. Recovery manifests are source history. Retained attachments, artifacts, tool-result spills and source history are not scratch. Session scratch includes saved chat databases. Nothing rebuilds this data, and clearing it skips chats with work in flight. The local-data API defines the bucket inventory.
 
 Each cache still needs a lifecycle owner, a size and retention policy, a clear operation and an explainable unavailable state.
 

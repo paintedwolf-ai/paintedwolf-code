@@ -320,18 +320,22 @@ func (r *findRun) dispatch(argv commandprogram.Fields) (toolcontract.ProducerRes
 		return toolcontract.ProducerResult{}, err
 	}
 	streams := commandprogram.Streams{Input: commandprogram.NullInput(), Output: inv.out, Error: inv.stderr}
-	var result toolcontract.ProducerResult
+	var call commandprogram.CallOutcome
 	if native && !spec.ProgramSelector {
-		result, err = inv.dispatch.Invoke(inv.ctx, request, streams)
+		call, err = inv.dispatch.Invoke(inv.ctx, request, streams)
 	} else {
-		result, err = inv.dispatch.Launch(inv.ctx, request, streams)
+		call, err = inv.dispatch.Launch(inv.ctx, request, streams)
 	}
+	result := call.Checked(err).Control()
 	if invalid := result.Validate(); invalid != nil {
 		return result, errors.Join(err, invalid)
 	}
 	switch result.Terminal {
 	case toolcontract.ProducerCompleted, toolcontract.ProducerFailed:
-		return result, nil
+		if result.StopCode.IsZero() {
+			return result, nil
+		}
+		fallthrough
 	case toolcontract.ProducerRefused, toolcontract.ProducerInterrupted:
 		if err == nil {
 			err = &toolrejection.ToolReject{Code: result.StopCode, Data: map[string]any{"command": spec.Name}}

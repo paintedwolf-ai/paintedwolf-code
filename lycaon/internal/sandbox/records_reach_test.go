@@ -74,34 +74,18 @@ func TestWebResearchBundledProfileRecordsContract(t *testing.T) {
 		t.Fatalf("web_research.RootRelations = %v, want [scans]", found.RootRelations)
 	}
 
-	// Boundary.RecordsReach must deny sandbox (except endpoint_readiness via loopback_probe),
+	// Boundary.ProfileRecordsReach must deny sandbox (except endpoint_readiness via loopback_probe),
 	// deny command_results, allow scans on root DB, and deny definitions on root DB.
 	b := NewBoundary(Config{}, profiles)
-	reach, ok := b.RecordsReach(context.Background(), "s1", "web_research", nil, nil, recordrelations.Topology{IsWorker: true})
+	reach, ok := b.ProfileRecordsReach(context.Background(), "s1", "web_research", recordrelations.Topology{IsWorker: true})
 	if !ok {
-		t.Fatal("RecordsReach returned !ok for web_research")
+		t.Fatal("ProfileRecordsReach returned !ok for web_research")
 	}
 	if reach.AllowedKind(recordrelations.SandboxKind) {
 		t.Fatal("web_research must not allow sandbox kind")
 	}
 	if allowed, _ := reach.CanReadObject("endpoint_readiness", false); !allowed {
 		t.Fatal("web_research must allow endpoint_readiness via loopback_probe")
-	}
-	// The probe stands in for a kind the profile leaves out, never for one a
-	// rule denies or asks about.
-	for effect, rule := range map[string]struct{ denied, asked map[recordrelations.Kind]bool }{
-		"deny": {denied: map[recordrelations.Kind]bool{recordrelations.SandboxKind: true}},
-		"ask":  {asked: map[recordrelations.Kind]bool{recordrelations.SandboxKind: true}},
-	} {
-		ruled, ok := b.RecordsReach(context.Background(), "s1", "web_research", rule.denied, rule.asked, recordrelations.Topology{IsWorker: true})
-		if !ok {
-			t.Fatalf("%s: no reach", effect)
-		}
-		allowed, _ := ruled.CanReadObject("endpoint_readiness", false)
-		ask := ruled.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.SandboxKind}, []recordrelations.Name{recordrelations.EndpointReadiness})
-		if allowed != (effect == "ask") || (ask != nil) != (effect == "ask") {
-			t.Errorf("%s: allowed %t, approval %v", effect, allowed, ask)
-		}
 	}
 	if allowed, _ := reach.CanReadObject("processes", false); allowed {
 		t.Fatal("web_research must withhold processes")

@@ -210,7 +210,8 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 	s.users, s.eligible = 1, true
 	s.statementID = statement.ID
 	s.frame = *f
-	s.input, s.output = f.redirections()
+	files := f.state.dispatch.Files()
+	s.input, s.output = files.Input, files.Publication
 	release, err := f.e.ports.Memory.ReserveProgramState(ctx, 2048+int64(len(statement.Redirects))*512)
 	if err != nil {
 		return true, err
@@ -239,7 +240,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 		case "<<", "<<-", "<<<":
 			prevented, err := f.expanding(ctx, r.SyntaxLocation, func(scope *frame) error {
 				var err error
-				plan.body, err = f.e.expander.ExpandDocument(ctx, scope.scope(), r)
+				plan.body, err = scope.state.expander.ExpandDocument(ctx, scope.scope(), r)
 				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.body) {
 					if r.Operator == "<<<" && assignsStdinStatement(statement) {
 						return opaqueSecretError(r.Span, "", "read")
@@ -260,7 +261,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 		default:
 			prevented, err := f.expanding(ctx, r.SyntaxLocation, func(scope *frame) error {
 				var err error
-				plan.target, err = f.e.expander.ExpandScalarField(ctx, scope.scope(), r.Target)
+				plan.target, err = scope.state.expander.ExpandScalarField(ctx, scope.scope(), r.Target)
 				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.target.Value) {
 					err = &ExpansionError{
 						Code:        policycode.SecretReferenceOutsideSink,
@@ -439,7 +440,8 @@ func (s *descriptorScope) finish(ctx context.Context, publish bool) error {
 	}()
 	var first error
 	for _, out := range s.staged {
-		if err := out.finish(ctx, eligible && first == nil); err != nil && first == nil {
+		_, stopped := s.frame.state.latch.Stop()
+		if err := out.finish(ctx, eligible && first == nil && !stopped && s.frame.publish.eligible()); err != nil && first == nil {
 			first = err
 		}
 	}

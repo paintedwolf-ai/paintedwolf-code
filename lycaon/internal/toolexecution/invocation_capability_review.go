@@ -658,8 +658,7 @@ func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code
 			api.ApprovalTargetKindHostResource, api.ApprovalTargetKindPackage, api.ApprovalTargetKindDestination,
 			api.ApprovalTargetKindSecret, api.ApprovalTargetKindSecretRecipient,
 			api.ApprovalTargetKindProcessInventory, api.ApprovalTargetKindProcess,
-			api.ApprovalTargetKindControlPlaneRead, api.ApprovalTargetKindControlPlaneWrite,
-			api.ApprovalTargetKindRecords:
+			api.ApprovalTargetKindControlPlaneRead, api.ApprovalTargetKindControlPlaneWrite:
 		}
 	}
 	return policycode.SandboxApprovalUnavailable, ""

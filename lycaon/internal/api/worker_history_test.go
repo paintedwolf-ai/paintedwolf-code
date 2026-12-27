@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testtool"
@@ -35,9 +34,7 @@ type workerHistoryTestEnv struct {
 	projects *project.SQLRegistry
 	queue    *worker.SQLQueue
 	tasks    *worker.TaskReads
-	// investigations applies reviewed investigation transfers.
-	investigations workerresults.InvestigationAssignments
-	records        *workerrecords.Store
+	records  *workerrecords.Store
 	// databases holds every actor's private database files once bound.
 	databases string
 	projectID string
@@ -91,17 +88,16 @@ func newWorkerHistoryTestEnv(t *testing.T) *workerHistoryTestEnv {
 	})
 
 	return &workerHistoryTestEnv{
-		srv:            srv,
-		sqlDB:          sqlDB,
-		store:          st,
-		projects:       projReg,
-		queue:          queue,
-		tasks:          tasks,
-		investigations: services.Investigations,
-		records:        records,
-		projectID:      proj.ID,
-		sessionID:      sess.ID,
-		childID:        child.ID,
+		srv:       srv,
+		sqlDB:     sqlDB,
+		store:     st,
+		projects:  projReg,
+		queue:     queue,
+		tasks:     tasks,
+		records:   records,
+		projectID: proj.ID,
+		sessionID: sess.ID,
+		childID:   child.ID,
 	}
 }
 

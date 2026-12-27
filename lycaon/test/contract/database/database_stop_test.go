@@ -17,16 +17,12 @@ import (
 )
 
 func TestDatabaseStopRecordsNotAvailable(t *testing.T) {
-	err := &shell.StatementError{
-		Index: 2,
-		Err: &recordrelations.NotAvailableError{
-			Relation: recordrelations.Observations,
-			Kind:     recordrelations.SessionKind,
-			Scope:    "project",
-			Reader:   "coordinator",
-			Reason:   "scope_widening",
-		},
+	worker := recordrelations.Reach{Topology: recordrelations.Topology{IsWorker: true}}
+	denial := worker.CheckWidening(recordrelations.Observations, "project")
+	if denial == nil {
+		t.Fatal("worker gained project-wide observation access")
 	}
+	err := &shell.StatementError{Index: 2, Err: denial}
 	stop := projectpaths.DatabaseStop(shell.RecordsNotAvailable, err, shell.Result{})
 	if stop.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("stop.Code = %q, want COMMAND_RECORDS_NOT_AVAILABLE", stop.Code)

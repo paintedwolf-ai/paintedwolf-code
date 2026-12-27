@@ -159,11 +159,11 @@ def read_queue(script, client, session, operand, queue, unqueued):
                    f"queue={queue}\nunqueued={unqueued}", exact_row=True)
 
 
-def promoted_under_write(script, client, den, session, url, databases, root_id, moved, draft):
+def promoted_under_write(script, client, den, session, url, root_id, moved, draft):
     """Queue a promotion while a write turn is in flight, then crash after its registry commit.
 
     The queued promotion stops the in-flight write with a typed refusal, so the
-    database generation is unchanged and the row never lands.
+    saved queue must be unchanged after recovery.
 
     The drafts folder is made read-only first, so cleanup after the commit
     cannot finish. The state left on disk and in the registry is the state a
@@ -180,7 +180,6 @@ def promoted_under_write(script, client, den, session, url, databases, root_id, 
     drafts.chmod(0o500)
     try:
         write = """sqlite3 "$db/Draft.db" "INSERT INTO review_queue VALUES('Concurrent', 'check-concurrent'); SELECT 'written='||changes();" """
-        before, = client.request(databases)["entries"]
         script.command(client, session, write, None, before_call=promote, refusal="COMMAND_DATABASE_STOPPED")
         require(queued["is_draft"] and queued["promotion"]["phase"] == "queued"
                 and "recovery_code" not in queued["promotion"], f"promotion was not deferred {queued.get('promotion')}")
@@ -189,9 +188,6 @@ def promoted_under_write(script, client, den, session, url, databases, root_id, 
                                 "promotion commit")
         require(not committed["is_draft"] and [(r["id"], r["label"]) for r in committed["roots"]] == [(root_id, "Promoted")],
                 "committed roots")
-        refused, = client.request(databases)["entries"]
-        require(refused["root_id"] == root_id and refused["name"] == "Promoted.db"
-                and refused["generation"] == before["generation"], f"refused write generation {before} {refused}")
         require(draft.is_dir() and (moved / "origin.go").is_file(), "commit left no installed folder")
         draft_root, promoted_root = ((root_id, "Draft"),), ((root_id, "Promoted"),)
         rendered = await_state(den.projects, lambda states: any(state[2] for state in states), "Den promotion states")
@@ -204,7 +200,7 @@ def promoted_under_write(script, client, den, session, url, databases, root_id, 
     return committed["promotion"]
 
 
-def recovered(script, client, session, url, databases, root_id, moved, draft, promotion):
+def recovered(script, client, session, url, root_id, moved, draft, promotion):
     """After restart the host finishes the committed promotion exactly once."""
     project = client.request(url)
     require(project["promotion"] is None and not project["is_draft"]
@@ -213,8 +209,6 @@ def recovered(script, client, session, url, databases, root_id, moved, draft, pr
     reservation = Path(promotion["destination_path"] + ".paintedwolf-promote-" + project["id"] + ".reservation")
     stage = reservation.with_name(reservation.name.replace(".reservation", ".stage"))
     require(not draft.exists() and not reservation.exists() and not stage.exists(), "promotion work area retained")
-    row, = client.request(databases)["entries"]
-    require(row["name"] == "Promoted.db" and row["root_id"] == root_id, "recovered listing")
     read_queue(script, client, session, "Promoted.db", "Added:check-added:1,Before:check-before:1", "")
     require(script.operands == {"$db/Promoted.db"}, f"next cue {sorted(script.operands)}")
     return row

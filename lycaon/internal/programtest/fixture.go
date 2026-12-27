@@ -29,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -51,6 +50,7 @@ type Options struct {
 	Background  *bgprocess.Registry
 	Natives     func(dir string) map[string]command.NativeOperation
 	Input       func(dir string) commandprogram.InputRedirection
+	Sources     commandprogram.SourceCapture
 	Publication func(dir string) commandprogram.OutputPublication
 	Context     func(dir string, tc *tools.ToolContext)
 	Owners      func(OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error)
@@ -202,7 +202,9 @@ func New(t testing.TB, options Options) *Fixture {
 		Sessions: sessions{}, Ports: ports,
 		Provenance: store.NewSQL(database).Evidence, SourceObserver: sourceDeliveries{fixture: f},
 		Owners: func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-			return command.ProgramOwners{Natives: natives, Input: input, Publication: func(tools.CommandOutputAdmission) commandprogram.OutputPublication { return publication }}, nil
+			return command.ProgramOwners{Natives: natives, BindFileIO: func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) commandprogram.FileIO {
+				return commandprogram.FileIO{Input: input, Sources: options.Sources, Publication: publication}
+			}}, nil
 		},
 	}
 	if options.Owners != nil {
@@ -283,7 +285,6 @@ func (f *Fixture) Invoke(t testing.TB, ctx context.Context, tool string, args ma
 	tc.Identity.Agent, tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.ToolCallID = "fixture", testdbseed.DefaultProjectID, f.Session, callID
 	tc.Invocation.ID = parent.ID
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = f.ScratchDir, f.OutputDir
-	tc.Host.RecordsApprovalGate = settings.NewBypassApprovalGate()
 	if f.Context != nil {
 		f.Context(f.Dir, &tc)
 	}

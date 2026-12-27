@@ -57,7 +57,7 @@ func environmentMap(entries []string) map[string]string {
 // external process receives the signal (and KILL after -k), a native
 // operation is interrupted, and the status is 124 unless --preserve-status.
 // The command envelope's own deadline stays the outer bound.
-func timeoutBuiltin(spec toolcontract.CommandSpecification, nested commandprogram.NestedCommand, clock commandprogram.Clock) commandprogram.OperationDispatcher {
+func timeoutBuiltin(spec toolcontract.CommandSpecification, clock commandprogram.Clock) commandprogram.OperationDispatcher {
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 		if err != nil {
@@ -98,13 +98,13 @@ func timeoutBuiltin(spec toolcontract.CommandSpecification, nested commandprogra
 		return commandprogram.RunTimeout(ctx, clock, plan, sent, func(ctx context.Context, relay *commandprogram.SignalRelay) (toolcontract.ProducerResult, error) {
 			parent := request
 			parent.Process.Signals = relay
-			return nested.RunNested(ctx, parent, inner, environmentMap(request.Environment), streams)
+			return request.Nested.RunNested(ctx, parent, inner, environmentMap(request.Environment), streams)
 		})
 	})
 }
 
 // nohupOperation runs a nested command with SIGHUP ignored.
-func nohupOperation(spec toolcontract.CommandSpecification, nested commandprogram.NestedCommand) NativeOperation {
+func nohupOperation(spec toolcontract.CommandSpecification) NativeOperation {
 	return preparedHostBuiltin(spec, func(request commandprogram.OperationRequest, bound commandprogram.BoundArgv) (hostedBody, error) {
 		inner := prefixedCommand(spec.Name, bound)
 		if len(inner) > 0 {
@@ -121,7 +121,7 @@ func nohupOperation(spec toolcontract.CommandSpecification, nested commandprogra
 			}
 			parent := request
 			parent.Process.IgnoreHangup = true
-			return nested.RunNested(ctx, parent, inner, environmentMap(request.Environment), streams)
+			return request.Nested.RunNested(ctx, parent, inner, environmentMap(request.Environment), streams)
 		}, nil
 	})
 }

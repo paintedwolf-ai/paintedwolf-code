@@ -15,10 +15,10 @@ func TestOfflineClearRemovesOnlyItsOwnGroup(t *testing.T) {
 		"exports/final.csv": "",
 		enginepaths.SessionOutputDirName + "/session/history":    "",
 		enginepaths.ScratchDirName + "/unexpected":               localdata.BucketSessionScratch,
-		enginepaths.SessionDatabaseDirName + "/session/state.db": localdata.BucketInvestigations,
-		enginepaths.SessionDatabaseDirName + "/unknown/pending":  localdata.BucketInvestigations,
+		enginepaths.SessionDatabaseDirName + "/session/state.db": localdata.BucketSessionScratch,
+		enginepaths.SessionDatabaseDirName + "/unknown/pending":  localdata.BucketSessionScratch,
 	}
-	for _, bucket := range []string{localdata.BucketSessionScratch, localdata.BucketInvestigations} {
+	for _, bucket := range []string{localdata.BucketSessionScratch, localdata.BucketFetchCache} {
 		t.Run(bucket, func(t *testing.T) {
 			root := t.TempDir()
 			r, err := localdata.New(root)

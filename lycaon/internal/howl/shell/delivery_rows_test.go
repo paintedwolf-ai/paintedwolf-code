@@ -172,7 +172,7 @@ func TestDeliveryStagesAllChunksUntilCommit(t *testing.T) {
 		host := &publicationBarrier{testHost: h}
 		out := &claimOutput{host: host}
 		q := fmt.Sprintf("BEGIN; WITH RECURSIVE t(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM t WHERE x<%d) INSERT INTO log SELECT 7 FROM t RETURNING n; %s", n, finish)
-		r, err := Run(t.Context(), Invocation{Broker: host, Budget: host, Stdout: out, Args: []string{"-json", mainPath, q}, OperationID: finish, AdmitWrite: func(context.Context, Write) error { return nil }})
+		r, err := Run(t.Context(), Invocation{Broker: host, Budget: host, Stdout: out, Args: []string{"-json", mainPath, q}, OperationID: finish})
 		want := ""
 		if finish == "COMMIT" {
 			want = "[{\"n\":7}" + strings.Repeat(",\n{\"n\":7}", n-1) + "]\n"
@@ -213,5 +213,24 @@ func TestDeliveryNeedsNoRoomAfterOpen(t *testing.T) {
 		if err != nil || r.Status != 0 || out.String() != strings.Repeat("1\n", n) || h.bytes != 0 {
 			t.Fatalf("%d rows: status=%d bytes=%d retained=%d err=%v", n, r.Status, out.Len(), h.bytes, err)
 		}
+	}
+}
+
+func TestDeliveryRowLimitAcrossSavepoint(t *testing.T) {
+	h := fixtureHost(t)
+	sql := fmt.Sprintf(`CREATE TABLE work(id INTEGER);
+SELECT 1;
+BEGIN;
+INSERT INTO work VALUES (2) RETURNING id;
+SAVEPOINT s;
+INSERT INTO work VALUES (3) RETURNING id;
+ROLLBACK TO s;
+INSERT INTO work VALUES (4) RETURNING id;
+COMMIT;
+WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<%d) SELECT 5 FROM n;`, maxRows)
+	want := "1\n2\n4\n" + strings.Repeat("5\n", maxRows-3)
+	r := invoke(t, h, "limited", 3, want, mainPath, sql)
+	if !r.OutputTruncated || len(r.Commits) != 2 {
+		t.Fatalf("row limit after commit: %+v", r)
 	}
 }

@@ -35,7 +35,6 @@ export function FilesTreePane(props: {
   walkInitialFile: WalkFileTarget | null;
   summarySelection: FileBriefingSelection;
   onOpenSummaryLocation: (target: FileBriefingTarget, line?: number) => void;
-  databases?: JSX.Element;
   review: JSX.Element;
   tree: JSX.Element;
 }) {
@@ -116,7 +115,6 @@ export function FilesTreePane(props: {
           appStore={props.appStore}
         />
       </div>
-      {props.databases}
       {/* Persistent scroll hosts preserve each pane's scrollTop. */}
       <div class="den-files-tree-panes">
         <Scrollport

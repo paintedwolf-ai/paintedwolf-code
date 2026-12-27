@@ -29,7 +29,7 @@ type programPublication struct {
 // childReceipts prepares and settles the receipt of one reached child.
 type childReceipts interface {
 	prepareInvocation(ctx context.Context, definition toolcontract.OperationDefinition, invocation toolcontract.OperationInvocation, display string, inputs map[string]any, gap *toolcontract.NativeGap) (programChild, error)
-	settle(ctx context.Context, child programChild, result toolcontract.ProducerResult, ownerInvoked bool, hostStop string) error
+	settle(ctx context.Context, child programChild, call commandprogram.CallOutcome, invoked bool) error
 	settleWith(ctx context.Context, child programChild, settlement toolcontract.ProgramChildSettlement) error
 }
 
@@ -149,7 +149,7 @@ func (p *programPublication) publishDocument(ctx context.Context, parent toolcon
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: p.run.recorder, Inputs: p.run.capture}
 	result, runErr := p.run.executor.InvokeNative(ctx, p.run.frame, p.run.surface, p.run.memory, p.run.progress, marker, effect, p.run.tc)
 	runErr = p.shared.note(bound, runErr)
-	settlement := toolcontract.ProgramChildSettlement{Result: result.Producer, OwnerInvoked: result.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: result.HostStopCode}
+	settlement := result.Outcome().Checked(runErr).Settlement(result.OwnerInvoked || marker.OwnerStartRecorded)
 	if saved.Saved {
 		settlement.AcceptedRevision = fmt.Sprintf("document:%s@%d", publication.Document.ID, publication.Document.Revision)
 		settlement.PublishedRevision = "sha256:" + saved.Document.BaseSHA256

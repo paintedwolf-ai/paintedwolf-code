@@ -96,16 +96,8 @@ func (e *VersionNotRetainedError) ToolReject(tool string) *toolrejection.ToolRej
 // MaterializeVersionFile resolves and writes an @output/versions/<version>/<label>/<path>
 // file on first use as a confined, regular, read-only file verified by digest.
 //
-// Authority rules (fail-closed):
-//   - A nil auth.Reach or a failed profile resolution fails closed with COMMAND_RECORDS_NOT_AVAILABLE.
-//   - If Reach.CanReadObject(source_changes, true) denies or RootKind needs approval,
-//     returns COMMAND_RECORDS_NOT_AVAILABLE.
-//   - The root must be positively present in BOTH tctx.Source.Roots and
-//     auth.Reach.Topology.VisibleRoots (an explicit empty set withholds all roots).
-//   - When auth.AssertReadScope is present, the path inside the visible root must
-//     pass read-scope admission (denied paths inside a visible root are withheld).
-//   - Explicit version_id lookups prove actual branch lineage through the source owner.
-//   - Unretained or withheld versions create no file and return *VersionNotRetainedError.
+// A visible root and a permitted path are both required, even for a cached
+// version. A hidden path looks like a missing file.
 func MaterializeVersionFile(
 	ctx context.Context,
 	tctx tools.ToolContext,
@@ -117,30 +109,21 @@ func MaterializeVersionFile(
 	if !ok {
 		return "", VersionMeta{}, os.ErrNotExist
 	}
-	if auth.Reach == nil || auth.AssertReadScope == nil {
-		reader := "person"
-		if tctx.Source.SourceWorkspaceKind == api.SourceWorkspaceKindWorker || tctx.Source.WorkerBranchRoot != "" {
-			reader = "coordinator"
+	allowed := false
+	if auth.Reach != nil && auth.AssertReadScope != nil {
+		allowed, _ = auth.Reach.CanReadObject(string(recordrelations.SourceChanges), true)
+	}
+	if !allowed {
+		reach := auth.Reach
+		if reach == nil {
+			reach = &recordrelations.Reach{Topology: recordaccess.Topology(tctx)}
 		}
 		return "", VersionMeta{}, &toolrejection.ToolReject{
 			Code: policycode.CommandRecordsNotAvailable,
 			Data: map[string]any{
 				"path":           ref.Display,
 				"records_kind":   string(recordrelations.RootKind),
-				"records_reader": reader,
-			},
-		}
-	}
-	allowed, _ := auth.Reach.CanReadObject(string(recordrelations.SourceChanges), true)
-	needsApproval := auth.Reach.NeedsApproval(recordrelations.RootKind)
-	if !allowed || needsApproval {
-		return "", VersionMeta{}, &toolrejection.ToolReject{
-			Code: policycode.CommandRecordsNotAvailable,
-			Data: map[string]any{
-				"path":                      ref.Display,
-				"records_kind":              string(recordrelations.RootKind),
-				"records_reader":            auth.Reach.ReaderRole(),
-				"records_approval_required": allowed && needsApproval,
+				"records_reader": reach.ReaderRole(),
 			},
 		}
 	}

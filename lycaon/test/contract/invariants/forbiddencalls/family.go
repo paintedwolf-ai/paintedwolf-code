@@ -22,6 +22,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	agentDoors,
 	commandDoors,
 	commandSettlement,
+	commandEffects,
 	approvals,
 	concurrency,
 	debugCapture,

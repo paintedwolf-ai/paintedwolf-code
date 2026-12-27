@@ -15,23 +15,23 @@ import (
 // refusal, whether it stops the program or is reported for one command.
 func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 	oversized := "echo " + strings.Repeat("a", int(commandsurface.SyntaxUnitByteLimit(true))) + "\n"
-	secret := func(p *EvaluationPorts) {
-		p.SecretBindings = map[string]string{"TOKEN": secretmatch.ReferenceToken("01234567-89ab-cdef-0123-456789abcdef")}
+	secret := func(f *evalFixture) {
+		f.ports.SecretBindings = map[string]string{"TOKEN": secretmatch.ReferenceToken("01234567-89ab-cdef-0123-456789abcdef")}
 	}
-	storeDown := func(p *EvaluationPorts) {
-		p.SecretBindingLoader = func() (map[string]string, error) { return nil, errors.New("secret store unavailable") }
+	storeDown := func(f *evalFixture) {
+		f.ports.SecretBindingLoader = func() (map[string]string, error) { return nil, errors.New("secret store unavailable") }
 	}
-	unresolvable := func(p *EvaluationPorts) {
-		p.DocumentUnresolvable = func(text string) bool { return strings.Contains(text, "managed-reference") }
+	unresolvable := func(f *evalFixture) {
+		f.ports.DocumentUnresolvable = func(text string) bool { return strings.Contains(text, "managed-reference") }
 	}
-	noPublication := func(p *EvaluationPorts) { p.Publication = nil }
-	credentialSlot := func(p *EvaluationPorts) {
-		p.CredentialEnvKey = func(name string) bool { return name == "GH_TOKEN" }
+	noPublication := func(f *evalFixture) { f.log.bindings.Publication = nil }
+	credentialSlot := func(f *evalFixture) {
+		f.ports.CredentialEnvKey = func(name string) bool { return name == "GH_TOKEN" }
 	}
 	for _, tc := range []struct {
 		name    string
 		program string
-		setup   func(*EvaluationPorts)
+		setup   func(*evalFixture)
 		code    policycode.Code
 	}{
 		{"read into an invalid name", "read 1bad < input.txt", nil, policycode.CommandOperandInvalid},
@@ -55,7 +55,7 @@ func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 			f.sources.files["./big.sh"] = oversized
 			f.sources.files["./write.sh"] = "echo b > out\n"
 			if tc.setup != nil {
-				tc.setup(&f.ports)
+				tc.setup(f)
 			}
 			var reported []policycode.Code
 			f.ports.Refusals = func(_ io.Writer, report RefusalReport) { reported = append(reported, report.Code) }

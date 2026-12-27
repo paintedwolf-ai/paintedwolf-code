@@ -129,7 +129,7 @@ func workerSourceEvidenceCloseoutHarness(t *testing.T) (*Host, *api.Session, *ap
 		Status: api.WorkerStatusRunning, MergeStatus: api.WorkerMergeStatusPending,
 		Scope: &scope, WorkspaceBaselinePath: raw,
 	}
-	mgr.SetWorkerQueue(sourceEvidenceWorkerQueue{task: task}, nil, nil, nil)
+	mgr.SetWorkerQueue(sourceEvidenceWorkerQueue{task: task}, nil, nil)
 	return mgr, child, task, nil
 }
 

@@ -11,12 +11,23 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // sessionNames maps work-area names to session ids.
 type sessionNames struct {
 	sessions map[string]string
 	err      error
+}
+
+func (n sessionNames) WorkAreas(_ context.Context, rootID string) ([]scratch.WorkArea, error) {
+	var rows []scratch.WorkArea
+	for name, id := range n.sessions {
+		if rootID == "" || rootID == id {
+			rows = append(rows, scratch.WorkArea{ID: id, ScratchName: name, RootSessionID: id, EffectiveMode: string(api.SessionModeAgent)})
+		}
+	}
+	return rows, n.err
 }
 
 func (n sessionNames) NameFor(_ context.Context, id string) (string, bool, error) {
@@ -148,6 +159,22 @@ func TestDatabasePathNamesOnlyAPrivateDirectoryUnderTheNamespace(t *testing.T) {
 	}
 }
 
+type testDatabaseClaims struct {
+	clear   func(ctx context.Context, name string) (func() error, error)
+	pending func() []string
+}
+
+func (c testDatabaseClaims) Clear(ctx context.Context, name string) (func() error, error) {
+	return c.clear(ctx, name)
+}
+
+func (c testDatabaseClaims) Pending() []string {
+	if c.pending == nil {
+		return nil
+	}
+	return c.pending()
+}
+
 func TestRemoveSettlesTheDatabaseReservationWithTheCleanupOutcome(t *testing.T) {
 	refused := errors.New("reservation busy")
 	settle := errors.New("settle failed")
@@ -155,44 +182,41 @@ func TestRemoveSettlesTheDatabaseReservationWithTheCleanupOutcome(t *testing.T) 
 		name        string
 		releaseErr  error
 		settleErr   error
-		wantSettled []bool
+		wantSettled int
 		wantGone    bool
 		want        error
 	}{
-		{name: "released", wantSettled: []bool{true}, wantGone: true},
+		{name: "released", wantSettled: 1, wantGone: true},
 		{name: "reservation refused", releaseErr: refused, want: refused},
-		{name: "settle fails", settleErr: settle, wantSettled: []bool{true}, wantGone: true, want: settle},
+		{name: "settle fails", settleErr: settle, wantSettled: 1, wantGone: true, want: settle},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := t.TempDir()
 			f := scratch.New(state)
 			var released []string
-			var settled []bool
-			testutil.FailErr(t, "bind", f.BindDatabases(t.Context(), nil, func(id string) (func(bool) error, error) {
-				released = append(released, id)
-				if tc.releaseErr != nil {
-					return nil, tc.releaseErr
-				}
-				return func(ok bool) error {
-					settled = append(settled, ok)
-					return tc.settleErr
-				}, nil
+			settled := 0
+			testutil.FailErr(t, "bind", f.BindDatabases(t.Context(), nil, testDatabaseClaims{
+				clear: func(_ context.Context, id string) (func() error, error) {
+					released = append(released, id)
+					if tc.releaseErr != nil {
+						return nil, tc.releaseErr
+					}
+					return func() error {
+						settled++
+						return tc.settleErr
+					}, nil
+				},
 			}))
 			dirs, err := f.Ensure("chat")
 			testutil.FailErr(t, "ensure", err)
 			testutil.FailErr(t, "create", f.CreateDatabase("chat"))
 
-			err = f.Remove("chat")
+			err = f.Remove(t.Context(), "chat")
 			if !errors.Is(err, tc.want) || tc.want == nil && err != nil {
 				t.Fatalf("remove err = %v, want %v", err, tc.want)
 			}
-			if len(released) != 1 || released[0] != "chat" || len(settled) != len(tc.wantSettled) {
-				t.Fatalf("released=%v settled=%v, want settled %v", released, settled, tc.wantSettled)
-			}
-			for i := range settled {
-				if settled[i] != tc.wantSettled[i] {
-					t.Fatalf("settled=%v, want %v", settled, tc.wantSettled)
-				}
+			if len(released) != 1 || released[0] != "chat" || settled != tc.wantSettled {
+				t.Fatalf("released=%v settled=%d, want settled %d", released, settled, tc.wantSettled)
 			}
 			for _, dir := range []string{dirs.Scratch, dirs.Output, dirs.Database} {
 				_, statErr := os.Stat(dir)
@@ -201,5 +225,41 @@ func TestRemoveSettlesTheDatabaseReservationWithTheCleanupOutcome(t *testing.T) 
 				}
 			}
 		})
+	}
+}
+
+func TestReclaimChecksALoneDatabaseAgainstTheAssignedName(t *testing.T) {
+	f := scratch.New(t.TempDir())
+	f.BindNames(sessionNames{sessions: map[string]string{"a": "session"}})
+	testutil.FailErr(t, "create lone database", f.CreateDatabase("A"))
+	listed, err := f.DatabasePath("A")
+	testutil.FailErr(t, "listed path", err)
+	assigned, err := f.DatabasePath("a")
+	testutil.FailErr(t, "assigned path", err)
+	info, err := os.Stat(listed)
+	testutil.FailErr(t, "check listed database", err)
+	target, err := os.Stat(assigned)
+	if !os.IsNotExist(err) {
+		testutil.FailErr(t, "check assigned database", err)
+	}
+	shared := err == nil && os.SameFile(info, target)
+	if !shared {
+		testutil.FailErr(t, "create distinct assigned database", f.CreateDatabase("a"))
+	}
+	_, err = f.Reclaim(t.Context(), func(id string) (func(), bool) {
+		return func() {}, shared || id != "session"
+	})
+	testutil.FailErr(t, "reclaim unassigned database", err)
+	if _, err := os.Stat(assigned); err != nil {
+		t.Fatalf("assigned database lost: %v", err)
+	}
+	if !shared {
+		if _, err := os.Stat(listed); !os.IsNotExist(err) {
+			t.Fatalf("unassigned database survived: %v", err)
+		}
+	}
+	testutil.FailErr(t, "delete assigned chat", f.Remove(t.Context(), "a"))
+	if _, err := os.Stat(assigned); !os.IsNotExist(err) {
+		t.Fatalf("deleted chat retained its database: %v", err)
 	}
 }

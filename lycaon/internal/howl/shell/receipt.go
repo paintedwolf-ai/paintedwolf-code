@@ -6,13 +6,6 @@ import (
 	"errors"
 )
 
-// InputGenerations lists each consulted actor root. A negative generation
-// identifies a historical dependency absent from the live attachments.
-func (c Commit) InputGenerations() map[string]int64 {
-	var out map[string]int64
-	_ = json.Unmarshal([]byte(c.inputs), &out)
-	return out
-}
 func (s *workspaceStore) inputGenerations(deps proof) map[string]int64 {
 	v := map[string]int64{}
 	for _, id := range deps.roots(s.leases["main"].RootID) {
@@ -30,27 +23,50 @@ func (s *workspaceStore) receiptInputs() (string, error) {
 	return string(b), err
 }
 
-// Receipt checks an exact operation and reviewed request under current
-// authority without opening a writer or attempting any SQL from the caller.
-func Receipt(ctx context.Context, in Invocation) (out []Commit, err error) {
-	if len(in.Args) != 1 || in.OperationID == "" || in.Binding == "" {
-		return nil, fail(Admission, "missing receipt identity")
+func (s *workspaceStore) addReceiptInputs(deps proof, c Commit) error {
+	var inputs map[string]*int64
+	if err := json.Unmarshal([]byte(c.inputs), &inputs); err != nil {
+		return fail(Recovery, "invalid receipt inputs")
 	}
-	defer report(ctx, &err)
-	s, err := openWorkspace(ctx, in, in.Args[0], true)
+	if gen, ok := inputs[s.leases["main"].RootID]; !ok || gen == nil || *gen != c.Generation-1 {
+		return fail(Recovery, "invalid receipt identity")
+	}
+	for id, g := range inputs {
+		if id == "" || g == nil || *g < -1 {
+			return fail(Recovery, "invalid receipt generation")
+		}
+		deps.add(Source{Root: id, Relation: "workspace"})
+	}
+	return nil
+}
+
+// Dropping a table removes its object proof, but its inputs still contributed
+// to the size and modification time of the database.
+func (s *workspaceStore) addHistory(ctx context.Context, deps proof) error {
+	rows, err := s.c.QueryContext(ctx, "SELECT generation,inputs FROM main.howl_commits ORDER BY generation")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer func() {
-		if e := s.close(ctx); e != nil {
-			err = errors.Join(err, e)
+	defer func() { _ = rows.Close() }()
+	var generation int64
+	for rows.Next() {
+		var c Commit
+		if err := rows.Scan(&c.Generation, &c.inputs); err != nil {
+			return err
 		}
-	}()
-	if err := s.checkDelivery(ctx); err != nil {
-		var replay *AlreadyCommittedError
-		if !errors.As(err, &replay) {
-			return nil, err
+		generation++
+		if c.Generation != generation {
+			return fail(Recovery, "invalid receipt sequence")
+		}
+		if err := s.addReceiptInputs(deps, c); err != nil {
+			return err
 		}
 	}
-	return s.result.Commits, nil
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if generation != s.generations["main"] {
+		return fail(Recovery, "incomplete receipt history")
+	}
+	return nil
 }

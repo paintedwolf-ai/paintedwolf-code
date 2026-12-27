@@ -32,7 +32,7 @@ func TestTempStoreChargeFollowsItsCeiling(t *testing.T) {
 	held := func(statements ...string) (*peakHost, error) {
 		h := &peakHost{testHost: fixtureHost(t)}
 		var stderr bytes.Buffer
-		_, err := Run(t.Context(), Invocation{Broker: h, Budget: h, OperationID: "temp", Stderr: &stderr, Args: []string{mainPath, strings.Join(statements, ";")}, AdmitWrite: func(context.Context, Write) error { return nil }})
+		_, err := Run(t.Context(), Invocation{Broker: h, Budget: h, OperationID: "temp", Stderr: &stderr, Args: []string{mainPath, strings.Join(statements, ";")}})
 		if err != nil {
 			err = fmt.Errorf("%w (%s)", err, stderr.String())
 		}
@@ -64,13 +64,13 @@ func TestTempStoreChargeFollowsItsCeiling(t *testing.T) {
 func TestTempWriteWithoutRoomIsABudgetLimit(t *testing.T) {
 	h := &filled{testHost: fixtureHost(t)}
 	var out bytes.Buffer
-	r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, OperationID: "temp", Stdout: &out, Args: []string{mainPath, "SELECT 1; CREATE TEMP TABLE t(b)"}, AdmitWrite: func(context.Context, Write) error { return nil }})
+	r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, OperationID: "temp", Stdout: &out, Args: []string{mainPath, "SELECT 1; CREATE TEMP TABLE t(b)"}})
 	if Kind(err) != BudgetExceeded || r.Status != 1 || out.String() != "1\n" || h.bytes != 0 {
 		t.Fatalf("status=%d output=%q retained=%d err=%v", r.Status, out.String(), h.bytes, err)
 	}
 }
 
-// takenBudget gives released memory to someone else once a write was admitted.
+// takenBudget gives released memory to someone else once publication starts.
 type takenBudget struct {
 	held, limit int64
 	admitted    bool
@@ -95,10 +95,11 @@ func TestSavedChangeNeedsNoMoreMemory(t *testing.T) {
 	h := graphHost(t)
 	invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE saved(n)")
 	b := &takenBudget{}
-	r, err := Run(t.Context(), Invocation{Args: []string{mainPath, "INSERT INTO saved VALUES(1)"}, Broker: h, Budget: b, OperationID: "write", Stdout: io.Discard, Stderr: io.Discard, AdmitWrite: func(context.Context, Write) error {
+	broker := publicationProbe{h, func(_ string, _ int64, commit func() error) error {
 		b.admitted, b.limit = true, b.held
-		return nil
-	}})
+		return commit()
+	}}
+	r, err := Run(t.Context(), Invocation{Args: []string{mainPath, "INSERT INTO saved VALUES(1)"}, Broker: broker, Budget: b, OperationID: "write", Stdout: io.Discard, Stderr: io.Discard})
 	if err != nil || len(r.Commits) != 1 || b.held != 0 {
 		t.Fatalf("commits %+v, held %d: %v", r.Commits, b.held, err)
 	}

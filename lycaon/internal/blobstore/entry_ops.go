@@ -76,7 +76,7 @@ func (s Store) observeRemoval(cleanRel string, cutoff time.Time) (candidate os.F
 // commitRemoval unlinks the observed entry only while the live entry is still
 // that file and still older than cutoff.
 func (s Store) commitRemoval(cleanRel string, observed os.FileInfo, cutoff time.Time) (bool, error) {
-	req := fseffect.RemoveRequest{
+	req := fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
 		Location: fseffect.Location{Root: s.Root, Rel: cleanRel},
 		BeforeCommit: func(target fseffect.Target) error {
 			live, statErr := target.Lstat()

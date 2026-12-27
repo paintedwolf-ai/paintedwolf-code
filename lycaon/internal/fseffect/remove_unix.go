@@ -20,33 +20,20 @@ func Remove(req RemoveRequest) error {
 		return err
 	}
 	defer parent.close()
-	if req.LinkSHA256 != "" {
-		if req.BeforeCommit != nil {
-			return fmt.Errorf("conditional link removal requires LinkSHA256")
-		}
+	if err := req.validate(); err != nil {
+		return err
+	}
+	switch req.Kind {
+	case RemoveLink:
 		return removeLinkConditionally(parent, req.LinkSHA256)
-	}
-	if handled, err := removeLinkAt(parent, req); handled || err != nil {
-		return err
-	}
-	info, err := (targetAt{parent: parent}).Lstat()
-	if err != nil {
-		return err
-	}
-	flags := 0
-	if info.IsDir() {
-		flags = unix.AT_REMOVEDIR
-	}
-	if req.BeforeCommit != nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("conditional remove requires a regular file")
+	case RemoveFolder:
+		if err := unix.Unlinkat(parent.fd, parent.name, unix.AT_REMOVEDIR); err != nil {
+			return err
 		}
+		return fsyncFD(parent.fd)
+	default:
 		return removeRegularConditionally(parent, req)
 	}
-	if err := unix.Unlinkat(parent.fd, parent.name, flags); err != nil {
-		return err
-	}
-	return fsyncFD(parent.fd)
 }
 
 var (
@@ -90,7 +77,18 @@ func removeLinkConditionally(parent *openedParent, wantSHA string) error {
 
 func removeRegularConditionally(parent *openedParent, req RemoveRequest) error {
 	return removeAtQuarantine(parent, "", func(staged *openedParent) error {
-		return req.BeforeCommit(targetAt{parent: staged})
+		target := targetAt{parent: staged}
+		info, err := target.Lstat()
+		if err != nil {
+			return err
+		}
+		if !req.Kind.Matches(info.Mode()) {
+			return fmt.Errorf("regular file changed before removal")
+		}
+		if req.BeforeCommit == nil {
+			return nil
+		}
+		return req.BeforeCommit(target)
 	})
 }
 
@@ -172,23 +170,4 @@ func unusedRemoveName(parent *openedParent) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("stage removal: exhausted unique names")
-}
-
-// removeLinkAt handles an unconditional link entry under the held parent
-// without opening its target. A regular entry remains with Remove's ordinary path.
-func removeLinkAt(parent *openedParent, req RemoveRequest) (bool, error) {
-	var st unix.Stat_t
-	if err := unix.Fstatat(parent.fd, parent.name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return false, err
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFLNK {
-		return false, nil
-	}
-	if req.BeforeCommit != nil {
-		return true, fmt.Errorf("conditional link removal requires LinkSHA256")
-	}
-	if err := unix.Unlinkat(parent.fd, parent.name, 0); err != nil {
-		return true, err
-	}
-	return true, fsyncFD(parent.fd)
 }

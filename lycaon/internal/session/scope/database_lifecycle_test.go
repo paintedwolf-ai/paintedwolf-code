@@ -123,8 +123,8 @@ func (s *databaseAuthorityStore) Get(_ context.Context, id string) (*api.Session
 func (s *databaseAuthorityStore) ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error) {
 	return s.authority, s.err
 }
-func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, error) {
-	return "job", 1, api.WorkerStatusRunning, s.jobErr
+func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string) (string, int64, error) {
+	return "job", 1, s.jobErr
 }
 
 func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
@@ -136,7 +136,7 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 		t.Helper()
 		worker.Mode, worker.RootSessionID = source.root.Mode, source.root.ID
 		source.authority = store.RootAuthority{RootSessionID: source.root.ID, Mode: source.root.Mode}
-		got, err := service.databaseAssignment(t.Context(), &worker, "")
+		got, err := service.databaseAssignment(t.Context(), &worker)
 		if err != nil || got.owner != source.root.ID || got.mode != source.root.Mode {
 			t.Fatalf("lost verified owner %+v", got)
 		}
@@ -171,7 +171,7 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 		test.change(&invalid)
 		s := New(&invalid)
 		s.BindDatabaseWorkers(&invalid)
-		if _, err := s.databaseAssignment(t.Context(), &worker, ""); !errors.Is(err, test.want) {
+		if _, err := s.databaseAssignment(t.Context(), &worker); !errors.Is(err, test.want) {
 			t.Fatalf("assignment answered %v, want error %v", err, test.want)
 		}
 	}
@@ -179,7 +179,7 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 	unread.jobErr = errors.New("worker store busy")
 	s := New(&unread)
 	s.BindDatabaseWorkers(&unread)
-	if _, err := s.databaseAssignment(t.Context(), &worker, ""); !errors.Is(err, unread.jobErr) {
+	if _, err := s.databaseAssignment(t.Context(), &worker); !errors.Is(err, unread.jobErr) {
 		t.Fatal("unread assignment reported as missing", err)
 	}
 }

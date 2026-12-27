@@ -73,14 +73,10 @@ func RestoreDirectory(ctx context.Context, dir, project, session string) (string
 //
 // Locks are taken in one order: a database's writer, the project's folder lock
 // (Registry), publishMu, mu, turn. A writer and SQLite's own locks are never
-// waited for: a database or ledger in use answers ErrBusy. So an edit request
-// that holds its database may ask the ledger, and nothing that holds the
-// ledger waits for a database.
+// waited for: a database or ledger in use answers ErrBusy.
 type Directory struct {
 	turn         sync.Mutex // one ledger operation of this engine at a time
 	images       map[string]os.FileInfo
-	writes       writeQueue
-	deciding     sync.Map
 	publishMu    sync.Mutex
 	usage        diskUsage
 	mu           sync.Mutex

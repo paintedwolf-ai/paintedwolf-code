@@ -3,6 +3,7 @@ package worker
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -306,11 +307,11 @@ func (p PromoteRoots) dropPrimaryAt(task *api.WorkerTask, rootID, scopeRel strin
 	if err != nil {
 		return err
 	}
-	err = fseffect.Remove(fseffect.RemoveRequest{
+	err = fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
 		Location:     fseffect.Location{Root: primaryRoot, Rel: primaryRel},
 		BeforeCommit: verify,
 	})
-	if err != nil && os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	return err

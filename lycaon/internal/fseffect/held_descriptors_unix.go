@@ -291,7 +291,7 @@ func (p *openedParent) close() {
 }
 
 func (t targetAt) Open() (*os.File, error) {
-	fd, err := unix.Openat(t.parent.fd, t.parent.name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	fd, err := openLeafReadAt(t.parent.fd, t.parent.name)
 	if err != nil {
 		if errors.Is(err, unix.ELOOP) {
 			return nil, fmt.Errorf("%w: %s", ErrSymlink, t.parent.name)

@@ -23,10 +23,6 @@ type memorySourceCapture struct {
 	files map[string]string
 }
 
-func (m memorySourceCapture) OpenInput(context.Context, commandprogram.InputDestination) (io.ReadCloser, error) {
-	return nil, fmt.Errorf("input redirection unused")
-}
-
 func (m memorySourceCapture) Capture(_ context.Context, _ toolcontract.OperationInvocation, req commandprogram.SourceCaptureRequest) (commandprogram.CapturedSource, error) {
 	body, ok := m.files[req.Path.Value]
 	if !ok {
@@ -74,7 +70,7 @@ func echoTextOperation(name string) command.NativeOperation {
 func newSourceDedupFixture(t *testing.T, files map[string]string) *programtest.Fixture {
 	t.Helper()
 	return programtest.New(t, programtest.Options{
-		Input: func(string) commandprogram.InputRedirection { return memorySourceCapture{files: files} },
+		Sources: memorySourceCapture{files: files},
 		Natives: func(string) map[string]command.NativeOperation {
 			return map[string]command.NativeOperation{
 				"printf": echoTextOperation("printf"),

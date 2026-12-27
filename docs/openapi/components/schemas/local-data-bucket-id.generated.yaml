@@ -19,4 +19,3 @@ components:
         - scan_scratch
         - worker_branches
         - session_scratch
-        - investigations

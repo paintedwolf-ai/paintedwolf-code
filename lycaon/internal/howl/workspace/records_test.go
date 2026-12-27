@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -111,44 +112,43 @@ func TestClosedLeaseIsNotLostAccess(t *testing.T) {
 	}
 }
 
-// The preview-* namespace and .db-suffixed variants of reserved names are
-// reserved ahead of active and historical root labels, moving colliding roots
-// to safe suffixed stems outside preview-*.db while preserving near misses and
-// failing closed on retired or unmapped names across rename, detach, and reuse.
-func TestPreviewNamespaceReservedBeforeRootLabels(t *testing.T) {
+func TestRootNamesKeepTheirOwnersAcrossRenamesAndDetachments(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "map.db")
-	r := roots(
+	// Give p1 an existing reservation before another root asks for that name.
+	const prior = "root-preview-1~0123456789abcdef-1"
+	r := roots(root("p1", prior))
+	before := capture(t, path, r).Entries()[0]
+	r.Roots = []workspace.Root{
+		root("old", prior),
 		root("p1", "preview-1"),
 		root("p2", "PREVIEW-1"),
 		root("p3", "preview-1.db"),
 		root("p4", "Preview-Alpha.DB"),
 		root("rd1", "records.db"),
 		root("rd2", "RECORDS.DB"),
-		root("nm1", "preview"),
-		root("nm2", "preview_1"),
-		root("nm3", "my-preview-1"),
-		root("nm4", "records-1"),
-	)
+		root("retired", "preview-2"),
+		root("other", "records-1"),
+	}
 	r.Generation = 1
 	r.Changes = []workspace.NameChange{
-		{ID: "retired-prev", Label: "preview-1", Detached: true, Generation: 1},
+		{ID: "retired-prev", Label: "preview-2", Detached: true, Generation: 1},
 		{ID: "retired-rec", Label: "records.db", Detached: true, Generation: 1},
 	}
 	f := capture(t, path, r)
 
-	// Reserved names never resolve to any root; records.db still resolves to records.
-	if rec, err := f.Lookup(workspace.RecordsName); err != nil || !rec.Records() {
-		t.Fatalf("records lookup: %+v %v", rec, err)
+	current, err := f.Lookup("PREVIEW-1.DB")
+	if err != nil || current.RootID() != "p1" || current.Key != before.Key {
+		t.Fatalf("renamed database: %+v %v, previously %+v", current, err, before)
 	}
-	for _, absent := range []string{"preview-1.db", "PREVIEW-1.DB", "preview-alpha.db"} {
-		if got, err := f.Lookup(absent); err == nil {
-			t.Fatalf("reserved preview name %s resolved to %+v", absent, got)
+	for _, absent := range []string{before.Name, "preview-2.db"} {
+		if got, err := f.Lookup(absent); !errors.Is(err, shell.ErrUnknownName) {
+			t.Fatalf("reassigned %s: %+v %v", absent, got, err)
 		}
 	}
 
 	byID := map[string]workspace.Entry{}
 	for _, e := range f.Entries() {
-		if workspace.ReservedOperand(e.Name) {
+		if strings.EqualFold(e.Name, workspace.RecordsName) {
 			t.Fatalf("root %s (%q) claimed reserved operand %q", e.RootID(), e.Label, e.Name)
 		}
 		if found, err := f.Lookup(e.Name); err != nil || found != e {
@@ -157,18 +157,18 @@ func TestPreviewNamespaceReservedBeforeRootLabels(t *testing.T) {
 		byID[e.RootID()] = e
 	}
 	for id, want := range map[string]string{
-		"nm1": "preview.db",
-		"nm2": "preview_1.db",
-		"nm3": "my-preview-1.db",
-		"nm4": "records-1.db",
+		"p1":    "preview-1.db",
+		"p3":    "preview-1.db.db",
+		"p4":    "Preview-Alpha.DB.db",
+		"other": "records-1.db",
 	} {
 		if byID[id].Name != want {
-			t.Fatalf("near-miss root %s got %q, want %q", id, byID[id].Name, want)
+			t.Fatalf("root %s got %q, want %q", id, byID[id].Name, want)
 		}
 	}
-	for _, id := range []string{"p1", "p2", "p3", "p4"} {
-		if !strings.HasPrefix(byID[id].Name, "root-") || !strings.Contains(byID[id].Name, "~") {
-			t.Fatalf("preview-colliding root %s got %q, want safe suffixed stem", id, byID[id].Name)
+	for _, id := range []string{"p2", "old", "retired"} {
+		if !strings.HasPrefix(byID[id].Name, byID[id].Label+"~") {
+			t.Fatalf("colliding root %s got %q", id, byID[id].Name)
 		}
 	}
 	for _, id := range []string{"rd1", "rd2"} {
@@ -177,8 +177,7 @@ func TestPreviewNamespaceReservedBeforeRootLabels(t *testing.T) {
 		}
 	}
 
-	// Rename p1 from preview-1 to alpha, detach p2, and introduce new roots
-	// reusing both labels. Old names stay absent; new roots never steal them.
+	// Rename p1, detach p2 and give their shared label to a third root.
 	oldP1Name := byID["p1"].Name
 	oldP2Name := byID["p2"].Name
 	r.Generation = 2
@@ -191,13 +190,13 @@ func TestPreviewNamespaceReservedBeforeRootLabels(t *testing.T) {
 		root("p5", "preview-1"),
 	}
 	f2 := capture(t, path, r)
-	for _, stale := range []string{oldP1Name, oldP2Name, "preview-1.db"} {
-		if got, err := f2.Lookup(stale); err == nil {
-			t.Fatalf("stale/reserved name %s resolved to %+v after rename/detach", stale, got)
+	for _, stale := range []string{oldP1Name, oldP2Name} {
+		if got, err := f2.Lookup(stale); !errors.Is(err, shell.ErrUnknownName) {
+			t.Fatalf("retired name %s resolved to %+v after rename/detach", stale, got)
 		}
 	}
 	alpha, err := f2.Lookup("alpha.db")
-	if err != nil || alpha.RootID() != "p1" {
+	if err != nil || alpha.Key != current.Key {
 		t.Fatalf("renamed root alpha.db: %+v %v", alpha, err)
 	}
 	var p5 workspace.Entry
@@ -206,7 +205,7 @@ func TestPreviewNamespaceReservedBeforeRootLabels(t *testing.T) {
 			p5 = e
 		}
 	}
-	if p5.Name == "" || workspace.ReservedOperand(p5.Name) || p5.Name == oldP1Name || p5.Name == oldP2Name {
+	if !strings.HasPrefix(p5.Name, "preview-1~") || p5.Key == current.Key {
 		t.Fatalf("reused preview-1 root got invalid/stolen name %q", p5.Name)
 	}
 
@@ -215,7 +214,7 @@ func TestPreviewNamespaceReservedBeforeRootLabels(t *testing.T) {
 	r.Changes = []workspace.NameChange{{ID: "p1", Label: "alpha", Detached: true, Generation: 3}}
 	r.Roots = []workspace.Root{root("p6", "alpha")}
 	f3 := capture(t, path, r)
-	if got, err := f3.Lookup("alpha.db"); err == nil {
+	if got, err := f3.Lookup("alpha.db"); !errors.Is(err, shell.ErrUnknownName) {
 		t.Fatalf("retired alpha.db resolved to %+v", got)
 	}
 	if len(f3.Entries()) != 1 || f3.Entries()[0].Name == "alpha.db" || !strings.Contains(f3.Entries()[0].Name, "~") {

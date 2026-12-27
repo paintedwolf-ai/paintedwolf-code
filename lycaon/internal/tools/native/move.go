@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -69,7 +69,11 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		crossRoot := srcResolved.External != dstResolved.External || srcResolved.Root.ID != dstResolved.Root.ID ||
 			filepath.Clean(srcResolved.Root.Path) != filepath.Clean(dstResolved.Root.Path)
 		if in.NoClobber {
-			if _, err := os.Lstat(dstResolved.Abs); err == nil {
+			exists, err := destinationExists(dstResolved.Abs)
+			if err != nil {
+				return result, err
+			}
+			if exists {
 				result.Skipped = append(result.Skipped, FilePair{From: fromSlash, To: toSlash})
 				continue
 			}
@@ -104,32 +108,28 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 			result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
 			continue
 		}
-		var displacedBytes int64
-		var reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error)
-		if srcInfo, srcErr := os.Lstat(srcResolved.Abs); srcErr == nil && srcInfo.IsDir() {
-			if dstInfo, dstErr := os.Lstat(dstResolved.Abs); dstErr == nil && dstInfo.IsDir() {
-				summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, dstResolved, prof, in.Memory, nil, false)
-				if inspectErr != nil {
-					return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, inspectErr)
-				}
-				displacedBytes = summary.bytes
-				if len(summary.policyTargets) > 0 {
-					policyTargets := summary.policyTargets
-					reviewDisplacedPolicy = func() ([]sourceeffect.ReviewedFile, error) {
-						reviewed := make([]sourceeffect.ReviewedFile, 0, len(policyTargets))
-						for _, target := range policyTargets {
-							item, err := reviewAgentTreePolicyRemoval(ctx, tctx, target, in.Memory)
-							if err != nil {
-								return nil, err
-							}
-							reviewed = append(reviewed, item)
-						}
-						return reviewed, nil
-					}
+		var summary deleteTreeSummary
+		srcInfo, err := os.Lstat(srcResolved.Abs)
+		if err != nil {
+			return result, err
+		}
+		if srcInfo.IsDir() {
+			dstInfo, statErr := os.Lstat(dstResolved.Abs)
+			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				return result, statErr
+			}
+			if statErr == nil && dstInfo.IsDir() {
+				summary, err = inspectDeleteTree(ctx, t.Boundary, tctx, dstResolved, prof, in.Memory, false)
+				if err != nil {
+					return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 				}
 			}
 		}
-		if err := renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy); err != nil {
+		destination := resolvedMutationTarget(dstResolved)
+		if in.NoClobber {
+			destination.noReplace = true
+		}
+		if err := renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), destination, summary, in.Memory); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
