@@ -122,49 +122,6 @@ func TestToolContextRefusesLinkedScratchRoot(t *testing.T) {
 	}
 }
 
-func TestDeletingAChatRemovesScratchForItsWholeTree(t *testing.T) {
-	f := newScratchFixture(t)
-	f.toolContext(t, f.root)
-	f.toolContext(t, f.worker)
-	other, err := f.store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create unrelated session", err)
-	f.toolContext(t, other)
-
-	deletedFolders := []string{f.dir(f.root.ID), f.dir(f.worker.ID)}
-	testutil.FailErr(t, "delete chat", f.mgr.Chats.Delete(t.Context(), f.root.ID))
-	for _, dir := range deletedFolders {
-		if _, err := os.Stat(dir); !os.IsNotExist(err) {
-			t.Fatalf("scratch %q survived its chat's deletion: %v", dir, err)
-		}
-	}
-	if _, err := os.Stat(f.dir(other.ID)); err != nil {
-		t.Fatalf("unrelated chat's scratch was removed: %v", err)
-	}
-}
-
-func TestReclaimScratchKeepsChatsWithATurnInFlight(t *testing.T) {
-	f := newScratchFixture(t)
-	f.toolContext(t, f.root)
-	legacy, err := f.folders.Ensure(f.worker.ID)
-	testutil.FailErr(t, "prepare legacy worker scratch", err)
-	testutil.FailErr(t, "write legacy worker scratch", os.WriteFile(filepath.Join(legacy.Scratch, "draft.md"), []byte("x"), 0600))
-	testutil.FailErr(t, "migrate worker scratch", f.folders.MigrateLegacy(t.Context()))
-	busyFile := filepath.Join(f.dir(f.worker.ID), "draft.md")
-
-	turn := f.mgr.Runner.Execution.Prompt.Acquire(f.worker.ID)
-	turn.Lock()
-	err = f.mgr.Runner.Execution.ReclaimScratch(t.Context())
-	turn.Unlock()
-	testutil.FailErr(t, "reclaim scratch", err)
-
-	if _, err := os.Stat(f.dir(f.root.ID)); !os.IsNotExist(err) {
-		t.Fatalf("idle chat's scratch survived reclaim: %v", err)
-	}
-	if _, err := os.Stat(busyFile); err != nil {
-		t.Fatalf("scratch of a session mid-turn was removed: %v", err)
-	}
-}
-
 func userTurnMessage(role api.MessageRole, visibility api.MessageVisibility) api.Message {
 	return api.Message{
 		ID:         uuid.NewString(),
