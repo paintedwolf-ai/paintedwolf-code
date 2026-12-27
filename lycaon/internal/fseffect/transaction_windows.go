@@ -569,9 +569,9 @@ func relocateEntry(source, destination Location, replace, syncParents bool, expe
 		return nil
 	}
 	if err := windows.FlushFileBuffers(from.handle); err != nil {
-		return err
+		return afterRename(err)
 	}
-	return windows.FlushFileBuffers(to.handle)
+	return afterRename(windows.FlushFileBuffers(to.handle))
 }
 
 // UpdateMode applies a guarded permission transition without reparse traversal.

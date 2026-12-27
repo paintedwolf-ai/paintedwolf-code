@@ -120,20 +120,21 @@ func moveToRecoveryArea(dest Destination) (Receipt, error) {
 		if moveErr != nil && errors.Is(err, os.ErrNotExist) {
 			return Receipt{}, moveErr
 		}
-		return Receipt{}, errors.Join(moveErr, err)
+		return Receipt{}, fmt.Errorf("observe recovery entry at %q: %w", targetPath, errors.Join(moveErr, err))
 	}
 	if published == dest.expected {
 		return NewReceipt(targetPath, published), moveErr
 	}
 	// A refused rename proves nothing about an occupant of the destination.
 	// Only undo a completed move, and never replace a new source entry.
-	if moveErr != nil {
+	var publication *fseffect.PublicationError
+	if moveErr != nil && (!errors.As(moveErr, &publication) || !publication.Publication.Committed()) {
 		return Receipt{}, errors.Join(fseffect.ErrPostcondition, moveErr)
 	}
 	if err := fseffect.RelocateGuarded(target, dest.source, published); err != nil {
-		return Receipt{}, fmt.Errorf("%w: could not restore replacement from %q: %w", fseffect.ErrPostcondition, targetPath, err)
+		return Receipt{}, fmt.Errorf("%w: could not restore replacement from %q: %w", fseffect.ErrPostcondition, targetPath, errors.Join(moveErr, err))
 	}
-	return Receipt{}, fseffect.ErrPostcondition
+	return Receipt{}, errors.Join(fseffect.ErrPostcondition, moveErr)
 }
 
 // RestoreWith restores receipt to destination using relocate when provided.

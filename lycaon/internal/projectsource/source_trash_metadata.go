@@ -7,7 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 )
 
-// A reclaim flag becomes durable only when mutation and history agree.
+// History may point at a later deletion after Redo. It never supplies a journal receipt.
 func persistHistoryTrashState(ctx context.Context, database db.Handle, entry *historyReclaimEntry) error {
 	dbCtx := context.WithoutCancel(ctx)
 	undoJSON, err := json.Marshal(entry.undoPlan)
@@ -25,15 +25,6 @@ func persistHistoryTrashState(ctx context.Context, database db.Handle, entry *hi
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(dbCtx, `UPDATE source_history_entries SET undo_plan_json=?, redo_plan_json=? WHERE id=?`, string(undoJSON), string(redoJSON), entry.id); err != nil {
 		return err
-	}
-	if entry.undoPlan.NativeTrash != nil {
-		trashJSON, err := json.Marshal(entry.undoPlan.NativeTrash)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(dbCtx, `UPDATE source_mutations SET plan_json=json_set(plan_json,'$.native_trash',json(?)) WHERE id=? AND json_type(plan_json,'$.native_trash')='object'`, string(trashJSON), entry.id); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }
@@ -56,10 +47,10 @@ func persistMutationTrashState(ctx context.Context, database db.Handle, id strin
 		return err
 	}
 	if trash.Reclaimed {
-		if _, err := tx.ExecContext(dbCtx, `UPDATE source_history_entries SET undo_plan_json=json_set(undo_plan_json,'$.native_trash',json(?)) WHERE id=? AND json_type(undo_plan_json,'$.native_trash')='object'`, string(trashJSON), id); err != nil {
+		if _, err := tx.ExecContext(dbCtx, `UPDATE source_history_entries SET undo_plan_json=json_set(undo_plan_json,'$.native_trash',json(?)) WHERE json_extract(undo_plan_json,'$.native_trash.receipt.path')=? AND json_extract(undo_plan_json,'$.native_trash.receipt.identity')=?`, string(trashJSON), trash.Receipt.Path, trash.Receipt.Identity); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(dbCtx, `UPDATE source_history_entries SET redo_plan_json=json_set(redo_plan_json,'$.native_trash',json(?)) WHERE id=? AND json_type(redo_plan_json,'$.native_trash')='object'`, string(trashJSON), id); err != nil {
+		if _, err := tx.ExecContext(dbCtx, `UPDATE source_history_entries SET redo_plan_json=json_set(redo_plan_json,'$.native_trash',json(?)) WHERE json_extract(redo_plan_json,'$.native_trash.receipt.path')=? AND json_extract(redo_plan_json,'$.native_trash.receipt.identity')=?`, string(trashJSON), trash.Receipt.Path, trash.Receipt.Identity); err != nil {
 			return err
 		}
 	}

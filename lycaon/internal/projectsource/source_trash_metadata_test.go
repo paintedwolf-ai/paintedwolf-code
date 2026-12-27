@@ -36,7 +36,7 @@ func TestTrashReclamationMetadataRollsBackAndRetries(t *testing.T) {
 				if path == "discarded mutation" {
 					// This pass receives the already-computed set of reachable slots.
 					reclaim = func() error {
-						return reclaimDiscardedMutationSlots(t.Context(), service.Journal.db, map[string]bool{}, map[string]bool{})
+						return reclaimDiscardedMutationSlots(t.Context(), service.Journal.db, map[string]bool{})
 					}
 				}
 				table, column, field := "source_mutations", "plan_json", "$.native_trash.reclaimed"
