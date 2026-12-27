@@ -4,28 +4,24 @@ package orchestration_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,12 +37,8 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 
 	services := worker.NewSQLServices(sqlDB, 4)
 	queue, tasks := services.Queue, services.Tasks
-	branchDir := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
-	wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	queue.Branches.SetWorkerWorkspaceManager(wsMgr)
-	queue.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
-	queue.Branches.SetProjectStore(project.NewSQLRegistry(sqlDB))
 	records := workerrecords.New(sqlDB)
+	wireIsolatedWorkspaceFixture(t, sqlDB, records, queue, tasks)
 	rt := workertopology.New(records, queue, tasks)
 
 	var claimMu sync.Mutex
@@ -54,11 +46,13 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	workers := &isolatedDispatchWorkers{
 		TopologyWorkers: rt,
 		onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
-			if _, err := rt.DispatchUnit(dCtx, batchID, unitID); err != nil {
-				return nil, err
-			}
+			// ClaimNext takes the oldest ready job, irrespective of the caller.
 			claimMu.Lock()
 			defer claimMu.Unlock()
+			unit, err := rt.DispatchUnit(dCtx, batchID, unitID)
+			if err != nil {
+				return nil, err
+			}
 			claimed, err := queue.ClaimNext(dCtx, worker.ClaimRequest{
 				ProjectID:       testdbseed.DefaultProjectID,
 				ClaimedBy:       "isolated-integration-test",
@@ -66,6 +60,9 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 			})
 			if err != nil {
 				return nil, err
+			}
+			if claimed == nil || claimed.ID != unit.JobID {
+				return nil, fmt.Errorf("isolated leg %s did not claim its job %s", unitID, unit.JobID)
 			}
 			branched, err := queue.Branches.ClaimWorkerBranch(dCtx, claimed.ID)
 			if err != nil {
