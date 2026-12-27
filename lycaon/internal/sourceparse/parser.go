@@ -107,9 +107,11 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 	}
 	add := func(n *ts.Node, field string, parent int) cursor {
 		pt := n.StartPoint()
+		kind := n.Type(lang)
 		idx := len(out.Nodes)
-		out.Nodes = append(out.Nodes, graph.Node{Kind: n.Type(lang), Field: field, Parent: parent,
-			Start: int(n.StartByte()), End: int(n.EndByte()), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1})
+		out.Nodes = append(out.Nodes, graph.Node{Kind: kind, Field: field, Parent: parent,
+			Start: int(n.StartByte()), End: int(n.EndByte()), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1,
+			DefaultExport: kind == "export_statement" && hasDirectToken(n, lang, "default")})
 		return cursor{n: n, idx: idx}
 	}
 	stack := []cursor{add(root, "", -1)}
@@ -159,6 +161,16 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		stack = append(stack, add(child, top.n.FieldNameForChild(i, lang), top.idx))
 	}
 	return nil
+}
+
+func hasDirectToken(n *ts.Node, lang *ts.Language, token string) bool {
+	for i := range n.ChildCount() {
+		child := n.Child(i)
+		if child != nil && !child.IsNamed() && !child.IsExtra() && child.Type(lang) == token {
+			return true
+		}
+	}
+	return false
 }
 
 // The pinned Cairo grammar reports a leading pub token as a separate ERROR.
