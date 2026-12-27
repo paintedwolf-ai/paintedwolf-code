@@ -96,17 +96,18 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	if err := m.Journal.CommitMessages(ctx, run, "fire_transition", payload, vars, messages, posture, workerMutation, nil); err != nil {
 		return nil, err
 	}
-	m.Feedback.NotifyPending(ctx, run.SessionID, vars)
+	followUpCtx := runstate.FollowUpContext(ctx)
+	m.Feedback.NotifyPending(followUpCtx, run.SessionID, vars)
 	unlockVars()
 	varsUnlocked = true
 	if runstate.RunHasBlueprint(run) {
-		_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
+		_ = m.Plans.SyncTranscriptForRun(followUpCtx, run, false)
 	}
-	entered, err := m.finishPhaseEntry(ctx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, false, true, AdvanceOptions{})
+	entered, err := m.finishPhaseEntry(followUpCtx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, false, true, AdvanceOptions{})
 	if err != nil {
 		return nil, err
 	}
-	return m.convergeEnteredPhases(ctx, entered, manifest, AdvanceOptions{})
+	return m.convergeEnteredPhases(followUpCtx, entered, manifest, AdvanceOptions{})
 }
 
 // prepareTopologyPhaseEntry clears prior completion marks for a topology-bound

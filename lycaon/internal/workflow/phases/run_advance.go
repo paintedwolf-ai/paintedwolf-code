@@ -41,7 +41,7 @@ func (m *Service) advance(ctx context.Context, runID, actor string) (*api.Workfl
 	if err != nil {
 		return nil, err
 	}
-	return m.convergeEnteredPhases(ctx, advanced, evaluation.manifest, AdvanceOptions{})
+	return m.convergeEnteredPhases(runstate.FollowUpContext(ctx), advanced, evaluation.manifest, AdvanceOptions{})
 }
 
 // refuseAdvance returns the error of the first check that stopped the advance.
@@ -151,11 +151,12 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		if releaseVars != nil {
 			releaseVars()
 		}
-		m.Feedback.NotifyPending(ctx, run.SessionID, vars)
+		followUpCtx := runstate.FollowUpContext(ctx)
+		m.Feedback.NotifyPending(followUpCtx, run.SessionID, vars)
 		if runstate.RunHasBlueprint(run) {
-			_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
+			_ = m.Plans.SyncTranscriptForRun(followUpCtx, run, false)
 		}
-		entered, err := m.finishPhaseEntry(ctx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, auto, false, opts)
+		entered, err := m.finishPhaseEntry(followUpCtx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, auto, false, opts)
 		if err != nil {
 			return &before, err
 		}
@@ -174,19 +175,20 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 	if releaseVars != nil {
 		releaseVars()
 	}
+	followUpCtx := runstate.FollowUpContext(ctx)
 	if runstate.RunHasBlueprint(run) {
-		_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
+		_ = m.Plans.SyncTranscriptForRun(followUpCtx, run, false)
 	}
 	if run.Status == api.WorkflowRunStatusComplete && !opts.InReconcile && m.Settlement != nil {
-		if _, err := m.Settlement.ReconcileRun(ctx, run.ID); err != nil {
+		if _, err := m.Settlement.ReconcileRun(followUpCtx, run.ID); err != nil {
 			return &before, err
 		}
 	}
 	if auto {
 		if prevPhase != run.CurrentPhase && !opts.SuppressWake {
-			m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
+			m.Publication.PublishPhaseAdvancedEvent(followUpCtx, run, prevPhase)
 		} else {
-			m.Publication.PublishSession(ctx, run)
+			m.Publication.PublishSession(followUpCtx, run)
 		}
 	}
 	return run, nil

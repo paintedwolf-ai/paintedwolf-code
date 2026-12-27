@@ -12,13 +12,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type askRoundKey struct{}
-
 func withAskRound(ctx context.Context, ask bool) context.Context {
-	if !ask {
-		return ctx
-	}
-	return context.WithValue(ctx, askRoundKey{}, true)
+	return runstate.WithAskRound(ctx, ask)
 }
 
 type askPhaseBlockedError struct {
@@ -36,8 +31,7 @@ func (e *askPhaseBlockedError) Unwrap() error {
 }
 
 func inAskRound(ctx context.Context) bool {
-	ask, _ := ctx.Value(askRoundKey{}).(bool)
-	return ask
+	return runstate.InAskRound(ctx)
 }
 
 // checkAskPhase refuses a target the session's mode or an Ask round may not

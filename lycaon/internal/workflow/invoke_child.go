@@ -406,7 +406,7 @@ func (m *Children) WakePhase(ctx context.Context, run *api.WorkflowRun, previous
 	if !m.woken.claim(run.ID, run.Revision) {
 		return nil
 	}
-	hostCtx := context.WithoutCancel(runstate.WithoutCommandOperationID(runstate.WithoutExpectedRevision(ctx)))
+	hostCtx := runstate.FollowUpContext(ctx)
 	if m.EnsurePhaseWork != nil {
 		outcome, err := m.EnsurePhaseWork(hostCtx, run, PhaseWorkRequest{
 			PreviousPhase:    previousPhase,
@@ -433,7 +433,7 @@ func (m *Children) reconcileRun(ctx context.Context, runID string, opts reconcil
 	if m == nil || m.Runs == nil || strings.TrimSpace(runID) == "" {
 		return nil, nil
 	}
-	hostCtx := context.WithoutCancel(runstate.WithoutCommandOperationID(runstate.WithoutExpectedRevision(ctx)))
+	hostCtx := runstate.FollowUpContext(ctx)
 	runID = strings.TrimSpace(runID)
 	var last *api.WorkflowRun
 	changed := false
