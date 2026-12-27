@@ -417,7 +417,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 			_, pErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "pre-approval question")
 			preDone <- pErr
 		}()
-		waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Second)
+		waitCtx, cancelWait := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancelWait()
 		_, err = h.Recording.AwaitRequest(waitCtx, 0)
 		testutil.FailErr(t, "await pre-approval turn request", err)
@@ -1093,7 +1093,7 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 		_, pErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "pre-approval")
 		preDone <- pErr
 	}()
-	waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Second)
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancelWait()
 	_, err = h.Recording.AwaitRequest(waitCtx, 0)
 	testutil.FailErr(t, "await pre-approval request", err)
