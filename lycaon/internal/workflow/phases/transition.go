@@ -30,7 +30,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 		TransitionID string `json:"transition_id"`
 		Actor        string `json:"actor"`
 	}{TransitionID: transitionID, Actor: actor}
-	if replayed, ok, err := m.Journal.ReplayAndReconcile(ctx, runID, "fire_transition", payload, nil); err != nil || ok {
+	if replayed, ok, err := m.Journal.ReplayAndReconcile(ctx, runID, runstate.FireTransitionCommandKind, payload, nil); err != nil || ok {
 		return replayed, err
 	}
 
@@ -83,7 +83,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	if phaseID, feedback, pending := runstate.PendingPromptFromVars(vars); pending {
 		var feedbackMessage *api.Message
 		vars, feedbackMessage = runstate.BuildFeedbackAnnouncement(run, phaseID, feedback, vars,
-			runstate.CommandMessageID(run, "fire_transition", "feedback:"+phaseID))
+			runstate.CommandMessageID(run, runstate.FireTransitionCommandKind, "feedback:"+phaseID))
 		if feedbackMessage != nil {
 			messages = append(messages, *feedbackMessage)
 		}
@@ -93,7 +93,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 		run.EndMessageID = boundary.ID
 		messages = append(messages, boundary)
 	}
-	if err := m.Journal.CommitMessages(ctx, run, "fire_transition", payload, vars, messages, posture, workerMutation, nil); err != nil {
+	if err := m.Journal.CommitMessages(ctx, run, runstate.FireTransitionCommandKind, payload, vars, messages, posture, workerMutation, nil); err != nil {
 		return nil, err
 	}
 	followUpCtx := runstate.FollowUpContext(ctx)

@@ -47,6 +47,7 @@ type CancelCommandPayload struct {
 const (
 	AdvanceCommandKind        = "advance"
 	AdvanceAlreadyCommandKind = "advance_already"
+	FireTransitionCommandKind = "fire_transition"
 )
 
 type workflowCommandContextKey struct{}
