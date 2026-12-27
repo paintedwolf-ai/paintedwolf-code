@@ -20,7 +20,6 @@ const (
 	LocalDataBucketScanScratch        LocalDataBucketId = "scan_scratch"
 	LocalDataBucketWorkerBranches     LocalDataBucketId = "worker_branches"
 	LocalDataBucketSessionScratch     LocalDataBucketId = "session_scratch"
-	LocalDataBucketInvestigations     LocalDataBucketId = "investigations"
 )
 
 var allLocalDataBucketIdValues = []LocalDataBucketId{
@@ -37,7 +36,6 @@ var allLocalDataBucketIdValues = []LocalDataBucketId{
 	LocalDataBucketScanScratch,
 	LocalDataBucketWorkerBranches,
 	LocalDataBucketSessionScratch,
-	LocalDataBucketInvestigations,
 }
 
 // AllLocalDataBucketIdValues returns every LocalDataBucketId in vocab order.
