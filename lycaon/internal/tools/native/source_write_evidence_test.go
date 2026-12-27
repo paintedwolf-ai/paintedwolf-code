@@ -108,10 +108,10 @@ func TestExclusiveMoveRefusesAnOccupantAtRecapture(t *testing.T) {
 	dir := t.TempDir()
 	from := testMutationTarget(filepath.Join(dir, "source"))
 	to := testMutationTarget(filepath.Join(dir, "destination"))
-	to.requirement = absentEntry
+	to.noReplace = true
 	testutil.FailErr(t, "seed source", os.WriteFile(from.Abs, []byte("source"), 0o600))
 	testutil.FailErr(t, "create competing file", os.WriteFile(to.Abs, []byte("keep"), 0o600))
-	err := renameAgentEntry(t.Context(), nativefixture.Context(dir), from, to, 0, programDoorMemory(t), nil)
+	err := renameAgentEntry(t.Context(), nativefixture.Context(dir), from, to, deleteTreeSummary{}, programDoorMemory(t))
 	if !errors.Is(err, fseffect.ErrDestinationExists) {
 		t.Fatalf("move error = %v", err)
 	}
@@ -128,10 +128,12 @@ func TestDirectoryRemovalRefusesAFileAtRecapture(t *testing.T) {
 	path := filepath.Join(dir, "selected")
 	testutil.FailErr(t, "seed directory", os.Mkdir(path, 0o700))
 	target := testMutationTarget(path)
-	target.requirement = directoryEntry
+	var err error
+	target.selected, err = os.Lstat(path)
+	testutil.FailErr(t, "observe selected directory", err)
 	testutil.FailErr(t, "move directory", os.Rename(path, filepath.Join(dir, "moved")))
 	testutil.FailErr(t, "write replacement", os.WriteFile(path, []byte("keep"), 0o600))
-	err := removeAgentPath(t.Context(), nativefixture.Context(dir), target, programDoorMemory(t))
+	err = removeAgentPath(t.Context(), nativefixture.Context(dir), target, programDoorMemory(t))
 	if !errors.Is(err, syscall.ENOTDIR) {
 		t.Fatalf("removal error = %v", err)
 	}
@@ -170,7 +172,7 @@ func TestDeleteRecordsPreImageAndRenameRecordsTip(t *testing.T) {
 	from := filepath.Join(dir, "from.txt")
 	to := filepath.Join(dir, "to.txt")
 	testutil.FailErr(t, "seed rename", os.WriteFile(from, []byte("moved\n"), 0o644))
-	testutil.FailErr(t, "rename", renameAgentEntry(t.Context(), tctx, testMutationTarget(from), testMutationTarget(to), 0, programDoorMemory(t), nil))
+	testutil.FailErr(t, "rename", renameAgentEntry(t.Context(), tctx, testMutationTarget(from), testMutationTarget(to), deleteTreeSummary{}, programDoorMemory(t)))
 	res, err := st.Walk.QueryWalk(t.Context(), "p1",
 		sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: "s1"},
 		10, 0, sourceledger.CommitLens{})
@@ -299,9 +301,7 @@ func checkRemovalReplacement(t *testing.T, branch, reviewed, arrived string, rec
 	}
 	create(reviewed)
 	target := testMutationTarget(path)
-	if reviewed == "directory" {
-		target.requirement = directoryEntry
-	}
+
 	before, err := captureRemovedEntry(ctx, target.Location, memory, true)
 	testutil.FailErr(t, "capture selected entry", err)
 	if before.release != nil {

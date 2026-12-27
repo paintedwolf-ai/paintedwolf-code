@@ -105,8 +105,11 @@ func reviewUnavailableRemoval(ctx context.Context, tc tools.ToolContext, target 
 	return reviewAgentMutation(ctx, tc, *mutation, target.Location, fseffect.Location{}, true)
 }
 
-func removeAgentTree(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, bytes int64, memory *toolcontract.ProgramMemory, recheck func() ([]sourceeffect.ReviewedFile, error)) error {
-	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, BeforeSize: bytes, IsDir: true, Recursive: true}
+func removeAgentTree(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) error {
+	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, BeforeSize: summary.bytes, IsDir: true, Recursive: true, RemovalIdentity: summary.identity}
+	if summary.identity == "" {
+		return errMutationSnapshotMoved
+	}
 	if err := measureAgentRemoval(ctx, tc, target, &mutation, display); err != nil {
 		return err
 	}
@@ -115,13 +118,11 @@ func removeAgentTree(ctx context.Context, tc tools.ToolContext, target mutationT
 		return err
 	}
 	// Content measurement does not grant per-entry write authority.
-	if recheck != nil {
-		reviewed, err := recheck()
-		if err != nil {
-			return err
-		}
-		mutation.ReviewedFiles = reviewed
+	reviewed, err := summary.review(ctx, tc, memory)
+	if err != nil {
+		return err
 	}
+	mutation.ReviewedFiles = reviewed
 	return discardAgentEntry(ctx, tc, target, mutation)
 }
 
