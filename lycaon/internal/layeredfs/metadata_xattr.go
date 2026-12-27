@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -267,7 +266,7 @@ func metadataMatchesInitialLocked(n *privateNode) bool {
 
 // SystemXattr identifies the marker macOS supplies independently of a worker's edits.
 func SystemXattr(name string) bool {
-	return runtime.GOOS == "darwin" && name == "com.apple.provenance"
+	return name != "" && name == systemAttribute
 }
 
 func workerXattrs(attrs map[string][]byte) map[string][]byte {

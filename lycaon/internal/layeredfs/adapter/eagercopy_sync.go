@@ -286,12 +286,17 @@ func (s *statCapture) baseFor(ctx context.Context, core *layeredfs.Core, qp laye
 		return layeredfs.BaseCapture{}, err
 	}
 	if base.Kind == layeredfs.EntryRegular {
-		base.BackingFile, err = s.holdBaseBytes(ctx, base.BackingFile)
+		source := base.BackingFile
+		base.BackingFile, err = s.holdBaseBytes(ctx, source)
 		if err != nil {
 			return layeredfs.BaseCapture{}, err
 		}
 		if base.SHA256 == "" {
-			base.SHA256, base.Size, err = s.meter.hashFile(ctx, base.BackingFile)
+			// The pristine tree is immutable. A parent can move on, so hash its held copy.
+			if base.Layer == layeredfs.LayerParent {
+				source = base.BackingFile
+			}
+			base.SHA256, base.Size, err = s.meter.hashFile(ctx, source)
 			if err != nil {
 				return layeredfs.BaseCapture{}, err
 			}
