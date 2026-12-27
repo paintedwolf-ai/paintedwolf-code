@@ -284,6 +284,12 @@ func (s *Service) PreparePlannedTask(
 	return w, after, true, nil
 }
 
+type supersedeStore interface {
+	Workers(ctx context.Context, actor workerrecords.Actor) ([]workerrecords.Worker, error)
+	Rounds(ctx context.Context, actor workerrecords.Actor, workerID string) ([]workerrecords.Round, error)
+	CloseIfOpen(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, workerID, reason string) (bool, error)
+}
+
 // SupersedeSettledWorkflowWorker closes the settled open worker bound to
 // (runID, phase, workID) so the workflow can start a fresh attempt.
 func (s *Service) SupersedeSettledWorkflowWorker(
@@ -292,7 +298,31 @@ func (s *Service) SupersedeSettledWorkflowWorker(
 	op workerrecords.Op,
 	runID, phase, workID string,
 ) error {
-	workers, err := s.records.Workers(ctx, actor)
+	return supersedeSettledWorkflowWorkers(ctx, s.records, actor, op, runID, phase, workID)
+}
+
+// SupersedeSettledWorkflowWorkerTx closes the settled open worker bound to
+// (runID, phase, workID) using the caller's StartWorkerRound transaction so
+// the decision is made on transactional reads and rolls back if the start is
+// refused.
+func (s *Service) SupersedeSettledWorkflowWorkerTx(
+	ctx context.Context,
+	tx *workerrecords.StartWorkerTx,
+	actor workerrecords.Actor,
+	op workerrecords.Op,
+	runID, phase, workID string,
+) error {
+	return supersedeSettledWorkflowWorkers(ctx, tx, actor, op, runID, phase, workID)
+}
+
+func supersedeSettledWorkflowWorkers(
+	ctx context.Context,
+	store supersedeStore,
+	actor workerrecords.Actor,
+	op workerrecords.Op,
+	runID, phase, workID string,
+) error {
+	workers, err := store.Workers(ctx, actor)
 	if err != nil {
 		return err
 	}
@@ -300,14 +330,14 @@ func (s *Service) SupersedeSettledWorkflowWorker(
 		if w.ClosedAt != "" || w.WorkflowRunID != runID || w.WorkflowPhase != phase || w.WorkflowWorkID != workID {
 			continue
 		}
-		rounds, err := s.records.Rounds(ctx, actor, w.ID)
+		rounds, err := store.Rounds(ctx, actor, w.ID)
 		if err != nil {
 			return err
 		}
 		if len(rounds) == 0 || rounds[len(rounds)-1].SettledAt == "" {
 			continue
 		}
-		if _, err := s.records.CloseIfOpen(ctx, actor, op, w.ID, workerrecords.CloseSuperseded); err != nil {
+		if _, err := store.CloseIfOpen(ctx, actor, op, w.ID, workerrecords.CloseSuperseded); err != nil {
 			return err
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -189,34 +190,46 @@ func admitRoundRow(ctx context.Context, q *db.Queries, now string, actor Actor, 
 	return RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID}, nil
 }
 
-// StartWorkerRound atomically creates a new worker (when existingWorkerID is
-// empty), inserts its held job row via insertJob, admits the worker's round,
-// and—for a review—accounts for the reviewed result in a single SQLite
-// transaction so a broken-off start leaves no orphan worker, held job, or
-// unaccounted review source behind.
-func (s *Store) StartWorkerRound(
-	ctx context.Context,
-	actor Actor,
-	workerOp Op,
-	roundOp Op,
-	reviewOp Op,
-	existingWorkerID string,
-	workerSpec WorkerSpec,
-	roundSpec RoundSpec,
-	insertJob func(ctx context.Context, tx *sql.Tx) error,
-) (WorkerReceipt, RoundReceipt, error) {
-	if existingWorkerID == "" {
-		workerSpec = normalizeSpec(workerSpec)
-		if err := validateSpec(workerSpec); err != nil {
+// StartWorkerRequest describes one atomic worker+job+round start.
+type StartWorkerRequest struct {
+	Actor            Actor
+	WorkerOp         Op
+	RoundOp          Op
+	ReviewOp         Op
+	BriefOp          Op
+	ExistingWorkerID string
+	Charter          *api.WorkerTaskCharter
+	WorkerSpec       WorkerSpec
+	RoundSpec        RoundSpec
+	BeforeCreate     func(ctx context.Context, tx *StartWorkerTx) error
+	InsertJob        func(ctx context.Context, tx *sql.Tx) error
+}
+
+// StartWorkerRound atomically supersedes any earlier worker (via BeforeCreate)
+// or updates a planned worker's charter (via Charter), creates a new worker
+// when ExistingWorkerID is empty, inserts its held job row via InsertJob,
+// admits the worker's round, and—for a review—accounts for the reviewed result
+// in a single SQLite transaction so a refused or broken-off start leaves
+// either the exact state before or the exact state after.
+func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (WorkerReceipt, RoundReceipt, error) {
+	if req.ExistingWorkerID == "" {
+		req.WorkerSpec = normalizeSpec(req.WorkerSpec)
+		if err := validateSpec(req.WorkerSpec); err != nil {
 			return WorkerReceipt{}, RoundReceipt{}, err
 		}
+	} else if req.Charter != nil {
+		norm := normalizeCharter(*req.Charter)
+		if norm.Goal == "" {
+			return WorkerReceipt{}, RoundReceipt{}, ErrInvalidProfile
+		}
+		req.Charter = &norm
 	}
-	roundSpec.JobID = strings.TrimSpace(roundSpec.JobID)
-	reviewSubject, review, err := validateRoundSpec(roundSpec)
+	req.RoundSpec.JobID = strings.TrimSpace(req.RoundSpec.JobID)
+	reviewSubject, review, err := validateRoundSpec(req.RoundSpec)
 	if err != nil {
 		return WorkerReceipt{}, RoundReceipt{}, err
 	}
-	if insertJob == nil {
+	if req.InsertJob == nil {
 		return WorkerReceipt{}, RoundReceipt{}, ErrJobBinding
 	}
 	tx, err := s.handle.BeginTx(ctx, nil)
@@ -228,32 +241,44 @@ func (s *Store) StartWorkerRound(
 	now := s.stamp()
 
 	var workerReceipt WorkerReceipt
-	if existingWorkerID != "" {
-		w, err := coordinatorWorker(ctx, q, actor, existingWorkerID)
+	if req.ExistingWorkerID != "" {
+		w, err := coordinatorWorker(ctx, q, req.Actor, req.ExistingWorkerID)
 		if err != nil {
 			return WorkerReceipt{}, RoundReceipt{}, err
 		}
+		if req.Charter != nil && !reflect.DeepEqual(*req.Charter, decodeCharter(w.CharterJson)) {
+			if _, err := runInTx(ctx, q, now, req.Actor, req.BriefOp, "set_charter", []any{w.ID, *req.Charter}, tx, func(q *db.Queries, _ *sql.Tx) (Worker, error) {
+				return setCharterRow(ctx, q, now, req.Actor, w.ID, *req.Charter)
+			}); err != nil {
+				return WorkerReceipt{}, RoundReceipt{}, err
+			}
+		}
 		workerReceipt = WorkerReceipt{WorkerID: w.ID, Name: w.Name}
 	} else {
-		workerReceipt, err = runInTx(ctx, q, now, actor, workerOp, "create_worker", workerSpec, tx, func(q *db.Queries, _ *sql.Tx) (WorkerReceipt, error) {
-			return createWorkerRow(ctx, q, now, actor, workerOp, workerSpec)
+		if req.BeforeCreate != nil {
+			if err := req.BeforeCreate(ctx, &StartWorkerTx{q: q, tx: tx, now: now}); err != nil {
+				return WorkerReceipt{}, RoundReceipt{}, err
+			}
+		}
+		workerReceipt, err = runInTx(ctx, q, now, req.Actor, req.WorkerOp, "create_worker", req.WorkerSpec, tx, func(q *db.Queries, _ *sql.Tx) (WorkerReceipt, error) {
+			return createWorkerRow(ctx, q, now, req.Actor, req.WorkerOp, req.WorkerSpec)
 		})
 		if err != nil {
 			return WorkerReceipt{}, RoundReceipt{}, err
 		}
 	}
-	if err := insertJob(ctx, tx); err != nil {
+	if err := req.InsertJob(ctx, tx); err != nil {
 		return WorkerReceipt{}, RoundReceipt{}, err
 	}
-	roundReceipt, err := runInTx(ctx, q, now, actor, roundOp, "admit_round", []any{workerReceipt.WorkerID, roundSpec}, tx, func(q *db.Queries, _ *sql.Tx) (RoundReceipt, error) {
-		return admitRoundRow(ctx, q, now, actor, roundOp, workerReceipt.WorkerID, roundSpec)
+	roundReceipt, err := runInTx(ctx, q, now, req.Actor, req.RoundOp, "admit_round", []any{workerReceipt.WorkerID, req.RoundSpec}, tx, func(q *db.Queries, _ *sql.Tx) (RoundReceipt, error) {
+		return admitRoundRow(ctx, q, now, req.Actor, req.RoundOp, workerReceipt.WorkerID, req.RoundSpec)
 	})
 	if err != nil {
 		return WorkerReceipt{}, RoundReceipt{}, err
 	}
 	if review {
-		if _, err := runInTx(ctx, q, now, actor, reviewOp, "account_result", reviewSubject.ResultID, tx, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
-			return accountResultRow(ctx, q, now, actor, reviewOp, reviewSubject.ResultID)
+		if _, err := runInTx(ctx, q, now, req.Actor, req.ReviewOp, "account_result", reviewSubject.ResultID, tx, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
+			return accountResultRow(ctx, q, now, req.Actor, req.ReviewOp, reviewSubject.ResultID)
 		}); err != nil && !errors.Is(err, ErrAlreadyAccounted) {
 			return WorkerReceipt{}, RoundReceipt{}, err
 		}
@@ -266,14 +291,18 @@ func (s *Store) StartWorkerRound(
 
 // Rounds lists a worker's rounds in order.
 func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Round, error) {
+	return listRounds(ctx, s.q, actor, workerID)
+}
+
+func listRounds(ctx context.Context, q *db.Queries, actor Actor, workerID string) ([]Round, error) {
 	if err := actor.check(); err != nil {
 		return nil, err
 	}
-	w, _, err := loadWorker(ctx, s.q, actor, workerID)
+	w, _, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q.ListWorkerRounds(ctx, w.ID)
+	rows, err := q.ListWorkerRounds(ctx, w.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -304,12 +333,15 @@ type RoundStart struct {
 	Goal            string          `json:"goal,omitempty"`
 	AgentType       string          `json:"agent_type,omitempty"`
 	ScopeMode       string          `json:"scope_mode,omitempty"`
+	AccountResultID string          `json:"account_result_id,omitempty"`
+	AccountOpID     string          `json:"account_op_id,omitempty"`
 }
 
 // RoundStartReceipt names the round and its starting instruction.
 type RoundStartReceipt struct {
 	RoundReceipt
-	InstructionSeq int64 `json:"instruction_seq"`
+	InstructionSeq    int64  `json:"instruction_seq"`
+	AccountedResultID string `json:"accounted_result_id,omitempty"`
 }
 
 // StartRound admits the round, records its starting instruction as the
@@ -329,7 +361,7 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 	if (start.AgentType == "") != (start.ScopeMode == "") || (start.ScopeMode != "" && start.ScopeMode != ScopeRead && start.ScopeMode != ScopeWrite) {
 		return RoundStartReceipt{}, ErrInvalidProfile
 	}
-	return run(ctx, s, actor, op, "start_round", []any{workerID, start}, func(q *db.Queries, _ *sql.Tx) (RoundStartReceipt, error) {
+	return run(ctx, s, actor, op, "start_round", []any{workerID, start}, func(q *db.Queries, tx *sql.Tx) (RoundStartReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return RoundStartReceipt{}, err
@@ -408,7 +440,25 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		}); err != nil {
 			return RoundStartReceipt{}, err
 		}
-		return RoundStartReceipt{RoundReceipt: RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID}, InstructionSeq: seq}, nil
+		var accountedResultID string
+		if resultID := strings.TrimSpace(start.AccountResultID); resultID != "" {
+			accountOp := Op{ID: strings.TrimSpace(start.AccountOpID)}
+			if accountOp.ID == "" {
+				accountOp = Op{ID: op.ID + ":account"}
+			}
+			if _, err := runInTx(ctx, q, now, actor, accountOp, "account_result", resultID, tx, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
+				return accountResultRow(ctx, q, now, actor, accountOp, resultID)
+			}); err == nil {
+				accountedResultID = resultID
+			} else if !errors.Is(err, ErrAlreadyAccounted) {
+				return RoundStartReceipt{}, err
+			}
+		}
+		return RoundStartReceipt{
+			RoundReceipt:      RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID},
+			InstructionSeq:    seq,
+			AccountedResultID: accountedResultID,
+		}, nil
 	})
 }
 

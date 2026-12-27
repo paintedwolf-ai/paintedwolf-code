@@ -304,12 +304,49 @@ func (s *Store) Resolve(ctx context.Context, actor Actor, name string) (Worker, 
 	return workerFromRow(w), nil
 }
 
+// StartWorkerTx exposes transactional worker reads and closure to a caller's
+// BeforeCreate hook inside StartWorkerRound's SQLite transaction.
+type StartWorkerTx struct {
+	q   *db.Queries
+	tx  *sql.Tx
+	now string
+}
+
+// Workers lists the actor's session's workers as seen by the transaction.
+func (t *StartWorkerTx) Workers(ctx context.Context, actor Actor) ([]Worker, error) {
+	return listWorkers(ctx, t.q, actor)
+}
+
+// Rounds lists a worker's rounds as seen by the transaction.
+func (t *StartWorkerTx) Rounds(ctx context.Context, actor Actor, workerID string) ([]Round, error) {
+	return listRounds(ctx, t.q, actor, workerID)
+}
+
+// CloseIfOpen closes a worker inside the transaction if it is still open.
+func (t *StartWorkerTx) CloseIfOpen(ctx context.Context, actor Actor, op Op, workerID, reason string) (bool, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return false, ErrReasonRequired
+	}
+	_, err := runInTx(ctx, t.q, t.now, actor, op, "close_worker", []string{workerID, reason}, t.tx, func(q *db.Queries, _ *sql.Tx) (CloseReceipt, error) {
+		return closeWorkerRow(ctx, q, t.now, actor, workerID, reason)
+	})
+	if errors.Is(err, ErrWorkerClosed) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // Workers lists the actor's session's workers in creation order.
 func (s *Store) Workers(ctx context.Context, actor Actor) ([]Worker, error) {
+	return listWorkers(ctx, s.q, actor)
+}
+
+func listWorkers(ctx context.Context, q *db.Queries, actor Actor) ([]Worker, error) {
 	if err := actor.check(); err != nil {
 		return nil, err
 	}
-	rows, err := s.q.ListSessionWorkers(ctx, actor.SessionID)
+	rows, err := q.ListSessionWorkers(ctx, actor.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -341,24 +378,27 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 		return CloseReceipt{}, ErrReasonRequired
 	}
 	return run(ctx, s, actor, op, "close_worker", []string{workerID, reason}, func(q *db.Queries, _ *sql.Tx) (CloseReceipt, error) {
-		w, err := coordinatorWorker(ctx, q, actor, workerID)
-		if err != nil {
-			return CloseReceipt{}, err
-		}
-		if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
-			return CloseReceipt{}, ErrRoundUnsettled
-		} else if !db.IsNoRows(err) {
-			return CloseReceipt{}, err
-		}
-		if err := q.DeleteRoundlessWorkerProducerDependencies(ctx, w.ID); err != nil {
-			return CloseReceipt{}, err
-		}
-		now := s.stamp()
-		if _, err := q.CloseWorker(ctx, db.CloseWorkerParams{ClosedAt: nullString(now), ClosedReason: reason, ID: w.ID}); err != nil {
-			return CloseReceipt{}, err
-		}
-		return CloseReceipt{WorkerID: w.ID, ClosedAt: now}, nil
+		return closeWorkerRow(ctx, q, s.stamp(), actor, workerID, reason)
 	})
+}
+
+func closeWorkerRow(ctx context.Context, q *db.Queries, now string, actor Actor, workerID, reason string) (CloseReceipt, error) {
+	w, err := coordinatorWorker(ctx, q, actor, workerID)
+	if err != nil {
+		return CloseReceipt{}, err
+	}
+	if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
+		return CloseReceipt{}, ErrRoundUnsettled
+	} else if !db.IsNoRows(err) {
+		return CloseReceipt{}, err
+	}
+	if err := q.DeleteRoundlessWorkerProducerDependencies(ctx, w.ID); err != nil {
+		return CloseReceipt{}, err
+	}
+	if _, err := q.CloseWorker(ctx, db.CloseWorkerParams{ClosedAt: nullString(now), ClosedReason: reason, ID: w.ID}); err != nil {
+		return CloseReceipt{}, err
+	}
+	return CloseReceipt{WorkerID: w.ID, ClosedAt: now}, nil
 }
 
 // CloseIfOpen closes a worker that is no longer wanted and reports whether it
@@ -417,19 +457,23 @@ func (s *Store) SetCharter(ctx context.Context, actor Actor, op Op, workerID str
 		return Worker{}, ErrInvalidProfile
 	}
 	return run(ctx, s, actor, op, "set_charter", []any{workerID, charter}, func(q *db.Queries, _ *sql.Tx) (Worker, error) {
-		w, err := coordinatorWorker(ctx, q, actor, workerID)
-		if err != nil {
-			return Worker{}, err
-		}
-		w.CharterJson, err = encodeCharter(charter)
-		if err != nil {
-			return Worker{}, err
-		}
-		if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: w.AgentType, ScopeMode: w.ScopeMode, CharterJson: w.CharterJson, UpdatedAt: s.stamp(), ID: w.ID}); err != nil {
-			return Worker{}, err
-		}
-		return workerFromRow(w), nil
+		return setCharterRow(ctx, q, s.stamp(), actor, workerID, charter)
 	})
+}
+
+func setCharterRow(ctx context.Context, q *db.Queries, now string, actor Actor, workerID string, charter api.WorkerTaskCharter) (Worker, error) {
+	w, err := coordinatorWorker(ctx, q, actor, workerID)
+	if err != nil {
+		return Worker{}, err
+	}
+	w.CharterJson, err = encodeCharter(charter)
+	if err != nil {
+		return Worker{}, err
+	}
+	if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: w.AgentType, ScopeMode: w.ScopeMode, CharterJson: w.CharterJson, UpdatedAt: now, ID: w.ID}); err != nil {
+		return Worker{}, err
+	}
+	return workerFromRow(w), nil
 }
 
 // ByWorkflowRun lists all workers bound to runID in creation order.
