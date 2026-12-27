@@ -47,8 +47,8 @@ func (r workerRoster) Reservations(context.Context, string) ([]api.BoardReservat
 
 type overlayPaths []coordinationrecords.OverlayPathEntry
 
-func (o overlayPaths) OverlayPaths(context.Context, string) ([]coordinationrecords.OverlayPathEntry, error) {
-	return o, nil
+func (o overlayPaths) OverlayPaths(context.Context, string, string, string) ([]coordinationrecords.OverlayPathEntry, []recordrelations.Incomplete, error) {
+	return o, nil, nil
 }
 
 type reviewSubjects struct {
@@ -236,8 +236,8 @@ func (e emptySources) Reservations(context.Context, string) ([]api.BoardReservat
 	return nil, e.err
 }
 
-func (e emptySources) OverlayPaths(context.Context, string) ([]coordinationrecords.OverlayPathEntry, error) {
-	return nil, e.err
+func (e emptySources) OverlayPaths(context.Context, string, string, string) ([]coordinationrecords.OverlayPathEntry, []recordrelations.Incomplete, error) {
+	return nil, nil, e.err
 }
 
 func (e emptySources) List(context.Context, string, int) ([]findings.Finding, error) {

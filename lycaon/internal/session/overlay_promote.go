@@ -58,6 +58,10 @@ func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (taskPublic
 			return taskPublication{start: start}, err
 		}
 	}
+	return selectPublication(task, round, found)
+}
+
+func selectPublication(task *api.WorkerTask, round workerrecords.Round, found bool) (taskPublication, error) {
 	meta, err := workspace.ReadBranchMeta(task.WorkspaceStateRoot, task.WorkspaceRoot)
 	id := meta.LastPublishedCheckpointID
 	if err != nil {
