@@ -92,6 +92,13 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 		boundary := runstate.NewCommandBoundary(run, run.Revision, "completed", run.CurrentPhase, "")
 		run.EndMessageID = boundary.ID
 		messages = append(messages, boundary)
+	} else {
+		vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
+			Revision:      run.Revision + 1,
+			Kind:          runstate.PhaseWakeEntry,
+			Phase:         next,
+			PreviousPhase: prevPhase,
+		})
 	}
 	if err := m.Journal.CommitMessages(ctx, run, runstate.FireTransitionCommandKind, payload, vars, messages, posture, workerMutation, nil); err != nil {
 		return nil, err

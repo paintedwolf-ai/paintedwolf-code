@@ -140,7 +140,13 @@ func (m *Requests) MarkRequestPhaseActive(ctx context.Context, runID string) (*a
 		}
 		request := &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadence(state.Cadence)}
 		storedText := m.ScreenRequest(ctx, run.SessionID, state.Text)
-		return runstate.SetRequestState(vars, request, state.Status, storedText, state.Source, state.Sequence, true), true, nil
+		vars = runstate.SetRequestState(vars, request, state.Status, storedText, state.Source, state.Sequence, true)
+		vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
+			Revision: run.Revision + 1,
+			Kind:     runstate.PhaseWakeEntry,
+			Phase:    run.CurrentPhase,
+		})
+		return vars, true, nil
 	})
 }
 
@@ -162,7 +168,7 @@ func (m *Requests) activateResolvedRequestPhase(ctx context.Context, run *api.Wo
 	}
 	switch activated.Status {
 	case api.WorkflowRunStatusRunning:
-		if err := m.Settlement.WakePhase(ctx, activated, ""); err != nil {
+		if err := m.Settlement.WakePhase(ctx, activated); err != nil {
 			return activated, err
 		}
 	case api.WorkflowRunStatusPausedOnChild:

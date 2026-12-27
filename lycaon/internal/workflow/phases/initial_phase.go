@@ -76,7 +76,7 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 	// Human starts receive a single initial-phase wake through the shared wake place.
 	if wake && run.Status == api.WorkflowRunStatusRunning {
 		if m.Settlement != nil {
-			if err := m.Settlement.WakePhase(ctx, run, ""); err != nil {
+			if err := m.Settlement.WakePhase(ctx, run); err != nil {
 				return run, err
 			}
 		} else if m.Publication.OnPhaseAutoAdvanced != nil {
