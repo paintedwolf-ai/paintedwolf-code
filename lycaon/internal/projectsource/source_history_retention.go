@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"github.com/lycaon/lycaon/internal/sourceeffect"
 )
 
 // A history entry can retain two different snapshots. A shared recovery ID is
@@ -131,12 +130,8 @@ func (s *SourceHistory) pruneSourceHistoryMemory(projectID string) {
 	}
 }
 
-func isActiveMovedAsidePlan(state string, plan sourceMutationPlan) bool {
-	return state == "applied" && plan.Disposal == sourceDisposalDiscard && plan.NativeTrash != nil && !plan.NativeTrash.Reclaiming && !plan.NativeTrash.Reclaimed
-}
-
 func syncMovedAsideTrashPlans(undo, redo *sourceMutationPlan) {
-	if undo.NativeTrash == nil || redo.NativeTrash == nil {
+	if undo.NativeTrash == nil || redo.NativeTrash == nil || undo.NativeTrash.Receipt != redo.NativeTrash.Receipt {
 		return
 	}
 	redo.NativeTrash.AllocatedBytes = undo.NativeTrash.AllocatedBytes
@@ -145,60 +140,44 @@ func syncMovedAsideTrashPlans(undo, redo *sourceMutationPlan) {
 	redo.NativeTrash.Reclaimed = undo.NativeTrash.Reclaimed
 }
 
-func removeRecoverySlot(slotPath, expectedIdentity string) error {
-	clean := filepath.Clean(slotPath)
-	parent := filepath.Dir(clean)
-	base := filepath.Base(clean)
-	if base == "." || base == "/" || filepath.Base(parent) != settingsoverlay.RecoveryDirName {
-		return fmt.Errorf("refusing to remove recovery slot outside recovery directory: %s", slotPath)
-	}
-	identity, err := fspath.EntryIdentity(clean)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if expectedIdentity != "" && !fspath.SameEntryAcrossRestart(expectedIdentity, identity) {
-		return nil
-	}
-	err = fseffect.RemoveTreeGuarded(fseffect.Location{Root: parent, Rel: base}, identity)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
+type retiredSlot struct {
+	id        string
+	projectID string
+	trash     sourceTrashRecovery
 }
 
-func measureEntryAllocation(ctx context.Context, abs string, memory sourceeffect.Memory) (int64, error) {
-	_, size, err := measureRemovalMetadata(ctx, abs, memory)
-	if err != nil {
-		return 0, err
+// Only the journal entry that moved this item can retire its slot.
+func recoverySlot(row *sourceMutationRow, live map[string]bool, pass *recoveryPass) *retiredSlot {
+	if pass.held[row.ProjectID] || !validRecoveryMove(row) {
+		return nil
 	}
-	return size.AllocatedBytes, nil
+	trash := row.Plan.NativeTrash
+	if !trash.canRetire() || live[trash.Receipt.Path] {
+		return nil
+	}
+	return &retiredSlot{id: row.ID, projectID: row.ProjectID, trash: *trash}
 }
 
-func sweepRecoveryRootOrphans(rootPath string, liveSlotPaths map[string]bool) error {
-	if rootPath == "" {
-		return nil
+func (slot *retiredSlot) remove() (bool, error) {
+	slotPath, expectedIdentity := slot.trash.Receipt.Path, slot.trash.Receipt.Identity
+	if expectedIdentity == "" || filepath.Base(filepath.Dir(slotPath)) != settingsoverlay.RecoveryDirName {
+		return false, fseffect.ErrPostcondition
 	}
-	recoveryDir := settingsoverlay.RecoveryDir(rootPath)
-	entries, err := os.ReadDir(recoveryDir)
+	identity, err := fspath.EntryIdentity(slotPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return true, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	for _, entry := range entries {
-		candidate := filepath.Clean(filepath.Join(recoveryDir, entry.Name()))
-		if liveSlotPaths[candidate] {
-			continue
-		}
-		if err := removeRecoverySlot(candidate, ""); err != nil {
-			return err
-		}
+	if !fspath.SameEntryAcrossRestart(expectedIdentity, identity) {
+		return false, nil
 	}
-	return nil
+	err = fseffect.RemoveTreeGuarded(fseffect.PathLocation(slotPath), identity)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	return err == nil, err
 }
 
 func isReclaimedHistoryOperation(ctx context.Context, s *SourceMutationService, projectID, operationID string) bool {
@@ -239,105 +218,87 @@ func isReclaimedHistoryOperation(ctx context.Context, s *SourceMutationService, 
 	return row.Plan.Disposal == sourceDisposalDiscard && row.Plan.NativeTrash != nil && (row.Plan.NativeTrash.Reclaiming || row.Plan.NativeTrash.Reclaimed)
 }
 
-type historyReclaimEntry struct {
-	seq          int64
-	id           string
-	projectID    string
-	state        string
-	availability string
-	undoPlan     sourceMutationPlan
-	redoPlan     sourceMutationPlan
-}
-
-func reclaimDiscardedMutationSlots(ctx context.Context, database db.Handle, recoveryRoots, liveSlotPaths map[string]bool) error {
-	type mutationDiscardRow struct {
-		id   string
-		plan sourceMutationPlan
-	}
-	mutRows, err := database.QueryContext(ctx, discardedMutationSlotsSQL)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = mutRows.Close() }()
-	var discards []mutationDiscardRow
-	for mutRows.Next() {
-		var id, planJSON string
-		if err := mutRows.Scan(&id, &planJSON); err != nil {
-			return err
-		}
-		var plan sourceMutationPlan
-		if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
-			return err
-		}
-		discards = append(discards, mutationDiscardRow{id: id, plan: plan})
-	}
-	if err := errors.Join(mutRows.Err(), mutRows.Close()); err != nil {
-		return err
-	}
-
-	for i := range discards {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		row := &discards[i]
-		if row.plan.RootPath != "" {
-			recoveryRoots[filepath.Clean(row.plan.RootPath)] = true
-		}
-		if row.plan.NativeTrash == nil || row.plan.NativeTrash.Reclaimed {
-			continue
-		}
-		slotPath := filepath.Clean(row.plan.NativeTrash.Receipt.Path)
-		if (slotPath == "" || slotPath == ".") && row.plan.RootPath != "" {
-			slotPath = filepath.Clean(filepath.Join(settingsoverlay.RecoveryDir(row.plan.RootPath), recoverySlotName(row.id)))
-		}
-		if liveSlotPaths[slotPath] {
-			continue
-		}
-		if !row.plan.NativeTrash.Reclaiming {
-			row.plan.NativeTrash.Reclaiming = true
-			if err := persistMutationTrashState(ctx, database, row.id, row.plan.NativeTrash); err != nil {
-				return err
-			}
-		}
-		if slotPath != "" && slotPath != "." {
-			if err := removeRecoverySlot(slotPath, row.plan.NativeTrash.Receipt.Identity); err != nil {
-				return err
-			}
-		}
-		row.plan.NativeTrash.Reclaimed = true
-		if err := persistMutationTrashState(ctx, database, row.id, row.plan.NativeTrash); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func loadHistoryReclaimEntries(ctx context.Context, history *SourceHistory) ([]*historyReclaimEntry, error) {
-	rows, err := history.db.QueryContext(ctx, `SELECT seq, id, project_id, state, availability, undo_plan_json, redo_plan_json FROM source_history_entries ORDER BY seq ASC`)
+func (p *recoveryPass) loadHistory(ctx context.Context, database db.Handle) ([]*sourceHistoryEntry, error) {
+	rows, err := database.QueryContext(ctx, "SELECT seq, id, project_id, kind, state, availability='unavailable', undo_plan_json, redo_plan_json FROM source_history_entries")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var entries []*historyReclaimEntry
+	var entries []*sourceHistoryEntry
 	for rows.Next() {
-		var e historyReclaimEntry
+		var e sourceHistoryEntry
 		var undoJSON, redoJSON string
-		if err := rows.Scan(&e.seq, &e.id, &e.projectID, &e.state, &e.availability, &undoJSON, &redoJSON); err != nil {
+		if err := rows.Scan(&e.Seq, &e.ID, &e.ProjectID, &e.Kind, &e.State, &e.Unavailable, &undoJSON, &redoJSON); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(undoJSON), &e.undoPlan); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(redoJSON), &e.redoPlan); err != nil {
-			return nil, err
+		if err := errors.Join(json.Unmarshal([]byte(undoJSON), &e.UndoPlan), json.Unmarshal([]byte(redoJSON), &e.RedoPlan)); err != nil {
+			p.hold(e.ProjectID, e.ID, err)
+			continue
 		}
 		entries = append(entries, &e)
 	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+	return entries, errors.Join(rows.Err(), rows.Close())
+}
+
+func (p *recoveryPass) loadMutations(ctx context.Context, database db.Handle) ([]*sourceMutationRow, error) {
+	rows, err := database.QueryContext(ctx, discardedMutationSlotsSQL)
+	if err != nil {
 		return nil, err
 	}
-	return entries, nil
+	defer func() { _ = rows.Close() }()
+	var records []*sourceMutationRow
+	for rows.Next() {
+		var row sourceMutationRow
+		var raw string
+		if err := rows.Scan(&row.ID, &row.ProjectID, &row.Kind, &row.Status, &raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(raw), &row.Plan); err != nil {
+			p.hold(row.ProjectID, row.ID, err)
+			continue
+		}
+		if string(row.Plan.Kind) != row.Kind || row.Plan.ProjectID != row.ProjectID {
+			p.hold(row.ProjectID, row.ID, errors.New("invalid project mutation plan"))
+			continue
+		}
+		if row.Status == SourceMutationCommitted && row.Plan.Disposal == sourceDisposalDiscard {
+			row.Plan.Before, row.Plan.After = nil, nil
+			records = append(records, &row)
+		}
+	}
+	return records, errors.Join(rows.Err(), rows.Close())
+}
+
+func (p *recoveryPass) reclaimDiscardedMutationSlots(ctx context.Context, database db.Handle, records []*sourceMutationRow, live map[string]bool) error {
+	for _, row := range records {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		slot := recoverySlot(row, live, p)
+		if slot == nil {
+			continue
+		}
+		trash := &slot.trash
+		if !trash.Reclaiming {
+			trash.Reclaiming = true
+			if err := persistMutationTrashState(ctx, database, slot); err != nil {
+				return err
+			}
+		}
+		cleared, err := slot.remove()
+		if err != nil {
+			p.err = errors.Join(p.err, fmt.Errorf("remove recovery copy %s: %w", slot.id, err))
+			continue
+		}
+		if !cleared {
+			continue
+		}
+		trash.Reclaimed = true
+		if err := persistMutationTrashState(ctx, database, slot); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func reclaimMovedAsideRecovery(ctx context.Context, s *SourceMutationService) error {
@@ -346,188 +307,22 @@ func reclaimMovedAsideRecovery(ctx context.Context, s *SourceMutationService) er
 	}
 	s.recovery.lifecycle.Lock()
 	defer s.recovery.lifecycle.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	entries, err := loadHistoryReclaimEntries(ctx, s.History)
+	var pass recoveryPass
+	entries, err := pass.loadHistory(ctx, s.History.db)
 	if err != nil {
-		return err
+		return errors.Join(pass.err, err)
 	}
-
-	memory, err := newSourceOperationMemory()
+	records, err := pass.loadMutations(ctx, s.History.db)
 	if err != nil {
-		return err
+		return errors.Join(pass.err, err)
 	}
-	byProject := make(map[string][]*historyReclaimEntry)
-	recoveryRoots := make(map[string]bool)
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if entry.undoPlan.RootPath != "" {
-			recoveryRoots[filepath.Clean(entry.undoPlan.RootPath)] = true
-		}
-		if isActiveMovedAsidePlan(entry.state, entry.undoPlan) && !entry.undoPlan.NativeTrash.SizeMeasured {
-			slotPath := entry.undoPlan.NativeTrash.Receipt.Path
-			var allocated int64
-			if slotPath != "" {
-				measured, measureErr := measureEntryAllocation(ctx, slotPath, memory)
-				if measureErr != nil {
-					if ctx.Err() != nil {
-						return ctx.Err()
-					}
-					if !errors.Is(measureErr, os.ErrNotExist) {
-						return measureErr
-					}
-				} else {
-					allocated = measured
-				}
-			}
-			entry.undoPlan.NativeTrash.AllocatedBytes = allocated
-			entry.undoPlan.NativeTrash.SizeMeasured = true
-			syncMovedAsideTrashPlans(&entry.undoPlan, &entry.redoPlan)
-			if err := persistHistoryTrashState(ctx, s.History.db, entry); err != nil {
-				return err
-			}
-		}
-		byProject[entry.projectID] = append(byProject[entry.projectID], entry)
-	}
-
-	quota := s.History.recoveryQuotaBytes()
-	for _, projectEntries := range byProject {
-		var total int64
-		for _, entry := range projectEntries {
-			if isActiveMovedAsidePlan(entry.state, entry.undoPlan) {
-				total = addSatInt64(total, entry.undoPlan.NativeTrash.AllocatedBytes)
-			} else {
-				total = addSatInt64(total, retainedRecoveryBytes(recoveryUsage(entry.undoPlan), recoveryUsage(entry.redoPlan)))
-			}
-		}
-		for _, entry := range projectEntries {
-			if total <= quota {
-				break
-			}
-			if !isActiveMovedAsidePlan(entry.state, entry.undoPlan) {
-				continue
-			}
-			entry.undoPlan.NativeTrash.Reclaiming = true
-			syncMovedAsideTrashPlans(&entry.undoPlan, &entry.redoPlan)
-			total = max(0, total-entry.undoPlan.NativeTrash.AllocatedBytes)
-			if err := persistHistoryTrashState(ctx, s.History.db, entry); err != nil {
-				return err
-			}
-		}
-	}
-
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if entry.undoPlan.Disposal == sourceDisposalDiscard && entry.undoPlan.NativeTrash != nil && entry.undoPlan.NativeTrash.Reclaiming && !entry.undoPlan.NativeTrash.Reclaimed {
-			slotPath := filepath.Clean(entry.undoPlan.NativeTrash.Receipt.Path)
-			if slotPath != "" && slotPath != "." {
-				if err := removeRecoverySlot(slotPath, entry.undoPlan.NativeTrash.Receipt.Identity); err != nil {
-					return err
-				}
-			}
-			entry.undoPlan.NativeTrash.Reclaimed = true
-			syncMovedAsideTrashPlans(&entry.undoPlan, &entry.redoPlan)
-			if err := persistHistoryTrashState(ctx, s.History.db, entry); err != nil {
-				return err
-			}
-		}
-	}
-
-	liveSlotPaths := make(map[string]bool)
-	for _, entry := range entries {
-		if isActiveMovedAsidePlan(entry.state, entry.undoPlan) && entry.undoPlan.NativeTrash.Receipt.Path != "" {
-			liveSlotPaths[filepath.Clean(entry.undoPlan.NativeTrash.Receipt.Path)] = true
-		}
-	}
-
-	pendingRows, err := s.History.db.QueryContext(ctx, inFlightMutationPlansSQL)
+	pass.checkHistory(entries, records)
+	live, err := pass.applyQuota(ctx, s.History, entries)
 	if err != nil {
-		return err
+		return errors.Join(pass.err, err)
 	}
-	defer func() { _ = pendingRows.Close() }()
-	for pendingRows.Next() {
-		var id, planJSON string
-		if err := pendingRows.Scan(&id, &planJSON); err != nil {
-			return err
-		}
-		var plan sourceMutationPlan
-		if json.Unmarshal([]byte(planJSON), &plan) == nil {
-			if plan.RootPath != "" {
-				recoveryRoots[filepath.Clean(plan.RootPath)] = true
-				liveSlotPaths[filepath.Clean(filepath.Join(settingsoverlay.RecoveryDir(plan.RootPath), recoverySlotName(id)))] = true
-			}
-			if plan.NativeTrash != nil && plan.NativeTrash.Receipt.Path != "" {
-				liveSlotPaths[filepath.Clean(plan.NativeTrash.Receipt.Path)] = true
-			}
-		}
-	}
-	if err := errors.Join(pendingRows.Err(), pendingRows.Close()); err != nil {
-		return err
-	}
-
-	if err := reclaimDiscardedMutationSlots(ctx, s.History.db, recoveryRoots, liveSlotPaths); err != nil {
-		return err
-	}
-
-	for rootPath := range recoveryRoots {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := sweepRecoveryRootOrphans(rootPath, liveSlotPaths); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// Memory reclamation observes history and pending receipts only after all
-// captures have published or released their references.
-func measureMemoryRecoverySlots(ctx context.Context, history *SourceHistory) (map[string]int64, error) {
-	type unmeasuredSlot struct {
-		id   string
-		path string
-	}
-	var toMeasure []unmeasuredSlot
-	history.stateMu.Lock()
-	for _, entry := range history.history {
-		if isActiveMovedAsidePlan(entry.State, entry.UndoPlan) && !entry.UndoPlan.NativeTrash.SizeMeasured {
-			toMeasure = append(toMeasure, unmeasuredSlot{id: entry.ID, path: entry.UndoPlan.NativeTrash.Receipt.Path})
-		}
-	}
-	history.stateMu.Unlock()
-
-	measuredBytes := make(map[string]int64, len(toMeasure))
-	memory, err := newSourceOperationMemory()
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range toMeasure {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var allocated int64
-		if item.path != "" {
-			bytes, err := measureEntryAllocation(ctx, item.path, memory)
-			if err != nil {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				if !errors.Is(err, os.ErrNotExist) {
-					return nil, err
-				}
-			} else {
-				allocated = bytes
-			}
-		}
-		measuredBytes[item.id] = allocated
-	}
-
-	return measuredBytes, nil
+	err = pass.reclaimDiscardedMutationSlots(ctx, s.History.db, records, live)
+	return errors.Join(pass.err, err)
 }
 
 func reclaimMemoryRecovery(ctx context.Context, s *SourceMutationService) error {
@@ -537,111 +332,60 @@ func reclaimMemoryRecovery(ctx context.Context, s *SourceMutationService) error 
 		return err
 	}
 
-	measuredBytes, err := measureMemoryRecoverySlots(ctx, s.History)
-	if err != nil {
-		return err
-	}
-
 	retained := map[string]bool{}
-	liveSlotPaths := map[string]bool{}
-	recoveryRoots := map[string]bool{}
-
 	s.History.stateMu.Lock()
-	byProject := make(map[string][]*sourceHistoryEntry)
+	var entries []*sourceHistoryEntry
 	for _, entry := range s.History.history {
-		if entry.UndoPlan.RootPath != "" {
-			recoveryRoots[filepath.Clean(entry.UndoPlan.RootPath)] = true
-		}
-		if bytes, ok := measuredBytes[entry.ID]; ok && isActiveMovedAsidePlan(entry.State, entry.UndoPlan) && !entry.UndoPlan.NativeTrash.SizeMeasured {
-			entry.UndoPlan.NativeTrash.AllocatedBytes = bytes
-			entry.UndoPlan.NativeTrash.SizeMeasured = true
-			syncMovedAsideTrashPlans(&entry.UndoPlan, &entry.RedoPlan)
-		}
-		byProject[entry.ProjectID] = append(byProject[entry.ProjectID], entry)
-	}
-	quota := s.History.quotaBytes
-	if quota <= 0 {
-		quota = DefaultSourceHistoryRecoveryQuotaBytes
-	}
-	for _, projectEntries := range byProject {
-		sort.Slice(projectEntries, func(i, j int) bool { return projectEntries[i].Seq < projectEntries[j].Seq })
-		var total int64
-		for _, entry := range projectEntries {
-			if isActiveMovedAsidePlan(entry.State, entry.UndoPlan) {
-				total = addSatInt64(total, entry.UndoPlan.NativeTrash.AllocatedBytes)
-			} else {
-				total = addSatInt64(total, retainedRecoveryBytes(recoveryUsage(entry.UndoPlan), recoveryUsage(entry.RedoPlan)))
-			}
-		}
-		for _, entry := range projectEntries {
-			if total <= quota {
-				break
-			}
-			if !isActiveMovedAsidePlan(entry.State, entry.UndoPlan) {
-				continue
-			}
-			entry.UndoPlan.NativeTrash.Reclaiming = true
-			syncMovedAsideTrashPlans(&entry.UndoPlan, &entry.RedoPlan)
-			total = max(0, total-entry.UndoPlan.NativeTrash.AllocatedBytes)
-		}
-	}
-	for _, entry := range s.History.history {
+		entries = append(entries, entry)
 		retained[entry.UndoPlan.RecoveryID], retained[entry.RedoPlan.RecoveryID] = true, true
-		if isActiveMovedAsidePlan(entry.State, entry.UndoPlan) && entry.UndoPlan.NativeTrash.Receipt.Path != "" {
-			liveSlotPaths[filepath.Clean(entry.UndoPlan.NativeTrash.Receipt.Path)] = true
-		}
 	}
 	s.History.stateMu.Unlock()
 
-	type slotToDelete struct {
-		id       string
-		path     string
-		identity string
-	}
-	var deleteQueue []slotToDelete
 	s.Journal.stateMu.Lock()
 	var rows []*sourceMutationRow
+	var pass recoveryPass
 	for _, row := range s.Journal.memory {
 		rows = append(rows, row)
 	}
+	s.Journal.stateMu.Unlock()
+	pass.checkHistory(entries, rows)
+	liveSlotPaths, err := pass.applyQuota(ctx, s.History, entries)
+	if err != nil {
+		return errors.Join(pass.err, err)
+	}
+
+	var deleteQueue []*retiredSlot
+	s.Journal.stateMu.Lock()
 	sort.Slice(rows, func(i, j int) bool { return rows[i].CreatedAt.Before(rows[j].CreatedAt) })
 	for _, row := range rows {
-		if row.Plan.RootPath != "" {
-			recoveryRoots[filepath.Clean(row.Plan.RootPath)] = true
-		}
-		if row.Status != SourceMutationCommitted {
+		if row.Status != SourceMutationCommitted || pass.held[row.ProjectID] {
 			retained[row.Plan.RecoveryID] = true
-			if row.Plan.RootPath != "" {
-				liveSlotPaths[filepath.Clean(filepath.Join(settingsoverlay.RecoveryDir(row.Plan.RootPath), recoverySlotName(row.ID)))] = true
-			}
-			if row.Plan.NativeTrash != nil && row.Plan.NativeTrash.Receipt.Path != "" {
-				liveSlotPaths[filepath.Clean(row.Plan.NativeTrash.Receipt.Path)] = true
-			}
-			continue
 		}
-		if row.Plan.Disposal == sourceDisposalDiscard && row.Plan.NativeTrash != nil && !row.Plan.NativeTrash.Reclaimed {
-			slotPath := filepath.Clean(row.Plan.NativeTrash.Receipt.Path)
-			if !liveSlotPaths[slotPath] {
-				row.Plan.NativeTrash.Reclaiming = true
-				deleteQueue = append(deleteQueue, slotToDelete{id: row.ID, path: slotPath, identity: row.Plan.NativeTrash.Receipt.Identity})
-			}
+		if slot := recoverySlot(row, liveSlotPaths, &pass); slot != nil {
+			row.Plan.NativeTrash.Reclaiming = true
+			deleteQueue = append(deleteQueue, slot)
 		}
 	}
 	s.Journal.stateMu.Unlock()
 
 	for _, item := range deleteQueue {
 		if err := ctx.Err(); err != nil {
-			return err
+			return errors.Join(pass.err, err)
 		}
-		if item.path != "" && item.path != "." {
-			if err := removeRecoverySlot(item.path, item.identity); err != nil {
-				return err
-			}
+		cleared, err := item.remove()
+		if err != nil {
+			pass.err = errors.Join(pass.err, fmt.Errorf("remove recovery copy %s: %w", item.id, err))
+			continue
+		}
+		if !cleared {
+			continue
 		}
 		s.History.stateMu.Lock()
-		if entry := s.History.history[item.id]; entry != nil && entry.UndoPlan.NativeTrash != nil {
-			entry.UndoPlan.NativeTrash.Reclaimed = true
-			syncMovedAsideTrashPlans(&entry.UndoPlan, &entry.RedoPlan)
+		for _, entry := range s.History.history {
+			if trash := entry.UndoPlan.NativeTrash; entry.ProjectID == item.projectID && trash != nil && trash.Receipt == item.trash.Receipt {
+				trash.Reclaimed = true
+				syncMovedAsideTrashPlans(&entry.UndoPlan, &entry.RedoPlan)
+			}
 		}
 		s.History.stateMu.Unlock()
 		s.Journal.stateMu.Lock()
@@ -649,15 +393,6 @@ func reclaimMemoryRecovery(ctx context.Context, s *SourceMutationService) error 
 			row.Plan.NativeTrash.Reclaimed = true
 		}
 		s.Journal.stateMu.Unlock()
-	}
-
-	for rootPath := range recoveryRoots {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := sweepRecoveryRootOrphans(rootPath, liveSlotPaths); err != nil {
-			return err
-		}
 	}
 
 	s.recovery.stateMu.Lock()
@@ -677,11 +412,8 @@ func reclaimMemoryRecovery(ctx context.Context, s *SourceMutationService) error 
 			delete(s.recovery.recoveryBytes, sha)
 		}
 	}
-	return nil
+	return pass.err
 }
-
-//go:embed in_flight_mutation_plans.sql
-var inFlightMutationPlansSQL string
 
 //go:embed discarded_mutation_slots.sql
 var discardedMutationSlotsSQL string

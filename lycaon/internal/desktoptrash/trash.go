@@ -31,6 +31,7 @@ type Receipt struct {
 // for agent removals and replacements.
 type Destination struct {
 	system   bool
+	expected string
 	source   fseffect.Location
 	dir      string
 	key      string
@@ -44,8 +45,8 @@ func SystemTrash() Destination {
 
 // RecoveryArea selects a host-protected recovery directory on the same
 // filesystem as the entry's root.
-func RecoveryArea(source fseffect.Location, dir, key string, relocate func(fseffect.Location, fseffect.Location, string) error) Destination {
-	return Destination{source: source, dir: dir, key: key, relocate: relocate}
+func RecoveryArea(source fseffect.Location, expected, dir, key string, relocate func(fseffect.Location, fseffect.Location, string) error) Destination {
+	return Destination{source: source, expected: expected, dir: dir, key: key, relocate: relocate}
 }
 
 var ErrUnavailable = errors.New("the item is no longer available in Trash")
@@ -55,8 +56,6 @@ func Move(ctx context.Context, path string) (Receipt, error) {
 	return MoveTo(ctx, path, SystemTrash())
 }
 
-// MoveTo moves path to dest (system Trash or agent recovery area) and records
-// its destination path and kernel entry identity without reading file contents.
 // NewReceipt builds a v1 trash receipt for the running platform.
 func NewReceipt(path, identity string) Receipt {
 	return Receipt{
@@ -72,6 +71,8 @@ func (r Receipt) ValidForHost() bool {
 	return r.FormatVersion == 1 && r.Platform == runtime.GOOS && filepath.IsAbs(r.Path) && r.Identity != ""
 }
 
+// MoveTo moves path to dest (system Trash or agent recovery area) and records
+// its destination path and kernel entry identity without reading file contents.
 func MoveTo(ctx context.Context, path string, dest Destination) (Receipt, error) {
 	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
 		return Receipt{}, fmt.Errorf("trash requires an absolute path")
@@ -80,7 +81,7 @@ func MoveTo(ctx context.Context, path string, dest Destination) (Receipt, error)
 		return Receipt{}, err
 	}
 	if !dest.system {
-		return moveToRecoveryArea(path, dest)
+		return moveToRecoveryArea(dest)
 	}
 	receipt, moveErr := platformMove(path)
 	if receipt.Path == "" {
@@ -96,7 +97,10 @@ func MoveTo(ctx context.Context, path string, dest Destination) (Receipt, error)
 	return receipt, errors.Join(moveErr, identityErr)
 }
 
-func moveToRecoveryArea(path string, dest Destination) (Receipt, error) {
+func moveToRecoveryArea(dest Destination) (Receipt, error) {
+	if dest.expected == "" {
+		return Receipt{}, fseffect.ErrPostcondition
+	}
 	if !filepath.IsAbs(dest.dir) || strings.TrimSpace(dest.key) == "" {
 		return Receipt{}, fmt.Errorf("recovery area requires an absolute directory and key")
 	}
@@ -104,25 +108,33 @@ func moveToRecoveryArea(path string, dest Destination) (Receipt, error) {
 		return Receipt{}, err
 	}
 	_ = gitrepo.EnsureRecoveryExcluded(dest.source.Root)
-	identity, err := fspath.EntryIdentity(path)
-	if err != nil {
-		return Receipt{}, err
-	}
 	relocate := dest.relocate
 	if relocate == nil {
 		relocate = fseffect.RelocateGuarded
 	}
 	target := fseffect.Location{Root: dest.dir, Rel: dest.key}
 	targetPath := filepath.Join(dest.dir, dest.key)
-	moveErr := relocate(dest.source, target, identity)
-	published, publishedErr := fspath.EntryIdentity(targetPath)
-	if publishedErr == nil && published == identity {
-		return NewReceipt(targetPath, identity), moveErr
+	moveErr := relocate(dest.source, target, dest.expected)
+	published, err := fspath.EntryIdentity(targetPath)
+	if err != nil {
+		if moveErr != nil && errors.Is(err, os.ErrNotExist) {
+			return Receipt{}, moveErr
+		}
+		return Receipt{}, fmt.Errorf("observe recovery entry at %q: %w", targetPath, errors.Join(moveErr, err))
 	}
-	if moveErr == nil {
-		moveErr = publishedErr
+	if published == dest.expected {
+		return NewReceipt(targetPath, published), moveErr
 	}
-	return Receipt{}, moveErr
+	// A refused rename proves nothing about an occupant of the destination.
+	// Only undo a completed move, and never replace a new source entry.
+	var publication *fseffect.PublicationError
+	if moveErr != nil && (!errors.As(moveErr, &publication) || !publication.Publication.Committed()) {
+		return Receipt{}, errors.Join(fseffect.ErrPostcondition, moveErr)
+	}
+	if err := fseffect.RelocateGuarded(target, dest.source, published); err != nil {
+		return Receipt{}, fmt.Errorf("%w: could not restore replacement from %q: %w", fseffect.ErrPostcondition, targetPath, errors.Join(moveErr, err))
+	}
+	return Receipt{}, errors.Join(fseffect.ErrPostcondition, moveErr)
 }
 
 // RestoreWith restores receipt to destination using relocate when provided.

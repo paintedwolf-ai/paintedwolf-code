@@ -46,3 +46,34 @@ func TestGuardedEffectsIgnoreOnlyTheDevice(t *testing.T) {
 		testutil.FailErr(t, "remove", RemoveTreeGuarded(Location{Root: root, Rel: "entry"}, entry))
 	})
 }
+
+func TestTreeRemovalDistinguishesMissingChildFromRoot(t *testing.T) {
+	root := t.TempDir()
+	loc := Location{Root: root, Rel: "tree"}
+	tree := filepath.Join(root, loc.Rel)
+	child := filepath.Join(tree, "child")
+	testutil.FailErr(t, "seed child", os.MkdirAll(child, 0o700))
+	id, err := fspath.EntryIdentity(tree)
+	testutil.FailErr(t, "identify tree", err)
+	called := false
+	removal := TreeRemoval{BeforeFirstUnlink: func() error {
+		called = true
+		_, err := os.Lstat(filepath.Join(child, "gone"))
+		return err
+	}}
+	if err := removal.Remove(loc, id); !called || err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing descendant reported as tree outcome: %v", err)
+	}
+	if _, err := os.Stat(child); err != nil {
+		t.Fatalf("lost remaining child: %v", err)
+	}
+	refused := errors.New("refused removal")
+	removal.BeforeFirstUnlink = func() error { return errors.Join(os.ErrNotExist, refused) }
+	if err := removal.Remove(loc, id); !errors.Is(err, refused) || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lost independent refusal during tree removal: %v", err)
+	}
+	testutil.FailErr(t, "finish tree removal", RemoveTreeGuarded(loc, id))
+	if err := RemoveTreeGuarded(loc, id); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("absent tree: %v", err)
+	}
+}

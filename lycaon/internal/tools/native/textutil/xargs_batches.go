@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -56,7 +57,7 @@ var errBatchDeliveryStopped = errors.New("batch output delivery stopped")
 // Closing the output cancels outstanding batches. Only the interruption
 // caused by that cleanup belongs to the delivery error already retained.
 func completedBatch(ctx context.Context, result toolcontract.ProducerResult, err error) batchOutcome {
-	if context.Cause(ctx) == errBatchDeliveryStopped && err == context.Canceled &&
+	if errornode.Same(context.Cause(ctx), errBatchDeliveryStopped) && errornode.Same(err, context.Canceled) &&
 		result.Terminal == toolcontract.ProducerInterrupted && result.StopCode == policycode.ToolOwnerInterrupted {
 		return batchOutcome{}
 	}

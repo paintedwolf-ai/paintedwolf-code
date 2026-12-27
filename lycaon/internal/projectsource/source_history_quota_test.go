@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -215,5 +216,62 @@ func TestAppliedRecoveryKeepsUndoWhenRestartQuotaIsLower(t *testing.T) {
 	_, err = restarted.Undo(t.Context(), uuid.NewString(), project, SourceHistoryMutationRequest{ExpectedEntryID: olderID})
 	if !errors.Is(err, ErrSourceTrashUnavailable) {
 		t.Fatalf("expected older entry to be reclaimed under lower restart quota, got %v", err)
+	}
+}
+
+func movedQuotaFixture(t *testing.T, memory bool) (*SourceMutationService, *Project, func() error) {
+	t.Helper()
+	s, p, _, _ := sourceMutationFixture(t)
+	if memory {
+		s = NewSourceMutationService(nil, nil)
+	}
+	// Run each pass explicitly so the filesystem changes precede measurement.
+	testutil.FailErr(t, "stop asynchronous reclamation", s.Close())
+	return s, p, func() error {
+		if memory {
+			return reclaimMemoryRecovery(t.Context(), s)
+		}
+		return reclaimMovedAsideRecovery(t.Context(), s)
+	}
+}
+
+func moveQuotaFile(t *testing.T, s *SourceMutationService, p *Project, name string) (string, string) {
+	t.Helper()
+	root := p.Roots[0].Path
+	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(root, name), []byte(name), 0o600))
+	id, err := s.RemoveEntry(t.Context(), agentRemoval(t, p, name, ""))
+	testutil.FailErr(t, "delete source", err)
+	return id, filepath.Join(settingsoverlay.RecoveryDir(root), recoverySlotName(id))
+}
+
+func TestRecoveryQuotaIgnoresReplacement(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		for _, measured := range []bool{false, true} {
+			t.Run(fmt.Sprintf("memory=%t/measured=%t", memory, measured), func(t *testing.T) {
+				s, p, reclaim := movedQuotaFixture(t, memory)
+				older, first := moveQuotaFile(t, s, p, "older")
+				newer, second := moveQuotaFile(t, s, p, "newer")
+				if measured {
+					testutil.FailErr(t, "measure before replacement", reclaim())
+				}
+				_, size, err := measureRemovalMetadata(t.Context(), first, testSourceOperationMemory(t))
+				testutil.FailErr(t, "measure earlier slot", err)
+				if !size.AllocationKnown || size.AllocatedBytes == 0 {
+					t.Fatal("expected known allocation for earlier slot")
+				}
+				s.History.SetRecoveryQuotaBytes(size.AllocatedBytes)
+				testutil.FailErr(t, "hold newer copy", os.Rename(second, second+".held"))
+				other := strings.Repeat("large replacement", 32768)
+				testutil.FailErr(t, "replace slot", os.WriteFile(second, []byte(other), 0o600))
+				testutil.FailErr(t, "reclaim beside replacement", reclaim())
+				assertSourceHistoryFile(t, filepath.Dir(first), filepath.Base(first), "older")
+				assertSourceHistoryFile(t, filepath.Dir(second), filepath.Base(second), other)
+				testutil.FailErr(t, "move replacement away", os.Rename(second, second+".other"))
+				testutil.FailErr(t, "restore newer copy", os.Rename(second+".held", second))
+				undoHistoryHead(t, s, p, newer)
+				undoHistoryHead(t, s, p, older)
+				assertSourceHistoryFile(t, p.Roots[0].Path, "older", "older")
+			})
+		}
 	}
 }

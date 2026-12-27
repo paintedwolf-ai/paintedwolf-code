@@ -504,10 +504,10 @@ func relocateEntry(source, destination Location, replace, syncParents bool, expe
 		return nil
 	}
 	if err := fsyncFD(from.fd); err != nil {
-		return err
+		return afterRename(err)
 	}
 	if from.fd != to.fd {
-		return fsyncFD(to.fd)
+		return afterRename(fsyncFD(to.fd))
 	}
 	return nil
 }

@@ -62,8 +62,8 @@ func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram
 	return nested(d.Invoke(ctx, request, streams))
 }
 
-// nestedRequest derives a utility's child request. The child's effect mode
-// and gap come from its own argv, and it writes to the parent's already
+// nestedRequest leaves Nested for bindReachedDirectory in the child frame.
+// The effect mode and gap come from the child argv. The child writes to the
 // prepared streams. A variable keeps its lost reserved folder only while
 // the child inherits the parent's value unchanged.
 func nestedRequest(parent commandprogram.OperationRequest, argv commandprogram.Fields, environment map[string]string) commandprogram.OperationRequest {
@@ -82,7 +82,7 @@ func nestedRequest(parent commandprogram.OperationRequest, argv commandprogram.F
 	child := commandprogram.NextExecution(parent.Invocation, parent.Invocation.Identity.NodeID, parent.Invocation.Span)
 	child.Scope = parent.Invocation.Scope
 	return commandprogram.OperationRequest{Wait: parent.Wait, Invocation: child, OperationID: argv[0].Value, Statement: parent.Statement, Argv: argv,
-		Environment: entries, UnresolvedEnvironment: unresolved, EffectMode: "", Gap: nil, StreamPreparation: nil, Process: parent.Process}
+		Environment: entries, UnresolvedEnvironment: unresolved, EffectMode: "", Gap: nil, Nested: nil, StreamPreparation: nil, Process: parent.Process}
 }
 
 func leadingOptionCommand(name string) bool {

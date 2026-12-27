@@ -172,13 +172,15 @@ func settle(ctx context.Context, out cp.StagedOutput, w wrapped) error {
 }
 `
 	const file = "internal/tools/output.go"
+	const stagedPath = "lycaon/internal/commandprogram/output.go"
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "command-abandon-errors-are-retained")
 	for _, statement := range []string{"", "out.Abandon(ctx)", "_ = w.Abandon(ctx, nil)", "defer out.Abandon(ctx)", "go w.Abandon(ctx, nil)", "var _ = out.Abandon(ctx)"} {
 		t.Run("discard "+statement, func(t *testing.T) {
+			t.Parallel()
 			body := source + "func drop(ctx context.Context, out cp.StagedOutput, w wrapped) { " + statement + " }"
 			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
-				"lycaon/" + file:                           body,
-				"lycaon/internal/commandprogram/output.go": staged,
+				"lycaon/" + file: body,
+				stagedPath:       staged,
 			}), rule)
 			if statement == "" {
 				invariantstest.Expect(t, result, invariantstest.Passes, 0)
@@ -186,6 +188,65 @@ func settle(ctx context.Context, out cp.StagedOutput, w wrapped) error {
 			}
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
 			invariantstest.ExpectSite(t, result.Violations, file, strings.Count(source, "\n")+1, file+":drop")
+		})
+	}
+}
+
+func TestRecoverySlotProof(t *testing.T) {
+	t.Parallel()
+	const dir = "internal/projectsource/"
+	const file = dir + "source_history_retention.go"
+	const source = `package projectsource
+import fs "github.com/lycaon/lycaon/internal/fseffect"
+type retiredSlot struct{ id string }
+type alias = retiredSlot
+type unrelated struct{ id string }
+func recoverySlot() *retiredSlot { return &retiredSlot{} }
+func (slot *retiredSlot) remove() { fs.RemoveTreeGuarded(slot.id) }
+func normal() { recoverySlot().remove(); _ = unrelated{} }
+`
+	for _, tc := range []struct{ rule, bypass string }{
+		{"retired-slot-requires-journal-proof", "func bypass() { _ = &alias{} }"},
+		{"retired-slot-requires-journal-proof", "func bypass() { _ = new(alias) }"},
+		{"retired-slot-requires-journal-proof", "func bypass() { var slot alias; slot.remove() }"},
+		{"retired-slot-requires-journal-proof", "func bypass() { _ = alias(unrelated{}) }"},
+		{"project-source-removal-requires-reviewed-entry", "func bypass() { drop := fs.RemoveTreeGuarded; drop(\"slot\") }"},
+		{"project-source-removal-requires-reviewed-entry", "func bypass() { fs.TreeRemoval{}.Remove(\"slot\") }"},
+	} {
+		t.Run(tc.bypass, func(t *testing.T) {
+			t.Parallel()
+			rule := invariantstest.Rule(t, forbiddencalls.Family, tc.rule)
+			files := map[string]string{
+				"lycaon/" + file: source,
+				"lycaon/internal/fseffect/remove.go": `package fseffect
+type TreeRemoval struct{}
+func Remove(string) {}
+func (TreeRemoval) Remove(string) {}
+func RemoveTreeGuarded(string) {}
+`,
+				"lycaon/" + dir + "source_copy.go": `package projectsource
+import (
+	"os"
+	fs "github.com/lycaon/lycaon/internal/fseffect"
+)
+type SourceEffects struct{}
+func clearSourceStage() { fs.RemoveTreeGuarded("stage") }
+func (SourceEffects) removeSourceStage() { _ = os.Remove("stage") }
+`,
+				"lycaon/" + dir + "source_move.go": `package projectsource
+import fs "github.com/lycaon/lycaon/internal/fseffect"
+func (SourceEffects) publishSourceMove() { fs.RemoveTreeGuarded("move") }
+`,
+				"lycaon/" + dir + "source_trash.go": `package projectsource
+import fs "github.com/lycaon/lycaon/internal/fseffect"
+func (SourceEffects) disposeSourceEntry() { fs.RemoveTreeGuarded("entry") }
+`,
+			}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Passes, 0)
+			files["lycaon/"+file] += tc.bypass + "\n"
+			got := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+			invariantstest.Expect(t, got, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, got.Violations, file, strings.Count(source, "\n")+1, file+":bypass")
 		})
 	}
 }
