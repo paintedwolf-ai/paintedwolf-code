@@ -246,3 +246,80 @@ func TestSymbolExecutorContinuesUnderValidationBytePressure(t *testing.T) {
 		t.Fatalf("expected scoped symbol_budget gap (count=%d limit=%d), got issues=%+v", wantDeferred, symbolRevalidateByteLimit, s2.Issues)
 	}
 }
+
+func TestSymbolExecutorRetainsDeferredBudgetGapAcrossRequests(t *testing.T) {
+	// 100 padded Go files (~64 KiB each): first 48 declare Target (exceeding
+	// the 2 MiB revalidation budget on slice 2), while the remaining 52 contain
+	// only references to Target so slice 3 finishes with 0 newly deferred files.
+	root := t.TempDir()
+	pad := "// " + strings.Repeat("x", 64*1024) + "\n"
+	for i := range 100 {
+		body := "package p\nvar _ = Target\n" + pad
+		if i < 48 {
+			body = "package p\nfunc Target() {}\n" + pad
+		}
+		testutil.FailErr(t, "write padded source", os.WriteFile(filepath.Join(root, fmt.Sprintf("f%03d.go", i)), []byte(body), 0o600))
+	}
+	registry := projecttest.NewRegistry(t)
+	p, err := projecttest.CreateWithRoot(t.Context(), registry, root)
+	testutil.FailErr(t, "create project", err)
+	testutil.FailErr(t, "prepare index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
+	leg := &search.SymbolPlanLeg{
+		Name:  "Target",
+		Query: search.TextExpr{Text: "Target"},
+		Roots: []search.CodeRoot{{ProjectID: p.ID, RootID: p.Roots[0].ID, Path: p.Roots[0].Path}},
+		Cap:   200,
+		Flags: search.MatchFlags{WholeWord: true},
+	}
+	e := NewSymbolExecutor(registry)
+	e.legBudget = unboundedSymbolLegBudget
+	var revalFiles []int
+	e.onRevalidated = func(files int, _ int64) {
+		revalFiles = append(revalFiles, files)
+	}
+	router := search.NewRouter(nil, nil, e)
+
+	// Request 1: outlines the 48 declaration files; 52 reference files remain.
+	r1, err := router.Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 200)
+	testutil.FailErr(t, "request 1", err)
+	if len(r1.Hits) != 48 || r1.Exhaustive {
+		t.Fatalf("request 1: hits=%d exhaustive=%v issues=%+v", len(r1.Hits), r1.Exhaustive, r1.Issues)
+	}
+
+	// Request 2: revalidation hits 2 MiB budget and drops deferred matches while
+	// outlining 48 reference-only files; 4 reference files remain.
+	r2, err := router.Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 200)
+	testutil.FailErr(t, "request 2", err)
+	if len(revalFiles) != 2 || revalFiles[1] <= 0 || revalFiles[1] >= 48 {
+		t.Fatalf("expected partial revalidation on request 2, got revalFiles=%v", revalFiles)
+	}
+	wantKept := revalFiles[1]
+	wantDeferred := 48 - wantKept
+	if len(r2.Hits) != wantKept || r2.Exhaustive {
+		t.Fatalf("request 2: hits=%d (want %d) exhaustive=%v issues=%+v", len(r2.Hits), wantKept, r2.Exhaustive, r2.Issues)
+	}
+
+	// Request 3: revalidates the shortened match list within budget (0 newly
+	// deferred files) and outlines the last 4 reference-only files. The prior
+	// deferred-drop gap must remain so the shortened list is NOT reported complete.
+	r3, err := router.Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 200)
+	testutil.FailErr(t, "request 3", err)
+	if len(r3.Hits) != wantKept {
+		t.Fatalf("request 3: hits=%d, want %d", len(r3.Hits), wantKept)
+	}
+	if r3.Exhaustive || r3.Status != search.ResultStatusPartial {
+		t.Fatalf("request 3 reported shortened list as complete: exhaustive=%v status=%s issues=%+v", r3.Exhaustive, r3.Status, r3.Issues)
+	}
+	foundBudget := false
+	for _, iss := range r3.Issues {
+		if iss.Reason == search.IssueSymbolBudget && iss.Count == wantDeferred && iss.Limit == int(symbolRevalidateByteLimit) {
+			foundBudget = true
+		}
+		if iss.Reason == search.IssueSymbolPending {
+			t.Fatalf("request 3 unexpectedly still pending: issues=%+v", r3.Issues)
+		}
+	}
+	if !foundBudget {
+		t.Fatalf("request 3 lost symbol_budget gap (want count=%d limit=%d): issues=%+v", wantDeferred, symbolRevalidateByteLimit, r3.Issues)
+	}
+}
