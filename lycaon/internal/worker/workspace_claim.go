@@ -77,7 +77,7 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 	}
-	if !task.EffectiveScope().IsWrite() && round == nil {
+	if !needsOwnWorkspaceView(task, round) {
 		return task, nil
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
@@ -115,7 +115,24 @@ func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask)
 	return round != nil && !task.EffectiveScope().IsWrite(), err
 }
 
+// ownsMutableWorkspace reports whether task may leave files of its own behind
+// in a job-owned folder: write-scope jobs or read-only jobs admitted with
+// isolated_workspace.
+func ownsMutableWorkspace(task *api.WorkerTask) bool {
+	return task != nil && (task.EffectiveScope().IsWrite() || task.IsolatedWorkspace)
+}
+
+// needsOwnWorkspaceView reports whether task runs in its own workspace view:
+// jobs that may leave files of their own behind, or jobs with a lane round
+// (such as reviewers).
+func needsOwnWorkspaceView(task *api.WorkerTask, round *workerrecords.Round) bool {
+	return ownsMutableWorkspace(task) || (task != nil && round != nil)
+}
+
 func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask, lanes *WorkerLanes, round *workerrecords.Round) error {
+	if !needsOwnWorkspaceView(task, round) {
+		return nil
+	}
 	b.mu.Lock()
 	ws, projects, baselines := b.workerWorkspace, b.projects, b.baselines
 	b.mu.Unlock()

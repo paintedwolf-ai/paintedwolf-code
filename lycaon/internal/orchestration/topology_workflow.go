@@ -6,10 +6,11 @@ import (
 	"strings"
 )
 
-// Topology bind stage names for fan_out and pack workflow phases (bind_topology_stage).
+// Topology bind stage names for fan_out, pack, and supervisor workflow phases (bind_topology_stage).
 const (
-	TopologyBindStageFanOut = "fan_out"
-	TopologyBindStagePack   = "pack"
+	TopologyBindStageFanOut     = "fan_out"
+	TopologyBindStagePack       = "pack"
+	TopologyBindStageSupervisor = "supervisor"
 )
 
 // advancePhaseError marks an error from the host's post-recording advance
@@ -17,6 +18,7 @@ const (
 // stage outputs recorded) instead of marking the run permanently failed.
 type advancePhaseError struct {
 	fromPhase string
+	revision  int64
 	err       error
 }
 
@@ -26,31 +28,31 @@ func (e *advancePhaseError) Unwrap() error { return e.err }
 // IsAdvancePhaseError reports whether err came from the host's post-recording
 // advance attempt (leaving the run running with its stage outputs recorded).
 func IsAdvancePhaseError(err error) bool {
-	_, ok := AdvancePhaseErrorFrom(err)
+	_, _, ok := AdvancePhaseErrorDetails(err)
 	return ok
 }
 
-// AdvancePhaseErrorFrom reports whether err came from the host's post-recording
-// advance attempt and returns the phase it tried to leave.
-func AdvancePhaseErrorFrom(err error) (string, bool) {
+// AdvancePhaseErrorDetails reports whether err came from the host's
+// post-recording advance attempt and returns the phase and revision captured at
+// the attempt.
+func AdvancePhaseErrorDetails(err error) (string, int64, bool) {
 	var advanceErr *advancePhaseError
 	if !errors.As(err, &advanceErr) {
-		return "", false
+		return "", 0, false
 	}
-	return strings.TrimSpace(advanceErr.fromPhase), true
+	return strings.TrimSpace(advanceErr.fromPhase), advanceErr.revision, true
 }
 
-func (o *OrchestratorImpl) advanceAfterTopologyRecord(ctx context.Context, runID string, state *runState, stage string) error {
-	fromPhase := strings.TrimSpace(o.workflowPhase(ctx, runID))
-	if fromPhase == "" && state != nil && stage != "" {
-		if phases := state.stagePhases[stage]; len(phases) == 1 {
-			for phase := range phases {
-				fromPhase = strings.TrimSpace(phase)
-			}
+func (o *OrchestratorImpl) advanceAfterTopologyRecord(ctx context.Context, runID string) error {
+	run, err := o.workflows.Topology.TryAutoAdvance(ctx, runID)
+	if err != nil {
+		var fromPhase string
+		var fromRevision int64
+		if run != nil {
+			fromPhase = strings.TrimSpace(run.CurrentPhase)
+			fromRevision = run.Revision
 		}
-	}
-	if _, err := o.workflows.Topology.TryAutoAdvance(ctx, runID); err != nil {
-		return &advancePhaseError{fromPhase: fromPhase, err: err}
+		return &advancePhaseError{fromPhase: fromPhase, revision: fromRevision, err: err}
 	}
 	return nil
 }
@@ -72,10 +74,29 @@ func workflowFieldsFromState(wf *workflowRunContext) (workflowID, workflowVersio
 	return strings.TrimSpace(wf.id), strings.TrimSpace(wf.version), strings.TrimSpace(wf.runID)
 }
 
+func settledWorkerIDs(units []*TopologyUnit) []string {
+	ids := make([]string, 0, len(units))
+	for _, u := range units {
+		if u == nil {
+			continue
+		}
+		wid := strings.TrimSpace(u.WorkerID)
+		if wid == "" {
+			wid = strings.TrimSpace(u.ID)
+		}
+		if wid != "" {
+			ids = append(ids, wid)
+		}
+	}
+	return ids
+}
+
 func (o *OrchestratorImpl) markTopologyPatternComplete(
 	ctx context.Context,
 	state *runState,
-	stage, output, designForkCriterion string,
+	stage, output string,
+	workerIDs []string,
+	designForkCriterion string,
 ) error {
 	if o == nil || o.workflows == nil || state == nil {
 		return nil
@@ -84,8 +105,13 @@ func (o *OrchestratorImpl) markTopologyPatternComplete(
 	if runID == "" {
 		return nil
 	}
-	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, designForkCriterion); err != nil {
+	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, map[string][]string{stage: workerIDs}, designForkCriterion); err != nil {
 		return err
 	}
-	return o.advanceAfterTopologyRecord(ctx, runID, state, stage)
+	if len(state.stagePhases) > 0 {
+		if curPhase := o.workflowPhase(ctx, runID); curPhase != "" && !workflowOwnsPhase(state.stagePhases, curPhase) {
+			return nil
+		}
+	}
+	return o.advanceAfterTopologyRecord(ctx, runID)
 }
