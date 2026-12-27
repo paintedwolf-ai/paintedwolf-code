@@ -161,7 +161,8 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 	}
 	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out, scope)
 	s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
-	return out, s.rejectConflict(ctx, work.overlayID, assessment, &out)
+	err := s.rejectConflict(ctx, work.overlayID, assessment, &out)
+	return out, err
 }
 
 func (s *MergeService) assessPromoteOverlay(
