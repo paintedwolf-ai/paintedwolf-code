@@ -61,9 +61,7 @@ func TestRestoreDivergenceSettlesPublishedMove(t *testing.T) {
 					testutil.FailErr(t, "install replacement", os.WriteFile(file, []byte("later"), 0o600))
 				}
 				s = restartRestoreService(t, s)
-				if err := s.Recover(t.Context()); !errors.Is(err, ErrSourceMutationDiverged) {
-					t.Errorf("first recovery = %v", err)
-				}
+				testutil.FailErr(t, "settle changed restore at startup", s.Recover(t.Context()))
 				if row := recoveryMoveRecord(t, s, "restore"); row.Status != SourceMutationDiverged {
 					t.Errorf("restore status = %s", row.Status)
 				}
@@ -123,8 +121,9 @@ func TestRestoreDivergenceRollsBackWithHistory(t *testing.T) {
 	}
 	_, err = s.Journal.db.ExecContext(t.Context(), "DROP TRIGGER refuse_history")
 	testutil.FailErr(t, "permit history settlement", err)
-	if err := s.Recover(t.Context()); !errors.Is(err, ErrSourceMutationDiverged) {
-		t.Fatalf("settle divergence after rollback: %v", err)
+	testutil.FailErr(t, "settle divergence after rollback", s.Recover(t.Context()))
+	if status := recoveryMoveRecord(t, s, "restore").Status; status != SourceMutationDiverged {
+		t.Fatalf("status after rollback recovery: %s", status)
 	}
 }
 
@@ -149,6 +148,24 @@ func TestUnavailableUndoDoesNotReleaseUnconfirmedMove(t *testing.T) {
 			assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
 			if move := recoveryMoveRecord(t, s, id).Plan.NativeTrash; move.PutBack || move.Reclaimed || move.PuttingBack != "restore" {
 				t.Fatalf("availability settled the move: %+v", move)
+			}
+		})
+	}
+}
+
+func TestDirectUndoReportsPublishedDivergence(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		t.Run(fmt.Sprint(memory), func(t *testing.T) {
+			s, p, _ := movedQuotaFixture(t, memory)
+			id, _ := moveQuotaFile(t, s, p, "item")
+			interruptAppliedRestore(t, s, p, id)
+			testutil.FailErr(t, "remove published entry", os.Remove(filepath.Join(p.Roots[0].Path, "item")))
+			_, err := s.Undo(t.Context(), "restore", p, SourceHistoryMutationRequest{ExpectedEntryID: id})
+			if !errors.Is(err, ErrSourceMutationDiverged) {
+				t.Fatalf("direct Undo after publication = %v", err)
+			}
+			if status := recoveryMoveRecord(t, s, "restore").Status; status != SourceMutationDiverged {
+				t.Fatalf("direct Undo status = %s", status)
 			}
 		})
 	}
