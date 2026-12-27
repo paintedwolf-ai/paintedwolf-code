@@ -2,6 +2,7 @@ package sourceapi
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"path/filepath"
 	"sync"
@@ -14,11 +15,28 @@ import (
 	"github.com/lycaon/lycaon/internal/viewstate"
 )
 
+type shownDocumentReader interface {
+	CurrentSnapshot(ctx context.Context, projectID, documentID string) (*editordoc.Document, error)
+}
+
+type shownDocKey struct {
+	projectID, docID string
+}
+
+type shownDiffKey struct {
+	projectID, rootID, rel string
+}
+
+type shownEntry struct {
+	path string
+	file shownFile
+}
+
 // shownFiles hears from the kernel when a file on someone's screen changes and
 // reports it as the file watcher would, so the screen stays right when macOS
 // loses the watcher's event.
 type shownFiles struct {
-	documents  *editordoc.Service
+	documents  shownDocumentReader
 	projects   project.Registry
 	views      *viewstate.Service
 	background *taskgroup.Group
@@ -27,6 +45,8 @@ type shownFiles struct {
 	// following is held while files are followed, never while mu is.
 	following sync.Mutex
 	files     map[string]shownFile
+	byDoc     map[shownDocKey]shownEntry
+	byDiff    map[shownDiffKey]shownEntry
 
 	mu       sync.Mutex
 	changed  map[string]struct{}
@@ -36,7 +56,11 @@ type shownFiles struct {
 type shownFile struct{ root, rel string }
 
 func newShownFiles(documents *editordoc.Service, projects project.Registry, views *viewstate.Service, background *taskgroup.Group) *shownFiles {
-	s := &shownFiles{documents: documents, projects: projects, views: views, background: background, changed: make(map[string]struct{})}
+	var docs shownDocumentReader
+	if documents != nil {
+		docs = documents
+	}
+	s := &shownFiles{documents: docs, projects: projects, views: views, background: background, changed: make(map[string]struct{})}
 	s.set = pathnotice.New(s.heard)
 	context.AfterFunc(background.Context(), func() {
 		s.following.Lock()
@@ -112,30 +136,74 @@ func (s *shownFiles) follow(ctx context.Context, prev map[string]shownFile) {
 
 func (s *shownFiles) onScreen(ctx context.Context) map[string]shownFile {
 	files := make(map[string]shownFile)
+	byDoc := make(map[shownDocKey]shownEntry)
+	byDiff := make(map[shownDiffKey]shownEntry)
+	keepDoc := func(key shownDocKey) {
+		if prev, ok := s.byDoc[key]; ok {
+			files[prev.path] = prev.file
+			byDoc[key] = prev
+		}
+	}
+	keepDiff := func(key shownDiffKey) {
+		if prev, ok := s.byDiff[key]; ok {
+			files[prev.path] = prev.file
+			byDiff[key] = prev
+		}
+	}
 	for projectID, reports := range s.views.Live() {
 		p, err := s.projects.Get(ctx, projectID)
-		if err != nil || p == nil {
-			continue
-		}
-		add := func(rootID, rel string) {
-			for _, root := range p.Roots {
-				if root.ID == rootID {
-					files[filepath.Join(root.Path, filepath.FromSlash(rel))] = shownFile{root.Path, rel}
+		if err != nil {
+			if !errors.Is(err, project.ErrNotFound) {
+				for _, report := range reports {
+					if editor := report.View.Editor; editor != nil {
+						keepDoc(shownDocKey{projectID: projectID, docID: editor.DocumentID})
+					}
+					if diff := report.View.Diff; diff != nil && diff.WorkspaceKey == "" {
+						keepDiff(shownDiffKey{projectID: projectID, rootID: diff.RootID, rel: diff.Path})
+					}
 				}
 			}
+			continue
+		}
+		if p == nil {
+			continue
+		}
+		resolve := func(rootID, rel string) (shownEntry, bool) {
+			for _, root := range p.Roots {
+				if root.ID == rootID {
+					return shownEntry{
+						path: filepath.Join(root.Path, filepath.FromSlash(rel)),
+						file: shownFile{root: root.Path, rel: rel},
+					}, true
+				}
+			}
+			return shownEntry{}, false
 		}
 		for _, report := range reports {
 			if editor := report.View.Editor; editor != nil && s.documents != nil {
-				d, err := s.documents.CurrentSnapshot(ctx, projectID, editor.DocumentID)
-				if err == nil && d.BranchID == p.BranchForRoot(d.RootID) {
-					add(d.RootID, d.Path)
+				key := shownDocKey{projectID: projectID, docID: editor.DocumentID}
+				d, docErr := s.documents.CurrentSnapshot(ctx, projectID, editor.DocumentID)
+				if docErr == nil {
+					if d.BranchID == p.BranchForRoot(d.RootID) {
+						if entry, ok := resolve(d.RootID, d.Path); ok {
+							files[entry.path] = entry.file
+							byDoc[key] = entry
+						}
+					}
+				} else if !errors.Is(docErr, editordoc.ErrNotFound) {
+					keepDoc(key)
 				}
 			}
 			// A worker's own changes to its files announce themselves.
 			if diff := report.View.Diff; diff != nil && diff.WorkspaceKey == "" {
-				add(diff.RootID, diff.Path)
+				if entry, ok := resolve(diff.RootID, diff.Path); ok {
+					files[entry.path] = entry.file
+					byDiff[shownDiffKey{projectID: projectID, rootID: diff.RootID, rel: diff.Path}] = entry
+				}
 			}
 		}
 	}
+	s.byDoc = byDoc
+	s.byDiff = byDiff
 	return files
 }

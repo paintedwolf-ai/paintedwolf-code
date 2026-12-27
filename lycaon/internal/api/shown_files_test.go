@@ -7,12 +7,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -112,4 +114,109 @@ func TestOpenFileMatchesTheDiskWithoutFileEvents(t *testing.T) {
 		testutil.FailErr(t, "read gone-first document", err)
 		return current.Absent
 	})
+}
+
+type flakyProjectRegistry struct {
+	project.Registry
+	mu         sync.Mutex
+	failID     string
+	failErr    error
+	failRemain int
+}
+
+func (r *flakyProjectRegistry) failNext(projectID string, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.failID = projectID
+	r.failErr = err
+	r.failRemain = 1
+}
+
+func (r *flakyProjectRegistry) Get(ctx context.Context, id string) (*project.Project, error) {
+	r.mu.Lock()
+	if id == r.failID && r.failRemain > 0 {
+		r.failRemain--
+		err := r.failErr
+		r.mu.Unlock()
+		return nil, err
+	}
+	r.mu.Unlock()
+	return r.Registry.Get(ctx, id)
+}
+
+func TestShownFileWatchSurvivesTransientProjectReadFailure(t *testing.T) {
+	database := testdbfixture.Open(t, "editor-flaky.db")
+	var documents *editordoc.Service
+	var flaky *flakyProjectRegistry
+	srv := newTestServer(t, func(d *Dependencies) {
+		flaky = &flakyProjectRegistry{Registry: d.Core.Projects}
+		d.Core.Projects = flaky
+		ledger := sourceledger.New(database, t.TempDir(), sourceledger.Timing{})
+		documents = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
+		d.Source.EditorDocuments = documents
+		d.Source.ProjectViews = viewstate.New(nil)
+	})
+
+	root1 := t.TempDir()
+	repochangetest.ControlStream(t, root1, repochange.SettleUnproven)
+	p1, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, root1)
+	testutil.FailErr(t, "create project 1", err)
+	testdbseed.InsertProjectRootWithID(t, database, p1.ID, p1.Roots[0].ID, root1)
+	srv.Sources.Watch.EnsureSourceWatch(t.Context(), p1.ID)
+	t.Cleanup(func() { sourcefeed.StopProjectWatch(context.Background(), p1.ID) })
+
+	root2 := t.TempDir()
+	repochangetest.ControlStream(t, root2, repochange.SettleUnproven)
+	p2, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, root2)
+	testutil.FailErr(t, "create project 2", err)
+	testdbseed.InsertProjectRootWithID(t, database, p2.ID, p2.Roots[0].ID, root2)
+	srv.Sources.Watch.EnsureSourceWatch(t.Context(), p2.ID)
+	t.Cleanup(func() { sourcefeed.StopProjectWatch(context.Background(), p2.ID) })
+
+	firstPath := filepath.Join(root1, "first.txt")
+	secondPath := filepath.Join(root1, "second.txt")
+	testutil.FailErr(t, "write first.txt", os.WriteFile(firstPath, []byte("first-v1"), 0o600))
+	testutil.FailErr(t, "write second.txt", os.WriteFile(secondPath, []byte("second-v1"), 0o600))
+
+	firstDoc, err := documents.Open(t.Context(), p1, "first.txt", p1.Roots[0].ID, "", "win-1", nil)
+	testutil.FailErr(t, "open first.txt", err)
+	secondDoc, err := documents.Open(t.Context(), p1, "second.txt", p1.Roots[0].ID, "", "win-2", nil)
+	testutil.FailErr(t, "open second.txt", err)
+
+	testutil.FailErr(t, "change first.txt before first report", os.WriteFile(firstPath, []byte("first-armed"), 0o600))
+	testutil.FailErr(t, "change second.txt before first report", os.WriteFile(secondPath, []byte("second-armed"), 0o600))
+	testutil.FailErr(t, "report first.txt", srv.Sources.Editor.ProjectViews.Replace(p1.ID, uuid.NewString(),
+		wire.ReplaceProjectViewRequest{ClientID: "win-1", Editor: &wire.ViewReportEditor{DocumentID: firstDoc.ID}}))
+	testutil.FailErr(t, "report second.txt", srv.Sources.Editor.ProjectViews.Replace(p1.ID, uuid.NewString(),
+		wire.ReplaceProjectViewRequest{ClientID: "win-2", Editor: &wire.ViewReportEditor{DocumentID: secondDoc.ID}}))
+	srv.Sources.Editor.OnViewReplaced(t.Context())
+
+	waitText := func(projectID, docID, want string) {
+		t.Helper()
+		testutil.WaitFor(t, "document shows "+want, func() bool {
+			current, readErr := documents.CurrentSnapshot(t.Context(), projectID, docID)
+			testutil.FailErr(t, "read document", readErr)
+			return !current.Absent && current.Draft == want
+		})
+	}
+	waitText(p1.ID, firstDoc.ID, "first-armed")
+	waitText(p1.ID, secondDoc.ID, "second-armed")
+
+	// Trigger a refresh where reading p1 fails transiently while p2 reports a
+	// newly shown file so waiting on p2 guarantees refresh+Keep finished.
+	probePath := filepath.Join(root2, "probe.txt")
+	testutil.FailErr(t, "write probe.txt", os.WriteFile(probePath, []byte("probe-v1"), 0o600))
+	probeDoc, err := documents.Open(t.Context(), p2, "probe.txt", p2.Roots[0].ID, "", "win-probe", nil)
+	testutil.FailErr(t, "open probe.txt", err)
+	testutil.FailErr(t, "change probe.txt", os.WriteFile(probePath, []byte("probe-v2"), 0o600))
+
+	flaky.failNext(p1.ID, errors.New("transient project read error"))
+	testutil.FailErr(t, "report probe.txt", srv.Sources.Editor.ProjectViews.Replace(p2.ID, uuid.NewString(),
+		wire.ReplaceProjectViewRequest{ClientID: "win-probe", Editor: &wire.ViewReportEditor{DocumentID: probeDoc.ID}}))
+	srv.Sources.Editor.OnViewReplaced(t.Context())
+	waitText(p2.ID, probeDoc.ID, "probe-v2")
+
+	// The watch on first.txt must still be armed after the transient read error.
+	testutil.FailErr(t, "modify first.txt after transient failure", os.WriteFile(firstPath, []byte("first-after-error"), 0o600))
+	waitText(p1.ID, firstDoc.ID, "first-after-error")
 }
