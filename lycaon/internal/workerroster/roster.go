@@ -305,33 +305,18 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 	if err != nil {
 		return "", err
 	}
-	var prepPtr *workerrecords.Preparation
-	if hadPrep {
-		prepPtr = &workerrecords.Preparation{
-			SourceResultID:    prep.SourceResultID,
-			PreparationRef:    prep.PreparationRef,
-			BindingGeneration: prep.BindingGeneration,
-		}
-	}
 	latest, hasLatest := snap.Latest()
 	var latestJob *api.WorkerTask
 	if hasLatest {
-		var jobUnreadable bool
 		if s.Reader.Jobs != nil {
 			var found bool
 			var readErr error
 			latestJob, found, readErr = s.Reader.Jobs.ReadTask(ctx, latest.JobID)
-			jobUnreadable = readErr != nil || !found || latestJob == nil
-		} else {
-			jobUnreadable = true
+			if readErr != nil || !found {
+				latestJob = nil
+			}
 		}
-		place := workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{
-			Task:        latestJob,
-			Round:       &latest,
-			Preparation: prepPtr,
-			Unreadable:  jobUnreadable,
-		})
-		switch place.Kind {
+		switch workerrecords.WorkspaceKindOf(latestJob) {
 		case api.WorkerWorkspaceKindUnreadable:
 			return api.WorkerRosterWorkspaceStateUnreadable, nil
 		case api.WorkerWorkspaceKindProject, api.WorkerWorkspaceKindReviewedState:

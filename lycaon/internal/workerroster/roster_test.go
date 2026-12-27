@@ -90,7 +90,10 @@ func (f *fixture) admit(t *testing.T, workerID, jobID string, status api.WorkerS
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 		VALUES (?, ?, 'coord', (SELECT child_session_id FROM workers WHERE id = ?), 'implementer', ?, 'p', 'b', ?)`, jobID, testdbseed.DefaultProjectID, workerID, string(status), now())
 	testutil.FailErr(t, "insert job", err)
-	f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: status, Scope: f.workerScope(t, workerID)}
+	scope := f.workerScope(t, workerID)
+	task := &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: status, Scope: scope}
+	task.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: task}).Kind
+	f.jobs[jobID] = task
 	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + jobID}, workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit", err)
 }
@@ -114,10 +117,13 @@ func (f *fixture) settle(t *testing.T, workerID, jobID, checkpoint string, chang
 		testutil.FailErr(t, "summarize", err)
 		summary = &s
 	}
-	f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusComplete, Scope: f.workerScope(t, workerID), Result: &api.WorkerResult{
+	scope := f.workerScope(t, workerID)
+	task := &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusComplete, Scope: scope, Result: &api.WorkerResult{
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
 		ChangeReport:     &api.WorkerChangeReport{ChangedPaths: changed, Changed: summary},
 	}}
+	task.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: task}).Kind
+	f.jobs[jobID] = task
 }
 
 func rowByName(t *testing.T, r workerroster.Roster, name string) workerroster.Row {
@@ -330,7 +336,7 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 			_, jErr := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 				VALUES (?, ?, 'coord', 'child-long-history', 'implementer', 'running', 'p', 'b', ?)`, jobID, testdbseed.DefaultProjectID, now())
 			testutil.FailErr(t, "insert lh job", jErr)
-			f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusRunning}
+			f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusRunning, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}
 			_, sErr := f.records.StartRound(t.Context(), f.coord, workerrecords.Op{ID: fmt.Sprintf("start-lh-%02d", i)}, longW, workerrecords.RoundStart{
 				JobID: jobID, ExecutionTarget: "local", Instruction: fmt.Sprintf("lh %d", i),
 			})
@@ -420,7 +426,7 @@ func TestADamagedResultShowsOnItsWorkerUntilItIsReplacedOrDecided(t *testing.T) 
 			_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 				VALUES ('job-2', ?, 'coord', 'child-writer', 'implementer', 'running', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now())
 			testutil.FailErr(t, "insert job", err)
-			f.jobs["job-2"] = &api.WorkerTask{ID: "job-2", ParentSessionID: "coord", Status: api.WorkerStatusRunning, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
+			f.jobs["job-2"] = &api.WorkerTask{ID: "job-2", ParentSessionID: "coord", Status: api.WorkerStatusRunning, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}
 			_, err = f.records.StartRound(t.Context(), f.coord, workerrecords.Op{ID: "start-2"}, workerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "again"})
 			testutil.FailErr(t, "start round", err)
 		}, api.WorkerRosterWorkspaceStateRetained},
@@ -455,7 +461,8 @@ func TestRosterWorkspaceStateDistinguishesReadOnlyIsolatedAndUnreadable(t *testi
 			name: "ordinary read-only job is shared",
 			job: &api.WorkerTask{
 				ID: "job-ro", ParentSessionID: "coord", Status: api.WorkerStatusRunning,
-				Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+				Scope:         &api.TaskScope{Mode: api.TaskScopeModeRead},
+				WorkspaceKind: api.WorkerWorkspaceKindProject,
 			},
 			want: api.WorkerRosterWorkspaceStateShared,
 		},
@@ -465,6 +472,7 @@ func TestRosterWorkspaceStateDistinguishesReadOnlyIsolatedAndUnreadable(t *testi
 				ID: "job-ro", ParentSessionID: "coord", Status: api.WorkerStatusRunning,
 				Scope:         &api.TaskScope{Mode: api.TaskScopeModeRead},
 				WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true},
+				WorkspaceKind: api.WorkerWorkspaceKindOwnFolder,
 			},
 			want: api.WorkerRosterWorkspaceStateRetained,
 		},
@@ -474,9 +482,18 @@ func TestRosterWorkspaceStateDistinguishesReadOnlyIsolatedAndUnreadable(t *testi
 				ID: "job-ro", ParentSessionID: "coord", Status: api.WorkerStatusRunning,
 				Scope:                &api.TaskScope{Mode: api.TaskScopeModeRead},
 				WorkerFolders:        api.WorkerFolders{IsolatedWorkspace: true},
+				WorkspaceKind:        api.WorkerWorkspaceKindOwnFolder,
 				WorkspacePreparation: &api.WorkspacePreparation{Stage: "copying"},
 			},
 			want: api.WorkerRosterWorkspaceStatePreparing,
+		},
+		{
+			name: "empty workspace kind is treated as unreadable",
+			job: &api.WorkerTask{
+				ID: "job-ro", ParentSessionID: "coord", Status: api.WorkerStatusRunning,
+				Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+			},
+			want: api.WorkerRosterWorkspaceStateUnreadable,
 		},
 		{
 			name: "unreadable job is never reported as shared",

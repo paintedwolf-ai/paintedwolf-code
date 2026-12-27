@@ -392,7 +392,7 @@ func (s *Service) resolveRootSessionID(ctx context.Context, sess *wire.Session) 
 // working lane listed in Files. Reviewers, project-reading jobs, and isolated
 // read-only jobs are excluded.
 func isPrivateWorkingLane(task *wire.WorkerTask) bool {
-	if workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: task}).Kind != wire.WorkerWorkspaceKindOwnFolder {
+	if workerrecords.WorkspaceKindOf(task) != wire.WorkerWorkspaceKindOwnFolder {
 		return false
 	}
 	return task.EffectiveScope().IsWrite()

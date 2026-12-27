@@ -89,15 +89,14 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if err := loadWorkerPrerequisites(ctx, database, &task); err != nil {
 		return nil, err
 	}
-	round, prep, roundUnreadable, err := loadWorkerRoundWire(ctx, database, &task, claiming)
+	round, roundUnreadable, err := loadWorkerRoundWire(ctx, database, &task, claiming)
 	if err != nil {
 		return nil, err
 	}
 	task.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{
-		Task:        &task,
-		Round:       round,
-		Preparation: prep,
-		Unreadable:  unreadable || roundUnreadable,
+		Task:       &task,
+		Round:      round,
+		Unreadable: unreadable || roundUnreadable,
 	}).Kind
 	task.Label = workeridentity.DisplayLabel(task.WorkerName, task.AgentType, workeridentity.WorkspaceKey(task.ProjectID, task.WorkerRecordID, task.ID))
 	task.CreatedAt, err = db.ParseTime(r.CreatedAt)
@@ -139,10 +138,9 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 	return nil
 }
 
-func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.WorkerTask, claiming bool) (*workerrecords.Round, *workerrecords.Preparation, bool, error) {
+func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.WorkerTask, claiming bool) (*workerrecords.Round, bool, error) {
 	q := db.New(database)
 	var loadedRound *workerrecords.Round
-	var loadedPrep *workerrecords.Preparation
 	unreadable := false
 	round, err := q.GetWorkerRoundWireByJob(ctx, task.ID)
 	switch {
@@ -164,7 +162,7 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		subject, review, err := workerrecords.DecodeReviewSubject(task.ID, round.ReviewSubjectJson)
 		if err != nil {
 			if claiming {
-				return nil, nil, true, err
+				return nil, true, err
 			}
 			unreadable = true
 			task.Failure = ReviewFailure(task.Failure, task.Error, err)
@@ -172,25 +170,11 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		} else if review {
 			task.ReviewOf = subject.ResultID
 		}
-		prep, prepErr := q.GetLatestWorkerWorkspacePreparation(ctx, round.WorkerRecordID)
-		switch {
-		case prepErr == nil:
-			loadedPrep = &workerrecords.Preparation{
-				SourceResultID:    db.StringFromNull(prep.SourceResultID),
-				PreparationRef:    prep.PreparationRef,
-				BindingGeneration: prep.BindingGeneration,
-			}
-		case !db.IsNoRows(prepErr):
-			if claiming {
-				return nil, nil, true, prepErr
-			}
-			unreadable = true
-		}
 	case !db.IsNoRows(err):
-		return nil, nil, true, err
+		return nil, true, err
 	}
 	if task.Status != api.WorkerStatusWaiting {
-		return loadedRound, loadedPrep, unreadable, nil
+		return loadedRound, unreadable, nil
 	}
 	lease, err := q.GetArmedWorkerWaitLease(ctx, db.NullString(task.ID))
 	switch {
@@ -198,9 +182,9 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		task.ParkedReason = lease.Reason
 		task.ParkedUntilAt = lease.DeadlineAt
 	case !db.IsNoRows(err):
-		return nil, nil, true, err
+		return nil, true, err
 	}
-	return loadedRound, loadedPrep, unreadable, nil
+	return loadedRound, unreadable, nil
 }
 
 // ReviewFailure keeps any earlier execution failure alongside the unreadable assignment.

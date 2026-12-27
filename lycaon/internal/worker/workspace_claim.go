@@ -70,19 +70,19 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	} else if pending {
 		return nil, ErrWorkerPrerequisitesPending
 	}
+	kind := workerrecords.WorkspaceKindOf(task)
+	if kind == api.WorkerWorkspaceKindUnreadable {
+		return nil, ErrWorkerBranchClaimFailed
+	}
+	if kind == api.WorkerWorkspaceKindProject {
+		return task, nil
+	}
 	b.mu.Lock()
 	lanes := b.lanes
 	b.mu.Unlock()
 	round, err := lanes.laneRound(ctx, task)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
-	}
-	place := workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: task, Round: round})
-	if place.Kind == api.WorkerWorkspaceKindUnreadable {
-		return nil, ErrWorkerBranchClaimFailed
-	}
-	if place.Kind == api.WorkerWorkspaceKindProject {
-		return task, nil
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
 		return task, nil
@@ -109,27 +109,12 @@ func (b *BranchService) CheckFolder(ctx context.Context, root string) error {
 	return ws.CheckFolder(ctx, root)
 }
 
-// ReviewsWorker reports a read job that reviews a sealed result: it runs in
-// a view of that result, prepared like a lane.
-func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask) (bool, error) {
-	b.mu.Lock()
-	lanes := b.lanes
-	b.mu.Unlock()
-	round, err := lanes.laneRound(ctx, task)
-	return round != nil && !task.EffectiveScope().IsWrite(), err
-}
-
-// ownsMutableWorkspace reports whether task works in its own folder.
-func ownsMutableWorkspace(task *api.WorkerTask) bool {
-	return workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: task}).Kind == api.WorkerWorkspaceKindOwnFolder
-}
-
 func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask, lanes *WorkerLanes, round *workerrecords.Round) error {
-	place := workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: task, Round: round})
-	if place.Kind == api.WorkerWorkspaceKindUnreadable {
+	kind := workerrecords.WorkspaceKindOf(task)
+	if kind == api.WorkerWorkspaceKindUnreadable {
 		return ErrWorkerBranchClaimFailed
 	}
-	if place.Kind == api.WorkerWorkspaceKindProject {
+	if kind == api.WorkerWorkspaceKindProject {
 		return nil
 	}
 	b.mu.Lock()
