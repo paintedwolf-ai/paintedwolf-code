@@ -1,0 +1,222 @@
+package app
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordtest"
+	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "scan-app-scope.db")
+	projDir := t.TempDir()
+	projects := project.NewSQLRegistry(store)
+	proj, err := projecttest.CreateWithRoot(ctx, projects, projDir)
+	testutil.FailErr(t, "create project", err)
+	root := proj.Roots[0]
+	canonicalPath := scanRootPath(root.Path)
+
+	sqlStore := scanbase.NewSQLStore(store)
+	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
+	t0 := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
+
+	seedScan := func(id, assessID, scanner string, target api.ScanTargetKind, targetPaths []string, baseSnap string, findings []api.SecurityFinding, at time.Time) {
+		t.Helper()
+		rec := api.CodeScan{
+			ID: id, AssessmentID: assessID, CanonicalPath: canonicalPath,
+			SourceSnapshotID: "snap-" + id, ScannerID: scanner,
+			Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
+			Status: api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
+			TargetKind: target, TargetPaths: targetPaths,
+			ExecutionManifest: &api.ScanExecutionManifest{
+				SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
+				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+				FingerprintScheme: api.ScanFingerprintScheme,
+			},
+			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
+			CreatedAt: at,
+		}
+		testutil.FailErr(t, "insert "+id, sqlStore.Runs.Insert(ctx, rec, targetPaths, baseSnap))
+		claimed, err := sqlStore.Runs.ClaimNext(ctx)
+		testutil.FailErr(t, "claim "+id, err)
+		if claimed == nil || claimed.ID != id {
+			t.Fatalf("claimed = %+v, want %s", claimed, id)
+		}
+		won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{FindingsCount: len(findings), Findings: findings})
+		testutil.FailErr(t, "complete "+id, err)
+		if !won {
+			t.Fatalf("MarkComplete lost for %s", id)
+		}
+		testutil.FailErr(t, "save ingest "+id, sqlStore.Findings.SaveIngest(ctx, id, evidence.Record{
+			Artifacts: map[string]any{
+				"findings": findings, "findings_count": len(findings),
+				"findings_stored": len(findings), "findings_merged": 0,
+			},
+		}))
+	}
+
+	privateFinding := api.SecurityFinding{
+		RuleID: "rule.secret", Level: api.FindingLevelCritical, Message: "secret finding",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-secret"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: "private/secret.go", StartLine: 5}},
+	}
+	pkgFinding := api.SecurityFinding{
+		RuleID: "rule.pkg", Level: api.FindingLevelHigh, Message: "pkg finding",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-pkg"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 10}},
+	}
+
+	seedScan("scan-base", "pass-base", "opengrep", api.ScanTargetFull, nil, "", []api.SecurityFinding{privateFinding}, t0)
+	seedScan("scan-part", "pass-part", "opengrep", api.ScanTargetPaths, []string{"pkg/a.go"}, "snap-scan-base", []api.SecurityFinding{pkgFinding}, t0.Add(time.Minute))
+	seedScan("scan-zero", "assess-zero", "gitleaks", api.ScanTargetFull, nil, "", nil, t0.Add(2*time.Minute))
+
+	reqRoots := []scanbase.RequiredRoot{{
+		RootID: root.ID, Incarnation: root.Incarnation(), ProjectID: proj.ID, CanonicalPath: canonicalPath,
+	}}
+	testutil.FailErr(t, "insert pass-base", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-base", CanonicalPath: canonicalPath, Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
+	}))
+	testutil.FailErr(t, "insert pass-part", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-part", CanonicalPath: canonicalPath, Scanners: []string{"opengrep", "gitleaks"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0.Add(time.Minute), RequiredRoots: reqRoots, StartOrder: 2,
+	}))
+	for _, link := range []struct {
+		passID, scanID string
+	}{
+		{"pass-base", "scan-base"},
+		{"pass-part", "scan-part"},
+		{"pass-part", "scan-zero"},
+	} {
+		testutil.FailErr(t, "bind "+link.scanID, sqlStore.FullPasses.BindFullPassScan(ctx, link.passID, link.scanID))
+	}
+
+	profiles := []sandbox.ToolProfile{
+		{ID: "unlimited", Tools: map[string]bool{"read": true}},
+		{ID: "pkg-only", Tools: map[string]bool{"read": true}, ReadGlobs: []string{"pkg/**"}},
+		{ID: "unresolved", Tools: map[string]bool{"read": true}, ReadGlobs: []string{"${missing}/**"}},
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
+	boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
+
+	roots := scanRoots{projects: projects, host: &toolhost.Runtime{Boundary: boundary}}
+	prov := &scanrecords.Provider{Coordinator: coord, Passes: sqlStore.FullPasses}
+
+	readersFor := func(profileID string) *recordrelations.Readers {
+		t.Helper()
+		tctx := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "sess-app", ProjectID: proj.ID, Agent: profileID},
+			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: root.ID, Path: root.Path}}},
+		}
+		scope, ok := roots.scope(ctx, tctx, root.ID, "")
+		if !ok {
+			t.Fatalf("scanRoots.scope(%q) = false, want true", profileID)
+		}
+		readers := &recordrelations.Readers{}
+		prov.BindRoot(readers, scope, "sess-app")
+		return readers
+	}
+
+	unlimited := readersFor("unlimited")
+	pkgOnly := readersFor("pkg-only")
+	unresolved := readersFor("unresolved")
+	countsSQL := "SELECT scan_id, COALESCE(CAST(findings_stored AS TEXT), '<NULL>'), COALESCE(CAST(findings_merged AS TEXT), '<NULL>') FROM scan_runs ORDER BY scan_id"
+
+	appRow := func(out, scanID string) string {
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			if strings.HasPrefix(line, scanID+"|") {
+				return line
+			}
+		}
+		return ""
+	}
+	hasGap := func(cov []recordrelations.CoverageEntry, reason recordrelations.IncompleteReason) bool {
+		for _, c := range cov {
+			if c.Reason == reason {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("profile without read rules is unlimited", func(t *testing.T) {
+		out, res, err := recordtest.Query(ctx, unlimited, false, countsSQL)
+		testutil.FailErr(t, "unlimited list", err)
+		if got := appRow(out, "scan-part"); got != "scan-part|2|0" {
+			t.Errorf("unlimited scan-part = %q, want scan-part|2|0", got)
+		}
+		if got := appRow(out, "scan-zero"); got != "scan-zero|0|0" {
+			t.Errorf("unlimited scan-zero = %q, want scan-zero|0|0", got)
+		}
+		if hasGap(res.Coverage, recordrelations.ReasonWithheld) || hasGap(res.Coverage, recordrelations.ReasonNotRetained) {
+			t.Errorf("unlimited coverage = %+v, want no gaps", res.Coverage)
+		}
+	})
+
+	t.Run("pkg-only and unresolved profiles stay limited", func(t *testing.T) {
+		out, res, err := recordtest.Query(ctx, pkgOnly, false, countsSQL)
+		testutil.FailErr(t, "pkg-only list", err)
+		if got := appRow(out, "scan-part"); got != "scan-part|1|<NULL>" {
+			t.Errorf("pkg-only scan-part = %q, want scan-part|1|<NULL>", got)
+		}
+		if !hasGap(res.Coverage, recordrelations.ReasonWithheld) {
+			t.Errorf("pkg-only coverage = %+v, want withheld", res.Coverage)
+		}
+
+		unresOut, unresRes, err := recordtest.Query(ctx, unresolved, false, countsSQL)
+		testutil.FailErr(t, "unresolved list", err)
+		if got := appRow(unresOut, "scan-part"); got != "scan-part|0|<NULL>" {
+			t.Errorf("unresolved scan-part = %q, want scan-part|0|<NULL>", got)
+		}
+		if !hasGap(unresRes.Coverage, recordrelations.ReasonWithheld) {
+			t.Errorf("unresolved coverage = %+v, want withheld", unresRes.Coverage)
+		}
+	})
+
+	// Prune scan-part and verify unlimited profile still sees 2 while pkg-only sees NULL + not_retained.
+	prunedAt := t0.Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	_, err = store.ExecContext(ctx, `UPDATE code_scans SET result_json=NULL,ingest_json=NULL,guidance_json=NULL,source_snapshot_id='' WHERE id=?`, "scan-part")
+	testutil.FailErr(t, "clear detail", err)
+	_, err = store.ExecContext(ctx, `DELETE FROM scan_finding_sets WHERE scan_id=?`, "scan-part")
+	testutil.FailErr(t, "delete finding set", err)
+	_, err = store.ExecContext(ctx, `INSERT INTO history_pruned_bodies(class,owner_id,project_id,pruned_at,reason) VALUES('scan_detail',?,?,?,'retention_policy')`, "scan-part", proj.ID, prunedAt)
+	testutil.FailErr(t, "insert pruned marker", err)
+
+	t.Run("pruned scan agrees for unlimited app profile and hides counts for pkg-only", func(t *testing.T) {
+		out, _, err := recordtest.Query(ctx, unlimited, false, countsSQL)
+		testutil.FailErr(t, "unlimited pruned list", err)
+		if got := appRow(out, "scan-part"); got != "scan-part|2|0" {
+			t.Errorf("unlimited pruned scan-part = %q, want scan-part|2|0", got)
+		}
+		limOut, limRes, err := recordtest.Query(ctx, pkgOnly, false, countsSQL)
+		testutil.FailErr(t, "pkg-only pruned list", err)
+		if got := appRow(limOut, "scan-part"); got != "scan-part|<NULL>|<NULL>" {
+			t.Errorf("pkg-only pruned scan-part = %q, want scan-part|<NULL>|<NULL>", got)
+		}
+		if !hasGap(limRes.Coverage, recordrelations.ReasonNotRetained) {
+			t.Errorf("pkg-only pruned coverage = %+v, want not_retained", limRes.Coverage)
+		}
+	})
+}

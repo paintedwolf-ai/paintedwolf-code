@@ -128,6 +128,9 @@ func TestEffectiveScopeTokensAcrossBoundaries(t *testing.T) {
 						}
 						scope, err := b.CompileReadScope(call, root, profile.ID)
 						testutil.FailErr(t, "compile", err)
+						if scope.Restricted != (len(tc.rules) > 0) {
+							t.Errorf("scope.Restricted = %v, want %v", scope.Restricted, len(tc.rules) > 0)
+						}
 						if (scope.Key == base.Key) != (len(tc.rules) == 0) {
 							t.Error("restriction identity drift")
 						}

@@ -318,29 +318,39 @@ func (s *FullPassStore) BindFullPassScan(ctx context.Context, passID, scanID str
 
 // FullPass reads one pass with its members' progress; nil when unknown.
 func (s *FullPassStore) FullPass(ctx context.Context, id string) (*FullPass, error) {
-	row, err := s.tx.queries.GetFullPass(ctx, strings.TrimSpace(id))
-	if db.IsNoRows(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	passes, err := s.fullPasses(ctx, []db.SecurityFullPasses{row})
-	if err != nil {
-		return nil, err
-	}
-	return &passes[0], nil
+	var result *FullPass
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		row, err := qtx.GetFullPass(ctx, strings.TrimSpace(id))
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		passes, err := s.fullPasses(ctx, qtx, []db.SecurityFullPasses{row})
+		if err != nil {
+			return err
+		}
+		result = &passes[0]
+		return nil
+	})
+	return result, err
 }
 
 // FullPassesForPath returns a root's recent passes, newest first.
 func (s *FullPassStore) FullPassesForPath(ctx context.Context, canonicalPath string) ([]FullPass, error) {
-	rows, err := s.tx.queries.ListFullPassesForPath(ctx, db.ListFullPassesForPathParams{
-		CanonicalPath: canonicalPath, MaxPasses: recentFullPasses,
+	var out []FullPass
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		rows, err := qtx.ListFullPassesForPath(ctx, db.ListFullPassesForPathParams{
+			CanonicalPath: canonicalPath, MaxPasses: recentFullPasses,
+		})
+		if err != nil {
+			return err
+		}
+		out, err = s.fullPasses(ctx, qtx, rows)
+		return err
 	})
-	if err != nil {
-		return nil, err
-	}
-	return s.fullPasses(ctx, rows)
+	return out, err
 }
 
 // FullPassesForWorkflowRun returns the passes a workflow run asked for, newest first.
@@ -349,11 +359,16 @@ func (s *FullPassStore) FullPassesForWorkflowRun(ctx context.Context, workflowRu
 	if workflowRunID == "" {
 		return nil, nil
 	}
-	rows, err := s.tx.queries.ListFullPassesForWorkflowRun(ctx, workflowRunID)
-	if err != nil {
-		return nil, err
-	}
-	return s.fullPasses(ctx, rows)
+	var out []FullPass
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		rows, err := qtx.ListFullPassesForWorkflowRun(ctx, workflowRunID)
+		if err != nil {
+			return err
+		}
+		out, err = s.fullPasses(ctx, qtx, rows)
+		return err
+	})
+	return out, err
 }
 
 // FullPassOwed reports whether any scanner of the root still owes a pass its scan.
@@ -365,24 +380,28 @@ func (s *FullPassStore) FullPassOwed(ctx context.Context, canonicalPath string) 
 // PassScans returns all durable code_scans rows linked to passID across all
 // roots, newest first.
 func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.CodeScan, error) {
-	if s == nil || s.tx.queries == nil || strings.TrimSpace(passID) == "" {
+	if s == nil || s.tx.db == nil || strings.TrimSpace(passID) == "" {
 		return nil, nil
 	}
 	passID = strings.TrimSpace(passID)
-	rows, err := s.tx.queries.ListFullPassScans(ctx, passID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]api.CodeScan, 0, len(rows))
-	for _, row := range rows {
-		scan := codeScanFromRow(row)
-		if _, err := hydrateStoredScan(ctx, s.tx.db, s.reads, scan, s.reads != nil); err != nil {
-			return nil, err
+	var out []api.CodeScan
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		rows, err := qtx.ListFullPassScans(ctx, passID)
+		if err != nil {
+			return err
 		}
-		scan.AssessmentID = passID
-		out = append(out, *scan)
-	}
-	return out, nil
+		out = make([]api.CodeScan, 0, len(rows))
+		for _, row := range rows {
+			scan := codeScanFromRow(row)
+			if _, err := hydrateStoredScan(ctx, qtx, scan, s.reads != nil); err != nil {
+				return err
+			}
+			scan.AssessmentID = passID
+			out = append(out, *scan)
+		}
+		return nil
+	})
+	return out, err
 }
 
 // PassIDsForScan returns the passes a scan answers, including passes that
@@ -416,12 +435,12 @@ type fullPassRoot struct {
 	busy   map[string]bool
 }
 
-func (s *FullPassStore) loadFullPassRoot(ctx context.Context, canonicalPath string) (fullPassRoot, error) {
-	series, err := s.series.ListSeriesForPath(ctx, canonicalPath)
+func (s *FullPassStore) loadFullPassRoot(ctx context.Context, q *db.Queries, canonicalPath string) (fullPassRoot, error) {
+	series, err := listSeriesForPath(ctx, q, s.series, canonicalPath)
 	if err != nil {
 		return fullPassRoot{}, err
 	}
-	open, err := s.tx.queries.OpenScansForPath(ctx, canonicalPath)
+	open, err := q.OpenScansForPath(ctx, canonicalPath)
 	if err != nil {
 		return fullPassRoot{}, err
 	}
@@ -435,14 +454,14 @@ func (s *FullPassStore) loadFullPassRoot(ctx context.Context, canonicalPath stri
 	return root, nil
 }
 
-func (s *FullPassStore) fullPassRoot(ctx context.Context, cache map[string]fullPassRoot, canonicalPath string) (fullPassRoot, error) {
+func (s *FullPassStore) fullPassRoot(ctx context.Context, q *db.Queries, cache map[string]fullPassRoot, canonicalPath string) (fullPassRoot, error) {
 	if canonicalPath == "" {
 		return fullPassRoot{}, nil
 	}
 	if root, loaded := cache[canonicalPath]; loaded {
 		return root, nil
 	}
-	root, err := s.loadFullPassRoot(ctx, canonicalPath)
+	root, err := s.loadFullPassRoot(ctx, q, canonicalPath)
 	if err != nil {
 		return fullPassRoot{}, err
 	}
@@ -450,11 +469,11 @@ func (s *FullPassStore) fullPassRoot(ctx context.Context, cache map[string]fullP
 	return root, nil
 }
 
-func (s *FullPassStore) fullPasses(ctx context.Context, rows []db.SecurityFullPasses) ([]FullPass, error) {
+func (s *FullPassStore) fullPasses(ctx context.Context, q *db.Queries, rows []db.SecurityFullPasses) ([]FullPass, error) {
 	roots := make(map[string]fullPassRoot)
 	out := make([]FullPass, 0, len(rows))
 	for _, row := range rows {
-		pass, err := s.readFullPass(ctx, row, roots)
+		pass, err := s.readFullPass(ctx, q, row, roots)
 		if err != nil {
 			return nil, err
 		}
@@ -463,7 +482,7 @@ func (s *FullPassStore) fullPasses(ctx context.Context, rows []db.SecurityFullPa
 	return out, nil
 }
 
-func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPasses, roots map[string]fullPassRoot) (FullPass, error) {
+func (s *FullPassStore) readFullPass(ctx context.Context, q *db.Queries, row db.SecurityFullPasses, roots map[string]fullPassRoot) (FullPass, error) {
 	var scanners []string
 	if err := json.Unmarshal([]byte(row.ScannersJson), &scanners); err != nil {
 		return FullPass{}, fmt.Errorf("full pass %s scanners: %w", row.ID, err)
@@ -473,7 +492,7 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		return FullPass{}, err
 	}
 	targets := PassTargets(row.CanonicalPath, scanners, requiredRoots)
-	scanRows, err := s.tx.queries.ListFullPassScans(ctx, row.ID)
+	scanRows, err := q.ListFullPassScans(ctx, row.ID)
 	if err != nil {
 		return FullPass{}, err
 	}
@@ -485,7 +504,7 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		if _, seen := newest[key]; seen {
 			continue
 		}
-		if err := hydrateScanFacts(ctx, s.tx.db, scan); err != nil {
+		if err := hydrateScanFacts(ctx, q, scan); err != nil {
 			return FullPass{}, err
 		}
 		// A reused execution is projected in the pass that requested this read.
@@ -498,7 +517,7 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		Members: make([]FullPassMember, 0, len(targets)),
 	}
 	for _, target := range targets {
-		root, err := s.fullPassRoot(ctx, roots, target.CanonicalPath)
+		root, err := s.fullPassRoot(ctx, q, roots, target.CanonicalPath)
 		if err != nil {
 			return FullPass{}, err
 		}

@@ -197,12 +197,11 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 		}
 		counts := visible.Counts(s)
 		targets, deleted := visible.PathsReadable(s.TargetPaths), visible.PathsReadable(s.DeletedPaths)
-		hasSet := s.Status == api.CodeScanStatusComplete || s.FindingSetID != ""
 		hidden = hidden ||
 			req.Reads("target_paths") && len(targets) < len(s.TargetPaths) ||
 			req.Reads("deleted_paths") && len(deleted) < len(s.DeletedPaths) ||
 			req.Reads("findings_stored") && counts.Withheld ||
-			req.Reads("findings_merged") && visible.Limited() && hasSet
+			req.Reads("findings_merged") && counts.MergedWithheld
 		if req.Reads("findings_stored") && !counts.Known && counts.Unchecked {
 			unchecked++
 		}

@@ -106,8 +106,10 @@ type ScanCounts struct {
 	ByLevel map[string]int
 	// Known reports whether Stored and ByLevel are known for this reader.
 	Known bool
-	// Withheld reports whether findings or counts were hidden from this reader.
+	// Withheld reports whether findings or stored counts were hidden from this reader.
 	Withheld bool
+	// MergedWithheld reports whether the merged count is withheld from this reader.
+	MergedWithheld bool
 	// Unchecked reports that retained findings are missing for a scan that had
 	// findings, so open-finding or reader-scoped checks cannot be verified.
 	Unchecked bool
@@ -159,24 +161,25 @@ func (s InventoryScope) Counts(scan api.CodeScan) ScanCounts {
 	if pruned {
 		if total == 0 {
 			zero := int64(0)
-			return ScanCounts{Stored: &zero, Known: true}
+			return ScanCounts{Stored: &zero, Known: true, MergedWithheld: true}
 		}
-		return ScanCounts{Unchecked: true}
+		return ScanCounts{Unchecked: true, MergedWithheld: true}
 	}
 	if total == 0 {
 		zero := int64(0)
-		return ScanCounts{Stored: &zero, Known: true}
+		return ScanCounts{Stored: &zero, Known: true, MergedWithheld: true}
 	}
 	if len(scan.Findings) == 0 {
-		return ScanCounts{Withheld: true}
+		return ScanCounts{Withheld: true, MergedWithheld: true}
 	}
 	kept := s.Findings(scan.Findings)
 	stored := int64(len(kept))
 	return ScanCounts{
-		Stored:   &stored,
-		ByLevel:  CountFindingsByLevel(kept),
-		Known:    true,
-		Withheld: len(kept) < len(scan.Findings),
+		Stored:         &stored,
+		ByLevel:        CountFindingsByLevel(kept),
+		Known:          true,
+		Withheld:       len(kept) < len(scan.Findings),
+		MergedWithheld: true,
 	}
 }
 

@@ -300,11 +300,11 @@ func insertRunFactsTx(ctx context.Context, tx *sql.Tx, scan api.CodeScan, baseSn
 	})
 }
 
-func hydrateScanFacts(ctx context.Context, handle db.DBTX, scan *api.CodeScan) error {
-	if scan == nil || handle == nil {
+func hydrateScanFacts(ctx context.Context, q *db.Queries, scan *api.CodeScan) error {
+	if scan == nil || q == nil {
 		return nil
 	}
-	facts, err := db.New(handle).GetScanRunFacts(ctx, scan.ID)
+	facts, err := q.GetScanRunFacts(ctx, scan.ID)
 	if err != nil {
 		return fmt.Errorf("scan %s authority facts: %w", scan.ID, err)
 	}
@@ -334,20 +334,26 @@ func hydrateScanFacts(ctx context.Context, handle db.DBTX, scan *api.CodeScan) e
 	return nil
 }
 
+var afterScanRowRead func(scanID string)
+
 // hydrateStoredScan is the single place that populates a stored scan's current
 // state, facts, prune status, and finding counts (plus full findings when
-// includeFindings is true and findings are still retained).
-func hydrateStoredScan(ctx context.Context, handle db.DBTX, reads *ReadStore, scan *api.CodeScan, includeFindings bool) (*api.CodeScan, error) {
+// includeFindings is true and findings are still retained). Callers pass the
+// queries bound to their active read snapshot so nothing opens a second
+// connection.
+func hydrateStoredScan(ctx context.Context, q *db.Queries, scan *api.CodeScan, includeFindings bool) (*api.CodeScan, error) {
 	if scan == nil {
 		return nil, nil
 	}
-	q := db.New(handle)
+	if afterScanRowRead != nil {
+		afterScanRowRead(scan.ID)
+	}
 	pruned, err := q.GetHistoryBodyPrunedAt(ctx, db.GetHistoryBodyPrunedAtParams{Class: "scan_detail", OwnerID: scan.ID})
 	if err != nil && !db.IsNoRows(err) {
 		return nil, err
 	}
 	scan.DetailPrunedAt = pruned
-	if err := hydrateScanFacts(ctx, handle, scan); err != nil {
+	if err := hydrateScanFacts(ctx, q, scan); err != nil {
 		return nil, err
 	}
 	if pruned != "" {
@@ -371,12 +377,12 @@ func hydrateStoredScan(ctx context.Context, handle db.DBTX, reads *ReadStore, sc
 	if scan.FindingSetID == "" {
 		return scan, nil
 	}
-	if includeFindings && reads != nil {
-		findings, coverage, err := reads.findingSetForScan(ctx, scan.ID)
+	if includeFindings {
+		findings, coverage, err := findingSetForScan(ctx, q, scan.ID)
 		if err != nil {
 			return nil, err
 		}
-		if err := reads.findings.attachFindingHistory(ctx, scan.CanonicalPath, scan.ScannerID, findings); err != nil {
+		if err := attachFindingHistory(ctx, q, scan.CanonicalPath, scan.ScannerID, findings); err != nil {
 			return nil, err
 		}
 		scan.Findings = findings
@@ -400,19 +406,6 @@ func hydrateStoredScan(ctx context.Context, handle db.DBTX, reads *ReadStore, sc
 	scan.FindingsStored = rollup.Count
 	scan.FindingsByLevel = rollup.ByLevel
 	return scan, nil
-}
-
-func (s *ReadStore) hydrateScan(ctx context.Context, scan *api.CodeScan) (*api.CodeScan, error) {
-	return hydrateStoredScan(ctx, s.tx.db, s, scan, true)
-}
-
-func (s *ReadStore) hydrateScans(ctx context.Context, scans []api.CodeScan) ([]api.CodeScan, error) {
-	for index := range scans {
-		if _, err := s.hydrateScan(ctx, &scans[index]); err != nil {
-			return nil, err
-		}
-	}
-	return scans, nil
 }
 
 // EstablishesAuthority reports whether a scan completed with generation coverage.
@@ -624,12 +617,12 @@ func FindingTouchesPaths(finding api.SecurityFinding, paths []string) bool {
 	return false
 }
 
-func (s *ReadStore) findingSetForScan(ctx context.Context, scanID string) ([]api.SecurityFinding, api.ScanCoverageStatus, error) {
-	row, err := s.tx.queries.GetScanFindingSetForScan(ctx, scanID)
+func findingSetForScan(ctx context.Context, q *db.Queries, scanID string) ([]api.SecurityFinding, api.ScanCoverageStatus, error) {
+	row, err := q.GetScanFindingSetForScan(ctx, scanID)
 	if err != nil {
 		return nil, "", fmt.Errorf("scan %s finding set: %w", scanID, err)
 	}
-	findings, err := loadFindingEntries(ctx, s.tx.queries, row.ID)
+	findings, err := loadFindingEntries(ctx, q, row.ID)
 	if err != nil {
 		return nil, "", err
 	}
