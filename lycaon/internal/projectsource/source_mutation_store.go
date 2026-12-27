@@ -34,10 +34,14 @@ func (s *SourceMutationJournal) load(ctx context.Context, id string) (*sourceMut
 		copy := *row
 		return &copy, true, nil
 	}
+	return loadSourceMutation(ctx, s.db, id)
+}
+
+func loadSourceMutation(ctx context.Context, database db.DBTX, id string) (*sourceMutationRow, bool, error) {
 	row := &sourceMutationRow{}
 	var planJSON, response sql.NullString
 	var status, createdAt, updatedAt string
-	err := s.db.QueryRowContext(ctx, `SELECT id, project_id, kind, input_digest, plan_json, status, response_json, error, created_at, updated_at FROM source_mutations WHERE id=?`, id).
+	err := database.QueryRowContext(ctx, `SELECT id, project_id, kind, input_digest, plan_json, status, response_json, error, created_at, updated_at FROM source_mutations WHERE id=?`, id).
 		Scan(&row.ID, &row.ProjectID, &row.Kind, &row.InputDigest, &planJSON, &status, &response, &row.Error, &createdAt, &updatedAt)
 	if db.IsNoRows(err) {
 		return nil, false, nil
