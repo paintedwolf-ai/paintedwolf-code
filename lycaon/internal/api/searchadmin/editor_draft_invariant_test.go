@@ -377,8 +377,6 @@ func TestSearchCodeDraftRespectsHiddenAndDependencyExclusionBoundaries(t *testin
 
 func TestSearchCodeDraftCompletesWhileWriterTransactionIsHeld(t *testing.T) {
 	f := newDraftSearchFixture(t)
-	ownerCtx, cancel := context.WithTimeout(people.WithCaller(t.Context(), f.owner), 5*time.Second)
-	defer cancel()
 
 	proj := f.addProject(t, "proj-reader-pool", "root-rp", map[string]string{
 		"draft_target.txt": "disk_seed_rp\n",
@@ -403,10 +401,22 @@ func TestSearchCodeDraftCompletesWhileWriterTransactionIsHeld(t *testing.T) {
 	_, err = wtx.ExecContext(t.Context(), `INSERT OR REPLACE INTO store_meta(key, value) VALUES ('cf06_writer_lock', 'held')`)
 	testutil.FailErr(t, "acquire writer lock", err)
 
+	// Start the search deadline only after setup and lock acquisition. Because
+	// the writer pool has one connection, a query that touches the writer pool
+	// blocks in database/sql until this context expires rather than hitting
+	// SQLite busy_timeout.
+	searchCtx, cancel := context.WithTimeout(people.WithCaller(t.Context(), f.owner), 5*time.Second)
+	defer cancel()
+
 	// Draft-enabled search MUST use BeginReadTx on the concurrent reader pool
-	// and complete immediately without blocking on the held writer transaction.
-	resp := f.searchCode(t, ownerCtx, "/v1/search", proj.ID, "project:current kind:code writer_held_draft_token", wire.SearchBudgetInteractive)
+	// and complete before the held writer transaction ends.
+	resp := f.searchCode(t, searchCtx, "/v1/search", proj.ID, "project:current kind:code writer_held_draft_token", wire.SearchBudgetInteractive)
 	if len(resp.Hits) != 1 || resp.Hits[0].Path != "draft_target.txt" {
 		t.Fatalf("search while writer tx held = %+v, want 1 hit at draft_target.txt", resp.Hits)
 	}
+
+	// Prove the writer transaction is still open and holding its lock after
+	// the search response arrived.
+	_, err = wtx.ExecContext(t.Context(), `INSERT OR REPLACE INTO store_meta(key, value) VALUES ('cf06_writer_lock', 'still_held')`)
+	testutil.FailErr(t, "writer tx still open after search", err)
 }
