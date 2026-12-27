@@ -73,7 +73,7 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 			files = s.inventory[i : i+1]
 		}
 	}
-	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial}, s.parser, s.transient)
+	subset := NewSourceWithBudget(s.cache, pathView{View: s.view, files: files, partial: partial}, s.parser, s.transient)
 	s.releases = append(s.releases, func() { _ = subset.Close() })
 	result, err := subset.Load(ctx, tables)
 	if err != nil {
@@ -87,4 +87,17 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	}
 	s.paths[path] = subset
 	return result, nil
+}
+
+type pathView struct {
+	View
+	files   []File
+	partial bool
+}
+
+func (v pathView) Files(context.Context) ([]File, error) {
+	if v.partial {
+		return v.files, ErrInventoryPartial
+	}
+	return v.files, nil
 }

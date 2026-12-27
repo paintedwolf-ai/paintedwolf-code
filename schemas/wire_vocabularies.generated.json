@@ -1339,6 +1339,7 @@
         "stale",
         "admission",
         "execution",
+        "uncommitted_transaction",
         "uncertain",
         "unreadable",
         "busy",
@@ -1370,7 +1371,8 @@
           "unknown_name",
           "attach_refused",
           "stale",
-          "admission"
+          "admission",
+          "uncommitted_transaction"
         ],
         "state_unverified": [
           "recovery",
@@ -1386,6 +1388,7 @@
           "attach_refused",
           "admission",
           "execution",
+          "uncommitted_transaction",
           "busy",
           "source_changed",
           "interrupted",

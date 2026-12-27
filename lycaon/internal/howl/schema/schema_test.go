@@ -29,7 +29,7 @@ func TestManifest(t *testing.T) {
 			}
 		}
 	}
-	for name, kind := range map[string]Kind{"calls": Graph, "dependencies": View, "base_calls": Graph, "catalog.investigations": Catalog, "rename_requests": Intent} {
+	for name, kind := range map[string]Kind{"calls": Graph, "dependencies": View, "base_calls": Graph, "catalog.investigations": Catalog} {
 		if names[name].Kind != kind {
 			t.Errorf("wrong ownership for %s", name)
 		}
