@@ -259,6 +259,39 @@ func TestUnreadableWorkspaceKindKeepsChangesUnsavedAndHeld(t *testing.T) {
 	}
 }
 
+func TestReadTaskCarriesRunningPreparationForOwnFolderJobs(t *testing.T) {
+	q := newTestQueue(t, 2, "proj-prep", "sess-prep")
+	id, err := q.EnqueueWithProjectID(t.Context(), "proj-prep", api.WorkerTask{
+		ParentSessionID: "sess-prep",
+		AgentType:       "explorer",
+		Prompt:          "inspect",
+		Brief:           "inspect",
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeRead},
+		WorkerFolders:   api.WorkerFolders{IsolatedWorkspace: true},
+	})
+	testutil.FailErr(t, "enqueue isolated reader", err)
+	task, ok, err := q.reads.ReadTask(t.Context(), id)
+	testutil.FailErr(t, "initial ReadTask", err)
+	if !ok || task == nil || task.WorkspaceKind != api.WorkerWorkspaceKindOwnFolder {
+		t.Fatalf("initial ReadTask = (%+v, %v), want own_folder", task, ok)
+	}
+	prepCtx, stop := q.Branches.withWorkspacePreparation(t.Context(), task)
+	defer stop()
+	workspace.ReportPreparation(prepCtx, workspace.PreparationProgress{Strategy: "copy", Stage: "copying", Files: 3, Bytes: 120})
+
+	live, ok, err := q.reads.ReadTask(t.Context(), id)
+	testutil.FailErr(t, "ReadTask during preparation", err)
+	if !ok || live == nil || live.WorkspacePreparation == nil || live.WorkspacePreparation.Stage != "copying" {
+		t.Fatalf("ReadTask during preparation = %+v, want stage=copying", live)
+	}
+	stop()
+	after, ok, err := q.reads.ReadTask(t.Context(), id)
+	testutil.FailErr(t, "ReadTask after stop", err)
+	if !ok || after == nil || after.WorkspacePreparation != nil {
+		t.Fatalf("ReadTask after stop still had preparation: %+v", after)
+	}
+}
+
 func TestUnreadableRoundScopePreservesWorkspaceAndRejectsEarlierEvidence(t *testing.T) {
 	for _, damage := range []string{`[]`, `{"mode":"typo"}`} {
 		t.Run(damage, func(t *testing.T) { testDamagedRound(t, damage) })

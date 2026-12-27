@@ -234,15 +234,20 @@ func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task 
 		"scope_mode":         task.EffectiveScope().Mode,
 		"sibling_files_live": false,
 	}
-	if task.EffectiveScope().IsWrite() {
+	switch workerrecords.WorkspaceKindOf(&task) {
+	case api.WorkerWorkspaceKindOwnFolder:
 		out["workspace_kind"] = "private_snapshot"
-		if taskIncludesLinkedCheckout(tctx, scope, task) {
+		if task.EffectiveScope().IsWrite() && taskIncludesLinkedCheckout(tctx, scope, task) {
 			out["linked_checkout"] = true
 			out["vcs_access"] = false
 			out["vcs_note"] = "Scope includes a linked worktree or submodule without VCS access in this workspace; route history or branch work to a read-scoped leg or the coordinator."
 		}
-	} else {
+	case api.WorkerWorkspaceKindReviewedState:
+		out["workspace_kind"] = "reviewed_state"
+	case api.WorkerWorkspaceKindProject:
 		out["workspace_kind"] = "primary"
+	case api.WorkerWorkspaceKindUnreadable:
+		out["workspace_kind"] = "unreadable"
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {

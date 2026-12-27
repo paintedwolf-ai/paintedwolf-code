@@ -18,7 +18,7 @@ import { openFilesSurface } from "../../platform/navigation/open-files-surface.t
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
 import { setProjectFilesRevealRequest } from "../../files/tree/project-files-reveal.ts";
 import { WorkerSummarySection } from "./WorkerSummarySection.tsx";
-import { TASK_SCOPE_MODE, WORKER_RESULT_DISPOSITION, WORKER_WORKSPACE_KIND } from "../../api/vocab.generated.ts";
+import { WORKER_RESULT_DISPOSITION, WORKER_WORKSPACE_KIND } from "../../api/vocab.generated.ts";
 
 type ChangedPathEntry = {
   rawPath: string;
@@ -86,12 +86,9 @@ export function WorkerRoundEntryActions(props: Props) {
   // "Uses project files" and reveal the primary root.
   const usesProjectFiles = () => workspaceKind() === WORKER_WORKSPACE_KIND.PROJECT;
 
-  // Only write workers with their own folder have a Files entry to reveal;
-  // isolated read-only jobs, reviewers, and unreadable jobs leave out both
-  // the line and the button.
-  const hasFilesWorkspace = () =>
-    workspaceKind() === WORKER_WORKSPACE_KIND.OWN_FOLDER &&
-    props.worker.scope?.mode === TASK_SCOPE_MODE.WRITE;
+  // Only workers with their own folder reveal a worker workspace in Files;
+  // reviewers and unreadable jobs omit both the line and the button.
+  const hasFilesWorkspace = () => workspaceKind() === WORKER_WORKSPACE_KIND.OWN_FOLDER;
 
   const primaryRoot = () =>
     props.rootRefs?.find((root) => root.is_primary) ?? props.rootRefs?.[0];

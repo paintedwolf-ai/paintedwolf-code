@@ -233,6 +233,9 @@ func startAtomicTask(
 	if err := workerops.StartHeldJob(ctx, deps.Queue, task.ID, nil); err != nil {
 		return task, created, runstate.RefuseToolCall("task", err)
 	}
+	if stored, ok := deps.Queue.Get(task.ID); ok && stored != nil {
+		task = *stored
+	}
 	return task, created, nil
 }
 

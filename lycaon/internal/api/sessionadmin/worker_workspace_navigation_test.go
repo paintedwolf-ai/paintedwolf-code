@@ -20,11 +20,16 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
+	"time"
 )
 
 type stubRestoreSessions struct {
@@ -211,40 +216,92 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 	noCPBranch := filepath.Join(t.TempDir(), "branch-nocp")
 	testutil.FailErr(t, "mkdir nocp branch", os.MkdirAll(noCPBranch, 0o700))
 
+	sqlDB := testdbfixture.Open(t, "nav.db")
+	testdbseed.InsertProject(t, sqlDB, proj.ID)
+	testdbseed.InsertSession(t, sqlDB, "s1", proj.ID)
+	now := timelayout.Format(time.Now().UTC())
+	records := workerrecords.New(sqlDB)
+	coord := workerrecords.Actor{SessionID: "s1", Role: workerrecords.RoleCoordinator, PrincipalID: "s1"}
+	insertReviewRound := func(workerName, jobID string, subject *workerrecords.ReviewSubject) {
+		t.Helper()
+		childID := "child-" + jobID
+		_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+			VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 's1', 'reviewer', ?, ?, ?, 's1', NULL)`, childID, proj.ID, now, now, now)
+		testutil.FailErr(t, "insert child session", err)
+		w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "w-" + jobID}, workerrecords.WorkerSpec{
+			Name: workerName, AgentType: "reviewer", ScopeMode: workerrecords.ScopeRead, Charter: wire.WorkerTaskCharter{Goal: "review"}, ChildSessionID: childID,
+		})
+		testutil.FailErr(t, "create reviewer worker", err)
+		_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES (?, ?, 's1', ?, 'reviewer', 'running', 'p', 'b', ?)`, jobID, proj.ID, childID, now)
+		testutil.FailErr(t, "insert reviewer job", err)
+		_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "r-" + jobID}, w.WorkerID, workerrecords.RoundSpec{
+			JobID: jobID, ExecutionTarget: "local", ReviewSubject: subject,
+		})
+		testutil.FailErr(t, "admit reviewer round", err)
+	}
+	insertReviewRound("rev-ok", "reviewer-ok", &workerrecords.ReviewSubject{
+		ResultID: "res-subject-42", WorkerID: "w-sub", JobID: "subject-with-cp", CheckpointID: "cp-subject-42",
+	})
+	insertReviewRound("rev-missing", "reviewer-missing-subject", &workerrecords.ReviewSubject{
+		ResultID: "res-missing", WorkerID: "w-missing", JobID: "does-not-exist", CheckpointID: "cp-missing",
+	})
+	insertReviewRound("rev-no-cp", "reviewer-no-cp", &workerrecords.ReviewSubject{
+		ResultID: "res-nocp", WorkerID: "w-nocp", JobID: "subject-no-cp", CheckpointID: "",
+	})
+
 	workers := stubNavWorkers{
 		tasks: map[string]*wire.WorkerTask{
 			"other-proj-job": {
 				ID: "other-proj-job", ProjectID: "proj-other",
-				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+				Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+				WorkspaceKind: wire.WorkerWorkspaceKindOwnFolder,
 			},
 			"write-job": {
 				ID: "write-job", ProjectID: proj.ID,
-				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+				Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+				WorkspaceKind: wire.WorkerWorkspaceKindOwnFolder,
+			},
+			"isolated-read-job": {
+				ID: "isolated-read-job", ProjectID: proj.ID,
+				Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+				WorkerFolders: wire.WorkerFolders{IsolatedWorkspace: true},
+				WorkspaceKind: wire.WorkerWorkspaceKindOwnFolder,
+			},
+			"unreadable-job": {
+				ID: "unreadable-job", ProjectID: proj.ID,
+				Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+				WorkspaceKind: wire.WorkerWorkspaceKindUnreadable,
 			},
 			"subject-with-cp": {
 				ID: "subject-with-cp", ProjectID: proj.ID, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: subjectBranch},
-				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+				Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+				WorkspaceKind: wire.WorkerWorkspaceKindOwnFolder,
 			},
 			"subject-no-cp": {
 				ID: "subject-no-cp", ProjectID: proj.ID, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: noCPBranch},
-				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+				Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+				WorkspaceKind: wire.WorkerWorkspaceKindOwnFolder,
 			},
 			"reviewer-ok": {
-				ID: "reviewer-ok", ProjectID: proj.ID, ReviewOf: "subject-with-cp",
-				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+				ID: "reviewer-ok", ProjectID: proj.ID, ReviewOf: "res-subject-42",
+				Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+				WorkspaceKind: wire.WorkerWorkspaceKindReviewedState,
 			},
 			"reviewer-missing-subject": {
-				ID: "reviewer-missing-subject", ProjectID: proj.ID, ReviewOf: "does-not-exist",
-				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+				ID: "reviewer-missing-subject", ProjectID: proj.ID, ReviewOf: "res-missing",
+				Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+				WorkspaceKind: wire.WorkerWorkspaceKindReviewedState,
 			},
 			"reviewer-no-cp": {
-				ID: "reviewer-no-cp", ProjectID: proj.ID, ReviewOf: "subject-no-cp",
-				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+				ID: "reviewer-no-cp", ProjectID: proj.ID, ReviewOf: "res-nocp",
+				Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
+				WorkspaceKind: wire.WorkerWorkspaceKindReviewedState,
 			},
 		},
 	}
 
-	nav := &Navigation{Tasks: workers}
+	nav := &Navigation{Tasks: workers, Records: records}
 	baseRef := []wire.NavigationReference{{ID: "ref-0", ProjectID: proj.ID, Path: "a.go", Status: wire.NavigationPending}}
 
 	t.Run("missing job or wrong project returns unavailable", func(t *testing.T) {
@@ -256,10 +313,12 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 		}
 	})
 
-	t.Run("nil WorkerWorkspaces for write worker returns unavailable", func(t *testing.T) {
-		out := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, "write-job", baseRef)
-		if len(out) != 1 || out[0].Status != wire.NavigationUnavailable || out[0].WorkspaceKey != "" {
-			t.Fatalf("nil WorkerWorkspaces out=%+v, want unavailable", out)
+	t.Run("own_folder and unreadable jobs never fall back to project", func(t *testing.T) {
+		for _, jobID := range []string{"write-job", "isolated-read-job", "unreadable-job"} {
+			out := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, jobID, baseRef)
+			if len(out) != 1 || out[0].Status != wire.NavigationUnavailable || out[0].WorkspaceKey != "" {
+				t.Fatalf("jobID=%s out=%+v, want unavailable", jobID, out)
+			}
 		}
 	})
 

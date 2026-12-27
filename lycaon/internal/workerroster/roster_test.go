@@ -2,6 +2,7 @@ package workerroster_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -538,4 +539,55 @@ func TestRosterWorkspaceStateDistinguishesReadOnlyIsolatedAndUnreadable(t *testi
 			}
 		})
 	}
+}
+
+type failingJobs struct {
+	err error
+}
+
+func (f failingJobs) Get(string) (*api.WorkerTask, bool) { return nil, false }
+func (f failingJobs) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return nil, false, f.err
+}
+
+func TestRosterWorkspaceStateReadFailureAndReleasedIsolatedReader(t *testing.T) {
+	t.Run("failed ReadTask propagates error instead of unreadable state", func(t *testing.T) {
+		f := newFixture(t)
+		workerID := f.worker(t, "writer", "implementer")
+		f.admit(t, workerID, "job-err", api.WorkerStatusRunning)
+		readErr := errors.New("sqlite busy")
+		f.source.Reader.Jobs = failingJobs{err: readErr}
+		if _, err := f.source.Board(t.Context(), "coord"); !errors.Is(err, readErr) {
+			t.Fatalf("Board() err = %v, want %v", err, readErr)
+		}
+	})
+
+	t.Run("settled isolated reader with released folder is not reported as retained", func(t *testing.T) {
+		f := newFixture(t)
+		child := "child-iso-done"
+		_, err := f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+			VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'explorer', ?, ?, ?, 'coord', NULL)`, child, testdbseed.DefaultProjectID, now(), now(), now())
+		testutil.FailErr(t, "insert child", err)
+		w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-iso-done"}, workerrecords.WorkerSpec{
+			Name: "iso-done", AgentType: "explorer", ScopeMode: workerrecords.ScopeRead, Charter: api.WorkerTaskCharter{Goal: "inspect"}, ChildSessionID: child,
+		})
+		testutil.FailErr(t, "create worker", err)
+		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES ('job-iso-done', ?, 'coord', ?, 'explorer', 'complete', 'p', 'b', ?)`, testdbseed.DefaultProjectID, child, now())
+		testutil.FailErr(t, "insert job", err)
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-iso-done"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-iso-done", ExecutionTarget: "local"})
+		testutil.FailErr(t, "admit round", err)
+		f.settle(t, w.WorkerID, "job-iso-done", "", nil)
+		f.jobs["job-iso-done"] = &api.WorkerTask{
+			ID: "job-iso-done", ParentSessionID: "coord", Status: api.WorkerStatusComplete,
+			Scope:         &api.TaskScope{Mode: api.TaskScopeModeRead},
+			WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true, WorkspaceRoot: ""},
+			WorkspaceKind: api.WorkerWorkspaceKindOwnFolder,
+		}
+		board, err := f.source.Board(t.Context(), "coord")
+		testutil.FailErr(t, "board", err)
+		if len(board) != 1 || board[0].WorkspaceState != "" || board[0].WorkspaceLabel != "" {
+			t.Fatalf("released isolated reader = %+v, want empty workspace state/label", board)
+		}
+	})
 }
