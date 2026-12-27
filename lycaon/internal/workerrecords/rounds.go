@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -277,9 +276,7 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (W
 		return WorkerReceipt{}, RoundReceipt{}, err
 	}
 	if review {
-		if _, err := runInTx(ctx, q, now, req.Actor, req.ReviewOp, "account_result", reviewSubject.ResultID, tx, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
-			return accountResultRow(ctx, q, now, req.Actor, req.ReviewOp, reviewSubject.ResultID)
-		}); err != nil && !errors.Is(err, ErrAlreadyAccounted) {
+		if _, err := accountResultInTx(ctx, q, tx, now, req.Actor, req.ReviewOp, reviewSubject.ResultID); err != nil {
 			return WorkerReceipt{}, RoundReceipt{}, err
 		}
 	}
@@ -338,12 +335,14 @@ type RoundStart struct {
 	AgentType       string          `json:"agent_type,omitempty"`
 	ScopeMode       string          `json:"scope_mode,omitempty"`
 	AccountResultID string          `json:"account_result_id,omitempty"`
-	AccountOpID     string          `json:"account_op_id,omitempty"`
 }
 
 // RoundStartReceipt names the round and its starting instruction.
 type RoundStartReceipt struct {
 	RoundReceipt
+	WorkerName        string `json:"worker_name"`
+	AgentType         string `json:"agent_type"`
+	ChildSessionID    string `json:"child_session_id"`
 	InstructionSeq    int64  `json:"instruction_seq"`
 	AccountedResultID string `json:"accounted_result_id,omitempty"`
 }
@@ -395,8 +394,8 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		}
 		now := s.stamp()
 		charterJSON := w.CharterJson
+		agent, mode := w.AgentType, w.ScopeMode
 		if start.Goal != "" || start.AgentType != "" {
-			agent, mode := w.AgentType, w.ScopeMode
 			if start.AgentType != "" {
 				agent, mode = start.AgentType, start.ScopeMode
 			}
@@ -446,20 +445,19 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		}
 		var accountedResultID string
 		if resultID := strings.TrimSpace(start.AccountResultID); resultID != "" {
-			accountOp := Op{ID: strings.TrimSpace(start.AccountOpID)}
-			if accountOp.ID == "" {
-				accountOp = Op{ID: op.ID + ":account"}
-			}
-			if _, err := runInTx(ctx, q, now, actor, accountOp, "account_result", resultID, tx, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
-				return accountResultRow(ctx, q, now, actor, accountOp, resultID)
-			}); err == nil {
-				accountedResultID = resultID
-			} else if !errors.Is(err, ErrAlreadyAccounted) {
+			written, err := accountResultInTx(ctx, q, tx, now, actor, Op{ID: op.ID + ":account"}, resultID)
+			if err != nil {
 				return RoundStartReceipt{}, err
+			}
+			if written {
+				accountedResultID = resultID
 			}
 		}
 		return RoundStartReceipt{
 			RoundReceipt:      RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID},
+			WorkerName:        w.Name,
+			AgentType:         agent,
+			ChildSessionID:    job.ChildSessionID,
 			InstructionSeq:    seq,
 			AccountedResultID: accountedResultID,
 		}, nil

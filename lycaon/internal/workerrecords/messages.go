@@ -56,6 +56,8 @@ type MessageSpec struct {
 // MessageReceipt names a stored message.
 type MessageReceipt struct {
 	MessageID    string `json:"message_id"`
+	AgentType    string `json:"agent_type"`
+	JobID        string `json:"job_id,omitempty"`
 	WorkerID     string `json:"worker_id"`
 	Seq          int64  `json:"seq"`
 	RoundOrdinal int64  `json:"round_ordinal,omitempty"`
@@ -122,7 +124,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		}); err != nil {
 			return MessageReceipt{}, err
 		}
-		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64}, nil
+		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64, AgentType: w.AgentType, JobID: r.JobID}, nil
 	})
 }
 

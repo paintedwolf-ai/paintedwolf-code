@@ -454,8 +454,11 @@ func TestMultiRoundReuseSequencingAndHistory(t *testing.T) {
 	}
 
 	// Idempotent replay of instruct_worker enqueues nothing new.
-	r2Replay, _, err := f.runTool(t, InstructWorkerTool, "w05-r2", r2Args, false)
+	r2Replay, replayEffects, err := f.runTool(t, InstructWorkerTool, "w05-r2", r2Args, false)
 	testutil.FailErr(t, "replay r2", err)
+	if replayEffects.Dispatch == nil || *replayEffects.Dispatch != *eff2.Dispatch {
+		t.Fatalf("replayed dispatch = %+v, first = %+v", replayEffects.Dispatch, eff2.Dispatch)
+	}
 	if r2Replay != r2Out || f.countJobs(t) != 2 {
 		t.Fatalf("r2 replay mismatch: jobs=%d", f.countJobs(t))
 	}
