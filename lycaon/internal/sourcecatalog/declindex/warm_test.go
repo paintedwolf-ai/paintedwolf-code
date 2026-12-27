@@ -178,7 +178,7 @@ func TestWarmRefusedAdmissionEndsAndNextSearchRecovers(t *testing.T) {
 		waitWarmForTest(t, m, "k")
 	}
 
-	// First warm is refused admission: WaitWarm ends promptly, and WarmOnly still says a scan could help.
+	// Refused admission leaves coverage unproven and a scan useful.
 	runWarm()
 	warmQ := Query{
 		ProjectID:  "p",
@@ -243,7 +243,7 @@ func TestWarmInterruptedByConcurrentChangeEndsAndNextSearchRecovers(t *testing.T
 		waitWarmForTest(t, m, "k")
 	}
 
-	// First warm sees an epoch bump mid-scan: WaitWarm ends, coverage is withheld, and ScanCouldHelp stays true.
+	// An epoch change during the scan withholds coverage and leaves a scan useful.
 	runWarm()
 	warmQ := Query{
 		ProjectID:  "p",
