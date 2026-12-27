@@ -149,7 +149,7 @@ func TestUnnamedBaselineBeyondLimitEqualTimestampsAndVisibilityError(t *testing.
 			ts := baseTime.Add(time.Duration(i) * time.Millisecond).UTC().Format(time.RFC3339Nano)
 			scanID := fmt.Sprintf("foreign-scan-%04d", i)
 			passID := fmt.Sprintf("foreign-pass-%04d", i)
-			rootsJSON := fmt.Sprintf(`[{"root_id":"root-p2-shared","incarnation":"p2-v1","project_id":"proj-2","canonical_path":%q}]`, f.pathShared)
+			rootsJSON := fmt.Sprintf(`[{"root_id":"root-p2-shared","incarnation":"p2-v1","project_id":"proj-2","canonical_path":%q,"scanners":["lycaon-sast"]}]`, f.pathShared)
 			_, err = tx.ExecContext(t.Context(), `
 				INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order)
 				VALUES (?, ?, '["lycaon-sast"]', 'manual', ?, ?, ?, ?)
