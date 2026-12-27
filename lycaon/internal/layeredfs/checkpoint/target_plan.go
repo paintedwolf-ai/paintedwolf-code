@@ -216,6 +216,10 @@ func (p *targetPlan) place(change PlannedChange) error {
 	if change.Path, err = p.locate(asked); err != nil {
 		return err
 	}
+	// Setting an existing folder's mode leaves its contents in place.
+	if change.Action != ActionMkdir && change.Action != ActionNoop && p.plane.Meets(filepath.Join(p.locations[change.Path.RootID], change.Path.Rel)) {
+		return fmt.Errorf("%w: %s", layeredfs.ErrInvalidRoot, pathKey(asked))
+	}
 	if change.HardLinkSource != nil {
 		source, err := p.locate(*change.HardLinkSource)
 		if err != nil {
@@ -384,7 +388,7 @@ func (p *targetPlan) locate(path layeredfs.QualifiedPath) (layeredfs.QualifiedPa
 	// Folder links and changes earlier in this plan determine the actual
 	// destination. A final link is itself the entry being replaced.
 	root, ok := p.locations[target.RootID]
-	if !ok || p.plane.Meets(filepath.Join(root, target.Rel)) {
+	if !ok || p.plane.Contains(filepath.Join(root, target.Rel)) {
 		return path, fmt.Errorf("%w: %s", layeredfs.ErrInvalidRoot, pathKey(path))
 	}
 	return target, nil
