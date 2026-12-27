@@ -207,12 +207,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		in.AgentType = ""
 	}
 	if view.State == workerstate.Working {
-		if in.Goal != "" {
-			if _, err := s.Reader.Records.SetCharter(ctx, actor, workerrecords.Op{ID: op.ID + ":brief"}, w.ID, api.WorkerTaskCharter{Goal: in.Goal}); err != nil {
-				return Receipt{}, err
-			}
-		}
-		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{Body: in.Instructions})
+		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{Body: in.Instructions, Goal: in.Goal})
 		if err != nil {
 			return Receipt{}, err
 		}

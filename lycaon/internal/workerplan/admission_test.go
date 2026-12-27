@@ -182,7 +182,25 @@ func (h *closeFirstHandle) BeginTx(ctx context.Context, opts *sql.TxOptions) (*s
 func TestClosingAWorkerSomebodyJustClosedIsDone(t *testing.T) {
 	for name, closes := range map[string]func(t *testing.T, env *planEnv) error{
 		"superseding a settled worker": func(t *testing.T, env *planEnv) error {
-			return env.svc.SupersedeSettledWorkflowWorker(t.Context(), env.coord, workerrecords.Op{ID: "supersede"}, "run-1", "implement", "w1")
+			_, _, err := env.records.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
+				Actor:    env.coord,
+				WorkerOp: workerrecords.Op{ID: "worker-w1-next"},
+				RoundOp:  workerrecords.Op{ID: "round-w1-next"},
+				WorkerSpec: workerrecords.WorkerSpec{
+					Name: "w1-next", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+					ChildSessionID: "child-w1-next", WorkflowRunID: "run-1", WorkflowPhase: "implement", WorkflowWorkID: "w1",
+				},
+				RoundSpec: workerrecords.RoundSpec{JobID: "job-w1-next", ExecutionTarget: "local"},
+				BeforeCreate: func(ctx context.Context, tx *workerrecords.StartWorkerTx) error {
+					return env.svc.SupersedeSettledWorkflowWorkerTx(ctx, tx, env.coord, workerrecords.Op{ID: "supersede"}, "run-1", "implement", "w1")
+				},
+				InsertJob: func(ctx context.Context, tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, session_id, project_id, child_session_id, agent_type, status, task, prompt, created_at, updated_at) VALUES (?, ?, ?, ?, 'implementer', 'held', 'next', 'next', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+						"job-w1-next", env.coord.SessionID, env.projectID, "child-w1-next")
+					return err
+				},
+			})
+			return err
 		},
 		"planning without its work": func(t *testing.T, env *planEnv) error {
 			env.blueprintWith(gatesPlan, `[{"id":"w2","title":"Second","files":["pkg/b.go"]}]`)
@@ -231,7 +249,27 @@ func TestSupersedingClosesOnlyTheSettledWorkerOfThatWork(t *testing.T) {
 	env.startRound(t, busy.ID, "job-busy")
 
 	for _, workID := range []string{"w1", "w2"} {
-		testutil.FailErr(t, "supersede "+workID, env.svc.SupersedeSettledWorkflowWorker(t.Context(), env.coord, workerrecords.Op{ID: "sup-" + workID}, "run-1", "implement", workID))
+		jobID := "job-next-" + workID
+		childID := "child-next-" + workID
+		_, _, err := env.records.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
+			Actor:    env.coord,
+			WorkerOp: workerrecords.Op{ID: "worker-next-" + workID},
+			RoundOp:  workerrecords.Op{ID: "round-next-" + workID},
+			WorkerSpec: workerrecords.WorkerSpec{
+				Name: "next-" + workID, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+				ChildSessionID: childID, WorkflowRunID: "run-1", WorkflowPhase: "implement", WorkflowWorkID: workID,
+			},
+			RoundSpec: workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"},
+			BeforeCreate: func(ctx context.Context, tx *workerrecords.StartWorkerTx) error {
+				return env.svc.SupersedeSettledWorkflowWorkerTx(ctx, tx, env.coord, workerrecords.Op{ID: "sup-" + workID}, "run-1", "implement", workID)
+			},
+			InsertJob: func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, session_id, project_id, child_session_id, agent_type, status, task, prompt, created_at, updated_at) VALUES (?, ?, ?, ?, 'implementer', 'held', 'next', 'next', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+					jobID, env.coord.SessionID, env.projectID, childID)
+				return err
+			},
+		})
+		testutil.FailErr(t, "start replacement for "+workID, err)
 	}
 	for id, wantReason := range map[string]string{done.ID: "superseded", busy.ID: ""} {
 		w, err := env.records.Worker(t.Context(), env.coord, id)
