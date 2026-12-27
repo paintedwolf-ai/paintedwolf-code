@@ -273,22 +273,14 @@ func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 }
 
 // webExportStatement inspects a JS/TS export_statement node from its syntax
-// tree, returning its sole direct declaration node (or 0) and whether the
-// statement is a default export (handling arbitrary whitespace or comments
-// between `export` and `default`).
+// tree, returning its exported declaration or value node (or 0) and whether
+// the statement is a default export (handling arbitrary whitespace between
+// `export` and `default`).
 func (u *unit) webExportStatement(i int) (decl int, isDefault bool) {
 	if i <= 0 || u.nodes[i].Kind != "export_statement" {
 		return 0, false
 	}
-	for c := u.first[i]; c != 0; c = u.next[c] {
-		if u.nodes[c].Kind == "comment" {
-			continue
-		}
-		if decl != 0 {
-			return 0, false
-		}
-		decl = c
-	}
+	decl = u.field(i, "declaration", "value")
 	if decl <= 0 {
 		return 0, false
 	}
