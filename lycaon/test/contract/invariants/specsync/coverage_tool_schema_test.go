@@ -245,6 +245,30 @@ func TestCoverageToolSchemaRejectsDisjunctionEnumRequiredAndRefErrors(t *testing
 		violations := compareCoverageToolSchemas("complete_leg", completeMeta.ArgsSchema, mutWire)
 		assertViolationContains(t, violations, "cyclic wire $ref")
 	})
+
+	t.Run("flattened wire disposition still enforces named CoverageDisposition parity", func(t *testing.T) {
+		mutWire := jsonvalue.CloneMap(wire)
+		mutAssessment := jsonvalue.CloneMap(asMap(mutWire["CoverageAssessment"]))
+		asMap(mutAssessment["properties"])["disposition"] = map[string]any{"type": "string"}
+		mutWire["CoverageAssessment"] = mutAssessment
+
+		mutTool := jsonvalue.CloneMap(completeMeta.ArgsSchema)
+		assessment := schemaChild(schemaChild(schemaChild(mutTool, "coverage_review"), "assessments"), "items")
+		schemaChild(assessment, "disposition")["enum"] = []any{"satisfied", "covered"}
+
+		violations := compareCoverageToolSchemas("complete_leg", mutTool, mutWire)
+		assertViolationContains(t, violations, "does not match CoverageDisposition")
+	})
+
+	t.Run("malformed wire property node rejected", func(t *testing.T) {
+		mutWire := jsonvalue.CloneMap(wire)
+		mutReview := jsonvalue.CloneMap(asMap(mutWire["CoverageReview"]))
+		asMap(mutReview["properties"])["revision"] = "not-a-schema-object"
+		mutWire["CoverageReview"] = mutReview
+
+		violations := compareCoverageToolSchemas("complete_leg", completeMeta.ArgsSchema, mutWire)
+		assertViolationContains(t, violations, "malformed wire property schema")
+	})
 }
 
 func assertViolationContains(t *testing.T, violations []string, want string) {

@@ -28,7 +28,7 @@ func compareCoverageToolSchemas(toolName string, rawArgsSchema map[string]any, w
 	if wireReview == nil {
 		return []string{fmt.Sprintf("%s.coverage_review: OpenAPI CoverageReview schema is missing", toolName)}
 	}
-	return compareSchemaNode(
+	violations := compareSchemaNode(
 		toolName+".coverage_review",
 		review,
 		wireReview,
@@ -36,6 +36,27 @@ func compareCoverageToolSchemas(toolName string, rawArgsSchema map[string]any, w
 		true,
 		0,
 	)
+	// Preserve explicit named CoverageDisposition parity even if wire
+	// CoverageAssessment flattens disposition to a bare string.
+	dispPath := toolName + ".coverage_review.assessments[].disposition"
+	dispSchema := asMap(wireSchemas["CoverageDisposition"])
+	if dispSchema == nil {
+		violations = append(violations, fmt.Sprintf("%s: OpenAPI CoverageDisposition schema is missing", dispPath))
+	} else {
+		wireDisp, wErr := strictStringList(dispPath, "CoverageDisposition enum", dispSchema["enum"])
+		assessment := schemaChild(schemaChild(review, "assessments"), "items")
+		toolDisp, tErr := strictStringList(dispPath, "tool enum", schemaChild(assessment, "disposition")["enum"])
+		if wErr != nil {
+			violations = append(violations, wErr.Error())
+		}
+		if tErr != nil {
+			violations = append(violations, tErr.Error())
+		}
+		if wErr == nil && tErr == nil && !slices.Equal(wireDisp, toolDisp) {
+			violations = append(violations, fmt.Sprintf("%s: tool enum %v does not match CoverageDisposition %v", dispPath, toolDisp, wireDisp))
+		}
+	}
+	return violations
 }
 
 func extractCoverageReviewSchema(toolName string, rawArgsSchema map[string]any) (map[string]any, []string) {
@@ -216,11 +237,16 @@ func compareObjectNode(
 	}
 
 	for _, name := range toolNames {
-		wireProp := asMap(wireProps[name])
-		toolProp := asMap(toolProps[name])
-		if wireProp == nil {
+		rawWireProp, exists := wireProps[name]
+		if !exists {
 			continue
 		}
+		wireProp := asMap(rawWireProp)
+		if wireProp == nil {
+			violations = append(violations, fmt.Sprintf("%s.%s: malformed wire property schema (got %T)", path, name, rawWireProp))
+			continue
+		}
+		toolProp := asMap(toolProps[name])
 		violations = append(violations, compareSchemaNode(path+"."+name, toolProp, wireProp, wireSchemas, exactObject, depth+1)...)
 	}
 	return violations
