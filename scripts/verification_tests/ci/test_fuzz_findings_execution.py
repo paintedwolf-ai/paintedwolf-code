@@ -60,6 +60,29 @@ def _write_artifact(artifact_dir, items):
     (root / findings.MANIFEST_NAME).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
+_ISOLATED_GIT_ENV_STRIP = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_SUPER_PREFIX",
+    "GIT_PREFIX",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_AUTHOR_DATE",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "GIT_COMMITTER_DATE",
+    "EMAIL",
+)
+
+
 class GitFixtureMixin:
     """Creates a bare origin remote with main and orphan fuzz-findings branches, plus a local clone."""
 
@@ -67,6 +90,22 @@ class GitFixtureMixin:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+        # Isolate Git environment before the first git invocation and for the full
+        # fixture lifetime (including production calls), restoring on cleanup.
+        fake_home = self.root / "home"
+        fake_xdg = self.root / "xdg"
+        fake_home.mkdir()
+        fake_xdg.mkdir()
+        clean_env = {k: v for k, v in os.environ.items() if k not in _ISOLATED_GIT_ENV_STRIP}
+        clean_env["HOME"] = str(fake_home)
+        clean_env["XDG_CONFIG_HOME"] = str(fake_xdg)
+        clean_env["GIT_CONFIG_NOSYSTEM"] = "1"
+        clean_env["GIT_CONFIG_GLOBAL"] = os.devnull
+        env_patch = patch.dict(os.environ, clean_env, clear=True)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
         self.remote = self.root / "origin.git"
         self.remote.mkdir()
         _git(self.remote, "init", "--bare", "-b", "main")
@@ -341,6 +380,7 @@ class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
         with self.assertRaises(findings.FindingsError):
             findings.file_findings(self.repo, art_fail, main_ref="origin/main", plan=PLAN, stream=io.StringIO())
         assert_caller_identity()
+        self.assertEqual(findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH), tip)
 
 
 class FindingsGateAndClearTests(GitFixtureMixin, unittest.TestCase):
