@@ -18,6 +18,7 @@ import {
   setComposerDraft,
 } from "./composer-drafts.ts";
 import {
+  acknowledgedComposerRevision,
   applySharedComposerMutation,
   acquireSharedComposerDocumentLease,
   clearSharedComposerDocument,
@@ -42,6 +43,7 @@ const DRAFT_PUBLISH_DEBOUNCE_MS = 120;
 const draftPublishTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingDrafts = new Map<string, string>();
 const pendingDraftTokens = new Map<string, number>();
+const localDraftChangeSeq = new Map<string, number>();
 let nextDraftWriteToken = 1;
 const draftPublishes = new Map<string, Promise<SharedComposerDocument | undefined>>();
 const editorClaims = new Map<string, Promise<SharedComposerDocument>>();
@@ -269,6 +271,7 @@ export function updateComposerDocumentDraft(
   const token = nextDraftWriteToken++;
   pendingDrafts.set(documentKey, draft);
   pendingDraftTokens.set(documentKey, token);
+  localDraftChangeSeq.set(documentKey, (localDraftChangeSeq.get(documentKey) ?? 0) + 1);
   clearTimeout(draftPublishTimers.get(documentKey));
   draftPublishTimers.set(
     documentKey,
@@ -356,9 +359,10 @@ export function captureSubmittedComposerOrigin(
   const priorPublish = draftPublishes.get(documentKey);
 
   const noteOwnRevision = (doc: SharedComposerDocument | undefined) => {
-    if (!doc) return;
-    if (origin.revision === undefined || doc.revision > origin.revision) {
-      origin.revision = doc.revision;
+    const ackRevision = acknowledgedComposerRevision(doc);
+    if (ackRevision === undefined) return;
+    if (origin.revision === undefined || ackRevision > origin.revision) {
+      origin.revision = ackRevision;
     }
   };
 
@@ -422,6 +426,7 @@ export async function replaceComposerDocumentDraft(
   const documentKey = key(destination);
   pendingDrafts.set(documentKey, draft);
   pendingDraftTokens.set(documentKey, nextDraftWriteToken++);
+  localDraftChangeSeq.set(documentKey, (localDraftChangeSeq.get(documentKey) ?? 0) + 1);
   setComposerDraft(destination.sessionId, draft);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     await acquireComposerDocumentLease(destination);
@@ -546,6 +551,7 @@ export async function consumeComposerDocument(
     }
     try {
       const documentKey = key(destination);
+      const preClearDraftChangeSeq = localDraftChangeSeq.get(documentKey) ?? 0;
       const preClearDraftToken = pendingDraftTokens.get(documentKey);
       const preClearDraft = composerDraftForSession(destination.sessionId);
       const cleared = await clearSharedComposerDocument(
@@ -553,8 +559,16 @@ export async function consumeComposerDocument(
         true,
         expectedRevision,
       );
+      const clearAckRevision = acknowledgedComposerRevision(cleared);
+      const latestShared = sharedComposerDocument(destination);
+      const newerSharedArrived =
+        latestShared !== undefined &&
+        clearAckRevision !== undefined &&
+        latestShared.revision > clearAckRevision;
       const currentDraft = composerDraftForSession(destination.sessionId);
       const localDraftUnchanged =
+        !newerSharedArrived &&
+        (localDraftChangeSeq.get(documentKey) ?? 0) === preClearDraftChangeSeq &&
         pendingDraftTokens.get(documentKey) === preClearDraftToken &&
         !pendingDrafts.has(documentKey) &&
         (currentDraft === preClearDraft || currentDraft === cleared.draft);
@@ -566,6 +580,7 @@ export async function consumeComposerDocument(
         (attachment) => !submittedSet.has(attachment.id),
       );
       const localAttachmentsUnchanged =
+        !newerSharedArrived &&
         freshLocalAttachments.length === 0 &&
         currentPendingAttachments.length === expected.attachmentIds.length;
 
@@ -579,22 +594,25 @@ export async function consumeComposerDocument(
         return true;
       }
 
-      // Preserve any fresh local edit or attachment entered while the clear response was returning.
-      if (localDraftUnchanged) {
-        cancelPendingDraft(destination);
-        clearComposerDraft(destination.sessionId);
-        replaceComposerDraftFromShared(destination.sessionId, cleared.draft);
-      }
-      if (localAttachmentsUnchanged) {
-        clearPendingAttachments(destination.sessionId);
-      } else {
-        replacePendingAttachmentsForSession(
-          destination.sessionId,
-          freshLocalAttachments,
-        );
-      }
-      if (localDraftUnchanged) {
-        await flushComposerDraftsToDisk();
+      // Preserve any fresh local edit, attachment, or newer shared revision
+      // that landed while the clear response was returning.
+      if (!newerSharedArrived) {
+        if (localDraftUnchanged) {
+          cancelPendingDraft(destination);
+          clearComposerDraft(destination.sessionId);
+          replaceComposerDraftFromShared(destination.sessionId, cleared.draft);
+        }
+        if (localAttachmentsUnchanged) {
+          clearPendingAttachments(destination.sessionId);
+        } else {
+          replacePendingAttachmentsForSession(
+            destination.sessionId,
+            freshLocalAttachments,
+          );
+        }
+        if (localDraftUnchanged) {
+          await flushComposerDraftsToDisk();
+        }
       }
       await flushAppState();
       return localDraftUnchanged;
@@ -622,6 +640,7 @@ export function resetComposerDocumentStoreForTests(): void {
   draftPublishTimers.clear();
   pendingDrafts.clear();
   pendingDraftTokens.clear();
+  localDraftChangeSeq.clear();
   draftPublishes.clear();
   attachmentWrites.clear();
   attachmentWriteDocs.clear();

@@ -43,10 +43,31 @@ const [documents, setDocuments] = createSignal<
 >({});
 const listeners = new Set<(document: SharedComposerDocument) => void>();
 const localPreviewUrls = new Map<string, string>();
+const acknowledgedRevisions = new WeakMap<SharedComposerDocument, number>();
 let listening = false;
 let stopHostListening: (() => void) | undefined;
 let hostListenGeneration = 0;
 let nextLocalRevision = 1;
+
+function withAcknowledgedRevision(
+  selected: SharedComposerDocument,
+  ackRevision: number,
+): SharedComposerDocument {
+  if (selected.revision === ackRevision) {
+    acknowledgedRevisions.set(selected, ackRevision);
+    return selected;
+  }
+  const copy = { ...selected };
+  acknowledgedRevisions.set(copy, ackRevision);
+  return copy;
+}
+
+export function acknowledgedComposerRevision(
+  document: SharedComposerDocument | undefined,
+): number | undefined {
+  if (!document) return undefined;
+  return acknowledgedRevisions.get(document) ?? document.revision;
+}
 
 function bumpLocalRevision(current?: number): number {
   nextLocalRevision = Math.max(nextLocalRevision, current ?? 0) + 1;
@@ -169,17 +190,17 @@ export async function acquireSharedComposerDocumentLease(
   seed: ComposerDocumentSeed,
 ): Promise<SharedComposerDocument> {
   if (!isTauriRuntime()) {
-    return note({
+    const ack = {
       ...localDocument(seed),
       leaseClientId: windowViewId(),
-    });
+    };
+    return withAcknowledgedRevision(note(ack), ack.revision);
   }
-  return note(
-    await invoke<SharedComposerDocument>(
-      "acquire_shared_composer_document_lease",
-      { seed: serializableSeed(seed), viewId: windowViewId() },
-    ),
+  const ack = await invoke<SharedComposerDocument>(
+    "acquire_shared_composer_document_lease",
+    { seed: serializableSeed(seed), viewId: windowViewId() },
   );
+  return withAcknowledgedRevision(note(ack), ack.revision);
 }
 
 export async function publishSharedComposerDraft(
@@ -191,20 +212,20 @@ export async function publishSharedComposerDraft(
     throw new Error("Shared composer document was not resolved.");
   }
   if (!isTauriRuntime()) {
-    return note({ ...current, draft, revision: bumpLocalRevision(current.revision) });
+    const ack = { ...current, draft, revision: bumpLocalRevision(current.revision) };
+    return withAcknowledgedRevision(note(ack), ack.revision);
   }
   try {
-    return note(
-      await invoke<SharedComposerDocument>(
-        "update_shared_composer_document_draft",
-        {
-          ...destination,
-          viewId: windowViewId(),
-          revision: current.revision,
-          draft,
-        },
-      ),
+    const ack = await invoke<SharedComposerDocument>(
+      "update_shared_composer_document_draft",
+      {
+        ...destination,
+        viewId: windowViewId(),
+        revision: current.revision,
+        draft,
+      },
     );
+    return withAcknowledgedRevision(note(ack), ack.revision);
   } catch (error) {
     await resolveSharedComposerDocument({
       ...destination,
@@ -228,13 +249,14 @@ export async function applySharedComposerMutation(
         merged.push(attachment);
       }
     }
-    return note({
+    const ack = {
       ...current,
       attachments: merged,
       draft:
         current.draft.trim() || !draftPrefill ? current.draft : draftPrefill,
       revision: bumpLocalRevision(current.revision),
-    });
+    };
+    return withAcknowledgedRevision(note(ack), ack.revision);
   }
   for (const attachment of attachments) {
     const previewUrl = previewUrlOf(attachment);
@@ -244,16 +266,15 @@ export async function applySharedComposerMutation(
   }
   const serializableAttachments = attachments.map(serializableAttachment);
   try {
-    return note(
-      await invoke<SharedComposerDocument>(
-        "apply_shared_composer_document_mutation",
-        {
-          seed: serializableSeed(seed),
-          attachments: serializableAttachments,
-          draftPrefill,
-        },
-      ),
+    const ack = await invoke<SharedComposerDocument>(
+      "apply_shared_composer_document_mutation",
+      {
+        seed: serializableSeed(seed),
+        attachments: serializableAttachments,
+        draftPrefill,
+      },
     );
+    return withAcknowledgedRevision(note(ack), ack.revision);
   } catch (error) {
     for (const attachment of attachments) {
       localPreviewUrls.delete(previewKey(seed, attachment.id));
@@ -273,24 +294,27 @@ export async function protectSharedComposerSelection(
     throw new Error("Protected composer updates require a secret attachment.");
   }
   if (!isTauriRuntime()) {
-    return note({
+    const ack = {
       ...current,
       draft,
       attachments: current.attachments.some((item) => item.id === attachment.id)
         ? current.attachments
         : [...current.attachments, attachment],
       revision: bumpLocalRevision(current.revision),
-    });
+    };
+    return withAcknowledgedRevision(note(ack), ack.revision);
   }
-  return note(
-    await invoke<SharedComposerDocument>("protect_shared_composer_selection", {
+  const ack = await invoke<SharedComposerDocument>(
+    "protect_shared_composer_selection",
+    {
       ...destination,
       viewId: windowViewId(),
       revision: current.revision,
       draft,
       attachment: serializableAttachment(attachment),
-    }),
+    },
   );
+  return withAcknowledgedRevision(note(ack), ack.revision);
 }
 
 export async function removeSharedComposerAttachment(
@@ -303,20 +327,20 @@ export async function removeSharedComposerAttachment(
     throw new Error("Shared composer document was not resolved.");
   }
   if (!isTauriRuntime()) {
-    return note({
+    const ack = {
       ...current,
       attachments: current.attachments.filter(
         (attachment) => attachment.id !== attachmentId,
       ),
       revision: bumpLocalRevision(current.revision),
-    });
+    };
+    return withAcknowledgedRevision(note(ack), ack.revision);
   }
-  return note(
-    await invoke<SharedComposerDocument>(
-      "remove_shared_composer_document_attachment",
-      { ...destination, attachmentId },
-    ),
+  const ack = await invoke<SharedComposerDocument>(
+    "remove_shared_composer_document_attachment",
+    { ...destination, attachmentId },
   );
+  return withAcknowledgedRevision(note(ack), ack.revision);
 }
 
 export async function clearSharedComposerDocument(
@@ -332,12 +356,13 @@ export async function clearSharedComposerDocument(
     if (expectedRevision !== undefined && current.revision !== expectedRevision) {
       throw new SharedComposerClearConflictError();
     }
-    return note({
+    const ack = {
       ...current,
       attachments: [],
       draft: clearDraft ? "" : current.draft,
       revision: bumpLocalRevision(current.revision),
-    });
+    };
+    return withAcknowledgedRevision(note(ack), ack.revision);
   }
   const outcome = await invoke<{
     cleared: boolean;
@@ -350,7 +375,7 @@ export async function clearSharedComposerDocument(
   if (!outcome.cleared) {
     throw new SharedComposerClearConflictError();
   }
-  return note(outcome.document);
+  return withAcknowledgedRevision(note(outcome.document), outcome.document.revision);
 }
 
 export function subscribeSharedComposerDocuments(
