@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/catalogtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -236,16 +238,25 @@ func TestApplySearchReplacementBusyPathRoutesToSourceErrorAndRecovers(t *testing
 }
 
 func TestApplySearchReplacementZeroBasedIndicesAcrossDistinctRoots(t *testing.T) {
-	f := newSearchFixture(t)
+	sf := newSearchFixture(t)
 	firstBody := "package shared\n\nconst a = \"old\"\nconst b = \"old\"\nconst c = \"old\"\n"
 	secondBody := "package shared\n\nconst other = \"old\"\n"
-	p := f.addProject(t, "MultiRoot", "root-one", map[string]string{
-		"shared.go": firstBody,
+	firstDir, secondDir := t.TempDir(), t.TempDir()
+	testutil.FailErr(t, "write root-one shared.go", os.WriteFile(filepath.Join(firstDir, "shared.go"), []byte(firstBody), 0o600))
+	testutil.FailErr(t, "write root-two shared.go", os.WriteFile(filepath.Join(secondDir, "shared.go"), []byte(secondBody), 0o600))
+	p, err := sf.projects.Create(t.Context(), project.CreateParams{
+		Name: "MultiRoot",
+		Roots: []project.AttachRootParams{
+			{Path: firstDir, Label: "root-one"},
+			{Path: secondDir, Label: "root-two"},
+		},
 	})
-	secondDir := t.TempDir()
-	testutil.FailErr(t, "write second root shared.go", os.WriteFile(filepath.Join(secondDir, "shared.go"), []byte(secondBody), 0o644))
-	secondRoot, err := f.registry.AddRoot(t.Context(), p.ID, secondDir)
-	testutil.FailErr(t, "add second root", err)
+	testutil.FailErr(t, "create multi-root project", err)
+	for _, r := range p.Roots {
+		testutil.FailErr(t, "settle root "+r.Label,
+			catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: r.ID, Path: r.Path}))
+	}
+	f := replaceFixture{searchFixture: sf, origin: p}
 
 	preview := f.preview(t, wire.SearchReplacePreviewRequest{
 		Query: "old", Replacement: "updated", OriginProjectID: p.ID,
@@ -257,7 +268,7 @@ func TestApplySearchReplacementZeroBasedIndicesAcrossDistinctRoots(t *testing.T)
 		}
 	}
 	firstFile, ok1 := byRoot[p.Roots[0].ID]
-	secondFile, ok2 := byRoot[secondRoot.ID]
+	secondFile, ok2 := byRoot[p.Roots[1].ID]
 	if !ok1 || !ok2 || len(firstFile.Hunks) != 3 || len(secondFile.Hunks) != 1 {
 		t.Fatalf("multi-root preview = %+v", preview.Files)
 	}
