@@ -230,12 +230,20 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(self.lines("lycaon-den/src/api/mocks/fixture.test.ts", TYPESCRIPT), flagged_lines(TYPESCRIPT))
         self.assertEqual(self.findings("lycaon-den/e2e/types.d.ts", TYPESCRIPT), [])
         # Den ESLint-covered test paths delegate sleeps/deadlines while retaining race/ordering checks.
-        retained = sorted(
-            number
-            for number, line in enumerate(TYPESCRIPT.splitlines(), 1)
-            if "// flagged: clock assertion" in line or "// flagged: race" in line
-        )
-        self.assertEqual(retained, [7, 8, 29])
+        clock_assertions = [
+            n for n, line in enumerate(TYPESCRIPT.splitlines(), 1) if "// flagged: clock assertion" in line
+        ]
+        races = [n for n, line in enumerate(TYPESCRIPT.splitlines(), 1) if "// flagged: race" in line]
+        delegated = [
+            n
+            for n, line in enumerate(TYPESCRIPT.splitlines(), 1)
+            if "// flagged: fixed sleep" in line or "// flagged: deadline" in line
+        ]
+        self.assertGreater(len(clock_assertions), 0)
+        self.assertGreater(len(races), 0)
+        self.assertGreater(len(delegated), 0)
+        retained = sorted(clock_assertions + races)
+        self.assertEqual(sorted(retained + delegated), flagged_lines(TYPESCRIPT))
         for covered in (
             "lycaon-den/shared/__tests__/clock.ts",
             "lycaon-den/shared/clock.spec.integration.ts",
