@@ -1,6 +1,7 @@
 import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { LycaonApiError } from "../../../api/client.ts";
 import { ScannersSettingsPanel } from "./ScannersSettingsPanel.tsx";
 import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../../settings/security/project-settings-overlay-copy.ts";
 import { SCANNERS_SETTINGS_COPY } from "../../../settings/extensions/scanners-settings-copy.ts";
@@ -620,7 +621,7 @@ describe("ScannersSettingsPanel", () => {
       createScanner: vi.fn().mockResolvedValue({}),
       replaceScannerSlot: vi
         .fn()
-        .mockRejectedValueOnce(new Error("slot update failed"))
+        .mockRejectedValueOnce(new LycaonApiError("slot update failed", 500, "slot_failed"))
         .mockResolvedValueOnce({}),
     });
     const deviceView = render(() => <ScannersSettingsPanel client={deviceClient as never} />);
@@ -656,7 +657,7 @@ describe("ScannersSettingsPanel", () => {
       createScanner: vi.fn().mockResolvedValue({}),
       updateProjectScanner: vi
         .fn()
-        .mockRejectedValueOnce(new Error("project slot failed"))
+        .mockRejectedValueOnce(new LycaonApiError("project slot failed", 500, "slot_failed"))
         .mockResolvedValueOnce({}),
     });
     const projView = render(() => (
@@ -728,6 +729,7 @@ describe("ScannersSettingsPanel", () => {
     expect(client.updateProjectScanner).not.toHaveBeenCalled();
 
     // Start custom creation on proj-B, then switch B -> A -> B with a fresh draft open on proj-B.
+    await waitFor(() => expect(view.getByTestId("scanners-change-sast")).toBeTruthy());
     fireEvent.click(view.getByTestId("scanners-change-sast"));
     await waitFor(() => expect(screen.getByTestId("scanners-add-custom")).toBeTruthy());
     fireEvent.click(screen.getByTestId("scanners-add-custom"));
