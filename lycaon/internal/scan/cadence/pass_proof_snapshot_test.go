@@ -447,8 +447,20 @@ func TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation(t
 
 	storedProofs, err := sqlStore.FullPasses.ListPassRootProofs(ctx, passID)
 	testutil.FailErr(t, "list stored proofs", err)
-	if len(storedProofs) != 1 || storedProofs[0].InventoryRevision != revWithV1 || storedProofs[0].ProofDigest == "" {
-		t.Fatalf("stored proofs = %+v, want 1 proof with inventory_revision=%s", storedProofs, revWithV1)
+	if len(storedProofs) == 0 {
+		t.Fatalf("stored proofs empty, want proofs with inventory_revision=%s", revWithV1)
+	}
+	sawWorkflowAudience := false
+	for _, p := range storedProofs {
+		if p.InventoryRevision != revWithV1 || p.ProofDigest == "" {
+			t.Fatalf("stored proof = %+v, want inventory_revision=%s and non-empty proof_digest", p, revWithV1)
+		}
+		if p.Audience == sessionID+":workflow" {
+			sawWorkflowAudience = true
+		}
+	}
+	if !sawWorkflowAudience {
+		t.Fatalf("stored proofs %+v missing workflow audience %s:workflow", storedProofs, sessionID)
 	}
 
 	// Verify directly from stored proofs without reconciliation.
