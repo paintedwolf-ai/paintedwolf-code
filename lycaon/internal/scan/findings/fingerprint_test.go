@@ -30,15 +30,15 @@ func TestPrimaryFingerprintStable(t *testing.T) {
 		t.Fatalf("primary = %q, want documented compatibility vector %q", base.Fingerprints.Primary, wantSAST)
 	}
 
-	// Independent advisory compatibility vector: sha256("osv|dependency|OSV-2026-0001|go.mod|12|GHSA-1234-5678-9012")[:16].
-	const wantAdvisory = "5f7697b2b340815e"
+	// Independent advisory compatibility vector: sha256("osv|sca|OSV-2026-0001|go.mod|12|GHSA-1234-5678-9012")[:16].
+	const wantAdvisory = "7f60344f05e75d26"
 	adv := scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
 		DriverID: "osv",
 		RuleID:   "OSV-2026-0001",
 		Level:    api.FindingLevelHigh,
 		Message:  "advisory",
-		Kind:     api.FindingKindDependency,
-		Advisory: &api.AdvisoryEvidence{OSVID: "GHSA-1234-5678-9012"},
+		Kind:     api.FindingKindSCA,
+		Advisory: &api.AdvisoryRef{OSVID: "GHSA-1234-5678-9012"},
 		Locations: []api.SecurityFindingLocation{{
 			URI:       "go.mod",
 			StartLine: 12,
@@ -55,7 +55,7 @@ func TestPrimaryFingerprintStable(t *testing.T) {
 		"rule_id":    func(o *scanfindings.FindingBuildOpts) { o.RuleID = "opengrep:other" },
 		"uri":        func(o *scanfindings.FindingBuildOpts) { o.Locations[0].URI = "src/b.go" },
 		"start_line": func(o *scanfindings.FindingBuildOpts) { o.Locations[0].StartLine = 11 },
-		"osv_id":     func(o *scanfindings.FindingBuildOpts) { o.Advisory = &api.AdvisoryEvidence{OSVID: "GHSA-9999-0000-1111"} },
+		"osv_id":     func(o *scanfindings.FindingBuildOpts) { o.Advisory = &api.AdvisoryRef{OSVID: "GHSA-9999-0000-1111"} },
 	}
 	for dim, mutate := range contributingMutations {
 		opts := baseOpts()

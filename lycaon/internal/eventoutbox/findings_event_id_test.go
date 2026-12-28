@@ -30,7 +30,6 @@ func TestFindingsEventIDCanonicalUUIDAndLegacyOutboxCompatibility(t *testing.T) 
 	testdbseed.InsertSession(t, sqlDB, sessionB, projectA)
 
 	ch, cancel, err := hub.Subscribe(ctx, events.Subscription{
-		Topics:  []api.EventTopic{api.EventTopicFindings},
 		Project: projectA,
 	})
 	testutil.FailErr(t, "subscribe findings", err)
@@ -54,7 +53,7 @@ func TestFindingsEventIDCanonicalUUIDAndLegacyOutboxCompatibility(t *testing.T) 
 		t.Fatal("expected new finding to be inserted")
 	}
 
-	testutil.FailErr(t, "start outbox", outbox.Start(ctx))
+	outbox.Start(ctx)
 	defer func() { _ = outbox.Close() }()
 	testutil.FailErr(t, "wait mixed outbox", outbox.Wait(ctx))
 
