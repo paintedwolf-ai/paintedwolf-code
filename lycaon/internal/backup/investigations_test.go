@@ -17,7 +17,7 @@ import (
 
 const (
 	investigationKey = "saved"
-	ledgerFile         = "bindings.sqlite"
+	ledgerFile       = "bindings.sqlite"
 )
 
 func openInvestigation(t *testing.T, path string) *sql.DB {

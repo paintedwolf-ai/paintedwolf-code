@@ -25,7 +25,7 @@ type queryLedger struct {
 }
 type querySource struct {
 	ledger *queryLedger
-	root  string
+	root   string
 }
 
 func (h *queryLedger) Open(ctx context.Context, path string, ro bool) (*Lease, error) {

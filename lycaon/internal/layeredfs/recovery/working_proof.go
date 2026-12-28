@@ -13,14 +13,14 @@ import (
 
 // Only the disconnected view can prove that no later mutation is being discarded.
 type WorkingProof struct {
-	dir        os.FileInfo
-	checkpoint string
-	worker     string
-	view       string
-	backing    string
+	dir         os.FileInfo
+	checkpoint  string
+	worker      string
+	view        string
+	backing     string
 	coordinator *Coordinator
-	removing   bool
-	parents    []string
+	removing    bool
+	parents     []string
 }
 
 func (p *WorkingProof) HasPublication() bool {

@@ -37,9 +37,9 @@ type Round struct {
 	CheckpointID string `json:"checkpoint_id,omitempty"`
 	changed      sql.NullBool
 	// FileResult includes earlier work waiting for a decision even when its history is unknown.
-	FileResult         bool `json:"-"`
+	FileResult          bool `json:"-"`
 	legacyFolderHolders sql.NullInt64
-	startCheckpointID  sql.NullString
+	startCheckpointID   sql.NullString
 	// ResultID is the round's immutable result once its job settled.
 	ResultID string `json:"result_id,omitempty"`
 	// Brief is the worker's standing brief when the round was admitted, after

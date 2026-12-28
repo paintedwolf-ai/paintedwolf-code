@@ -21,9 +21,9 @@ type externalName struct{ module, name string }
 type invocation struct {
 	point
 	enclosing, target int
-	external      pythonExternal
-	returned      any
-	use           string
+	external          pythonExternal
+	returned          any
+	use               string
 }
 type moduleSummary struct {
 	modified   []string
