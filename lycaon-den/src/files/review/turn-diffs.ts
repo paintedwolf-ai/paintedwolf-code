@@ -16,7 +16,7 @@ const MAX_WALK_PAGES = 20;
 
 export type TurnDiffs = {
   files: readonly SourceWalkFile[];
-  /** The turn changed more files than the page lists. */
+  /** Whether the turn walk was cut short by the file cap or page cap. */
   truncated: boolean;
 };
 
@@ -54,7 +54,12 @@ async function fetchTurnDiffs(
     }
     cursor = next;
   }
-  return { files: mergeSourceWalkFiles(files).slice(0, DIFFS_FILE_CAP), truncated };
+  const merged = mergeSourceWalkFiles(files);
+  const exceedsCap = merged.length > DIFFS_FILE_CAP;
+  return {
+    files: exceedsCap ? merged.slice(0, DIFFS_FILE_CAP) : merged,
+    truncated: truncated || exceedsCap,
+  };
 }
 
 const MAX_PAGES = 8;

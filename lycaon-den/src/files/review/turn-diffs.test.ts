@@ -90,7 +90,7 @@ describe("the turn's changed files", () => {
     expect(list).toHaveBeenCalledTimes(3);
   });
 
-  it("bounds endless distinct cursors yielding no new files and marks truncated", async () => {
+  it("bounds endless distinct cursors yielding one unique file at MAX_WALK_PAGES and marks truncated", async () => {
     let n = 0;
     const list = vi.fn(async () => {
       if (n >= 200) throw new Error("unbounded distinct cursors");
@@ -99,7 +99,41 @@ describe("the turn's changed files", () => {
     const client = stubClient({ listProjectSourceWalk: list });
     const diffs = await loadTurnDiffs(client, "p1", TARGET, true);
     expect(diffs.truncated).toBe(true);
+    expect(diffs.files.map((f) => f.file_id)).toEqual(["file-a.go"]);
     expect(diffs.files.map((f) => f.path)).toEqual(["a.go"]);
-    expect(list.mock.calls.length).toBeLessThanOrEqual(50);
+    expect(list).toHaveBeenCalledTimes(20);
+  });
+
+  it("marks truncated when a terminal page pushes total unique files past the 500-file cap", async () => {
+    const first499 = Array.from({ length: 499 }, (_, i) => fileFixture(`f${String(i).padStart(3, "0")}.go`, [1000 - i]));
+    const lastTwo = [fileFixture("f499.go", [501]), fileFixture("f500.go", [500])];
+    const pages = [page(first499, "page-2"), page(lastTwo)];
+    let at = 0;
+    const list = vi.fn(async () => pages[at++]!);
+    const client = stubClient({ listProjectSourceWalk: list });
+
+    const diffs = await loadTurnDiffs(client, "p1", TARGET, true);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(diffs.truncated).toBe(true);
+    expect(diffs.files).toHaveLength(500);
+    expect(diffs.files[0]!.file_id).toBe("file-f000.go");
+    expect(diffs.files[499]!.file_id).toBe("file-f499.go");
+    expect(diffs.files.some((f) => f.file_id === "file-f500.go")).toBe(false);
+  });
+
+  it("reports complete inventory when exactly 500 unique files finish without a next cursor", async () => {
+    const first499 = Array.from({ length: 499 }, (_, i) => fileFixture(`f${String(i).padStart(3, "0")}.go`, [1000 - i]));
+    const finalOne = [fileFixture("f499.go", [501])];
+    const pages = [page(first499, "page-2"), page(finalOne)];
+    let at = 0;
+    const list = vi.fn(async () => pages[at++]!);
+    const client = stubClient({ listProjectSourceWalk: list });
+
+    const diffs = await loadTurnDiffs(client, "p1", TARGET, true);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(diffs.truncated).toBe(false);
+    expect(diffs.files).toHaveLength(500);
+    expect(diffs.files[0]!.file_id).toBe("file-f000.go");
+    expect(diffs.files[499]!.file_id).toBe("file-f499.go");
   });
 });
