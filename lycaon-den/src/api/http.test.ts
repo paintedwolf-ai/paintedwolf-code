@@ -313,6 +313,50 @@ describe("lycaonDownload", () => {
   });
 });
 
+describe("lycaonJson shared reads", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("shares ordinary concurrent GETs, bypasses on signal or bypassSharedRead, and evicts superseded flights", async () => {
+    let resolveFirst!: (response: Response) => void;
+    let calls = 0;
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1;
+      expect("bypassSharedRead" in (init ?? {})).toBe(false);
+      if (calls === 1) {
+        return new Promise<Response>((resolve) => { resolveFirst = resolve; });
+      }
+      return Promise.resolve(new Response(JSON.stringify({ v: calls }), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "tok" };
+
+    // Ordinary same-generation GETs share one fetch.
+    const a = lycaonJson<{ v: number }>(connection, "/v1/settings/limits");
+    const b = lycaonJson<{ v: number }>(connection, "/v1/settings/limits");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // AbortSignal bypasses sharedReads.
+    const signaled = await lycaonJson<{ v: number }>(connection, "/v1/settings/limits", {
+      signal: new AbortController().signal,
+    });
+    expect(signaled.v).toBe(2);
+
+    // bypassSharedRead bypasses AND evicts the superseded flight so subsequent callers do not join it.
+    const fresh = await lycaonJson<{ v: number }>(connection, "/v1/settings/limits", {
+      bypassSharedRead: true,
+    });
+    expect(fresh.v).toBe(3);
+
+    const postEviction = await lycaonJson<{ v: number }>(connection, "/v1/settings/limits");
+    expect(postEviction.v).toBe(4);
+
+    resolveFirst(new Response(JSON.stringify({ v: 1 }), { status: 200 }));
+    expect(await Promise.all([a, b])).toEqual([{ v: 1 }, { v: 1 }]);
+  });
+});
+
 describe("createLycaonClient", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

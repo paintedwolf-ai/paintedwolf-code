@@ -1,5 +1,5 @@
 import type { SecretIgnoreList, AddSecretIgnoreRequest, SecretIgnoreCandidate } from "../types.ts";
-import { formatQuery, lycaonDownload, type JsonRequester, jsonRequest } from "../http.ts";
+import { formatQuery, lycaonDownload, type JsonRequester, type ReadFreshnessOptions, jsonRequest } from "../http.ts";
 import type { BackendConnection } from "../../platform/connection/backend.ts";
 import type {
   UpdateSecurityScannersSettingsRequest,
@@ -157,7 +157,7 @@ export interface SecurityClient {
     scannerId: string,
     body: UpdateProjectScannerRequest,
   ): Promise<ScannerSummary>;
-  getApprovalsSettings(projectId?: string): Promise<ApprovalConfigResponse>;
+  getApprovalsSettings(projectId?: string, opts?: ReadFreshnessOptions): Promise<ApprovalConfigResponse>;
   updateApprovalsSettings(req: UpdateApprovalsSettingsRequest, projectId?: string): Promise<ApprovalConfigResponse>;
   getElevatedAccess(sessionId: string): Promise<ElevatedAccessSummary>;
   getChatVault(sessionId: string): Promise<ChatVault>;
@@ -284,11 +284,12 @@ export function createSecurityClient(j: JsonRequester, connection: BackendConnec
         method: "PATCH",
         body: JSON.stringify(body),
       }),
-    getApprovalsSettings: (projectId) =>
+    getApprovalsSettings: (projectId, opts) =>
       j(
         `/v1/settings/approvals${formatQuery({
           project_id: projectId,
         })}`,
+        { bypassSharedRead: opts?.bypassSharedRead },
       ),
     updateApprovalsSettings: (req, projectId) =>
       j(

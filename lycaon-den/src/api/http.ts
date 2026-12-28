@@ -98,8 +98,15 @@ export function formatQuery(
   return q ? `?${q}` : "";
 }
 
+export type ReadFreshnessOptions = {
+  /** Bypass in-flight GET coalescing so post-invalidation reads observe fresh state. */
+  bypassSharedRead?: boolean;
+};
+
+export type JsonRequestInit = RequestInit & ReadFreshnessOptions;
+
 /** The capability clients' JSON transport: `createLycaonClient` binds it to one connection. */
-export type JsonRequester = <T>(path: string, init?: RequestInit) => Promise<T>;
+export type JsonRequester = <T>(path: string, init?: JsonRequestInit) => Promise<T>;
 
 export function jsonRequest(method: "POST" | "PUT" | "PATCH", body: unknown): RequestInit {
   return { method, body: JSON.stringify(body) };
@@ -321,13 +328,13 @@ async function readJson<T>(
 
 const sharedReads = new WeakMap<BackendConnection, Map<string, Promise<unknown>>>();
 
-/** Caller-provided abort signals require independent requests. */
+/** Caller-provided abort signals and fresh reads require independent requests. */
 function jsonShareKey(
   path: string,
-  init: RequestInit,
+  init: JsonRequestInit,
 ): string | undefined {
   const method = (init.method ?? "GET").toUpperCase();
-  if (method !== "GET" || init.signal) return undefined;
+  if (method !== "GET" || init.signal || init.bypassSharedRead) return undefined;
   return path;
 }
 
@@ -335,10 +342,16 @@ function jsonShareKey(
 export async function lycaonJson<T>(
   connection: BackendConnection,
   path: string,
-  init: RequestInit = {},
+  init: JsonRequestInit = {},
 ): Promise<T> {
+  const { bypassSharedRead, ...fetchInit } = init;
+  if (bypassSharedRead) {
+    // Evict superseded pre-mutation flights so later readers cannot join them.
+    sharedReads.get(connection)?.delete(path);
+    return fetchJson<T>(connection, path, fetchInit);
+  }
   const key = jsonShareKey(path, init);
-  if (key === undefined) return fetchJson<T>(connection, path, init);
+  if (key === undefined) return fetchJson<T>(connection, path, fetchInit);
 
   let inFlightJson = sharedReads.get(connection);
   if (!inFlightJson) {
@@ -348,11 +361,11 @@ export async function lycaonJson<T>(
   const pending = inFlightJson.get(key);
   if (pending) return structuredClone(await pending) as T;
 
-  const request = fetchJson<unknown>(connection, path, init);
+  const request = fetchJson<unknown>(connection, path, fetchInit);
   inFlightJson.set(key, request);
   try {
     return (await request) as T;
   } finally {
-    inFlightJson.delete(key);
+    if (inFlightJson.get(key) === request) inFlightJson.delete(key);
   }
 }

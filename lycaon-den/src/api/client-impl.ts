@@ -1,6 +1,6 @@
 import type { BackendConnection } from "../platform/connection/backend.ts";
 import type { LycaonClient } from "./client.ts";
-import { lycaonJson } from "./http.ts";
+import { lycaonJson, type JsonRequestInit } from "./http.ts";
 import { createSourceViewsClient } from "./source-views-client.ts";
 import { createHostClient } from "./http-capabilities/host.ts";
 import { createHomeStartsClient } from "./http-capabilities/home-starts.ts";
@@ -38,9 +38,14 @@ function raceAbort<T>(shared: Promise<T>, signal: AbortSignal): Promise<T> {
 /** Creates an HTTP client that attaches the connection bearer. */
 export function createLycaonClient(connection: BackendConnection): LycaonClient {
   const getFlights = new Map<string, Promise<unknown>>();
-  const j = <T>(path: string, init?: RequestInit): Promise<T> => {
+  const j = <T>(path: string, init?: JsonRequestInit): Promise<T> => {
     const method = (init?.method ?? "GET").toUpperCase();
     if (method !== "GET") return lycaonJson<T>(connection, path, init);
+    if (init?.bypassSharedRead) {
+      // Bound pre-invalidation flight lifetime and bypass in-flight GET coalescing.
+      getFlights.delete(path);
+      return lycaonJson<T>(connection, path, init);
+    }
     const signal = init?.signal;
     if (signal) {
       // Cancellation affects this caller, not the shared read.

@@ -7,6 +7,7 @@ import {
 } from "../settings/settings-invalidation.ts";
 import { emptyProjects } from "../test/projects-fixture.ts";
 import { stubClient } from "../test/client-fixture.ts";
+import { createLycaonClient } from "../api/client-impl.ts";
 import { loadSettingsPanel, refreshSettingsSlices } from "../settings/settings-actions.ts";
 import type {
   ApprovalConfigResponse,
@@ -136,7 +137,7 @@ describe("settings invalidation", () => {
     await vi.advanceTimersByTimeAsync(SETTINGS_INVALIDATION_MS);
     expect(listProviders).toHaveBeenCalledOnce();
     expect(getModelPolicySettings).toHaveBeenCalledTimes(2);
-    expect(getModelPolicySettings).toHaveBeenCalledWith(undefined, true);
+    expect(getModelPolicySettings).toHaveBeenCalledWith(undefined, true, { bypassSharedRead: true });
 
     scheduler.cancel();
     vi.useRealTimers();
@@ -314,7 +315,7 @@ describe("effective limits invalidation", () => {
       await vi.advanceTimersByTimeAsync(SETTINGS_INVALIDATION_MS);
       expect(store.state.limits?.session_spend_ceiling_nano_usd).toBe(5000000000);
       expect(store.state.effectiveLimits).toMatchObject({ projectId: "project-a", limits: { session_spend_ceiling_nano_usd: 1240000000 } });
-      expect(getLimitsSettings).toHaveBeenCalledWith("project-a");
+      expect(getLimitsSettings).toHaveBeenCalledWith("project-a", { bypassSharedRead: true });
       scheduler.cancel();
     } finally { vi.useRealTimers(); }
   });
@@ -343,8 +344,65 @@ describe("effective limits invalidation", () => {
     const store = createSettingsStore();
     const getLimitsSettings = vi.fn(async () => limitsFixture({ scope: "global" }));
     await refreshSettingsSlices(store, stubClient({ getLimitsSettings }), [], ["limits"]);
-    expect(getLimitsSettings).toHaveBeenCalledExactlyOnceWith();
+    expect(getLimitsSettings).toHaveBeenCalledExactlyOnceWith(undefined, { bypassSharedRead: true });
     expect(store.state.effectiveLimits).toBeUndefined();
+  });
+
+  it("observes fresh settings across real client layers when a pre-mutation GET is still in flight", async () => {
+    vi.useFakeTimers();
+    try {
+      const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "tok-p011" };
+      const clientA = createLycaonClient(connection);
+      const clientB = createLycaonClient(connection);
+      const store = createSettingsStore();
+      store.actions.setEffectiveLimits("project-a", limitsFixture({ scope: "project", session_spend_ceiling_nano_usd: 50 }));
+
+      let resolveEffective!: (res: Response) => void;
+      let resolveGlobal!: (res: Response) => void;
+      let effectiveCalls = 0;
+      let globalCalls = 0;
+
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes("project_id=project-a")) {
+          effectiveCalls += 1;
+          if (effectiveCalls === 1) return new Promise<Response>((resolve) => { resolveEffective = resolve; });
+          return new Response(JSON.stringify(limitsFixture({ scope: "project", session_spend_ceiling_nano_usd: 200 })), { status: 200 });
+        }
+        globalCalls += 1;
+        if (globalCalls === 1) return new Promise<Response>((resolve) => { resolveGlobal = resolve; });
+        return new Response(JSON.stringify(limitsFixture({ scope: "global", session_spend_ceiling_nano_usd: 250 })), { status: 200 });
+      }));
+
+      // Pre-mutation reads in flight on clientA (populates both getFlights and http.ts sharedReads).
+      const preEffective = clientA.getLimitsSettings("project-a");
+      const preGlobal = clientA.getLimitsSettings();
+      expect(effectiveCalls).toBe(1);
+      expect(globalCalls).toBe(1);
+
+      // Post-mutation invalidation on clientA (Layer 1 getFlights) and clientB (Layer 2 sharedReads).
+      const scheduler = createSettingsInvalidationScheduler(store, () => clientA, () => [], () => undefined);
+      scheduler.schedule(["limits"]);
+      await vi.advanceTimersByTimeAsync(SETTINGS_INVALIDATION_MS);
+      expect(store.state.effectiveLimits?.limits.session_spend_ceiling_nano_usd).toBe(200);
+      expect(store.state.limits?.session_spend_ceiling_nano_usd).toBe(250);
+
+      const storeB = createSettingsStore();
+      await refreshSettingsSlices(storeB, clientB, [], ["limits"]);
+      expect(storeB.state.limits?.session_spend_ceiling_nano_usd).toBe(250);
+
+      // Resolving the stale pre-mutation GETs must not overwrite fresh store state.
+      resolveEffective(new Response(JSON.stringify(limitsFixture({ scope: "project", session_spend_ceiling_nano_usd: 100 })), { status: 200 }));
+      resolveGlobal(new Response(JSON.stringify(limitsFixture({ scope: "global", session_spend_ceiling_nano_usd: 150 })), { status: 200 }));
+      await Promise.all([preEffective, preGlobal]);
+      expect(store.state.effectiveLimits?.limits.session_spend_ceiling_nano_usd).toBe(200);
+      expect(store.state.limits?.session_spend_ceiling_nano_usd).toBe(250);
+      expect(storeB.state.limits?.session_spend_ceiling_nano_usd).toBe(250);
+      scheduler.cancel();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 });
 

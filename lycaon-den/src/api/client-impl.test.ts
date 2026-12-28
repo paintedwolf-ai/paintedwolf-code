@@ -97,6 +97,38 @@ describe("concurrent GET requests", () => {
     expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   });
 
+  it("bypasses and evicts superseded GET flights when bypassSharedRead is set", async () => {
+    let resolveFirst!: (response: Response) => void;
+    let calls = 0;
+    const fetchMock = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<Response>((resolve) => { resolveFirst = resolve; });
+      }
+      return Promise.resolve(jsonResponse({ scope: "global", session_spend_ceiling_nano_usd: calls * 100 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+
+    // Ordinary same-generation GETs coalesce.
+    const shared1 = client.getLimitsSettings();
+    const shared2 = client.getLimitsSettings();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Post-invalidation read bypasses getFlights and evicts the pre-invalidation flight.
+    const fresh = await client.getLimitsSettings(undefined, { bypassSharedRead: true });
+    expect(fresh.session_spend_ceiling_nano_usd).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Later ordinary read cannot join the evicted pre-invalidation flight.
+    const afterEvict = await client.getLimitsSettings();
+    expect(afterEvict.session_spend_ceiling_nano_usd).toBe(300);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    resolveFirst(jsonResponse({ scope: "global", session_spend_ceiling_nano_usd: 100 }));
+    expect((await Promise.all([shared1, shared2])).map((r) => r.session_spend_ceiling_nano_usd)).toEqual([100, 100]);
+  });
+
   it("never deduplicates writes", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ id: "s1" }));
     vi.stubGlobal("fetch", fetchMock);
