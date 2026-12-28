@@ -417,7 +417,7 @@ func TestCombinedPathAndHeldReleaseRequiresPathRungsWithPresence(t *testing.T) {
 	}
 	pending, err := f.mgr.PollCheckpoint(f.ctx, resp.CheckpointID)
 	testutil.FailErr(t, "poll checkpoint after omitted path_rungs", err)
-	if pending.Status != hitl.DecisionStatusPending {
+	if pending.Status != api.CheckpointStatusPending {
 		t.Fatalf("expected checkpoint to remain pending after omitted path_rungs, got %+v", pending)
 	}
 	if _, open := f.unlocks.Active(f.sessionID); open {
