@@ -25,6 +25,9 @@ var workerPresentationsSQL []byte
 //go:embed worker_round_changes.sql
 var workerRoundChangesSQL []byte
 
+//go:embed turn_continuation_handoff.sql
+var turnContinuationHandoffSQL []byte
+
 // Revision5 composes the transformations to revision 5. Until a published
 // build holds revision 5, a schema change appends its part here.
 func Revision5() Step {
@@ -34,7 +37,7 @@ func Revision5() Step {
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
 		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
 		PromotionRecoveryState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
-		sqlPart(workerRoundChangesSQL, 0))
+		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0))
 }
 
 func composeStep(step Step, parts ...Part) Step {

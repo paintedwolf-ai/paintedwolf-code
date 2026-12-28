@@ -137,11 +137,11 @@ func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, m
 	return nil, false, lastConflict
 }
 
-// StampPhaseEntry applies a phase-entry bookkeeping mutation only while the
-// stored run still matches expectedRev and expectedPhase, carrying the
-// committed phase-wake record to the new revision in the same transaction.
+// StampForPhaseEntry applies a phase-entry bookkeeping mutation while the
+// stored run still stands in expectedEntryID and expectedPhase, retrying
+// cleanly across unrelated variable writes in the same phase entry.
 // It reports committed == true only when this call actually committed a write.
-func (m *Variables) StampPhaseEntry(ctx context.Context, runID string, expectedRev int64, expectedPhase string, mutate VarsMutation) (*api.WorkflowRun, bool, error) {
+func (m *Variables) StampForPhaseEntry(ctx context.Context, runID string, expectedEntryID int64, expectedPhase string, mutate VarsMutation) (*api.WorkflowRun, bool, error) {
 	if m == nil || mutate == nil {
 		return nil, false, nil
 	}
@@ -150,17 +150,13 @@ func (m *Variables) StampPhaseEntry(ctx context.Context, runID string, expectedR
 		if current == nil || current.Status != api.WorkflowRunStatusRunning {
 			return vars, false, nil
 		}
-		if expectedRev > 0 && current.Revision != expectedRev {
-			return vars, false, nil
-		}
 		if phase != "" && strings.TrimSpace(current.CurrentPhase) != phase {
 			return vars, false, nil
 		}
-		next, changed, err := mutate(ctx, current, vars)
-		if err != nil || !changed {
-			return vars, false, err
+		if expectedEntryID > 0 && PhaseWakeFromVars(vars, current).EntryID != expectedEntryID {
+			return vars, false, nil
 		}
-		return CarryPhaseWakeRevision(next, current), true, nil
+		return mutate(ctx, current, vars)
 	})
 }
 

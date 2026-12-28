@@ -19,20 +19,17 @@ type ReviewEvidence struct {
 	EvidenceDigests []EvidenceDigestSource
 }
 
-func (m *ReviewEvidence) StampEvidence(ctx context.Context, run *api.WorkflowRun) error {
+func (m *ReviewEvidence) StampEvidence(ctx context.Context, run *api.WorkflowRun, entryID int64) error {
 	if m == nil || run == nil || m.TranscriptStore == nil {
 		return nil
 	}
-	updated, committed, err := m.Vars.StampPhaseEntry(ctx, run.ID, run.Revision, run.CurrentPhase, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	_, _, err := m.Vars.StampForPhaseEntry(ctx, run.ID, entryID, run.CurrentPhase, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		if digest := compileReviewLoopDigest(ctx, m, current); digest != "" {
 			vars = runstate.SetHostVar(vars, "evidence_digest", digest)
 			return vars, true, nil
 		}
 		return vars, false, nil
 	})
-	if err == nil && committed && updated != nil {
-		*run = *updated
-	}
 	return err
 }
 

@@ -30,22 +30,29 @@ type TurnStart struct {
 	WorkerJobID   string
 }
 
+// TurnHeadState is the durable head state checked before automatic host turns.
+type TurnHeadState struct {
+	Status              TurnStatus
+	ContinuationHandoff bool
+}
+
 // Turn is the small mutable head for append-only attempts and outputs.
 type Turn struct {
-	ID              string
-	SessionID       string
-	ProjectID       string
-	Origin          TurnOrigin
-	InputJSON       string
-	Status          TurnStatus
-	Revision        int64
-	ActiveAttemptID string
-	FinalOutputID   string
-	ResultJSON      string
-	Error           string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	CompletedAt     *time.Time
+	ID                  string
+	SessionID           string
+	ProjectID           string
+	Origin              TurnOrigin
+	InputJSON           string
+	Status              TurnStatus
+	ContinuationHandoff bool
+	Revision            int64
+	ActiveAttemptID     string
+	FinalOutputID       string
+	ResultJSON          string
+	Error               string
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	CompletedAt         *time.Time
 	// ProgressedAt is when the turn last did durable work: its start, a
 	// checkpoint, or its finish. Recovery and resume never move it.
 	ProgressedAt time.Time

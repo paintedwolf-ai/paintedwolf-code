@@ -150,11 +150,10 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 				wakeKind = runstate.PhaseWakeReenter
 			}
 			vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
-				Revision:            run.Revision + 1,
-				Kind:                wakeKind,
-				Phase:               next,
-				PreviousPhase:       prevPhase,
-				AfterApprovalCancel: opts.AfterApprovalCancel && wakeKind == runstate.PhaseWakeEntry,
+				EntryID:       run.Revision + 1,
+				Kind:          wakeKind,
+				Phase:         next,
+				PreviousPhase: prevPhase,
 			})
 		}
 		if err := m.Journal.CommitMessages(ctx, run, command.Kind, command.Payload, vars, messages, posture, workerMutation, nil); err != nil {
@@ -162,6 +161,9 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		}
 		if releaseVars != nil {
 			releaseVars()
+		}
+		if opts.OnCommittedAdvance != nil {
+			opts.OnCommittedAdvance()
 		}
 		followUpCtx := runstate.FollowUpContext(ctx)
 		m.Feedback.NotifyPending(followUpCtx, run.SessionID, vars)
@@ -186,6 +188,9 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 	}
 	if releaseVars != nil {
 		releaseVars()
+	}
+	if opts.OnCommittedAdvance != nil {
+		opts.OnCommittedAdvance()
 	}
 	followUpCtx := runstate.FollowUpContext(ctx)
 	if runstate.RunHasBlueprint(run) {
@@ -218,13 +223,16 @@ func (m *Service) finishPhaseEntry(
 	opts AdvanceOptions,
 ) (*api.WorkflowRun, error) {
 	var enterErr error
+	entryID := runstate.PhaseWakeFromVars(vars, run).EntryID
 	enteredDef, hasEnteredDef := manifest.PhaseByID(next)
 	if hasEnteredDef && !terminalSink {
-		m.Entries.Trigger(ctx, run, projectDir, enteredDef)
+		if err := m.Entries.Trigger(ctx, run, entryID, projectDir, enteredDef); err != nil {
+			enterErr = err
+		}
 		rc := &RunContext{
 			SessionID:       run.SessionID,
 			RunID:           run.ID,
-			Revision:        run.Revision,
+			EntryID:         entryID,
 			WorkflowID:      run.WorkflowID,
 			WorkflowVersion: run.WorkflowVersion,
 			Phase:           next,
@@ -236,7 +244,9 @@ func (m *Service) finishPhaseEntry(
 				m.PhaseReenterHook(ctx, rc, enteredDef)
 			}
 		} else if m.PhaseEnterHook != nil {
-			enterErr = m.PhaseEnterHook(ctx, rc, enteredDef)
+			if err := m.PhaseEnterHook(ctx, rc, enteredDef); err != nil && enterErr == nil {
+				enterErr = err
+			}
 		}
 	}
 	pendingChildInvoke := hasEnteredDef && !terminalSink && NeedsPhaseEnterChildInvoke(enteredDef, vars)
@@ -257,18 +267,16 @@ func (m *Service) finishPhaseEntry(
 		} else {
 			// Publish every committed phase transition and wake through the shared wake place.
 			if m.Settlement != nil {
-				if err := m.Settlement.WakePhase(ctx, run); err != nil && enterErr == nil {
+				if err := m.Settlement.WakePhase(ctx, run, entryID); err != nil && enterErr == nil {
 					enterErr = err
 				}
-				m.Publication.PublishPhaseAdvancedEvent(ctx, run, prevPhase)
-			} else {
-				m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
 			}
+			m.Publication.PublishPhaseAdvancedEvent(ctx, run, prevPhase)
 		}
 	} else {
 		m.Publication.PublishSession(ctx, run)
 		if auto {
-			if err := m.invokePhaseAutoAdvancedIfConfigured(ctx, manifest, run, prevPhase); err != nil && enterErr == nil {
+			if err := m.invokePhaseAutoAdvancedIfConfigured(ctx, manifest, run, prevPhase, entryID); err != nil && enterErr == nil {
 				enterErr = err
 			}
 		}
@@ -289,20 +297,14 @@ func (m *Service) finishPhaseEntry(
 }
 
 // invokePhaseAutoAdvancedIfConfigured reports a configured same-phase re-entry.
-func (m *Service) invokePhaseAutoAdvancedIfConfigured(ctx context.Context, manifest workflowdef.Manifest, run *api.WorkflowRun, previousPhase string) error {
-	if m == nil || run == nil {
+func (m *Service) invokePhaseAutoAdvancedIfConfigured(ctx context.Context, manifest workflowdef.Manifest, run *api.WorkflowRun, previousPhase string, entryID int64) error {
+	if m == nil || run == nil || m.Settlement == nil {
 		return nil
 	}
 	if _, ok := ReenterLegForAdvance(manifest, previousPhase, run.CurrentPhase, run.SessionID); !ok {
 		return nil
 	}
-	if m.Settlement != nil {
-		return m.Settlement.WakePhase(ctx, run)
-	}
-	if m.Publication.OnPhaseAutoAdvanced != nil {
-		m.Publication.OnPhaseAutoAdvanced(ctx, run.SessionID, run.ID, previousPhase, run.CurrentPhase)
-	}
-	return nil
+	return m.Settlement.WakePhase(ctx, run, entryID)
 }
 
 // TryAutoAdvanceThroughCommittedGates advances across satisfied phases up to maxHops.

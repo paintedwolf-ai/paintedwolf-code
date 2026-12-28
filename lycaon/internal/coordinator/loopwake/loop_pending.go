@@ -44,7 +44,6 @@ type pendingLoopWake struct {
 	postTurnDrain          bool
 	settlementContinuation bool
 	workflowRelease        bool
-	afterApprovalCancel    bool
 	recoverOwedOnRetry     bool
 	retryEpisode           uint64
 	dedupKey               wakeDedupKey

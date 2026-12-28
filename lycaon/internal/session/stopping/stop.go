@@ -248,6 +248,7 @@ func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember,
 	}
 	errs = appendStopError(errs, "settle the draft", sess.ID, m.settleDraft(ctx, sess.ID, keepDrafts || settleErr != nil, waiting))
 	errs = append(errs, m.Recovery.InterruptTools(ctx, sess.ID))
+	errs = appendStopError(errs, "clear continuation handoff", sess.ID, m.Recovery.ClearContinuationHandoff(ctx, sess.ID))
 	return errors.Join(errs...)
 }
 

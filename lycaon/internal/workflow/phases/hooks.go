@@ -16,7 +16,7 @@ type PhaseReenterHook func(ctx context.Context, run *RunContext, def workflowdef
 type RunContext struct {
 	SessionID       string
 	RunID           string
-	Revision        int64
+	EntryID         int64
 	WorkflowID      string
 	WorkflowVersion string
 	Phase           string

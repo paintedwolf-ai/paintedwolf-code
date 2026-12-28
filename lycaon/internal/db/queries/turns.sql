@@ -57,7 +57,7 @@ VALUES (?, ?, ?);
 INSERT INTO worker_turns (worker_job_id, turn_id) VALUES (?, ?);
 
 -- name: GetTurn :one
-SELECT id, session_id, project_id, origin, input_json, status, revision,
+SELECT id, session_id, project_id, origin, input_json, status, continuation_handoff, revision,
        active_attempt_id, final_output_id, result_json, error,
        created_at, updated_at, completed_at, progressed_at
 FROM turns
@@ -68,7 +68,7 @@ SELECT COALESCE(MAX(attempt), 0) + 1 FROM turn_attempts WHERE turn_id = ?;
 
 -- name: ResumeTurn :execrows
 UPDATE turns
-SET status = 'running', revision = revision + 1, active_attempt_id = ?,
+SET status = 'running', continuation_handoff = 0, revision = revision + 1, active_attempt_id = ?,
     error = '', updated_at = ?, completed_at = NULL
 WHERE id = ? AND status IN (
     -- codegen:TurnStatus.resumable:start
@@ -154,7 +154,9 @@ WHERE id = sqlc.arg(id) AND turn_id = sqlc.arg(turn_id) AND status = 'running';
 
 -- name: FinishTurnHead :execrows
 UPDATE turns
-SET status = sqlc.arg(status), revision = revision + 1,
+SET status = sqlc.arg(status),
+    continuation_handoff = CASE WHEN sqlc.arg(status) = 'interrupted' AND sqlc.arg(continuation_handoff) != 0 THEN 1 ELSE 0 END,
+    revision = revision + 1,
     final_output_id = NULLIF(sqlc.arg(final_output_id), ''),
     result_json = NULLIF(sqlc.arg(result_json), ''), error = sqlc.arg(error),
     updated_at = sqlc.arg(updated_at), completed_at = sqlc.arg(completed_at),
@@ -234,6 +236,7 @@ SET status = CASE WHEN origin IN (
     'user', 'worker'
     -- codegen:TurnOrigin.resumable:end
 ) THEN 'recovering' ELSE 'interrupted' END,
+    continuation_handoff = 0,
     revision = revision + 1, updated_at = ?,
     completed_at = CASE WHEN origin IN (
         -- codegen:TurnOrigin.resumable:start
@@ -244,7 +247,7 @@ SET status = CASE WHEN origin IN (
 WHERE status = 'running';
 
 -- name: ListRecoveringTurns :many
-SELECT id, session_id, project_id, origin, input_json, status, revision,
+SELECT id, session_id, project_id, origin, input_json, status, continuation_handoff, revision,
        active_attempt_id, final_output_id, result_json, error,
        created_at, updated_at, completed_at, progressed_at
 FROM turns
@@ -268,10 +271,16 @@ WHERE turns.session_id = sqlc.arg(target_session_id) AND turns.id IN (
       AND message.session_id = sqlc.arg(target_session_id) AND message.ord >= sqlc.arg(ord)
 );
 
--- name: GetLatestTurnStatus :one
-SELECT turn.status FROM session_turn_heads head
+-- name: GetLatestTurnHeadState :one
+SELECT turn.status, turn.continuation_handoff FROM session_turn_heads head
 JOIN turns turn ON turn.id = head.turn_id
 WHERE head.session_id = ?;
+
+-- name: ClearSessionHeadContinuationHandoff :exec
+UPDATE turns
+SET continuation_handoff = 0
+WHERE id = (SELECT turn_id FROM session_turn_heads WHERE session_id = ?)
+  AND continuation_handoff != 0;
 
 -- name: GetLatestCompletedTurnOutcome :one
 SELECT turn.completed_at, turn.result_json FROM session_turn_heads head

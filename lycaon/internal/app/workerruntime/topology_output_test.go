@@ -204,7 +204,7 @@ func TestOptionsJudgeKeepsStageResultDespiteUnrelatedFinishedWorker(t *testing.T
 
 			// StampEvidence runs when judge enters its review_loop; it must NOT overwrite
 			// the fan_out stage result with the unrelated worker from the chat transcript.
-			testutil.FailErr(t, "StampEvidence on judge", mgr.Verdicts.Evidence.StampEvidence(ctx, advanced))
+			testutil.FailErr(t, "StampEvidence on judge", mgr.Verdicts.Evidence.StampEvidence(ctx, advanced, advanced.Revision))
 
 			vars, err := wfStore.Runs.GetScaffoldVars(ctx, run.ID)
 			testutil.FailErr(t, "GetScaffoldVars in judge", err)

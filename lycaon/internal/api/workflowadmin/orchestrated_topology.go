@@ -197,10 +197,16 @@ func (s *Topology) handleTopologyRoundOutcome(
 	}
 	var heldAdvance *anchor.PhaseEntryPrompt
 	if strings.TrimSpace(curRun.ID) != "" && fromPhase != "" && heldRevision > 0 {
+		heldEntryID := heldRevision
+		if current != nil && s.Runs != nil && s.Runs.Runs != nil {
+			if vars, vErr := s.Runs.Runs.GetScaffoldVars(runCtx, current.ID); vErr == nil {
+				heldEntryID = runstate.PhaseWakeFromVars(vars, current).EntryID
+			}
+		}
 		heldAdvance = &anchor.PhaseEntryPrompt{
 			RunID:    curRun.ID,
 			PhaseID:  fromPhase,
-			Revision: heldRevision,
+			Revision: heldEntryID,
 		}
 	}
 	return false, heldAdvance, fromPhase

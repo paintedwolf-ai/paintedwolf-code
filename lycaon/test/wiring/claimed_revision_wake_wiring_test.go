@@ -266,7 +266,7 @@ func testClaimedRevisionFailedReadRecovery(t *testing.T) {
 	failActive.Store(false)
 
 	// While R+1 is unclaimed after failure, an obsolete WakePhase for R must not regress the gate or emit a wake.
-	testutil.FailErr(t, "obsolete WakePhase for mid", h.Workflows.Manager.Children.WakePhase(ctx, midRun))
+	testutil.FailErr(t, "obsolete WakePhase for mid", h.Workflows.Manager.Children.WakePhase(ctx, midRun, midRun.Revision))
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	if staleWakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(staleWakes) != 0 {
 		t.Fatalf("obsolete WakePhase after failed R+1 emitted wakes: %+v, want 0", staleWakes)
@@ -307,13 +307,13 @@ type barrierPhaseReviews struct {
 	release   chan struct{}
 }
 
-func (b *barrierPhaseReviews) StampEvidence(ctx context.Context, run *api.WorkflowRun) error {
-	if run != nil && run.Revision == b.targetRev {
+func (b *barrierPhaseReviews) StampEvidence(ctx context.Context, run *api.WorkflowRun, entryID int64) error {
+	if run != nil && entryID == b.targetRev {
 		close(b.paused)
 		<-b.release
 	}
 	if b.next != nil {
-		return b.next.StampEvidence(ctx, run)
+		return b.next.StampEvidence(ctx, run, entryID)
 	}
 	return nil
 }
@@ -370,7 +370,7 @@ func testStaleEntryBookkeepingAfterSingleTransition(t *testing.T) {
 	origEnter := h.Workflows.Manager.Phases.PhaseEnterHook
 	h.Workflows.Manager.Phases.PhaseEnterHook = func(hCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
 		if rc != nil && rc.Phase == "mid" {
-			observedMidRCRev.Store(rc.Revision)
+			observedMidRCRev.Store(rc.EntryID)
 		}
 		if origEnter != nil {
 			return origEnter(hCtx, rc, def)
@@ -468,7 +468,7 @@ func testStaleEntryBookkeepingAfterSamePhaseReentry(t *testing.T) {
 	origEnter := h.Workflows.Manager.Phases.PhaseEnterHook
 	h.Workflows.Manager.Phases.PhaseEnterHook = func(hCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
 		if rc != nil && rc.Phase == "review" {
-			enterRevs = append(enterRevs, rc.Revision)
+			enterRevs = append(enterRevs, rc.EntryID)
 		}
 		if origEnter != nil {
 			return origEnter(hCtx, rc, def)

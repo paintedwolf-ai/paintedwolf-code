@@ -79,27 +79,29 @@ func TestCrossPhaseHostAdvanceQueuesCoordinatorWake(t *testing.T) {
 	finishExecution := sessionMgr.Coordinator.Runtime.CoordinatorLoop().Admission.BeginPromptExecution(t.Context(), sess.ID)
 	defer finishExecution()
 	crossVars := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
-		Revision: run.Revision + 1, Kind: runstate.PhaseWakeEntry, Phase: "expand", PreviousPhase: "triage",
+		EntryID: run.Revision + 1, Kind: runstate.PhaseWakeEntry, Phase: "expand", PreviousPhase: "triage",
 	})
 	testutil.FailErr(t, "stamp cross-phase wake", wfStore.State.UpdateVars(ctx, run, projectDir, crossVars))
 	run, err = wfStore.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "reload cross-phase run", err)
-	workersRt.OnWorkflowPhaseAutoAdvanced(ctx, sess.ID, run.ID, "triage", "expand")
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{EntryID: run.Revision, NudgeCoordinator: true})
+	testutil.FailErr(t, "ensure cross-phase run", err)
 
 	nudges := sessionMgr.Coordinator.Runtime.CoordinatorLoop().Nudges
 	nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
 	initVars := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
-		Revision: run.Revision + 1, Kind: runstate.PhaseWakeEntry, Phase: "expand",
+		EntryID: run.Revision + 1, Kind: runstate.PhaseWakeEntry, Phase: "expand",
 	})
 	testutil.FailErr(t, "stamp initial phase wake", wfStore.State.UpdateVars(ctx, run, projectDir, initVars))
 	run, err = wfStore.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "reload initial-phase run", err)
-	workersRt.OnWorkflowPhaseAutoAdvanced(ctx, sess.ID, run.ID, "", "expand")
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{EntryID: run.Revision, NudgeCoordinator: true})
+	testutil.FailErr(t, "ensure initial-phase run", err)
 	if starts != 1 {
 		t.Fatalf("initial phase topology starts=%d", starts)
 	}
 	nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
-	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{NudgeCoordinator: true})
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{EntryID: run.Revision, NudgeCoordinator: true})
 	testutil.FailErr(t, "ensure active run", err)
 	if got, ok := nudges.Pending(sess.ID); !ok || got != anchor.PhaseAdvanced {
 		t.Fatalf("resumed run wake=%s,%v", got, ok)
@@ -107,12 +109,13 @@ func TestCrossPhaseHostAdvanceQueuesCoordinatorWake(t *testing.T) {
 	nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
 	stale := *run
 	stale.ID = "stale-run"
-	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, &stale, workflow.PhaseWorkRequest{NudgeCoordinator: true})
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, &stale, workflow.PhaseWorkRequest{EntryID: run.Revision, NudgeCoordinator: true})
 	testutil.FailErr(t, "ensure stale run", err)
 	if got, ok := nudges.Pending(sess.ID); ok {
 		t.Fatalf("stale run resumed active coordinator: %s", got)
 	}
-	workersRt.OnWorkflowPhaseAutoAdvanced(ctx, sess.ID, run.ID, "triage", "expand")
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{EntryID: run.Revision, NudgeCoordinator: true})
+	testutil.FailErr(t, "ensure active run again", err)
 	got, ok := nudges.Pending(sess.ID)
 	if !ok || got != anchor.PhaseAdvanced {
 		t.Fatalf("pending wake = %q, %v want %q, true", got, ok, anchor.PhaseAdvanced)
@@ -146,7 +149,8 @@ func TestTerminalCompletionSettlesWithoutAmbientWake(t *testing.T) {
 	sessionMgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 	workersRt := workerruntime.New(sqlDB, nil, worker.WorkersConfig{})
 	workersRt.SetDependencies(workerruntime.Dependencies{Workflows: &workflows.Runtime{Manager: wfMgr}, Sessions: &sessions.Runtime{Manager: sessionMgr}})
-	workersRt.OnWorkflowPhaseAutoAdvanced(ctx, sess.ID, run.ID, "select", "done")
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{NudgeCoordinator: true})
+	testutil.FailErr(t, "ensure terminal run", err)
 	workersRt.OnWorkflowRunCompleted(ctx, run)
 	settled, err := sessionStore.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "read completed session", err)
