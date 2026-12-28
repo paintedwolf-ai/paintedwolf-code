@@ -187,19 +187,19 @@ describe("WalkStepPage", () => {
 
   it("presents running, interrupted, and complete command evidence on the walk surface", () => {
     const running = commandStep([effectOf("cw1", "Cargo.lock", { cause: "command_window", command_id: "w1" })]);
-    const runningView = mount(running);
+    mount(running);
     expect(screen.getByTestId("walk-page-title").textContent).toBe("Command");
     expect(screen.getByTestId("walk-page-subtitle").textContent).toBe("cargo build --release");
     expect(screen.getByTestId("walk-page-lede").textContent).toContain("Files observed changing while this command ran");
     expect(screen.getByTestId("walk-page-state").textContent).toContain("Still running; more files may land in this step.");
     expect(screen.getByTestId("walk-page-meta").textContent).toContain("Turn");
-    runningView.unmount();
+    cleanup();
 
     const interrupted = commandStep([effectOf("cw2", "Cargo.lock", { cause: "command_window", command_id: "w2" })]);
     interrupted.command = { ...interrupted.command, state: "interrupted" };
-    const interruptedView = mount(interrupted);
+    mount(interrupted);
     expect(screen.getByTestId("walk-page-state").textContent).toContain("The app stopped before this command finished. Later changes are not in this step.");
-    interruptedView.unmount();
+    cleanup();
 
     const complete = commandStep([effectOf("cw3", "Cargo.lock", { cause: "command_window", command_id: "w3" })]);
     complete.command = {
