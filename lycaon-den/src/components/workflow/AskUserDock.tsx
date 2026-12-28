@@ -45,6 +45,19 @@ type Props = {
 
 
 const PROMPT_MAX_HEIGHT = "12rem";
+const OPTIMISTIC_FEEDBACK_STAMP = Symbol("optimisticFeedbackStamp");
+
+type StampedWorkflowFeedback = WorkflowFeedbackMeta & {
+  [OPTIMISTIC_FEEDBACK_STAMP]?: symbol;
+};
+
+type OptimisticFeedbackStamp = {
+  id: string;
+  token: symbol;
+  seq: number;
+  answer: string;
+  resolvedBy: NonNullable<WorkflowFeedbackMeta["resolved_by"]>;
+};
 
 function agentUseLifetime(ttlMs: number | undefined): string {
   if (!ttlMs || ttlMs <= 0) return "No agent-use deadline";
@@ -138,32 +151,50 @@ export function AskUserDock(props: Props) {
     return picked;
   };
 
-  // Returns the row to clear if submission fails.
+  // Returns an ownership token for the stored optimistic stamp so rollback
+  // never erases an authoritative host update (even one with identical values).
   const stampOptimisticAnswer = (
     answer: string,
     resolvedBy: NonNullable<WorkflowFeedbackMeta["resolved_by"]>,
-  ): string | undefined => {
+  ): OptimisticFeedbackStamp | undefined => {
     const store = props.appStore;
     const id = (props.entryKey ?? "").trim();
     if (!store || !id) return undefined;
     const existing = store.state.messages.find((m) => m.id === id);
     if (!existing?.workflow_feedback) return undefined;
-    store.actions.upsertMessage({
-      ...existing,
-      workflow_feedback: {
-        ...existing.workflow_feedback,
-        answer,
-        resolved_by: resolvedBy,
-      },
+    const token = Symbol("optimistic-answer");
+    const stampedFeedback: StampedWorkflowFeedback = {
+      ...existing.workflow_feedback,
+      answer,
+      resolved_by: resolvedBy,
+    };
+    Object.defineProperty(stampedFeedback, OPTIMISTIC_FEEDBACK_STAMP, {
+      value: token,
+      enumerable: false,
     });
-    return id;
+    const applied = store.actions.upsertMessage({
+      ...existing,
+      workflow_feedback: stampedFeedback,
+    });
+    if (!applied) return undefined;
+    return {
+      id,
+      token,
+      seq: existing.seq ?? 0,
+      answer,
+      resolvedBy,
+    };
   };
 
-  const clearOptimisticAnswer = (id: string | undefined) => {
+  const clearOptimisticAnswer = (stamp: OptimisticFeedbackStamp | undefined) => {
     const store = props.appStore;
-    if (!store || !id) return;
-    const existing = store.state.messages.find((m) => m.id === id);
+    if (!store || !stamp) return;
+    const existing = store.state.messages.find((m) => m.id === stamp.id);
     if (!existing?.workflow_feedback) return;
+    const feedback = existing.workflow_feedback as StampedWorkflowFeedback;
+    if ((existing.seq ?? 0) !== stamp.seq) return;
+    if (feedback[OPTIMISTIC_FEEDBACK_STAMP] !== stamp.token) return;
+    if (feedback.answer !== stamp.answer || feedback.resolved_by !== stamp.resolvedBy) return;
     store.actions.upsertMessage({
       ...existing,
       workflow_feedback: {
