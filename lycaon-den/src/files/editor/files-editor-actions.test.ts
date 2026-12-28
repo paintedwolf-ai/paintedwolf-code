@@ -124,7 +124,7 @@ function setupActionsFixture(opts?: { attachView?: boolean }) {
   };
 }
 
-describe("editor context menu origin ownership", () => {
+describe("editor context menu origin lifetime", () => {
   it("executes captured menu callbacks normally while the origin buffer and editor remain live", () => {
     const f = setupActionsFixture();
     const menuActions = f.actions.editorContextActions(f.symbolTarget, f.viewA, 6);
@@ -203,7 +203,7 @@ describe("editor context menu origin ownership", () => {
     expect(f.runGoToDefinition).not.toHaveBeenCalled();
   });
 
-  it("drops stale menu callbacks after owner disposal even without a captured editor view", () => {
+  it("drops stale menu callbacks after scope disposal even without a captured editor view", () => {
     const f = setupActionsFixture({ attachView: false });
     const menuActions = f.actions.editorContextActions(f.symbolTarget, undefined, 6);
 
@@ -216,5 +216,44 @@ describe("editor context menu origin ownership", () => {
     expect(f.copyAbsolutePathRef).not.toHaveBeenCalled();
     expect(f.copyRelativePathRef).not.toHaveBeenCalled();
     expect(f.runGoToDefinition).not.toHaveBeenCalled();
+  });
+
+  it("drops stale secondary and secret menu callbacks after buffer switch or DOM disconnect", async () => {
+    const f = setupActionsFixture();
+    const menuActions = f.actions.editorContextActions(f.symbolTarget, f.viewA, 6);
+
+    // Live markSelection opens the dialog; stale invocation after switching buffers does not.
+    expect(menuActions.editorSecret?.markSelection).toBeTypeOf("function");
+
+    f.setActive(f.bufB);
+    flush();
+
+    menuActions.editorAddSelectionToChat?.();
+    menuActions.editorSymbol?.rename();
+    menuActions.editorSelectionVerb?.("explain");
+    menuActions.editorEmphasizeScope?.();
+    menuActions.editorSecret?.markSelection?.();
+    await Promise.resolve();
+
+    expect(f.copyAbsolutePathRef).not.toHaveBeenCalled();
+    expect(f.runGoToDefinition).not.toHaveBeenCalled();
+
+    // Disconnecting the origin editor's DOM node invalidates captured callbacks even without a buffer switch.
+    const f2 = setupActionsFixture();
+    const menuActions2 = f2.actions.editorContextActions(f2.symbolTarget, f2.viewA, 6);
+    f2.viewA!.dom.parentElement?.remove();
+
+    menuActions2.editorCopyPath?.();
+    menuActions2.editorCopyRelativePath?.();
+    menuActions2.editorAddSelectionToChat?.();
+    menuActions2.editorSymbol?.rename();
+    menuActions2.editorSymbol?.goToDefinition();
+    menuActions2.editorSelectionVerb?.("explain");
+    menuActions2.editorEmphasizeScope?.();
+    menuActions2.editorSecret?.markSelection?.();
+
+    expect(f2.copyAbsolutePathRef).not.toHaveBeenCalled();
+    expect(f2.copyRelativePathRef).not.toHaveBeenCalled();
+    expect(f2.runGoToDefinition).not.toHaveBeenCalled();
   });
 });
