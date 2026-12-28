@@ -18,7 +18,11 @@ import {
   CHAT_STAGE_SELECTOR,
   LIVE_CHAT_STAGE_SELECTOR,
 } from "../../../shared/stage-selectors.ts";
-import { getLycaonClient, getRegisteredNoticeStore } from "../connection/app-connection.ts";
+import {
+  captureConnectionGuard,
+  getLycaonClient,
+  getRegisteredNoticeStore,
+} from "../connection/app-connection.ts";
 import { APP_SCOPE, noticeScopeKey, type NoticeScope } from "../../notices/notice-scope.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
 import type { PreviewEvent, SourceChangesEvent } from "../../api/types.ts";
@@ -376,30 +380,68 @@ export function installHarnessDriver(): void {
       if (typeof sessionId !== "string" || !client) {
         return { ok: false, error: "no connected session", state: readState() };
       }
+      const sameConnection = captureConnectionGuard(client);
+      const isActiveContext = () => readState().sessionId === sessionId && sameConnection();
+      const awaitBounded = async <T,>(
+        work: Promise<T>,
+        deadline: number,
+      ): Promise<{ kind: "value"; value: T } | { kind: "invalid" } | { kind: "timeout" }> => {
+        let done = false;
+        let value!: T;
+        let failed = false;
+        let failure: unknown;
+        void work.then(
+          (resolved) => {
+            value = resolved;
+            done = true;
+          },
+          (err) => {
+            failure = err;
+            failed = true;
+            done = true;
+          },
+        );
+        while (!done && Date.now() < deadline) {
+          if (!isActiveContext()) return { kind: "invalid" };
+          await sleep(Math.min(25, Math.max(1, deadline - Date.now())));
+        }
+        if (!done) return { kind: "timeout" };
+        if (failed) throw failure;
+        if (!isActiveContext()) return { kind: "invalid" };
+        return { kind: "value", value };
+      };
+
       const composer = liveByTestid("chat-composer") as HTMLTextAreaElement | null;
       if (!composer) return { ok: false, error: "no chat composer — open a session first", state: readState() };
       setNativeValue(composer, text);
       const sendReady = await waitUntil(
         () => {
-          if (readState().sessionId !== sessionId) return true;
+          if (!isActiveContext()) return true;
           const btn = liveByTestid("composer-send");
           return !!btn && !isDisabled(btn);
         },
         { timeoutMs: 5_000, label: "composer send enabled" },
       );
       if (!sendReady.ok) return { ...sendReady, state: readState() };
-      if (readState().sessionId !== sessionId) {
-        return { ok: false, error: "session changed before prompt submission", state: readState() };
+      if (!isActiveContext()) {
+        return { ok: false, error: "session or connection changed before prompt submission", state: readState() };
       }
       const sendBeforeBaseline = liveByTestid("composer-send");
       if (!sendBeforeBaseline || isDisabled(sendBeforeBaseline)) {
         return { ok: false, error: "composer send is unavailable", state: readState() };
       }
-      const baseline = await client.listSessionMessages(sessionId, { limit: 1 });
-      const lastMessageId = baseline.messages.at(-1)?.id;
-      if (readState().sessionId !== sessionId) {
-        return { ok: false, error: "session changed before prompt submission", state: readState() };
+      const baselineDeadline = Date.now() + 5_000;
+      const baselineResult = await awaitBounded(
+        client.listSessionMessages(sessionId, { limit: 1 }),
+        baselineDeadline,
+      );
+      if (baselineResult.kind === "timeout") {
+        return { ok: false, error: "baseline transcript read timed out", state: readState() };
       }
+      if (baselineResult.kind === "invalid" || !isActiveContext()) {
+        return { ok: false, error: "session or connection changed before prompt submission", state: readState() };
+      }
+      let cursorMessageId = baselineResult.value.messages.at(-1)?.id;
       if (!composer.isConnected || liveByTestid("chat-composer") !== composer || composer.value !== text) {
         return { ok: false, error: "composer changed before prompt submission", state: readState() };
       }
@@ -419,19 +461,14 @@ export function installHarnessDriver(): void {
         return { ok: false, error: "prompt submission targeted another session", state: readState() };
       }
       const deadline = Date.now() + 5_000;
-      let settled: PromptSubmissionOutcome | undefined;
-      void submission.outcome.then((result) => {
-        settled = result;
-      });
-      while (!settled && Date.now() < deadline) {
-        if (readState().sessionId !== sessionId) {
-          return { ok: false, error: "session changed during prompt submission", state: readState() };
-        }
-        await sleep(25);
-      }
-      if (!settled) {
+      const settledResult = await awaitBounded(submission.outcome, deadline);
+      if (settledResult.kind === "timeout") {
         return { ok: false, error: "prompt submission timed out", state: readState() };
       }
+      if (settledResult.kind === "invalid" || !isActiveContext()) {
+        return { ok: false, error: "session or connection changed during prompt submission", state: readState() };
+      }
+      const settled: PromptSubmissionOutcome = settledResult.value;
       if (settled.kind !== "accepted") {
         return { ok: false, error: settled.reason || "prompt submission was rejected", state: readState() };
       }
@@ -444,20 +481,40 @@ export function installHarnessDriver(): void {
       }
       const acceptedMessageId = settled.messageId;
       while (Date.now() < deadline) {
-        if (readState().sessionId !== sessionId) {
-          return { ok: false, error: "session changed during prompt submission", state: readState() };
+        if (!isActiveContext()) {
+          return { ok: false, error: "session or connection changed during prompt submission", state: readState() };
         }
-        const page = await client.listSessionMessages(sessionId, {
-          limit: 100,
-          ...(lastMessageId ? { afterMessageId: lastMessageId } : { from: "oldest" as const }),
-        });
+        const pageResult = await awaitBounded(
+          client.listSessionMessages(sessionId, {
+            limit: 100,
+            ...(cursorMessageId ? { afterMessageId: cursorMessageId } : { from: "oldest" as const }),
+          }),
+          deadline,
+        );
+        if (pageResult.kind === "timeout") {
+          return { ok: false, error: "prompt admission read timed out", state: readState() };
+        }
+        if (pageResult.kind === "invalid" || !isActiveContext()) {
+          return { ok: false, error: "session or connection changed during prompt submission", state: readState() };
+        }
+        const page = pageResult.value;
         const admitted = page.messages.find(
           (message) => message.role === MESSAGE_ROLE.USER && message.id === acceptedMessageId,
         );
         if (admitted) {
+          if (!isActiveContext()) {
+            return { ok: false, error: "session or connection changed during prompt submission", state: readState() };
+          }
           return { ok: true, sent: text, messageId: admitted.id, state: readState() };
         }
-        await sleep(100);
+        const tailId = page.messages.at(-1)?.id;
+        if (tailId && tailId !== cursorMessageId) {
+          cursorMessageId = tailId;
+          if (page.messages.length >= 100) {
+            continue;
+          }
+        }
+        await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
       }
       return { ok: false, error: "prompt was not admitted to the session transcript", state: readState() };
     },

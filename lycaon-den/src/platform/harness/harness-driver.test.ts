@@ -189,6 +189,115 @@ describe("harness prompt admission", () => {
     expect(clicks).toEqual([]);
   });
 
+  it("rejects when a deferred admission page returns the accepted ID after session switches", async () => {
+    const button = document.querySelector("button")!;
+    button.disabled = false;
+    wireSendButton(button);
+
+    let resolveAdmission: (v: ReturnType<typeof messagePage>) => void = () => {};
+    vi.mocked(client.listSessionMessages)
+      .mockResolvedValueOnce(messagePage([], 0))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveAdmission = resolve; }));
+
+    const pending = window.__harness!.sendPrompt("hello");
+    await vi.advanceTimersByTimeAsync(100);
+    // Switch session while admission read is in flight, then resolve with the accepted ID.
+    document.querySelector('[data-testid="chat-stream"]')!.setAttribute("data-session-id", "session-2");
+    resolveAdmission(messagePage([{ id: "message-1", role: "user", content: "hello", seq: 1 }], 1));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await pending).toMatchObject({ ok: false });
+  });
+
+  it("aborts before clicking when the client changes on the same session during baseline read", async () => {
+    const button = document.querySelector("button")!;
+    button.disabled = false;
+    const clicks: number[] = [];
+    button.addEventListener("click", () => { clicks.push(1); });
+
+    let resolveBaseline: (v: ReturnType<typeof messagePage>) => void = () => {};
+    vi.mocked(client.listSessionMessages).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveBaseline = resolve; }),
+    );
+
+    const pending = window.__harness!.sendPrompt("hello");
+    await vi.advanceTimersByTimeAsync(100);
+    // Same session, but connection client is replaced.
+    setLycaonClientForTest(makeClient());
+    resolveBaseline(messagePage([], 0));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await pending).toMatchObject({ ok: false });
+    expect(clicks).toEqual([]);
+  });
+
+  it("rejects when the client changes on the same session during admission observation", async () => {
+    const button = document.querySelector("button")!;
+    button.disabled = false;
+    wireSendButton(button);
+
+    let resolveAdmission: (v: ReturnType<typeof messagePage>) => void = () => {};
+    vi.mocked(client.listSessionMessages)
+      .mockResolvedValueOnce(messagePage([], 0))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveAdmission = resolve; }));
+
+    const pending = window.__harness!.sendPrompt("hello");
+    await vi.advanceTimersByTimeAsync(100);
+    setLycaonClientForTest(makeClient());
+    resolveAdmission(messagePage([{ id: "message-1", role: "user", content: "hello", seq: 1 }], 1));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await pending).toMatchObject({ ok: false });
+  });
+
+  it("fails boundedly when baseline or admission transcript reads stall without repeating clicks", async () => {
+    const button = document.querySelector("button")!;
+    button.disabled = false;
+    const clicks: number[] = [];
+    button.addEventListener("click", () => { clicks.push(1); });
+
+    // Stalled baseline read.
+    vi.mocked(client.listSessionMessages).mockImplementationOnce(() => new Promise(() => {}));
+    const stalledBaseline = window.__harness!.sendPrompt("hello");
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(await stalledBaseline).toMatchObject({ ok: false });
+    expect(clicks).toEqual([]);
+
+    // Stalled admission read after one click.
+    wireSendButton(button);
+    vi.mocked(client.listSessionMessages)
+      .mockResolvedValueOnce(messagePage([], 0))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const stalledAdmission = window.__harness!.sendPrompt("hello");
+    await vi.advanceTimersByTimeAsync(5_500);
+    expect(await stalledAdmission).toMatchObject({ ok: false });
+    expect(clicks).toEqual([1]);
+  });
+
+  it("paginates past 100 competing messages to find the accepted message_id", async () => {
+    const button = document.querySelector("button")!;
+    button.disabled = false;
+    wireSendButton(button);
+
+    const competing = Array.from({ length: 100 }, (_, i) => ({
+      id: `comp-${i + 1}`,
+      role: "user" as const,
+      content: "hello",
+      seq: i + 1,
+    }));
+    vi.mocked(client.listSessionMessages)
+      .mockResolvedValueOnce(messagePage([], 0))
+      .mockResolvedValueOnce(messagePage(competing, 100))
+      .mockResolvedValueOnce(
+        messagePage([{ id: "message-1", role: "user", content: "hello", seq: 101 }], 101),
+      );
+
+    const pending = window.__harness!.sendPrompt("hello");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await pending).toMatchObject({ ok: true, sent: "hello", messageId: "message-1" });
+    expect(client.listSessionMessages).toHaveBeenCalledWith("session-1", {
+      limit: 100,
+      afterMessageId: "comp-100",
+    });
+  });
+
   it("leaves normal dispatch untouched outside capture and restores outer scope on nested capture", async () => {
     const { submissions: outer } = capturePromptSubmissions(() => {
       const { submissions: inner } = capturePromptSubmissions(() => {
