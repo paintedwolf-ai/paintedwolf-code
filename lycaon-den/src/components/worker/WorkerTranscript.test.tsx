@@ -13,6 +13,7 @@ import { openFilesSurface } from "../../platform/navigation/open-files-surface.t
 import { CHAT_ATTACHMENT_DRAG_TYPE } from "../../chat/composer/chat-attachment-drag.ts";
 import { DEN_SCROLLPORT_VIEWPORT_CLASS } from "../../platform/scrolling/scrollport-frame-dom.ts";
 import { flushScrollportFrameForTests } from "../../platform/scrolling/scrollport-frame.ts";
+import { resetSharedResizeObserverForTests } from "../../layout/shared-resize-observer.ts";
 import {
   bindScrollportMotion,
   unbindScrollportMotion,
@@ -530,6 +531,31 @@ describe("WorkerTranscript", () => {
   });
 
   it("measures viewport reading height, resets scrollport motion on worker change, and attaches paging", async () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    const observedCallbacks: { callback: ResizeObserverCallback; targets: Set<Element> }[] = [];
+    class ControlledResizeObserver {
+      private readonly entry: { callback: ResizeObserverCallback; targets: Set<Element> };
+      constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback, targets: new Set() };
+        observedCallbacks.push(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.entry.targets.delete(target);
+      }
+      disconnect() {
+        this.entry.targets.clear();
+      }
+    }
+    resetSharedResizeObserverForTests();
+    globalThis.ResizeObserver = ControlledResizeObserver as unknown as typeof ResizeObserver;
+    onTestFinished(() => {
+      resetSharedResizeObserverForTests();
+      globalThis.ResizeObserver = originalResizeObserver;
+    });
+
     const listSessionMessages = vi.fn().mockResolvedValue({ messages: [], watermark: 0 });
     setLycaonClientForTest({ listSessionMessages } as never);
     onTestFinished(() => setLycaonClientForTest(null));
@@ -586,6 +612,15 @@ describe("WorkerTranscript", () => {
     const pane = viewport.querySelector<HTMLDivElement>(".den-worker-transcript-pane")!;
     expect(pane).toBeTruthy();
 
+    // Trigger ResizeObserver delivery for the scrollport viewport so --worker-reading-h updates.
+    for (const observer of observedCallbacks) {
+      if (observer.targets.has(viewport)) {
+        observer.callback(
+          [{ target: viewport, contentRect: { width: 400, height: 400 } } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      }
+    }
     await waitFor(() => expect(pane.style.getPropertyValue("--worker-reading-h")).toBe("400px"));
 
     const activityBody = viewport.querySelector<HTMLElement>('[data-section="activity"] .den-worker-transcript-section-body');

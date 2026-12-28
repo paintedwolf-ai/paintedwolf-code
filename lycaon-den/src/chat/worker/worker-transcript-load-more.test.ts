@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import type { Message } from "../../api/types.ts";
 import { flushScrollportFrameForTests } from "../../platform/scrolling/scrollport-frame.ts";

@@ -25,6 +25,11 @@ import {
 } from "../../platform/navigation/open-source.ts";
 import { WorkerTranscript } from "./WorkerTranscript.tsx";
 
+vi.mock("../../settings/editor/file-summary-settings.ts", () => ({
+  fileSummariesEnabled: () => true,
+  fileSummariesSettingKnown: () => true,
+}));
+
 const copyMock = vi.fn().mockResolvedValue(true);
 vi.mock("../../utils/clipboard.ts", () => ({
   copyTextToClipboard: (...args: unknown[]) => copyMock(...args),

@@ -151,13 +151,18 @@ describe("WorkerHistorySection", () => {
 
     fireEvent.click(screen.getByTestId("worker-history-load-more"));
     await waitFor(() =>
-      expect(getWorkerHistory).toHaveBeenNthCalledWith(2, "proj-1", {
-        sessionId: "sess-1",
-        worker: "rec-1",
-        before: 2,
-        beforeRound: 2,
-        limit: 20,
-      }),
+      expect(getWorkerHistory).toHaveBeenNthCalledWith(
+        2,
+        "proj-1",
+        {
+          sessionId: "sess-1",
+          worker: "rec-1",
+          before: 2,
+          beforeRound: 2,
+          limit: 20,
+        },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
     );
     await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(3));
     const seqOrder = screen
