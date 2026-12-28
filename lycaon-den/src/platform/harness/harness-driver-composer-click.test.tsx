@@ -41,7 +41,7 @@ describe("harness sendPrompt mounted Composer click correlation", () => {
     const appStore = createAppStore();
     appStore.actions.setCurrentSession(idle);
     resetSessionSnapshotReads(appStore);
-    bindAppConnection(connectionServicesFixture());
+    bindAppConnection(connectionServicesFixture({ app: appStore }));
     const client = stubClient({
       listSessionMessages: vi
         .fn()
@@ -99,6 +99,7 @@ describe("harness sendPrompt mounted Composer click correlation", () => {
 
     installHarnessDriver();
     const res = await window.__harness!.sendPrompt("real click prompt");
+    expect(res.error).toBeUndefined();
     expect(res).toMatchObject({
       ok: true,
       sent: "real click prompt",
