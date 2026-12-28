@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -236,12 +237,21 @@ func TestFullPassWorkflowEntryConcurrentAdmissionDeduplicatesAndReentryStartsFre
 
 	// Finish the first pass, then re-enter the phase with entry 3: a new pass is started.
 	finishBusyScan(t, cadence, store, busy)
-	entry1Loaded, err := store.FullPasses.FullPass(t.Context(), passes[0].ID)
-	testutil.FailErr(t, "reload pass 1", err)
-	for _, member := range entry1Loaded.Members {
-		if member.Scan != nil {
-			finishBusyScan(t, cadence, store, member.Scan.ID)
+	for {
+		claimed, err := store.Runs.ClaimNext(t.Context())
+		testutil.FailErr(t, "claim pass 1 scan", err)
+		if claimed == nil {
+			break
 		}
+		won, err := store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{})
+		testutil.FailErr(t, "complete pass 1 scan", err)
+		if !won {
+			t.Fatalf("pass 1 scan %s completion lost", claimed.ID)
+		}
+		completed, err := store.Reads.Get(t.Context(), claimed.ID)
+		testutil.FailErr(t, "read completed pass 1 scan", err)
+		cadence.OnTerminal(t.Context(), *completed)
+		cadence.Tick(t.Context())
 	}
 
 	reentryPass, err := cadence.RequestFull(t.Context(), dir, nil, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{

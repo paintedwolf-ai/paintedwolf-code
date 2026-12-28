@@ -213,7 +213,10 @@ func TestObligationEntryScopingAndReconciliationRecovery(t *testing.T) {
 	}
 
 	// An enqueue failure stamped for entry 1 applies to entry 1 but NOT to a newer entry 2.
-	def, _ := manifest.PhaseByID("scan_phase")
+	def, ok := manifest.PhaseByID(run.CurrentPhase)
+	if !ok {
+		t.Fatalf("missing phase %q in manifest", run.CurrentPhase)
+	}
 	obligation.enterErr = errors.New("enqueue unavailable")
 	testutil.FailErr(t, "trigger failed enqueue", mgr.Obligations.TriggerOnEnter(ctx, run, 1, projectDir, def))
 	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
@@ -222,7 +225,7 @@ func TestObligationEntryScopingAndReconciliationRecovery(t *testing.T) {
 		t.Fatal("expected ObligationFailedInVars = true for matching entry 1")
 	}
 	entry2Vars := runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
-		EntryID: 2, Kind: runstate.PhaseWakeReenter, Phase: "scan_phase", PreviousPhase: "scan_phase", WakeOwed: true,
+		EntryID: 2, Kind: runstate.PhaseWakeReenter, Phase: run.CurrentPhase, PreviousPhase: run.CurrentPhase, WakeOwed: true,
 	})
 	if conditions.ObligationFailedInVars(entry2Vars, "scan") {
 		t.Fatal("entry 1 enqueue failure unexpectedly matched entry 2")
