@@ -28,6 +28,7 @@ import type { TauriPlatform } from "../platform/runtime.ts";
 import { createClaimable } from "../platform/interaction/claimable.ts";
 import { isImeComposition } from "../platform/interaction/ime-composition.ts";
 import { CONTRIBUTION_EXECUTOR } from "../api/vocab.generated.ts";
+import { focusRegionContainsTarget } from "./focus-region.ts";
 
 /** Signals that a handler left its key unconsumed. */
 export const COMMAND_DECLINED = "command-declined" as const;
@@ -382,9 +383,15 @@ function bindingAcceptsTarget(
   target: EventTarget | null | undefined,
 ): boolean {
   const editingInput = isEditableTarget(target ?? null);
-  if (editingInput && binding.scope === COMMAND_SCOPE.FILES && contributionCommand(binding.commandId)?.category === "editing") {
+  const command = contributionCommand(binding.commandId);
+  if (editingInput && binding.scope === COMMAND_SCOPE.FILES && command?.category === "editing") {
     const element = target as HTMLElement;
-    if (typeof element.closest !== "function" || !element.closest(".cm-content")) return false;
+    const inEditor = typeof element.closest === "function" && Boolean(element.closest(".cm-content"));
+    const inFindBar =
+      typeof command.handler_id === "string" &&
+      command.handler_id.startsWith("find.") &&
+      focusRegionContainsTarget("find", target);
+    if (!inEditor && !inFindBar) return false;
   }
   return (
     !editingInput ||
@@ -431,6 +438,35 @@ export function invokeShortcutBinding(
   if (!shortcutBindingAvailable(bindingId, binding, target)) return false;
   const selected = selectedBinding(binding, currentContext());
   return selected ? runBinding(selected) : false;
+}
+
+/** Checks whether the effective dispatcher claims a local keydown event. */
+export function shortcutMatchesEvent(
+  event: KeyboardEventLike & {
+    target?: EventTarget | null;
+    isComposing?: boolean;
+    keyCode?: number;
+  },
+): boolean {
+  if (isImeComposition(event) || shortcutCommandsSuspended() || pendingLeader) {
+    return false;
+  }
+  const chord = eventToChord(event, activePlatform());
+  if (!chord) return false;
+  const ctx = currentContext();
+  const keymap = resolved();
+  if (leaderIsPrefix(keymap, chord) && !ctx.overlayActive) {
+    return true;
+  }
+  const selected = matchBinding(chord, ctx, keymap);
+  if (!selected) return false;
+  if (
+    (chord === "Enter" || chord === "Space") &&
+    isNativeActivationTarget(event.target ?? null)
+  ) {
+    return false;
+  }
+  return bindingAcceptsTarget(selected, chord, event.target);
 }
 
 /** Checks a local key handler against the shared shortcut gate. */

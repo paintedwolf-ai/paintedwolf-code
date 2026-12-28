@@ -32,6 +32,7 @@ import {
 import { STOCK_FRAME } from "../contributions/stock-frame.generated.ts";
 import { seedContributionFrameForTest, resetContributionStoreForTest } from "../contributions/contribution-store.ts";
 import { setShellFactState } from "../contributions/shell-facts.ts";
+import { registerFocusRegion, releaseFocusRegion } from "./focus-region.ts";
 import type { KeyboardEventLike } from "./chord.ts";
 
 // Most cases use open availability.
@@ -272,6 +273,55 @@ describe("dispatchKeyboardEvent", () => {
     expect(select).not.toHaveBeenCalled();
     expect(dispatchKeyboardEvent(evt({ key: "a", code: "KeyA", metaKey: true, target: content })).handled).toBe(true);
     expect(select).toHaveBeenCalledOnce();
+  });
+
+  it("permits find editing commands inside the find focus region but not unrelated inputs", () => {
+    setDispatcherPlatformForTests("macos");
+    seedStockFrame({ filesStageActive: true });
+    setDispatcherContextForTests(() => ({
+      filesStageActive: true,
+      overlayActive: false,
+      composerFocused: false,
+    }));
+    const selectAllMatches = vi.fn();
+    const editorSelectAll = vi.fn();
+    registerCommandHandler("find.selectAllMatches", selectAllMatches);
+    registerCommandHandler("editor.selectAll", editorSelectAll);
+
+    const findBar = document.createElement("div");
+    const findInput = document.createElement("input");
+    findBar.appendChild(findInput);
+    const unrelatedInput = document.createElement("input");
+    document.body.append(findBar, unrelatedInput);
+
+    const claim = {};
+    registerFocusRegion("find", findBar, claim);
+    try {
+      expect(
+        dispatchKeyboardEvent(
+          evt({ key: "Enter", code: "Enter", metaKey: true, altKey: true, target: unrelatedInput }),
+        ).handled,
+      ).toBe(false);
+      expect(selectAllMatches).not.toHaveBeenCalled();
+
+      expect(
+        dispatchKeyboardEvent(
+          evt({ key: "a", code: "KeyA", metaKey: true, target: findInput }),
+        ).handled,
+      ).toBe(false);
+      expect(editorSelectAll).not.toHaveBeenCalled();
+
+      expect(
+        dispatchKeyboardEvent(
+          evt({ key: "Enter", code: "Enter", metaKey: true, altKey: true, target: findInput }),
+        ).handled,
+      ).toBe(true);
+      expect(selectAllMatches).toHaveBeenCalledOnce();
+    } finally {
+      releaseFocusRegion("find", claim);
+      findBar.remove();
+      unrelatedInput.remove();
+    }
   });
 
   it("keeps overlay scope until its last claim releases", () => {
