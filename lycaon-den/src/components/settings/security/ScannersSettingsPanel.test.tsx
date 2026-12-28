@@ -119,6 +119,7 @@ function mockClient(overrides: Record<string, unknown> = {}) {
     deleteScanner: vi.fn().mockResolvedValue(undefined),
     replaceScannerSlot: vi.fn().mockResolvedValue(catalog),
     updateProjectScanner: vi.fn().mockResolvedValue(catalog.scanners[0]),
+    resetProjectScanners: vi.fn().mockResolvedValue(catalog),
     ...overrides,
   };
 }
@@ -523,16 +524,25 @@ describe("ScannersSettingsPanel", () => {
     });
   });
 
-  it("clears every project row when the override is turned off", async () => {
-    const overridden = {
+  it("atomically resets project overrides on Follow device and reflects subsequent device changes", async () => {
+    let projectOverridden = true;
+    let deviceSastEnabled = true;
+    const currentCatalog = () => ({
       ...catalog,
       scanners: catalog.scanners.map((s) => ({
         ...s,
-        catalog_source: "project" as const,
+        enabled: s.id === "lycaon-sast" ? (projectOverridden ? false : deviceSastEnabled) : s.enabled,
+        catalog_source: projectOverridden ? ("project" as const) : s.catalog_source,
       })),
-    };
+    });
+    const listProjectScanners = vi.fn(async () => currentCatalog());
+    const resetProjectScanners = vi.fn(async () => {
+      projectOverridden = false;
+      return currentCatalog();
+    });
     const client = mockClient({
-      listProjectScanners: vi.fn().mockResolvedValue(overridden),
+      listProjectScanners,
+      resetProjectScanners,
     });
     const { getByTestId } = render(() => (
       <ScannersSettingsPanel
@@ -555,11 +565,59 @@ describe("ScannersSettingsPanel", () => {
     fireEvent.click(getByTestId("project-override-toggle"));
 
     await waitFor(() => {
-      expect(client.updateProjectScanner).toHaveBeenCalledWith(
-        "p1",
-        "lycaon-sast",
-        { enabled: false },
-      );
+      expect(resetProjectScanners).toHaveBeenCalledTimes(1);
+      expect(resetProjectScanners).toHaveBeenCalledWith("p1");
     });
+    expect(client.updateProjectScanner).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        getByTestId("project-settings-override").getAttribute("data-enabled"),
+      ).toBe("false"),
+    );
+
+    // A subsequent device-level scanner change is reflected when the project reloads.
+    deviceSastEnabled = false;
+    const refreshed = await client.listProjectScanners("p1");
+    expect(refreshed.scanners.find((s) => s.id === "lycaon-sast")?.enabled).toBe(false);
+    expect(refreshed.scanners.every((s) => s.catalog_source !== "project")).toBe(true);
+  });
+
+  it("reconciles project scanner state when Follow device reset fails", async () => {
+    const overridden = {
+      ...catalog,
+      scanners: catalog.scanners.map((s) => ({
+        ...s,
+        catalog_source: "project" as const,
+      })),
+    };
+    const listProjectScanners = vi.fn().mockResolvedValue(overridden);
+    const resetProjectScanners = vi.fn().mockRejectedValueOnce(new Error("reset failed"));
+    const client = mockClient({
+      listProjectScanners,
+      resetProjectScanners,
+    });
+    const { getByTestId } = render(() => (
+      <ScannersSettingsPanel
+        client={client as never}
+        projectId="p1"
+        alwaysProjectScope
+      />
+    ));
+
+    await waitFor(() =>
+      expect(
+        getByTestId("project-settings-override").getAttribute("data-enabled"),
+      ).toBe("true"),
+    );
+    const loadsBefore = listProjectScanners.mock.calls.length;
+    fireEvent.click(getByTestId("project-override-toggle"));
+
+    await waitFor(() => expect(resetProjectScanners).toHaveBeenCalledWith("p1"));
+    await waitFor(() =>
+      expect(listProjectScanners.mock.calls.length).toBeGreaterThan(loadsBefore),
+    );
+    expect(
+      getByTestId("project-settings-override").getAttribute("data-enabled"),
+    ).toBe("true");
   });
 });

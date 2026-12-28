@@ -3,6 +3,7 @@ package hostcontracts
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -177,5 +178,100 @@ func TestScannersProjectCommandRejected(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected project_fields_forbidden in rejected scanners: %+v", list.Rejected)
+	}
+}
+
+func TestScannersProjectResetFollowsDeviceChanges(t *testing.T) {
+	t.Setenv("LYCAON_TEST", "1")
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	srv := contractfixture.NewTestServer(t, contractfixture.WithScannerCatalog, contractfixture.WithTrustSurfaces(t))
+
+	projectDir := t.TempDir()
+	overlayDir := filepath.Join(projectDir, settingsoverlay.DirName())
+	testutil.FailErr(t, "mkdir overlay", os.MkdirAll(overlayDir, 0o700))
+	unrelatedPath := filepath.Join(overlayDir, "unrelated.yaml")
+	testutil.FailErr(t, "write unrelated", os.WriteFile(unrelatedPath, []byte("keep: true\n"), 0o600))
+
+	p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, projectDir)
+	testutil.FailErr(t, "CreateWithRoot", err)
+
+	listRec := httptest.NewRecorder()
+	srv.ServeHTTP(listRec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/scanners", nil))
+	var deviceList wire.ScannerListResponse
+	testutil.FailErr(t, "decode device list", json.Unmarshal(listRec.Body.Bytes(), &deviceList))
+	if len(deviceList.Scanners) == 0 {
+		t.Fatal("expected host scanners")
+	}
+	hostID := deviceList.Scanners[0].ID
+	initialEnabled := deviceList.Scanners[0].Enabled
+
+	// Explicit project disable writes a project overlay.
+	patchBody, err := json.Marshal(wire.UpdateProjectScannerRequest{Enabled: new(!initialEnabled)})
+	testutil.FailErr(t, "marshal patch", err)
+	patchRec := httptest.NewRecorder()
+	srv.ServeHTTP(patchRec, contractfixture.NewAuthedRequest(http.MethodPatch, "/v1/projects/"+p.ID+"/scanners/"+hostID, bytes.NewReader(patchBody)))
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("project patch status = %d body=%s", patchRec.Code, patchRec.Body.String())
+	}
+
+	// Single atomic Follow-device reset clears scanners.yaml and preserves unrelated config.
+	resetRec := httptest.NewRecorder()
+	srv.ServeHTTP(resetRec, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/scanners", nil))
+	if resetRec.Code != http.StatusOK {
+		t.Fatalf("project reset status = %d body=%s", resetRec.Code, resetRec.Body.String())
+	}
+	var afterReset wire.ScannerListResponse
+	testutil.FailErr(t, "decode reset", json.Unmarshal(resetRec.Body.Bytes(), &afterReset))
+	for _, s := range afterReset.Scanners {
+		if s.CatalogSource == "project" {
+			t.Fatalf("expected project overrides cleared, got %+v", s)
+		}
+		if s.ID == hostID && s.Enabled != initialEnabled {
+			t.Fatalf("expected restored device enabled=%v, got %v", initialEnabled, s.Enabled)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(overlayDir, "scanners.yaml")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected project scanners.yaml removed, stat err=%v", err)
+	}
+	unrelatedData, err := os.ReadFile(unrelatedPath)
+	testutil.FailErr(t, "read unrelated", err)
+	if string(unrelatedData) != "keep: true\n" {
+		t.Fatalf("unrelated config modified: %q", string(unrelatedData))
+	}
+
+	// Device changes after reset propagate immediately to the project view.
+	nextDeviceEnabled := !initialEnabled
+	devicePatchBody, err := json.Marshal(wire.UpdateScannerRequest{Enabled: &nextDeviceEnabled})
+	testutil.FailErr(t, "marshal device patch", err)
+	devicePatchRec := httptest.NewRecorder()
+	srv.ServeHTTP(devicePatchRec, contractfixture.NewAuthedRequest(http.MethodPatch, "/v1/scanners/"+hostID, bytes.NewReader(devicePatchBody)))
+	if devicePatchRec.Code != http.StatusOK {
+		t.Fatalf("device patch status = %d body=%s", devicePatchRec.Code, devicePatchRec.Body.String())
+	}
+	projListRec := httptest.NewRecorder()
+	srv.ServeHTTP(projListRec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/scanners", nil))
+	if projListRec.Code != http.StatusOK {
+		t.Fatalf("project list status = %d body=%s", projListRec.Code, projListRec.Body.String())
+	}
+	var afterDeviceChange wire.ScannerListResponse
+	testutil.FailErr(t, "decode project list", json.Unmarshal(projListRec.Body.Bytes(), &afterDeviceChange))
+	matched := false
+	for _, s := range afterDeviceChange.Scanners {
+		if s.ID == hostID {
+			matched = true
+			if s.Enabled != nextDeviceEnabled || s.CatalogSource == "project" {
+				t.Fatalf("expected project to follow device enabled=%v, got %+v", nextDeviceEnabled, s)
+			}
+		}
+	}
+	if !matched {
+		t.Fatalf("scanner %q missing after device change", hostID)
+	}
+
+	// Resetting again with no overlay is idempotent.
+	secondResetRec := httptest.NewRecorder()
+	srv.ServeHTTP(secondResetRec, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/scanners", nil))
+	if secondResetRec.Code != http.StatusOK {
+		t.Fatalf("second reset status = %d body=%s", secondResetRec.Code, secondResetRec.Body.String())
 	}
 }

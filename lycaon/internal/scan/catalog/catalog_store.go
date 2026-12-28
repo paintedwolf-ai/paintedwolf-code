@@ -237,6 +237,19 @@ func (s *CatalogStore) SetProjectScannerEnabled(ctx context.Context, projectDir,
 	})
 }
 
+// ClearProjectScannerOverrides atomically removes the project scanners.yaml overlay
+// so the project inherits device scanner enablement. Unrelated files in the project
+// overlay directory and device overlays are untouched.
+func (s *CatalogStore) ClearProjectScannerOverrides(ctx context.Context, projectDir string) error {
+	path := ProjectScannersPath(projectDir)
+	return s.update(ctx, path, false, func() error {
+		if err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(path)}); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
+}
+
 // setScannerEnabledInOverlay updates an in-memory overlay so callers can
 // persist a complete slot swap with one file replacement.
 func setScannerEnabledInOverlay(cfg *ScannerConfig, id string, enabled, projectOnly bool) error {
