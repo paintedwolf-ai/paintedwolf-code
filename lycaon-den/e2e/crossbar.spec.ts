@@ -175,7 +175,7 @@ webE2e.describe("Crossbar", () => {
     test.setTimeout(120_000);
     await bootstrapChatSession(page);
 
-    await page.keyboard.press("ControlOrMeta+Shift+f");
+    await page.keyboard.press(`${await appMod(page)}+Shift+f`);
     await expect(page.getByTestId("crossbar")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId("crossbar-mode-evidence")).toHaveAttribute(
       "aria-selected",
