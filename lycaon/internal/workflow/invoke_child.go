@@ -308,6 +308,19 @@ func (m *Children) invokeChild(
 		}
 		return nil, err
 	}
+	return m.finishChildStart(ctx, sess, parent, childRun, childManifest, vars, projectDir, terminalSink, phaseEnterDef)
+}
+
+func (m *Children) finishChildStart(
+	ctx context.Context,
+	sess *api.Session,
+	parent, childRun *api.WorkflowRun,
+	childManifest workflowdef.Manifest,
+	vars map[string]any,
+	projectDir string,
+	terminalSink bool,
+	phaseEnterDef *workflowdef.PhaseDef,
+) (*api.WorkflowRun, error) {
 	var enterErr error
 	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok && !terminalSink {
 		childEntryID := runstate.PhaseWakeFromVars(vars, childRun).EntryID
