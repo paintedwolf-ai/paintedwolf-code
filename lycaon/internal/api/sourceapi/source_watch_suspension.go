@@ -2,12 +2,17 @@ package sourceapi
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 )
+
+func projectDefinitelyDeleted(err error) bool {
+	return errors.Is(err, project.ErrNotFound)
+}
 
 func (s *Watch) bindWorkspaceWatchForEpoch(ctx context.Context, p *project.Project, attemptEpoch uint64) (bound bool, active bool, state *projectWatchCoverage, boundGen uint64) {
 	s.watchBindingMu.Lock()
@@ -17,7 +22,7 @@ func (s *Watch) bindWorkspaceWatchForEpoch(ctx context.Context, p *project.Proje
 	}
 	current, err := s.ProjectRegistry.Get(ctx, p.ID)
 	if err != nil || current == nil || current.RootsGeneration != p.RootsGeneration {
-		if err != nil || current == nil {
+		if projectDefinitelyDeleted(err) {
 			delete(s.watchStopped, p.ID)
 			delete(s.watchLifecycleEpoch, p.ID)
 		}
@@ -102,7 +107,7 @@ func (s *Watch) StopProjectWatch(ctx context.Context, projectID string) error {
 	if projectID != "" {
 		retired := false
 		if s.ProjectRegistry != nil {
-			if p, err := s.ProjectRegistry.Get(ctx, projectID); err != nil || p == nil {
+			if _, err := s.ProjectRegistry.Get(ctx, projectID); projectDefinitelyDeleted(err) {
 				retired = true
 			}
 		}
@@ -142,7 +147,7 @@ func (s *Watch) SuspendProjectWatch(ctx context.Context, projectID string) (func
 	resume := sync.OnceFunc(func() {
 		retired := false
 		if s.ProjectRegistry != nil {
-			if p, err := s.ProjectRegistry.Get(context.Background(), projectID); err != nil || p == nil {
+			if _, err := s.ProjectRegistry.Get(context.Background(), projectID); projectDefinitelyDeleted(err) {
 				retired = true
 			}
 		}

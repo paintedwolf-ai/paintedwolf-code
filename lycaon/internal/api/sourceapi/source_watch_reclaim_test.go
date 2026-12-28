@@ -2,6 +2,7 @@ package sourceapi
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -45,12 +46,28 @@ type gatedProjectGetRegistry struct {
 	calls     atomic.Int32
 	entered   chan struct{}
 	release   chan struct{}
+	failMu    sync.Mutex
+	failErr   error
+}
+
+func (r *gatedProjectGetRegistry) setFailErr(err error) {
+	r.failMu.Lock()
+	r.failErr = err
+	r.failMu.Unlock()
 }
 
 func (r *gatedProjectGetRegistry) Get(ctx context.Context, id string) (*project.Project, error) {
-	if id == r.targetID && r.calls.Add(1) == r.blockCall {
-		close(r.entered)
-		<-r.release
+	if id == r.targetID {
+		if r.blockCall > 0 && r.calls.Add(1) == r.blockCall {
+			close(r.entered)
+			<-r.release
+		}
+		r.failMu.Lock()
+		err := r.failErr
+		r.failMu.Unlock()
+		if err != nil {
+			return nil, err
+		}
 	}
 	return r.Registry.Get(ctx, id)
 }
@@ -431,6 +448,56 @@ func TestWatchReclaimAndLifecycleFencing(t *testing.T) {
 		server.Watch.watchBindingMu.Unlock()
 		if hasStoppedAfter || hasEpochAfter {
 			t.Fatalf("expected retired project lifecycle maps cleaned up, got stopped=%t epoch=%t", hasStoppedAfter, hasEpochAfter)
+		}
+	})
+
+	t.Run("transient_registry_error_during_stop_does_not_reset_epoch_or_allow_stale_bind", func(t *testing.T) {
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+		})
+		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+		testutil.FailErr(t, "create watched project", err)
+		t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseGet := func() { releaseOnce.Do(func() { close(release) }) }
+		defer releaseGet()
+
+		gated := &gatedProjectGetRegistry{
+			Registry:  server.Watch.ProjectRegistry,
+			targetID:  p.ID,
+			blockCall: 2,
+			entered:   entered,
+			release:   release,
+		}
+		server.Watch.ProjectRegistry = gated
+
+		// Queue activation at epoch 0 and hold it before bindWorkspaceWatchForEpoch.
+		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+		<-entered
+
+		// Inject a transient (non-ErrNotFound) registry error during StopProjectWatch
+		// and during a follow-up ScheduleSourceWatch lookup failure.
+		gated.setFailErr(errors.New("transient registry unavailable"))
+		testutil.FailErr(t, "stop watch during transient lookup error", server.Watch.StopProjectWatch(t.Context(), p.ID))
+		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+
+		// Clear the transient error and release the stale epoch-0 job.
+		gated.setFailErr(nil)
+		releaseGet()
+		waitWatchJobDrained(t, server.Watch, p.ID)
+
+		server.Watch.watchBindingMu.Lock()
+		stopped := server.Watch.watchStopped[p.ID]
+		epoch := server.Watch.watchLifecycleEpoch[p.ID]
+		server.Watch.watchBindingMu.Unlock()
+		if !stopped || epoch == 0 {
+			t.Fatalf("transient lookup error cleared lifecycle fence: stopped=%t epoch=%d", stopped, epoch)
+		}
+		if repochange.Coverage(p.Roots[0].Path).Watching {
+			t.Fatal("stale epoch-0 activation bound watch after StopProjectWatch hit transient registry error")
 		}
 	})
 }

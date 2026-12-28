@@ -32,7 +32,9 @@ func (s *Watch) scheduleSourceWatch(parent context.Context, projectID string, re
 	}
 	p, err := s.ProjectRegistry.Get(parent, projectID)
 	if err != nil || p == nil {
-		s.retireProjectWatchLifecycle(projectID)
+		if projectDefinitelyDeleted(err) {
+			s.retireProjectWatchLifecycle(projectID)
+		}
 		return false
 	}
 	s.watchBindingMu.Lock()
@@ -127,7 +129,9 @@ func (s *Watch) ensureSourceWatchForEpoch(ctx context.Context, projectID string,
 	p, err := s.ProjectRegistry.Get(ctx, projectID)
 	if err != nil || p == nil {
 		s.clearProjectWatchCoverage(projectID)
-		s.retireProjectWatchLifecycle(projectID)
+		if projectDefinitelyDeleted(err) {
+			s.retireProjectWatchLifecycle(projectID)
+		}
 		return 0, false
 	}
 	s.ensureWorkspaceWatchForEpoch(ctx, p, attemptEpoch)
