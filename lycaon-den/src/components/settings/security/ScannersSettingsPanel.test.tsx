@@ -1016,4 +1016,73 @@ describe("ScannersSettingsPanel", () => {
     await waitFor(() => expect(client.updateProjectScanner).toHaveBeenCalledTimes(3));
     expect(client.createScanner).toHaveBeenCalledTimes(1);
   });
+
+  it("remembers global creation across A->B when B accepted catalog-only list before A committed", async () => {
+    const overridden = {
+      ...catalog,
+      scanners: catalog.scanners.map((s) => ({ ...s, catalog_source: "project" as const })),
+    };
+    let resolveCreateA!: () => void;
+    let createCalls = 0;
+    let projBLoads = 0;
+    const client = mockClient({
+      listProjectScanners: vi.fn((projectId: string) => {
+        if (projectId === "proj-A") return Promise.resolve(overridden);
+        projBLoads += 1;
+        if (projBLoads === 1) return Promise.resolve(overridden);
+        return Promise.reject(new Error("proj-B refresh failed"));
+      }),
+      createScanner: vi.fn(() => {
+        createCalls += 1;
+        if (createCalls === 1) {
+          return new Promise<void>((res) => {
+            resolveCreateA = res;
+          });
+        }
+        return Promise.reject(new LycaonApiError("scanner already exists", 409, "internal_error"));
+      }),
+    });
+
+    const [projectId, setProjectId] = createSignal("proj-A");
+    const { getByTestId } = render(() => (
+      <ScannersSettingsPanel
+        client={client as never}
+        projectId={projectId()}
+        alwaysProjectScope
+      />
+    ));
+
+    // 1. Start global catalog creation on proj-A.
+    await waitFor(() => expect(getByTestId("scanners-change-sast")).toBeTruthy());
+    fireEvent.click(getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(client.createScanner).toHaveBeenCalledTimes(1));
+
+    // 2. Switch to proj-B and let proj-B accept its catalog-only list BEFORE proj-A's create commits.
+    setProjectId("proj-B");
+    flush();
+    await waitFor(() => expect(screen.queryByTestId("scanners-add-dialog")).toBeNull());
+    await waitFor(() => expect(projBLoads).toBe(1));
+    await waitFor(() => expect(getByTestId("scanners-change-sast")).toBeTruthy());
+
+    // 3. proj-A's global create now resolves: must NOT write proj-A's slot.
+    resolveCreateA();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(client.updateProjectScanner).not.toHaveBeenCalled();
+
+    // 4. Choosing the same catalog ID in proj-B must NOT retry createScanner (which would 409)
+    //    and must select semgrep_sast on proj-B directly.
+    fireEvent.click(getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() =>
+      expect(client.updateProjectScanner).toHaveBeenCalledWith("proj-B", "semgrep_sast", {
+        enabled: true,
+      }),
+    );
+    expect(client.createScanner).toHaveBeenCalledTimes(1);
+    expect(client.updateProjectScanner).toHaveBeenCalledTimes(1);
+  });
 });
