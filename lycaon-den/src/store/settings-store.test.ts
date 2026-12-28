@@ -348,19 +348,19 @@ describe("effective limits invalidation", () => {
     expect(store.state.effectiveLimits).toBeUndefined();
   });
 
-  it("observes fresh settings across real client layers when a pre-mutation GET is still in flight", async () => {
+  it("observes fresh settings across real client layers when store-driven pre-mutation loads complete late", async () => {
     vi.useFakeTimers();
     try {
-      const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "tok-p011" };
-      const clientA = createLycaonClient(connection);
-      const clientB = createLycaonClient(connection);
+      const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "settings-token" };
+      const client = createLycaonClient(connection);
       const store = createSettingsStore();
+      const otherStore = createSettingsStore();
       store.actions.setEffectiveLimits("project-a", limitsFixture({ scope: "project", session_spend_ceiling_nano_usd: 50 }));
 
+      let resolvePanel!: (res: Response) => void;
       let resolveEffective!: (res: Response) => void;
-      let resolveGlobal!: (res: Response) => void;
-      let effectiveCalls = 0;
       let globalCalls = 0;
+      let effectiveCalls = 0;
 
       vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -370,38 +370,78 @@ describe("effective limits invalidation", () => {
           return new Response(JSON.stringify(limitsFixture({ scope: "project", session_spend_ceiling_nano_usd: 200 })), { status: 200 });
         }
         globalCalls += 1;
-        if (globalCalls === 1) return new Promise<Response>((resolve) => { resolveGlobal = resolve; });
+        if (globalCalls === 1) return new Promise<Response>((resolve) => { resolvePanel = resolve; });
         return new Response(JSON.stringify(limitsFixture({ scope: "global", session_spend_ceiling_nano_usd: 250 })), { status: 200 });
       }));
 
-      // Pre-mutation reads in flight on clientA (populates both getFlights and http.ts sharedReads).
-      const preEffective = clientA.getLimitsSettings("project-a");
-      const preGlobal = clientA.getLimitsSettings();
-      expect(effectiveCalls).toBe(1);
+      // Drive pre-mutation reads through actual store writers (panel load on store + otherStore, effective refresh on store).
+      const pendingPanel = loadSettingsPanel(store, client, [], "budgets");
+      const pendingOtherPanel = loadSettingsPanel(otherStore, client, [], "budgets");
+      await Promise.resolve();
+      // Ordinary same-generation panel loads share one transport fetch.
       expect(globalCalls).toBe(1);
 
-      // Post-mutation invalidation on clientA (Layer 1 getFlights) and clientB (Layer 2 sharedReads).
-      const scheduler = createSettingsInvalidationScheduler(store, () => clientA, () => [], () => undefined);
+      const pendingEffective = refreshSettingsSlices(store, client, [], ["limits"]);
+      await Promise.resolve();
+      expect(effectiveCalls).toBe(1);
+
+      // Post-mutation invalidation fires while both pre-mutation store loads are still in flight.
+      const scheduler = createSettingsInvalidationScheduler(store, () => client, () => [], () => undefined);
       scheduler.schedule(["limits"]);
       await vi.advanceTimersByTimeAsync(SETTINGS_INVALIDATION_MS);
+
+      // Effective limits immediately bypassed client-impl getFlights and installed fresh 200.
+      expect(effectiveCalls).toBe(2);
       expect(store.state.effectiveLimits?.limits.session_spend_ceiling_nano_usd).toBe(200);
-      expect(store.state.limits?.session_spend_ceiling_nano_usd).toBe(250);
 
-      const storeB = createSettingsStore();
-      await refreshSettingsSlices(storeB, clientB, [], ["limits"]);
-      expect(storeB.state.limits?.session_spend_ceiling_nano_usd).toBe(250);
-
-      // Resolving the stale pre-mutation GETs must not overwrite fresh store state.
+      // Deliver stale pre-mutation responses AFTER invalidation: late completions must not install/overwrite fresh state.
       resolveEffective(new Response(JSON.stringify(limitsFixture({ scope: "project", session_spend_ceiling_nano_usd: 100 })), { status: 200 }));
-      resolveGlobal(new Response(JSON.stringify(limitsFixture({ scope: "global", session_spend_ceiling_nano_usd: 150 })), { status: 200 }));
-      await Promise.all([preEffective, preGlobal]);
-      expect(store.state.effectiveLimits?.limits.session_spend_ceiling_nano_usd).toBe(200);
+      resolvePanel(new Response(JSON.stringify(limitsFixture({ scope: "global", session_spend_ceiling_nano_usd: 150 })), { status: 200 }));
+      await Promise.all([pendingPanel, pendingOtherPanel, pendingEffective]);
+
+      expect(globalCalls).toBe(2);
       expect(store.state.limits?.session_spend_ceiling_nano_usd).toBe(250);
-      expect(storeB.state.limits?.session_spend_ceiling_nano_usd).toBe(250);
+      expect(store.state.effectiveLimits?.limits.session_spend_ceiling_nano_usd).toBe(200);
       scheduler.cancel();
     } finally {
       vi.unstubAllGlobals();
       vi.useRealTimers();
+    }
+  });
+
+  it("bypasses shared HTTP reads across separate clients while the first client's panel read is still in flight", async () => {
+    try {
+      const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "settings-token" };
+      const clientA = createLycaonClient(connection);
+      const clientB = createLycaonClient(connection);
+      const storeA = createSettingsStore();
+      const storeB = createSettingsStore();
+
+      let resolveA!: (res: Response) => void;
+      let calls = 0;
+
+      vi.stubGlobal("fetch", vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) return new Promise<Response>((resolve) => { resolveA = resolve; });
+        return new Response(JSON.stringify(limitsFixture({ scope: "global", session_spend_ceiling_nano_usd: 300 })), { status: 200 });
+      }));
+
+      // Client A starts an actual store panel load, populating http.ts sharedReads (not yet evicted).
+      const pendingA = loadSettingsPanel(storeA, clientA, [], "budgets");
+      await Promise.resolve();
+      expect(calls).toBe(1);
+
+      // While Client A's original shared read is STILL in flight, Client B refreshes after invalidation.
+      await refreshSettingsSlices(storeB, clientB, [], ["limits"]);
+      expect(calls).toBe(2);
+      expect(storeB.state.limits?.session_spend_ceiling_nano_usd).toBe(300);
+
+      // Resolving Client A's stale read afterwards leaves storeB untouched.
+      resolveA(new Response(JSON.stringify(limitsFixture({ scope: "global", session_spend_ceiling_nano_usd: 100 })), { status: 200 }));
+      await pendingA;
+      expect(storeB.state.limits?.session_spend_ceiling_nano_usd).toBe(300);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });
