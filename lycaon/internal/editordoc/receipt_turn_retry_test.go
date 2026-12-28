@@ -33,7 +33,7 @@ func assertPersistedAffiliation(t *testing.T, f externalFixture, documentID, ope
 	}
 }
 
-func seedSnapshotEdit(t *testing.T, f externalFixture, d Document, content string) (Document, string) {
+func seedSnapshotEdit(t *testing.T, f externalFixture, d *Document, content string) (*Document, string) {
 	t.Helper()
 	editOp := uuid.NewString()
 	updated, err := f.service.ReplaceSnapshot(t.Context(), d.ID, f.project.ID, SnapshotReplacement{
