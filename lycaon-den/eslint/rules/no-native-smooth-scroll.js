@@ -1,9 +1,7 @@
+import { staticPropertyName } from "./ast.js";
+
 const JUMP_BEHAVIORS = new Set(["instant", "auto"]);
 const NATIVE_SCROLL_METHODS = new Set(["scroll", "scrollTo", "scrollBy", "scrollIntoView", "scrollIntoViewIfNeeded"]);
-
-function keyName(property) {
-  return property.key.type === "Identifier" ? property.key.name : property.key.value;
-}
 
 /**
  * Coordinate pairs take no options; a lone options bag names an animated behavior or hides its contents.
@@ -16,7 +14,7 @@ function mayRequestBehavior(method, args) {
   if (options.type !== "ObjectExpression") return method !== "scroll";
   return options.properties.some((property) => {
     if (property.type === "SpreadElement") return true;
-    if (property.computed || keyName(property) !== "behavior") return false;
+    if (staticPropertyName(property.key, property.computed) !== "behavior") return false;
     if (property.shorthand) return true;
     // A jump is safe to request by name; anything else may animate.
     return !(property.value.type === "Literal" && JUMP_BEHAVIORS.has(property.value.value));
@@ -40,8 +38,9 @@ export default {
     return {
       CallExpression(node) {
         const callee = node.callee;
-        if (callee.type !== "MemberExpression" || callee.computed) return;
-        if (NATIVE_SCROLL_METHODS.has(callee.property.name) && mayRequestBehavior(callee.property.name, node.arguments)) {
+        if (callee.type !== "MemberExpression") return;
+        const method = staticPropertyName(callee.property, callee.computed);
+        if (method && NATIVE_SCROLL_METHODS.has(method) && mayRequestBehavior(method, node.arguments)) {
           context.report({ node, messageId: "smooth" });
         }
       },
@@ -59,6 +58,8 @@ export default {
 
 const ANIMATED = [
   `declare const viewport: HTMLElement; viewport.scrollTo({ top: 4, behavior: "smooth" });`,
+  `declare const viewport: HTMLElement; viewport["scrollTo"]({ top: 4, behavior: "smooth" });`,
+  `declare const viewport: HTMLElement; viewport.scrollTo({ top: 4, ["behavior"]: "smooth" });`,
   `declare const list: HTMLElement; declare const reduced: boolean; list.scrollTo({ top: 4, behavior: reduced ? "auto" : "smooth" });`,
   `declare const scroller: HTMLElement | undefined; declare const options: ScrollToOptions; scroller?.scrollTo({ top: 4, behavior: options.behavior });`,
   `declare const scrollport: () => HTMLElement; declare const behavior: ScrollBehavior; scrollport().scrollTo({ top: 4, behavior });`,
@@ -72,6 +73,8 @@ const ANIMATED = [
 
 const JUMPS = [
   `declare const viewport: HTMLElement; viewport.scrollTo({ top: 40 });`,
+  `declare const viewport: HTMLElement; viewport["scrollTo"]({ top: 4, behavior: "instant" });`,
+  `declare const viewport: HTMLElement; viewport.scrollTo({ top: 4, ["behavior"]: "instant" });`,
   `declare const viewport: HTMLElement; viewport.scrollBy(0, 4);`,
   `declare const viewport: HTMLElement; viewport.scrollTo(0, 4);`,
   `declare const element: HTMLElement; element.scrollIntoView({ block: "nearest", inline: "nearest" });`,
