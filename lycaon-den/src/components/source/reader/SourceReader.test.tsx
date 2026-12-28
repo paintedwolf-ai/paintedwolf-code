@@ -138,8 +138,8 @@ it("holds the outgoing comparison until its replacement's first window lands and
   const held = new Promise<void>(resolve => { release = resolve; });
   const original = second.rows.getMockImplementation()!;
   second.rows.mockImplementation(async (...args) => { await held; return original(...args); });
-  const firstContent = vi.spyOn(first.access, "content");
-  const secondContent = vi.spyOn(second.access, "content");
+  const firstSelection = vi.spyOn(first.access, "selection");
+  const secondSelection = vi.spyOn(second.access, "selection");
   let select!: Setter<SourceReaderAccess>;
   render(() => { const [access, setAccess] = createSignal(first.access); select = setAccess; return <SourceReader access={access()} path="example.ts" />; });
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("first"));
@@ -150,16 +150,21 @@ it("holds the outgoing comparison until its replacement's first window lands and
   expect(screen.getByTestId("source-reader").textContent).toContain("first");
   expect(screen.getByTestId("source-reader").textContent).not.toContain("selected");
 
-  // Select-all + copy while A is still painted reads painted A, never unloaded B.
-  const cmContent = screen.getByTestId("source-reader").querySelector(".cm-content")!;
-  fireEvent.keyDown(cmContent, { key: "a", ctrlKey: true });
-  cmContent.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
-  await waitFor(() => expect(firstContent).toHaveBeenCalled());
-  expect(secondContent).not.toHaveBeenCalled();
+  // Copying while the outgoing comparison is still painted reads the painted owner, never the unloaded replacement.
+  const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+  view.dispatch({ selection: { anchor: 0, head: 3 } });
+  view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+  await waitFor(() => expect(firstSelection).toHaveBeenCalled());
+  expect(secondSelection).not.toHaveBeenCalled();
 
   release();
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("selected"));
   expect(screen.getByTestId("source-reader").textContent).not.toContain("first");
+
+  // Once the replacement paints, copy ownership transfers to it.
+  view.dispatch({ selection: { anchor: 0, head: 3 } });
+  view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+  await waitFor(() => expect(secondSelection).toHaveBeenCalled());
 });
 
 it("drops the held comparison when its replacement has nothing to show or fails", async () => {
@@ -173,19 +178,22 @@ it("drops the held comparison when its replacement has nothing to show or fails"
 
   // Failed replacement also clears retained rows and suppresses copy against the failed access.
   const third = fixture("old\n", "third\n");
+  const thirdSelection = vi.spyOn(third.access, "selection");
   select(third.access);
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("third"));
   const failing = fixture("old\n", "boom\n");
   failing.rows.mockRejectedValue(new Error("replacement failed"));
+  const failingSelection = vi.spyOn(failing.access, "selection");
   const failingContent = vi.spyOn(failing.access, "content");
   select(failing.access);
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).not.toContain("third"));
-  const cmContent = screen.getByTestId("source-reader").querySelector(".cm-content");
-  if (cmContent) {
-    fireEvent.keyDown(cmContent, { key: "a", ctrlKey: true });
-    cmContent.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+  const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!);
+  if (view) {
+    view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
     await Promise.resolve();
   }
+  expect(thirdSelection).not.toHaveBeenCalled();
+  expect(failingSelection).not.toHaveBeenCalled();
   expect(failingContent).not.toHaveBeenCalled();
 });
 
