@@ -7,19 +7,22 @@ import type { FrozenComposition } from "../../home/home-composition.ts";
 import type { SessionMode } from "../../api/types.ts";
 import { configureLaunchDriver, driveLaunch, haltLaunch, wakeLaunch } from "../../home/launch/home-launch-driver.ts";
 import {
+  clearLaunchBlocker,
   fingerprintPath,
   forgetLaunch,
   homeLaunches,
   loadHomeLaunches,
   persistLaunch,
   refreshHomeLaunches,
-  saveComposition,
+  replaceHomeLaunch,
+  restoreLaunchToComposition,
   setForegroundLaunch,
+  setLaunchRuntime,
   stageLaunchBytes,
   submitHomeLaunch,
   updateLaunch,
 } from "../../home/launch/home-launches.ts";
-import { boundChat, type LaunchRecord } from "../../home/launch/home-launch-model.ts";
+import { boundChat, firstPromptAdmitted, type LaunchRecord } from "../../home/launch/home-launch-model.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { RecentsStore } from "../../store/recents-store.ts";
@@ -54,6 +57,72 @@ export function createHomeLaunchController(options: Options) {
   };
 
   let loaded: Promise<void> | undefined;
+  const pendingFollowUpStages = new Map<string, Promise<boolean>>();
+
+  /**
+   * Stages a launch follow-up into the bound chat's composer and forgets the
+   * launch only once the prefill is actually applied. If staging fails or the
+   * composer already has a draft, the launch stays durable for retry/reload.
+   */
+  const stageFollowUp = (
+    launchId: string,
+    chat: { projectId: string; sessionId: string },
+    followUp: string,
+    opts?: { bindIfShowing?: boolean },
+  ): Promise<boolean> => {
+    const existing = pendingFollowUpStages.get(launchId);
+    if (existing) return existing;
+    const task = (async () => {
+      let applied = false;
+      let refusalMessage: string | undefined;
+      try {
+        const result = await stageComposerMutation(chat, [], followUp);
+        if (result.ok && result.draftPrefillApplied === true) {
+          applied = true;
+        } else {
+          refusalMessage = result.ok
+            ? "The chat already has a draft. Clear it to stage your follow-up, or open the chat."
+            : result.reason;
+        }
+      } catch (err: unknown) {
+        refusalMessage = err instanceof Error ? err.message : "Could not stage follow-up in that chat.";
+      }
+      // If the launch was discarded or its proposedText/destination changed while staging was in flight,
+      // never forget newer outbox content and never record a stale blocker on the replacement.
+      const latest = homeLaunches.record(launchId);
+      if (!latest) return applied;
+      const latestChat = boundChat(latest);
+      if (
+        latest.proposedText !== followUp ||
+        latestChat?.projectId !== chat.projectId ||
+        latestChat?.sessionId !== chat.sessionId
+      ) {
+        return false;
+      }
+      if (applied) {
+        clearLaunchBlocker(launchId);
+        forgetLaunch(launchId);
+        if (opts?.bindIfShowing && options.shell.state.launch?.launchId === launchId) {
+          options.shell.bindLaunch(launchId, chat);
+          void options.resumeSession({ ...chat, title: DEFAULT_SESSION_TITLE });
+        }
+        return true;
+      }
+      setLaunchRuntime(launchId, {
+        blocker: {
+          code: "send_refused",
+          message: refusalMessage ?? "Could not stage follow-up in that chat.",
+        },
+      });
+      return false;
+    })().finally(() => {
+      if (pendingFollowUpStages.get(launchId) === task) {
+        pendingFollowUpStages.delete(launchId);
+      }
+    });
+    pendingFollowUpStages.set(launchId, task);
+    return task;
+  };
 
   configureLaunchDriver({
     client: () => options.appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null,
@@ -69,11 +138,12 @@ export function createHomeLaunchController(options: Options) {
     handoff: (launchId, chat, followUp) => {
       const showing = options.shell.state.launch?.launchId === launchId;
       haltLaunch(launchId);
-      forgetLaunch(launchId);
       void recordCreatedSessionInRecents(options.recents, chat).catch(() => undefined);
       if (followUp) {
-        void stageComposerMutation(chat, [], followUp).catch(() => undefined);
+        void stageFollowUp(launchId, chat, followUp, { bindIfShowing: showing });
+        return;
       }
+      forgetLaunch(launchId);
       // Completion never takes focus from where the person went meanwhile.
       if (!showing) return;
       options.shell.bindLaunch(launchId, chat);
@@ -93,14 +163,22 @@ export function createHomeLaunchController(options: Options) {
   const load = () => {
     loaded ??= loadHomeLaunches().then(({ composition, foregroundLaunchId }) => {
       setRestoredComposition(composition);
-      for (const record of homeLaunches.pending()) {
-        if (record.intent !== "discard") driveLaunch(record.launchId);
-      }
       if (
         foregroundLaunchId && homeLaunches.record(foregroundLaunchId) &&
         !options.shell.state.activeProjectId && !options.shell.state.launch
       ) {
         options.shell.openLaunch(foregroundLaunchId);
+      }
+      for (const record of homeLaunches.pending()) {
+        if (record.intent === "discard") continue;
+        const chat = firstPromptAdmitted(record) ? boundChat(record) : null;
+        if (chat && record.proposedText) {
+          void stageFollowUp(record.launchId, chat, record.proposedText, {
+            bindIfShowing: options.shell.state.launch?.launchId === record.launchId,
+          });
+          continue;
+        }
+        void driveLaunch(record.launchId);
       }
     }, () => undefined);
     return loaded;
@@ -108,6 +186,9 @@ export function createHomeLaunchController(options: Options) {
 
   /** Turns the Home buffer into a foreground chat in one reactive update. */
   const submit = (draft: FrozenComposition & { mode: SessionMode }): string => {
+    const byteFiles = draft.attachments.filter(
+      (item): item is Extract<typeof item, { kind: "web-file" }> => item.kind === "web-file",
+    );
     const launchId = submitHomeLaunch(
       {
         text: draft.text,
@@ -120,7 +201,18 @@ export function createHomeLaunchController(options: Options) {
         if (winner !== launchId && options.shell.state.launch?.launchId === launchId) {
           options.shell.openLaunch(winner);
         }
-        driveLaunch(winner);
+        const pendingFiles = byteFiles.filter((item) =>
+          homeLaunches
+            .record(winner)
+            ?.chips.some((chip) => chip.kind === "bytes" && chip.itemId === item.id && chip.snapshot !== "ready"),
+        );
+        if (pendingFiles.length > 0) {
+          void Promise.all(
+            pendingFiles.map((item) => stageLaunchBytes(item.id, item.file).catch(() => undefined)),
+          ).then(() => driveLaunch(winner));
+          return;
+        }
+        void driveLaunch(winner);
       },
     );
     options.showProjects();
@@ -138,7 +230,7 @@ export function createHomeLaunchController(options: Options) {
   const stop = (launchId: string) => {
     updateLaunch(launchId, (record) => ({ ...record, intent: "stop" }));
     haltLaunch(launchId);
-    driveLaunch(launchId);
+    void driveLaunch(launchId);
   };
 
   /** Removes the idea. A chat the host already created keeps its project. */
@@ -156,6 +248,9 @@ export function createHomeLaunchController(options: Options) {
   const editOnHome = (launchId: string) => {
     const record = homeLaunches.record(launchId);
     if (!record) return;
+    haltLaunch(launchId);
+    const client = getLycaonClient();
+    if (record.hostState && client) void client.stopHomeStart(launchId).catch(() => undefined);
     const composition: CompositionRecord = {
       id: crypto.randomUUID(),
       revision: 1,
@@ -164,21 +259,25 @@ export function createHomeLaunchController(options: Options) {
       chips: record.chips,
       updatedAt: Date.now(),
     };
-    void saveComposition(composition).catch(() => undefined);
-    discard(launchId);
-    setRestoredComposition(composition);
+    void restoreLaunchToComposition(launchId, composition).then(
+      (restored) => {
+        if (!restored) return;
+        options.shell.closeLaunch(launchId);
+        setRestoredComposition(composition);
+      },
+      () => undefined,
+    );
   };
 
   /** Sends the same idea as a new launch, leaving the old one behind. */
   const startAgain = (launchId: string) => {
     const record = homeLaunches.record(launchId);
     if (!record) return;
-    discard(launchId);
-    submitRecord(record);
-  };
-
-  const submitRecord = (record: LaunchRecord) => {
-    const next = submitHomeLaunch(
+    haltLaunch(launchId);
+    const client = getLycaonClient();
+    if (record.hostState && client) void client.stopHomeStart(launchId).catch(() => undefined);
+    const next = replaceHomeLaunch(
+      launchId,
       {
         text: record.proposedText ?? record.text,
         mode: record.mode,
@@ -186,16 +285,22 @@ export function createHomeLaunchController(options: Options) {
         compositionId: crypto.randomUUID(),
         compositionRevision: 1,
       },
-      (winner) => driveLaunch(winner),
+      (winner) => { void driveLaunch(winner); },
     );
     options.shell.openLaunch(next);
   };
 
   /** Edits the unsent idea; after an uncertain send the host fences the old one first. */
   const edit = (launchId: string, text: string) => {
-    updateLaunch(launchId, (record) => record.sendAttempted
+    const existing = homeLaunches.record(launchId);
+    const admitted = Boolean(existing && firstPromptAdmitted(existing));
+    updateLaunch(launchId, (record) => record.sendAttempted || firstPromptAdmitted(record)
       ? { ...record, proposedText: text }
       : { ...record, text, firstPrompt: undefined });
+    if (admitted) {
+      clearLaunchBlocker(launchId);
+      return;
+    }
     wakeLaunch(launchId);
   };
 
@@ -242,8 +347,37 @@ export function createHomeLaunchController(options: Options) {
     const chat = record ? boundChat(record) : null;
     if (!chat) return;
     haltLaunch(launchId);
-    forgetLaunch(launchId);
+    if (record?.proposedText) {
+      void stageFollowUp(launchId, chat, record.proposedText);
+    } else {
+      forgetLaunch(launchId);
+    }
     void options.resumeSession({ ...chat, title: DEFAULT_SESSION_TITLE });
+  };
+
+  const retry = (launchId: string) => {
+    const record = homeLaunches.record(launchId);
+    const chat = record && firstPromptAdmitted(record) ? boundChat(record) : null;
+    if (record && chat && record.proposedText) {
+      const inFlight = pendingFollowUpStages.get(launchId);
+      const attempt = () => {
+        const latest = homeLaunches.record(launchId);
+        const latestChat = latest && firstPromptAdmitted(latest) ? boundChat(latest) : null;
+        if (!latest || !latestChat || !latest.proposedText) return;
+        void stageFollowUp(launchId, latestChat, latest.proposedText, {
+          bindIfShowing: options.shell.state.launch?.launchId === launchId,
+        });
+      };
+      if (inFlight) {
+        void inFlight.then((applied) => {
+          if (!applied) attempt();
+        });
+      } else {
+        attempt();
+      }
+      return;
+    }
+    wakeLaunch(launchId);
   };
 
   const refresh = () => { void refreshHomeLaunches().catch(() => undefined); };
@@ -263,7 +397,7 @@ export function createHomeLaunchController(options: Options) {
     open,
     stop,
     discard,
-    retry: wakeLaunch,
+    retry,
     retrySaving: persistLaunch,
     edit,
     editOnHome,

@@ -1,6 +1,6 @@
 /** Home buffers attachments until they travel with a launch. */
 import type { LaunchChip, PathFingerprint } from "./launch/home-launch-model.ts";
-import { fingerprintPath, stageLaunchBytes } from "./launch/home-launches.ts";
+import { fingerprintPath } from "./launch/home-launches.ts";
 import { basenameOfPath } from "../api/project-path.ts";
 import {
   attachmentKindGlyph,
@@ -157,9 +157,6 @@ export async function intakeHomeIdeaDrop(
         ? intakeWebFile(item.file, taken)
         : await intakePath(item.absolutePath, taken),
     );
-  }
-  for (const item of added) {
-    if (item.kind === "web-file") void stageLaunchBytes(item.id, item.file).catch(() => undefined);
   }
   return added;
 }

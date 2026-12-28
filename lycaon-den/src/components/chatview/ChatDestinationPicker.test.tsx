@@ -267,4 +267,149 @@ describe("ChatDestinationPicker", () => {
       appRoot.remove();
     }
   });
+
+  it("ignores delayed creation completion after existing-row choice and replacement request", async () => {
+    let resolveCreateA!: (session: { id: string; project_id: string }) => void;
+    const createA = new Promise<{ id: string; project_id: string }>((resolve) => {
+      resolveCreateA = resolve;
+    });
+    createSessionForProject.mockReturnValueOnce(createA);
+    const open = vi.fn(async () => undefined);
+    const unregister = registerChatDestinationOpenSink(open);
+
+    try {
+      render(() => <ChatDestinationPicker {...pickerProps} />);
+      const reqA = chooseChatDestination({ projectId: "project-1" });
+      await screen.findByText("Destination chat");
+
+      // Start creation for request A, then choose an existing row directly.
+      fireEvent.click(screen.getByTestId("chat-destination-new"));
+      fireEvent.click(screen.getByText("Destination chat"));
+      await expect(reqA).resolves.toEqual({
+        projectId: "project-1",
+        sessionId: "session-2",
+      });
+
+      // Open replacement request B while A's creation is still in flight.
+      const settledB = vi.fn();
+      const reqB = chooseChatDestination({ projectId: "project-1" }).then((value) => {
+        settledB(value);
+        return value;
+      });
+      await screen.findByText("Visible chat");
+      expect((screen.getByTestId("chat-destination-new") as HTMLButtonElement).disabled).toBe(false);
+
+      // Delayed creation from A resolves: must not open or settle B.
+      resolveCreateA({ id: "session-stale-a", project_id: "project-1" });
+      await waitFor(() => expect(refreshProjectSessions).toHaveBeenCalledTimes(1));
+      await Promise.resolve();
+
+      expect(open).not.toHaveBeenCalled();
+      expect(settledB).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("chat-destination-picker")).not.toBeNull();
+
+      // User can still settle B normally.
+      fireEvent.click(screen.getByText("Visible chat"));
+      await expect(reqB).resolves.toEqual({
+        projectId: "project-1",
+        sessionId: "session-1",
+      });
+    } finally {
+      unregister();
+    }
+  });
+
+  it("guards error reporting and pending cleanup across replacement and dismissal", async () => {
+    let rejectCreateA!: (err: Error) => void;
+    let resolveCreateB!: (session: { id: string; project_id: string }) => void;
+    const createA = new Promise<{ id: string; project_id: string }>((_, reject) => {
+      rejectCreateA = reject;
+    });
+    const createB = new Promise<{ id: string; project_id: string }>((resolve) => {
+      resolveCreateB = resolve;
+    });
+    createSessionForProject.mockReturnValueOnce(createA).mockReturnValueOnce(createB);
+    const open = vi.fn(async () => undefined);
+    const unregister = registerChatDestinationOpenSink(open);
+
+    try {
+      render(() => <ChatDestinationPicker {...pickerProps} />);
+      const reqA = chooseChatDestination({ projectId: "project-1" });
+      await screen.findByText("Destination chat");
+      fireEvent.click(screen.getByTestId("chat-destination-new"));
+
+      // Replace A with B while A is pending; A settles to null.
+      const reqB = chooseChatDestination({ projectId: "project-1" });
+      await expect(reqA).resolves.toBeNull();
+      await screen.findByText("Destination chat");
+
+      // Start creation for B while A is still pending.
+      const newBtn = screen.getByTestId("chat-destination-new") as HTMLButtonElement;
+      expect(newBtn.disabled).toBe(false);
+      fireEvent.click(newBtn);
+      await waitFor(() => expect(newBtn.disabled).toBe(true));
+
+      // A's delayed rejection must neither show an error in B nor clear B's pending state.
+      rejectCreateA(new Error("stale failure"));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(screen.queryByTestId("chat-destination-error")).toBeNull();
+      expect((screen.getByTestId("chat-destination-new") as HTMLButtonElement).disabled).toBe(true);
+
+      // B completes cleanly.
+      resolveCreateB({ id: "session-from-b", project_id: "project-1" });
+      await expect(reqB).resolves.toEqual({
+        projectId: "project-1",
+        sessionId: "session-from-b",
+      });
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledWith({ projectId: "project-1", sessionId: "session-from-b" });
+    } finally {
+      unregister();
+    }
+  });
+
+  it("does not settle a replacement request if replaced while opening a newly created destination", async () => {
+    let finishOpenA!: () => void;
+    const open = vi.fn(
+      () => new Promise<void>((resolve) => { finishOpenA = resolve; }),
+    );
+    const unregister = registerChatDestinationOpenSink(open);
+    createSessionForProject.mockResolvedValueOnce({ id: "session-new-a", project_id: "project-1" });
+
+    try {
+      render(() => <ChatDestinationPicker {...pickerProps} />);
+      const reqA = chooseChatDestination({ projectId: "project-1" });
+      await screen.findByTestId("chat-destination-new");
+      fireEvent.click(screen.getByTestId("chat-destination-new"));
+
+      await waitFor(() => expect(open).toHaveBeenCalledWith({
+        projectId: "project-1",
+        sessionId: "session-new-a",
+      }));
+
+      // Replace A while openChatDestination is still awaiting.
+      const settledB = vi.fn();
+      const reqB = chooseChatDestination({ projectId: "project-1" }).then((value) => {
+        settledB(value);
+        return value;
+      });
+      await expect(reqA).resolves.toBeNull();
+
+      finishOpenA();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(settledB).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("chat-destination-picker")).not.toBeNull();
+
+      fireEvent.click(await screen.findByText("Destination chat"));
+      await expect(reqB).resolves.toEqual({
+        projectId: "project-1",
+        sessionId: "session-2",
+      });
+    } finally {
+      unregister();
+    }
+  });
 });

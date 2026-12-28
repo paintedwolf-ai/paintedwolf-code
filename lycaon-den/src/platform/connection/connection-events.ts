@@ -166,9 +166,9 @@ export function createConnectionEvents(ports: EventPorts) {
 
     let sourceResyncedBeforeOpen = false;
     const reconcileEventState = async () => {
+      sourceResyncedBeforeOpen = false;
       requestSourceProjectionResync(projectId);
       resyncSourceViews(projectId);
-      sourceResyncedBeforeOpen = true;
       resyncPresence();
       const client = ports.host.client;
       if (!client) return;
@@ -189,6 +189,7 @@ export function createConnectionEvents(ports: EventPorts) {
         });
       }
       ports.host.assertCurrent(generation, client);
+      sourceResyncedBeforeOpen = true;
       for (const listener of attentionResyncListeners) listener();
     };
 
@@ -221,7 +222,10 @@ export function createConnectionEvents(ports: EventPorts) {
           listener(ev);
         }
         if (ev.action === SESSION_EVENT_ACTION.DELETED) {
-          ports.reconcile.handleSessionGone({ projectId: ev.project_id, sessionId: ev.id });
+          ports.reconcile.handleSessionGone(
+            { projectId: ev.project_id, sessionId: ev.id },
+            { confirmedDeletion: true },
+          );
           return;
         }
         const title = ev.title?.trim();

@@ -199,18 +199,20 @@ export type EventSubscription = {
 
 function waitReconnectDelay(
   ms: number,
-  registerWake: (wake: () => void) => void,
+  wakes: Set<() => void>,
 ): Promise<void> {
   if (ms <= 0) return Promise.resolve();
   return new Promise((resolve) => {
+    const wake = () => {
+      clearTimeout(timer);
+      wakes.delete(wake);
+      resolve();
+    };
     const timer = setTimeout(() => {
-      registerWake(() => undefined);
+      wakes.delete(wake);
       resolve();
     }, ms);
-    registerWake(() => {
-      clearTimeout(timer);
-      resolve();
-    });
+    wakes.add(wake);
   });
 }
 
@@ -330,7 +332,13 @@ export function subscribeEvents(
   let attempt = 0;
   let afterCursor = "";
   let runVersion = 0;
-  let wakeDelay: (() => void) | undefined;
+  const wakeDelays = new Set<() => void>();
+  const wakeAllDelays = () => {
+    for (const wake of [...wakeDelays]) {
+      wakeDelays.delete(wake);
+      wake();
+    }
+  };
   const boardCoalescer = options.storeActions
     ? createStoreBoardCoalescer(options.storeActions)
     : undefined;
@@ -345,7 +353,11 @@ export function subscribeEvents(
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   let reconciliation: Promise<void> | undefined;
   let streamConnected = false;
+  let handshakeLive = false;
   let hasOpened = false;
+  let applyFailurePending = false;
+  let applyRecoveryOpenAttempted = false;
+  let applyRecoveryOpenPending = false;
   let resolveReady!: () => void;
   const ready = new Promise<void>((resolve) => {
     resolveReady = resolve;
@@ -372,13 +384,37 @@ export function subscribeEvents(
     }
   };
 
-  const reconcile = (reason: EventReconcileReason): Promise<void> => {
+  const runReconcile = (reason: EventReconcileReason): Promise<void> => {
     if (!options.onReconcile) return Promise.resolve();
-    if (reconciliation) return reconciliation;
-    reconciliation = Promise.resolve(options.onReconcile(reason)).finally(() => {
-      reconciliation = undefined;
+    const task = Promise.resolve(options.onReconcile(reason)).finally(() => {
+      if (reconciliation === task) reconciliation = undefined;
     });
-    return reconciliation;
+    reconciliation = task;
+    return task;
+  };
+
+  const reconcile = async (
+    reason: EventReconcileReason,
+    guard?: { version: number; signal: AbortSignal },
+  ): Promise<void> => {
+    if (!options.onReconcile) return;
+    const stale = () =>
+      closed || (guard !== undefined && (guard.version !== runVersion || guard.signal.aborted));
+    if (reason === "disconnected") {
+      if (reconciliation) {
+        await reconciliation;
+        return;
+      }
+      await runReconcile(reason);
+      return;
+    }
+    // Replay boundaries require a fresh recovery taken strictly after the 409.
+    while (reconciliation) {
+      await reconciliation.catch(() => undefined);
+      if (stale()) return;
+    }
+    if (stale()) return;
+    await runReconcile(reason);
   };
 
   const stopFallback = () => {
@@ -399,7 +435,7 @@ export function subscribeEvents(
       try {
         await reconcile("disconnected");
       } catch (err) {
-        options.onError?.(err);
+        if (!closed) options.onError?.(err);
       }
       armFallback();
     };
@@ -454,7 +490,7 @@ export function subscribeEvents(
     }
     if (envelope.topic === EVENT_TOPIC.BOARD) {
       const boardEvent = envelope.data;
-      boardCoalescer?.schedule(boardEvent);
+      if (!closed) boardCoalescer?.schedule(boardEvent);
       const handler = handlers.board;
       if (handler) handler(boardEvent, envelope.scope);
     } else {
@@ -479,6 +515,21 @@ export function subscribeEvents(
   const deliveryQueue: EventDeliveryQueue = createEventDeliveryQueue(applyEnvelope, {
     onApplied: (envelopes) => {
       for (const envelope of envelopes) markDelivered(envelope.event_id);
+      if (applyFailurePending && !closed) {
+        applyFailurePending = false;
+        applyRecoveryOpenAttempted = false;
+        const notifyOpen = applyRecoveryOpenPending;
+        applyRecoveryOpenPending = false;
+        if (handshakeLive) {
+          streamConnected = true;
+          hasOpened = true;
+          settleReady();
+          stopFallback();
+          attempt = 0;
+          options.storeActions?.setSidecarStatus("connected");
+          if (notifyOpen) options.onOpen?.("reconnect");
+        }
+      }
     },
     onCheckpoint: (cursor) => { afterCursor = cursor; },
     onApplyError: (err) => reopenAfterFailedApply(err),
@@ -500,10 +551,7 @@ export function subscribeEvents(
     );
     const delay = reconnectDelayMs(attempt);
     options.onReconnectAttempt?.(attempt, delay);
-    await waitReconnectDelay(delay, (wake) => {
-      wakeDelay = wake;
-    });
-    wakeDelay = undefined;
+    await waitReconnectDelay(delay, wakeDelays);
   };
 
   const run = async (
@@ -533,13 +581,32 @@ export function subscribeEvents(
             if (msg.comment === "connected") {
               if (reconciliation) await reconciliation.catch(() => undefined);
               if (closed || version !== runVersion || signal.aborted) return;
-              streamConnected = true;
-              hasOpened = true;
-              settleReady();
-              stopFallback();
-              attempt = 0;
-              options.storeActions?.setSidecarStatus("connected");
-              options.onOpen?.(openReason);
+              handshakeLive = true;
+              if (applyFailurePending) {
+                // Keep backoff, status, and fallback active until replay makes progress;
+                // allow one reconnect open per apply-failure cycle regardless of prior
+                // transport failures so reconnect-dependent repairs do not deadlock.
+                if (!applyRecoveryOpenAttempted) {
+                  applyRecoveryOpenAttempted = true;
+                  applyRecoveryOpenPending = false;
+                  options.onOpen?.(openReason);
+                  if (applyFailurePending && !closed) {
+                    options.storeActions?.setSidecarStatus(
+                      reconnectStatus(attempt, established()),
+                    );
+                  }
+                } else {
+                  applyRecoveryOpenPending = true;
+                }
+              } else {
+                streamConnected = true;
+                hasOpened = true;
+                settleReady();
+                stopFallback();
+                attempt = 0;
+                options.storeActions?.setSidecarStatus("connected");
+                options.onOpen?.(openReason);
+              }
             }
             continue;
           }
@@ -554,13 +621,14 @@ export function subscribeEvents(
         throw new Error("SSE stream ended");
       } catch (caught) {
         if (closed || version !== runVersion || signal.aborted) return;
+        handshakeLive = false;
         streamConnected = false;
         armFallback();
         let err = caught;
         const boundary = replayBoundary(err);
         if (boundary !== undefined && options.onReconcile) {
           try {
-            await reconcile("replay_unavailable");
+            await reconcile("replay_unavailable", { version, signal });
             if (closed || version !== runVersion || signal.aborted) return;
             deliveryQueue.cancel();
             sessionRevisions.clear();
@@ -569,13 +637,18 @@ export function subscribeEvents(
             seenEventIds.clear();
             seenEventOrder.length = 0;
             afterCursor = boundary;
+            applyFailurePending = false;
+            applyRecoveryOpenAttempted = false;
+            applyRecoveryOpenPending = false;
             attempt = 0;
             openReason = "reconnect";
             continue;
           } catch (recoveryErr) {
+            if (closed || version !== runVersion || signal.aborted) return;
             err = recoveryErr;
           }
         }
+        if (closed || version !== runVersion || signal.aborted) return;
         options.onError?.(err);
         openReason = "reconnect";
         await backoffBeforeReconnect();
@@ -583,12 +656,14 @@ export function subscribeEvents(
     }
   };
 
-  const startRun = (...args: Parameters<typeof run>): Promise<void> => {
-    const stream = run(...args);
+  const trackStream = (stream: Promise<void>): Promise<void> => {
     streams.add(stream);
     void stream.then(() => streams.delete(stream), () => streams.delete(stream));
     return stream;
   };
+
+  const startRun = (...args: Parameters<typeof run>): Promise<void> =>
+    trackStream(run(...args));
 
   /** Reconnect from the last applied envelope to replay the failed update. */
   function reopenAfterFailedApply(
@@ -596,18 +671,24 @@ export function subscribeEvents(
   ): void {
     if (closed) return;
     deliveryQueue.cancel();
+    handshakeLive = false;
     streamConnected = false;
+    if (!applyFailurePending) {
+      applyFailurePending = true;
+      applyRecoveryOpenAttempted = false;
+    }
     armFallback();
     options.onError?.(err);
     const version = (runVersion += 1);
+    wakeAllDelays();
     controller.abort();
     controller = new AbortController();
     const { signal } = controller;
-    void (async () => {
+    void trackStream((async () => {
       await backoffBeforeReconnect();
       if (closed || version !== runVersion) return;
-      await startRun(version, signal, "reconnect");
-    })();
+      await run(version, signal, "reconnect");
+    })());
   }
 
   const restart = (cursor: string) => {
@@ -617,10 +698,15 @@ export function subscribeEvents(
     deliveryQueue.flush();
     if (beforeFlush !== runVersion) return;
     afterCursor = cursor;
+    applyFailurePending = false;
+    applyRecoveryOpenAttempted = false;
+    applyRecoveryOpenPending = false;
     attempt = 0;
     runVersion += 1;
+    wakeAllDelays();
     controller.abort();
     controller = new AbortController();
+    handshakeLive = false;
     streamConnected = false;
     armFallback();
     // Bootstrap can replace the stream before its first connected comment.
@@ -635,16 +721,16 @@ export function subscribeEvents(
     ready,
     wakeReconnect: () => {
       attempt = 0;
-      wakeDelay?.();
+      wakeAllDelays();
     },
     resumeAfter: restart,
     close: () => {
       closed = true;
       settleReady();
       stopFallback();
-      wakeDelay?.();
-      boardCoalescer?.cancel();
+      wakeAllDelays();
       deliveryQueue.flush();
+      boardCoalescer?.cancel();
       controller.abort();
       return Promise.allSettled([...streams]).then(() => undefined);
     },
