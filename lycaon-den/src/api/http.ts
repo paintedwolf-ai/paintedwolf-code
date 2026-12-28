@@ -321,38 +321,99 @@ async function readJson<T>(
 
 const sharedReads = new WeakMap<BackendConnection, Map<string, Promise<unknown>>>();
 
-/** Caller-provided abort signals require independent requests. */
-function jsonShareKey(
-  path: string,
-  init: RequestInit,
-): string | undefined {
-  const method = (init.method ?? "GET").toUpperCase();
-  if (method !== "GET" || init.signal) return undefined;
-  return path;
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException("The operation was aborted.", "AbortError");
 }
 
-/** Shares concurrent GET parsing without caching settled responses. */
+function raceAbort<T>(shared: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortReason(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+    shared.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+function stripQuery(path: string): string {
+  const q = path.indexOf("?");
+  return q < 0 ? path : path.slice(0, q);
+}
+
+/**
+ * Narrow resource-scoped freshness boundary: a mutation invalidates in-flight
+ * GETs on the same resource or its parent collection without evicting unrelated
+ * sibling resources.
+ */
+function mutationInvalidatesRead(mutationPath: string, readPath: string): boolean {
+  const mut = stripQuery(mutationPath);
+  const read = stripQuery(readPath);
+  if (mut === read) return true;
+  const mutParts = mut.split("/").filter(Boolean);
+  const readParts = read.split("/").filter(Boolean);
+  // Expect /v1/<collection>[/<id>[/...]]
+  if (mutParts[0] !== "v1" || readParts[0] !== "v1") return true;
+  const mutCollection = mutParts[1];
+  const readCollection = readParts[1];
+  if (!mutCollection || !readCollection) return true;
+  if (mutCollection !== readCollection) {
+    // Session mutations can affect project session listings/counts.
+    return mutCollection === "sessions" && readCollection === "projects";
+  }
+  const mutId = mutParts[2];
+  const readId = readParts[2];
+  if (!mutId || !readId) return true;
+  return mutId === readId;
+}
+
+function evictSharedReads(connection: BackendConnection, mutationPath: string): void {
+  const inFlightJson = sharedReads.get(connection);
+  if (!inFlightJson || inFlightJson.size === 0) return;
+  for (const readPath of [...inFlightJson.keys()]) {
+    if (mutationInvalidatesRead(mutationPath, readPath)) {
+      inFlightJson.delete(readPath);
+    }
+  }
+}
+
+/** Shares concurrent GET parsing per connection without caching settled responses. */
 export async function lycaonJson<T>(
   connection: BackendConnection,
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const key = jsonShareKey(path, init);
-  if (key === undefined) return fetchJson<T>(connection, path, init);
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method !== "GET") {
+    evictSharedReads(connection, path);
+    try {
+      return await fetchJson<T>(connection, path, init);
+    } finally {
+      // Also evict any GET that started while the mutation was in flight.
+      evictSharedReads(connection, path);
+    }
+  }
 
   let inFlightJson = sharedReads.get(connection);
+  if (init.signal) {
+    // Cancellation affects only this caller, never the shared in-flight read.
+    const pending = inFlightJson?.get(path);
+    if (pending) return structuredClone(await raceAbort(pending, init.signal)) as T;
+    return fetchJson<T>(connection, path, init);
+  }
+
   if (!inFlightJson) {
     inFlightJson = new Map();
     sharedReads.set(connection, inFlightJson);
   }
-  const pending = inFlightJson.get(key);
+  const pending = inFlightJson.get(path);
   if (pending) return structuredClone(await pending) as T;
 
   const request = fetchJson<unknown>(connection, path, init);
-  inFlightJson.set(key, request);
+  inFlightJson.set(path, request);
   try {
-    return (await request) as T;
+    return structuredClone(await request) as T;
   } finally {
-    inFlightJson.delete(key);
+    if (inFlightJson.get(path) === request) inFlightJson.delete(path);
   }
 }
