@@ -247,8 +247,8 @@ type inputSourceError interface {
 }
 
 // applyEffectiveInputError checks whether the effective input stream observed a
-// non-EOF copier read failure and, if so, marks the call outcome as failed
-// before settlement and publication.
+// non-EOF copier read failure and, if so, marks the call outcome so publication
+// is prevented and control fails while preserving the child's actual result.
 func applyEffectiveInputError(input io.Reader, call *CallOutcome) error {
 	src, ok := input.(inputSourceError)
 	if !ok {
@@ -258,13 +258,7 @@ func applyEffectiveInputError(input io.Reader, call *CallOutcome) error {
 	if inputErr == nil {
 		return nil
 	}
-	if call.Producer.Status == 0 {
-		call.Producer = toolcontract.ProducerResult{
-			Status:          1,
-			Terminal:        toolcontract.ProducerFailed,
-			EffectCertainty: toolcontract.EffectNone,
-		}
-	}
+	call.inputFailed = true
 	return inputErr
 }
 
