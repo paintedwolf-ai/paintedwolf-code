@@ -399,12 +399,38 @@ pub fn ipc_ready_file_tab_transfer(app: AppHandle, window: WebviewWindow, token:
     ready_transfer_with(&TRANSFERS, &token, window.label(), |token, delivery| deliver(&app, token, delivery))
 }
 
+fn abandon_transfer_with<FClose, FNotify>(
+    transfers: &Mutex<Transfers>,
+    torn_off: &Mutex<HashMap<String, String>>,
+    token: &str,
+    caller: &str,
+    close: FClose,
+    mut notify: FNotify,
+) -> Result<(), String>
+where
+    FClose: FnOnce(&str),
+    FNotify: FnMut(Notice),
+{
+    let notice = lock_transfers(transfers).abandon(token, caller).map_err(refused)?;
+    let carried = lock_torn_off(torn_off).remove(token);
+    if let Some(label) = carried {
+        close(&label);
+    }
+    notify(notice);
+    Ok(())
+}
+
 /// The initiator could not publish the draft; the tab stays.
 #[tauri::command(rename = "abandon_file_tab_transfer")]
 pub fn ipc_abandon_file_tab_transfer(app: AppHandle, window: WebviewWindow, token: String) -> Result<(), String> {
-    let notice = transfers().abandon(&token, window.label()).map_err(refused)?;
-    notify(&app, notice);
-    Ok(())
+    abandon_transfer_with(
+        &TRANSFERS,
+        &TORN_OFF,
+        &token,
+        window.label(),
+        |label| close_pending_drag(&app, label),
+        |notice| notify(&app, notice),
+    )
 }
 
 /// The recipient opened the delivered file.
@@ -423,12 +449,58 @@ pub fn ipc_return_file_tab_transfer(app: AppHandle, window: WebviewWindow, token
     Ok(())
 }
 
+fn window_destroyed_with<FClose, FNotify>(
+    transfers: &Mutex<Transfers>,
+    torn_off: &Mutex<HashMap<String, String>>,
+    label: &str,
+    mut close: FClose,
+    mut notify: FNotify,
+) where
+    FClose: FnMut(&str),
+    FNotify: FnMut(Notice),
+{
+    let notices = lock_transfers(transfers).window_destroyed(label);
+    let snapshot: Vec<(String, String)> = lock_torn_off(torn_off)
+        .iter()
+        .map(|(token, carried)| (token.clone(), carried.clone()))
+        .collect();
+    let mut stale_tokens = Vec::new();
+    {
+        let map = lock_transfers(transfers);
+        for (token, carried) in snapshot {
+            if map.view_of(&token).is_none() || carried == label {
+                stale_tokens.push(token);
+            }
+        }
+    }
+    let mut stale_carried = Vec::new();
+    if !stale_tokens.is_empty() {
+        let mut torn = lock_torn_off(torn_off);
+        for token in stale_tokens {
+            if let Some(carried) = torn.remove(&token) {
+                if carried != label {
+                    stale_carried.push(carried);
+                }
+            }
+        }
+    }
+    for carried in stale_carried {
+        close(&carried);
+    }
+    for notice in notices {
+        notify(notice);
+    }
+}
+
 /// Settles the transfers a destroyed window took part in.
 pub(super) fn window_destroyed(app: &AppHandle, label: &str) {
-    let notices = transfers().window_destroyed(label);
-    for notice in notices {
-        notify(app, notice);
-    }
+    window_destroyed_with(
+        &TRANSFERS,
+        &TORN_OFF,
+        label,
+        |carried| close_pending_drag(app, carried),
+        |notice| notify(app, notice),
+    );
 }
 
 fn end_active(token: &str) -> Option<ActiveDrag> {
@@ -818,38 +890,42 @@ mod tests {
                 let closed: RefCell<Vec<String>> = RefCell::new(Vec::new());
                 let promote_calls: RefCell<usize> = RefCell::new(0);
 
-                let deliver_cb = |tok: &str, delivery: Delivery| match delivery {
-                    Delivery::TearOff { view } => {
-                        let handled = deliver_carried_tear_off_with(
-                            &transfers,
-                            &torn_off,
-                            tok,
-                            &view,
-                            |label, _| {
-                                assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during promote");
-                                assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked during promote");
-                                assert_eq!(label, "carried-win");
-                                *promote_calls.borrow_mut() += 1;
-                                if promote_ok {
-                                    Ok(())
-                                } else {
-                                    Err("promotion failed".into())
-                                }
-                            },
-                            |label| {
-                                assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during close");
-                                assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked during close");
-                                closed.borrow_mut().push(label.to_string());
-                            },
-                            |notice| {
-                                assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during notify");
-                                assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked during notify");
-                                notices.borrow_mut().push(notice);
-                            },
-                        );
-                        assert!(handled, "carried tear-off window must be handled synchronously");
+                let deliver_cb = |tok: &str, delivery: Delivery| {
+                    assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked on entry to deliver");
+                    assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked on entry to deliver");
+                    match delivery {
+                        Delivery::TearOff { view } => {
+                            let handled = deliver_carried_tear_off_with(
+                                &transfers,
+                                &torn_off,
+                                tok,
+                                &view,
+                                |label, _| {
+                                    assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during promote");
+                                    assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked during promote");
+                                    assert_eq!(label, "carried-win");
+                                    *promote_calls.borrow_mut() += 1;
+                                    if promote_ok {
+                                        Ok(())
+                                    } else {
+                                        Err("promotion failed".into())
+                                    }
+                                },
+                                |label| {
+                                    assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during close");
+                                    assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked during close");
+                                    closed.borrow_mut().push(label.to_string());
+                                },
+                                |notice| {
+                                    assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during notify");
+                                    assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked during notify");
+                                    notices.borrow_mut().push(notice);
+                                },
+                            );
+                            assert!(handled, "carried tear-off window must be handled synchronously");
+                        }
+                        Delivery::Drop { .. } => panic!("unexpected drop delivery"),
                     }
-                    Delivery::Drop { .. } => panic!("unexpected drop delivery"),
                 };
 
                 if ready_first {
@@ -1107,6 +1183,109 @@ mod tests {
             assert_eq!(&*closed.borrow(), &["carried-5".to_string()]);
             assert_eq!(notices.borrow().len(), 1);
             assert_eq!(notices.borrow()[0].settled, Settled::Cancelled);
+        });
+    }
+
+    #[test]
+    fn abandon_and_initiator_destroy_before_ready_clean_up_torn_off_window_and_map() {
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+        use super::{
+            abandon_transfer_with, settle_live_with, window_destroyed_with, LiveOutcome, Notice, Settled, Transfers,
+        };
+
+        // 1. TornOff before ready leaves carried window in TORN_OFF; abandon closes it and clears TORN_OFF.
+        run_bounded(|| {
+            let transfers = Mutex::new(Transfers::default());
+            let torn_off = Mutex::new(HashMap::new());
+            let token = "tok-torn-off-then-abandon";
+            transfers
+                .lock()
+                .unwrap()
+                .begin(token.into(), "main", sample_file_view("abandon.rs"))
+                .unwrap();
+            let closed: RefCell<Vec<String>> = RefCell::new(Vec::new());
+            let notices: RefCell<Vec<Notice>> = RefCell::new(Vec::new());
+
+            settle_live_with(
+                &transfers,
+                &torn_off,
+                token,
+                "carried-abandon",
+                LiveOutcome::TornOff,
+                |_| true,
+                |label| closed.borrow_mut().push(label.to_string()),
+                |_, _| panic!("not ready yet: must wait for draft"),
+                |_| panic!("not ready yet: must not notify"),
+            );
+            assert_eq!(torn_off.lock().unwrap().get(token).map(String::as_str), Some("carried-abandon"));
+
+            abandon_transfer_with(
+                &transfers,
+                &torn_off,
+                token,
+                "main",
+                |label| {
+                    assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during abandon close");
+                    assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked during abandon close");
+                    closed.borrow_mut().push(label.to_string());
+                },
+                |notice| {
+                    assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during abandon notify");
+                    assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked during abandon notify");
+                    notices.borrow_mut().push(notice);
+                },
+            )
+            .unwrap();
+
+            assert!(torn_off.lock().unwrap().is_empty(), "abandon must remove TORN_OFF entry");
+            assert_eq!(&*closed.borrow(), &["carried-abandon".to_string()]);
+            assert_eq!(notices.borrow().len(), 1);
+            assert_eq!(notices.borrow()[0].settled, Settled::Cancelled);
+        });
+
+        // 2. TornOff before ready followed by initiator destruction clears TORN_OFF and closes carried window.
+        run_bounded(|| {
+            let transfers = Mutex::new(Transfers::default());
+            let torn_off = Mutex::new(HashMap::new());
+            let token = "tok-torn-off-then-destroy";
+            transfers
+                .lock()
+                .unwrap()
+                .begin(token.into(), "main", sample_file_view("destroy.rs"))
+                .unwrap();
+            let closed: RefCell<Vec<String>> = RefCell::new(Vec::new());
+            let notices: RefCell<Vec<Notice>> = RefCell::new(Vec::new());
+
+            settle_live_with(
+                &transfers,
+                &torn_off,
+                token,
+                "carried-destroy",
+                LiveOutcome::TornOff,
+                |_| true,
+                |label| closed.borrow_mut().push(label.to_string()),
+                |_, _| panic!("not ready yet: must wait for draft"),
+                |_| panic!("not ready yet: must not notify"),
+            );
+            assert_eq!(torn_off.lock().unwrap().get(token).map(String::as_str), Some("carried-destroy"));
+
+            window_destroyed_with(
+                &transfers,
+                &torn_off,
+                "main",
+                |label| {
+                    assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during destroy close");
+                    assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked during destroy close");
+                    closed.borrow_mut().push(label.to_string());
+                },
+                |notice| notices.borrow_mut().push(notice),
+            );
+
+            assert!(torn_off.lock().unwrap().is_empty(), "initiator destroy must remove TORN_OFF entry");
+            assert_eq!(&*closed.borrow(), &["carried-destroy".to_string()]);
+            assert!(notices.borrow().is_empty(), "destroyed initiator receives no notice");
         });
     }
 }
