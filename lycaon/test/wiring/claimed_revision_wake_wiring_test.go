@@ -584,6 +584,7 @@ func TestPhaseEntryContinuationHandoffs(t *testing.T) {
 	t.Run("person_stop_after_settlement_before_restart_wins", testPersonStopAfterSettlementBeforeRestartWins)
 	t.Run("intervening_same_phase_write_preserves_entry_wake_and_obligation_failure", testInterveningSamePhaseWritePreservesWakeAndObligationFailure)
 	t.Run("initial_entry_read_failure_after_bookkeeping_write_recovers_once", testInitialEntryReadFailureAfterBookkeepingWriteRecoversOnce)
+	t.Run("pending_request_answer_keeps_single_entry_id_and_real_advance_keeps_its_own", testPendingRequestAnswerEntryIdentityAndRealAdvance)
 }
 
 func testShippedPlanApprovedDuringLiveTurn(t *testing.T) {
@@ -1189,5 +1190,144 @@ func testInitialEntryReadFailureAfterBookkeepingWriteRecoversOnce(t *testing.T) 
 	}
 	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
 		t.Fatalf("recovery coordinator requests = %d, want 1", got)
+	}
+}
+
+func testPendingRequestAnswerEntryIdentityAndRealAdvance(t *testing.T) {
+	// Part 1: Pending request answer establishes one committed entry before
+	// entry effects, keeps that same EntryID across consecutive writes and
+	// MarkRequestPhaseActive, and delivers the coordinator wake once for it.
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(true)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "pending-request-entry-id")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "pending-req-single-entry", Version: "1.0.0", Name: "Pending Request Single Entry",
+		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What should we build?"},
+		Phases:   []string{"start", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "start", ActivityLabel: "Start",
+				OnEnter:      workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				CompleteWhen: "gates_satisfied",
+				Gates:        []string{"start_done"},
+				Next:         "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "pending-req-single-entry", WorkflowVersion: "1.0.0",
+	})
+	testutil.FailErr(t, "StartHuman pending request", err)
+
+	var seenEntryID atomic.Int64
+	var secondWriteCommitted atomic.Bool
+	origEnter := h.Workflows.Manager.Phases.PhaseEnterHook
+	h.Workflows.Manager.Phases.PhaseEnterHook = func(hCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
+		if origEnter != nil {
+			if err := origEnter(hCtx, rc, def); err != nil {
+				return err
+			}
+		}
+		if rc != nil && rc.Phase == "start" {
+			seenEntryID.Store(rc.EntryID)
+			// Consecutive entry effects in the same deferred activation must both match rc.EntryID.
+			_, c1, err := h.Workflows.Manager.Vars.StampForPhaseEntry(hCtx, rc.RunID, rc.EntryID, "start", func(_ context.Context, _ *api.WorkflowRun, v map[string]any) (map[string]any, bool, error) {
+				return runstate.SetHostVar(v, "deferred.effect1", "ok"), true, nil
+			})
+			if err != nil || !c1 {
+				return errors.New("first deferred entry effect did not commit")
+			}
+			_, c2, err := h.Workflows.Manager.Vars.StampForPhaseEntry(hCtx, rc.RunID, rc.EntryID, "start", func(_ context.Context, _ *api.WorkflowRun, v map[string]any) (map[string]any, bool, error) {
+				return runstate.SetHostVar(v, "deferred.effect2", "ok"), true, nil
+			})
+			if err != nil {
+				return err
+			}
+			secondWriteCommitted.Store(c2)
+		}
+		return nil
+	}
+
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	reqCountBefore := countCoordinatorRequests(h.Recording.AllRequests())
+
+	resolved, err := h.Workflows.Manager.Feedback.ResolveUserFeedback(ctx, sess.ID, run.ID, runstate.WorkflowRequestFeedbackID, "Build the widget")
+	testutil.FailErr(t, "ResolveUserFeedback", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	h.Workflows.Manager.Phases.PhaseEnterHook = origEnter
+
+	committedEntryID := seenEntryID.Load()
+	if committedEntryID <= 0 || !secondWriteCommitted.Load() {
+		t.Fatalf("deferred entry effects: seenEntryID=%d secondCommitted=%v", committedEntryID, secondWriteCommitted.Load())
+	}
+	resolvedVars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, resolved.ID)
+	testutil.FailErr(t, "read resolved vars", err)
+	if wake, ok := runstate.CommittedPhaseWakeFromVars(resolvedVars, resolved); !ok || wake.EntryID != committedEntryID || wake.Kind != runstate.PhaseWakeEntry {
+		t.Fatalf("committed wake after MarkRequestPhaseActive = (%+v, %v), want EntryID=%d Kind=entry", wake, ok, committedEntryID)
+	}
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "start" || wakes[0].PhaseEntryPrompt.Revision != committedEntryID {
+		t.Fatalf("deferred request wakes = %+v, want 1 delivered wake for start entry %d", wakes, committedEntryID)
+	}
+	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
+		t.Fatalf("deferred request coordinator requests = %d, want 1", got)
+	}
+
+	// Part 2: When ReconcileInitial auto-advances out of the initial phase,
+	// MarkRequestPhaseActive preserves the new phase's own committed EntryID.
+	sess2, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create second session", err)
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "pending-req-auto-advance", Version: "1.0.0", Name: "Pending Request Auto Advance",
+		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What next?"},
+		Phases:   []string{"start", "execute", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "start", ActivityLabel: "Start", Next: "execute"},
+			{
+				ID: "execute", ActivityLabel: "Execute",
+				OnEnter:      workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				CompleteWhen: "gates_satisfied",
+				Gates:        []string{"exec_done"},
+				Next:         "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	run2, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess2.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "pending-req-auto-advance", WorkflowVersion: "1.0.0",
+	})
+	testutil.FailErr(t, "StartHuman auto-advance pending request", err)
+
+	seqBefore2 := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess2.ID).Wakes.Snapshot())
+	reqCountBefore2 := countCoordinatorRequests(h.Recording.AllRequests())
+	advanced, err := h.Workflows.Manager.Feedback.ResolveUserFeedback(ctx, sess2.ID, run2.ID, runstate.WorkflowRequestFeedbackID, "Run execute")
+	testutil.FailErr(t, "ResolveUserFeedback auto-advance", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	if advanced.CurrentPhase != "execute" {
+		t.Fatalf("advanced phase = %q, want execute", advanced.CurrentPhase)
+	}
+	advVars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, advanced.ID)
+	testutil.FailErr(t, "read advanced vars", err)
+	advWake, ok := runstate.CommittedPhaseWakeFromVars(advVars, advanced)
+	if !ok || advWake.Phase != "execute" || advWake.EntryID <= 0 || advWake.EntryID == advanced.Revision {
+		t.Fatalf("auto-advanced wake = (%+v, %v) at revision %d, want execute entry preserved from advance (not overwritten by MarkRequestPhaseActive)", advWake, ok, advanced.Revision)
+	}
+	wakes2 := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess2.ID).Wakes.Snapshot(), seqBefore2)
+	if len(wakes2) != 1 || wakes2[0].State != api.WakeStateDelivered || wakes2[0].PhaseEntryPrompt == nil || wakes2[0].PhaseEntryPrompt.PhaseID != "execute" || wakes2[0].PhaseEntryPrompt.Revision != advWake.EntryID {
+		t.Fatalf("auto-advanced wakes = %+v, want 1 delivered wake for execute entry %d", wakes2, advWake.EntryID)
+	}
+	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore2; got != 1 {
+		t.Fatalf("auto-advanced coordinator requests = %d, want 1", got)
 	}
 }

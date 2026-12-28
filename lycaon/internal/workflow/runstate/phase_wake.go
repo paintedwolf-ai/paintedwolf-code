@@ -51,25 +51,43 @@ func StampPhaseWake(vars map[string]any, rec PhaseWakeRecord) map[string]any {
 	return out
 }
 
+// CommittedPhaseWakeFromVars returns the explicitly committed wake record for
+// run's current phase when present in vars, without falling back to run.Revision.
+func CommittedPhaseWakeFromVars(vars map[string]any, run *api.WorkflowRun) (PhaseWakeRecord, bool) {
+	if run == nil {
+		return PhaseWakeRecord{}, false
+	}
+	phase := strings.TrimSpace(run.CurrentPhase)
+	raw, ok := vars[phaseWakeVarKey]
+	if !ok || raw == nil {
+		return PhaseWakeRecord{}, false
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return PhaseWakeRecord{}, false
+	}
+	var rec PhaseWakeRecord
+	if json.Unmarshal(encoded, &rec) == nil &&
+		rec.EntryID > 0 &&
+		strings.TrimSpace(rec.Phase) == phase &&
+		rec.Kind != "" {
+		return rec, true
+	}
+	return PhaseWakeRecord{}, false
+}
+
 // PhaseWakeFromVars returns the committed wake fact for run's current phase
 // entry. Unrelated writes that bump run.Revision without transitioning phases
-// preserve the committed EntryID and Kind.
+// preserve the committed EntryID and Kind. Published rows that predate
+// phase_wake fall back to run.Revision for recovery.
 func PhaseWakeFromVars(vars map[string]any, run *api.WorkflowRun) PhaseWakeRecord {
 	if run == nil {
 		return PhaseWakeRecord{}
 	}
-	phase := strings.TrimSpace(run.CurrentPhase)
-	if raw, ok := vars[phaseWakeVarKey]; ok && raw != nil {
-		if encoded, err := json.Marshal(raw); err == nil {
-			var rec PhaseWakeRecord
-			if json.Unmarshal(encoded, &rec) == nil &&
-				rec.EntryID > 0 &&
-				strings.TrimSpace(rec.Phase) == phase &&
-				rec.Kind != "" {
-				return rec
-			}
-		}
+	if rec, ok := CommittedPhaseWakeFromVars(vars, run); ok {
+		return rec
 	}
+	phase := strings.TrimSpace(run.CurrentPhase)
 	if run.Revision <= 1 {
 		entryID := run.Revision
 		if entryID <= 0 {

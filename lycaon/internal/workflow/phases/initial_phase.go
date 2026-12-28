@@ -50,28 +50,46 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 		if m.Runs == nil {
 			return nil, fmt.Errorf("workflow run store unavailable for initial phase entry %s", run.ID)
 		}
-		vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
-		if err != nil {
-			return nil, err
+		var unlock func()
+		if m.Vars != nil {
+			unlock = m.Vars.Lock(run.ID)
 		}
-		entryID := runstate.PhaseWakeFromVars(vars, run).EntryID
-		if entryID <= 0 {
-			return nil, fmt.Errorf("missing committed phase entry identity for run %s phase %s", run.ID, run.CurrentPhase)
+		current, getErr := m.Runs.Get(ctx, run.ID)
+		var vars map[string]any
+		var varsErr error
+		if getErr == nil && current != nil {
+			vars, varsErr = m.Runs.GetScaffoldVars(ctx, current.ID)
 		}
-		if err := m.Entries.Trigger(ctx, run, entryID, projectDir, def); err != nil {
-			return nil, err
+		if unlock != nil {
+			unlock()
 		}
-		if m.PhaseEnterHook != nil {
-			if err := m.PhaseEnterHook(ctx, &RunContext{
-				SessionID:       run.SessionID,
-				RunID:           run.ID,
-				EntryID:         entryID,
-				WorkflowID:      run.WorkflowID,
-				WorkflowVersion: run.WorkflowVersion,
-				Phase:           run.CurrentPhase,
-				PreviousPhase:   "",
-			}, def); err != nil {
+		if getErr != nil {
+			return nil, getErr
+		}
+		if varsErr != nil {
+			return nil, varsErr
+		}
+		if current != nil && !current.Status.IsTerminal() && current.CurrentPhase == run.CurrentPhase {
+			run = current
+			entryID := runstate.PhaseWakeFromVars(vars, run).EntryID
+			if entryID <= 0 {
+				return nil, fmt.Errorf("missing committed phase entry identity for run %s phase %s", run.ID, run.CurrentPhase)
+			}
+			if err := m.Entries.Trigger(ctx, run, entryID, projectDir, def); err != nil {
 				return nil, err
+			}
+			if m.PhaseEnterHook != nil {
+				if err := m.PhaseEnterHook(ctx, &RunContext{
+					SessionID:       run.SessionID,
+					RunID:           run.ID,
+					EntryID:         entryID,
+					WorkflowID:      run.WorkflowID,
+					WorkflowVersion: run.WorkflowVersion,
+					Phase:           run.CurrentPhase,
+					PreviousPhase:   "",
+				}, def); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
