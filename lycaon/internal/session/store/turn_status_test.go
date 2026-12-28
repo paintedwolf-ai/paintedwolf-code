@@ -127,4 +127,63 @@ func TestLatestTurnHeadStateAndContinuationHandoff(t *testing.T) {
 	if nextHead.Status != TurnStatusInterrupted || !nextHead.ContinuationHandoff {
 		t.Fatalf("next head = %+v, want interrupted with handoff=true", nextHead)
 	}
+
+	// Process loss after person stop fenced a running user turn must settle it
+	// as interrupted without handoff in BOTH boot-wide RecoverTurns and
+	// session-scoped RecoverTurnsForSession, while keeping normal recovery and
+	// subsequent new turns independent.
+	for _, tc := range []struct {
+		name    string
+		recover func(context.Context, string) ([]Turn, error)
+	}{
+		{
+			name:    "boot_recover_turns",
+			recover: func(ctx context.Context, _ string) ([]Turn, error) { return st.Turns.RecoverTurns(ctx) },
+		},
+		{
+			name:    "session_recover_turns",
+			recover: func(ctx context.Context, sessionID string) ([]Turn, error) { return st.Turns.RecoverTurnsForSession(ctx, sessionID) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			fenced, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: s.ID, ProjectID: s.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+			testutil.FailErr(t, "begin fenced user turn", err)
+			testutil.FailErr(t, "fence running user turn", st.Turns.ClearContinuationHandoff(ctx, s.ID))
+
+			recovering, err := tc.recover(ctx, s.ID)
+			testutil.FailErr(t, "recover fenced turn", err)
+			for _, rec := range recovering {
+				if rec.ID == fenced.Turn.ID {
+					t.Fatalf("stopped running turn %s entered recovering list", fenced.Turn.ID)
+				}
+			}
+			headAfter, err := NewSQL(st.core.db).Turns.LatestTurnHeadState(ctx, s.ID)
+			testutil.FailErr(t, "read head after fenced recovery", err)
+			if headAfter.Status != TurnStatusInterrupted || headAfter.ContinuationHandoff {
+				t.Fatalf("fenced recovery head = %+v, want interrupted with handoff=false", headAfter)
+			}
+
+			// A later unstopped user turn in the same session still recovers normally.
+			unstopped, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: s.ID, ProjectID: s.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+			testutil.FailErr(t, "begin unstopped user turn", err)
+			recovering2, err := tc.recover(ctx, s.ID)
+			testutil.FailErr(t, "recover unstopped turn", err)
+			foundUnstopped := false
+			for _, rec := range recovering2 {
+				if rec.ID == unstopped.Turn.ID {
+					foundUnstopped = true
+				}
+			}
+			if !foundUnstopped {
+				t.Fatalf("unstopped user turn %s missing from recovering list %+v", unstopped.Turn.ID, recovering2)
+			}
+			headNormal, err := NewSQL(st.core.db).Turns.LatestTurnHeadState(ctx, s.ID)
+			testutil.FailErr(t, "read head after normal recovery", err)
+			if headNormal.Status != TurnStatusRecovering || headNormal.ContinuationHandoff {
+				t.Fatalf("normal recovery head = %+v, want recovering with handoff=false", headNormal)
+			}
+		})
+	}
 }
