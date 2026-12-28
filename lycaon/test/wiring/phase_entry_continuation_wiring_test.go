@@ -88,7 +88,7 @@ func testShippedPlanApprovedDuringLiveTurn(t *testing.T) {
 		vars = runstate.SetGateSatisfied(vars, gate, true)
 	}
 	testutil.FailErr(t, "seed plan gates", h.Workflows.Manager.Store.State.UpdateVars(ctx, run, dir, vars))
-	run, err = h.Workflows.Manager.Phases.Advance(ctx, run.ID, "research complete")
+	run, err = h.Workflows.Manager.Phases.Advance(ctx, run.ID)
 	testutil.FailErr(t, "advance shipped plan from research", err)
 	if run.CurrentPhase != "approve" {
 		run, err = h.Workflows.Manager.Phases.TryAutoAdvanceThroughCommittedGates(ctx, run.ID, 6)
