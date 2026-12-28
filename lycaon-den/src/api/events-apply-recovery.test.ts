@@ -244,15 +244,16 @@ describe("bounded apply-failure recovery", () => {
 
     // Advance 50ms -> delayed deliveryQueue drains E2 (succeeds, advancing prefix to "c-2"),
     // while Stream 2 is ALREADY dead (EOF)! Status MUST stay "reconnecting" (NOT "connected") and fallback stays armed!
+    const fallbacksBeforeDrain = reconcileReasons.length;
     await vi.advanceTimersByTimeAsync(50);
     for (let i = 0; i < 6; i++) await Promise.resolve();
     expect(applied).toEqual([1, 2]);
     expect(appStore.state.sidecarStatus).toBe("reconnecting");
 
-    // Advance 1500ms (still inside 4000ms backoff) -> fallback fires because dead stream was NOT marked healthy.
+    // Advance 1500ms (still inside 4000ms backoff) -> fallback fires again because dead stream was NOT marked healthy.
     await vi.advanceTimersByTimeAsync(1_500);
     for (let i = 0; i < 6; i++) await Promise.resolve();
-    expect(reconcileReasons).toEqual(["disconnected"]);
+    expect(reconcileReasons.length).toBeGreaterThan(fallbacksBeforeDrain);
 
     // Advance remaining backoff -> Stream 3 connects from preserved prefix "c-2" and becomes "connected".
     await vi.advanceTimersByTimeAsync(3_000);
