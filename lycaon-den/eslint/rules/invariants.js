@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 const TEST_FILE = /\.test\.tsx?$/;
+const LOCAL_EXTENSIONS = [".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".cts", ".cjs"];
 
 function posix(file) {
   return file.split(path.sep).join("/");
@@ -17,10 +19,20 @@ export function governs(invariant, file) {
   return invariant.tests === true || !TEST_FILE.test(file);
 }
 
-/** The module a specifier names: a package name, or a path relative to the lint root. */
-function importedModule(specifier, file) {
+/** The module a specifier names: a package name, or a resolved path relative to the lint root. */
+function importedModule(specifier, file, cwd) {
   if (!specifier.startsWith(".")) return specifier;
-  return path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier));
+  const normalized = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier));
+  if (path.posix.extname(normalized)) return normalized;
+  for (const ext of LOCAL_EXTENSIONS) {
+    const candidate = `${normalized}${ext}`;
+    if (existsSync(path.join(cwd, candidate))) return candidate;
+  }
+  for (const ext of LOCAL_EXTENSIONS) {
+    const candidate = `${normalized}/index${ext}`;
+    if (existsSync(path.join(cwd, candidate))) return candidate;
+  }
+  return normalized;
 }
 
 function bansModule(ban, module) {
@@ -73,7 +85,7 @@ export default {
     if (importInvariants.length > 0) {
       const check = (node) => {
         if (node.source?.type !== "Literal" || typeof node.source.value !== "string") return;
-        const module = importedModule(node.source.value, file);
+        const module = importedModule(node.source.value, file, context.cwd);
         const names = takenNames(node);
         for (const invariant of importInvariants) {
           for (const ban of invariant.imports) {

@@ -96,9 +96,16 @@ type flags struct {
 
 // Run is the logs viewer entrypoint. prog is the argv0 shown in usage.
 func Run(prog string, args []string) error {
+	return runWithOptions(os.Stdout, defaultFollowWait, prog, args)
+}
+
+func runWithOptions(stdout io.Writer, wait func() bool, prog string, args []string) error {
+	if wait == nil {
+		wait = defaultFollowWait
+	}
 	u := usage(prog)
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-		_, _ = fmt.Fprintln(os.Stdout, u)
+		_, _ = fmt.Fprintln(stdout, u)
 		return nil
 	}
 
@@ -114,7 +121,7 @@ func Run(prog string, args []string) error {
 	}
 
 	if sub == "outcomes" {
-		return printOutcomes(os.Stdout, f.file, f.session)
+		return printOutcomes(stdout, f.file, f.session)
 	}
 	cfg, err := logview.LoadConfig()
 	if err != nil {
@@ -129,7 +136,7 @@ func Run(prog string, args []string) error {
 	}
 
 	d := f.display(cfg)
-	out := bufio.NewWriter(os.Stdout)
+	out := bufio.NewWriter(stdout)
 	defer func() { _ = out.Flush() }()
 
 	// dump renders synthetic prompts from templates and needs no capture.
@@ -193,13 +200,13 @@ func Run(prog string, args []string) error {
 	case "prompt":
 		return runPrompt(out, f, d)
 	case "llm":
-		return runLLM(out, f, d)
+		return runLLM(out, f, d, wait)
 	case "http":
-		return runHTTP(out, f, d)
+		return runHTTP(out, f, d, wait)
 	case "sse":
-		return runSSE(out, f, d)
+		return runSSE(out, f, d, wait)
 	case "den-perf":
-		return runDenPerf(out, f, d)
+		return runDenPerf(out, f, d, wait)
 	case "sessions":
 		capt, err := logview.Resolve(f.dir)
 		if err != nil {
@@ -215,9 +222,9 @@ func Run(prog string, args []string) error {
 	}
 }
 
-func runLLM(out *bufio.Writer, f flags, d logview.Display) error {
+func runLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
 	if f.follow && f.file == "" {
-		return followLLM(out, f, d)
+		return followLLM(out, f, d, wait)
 	}
 	recs, err := loadStream[logview.LLMRecord](f, func(c *logview.Capture) ([]logview.LLMRecord, error) { return c.LLM() })
 	if err != nil {
@@ -229,13 +236,14 @@ func runLLM(out *bufio.Writer, f flags, d logview.Display) error {
 	return d.RenderLLMList(out, recs, f.filter())
 }
 
-func runHTTP(out *bufio.Writer, f flags, d logview.Display) error {
+func runHTTP(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
 	if f.follow && f.file == "" {
 		path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.HTTPPath })
 		if err != nil {
 			return err
 		}
-		return followRows(out, path, d.HTTPRow)
+		flt := f.followFilter()
+		return followRows(out, path, f.json, flt.HTTPRecords, d.HTTPRow, wait)
 	}
 	recs, err := loadStream[logview.HTTPRecord](f, func(c *logview.Capture) ([]logview.HTTPRecord, error) { return c.HTTP() })
 	if err != nil {
@@ -247,13 +255,14 @@ func runHTTP(out *bufio.Writer, f flags, d logview.Display) error {
 	return d.RenderHTTP(out, recs, f.filter())
 }
 
-func runSSE(out *bufio.Writer, f flags, d logview.Display) error {
+func runSSE(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
 	if f.follow && f.file == "" {
 		path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.SSEPath })
 		if err != nil {
 			return err
 		}
-		return followRows(out, path, d.SSERow)
+		flt := f.followFilter()
+		return followRows(out, path, f.json, flt.SSERecords, d.SSERow, wait)
 	}
 	recs, err := loadStream[logview.SSERecord](f, func(c *logview.Capture) ([]logview.SSERecord, error) { return c.SSE() })
 	if err != nil {
@@ -265,13 +274,13 @@ func runSSE(out *bufio.Writer, f flags, d logview.Display) error {
 	return d.RenderSSE(out, recs, f.filter())
 }
 
-func runDenPerf(out *bufio.Writer, f flags, d logview.Display) error {
+func runDenPerf(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
 	if f.follow && f.file == "" {
 		path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.DenPerfPath })
 		if err != nil {
 			return err
 		}
-		return followRows(out, path, d.DenPerfRow)
+		return followRows(out, path, f.json, nil, d.DenPerfRow, wait)
 	}
 	recs, err := loadStream[logview.DenPerfRecord](f, func(c *logview.Capture) ([]logview.DenPerfRecord, error) { return c.DenPerf() })
 	if err != nil {
@@ -522,57 +531,83 @@ func writeJSONL[T any](out *bufio.Writer, recs []T) error {
 	return nil
 }
 
-// followLLM streams existing then newly-captured LLM rows, numbering them globally.
-func followLLM(out *bufio.Writer, f flags, d logview.Display) error {
+func defaultFollowWait() bool {
+	time.Sleep(600 * time.Millisecond)
+	return true
+}
+
+func (f flags) followFilter() logview.Filter {
+	flt := f.filter()
+	flt.Limit = 0
+	return flt
+}
+
+// followLLM streams existing then newly-captured LLM rows from a single cursor,
+// applying active filters and honoring --json.
+func followLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
 	path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.LLMPath })
 	if err != nil {
 		return err
 	}
-	recs, err := logview.ReadJSONLFile[logview.LLMRecord](path)
-	if err != nil {
-		return err
-	}
-	n := len(recs)
-	for i, r := range recs {
-		fmt.Fprintln(out, d.LLMRow(i+1, r))
-	}
-	_ = out.Flush()
-	t := logview.NewTailer[logview.LLMRecord](path, false)
+	flt := f.followFilter()
+	t := logview.NewTailer[logview.LLMRecord](path, true)
+	n := 0
 	for {
 		fresh, err := t.Poll()
 		if err != nil {
 			return err
 		}
-		for _, r := range fresh {
-			n++
-			fmt.Fprintln(out, d.LLMRow(n, r))
+		matched := flt.LLMRecords(fresh)
+		if f.json {
+			if err := writeJSONL(out, matched); err != nil {
+				return err
+			}
+		} else {
+			for _, r := range matched {
+				n++
+				if _, err := fmt.Fprintln(out, d.LLMRow(n, r)); err != nil {
+					return err
+				}
+			}
 		}
-		_ = out.Flush()
-		time.Sleep(600 * time.Millisecond)
+		if err := out.Flush(); err != nil {
+			return err
+		}
+		if !wait() {
+			return nil
+		}
 	}
 }
 
-// followRows streams existing then newly-captured rows for a single-line stream.
-func followRows[T any](out *bufio.Writer, path string, render func(T) string) error {
-	recs, err := logview.ReadJSONLFile[T](path)
-	if err != nil {
-		return err
-	}
-	for _, r := range recs {
-		fmt.Fprintln(out, render(r))
-	}
-	_ = out.Flush()
-	t := logview.NewTailer[T](path, false)
+// followRows streams existing then newly-captured rows from a single cursor,
+// applying any stream filter and honoring --json.
+func followRows[T any](out *bufio.Writer, path string, asJSON bool, filter func([]T) []T, render func(T) string, wait func() bool) error {
+	t := logview.NewTailer[T](path, true)
 	for {
 		fresh, err := t.Poll()
 		if err != nil {
 			return err
 		}
-		for _, r := range fresh {
-			fmt.Fprintln(out, render(r))
+		if filter != nil {
+			fresh = filter(fresh)
 		}
-		_ = out.Flush()
-		time.Sleep(600 * time.Millisecond)
+		if asJSON {
+			if err := writeJSONL(out, fresh); err != nil {
+				return err
+			}
+		} else {
+			for _, r := range fresh {
+				if _, err := fmt.Fprintln(out, render(r)); err != nil {
+					return err
+				}
+			}
+		}
+		if err := out.Flush(); err != nil {
+			return err
+		}
+		if !wait() {
+			return nil
+		}
 	}
 }
 

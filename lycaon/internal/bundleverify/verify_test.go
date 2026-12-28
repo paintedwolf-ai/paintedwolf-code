@@ -4,6 +4,7 @@ import (
 	"context"
 	"debug/macho"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -763,18 +764,131 @@ func TestVerify(t *testing.T) {
 }
 
 func TestFindingsAreSortedStably(t *testing.T) {
+	// Direct comparator check on shuffled mixed severities, codes, paths, and stable ties.
+	shuffled := []Finding{
+		{Code: CodeMinOSMissing, Severity: SeverityWarn, Path: "b.bin", Detail: map[string]string{"tag": "w-b-1"}},
+		{Code: CodeNonSystemDylib, Severity: SeverityError, Path: "b.bin", Detail: map[string]string{"tag": "e-nsd-b-1"}},
+		{Code: CodeMinOSAboveFloor, Severity: SeverityError, Path: "b.bin", Detail: map[string]string{"tag": "e-min-b-1"}},
+		{Code: CodeMinOSMissing, Severity: SeverityWarn, Path: "a.bin", Detail: map[string]string{"tag": "w-a-1"}},
+		{Code: CodeNonSystemDylib, Severity: SeverityError, Path: "b.bin", Detail: map[string]string{"tag": "e-nsd-b-2"}},
+		{Code: CodeMinOSAboveFloor, Severity: SeverityError, Path: "a.bin", Detail: map[string]string{"tag": "e-min-a-1"}},
+		{Code: CodeMinOSMissing, Severity: SeverityWarn, Path: "b.bin", Detail: map[string]string{"tag": "w-b-2"}},
+		{Code: CodeToolUnavailable, Severity: SeverityWarn, Path: "a.bin", Detail: map[string]string{"tag": "w-tool-a-1"}},
+	}
+	sortFindings(shuffled)
+	wantTags := []string{
+		"e-min-a-1",
+		"e-min-b-1",
+		"e-nsd-b-1",
+		"e-nsd-b-2",
+		"w-a-1",
+		"w-b-1",
+		"w-b-2",
+		"w-tool-a-1",
+	}
+	gotTags := make([]string, len(shuffled))
+	for i, f := range shuffled {
+		gotTags[i] = f.Detail["tag"]
+	}
+	if !slices.Equal(gotTags, wantTags) {
+		t.Fatalf("sortFindings order = %v, want %v", gotTags, wantTags)
+	}
+
+	// End-to-end Verify check with mixed SeverityError and SeverityWarn findings.
 	opts := defaultAppOptions()
-	opts.sidecarMinOS = "15.0"
+	opts.sidecarMinOS = ""
 	opts.sidecarDylibs = []string{"/opt/homebrew/lib/libfoo.dylib"}
 
 	report := runVerify(t, buildFakeApp(t, opts), false, signedOK())
-
+	errs, warns := report.Counts()
+	if errs == 0 || warns == 0 {
+		t.Fatalf("expected both errors and warnings, got errs=%d warns=%d findings=%+v", errs, warns, report.Findings)
+	}
 	for i := 1; i < len(report.Findings); i++ {
 		prev, cur := report.Findings[i-1], report.Findings[i]
-		if prev.Severity == SeverityWarn && cur.Severity == SeverityError {
-			t.Fatalf("findings not ordered by severity: %+v", report.Findings)
+		prevRank, curRank := 1, 1
+		if prev.Severity == SeverityError {
+			prevRank = 0
+		}
+		if cur.Severity == SeverityError {
+			curRank = 0
+		}
+		if prevRank > curRank ||
+			(prevRank == curRank && prev.Code > cur.Code) ||
+			(prevRank == curRank && prev.Code == cur.Code && prev.Path > cur.Path) {
+			t.Fatalf("findings out of order at %d: prev=%+v cur=%+v", i, prev, cur)
 		}
 	}
+}
+
+func TestGitengineWeightMeasurementOutcomes(t *testing.T) {
+	writeSparse := func(t *testing.T, path string, size int64) {
+		t.Helper()
+		mustMkdirAll(t, filepath.Dir(path))
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatalf("create %s: %v", path, err)
+		}
+		if err := f.Truncate(size); err != nil {
+			_ = f.Close()
+			t.Fatalf("truncate %s to %d: %v", path, size, err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatalf("close %s: %v", path, err)
+		}
+	}
+
+	t.Run("transient walk error fails Verify despite later payload", func(t *testing.T) {
+		app := buildFakeApp(t, defaultAppOptions())
+		root := filepath.Join(app, engineGitRelPath)
+		mustWriteFile(t, filepath.Join(root, "a-early"), []byte("early"))
+		writeSparse(t, filepath.Join(root, "z-payload"), gitengineMaxBytes+1024)
+
+		injectedErr := errors.New("transient metadata failure")
+		faultWalk := func(walkRoot string, fn fs.WalkDirFunc) error {
+			return filepath.WalkDir(walkRoot, func(path string, d fs.DirEntry, err error) error {
+				if err == nil && filepath.Base(path) == "a-early" {
+					return fn(path, d, injectedErr)
+				}
+				return fn(path, d, err)
+			})
+		}
+
+		_, err := verify(t.Context(), Options{AppPath: app, RequireSigned: false, Runner: signedOK()}, faultWalk)
+		if !errors.Is(err, injectedErr) {
+			t.Fatalf("verify error = %v, want wrapped %v", err, injectedErr)
+		}
+	})
+
+	t.Run("absent gitengine tree is clean", func(t *testing.T) {
+		app := buildFakeApp(t, defaultAppOptions())
+		report := runVerify(t, app, false, signedOK())
+		if hits := findingsWithCode(report, CodeGitengineBloated); len(hits) != 0 {
+			t.Fatalf("absent gitengine must not fail: %+v", hits)
+		}
+	})
+
+	t.Run("exact size boundary is clean", func(t *testing.T) {
+		app := buildFakeApp(t, defaultAppOptions())
+		writeSparse(t, filepath.Join(app, engineGitRelPath, "bin", "payload"), gitengineMaxBytes)
+		report := runVerify(t, app, false, signedOK())
+		if hits := findingsWithCode(report, CodeGitengineBloated); len(hits) != 0 {
+			t.Fatalf("exact boundary gitengine must not trip GITENGINE_BLOATED: %+v", hits)
+		}
+	})
+
+	t.Run("over size budget reports GITENGINE_BLOATED", func(t *testing.T) {
+		app := buildFakeApp(t, defaultAppOptions())
+		writeSparse(t, filepath.Join(app, engineGitRelPath, "bin", "payload"), gitengineMaxBytes+1)
+		report := runVerify(t, app, false, signedOK())
+		hits := findingsWithCode(report, CodeGitengineBloated)
+		if len(hits) != 1 || hits[0].Detail["reason"] != "over size budget" {
+			t.Fatalf("expected over size budget finding, got %+v", hits)
+		}
+		if !report.Failed() {
+			t.Fatal("expected report to fail when over size budget")
+		}
+	})
 }
 
 func TestGitengineBloatedRejectsMaterializedAlias(t *testing.T) {

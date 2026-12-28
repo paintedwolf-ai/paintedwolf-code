@@ -140,43 +140,117 @@ function defaultReturnsOrAssignsMember(program, registry, denSrcRoot, clause, vo
 }
 
 function statementsAlwaysReject(program, checker, statements) {
-  for (const stmt of statements) {
-    if (statementAlwaysRejects(program, checker, stmt)) return true;
-    if (ts.isBreakStatement(stmt) || ts.isContinueStatement(stmt) || ts.isReturnStatement(stmt)) {
-      return false;
-    }
-  }
-  return false;
+  const outcome = analyzeStatements(program, checker, statements);
+  return !outcome.canContinue && !outcome.hasOrdinaryExit;
 }
 
-function statementAlwaysRejects(program, checker, stmt) {
-  if (ts.isBlock(stmt)) return statementsAlwaysReject(program, checker, stmt.statements);
-  if (ts.isLabeledStatement(stmt)) return statementAlwaysRejects(program, checker, stmt.statement);
-  if (ts.isThrowStatement(stmt)) return true;
-  if (ts.isExpressionStatement(stmt)) return isNeverReturningCall(checker, stmt.expression);
+/**
+ * Tracks whether control can continue past `statements` (`canContinue`) and
+ * whether any reachable path exits normally via return/break/continue (`hasOrdinaryExit`).
+ */
+function analyzeStatements(program, checker, statements) {
+  let canContinue = true;
+  let hasOrdinaryExit = false;
+  for (const stmt of statements) {
+    if (!canContinue) break;
+    const outcome = analyzeStatement(program, checker, stmt);
+    if (outcome.hasOrdinaryExit) hasOrdinaryExit = true;
+    canContinue = outcome.canContinue;
+  }
+  return { canContinue, hasOrdinaryExit };
+}
+
+function analyzeStatement(program, checker, stmt) {
+  if (ts.isBlock(stmt)) return analyzeStatements(program, checker, stmt.statements);
+  if (ts.isLabeledStatement(stmt)) return analyzeStatement(program, checker, stmt.statement);
+  if (ts.isThrowStatement(stmt)) return { canContinue: false, hasOrdinaryExit: false };
+  if (ts.isExpressionStatement(stmt)) {
+    return isNeverReturningCall(checker, stmt.expression)
+      ? { canContinue: false, hasOrdinaryExit: false }
+      : { canContinue: true, hasOrdinaryExit: false };
+  }
   if (ts.isReturnStatement(stmt)) {
-    if (!stmt.expression) return false;
-    return isNeverReturningCall(checker, stmt.expression) || isConstructedBuiltinError(program, checker, stmt.expression);
+    const rejects =
+      stmt.expression !== undefined &&
+      (isNeverReturningCall(checker, stmt.expression) || isConstructedBuiltinError(program, checker, stmt.expression));
+    return { canContinue: false, hasOrdinaryExit: !rejects };
+  }
+  if (ts.isBreakStatement(stmt) || ts.isContinueStatement(stmt)) {
+    return { canContinue: false, hasOrdinaryExit: true };
   }
   if (ts.isIfStatement(stmt)) {
-    if (!stmt.elseStatement) return false;
-    return statementAlwaysRejects(program, checker, stmt.thenStatement) && statementAlwaysRejects(program, checker, stmt.elseStatement);
+    const thenOutcome = analyzeStatement(program, checker, stmt.thenStatement);
+    const elseOutcome = stmt.elseStatement
+      ? analyzeStatement(program, checker, stmt.elseStatement)
+      : { canContinue: true, hasOrdinaryExit: false };
+    return {
+      canContinue: thenOutcome.canContinue || elseOutcome.canContinue,
+      hasOrdinaryExit: thenOutcome.hasOrdinaryExit || elseOutcome.hasOrdinaryExit,
+    };
   }
   if (ts.isTryStatement(stmt)) {
-    if (stmt.finallyBlock && statementsAlwaysReject(program, checker, stmt.finallyBlock.statements)) return true;
-    const tryRejects = statementsAlwaysReject(program, checker, stmt.tryBlock.statements);
-    if (!stmt.catchClause) return tryRejects;
-    return tryRejects && statementsAlwaysReject(program, checker, stmt.catchClause.block.statements);
+    const tryOutcome = analyzeStatements(program, checker, stmt.tryBlock.statements);
+    const catchOutcome = stmt.catchClause
+      ? analyzeStatements(program, checker, stmt.catchClause.block.statements)
+      : undefined;
+    const bodyCanContinue = catchOutcome ? (tryOutcome.canContinue || catchOutcome.canContinue) : tryOutcome.canContinue;
+    const bodyOrdinaryExit = catchOutcome ? (tryOutcome.hasOrdinaryExit || catchOutcome.hasOrdinaryExit) : tryOutcome.hasOrdinaryExit;
+    if (stmt.finallyBlock) {
+      const finallyOutcome = analyzeStatements(program, checker, stmt.finallyBlock.statements);
+      if (finallyOutcome.hasOrdinaryExit) {
+        return { canContinue: false, hasOrdinaryExit: true };
+      }
+      if (!finallyOutcome.canContinue) {
+        return { canContinue: false, hasOrdinaryExit: false };
+      }
+    }
+    return { canContinue: bodyCanContinue, hasOrdinaryExit: bodyOrdinaryExit };
   }
   if (ts.isSwitchStatement(stmt)) {
     let hasDefault = false;
+    let canContinue = false;
+    let hasOrdinaryExit = false;
     for (const clause of stmt.caseBlock.clauses) {
       if (ts.isDefaultClause(clause)) hasDefault = true;
-      if (!statementsAlwaysReject(program, checker, clause.statements)) return false;
+      const outcome = analyzeStatements(program, checker, clause.statements);
+      if (outcome.canContinue) canContinue = true;
+      if (outcome.hasOrdinaryExit) hasOrdinaryExit = true;
     }
-    return hasDefault;
+    if (!hasDefault) canContinue = true;
+    return { canContinue, hasOrdinaryExit };
   }
-  return false;
+  if (
+    ts.isForStatement(stmt) ||
+    ts.isForInStatement(stmt) ||
+    ts.isForOfStatement(stmt) ||
+    ts.isWhileStatement(stmt) ||
+    ts.isDoStatement(stmt)
+  ) {
+    // Only an ordinary return inside the loop body exits the enclosing default clause;
+    // break/continue inside the loop remain local to the loop and allow continuation.
+    const hasOrdinaryReturn = containsOrdinaryReturn(program, checker, stmt.statement);
+    return { canContinue: true, hasOrdinaryExit: hasOrdinaryReturn };
+  }
+  return { canContinue: true, hasOrdinaryExit: false };
+}
+
+function containsOrdinaryReturn(program, checker, root) {
+  let found = false;
+  const visit = (node) => {
+    if (found || ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node)) {
+      const rejects =
+        node.expression !== undefined &&
+        (isNeverReturningCall(checker, node.expression) || isConstructedBuiltinError(program, checker, node.expression));
+      if (!rejects) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(root);
+  return found;
 }
 
 function isNeverReturningCall(checker, expr) {
@@ -251,4 +325,10 @@ export const cases = [
   { code: "switch (status) { case PREPARING: case IDLE: case BUSY: case ERROR: break; }", errors: 0 },
   { code: "function f() { switch (status) { case IDLE: return 'ok'; default: if (debug) return failUnreachable(status as never); else return new DomainError('bad'); } }", errors: 0 },
   { code: "switch (status) { case IDLE: break; default: try { throw new Error('a'); } catch { throw new DomainError('b'); } }", errors: 0 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: if (debug) return 0; throw new Error('bad'); } }", errors: 1 },
+  { code: "switch (status) { case IDLE: break; default: if (debug) break; throw new Error('bad'); }", errors: 1 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: try { throw new Error('bad'); } finally { return 0; } } }", errors: 1 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: for (const x of [0]) { if (debug) return x; } throw new Error('bad'); } }", errors: 1 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: while (debug) { if (debug) return 0; } throw new Error('bad'); } }", errors: 1 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: for (const x of [0]) { if (x > 0) break; } throw new Error('bad'); } }", errors: 0 },
 ].map((entry) => ({ ...entry, file: "src/api/http.ts", code: DECLARATIONS + entry.code }));
