@@ -46,24 +46,53 @@ assert "friction_before" in SidecarRunArtifact.__dataclass_fields__
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
-    def test_benchmark_callers_still_resolve_friction_probe_and_annotations_with_dependencies(self):
+    def test_benchmark_callers_exercise_friction_probe_and_artifact_serialization_with_dependencies(self):
         script = f"""
-import sys
-from typing import get_type_hints
+import pathlib, sys, tempfile
 
 sys.path.insert(0, {str(BENCHMARK_DIR)!r})
 
+from grounding.delivery_log import DeliveryLog
 from grounding.friction_probe import (
+    CounterObservation,
     FrictionSnapshot,
     build_exact_binary_debugger_prefix,
     parse_friction_trace_log,
 )
-from grounding.sidecar_runtime import SidecarRunArtifact, SidecarSessionClient
+from grounding.sidecar_runtime import (
+    SidecarRunArtifact,
+    SidecarSessionClient,
+)
 
-hints = get_type_hints(SidecarRunArtifact, localns={{"FrictionSnapshot": FrictionSnapshot}})
-assert "friction_before" in hints and "friction_after" in hints
-assert callable(build_exact_binary_debugger_prefix)
-assert callable(parse_friction_trace_log)
+with tempfile.TemporaryDirectory() as td:
+    prefix = build_exact_binary_debugger_prefix(pathlib.Path(td))
+    assert isinstance(prefix, list) and len(prefix) > 0
+inferior, events = parse_friction_trace_log("")
+assert inferior is None and isinstance(events, list)
+
+obs = lambda name: CounterObservation(name=name, value=0, status="observed", source="fixture")
+snap = FrictionSnapshot(
+    repair_attempts=obs("repair_attempts"),
+    friction_units=obs("friction_units"),
+    host_assembled_closeouts=obs("host_assembled_closeouts"),
+    withheld_notes=obs("withheld_notes"),
+    breaker_advisories=obs("breaker_advisories"),
+)
+artifact = SidecarRunArtifact(
+    session_id="s1",
+    engine_provenance=None,
+    raw_pending_requests=(),
+    scripted_responses=(),
+    delivered_tool_messages=(),
+    delivery_log=DeliveryLog(),
+    product_records=(),
+    product_closeouts=(),
+    friction_before=snap,
+    friction_after=snap,
+)
+serialized = artifact.to_dict()
+assert serialized["session_id"] == "s1"
+assert serialized["friction_before"]["repair_attempts"]["value"] == 0
 assert SidecarSessionClient is not None
 """
         proc = subprocess.run(
