@@ -354,16 +354,18 @@ export async function removeComposerDocumentAttachment(
 
 export async function clearComposerDocumentAttachments(
   destination: ChatDestination,
-): Promise<void> {
+): Promise<boolean> {
   clearPendingAttachments(destination.sessionId);
   const current = sharedComposerDocument(destination);
   if (!current) await ensureComposerDocument(destination);
   try {
     mirror(await clearSharedComposerDocument(destination, false));
-    await flushAppState();
   } catch {
     await ensureComposerDocument(destination);
+    return false;
   }
+  await flushAppState().catch(() => undefined);
+  return true;
 }
 
 export async function consumeComposerDocument(

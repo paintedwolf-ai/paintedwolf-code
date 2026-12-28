@@ -1,14 +1,20 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { Message, Project, RewindSessionResponse } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import type { ComposerPendingAttachment } from "../composer/composer-attachments.ts";
+import {
+  sameComposerAttachment,
+  type ComposerPendingAttachment,
+} from "../composer/composer-attachments.ts";
+import { pendingAttachmentsForSession } from "../composer/composer-attachment-store.ts";
 import { composerDraftForSession } from "../composer/composer-drafts.ts";
 import {
   clearComposerDocumentAttachments,
+  removeComposerDocumentAttachment,
   replaceComposerDocumentDraft,
   stageComposerMutation,
 } from "../composer/composer-document-store.ts";
 import { restorePendingAttachments } from "../transcript/content/restore-attachments.ts";
+import { projectUserMessageParts } from "../transcript/content/user-message-parts.ts";
 import { applySessionTranscriptSnapshot } from "../session/session-transcript-hydrate.ts";
 import { MESSAGE_KIND, MESSAGE_ROLE, MESSAGE_VISIBILITY } from "../../api/vocab.generated.ts";
 
@@ -61,19 +67,39 @@ export type RewindRestorationState = {
   destination: { projectId: string; sessionId: string };
   /** Prose-only prompt restored from the host (never raw fenced content). */
   restoredPrompt: string;
-  /** Rebuilt pending attachments for the composer. */
+  /** Composer draft observed before host rewind started. */
+  preRewindDraft: string;
+  /** Attachment IDs observed in the composer before host rewind started. */
+  preRewindAttachmentIds: readonly string[];
+  /** Rebuilt pending attachments for the composer (stable IDs across retries). */
   pending: ComposerPendingAttachment[];
+  /** Whether attachment metadata has already been parsed at least once. */
+  rebuilt: boolean;
   /** Number of attachment chips on the rewound ask that could not be rebuilt. */
   droppedCount: number;
   /** Outcome of local composer attachment staging. */
   staging: RewindStagingState;
   /** Whether transcript reload and hydration succeeded after host commit. */
   transcriptRefreshed: boolean;
-  /** Whether the restored draft was applied to the composer. */
+  /** Whether the restored draft was applied (or a newer user edit was preserved). */
   draftRestored: boolean;
-  /** Whether prior composer attachments were cleared before restaging. */
+  /** Whether prior composer attachments were verified cleared. */
   attachmentsCleared: boolean;
+  /** True when the user edited the composer while post-commit restoration was running. */
+  userEditedDuringRestore: boolean;
 };
+
+/** Positive check that the live composer holds exactly the intended restored attachments. */
+export function hasIntendedAttachmentSet(
+  sessionId: string,
+  expected: readonly ComposerPendingAttachment[],
+): boolean {
+  const actual = pendingAttachmentsForSession(sessionId);
+  if (actual.length !== expected.length) return false;
+  return expected.every((item) =>
+    actual.some((candidate) => candidate.id === item.id || sameComposerAttachment(candidate, item)),
+  );
+}
 
 export function isRewindRestorationComplete(
   state: RewindRestorationState,
@@ -81,6 +107,7 @@ export function isRewindRestorationComplete(
   return (
     state.transcriptRefreshed &&
     state.draftRestored &&
+    state.attachmentsCleared &&
     state.staging.ok &&
     state.droppedCount === 0
   );
@@ -96,6 +123,9 @@ export function rewindIncompleteMessage(
   if (!state.draftRestored) {
     return "The rewind completed, but the composer draft could not be restored. Retry to finish restoring.";
   }
+  if (!state.attachmentsCleared) {
+    return "The rewind completed, but prior attachments could not be cleared. Retry to finish restoring.";
+  }
   if (!state.staging.ok) {
     return state.staging.reason
       ? `The rewind completed, but attachments could not be restored: ${state.staging.reason}`
@@ -108,15 +138,32 @@ export function rewindIncompleteMessage(
   return "The rewind completed, but restoration was incomplete.";
 }
 
-/** Finish local transcript and composer restoration for an already-committed rewind. */
+function reuseRestoredIds(
+  prior: readonly ComposerPendingAttachment[],
+  next: ComposerPendingAttachment[],
+): ComposerPendingAttachment[] {
+  if (prior.length === 0) return next;
+  const used = new Set<string>();
+  return next.map((item) => {
+    const match = prior.find(
+      (existing) => !used.has(existing.id) && sameComposerAttachment(existing, item),
+    );
+    if (!match) return item;
+    used.add(match.id);
+    return { ...item, id: match.id };
+  });
+}
+
+/** Finish local transcript and composer restoration for an already-committed rewind. Never throws. */
 export async function completeCommittedRewind(
   deps: RunRewindDeps,
   prior: RewindRestorationState,
 ): Promise<RewindRestorationState> {
-  const { destination, response, restoredPrompt } = prior;
+  const { destination, response, restoredPrompt, preRewindDraft, preRewindAttachmentIds } = prior;
   let transcriptRefreshed = prior.transcriptRefreshed;
   let draftRestored = prior.draftRestored;
   let attachmentsCleared = prior.attachmentsCleared;
+  let userEditedDuringRestore = prior.userEditedDuringRestore;
 
   if (!transcriptRefreshed) {
     try {
@@ -135,10 +182,22 @@ export async function completeCommittedRewind(
     }
   }
 
+  // Detect attachments added by the user during rewindSession/listSessionMessages
+  // BEFORE replaceComposerDocumentDraft can hydrate pre-existing persisted chips.
+  const preIds = new Set(preRewindAttachmentIds);
+  const attachmentsAfterList = pendingAttachmentsForSession(destination.sessionId);
+  const userAddedAttachmentsDuringAwait = attachmentsAfterList.some(
+    (item) => !preIds.has(item.id),
+  );
+  if (userAddedAttachmentsDuringAwait) {
+    userEditedDuringRestore = true;
+  }
+
   if (!draftRestored) {
-    const existingDraft = composerDraftForSession(destination.sessionId);
-    // Preserve newer text typed after the host commit.
-    if (existingDraft && existingDraft !== restoredPrompt && prior.attachmentsCleared) {
+    const currentDraft = composerDraftForSession(destination.sessionId);
+    // Preserve newer text typed while rewind or transcript refresh was in flight.
+    if (currentDraft !== preRewindDraft) {
+      userEditedDuringRestore = true;
       draftRestored = true;
     } else {
       try {
@@ -152,43 +211,111 @@ export async function completeCommittedRewind(
 
   if (!attachmentsCleared) {
     try {
-      await clearComposerDocumentAttachments(destination);
-      attachmentsCleared = true;
+      const current = pendingAttachmentsForSession(destination.sessionId);
+      if (userAddedAttachmentsDuringAwait) {
+        for (const item of current) {
+          if (preIds.has(item.id)) {
+            await removeComposerDocumentAttachment(destination, item.id);
+          }
+        }
+        attachmentsCleared = !pendingAttachmentsForSession(destination.sessionId)
+          .some((item) => preIds.has(item.id));
+      } else {
+        const cleared = await clearComposerDocumentAttachments(destination);
+        attachmentsCleared =
+          cleared && pendingAttachmentsForSession(destination.sessionId).length === 0;
+      }
     } catch {
       attachmentsCleared = false;
     }
   }
 
-  const project = deps.projects.find((p) => p.id === destination.projectId);
-  const rebuilt = restorePendingAttachments({
-    projectId: destination.projectId,
-    sessionId: destination.sessionId,
-    project,
-    contentParts: response.restored_content_parts,
-    artifactIds: response.restored_artifact_ids,
-  });
+  let pending = prior.pending;
+  let droppedCount = prior.droppedCount;
+  let rebuilt = prior.rebuilt;
+  if (!rebuilt || droppedCount > 0) {
+    try {
+      const project = deps.projects.find((p) => p.id === destination.projectId);
+      const parsed = restorePendingAttachments({
+        projectId: destination.projectId,
+        sessionId: destination.sessionId,
+        project,
+        contentParts: response.restored_content_parts,
+        artifactIds: response.restored_artifact_ids,
+      });
+      pending = reuseRestoredIds(prior.pending, parsed.pending);
+      droppedCount = parsed.droppedCount;
+      rebuilt = true;
+    } catch {
+      rebuilt = false;
+    }
+  }
 
   let staging: RewindStagingState = prior.staging;
-  if (rebuilt.pending.length === 0) {
-    staging = { ok: true };
-  } else if (!staging.ok || !prior.attachmentsCleared) {
-    const stageResult = await stageComposerMutation(destination, rebuilt.pending);
-    staging = stageResult.ok
-      ? { ok: true }
-      : { ok: false, reason: stageResult.reason };
+  if (!attachmentsCleared) {
+    staging = { ok: false, reason: "Prior attachments could not be cleared." };
+  } else if (pending.length === 0) {
+    staging =
+      userEditedDuringRestore || hasIntendedAttachmentSet(destination.sessionId, [])
+        ? { ok: true }
+        : { ok: false, reason: "Prior attachments could not be cleared." };
+  } else {
+    const live = pendingAttachmentsForSession(destination.sessionId);
+    const alreadyStaged = pending.every((item) =>
+      live.some((candidate) => candidate.id === item.id || sameComposerAttachment(candidate, item)),
+    );
+    if (alreadyStaged && staging.ok) {
+      staging = { ok: true };
+    } else {
+      try {
+        const stageResult = await stageComposerMutation(destination, pending);
+        if (!stageResult.ok) {
+          staging = { ok: false, reason: stageResult.reason };
+        } else {
+          const after = pendingAttachmentsForSession(destination.sessionId);
+          const verified = pending.every((item) =>
+            after.some((candidate) => candidate.id === item.id || sameComposerAttachment(candidate, item)),
+          );
+          staging = verified
+            ? { ok: true }
+            : { ok: false, reason: "Restored attachments could not be staged." };
+        }
+      } catch {
+        staging = { ok: false, reason: "Could not stage content in that chat." };
+      }
+    }
   }
 
   return {
     response,
     destination,
     restoredPrompt,
-    pending: rebuilt.pending,
-    droppedCount: rebuilt.droppedCount,
+    preRewindDraft,
+    preRewindAttachmentIds,
+    pending,
+    rebuilt,
+    droppedCount,
     staging,
     transcriptRefreshed,
     draftRestored,
     attachmentsCleared,
+    userEditedDuringRestore,
   };
+}
+
+/** Authoritative user prose from a rewind response; never falls back to raw fenced content for structured asks. */
+function authoritativeRestoredPrompt(
+  result: RewindSessionResponse,
+  fallbackText: string,
+): string {
+  if (result.restored_prompt !== undefined) return result.restored_prompt;
+  if (
+    (result.restored_content_parts?.length ?? 0) > 0 ||
+    (result.restored_artifact_ids?.length ?? 0) > 0
+  ) {
+    return projectUserMessageParts("", result.restored_content_parts).prose;
+  }
+  return fallbackText;
 }
 
 /** Rewind on the host, then reload transcript and composer state. */
@@ -197,6 +324,14 @@ export async function runRewind(
   target: RecoveryTarget,
   planDigest: string,
 ): Promise<RewindRestorationState> {
+  const destination = {
+    projectId: deps.projectId,
+    sessionId: deps.sessionId,
+  };
+  const preRewindDraft = composerDraftForSession(destination.sessionId);
+  const preRewindAttachmentIds = pendingAttachmentsForSession(destination.sessionId)
+    .map((attachment) => attachment.id);
+
   const result = await deps.client.rewindSession(deps.sessionId, {
     operation_id: target.operationId,
     message_id: target.messageId,
@@ -205,28 +340,32 @@ export async function runRewind(
   });
 
   // Pending sends cannot outlive transcript rewind.
-  const lingering = deps.appStore.state.pendingSends[deps.sessionId];
-  if (lingering?.length) {
-    deps.appStore.actions.removePendingSends(
-      deps.sessionId,
-      lingering.map((entry) => entry.operationId),
-    );
+  try {
+    const lingering = deps.appStore.state.pendingSends[deps.sessionId];
+    if (lingering?.length) {
+      deps.appStore.actions.removePendingSends(
+        deps.sessionId,
+        lingering.map((entry) => entry.operationId),
+      );
+    }
+  } catch {
+    /* Post-commit cleanup failure must never bounce back to pre-commit preview. */
   }
 
-  const destination = {
-    projectId: deps.projectId,
-    sessionId: deps.sessionId,
-  };
-  const restoredPrompt = result.restored_prompt ?? target.text;
+  const restoredPrompt = authoritativeRestoredPrompt(result, target.text);
   return completeCommittedRewind(deps, {
     response: result,
     destination,
     restoredPrompt,
+    preRewindDraft,
+    preRewindAttachmentIds,
     pending: [],
+    rebuilt: false,
     droppedCount: 0,
     staging: { ok: false, reason: "" },
     transcriptRefreshed: false,
     draftRestored: false,
     attachmentsCleared: false,
+    userEditedDuringRestore: false,
   });
 }

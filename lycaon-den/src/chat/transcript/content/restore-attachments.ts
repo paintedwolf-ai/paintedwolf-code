@@ -1,6 +1,7 @@
 /** Rebuild attachments from restored metadata. */
 
 import type { MessageContentPart, Project } from "../../../api/types.ts";
+import { MESSAGE_ORIGIN } from "../../../api/vocab.generated.ts";
 import type { ComposerPendingAttachment } from "../../composer/composer-attachments.ts";
 import {
   projectUserMessageParts,
@@ -131,13 +132,19 @@ export function restorePendingAttachments(args: {
   const projectId = args.projectId.trim();
   const sessionId = args.sessionId.trim();
   const { chips } = projectUserMessageParts("", args.contentParts);
+  const expectedPartChips = (args.contentParts ?? []).filter(
+    (part) =>
+      part.origin === MESSAGE_ORIGIN.ATTACHMENT ||
+      part.origin === MESSAGE_ORIGIN.RETRIEVAL,
+  ).length;
+  const omittedAtProjection = Math.max(0, expectedPartChips - chips.length);
   const artifactIds = (args.artifactIds ?? [])
     .map((id) => id.trim())
     .filter(Boolean);
   if (!projectId || !sessionId) {
     return {
       pending: [],
-      droppedCount: chips.length + artifactIds.length,
+      droppedCount: Math.max(chips.length, expectedPartChips) + artifactIds.length,
     };
   }
   const roots = args.project?.roots ?? [];
@@ -145,7 +152,7 @@ export function restorePendingAttachments(args: {
 
   const sourcedArtifacts = new Set<string>();
   const sources: ComposerPendingAttachment[] = [];
-  let droppedCount = 0;
+  let droppedCount = omittedAtProjection;
   for (const chip of chips) {
     const pending = chipToPending(chip, { projectId, roots });
     if (pending) {

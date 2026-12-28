@@ -16,6 +16,7 @@ import {
 } from "../../chat/composer/composer-drafts.ts";
 import {
   resetComposerDocumentStoreForTests,
+  stageComposerMutation,
   updateComposerDocumentDraft,
 } from "../../chat/composer/composer-document-store.ts";
 import { resetSharedComposerDocumentsForTests } from "../../chat/composer/shared-composer-document.ts";
@@ -24,6 +25,7 @@ import { createChatViewRecovery } from "./chat-view-recovery.ts";
 
 const sharedHook = vi.hoisted(() => ({
   failSharedMutation: false,
+  failSharedClear: false,
 }));
 
 vi.mock("../../platform/connection/app-connection.ts", async (importOriginal) => ({
@@ -51,6 +53,14 @@ vi.mock("../../chat/composer/shared-composer-document.ts", async (importOriginal
         throw new Error("simulated shared document write failure");
       }
       return actual.applySharedComposerMutation(...args);
+    },
+    clearSharedComposerDocument: async (
+      ...args: Parameters<typeof actual.clearSharedComposerDocument>
+    ) => {
+      if (sharedHook.failSharedClear) {
+        throw new Error("simulated shared document clear failure");
+      }
+      return actual.clearSharedComposerDocument(...args);
     },
   };
 });
@@ -129,6 +139,7 @@ function seedCapabilities(maxReferences: number) {
 describe("createChatViewRecovery end-to-end recovery contracts", () => {
   beforeEach(() => {
     sharedHook.failSharedMutation = false;
+    sharedHook.failSharedClear = false;
     resetComposerDocumentStoreForTests();
     resetSharedComposerDocumentsForTests();
     resetComposerAttachmentsForTests();
@@ -139,6 +150,7 @@ describe("createChatViewRecovery end-to-end recovery contracts", () => {
   afterEach(() => {
     setLycaonClientForTest(null);
     sharedHook.failSharedMutation = false;
+    sharedHook.failSharedClear = false;
   });
 
   it("auto-retry with complete staging sends restored_prompt + structured references and consumes composer once", async () => {
@@ -571,6 +583,469 @@ describe("createChatViewRecovery end-to-end recovery contracts", () => {
       expect(listSessionMessages).toHaveBeenCalledTimes(2);
       expect(previewSessionRewind).toHaveBeenCalledTimes(1);
       expect(recoveryApi.recoverTarget()).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("blocks auto-send when clearing old attachments fails on empty restoration, then completes on retry", async () => {
+    const sessionId = "sess-clear-fail";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionId, [
+      userMsg("m-ask-cf", "Plain ask"),
+    ], 0);
+    flush();
+
+    // Pre-stage an old attachment in the composer before rewind.
+    const staged = await stageComposerMutation(
+      { projectId: PROJECT.id, sessionId },
+      [{ id: "old-chip-1", kind: "path-file", name: "old.ts", projectId: PROJECT.id, rootId: "root-1", path: "src/old.ts" }],
+    );
+    expect(staged.ok).toBe(true);
+    expect(pendingAttachmentsForSession(sessionId)).toHaveLength(1);
+
+    sharedHook.failSharedClear = true;
+    const previewSessionRewind = vi.fn(async () => ({ plan_digest: "digest-cf", issues: [] } as never));
+    const rewindSession = vi.fn(async () => rewindResponse([], "Plain ask"));
+    const sendWithStreamFollow = vi.fn(async () => true);
+    setLycaonClientForTest(
+      stubClient({ previewSessionRewind, rewindSession, listSessionMessages: vi.fn(async () => []) }),
+    );
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow,
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      await recoveryApi.rewindAndRetryLastAsk()!();
+      flush();
+
+      // Failed clear reloaded old.ts -> restoration incomplete -> NO auto-send, visible error, no re-preview!
+      expect(sendWithStreamFollow).not.toHaveBeenCalled();
+      expect(pendingAttachmentsForSession(sessionId)).toHaveLength(1);
+      expect(recoveryApi.committedRecovery()?.attachmentsCleared).toBe(false);
+      expect(recoveryApi.recoverError()).toContain("prior attachments could not be cleared");
+      expect(previewSessionRewind).toHaveBeenCalledTimes(1);
+
+      // Local retry once shared clear recovers -> clears old.ts, closes dialog, never re-calls rewindSession.
+      sharedHook.failSharedClear = false;
+      await recoveryApi.confirmRecovery();
+      expect(rewindSession).toHaveBeenCalledTimes(1);
+      expect(previewSessionRewind).toHaveBeenCalledTimes(1);
+      expect(pendingAttachmentsForSession(sessionId)).toHaveLength(0);
+      expect(recoveryApi.recoverTarget()).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("preserves attachment identity and avoids duplication on local retry after post-commit failure", async () => {
+    const sessionId = "sess-id-stable";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionId, [
+      userMsg("m-ask-id", "Review this"),
+    ], 0);
+    flush();
+
+    let listCalls = 0;
+    const rewindSession = vi.fn(async () => rewindResponse([pathPart("src/a.ts")], "Review this"));
+    const listSessionMessages = vi.fn(async () => {
+      listCalls += 1;
+      if (listCalls === 1) throw new Error("transient list failure");
+      return [];
+    });
+    setLycaonClientForTest(
+      stubClient({
+        previewSessionRewind: vi.fn(async () => ({ plan_digest: "digest-id", issues: [] } as never)),
+        rewindSession,
+        listSessionMessages,
+      }),
+    );
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow: vi.fn(async () => true),
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      await recoveryApi.rewindAndRetryLastAsk()!();
+      const firstAttachments = pendingAttachmentsForSession(sessionId);
+      expect(firstAttachments).toHaveLength(1);
+      const originalId = firstAttachments[0]!.id;
+
+      // Retry local completion (transcript refresh) -> exact same attachment ID, zero duplication.
+      await recoveryApi.confirmRecovery();
+      const afterAttachments = pendingAttachmentsForSession(sessionId);
+      expect(afterAttachments).toHaveLength(1);
+      expect(afterAttachments[0]!.id).toBe(originalId);
+      expect(rewindSession).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("protects newer text and attachments typed during the initial post-commit listSessionMessages await", async () => {
+    const sessionId = "sess-list-edit";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionId, [
+      userMsg("m-ask-le", "Old ask"),
+    ], 0);
+    flush();
+
+    let releaseList!: () => void;
+    let markListStarted!: () => void;
+    const listStarted = new Promise<void>((resolve) => { markListStarted = resolve; });
+    const listSessionMessages = vi.fn(async () => {
+      markListStarted();
+      await new Promise<void>((resolve) => { releaseList = resolve; });
+      return [];
+    });
+    const sendWithStreamFollow = vi.fn(async () => true);
+    setLycaonClientForTest(
+      stubClient({
+        previewSessionRewind: vi.fn(async () => ({ plan_digest: "digest-le", issues: [] } as never)),
+        rewindSession: vi.fn(async () => rewindResponse([], "Old ask")),
+        listSessionMessages,
+      }),
+    );
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow,
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      const retryPromise = recoveryApi.rewindAndRetryLastAsk()!();
+      await listStarted;
+
+      // User types newer text and adds a new attachment while listSessionMessages is awaiting.
+      updateComposerDocumentDraft({ projectId: PROJECT.id, sessionId }, "Typed during list await");
+      await stageComposerMutation(
+        { projectId: PROJECT.id, sessionId },
+        [{ id: "user-new-1", kind: "path-file", name: "new.ts", projectId: PROJECT.id, rootId: "root-1", path: "src/new.ts" }],
+      );
+
+      releaseList();
+      await retryPromise;
+
+      // User's newer text and new attachment are preserved and auto-retry does NOT send over them.
+      expect(sendWithStreamFollow).not.toHaveBeenCalled();
+      expect(composerDraftForSession(sessionId)).toBe("Typed during list await");
+      expect(pendingAttachmentsForSession(sessionId).map((a) => a.id)).toEqual(["user-new-1"]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("fails safely on deferred session switch or newly pending ask/approval ownership without wrong-session send", async () => {
+    const sessionA = "sess-route-a";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionA, [
+      userMsg("m-ask-rt", "Restore me"),
+    ], 0);
+    flush();
+
+    let releaseRewind!: () => void;
+    let markRewindStarted!: () => void;
+    const rewindStarted = new Promise<void>((resolve) => { markRewindStarted = resolve; });
+    setLycaonClientForTest(
+      stubClient({
+        previewSessionRewind: vi.fn(async () => ({ plan_digest: "digest-rt", issues: [] } as never)),
+        rewindSession: vi.fn(async () => {
+          markRewindStarted();
+          await new Promise<void>((resolve) => { releaseRewind = resolve; });
+          return rewindResponse([pathPart("src/a.ts")], "Restore me");
+        }),
+        listSessionMessages: vi.fn(async () => []),
+      }),
+    );
+
+    const liveProps = {
+      appStore,
+      projectId: PROJECT.id,
+      sessionId: sessionA,
+      projectDir: PROJECT_DIR,
+      projects: { state: { projects: [PROJECT] } },
+    };
+    let ownerActive = false;
+    const sendWithStreamFollow = vi.fn(async () => true);
+    const sendPromptWithStreamFollow = vi.fn(async () => true);
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(liveProps as never, {
+        chatLive: () => false,
+        sendWithStreamFollow,
+        sendPromptWithStreamFollow,
+        hasPromptOwner: () => ownerActive,
+        setComposerRehydrate: () => 0,
+        setComposerRefocus: () => 0,
+      });
+    });
+
+    try {
+      const retryPromise = recoveryApi.rewindAndRetryLastAsk()!();
+      await rewindStarted;
+
+      // Simulate deferred session switch to another chat while host rewind is in flight.
+      liveProps.sessionId = "sess-route-b";
+      ownerActive = true;
+      releaseRewind();
+      await retryPromise;
+
+      // Neither interactive send nor direct send fired; sess-route-a's restored draft & chip stay preserved!
+      expect(sendWithStreamFollow).not.toHaveBeenCalled();
+      expect(sendPromptWithStreamFollow).not.toHaveBeenCalled();
+      expect(composerDraftForSession(sessionA)).toBe("Restore me");
+      expect(pendingAttachmentsForSession(sessionA)).toHaveLength(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("same-session newly pending ask/approval blocks auto-send and unexpected post-commit throw never re-previews", async () => {
+    const sessionId = "sess-owner-guard";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionId, [
+      userMsg("m-ask-og", "Restore safely"),
+    ], 0);
+    // Simulate unexpected post-commit throw in removePendingSends.
+    appStore.actions.removePendingSends = vi.fn(() => {
+      throw new Error("unexpected post-commit store failure");
+    });
+    flush();
+
+    const previewSessionRewind = vi.fn(async () => ({ plan_digest: "digest-og", issues: [] } as never));
+    setLycaonClientForTest(
+      stubClient({
+        previewSessionRewind,
+        rewindSession: vi.fn(async () => rewindResponse([pathPart("src/a.ts")], "Restore safely")),
+        listSessionMessages: vi.fn(async () => []),
+      }),
+    );
+
+    const sendWithStreamFollow = vi.fn(async () => true);
+    const sendPromptWithStreamFollow = vi.fn(async () => true);
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow,
+          sendPromptWithStreamFollow,
+          hasPromptOwner: () => true,
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      await recoveryApi.rewindAndRetryLastAsk()!();
+      flush();
+
+      // Same-session ask/approval ownership blocked auto-send; post-commit throw did NOT re-preview!
+      expect(previewSessionRewind).toHaveBeenCalledTimes(1);
+      expect(sendWithStreamFollow).not.toHaveBeenCalled();
+      expect(sendPromptWithStreamFollow).not.toHaveBeenCalled();
+      expect(composerDraftForSession(sessionId)).toBe("Restore safely");
+      expect(pendingAttachmentsForSession(sessionId)).toHaveLength(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("attachment-only visible ask with omitted restored_prompt retries with empty prose and structured reference (P207)", async () => {
+    const sessionId = "sess-att-only";
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession({ id: sessionId, project_id: PROJECT.id, status: "idle" } as never);
+    const rawFenced =
+      '```attachment filename="a.ts" mime="text/plain" truncated="false"\nSYNTHETIC_DATA_ONLY\n```';
+    appStore.actions.installTranscriptBaseline(sessionId, [
+      {
+        ...userMsg("m-ask-ao", rawFenced),
+        content_parts: [pathPart("src/a.ts")],
+      } as unknown as Message,
+    ], 0);
+    flush();
+
+    const sentRequests: Array<{ sessionId: string; body: Record<string, unknown> }> = [];
+    const client = stubClient({
+      previewSessionRewind: vi.fn(async () => ({ plan_digest: "digest-ao", issues: [] } as never)),
+      rewindSession: vi.fn(async () => ({
+        // Go omitempty omits restored_prompt when authoritative user prose is empty.
+        restored_content_parts: [pathPart("src/a.ts")],
+        restored_artifact_ids: [],
+      } as unknown as RewindSessionResponse)),
+      listSessionMessages: vi.fn(async () => []),
+      getSession: vi.fn(async () => ({ id: sessionId, project_id: PROJECT.id, status: "idle" } as never)),
+      sendPrompt: vi.fn(async (sid: string, body: Record<string, unknown>) => {
+        sentRequests.push({ sessionId: sid, body });
+        return { message_id: "m-new-ao" } as never;
+      }),
+    });
+    setLycaonClientForTest(client);
+
+    const recents = { recordSessionActivity: vi.fn(async () => undefined) } as never;
+    const shellActions = createShellChatActions({
+      appStore,
+      recents,
+      projects: { state: { projects: [PROJECT] } } as never,
+      readyChat: () => ({ projectId: PROJECT.id, sessionId }),
+      activeChat: () => ({ projectId: PROJECT.id, sessionId }),
+      projectDirForChat: () => PROJECT_DIR,
+      reportError: vi.fn(),
+    });
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow: (payload) => shellActions.sendPrompt(payload),
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      await recoveryApi.rewindAndRetryLastAsk()!();
+
+      expect(sentRequests).toHaveLength(1);
+      expect(sentRequests[0]?.body.text).toBe("");
+      expect(sentRequests[0]?.body.references).toEqual([
+        expect.objectContaining({ kind: "path-file", project_id: PROJECT.id, root_id: "root-1", path: "src/a.ts" }),
+      ]);
+      expect(composerDraftForSession(sessionId)).toBe("");
+      expect(pendingAttachmentsForSession(sessionId)).toHaveLength(0);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("settles rollback restaging failure observably when send refuses after eager removal (P209)", async () => {
+    const sessionId = "sess-rollback-fail";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionId, [
+      userMsg("m-ask-rbf", "Retry me"),
+    ], 0);
+    flush();
+
+    setLycaonClientForTest(
+      stubClient({
+        previewSessionRewind: vi.fn(async () => ({ plan_digest: "digest-rbf", issues: [] } as never)),
+        rewindSession: vi.fn(async () => rewindResponse([pathPart("src/a.ts")], "Retry me")),
+        listSessionMessages: vi.fn(async () => []),
+      }),
+    );
+
+    const sendPromptWithStreamFollow = vi.fn(async (payload) => {
+      payload.onPendingSend?.("transcript");
+      // Deny restaging during rollback so we observe settled failure instead of silent fire-and-forget loss.
+      sharedHook.failSharedMutation = true;
+      return false;
+    });
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow: vi.fn(async () => true),
+          sendPromptWithStreamFollow,
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      await recoveryApi.rewindAndRetryLastAsk()!();
+
+      // Rollback awaited removal + restaging, observed refusal, and surfaced retryable committed recovery!
+      expect(composerDraftForSession(sessionId)).toBe("Retry me");
+      expect(recoveryApi.committedRecovery()?.staging.ok).toBe(false);
+      expect(recoveryApi.recoverError()).toContain("attachments could not be restored");
     } finally {
       dispose();
     }

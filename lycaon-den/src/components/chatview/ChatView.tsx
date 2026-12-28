@@ -128,9 +128,9 @@ export function ChatView(props: ChatViewProps) {
   });
 
   const composer = createChatViewComposer(props, { activity, viewport, chrome, workflow, blueprint, queue, surfaceActive, composerRefocus, composerRehydrate, clientOrThrow, connectedClient, chatNotices });
-  const { sendWithStreamFollow } = composer;
+  const { sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner } = composer;
 
-  const recoveryState = createChatViewRecovery(props, { chatLive, sendWithStreamFollow, setComposerRehydrate, setComposerRefocus });
+  const recoveryState = createChatViewRecovery(props, { chatLive, sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner, setComposerRehydrate, setComposerRefocus });
   const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, recoverError, committedRecovery, confirmRecovery, cancelRecovery } = recoveryState;
 
   const gitBinding = createChatGitBinding({

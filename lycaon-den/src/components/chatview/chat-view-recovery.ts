@@ -4,6 +4,7 @@ import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import type { MessageRecoveryHandlers } from "../transcript/UserBubble.tsx";
 import {
   completeCommittedRewind,
+  hasIntendedAttachmentSet,
   isRewindRestorationComplete,
   lastRewindAnchorId,
   rewindIncompleteMessage,
@@ -39,12 +40,23 @@ import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 type RecoveryOptions = {
   chatLive: Accessor<boolean>;
   sendWithStreamFollow: (payload: ComposerSendPayload) => Promise<boolean | void>;
+  /** Direct prompt send that bypasses interactive ask/approval/workflow reinterpretation. */
+  sendPromptWithStreamFollow?: (payload: ComposerSendPayload) => Promise<boolean | void>;
+  /** True when a pending ask, approval redirect, or armed workflow owns composer submission. */
+  hasPromptOwner?: Accessor<boolean>;
   setComposerRehydrate: Setter<number>;
   setComposerRefocus: Setter<number>;
 };
 
 export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOptions) {
-  const { chatLive, sendWithStreamFollow, setComposerRehydrate, setComposerRefocus } = options;
+  const {
+    chatLive,
+    sendWithStreamFollow,
+    sendPromptWithStreamFollow,
+    hasPromptOwner,
+    setComposerRehydrate,
+    setComposerRefocus,
+  } = options;
   const [recoverTarget, setRecoverTarget] = createSignal<RecoveryTarget | null>(
     null,
   );
@@ -136,12 +148,27 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     return recoveryAction("continue", "Keep going");
   };
 
+  const isOriginalRouteOwned = (destination: { projectId: string; sessionId: string }): boolean =>
+    props.projectId === destination.projectId &&
+    props.sessionId === destination.sessionId &&
+    !chatLive() &&
+    !(hasPromptOwner?.() ?? false);
+
   const submitRestoredAsk = async (
     outcome: RewindRestorationState,
+    target: RecoveryTarget,
   ): Promise<boolean> => {
     const { destination, restoredPrompt, pending } = outcome;
+    if (outcome.userEditedDuringRestore) return false;
+    if (!isOriginalRouteOwned(destination)) return false;
+
     const value = restoredPrompt.trim();
     if (!value && pending.length === 0) return false;
+
+    // Require positive evidence that the composer still holds the intended restored state.
+    const capturedDraft = composerDraftForSession(destination.sessionId);
+    if (capturedDraft !== restoredPrompt) return false;
+    if (!hasIntendedAttachmentSet(destination.sessionId, pending)) return false;
 
     const capabilities = composerAttachmentCapabilities();
     const pendingBytes = attachmentTurnBytes(pending);
@@ -155,12 +182,12 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
 
     const { attachments, references, secrets } =
       promptPartsFromPendingAttachments(pending);
-    const capturedDraft = composerDraftForSession(destination.sessionId);
     const capturedAttachmentIds = pendingAttachmentsForSession(destination.sessionId)
       .map((attachment) => attachment.id)
       .join("\0");
 
     let consumed = false;
+    const pendingRemovals: Promise<void>[] = [];
     const consumeOnce = () => {
       if (consumed) return;
       consumed = true;
@@ -170,15 +197,18 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         void flushComposerDraftsToDisk();
       }
       for (const attachment of pending) {
-        void removeComposerDocumentAttachment(destination, attachment.id);
+        pendingRemovals.push(removeComposerDocumentAttachment(destination, attachment.id));
       }
       if (props.sessionId === destination.sessionId) {
         setComposerRehydrate((n) => n + 1);
       }
     };
 
-    const restoreIfFailed = () => {
+    const restoreIfFailed = async (): Promise<void> => {
       if (!consumed) return;
+      if (pendingRemovals.length > 0) {
+        await Promise.allSettled(pendingRemovals);
+      }
       if (
         capturedDraft &&
         composerDraftForSession(destination.sessionId) === ""
@@ -186,16 +216,26 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         updateComposerDocumentDraft(destination, capturedDraft);
       }
       if (pending.length > 0) {
-        void stageComposerMutation(destination, pending);
+        const restage = await stageComposerMutation(destination, pending);
+        if (!restage.ok) {
+          const failed: RewindRestorationState = {
+            ...outcome,
+            staging: { ok: false, reason: restage.reason },
+          };
+          setCommittedRecovery(failed);
+          setRecoverTarget({ ...target, text: outcome.restoredPrompt });
+          setRecoverError(rewindIncompleteMessage(failed));
+        }
       }
       if (props.sessionId === destination.sessionId) {
         setComposerRehydrate((n) => n + 1);
       }
     };
 
+    const dispatchSend = sendPromptWithStreamFollow ?? sendWithStreamFollow;
     try {
       const keepDraft =
-        (await sendWithStreamFollow({
+        (await dispatchSend({
           text: value,
           attachments: attachments.length > 0 ? attachments : undefined,
           references: references.length > 0 ? references : undefined,
@@ -205,7 +245,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
             pending.length > 0 ? pending.map((a) => a.name) : undefined,
         })) === false;
       if (keepDraft) {
-        restoreIfFailed();
+        await restoreIfFailed();
         return false;
       }
       if (consumed) return true;
@@ -226,7 +266,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
       }
       return true;
     } catch {
-      restoreIfFailed();
+      await restoreIfFailed();
       return false;
     }
   };
@@ -235,9 +275,11 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     const messages = props.appStore.state.messages;
     const id = lastAskId();
     const ask = id ? messages.find((m) => m.id === id) : undefined;
-    const text = ask?.content?.trim();
+    const text = ask?.content?.trim() ?? "";
+    const hasStructuredParts =
+      (ask?.content_parts?.length ?? 0) > 0 || (ask?.artifact_ids?.length ?? 0) > 0;
     const client = getLycaonClient();
-    if (!id || !text || !client || chatLive()) return undefined;
+    if (!id || (!text && !hasStructuredParts) || !client || chatLive()) return undefined;
 
     return async () => {
       const operationId = crypto.randomUUID();
@@ -251,6 +293,9 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         text,
         operationId,
       };
+
+      // Pre-commit phase: preview + host rewind. Only failures here return to a fresh preview.
+      let outcome: RewindRestorationState;
       try {
         const preview = await client.previewSessionRewind(destination.sessionId, { message_id: id });
         if (!preview.plan_digest || preview.issues.length > 0) {
@@ -258,7 +303,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
           setRecoverTarget(target);
           return;
         }
-        const outcome = await runRewind(
+        outcome = await runRewind(
           {
             client,
             appStore: props.appStore,
@@ -270,33 +315,37 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
           target,
           preview.plan_digest,
         );
-        if (props.sessionId === destination.sessionId) {
-          setComposerRehydrate((n) => n + 1);
-          setComposerRefocus((n) => n + 1);
-        }
-        if (!isRewindRestorationComplete(outcome)) {
-          setCommittedRecovery(outcome);
-          setRecoverTarget({ ...target, text: outcome.restoredPrompt });
-          setRecoverError(rewindIncompleteMessage(outcome));
-          return;
-        }
-        const capabilities = composerAttachmentCapabilities();
-        const pendingBytes = attachmentTurnBytes(outcome.pending);
-        if (
-          pendingBytes > 0 &&
-          capabilities &&
-          (capabilities.max_turn_bytes <= 0 || pendingBytes > capabilities.max_turn_bytes)
-        ) {
-          setCommittedRecovery(outcome);
-          setRecoverTarget({ ...target, text: outcome.restoredPrompt });
-          setRecoverError(rejectMessageForCode("attachment_too_large"));
-          return;
-        }
-        await submitRestoredAsk(outcome);
       } catch {
         setCommittedRecovery(null);
         setRecoverTarget(target);
+        return;
       }
+
+      // Post-commit phase: host rewind succeeded; never bounce back to a fresh preview.
+      if (props.sessionId === destination.sessionId && props.projectId === destination.projectId) {
+        setComposerRehydrate((n) => n + 1);
+        setComposerRefocus((n) => n + 1);
+      }
+      if (!isRewindRestorationComplete(outcome)) {
+        setCommittedRecovery(outcome);
+        setRecoverTarget({ ...target, text: outcome.restoredPrompt });
+        setRecoverError(rewindIncompleteMessage(outcome));
+        return;
+      }
+      if (outcome.userEditedDuringRestore) return;
+      const capabilities = composerAttachmentCapabilities();
+      const pendingBytes = attachmentTurnBytes(outcome.pending);
+      if (
+        pendingBytes > 0 &&
+        capabilities &&
+        (capabilities.max_turn_bytes <= 0 || pendingBytes > capabilities.max_turn_bytes)
+      ) {
+        setCommittedRecovery(outcome);
+        setRecoverTarget({ ...target, text: outcome.restoredPrompt });
+        setRecoverError(rejectMessageForCode("attachment_too_large"));
+        return;
+      }
+      await submitRestoredAsk(outcome, target);
     };
   };
 
@@ -347,10 +396,6 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
           setCommittedRecovery(next);
           setRecoverError(rewindIncompleteMessage(next));
         }
-      } catch (err) {
-        setRecoverError(
-          err instanceof Error ? err.message : "Could not complete that.",
-        );
       } finally {
         setRecoverBusy(false);
       }

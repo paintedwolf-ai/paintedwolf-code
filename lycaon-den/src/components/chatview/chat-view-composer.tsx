@@ -246,7 +246,15 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     return sendPromptWithStreamFollow({ ...payload, text: resolution.text });
   };
 
-  return { sendWithStreamFollow, resetAsk: () => setAskMinimized(false), render: () => (
+  const hasPromptOwner = () =>
+    Boolean(
+      pendingAsk() ||
+      approvalRedirectCheckpoint() ||
+      armedNeedsAgent() ||
+      workflow.armed(),
+    );
+
+  return { sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner, resetAsk: () => setAskMinimized(false), render: () => (
           <ComposerChromeStack
             active={surfaceActive()}
             dockRef={() => {}}

@@ -10,6 +10,8 @@ import {
   resetComposerDraftsForTests,
 } from "../composer/composer-drafts.ts";
 import { resetComposerDocumentStoreForTests } from "../composer/composer-document-store.ts";
+import { resetSharedComposerDocumentsForTests } from "../composer/shared-composer-document.ts";
+import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
 import {
   completeCommittedRewind,
   isRewindAnchor,
@@ -77,6 +79,8 @@ describe("runRewind", () => {
     resetComposerDraftsForTests();
     resetComposerAttachmentsForTests();
     resetComposerDocumentStoreForTests();
+    resetSharedComposerDocumentsForTests();
+    resetAppStateSnapshotForTests();
   });
 
   function fakeClient(
@@ -380,6 +384,90 @@ describe("runRewind", () => {
     });
     expect(result.pending).toHaveLength(0);
     expect(result.droppedCount).toBe(1);
+  });
+
+  it("counts attachment/retrieval parts omitted at projection without penalizing host notices (D)", () => {
+    const withIncomplete = restorePendingAttachments({
+      projectId: "p1",
+      sessionId: "s1",
+      project: undefined,
+      contentParts: [
+        {
+          content: "SYNTHETIC_INCOMPLETE",
+          origin: "attachment",
+          authority: "none",
+          trust_tier: "untrusted",
+          source: "broken.txt",
+          media_type: "text/plain",
+          blob_id: "b".repeat(64),
+          // size_bytes intentionally missing -> dropped at chipFromPart projection
+        },
+      ],
+    });
+    expect(withIncomplete.pending).toHaveLength(0);
+    expect(withIncomplete.droppedCount).toBe(1);
+
+    const withHostNotice = restorePendingAttachments({
+      projectId: "p1",
+      sessionId: "s1",
+      project: undefined,
+      contentParts: [
+        {
+          content: "Host advisory notice",
+          origin: "host",
+          authority: "system",
+          trust_tier: "trusted",
+        },
+      ],
+    });
+    expect(withHostNotice.pending).toHaveLength(0);
+    expect(withHostNotice.droppedCount).toBe(0);
+  });
+
+  it("preserves empty prose when host omits restored_prompt on attachment-only asks (P207)", async () => {
+    const fence =
+      '```attachment filename="notes.txt" mime="text/plain" truncated="false"\n' +
+      "SYNTHETIC_ATTACHMENT_PAYLOAD\n```";
+    const client = {
+      rewindSession: vi.fn(async () => ({
+        restored_paths: [],
+        truncated_message_count: 1,
+        // restored_prompt intentionally omitted (Go omitempty for empty authoritative prose)
+        restored_content_parts: [
+          {
+            content: fence,
+            origin: "retrieval",
+            authority: "none",
+            trust_tier: "untrusted",
+            source: "src/notes.txt",
+            path: "src/notes.txt",
+            root_id: "root-a",
+            media_type: "text/plain",
+            reference_kind: "path_file",
+          },
+        ],
+      })),
+      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0 })),
+    } as unknown as LycaonClient;
+
+    const outcome = await runRewind(
+      {
+        client,
+        appStore,
+        projectId: "p1",
+        sessionId: "s1",
+        projectDir: "/proj",
+        projects: [{ id: "p1", name: "Proj", roots: [{ id: "root-a", path: "/proj", is_primary: true }] } as never],
+      },
+      { operationId: "op-att-only", action: "rewind", messageId: "u1", text: fence },
+      "reviewed-plan",
+    );
+
+    expect(outcome.restoredPrompt).toBe("");
+    expect(composerDraftForSession("s1")).toBe("");
+    expect(composerDraftForSession("s1")).not.toContain("SYNTHETIC_ATTACHMENT_PAYLOAD");
+    expect(pendingAttachmentsForSession("s1")).toHaveLength(1);
+    expect(isRewindRestorationComplete(outcome)).toBe(true);
   });
 });
 
