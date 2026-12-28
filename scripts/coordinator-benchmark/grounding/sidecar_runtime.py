@@ -14,18 +14,16 @@ import socket
 import subprocess
 import threading
 import time
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from .delivery_log import DeliveryLog, ProductRecord
-from .friction_probe import (
-    FrictionSnapshot,
-    build_exact_binary_debugger_prefix,
-    parse_friction_trace_log,
-)
 from .sidecar_processes import ProcessIdentity, sidecar_tree, signal_owned, stop_owned
+
+if TYPE_CHECKING:
+    from .friction_probe import FrictionSnapshot
 
 
 HARNESS_ROOT: pathlib.Path = pathlib.Path(__file__).resolve().parents[3]
@@ -573,6 +571,8 @@ class IsolatedSidecarProcess:
         env = self.build_process_env(self.port)
         cmd = self.build_command()
         if self.trace_friction:
+            from .friction_probe import build_exact_binary_debugger_prefix
+
             cmd = [*build_exact_binary_debugger_prefix(self.config_dir), *cmd]
         # Publish ownership before a runner signal can unwind launch.
         self._interrupt_deferred = True
@@ -645,6 +645,8 @@ class IsolatedSidecarProcess:
             return
         inferior = None
         if self.trace_friction and self.log_path.is_file():
+            from .friction_probe import parse_friction_trace_log
+
             inferior, _ = parse_friction_trace_log(
                 self.log_path.read_text(encoding="utf-8", errors="replace")
             )
