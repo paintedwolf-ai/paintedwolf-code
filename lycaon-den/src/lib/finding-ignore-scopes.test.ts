@@ -25,7 +25,7 @@ type SharedFixture = {
 
 const sharedFixture: SharedFixture = JSON.parse(
   readFileSync(
-    resolve(__dirname, "../../../lycaon/internal/scan/ignores/testdata/ignore-scope-cases.json"),
+    resolve(__dirname, "../../../schemas/fixtures/ignore-scope-cases.json"),
     "utf8",
   ),
 );
@@ -156,6 +156,7 @@ describe("ignore scopes", () => {
   });
 
   it("withholds unrepresentable literal path and directory scopes independently", () => {
+    expect(sharedFixture.scopeCases.length).toBeGreaterThan(0);
     for (const tc of sharedFixture.scopeCases) {
       const scopes = ignoreScopesFor(tc.paths.map((path) => entry({ path })));
       const byId = new Map(scopes.map((scope) => [scope.id, scope]));
@@ -166,6 +167,7 @@ describe("ignore scopes", () => {
   });
 
   it("serializes preview YAML safely for punctuated reasons, expiry mapping, and multiline headers", () => {
+    expect(sharedFixture.previewCases.length).toBeGreaterThan(0);
     for (const tc of sharedFixture.previewCases) {
       const rendered = ignoreYamlPreview([tc.entry], "/repo/dir\ninjected: true\n/ignores.yaml");
       const parsed = parseYaml(rendered) as {

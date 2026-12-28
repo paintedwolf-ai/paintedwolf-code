@@ -251,7 +251,7 @@ func TestRemoveIgnoreEntryReportsAnUnknownID(t *testing.T) {
 
 func TestSharedIgnoreScopeAndPreviewParity(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("testdata", "ignore-scope-cases.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "schemas", "fixtures", "ignore-scope-cases.json"))
 	testutil.FailErr(t, "read shared fixture", err)
 	var fixture struct {
 		ScopeCases []struct {
@@ -283,6 +283,10 @@ func TestSharedIgnoreScopeAndPreviewParity(t *testing.T) {
 		} `json:"previewCases"`
 	}
 	testutil.FailErr(t, "parse shared fixture", json.Unmarshal(raw, &fixture))
+	if len(fixture.ScopeCases) == 0 || len(fixture.ExplicitGlobCases) == 0 || len(fixture.PreviewCases) == 0 {
+		t.Fatalf("shared fixture arrays must be non-empty: scope=%d glob=%d preview=%d",
+			len(fixture.ScopeCases), len(fixture.ExplicitGlobCases), len(fixture.PreviewCases))
+	}
 
 	for _, tc := range fixture.ScopeCases {
 		if tc.ExpectPathScope != nil {
