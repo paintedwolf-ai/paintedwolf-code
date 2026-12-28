@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -37,21 +38,20 @@ func TestRunScanEnginesListCheckAndValidate(t *testing.T) {
 		t.Fatalf("runScanEnginesValidate failed: %v", err)
 	}
 
-	// Deterministic valid catalog: isolated PATH with a real executable for an external engine.
+	// Deterministic valid catalog: isolated PATH with a real executable for a registered external engine.
 	validBin := filepath.Join(binDir, "custom-valid-scanner")
 	testutil.FailErr(t, "write valid scanner binary", os.WriteFile(validBin, []byte("#!/bin/sh\nexit 0\n"), 0o700))
-	validOverlay := `scanners:
-  - id: custom-valid-engine
-    driver: external
-    engine: custom-valid-engine
-    scope_kind: source
-    enabled: true
-    skip_if_binary_missing: false
-    command: ["custom-valid-scanner", "{{scan_target}}"]
-    output_parser: sarif
-    categories: ["sast"]
-`
-	testutil.FailErr(t, "write valid user scanners overlay", os.WriteFile(scancatalog.UserScannersPath(configRoot), []byte(validOverlay), 0o600))
+	noSkip := false
+	store := scancatalog.NewCatalogStore(moduleRoot, configRoot, nil)
+	testutil.FailErr(t, "create valid external scanner", store.CreateUserExternalScanner(t.Context(), scancatalog.ScannerEntry{
+		ID:                  "custom-valid-engine",
+		Engine:              "custom-valid-engine",
+		ScopeKind:           string(scancatalog.ScopeSourceDriver),
+		Categories:          []string{"sast"},
+		SkipIfBinaryMissing: &noSkip,
+		Command:             []string{"custom-valid-scanner", scancatalog.ArgTokenScanTarget},
+		OutputParser:        scanoutput.OutputParserSARIF,
+	}))
 
 	var validOut bytes.Buffer
 	testutil.FailErr(t, "runScanEnginesCheck valid catalog", runScanEnginesCheckTo(moduleRoot, projectDir, []string{"--dry-run"}, &validOut))
@@ -63,18 +63,15 @@ func TestRunScanEnginesListCheckAndValidate(t *testing.T) {
 	}
 
 	// Deterministic broken catalog: required external engine missing from isolated PATH must fail and name the engine.
-	brokenOverlay := `scanners:
-  - id: custom-broken-engine
-    driver: external
-    engine: custom-broken-engine
-    scope_kind: source
-    enabled: true
-    skip_if_binary_missing: false
-    command: ["missing-custom-scanner", "{{scan_target}}"]
-    output_parser: sarif
-    categories: ["sast"]
-`
-	testutil.FailErr(t, "write broken user scanners overlay", os.WriteFile(scancatalog.UserScannersPath(configRoot), []byte(brokenOverlay), 0o600))
+	testutil.FailErr(t, "create broken external scanner", store.CreateUserExternalScanner(t.Context(), scancatalog.ScannerEntry{
+		ID:                  "custom-broken-engine",
+		Engine:              "custom-broken-engine",
+		ScopeKind:           string(scancatalog.ScopeSourceDriver),
+		Categories:          []string{"sast"},
+		SkipIfBinaryMissing: &noSkip,
+		Command:             []string{"missing-custom-scanner", scancatalog.ArgTokenScanTarget},
+		OutputParser:        scanoutput.OutputParserSARIF,
+	}))
 
 	var brokenOut bytes.Buffer
 	err := runScanEnginesCheckTo(moduleRoot, projectDir, []string{"--dry-run"}, &brokenOut)
