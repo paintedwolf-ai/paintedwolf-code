@@ -43,6 +43,7 @@ export function EditReviewSettingsPanel(props: Props) {
   let currentStaleReview: ReviewSettingsResponse | undefined;
   let draftVersion = 0;
   let lastSyncedVersion = 0;
+  let failedVersion: number | undefined;
   let lastScopeKey: string | undefined;
   let lastReview: ReviewSettingsResponse | undefined;
 
@@ -55,6 +56,7 @@ export function EditReviewSettingsPanel(props: Props) {
     next: ContentReviewRule[] | ((previous: ContentReviewRule[]) => ContentReviewRule[]),
   ) => {
     draftVersion += 1;
+    failedVersion = undefined;
     setRulesSignal((previous) => (typeof next === "function" ? next(previous) : next));
   };
 
@@ -83,6 +85,7 @@ export function EditReviewSettingsPanel(props: Props) {
     isReady: () => reviewMatchesActiveScope() && rejected().length === 0,
     isDirty: () => {
       if (!reviewMatchesActiveScope()) return false;
+      if (failedVersion !== undefined && draftVersion === failedVersion) return false;
       const review = props.settingsStore.state.review;
       if (!review) return false;
       return JSON.stringify(ownedRulesOf(review)) !== JSON.stringify(rules());
@@ -111,6 +114,7 @@ export function EditReviewSettingsPanel(props: Props) {
         props.settingsStore.actions.setReview(updated);
       } catch (err) {
         if (activeScopeKey() !== saveScopeKey) return;
+        failedVersion = savedVersion;
         if (err instanceof LycaonApiError && err.code === API_ERROR_CODE.SOURCE_WRITE_CONFLICT) {
           try {
             const refreshed = await props.client.getReviewSettings(projectId);
@@ -143,6 +147,7 @@ export function EditReviewSettingsPanel(props: Props) {
         const isStaleFromPreviousScope = review != null && review === prevReview;
         setStaleReview(isStaleFromPreviousScope ? review : undefined);
         lastSyncedVersion = draftVersion;
+        failedVersion = undefined;
         const matches =
           !isStaleFromPreviousScope &&
           review != null &&
