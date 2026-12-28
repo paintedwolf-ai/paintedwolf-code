@@ -702,8 +702,9 @@ describe("home launch persistence", () => {
     expect(host.prompts[0]).toMatchObject({
       text: "Edited draft",
       mode: "ask",
-      attachments: [expect.objectContaining({ name: "new.txt", blob_id: "2".repeat(64) })],
+      attachments: [expect.objectContaining({ blob_id: "2".repeat(64) })],
     });
+    expect(homeLaunches.record(id)?.firstPrompt?.attachmentLabels).toEqual(["new.txt"]);
     expect(homeLaunches.record(id)?.hostState?.revision).toBeGreaterThanOrEqual(9);
   });
 

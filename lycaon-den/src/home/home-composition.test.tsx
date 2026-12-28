@@ -99,7 +99,7 @@ it("preserves a competing draft across mounted take, queued persistence, and rel
   }
 });
 
-it("scopes explicit clears to the owned draft without wiping a newer competing draft", async () => {
+it("scopes explicit clears to the active draft identity without wiping a newer competing draft", async () => {
   const outbox = memoryHomeOutbox();
   resetHomeLaunchesForTest(outbox);
   const { composition, dispose } = createRoot((dispose) => ({
@@ -107,21 +107,21 @@ it("scopes explicit clears to the owned draft without wiping a newer competing d
     dispose,
   }));
   try {
-    flush(() => composition.setText("Owned draft"));
-    await vi.waitFor(() => expect(outbox.manifest().composition?.text).toBe("Owned draft"));
+    flush(() => composition.setText("First local draft"));
+    await vi.waitFor(() => expect(outbox.manifest().composition?.text).toBe("First local draft"));
 
-    // Clearing while this window still owns the stored draft removes it from the outbox.
+    // Clearing while this window holds the stored draft identity removes it from the outbox.
     flush(() => composition.setText(""));
     await vi.waitFor(() => expect(outbox.manifest().composition).toBeUndefined());
 
-    // Write a new owned draft, then have another surface replace the stored draft before explicit clear.
-    flush(() => composition.setText("Second owned draft"));
-    await vi.waitFor(() => expect(outbox.manifest().composition?.text).toBe("Second owned draft"));
+    // Write a second local draft, then have another surface replace the stored draft before explicit clear.
+    flush(() => composition.setText("Second local draft"));
+    await vi.waitFor(() => expect(outbox.manifest().composition?.text).toBe("Second local draft"));
 
     await saveComposition({
       id: "other-window-draft",
       revision: 2,
-      text: "Draft owned by another window",
+      text: "Draft saved by another window",
       mode: "agent",
       chips: [],
       updatedAt: Date.now() + 20,
@@ -132,7 +132,7 @@ it("scopes explicit clears to the owned draft without wiping a newer competing d
     await flushHomeLaunchWrites();
     expect(outbox.manifest().composition).toMatchObject({
       id: "other-window-draft",
-      text: "Draft owned by another window",
+      text: "Draft saved by another window",
     });
 
     // Editing again still persists the new draft cleanly.
