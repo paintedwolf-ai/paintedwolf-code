@@ -21,12 +21,33 @@ import {
   stageComposerMutation,
   updateComposerDocumentDraft,
 } from "../chat/composer/composer-document-store.ts";
-import { sharedComposerDocument } from "../chat/composer/shared-composer-document.ts";
+import {
+  retireSharedComposerDocument,
+  sharedComposerDocument,
+  subscribeSharedComposerDocuments,
+  type SharedComposerDocument,
+} from "../chat/composer/shared-composer-document.ts";
 import { deleteSession, retireSessionLocally, setSessionArchived } from "../chat/session/session-retirement.ts";
 import { persistTranscriptViewportSnapshot } from "../chat/stream/transcript-viewport-state.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import { createEntityRetire } from "./entity-retire.ts";
 
+const hostBridge = vi.hoisted(() => ({
+  isTauri: false,
+  listener: undefined as ((event: { payload: SharedComposerDocument }) => void) | undefined,
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async () => undefined),
+}));
+vi.mock("../platform/windows/window-channel.ts", () => ({
+  listenHostEvent: vi.fn(async (_event: string, cb: (event: { payload: SharedComposerDocument }) => void) => {
+    hostBridge.listener = cb;
+    return () => {
+      if (hostBridge.listener === cb) hostBridge.listener = undefined;
+    };
+  }),
+}));
 vi.mock("../platform/desktop/notifications.ts", () => ({
   cancelNotificationsForSessions: vi.fn(async () => undefined),
 }));
@@ -35,7 +56,7 @@ vi.mock("../ui/paged-view/source-view-session.ts", () => ({
 }));
 vi.mock("../platform/runtime.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../platform/runtime.ts")>()),
-  isTauriRuntime: () => false,
+  isTauriRuntime: () => hostBridge.isTauri,
 }));
 
 const sharedBehavior = vi.hoisted(() => ({
@@ -79,6 +100,8 @@ function makePathAttachment(id: string, projectId: string, path: string) {
 describe("confirmed deletion composer retirement", () => {
   beforeEach(() => {
     localStorage.clear();
+    hostBridge.isTauri = false;
+    hostBridge.listener = undefined;
     sharedBehavior.mutationGate = undefined;
     resetAppStateSnapshotForTests({ ...EMPTY_APP_STATE_V1 });
     resetComposerAttachmentsForTests();
@@ -165,26 +188,34 @@ describe("confirmed deletion composer retirement", () => {
     await ensureComposerDocument(delayed);
     await acquireComposerDocumentLease(delayed);
     updateComposerDocumentDraft(delayed, "should not resurrect");
-    retire.session(delayed);
+    retire.session(delayed, { confirmedDeletion: true });
     await vi.advanceTimersByTimeAsync(200);
     expect(composerDraftForSession("s-delayed")).toBe("");
     expect(sharedComposerDocument(delayed)).toBeUndefined();
 
-    // Case B: late in-flight stage completion cannot resurrect draft, attachments, or shared document.
+    // Case B: late in-flight stage completion cannot resurrect draft, attachments, or shared document,
+    // AND cannot wipe out fresh valid activity started BEFORE the old completion settles!
     const late = { projectId: "p1", sessionId: "s-late" };
     let resolveLate!: () => void;
     sharedBehavior.mutationGate = new Promise<void>((r) => { resolveLate = r; });
     const lateAtt = makePathAttachment("att-late", "p1", "src/late.ts");
     const lateStage = stageComposerMutation(late, [lateAtt], "late draft");
     await Promise.resolve();
-    retire.session(late);
+    retire.session(late, { confirmedDeletion: true });
+
+    // Start fresh valid activity BEFORE the old pre-retirement stage settles.
+    const freshAtt = makePathAttachment("att-fresh", "p1", "src/fresh.ts");
+    const freshResult = await stageComposerMutation(late, [freshAtt], "fresh draft");
+    expect(freshResult).toEqual({ ok: true, draftPrefillApplied: true });
+
+    // Now the older pre-retirement stage finally resolves: must NOT clobber fresh valid state!
     resolveLate();
     expect((await lateStage).ok).toBe(false);
-    expect(composerDraftForSession("s-late")).toBe("");
-    expect(pendingAttachmentsForSession("s-late")).toEqual([]);
-    expect(sharedComposerDocument(late)).toBeUndefined();
+    expect(composerDraftForSession("s-late")).toBe("fresh draft");
+    expect(pendingAttachmentsForSession("s-late")).toEqual([freshAtt]);
+    expect(sharedComposerDocument(late)?.draft).toBe("fresh draft");
 
-    // Case C: in-flight stage rejection rollback cannot resurrect prior state.
+    // Case C: in-flight stage rejection rollback cannot resurrect prior state or clobber newer valid state.
     const rollback = { projectId: "p1", sessionId: "s-rollback" };
     const priorAtt = makePathAttachment("att-prior", "p1", "src/prior.ts");
     await stageComposerMutation(rollback, [priorAtt], "prior draft");
@@ -192,22 +223,15 @@ describe("confirmed deletion composer retirement", () => {
     sharedBehavior.mutationGate = new Promise<void>((_, rej) => { rejectStage = rej; });
     const failingStage = stageComposerMutation(rollback, [makePathAttachment("att-new", "p1", "src/new.ts")]);
     await Promise.resolve();
-    retire.session(rollback);
+    retire.session(rollback, { confirmedDeletion: true });
     rejectStage(new Error("stage failed"));
     expect((await failingStage).ok).toBe(false);
     expect(composerDraftForSession("s-rollback")).toBe("");
     expect(pendingAttachmentsForSession("s-rollback")).toEqual([]);
     expect(sharedComposerDocument(rollback)).toBeUndefined();
-
-    // New valid activity after retirement remains possible.
-    const freshAtt = makePathAttachment("att-fresh", "p1", "src/fresh.ts");
-    const freshResult = await stageComposerMutation(late, [freshAtt], "fresh draft");
-    expect(freshResult).toEqual({ ok: true, draftPrefillApplied: true });
-    expect(composerDraftForSession("s-late")).toBe("fresh draft");
-    expect(pendingAttachmentsForSession("s-late")).toEqual([freshAtt]);
   });
 
-  it("preserves composer state on failed deletion and reversible archive", async () => {
+  it("preserves composer state on unconfirmed missing-session retirement, absent project scope, failed deletion, and reversible archive", async () => {
     const notices = createNoticeStore();
     const attention = createAttentionStore(() => null, makeAttentionBus());
     const recents = createRecentsStore();
@@ -216,6 +240,20 @@ describe("confirmed deletion composer retirement", () => {
     const att = makePathAttachment("att-preserve", "p1", "src/preserve.ts");
     await recents.replaceRecents([{ projectId: "p1", sessionId: "s-preserve", title: "active" }]);
     await stageComposerMutation(target, [att], "keep draft");
+
+    // Default / unconfirmed retirement (e.g. hydration not_found) must NOT destroy composer state.
+    retire.session(target);
+    expect(composerDraftForSession("s-preserve")).toBe("keep draft");
+    expect(pendingAttachmentsForSession("s-preserve")).toEqual([att]);
+    expect(sharedComposerDocument(target)?.draft).toBe("keep draft");
+
+    // Absent project scope even with confirmedDeletion: true must NOT destroy composer state.
+    retire.session({ projectId: "", sessionId: "s-preserve" }, { confirmedDeletion: true });
+    expect(composerDraftForSession("s-preserve")).toBe("keep draft");
+    expect(pendingAttachmentsForSession("s-preserve")).toEqual([att]);
+
+    // Re-seed recents before testing failed delete and reversible archive.
+    await recents.replaceRecents([{ projectId: "p1", sessionId: "s-preserve", title: "active" }]);
 
     // Failed delete must not retire composer state.
     const failingClient = stubClient({
@@ -333,5 +371,59 @@ describe("confirmed deletion composer retirement", () => {
     expect(pendingAttachmentsForSession("s-keep")).toHaveLength(1);
     expect(sharedComposerDocument({ projectId: "p2", sessionId: "s-keep" })).toBeDefined();
     expect(getAppStateSnapshot().transcriptViewport?.byWindow.main?.bySession["s-keep"]).toBeDefined();
+  });
+
+  it("ignores stale non-empty bridge events and clear echoes after retirement while accepting adjacent valid scopes", async () => {
+    const gone = { projectId: "p1", sessionId: "s-bridge-gone" };
+    const adjacent = { projectId: "p1", sessionId: "s-bridge-keep" };
+    const goneAtt = makePathAttachment("att-bg", "p1", "src/bg.ts");
+    const adjAtt = makePathAttachment("att-adj", "p1", "src/adj.ts");
+
+    await stageComposerMutation(gone, [goneAtt], "before retire");
+    const revAtRetire = sharedComposerDocument(gone)!.revision;
+
+    hostBridge.isTauri = true;
+    const stop = subscribeSharedComposerDocuments(() => undefined);
+    await Promise.resolve();
+    expect(hostBridge.listener).toBeDefined();
+
+    retireSharedComposerDocument(gone);
+    expect(sharedComposerDocument(gone)).toBeUndefined();
+
+    // 1. Stale non-empty bridge event (revision <= retired floor) must NOT recreate retired document.
+    hostBridge.listener!({
+      payload: {
+        ...gone,
+        draft: "stale resurrected",
+        attachments: [goneAtt],
+        revision: revAtRetire,
+      },
+    });
+    expect(sharedComposerDocument(gone)).toBeUndefined();
+
+    // 2. Empty clear_shared_composer_document echo (revision = floor + 1) must NOT recreate retired document.
+    hostBridge.listener!({
+      payload: {
+        ...gone,
+        draft: "",
+        attachments: [],
+        revision: revAtRetire + 1,
+      },
+    });
+    expect(sharedComposerDocument(gone)).toBeUndefined();
+
+    // 3. Adjacent valid scope event is accepted normally.
+    hostBridge.listener!({
+      payload: {
+        ...adjacent,
+        draft: "adjacent live draft",
+        attachments: [adjAtt],
+        revision: 1,
+      },
+    });
+    expect(sharedComposerDocument(adjacent)?.draft).toBe("adjacent live draft");
+    expect(sharedComposerDocument(adjacent)?.attachments).toEqual([adjAtt]);
+
+    stop();
   });
 });

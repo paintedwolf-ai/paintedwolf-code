@@ -50,7 +50,7 @@ export function createEntityRetire(deps: EntityRetireDeps): EntityRetire {
     session(scope, options) {
       const target = { projectId: scope.projectId.trim(), sessionId: scope.sessionId.trim() };
       if (!target.sessionId) return;
-      const confirmedDeletion = options?.confirmedDeletion ?? true;
+      const confirmedDeletion = options?.confirmedDeletion === true;
       deps.notices.clearSession(target.sessionId);
       deps.attention.dropSession(target.sessionId);
       dropSessionChatCacheForSession(target.sessionId);
@@ -72,8 +72,8 @@ export function createEntityRetire(deps: EntityRetireDeps): EntityRetire {
 }
 
 function retireSessionMemory(scope: SessionChatScope, confirmedDeletion: boolean): void {
-  const { sessionId } = scope;
-  if (confirmedDeletion) {
+  const { projectId, sessionId } = scope;
+  if (confirmedDeletion && projectId) {
     retireComposerDocumentForSession(scope);
     clearComposerDrafts([sessionId]);
   }

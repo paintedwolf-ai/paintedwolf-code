@@ -152,10 +152,7 @@ export async function ensureComposerDocument(
   const epoch = beginDocOp(documentKey);
   try {
     const document = await resolveSharedComposerDocument(seed(destination));
-    if (retiredSince(documentKey, epoch)) {
-      retireSharedComposerDocument(destination);
-      return document;
-    }
+    if (retiredSince(documentKey, epoch)) return document;
     mirror(document, true);
     return document;
   } finally {
@@ -172,10 +169,7 @@ export async function acquireComposerDocumentLease(
   editorClaims.set(documentKey, claim);
   try {
     const document = await claim;
-    if (retiredSince(documentKey, epoch)) {
-      retireSharedComposerDocument(destination);
-      return document;
-    }
+    if (retiredSince(documentKey, epoch)) return document;
     mirror(document);
     return document;
   } finally {
@@ -278,7 +272,6 @@ async function applyComposerMutation(
           // Let applySharedComposerMutation observe the authoritative shared state.
         }
         if (retiredSince(documentKey, epoch)) {
-          retireSharedComposerDocument(destination);
           return { ok: false, reason: "Chat is no longer available." };
         }
       }
@@ -301,7 +294,6 @@ async function applyComposerMutation(
       );
     } catch {
       if (retiredSince(documentKey, epoch)) {
-        retireSharedComposerDocument(destination);
         return { ok: false, reason: "Chat is no longer available." };
       }
       for (const addition of result.additions) {
@@ -314,7 +306,6 @@ async function applyComposerMutation(
     }
 
     if (retiredSince(documentKey, epoch)) {
-      retireSharedComposerDocument(destination);
       return { ok: false, reason: "Chat is no longer available." };
     }
 
@@ -331,7 +322,6 @@ async function applyComposerMutation(
       // Committed shared state stays mirrored locally for subsequent persistence.
     }
     if (retiredSince(documentKey, epoch)) {
-      retireSharedComposerDocument(destination);
       return { ok: false, reason: "Chat is no longer available." };
     }
     if (!draftPrefill) return { ok: true };
@@ -407,10 +397,7 @@ async function publishPendingDraft(
       if (pendingDrafts.get(documentKey) !== draft) return;
       try {
         const published = await publishSharedComposerDraft(destination, draft);
-        if (retiredSince(documentKey, epoch)) {
-          retireSharedComposerDocument(destination);
-          return;
-        }
+        if (retiredSince(documentKey, epoch)) return;
         mirror(published);
         return;
       } catch {
@@ -543,7 +530,7 @@ export async function consumeComposerDocument(
 export function retireComposerDocumentForSession(destination: ChatDestination): void {
   const projectId = destination.projectId.trim();
   const sessionId = destination.sessionId.trim();
-  if (!sessionId) return;
+  if (!projectId || !sessionId) return;
   const normalized = { projectId, sessionId };
   const documentKey = key(normalized);
   if ((inFlightOps.get(documentKey) ?? 0) > 0) {

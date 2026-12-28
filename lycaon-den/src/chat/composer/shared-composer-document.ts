@@ -43,9 +43,30 @@ function setDocuments(
 
 const listeners = new Set<(document: SharedComposerDocument) => void>();
 const localPreviewUrls = new Map<string, string>();
+const RETIRED_FLOOR_CAP = 256;
+const retiredRevisionFloors = new Map<string, number>();
+const docWriteEpochs = new Map<string, number>();
 let listening = false;
 let stopHostListening: (() => void) | undefined;
 let hostListenGeneration = 0;
+
+function recordRetiredFloor(docKey: string, revision: number): void {
+  const prev = retiredRevisionFloors.get(docKey) ?? 0;
+  retiredRevisionFloors.delete(docKey);
+  retiredRevisionFloors.set(docKey, Math.max(prev, revision));
+  if (retiredRevisionFloors.size > RETIRED_FLOOR_CAP) {
+    const oldest = retiredRevisionFloors.keys().next().value;
+    if (oldest !== undefined) retiredRevisionFloors.delete(oldest);
+  }
+}
+
+function writeEpoch(docKey: string): number {
+  return docWriteEpochs.get(docKey) ?? 0;
+}
+
+function isStaleWrite(docKey: string, epoch: number): boolean {
+  return (docWriteEpochs.get(docKey) ?? 0) !== epoch;
+}
 
 function key(destination: ChatDestination): string {
   return `${destination.projectId}\0${destination.sessionId}`;
@@ -84,8 +105,25 @@ function serializableSeed(seed: ComposerDocumentSeed): ComposerDocumentSeed {
   };
 }
 
-function note(document: SharedComposerDocument): SharedComposerDocument {
-  const previous = docsByKey[key(document)];
+function note(
+  document: SharedComposerDocument,
+  source: "local" | "bridge" = "local",
+): SharedComposerDocument {
+  const docKey = key(document);
+  if (source === "bridge") {
+    const floor = retiredRevisionFloors.get(docKey);
+    if (floor !== undefined) {
+      if (document.revision <= floor) return document;
+      if (!document.draft && document.attachments.length === 0) {
+        recordRetiredFloor(docKey, document.revision);
+        return document;
+      }
+      retiredRevisionFloors.delete(docKey);
+    }
+  } else {
+    retiredRevisionFloors.delete(docKey);
+  }
+  const previous = docsByKey[docKey];
   if (previous && previous.revision > document.revision) return previous;
   const previews = new Map(
     (previous?.attachments ?? []).flatMap((attachment) => {
@@ -172,9 +210,11 @@ export function sharedComposerSessionIdsForProject(projectId: string): string[] 
 export function retireSharedComposerDocument(destination: ChatDestination): void {
   const projectId = destination.projectId.trim();
   const sessionId = destination.sessionId.trim();
-  if (!sessionId) return;
+  if (!projectId || !sessionId) return;
   const normalized = { projectId, sessionId };
   const docKey = key(normalized);
+  recordRetiredFloor(docKey, docsByKey[docKey]?.revision ?? 0);
+  docWriteEpochs.set(docKey, (docWriteEpochs.get(docKey) ?? 0) + 1);
   const prefix = `${docKey}\0`;
   for (const localKey of localPreviewUrls.keys()) {
     if (localKey.startsWith(prefix)) localPreviewUrls.delete(localKey);
@@ -187,14 +227,14 @@ export function retireSharedComposerDocument(destination: ChatDestination): void
   });
   const retained = parseComposerAttachmentDrafts(getAppStateSnapshot().composerAttachments);
   const entry = retained[sessionId];
-  if (entry && (!projectId || entry.projectId === projectId)) {
+  if (entry && entry.projectId === projectId) {
     delete retained[sessionId];
     const next = parseComposerAttachmentDrafts(retained);
     void persistAppStateInBackground({
       composerAttachments: Object.keys(next).length ? next : undefined,
     });
   }
-  if (isTauriRuntime() && projectId) {
+  if (isTauriRuntime()) {
     void invoke<SharedComposerDocument>("clear_shared_composer_document", {
       ...normalized,
       clearDraft: true,
@@ -205,35 +245,39 @@ export function retireSharedComposerDocument(destination: ChatDestination): void
 export async function resolveSharedComposerDocument(
   seed: ComposerDocumentSeed,
 ): Promise<SharedComposerDocument> {
+  const docKey = key(seed);
+  const epoch = writeEpoch(docKey);
   if (!isTauriRuntime()) return note(localDocument(seed));
-  return note(
-    await invoke<SharedComposerDocument>("resolve_shared_composer_document", {
-      seed: serializableSeed(seed),
-    }),
-  );
+  const resolved = await invoke<SharedComposerDocument>("resolve_shared_composer_document", {
+    seed: serializableSeed(seed),
+  });
+  return isStaleWrite(docKey, epoch) ? resolved : note(resolved);
 }
 
 export async function acquireSharedComposerDocumentLease(
   seed: ComposerDocumentSeed,
 ): Promise<SharedComposerDocument> {
+  const docKey = key(seed);
+  const epoch = writeEpoch(docKey);
   if (!isTauriRuntime()) {
     return note({
       ...localDocument(seed),
       leaseClientId: windowViewId(),
     });
   }
-  return note(
-    await invoke<SharedComposerDocument>(
-      "acquire_shared_composer_document_lease",
-      { seed: serializableSeed(seed), viewId: windowViewId() },
-    ),
+  const leased = await invoke<SharedComposerDocument>(
+    "acquire_shared_composer_document_lease",
+    { seed: serializableSeed(seed), viewId: windowViewId() },
   );
+  return isStaleWrite(docKey, epoch) ? leased : note(leased);
 }
 
 export async function publishSharedComposerDraft(
   destination: ChatDestination,
   draft: string,
 ): Promise<SharedComposerDocument> {
+  const docKey = key(destination);
+  const epoch = writeEpoch(docKey);
   const current = sharedComposerDocument(destination);
   if (!current) {
     throw new Error("Shared composer document was not resolved.");
@@ -242,23 +286,24 @@ export async function publishSharedComposerDraft(
     return note({ ...current, draft, revision: current.revision + 1 });
   }
   try {
-    return note(
-      await invoke<SharedComposerDocument>(
-        "update_shared_composer_document_draft",
-        {
-          ...destination,
-          viewId: windowViewId(),
-          revision: current.revision,
-          draft,
-        },
-      ),
+    const published = await invoke<SharedComposerDocument>(
+      "update_shared_composer_document_draft",
+      {
+        ...destination,
+        viewId: windowViewId(),
+        revision: current.revision,
+        draft,
+      },
     );
+    return isStaleWrite(docKey, epoch) ? published : note(published);
   } catch (error) {
-    await resolveSharedComposerDocument({
-      ...destination,
-      draft: current.draft,
-      attachments: current.attachments,
-    });
+    if (!isStaleWrite(docKey, epoch)) {
+      await resolveSharedComposerDocument({
+        ...destination,
+        draft: current.draft,
+        attachments: current.attachments,
+      });
+    }
     throw error;
   }
 }
@@ -268,6 +313,8 @@ export async function applySharedComposerMutation(
   attachments: ComposerPendingAttachment[],
   draftPrefill?: string,
 ): Promise<SharedComposerDocument> {
+  const docKey = key(seed);
+  const epoch = writeEpoch(docKey);
   if (!isTauriRuntime()) {
     const current = localDocument(seed);
     const merged = [...current.attachments];
@@ -292,16 +339,15 @@ export async function applySharedComposerMutation(
   }
   const serializableAttachments = attachments.map(serializableAttachment);
   try {
-    return note(
-      await invoke<SharedComposerDocument>(
-        "apply_shared_composer_document_mutation",
-        {
-          seed: serializableSeed(seed),
-          attachments: serializableAttachments,
-          draftPrefill,
-        },
-      ),
+    const mutated = await invoke<SharedComposerDocument>(
+      "apply_shared_composer_document_mutation",
+      {
+        seed: serializableSeed(seed),
+        attachments: serializableAttachments,
+        draftPrefill,
+      },
     );
+    return isStaleWrite(docKey, epoch) ? mutated : note(mutated);
   } catch (error) {
     for (const attachment of attachments) {
       localPreviewUrls.delete(previewKey(seed, attachment.id));
@@ -404,7 +450,7 @@ export function subscribeSharedComposerDocuments(
     const generation = ++hostListenGeneration;
     void listenHostEvent<SharedComposerDocument>(
       "shared-composer-document-changed",
-      ({ payload }) => note(payload),
+      ({ payload }) => note(payload, "bridge"),
     )
       .then((stop) => {
         if (generation !== hostListenGeneration || listeners.size === 0) {
@@ -434,6 +480,8 @@ export function resetSharedComposerDocumentsForTests(): void {
   setDocuments({});
   listeners.clear();
   localPreviewUrls.clear();
+  retiredRevisionFloors.clear();
+  docWriteEpochs.clear();
   hostListenGeneration += 1;
   stopHostListening?.();
   stopHostListening = undefined;
