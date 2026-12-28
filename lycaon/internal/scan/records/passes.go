@@ -34,14 +34,8 @@ func passMatchesScope(pass scanbase.PassRecord, scope RootScope) bool {
 	if !pass.HasFrozenRoots {
 		return true
 	}
-	if pass.ProjectID != scope.ProjectID {
-		return false
-	}
-	if scope.RootIncarnation == "" {
-		return true
-	}
 	for _, rr := range pass.RequiredRoots {
-		if rr.RootID == scope.RootID && rr.Incarnation == scope.RootIncarnation {
+		if scanbase.RequiredRootMatchesScope(rr, scope.ProjectID, scope.RootID, scope.RootIncarnation) {
 			return true
 		}
 	}

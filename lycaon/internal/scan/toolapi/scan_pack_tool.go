@@ -95,9 +95,23 @@ func (v ResultViews) runScanPack(
 		tctx.Effects.Out.OwnerRef = pass.ID
 	}
 	if !waits {
-		return v.FullPassReceipt(ctx, pass, ReceiptOptions{scope: scope})
+		return v.fullPassReceiptFromSnapshot(ctx, pass, ReceiptOptions{scope: scope})
 	}
 	return v.waitForFullPassReceipt(ctx, pass, scanPackWaitDuration(args["timeout_ms"]), scope)
+}
+
+func (v ResultViews) fullPassReceiptFromSnapshot(ctx context.Context, fallback scanbase.FullPass, options ReceiptOptions) (string, error) {
+	if v.FullPasses != nil && fallback.ID != "" {
+		snap, err := v.FullPasses.FullPassForReceipt(ctx, fallback.ID)
+		if err != nil {
+			return "", err
+		}
+		if snap != nil {
+			options.scanPaths = snap.ScanPaths
+			return v.FullPassReceipt(ctx, snap.Pass, options)
+		}
+	}
+	return v.FullPassReceipt(ctx, fallback, options)
 }
 
 // scanRootDisplay renders the scan root the way the model addresses the
@@ -116,7 +130,7 @@ func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.F
 	latest, waitErr := v.waitForFullPass(waitCtx, pass.ID)
 	cancel()
 	if waitErr == nil {
-		return v.FullPassReceipt(ctx, latest, ReceiptOptions{scope: scope})
+		return v.fullPassReceiptFromSnapshot(ctx, latest, ReceiptOptions{scope: scope})
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -125,7 +139,7 @@ func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.F
 		if latest.ID == "" {
 			latest = pass
 		}
-		return v.FullPassReceipt(ctx, latest, ReceiptOptions{waitTimedOut: true, scope: scope})
+		return v.fullPassReceiptFromSnapshot(ctx, latest, ReceiptOptions{waitTimedOut: true, scope: scope})
 	}
 	return "", waitErr
 }

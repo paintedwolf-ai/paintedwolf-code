@@ -2,11 +2,16 @@ package toolapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -237,5 +242,212 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 	testutil.FailErr(t, "runScanCompare", err)
 	if strings.Contains(cmpOut, "secret/x.go") {
 		t.Fatalf("runScanCompare leaked hidden finding: %s", cmpOut)
+	}
+}
+
+type receiptSnapshotHookHandle struct {
+	db.ReadHandle
+	onBeginRead func(call int)
+	calls       atomic.Int64
+}
+
+func (h *receiptSnapshotHookHandle) UnwrapHandle() db.Handle { return h.ReadHandle }
+
+func (h *receiptSnapshotHookHandle) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
+	tx, err := h.ReadHandle.BeginReadTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var dummy int
+	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM sqlite_master LIMIT 1").Scan(&dummy); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	call := int(h.calls.Add(1))
+	if h.onBeginRead != nil {
+		h.onBeginRead(call)
+	}
+	return tx, nil
+}
+
+func seedPruneSnapshotPass(t *testing.T, ctx context.Context, rawDB db.Handle, sqlStore *scanbase.SQLStore, canonA string, t0 time.Time) {
+	t.Helper()
+	findings := []api.SecurityFinding{
+		{
+			RuleID: "r.one", Level: api.FindingLevelHigh, Message: "one",
+			Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-1"},
+			Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+			Locations:    []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 1}},
+		},
+		{
+			RuleID: "r.two", Level: api.FindingLevelHigh, Message: "two",
+			Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-2"},
+			Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+			Locations:    []api.SecurityFindingLocation{{URI: "pkg/b.go", StartLine: 2}},
+		},
+	}
+	rec := api.CodeScan{
+		ID: "scan-prune-snap", AssessmentID: "assess-prune-snap", CanonicalPath: canonA,
+		SourceSnapshotID: "snap-prune", ScannerID: "opengrep",
+		Categories: []api.ScanCategory{api.ScanCategorySAST},
+		Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
+		TargetKind: api.ScanTargetFull,
+		ExecutionManifest: &api.ScanExecutionManifest{
+			SchemaVersion: "v1", ScannerID: "opengrep", Engine: "test", Driver: "test",
+			ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+			FingerprintScheme: api.ScanFingerprintScheme,
+		},
+		ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+		SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
+		CreatedAt: t0,
+	}
+	testutil.FailErr(t, "insert scan", sqlStore.Runs.Insert(ctx, rec, nil, ""))
+	claimed, err := sqlStore.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim scan", err)
+	won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{FindingsCount: 2, Findings: findings})
+	testutil.FailErr(t, "complete scan", err)
+	if !won {
+		t.Fatal("MarkComplete lost")
+	}
+	testutil.FailErr(t, "save ingest", sqlStore.Findings.SaveIngest(ctx, rec.ID, evidence.Record{
+		Artifacts: map[string]any{
+			"findings": findings, "findings_count": 2, "findings_stored": 2, "findings_merged": 1,
+		},
+	}))
+
+	testutil.FailErr(t, "insert pass", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-prune-snap", CanonicalPath: canonA, Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0, StartOrder: 1,
+		RequiredRoots: []scanbase.RequiredRoot{
+			{RootID: "root-a", Incarnation: "inc-1", ProjectID: "proj-a", CanonicalPath: canonA, Scanners: []string{"opengrep"}},
+		},
+	}))
+	ts := t0.UTC().Format(time.RFC3339)
+	_, err = rawDB.ExecContext(ctx, `
+		INSERT OR IGNORE INTO security_assessments (
+			id, canonical_path, source_snapshot_id, required_scanners_json, is_complete,
+			target_kind, target_paths_json, deleted_paths_json, trigger, created_at
+		) VALUES ('pass-prune-snap', ?, 'snap-prune', '["opengrep"]', 1, 'full', '[]', '[]', 'manual', ?)`, canonA, ts)
+	testutil.FailErr(t, "insert assessment", err)
+	_, err = rawDB.ExecContext(ctx,
+		`INSERT OR IGNORE INTO assessment_scan_bindings (assessment_id, scan_id, created_at) VALUES ('pass-prune-snap', 'scan-prune-snap', ?)`, ts)
+	testutil.FailErr(t, "bind scan", err)
+}
+
+// TestFullPassReceiptOneSnapshotPrunedAndConcurrentPrune proves that:
+//   - FullPassForReceipt reads pass, hydrated scans (with DetailPrunedAt,
+//     FindingsMerged, coverage, counts), and scan paths in ONE SQLite snapshot;
+//   - a pruned member keeps known totals for an unrestricted profile (even with
+//     a Readable path predicate) and hides counts for a restricted profile;
+//   - pruning concurrently during the read never splits the pass receipt;
+//   - a frozen required root with empty ProjectID is rejected for a named project.
+func TestFullPassReceiptOneSnapshotPrunedAndConcurrentPrune(t *testing.T) {
+	ctx := t.Context()
+	rawDB := testdbfixture.Open(t, "receipt-snapshot-prune.db")
+	hook := &receiptSnapshotHookHandle{ReadHandle: rawDB}
+	sqlStore := scanbase.NewSQLStore(hook)
+	dirA := t.TempDir()
+	canonA, err := scanbase.CanonicalPath(dirA)
+	testutil.FailErr(t, "canonical dirA", err)
+	t0 := time.Date(2026, 4, 2, 22, 0, 0, 0, time.UTC)
+	seedPruneSnapshotPass(t, ctx, rawDB, sqlStore, canonA, t0)
+
+	pruneScan := func(pCtx context.Context) error {
+		if _, err := rawDB.ExecContext(pCtx, `UPDATE code_scans SET result_json = NULL, ingest_json = NULL, guidance_json = NULL WHERE id = 'scan-prune-snap'`); err != nil {
+			return err
+		}
+		if _, err := rawDB.ExecContext(pCtx, `DELETE FROM scan_finding_sets WHERE scan_id = 'scan-prune-snap'`); err != nil {
+			return err
+		}
+		_, err := rawDB.ExecContext(pCtx, `INSERT INTO history_pruned_bodies(class,owner_id,project_id,pruned_at,reason) VALUES('scan_detail','scan-prune-snap','proj-a','2026-04-02T22:05:00Z','retention_policy')`)
+		return err
+	}
+
+	unrestrictedScope := CallerScope{
+		Enforced: true, ProjectID: "proj-a",
+		Folders: []AuthorizedFolder{{
+			RootID: "root-a", Incarnation: "inc-1", CanonicalPath: canonA,
+			Inventory: scanfindings.InventoryScope{
+				RootPath:   canonA,
+				Restricted: false,
+				Readable:   func(p string) bool { return !strings.HasPrefix(p, ".paintedwolf/recovery/") },
+			},
+		}},
+	}
+	restrictedScope := CallerScope{
+		Enforced: true, ProjectID: "proj-a",
+		Folders: []AuthorizedFolder{{
+			RootID: "root-a", Incarnation: "inc-1", CanonicalPath: canonA,
+			Inventory: scanfindings.InventoryScope{
+				RootPath:   canonA,
+				Restricted: true,
+				Readable:   func(p string) bool { return strings.HasPrefix(p, "pkg/") },
+			},
+		}},
+	}
+
+	views := ResultViews{Reads: sqlStore.Reads, FullPasses: sqlStore.FullPasses}
+
+	// 1. Pruning concurrently while reading must not split the pass receipt and
+	// must open exactly ONE snapshot.
+	var once sync.Once
+	var pruneErr error
+	hook.calls.Store(0)
+	hook.onBeginRead = func(call int) {
+		if call != 1 {
+			return
+		}
+		once.Do(func() {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				pruneErr = pruneScan(context.Background())
+			}()
+			<-done
+		})
+	}
+	concRaw, err := views.SummarizeFullPass(ctx, "pass-prune-snap", "full", nil, unrestrictedScope)
+	testutil.FailErr(t, "SummarizeFullPass during concurrent prune", err)
+	testutil.FailErr(t, "concurrent prune", pruneErr)
+	if hook.calls.Load() != 1 {
+		t.Fatalf("SummarizeFullPass opened %d snapshots, want 1", hook.calls.Load())
+	}
+	var concReceipt ScanPackToolResult
+	testutil.FailErr(t, "unmarshal concurrent receipt", json.Unmarshal([]byte(concRaw), &concReceipt))
+	if concReceipt.FindingsCount != 2 || len(concReceipt.Findings) != 2 {
+		t.Fatalf("concurrent prune split receipt: count=%d findings=%d", concReceipt.FindingsCount, len(concReceipt.Findings))
+	}
+	hook.onBeginRead = nil
+
+	// 2. Now that detail is pruned, unrestricted profile WITH a Readable path
+	// predicate still keeps its known totals (2), while restricted profile hides counts.
+	unresRaw, err := views.SummarizeFullPass(ctx, "pass-prune-snap", "summary", nil, unrestrictedScope)
+	testutil.FailErr(t, "unrestricted pruned SummarizeFullPass", err)
+	var unresReceipt ScanPackToolResult
+	testutil.FailErr(t, "unmarshal unrestricted pruned", json.Unmarshal([]byte(unresRaw), &unresReceipt))
+	if unresReceipt.FindingsCount != 2 || unresReceipt.FindingsStored != 2 {
+		t.Fatalf("unrestricted pruned receipt lost known totals: count=%d stored=%d", unresReceipt.FindingsCount, unresReceipt.FindingsStored)
+	}
+
+	resRaw, err := views.SummarizeFullPass(ctx, "pass-prune-snap", "summary", nil, restrictedScope)
+	testutil.FailErr(t, "restricted pruned SummarizeFullPass", err)
+	var resReceipt ScanPackToolResult
+	testutil.FailErr(t, "unmarshal restricted pruned", json.Unmarshal([]byte(resRaw), &resReceipt))
+	if resReceipt.FindingsCount != 0 || !resReceipt.Withheld {
+		t.Fatalf("restricted pruned receipt should clear counts and mark withheld: count=%d withheld=%v", resReceipt.FindingsCount, resReceipt.Withheld)
+	}
+
+	// 3. Frozen root with empty ProjectID must NOT match a named project scope.
+	emptyProjPass := scanbase.FullPass{
+		ID: "pass-empty-proj", CanonicalPath: canonA,
+		RequiredRoots: []scanbase.RequiredRoot{
+			{RootID: "root-a", Incarnation: "inc-1", ProjectID: "", CanonicalPath: canonA},
+		},
+		Members: []scanbase.FullPassMember{{CanonicalPath: canonA, ScannerID: "opengrep"}},
+	}
+	scopedEmpty, omitted, _ := unrestrictedScope.ScopeFullPass(emptyProjPass)
+	if !omitted || len(scopedEmpty.RequiredRoots) != 0 || len(scopedEmpty.Members) != 0 {
+		t.Fatalf("empty ProjectID frozen root should be rejected for named project: omitted=%v roots=%d members=%d",
+			omitted, len(scopedEmpty.RequiredRoots), len(scopedEmpty.Members))
 	}
 }

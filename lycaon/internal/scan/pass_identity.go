@@ -54,6 +54,23 @@ type PassRecord struct {
 	ProofsOwed     int64
 }
 
+// RequiredRootMatchesScope reports whether a frozen required root matches the
+// caller's (project, root, incarnation) scope using the same rule as
+// ListFullPassesInOrder. An empty project_id on a frozen root never matches a
+// named project.
+func RequiredRootMatchesScope(root RequiredRoot, projectID, rootID, incarnation string) bool {
+	if projectID != "" && root.ProjectID != projectID {
+		return false
+	}
+	if rootID != "" && root.RootID != rootID {
+		return false
+	}
+	if incarnation != "" && root.Incarnation != incarnation {
+		return false
+	}
+	return true
+}
+
 // PassRootProof records one root's durable proof completion state for a pass.
 type PassRootProof struct {
 	PassID            string

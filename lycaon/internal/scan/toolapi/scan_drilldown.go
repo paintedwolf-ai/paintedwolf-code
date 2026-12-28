@@ -172,11 +172,11 @@ func (v ResultViews) SummarizeFullPass(ctx context.Context, passID, view string,
 	if v.FullPasses == nil {
 		return "", fmt.Errorf("scan coordinator not configured")
 	}
-	pass, err := v.FullPasses.FullPass(ctx, passID)
+	snap, err := v.FullPasses.FullPassForReceipt(ctx, passID)
 	if err != nil {
 		return "", err
 	}
-	if pass == nil {
+	if snap == nil {
 		return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
 			Code: policycode.ScanPassNotFound,
 			Data: map[string]any{"pass_id": passID},
@@ -186,7 +186,7 @@ func (v ResultViews) SummarizeFullPass(ctx context.Context, passID, view string,
 	if len(scopes) > 0 {
 		scope = scopes[0]
 	}
-	out, err := v.FullPassReceipt(ctx, *pass, ReceiptOptions{full: view == "full", scope: scope})
+	out, err := v.FullPassReceipt(ctx, snap.Pass, ReceiptOptions{full: view == "full", scope: scope, scanPaths: snap.ScanPaths})
 	return out, scanbase.MapDrilldownReject(err, rejectFmt)
 }
 
