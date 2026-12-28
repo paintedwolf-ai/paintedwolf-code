@@ -1798,7 +1798,7 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 		Name:     "Host Hold Start",
 		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "go"},
 		Phases:   []string{"ingest", "done"},
-		Controls: workflowdef.ManifestControls{},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID:            "ingest",
@@ -1887,7 +1887,7 @@ func TestPostChildSamePhaseReturnOwesFreshDelivery(t *testing.T) {
 			{
 				ID:             "wrap",
 				ActivityLabel:  "Wrap",
-				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{WorkflowID: "child-quick", Version: "1.0.0"},
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{WorkflowID: "child-quick", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone},
 				CompleteWhen:   "gates_satisfied",
 				Gates:          []string{"fanout_planned"},
 				Next:           "done",
@@ -2007,7 +2007,7 @@ func TestOrphanRecoverySparesOwedDeliveryAndHostObligation(t *testing.T) {
 			Name:     "Orphan Obligation Flow",
 			Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "go"},
 			Phases:   []string{"ingest", "done"},
-			Controls: workflowdef.ManifestControls{},
+			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 			PhaseDefs: []workflowdef.PhaseDef{
 				{
 					ID:            "ingest",
