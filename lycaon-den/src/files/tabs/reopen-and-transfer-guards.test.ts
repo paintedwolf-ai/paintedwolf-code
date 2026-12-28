@@ -68,14 +68,15 @@ describe("reopen checkout scope and tab transfer ownership guards", () => {
       projectId: () => "p1",
       state: () => projectFilesState("p1"),
       filesRoots: () => [{ id: "r1", label: "repo", path: "/repo", is_primary: true, added_at: "2026-01-01T00:00:00Z", kind: "attached" as const }],
+      rootLabelFor: () => "repo",
       aimedKey: () => null,
       stripOrder: () => projectFilesState("p1").order,
-      rovingTabKey: () => null,
-      setRovingTabKey: () => undefined,
-      setFilesOpenListOpen: () => undefined,
+      tabsElement: () => undefined,
       setSaveError: () => undefined,
       dropFileVersionState: () => undefined,
       loadBuffer: () => undefined,
+      setBulkClose: () => undefined,
+      setConfirm: () => undefined,
     });
 
     commands.reopenClosedTab();
