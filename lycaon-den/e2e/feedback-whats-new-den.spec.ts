@@ -70,7 +70,7 @@ webE2e.describe("feedback + what's new den", () => {
           failNextBundleOnce &&
           req.method() === "GET" &&
           parsed != null &&
-          parsed.pathname === "/v1/diagnostics/bundle"
+          parsed.pathname.endsWith("/v1/diagnostics/export")
         ) {
           failNextBundleOnce = false;
           await route.fulfill({

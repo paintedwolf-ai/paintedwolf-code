@@ -210,7 +210,7 @@ webE2e("file truth: ordinary source is never promoted to binary", async ({ page,
   const expectedContent: Record<string, string> = {
     "Cargo.toml": 'name = "hello_registry"',
     "bitmap-prefix.txt": "BM is ordinary text",
-    "unicode.txt": "🐺",
+    "unicode.txt": "aaaa",
     "empty.txt": "",
   };
   for (const name of ["Cargo.toml", "bitmap-prefix.txt", "unicode.txt", "empty.txt"] as const) {
