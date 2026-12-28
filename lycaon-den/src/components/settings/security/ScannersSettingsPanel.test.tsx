@@ -767,4 +767,149 @@ describe("ScannersSettingsPanel", () => {
     // Disposal guard: unmounting while an operation is pending never triggers post-dispose writes.
     view.unmount();
   });
+
+  it("recreates a deleted catalog scanner on the same mounted panel after reload shows catalog-only", async () => {
+    let semgrepInstalled = false;
+    let semgrepEnabled = false;
+    const callOrder: string[] = [];
+    const semgrepEntry = {
+      id: "semgrep_sast",
+      driver: "exec",
+      categories: ["sast"],
+      enabled: true,
+      check_ok: true,
+      check_detail: "/usr/local/bin/semgrep",
+      label: "Semgrep",
+      catalog_source: "user",
+    };
+    const client = mockClient({
+      listScanners: vi.fn(async () => ({
+        scanners: [
+          { ...catalog.scanners[0], enabled: !semgrepEnabled },
+          ...catalog.scanners.slice(1),
+          ...(semgrepInstalled ? [{ ...semgrepEntry, enabled: semgrepEnabled }] : []),
+        ],
+        user_scanners_path: catalog.user_scanners_path,
+      })),
+      createScanner: vi.fn(async () => {
+        callOrder.push("create");
+        semgrepInstalled = true;
+      }),
+      replaceScannerSlot: vi.fn(async (_slot: string, id: string) => {
+        callOrder.push(`replace:${id}`);
+        semgrepEnabled = id === "semgrep_sast";
+      }),
+      deleteScanner: vi.fn(async (id: string) => {
+        callOrder.push(`delete:${id}`);
+        if (id === "semgrep_sast") {
+          semgrepInstalled = false;
+          semgrepEnabled = false;
+        }
+      }),
+    });
+
+    const { getByTestId } = render(() => <ScannersSettingsPanel client={client as never} />);
+    await waitFor(() => expect(getByTestId("scanners-change-sast")).toBeTruthy());
+
+    // Create + select semgrep_sast.
+    fireEvent.click(getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(screen.queryByTestId("scanners-add-dialog")).toBeNull());
+
+    // Switch back to built-in so semgrep_sast can be deleted from the picker.
+    fireEvent.click(getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-lycaon-sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-lycaon-sast"));
+    await waitFor(() => expect(screen.queryByTestId("scanners-add-dialog")).toBeNull());
+
+    // Delete semgrep_sast and wait for reload showing catalog-only (delete button disappears).
+    fireEvent.click(getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-delete-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-delete-semgrep_sast"));
+    await waitFor(() => expect(screen.queryByTestId("scanners-delete-semgrep_sast")).toBeNull());
+
+    // Choosing semgrep_sast again must recreate exactly once before slot update.
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(screen.queryByTestId("scanners-add-dialog")).toBeNull());
+
+    expect(callOrder).toEqual([
+      "create",
+      "replace:semgrep_sast",
+      "replace:lycaon-sast",
+      "delete:semgrep_sast",
+      "create",
+      "replace:semgrep_sast",
+    ]);
+  });
+
+  it("clears unresolved retry cache after authoritative catalog reload shows absence", async () => {
+    const client = mockClient({
+      replaceScannerSlot: vi
+        .fn()
+        .mockRejectedValueOnce(new LycaonApiError("slot update failed", 500, "internal_error"))
+        .mockResolvedValueOnce(undefined),
+    });
+
+    const { getByTestId } = render(() => <ScannersSettingsPanel client={client as never} />);
+    await waitFor(() => expect(getByTestId("scanners-change-sast")).toBeTruthy());
+    const initialListCalls = client.listScanners.mock.calls.length;
+
+    fireEvent.click(getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(getByTestId("scanners-save-error")).toBeTruthy());
+    // Wait for the authoritative refresh (which still omits semgrep_sast) to settle.
+    await waitFor(() => expect(client.listScanners.mock.calls.length).toBeGreaterThan(initialListCalls));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Choosing again after authoritative absence must recreate before slot update.
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(client.replaceScannerSlot).toHaveBeenCalledTimes(2));
+    expect(client.createScanner).toHaveBeenCalledTimes(2);
+  });
+
+  it("isolates unresolved retry state when client is replaced on the same project ID", async () => {
+    let client1Loads = 0;
+    const client1 = mockClient({
+      listProjectScanners: vi.fn(async () => {
+        client1Loads += 1;
+        if (client1Loads === 1) return catalog;
+        throw new Error("stale host refresh failed");
+      }),
+      updateProjectScanner: vi
+        .fn()
+        .mockRejectedValueOnce(new LycaonApiError("project slot failed", 500, "internal_error")),
+    });
+    const client2 = mockClient();
+
+    const [activeClient, setActiveClient] = createSignal(client1);
+    const { getByTestId } = render(() => (
+      <ScannersSettingsPanel
+        client={activeClient() as never}
+        projectId="proj-A"
+        alwaysProjectScope
+      />
+    ));
+
+    await waitFor(() => expect(getByTestId("scanners-change-sast")).toBeTruthy());
+    fireEvent.click(getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(getByTestId("scanners-save-error")).toBeTruthy());
+    expect(client1.createScanner).toHaveBeenCalledTimes(1);
+
+    // Replace client while keeping projectId identical.
+    setActiveClient(client2);
+    flush();
+    await waitFor(() => expect(screen.queryByTestId("scanners-add-dialog")).toBeNull());
+    await waitFor(() => expect(getByTestId("scanners-change-sast")).toBeTruthy());
+
+    fireEvent.click(getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(client2.updateProjectScanner).toHaveBeenCalledTimes(1));
+    expect(client2.createScanner).toHaveBeenCalledTimes(1);
+  });
 });
