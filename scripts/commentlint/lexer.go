@@ -47,6 +47,10 @@ func lexicalComments(language string, src []byte) ([]comment, bool) {
 	if language == "c" && cLogicalLineSyntax(text) {
 		return nil, false
 	}
+	lastSlashMarker := -1
+	if language == "rust" || isTemplateLanguage(language) {
+		lastSlashMarker = lastSlashCommentMarker(text)
+	}
 	var comments []comment
 	for offset, row, column := 0, 1, 1; offset < len(text); {
 		if isTemplateLanguage(language) && text[offset] == '`' {
@@ -55,7 +59,7 @@ func lexicalComments(language string, src []byte) ([]comment, bool) {
 			if closed {
 				span = text[offset+1 : next-1]
 			}
-			if (!closed || templateSpanNeedsSyntaxValidation(span)) && hasSlashCommentMarker(text[offset:]) {
+			if (!closed || templateSpanNeedsSyntaxValidation(span)) && lastSlashMarker >= offset {
 				return nil, false
 			}
 			advancePosition(text[offset:next], &row, &column)
@@ -67,7 +71,7 @@ func lexicalComments(language string, src []byte) ([]comment, bool) {
 			if language == "c" && (!closed || strings.ContainsAny(text[offset:next], "\r\n") || text[offset] == '\'' && offset > 0 && text[offset-1] >= '0' && text[offset-1] <= '9') {
 				return nil, false
 			}
-			if quoteNeedsSyntaxValidation(language, text, offset, next, closed) {
+			if quoteNeedsSyntaxValidation(language, text, offset, next, closed, lastSlashMarker) {
 				return nil, false
 			}
 			advancePosition(text[offset:next], &row, &column)
@@ -190,6 +194,10 @@ func hasSlashCommentMarker(text string) bool {
 	return strings.Contains(text, "//") || strings.Contains(text, "/*")
 }
 
+func lastSlashCommentMarker(text string) int {
+	return max(strings.LastIndex(text, "//"), strings.LastIndex(text, "/*"))
+}
+
 func templateSpanNeedsSyntaxValidation(span string) bool {
 	return strings.ContainsAny(span, "'\"") ||
 		strings.Contains(span, "${") ||
@@ -208,8 +216,8 @@ func isSimpleRustCharLiteral(span string) bool {
 	return r != utf8.RuneError && size == len(inner) && r != '\'' && r != '\\' && r != '\n' && r != '\r'
 }
 
-func quoteNeedsSyntaxValidation(language, text string, offset, next int, closed bool) bool {
-	if !hasSlashCommentMarker(text[offset:]) {
+func quoteNeedsSyntaxValidation(language, text string, offset, next int, closed bool, lastSlashMarker int) bool {
+	if lastSlashMarker < offset {
 		return false
 	}
 	if language == "rust" {

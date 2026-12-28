@@ -448,3 +448,57 @@ func TestJSTemplateApostropheValidatesTrailingComments(t *testing.T) {
 		}
 	}
 }
+
+func TestManyPlainLiteralsBeforeFinalAmbiguousMarker(t *testing.T) {
+	t.Parallel()
+	const plainCount = 2000
+	tests := []struct {
+		name      string
+		file      string
+		prefix    string
+		finalLine string
+		wantCol   int
+	}{
+		{
+			name:      "rust char literals before lifetime and trailing marker",
+			file:      "many.rs",
+			prefix:    strings.Repeat("const C: char = 'x';\n", plainCount),
+			finalLine: "fn borrow<'a>(x: &str) -> &str { x } // TODO missing issue\n",
+			wantCol:   38,
+		},
+		{
+			name:      "ts plain templates before apostrophe template and trailing marker",
+			file:      "many.ts",
+			prefix:    strings.Repeat("const v = `plain`;\n", plainCount),
+			finalLine: "const msg = `don't skip`; // TODO missing issue\n",
+			wantCol:   27,
+		},
+	}
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, tc.file)
+			if err := os.WriteFile(path, []byte(tc.prefix+tc.finalLine), 0o600); err != nil {
+				t.Fatalf("write fixture: %v", err)
+			}
+			opts := options{
+				root: dir, maxLineLength: 120, workMarkersRequireIssue: true,
+				issuePattern: regexp.MustCompile(`#[0-9]+`), parseTimeout: 10 * time.Second,
+			}
+			result := scanFile(opts, fileJob{path: path, rel: tc.file}, map[string]syntaxParser{}, &languageRegistry{values: map[string]*gotreesitter.Language{}})
+			if result.err != nil || result.timedOut || !result.validated {
+				t.Fatalf("scan %s: %+v", tc.file, result)
+			}
+			if len(result.findings) != 1 {
+				t.Fatalf("got %d findings, want 1: %+v", len(result.findings), result.findings)
+			}
+			got := result.findings[0]
+			wantLine := plainCount + 1
+			if got.Path != tc.file || got.Line != wantLine || got.Column != tc.wantCol || got.Rule != "work-marker" {
+				t.Fatalf("finding = %+v, want path=%q line=%d col=%d rule=%q", got, tc.file, wantLine, tc.wantCol, "work-marker")
+			}
+		})
+	}
+}
