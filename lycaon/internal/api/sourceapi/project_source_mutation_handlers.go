@@ -138,7 +138,10 @@ func (s *Mutations) HandleCreateProjectSourceEntry(w http.ResponseWriter, r *htt
 		return
 	}
 	defer release()
-	var req wire.CreateProjectSourceEntryRequest
+	var req struct {
+		wire.CreateProjectSourceEntryRequest
+		Content *string `json:"content,omitempty"`
+	}
 	if err := httpio.DecodeSourceJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
 		return
@@ -183,10 +186,14 @@ func (s *Mutations) HandleCreateProjectSourceEntry(w http.ResponseWriter, r *htt
 		s.Workspace.WriteProjectSourceError(w, r, err)
 		return
 	}
+	var sizeBytes int64
+	if created.SizeBytes != nil {
+		sizeBytes = *created.SizeBytes
+	}
 	httpio.WriteJSON(w, http.StatusCreated, wire.ProjectSourceEntryCreatedResponse{
 		Path:      created.Path,
-		Sha256:    created.SHA256,
-		SizeBytes: created.SizeBytes,
+		SHA256:    created.SHA256,
+		SizeBytes: sizeBytes,
 	})
 }
 

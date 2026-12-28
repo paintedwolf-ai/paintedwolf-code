@@ -157,10 +157,19 @@ func (s *SourceMutationService) Delete(ctx context.Context, operationID string, 
 	defer releaseHistory()
 
 	baseSHA := strings.ToLower(strings.TrimSpace(req.BaseSHA256))
-	digest, err := sourceMutationDigest(struct {
-		ProjectID, RootID, Path, BaseSHA256, SessionID string
-		Recursive                                      bool
-	}{p.SourceID(), req.RootID, req.Path, baseSHA, req.SessionID, req.Recursive})
+	var digest string
+	if baseSHA != "" {
+		digest, err = sourceMutationDigest(struct {
+			ProjectID, RootID, Path, BaseSHA256, SessionID string
+			Recursive                                      bool
+		}{p.SourceID(), req.RootID, req.Path, baseSHA, req.SessionID, req.Recursive})
+	} else {
+		// Preserve legacy operation digest when optional base_sha256 guard is omitted.
+		digest, err = sourceMutationDigest(struct {
+			ProjectID, RootID, Path, SessionID string
+			Recursive                          bool
+		}{p.SourceID(), req.RootID, req.Path, req.SessionID, req.Recursive})
+	}
 	if err != nil {
 		return err
 	}

@@ -80,8 +80,9 @@ func TestCreateWithContentAtomicAndReplayIdentity(t *testing.T) {
 		t.Fatalf("occupied file was modified: %q", afterOccupied)
 	}
 
-	// 5. Empty string content vs omitted content are both handled cleanly; folder with content is refused.
-	emptyRes, err := svc.Create(ctx, uuid.NewString(), p, SourceEntryCreateRequest{
+	// 5. Empty string content vs omitted content are distinguished in replay identity; folder with content is refused.
+	emptyOpID := uuid.NewString()
+	emptyRes, err := svc.Create(ctx, emptyOpID, p, SourceEntryCreateRequest{
 		Path:     "empty-explicit.txt",
 		Kind:     SourceEntryFile,
 		Content:  strPtr(""),
@@ -90,6 +91,23 @@ func TestCreateWithContentAtomicAndReplayIdentity(t *testing.T) {
 	testutil.FailErr(t, "explicit empty create", err)
 	if emptyRes.SHA256 != textfile.SHA256(nil) || emptyRes.SizeBytes == nil || *emptyRes.SizeBytes != 0 {
 		t.Fatalf("unexpected explicit empty result: %+v", emptyRes)
+	}
+	// Replaying explicit empty opID with omitted content (nil) must conflict.
+	if _, err := svc.Create(ctx, emptyOpID, p, SourceEntryCreateRequest{
+		Path: "empty-explicit.txt",
+		Kind: SourceEntryFile,
+	}); err == nil {
+		t.Fatal("expected idempotency conflict between explicit empty and omitted content")
+	}
+	// Omitted-content create preserves legacy digest compatibility.
+	legacyOpID := uuid.NewString()
+	legacyRes, err := svc.Create(ctx, legacyOpID, p, SourceEntryCreateRequest{
+		Path: "legacy-empty.txt",
+		Kind: SourceEntryFile,
+	})
+	testutil.FailErr(t, "legacy omitted-content create", err)
+	if legacyRes.Path != "legacy-empty.txt" {
+		t.Fatalf("legacy path = %q", legacyRes.Path)
 	}
 	_, err = svc.Create(ctx, uuid.NewString(), p, SourceEntryCreateRequest{
 		Path:     "bad-folder",
@@ -151,41 +169,25 @@ func TestGuardedDeletePreservesInterveningEditsBeforeRequestAndAtHeldBoundary(t 
 		t.Fatalf("intervening content B was not preserved: got %q", onDisk)
 	}
 
-	// Held-boundary test: an external in-place edit lands after plan creation, right before Trash move.
+	// Held-boundary test: an external in-place edit lands at the actual startSourceEffect
+	// mutation boundary inside svc.Delete (after planning and before Trash move).
 	shaB := textfile.SHA256([]byte(contentB))
 	contentC := "held-boundary-edit-C\n"
 	absTarget := filepath.Join(root, "untracked.ts")
-	inPlaceEdited := false
 	svcHeld := NewSourceMutationService(nil, nil)
 	svcHeld.Effects.trash = func(_ context.Context, absPath string) (desktoptrash.Receipt, error) {
 		t.Fatalf("trash must not be invoked when held-boundary digest changed: %s", absPath)
 		return desktoptrash.Receipt{}, nil
 	}
-	// Simulate journal/effect boundary where file is mutated in-place before applyNativeTrash checks digest.
-	plan := sourceMutationPlan{
-		sourceMutationContent:  sourceMutationContent{BeforeSize: int64(len(contentB)), BaseSHA256: shaB},
-		sourceMutationRecovery: sourceMutationRecovery{NativeTrash: &sourceTrashRecovery{}, Disposal: sourceDisposalTrash},
-		Kind:                   "delete",
-		RootID:                 p.Roots[0].ID,
-		RootPath:               p.Roots[0].Path,
-		Path:                   "untracked.ts",
-		AbsPath:                absTarget,
-		EntryKind:              SourceEntryFile,
-		Changed:                true,
-	}
-	id, err := svcHeld.Effects.Journal.load(ctx, "unused")
-	_ = id
-	_ = err
-	if !inPlaceEdited {
-		// Capture identity before in-place edit (same inode, different bytes).
-		info, statErr := os.Stat(absTarget)
-		testutil.FailErr(t, "stat B", statErr)
-		_ = info
-		testutil.FailErr(t, "in-place edit C", os.WriteFile(absTarget, []byte(contentC), 0o644))
-		inPlaceEdited = true
-	}
-	if err := verifySourceFileSHA256(plan.AbsPath, plan.BaseSHA256); !errors.Is(err, ErrSourceWriteConflict) {
-		t.Fatalf("held-boundary sha verify err = %v, want ErrSourceWriteConflict", err)
+	heldCtx := WithSourceEffect(ctx, func() error {
+		return os.WriteFile(absTarget, []byte(contentC), 0o644)
+	})
+	err = svcHeld.Delete(heldCtx, uuid.NewString(), p, SourceDeleteRequest{
+		Path:       "untracked.ts",
+		BaseSHA256: shaB,
+	})
+	if !errors.Is(err, ErrSourceWriteConflict) {
+		t.Fatalf("held-boundary svc.Delete err = %v, want ErrSourceWriteConflict", err)
 	}
 	stillC, err := os.ReadFile(absTarget)
 	testutil.FailErr(t, "read C", err)

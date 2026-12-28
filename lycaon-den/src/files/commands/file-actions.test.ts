@@ -279,12 +279,42 @@ describe("file actions", () => {
     });
 
     expect(res).toEqual({ ok: false, conflict: true });
+    expect("undo" in res).toBe(false);
     expect(deleteProjectSource).toHaveBeenCalledWith(
       "p1",
       "untracked.ts",
       expect.objectContaining({ baseSha256: "sha-A" }),
     );
     expect(disk.get("untracked.ts")).toEqual({ content: "content-B\n", sha256: "sha-B" });
+  });
+
+  it("rejects stale comparison vs reviewed tip at click before calling deleteProjectSource", async () => {
+    const deleteProjectSource = vi.fn();
+    const client = stubClient({
+      getProjectSourceComparison: vi.fn().mockResolvedValue({
+        ...comparison("", "content-A\n", { beforeAbsent: true }),
+        after: {
+          state: "content",
+          size_bytes: 10,
+          availability: "available",
+          content: "content-A\n",
+          sha256: "sha-A",
+        },
+      }),
+      deleteProjectSource,
+    });
+
+    const res = await revertFileToBaseline(client, "p1", {
+      fileId: "file-untracked",
+      rootId: "r1",
+      path: "untracked.ts",
+      baseline: "presentation",
+      tip: { state: "content", sha256: "sha-B" },
+    });
+
+    expect(res).toEqual({ ok: false, conflict: true });
+    expect("undo" in res).toBe(false);
+    expect(deleteProjectSource).not.toHaveBeenCalled();
   });
 
   it("refuses unguarded delete when expected baseSha256 is missing and never rebases onto arbitrary bytes", async () => {
@@ -353,6 +383,7 @@ describe("file actions", () => {
       kind: "delete",
       rootId: "r1",
       path: "gone.ts",
+      baseSha256: "full",
     });
     expect(res).toMatchObject({
       ok: true,
@@ -370,6 +401,7 @@ describe("file actions", () => {
       kind: "delete",
       rootId: "r1",
       path: "gone.ts",
+      baseSha256: "full",
     });
     expect(res).toEqual({ ok: false, conflict: false, error: "read failed" });
     expect(client.deleteProjectSource).not.toHaveBeenCalled();
@@ -387,6 +419,7 @@ describe("file actions", () => {
       kind: "delete",
       rootId: "r1",
       path: "gone.ts",
+      baseSha256: "full",
     });
     expect(res).toEqual({ ok: false, conflict: false, error: "Could not determine the file encoding." });
     expect(client.deleteProjectSource).not.toHaveBeenCalled();

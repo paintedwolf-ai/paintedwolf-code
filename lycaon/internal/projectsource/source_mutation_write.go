@@ -3,6 +3,7 @@ package projectsource
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -164,11 +165,20 @@ func (s *SourceMutationService) Create(ctx context.Context, operationID string, 
 	}
 	encoding := strings.TrimSpace(req.Encoding)
 
-	digest, err := sourceMutationDigest(struct {
-		ProjectID, Path, RootID, Kind, Content, Encoding, SessionID string
-		HasContent                                                  bool
-		Turn                                                        int
-	}{p.SourceID(), req.Path, req.RootID, string(req.Kind), contentValue, encoding, req.SessionID, hasContent, req.Turn})
+	var digest string
+	if hasContent || encoding != "" {
+		digest, err = sourceMutationDigest(struct {
+			ProjectID, Path, RootID, Kind, Content, Encoding, SessionID string
+			HasContent                                                  bool
+			Turn                                                        int
+		}{p.SourceID(), req.Path, req.RootID, string(req.Kind), contentValue, encoding, req.SessionID, hasContent, req.Turn})
+	} else {
+		// Preserve legacy operation digest when optional payload fields are omitted.
+		digest, err = sourceMutationDigest(struct {
+			ProjectID, Path, RootID, Kind, SessionID string
+			Turn                                     int
+		}{p.SourceID(), req.Path, req.RootID, string(req.Kind), req.SessionID, req.Turn})
+	}
 	if err != nil {
 		return nil, err
 	}
