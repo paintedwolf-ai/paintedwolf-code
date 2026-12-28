@@ -197,18 +197,17 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		out.Status = api.CodeScanStatusComplete
 		out.CoverageStatus = scopedCoverage
 		if len(records) > 0 {
-			folders, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs, options.scanPaths)
+			storeForPaths := v.Reads
+			if options.scanPaths != nil {
+				storeForPaths = nil
+			}
+			folders, err := aggregateScanPackByRoot(ctx, storeForPaths, records, rootIDs, options.scanPaths)
 			if err != nil {
 				return "", err
 			}
 			merged := flattenFolderFindings(folders)
-			out.FindingsStored = len(merged)
-			if out.FindingsStored == 0 {
-				for _, rec := range records {
-					if rec != nil && rec.DetailPrunedAt != "" && rec.FindingsStored > 0 {
-						out.FindingsStored += rec.FindingsStored
-					}
-				}
+			if canDeriveMergedTotal(records) {
+				out.FindingsStored = len(merged)
 			}
 			if options.full {
 				out.Findings = merged
@@ -217,12 +216,27 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 				out.GuidancePreview = previewGuidanceByRoot(folders, 12)
 			}
 		}
-		out.Message = finishedPassCompleteMessage(out, len(out.ScanIDs))
+		out.Message = finishedPassCompleteMessage(out, len(out.ScanIDs), canDeriveMergedTotal(records))
 	}
 	return encodeScanPackResult(out)
 }
 
-func finishedPassCompleteMessage(out ScanPackToolResult, engineCount int) string {
+func canDeriveMergedTotal(records []*api.CodeScan) bool {
+	for _, rec := range records {
+		if rec == nil {
+			continue
+		}
+		if rec.DetailPrunedAt != "" && (rec.FindingsCount > 0 || rec.FindingsStored > 0) {
+			return false
+		}
+		if len(rec.Findings) == 0 && rec.FindingsStored > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func finishedPassCompleteMessage(out ScanPackToolResult, engineCount int, mergedKnown bool) string {
 	if out.Withheld {
 		return "scan finished with partial visibility; some work or findings are outside this scope"
 	}
@@ -234,6 +248,9 @@ func finishedPassCompleteMessage(out ScanPackToolResult, engineCount int) string
 	}
 	if out.FindingsCount == 0 {
 		return "scan complete with zero findings"
+	}
+	if !mergedKnown {
+		return fmt.Sprintf("scan complete with %d raw finding(s) across %d engine(s); merged total unavailable because scan details were pruned", out.FindingsCount, engineCount)
 	}
 	return fmt.Sprintf("scan complete with %d raw finding(s) and %d package-aware merged finding(s) across %d engine(s); pass scan_ids to scan_query", out.FindingsCount, out.FindingsStored, engineCount)
 }

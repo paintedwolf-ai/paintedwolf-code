@@ -95,23 +95,29 @@ func (v ResultViews) runScanPack(
 		tctx.Effects.Out.OwnerRef = pass.ID
 	}
 	if !waits {
-		return v.fullPassReceiptFromSnapshot(ctx, pass, ReceiptOptions{scope: scope})
+		return v.fullPassReceiptFromSnapshot(ctx, pass, ReceiptOptions{scope: scope}, rejectFmt)
 	}
-	return v.waitForFullPassReceipt(ctx, pass, scanPackWaitDuration(args["timeout_ms"]), scope)
+	return v.waitForFullPassReceipt(ctx, pass, scanPackWaitDuration(args["timeout_ms"]), scope, rejectFmt)
 }
 
-func (v ResultViews) fullPassReceiptFromSnapshot(ctx context.Context, fallback scanbase.FullPass, options ReceiptOptions) (string, error) {
+func (v ResultViews) fullPassReceiptFromSnapshot(ctx context.Context, fallback scanbase.FullPass, options ReceiptOptions, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
 	if v.FullPasses != nil && fallback.ID != "" {
 		snap, err := v.FullPasses.FullPassForReceipt(ctx, fallback.ID)
 		if err != nil {
 			return "", err
 		}
-		if snap != nil {
-			options.scanPaths = snap.ScanPaths
-			return v.FullPassReceipt(ctx, snap.Pass, options)
+		if snap == nil {
+			return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
+				Code: policycode.ScanPassNotFound,
+				Data: map[string]any{"pass_id": fallback.ID},
+			}, rejectFmt)
 		}
+		options.scanPaths = snap.ScanPaths
+		out, err := v.FullPassReceipt(ctx, snap.Pass, options)
+		return out, scanbase.MapDrilldownReject(err, rejectFmt)
 	}
-	return v.FullPassReceipt(ctx, fallback, options)
+	out, err := v.FullPassReceipt(ctx, fallback, options)
+	return out, scanbase.MapDrilldownReject(err, rejectFmt)
 }
 
 // scanRootDisplay renders the scan root the way the model addresses the
@@ -125,12 +131,12 @@ func scanRootDisplay(tctx tools.ToolContext) string {
 	return "@" + active.Label
 }
 
-func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.FullPass, timeout time.Duration, scope CallerScope) (string, error) {
+func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.FullPass, timeout time.Duration, scope CallerScope, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	latest, waitErr := v.waitForFullPass(waitCtx, pass.ID)
 	cancel()
 	if waitErr == nil {
-		return v.fullPassReceiptFromSnapshot(ctx, latest, ReceiptOptions{scope: scope})
+		return v.fullPassReceiptFromSnapshot(ctx, latest, ReceiptOptions{scope: scope}, rejectFmt)
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -139,7 +145,7 @@ func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.F
 		if latest.ID == "" {
 			latest = pass
 		}
-		return v.fullPassReceiptFromSnapshot(ctx, latest, ReceiptOptions{waitTimedOut: true, scope: scope})
+		return v.fullPassReceiptFromSnapshot(ctx, latest, ReceiptOptions{waitTimedOut: true, scope: scope}, rejectFmt)
 	}
 	return "", waitErr
 }

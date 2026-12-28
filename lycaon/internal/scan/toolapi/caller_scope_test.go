@@ -420,13 +420,14 @@ func TestFullPassReceiptOneSnapshotPrunedAndConcurrentPrune(t *testing.T) {
 	hook.onBeginRead = nil
 
 	// 2. Now that detail is pruned, unrestricted profile WITH a Readable path
-	// predicate still keeps its known totals (2), while restricted profile hides counts.
+	// predicate still keeps its known per-scan total (2) while omitting the
+	// un-derivable merged total (FindingsStored == 0); restricted profile hides counts.
 	unresRaw, err := views.SummarizeFullPass(ctx, "pass-prune-snap", "summary", nil, unrestrictedScope)
 	testutil.FailErr(t, "unrestricted pruned SummarizeFullPass", err)
 	var unresReceipt ScanPackToolResult
 	testutil.FailErr(t, "unmarshal unrestricted pruned", json.Unmarshal([]byte(unresRaw), &unresReceipt))
-	if unresReceipt.FindingsCount != 2 || unresReceipt.FindingsStored != 2 {
-		t.Fatalf("unrestricted pruned receipt lost known totals: count=%d stored=%d", unresReceipt.FindingsCount, unresReceipt.FindingsStored)
+	if unresReceipt.FindingsCount != 2 || len(unresReceipt.PerScan) != 1 || unresReceipt.PerScan[0].FindingsCount != 2 || unresReceipt.FindingsStored != 0 {
+		t.Fatalf("unrestricted pruned receipt mismatch: count=%d stored=%d per_scan=%+v", unresReceipt.FindingsCount, unresReceipt.FindingsStored, unresReceipt.PerScan)
 	}
 
 	resRaw, err := views.SummarizeFullPass(ctx, "pass-prune-snap", "summary", nil, restrictedScope)
@@ -449,5 +450,103 @@ func TestFullPassReceiptOneSnapshotPrunedAndConcurrentPrune(t *testing.T) {
 	if !omitted || len(scopedEmpty.RequiredRoots) != 0 || len(scopedEmpty.Members) != 0 {
 		t.Fatalf("empty ProjectID frozen root should be rejected for named project: omitted=%v roots=%d members=%d",
 			omitted, len(scopedEmpty.RequiredRoots), len(scopedEmpty.Members))
+	}
+}
+
+// TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass proves:
+//   - mixed retained + pruned scanners keep known per-scan totals and omit
+//     FindingsStored rather than stating a partial merged count;
+//   - two pruned scanners with overlapping advisories keep per-scan totals and
+//     never infer a merged total of 2;
+//   - a disappeared pass in fullPassReceiptFromSnapshot returns ScanPassNotFound
+//     without falling through to stale fallback data;
+//   - a snapshot with no paths entry for a scan does not fall through to Reads.
+func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testing.T) {
+	ctx := t.Context()
+	rawDB := testdbfixture.Open(t, "receipt-mixed-pruned.db")
+	sqlStore := scanbase.NewSQLStore(rawDB)
+	dirA := t.TempDir()
+	canonA, err := scanbase.CanonicalPath(dirA)
+	testutil.FailErr(t, "canonical dirA", err)
+	t0 := time.Date(2026, 4, 2, 23, 0, 0, 0, time.UTC)
+
+	sharedFinding := api.SecurityFinding{
+		RuleID: "r.adv", Level: api.FindingLevelHigh, Message: "shared advisory",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-adv"},
+		Tool:         api.ToolDescriptor{DriverID: "scanner"},
+		Locations:    []api.SecurityFindingLocation{{URI: "go.mod", StartLine: 5}},
+		Properties: &api.SecurityFindingProperties{
+			Lycaon: &api.LycaonFindingMetadata{
+				Advisory: &api.SecurityAdvisory{OSVID: "GHSA-overlap-1"},
+			},
+		},
+	}
+
+	unrestrictedScope := CallerScope{
+		Enforced: true, ProjectID: "proj-m",
+		Folders: []AuthorizedFolder{{
+			RootID: "root-m", Incarnation: "inc-1", CanonicalPath: canonA,
+			Inventory: scanfindings.InventoryScope{RootPath: canonA},
+		}},
+	}
+	views := ResultViews{Reads: sqlStore.Reads, FullPasses: sqlStore.FullPasses}
+
+	// 1. Mixed retained + pruned scanners: per-scan totals [1, 1], FindingsCount=2,
+	// FindingsStored=0 (cannot derive merged total when scanner B is pruned).
+	mixedPass := scanbase.FullPass{
+		ID: "pass-mixed", CanonicalPath: canonA,
+		RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-m", Incarnation: "inc-1", ProjectID: "proj-m", CanonicalPath: canonA, Scanners: []string{"osv", "trivy"}}},
+		Members: []scanbase.FullPassMember{
+			{
+				CanonicalPath: canonA, ScannerID: "osv", Phase: api.FullPassMemberStarted,
+				Scan: &api.CodeScan{
+					ID: "scan-osv", CanonicalPath: canonA, ScannerID: "osv", Status: api.CodeScanStatusComplete,
+					CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap-m",
+					FindingsCount: 1, FindingsStored: 1, Findings: []api.SecurityFinding{sharedFinding},
+				},
+			},
+			{
+				CanonicalPath: canonA, ScannerID: "trivy", Phase: api.FullPassMemberStarted,
+				Scan: &api.CodeScan{
+					ID: "scan-trivy", CanonicalPath: canonA, ScannerID: "trivy", Status: api.CodeScanStatusComplete,
+					CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap-m",
+					DetailPrunedAt: "2026-04-02T23:05:00Z", FindingsCount: 1, FindingsStored: 1,
+				},
+			},
+		},
+	}
+	// Pass an empty non-nil scanPaths map to also prove no fallback to Reads.LoadPaths.
+	mixedRaw, err := views.FullPassReceipt(ctx, mixedPass, ReceiptOptions{scope: unrestrictedScope, scanPaths: map[string][]string{}})
+	testutil.FailErr(t, "mixed retained+pruned FullPassReceipt", err)
+	var mixedReceipt ScanPackToolResult
+	testutil.FailErr(t, "unmarshal mixed receipt", json.Unmarshal([]byte(mixedRaw), &mixedReceipt))
+	if mixedReceipt.FindingsCount != 2 || mixedReceipt.FindingsStored != 0 || len(mixedReceipt.PerScan) != 2 ||
+		mixedReceipt.PerScan[0].FindingsCount != 1 || mixedReceipt.PerScan[1].FindingsCount != 1 {
+		t.Fatalf("mixed retained+pruned mismatch: count=%d stored=%d per_scan=%+v", mixedReceipt.FindingsCount, mixedReceipt.FindingsStored, mixedReceipt.PerScan)
+	}
+
+	// 2. Both scanners pruned with overlapping advisories: keep per-scan totals [1, 1]
+	// and FindingsCount=2, never infer FindingsStored=2.
+	bothPruned := mixedPass
+	bothPruned.Members = append([]scanbase.FullPassMember(nil), mixedPass.Members...)
+	prunedFirst := *bothPruned.Members[0].Scan
+	prunedFirst.DetailPrunedAt = "2026-04-02T23:05:00Z"
+	prunedFirst.Findings = nil
+	bothPruned.Members[0].Scan = &prunedFirst
+
+	bothRaw, err := views.FullPassReceipt(ctx, bothPruned, ReceiptOptions{scope: unrestrictedScope, scanPaths: map[string][]string{}})
+	testutil.FailErr(t, "both pruned overlapping FullPassReceipt", err)
+	var bothReceipt ScanPackToolResult
+	testutil.FailErr(t, "unmarshal both pruned", json.Unmarshal([]byte(bothRaw), &bothReceipt))
+	if bothReceipt.FindingsCount != 2 || bothReceipt.FindingsStored != 0 || len(bothReceipt.PerScan) != 2 ||
+		bothReceipt.PerScan[0].FindingsCount != 1 || bothReceipt.PerScan[1].FindingsCount != 1 {
+		t.Fatalf("both pruned overlapping mismatch: count=%d stored=%d per_scan=%+v", bothReceipt.FindingsCount, bothReceipt.FindingsStored, bothReceipt.PerScan)
+	}
+
+	// 3. Disappeared pass in fullPassReceiptFromSnapshot returns ScanPassNotFound
+	// directly without falling through to stale fallback pass data.
+	missingPass := scanbase.FullPass{ID: "pass-disappeared", CanonicalPath: canonA, RequestedAt: t0}
+	if _, err := views.fullPassReceiptFromSnapshot(ctx, missingPass, ReceiptOptions{scope: unrestrictedScope}, nil); err == nil {
+		t.Fatal("fullPassReceiptFromSnapshot succeeded for disappeared pass, want ScanPassNotFound")
 	}
 }

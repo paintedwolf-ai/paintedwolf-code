@@ -156,9 +156,7 @@ func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, rec
 	}
 	loadPaths := func(scanID string) ([]string, error) {
 		if pathsByScan != nil {
-			if p, ok := pathsByScan[scanID]; ok {
-				return p, nil
-			}
+			return pathsByScan[scanID], nil
 		}
 		if store == nil {
 			return nil, nil
