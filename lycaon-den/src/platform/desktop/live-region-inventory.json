@@ -13,7 +13,7 @@
   "components/checkpoint/ToolApprovalBody.tsx": 1,
   "components/CriticalStop.tsx": 1,
   "components/CriticalStopStage.tsx": 1,
-  "components/EngineStartupStage.tsx": 6,
+  "components/EngineStartupStage.tsx": 7,
   "components/git/GitCheckoutModal.tsx": 1,
   "components/GitCheckout.tsx": 6,
   "components/GitStrip.tsx": 1,
