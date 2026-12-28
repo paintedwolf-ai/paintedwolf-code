@@ -80,10 +80,17 @@ func TestCallerScopeNarrowScanAndCoverageHelpers(t *testing.T) {
 	}
 
 	// Restricted pruned scan leaves counts unknown and clears summary counts,
-	// without claiming work is outside scope.
-	pruned := rec
-	pruned.DetailPrunedAt = "2026-04-02T00:00:00Z"
-	pruned.Findings = nil
+	// without claiming work is outside scope when no paths are outside scope.
+	pruned := api.CodeScan{
+		ID:             "scan-pruned",
+		CanonicalPath:  "/repo/a",
+		Status:         api.CodeScanStatusComplete,
+		CoverageStatus: api.ScanCoverageComplete,
+		DetailPrunedAt: "2026-04-02T00:00:00Z",
+		FindingsCount:  2,
+		FindingsStored: 2,
+		Result:         json.RawMessage(`{"raw":true}`),
+	}
 	narrowedPruned, pCounts, pWithheld := scope.NarrowScan(pruned, folder)
 	if pWithheld || pCounts.Known || !pCounts.Unchecked || narrowedPruned.FindingsCount != 0 || narrowedPruned.CoverageStatus != "" || narrowedPruned.Result != nil {
 		t.Fatalf("restricted pruned scan mismatch: withheld=%v known=%v unchecked=%v rec=%+v", pWithheld, pCounts.Known, pCounts.Unchecked, narrowedPruned)
