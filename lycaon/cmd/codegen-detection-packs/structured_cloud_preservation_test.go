@@ -22,7 +22,12 @@ func syntheticProvider(id, sourcePack, outputPack, ruleSlug string) structuredCl
 		FixtureTool:    "cloud_api",
 		FixtureSubject: "synthetic-target",
 		ReadOperation:  "read_item",
-		Sources:        []string{"cloud"},
+		Sources: []structuredCloudSource{{
+			Name:      "Synthetic Cloud Docs",
+			URL:       "https://example.invalid/cloud",
+			Retrieved: "2026-12-28",
+			Licence:   "MIT",
+		}},
 		Rules: []structuredCloudRule{{
 			SourceRule: ruleSlug,
 			Variants: []structuredCloudVariant{{
@@ -73,12 +78,12 @@ func TestStructuredCloudPreflightPreservesInputsAndEarlierOutputOnConflict(t *te
 		detectionpack.Pack{
 			ID:     "reviewed-src",
 			Source: "reviewed",
-			Rules:  []detectionpack.Rule{{Slug: "delete-rule", ID: "rule-1", Title: "Delete", Severity: "high"}},
+			Rules:  []detectionpack.Rule{{Slug: "delete-rule", ID: "rule-1", Title: "Delete"}},
 		},
 		detectionpack.Pack{
 			ID:     "reviewed-src-2",
 			Source: "reviewed",
-			Rules:  []detectionpack.Rule{{Slug: "delete-rule-2", ID: "rule-2", Title: "Delete 2", Severity: "high"}},
+			Rules:  []detectionpack.Rule{{Slug: "delete-rule-2", ID: "rule-2", Title: "Delete 2"}},
 		},
 	)
 
