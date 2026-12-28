@@ -12,15 +12,60 @@ import (
 )
 
 func TestCandidateRejectsExecutableAndDigestOverrides(t *testing.T) {
-	for _, args := range [][]string{{"-executable", "/other/opengrep"}, {"-sha256", "other-digest"}} {
-		t.Run(args[0], func(t *testing.T) {
+	cases := []struct {
+		name string
+		opts options
+		args []string
+	}{
+		{
+			name: "verify explicit executable",
+			opts: options{mode: "verify", executable: "/other/opengrep"},
+			args: []string{"-mode", "verify", "-executable", "/other/opengrep"},
+		},
+		{
+			name: "verify explicit executable and digest",
+			opts: options{mode: "verify", executable: "/other/opengrep", digest: "other-digest"},
+			args: []string{"-mode", "verify", "-executable", "/other/opengrep", "-sha256", "other-digest"},
+		},
+		{
+			name: "resolve explicit executable",
+			opts: options{mode: "resolve", executable: "/other/opengrep"},
+			args: []string{"-mode", "resolve", "-executable", "/other/opengrep"},
+		},
+		{
+			name: "resolve explicit executable and digest",
+			opts: options{mode: "resolve", executable: "/other/opengrep", digest: "other-digest"},
+			args: []string{"-mode", "resolve", "-executable", "/other/opengrep", "-sha256", "other-digest"},
+		},
+		{
+			name: "stage root with artifact directory",
+			opts: options{mode: "stage", root: "/stage", directory: "/artifact"},
+			args: []string{"-mode", "stage", "-root", "/stage", "-artifact-directory", "/artifact"},
+		},
+		{
+			name: "identity with artifact directory",
+			opts: options{mode: "identity", directory: "/artifact"},
+			args: []string{"-mode", "identity", "-artifact-directory", "/artifact"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(bundled.EnvOpenGrepCandidate, "")
+			if err := tc.opts.validate(); err != nil {
+				t.Fatalf("control without candidate failed validate: %v", err)
+			}
+
+			t.Setenv(bundled.EnvOpenGrepCandidate, t.TempDir())
+			if err := tc.opts.validate(); err == nil || !strings.Contains(err.Error(), bundled.EnvOpenGrepCandidate) {
+				t.Fatalf("validate with candidate = %v, want rejection naming %s", err, bundled.EnvOpenGrepCandidate)
+			}
+
 			previousFlags, previousArgs := flag.CommandLine, os.Args
 			t.Cleanup(func() { flag.CommandLine, os.Args = previousFlags, previousArgs })
 			flag.CommandLine = flag.NewFlagSet("opengrep-artifact", flag.ContinueOnError)
-			os.Args = append([]string{"opengrep-artifact"}, args...)
-			t.Setenv(bundled.EnvOpenGrepCandidate, t.TempDir())
-			if _, err := run(); err == nil {
-				t.Fatal("candidate combined with an independent executable identity")
+			os.Args = append([]string{"opengrep-artifact"}, tc.args...)
+			if _, err := run(); err == nil || !strings.Contains(err.Error(), bundled.EnvOpenGrepCandidate) {
+				t.Fatalf("run() with candidate = %v, want rejection naming %s", err, bundled.EnvOpenGrepCandidate)
 			}
 		})
 	}

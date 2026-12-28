@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -77,6 +78,10 @@ func runScanEnginesList(moduleRoot, projectDir string) error {
 }
 
 func runScanEnginesCheck(moduleRoot, projectDir string, args []string) error {
+	return runScanEnginesCheckTo(moduleRoot, projectDir, args, os.Stdout)
+}
+
+func runScanEnginesCheckTo(moduleRoot, projectDir string, args []string, out io.Writer) error {
 	dryRun := false
 	for _, arg := range args {
 		if arg == "--dry-run" {
@@ -94,14 +99,14 @@ func runScanEnginesCheck(moduleRoot, projectDir string, args []string) error {
 			status = "fail"
 			ok = false
 		}
-		fmt.Printf("%s: %s\n", report.ID, status)
+		_, _ = fmt.Fprintf(out, "%s: %s\n", report.ID, status)
 		if len(report.Issues) > 0 {
 			for _, issue := range report.Issues {
-				fmt.Printf("  - %s: %s\n", issue.Code, issue.Detail)
+				_, _ = fmt.Fprintf(out, "  - %s: %s\n", issue.Code, issue.Detail)
 			}
 		}
 		if dryRun && len(report.ExpandedCommand) > 0 {
-			fmt.Printf("  argv: %q\n", report.ExpandedCommand)
+			_, _ = fmt.Fprintf(out, "  argv: %q\n", report.ExpandedCommand)
 		}
 	}
 	if !ok {
