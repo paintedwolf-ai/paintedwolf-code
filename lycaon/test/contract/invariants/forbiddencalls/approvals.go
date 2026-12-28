@@ -162,11 +162,8 @@ var isolation = []invariants.Invariant{{
 			}
 			minted := map[string]int{}
 			for _, tp := range prog.Packages {
-				if !strings.HasPrefix(tp.Dir, "internal/") && tp.Dir != "internal" {
-					continue
-				}
 				for _, f := range tp.Files {
-					if f.IsTest {
+					if f.IsTest || !strings.HasPrefix(f.Rel, "internal/") {
 						continue
 					}
 					inspectDeniedWrites(r, f, tp.Info, approvalResult, deniedField, deniedIdx, minted)
