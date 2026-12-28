@@ -122,24 +122,14 @@ func (m *Service) waitObservation(ctx context.Context, sessionID, leaseID string
 }
 
 func (m *Service) LoopWake(ctx context.Context, id string) (*promptresult.Result, error) {
-	return m.loopWake(ctx, id, false)
-}
-
-// WorkflowReleaseWake admits a loop wake triggered by an explicit workflow
-// release or phase transition even when the preceding turn was interrupted.
-func (m *Service) WorkflowReleaseWake(ctx context.Context, id string) (*promptresult.Result, error) {
-	return m.loopWake(ctx, id, true)
-}
-
-func (m *Service) loopWake(ctx context.Context, id string, workflowRelease bool) (*promptresult.Result, error) {
-	return m.hostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
+	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
 		TurnKind: turnkind.HostSignal,
 		Text:     surface.HostLoopWakeSentinel,
 		HostSignal: &promptinput.HostSignal{
 			Kind: api.MessageKindHostLoopWake,
 			ID:   string(anchor.LoopWake),
 		},
-	}, nil, workflowRelease)
+	}, nil)
 }
 
 // AmbientWakeEligible checks session lifecycle, human input, stop/spend gates, and worker exclusion.

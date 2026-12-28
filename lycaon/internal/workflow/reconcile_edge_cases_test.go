@@ -49,8 +49,11 @@ func TestFireTransitionStartsChildBeforePublishAndDespiteEnterHookError(t *testi
 	testutil.FailErr(t, "start parent", err)
 
 	var announcedRunning bool
-	f.mgr.Publication.OnPhaseAutoAdvanced = func(_ context.Context, _, _, _, _ string) {
-		announcedRunning = true
+	f.mgr.Children.EnsurePhaseWork = func(_ context.Context, r *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error) {
+		if req.NudgeCoordinator && r != nil && r.ID == parent.ID {
+			announcedRunning = true
+		}
+		return WakeOutcomeWoken, nil
 	}
 	hookErr := errors.New("phase enter hook failed")
 	f.mgr.Phases.PhaseEnterHook = func(_ context.Context, rc *workflowphases.RunContext, _ workflowdef.PhaseDef) error {
@@ -210,10 +213,11 @@ func TestFireTransitionSamePhaseAnnouncesAndRunsEnterHook(t *testing.T) {
 	f.mgr.Phases.PhaseReenterHook = func(_ context.Context, _ *workflowphases.RunContext, _ workflowdef.PhaseDef) {
 		reenterCalls++
 	}
-	f.mgr.Publication.OnPhaseAutoAdvanced = func(_ context.Context, _, _, prev, next string) {
-		if prev == "loop" && next == "loop" {
+	f.mgr.Children.EnsurePhaseWork = func(_ context.Context, r *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error) {
+		if req.NudgeCoordinator && r != nil && r.CurrentPhase == "loop" {
 			announced++
 		}
+		return WakeOutcomeWoken, nil
 	}
 
 	_, err = f.mgr.Phases.FireTransition(ctx, run.ID, "retry", workflowdef.TransitionActorCoordinator)
@@ -242,7 +246,7 @@ func TestReconcileForgetsWokenOnTerminalRun(t *testing.T) {
 	testutil.FailErr(t, "advance to complete", err)
 
 	f.mgr.Children.woken.mu.Lock()
-	_, wokenPresent := f.mgr.Children.woken.rev[run.ID]
+	_, wokenPresent := f.mgr.Children.woken.entry[run.ID]
 	f.mgr.Children.woken.mu.Unlock()
 	if wokenPresent {
 		t.Fatalf("woken still holds entry for completed run %q", run.ID)

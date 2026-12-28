@@ -17,17 +17,17 @@ import (
 )
 
 type Approvals struct {
-	Runs              runstate.RunsRepository
-	State             runstate.StateRepository
-	Records           runstate.BlueprintsRepository
-	Vars              *runstate.Variables
-	Resolver          *catalog.Resolver
-	Sessions          SessionReader
-	Getter            workflowblueprintfiles.Getter
-	Registry          *conditions.ConditionRegistry
-	Phases            *workflowphases.Service
-	Settlement        *Children
-	CancelSessionTurn func(sessionID string)
+	Runs                       runstate.RunsRepository
+	State                      runstate.StateRepository
+	Records                    runstate.BlueprintsRepository
+	Vars                       *runstate.Variables
+	Resolver                   *catalog.Resolver
+	Sessions                   SessionReader
+	Getter                     workflowblueprintfiles.Getter
+	Registry                   *conditions.ConditionRegistry
+	Phases                     *workflowphases.Service
+	Settlement                 *Children
+	CaptureTurnForContinuation func(sessionID string) func()
 }
 
 // ApprovePlan binds approval to the reviewed bytes and revision.
@@ -60,7 +60,7 @@ func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, p
 	if matched {
 		actionoutcome.MarkReplay(ctx)
 		if m.Settlement != nil && (!target.Status.IsTerminal() || workflowdef.RunHasParent(target)) {
-			reconciled, recErr := m.Settlement.ReconcileAfterApproval(runstate.FollowUpContext(ctx), target.ID)
+			reconciled, recErr := m.Settlement.ReconcileRun(runstate.FollowUpContext(ctx), target.ID)
 			if recErr != nil {
 				return target, recErr
 			}
@@ -160,19 +160,23 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir, 
 	if strings.TrimSpace(channel) == "" {
 		channel = runstate.ApprovalChannelChat
 	}
+	var cancelPreceding func()
+	if m.CaptureTurnForContinuation != nil {
+		cancelPreceding = m.CaptureTurnForContinuation(run.SessionID)
+	}
 	if err := m.Records.CommitBlueprintApproval(ctx, run, projectDir, vars, approvalDigest, channel); err != nil {
 		return nil, err
 	}
 	unlockVars()
 	varsUnlocked = true
 	followUpCtx := runstate.FollowUpContext(ctx)
-	if m.CancelSessionTurn != nil {
-		m.CancelSessionTurn(run.SessionID)
-	}
 	if m.Settlement != nil {
-		return m.Settlement.ReconcileAfterApproval(followUpCtx, runID)
+		return m.Settlement.ReconcileRunWithAdvanceHook(followUpCtx, runID, cancelPreceding)
 	}
-	return m.Phases.TryAutoAdvance(followUpCtx, runID)
+	advanced, _, err := m.Phases.TryAutoAdvanceWithOptions(followUpCtx, runID, workflowphases.AdvanceOptions{
+		OnCommittedAdvance: cancelPreceding,
+	})
+	return advanced, err
 }
 
 func (m *Approvals) InheritedMatches(

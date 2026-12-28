@@ -66,7 +66,6 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 
 	deps.Workflows.Manager.Phases.PhaseEnterHook = r.OnWorkflowPhaseEnter
 	deps.Workflows.Manager.Phases.PhaseReenterHook = r.OnWorkflowPhaseReenter
-	deps.Workflows.Manager.Publication.OnPhaseAutoAdvanced = r.OnWorkflowPhaseAutoAdvanced
 	deps.Workflows.Manager.Children.EnsurePhaseWork = r.EnsureWorkflowPhaseActive
 	deps.Workflows.Manager.Children.OnRunCompleted = r.OnWorkflowRunCompleted
 	if r.Queue != nil {
@@ -78,7 +77,7 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 			return err
 		})
 	}
-	deps.Workflows.Manager.Approvals.CancelSessionTurn = deps.Sessions.Manager.Runner.Execution.Cancel
+	deps.Workflows.Manager.Approvals.CaptureTurnForContinuation = deps.Sessions.Manager.Runner.Execution.CaptureForContinuation
 	deps.Workflows.Manager.Feedback.OnFeedbackPending = r.OnWorkflowFeedbackPending
 	deps.Workflows.Manager.Asks.OnToolAskOpened = r.OnWorkflowToolAskOpened
 	deps.Workflows.Manager.Feedback.OnFeedbackResolved = r.OnWorkflowFeedbackResolved

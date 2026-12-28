@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -74,6 +75,7 @@ type HostWakeActionableDeps struct {
 	GetSession            func(ctx context.Context, sessionID string) (*api.Session, error)
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	ActiveRun             func(ctx context.Context, sessionID string) (*api.WorkflowRun, error)
+	ActiveRunVars         func(ctx context.Context, runID string) (map[string]any, error)
 	// WorkflowObligationsOpen reports unmet phase gates on the active running
 	// workflow; open obligations keep every host wake actionable.
 	WorkflowObligationsOpen func(ctx context.Context, sessionID string) bool
@@ -110,7 +112,14 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 				if err != nil {
 					return api.WakeReasonLookupFailed
 				}
-				if !phaseTargetApplies(run, target) {
+				var vars map[string]any
+				if run != nil && deps.ActiveRunVars != nil {
+					vars, err = deps.ActiveRunVars(ctx, run.ID)
+					if err != nil {
+						return api.WakeReasonLookupFailed
+					}
+				}
+				if !phaseTargetApplies(run, vars, target) {
 					return api.WakeReasonNonActionable
 				}
 				return ""
@@ -156,12 +165,13 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 	}
 }
 
-func phaseTargetApplies(run *api.WorkflowRun, target *anchor.PhaseEntryPrompt) bool {
+func phaseTargetApplies(run *api.WorkflowRun, vars map[string]any, target *anchor.PhaseEntryPrompt) bool {
 	if run == nil || target == nil || run.Status != api.WorkflowRunStatusRunning {
 		return false
 	}
 	if target.RunID == "" || target.PhaseID == "" || target.Revision <= 0 {
 		return false
 	}
-	return run.ID == target.RunID && run.CurrentPhase == target.PhaseID && run.Revision == target.Revision
+	entryID := runstate.PhaseWakeFromVars(vars, run).EntryID
+	return run.ID == target.RunID && run.CurrentPhase == target.PhaseID && entryID == target.Revision
 }

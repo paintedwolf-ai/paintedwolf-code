@@ -1539,7 +1539,8 @@ CREATE TABLE IF NOT EXISTS turns (
     -- When the turn last did durable work: its start, a checkpoint, or its
     -- finish. Recovery and resume fence the head without moving it, so an
     -- abandoned turn clock stops where the work stopped.
-    progressed_at TEXT NOT NULL
+    progressed_at TEXT NOT NULL,
+    continuation_handoff INTEGER NOT NULL DEFAULT 0 CHECK (continuation_handoff IN (-1, 0, 1))
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_turns_session_created

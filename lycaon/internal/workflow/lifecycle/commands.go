@@ -326,13 +326,23 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 			return nil, err
 		}
 	}
+	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
+		EntryID:       run.Revision + 1,
+		Kind:          runstate.PhaseWakeResume,
+		Phase:         run.CurrentPhase,
+		PreviousPhase: run.CurrentPhase,
+	})
 	run.Status = api.WorkflowRunStatusRunning
 	run.PauseReason = ""
 	run.PausedAt = nil
 	run.UpdatedAt = time.Now().UTC()
 	sourceRevision := run.Revision
 	boundary := runstate.NewCommandBoundary(run, sourceRevision, "resumed", run.CurrentPhase, "")
-	if err := m.Journal.Commit(ctx, run, "resume", struct{}{}, nil, &boundary, "", runstate.WorkerMutation{}, nil); err != nil {
+	if err := m.Journal.Commit(ctx, run, "resume", struct{}{}, vars, &boundary, "", runstate.WorkerMutation{}, nil); err != nil {
 		return nil, err
 	}
 	hostCtx := runstate.FollowUpContext(ctx)
