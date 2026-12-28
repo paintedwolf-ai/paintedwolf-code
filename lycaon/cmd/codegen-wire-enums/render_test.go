@@ -240,10 +240,6 @@ func TestRenderTSStateMachineProjectsForApplyingClients(t *testing.T) {
 	}
 	out := string(renderTSStateMachine(e))
 
-	if !strings.Contains(out, "Object.values(SESSION_STATUS_TRANSITIONS).flat()") {
-		t.Fatalf("enterable set is not derived from the transition table:\n%s", out)
-	}
-
 	// Clients may skip intermediate states already validated by the store.
 	for _, absent := range []string{"isInitialSessionStatus", "canTransitionSessionStatus"} {
 		if strings.Contains(out, absent) {
@@ -255,6 +251,18 @@ func TestRenderTSStateMachineProjectsForApplyingClients(t *testing.T) {
 	}
 	if strings.Count(out, "export ") != 1 {
 		t.Fatalf("client projection should export exactly one symbol:\n%s", out)
+	}
+
+	// Verify the emitted transition table reflects the declared edges rather than hardcoded names.
+	for _, wantEdge := range []string{
+		`preparing: ["idle", "error"]`,
+		`idle: ["busy", "error"]`,
+		`busy: ["idle", "error"]`,
+		`error: ["idle", "busy"]`,
+	} {
+		if !strings.Contains(out, wantEdge) {
+			t.Fatalf("client projection missing transition edge %s:\n%s", wantEdge, out)
+		}
 	}
 }
 

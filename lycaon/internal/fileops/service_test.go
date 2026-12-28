@@ -375,3 +375,54 @@ func TestStoredRequestWithUndeclaredStateIsRefused(t *testing.T) {
 		t.Fatal("a stored request in an undeclared state must be refused")
 	}
 }
+
+func TestRecoverySelectsSameStatesInMemoryAndSQLite(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	collect := func(t *testing.T, st *Store, personID string) []api.SourceOperationState {
+		t.Helper()
+		for i, state := range api.AllSourceOperationStateValues() {
+			req := requestFixture()
+			req.ID = fmt.Sprintf("op-%02d-%s", i, state)
+			req.PersonID = personID
+			req.State = state
+			req.Phase = api.SourceOperationPhaseApplying
+			req.CreatedAt, req.UpdatedAt = now, now
+			if state.IsTerminal() {
+				done := now
+				req.CompletedAt = &done
+			}
+			_, created, err := st.InsertOrGet(t.Context(), req)
+			testutil.FailErr(t, "insert "+string(state), err)
+			if !created {
+				t.Fatalf("expected new row for %s", state)
+			}
+		}
+		var seen []api.SourceOperationState
+		testutil.FailErr(t, "recover", st.Recover(t.Context(), func(_ context.Context, r Request) (Outcome, api.SourceOperationState, error) {
+			seen = append(seen, r.State)
+			return Outcome{}, r.State, nil
+		}))
+		slices.Sort(seen)
+		return seen
+	}
+
+	memSeen := collect(t, NewStore(nil), "person")
+
+	database := testdbfixture.Open(t, "recovery-parity.db")
+	testdbseed.InsertProject(t, database, "project")
+	var ownerID string
+	testutil.FailErr(t, "read host owner", database.QueryRowContext(t.Context(), `SELECT id FROM people WHERE role='owner'`).Scan(&ownerID))
+	sqlSeen := collect(t, NewStore(database), ownerID)
+
+	want := api.SourceOperationStateRecoverableValues()
+	slices.Sort(want)
+	if !slices.Equal(memSeen, want) {
+		t.Fatalf("memory recovery states = %v, want %v", memSeen, want)
+	}
+	if !slices.Equal(sqlSeen, want) {
+		t.Fatalf("sqlite recovery states = %v, want %v", sqlSeen, want)
+	}
+	if !slices.Equal(memSeen, sqlSeen) {
+		t.Fatalf("memory vs sqlite recovery mismatch: mem=%v sql=%v", memSeen, sqlSeen)
+	}
+}

@@ -93,6 +93,27 @@ func groupedVocabulariesMatchGenerated(r *invariants.Run) {
 
 	verifyGroupedVocabsGo(r, declared)
 	verifyGroupedVocabsDen(r, declared)
+	verifySourceStateVocabAgreement(r, declared)
+}
+
+// verifySourceStateVocabAgreement enforces that DB-side SourceFileRequestState
+// (SQLite schema/retention/recovery) and API-side SourceOperationState
+// (in-memory recovery and wire predicates) agree on all state IDs and their
+// shared terminal and recoverable memberships, while keeping DB-only retention
+// (purgeable/active) and API-only (stopped) groups independent.
+func verifySourceStateVocabAgreement(r *invariants.Run, declared map[string]groupedVocabDecl) {
+	dbDecl, okDB := declared["SourceFileRequestState"]
+	apiDecl, okAPI := declared["SourceOperationState"]
+	if !okDB || !okAPI {
+		r.Fatalf("source state vocabularies missing: SourceFileRequestState=%v SourceOperationState=%v", okDB, okAPI)
+	}
+	r.Agree(dbDecl.members("SourceFileRequestState", ""), apiDecl.members("SourceOperationState", ""))
+	for _, group := range []string{"terminal", "recoverable"} {
+		r.Agree(
+			dbDecl.members("SourceFileRequestState."+group, group),
+			apiDecl.members("SourceOperationState."+group, group),
+		)
+	}
 }
 
 func loadGroupedVocabDecls(r *invariants.Run) map[string]groupedVocabDecl {
