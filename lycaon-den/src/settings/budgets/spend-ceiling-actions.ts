@@ -11,6 +11,7 @@ export type SpendCeilingUpdate = {
 };
 
 export type CommittedGlobalSpendCeiling = {
+  scope?: "global" | "project";
   projectId: string;
   limits?: SettingsLimitsResponse;
   previousGlobalNanoUsd?: number;
@@ -119,10 +120,26 @@ export async function raiseEffectiveSpendCeiling(
 ): Promise<SpendCeilingUpdate> {
   const committed = options?.committedGlobal;
   if (committed && committed.projectId === projectId) {
+    const spentNano = Math.round(spentUsd * NANO_PER_USD);
+    if (committed.scope === "project") {
+      const currentProject = await client.getLimitsSettings(projectId);
+      const currentProjectNano = currentProject.session_spend_ceiling_nano_usd ?? 0;
+      const currentProjectEnabled = currentProject.spend_ceiling_enabled === true;
+      if (!currentProjectEnabled || currentProjectNano < committed.targetNanoUsd) {
+        throw new SpendCeilingReconcileError(
+          "Project spend ceiling changed before reconciliation completed.",
+        );
+      }
+      if (committed.targetNanoUsd <= spentNano) {
+        throw new SpendCeilingReconcileError(
+          "Session spend reached the committed ceiling before reconciliation completed.",
+        );
+      }
+      return { scope: "project", limits: currentProject };
+    }
     const currentGlobal = await client.getLimitsSettings();
     const currentGlobalNano = currentGlobal.session_spend_ceiling_nano_usd ?? 0;
     const currentGlobalEnabled = currentGlobal.spend_ceiling_enabled === true;
-    const spentNano = Math.round(spentUsd * NANO_PER_USD);
     if (!currentGlobalEnabled || currentGlobalNano < committed.targetNanoUsd) {
       throw new SpendCeilingReconcileError(
         "Global spend ceiling changed before reconciliation completed.",
@@ -151,16 +168,33 @@ export async function raiseEffectiveSpendCeiling(
     const raised = raisedSpendCeilingUsd(projectCeiling, spentUsd);
     const next = globalArmed ? Math.min(raised, globalCeiling) : raised;
     if (next > spentUsd) {
-      return {
+      const targetNanoUsd = Math.round(next * NANO_PER_USD);
+      const pendingProject: CommittedGlobalSpendCeiling = {
         scope: "project",
-        limits: await client.updateLimitsSettings(
+        projectId,
+        previousGlobalNanoUsd: global.session_spend_ceiling_nano_usd ?? 0,
+        previousProjectNanoUsd: project.session_spend_ceiling_nano_usd ?? 0,
+        previousProjectEnabled: true,
+        targetNanoUsd,
+      };
+      options?.onGlobalAttempt?.(pendingProject);
+      let limits: SettingsLimitsResponse;
+      try {
+        limits = await client.updateLimitsSettings(
           {
             spend_ceiling_enabled: true,
-            session_spend_ceiling_nano_usd: Math.round(next * NANO_PER_USD),
+            session_spend_ceiling_nano_usd: targetNanoUsd,
           },
           projectId,
-        ),
-      };
+        );
+      } catch (error) {
+        if (isDefiniteWriteRefusal(error)) {
+          options?.onGlobalRejected?.(pendingProject);
+        }
+        throw error;
+      }
+      options?.onGlobalCommitted?.({ ...pendingProject, limits });
+      return { scope: "project", limits };
     }
   }
 

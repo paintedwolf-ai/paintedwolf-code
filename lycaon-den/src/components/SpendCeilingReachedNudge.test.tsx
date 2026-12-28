@@ -935,4 +935,81 @@ describe("SpendCeilingReachedNudge", () => {
       { usd: 10, committed: true },
     ]);
   });
+
+  it.each([
+    { label: "global $20 prevents project compounding to $20", globalUsd: 20 },
+    { label: "global $10 prevents spillover to global write", globalUsd: 10 },
+  ])("reconciles lost project-only acknowledgement across remount ($label)", async ({ globalUsd }) => {
+    const notices = createNoticeStore();
+    notices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused." },
+      sessionScope("proj-1", "sess-1"),
+    );
+
+    let global: SettingsLimitsResponse = { ...limitsDoc(), session_spend_ceiling_nano_usd: globalUsd * NANO_PER_USD };
+    let projectOverlay: SettingsLimitsResponse = { ...limitsDoc(), scope: "project", session_spend_ceiling_nano_usd: 5 * NANO_PER_USD };
+    let dropFirstProjectResponse = true;
+    const writes: Array<{ scope: "global" | "project"; projectId?: string; usd: number }> = [];
+    const client = {
+      getCostSummary: vi.fn(async () => ({ estimated_nano_usd: 5 * NANO_PER_USD })),
+      getLimitsSettings: vi.fn(async (pid?: string) => (pid ? { ...projectOverlay } : { ...global })),
+      updateLimitsSettings: vi.fn(async (
+        body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">,
+        pid?: string,
+      ) => {
+        const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+        writes.push({ scope: pid ? "project" : "global", projectId: pid, usd });
+        if (pid) {
+          projectOverlay = { ...projectOverlay, ...body, scope: "project" };
+          if (dropFirstProjectResponse) {
+            dropFirstProjectResponse = false;
+            throw new Error("socket closed after project commit");
+          }
+          return { ...projectOverlay };
+        }
+        global = { ...global, ...body };
+        return { ...global };
+      }),
+    };
+    const onResume = vi.fn().mockResolvedValue(true);
+    const onLimitsUpdated = vi.fn();
+
+    const mount1 = render(() => (
+      <SpendCeilingReachedNudge
+        client={client as never}
+        notices={notices}
+        sessionId="sess-1"
+        projectId="proj-1"
+        onResume={onResume}
+        onLimitsUpdated={onLimitsUpdated}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await screen.findByRole("alert");
+    expect(writes).toEqual([{ scope: "project", projectId: "proj-1", usd: 10 }]);
+    expect(onResume).not.toHaveBeenCalled();
+
+    // Actual remount after lost project ack: retry reconciles without a 2nd write or global spillover.
+    mount1.unmount();
+    render(() => (
+      <SpendCeilingReachedNudge
+        client={client as never}
+        notices={notices}
+        sessionId="sess-1"
+        projectId="proj-1"
+        onResume={onResume}
+        onLimitsUpdated={onLimitsUpdated}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(onResume).toHaveBeenCalledOnce());
+    expect(writes).toEqual([{ scope: "project", projectId: "proj-1", usd: 10 }]);
+    expect(global.session_spend_ceiling_nano_usd).toBe(globalUsd * NANO_PER_USD);
+    expect(projectOverlay.session_spend_ceiling_nano_usd).toBe(10 * NANO_PER_USD);
+    expect(onLimitsUpdated).toHaveBeenCalledWith(expect.objectContaining({ scope: "project" }));
+  });
 });

@@ -405,4 +405,80 @@ describe("raiseEffectiveSpendCeiling", () => {
     expect(definiteRejects).toBe(1);
     expect(refusalGlobal.session_spend_ceiling_nano_usd).toBe(5 * NANO_PER_USD);
   });
+
+  it("tracks pending intent for project-only writes across lost ack, tighter limit, and 422 refusal", async () => {
+    const global = limits(20);
+    let projectOverlay: SettingsLimitsResponse = { ...limits(5), scope: "project" };
+    const writes: Array<{ scope: "global" | "project"; projectId?: string; usd: number }> = [];
+    let pending: CommittedGlobalSpendCeiling | undefined;
+    let rejects = 0;
+
+    const client = {
+      getLimitsSettings: vi.fn(async (pid?: string) => (pid ? { ...projectOverlay } : { ...global })),
+      updateLimitsSettings: vi.fn(async (
+        body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">,
+        pid?: string,
+      ) => {
+        const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+        writes.push({ scope: pid ? "project" : "global", projectId: pid, usd });
+        if (pid) {
+          projectOverlay = { ...projectOverlay, ...body, scope: "project" };
+          throw new Error("socket closed after project commit");
+        }
+        return { ...global };
+      }),
+    };
+
+    await expect(
+      raiseEffectiveSpendCeiling(client as never, "project-1", 5, {
+        onGlobalAttempt: (p) => {
+          pending = p;
+        },
+        onGlobalRejected: () => {
+          rejects++;
+        },
+      }),
+    ).rejects.toThrow("socket closed");
+    expect(pending?.scope).toBe("project");
+    expect(pending?.targetNanoUsd).toBe(10 * NANO_PER_USD);
+    expect(rejects).toBe(0);
+
+    // Retry reconciles at $10 without compounding to $20 or touching global.
+    const reconciled = await raiseEffectiveSpendCeiling(client as never, "project-1", 5, {
+      committedGlobal: pending,
+    });
+    expect(reconciled.scope).toBe("project");
+    expect(reconciled.limits.session_spend_ceiling_nano_usd).toBe(10 * NANO_PER_USD);
+    expect(writes).toEqual([{ scope: "project", projectId: "project-1", usd: 10 }]);
+
+    // Tighter user limit ($3) or disabled project fails closed without overwriting.
+    projectOverlay = { ...limits(3), scope: "project" };
+    await expect(
+      raiseEffectiveSpendCeiling(client as never, "project-1", 5, { committedGlobal: pending }),
+    ).rejects.toBeInstanceOf(SpendCeilingReconcileError);
+    expect(projectOverlay.session_spend_ceiling_nano_usd).toBe(3 * NANO_PER_USD);
+    expect(writes).toEqual([{ scope: "project", projectId: "project-1", usd: 10 }]);
+
+    // Definite 422 refusal on project write clears pending intent via onGlobalRejected.
+    let refusedOnce = false;
+    let projectRejects = 0;
+    const refusalClient = {
+      getLimitsSettings: vi.fn(async (pid?: string) => (pid ? { ...limits(5), scope: "project" as const } : { ...global })),
+      updateLimitsSettings: vi.fn(async () => {
+        if (!refusedOnce) {
+          refusedOnce = true;
+          throw new LycaonApiError("validation rejected", 422, "invalid_request");
+        }
+        return { ...limits(10), scope: "project" as const };
+      }),
+    };
+    await expect(
+      raiseEffectiveSpendCeiling(refusalClient as never, "project-1", 5, {
+        onGlobalRejected: () => {
+          projectRejects++;
+        },
+      }),
+    ).rejects.toBeInstanceOf(LycaonApiError);
+    expect(projectRejects).toBe(1);
+  });
 });
