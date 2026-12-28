@@ -64,7 +64,11 @@ export function DiffsPage(props: Props) {
   const scope = getOwner();
   const pageBand = createLayoutBandRef(LAYOUT_BAND_SCALES.diffsPage);
   const [host, setHost] = createSignal<HTMLDivElement>();
-  const [error, setError] = createSignal<string>();
+  const [sectionErrors, setSectionErrors] = createSignal(new Map<string, string>());
+  const error = createMemo(() => {
+    const values = [...sectionErrors().values()];
+    return values.at(-1);
+  });
   const [collapsed, setCollapsed] = createSignal(new Set<string>());
   const [allOpen, setAllOpen] = createSignal(true);
   const [revisions, setRevisions] = createSignal(new Map<string, number>());
@@ -91,7 +95,7 @@ export function DiffsPage(props: Props) {
   const copy = createMemo(() => diffsPageCopy(props.address, lens()));
   const turnQuery = createSurfaceQuery({
     name: "turn-diffs",
-    revalidateOnActivation: false,
+    revalidateOnActivation: true,
     source: () => {
       const client = props.client;
       const projectId = props.projectId.trim();
@@ -199,11 +203,13 @@ export function DiffsPage(props: Props) {
   const revisionOf = (key: string): number | null => revisions().get(key) ?? null;
 
   function toggle(key: string): void {
+    let reopening = false;
     setCollapsed((held) => {
       const next = new Set(held);
-      if (next.has(key)) next.delete(key); else next.add(key);
+      if (next.has(key)) { next.delete(key); reopening = true; } else next.add(key);
       return next;
     });
+    if (reopening) reader.reload(key);
   }
 
   function foldEvery(open: boolean): void {
@@ -240,12 +246,30 @@ export function DiffsPage(props: Props) {
         return next;
       });
     },
-    onError: (cause) => setError(cause instanceof Error ? cause.message : String(cause)),
+    onLoaded: (key) => {
+      setSectionErrors((held) => {
+        if (!held.has(key)) return held;
+        const next = new Map(held);
+        next.delete(key);
+        return next;
+      });
+    },
+    onError: (cause, key) => {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      const bucket = key ?? "\u0000page";
+      setSectionErrors((held) => {
+        const next = new Map(held);
+        next.delete(bucket);
+        next.set(bucket, message);
+        return next;
+      });
+    },
     pageHeading: () => (
       <DiffsPageHeading
         title={copy().title}
         note={copy().note}
         reading={loading()}
+        unavailable={unread()}
         fileCount={files().length}
         total={total()}
         writes={props.address.kind === "git" ? null : writeCount(files().reduce((sum, row) => sum + diffsFileWriteCount(row), 0))}
@@ -317,6 +341,7 @@ export function DiffsPage(props: Props) {
   });
   createEffect(comparisonIdentity, () => {
     untrack(() => {
+      setSectionErrors(new Map());
       setRevisions(new Map());
       setReloading(new Set<string>());
       foldEvery(true);
