@@ -387,10 +387,10 @@ describe("application exit and update preservation", () => {
   });
 
   it("disposes stale in-flight registrations after teardown and reinstall without duplicating active handlers", async () => {
-    let resolveStaleClose!: (unlisten: () => void) => void;
+    let resolveStaleClose!: (unlisten: typeof disposeClose) => void;
     const staleDispose = vi.fn();
     onCloseRequested.mockImplementationOnce(
-      () => new Promise<() => void>((resolve) => { resolveStaleClose = resolve; }),
+      () => new Promise<typeof disposeClose>((resolve) => { resolveStaleClose = resolve; }),
     );
     const stopFirst = watch(vi.fn());
     await vi.waitFor(() => expect(onCloseRequested).toHaveBeenCalledOnce());
