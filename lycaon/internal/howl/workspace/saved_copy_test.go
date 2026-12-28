@@ -228,16 +228,19 @@ func TestWaitForACopyHoldsNoOtherDatabase(t *testing.T) {
 	})
 }
 
-// Only damage lets a copy keep more than the ledger records. A ledger that
-// cannot be read for another reason ends the copy.
+// Only damage or an unrecognized layout lets a copy keep more than the ledger
+// records. A ledger that cannot be read because of an actual read or lock
+// failure ends the copy.
 func TestCopyReturnsAnUnreadableLedger(t *testing.T) {
 	source := t.TempDir()
 	chat := filepath.Join(source, "chat")
 	saveChat(t, chat, "a")
 	ledger, err := openLedger(t.Context(), chat, "rw")
 	testutil.FailErr(t, "ledger", err)
-	_, err = ledger.ExecContext(t.Context(), "ALTER TABLE activations RENAME COLUMN database_key TO other")
-	testutil.FailErr(t, "change the ledger", errors.Join(err, ledger.Close()))
+	defer func() { _ = ledger.Close() }()
+	_, err = ledger.ExecContext(t.Context(), "BEGIN EXCLUSIVE")
+	testutil.FailErr(t, "hold exclusive lock on ledger", err)
+	defer func() { _, _ = ledger.ExecContext(t.Context(), "ROLLBACK") }()
 	if files, err := copySaved(t.Context(), source, t.TempDir()); err == nil {
 		t.Fatalf("copied %v from a ledger that cannot be read", files)
 	}

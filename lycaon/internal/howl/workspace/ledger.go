@@ -25,23 +25,22 @@ func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `
- CREATE TABLE IF NOT EXISTS activations (database_key TEXT PRIMARY KEY,ready INTEGER NOT NULL CHECK(ready IN (0,1)));
- CREATE TABLE IF NOT EXISTS namespaces (scope TEXT PRIMARY KEY,name TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS generations (
-   scope TEXT PRIMARY KEY, epoch INTEGER NOT NULL
- );
- CREATE TABLE IF NOT EXISTS reservations (
-   scope TEXT NOT NULL, name TEXT COLLATE NOCASE NOT NULL, holder TEXT NOT NULL,
-   PRIMARY KEY(scope,name)
- );
- CREATE TABLE IF NOT EXISTS incarnations (
-   scope TEXT NOT NULL, holder TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0,
-   PRIMARY KEY(scope,holder)
- );`); err != nil {
+	var existing int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema WHERE name NOT LIKE 'sqlite_%'").Scan(&existing); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
+	if existing == 0 {
+		for _, table := range ledgerLayout {
+			if _, err := tx.ExecContext(ctx, table.createSQL()); err != nil {
+				return nil, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		return &Ledger{db: db}, nil
+	}
+	if err := recognizeLedgerLayout(ctx, tx, "main"); err != nil {
 		return nil, err
 	}
 	return &Ledger{db: db}, nil
@@ -246,6 +245,9 @@ var validNamespace = regexp.MustCompile("^(?:" + enginepaths.DatabaseVariablePat
 
 // ReadNamespace restores only a verified session reservation before mutation admission.
 func ReadNamespace(ctx context.Context, db *sql.DB, project, session string) (string, error) {
+	if err := recognizeLedgerLayout(ctx, db, "main"); err != nil {
+		return "", err
+	}
 	var name string
 	if err := db.QueryRowContext(ctx, "SELECT name FROM namespaces WHERE scope=?", opaque(project, session)).Scan(&name); err != nil {
 		return "", err

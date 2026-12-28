@@ -68,7 +68,7 @@ func (d *Directory) validateImages(keys []string) error {
 	return nil
 }
 
-// errReplaced reports an image swapped on disk under its owner. The caller's
+// errReplaced reports an image swapped on disk under its holder. The caller's
 // authority did not change.
 var errReplaced = unreadable("database file was replaced")
 
