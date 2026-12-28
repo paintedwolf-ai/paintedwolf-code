@@ -3,130 +3,68 @@ package workspace
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"slices"
 	"strings"
+	"sync"
 )
 
-// errUnknownLedgerLayout reports a valid SQLite ledger whose tables or columns
-// do not match this build's layout definition.
+// errUnknownLedgerLayout reports a valid SQLite ledger whose catalog does not
+// match the exact closed layout produced by this build's creation DDL.
 var errUnknownLedgerLayout = corrupt("unrecognized ledger layout, recovery required")
-
-type ledgerColumn struct {
-	name       string
-	sqlType    string
-	collate    string
-	notNull    bool
-	defaultVal string
-	check      string
-	pk         int
-}
 
 type ledgerTable struct {
 	name     string
-	columns  []ledgerColumn
+	ddl      string
+	columns  []string
 	transfer bool
 }
 
 // ledgerLayout is the single definition of the saved ledger schema, used for
-// creation, structural recognition on the live SQLite connection, and explicit
-// column transfers between memory and disk.
+// creation, exact catalog recognition on the live SQLite connection, and
+// explicit column transfers between memory and disk.
 var ledgerLayout = []ledgerTable{
 	{
 		name: "activations",
-		columns: []ledgerColumn{
-			{name: "database_key", sqlType: "TEXT", pk: 1},
-			{name: "ready", sqlType: "INTEGER", notNull: true, check: "ready IN (0,1)"},
-		},
+		ddl:  "CREATE TABLE activations (database_key TEXT PRIMARY KEY, ready INTEGER NOT NULL CHECK(ready IN (0,1)))",
 	},
 	{
-		name: "namespaces",
-		columns: []ledgerColumn{
-			{name: "scope", sqlType: "TEXT", pk: 1},
-			{name: "name", sqlType: "TEXT", notNull: true},
-		},
+		name:     "namespaces",
+		ddl:      "CREATE TABLE namespaces (scope TEXT PRIMARY KEY, name TEXT NOT NULL)",
+		columns:  []string{"scope", "name"},
 		transfer: true,
 	},
 	{
-		name: "generations",
-		columns: []ledgerColumn{
-			{name: "scope", sqlType: "TEXT", pk: 1},
-			{name: "epoch", sqlType: "INTEGER", notNull: true},
-		},
+		name:     "generations",
+		ddl:      "CREATE TABLE generations (scope TEXT PRIMARY KEY, epoch INTEGER NOT NULL)",
+		columns:  []string{"scope", "epoch"},
 		transfer: true,
 	},
 	{
-		name: "reservations",
-		columns: []ledgerColumn{
-			{name: "scope", sqlType: "TEXT", notNull: true, pk: 1},
-			{name: "name", sqlType: "TEXT", collate: "NOCASE", notNull: true, pk: 2},
-			{name: "holder", sqlType: "TEXT", notNull: true},
-		},
+		name:     "reservations",
+		ddl:      "CREATE TABLE reservations (scope TEXT NOT NULL, name TEXT COLLATE NOCASE NOT NULL, holder TEXT NOT NULL, PRIMARY KEY(scope, name))",
+		columns:  []string{"scope", "name", "holder"},
 		transfer: true,
 	},
 	{
-		name: "incarnations",
-		columns: []ledgerColumn{
-			{name: "scope", sqlType: "TEXT", notNull: true, pk: 1},
-			{name: "holder", sqlType: "TEXT", notNull: true, pk: 2},
-			{name: "retired", sqlType: "INTEGER", notNull: true, defaultVal: "0"},
-		},
+		name:     "incarnations",
+		ddl:      "CREATE TABLE incarnations (scope TEXT NOT NULL, holder TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(scope, holder))",
+		columns:  []string{"scope", "holder", "retired"},
 		transfer: true,
 	},
-}
-
-func (t ledgerTable) createSQL() string {
-	defs := make([]string, 0, len(t.columns)+1)
-	var pkCols []string
-	for _, col := range t.columns {
-		var b strings.Builder
-		b.WriteString(col.name)
-		b.WriteByte(' ')
-		b.WriteString(col.sqlType)
-		if col.collate != "" {
-			b.WriteString(" COLLATE ")
-			b.WriteString(col.collate)
-		}
-		if col.notNull {
-			b.WriteString(" NOT NULL")
-		}
-		if col.defaultVal != "" {
-			b.WriteString(" DEFAULT ")
-			b.WriteString(col.defaultVal)
-		}
-		if col.check != "" {
-			b.WriteString(" CHECK(")
-			b.WriteString(col.check)
-			b.WriteByte(')')
-		}
-		defs = append(defs, b.String())
-		if col.pk > 0 {
-			for len(pkCols) < col.pk {
-				pkCols = append(pkCols, "")
-			}
-			pkCols[col.pk-1] = col.name
-		}
-	}
-	if len(pkCols) > 0 {
-		defs = append(defs, "PRIMARY KEY("+strings.Join(pkCols, ", ")+")")
-	}
-	return "CREATE TABLE " + t.name + " (" + strings.Join(defs, ", ") + ")"
 }
 
 func (t ledgerTable) transferSQL(from, to string) (string, error) {
 	if !validLedgerSchema(from) || !validLedgerSchema(to) {
 		return "", unreadable("invalid ledger schema")
 	}
-	cols := make([]string, len(t.columns))
 	incoming := make([]string, len(t.columns))
 	join := make([]string, len(t.columns))
 	for i, col := range t.columns {
-		cols[i] = col.name
-		incoming[i] = "incoming." + col.name
-		join[i] = "incoming." + col.name + " = current." + col.name
+		incoming[i] = "incoming." + col
+		join[i] = "incoming." + col + " = current." + col
 	}
 	// #nosec G202 -- Schema names are validated against the closed allowlist and table/column names come from ledgerLayout.
-	return "INSERT OR REPLACE INTO " + to + "." + t.name + " (" + strings.Join(cols, ", ") + ")" +
+	return "INSERT OR REPLACE INTO " + to + "." + t.name + " (" + strings.Join(t.columns, ", ") + ")" +
 		" SELECT " + strings.Join(incoming, ", ") +
 		" FROM " + from + "." + t.name + " AS incoming" +
 		" LEFT JOIN " + to + "." + t.name + " AS current" +
@@ -139,108 +77,83 @@ type sqlQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+type ledgerCatalogEntry struct {
+	kind    string
+	name    string
+	tblName string
+	sql     string
+}
+
+var (
+	expectedCatalogOnce sync.Once
+	expectedCatalog     []ledgerCatalogEntry
+	expectedCatalogErr  error
+)
+
+func expectedLedgerCatalog() ([]ledgerCatalogEntry, error) {
+	expectedCatalogOnce.Do(func() {
+		db, err := memoryDB()
+		if err != nil {
+			expectedCatalogErr = err
+			return
+		}
+		defer func() { _ = db.Close() }()
+		for _, table := range ledgerLayout {
+			if _, err := db.ExecContext(context.Background(), table.ddl); err != nil {
+				expectedCatalogErr = err
+				return
+			}
+		}
+		expectedCatalog, expectedCatalogErr = readLedgerCatalog(context.Background(), db, "main")
+	})
+	if expectedCatalogErr != nil {
+		return nil, expectedCatalogErr
+	}
+	return expectedCatalog, nil
+}
+
 func validLedgerSchema(schema string) bool {
 	return schema == "main" || schema == "durable"
 }
 
-func listLedgerTables(ctx context.Context, q sqlQuerier, schema string) ([]string, bool, error) {
-	// #nosec G202 -- schema is validated against the closed main/durable allowlist by recognizeLedgerLayout.
-	rows, err := q.QueryContext(ctx, "SELECT type, name FROM "+schema+".sqlite_schema WHERE name NOT LIKE 'sqlite_%'")
+func readLedgerCatalog(ctx context.Context, q sqlQuerier, schema string) ([]ledgerCatalogEntry, error) {
+	// #nosec G202 -- schema is validated against the closed main/durable allowlist by callers.
+	rows, err := q.QueryContext(ctx, "SELECT type, name, tbl_name, COALESCE(sql, '') FROM "+schema+".sqlite_schema ORDER BY type, name, tbl_name, COALESCE(sql, '')")
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var found []string
-	foreign := false
+	var entries []ledgerCatalogEntry
 	for rows.Next() {
-		var kind, name string
-		if err := rows.Scan(&kind, &name); err != nil {
-			return nil, false, err
+		var entry ledgerCatalogEntry
+		if err := rows.Scan(&entry.kind, &entry.name, &entry.tblName, &entry.sql); err != nil {
+			return nil, err
 		}
-		if kind != "table" {
-			foreign = true
-			continue
-		}
-		found = append(found, name)
+		entries = append(entries, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	return found, foreign, rows.Close()
+	return entries, rows.Close()
 }
 
 // recognizeLedgerLayout verifies that schema on the active SQLite connection
-// has the exact tables and columns declared by ledgerLayout. Actual read and
-// I/O errors are returned unchanged; structural mismatches return
+// has the exact closed catalog entries produced by ledgerLayout. Actual read
+// and I/O errors are returned unchanged; any catalog mismatch returns
 // errUnknownLedgerLayout.
 func recognizeLedgerLayout(ctx context.Context, q sqlQuerier, schema string) error {
 	if !validLedgerSchema(schema) {
 		return unreadable("invalid ledger schema")
 	}
-	found, foreign, err := listLedgerTables(ctx, q, schema)
+	actual, err := readLedgerCatalog(ctx, q, schema)
 	if err != nil {
 		return err
 	}
-	if foreign || len(found) != len(ledgerLayout) {
-		return errUnknownLedgerLayout
-	}
-	expected := make([]string, len(ledgerLayout))
-	for i, table := range ledgerLayout {
-		expected[i] = table.name
-	}
-	slices.Sort(found)
-	slices.Sort(expected)
-	if !slices.Equal(found, expected) {
-		return errUnknownLedgerLayout
-	}
-	for _, table := range ledgerLayout {
-		if err := recognizeLedgerTable(ctx, q, schema, table); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func recognizeLedgerTable(ctx context.Context, q sqlQuerier, schema string, table ledgerTable) error {
-	// #nosec G202 -- schema is validated against the closed main/durable allowlist and table.name comes from ledgerLayout.
-	rows, err := q.QueryContext(ctx, fmt.Sprintf("PRAGMA %s.table_info('%s')", schema, table.name))
+	expected, err := expectedLedgerCatalog()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rows.Close() }()
-	idx := 0
-	matched := true
-	for rows.Next() {
-		var (
-			cid     int
-			name    string
-			colType string
-			notNull int
-			dflt    sql.NullString
-			pk      int
-		)
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
-			return err
-		}
-		if idx >= len(table.columns) {
-			matched = false
-			idx++
-			continue
-		}
-		want := table.columns[idx]
-		dfltMatch := (want.defaultVal == "" && !dflt.Valid) || (want.defaultVal != "" && dflt.Valid && dflt.String == want.defaultVal)
-		if cid != idx || name != want.name || !strings.EqualFold(colType, want.sqlType) || (notNull != 0) != want.notNull || !dfltMatch || pk != want.pk {
-			matched = false
-		}
-		idx++
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if !matched || idx != len(table.columns) {
+	if !slices.Equal(actual, expected) {
 		return errUnknownLedgerLayout
 	}
 	return nil
