@@ -86,7 +86,7 @@ func TestOpenAICompatStreamAndNonStreamToolArgsDiagnostics(t *testing.T) {
 	if !errors.As(err, &nonStreamTrunc) {
 		t.Fatalf("Complete err = %v, want *failure.ProviderOutputTruncatedError", err)
 	}
-	if !nonStreamTrunc.ToolCallTruncated || nonStreamTrunc.TruncatedToolName != "write" || nonStreamTrunc.TruncatedArgsBytes != len(nonStreamRaw) {
+	if !nonStreamTrunc.ToolCallTruncated || nonStreamTrunc.ToolName != "write" || nonStreamTrunc.ToolArgsBytes != len(nonStreamRaw) {
 		t.Fatalf("non-stream truncErr = %+v, want bytes=%d", nonStreamTrunc, len(nonStreamRaw))
 	}
 	if strings.Contains(nonStreamTrunc.Error(), "SECRET_RAW_ARG_PAYLOAD_NONSTREAM") {
@@ -119,7 +119,7 @@ func TestOpenAICompatStreamAndNonStreamToolArgsDiagnostics(t *testing.T) {
 	if !errors.As(terminal.Err, &streamTrunc) {
 		t.Fatalf("Stream terminal.Err = %v, want *failure.ProviderOutputTruncatedError", terminal.Err)
 	}
-	if !streamTrunc.ToolCallTruncated || streamTrunc.TruncatedToolName != "write" || streamTrunc.TruncatedArgsBytes != len(streamRaw) {
+	if !streamTrunc.ToolCallTruncated || streamTrunc.ToolName != "write" || streamTrunc.ToolArgsBytes != len(streamRaw) {
 		t.Fatalf("stream truncErr = %+v, want bytes=%d", streamTrunc, len(streamRaw))
 	}
 	if strings.Contains(streamTrunc.Error(), "SECRET_RAW_ARG_PAYLOAD_STREAM_EXTRA") {
@@ -146,7 +146,7 @@ func TestOpenAICompatStreamAndNonStreamToolArgsDiagnostics(t *testing.T) {
 			defer wg.Done()
 			_, cErr := provider.Complete(context.Background(), req)
 			var te *failure.ProviderOutputTruncatedError
-			if !errors.As(cErr, &te) || te.TruncatedArgsBytes != len(nonStreamRaw) {
+			if !errors.As(cErr, &te) || te.ToolArgsBytes != len(nonStreamRaw) {
 				errCh <- fmt.Sprintf("concurrent non-stream got %v", cErr)
 			}
 		}()
@@ -164,7 +164,7 @@ func TestOpenAICompatStreamAndNonStreamToolArgsDiagnostics(t *testing.T) {
 				}
 			}
 			var te *failure.ProviderOutputTruncatedError
-			if !errors.As(last.Err, &te) || te.TruncatedArgsBytes != len(streamRaw) {
+			if !errors.As(last.Err, &te) || te.ToolArgsBytes != len(streamRaw) {
 				errCh <- fmt.Sprintf("concurrent stream got %v", last.Err)
 			}
 		}()

@@ -30,9 +30,9 @@ func TestOutputTruncationDiagnosticsAbsentAndPresent(t *testing.T) {
 		"openai", "gpt-4o", "length", modelcall.TokenUsage{}, 1024, modelinfo.Entry{},
 		[]api.ToolCall{call}, nil,
 	)
-	if !absentErr.ToolCallTruncated || absentErr.TruncatedToolName != "write" || absentErr.TruncatedArgsBytes != 0 {
+	if !absentErr.ToolCallTruncated || absentErr.ToolName != "write" || absentErr.ToolArgsBytes != 0 {
 		t.Fatalf("absent diagnostics: got truncated=%v name=%q bytes=%d, want true/write/0",
-			absentErr.ToolCallTruncated, absentErr.TruncatedToolName, absentErr.TruncatedArgsBytes)
+			absentErr.ToolCallTruncated, absentErr.ToolName, absentErr.ToolArgsBytes)
 	}
 
 	absentSummary := observability.SummarizeLLMCompletionForTools("", []api.ToolCall{call}, nil, nil)
@@ -58,12 +58,12 @@ func TestOutputTruncationDiagnosticsAbsentAndPresent(t *testing.T) {
 		"openai", "gpt-4o", "length", modelcall.TokenUsage{}, 1024, modelinfo.Entry{},
 		[]api.ToolCall{call}, diags,
 	)
-	if !presentErr.ToolCallTruncated || presentErr.TruncatedToolName != "write" || presentErr.TruncatedArgsBytes != len(rawSecret) {
+	if !presentErr.ToolCallTruncated || presentErr.ToolName != "write" || presentErr.ToolArgsBytes != len(rawSecret) {
 		t.Fatalf("present diagnostics: got truncated=%v name=%q bytes=%d, want true/write/%d",
-			presentErr.ToolCallTruncated, presentErr.TruncatedToolName, presentErr.TruncatedArgsBytes, len(rawSecret))
+			presentErr.ToolCallTruncated, presentErr.ToolName, presentErr.ToolArgsBytes, len(rawSecret))
 	}
 
-	// EnrichOutputTruncatedError fills missing TruncatedArgsBytes from completion.ToolArgsDiagnostics.
+	// EnrichOutputTruncatedError fills missing ToolArgsBytes from completion.ToolArgsDiagnostics.
 	enriched := modelcall.EnrichOutputTruncatedError(absentErr, modelcall.CompletionRequest{}, modelinfo.Entry{}, &modelcall.Completion{
 		ProviderID:          "openai",
 		Model:               "gpt-4o",
@@ -71,8 +71,8 @@ func TestOutputTruncationDiagnosticsAbsentAndPresent(t *testing.T) {
 		ToolCalls:           []api.ToolCall{call},
 		ToolArgsDiagnostics: diags,
 	})
-	if enriched.TruncatedArgsBytes != len(rawSecret) {
-		t.Fatalf("enriched TruncatedArgsBytes = %d, want %d", enriched.TruncatedArgsBytes, len(rawSecret))
+	if enriched.ToolArgsBytes != len(rawSecret) {
+		t.Fatalf("enriched ToolArgsBytes = %d, want %d", enriched.ToolArgsBytes, len(rawSecret))
 	}
 
 	// Raw argument content must never appear in error or summary output.
@@ -119,8 +119,8 @@ func TestOutputTruncationDiagnosticsRepeatedReadersAndConsumerOrders(t *testing.
 	sumRepeat := observability.SummarizeLLMCompletionForTools("", []api.ToolCall{call}, nil, diags)
 
 	for _, got := range []*failure.ProviderOutputTruncatedError{errFirst, errAfterSum, errRepeat} {
-		if got.TruncatedArgsBytes != 421 {
-			t.Fatalf("TruncatedArgsBytes = %d, want 421", got.TruncatedArgsBytes)
+		if got.ToolArgsBytes != 421 {
+			t.Fatalf("ToolArgsBytes = %d, want 421", got.ToolArgsBytes)
 		}
 	}
 	for _, s := range []observability.LLMCompletionSummary{sumAfterErr, sumFirst, sumRepeat} {
@@ -141,8 +141,8 @@ func TestOutputTruncationDiagnosticsMalformedAndRepeatedIDs(t *testing.T) {
 		}
 		err := &failure.ProviderOutputTruncatedError{ProviderID: "openai", Model: "gpt-4o", FinishReason: "length"}
 		modelcall.RecordToolCalls(err, []api.ToolCall{call}, diags)
-		if !err.ToolCallTruncated || err.TruncatedArgsBytes != 0 {
-			t.Fatalf("bad ID %q: got truncated=%v bytes=%d, want true/0", badID, err.ToolCallTruncated, err.TruncatedArgsBytes)
+		if !err.ToolCallTruncated || err.ToolArgsBytes != 0 {
+			t.Fatalf("bad ID %q: got truncated=%v bytes=%d, want true/0", badID, err.ToolCallTruncated, err.ToolArgsBytes)
 		}
 		sum := observability.SummarizeLLMCompletionForTools("", []api.ToolCall{call}, nil, diags)
 		if len(sum.ToolCalls) != 1 || sum.ToolCalls[0].RawArgsBytes != nil {
@@ -169,8 +169,8 @@ func TestOutputTruncationDiagnosticsMalformedAndRepeatedIDs(t *testing.T) {
 		"openai", "gpt-4o", "length", modelcall.TokenUsage{}, 512, modelinfo.Entry{},
 		[]api.ToolCall{otherCall}, nil,
 	)
-	if otherErr.TruncatedArgsBytes != 0 {
-		t.Fatalf("independent response leaked bytes=%d from prior response", otherErr.TruncatedArgsBytes)
+	if otherErr.ToolArgsBytes != 0 {
+		t.Fatalf("independent response leaked bytes=%d from prior response", otherErr.ToolArgsBytes)
 	}
 	if len(calls) != 2 {
 		t.Fatalf("expected 2 collected calls, got %d", len(calls))
@@ -217,7 +217,7 @@ func TestOutputTruncationDiagnosticsConcurrentSameID(t *testing.T) {
 				truncErr = modelcall.EnrichOutputTruncatedError(base, modelcall.CompletionRequest{}, modelinfo.Entry{}, comp)
 			}
 
-			if truncErr.TruncatedArgsBytes != wantBytes {
+			if truncErr.ToolArgsBytes != wantBytes {
 				errs <- "truncErr bytes mismatch"
 			}
 			if len(summary.ToolCalls) != 1 || summary.ToolCalls[0].RawArgsBytes == nil || *summary.ToolCalls[0].RawArgsBytes != wantBytes {

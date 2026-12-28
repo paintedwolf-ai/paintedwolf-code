@@ -148,8 +148,8 @@ func RecordToolCalls(
 		rawBytes := truncatedArgsBytesForCall(tc, diags)
 		if !err.ToolCallTruncated {
 			err.RecordCutCall(strings.TrimSpace(tc.Name), rawBytes)
-		} else if err.TruncatedArgsBytes == 0 && rawBytes > 0 {
-			err.TruncatedArgsBytes = rawBytes
+		} else if err.ToolArgsBytes == 0 && rawBytes > 0 {
+			err.ToolArgsBytes = rawBytes
 		}
 		return
 	}
