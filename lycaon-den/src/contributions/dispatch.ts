@@ -16,7 +16,7 @@ import { CONTRIBUTION_EXECUTOR, CONTRIBUTION_INVOCATION_SCOPE } from "../api/voc
 
 export type UIEffectSink = {
   navigate: (destination: string) => void;
-  composerPrefill: (text: string, initiatingProjectId: string | null) => void;
+  composerPrefill: (text: string, initiatingProjectId?: string | null) => void;
 };
 
 let effectSink: UIEffectSink | null = null;
