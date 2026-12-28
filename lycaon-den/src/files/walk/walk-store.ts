@@ -353,7 +353,14 @@ export async function refreshWalk(
   const id = projectId.trim();
   const before = walkState(id);
   if (!id || !before.active || !before.sessionId) return before;
-  if (isEntering(id) || refreshing.has(id)) {
+  const swappedClient = Boolean(client && client !== clients.get(id));
+  if (swappedClient && client) {
+    claim(id);
+    enteringEpochs.delete(id);
+    refreshing.delete(id);
+    pendingRefresh.delete(id);
+    clients.set(id, client);
+  } else if (isEntering(id) || refreshing.has(id)) {
     pendingRefresh.add(id);
     return before;
   }
@@ -462,7 +469,11 @@ export function leaveWalk(projectId: string): void {
   commit(id, idle());
 }
 
-export function setWalkAt(projectId: string, index: number): void {
+function selectWalkAt(
+  projectId: string,
+  index: number,
+  clearUnseenKeys?: ReadonlySet<string>,
+): void {
   const id = projectId.trim();
   const s = walkState(id);
   if (!s.active) return;
@@ -471,7 +482,9 @@ export function setWalkAt(projectId: string, index: number): void {
   const prefetch = () => { if (sourceClient) prefetchWalkNeighbors(sourceClient, id, s.sessionId, s.walk, next); };
   const step = walkStepAt(s.walk, next);
   if (!step) return;
-  const unseenStepKeys = s.unseenStepKeys.filter((key) => key !== step.key);
+  const remainingUnseen = (keys: readonly string[], extraKey?: string) =>
+    keys.filter((key) => key !== step.key && key !== extraKey && !clearUnseenKeys?.has(key));
+  const unseenStepKeys = remainingUnseen(s.unseenStepKeys);
   const selectionRequest = (selectionRequests.get(id) ?? 0) + 1;
   selectionRequests.set(id, selectionRequest);
   if (next === s.at) {
@@ -500,18 +513,22 @@ export function setWalkAt(projectId: string, index: number): void {
     (comparison) => {
       const held = walkState(id);
       if (selectionRequests.get(id) !== selectionRequest || !held.active) return;
-      // Re-resolve by step key after concurrent rail refreshes.
-      const resolved = held.walk.steps.findIndex((row) => row.key === step.key);
-      if (resolved < 0) return;
+      // Re-resolve by step key or regrouped outside run after concurrent rail refreshes.
+      const resolved = stepIndexAfterRefresh(held.walk, step);
+      if (resolved < 0) {
+        commit(id, { ...held, targetAt: held.at });
+        return;
+      }
+      const resolvedStep = held.walk.steps[resolved]!;
       commit(id, {
         ...held,
         at: resolved,
         targetAt: resolved,
         selectionRevision: selectionRequest,
         focusPending: true,
-        comparison,
+        comparison: resolvedStep.kind === "effect" ? comparison : null,
         status: "ready",
-        unseenStepKeys: held.unseenStepKeys.filter((key) => key !== step.key),
+        unseenStepKeys: remainingUnseen(held.unseenStepKeys, resolvedStep.key),
       });
     },
     (failure: unknown) => {
@@ -528,6 +545,10 @@ export function setWalkAt(projectId: string, index: number): void {
   prefetch();
 }
 
+export function setWalkAt(projectId: string, index: number): void {
+  selectWalkAt(projectId, index);
+}
+
 export function stepWalk(projectId: string, delta: number): void {
   const s = walkState(projectId);
   if (!s.active || s.at < 0) return;
@@ -540,8 +561,8 @@ export function walkToStart(projectId: string): void {
 
 export function walkToLatest(projectId: string): void {
   const s = walkState(projectId);
-  commit(projectId.trim(), { ...s, unseenStepKeys: [] });
-  setWalkAt(projectId, s.walk.steps.length - 1);
+  if (!s.active || s.walk.steps.length === 0) return;
+  selectWalkAt(projectId, s.walk.steps.length - 1, new Set(s.unseenStepKeys));
 }
 
 export function resetWalkForTests(): void {

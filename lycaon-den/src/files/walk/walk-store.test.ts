@@ -1141,4 +1141,143 @@ describe("git steps in the walk", () => {
     expect(currentWalkStep(PID)?.kind).toBe("outside");
     expect(walkState(PID).comparison).toBeNull();
   });
+  it("settles an in-flight setWalkAt onto the regrouped outside step with null comparison", async () => {
+    const outside = (id: string, path: string, ordinal: number) =>
+      effect(id, path, ordinal, {
+        origin: "external", cause: "filesystem_reconcile", session_id: undefined, turn: 0,
+      });
+    const pages = [
+      { files: [file("a.ts", [effect("c1", "a.ts", 1, { tool_call_id: "t1" })]), file("gen/x.ts", [outside("o1", "gen/x.ts", 2)])] },
+      { files: [file("a.ts", [effect("c1", "a.ts", 1, { tool_call_id: "t1" })]), file("gen/x.ts", [outside("o1", "gen/x.ts", 2)]), file("gen/y.ts", [outside("o2", "gen/y.ts", 3)])] },
+    ];
+    let page = 0;
+    let resolveComparison!: (value: { path: string; before: string; after: string }) => void;
+    const readComparison = vi.fn((_project: string, _selector: unknown) => {
+      if (readComparison.mock.calls.length === 1) {
+        return Promise.resolve({ path: "a.ts", before: "", after: "a" });
+      }
+      return new Promise<{ path: string; before: string; after: string }>((resolve) => {
+        resolveComparison = resolve;
+      });
+    });
+    const client = fakeClient({
+      listProjectSourceWalk: vi.fn(async () => ({
+        ...pages[page]!, git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+      })),
+      readComparison: readComparison as never,
+    });
+
+    await enterWalk(PID, client, SID);
+    expect(walkState(PID).at).toBe(0);
+
+    // Start async navigation to lone outside effect o1, then refresh regroups o1+o2 into outside:o1.
+    setWalkAt(PID, 1);
+    expect(walkState(PID).targetAt).toBe(1);
+    page = 1;
+    await refreshWalk(PID);
+    expect(walkState(PID).walk.steps[1]?.key).toBe("outside:o1");
+
+    // In-flight comparison resolves after regroup: settles onto outside:o1 with null comparison.
+    resolveComparison({ path: "gen/x.ts", before: "", after: "x" });
+    await vi.waitFor(() => expect(walkState(PID).at).toBe(1));
+    expect(walkState(PID).targetAt).toBe(1);
+    expect(currentWalkStep(PID)?.key).toBe("outside:o1");
+    expect(walkState(PID).comparison).toBeNull();
+  });
+
+  it("retains unseen steps when walkToLatest fails and preserves mid-flight arrivals when it succeeds", async () => {
+    const pages = [
+      { files: [file("a.ts", [effect("c1", "a.ts", 1, { tool_call_id: "t1" })])] },
+      { files: [file("a.ts", [effect("c1", "a.ts", 1, { tool_call_id: "t1" }), effect("c2", "a.ts", 2, { tool_call_id: "t2" })])] },
+      { files: [file("a.ts", [effect("c1", "a.ts", 1, { tool_call_id: "t1" }), effect("c2", "a.ts", 2, { tool_call_id: "t2" }), effect("c3", "a.ts", 3, { tool_call_id: "t3" })])] },
+    ];
+    let page = 0;
+    let mode: "ok" | "fail" | "defer" = "ok";
+    let resolveDeferred!: (value: { path: string; before: string; after: string }) => void;
+    const client = fakeClient({
+      listProjectSourceWalk: vi.fn(async () => ({
+        ...pages[page]!, git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+      })),
+      readComparison: vi.fn(() => {
+        if (mode === "fail") return Promise.reject(new Error("boom"));
+        if (mode === "defer") {
+          return new Promise((resolve) => {
+            resolveDeferred = resolve;
+          });
+        }
+        return Promise.resolve({ path: "a.ts", before: "", after: "ok" });
+      }) as never,
+    });
+
+    await enterWalk(PID, client, SID);
+    page = 1;
+    await refreshWalk(PID);
+    expect(walkState(PID).unseenStepKeys).toEqual(["c2"]);
+
+    // Failed walkToLatest retains unseen state.
+    mode = "fail";
+    walkToLatest(PID);
+    await vi.waitFor(() => expect(walkState(PID).status).toBe("error"));
+    expect(walkState(PID).at).toBe(0);
+    expect(walkState(PID).targetAt).toBe(0);
+    expect(walkState(PID).unseenStepKeys).toEqual(["c2"]);
+
+    // Successful walkToLatest clears c2 while preserving a mid-flight arrival c3.
+    mode = "defer";
+    walkToLatest(PID);
+    page = 2;
+    await refreshWalk(PID);
+    expect(walkState(PID).unseenStepKeys).toEqual(["c2", "c3"]);
+
+    resolveDeferred({ path: "a.ts", before: "", after: "c2" });
+    await vi.waitFor(() => expect(walkState(PID).at).toBe(1));
+    expect(walkState(PID).unseenStepKeys).toEqual(["c3"]);
+  });
+
+  it("fences stale client completions across A->B->A refresh swaps on the same session", async () => {
+    let resolveA1!: (value: ReturnType<typeof gitWalkResponse>) => void;
+    let callsA = 0;
+    const clientA = fakeClient({
+      listProjectSourceWalk: vi.fn(() => {
+        callsA += 1;
+        if (callsA === 1) {
+          return Promise.resolve({
+            files: [file("a.ts", [effect("c1", "a.ts", 1, { tool_call_id: "t1" })])],
+            git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+          });
+        }
+        if (callsA === 2) {
+          return new Promise((resolve) => {
+            resolveA1 = resolve as never;
+          });
+        }
+        return Promise.resolve({
+          files: [file("a.ts", [effect("c1", "a.ts", 1, { tool_call_id: "t1" }), effect("a2", "a.ts", 2, { tool_call_id: "t2" })])],
+          git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+        });
+      }) as never,
+    });
+    const clientB = fakeClient({
+      listProjectSourceWalk: vi.fn(async () => ({
+        files: [file("a.ts", [effect("c1", "a.ts", 1, { tool_call_id: "t1" }), effect("b1", "a.ts", 2, { tool_call_id: "tb" })])],
+        git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+      })) as never,
+    });
+
+    await enterWalk(PID, clientA, SID);
+    const staleRefreshA = refreshWalk(PID, clientA);
+    await refreshWalk(PID, clientB);
+    expect(walkState(PID).walk.steps.map(stepEffectId)).toEqual(["c1", "b1"]);
+
+    await refreshWalk(PID, clientA);
+    expect(walkState(PID).walk.steps.map(stepEffectId)).toEqual(["c1", "a2"]);
+
+    // Late resolution of the earlier A refresh must not overwrite A2's newer state.
+    resolveA1({
+      files: [file("a.ts", [effect("c1", "a.ts", 1, { tool_call_id: "t1" }), effect("stale", "a.ts", 2, { tool_call_id: "ts" })])],
+      git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+    } as never);
+    await staleRefreshA;
+    expect(walkState(PID).walk.steps.map(stepEffectId)).toEqual(["c1", "a2"]);
+  });
 });
