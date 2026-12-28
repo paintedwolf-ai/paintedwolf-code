@@ -1,5 +1,4 @@
 import { createCheckpointSubmission } from "./checkpoint-submission.ts";
-import { planReviewPathSkip } from "./review-path-skip.ts";
 import type { ContentSkipSelection } from "./approval-card-types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
@@ -39,7 +38,7 @@ function normalizeContentSelection(
 }
 
 type Dependencies = {
-  client: Pick<LycaonClient, "resolveCheckpoint" | "getReviewSettings" | "updateReviewSettings">;
+  client: Pick<LycaonClient, "resolveCheckpoint" | "skipReviewPath">;
   sessionId: () => string;
   projectId: () => string | undefined;
   onStart: (checkpointId: string) => void;
@@ -133,21 +132,14 @@ export function createCheckpointDecisions(dependencies: Dependencies) {
     const normalized = normalizeContentSelection(checkpoint, selection);
     if (!normalized) return;
     dependencies.onStart(checkpoint.checkpointId);
-    let plannedReviewPaths: ReturnType<typeof planReviewPathSkip> | undefined;
     const completed = await submissions.run(checkpoint.checkpointId, scope(checkpoint, projectId), async () => {
-      const current = await dependencies.client.getReviewSettings(projectId);
-      const plan = planReviewPathSkip(current.review_paths, tool, path, mode);
-      if (!plan.safe) {
-        throw new Error("Path-only review skip cannot be represented without weakening broader review rules.");
-      }
-      plannedReviewPaths = plan;
       await resolveContentApply(dependencies.client, checkpoint, normalized.decision, {
         approvedHunks: normalized.approvedHunks,
       });
     });
-    if (completed && plannedReviewPaths?.safe) {
+    if (completed) {
       try {
-        await dependencies.client.updateReviewSettings({ review_paths: plannedReviewPaths.reviewPaths }, projectId);
+        await dependencies.client.skipReviewPath({ path, tool, mode }, projectId);
       } catch (error) {
         dependencies.reportError(error);
       }

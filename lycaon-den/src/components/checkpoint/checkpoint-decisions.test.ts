@@ -114,30 +114,20 @@ describe("checkpoint decisions", () => {
     dispose();
   });
 
-  it.each(["day", "always"] as const)("applies the selected %s exact-path review preference after resolution", async (mode) => {
-    const updateReviewSettings = vi.fn().mockResolvedValue(undefined);
+  it.each(["day", "always"] as const)("applies the selected %s narrow host review skip after resolution", async (mode) => {
+    const skipReviewPath = vi.fn().mockResolvedValue({});
     const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
     const client = stubClient({
-      getReviewSettings: vi.fn(async () => ({
-        review_paths: [{ path: "notes.txt" }, { path: "other.txt" }, { tool: "other", path: "**" }, { path: "/elsewhere/**" }],
-      })),
-      updateReviewSettings,
+      skipReviewPath,
       resolveCheckpoint,
     });
     const { owner, dispose } = decisions(client);
     await owner.skipReviewPath(contentCheckpoint(), mode);
     expect(resolveCheckpoint).toHaveBeenCalledOnce();
-    const rules = updateReviewSettings.mock.calls[0]?.[0].review_paths;
-    if (mode === "day") {
-      expect(rules).toHaveLength(4);
-      expect(rules?.[0]?.path).toBe("notes.txt");
-      expect(rules?.[0]?.disabled_until_at).toEqual(expect.any(String));
-      expect(rules?.[1]).toEqual({ path: "other.txt" });
-      expect(rules?.[2]).toEqual({ tool: "other", path: "**" });
-      expect(rules?.[3]).toEqual({ path: "/elsewhere/**" });
-    } else {
-      expect(rules).toEqual([{ path: "other.txt" }, { tool: "other", path: "**" }, { path: "/elsewhere/**" }]);
-    }
+    expect(skipReviewPath).toHaveBeenCalledExactlyOnceWith(
+      { path: "notes.txt", tool: "write", mode },
+      "project",
+    );
     dispose();
   });
 

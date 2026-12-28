@@ -8,6 +8,7 @@ import type {
   UpdateTrustSettingsRequest,
   ReviewSettingsResponse,
   UpdateReviewSettingsRequest,
+  SkipReviewPathRequest,
   VerifySettingsResponse,
   UpdateVerifySettingsRequest,
   DismissVerifySettingsRequest,
@@ -81,6 +82,7 @@ export interface SettingsClient {
   updateLimitsSettings(limits: SettingsLimitsPatch, projectId?: string): Promise<SettingsLimitsResponse>;
   getReviewSettings(projectId?: string): Promise<ReviewSettingsResponse>;
   updateReviewSettings(req: UpdateReviewSettingsRequest, projectId?: string): Promise<ReviewSettingsResponse>;
+  skipReviewPath(req: SkipReviewPathRequest, projectId?: string): Promise<ReviewSettingsResponse>;
   getVerifySettings(projectId?: string): Promise<VerifySettingsResponse>;
   updateVerifySettings(req: UpdateVerifySettingsRequest, projectId?: string): Promise<VerifySettingsResponse>;
   dismissVerifySettings(req: DismissVerifySettingsRequest, projectId?: string): Promise<VerifySettingsResponse>;
@@ -191,6 +193,16 @@ export function createSettingsClient(j: JsonRequester): SettingsClient {
         })}`,
         {
           method: "PATCH",
+          body: JSON.stringify(req),
+        },
+      ),
+    skipReviewPath: (req, projectId) =>
+      j(
+        `/v1/settings/review/skip-path${formatQuery({
+          project_id: projectId,
+        })}`,
+        {
+          method: "POST",
           body: JSON.stringify(req),
         },
       ),
