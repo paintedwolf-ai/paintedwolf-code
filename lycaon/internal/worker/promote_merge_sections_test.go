@@ -1,12 +1,15 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -704,4 +707,43 @@ func TestLiveReviewReopensOnWholeFileAndCleanPathDriftThroughService(t *testing.
 		assertFileHolds(t, conflictFile, "1\nMERGED\n3\n")
 		assertFileHolds(t, cleanFile, "W1\nline2\nline3\n")
 	})
+}
+
+func TestLiveStaleCleanPathReturnsStaleReviewWithoutZeroConflictReject(t *testing.T) {
+	source := t.TempDir()
+	cleanFile := filepath.Join(source, "clean.txt")
+	testutil.FailErr(t, "write base clean.txt", os.WriteFile(cleanFile, []byte("line1\nline2\nline3\n"), 0o644))
+	f := layeredWorkerAt(t, nil, source, workspace.Filesystem{})
+	f.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{f.manager})
+	task := f.claim(t)
+	testutil.FailErr(t, "worker clean.txt", os.WriteFile(filepath.Join(task.WorkspaceRoot, "clean.txt"), []byte("W1\nline2\nline3\n"), 0o644))
+	f.completeUnsealed(t, task)
+	svc := newMergeServiceForFixture(t, f)
+
+	_, err := svc.PreviewForSession(t.Context(), "", task.ID, PromoteDetailFull, nil)
+	testutil.FailErr(t, "preview", err)
+
+	// Non-overlapping concurrent project save: fresh assessment has 0 conflicts.
+	testutil.FailErr(t, "concurrent project save", os.WriteFile(cleanFile, []byte("line1\nline2\nP3\n"), 0o644))
+
+	out, err := svc.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
+	if !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
+		t.Fatalf("PromoteOverlay err = %v, want ErrStalePreviewTargetChanged (not zero-conflict OVERLAY_PROMOTE_CONFLICT)", err)
+	}
+	if len(out.Conflicts) != 0 {
+		t.Fatalf("expected 0 conflicts in fresh review, got %+v", out.Conflicts)
+	}
+	if !slices.Contains(out.CleanPaths, "clean.txt") {
+		t.Fatalf("expected fresh review to include clean.txt, got CleanPaths=%v", out.CleanPaths)
+	}
+	// No write occurred on stale review.
+	assertFileHolds(t, cleanFile, "line1\nline2\nP3\n")
+
+	// After the refreshed review, promoting again lands cleanly.
+	out2, err := svc.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(t, "promote after refreshed review", err)
+	if out2.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("status = %q, want merged", out2.Status)
+	}
+	assertFileHolds(t, cleanFile, "W1\nline2\nP3\n")
 }
