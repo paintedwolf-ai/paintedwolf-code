@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -328,21 +329,18 @@ func TestRerankBoundedReturnWithNoncooperativeFake(t *testing.T) {
 		release: make(chan struct{}),
 		done:    make(chan struct{}),
 	}
-	released := false
-	releaseOnce := func() {
-		if !released {
-			released = true
-			close(nc.release)
-		}
-	}
-	t.Cleanup(func() {
-		releaseOnce()
-		select {
-		case <-nc.done:
-		case <-time.After(2 * time.Second):
-		}
-	})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(nc.release) }) }
+	t.Cleanup(release)
 
+	type rerankResult struct {
+		got     []float64
+		outcome decide.Outcome
+	}
+	rerankDone := make(chan rerankResult, 1)
+	callerExited := make(chan struct{})
+
+	var obsMu sync.Mutex
 	var seen []decide.Observation
 	ledger := decide.NewRerankLedger()
 	policies := decide.Policies{decide.SiteRepomapTags: decide.RerankPolicy{
@@ -351,26 +349,62 @@ func TestRerankBoundedReturnWithNoncooperativeFake(t *testing.T) {
 	rr := decide.Reranker{
 		Decider:  nc,
 		Policies: policies,
-		Observe:  func(o decide.Observation) { seen = append(seen, o) },
+		Observe: func(o decide.Observation) {
+			obsMu.Lock()
+			seen = append(seen, o)
+			obsMu.Unlock()
+		},
 	}
 	lexical := []float64{3.5, 1.5}
 	orig := slices.Clone(lexical)
 
-	got, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "slow", lexical, []string{"a", "b"})
-	<-nc.entered
-	if !outcome.Abstained || outcome.Reason != decide.AbstainDeadline || outcome.Scored != 0 {
-		t.Fatalf("noncooperative fake outcome = %+v, want deadline abstention", outcome)
+	go func() {
+		defer close(callerExited)
+		got, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "slow", lexical, []string{"a", "b"})
+		rerankDone <- rerankResult{got: got, outcome: outcome}
+	}()
+
+	const watchdog = 2 * time.Second
+	select {
+	case <-nc.entered:
+	case <-time.After(watchdog):
+		t.Fatal("noncooperative fake Rank was never entered before watchdog expired")
 	}
-	if !slices.Equal(got, orig) {
-		t.Fatalf("got=%v, want orig=%v", got, orig)
+
+	// Rerank must return on deadline while nc.release is still held open.
+	var res rerankResult
+	select {
+	case res = <-rerankDone:
+	case <-time.After(watchdog):
+		t.Fatal("Rerank did not return while noncooperative fake was still blocked")
 	}
-	// Release blocked fake and wait for goroutine exit; late completion must not emit a second observation or receipt.
-	releaseOnce()
-	<-nc.done
-	if len(seen) != 1 || seen[0].Unit != nil {
-		t.Fatalf("expected single abstained observation after late release, got %+v", seen)
+	select {
+	case <-callerExited:
+	case <-time.After(watchdog):
+		t.Fatal("Rerank caller goroutine did not exit after delivering result")
 	}
-	ledger.Record(outcome)
+	if !res.outcome.Abstained || res.outcome.Reason != decide.AbstainDeadline || res.outcome.Scored != 0 {
+		t.Fatalf("noncooperative fake outcome = %+v, want deadline abstention", res.outcome)
+	}
+	if !slices.Equal(res.got, orig) {
+		t.Fatalf("got=%v, want orig=%v", res.got, orig)
+	}
+
+	// Release the held fake and join the fake goroutine; late completion must not emit a second observation or receipt.
+	release()
+	select {
+	case <-nc.done:
+	case <-time.After(watchdog):
+		t.Fatal("noncooperative fake goroutine did not exit after release")
+	}
+
+	obsMu.Lock()
+	obsCopy := slices.Clone(seen)
+	obsMu.Unlock()
+	if len(obsCopy) != 1 || obsCopy[0].Unit != nil {
+		t.Fatalf("expected single abstained observation after late release, got %+v", obsCopy)
+	}
+	ledger.Record(res.outcome)
 	if ledger.Receipt() != nil {
 		t.Fatalf("expected no ledger receipt after late release, got %+v", ledger.Receipt())
 	}
