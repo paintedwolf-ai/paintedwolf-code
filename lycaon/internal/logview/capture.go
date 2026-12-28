@@ -35,19 +35,25 @@ func Resolve(dir string) (*Capture, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newCapture(resolved), nil
+	return newCapture(resolved, strings.TrimSpace(dir) != ""), nil
 }
 
-func newCapture(dir string) *Capture {
+func newCapture(dir string, explicitDir bool) *Capture {
+	pick := func(kind debugpaths.Kind) string {
+		if explicitDir {
+			return filepath.Join(dir, debugpaths.Name(kind))
+		}
+		return preferCaptureFile(dir, kind)
+	}
 	return &Capture{
 		Dir:          dir,
-		LLMPath:      preferCaptureFile(dir, debugpaths.KindLLM),
-		HTTPPath:     preferCaptureFile(dir, debugpaths.KindHTTP),
-		SSEPath:      preferCaptureFile(dir, debugpaths.KindSSE),
-		SessionsPath: preferCaptureFile(dir, debugpaths.KindSessions),
-		LogPath:      preferCaptureFile(dir, debugpaths.KindSidecarLog),
-		DenPerfPath:  preferCaptureFile(dir, debugpaths.KindDenPerf),
-		ToolPath:     preferCaptureFile(dir, debugpaths.KindTool),
+		LLMPath:      pick(debugpaths.KindLLM),
+		HTTPPath:     pick(debugpaths.KindHTTP),
+		SSEPath:      pick(debugpaths.KindSSE),
+		SessionsPath: pick(debugpaths.KindSessions),
+		LogPath:      pick(debugpaths.KindSidecarLog),
+		DenPerfPath:  pick(debugpaths.KindDenPerf),
+		ToolPath:     pick(debugpaths.KindTool),
 	}
 }
 

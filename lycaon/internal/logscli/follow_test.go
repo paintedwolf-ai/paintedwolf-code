@@ -321,10 +321,15 @@ func TestFollowReturnsFlushFailureBeforeWaiting(t *testing.T) {
 
 func TestFollowToleratesInitiallyMissingFile(t *testing.T) {
 	isolateLogsEnv(t)
+	// Place a decoy http-requests.jsonl in an isolated default/override location so any
+	// fallback away from explicit --dir would leak /decoy-ambient instead of waiting.
+	decoyDir := t.TempDir()
+	decoyHTTP := filepath.Join(decoyDir, "http-requests.jsonl")
+	appendLine(t, decoyHTTP, `{"ts":"2026-12-28T09:59:00Z","method":"GET","path":"/decoy-ambient","status":500,"duration_ms":7}`+"\n")
+	t.Setenv("LYCAON_HTTP_LOG_FILE", decoyHTTP)
+
 	dir := t.TempDir()
 	httpPath := filepath.Join(dir, "http-requests.jsonl")
-	// Even if an ambient debug session exists elsewhere, missing http-requests.jsonl in dir
-	// must wait for dir/http-requests.jsonl rather than reading another file.
 	wait := deterministicFollowWait(func() {
 		appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:05Z","method":"GET","path":"/appeared","status":500,"duration_ms":9}`+"\n")
 	})
@@ -334,6 +339,6 @@ func TestFollowToleratesInitiallyMissingFile(t *testing.T) {
 	}
 	got := decodeJSONLLines[logview.HTTPRecord](t, buf.String())
 	if len(got) != 1 || got[0].Path != "/appeared" {
-		t.Fatalf("missing-file follow got = %+v, want [/appeared]", got)
+		t.Fatalf("missing-file follow got = %+v, want [/appeared] (must ignore decoy %s)", got, decoyHTTP)
 	}
 }
