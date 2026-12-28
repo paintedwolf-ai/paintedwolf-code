@@ -107,7 +107,7 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 		if !scope.Enforced {
 			v.captureFullPassSubject(ctx, tctx, passID)
 		}
-		return v.summarizeFullPassScoped(ctx, passID, view, scope, rejectFmt)
+		return v.SummarizeFullPass(ctx, passID, view, rejectFmt, scope)
 	case len(scanIDs) == 0:
 		return "", fmt.Errorf("scan_ids or pass_id is required")
 	}
@@ -168,11 +168,7 @@ func stateFindings(tctx tools.ToolContext, scan api.CodeScan) {
 }
 
 // SummarizeFullPass reads a full pass by id, including members that have not started.
-func (v ResultViews) SummarizeFullPass(ctx context.Context, passID, view string, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
-	return v.summarizeFullPassScoped(ctx, passID, view, CallerScope{}, rejectFmt)
-}
-
-func (v ResultViews) summarizeFullPassScoped(ctx context.Context, passID, view string, scope CallerScope, rejectFmt *guidance.StaticRejectFormatter) (string, error) {
+func (v ResultViews) SummarizeFullPass(ctx context.Context, passID, view string, rejectFmt *guidance.StaticRejectFormatter, scopes ...CallerScope) (string, error) {
 	if v.FullPasses == nil {
 		return "", fmt.Errorf("scan coordinator not configured")
 	}
@@ -185,6 +181,10 @@ func (v ResultViews) summarizeFullPassScoped(ctx context.Context, passID, view s
 			Code: policycode.ScanPassNotFound,
 			Data: map[string]any{"pass_id": passID},
 		}, rejectFmt)
+	}
+	var scope CallerScope
+	if len(scopes) > 0 {
+		scope = scopes[0]
 	}
 	out, err := v.FullPassReceipt(ctx, *pass, ReceiptOptions{full: view == "full", scope: scope})
 	return out, scanbase.MapDrilldownReject(err, rejectFmt)
