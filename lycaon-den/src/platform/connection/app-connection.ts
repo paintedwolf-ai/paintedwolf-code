@@ -91,8 +91,17 @@ export function bindAppConnection(next: ConnectionServices): { signal: AbortSign
   invalidation.resetSettings();
   registerNoticePublisher(binding.notices);
   setBackendReachabilityObserver({
-    reachable: () => { if (services === binding) markSidecarConnected(binding.app); },
-    unreachable: () => { if (services === binding) binding.app.actions.setSidecarStatus("disconnected"); },
+    reachable: () => {
+      if (services !== binding) return;
+      if (binding.app.state.sidecarStatus !== "disconnected") return;
+      if (incompatibleHost()) return;
+      markSidecarConnected(binding.app);
+    },
+    unreachable: () => {
+      if (services !== binding) return;
+      if (binding.app.state.sidecarStatus === "connecting") return;
+      binding.app.actions.setSidecarStatus("disconnected");
+    },
   });
   return { signal: lifetime.signal, dispose: () => {
     if (services !== binding) return;

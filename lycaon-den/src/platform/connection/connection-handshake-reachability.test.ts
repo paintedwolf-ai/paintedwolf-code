@@ -129,9 +129,9 @@ describe("connection handshake gating, cached reconnect, and generation-scoped r
     const fetchOkA = deferred<Response>();
     const sameEndpoint = "http://127.0.0.1:9010";
     vi.stubGlobal("fetch", vi.fn((url: string) => {
-      if (url.endsWith("/v1/fail-a")) return fetchFailA.promise;
-      if (url.endsWith("/v1/body-a")) return fetchBodyA.promise;
-      if (url.endsWith("/v1/ok-a")) return fetchOkA.promise;
+      if (url.endsWith("/v1/projects")) return fetchFailA.promise;
+      if (url.endsWith("/v1/providers")) return fetchBodyA.promise;
+      if (url.endsWith("/v1/host")) return fetchOkA.promise;
       if (url.endsWith("/health")) return Promise.reject(new TypeError("ECONNREFUSED"));
       return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
     }));
@@ -145,9 +145,9 @@ describe("connection handshake gating, cached reconnect, and generation-scoped r
 
     const clientA = mod.attachKnownBackend(appStore, { baseUrl: sameEndpoint, apiToken: "tok-a" });
     await mod.waitForKnownBackendHandshake(clientA);
-    const reqFailA = lycaonFetch(boundConnA, "/v1/fail-a");
-    const reqBodyA = lycaonJson(boundConnA, "/v1/body-a");
-    const reqOkA = lycaonFetch(boundConnA, "/v1/ok-a");
+    const reqFailA = lycaonFetch(boundConnA, "/v1/projects");
+    const reqBodyA = lycaonJson(boundConnA, "/v1/providers");
+    const reqOkA = lycaonFetch(boundConnA, "/v1/host");
 
     const clientB = mod.attachKnownBackend(appStore, { baseUrl: sameEndpoint, apiToken: "tok-b" });
     await mod.waitForKnownBackendHandshake(clientB);
