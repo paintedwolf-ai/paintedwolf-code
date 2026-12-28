@@ -173,8 +173,8 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 		{File: "pkg/a.go", Kind: api.ScanWarningFilePartialParse, Message: "ok"},
 		{File: "secret/x.go", Kind: api.ScanWarningFilePartialParse, Message: "secret"},
 	}
-	seedScan("s1", "a1", "opengrep", []api.SecurityFinding{vis, hid}, warns, t0)
-	seedScan("s2", "a2", "gitleaks", []api.SecurityFinding{vis, hid}, warns, t0.Add(time.Second))
+	seedScan("scan-scope-0001", "a1", "opengrep", []api.SecurityFinding{vis, hid}, warns, t0)
+	seedScan("scan-scope-0002", "a2", "gitleaks", []api.SecurityFinding{vis, hid}, warns, t0.Add(time.Second))
 
 	views := ResultViews{
 		Reads:      sqlStore.Reads,
@@ -206,33 +206,33 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 	}
 
 	// scan_query coverage view
-	covOut, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"s1"}, "view": "coverage"}, tctx, coord, nil)
+	covOut, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-scope-0001"}, "view": "coverage"}, tctx, coord, nil)
 	testutil.FailErr(t, "runScanQuery coverage", err)
 	if strings.Contains(covOut, "secret/x.go") {
 		t.Fatalf("coverage query leaked hidden warning: %s", covOut)
 	}
 
 	// scan_query groups view
-	grpOut, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"s1"}, "view": "groups"}, tctx, coord, nil)
+	grpOut, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-scope-0001"}, "view": "groups"}, tctx, coord, nil)
 	testutil.FailErr(t, "runScanQuery groups", err)
 	if strings.Contains(grpOut, "r.hid") {
 		t.Fatalf("groups query leaked hidden rule: %s", grpOut)
 	}
 
 	// multi-scan scan_query and multi-scan scan_summary
-	multiQ, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"s1", "s2"}}, tctx, coord, nil)
+	multiQ, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-scope-0001", "scan-scope-0002"}}, tctx, coord, nil)
 	testutil.FailErr(t, "multi-scan query", err)
 	if strings.Contains(multiQ, "secret/x.go") {
 		t.Fatalf("multi-scan query leaked hidden finding: %s", multiQ)
 	}
-	multiSum, err := views.runScanSummary(ctx, map[string]any{"scan_ids": []string{"s1", "s2"}, "view": "full"}, tctx, coord, nil)
+	multiSum, err := views.runScanSummary(ctx, map[string]any{"scan_ids": []string{"scan-scope-0001", "scan-scope-0002"}, "view": "full"}, tctx, coord, nil)
 	testutil.FailErr(t, "multi-scan summary", err)
 	if strings.Contains(multiSum, "secret/x.go") || !strings.Contains(multiSum, `"withheld":true`) {
 		t.Fatalf("multi-scan summary unexpected: %s", multiSum)
 	}
 
 	// scan_compare
-	cmpOut, err := views.runScanCompare(ctx, map[string]any{"old_scan_id": "s1", "new_scan_id": "s2"}, tctx, coord, nil)
+	cmpOut, err := views.runScanCompare(ctx, map[string]any{"old_scan_id": "scan-scope-0001", "new_scan_id": "scan-scope-0002"}, tctx, coord, nil)
 	testutil.FailErr(t, "runScanCompare", err)
 	if strings.Contains(cmpOut, "secret/x.go") {
 		t.Fatalf("runScanCompare leaked hidden finding: %s", cmpOut)
