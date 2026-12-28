@@ -550,8 +550,8 @@ describe("WorkerTranscript", () => {
       ],
       before_cursor: "20",
       watermark: 20,
-      turn_clocks: [],
-      turn_loads: [],
+      turn_clocks: {},
+      turn_loads: {},
     });
 
     const viewport = document.createElement("div");
