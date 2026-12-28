@@ -454,6 +454,7 @@ it("ignores an older same-projection revealLine that resolves after a newer reve
     }),
   ];
   const frameObj: SourceComparisonFrame = {
+    kind: "comparison",
     view_id: "view-same",
     intent_revision: "1",
     projection_revision: "1",
@@ -626,6 +627,7 @@ it("recovers projection following and range loading when a rejected revealLine s
       });
     }
     return {
+      kind: "comparison",
       view_id: "view-nav",
       intent_revision: "1",
       projection_revision: String(projectionRevision),
@@ -713,6 +715,7 @@ it("prevents a stale offscreen reveal from resetting navigation state after an a
     let settleReveal!: () => void;
     const revealGate = new Promise<void>((resolve) => { settleReveal = resolve; });
     const makeFrame = (start: number): SourceComparisonFrame => ({
+      kind: "comparison",
       view_id: viewId,
       intent_revision: "1",
       projection_revision: String(projectionRevision),

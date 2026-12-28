@@ -223,7 +223,7 @@ describe("FilesEditor", () => {
       };
       const client = stubClient({
         ...host.methods,
-        getSourceViewRows: vi.fn(async (...args) => {
+        getSourceViewRows: vi.fn(async (...args: Parameters<typeof host.methods.getSourceViewRows>) => {
           await rowsGate;
           return host.methods.getSourceViewRows(...args);
         }),
