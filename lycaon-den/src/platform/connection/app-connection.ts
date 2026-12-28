@@ -30,6 +30,7 @@ let services: ConnectionServices | null = null;
 let bindingLifetime: AbortController | undefined;
 let engineFollower: ReturnType<typeof createEngineFollower> | undefined;
 let connectInFlight: Promise<LycaonClient> | null = null;
+const attachedHandshakes = new WeakMap<LycaonClient, Promise<boolean>>();
 /** OR-merged across concurrent connect callers for this in-flight attempt. */
 let connectFailureNotices = false;
 
@@ -161,6 +162,11 @@ function resetBackendEventStream(appStore: AppStore | null): void {
   }
 }
 
+/** Waits for an attached backend's initial handshake and returns whether it is compatible and still active. */
+export function waitForKnownBackendHandshake(client: LycaonClient): Promise<boolean> {
+  return attachedHandshakes.get(client) ?? Promise.resolve(true);
+}
+
 /** Attaches a known backend without managing its lifecycle. */
 export function attachKnownBackend(
   appStore: AppStore,
@@ -174,12 +180,26 @@ export function attachKnownBackend(
   setBackendConnection(connection);
   const client = host.bind(connection);
   void invalidateContributionFrame();
-  markSidecarConnected(appStore);
+  appStore.actions.setSidecarStatus("connecting");
   const generation = host.generation;
-  void host.handshake(client, generation).then((hostInfo) => {
+  const verified = host.handshake(client, generation).then((hostInfo) => {
     host.assertCurrent(generation, client);
-    if (hostInfo.compatible) resubscribeForegroundProjectEvents(appStore);
-  }).catch(() => undefined);
+    if (!hostInfo.compatible) {
+      appStore.actions.setSidecarStatus("connected");
+      return false;
+    }
+    markSidecarConnected(appStore);
+    resubscribeForegroundProjectEvents(appStore);
+    return true;
+  }).catch(() => {
+    if (generation === host.generation && host.client === client) {
+      host.clear();
+      clearBackendConnection();
+      appStore.actions.setSidecarStatus("disconnected");
+    }
+    return false;
+  });
+  attachedHandshakes.set(client, verified);
   return client;
 }
 
@@ -197,7 +217,11 @@ async function verifyCachedBackend(appStore: AppStore): Promise<boolean> {
     const generation = host.generation;
     await reconcile.syncProjectsFromBackend(appStore, client);
     host.assertCurrent(generation, client);
-    markSidecarConnected(appStore);
+    if (incompatibleHost()) {
+      appStore.actions.setSidecarStatus("connected");
+    } else {
+      markSidecarConnected(appStore);
+    }
     return true;
   } catch {
     return false;
@@ -230,10 +254,7 @@ export async function connectAppBackend(
       retireBackendConnection();
     }
     const discover = known
-      ? async () => {
-        setBackendConnection(known);
-        return known;
-      }
+      ? async () => known
       : discoverBackend;
     return connectAppBackendInner(appStore, host.generation, discover);
   }).catch((err) => {
@@ -273,6 +294,7 @@ async function connectAppBackendInner(
     const connection = await discover();
     host.assertCurrent(generation);
     resetBackendEventStream(appStore);
+    setBackendConnection(connection);
     const client = host.bind(connection);
     // Client discovery may finish after hydration begins.
     void invalidateContributionFrame();

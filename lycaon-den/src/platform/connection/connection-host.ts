@@ -4,6 +4,7 @@ import { createLycaonClient } from "../../api/client-impl.ts";
 import { noteContinuationHostBoot } from "../../notices/continuation-notices.ts";
 import type { BackendConnection } from "./backend.ts";
 import { contractCompatible, noteHostInfo, type HostInfoNote } from "./host-identity.ts";
+import { setActiveReachabilityConnection } from "./request-connectivity.ts";
 
 export class ConnectionHost {
   // Reactive so views that read the client before connecting re-run once it binds.
@@ -23,13 +24,22 @@ export class ConnectionHost {
   get client(): LycaonClient | null { return this.currentClient; }
   get connection(): BackendConnection | null { return this.currentConnection; }
   get generation(): number { return this.currentGeneration; }
-  advance(): void { this.currentGeneration++; }
+  advance(): void {
+    this.currentGeneration++;
+    setActiveReachabilityConnection(null);
+  }
   bind(connection: BackendConnection): LycaonClient {
-    this.currentConnection = connection;
-    this.currentClient = createLycaonClient(connection);
+    const boundConnection: BackendConnection = { ...connection };
+    this.currentConnection = boundConnection;
+    setActiveReachabilityConnection(boundConnection);
+    this.currentClient = createLycaonClient(boundConnection);
     return this.currentClient;
   }
-  clear(): void { this.currentClient = null; this.currentConnection = null; }
+  clear(): void {
+    this.currentClient = null;
+    this.currentConnection = null;
+    setActiveReachabilityConnection(null);
+  }
   readonly setClientForTest = (client: LycaonClient | null): void => { this.currentClient = client; };
   readonly getClient = (): LycaonClient | null => this.currentClient;
   assertCurrent(generation: number, client?: LycaonClient): void {

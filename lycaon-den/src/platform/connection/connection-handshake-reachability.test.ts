@@ -1,0 +1,188 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  bindFixtureServices,
+  createFixtureApp,
+  createLycaonClient,
+  installConnectionFixtureCleanup,
+  loadModule,
+  reconcileActiveScope,
+  refreshPreflight,
+  subscribeEvents,
+} from "./app-connection-test-fixture.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { testHostInfo } from "./host-identity-test.ts";
+import { hostIdentity, incompatibleHost } from "./host-identity.ts";
+import { createShellStore } from "../../store/shell-store.ts";
+import { createProjectsStore } from "../../store/projects-store.ts";
+import { lycaonFetch, lycaonJson } from "../../api/http.ts";
+import { confirmBackendReachability } from "./request-connectivity.ts";
+
+installConnectionFixtureCleanup();
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("connection handshake gating, cached reconnect, and generation-scoped reachability", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("defers attachKnownBackend readiness and subscription until handshake resolves, blocking incompatible and rejected hosts", async () => {
+    const mod = await loadModule();
+    const appStore = createFixtureApp();
+    const shell = createShellStore("connected");
+    shell.commitStageScope({ projectId: "p1", sessionId: "s1" });
+    bindFixtureServices(mod, { shell });
+
+    const hsIncompat = deferred<ReturnType<typeof testHostInfo>>();
+    createLycaonClient.mockReturnValueOnce(stubClient({ getHost: () => hsIncompat.promise }));
+    const incompatClient = mod.attachKnownBackend(appStore, { baseUrl: "http://127.0.0.1:8788", apiToken: "tok" });
+    const incompatReady = mod.waitForKnownBackendHandshake(incompatClient);
+
+    expect(appStore.state.sidecarStatus).toBe("connecting");
+    expect(refreshPreflight).not.toHaveBeenCalled();
+    expect(subscribeEvents).not.toHaveBeenCalled();
+
+    hsIncompat.resolve(testHostInfo({ contract_version: "99.0.0" }));
+    expect(await incompatReady).toBe(false);
+    expect(appStore.state.sidecarStatus).toBe("connected");
+    expect(incompatibleHost()?.contract_version).toBe("99.0.0");
+    expect(refreshPreflight).not.toHaveBeenCalled();
+    expect(subscribeEvents).not.toHaveBeenCalled();
+
+    // Rejected handshake clears client and returns disconnected without readiness/subscription.
+    const hsFail = deferred<ReturnType<typeof testHostInfo>>();
+    createLycaonClient.mockReturnValueOnce(stubClient({ getHost: () => hsFail.promise }));
+    const failClient = mod.attachKnownBackend(appStore, { baseUrl: "http://127.0.0.1:8789", apiToken: "tok2" });
+    const failReady = mod.waitForKnownBackendHandshake(failClient);
+    hsFail.reject(new Error("handshake refused"));
+    expect(await failReady).toBe(false);
+    expect(appStore.state.sidecarStatus).toBe("disconnected");
+    expect(mod.getLycaonClient()).toBeNull();
+    expect(refreshPreflight).not.toHaveBeenCalled();
+    expect(subscribeEvents).not.toHaveBeenCalled();
+
+    // Compatible control marks connected, runs readiness, and subscribes foreground project.
+    const hsOk = deferred<ReturnType<typeof testHostInfo>>();
+    createLycaonClient.mockReturnValueOnce(stubClient({ getHost: () => hsOk.promise }));
+    const okClient = mod.attachKnownBackend(appStore, { baseUrl: "http://127.0.0.1:8790", apiToken: "tok3" });
+    const okReady = mod.waitForKnownBackendHandshake(okClient);
+    hsOk.resolve(testHostInfo({ host_id: "host-ok", boot_id: "boot-ok", contract_version: "1.0.0" }));
+    expect(await okReady).toBe(true);
+    expect(appStore.state.sidecarStatus).toBe("connected");
+    expect(refreshPreflight).toHaveBeenCalledTimes(1);
+    expect(subscribeEvents).toHaveBeenCalledTimes(1);
+    expect(hostIdentity()?.host_id).toBe("host-ok");
+  });
+
+  it("does not fire readiness on incompatible cached reconnect and reconciles on boot_id change at a stable endpoint", async () => {
+    const mod = await loadModule();
+    const appStore = createFixtureApp();
+    appStore.actions.setCurrentSession({ id: "sess-1" } as never);
+    const shell = createShellStore("connected");
+    shell.commitStageScope({ projectId: "p1", sessionId: "sess-1" });
+    bindFixtureServices(mod, { shell });
+    const projects = createProjectsStore(mod.getLycaonClient, { onProjectEvent: () => () => {} });
+    bindFixtureServices(mod, { projects });
+
+    let hostReply = testHostInfo({ host_id: "host-stable", boot_id: "boot-1", contract_version: "1.0.0" });
+    createLycaonClient.mockReturnValueOnce(stubClient({
+      getHost: vi.fn(async () => hostReply),
+      listProjects: vi.fn(async () => []),
+    }));
+    await mod.connectAppBackend(appStore);
+    refreshPreflight.mockClear();
+    subscribeEvents.mockClear();
+    reconcileActiveScope.mockClear();
+
+    // Restart on the same endpoint with a new boot_id (same host_id, same store_revision).
+    hostReply = testHostInfo({ host_id: "host-stable", boot_id: "boot-2", contract_version: "1.0.0" });
+    await mod.connectAppBackend(appStore);
+    expect(reconcileActiveScope).toHaveBeenCalledTimes(1);
+    expect(subscribeEvents).toHaveBeenCalledTimes(1);
+
+    // Incompatible cached host does not run readiness or subscription.
+    refreshPreflight.mockClear();
+    subscribeEvents.mockClear();
+    appStore.actions.setSidecarStatus("disconnected");
+    hostReply = testHostInfo({ host_id: "host-stable", boot_id: "boot-3", contract_version: "99.0.0" });
+    await mod.connectAppBackend(appStore);
+    expect(appStore.state.sidecarStatus).toBe("connected");
+    expect(refreshPreflight).not.toHaveBeenCalled();
+    expect(subscribeEvents).not.toHaveBeenCalled();
+  });
+
+  it("ignores stale HTTP failure, body error, and late success across reused endpoint generations while preserving within-generation probe order", async () => {
+    const mod = await loadModule();
+    const appStore = createFixtureApp();
+    bindFixtureServices(mod, {});
+
+    const fetchFailA = deferred<Response>();
+    const fetchBodyA = deferred<Response>();
+    const fetchOkA = deferred<Response>();
+    const sameEndpoint = "http://127.0.0.1:9010";
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url.endsWith("/v1/fail-a")) return fetchFailA.promise;
+      if (url.endsWith("/v1/body-a")) return fetchBodyA.promise;
+      if (url.endsWith("/v1/ok-a")) return fetchOkA.promise;
+      if (url.endsWith("/health")) return Promise.reject(new TypeError("ECONNREFUSED"));
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    }));
+
+    // Bind real clients with distinct connection lifetimes on the SAME endpoint URL.
+    let boundConnA!: { baseUrl: string; apiToken: string };
+    let boundConnB!: { baseUrl: string; apiToken: string };
+    createLycaonClient
+      .mockImplementationOnce((conn) => { boundConnA = conn; return stubClient({ getHost: async () => testHostInfo({ boot_id: "boot-a" }) }); })
+      .mockImplementationOnce((conn) => { boundConnB = conn; return stubClient({ getHost: async () => testHostInfo({ boot_id: "boot-b" }) }); });
+
+    const clientA = mod.attachKnownBackend(appStore, { baseUrl: sameEndpoint, apiToken: "tok-a" });
+    await mod.waitForKnownBackendHandshake(clientA);
+    const reqFailA = lycaonFetch(boundConnA, "/v1/fail-a");
+    const reqBodyA = lycaonJson(boundConnA, "/v1/body-a");
+    const reqOkA = lycaonFetch(boundConnA, "/v1/ok-a");
+
+    const clientB = mod.attachKnownBackend(appStore, { baseUrl: sameEndpoint, apiToken: "tok-b" });
+    await mod.waitForKnownBackendHandshake(clientB);
+    expect(appStore.state.sidecarStatus).toBe("connected");
+
+    // Stale A network failure must not mark B disconnected.
+    fetchFailA.reject(new TypeError("connection reset"));
+    await expect(reqFailA).rejects.toThrow();
+    expect(appStore.state.sidecarStatus).toBe("connected");
+
+    // Stale A body read TypeError must not mark B disconnected.
+    fetchBodyA.resolve({
+      ok: true,
+      status: 200,
+      json: async () => { throw new TypeError("body stream aborted"); },
+    } as unknown as Response);
+    await expect(reqBodyA).rejects.toThrow();
+    expect(appStore.state.sidecarStatus).toBe("connected");
+
+    // Stale A late success must not flip an offline B back to connected.
+    appStore.actions.setSidecarStatus("disconnected");
+    fetchOkA.resolve(new Response("{}", { status: 200 }));
+    await reqOkA;
+    expect(appStore.state.sidecarStatus).toBe("disconnected");
+
+    // Within B, a newer reachability probe supersedes an older in-flight probe.
+    const olderProbe = deferred<boolean>();
+    const newerProbe = deferred<boolean>();
+    const pOld = confirmBackendReachability(() => olderProbe.promise, boundConnB);
+    const pNew = confirmBackendReachability(() => newerProbe.promise, boundConnB);
+    newerProbe.resolve(true);
+    await pNew;
+    expect(appStore.state.sidecarStatus).toBe("connected");
+    olderProbe.resolve(false);
+    await pOld;
+    expect(appStore.state.sidecarStatus).toBe("connected");
+  });
+});

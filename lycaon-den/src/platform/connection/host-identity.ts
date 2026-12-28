@@ -13,11 +13,12 @@ function setHostInfo(info: HostInfo | null): void {
   publishHostInfo(info);
 }
 
-// Kept across disconnects so reconnecting to a different install is recognized.
+// Kept across disconnects so reconnecting to a different install or boot is recognized.
 let lastHostId: string | null = null;
+let lastBootId: string | null = null;
 
 export type HostInfoNote = {
-  /** The connected installation changed across reconnects. */
+  /** The connected installation or host boot changed across reconnects. */
   hostChanged: boolean;
   compatible: boolean;
 };
@@ -65,13 +66,17 @@ export function incompatibleHost(): HostInfo | null {
 }
 
 export function noteHostInfo(info: HostInfo): HostInfoNote {
-  const hostChanged = lastHostId !== null && lastHostId !== info.host_id;
+  const hostChanged =
+    (lastHostId !== null && lastHostId !== info.host_id) ||
+    (lastBootId !== null && lastBootId !== info.boot_id);
   lastHostId = info.host_id;
+  lastBootId = info.boot_id;
   setHostInfo(info);
   return { hostChanged, compatible: contractCompatible(info.contract_version) };
 }
 
 export function resetHostIdentityForTest(info: HostInfo | null = null): void {
   lastHostId = info?.host_id ?? null;
+  lastBootId = info?.boot_id ?? null;
   setHostInfo(info);
 }
