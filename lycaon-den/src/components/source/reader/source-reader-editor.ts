@@ -200,6 +200,7 @@ export class ReaderEditor {
   private readonly stopViewportInput: () => void;
   private restoredViewport?: { anchor: NonNullable<DenReaderViewState["viewport"]>; revision: number; top?: number };
   private selectAll = false;
+  private restoringSelection = false;
   private sourceSelection: { anchor: ReaderBoundary; head: ReaderBoundary }[] = [];
   private displayPrefs: EditorDisplayPrefs;
   private readonly options: ReaderEditorOptions;
@@ -270,7 +271,7 @@ export class ReaderEditor {
         EditorView.updateListener.of(update => {
           if (update.docChanged || update.geometryChanged) this.scheduleViewport("content");
           else if (update.viewportChanged) this.scheduleViewport("viewport");
-          if (update.selectionSet && !update.transactions.some(transaction => transaction.effects.some(effect => effect.is(setDocument)))) {
+          if (!this.restoringSelection && update.selectionSet && !update.transactions.some(transaction => transaction.effects.some(effect => effect.is(setDocument)))) {
             this.selectAll = false;
             this.sourceSelection = update.state.selection.ranges.flatMap((range, index) => {
               const previous = update.startState.selection.ranges[index], saved = this.sourceSelection[index];
@@ -319,7 +320,12 @@ export class ReaderEditor {
     this.sourceSelection = structuredClone(selection.ranges);
     const ranges = this.selectionRanges(this.document);
     if (!ranges.length) return;
-    this.view.dispatch({ selection: EditorSelection.create(ranges, Math.min(ranges.length - 1, selection.main)) });
+    this.restoringSelection = true;
+    try {
+      this.view.dispatch({ selection: EditorSelection.create(ranges, Math.min(ranges.length - 1, selection.main)) });
+    } finally {
+      this.restoringSelection = false;
+    }
   }
 
   /** Maps the held source boundaries onto a document's positions. */
