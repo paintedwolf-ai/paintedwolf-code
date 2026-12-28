@@ -158,9 +158,9 @@ async function openLiveEventHarness(appStore: ReturnType<typeof createAppStore>)
 
   const sub = subscribeEvents(
     { baseUrl: "http://127.0.0.1:8787", apiToken: "test-token" },
+    PROJECT_ID,
     {},
     {
-      projectId: PROJECT_ID,
       storeActions: appStore.actions,
       appStore,
     },
@@ -235,7 +235,7 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
         },
       } as EventEnvelope);
       await sse.push({
-        topic: EVENT_TOPIC.LLM_CALL,
+        topic: EVENT_TOPIC.LLM,
         data: makeLlmCall(SESSION_ID, { call_id: "call-live", seq: 4, status: "active" }),
       } as EventEnvelope);
 
@@ -462,12 +462,14 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
           messages: [
             {
               id: "msg-obsolete",
-              session_id: SESSION_ID,
               role: "assistant",
               content: "obsolete message",
+              origin: "model",
+              authority: "none",
+              trust_tier: "trusted",
               created_at: "2026-12-13T05:00:00Z",
-              ordinal: 1,
-            } as Message,
+              seq: 1,
+            },
           ],
         },
       ),
@@ -521,14 +523,16 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
       }),
     );
 
-    const largeMessage = {
+    const largeMessage: Message = {
       id: "msg-large",
-      session_id: SESSION_ID,
       role: "assistant",
       content: "x".repeat(100_000),
+      origin: "model",
+      authority: "none",
+      trust_tier: "trusted",
       created_at: "2026-12-13T05:00:00Z",
-      ordinal: 1,
-    } as Message;
+      seq: 1,
+    };
 
     let applyAllowed = true;
     const enriching = enrichCreatedSession(
