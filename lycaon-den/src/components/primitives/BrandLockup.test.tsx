@@ -8,8 +8,8 @@ import { BrandLockup } from "./BrandLockup.tsx";
 import { STOCK_FRAME } from "../../contributions/stock-frame.generated.ts";
 import { applyTheme, clearTheme, STOCK_LIGHT_THEME } from "../../contributions/theme-application.ts";
 
-const GLOBAL_COMPONENTS_CSS = readFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), "..", "..", "global-components.css"),
+const BRANDING_CSS = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), "..", "..", "styling", "chrome", "branding.css"),
   "utf8",
 );
 
@@ -22,28 +22,41 @@ describe("BrandLockup mounted surface and visibility", () => {
     styleEl = undefined;
   });
 
-  it("paints plate and bars via theme CSS variables and hides via visibility without display:none", () => {
+  it("paints plate and bars via theme CSS variables, inherits root glyph mark override, and hides via visibility without display:none", () => {
     styleEl = document.createElement("style");
-    styleEl.textContent = GLOBAL_COMPONENTS_CSS;
+    styleEl.textContent = BRANDING_CSS;
     document.head.appendChild(styleEl);
 
     const daylight = STOCK_FRAME.themes.find((t) => t.id === STOCK_LIGHT_THEME)!;
     const { container } = render(() => <BrandLockup />);
+    const lockup = container.querySelector(".den-brand-lockup")!;
+    const glyph = container.querySelector(".den-brand-lockup__glyph")!;
     const svg = container.querySelector("svg")!;
+    expect(lockup).toBeTruthy();
+    expect(glyph).toBeTruthy();
     expect(svg).toBeTruthy();
 
     const plate = svg.querySelector("rect")!;
     const barsGroup = svg.querySelector("g")!;
     expect(plate.getAttribute("fill")).toBe("var(--den-brand-field)");
-    expect(barsGroup.getAttribute("fill")).toBe("var(--den-brand-glyph-mark)");
+    expect(barsGroup.getAttribute("fill")).toBe("var(--den-brand-glyph-mark, var(--den-accent-signal))");
     expect(svg.innerHTML).not.toMatch(/fill="#[0-9a-fA-F]{3,8}"/);
 
-    applyTheme({ ...daylight, logomark: "shown" });
-    expect(getComputedStyle(svg).visibility).not.toBe("hidden");
-    expect(getComputedStyle(svg).display).not.toBe("none");
+    applyTheme({ ...daylight, logomark: "shown" }, document.documentElement, {
+      accent: "#1e3a5f",
+      increaseContrast: false,
+    });
+    const rootMark = document.documentElement.style.getPropertyValue("--den-brand-glyph-mark");
+    expect(rootMark).toMatch(/^#[\da-f]{6}$/i);
+    // Lockup must inherit the root override rather than shadowing it with --den-accent-signal.
+    expect(getComputedStyle(lockup).getPropertyValue("--den-brand-glyph-mark").trim()).toBe(rootMark);
+    expect(getComputedStyle(glyph).visibility).not.toBe("hidden");
+    expect(getComputedStyle(glyph).display).not.toBe("none");
 
     applyTheme({ ...daylight, logomark: "hidden" });
+    expect(getComputedStyle(glyph).visibility).toBe("hidden");
     expect(getComputedStyle(svg).visibility).toBe("hidden");
+    expect(getComputedStyle(glyph).display).not.toBe("none");
     expect(getComputedStyle(svg).display).not.toBe("none");
   });
 });
