@@ -616,6 +616,7 @@ describe("the diffs page", () => {
   });
 
   it("clears a latched reader error after switching comparisons to a healthy read", async () => {
+    onTestFinished(mockReaderViewport());
     const store = createNoticeStore();
     registerNoticePublisher(store);
 
