@@ -179,6 +179,7 @@ class ReceiptSinkTests(unittest.TestCase):
                 "run_desktop_driver",
                 return_value={
                     "schema": "wea-native-den-linux-tauri-v1",
+                    "tier": "native-den-tauri-app",
                     "passed": True,
                     "api_readback": {"error": secret_token},
                 },
@@ -192,6 +193,8 @@ class ReceiptSinkTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertNotIn(secret_token, buf.getvalue())
             emitted = json.loads(buf.getvalue())
+            self.assertEqual(emitted["schema"], "wea-native-den-linux-tauri-v1")
+            self.assertEqual(emitted["tier"], "native-den-tauri-app")
             self.assertFalse(emitted["passed"])
             self.assertEqual(emitted["blocked_reason"], "canary_in_receipt")
 
