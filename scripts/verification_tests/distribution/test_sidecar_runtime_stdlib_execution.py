@@ -67,7 +67,7 @@ from grounding.sidecar_runtime import (
 with tempfile.TemporaryDirectory() as td:
     prefix = build_exact_binary_debugger_prefix(pathlib.Path(td))
     assert isinstance(prefix, list) and len(prefix) > 0
-inferior, events = parse_friction_trace_log("PW_GND_OWNED_PID=4242\n")
+inferior, events = parse_friction_trace_log("PW_GND_OWNED_PID=4242\\n")
 assert inferior == 4242 and events == ()
 
 obs = lambda name: CounterObservation(name=name, value=0, status="observed", source="fixture")
