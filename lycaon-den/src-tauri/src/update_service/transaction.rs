@@ -18,6 +18,7 @@ mod tests;
 pub use admission::{launch, run_helper, Launch, Lease};
 pub use confirmation::confirm_startup;
 pub use handoff::Activation;
+use handoff::ActivationOrigin;
 use installer::{executable, hash};
 use journal::{read, write, Phase, Transaction};
 pub use state::{clear_failed, recovery_guidance, resume};
@@ -229,6 +230,11 @@ pub async fn prepare_exit(
     emit(app, &mut inner.state);
     Ok(Some(Activation {
         transaction: t,
+        origin: if explicit {
+            ActivationOrigin::Explicit
+        } else {
+            ActivationOrigin::Automatic
+        },
         _permit: permit,
     }))
 }
@@ -254,6 +260,7 @@ async fn resume_committed(
     emit(app, &mut inner.state);
     Ok(Activation {
         transaction: t,
+        origin: ActivationOrigin::CommittedRecovery,
         _permit: permit,
     })
 }

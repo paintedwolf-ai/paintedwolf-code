@@ -217,7 +217,7 @@ pub fn update_dir() -> Result<PathBuf, UpdateError> {
     Ok(preferences_dir()?.join("installations").join(id))
 }
 
-const PREFERENCES_LOCK_FILE: &str = "preferences.lock";
+pub(super) const PREFERENCES_LOCK_FILE: &str = "preferences.lock";
 
 pub fn write_preferences(dir: &Path, preferences: &Preferences) -> Result<(), UpdateError> {
     write_json_atomic(
