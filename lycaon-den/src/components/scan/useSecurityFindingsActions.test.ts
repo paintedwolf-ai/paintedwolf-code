@@ -1,6 +1,7 @@
 import { createRoot, createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClient } from "../../test/client-fixture.ts";
+import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { CodeScan, FindingLedgerEntry, ProjectRoot, SecurityFinding } from "../../api/types.ts";
 import type { FindingLedgerModel } from "./create-finding-ledger.ts";
@@ -159,7 +160,7 @@ describe("useSecurityFindingsActions", () => {
       "export matches 5001 findings, which exceeds the limit of 5000; narrow the filters and try again";
 
     const exportProjectFindings = vi
-      .fn<Parameters<typeof stubClient>[0]["exportProjectFindings"]>()
+      .fn<LycaonClient["exportProjectFindings"]>()
       .mockRejectedValueOnce(
         new LycaonApiError("Invalid request", 400, "invalid_request", {
           details: {
