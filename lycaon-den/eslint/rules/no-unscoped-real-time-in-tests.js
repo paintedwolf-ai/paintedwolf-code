@@ -139,6 +139,13 @@ function parseToFakeCaps(arg) {
 }
 
 function clockMutationForCall(sourceCode, callNode) {
+  if (
+    callNode.callee.type === "MemberExpression" &&
+    callNode.callee.object.type === "CallExpression"
+  ) {
+    const chained = clockMutationForCall(sourceCode, callNode.callee.object);
+    if (chained) return chained;
+  }
   const path = memberPath(callNode.callee);
   if (!path || path.length < 2) return null;
   const root = path[0];
