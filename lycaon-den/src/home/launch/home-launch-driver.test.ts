@@ -975,12 +975,11 @@ describe("home launch persistence", () => {
     let releaseUpload2!: () => void;
     const upload2StartedPromise = new Promise<void>((resolve) => { upload2Started = resolve; });
     const upload2Gate = new Promise<void>((resolve) => { releaseUpload2 = resolve; });
-    client = stubClient({
-      uploadAttachment: vi.fn(async (...args: Parameters<LycaonClient["uploadAttachment"]>) => {
-        upload2Started();
-        await upload2Gate;
-        return baseUpload(...args);
-      }),
+    client = host.client();
+    client.uploadAttachment = vi.fn(async (...args: Parameters<LycaonClient["uploadAttachment"]>) => {
+      upload2Started();
+      await upload2Gate;
+      return baseUpload(...args);
     });
     const id2 = launch("Prompt halted mid-upload", [chip]);
     driveLaunch(id2);
