@@ -26,7 +26,7 @@ type hydrateRecordingPassStore struct {
 }
 
 func (h *hydrateRecordingPassStore) OpenReadSession(ctx context.Context) (scanrecords.PassReadSession, error) {
-	view, err := h.FullPassStore.OpenReadView(ctx)
+	view, err := h.OpenReadView(ctx)
 	if err != nil {
 		return nil, err
 	}
