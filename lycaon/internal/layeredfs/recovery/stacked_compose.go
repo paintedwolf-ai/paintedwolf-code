@@ -30,6 +30,7 @@ func composeEffectiveStackedManifest(
 	}
 	landedFinalByPath := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry)
 	effectiveByPath := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry)
+	emittedUndone := make(map[layeredfs.QualifiedPath]bool)
 	gitObjects := make(map[string]bool)
 	mergedRefs := make(map[string]string)
 	mergedRoots := make(map[string]checkpoint.RootGitRefs)
@@ -62,9 +63,10 @@ func composeEffectiveStackedManifest(
 				includeGit(m)
 			}
 			for _, e := range m.Entries {
-				if st.undone[e.Path] {
+				if st.undone[e.Path] && !emittedUndone[e.Path] {
 					if undoneEntry, ok := undoneEntries[e.Path]; ok {
 						mergeEntryIntoStackedMap(undoneEntry, nil, effectiveByPath)
+						emittedUndone[e.Path] = true
 					}
 				}
 				landedFinalByPath[e.Path] = e
