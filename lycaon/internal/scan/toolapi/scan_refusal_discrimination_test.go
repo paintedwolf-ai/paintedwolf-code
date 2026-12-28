@@ -76,7 +76,7 @@ func TestScanCompareDistinguishesExplicitVsAutomaticMissingBaseline(t *testing.T
 		t.Fatalf("explicit missing old_scan_id must not set scan_baseline_missing: %+v", explicitRej.Data)
 	}
 
-	// Omitted old_scan_id with no prior compatible scan MUST set scan_baseline_missing=true and reason=no_previous_complete.
+	// Omitted old_scan_id with no prior compatible scan sets scan_baseline_missing and no_previous_complete.
 	_, err = reg.Run(context.Background(), "scan_compare", map[string]any{
 		"new_scan_id": s1,
 	}, scanToolContext("sess-1", projectDir))
@@ -88,7 +88,7 @@ func TestScanCompareDistinguishesExplicitVsAutomaticMissingBaseline(t *testing.T
 		t.Fatalf("automatic missing baseline data = %+v, want scan_baseline_missing=true and reason=no_previous_complete", autoRej.Data)
 	}
 
-	// Three compatible scans plus an incompatible intermediate scan prove explicit oldest vs automatic immediate predecessor.
+	// Three compatible scans plus an incompatible scan separate explicit oldest from immediate predecessor.
 	s2 := seedCompareScan(t, store, compareSeedOpts{
 		projectDir: projectDir,
 		categories: []api.ScanCategory{api.ScanCategorySecurity},
@@ -163,7 +163,7 @@ func TestScanPackDistinguishesEmptyInventoryIncompatibleEngineInvalidCategoryAnd
 		t.Fatalf("empty inventory data = %+v, want scan_no_engines=true and empty engines", emptyRej.Data)
 	}
 
-	// 2. Incompatible engine (SCA-only) -> ScanPackNoHostEngine with scan_no_engines=false and actual engine/category metadata.
+	// 2. Incompatible engine (SCA-only) -> ScanPackNoHostEngine with scan_no_engines=false and engine metadata.
 	scaOnlyReg := register(&fanOutMockRegistry{scanners: []scanbase.CodeScanner{
 		&scantest.MockScanner{IDVal: "lycaon-sca", CategoryList: []api.ScanCategory{api.ScanCategorySCA}},
 	}})
