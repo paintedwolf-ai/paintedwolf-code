@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -191,7 +192,20 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 				[]string{"1.1.1.1:443"},
 			)
 
-			err := caps.awaitDirectIPCapability(t.Context(), review.Action, review.Lease, tctx, nil)
+			directFact := gate.Fact{
+				Gate:   api.GateUnobservedChannel,
+				Key:    "boundary.egress",
+				Value:  gate.EgressDirectIP,
+				Source: "confine",
+			}
+			approval := &hitl.ApprovalResult{
+				Decision: &gate.Decision{
+					Primary: api.GateUnobservedChannel,
+					Cited:   []gate.Fact{directFact},
+				},
+			}
+
+			err := caps.awaitDirectIPCapability(t.Context(), review.Action, review.Lease, tctx, approval)
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) {
 				t.Fatalf("err = %v, want *toolrejection.ToolReject", err)
