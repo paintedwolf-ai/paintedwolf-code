@@ -119,9 +119,9 @@ describe("ReviewFileRow revert", () => {
         onRowMenu={() => {}}
       />
     ));
-    expect(screen.getAllByText(/Renamed/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId("changes-row-detail").textContent).toContain("Renamed");
     expect(screen.queryByText(/^Created/)).toBeNull();
-    const stepText = screen.getByTestId("changes-row-steps").textContent ?? "";
+    const stepText = screen.getAllByTestId("changes-step").map((el) => el.textContent ?? "").join("\n");
     expect(stepText).toContain("Renamed");
     expect(stepText).not.toContain("Modified · rename_file");
   });
