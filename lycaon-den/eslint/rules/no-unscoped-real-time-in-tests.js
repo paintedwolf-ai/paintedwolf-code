@@ -417,7 +417,7 @@ export default {
 export const cases = [
   // 1. Sibling test false pass: fake timers in test A do not exempt test B.
   {
-    file: "src/test/clock-scope.test.ts",
+    file: "src/test/test-infrastructure-contract.test.ts",
     code: `
       import { it, vi } from "vitest";
       it("uses fake timers", () => {
@@ -432,7 +432,7 @@ export const cases = [
   },
   // 2. Before timer install: sleep before vi.useFakeTimers() is flagged.
   {
-    file: "src/test/clock-scope.test.ts",
+    file: "src/test/test-infrastructure-contract.test.ts",
     code: `
       import { it, vi } from "vitest";
       it("sleeps before install", () => {
@@ -444,7 +444,7 @@ export const cases = [
   },
   // 3. After restore: sleep after vi.useRealTimers() is flagged.
   {
-    file: "src/test/clock-scope.test.ts",
+    file: "src/test/test-infrastructure-contract.test.ts",
     code: `
       import { it, vi } from "vitest";
       it("sleeps after restore", () => {
@@ -458,7 +458,7 @@ export const cases = [
   },
   // 4. Date-only spy does not exempt setTimeout or performance.now() deadline.
   {
-    file: "src/test/clock-scope.test.ts",
+    file: "src/test/test-infrastructure-contract.test.ts",
     code: `
       import { it, vi } from "vitest";
       it("date-only spy", () => {
@@ -474,7 +474,7 @@ export const cases = [
   },
   // 5. Partial fake timer sets only exempt the faked capabilities.
   {
-    file: "src/test/clock-scope.test.ts",
+    file: "src/test/test-infrastructure-contract.test.ts",
     code: `
       import { it, vi } from "vitest";
       it("partial Date only", () => {
@@ -494,7 +494,7 @@ export const cases = [
   },
   // 6. Conditional setup does not exempt subsequent statements.
   {
-    file: "src/test/clock-scope.test.ts",
+    file: "src/test/test-infrastructure-contract.test.ts",
     code: `
       import { it, vi } from "vitest";
       it("conditional install", () => {
@@ -508,7 +508,7 @@ export const cases = [
   },
   // 7. Nested hook ordering: inner restore overrides outer beforeEach install; positive suite control passes.
   {
-    file: "src/test/clock-scope.test.ts",
+    file: "src/test/test-infrastructure-contract.test.ts",
     code: `
       import { beforeEach, describe, it, vi } from "vitest";
       describe("outer", () => {
@@ -532,7 +532,7 @@ export const cases = [
   },
   // 8. Unrelated local names: shadowed vi does not exempt; shadowed setTimeout does not false-positive.
   {
-    file: "src/test/clock-scope.test.ts",
+    file: "src/test/test-infrastructure-contract.test.ts",
     code: `
       import { it } from "vitest";
       it("shadowed vi", () => {
