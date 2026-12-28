@@ -1,12 +1,11 @@
 package enumclosure
 
 import (
-	"sort"
+	"go/ast"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"github.com/paintedwolf-ai/snib/arch"
 )
 
 const sourcefeedDir = "internal/sourcefeed"
@@ -55,42 +54,55 @@ func emitDoorAnchors() []invariants.Anchor {
 	return anchors
 }
 
-func emitSiteIdentity(module string, site emitSite) invariants.Identity {
-	pkg := module + "/" + site.dir
-	if recv, name, ok := strings.Cut(site.function, "."); ok {
-		return invariants.Identity{Pkg: pkg, Recv: recv, Name: name}
+// hasDirectCall reports whether body directly calls target outside nested
+// function literals (matching snib/arch.RequireCalls direct-call semantics
+// without requiring multi-context Layout.Unexamined configuration).
+func hasDirectCall(r *invariants.Run, file *invariants.GoFile, body *ast.BlockStmt, target invariants.Identity) bool {
+	if body == nil {
+		return false
 	}
-	return invariants.Identity{Pkg: pkg, Name: site.function}
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if res := r.ResolveCall(file, call); res.IsResolved() && res.Object == target {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 func checkEmitDoors(r *invariants.Run) {
-	module := r.Go().Module
 	feedPkg := r.TypedPackage(sourcefeedDir).Types.Path()
-	byCall := map[string][]invariants.Identity{}
-	seenByCall := map[string]map[invariants.Identity]bool{}
+	seen := map[emitSite]bool{}
 	var registered []string
 	for _, door := range sortedKeys(emitterSites) {
 		registered = append(registered, string(door))
 		sites := emitterSites[door]
 		r.Expect(len(sites), "emit sites for "+string(door))
 		for _, site := range sites {
-			id := emitSiteIdentity(module, site)
-			if seenByCall[site.call] == nil {
-				seenByCall[site.call] = map[invariants.Identity]bool{}
+			decl := r.Declaration(site.dir, site.function)
+			fn := decl.Node.(*ast.FuncDecl)
+			found, checked := seen[site]
+			if !checked {
+				target := invariants.Identity{Pkg: feedPkg, Name: site.call}
+				found = hasDirectCall(r, decl.File, fn.Body, target)
+				seen[site] = found
 			}
-			if !seenByCall[site.call][id] {
-				seenByCall[site.call][id] = true
-				byCall[site.call] = append(byCall[site.call], id)
+			if !found {
+				r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(fn.Pos())}, "%s (%s) must call sourcefeed.%s", site.function, door, site.call)
 			}
 		}
-	}
-	callNames := make([]string, 0, len(byCall))
-	for callName := range byCall {
-		callNames = append(callNames, callName)
-	}
-	sort.Strings(callNames)
-	for _, callName := range callNames {
-		arch.RequireCalls(r, "emit_"+strings.ToLower(callName), byCall[callName], invariants.Identity{Pkg: feedPkg, Name: callName})
 	}
 
 	declaredItems := r.StringConstants(sourcefeedDir, "EmitDoor", invariants.Value)
