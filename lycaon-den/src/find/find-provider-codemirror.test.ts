@@ -151,10 +151,10 @@ describe("find-provider-codemirror", () => {
     const grow = createCodeMirrorFindProvider({ getView: () => growView });
     expect(grow.scopeToSelection(true)).toBe(true);
     grow.setQuery("aa", { caseSensitive: false });
-    expect(grow.replaceCurrent("LONG_AA")).toBe(true);
-    expect(grow.replaceCurrent("LONG_AA")).toBe(true);
-    expect(grow.replaceCurrent("LONG_AA")).toBe(false);
-    expect(growView.state.doc.toString()).toBe("LONG_AA\nLONG_AA\naa");
+    expect(grow.replaceCurrent("LONG_BB")).toBe(true);
+    expect(grow.replaceCurrent("LONG_BB")).toBe(true);
+    expect(grow.replaceCurrent("LONG_BB")).toBe(false);
+    expect(growView.state.doc.toString()).toBe("LONG_BB\nLONG_BB\naa");
     growView.destroy();
 
     // 3. Equal-length control.
