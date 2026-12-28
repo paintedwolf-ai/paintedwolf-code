@@ -237,7 +237,7 @@ export const joinLines: StateCommand = ({ state, dispatch }) => {
         nextMainIndex = group.selectionIndex;
       }
     } else {
-      const mapped = changeSet.mapPos(state.selection.ranges[i].head, 1);
+      const mapped = changeSet.mapPos(state.selection.ranges[i]!.head, 1);
       if (i === state.selection.mainIndex) {
         nextMainIndex = selections.length;
       }
