@@ -343,4 +343,99 @@ describe("MarkSecretDialog layout", () => {
     await waitFor(() => expect(onMarked).toHaveBeenCalledExactlyOnceWith("KEY_B2"));
     expect(screen.queryByTestId("mark-secret-dialog")).toBeNull();
   });
+
+  it.each(["resolve", "reject"] as const)(
+    "resets submitting and draft state on direct non-null A->B target replacement when stale A %s",
+    async (settlement) => {
+    let resolveA!: (name: string) => void;
+    let rejectA!: (err: Error) => void;
+    const markA = new Promise<string>((resolve, reject) => {
+      resolveA = resolve;
+      rejectA = reject;
+    });
+    const targetA: MarkSecretTarget = {
+      path: "a.env",
+      line: 1,
+      dirty: false,
+      preview: vi.fn(async () => ({
+        eligible: true,
+        start: 0,
+        end: 10,
+        shape: "SHAPE_A",
+        rune_length: 10,
+        byte_length: 10,
+        trimmed_leading: 0,
+        trimmed_trailing: 0,
+      })),
+      mark: vi.fn(() => markA),
+    };
+    const markB = vi.fn(async () => "KEY_B");
+    const targetB: MarkSecretTarget = {
+      path: "b.env",
+      line: 2,
+      dirty: false,
+      preview: vi.fn(async () => ({
+        eligible: true,
+        start: 0,
+        end: 10,
+        shape: "SHAPE_B",
+        rune_length: 10,
+        byte_length: 10,
+        trimmed_leading: 0,
+        trimmed_trailing: 0,
+      })),
+      mark: markB,
+    };
+
+    const [activeTarget, setActiveTarget] = createSignal<MarkSecretTarget | null>(targetA);
+    const onClose = vi.fn(() => setActiveTarget(null));
+    const onMarked = vi.fn();
+    const onError = vi.fn();
+
+    render(() => (
+      <MarkSecretDialog
+        target={activeTarget()}
+        onClose={onClose}
+        onMarked={onMarked}
+        onError={onError}
+      />
+    ));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("SHAPE_A"),
+    );
+    fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "DRAFT_A" } });
+    fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "Purpose A" } });
+    flush();
+    fireEvent.click(screen.getByTestId("mark-secret-submit"));
+    flush();
+    expect((screen.getByTestId("mark-secret-submit") as HTMLButtonElement).disabled).toBe(true);
+
+    // Direct non-null A -> B swap without intermediate null
+    flush(() => setActiveTarget(targetB));
+    await waitFor(() =>
+      expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("SHAPE_B"),
+    );
+    expect((screen.getByTestId("mark-secret-name") as HTMLInputElement).value).toBe("");
+    expect((screen.getByTestId("mark-secret-purpose") as HTMLInputElement).value).toBe("");
+
+    // Stale A settlement must not disturb B
+    if (settlement === "resolve") resolveA("DRAFT_A");
+    else rejectA(new Error("stale A failure"));
+    await new Promise((r) => setTimeout(r, 0));
+    flush();
+    expect(onMarked).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+
+    // B is independently usable and submits cleanly
+    fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "KEY_B" } });
+    fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "Purpose B" } });
+    flush();
+    expect((screen.getByTestId("mark-secret-submit") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("mark-secret-submit"));
+    await waitFor(() => expect(onMarked).toHaveBeenCalledExactlyOnceWith("KEY_B"));
+    expect(markB).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
 });

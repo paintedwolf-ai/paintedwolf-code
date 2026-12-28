@@ -38,14 +38,12 @@ export function MarkSecretDialog(props: Props) {
     onEscape: () => close(),
   });
 
-  createEffect(() => props.target, (next) => {
+  createEffect(() => props.target, () => {
     openSession += 1;
-    if (!next) {
-      setName("");
-      setPurpose("");
-      setTrim(true);
-      setSubmitting(false);
-    }
+    setName("");
+    setPurpose("");
+    setTrim(true);
+    setSubmitting(false);
   });
 
   onCleanup(() => {
