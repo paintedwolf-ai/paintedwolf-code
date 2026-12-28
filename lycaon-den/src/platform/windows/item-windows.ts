@@ -324,10 +324,20 @@ export async function startItemWindowViewMirror(): Promise<() => void> {
             setInventoryReady(true);
           },
         );
-        const initial = await invoke<ItemWindowView[]>("list_item_window_views");
-        if (viewMirror === mirror && !receivedEvent) { setViews(initial); setInventoryReady(true); }
+        try {
+          const initial = await invoke<ItemWindowView[]>("list_item_window_views");
+          if (viewMirror === mirror && !receivedEvent) {
+            setViews(initial);
+            setInventoryReady(true);
+          }
+        } catch (error) {
+          if (!receivedEvent) throw error;
+        }
       } catch (error) {
-        if (viewMirror === mirror) viewMirror = undefined;
+        if (viewMirror === mirror) {
+          viewMirror = undefined;
+          setInventoryReady(false);
+        }
         mirror.stop();
         throw error;
       }
