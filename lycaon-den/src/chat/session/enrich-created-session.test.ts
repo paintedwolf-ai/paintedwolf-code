@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAppStore } from "../../store/app-state.ts";
+import type { LycaonClient } from "../../api/client.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import {
   resetSessionSnapshotReads,
@@ -133,7 +134,7 @@ function createRecentsSpy() {
   return { recents, registered };
 }
 
-function makeClient(overrides: Parameters<typeof stubClient>[0] = {}) {
+function makeClient(overrides: Partial<LycaonClient> = {}) {
   return stubClient({
     getActiveWorkflowRun: vi.fn(async () => ({ run: null })),
     ...overrides,
