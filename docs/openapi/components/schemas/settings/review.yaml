@@ -57,12 +57,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ContentReviewRule"
-    SkipReviewPathMode:
-      x-go-generate: true
-      type: string
-      enum:
-      - day
-      - always
     SkipReviewPathRequest:
       x-go-generate: true
       type: object
@@ -76,4 +70,7 @@ components:
         tool:
           type: string
         mode:
-          $ref: "#/components/schemas/SkipReviewPathMode"
+          type: string
+          enum:
+          - day
+          - always

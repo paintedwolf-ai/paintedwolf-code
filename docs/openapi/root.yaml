@@ -1565,8 +1565,6 @@ components:
       $ref: components/schemas/settings/review.yaml#/components/schemas/ReviewSettingsResponse
     UpdateReviewSettingsRequest:
       $ref: components/schemas/settings/review.yaml#/components/schemas/UpdateReviewSettingsRequest
-    SkipReviewPathMode:
-      $ref: components/schemas/settings/review.yaml#/components/schemas/SkipReviewPathMode
     SkipReviewPathRequest:
       $ref: components/schemas/settings/review.yaml#/components/schemas/SkipReviewPathRequest
     VerifySettingsResponse:
