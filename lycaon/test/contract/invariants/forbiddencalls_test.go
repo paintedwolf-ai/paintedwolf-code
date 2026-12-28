@@ -204,6 +204,7 @@ func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 	for name, tc := range map[string]struct {
 		extra map[string]string
 		want  invariantstest.Outcome
+		count int
 	}{
 		"credential epoch guarded only by worktree coverage": {
 			extra: map[string]string{
@@ -302,7 +303,8 @@ func check(root string) bool {
 }
 `,
 			},
-			want: invariantstest.Unresolved,
+			want:  invariantstest.Unresolved,
+			count: 2,
 		},
 		"imported package function delegation": {
 			extra: map[string]string{
@@ -321,8 +323,12 @@ func check(root string) bool {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			wantCount := tc.count
+			if wantCount == 0 {
+				wantCount = 1
+			}
 			files := invariantstest.With(invariantstest.With(base, credentialStreamFixture), tc.extra)
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, wantCount)
 		})
 	}
 }
