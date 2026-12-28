@@ -238,7 +238,8 @@ export async function discardPendingItemWindowDrags(): Promise<void> {
 let confirmedDropTarget: string | null = null;
 let confirmedDropTargetSeq = 0;
 let nextDropTargetSeq = 0;
-let inFlightDropTarget: {
+let pendingDropTargetCount = 0;
+let latestInFlightDropTarget: {
   key: string | null;
   seq: number;
   promise: Promise<void>;
@@ -248,14 +249,18 @@ function publishFileTabDropTargetState(
   targetKey: string | null,
   dispatch: () => Promise<void>,
 ): Promise<void> {
-  if (inFlightDropTarget) {
-    if (inFlightDropTarget.key === targetKey) {
-      return inFlightDropTarget.promise;
-    }
-  } else if (confirmedDropTarget === targetKey) {
+  if (
+    latestInFlightDropTarget &&
+    latestInFlightDropTarget.key === targetKey &&
+    pendingDropTargetCount === 1
+  ) {
+    return latestInFlightDropTarget.promise;
+  }
+  if (pendingDropTargetCount === 0 && confirmedDropTarget === targetKey) {
     return Promise.resolve();
   }
   const seq = ++nextDropTargetSeq;
+  pendingDropTargetCount += 1;
   const promise = (async () => {
     try {
       await dispatch();
@@ -264,12 +269,13 @@ function publishFileTabDropTargetState(
         confirmedDropTargetSeq = seq;
       }
     } finally {
-      if (inFlightDropTarget?.seq === seq) {
-        inFlightDropTarget = null;
+      pendingDropTargetCount -= 1;
+      if (latestInFlightDropTarget?.seq === seq) {
+        latestInFlightDropTarget = null;
       }
     }
   })();
-  inFlightDropTarget = { key: targetKey, seq, promise };
+  latestInFlightDropTarget = { key: targetKey, seq, promise };
   return promise;
 }
 

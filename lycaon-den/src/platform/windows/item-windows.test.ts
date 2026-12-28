@@ -175,4 +175,83 @@ describe("file tab drop-target cache", () => {
     await clearFileTabDropTarget();
     expect(tauriMocks.invoke).toHaveBeenCalledTimes(2);
   });
+
+  it("retries rejected clear while an older update is still pending in both settlement orders", async () => {
+    // Order 1: A pending -> clear rejects -> retry clear succeeds -> A settles later.
+    let resolveA1!: () => void;
+    tauriMocks.invoke
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveA1 = resolve;
+          }),
+      )
+      .mockRejectedValueOnce(new Error("clear rejected"))
+      .mockResolvedValueOnce(undefined);
+
+    const pendingA1 = updateFileTabDropTarget("p1", rectA);
+    await expect(clearFileTabDropTarget()).rejects.toThrow("clear rejected");
+    // Retry clear BEFORE A1 settles must NOT be suppressed against confirmed=null.
+    await clearFileTabDropTarget();
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(3);
+    expect(tauriMocks.invoke).toHaveBeenNthCalledWith(3, "clear_file_tab_drop_target");
+
+    resolveA1();
+    await pendingA1;
+    // Newer clear (seq 3) remains confirmed, so another clear deduplicates.
+    await clearFileTabDropTarget();
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(3);
+
+    // Order 2: A pending -> clear rejects -> A settles -> retry clear succeeds.
+    tauriMocks.invoke.mockReset();
+    let resolveA2!: () => void;
+    tauriMocks.invoke
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveA2 = resolve;
+          }),
+      )
+      .mockRejectedValueOnce(new Error("clear rejected 2"))
+      .mockResolvedValueOnce(undefined);
+
+    const pendingA2 = updateFileTabDropTarget("p1", rectA);
+    await expect(clearFileTabDropTarget()).rejects.toThrow("clear rejected 2");
+    resolveA2();
+    await pendingA2;
+    await clearFileTabDropTarget();
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(3);
+    expect(tauriMocks.invoke).toHaveBeenNthCalledWith(3, "clear_file_tab_drop_target");
+  });
+
+  it("retries rejected A when confirmed is A and an overlapping B is still pending", async () => {
+    let resolveB!: () => void;
+    tauriMocks.invoke
+      .mockResolvedValueOnce(undefined) // initial A confirms
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveB = resolve;
+          }),
+      ) // B pending
+      .mockRejectedValueOnce(new Error("A rejected")) // overlapping A rejects
+      .mockResolvedValueOnce(undefined); // retry A succeeds
+
+    await updateFileTabDropTarget("p1", rectA);
+    const pendingB = updateFileTabDropTarget("p1", rectB);
+    await expect(updateFileTabDropTarget("p1", rectA)).rejects.toThrow("A rejected");
+    // Retry A while B is still pending must NOT be suppressed against confirmed=A.
+    await updateFileTabDropTarget("p1", rectA);
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(4);
+    expect(tauriMocks.invoke).toHaveBeenNthCalledWith(4, "update_file_tab_drop_target", {
+      projectId: "p1",
+      ...rectA,
+    });
+
+    resolveB();
+    await pendingB;
+    // Retry A (seq 4) remains confirmed over older B (seq 2).
+    await updateFileTabDropTarget("p1", rectA);
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(4);
+  });
 });
