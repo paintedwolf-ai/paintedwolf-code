@@ -17,17 +17,20 @@ const EvidenceDirEnv = "PW_INVARIANT_EVIDENCE_DIR"
 // SuiteEvidence records live registered families, per-rule evaluation outcomes,
 // and fixture-enrollment contract status without raw fixture data.
 type SuiteEvidence struct {
-	SchemaVersion              int              `json:"schema_version"`
-	Suite                      string           `json:"suite"`
-	Package                    string           `json:"package"`
-	Shard                      string           `json:"shard,omitempty"`
-	Filtered                   bool             `json:"filtered"`
-	TestRunFilter              string           `json:"test_run_filter,omitempty"`
-	ExitCode                   int              `json:"exit_code"`
-	SnibtestEnrollmentEnforced bool             `json:"snibtest_enrollment_enforced"`
-	FixtureEvidenceGranularity string           `json:"fixture_evidence_granularity"`
-	FixtureEvidenceStatus      string           `json:"fixture_evidence_status"`
-	Families                   []FamilyEvidence `json:"families"`
+	SchemaVersion              int               `json:"schema_version"`
+	Suite                      string            `json:"suite"`
+	Package                    string            `json:"package"`
+	Revision                   string            `json:"revision,omitempty"`
+	Selection                  string            `json:"selection,omitempty"`
+	Shard                      string            `json:"shard,omitempty"`
+	Producer                   string            `json:"producer,omitempty"`
+	Filtered                   bool              `json:"filtered"`
+	ActiveFilters              map[string]string `json:"active_filters,omitempty"`
+	ExitCode                   int               `json:"exit_code"`
+	SnibtestEnrollmentEnforced bool              `json:"snibtest_enrollment_enforced"`
+	FixtureEvidenceGranularity string            `json:"fixture_evidence_granularity"`
+	FixtureEvidenceStatus      string            `json:"fixture_evidence_status"`
+	Families                   []FamilyEvidence  `json:"families"`
 }
 
 // FamilyEvidence records one registered invariant family's rules and outcomes.
@@ -58,19 +61,21 @@ type EvidenceRecorder struct {
 }
 
 // NewEvidenceRecorder derives expected family and rule identities directly from live registration.
+// Partial-run flags are inspected later in WriteIfEnabled after m.Run() parses flags.
 func NewEvidenceRecorder(suite, pkg string, families ...Family) *EvidenceRecorder {
-	runFilter := ""
-	if f := flag.Lookup("test.run"); f != nil {
-		runFilter = f.Value.String()
+	revision := strings.TrimSpace(os.Getenv("PW_INVARIANT_EVIDENCE_REVISION"))
+	if revision == "" {
+		revision = strings.TrimSpace(os.Getenv("GITHUB_SHA"))
 	}
 	rec := &EvidenceRecorder{
 		suite: SuiteEvidence{
 			SchemaVersion: 1,
 			Suite:         suite,
 			Package:       pkg,
-			Shard:         os.Getenv("PW_GO_SHARD"),
-			Filtered:      runFilter != "",
-			TestRunFilter: runFilter,
+			Revision:      revision,
+			Selection:     strings.TrimSpace(os.Getenv("PW_INVARIANT_EVIDENCE_SELECTION")),
+			Shard:         strings.TrimSpace(os.Getenv("PW_GO_SHARD")),
+			Producer:      fmt.Sprintf("pid-%d", os.Getpid()),
 			Families:      make([]FamilyEvidence, 0, len(families)),
 		},
 		ruleRefs: make(map[string]*RuleEvidence),
@@ -134,7 +139,24 @@ func (r *EvidenceRecorder) RecordResult(familyName, ruleName string, res Result)
 	}
 }
 
+// activeTestFilters mirrors snibtest.Run's partial-run flag checks after flag.Parse().
+func activeTestFilters() map[string]string {
+	filters := map[string]string{}
+	for _, name := range []string{"test.run", "test.skip", "test.list", "test.fuzz"} {
+		if f := flag.Lookup(name); f != nil {
+			if val := strings.TrimSpace(f.Value.String()); val != "" {
+				filters[name] = val
+			}
+		}
+	}
+	if len(filters) == 0 {
+		return nil
+	}
+	return filters
+}
+
 // WriteIfEnabled atomically writes the suite evidence JSON when PW_INVARIANT_EVIDENCE_DIR is set.
+// Call after m.Run() and final suite checks so parsed flags and final exit code are accurate.
 func (r *EvidenceRecorder) WriteIfEnabled(exitCode int, snibtestEnrollmentEnforced bool) error {
 	if r == nil {
 		return nil
@@ -146,18 +168,32 @@ func (r *EvidenceRecorder) WriteIfEnabled(exitCode int, snibtestEnrollmentEnforc
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create invariant evidence dir: %w", err)
 	}
+	filters := activeTestFilters()
 	r.mu.Lock()
+	r.suite.ActiveFilters = filters
+	r.suite.Filtered = len(filters) > 0
 	r.suite.ExitCode = exitCode
 	r.suite.SnibtestEnrollmentEnforced = snibtestEnrollmentEnforced
+
+	allEvaluated := len(r.ruleRefs) > 0
+	for _, entry := range r.ruleRefs {
+		if !entry.Evaluated {
+			allEvaluated = false
+			break
+		}
+	}
+
 	if snibtestEnrollmentEnforced {
 		r.suite.FixtureEvidenceGranularity = "rule"
 		switch {
 		case r.suite.Filtered:
 			r.suite.FixtureEvidenceStatus = "partial"
-		case exitCode != 0:
-			r.suite.FixtureEvidenceStatus = "missing"
-		default:
+		case exitCode == 0 && allEvaluated:
 			r.suite.FixtureEvidenceStatus = "verified"
+		default:
+			// A nonzero exit code alone does not isolate missing fixture enrollment
+			// from repository rule violations or other test failures.
+			r.suite.FixtureEvidenceStatus = "unknown"
 		}
 	} else {
 		r.suite.FixtureEvidenceGranularity = "none"
@@ -170,13 +206,13 @@ func (r *EvidenceRecorder) WriteIfEnabled(exitCode int, snibtestEnrollmentEnforc
 	}
 	payload = append(payload, '\n')
 
-	name := r.suite.Suite
+	shardTag := "unsharded"
 	if r.suite.Shard != "" {
-		sanitized := strings.NewReplacer("/", "-", " ", "_").Replace(r.suite.Shard)
-		name += "-shard-" + sanitized
+		shardTag = strings.NewReplacer("/", "-", " ", "_").Replace(r.suite.Shard)
 	}
+	name := fmt.Sprintf("%s-%s-%d", r.suite.Suite, shardTag, os.Getpid())
 	target := filepath.Join(dir, name+".json")
-	tmp := filepath.Join(dir, fmt.Sprintf(".%s.%d.tmp", name, os.Getpid()))
+	tmp := filepath.Join(dir, fmt.Sprintf(".%s.tmp", name))
 	if err := os.WriteFile(tmp, payload, 0o644); err != nil {
 		return fmt.Errorf("write temp invariant evidence: %w", err)
 	}

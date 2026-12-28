@@ -47,15 +47,17 @@ def _suite_signature(suite_record):
                 rule.get("missing_anchor_count", 0),
                 rule.get("stale_exemption_count", 0),
             )
+    active_filters = tuple(sorted((suite_record.get("active_filters") or {}).items()))
     return (
         suite_record.get("filtered", False),
+        active_filters,
         suite_record.get("exit_code", 0),
         suite_record.get("fixture_evidence_status", "unknown"),
         tuple(sorted(sig.items())),
     )
 
 
-def _summarize_suite(suite_name, records):
+def _summarize_suite(suite_name, records, expected_revision=None):
     if not records:
         return {
             "suite": suite_name,
@@ -63,6 +65,9 @@ def _summarize_suite(suite_name, records):
             "fixture_evidence_status": "missing",
             "fixture_evidence_granularity": "none",
             "shards": [],
+            "revisions": [],
+            "selections": [],
+            "revision_mismatch": False,
             "duplicate_shards": False,
             "conflicting_shards": False,
             "declared_rules": 0,
@@ -76,6 +81,12 @@ def _summarize_suite(suite_name, records):
         }
 
     shards = sorted({r.get("shard") or "unsharded" for r in records})
+    revisions = sorted({r["revision"] for r in records if r.get("revision")})
+    selections = sorted({r["selection"] for r in records if r.get("selection")})
+    revision_mismatch = (
+        len(revisions) > 1
+        or (bool(expected_revision) and bool(revisions) and any(rev != expected_revision for rev in revisions))
+    )
     duplicate_shards = len(records) > 1
     signatures = {_suite_signature(r) for r in records}
     conflicting_shards = len(signatures) > 1
@@ -135,7 +146,7 @@ def _summarize_suite(suite_name, records):
 
     filtered = any(r.get("filtered", False) for r in records)
     exit_codes = [int(r.get("exit_code", 0)) for r in records]
-    if conflicting_shards:
+    if conflicting_shards or revision_mismatch:
         status = "unknown"
         fixture_status = "unknown"
     elif declared == 0:
@@ -146,7 +157,7 @@ def _summarize_suite(suite_name, records):
         fixture_status = "partial" if primary.get("snibtest_enrollment_enforced") else "unknown"
     elif errored > 0 or violated > 0 or any(c != 0 for c in exit_codes):
         status = "verified"
-        fixture_status = "missing" if primary.get("snibtest_enrollment_enforced") else "unknown"
+        fixture_status = "unknown"
     else:
         status = "verified"
         fixture_status = primary.get("fixture_evidence_status", "unknown")
@@ -156,12 +167,15 @@ def _summarize_suite(suite_name, records):
         "package": primary.get("package", ""),
         "status": status,
         "filtered": filtered,
-        "test_run_filter": primary.get("test_run_filter", ""),
+        "active_filters": primary.get("active_filters") or {},
         "exit_code": max(exit_codes) if exit_codes else 0,
         "snibtest_enrollment_enforced": bool(primary.get("snibtest_enrollment_enforced", False)),
         "fixture_evidence_granularity": primary.get("fixture_evidence_granularity", "none"),
         "fixture_evidence_status": fixture_status,
         "shards": shards,
+        "revisions": revisions,
+        "selections": selections,
+        "revision_mismatch": revision_mismatch,
         "shard_records": len(records),
         "duplicate_shards": duplicate_shards,
         "conflicting_shards": conflicting_shards,
@@ -234,7 +248,8 @@ def reconcile(evidence_dir, *, expected_suites=DEFAULT_EXPECTED_SUITES, revision
         if extra not in all_suite_names:
             all_suite_names.append(extra)
 
-    suites = [_summarize_suite(name, by_suite.get(name, [])) for name in all_suite_names]
+    expected_rev = revision or _git_revision()
+    suites = [_summarize_suite(name, by_suite.get(name, []), expected_revision=expected_rev) for name in all_suite_names]
     statuses = {s["status"] for s in suites}
     if not by_suite:
         overall_status = "missing"
@@ -260,7 +275,7 @@ def reconcile(evidence_dir, *, expected_suites=DEFAULT_EXPECTED_SUITES, revision
     report = {
         "schema_version": 1,
         "informational_only": True,
-        "revision": revision or _git_revision(),
+        "revision": expected_rev,
         "selection": selection,
         "expected_suites": list(expected_suites),
         "overall_status": overall_status,

@@ -14,25 +14,28 @@ if str(SCRIPTS) not in sys.path:
 import invariant_evidence
 
 
-def _suite_payload(suite, *, filtered=False, exit_code=0, enrolled=True, shard="",
-                   outcome="passed", evaluated=True, violations=0, exemptions=()):
+def _suite_payload(suite, *, filtered=False, active_filters=None, exit_code=0, enrolled=True, shard="",
+                   revision="abc123", selection="fast", outcome="passed", evaluated=True, violations=0, exemptions=()):
     fixture_status = "unknown"
     granularity = "none"
     if enrolled:
         granularity = "rule"
         if filtered:
             fixture_status = "partial"
-        elif exit_code != 0:
-            fixture_status = "missing"
-        else:
+        elif exit_code == 0 and evaluated:
             fixture_status = "verified"
+        else:
+            fixture_status = "unknown"
+    filters = active_filters if active_filters is not None else ({"test.run": "^TestOnlyOne$"} if filtered else {})
     return {
         "schema_version": 1,
         "suite": suite,
         "package": f"github.com/lycaon/lycaon/test/contract/{suite}",
+        "revision": revision,
+        "selection": selection,
         "shard": shard,
         "filtered": filtered,
-        "test_run_filter": "^TestOnlyOne$" if filtered else "",
+        "active_filters": filters,
         "exit_code": exit_code,
         "snibtest_enrollment_enforced": enrolled,
         "fixture_evidence_granularity": granularity,
@@ -111,14 +114,36 @@ class InvariantEvidenceReconcileTests(unittest.TestCase):
         self.assertEqual(by_name["invariants"]["status"], "unknown")
         self.assertEqual(conflict["overall_status"], "unknown")
 
-    def test_failing_fixture_removed_marks_fixture_evidence_missing(self):
+    def test_nonzero_exit_cannot_claim_verified_or_prove_missing_fixture(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "invariants.json").write_text(json.dumps(_suite_payload("invariants", exit_code=1, enrolled=True)))
             Path(tmp, "promptrender.json").write_text(json.dumps(_suite_payload("promptrender")))
             report = invariant_evidence.reconcile(tmp, revision="abc123")
         by_name = {s["suite"]: s for s in report["suites"]}
-        self.assertEqual(by_name["invariants"]["fixture_evidence_status"], "missing")
-        self.assertEqual(report["overall_fixture_evidence"], "missing")
+        self.assertEqual(by_name["invariants"]["fixture_evidence_status"], "unknown")
+        self.assertEqual(report["overall_fixture_evidence"], "unknown")
+
+    def test_revision_mismatch_downgrades_suite_to_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "invariants.json").write_text(json.dumps(_suite_payload("invariants", revision="stale999")))
+            Path(tmp, "promptrender.json").write_text(json.dumps(_suite_payload("promptrender", revision="abc123")))
+            report = invariant_evidence.reconcile(tmp, revision="abc123")
+        by_name = {s["suite"]: s for s in report["suites"]}
+        self.assertTrue(by_name["invariants"]["revision_mismatch"])
+        self.assertEqual(by_name["invariants"]["status"], "unknown")
+        self.assertEqual(report["overall_status"], "unknown")
+
+    def test_skip_list_fuzz_filters_prevent_full_credit(self):
+        for flag_name in ("test.skip", "test.list", "test.fuzz"):
+            with self.subTest(flag=flag_name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    Path(tmp, "invariants.json").write_text(
+                        json.dumps(_suite_payload("invariants", filtered=True, active_filters={flag_name: "Foo"}))
+                    )
+                    Path(tmp, "promptrender.json").write_text(json.dumps(_suite_payload("promptrender")))
+                    report = invariant_evidence.reconcile(tmp, revision="abc123")
+                self.assertEqual(report["overall_status"], "partial")
+                self.assertEqual(report["overall_fixture_evidence"], "partial")
 
     def test_rule_error_tracked_separately_from_violations(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -136,9 +161,11 @@ class InvariantEvidenceReconcileTests(unittest.TestCase):
 
     def test_baseline_diff_and_explicit_only_changed_file_mapping(self):
         with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, "invariants.json").write_text(json.dumps(_suite_payload("invariants")))
-            Path(tmp, "promptrender.json").write_text(json.dumps(_suite_payload("promptrender", enrolled=False)))
+            Path(tmp, "invariants.json").write_text(json.dumps(_suite_payload("invariants", revision="base1")))
+            Path(tmp, "promptrender.json").write_text(json.dumps(_suite_payload("promptrender", revision="base1", enrolled=False)))
             baseline = invariant_evidence.reconcile(tmp, revision="base1")
+            Path(tmp, "invariants.json").write_text(json.dumps(_suite_payload("invariants", revision="head2")))
+            Path(tmp, "promptrender.json").write_text(json.dumps(_suite_payload("promptrender", revision="head2", enrolled=False)))
             report = invariant_evidence.reconcile(
                 tmp,
                 revision="head2",

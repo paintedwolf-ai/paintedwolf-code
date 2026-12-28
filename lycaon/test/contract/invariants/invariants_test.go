@@ -24,10 +24,6 @@ func TestMain(m *testing.M) {
 	extpacks.SetActive(stock.Catalog)
 	suiteEvidence = invariants.NewEvidenceRecorder("invariants", "github.com/lycaon/lycaon/test/contract/invariants", families...)
 	code := m.Run()
-	if err := suiteEvidence.WriteIfEnabled(code, false); err != nil {
-		println("invariants: write evidence:", err.Error())
-		code = 1
-	}
 	if corpus, err := invariants.Shared(); err == nil {
 		if stats := corpus.Stats(); stats.GoParses > 1 || stats.TypeChecks > 1 {
 			println("invariants: the Go corpus loaded more than once:", stats.GoParses, "parses,", stats.TypeChecks, "type-checks")
@@ -37,6 +33,10 @@ func TestMain(m *testing.M) {
 			println("invariants:", err.Error())
 			code = 1
 		}
+	}
+	if err := suiteEvidence.WriteIfEnabled(code, false); err != nil {
+		println("invariants: write evidence:", err.Error())
+		code = 1
 	}
 	os.Exit(code)
 }
