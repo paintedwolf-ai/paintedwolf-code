@@ -439,12 +439,24 @@ describe("worktree choice per chat", () => {
             });
         }),
     );
+    const repoEntry = {
+      repo_id: "repo-1",
+      label: "repo-1",
+      root_ids: [],
+      available: true,
+      ahead: 0,
+      behind: 0,
+      dirty: false,
+      staged_count: 0,
+      unstaged_count: 0,
+      changed_count: 0,
+    };
     const client = stubClient({ listGitWorktrees: listGitWorktrees as never });
     const scope = createWorktreeChoiceScope({
       appStore,
       client: () => client,
       activeProjectId: () => P,
-      loadRepos: async () => ["repo-1"],
+      loadRepos: async () => [repoEntry],
     });
     onTestFinished(scope.dispose);
 
@@ -467,7 +479,7 @@ describe("worktree choice per chat", () => {
       appStore,
       client: () => client,
       activeProjectId: () => P,
-      loadRepos: async () => ["repo-1"],
+      loadRepos: async () => [repoEntry],
     });
     onTestFinished(scope2.dispose);
     appStore.actions.setCurrentSession(catalogSession("chat-a"));
@@ -489,7 +501,7 @@ describe("worktree choice per chat", () => {
       appStore,
       client: () => client,
       activeProjectId: () => P,
-      loadRepos: async () => ["repo-1"],
+      loadRepos: async () => [repoEntry],
     });
     onTestFinished(scope3.dispose);
     const navNewerPick = pickNavigatedWorktree(appStore, P, "wt-nav");

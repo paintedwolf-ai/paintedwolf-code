@@ -370,7 +370,7 @@ describe("worktree choice and lifecycle independence", () => {
     let releaseFlush!: () => void;
     vi.mocked(flushEditorDocumentDraft).mockClear();
     vi.mocked(preserveEditorDocumentOperations).mockClear();
-    vi.mocked(flushEditorDocumentDraft).mockImplementationOnce((docId: string) => {
+    vi.mocked(flushEditorDocumentDraft).mockImplementationOnce((docId: string | null | undefined) => {
       events.push(`flush:start:${docId}`);
       return new Promise<void>((resolve) => {
         releaseFlush = () => {
