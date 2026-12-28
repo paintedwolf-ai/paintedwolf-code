@@ -400,7 +400,7 @@ webE2e(
     await expect(page.getByTestId("git-worktree-result")).toContainText(
       "README.md",
     );
-    // Verify both checkouts remain clean, unaborted merge state is absent, and heads/content are intact before removal.
+    // Verify both checkouts stay clean with intact heads/content and no merge state before removal.
     expect(runGitOut(root, "rev-parse", "HEAD")).toBe(baseHeadBeforeConflict);
     expect(runGitOut(wtPath, "rev-parse", "HEAD")).toBe(wtHeadBeforeConflict);
     expect(runGitOut(root, "status", "--porcelain")).toBe("");
