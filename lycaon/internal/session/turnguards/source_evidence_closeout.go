@@ -2,7 +2,6 @@ package turnguards
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
@@ -11,42 +10,45 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SourceEvidence enforces only explicit workflow checks. assessment is the current
-// draft's `[verify:]`; a blocked one is the honest way out.
+// SourceEvidence enforces explicit workflow checks using the host source-gate
+// evaluation. A current settled failure/unverifiable check or unavailable
+// execution tools permits reporting the blocker without passing the gate.
 func (m *Service) SourceEvidence(
 	ctx context.Context,
 	sess *api.Session,
 	history []api.Message,
-	assessment *verification.Assessment,
 	surfaceID string,
 	invokeAllowed bool,
 ) (*guidance.Refusal, bool) {
-	if m == nil || m.Verification == nil || sess == nil || !invokeAllowed {
+	if m == nil || m.Verification == nil || sess == nil || !invokeAllowed || sess.IsWorkerChild() {
 		return nil, false
 	}
-	if sess.IsWorkerChild() {
+	eval, err := m.Verification.EvaluateSourceGate(ctx, sess, history)
+	return m.sourceEvidenceWithEval(ctx, sess, eval, err, surfaceID, invokeAllowed)
+}
+
+func (m *Service) sourceEvidenceWithEval(
+	ctx context.Context,
+	sess *api.Session,
+	eval sessionverification.SourceGateEvaluation,
+	evalErr error,
+	surfaceID string,
+	invokeAllowed bool,
+) (*guidance.Refusal, bool) {
+	if m == nil || m.Verification == nil || sess == nil || !invokeAllowed || sess.IsWorkerChild() {
 		return nil, false
 	}
 	surfaceID = strings.TrimSpace(surfaceID)
 	if surfaceID == spawn.SurfaceImplementSynthesis || !guard.SurfaceFinishesWithUserProse(surfaceID) {
 		return nil, false
 	}
-	blocked := assessment.Valid() && assessment.Method == verification.Blocked
-	if required, err := m.Verification.RequiresPhaseVerify(ctx, sess.ID); err != nil && !blocked {
-		return refuseUnread(err)
-	} else if !required {
-		return nil, false
+	if evalErr != nil {
+		return refuseUnread(evalErr)
 	}
-	passed, _, exhausted, err := m.Verification.GateState(ctx, sess, history)
-	if err != nil {
-		// A new check can still settle this, so the refusal asks for one.
-		slog.ErrorContext(ctx, "Read verification evidence", "session_id", sess.ID, "error", err)
-	}
-	if passed || exhausted || blocked {
+	if !eval.Required || eval.Passed || eval.CurrentFailed || eval.ExecutionUnavailable {
 		return nil, false
 	}
 	return m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {

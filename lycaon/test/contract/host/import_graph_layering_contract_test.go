@@ -28,7 +28,7 @@ func layeringRules() []layeringRule {
 			name:         "citationmd is pure grammar",
 			fromGlob:     modulePath + "/internal/citationmd",
 			forbidden:    modulePath + "/internal/",
-			allowImports: []string{modulePath + "/internal/hostmarker", modulePath + "/internal/verification"},
+			allowImports: []string{modulePath + "/internal/hostmarker"},
 			why:          "the citation grammar knows syntax only; evidence types and resolution stay with its callers",
 		},
 		{

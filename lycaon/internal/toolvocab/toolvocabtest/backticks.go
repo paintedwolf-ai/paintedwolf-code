@@ -427,7 +427,7 @@ func (v *BacktickVocab) classifyHandleOrRoot(s string) (BacktickKind, string, bo
 		return BacktickHandleOrRoot, "host directory root", true
 	}
 	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
-		if strings.HasPrefix(s, "[cite:") || strings.HasPrefix(s, "[verify:") || strings.HasPrefix(s, "[artifact:") ||
+		if strings.HasPrefix(s, "[cite:") || strings.HasPrefix(s, "[artifact:") ||
 			strings.HasPrefix(s, strings.TrimSpace(hostmarker.CompactionBannerOpen)) || strings.Contains(s, ":") || strings.Contains(s, "/") || s == "[]" || len(s) <= 4 {
 			return BacktickHandleOrRoot, "citation or bracket marker", true
 		}

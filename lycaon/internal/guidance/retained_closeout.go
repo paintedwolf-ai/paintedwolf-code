@@ -76,7 +76,6 @@ func AssembleRetainedCloseout(roots evidence.CitationRoots, surface string, ev C
 		report, attached = ev.BindCurrentSample(report, roots)
 		if grounding != nil {
 			attached.Checks = grounding.Checks
-			attached.Verification = grounding.Verification
 		}
 		grounding = attached
 	}

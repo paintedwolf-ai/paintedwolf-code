@@ -98,7 +98,7 @@ func applyRetainedRepair(next CloseoutDraft, document *WorkflowRunReportDocument
 	case narrative == "" && next.CitationCount() > 0:
 		return refused(RepairDefect{Reason: RepairCitationBag})
 	case narrative == "":
-		if len(next.Issues) > 0 && document == nil && next.Verification == nil && len(next.ArtifactIDs) == 0 {
+		if len(next.Issues) > 0 && document == nil && len(next.ArtifactIDs) == 0 {
 			return refused(malformedRepairDefects(next.Issues, true)...)
 		}
 	case narrative == citationmd.Narrative(base.Parsed):
@@ -215,53 +215,45 @@ func repairText(doc citationmd.Document, occurrence DraftOccurrence, repair cita
 			return citationmd.LabelWithCitation(doc, occurrence.Occurrence, *repair.Citation), true
 		}
 		return citationmd.RetargetWorkspaceLink(doc, occurrence.Occurrence, *repair.Citation), true
-	case citationmd.KindArtifact, citationmd.KindVerify, citationmd.KindRepair:
+	case citationmd.KindArtifact, citationmd.KindRepair:
 	}
 	return "", false
 }
 
-// withRepairedBody takes the retry's answer and the artifacts it presents. An
-// assessment it leaves out stays, and the document stays under its own repair.
+// withRepairedBody takes the retry's answer and the artifacts it presents; the
+// document stays under its own repair.
 func withRepairedBody(next, retained CloseoutDraft, opts citationmd.Options) CloseoutDraft {
 	keep := retained
 	keep.ArtifactIDs = nil
-	if next.Verification != nil {
-		keep.Verification = nil
-	}
 	out := withDirectives(next, keep, opts)
 	out.Document = retained.Document
 	return out
 }
 
-// withRetainedDirectives keeps directives a full corrected Markdown left out.
+// withRetainedDirectives keeps artifact directives a full corrected Markdown left out.
 func withRetainedDirectives(corrected, retained CloseoutDraft, opts citationmd.Options) CloseoutDraft {
 	keep := retained
-	if corrected.Verification != nil {
-		keep.Verification = nil
-	}
 	if len(corrected.ArtifactIDs) > 0 {
 		keep.ArtifactIDs = nil
 	}
 	return withDirectives(corrected, keep, opts)
 }
 
-// withDirectives applies from's verification and artifact directives to base in
-// their ordinary syntax, replacing what base had and any damaged node of that
-// kind, so display and metadata derive from one source.
+// withDirectives applies from's artifact directives to base in their ordinary
+// syntax, replacing what base had and any damaged node of that kind, so display
+// and metadata derive from one source.
 func withDirectives(base, from CloseoutDraft, opts citationmd.Options) CloseoutDraft {
-	replaceVerify := from.Verification != nil
-	replaceArtifacts := len(from.ArtifactIDs) > 0
-	if !replaceVerify && !replaceArtifacts {
+	if len(from.ArtifactIDs) == 0 {
 		return base
 	}
 	var cuts []citationmd.Span
 	for _, occurrence := range base.Parsed.Occurrences {
-		if (occurrence.Kind == citationmd.KindVerify && replaceVerify) || (occurrence.Kind == citationmd.KindArtifact && replaceArtifacts) {
+		if occurrence.Kind == citationmd.KindArtifact {
 			cuts = append(cuts, occurrence.Node)
 		}
 	}
 	for _, issue := range base.Parsed.Issues {
-		if (issue.Kind == citationmd.KindVerify && replaceVerify) || (issue.Kind == citationmd.KindArtifact && replaceArtifacts) {
+		if issue.Kind == citationmd.KindArtifact {
 			cuts = append(cuts, issue.Span)
 		}
 	}
@@ -276,13 +268,8 @@ func withDirectives(base, from CloseoutDraft, opts citationmd.Options) CloseoutD
 		source = source[:cut.Start] + source[cut.End:]
 	}
 	var directives []string
-	if replaceVerify {
-		directives = append(directives, "[verify: "+from.Verification.Method+" - "+from.Verification.Reason+"]")
-	}
 	for _, id := range from.ArtifactIDs {
-		if replaceArtifacts {
-			directives = append(directives, "[artifact:"+id+"]")
-		}
+		directives = append(directives, "[artifact:"+id+"]")
 	}
 	out := ParseCloseoutDraft(strings.TrimRight(source, " \t\r\n")+"\n\n"+strings.Join(directives, "\n"), opts)
 	out.Document = base.Document

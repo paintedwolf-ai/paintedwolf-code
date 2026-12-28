@@ -9,19 +9,11 @@ import (
 // AC-AST-10, AC-AST-12: defects are explicit, never absorbed into acceptance.
 func TestParseIssues(t *testing.T) {
 	t.Parallel()
-	reason := strings.Repeat("r", 2001)
 	cases := []struct {
 		name, source string
 		want         IssueCode
 		kind         NodeKind
 	}{
-		{"AC-AST-10 handle as method", "[verify: command#4 - ran]", IssueInvalidVerification, KindVerify},
-		{"AC-AST-10 command text as method", "[verify: go test ./... - ran]", IssueInvalidVerification, KindVerify},
-		{"unknown method", "[verify: vibes - ran]", IssueInvalidVerification, KindVerify},
-		{"capitalized method", "[verify: Targeted - ran]", IssueInvalidVerification, KindVerify},
-		{"missing separator", "[verify: targeted ran]", IssueInvalidVerification, KindVerify},
-		{"empty reason", "[verify: targeted - ]", IssueInvalidVerification, KindVerify},
-		{"reason over its bound", "[verify: targeted - " + reason + "]", IssueInvalidVerification, KindVerify},
 		{"AC-AST-12 bad artifact", "[artifact: not-a-uuid]", IssueMalformedArtifact, KindArtifact},
 		{"empty artifact", "[artifact:]", IssueMalformedArtifact, KindArtifact},
 		{"repair bad target", "[cite: x1 => read#1]", IssueMalformedRepair, KindRepair},
@@ -38,7 +30,6 @@ func TestParseIssues(t *testing.T) {
 		{"zero line", "[read#3:0]", IssueInvalidRange, KindCitation},
 		{"backward range", "[read#3:58-42]", IssueInvalidRange, KindCitation},
 		{"backward range on a path", "[a/b.go:58-42]", IssueInvalidRange, KindCitation},
-		{"AC-AST-17 unterminated verify", "[verify: targeted - x\nnext", IssueUnterminatedNode, KindVerify},
 		{"unterminated handle at end", "[read#3", IssueUnterminatedNode, KindCitation},
 		{"unterminated quote", `[read#3 "abc]`, IssueUnterminatedNode, KindCitation},
 		{"unterminated artifact", "[artifact: x", IssueUnterminatedNode, KindArtifact},
@@ -58,22 +49,6 @@ func TestParseIssues(t *testing.T) {
 				t.Fatalf("damaged node reached display: %q", got)
 			}
 		})
-	}
-}
-
-// AC-AST-10: a conflicting assessment is reported; a repeat is not.
-func TestParseConflictingVerification(t *testing.T) {
-	t.Parallel()
-	same := Parse("[verify: targeted - a] [verify: targeted - a]", Options{})
-	if len(same.Issues) != 0 {
-		t.Fatalf("repeat issues = %+v", same.Issues)
-	}
-	conflict := Parse("[verify: targeted - a] [verify: project - b]", Options{})
-	if got := issueCodes(conflict); !reflect.DeepEqual(got, []IssueCode{IssueConflictingVerification}) {
-		t.Fatalf("conflict issues = %+v", conflict.Issues)
-	}
-	if conflict.Issues[0].Span.Start == 0 {
-		t.Fatalf("conflict names the first assessment: %+v", conflict.Issues[0])
 	}
 }
 

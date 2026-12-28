@@ -6,28 +6,11 @@ import (
 	"testing"
 )
 
-// AC-AST-15: a valid maximal assessment parses within the node cap.
-func TestParseMaximalAssessment(t *testing.T) {
-	t.Parallel()
-	reason := strings.Repeat("reason ", 285) + "ends"
-	source := "Before. [verify: targeted - " + reason + "] after [read#1] [artifact:x] [cite: c1 => read#2]"
-	doc := Parse(source, Options{})
-	if got := issueCodes(doc); !reflect.DeepEqual(got, []IssueCode{IssueMalformedArtifact}) {
-		t.Fatalf("issues = %+v", doc.Issues)
-	}
-	if doc.Occurrences[0].Verify == nil || doc.Occurrences[0].Verify.Reason != reason {
-		t.Fatalf("verify = %+v", doc.Occurrences[0])
-	}
-	if got := Project(doc); got != "Before. after" {
-		t.Fatalf("presented %q", got)
-	}
-}
-
 // AC-AST-17: a damaged token is suppressed and the next paragraph resumes.
 func TestParseRecoversAtNewline(t *testing.T) {
 	t.Parallel()
-	doc := Parse("Lead [verify: targeted - never closed\n\nNext [read#1] paragraph.", Options{})
-	want := []Issue{{Code: IssueUnterminatedNode, Kind: KindVerify, Span: Span{5, 37}, Token: "[verify: targeted - never closed"}}
+	doc := Parse("Lead [artifact: never-closed\n\nNext [read#1] paragraph.", Options{})
+	want := []Issue{{Code: IssueUnterminatedNode, Kind: KindArtifact, Span: Span{5, 28}, Token: "[artifact: never-closed"}}
 	if !reflect.DeepEqual(doc.Issues, want) {
 		t.Fatalf("issues = %+v", doc.Issues)
 	}
@@ -43,7 +26,7 @@ func TestParseRecoversAtNewline(t *testing.T) {
 // line, holding no more than the cap.
 func TestParseRecoversFromOverflow(t *testing.T) {
 	t.Parallel()
-	source := "Lead [verify: targeted - " + strings.Repeat("x", MaxInlineProtocolNodeBytes) + " more\nNext [read#1] line."
+	source := "Lead [artifact:" + strings.Repeat("x", MaxInlineProtocolNodeBytes) + " more\nNext [read#1] line."
 	doc := Parse(source, Options{})
 	if len(doc.Issues) != 1 || doc.Issues[0].Code != IssueNodeTooLong || doc.Issues[0].Span != (Span{5, strings.IndexByte(source, '\n')}) {
 		t.Fatalf("issues = %+v", doc.Issues)
@@ -66,7 +49,6 @@ func TestNodeLimits(t *testing.T) {
 	}
 	exact := fill("[read#1 \"", "\"]", MaxInlineProtocolNodeBytes, "é")
 	over := fill("[read#1 \"", "\"]", MaxInlineProtocolNodeBytes+1, "é")
-	verifyExact := fill("[verify: targeted - ", "]", 2000+len("[verify: targeted - ]"), "é")
 	longName := "[" + strings.Repeat("n", MaxInlineProtocolNodeBytes+10) + "] tail"
 	longPath := "[" + strings.Repeat("a/", MaxInlineProtocolNodeBytes) + ":3] tail\nnext"
 	cases := []struct {
@@ -76,7 +58,6 @@ func TestNodeLimits(t *testing.T) {
 		span         Span
 	}{
 		{"valid at the cap", exact + "\nafter", nil, 1, Span{}},
-		{"valid maximal reason", verifyExact + "\nafter", nil, 1, Span{}},
 		{"AC-AST-18 one byte over", over + "\nafter", []IssueCode{IssueNodeTooLong}, 0, Span{0, len(over)}},
 		{"overlong at end of input", over, []IssueCode{IssueNodeTooLong}, 0, Span{0, len(over)}},
 		{"AC-AST-17 newline terminated", "[read#1 \"abc\nafter", []IssueCode{IssueUnterminatedNode}, 0, Span{0, 12}},
@@ -239,9 +220,9 @@ func TestProjectFixtures(t *testing.T) {
 		{"only whitespace", "   \n\n", ""},
 		{"trailing newlines", "x\n\n", "x"},
 		{"note", "The timeout is in [read#3:42]. I dispatched a worker [task#1].", "The timeout is in. I dispatched a worker."},
-		{"directive line", "Fixed [read#3:42-48].\n[verify: targeted - Checked it] [command#4]", "Fixed."},
-		{"paths", "Intro.\n\n[verify: project - full]\n\nOutro [internal/a.go:42] and [\"docs/a b.md\":3].\n", "Intro.\n\nOutro [internal/a.go:42](internal/a.go#L42) and [docs/a b.md:3](<docs/a b.md#L3>)."},
-		{"leading directive", "[verify: blocked - no access]\n\nBody.", "Body."},
+		{"directive line", "Fixed [read#3:42-48].\n[artifact:11111111-1111-1111-1111-111111111111] [command#4]", "Fixed."},
+		{"paths", "Intro.\n\n[artifact:11111111-1111-1111-1111-111111111111]\n\nOutro [internal/a.go:42] and [\"docs/a b.md\":3].\n", "Intro.\n\nOutro [internal/a.go:42](internal/a.go#L42) and [docs/a b.md:3](<docs/a b.md#L3>)."},
+		{"leading directive", "[artifact:11111111-1111-1111-1111-111111111111]\n\nBody.", "Body."},
 		{"group", "a [internal/a.go:1, read#2] b [read#1, read#2] c", "a [internal/a.go:1](internal/a.go#L1) b c"},
 		{"known and unknown", "[LICENSE] and [sic]", "[LICENSE](LICENSE) and [sic]"},
 		{"heading", "# Heading [read#1]\n\nText\n===\n", "# Heading\n\nText\n==="},
