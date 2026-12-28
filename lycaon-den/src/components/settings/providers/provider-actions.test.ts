@@ -198,19 +198,20 @@ describe("provider actions", () => {
     expect(replaceProviderCredential).not.toHaveBeenCalled();
     expect(formState.error).toBe("create refused");
 
-    // 2. Committed create + credential failure: catalog refreshes, credential error shown with remaining step.
+    // 2. Committed create + credential failure: catalog refreshes, credential error shown and remaining step is "credential".
     await actions.addProvider();
     expect(createProvider).toHaveBeenCalledTimes(2);
     expect(replaceProviderCredential).toHaveBeenCalledTimes(1);
     expect(store.state.providers.map((p) => p.id)).toEqual(["acme"]);
-    expect(formState.error).toContain("credential store unavailable");
+    expect(actions.pendingAddStep()).toBe("credential");
+    expect(formState.error).toBe("credential store unavailable");
 
-    // 3. Retry after credential failure: skips createProvider, runs credential save, clears apiKey, fails on reload.
+    // 3. Retry after credential failure: skips createProvider, runs credential save, fails on reload with remaining step "reload".
     await actions.addProvider();
     expect(createProvider).toHaveBeenCalledTimes(2);
     expect(replaceProviderCredential).toHaveBeenCalledTimes(2);
-    expect(formState.apiKey).toBe("");
-    expect(formState.error).toContain("reload transient failure");
+    expect(actions.pendingAddStep()).toBe("reload");
+    expect(formState.error).toBe("reload transient failure");
 
     // 4. Editing credential input on a reload-only retry is refused rather than silently discarded.
     formState = { ...formState, apiKey: "synthetic-key-edited" };
@@ -220,11 +221,12 @@ describe("provider actions", () => {
     expect(listProviders).toHaveBeenCalledTimes(2);
     expect(formState.error).toBeTruthy();
 
-    // 5. Clearing the extra credential input and retrying finishes reload cleanly without re-creating or re-writing credential.
-    formState = { ...formState, apiKey: "" };
+    // 5. Restoring unchanged input (or clearing) and retrying finishes reload cleanly without re-creating or re-writing credential.
+    formState = { ...formState, apiKey: "synthetic-key-1" };
     await actions.addProvider();
     expect(createProvider).toHaveBeenCalledTimes(2);
     expect(replaceProviderCredential).toHaveBeenCalledTimes(2);
+    expect(actions.pendingAddStep()).toBeNull();
     expect(setShowAddForm).toHaveBeenCalledWith(false);
     expect(setSelectedId).toHaveBeenCalledWith("acme");
     expect(formState.apiKey).toBe("");

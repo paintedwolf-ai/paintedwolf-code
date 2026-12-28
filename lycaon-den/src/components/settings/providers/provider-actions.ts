@@ -1,4 +1,4 @@
-import { createEffect, createStore, onCleanup } from "solid-js";
+import { createEffect, createSignal, createStore, onCleanup } from "solid-js";
 import type { ProviderMeta } from "../../../api/types.ts";
 import { nextNumberedProviderLabel, uniqueProviderId } from "../../../settings/providers/models-editor-model.ts";
 import { kindOffersCredentialChoice } from "../../../settings/providers/provider-credential-modes.ts";
@@ -43,9 +43,27 @@ export function createProviderActions(options: ProviderActionsOptions) {
     models: string[];
     requireApiKey: boolean;
     phase: "credential" | "reload";
+    committedCredentialHash: number | null;
   } | null = null;
-  const resetPendingAdd = () => {
+  const [pendingAddStep, setPendingAddStep] = createSignal<"credential" | "reload" | null>(null);
+  const clearPendingAdd = () => {
     pendingAdd = null;
+    setPendingAddStep(null);
+  };
+  const sameClient = (a: LycaonClient, b: LycaonClient) =>
+    a === b ||
+    (a.createProvider === b.createProvider &&
+      a.replaceProviderCredential === b.replaceProviderCredential);
+  const hashCredentialInput = (value: string): number => {
+    let hash = 2166136261;
+    for (let i = 0; i < value.length; i += 1) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  };
+  const resetPendingAdd = () => {
+    clearPendingAdd();
   };
   const readCard = (id: string) => {
     void publishedCards[id];
@@ -75,13 +93,13 @@ export function createProviderActions(options: ProviderActionsOptions) {
   const refreshProviders = async (targetClient: LycaonClient = client()) => {
     const version = ++catalogVersion;
     const list = await targetClient.listProviders();
-    if (version === catalogVersion && client() === targetClient) {
+    if (version === catalogVersion && sameClient(client(), targetClient)) {
       settingsStore().actions.setProviders(list);
     }
   };
 
   const onKindChange = (kind: string) => {
-    pendingAdd = null;
+    clearPendingAdd();
     const tmpl = kinds().find((k) => k.kind === kind);
     setForm({
       kind,
@@ -118,8 +136,8 @@ export function createProviderActions(options: ProviderActionsOptions) {
         ? currentForm.requireApiKey
         : (tmpl?.requires_api_key ?? false);
 
-    if (pendingAdd && pendingAdd.client !== startClient) {
-      pendingAdd = null;
+    if (pendingAdd && !sameClient(pendingAdd.client, startClient)) {
+      clearPendingAdd();
     }
 
     const activePending = pendingAdd;
@@ -141,11 +159,14 @@ export function createProviderActions(options: ProviderActionsOptions) {
         return;
       }
       if (activePending.phase === "reload" && apiKey.length > 0) {
-        setForm({
-          busy: false,
-          error: `Provider "${activePending.id}" is already saved; retry without a new credential to finish refreshing the provider list, or close this dialog to update its credential.`,
-        });
-        return;
+        const inputHash = hashCredentialInput(apiKey);
+        if (inputHash !== activePending.committedCredentialHash) {
+          setForm({
+            busy: false,
+            error: `Provider "${activePending.id}" is already saved; retry without changing the credential to finish refreshing the provider list, or close this dialog to update its credential.`,
+          });
+          return;
+        }
       }
     }
 
@@ -174,9 +195,10 @@ export function createProviderActions(options: ProviderActionsOptions) {
           requires_api_key: requireApiKey,
           ...(tmpl?.requires_deployments ? { models: configuredModels } : {}),
         });
-        if (client() !== startClient) {
+        if (!sameClient(client(), startClient)) {
           return;
         }
+        const nextPhase = apiKey ? "credential" : "reload";
         pendingAdd = {
           id,
           client: startClient,
@@ -185,56 +207,56 @@ export function createProviderActions(options: ProviderActionsOptions) {
           baseUrl,
           models: [...configuredModels],
           requireApiKey,
-          phase: apiKey ? "credential" : "reload",
+          phase: nextPhase,
+          committedCredentialHash: null,
         };
+        setPendingAddStep(nextPhase);
       }
 
-      if (pendingAdd && pendingAdd.client === startClient && pendingAdd.phase === "credential") {
+      if (pendingAdd && sameClient(pendingAdd.client, startClient) && pendingAdd.phase === "credential") {
         if (apiKey) {
           try {
             await startClient.replaceProviderCredential(id, apiKey);
           } catch (credErr) {
-            if (client() !== startClient) return;
+            if (!sameClient(client(), startClient)) return;
             try {
               await refreshProviders(startClient);
             } catch {
               // Preserve primary credential failure.
             }
-            const detail = credErr instanceof Error ? credErr.message : String(credErr);
             setForm({
               busy: false,
-              error: `Provider "${id}" was created, but saving its credential failed: ${detail}`,
+              error: credErr instanceof Error ? credErr.message : String(credErr),
             });
             return;
           }
-          if (client() !== startClient) return;
-          // Credential is now committed; clear it from form memory before reload.
-          setForm({ apiKey: "" });
+          if (!sameClient(client(), startClient)) return;
+          pendingAdd.committedCredentialHash = hashCredentialInput(apiKey);
         }
         pendingAdd.phase = "reload";
+        setPendingAddStep("reload");
       }
 
-      if (client() !== startClient) return;
+      if (!sameClient(client(), startClient)) return;
       try {
         await refreshProviders(startClient);
       } catch (reloadErr) {
-        if (client() !== startClient) return;
-        const detail = reloadErr instanceof Error ? reloadErr.message : String(reloadErr);
+        if (!sameClient(client(), startClient)) return;
         setForm({
           busy: false,
-          error: `Provider "${id}" was saved, but refreshing the provider list failed: ${detail}`,
+          error: reloadErr instanceof Error ? reloadErr.message : String(reloadErr),
         });
         return;
       }
 
-      if (client() !== startClient) return;
-      pendingAdd = null;
+      if (!sameClient(client(), startClient)) return;
+      clearPendingAdd();
       setForm(emptyForm());
       setShowAddForm(false);
       notifyAddOpenChange?.(false);
       setSelectedId(id);
     } catch (err) {
-      if (client() !== startClient) return;
+      if (!sameClient(client(), startClient)) return;
       setForm({ busy: false, error: err instanceof Error ? err.message : String(err) });
     }
   };
@@ -441,12 +463,14 @@ export function createProviderActions(options: ProviderActionsOptions) {
   const observeProviders = () => {
     createEffect(
       () => client(),
-      () => {
-        pendingAdd = null;
+      (current) => {
+        if (pendingAdd && !sameClient(pendingAdd.client, current)) {
+          clearPendingAdd();
+        }
       },
     );
     onCleanup(() => {
-      pendingAdd = null;
+      clearPendingAdd();
     });
     createEffect(
       () => providers().map(provider => ({ provider, baseUrl: readCard(provider.id)?.baseUrl })),
@@ -464,5 +488,5 @@ export function createProviderActions(options: ProviderActionsOptions) {
       },
     );
   };
-  return { card, patchCard, onKindChange, addProvider, resetPendingAdd, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders };
+  return { card, patchCard, onKindChange, addProvider, pendingAddStep, resetPendingAdd, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders };
 }

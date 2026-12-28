@@ -73,7 +73,7 @@ export function ProvidersPanel(props: Props) {
     currentForm = { ...currentForm, ...patch };
     publishForm(draft => { Object.assign(draft, patch); });
   };
-  const { card, patchCard, onKindChange, addProvider, resetPendingAdd, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders } = createProviderActions({
+  const { card, patchCard, onKindChange, addProvider, pendingAddStep, resetPendingAdd, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders } = createProviderActions({
     client: () => props.client,
     providers: () => props.providers,
     settingsStore: () => props.settingsStore,
@@ -201,6 +201,15 @@ export function ProvidersPanel(props: Props) {
       eager
       data-testid="add-provider-form"
     >
+      <Show when={pendingAddStep()}>
+        {(step) => (
+          <p class="den-dialog__hint" data-testid="add-provider-pending-step" data-step={step()}>
+            {step() === "credential"
+              ? "Provider created. Retry to finish saving the credential."
+              : "Provider saved. Retry to refresh the provider list."}
+          </p>
+        )}
+      </Show>
       <Show when={form.error}>
         <p class="den-settings-warn" role="alert">{form.error}</p>
       </Show>
