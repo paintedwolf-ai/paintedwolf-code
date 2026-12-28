@@ -44,7 +44,7 @@ function applyLineRects(instance: EditorView, heights: number[]): void {
     lines[i]!.getBoundingClientRect = () => rect(top, h);
     y += h;
   }
-  instance.contentDOM.getBoundingClientRect = () => rect(0, Math.max(y, 3000));
+  instance.contentDOM.getBoundingClientRect = () => rect(0, y);
 }
 
 function mountScrollableEditor(initialFirstLineHeight: number): EditorView {
@@ -52,6 +52,7 @@ function mountScrollableEditor(initialFirstLineHeight: number): EditorView {
   const doc = Array.from({ length: 120 }, (_, i) => `line ${i + 1}`).join("\n");
   const instance = new EditorView({ doc, parent });
   const scroller = instance.scrollDOM;
+  scroller.style.overflowY = "auto";
   Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 300 });
   Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 3000 });
   scroller.getBoundingClientRect = () => rect(0, 300);
