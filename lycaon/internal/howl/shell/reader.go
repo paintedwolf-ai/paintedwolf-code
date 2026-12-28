@@ -140,9 +140,9 @@ func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
 }
 
 // A request channel makes SQLite advance only at the caller's demand. The
-// statement owner holds the normal meter and authorizer until cursor close.
+// statement reader holds the normal meter and authorizer until cursor close.
 type Cursor struct {
-	owner      *Reader
+	reader     *Reader
 	Columns    []string
 	roots      []string
 	broker     Broker
@@ -180,7 +180,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	case ".", ";":
 		return nil, fail(Unsupported, "unsupported reader operation")
 	}
-	cur := &Cursor{owner: r, broker: r.s.store.in.Broker, roots: []string{r.s.store.leases["main"].RootID}, ready: make(chan struct{}), next: make(chan struct{}), row: make(chan []any), stop: make(chan struct{}), done: make(chan struct{})}
+	cur := &Cursor{reader: r, broker: r.s.store.in.Broker, roots: []string{r.s.store.leases["main"].RootID}, ready: make(chan struct{}), next: make(chan struct{}), row: make(chan []any), stop: make(chan struct{}), done: make(chan struct{})}
 	r.active = cur
 	go func() {
 		defer close(cur.done)
@@ -218,32 +218,32 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		return rows.Err()
 	}
 	c.Columns = cols
-	if err := deps.addCoverage(c.owner.s.records.StatementCoverageReads()); err != nil {
+	if err := deps.addCoverage(c.reader.s.records.StatementCoverageReads()); err != nil {
 		return err
 	}
-	c.roots = deps.roots(c.owner.s.store.leases["main"].RootID)
+	c.roots = deps.roots(c.reader.s.store.leases["main"].RootID)
 	// Capture any coverage recorded by the first step (including prefetch)
 	// without advancing delivered counts or running delivery authorization.
-	c.captureCoverage(c.owner.s.records.StatementCoverage())
-	defer func() { c.captureCoverage(c.owner.s.records.StatementCoverage()) }()
+	c.captureCoverage(c.reader.s.records.StatementCoverage())
+	defer func() { c.captureCoverage(c.reader.s.records.StatementCoverage()) }()
 	close(c.ready)
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-c.stop:
-			c.owner.s.store.tracing = nil
+			c.reader.s.store.tracing = nil
 			return nil
 		case <-c.next:
 		}
 		if !rows.Next() {
-			c.captureCoverage(c.owner.s.records.StatementCoverage())
+			c.captureCoverage(c.reader.s.records.StatementCoverage())
 			if err := rows.Err(); err != nil {
 				return err
 			}
 			return c.Guard(func() error { return nil })
 		}
-		s := c.owner.s
+		s := c.reader.s
 		c.captureCoverage(s.records.StatementCoverage())
 		if s.output.rowsLeft() <= 0 {
 			return fail(BudgetExceeded, "row limit")
@@ -266,7 +266,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-c.stop:
-			c.owner.s.store.tracing = nil
+			c.reader.s.store.tracing = nil
 			return nil
 		case c.row <- values:
 			s.output.delivered.rows++
@@ -292,7 +292,7 @@ func (c *Cursor) Next() ([]any, error) {
 // Guard rechecks the complete statement authority at each host-to-guest
 // copy, including buffered pages, column headers and the empty terminal page.
 func (c *Cursor) Guard(copyPage func() error) error {
-	if err := c.owner.ctx.Err(); err != nil {
+	if err := c.reader.ctx.Err(); err != nil {
 		return err
 	}
 	select {
@@ -302,7 +302,7 @@ func (c *Cursor) Guard(copyPage func() error) error {
 		}
 	default:
 	}
-	return stopped(c.owner.ctx, c.broker.Guard(c.owner.ctx, c.roots, copyPage))
+	return stopped(c.reader.ctx, c.broker.Guard(c.reader.ctx, c.roots, copyPage))
 }
 func (c *Cursor) captureCoverage(records []recordsql.CoverageRecord) {
 	if len(records) == 0 {
@@ -347,11 +347,11 @@ func (c *Cursor) Coverage() []recordrelations.CoverageEntry {
 func (c *Cursor) Close() error {
 	c.once.Do(func() { close(c.stop) })
 	<-c.done
-	c.owner.mu.Lock()
-	if c.owner.active == c {
-		c.owner.active = nil
+	c.reader.mu.Lock()
+	if c.reader.active == c {
+		c.reader.active = nil
 	}
-	c.owner.mu.Unlock()
+	c.reader.mu.Unlock()
 	if c.err != nil {
 		return c.err
 	}

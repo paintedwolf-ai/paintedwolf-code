@@ -11,8 +11,8 @@ type seed struct {
 	index int
 }
 type seedSet struct {
-	owner binding
-	items []seed
+	enclosing binding
+	items     []seed
 }
 
 // Collect each declaration's expressions in syntax order. Nested calls and
@@ -21,32 +21,32 @@ func seeds(a *analysis) map[string]*seedSet {
 	values := map[string]*seedSet{}
 	for _, d := range a.docs {
 		for _, b := range d.definitions {
-			values[b.id()] = &seedSet{owner: b}
+			values[b.id()] = &seedSet{enclosing: b}
 		}
-		add := func(owner, i int, role string) {
+		add := func(enclosing, i int, role string) {
 			if i <= 0 {
 				return
 			}
-			dest := values[d.ids[owner]]
+			dest := values[d.ids[enclosing]]
 			if dest != nil {
 				dest.items = append(dest.items, seed{role, i})
 			}
 		}
-		for owner, list := range d.returns {
+		for enclosing, list := range d.returns {
 			for _, v := range list {
-				add(owner, v, "return")
+				add(enclosing, v, "return")
 			}
 		}
 		for i, n := range d.unit.nodes {
-			owner := d.owner[i]
+			enclosing := d.enclosing[i]
 			switch {
 			case assignment(n.Kind):
-				add(owner, d.unit.field(i, "right", "value"), "write")
+				add(enclosing, d.unit.field(i, "right", "value"), "write")
 			case has("if_statement if_expression conditional_expression while_statement", n.Kind):
-				add(owner, d.unit.field(i, "condition", "predicate"), "condition")
+				add(enclosing, d.unit.field(i, "condition", "predicate"), "condition")
 			case d.callSite(i):
 				for _, arg := range d.unit.args(i) {
-					add(owner, arg, "input")
+					add(enclosing, arg, "input")
 				}
 			}
 		}
@@ -57,7 +57,7 @@ func seeds(a *analysis) map[string]*seedSet {
 type occurrence struct{ role, kind, text string }
 
 func (s *seedSet) key(v seed) occurrence {
-	d := s.owner.doc
+	d := s.enclosing.doc
 	return occurrence{v.role, d.unit.nodes[v.index].Kind, d.unit.raw(v.index)}
 }
 func (s *seedSet) counts() map[occurrence]int {
@@ -75,14 +75,14 @@ func (s *seedSet) counts() map[occurrence]int {
 // candidate with unmatched syntax still has useful live seeds but no proof
 // of complete attribution.
 func (s *seedSet) skeleton() string {
-	d := s.owner.doc
-	owner := d.unit.nodes[s.owner.index]
-	offset := owner.Start
+	d := s.enclosing.doc
+	enclosing := d.unit.nodes[s.enclosing.index]
+	offset := enclosing.Start
 	var b strings.Builder
 	slices.SortFunc(s.items, func(a, b seed) int { return cmp.Compare(a.index, b.index) })
 	for _, v := range s.items {
 		n := d.unit.nodes[v.index]
-		if n.Start < offset || n.End > owner.End {
+		if n.Start < offset || n.End > enclosing.End {
 			continue
 		}
 		b.WriteString(d.unit.text[offset:n.Start])
@@ -91,7 +91,7 @@ func (s *seedSet) skeleton() string {
 		b.WriteByte(0)
 		offset = n.End
 	}
-	b.WriteString(d.unit.text[offset:owner.End])
+	b.WriteString(d.unit.text[offset:enclosing.End])
 	return b.String()
 }
 
@@ -115,8 +115,8 @@ func seedChanges(out rows, old, current *analysis) bool {
 			continue
 		}
 		if c[changeKind] == "modified" && left != nil {
-			if span, ok := commentEdit(left.owner, right.owner); ok {
-				out.add("diagnostics", "documentation_only", "comparison", "changes", right.owner.doc.unit.file.Lang, c[changePath], int64(span.Line), int64(span.Column), c[changeID], "Only existing line-comment prose changed within the compared span")
+			if span, ok := commentEdit(left.enclosing, right.enclosing); ok {
+				out.add("diagnostics", "documentation_only", "comparison", "changes", right.enclosing.doc.unit.file.Lang, c[changePath], int64(span.Line), int64(span.Column), c[changeID], "Only existing line-comment prose changed within the compared span")
 				continue
 			}
 		}
@@ -136,7 +136,7 @@ func seedChanges(out rows, old, current *analysis) bool {
 			if next[key] > 1 && left != nil {
 				mapped = false
 			}
-			out.add("changed_values", c[changeID], right.owner.doc.ids[v.index], v.role)
+			out.add("changed_values", c[changeID], right.enclosing.doc.ids[v.index], v.role)
 			published++
 		}
 		if !mapped || published == 0 {

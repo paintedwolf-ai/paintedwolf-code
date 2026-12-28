@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
-// Scope must be supplied by the session owner, never command text. Actor identifies
+// Scope must be supplied by the caller, never command text. Actor identifies
 // the isolated analytical view (including the worker or branch when applicable).
 type Scope struct{ Project, Session, Actor, Principal string }
 

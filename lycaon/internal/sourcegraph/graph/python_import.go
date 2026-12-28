@@ -271,14 +271,14 @@ func (d *document) fromChild(imp imported, i int, suffix string) (pythonExternal
 func (d *document) pythonWrite(i int) {
 	u := d.unit
 	n := u.nodes[i]
-	if d.owner[i] == 0 && d.definitions[i].name == "__getattr__" {
+	if d.enclosing[i] == 0 && d.definitions[i].name == "__getattr__" {
 		d.py = pythonUnknown
 	}
 	if n.Kind != "identifier" || n.Parent < 0 {
 		return
 	}
 	name := u.name(i)
-	if d.owner[i] == 0 && has("__path__ __getattr__ globals exec", name) {
+	if d.enclosing[i] == 0 && has("__path__ __getattr__ globals exec", name) {
 		d.py = pythonUnknown
 	}
 	if u.mutatorArgument(i) || u.nodes[n.Parent].Kind == "attribute" && u.pythonTarget(i) {
@@ -291,7 +291,7 @@ func (d *document) pythonWrite(i int) {
 	if !u.pythonTarget(i) {
 		return
 	}
-	k := symbol{d.owner[i], name}
+	k := symbol{d.enclosing[i], name}
 	if len(d.masks[k]) > 0 {
 		return
 	}

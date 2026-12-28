@@ -173,7 +173,7 @@ func copyListedDatabases(ctx context.Context, dbs []chatDBEntry, to string, know
 }
 
 // copyChat keeps the databases the chat's ledger records, or all of them if the
-// ledger is lost, damaged or empty and cannot say.
+// ledger is lost, damaged, empty, or uses an unrecognized layout and cannot say.
 func copyChat(ctx context.Context, from, to string, dbs []chatDBEntry) ([]string, error) {
 	defer func() {
 		for i := len(dbs) - 1; i >= 0; i-- {
@@ -238,7 +238,7 @@ func damaged(err error) bool {
 }
 
 // activated lists the databases a copied ledger records, or nil if the ledger
-// has no such record yet.
+// uses an unrecognized layout and cannot say which databases to omit.
 func activated(ctx context.Context, ledger string) (known map[string]bool, err error) {
 	uri, err := ledgerURI(ledger, "ro")
 	if err != nil {
@@ -248,12 +248,15 @@ func activated(ctx context.Context, ledger string) (known map[string]bool, err e
 	if err != nil {
 		return nil, err
 	}
+	db.SetMaxOpenConns(1)
 	defer func() { err = errors.Join(err, db.Close()) }()
-	var recorded bool
-	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='activations')").Scan(&recorded); err != nil || !recorded {
+	if err := recognizeLedgerLayout(ctx, db, "main"); err != nil {
+		if errors.Is(err, errUnknownLedgerLayout) {
+			return nil, nil
+		}
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, "SELECT owner FROM activations")
+	rows, err := db.QueryContext(ctx, "SELECT database_key FROM activations")
 	if err != nil {
 		return nil, err
 	}

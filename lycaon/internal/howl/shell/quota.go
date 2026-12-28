@@ -18,7 +18,7 @@ func (s *workspaceStore) publish(ctx context.Context, ids []string, commit func(
 	}
 	l := s.leases["main"]
 	if l.Publish == nil {
-		return fail(Admission, "missing storage owner")
+		return fail(Admission, "missing publish callback")
 	}
 	var page, count int64
 	if err := s.c.QueryRowContext(ctx, "PRAGMA main.page_size").Scan(&page); err != nil {

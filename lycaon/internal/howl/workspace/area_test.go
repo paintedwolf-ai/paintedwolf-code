@@ -31,18 +31,28 @@ func (r *registry) WithInventory(_ context.Context, fn func(workspace.Inventory)
 	return fn(r.Inventory)
 }
 
-func capture(t *testing.T, path string, r *registry) *workspace.Frame {
+func newLedger(t *testing.T) *workspace.Ledger {
 	t.Helper()
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", ":memory:")
 	testutil.FailErr(t, "open", err)
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	l, err := workspace.OpenLedger(t.Context(), db)
 	testutil.FailErr(t, "open ledger", err)
+	return l
+}
+
+func captureWith(t *testing.T, l *workspace.Ledger, r *registry) *workspace.Frame {
+	t.Helper()
 	a, err := workspace.New(r, l, r.Scope)
 	testutil.FailErr(t, "new", err)
 	f, err := a.Capture(t.Context())
 	testutil.FailErr(t, "capture", err)
 	return f
+}
+
+func capture(t *testing.T, r *registry) *workspace.Frame {
+	t.Helper()
+	return captureWith(t, newLedger(t), r)
 }
 
 func roots(rs ...workspace.Root) *registry {
@@ -54,9 +64,9 @@ func root(id, label string) workspace.Root {
 }
 
 func TestPromotionAndNamesake(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "registry.db")
+	l := newLedger(t)
 	r := roots(root("a", "Draft"))
-	draft := capture(t, p, r)
+	draft := captureWith(t, l, r)
 	initial := draft.Entries()[0]
 	if initial.Name != "Draft.db" {
 		t.Fatalf("draft=%v", initial)
@@ -64,7 +74,7 @@ func TestPromotionAndNamesake(t *testing.T) {
 	r.Roots[0].Label = "SOC Tools"
 	r.Roots[0].Authority = "moved"
 	r.Generation++
-	promoted := capture(t, p, r).Entries()[0]
+	promoted := captureWith(t, l, r).Entries()[0]
 	if promoted.Key != initial.Key || promoted.Name != "SOC Tools.db" {
 		t.Fatalf("promotion=%v", promoted)
 	}
@@ -73,29 +83,29 @@ func TestPromotionAndNamesake(t *testing.T) {
 	}
 	r.Roots = nil
 	r.Generation++
-	if len(capture(t, p, r).Entries()) != 0 {
+	if len(captureWith(t, l, r).Entries()) != 0 {
 		t.Fatal("visible after detach")
 	}
 	r.Roots = []workspace.Root{root("b", "soc tools"), root("c", "Draft")}
 	r.Generation++
-	fresh := capture(t, p, r).Entries()
+	fresh := captureWith(t, l, r).Entries()
 	for _, e := range fresh {
 		if strings.EqualFold(e.Name, initial.Name) || strings.EqualFold(e.Name, promoted.Name) || e.Key == initial.Key {
 			t.Fatalf("recycled identity: %v", e)
 		}
 	}
-	if !slices.Equal(fresh, capture(t, p, r).Entries()) {
+	if !slices.Equal(fresh, captureWith(t, l, r).Entries()) {
 		t.Fatal("unstable on reopen")
 	}
 	r.Scope.Session = "new"
-	if other := capture(t, p, r).Entries()[1]; other.Name != "Draft.db" || other.Key == initial.Key {
+	if other := captureWith(t, l, r).Entries()[1]; other.Name != "Draft.db" || other.Key == initial.Key {
 		t.Fatalf("session leak: %v", other)
 	}
 }
 
 func TestGuardIsAtomicAndDependencySpecific(t *testing.T) {
 	r := roots(root("a", "first"), root("b", "peer"), root("c", "third"))
-	f := capture(t, ":memory:", r)
+	f := capture(t, r)
 	first, peer := f.Entries()[0].Key, f.Entries()[1].Key
 	r.Generation++
 	r.Roots = []workspace.Root{r.Roots[1], r.Roots[0]}
@@ -128,7 +138,7 @@ func TestGuardIsAtomicAndDependencySpecific(t *testing.T) {
 		t.Fatalf("freeze=%v", err)
 	}
 	r.Roots[0].Visible = true
-	moving := capture(t, ":memory:", r)
+	moving := capture(t, r)
 	if listed, err := moving.Visible(t.Context()); err != nil || !slices.Equal(listed[1:], moving.Entries()) || len(listed) != 3 {
 		t.Fatalf("listed while a folder moves %+v: %v", listed, err)
 	}
@@ -147,7 +157,7 @@ func TestPortableNames(t *testing.T) {
 	for _, label := range []string{"$src dir", "100%", "a/b", "a\\b", "CON", "X.db", "你好", strings.Repeat("z", 400), "A", "a", "trail."} {
 		r.Roots = append(r.Roots, root(label, label))
 	}
-	f := capture(t, ":memory:", r)
+	f := capture(t, r)
 	seen := map[string]bool{}
 	for _, e := range f.Entries() {
 		n := strings.ToLower(e.Name)
@@ -222,15 +232,15 @@ func TestLegacyNamespaceAndWorkerIsolation(t *testing.T) {
 	r := roots(root("x", "DB"), root("h", "hidden"), root("d", ".dot"))
 	r.Roots[1].Visible = false
 	r.Roots[1].Variable = "db_2"
-	path := filepath.Join(t.TempDir(), "map.db")
-	first := capture(t, path, r)
+	l := newLedger(t)
+	first := captureWith(t, l, r)
 	if first.Namespace() != "db_3" || len(first.Entries()) != 2 || strings.HasPrefix(first.Entries()[1].Name, ".") {
 		t.Fatal(first.Entries())
 	}
 	r.Generation++
 	r.Roots = []workspace.Root{r.Roots[2], root("y", "db")}
 	r.Scope.Actor = "new worker"
-	next := capture(t, path, r)
+	next := captureWith(t, l, r)
 	if next.Namespace() != first.Namespace() || next.Entries()[0].Key == first.Entries()[1].Key ||
 		next.Entries()[0].Name != first.Entries()[1].Name || strings.EqualFold(next.Entries()[1].Name, first.Entries()[0].Name) {
 		t.Fatalf("new worker retargeted namespace or root: %v", next.Entries())
@@ -244,7 +254,7 @@ func TestLegacyNamespaceAndWorkerIsolation(t *testing.T) {
 
 func TestConcurrentRegistryChangeCannotSplitPublication(t *testing.T) {
 	r := roots(root("main", "Draft"), root("peer", "peer"))
-	f := capture(t, ":memory:", r)
+	f := capture(t, r)
 	keys := []string{f.Entries()[0].Key, f.Entries()[1].Key}
 	entered := make(chan struct{})
 	observed := make(chan bool)
@@ -411,12 +421,12 @@ func TestActivationNeverReplacesExistingOrLostState(t *testing.T) {
 // The provider owns a frozen ordering, while a fresh capture follows the
 // registry. A project generation number alone can neither grant nor deny access.
 func TestFrameReorderAndStaleAuthority(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ledger.db")
+	l := newLedger(t)
 	a, b, c := root("a", "One"), root("b", "Two"), root("c", "Three")
 	a.Variable, b.Variable, c.Variable = "src", "docs", "lib"
 	r := roots(a, b, c)
 	r.Generation = 1
-	f := capture(t, path, r)
+	f := captureWith(t, l, r)
 	entries := f.Entries()
 	all := []string{entries[0].Key, entries[1].Key, entries[2].Key}
 	for _, order := range [][]int{{2, 1, 0}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {0, 1, 2}} {
@@ -426,7 +436,7 @@ func TestFrameReorderAndStaleAuthority(t *testing.T) {
 			r.Roots[i] = []workspace.Root{a, b, c}[n]
 			want = append(want, entries[n])
 		}
-		next := capture(t, path, r)
+		next := captureWith(t, l, r)
 		visible, err := f.Visible(t.Context())
 		if err != nil || len(visible) == 0 || !visible[0].Records() || !slices.Equal(visible[1:], entries) || !slices.Equal(next.Entries(), want) || f.Epoch() != 1 || next.Epoch() != r.Generation {
 			t.Fatalf("order=%v frozen=%v next=%v err=%v", order, visible, next.Entries(), err)

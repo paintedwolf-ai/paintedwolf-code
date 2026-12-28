@@ -400,7 +400,7 @@ func (m *Manager) createBranchSkeleton(
 	}
 	if err := createBranchDirectories(project, name, layout.Roots); err != nil {
 		if purpose == newWorker {
-			// The reservation owner rolls back the whole unpublished binding.
+			// The reservation caller rolls back the whole unpublished binding.
 			return binding, classifyProvisionError(err)
 		}
 		return nil, errors.Join(classifyProvisionError(err), binding.discardFailedCopy(context.WithoutCancel(ctx), m.stateRoot, project))

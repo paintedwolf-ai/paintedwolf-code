@@ -390,20 +390,20 @@ func TestFailedParsesLeaveLaterFilesToTheBudget(t *testing.T) {
 
 type retiringParser struct {
 	countedParser
-	owner   context.Context
+	caller  context.Context
 	failure error
 }
 
 func (p *retiringParser) Parse(ctx context.Context, f File, b []byte) (Syntax, error) {
 	if p.calls.Load() == 0 {
 		p.calls.Add(1)
-		<-p.owner.Done()
+		<-p.caller.Done()
 		return Syntax{}, p.failure
 	}
 	return p.countedParser.Parse(ctx, f, b)
 }
 
-func TestCanceledParseOwnerReacquiresOnlyForValidatedSurvivor(t *testing.T) {
+func TestCanceledParseCallerReacquiresOnlyForValidatedSurvivor(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		failure, want error
@@ -425,7 +425,7 @@ func TestCanceledParseOwnerReacquiresOnlyForValidatedSurvivor(t *testing.T) {
 				peer := fixture(map[string]string{"a.py": "one"})
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				p := &retiringParser{owner: ctx, failure: tc.failure}
+				p := &retiringParser{caller: ctx, failure: tc.failure}
 				files, _ := leader.Files(t.Context())
 				k := key{leader.id.RootID, leader.id.Visibility, p.Version(), files[0]}
 				var first, second error

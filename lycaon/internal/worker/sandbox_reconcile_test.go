@@ -165,16 +165,16 @@ func TestRejectClearedWorker(t *testing.T) {
 					t.Fatalf("rejection: %+v %v", out, err)
 				}
 			}
-			restart := func(wantOwner bool) {
+			restart := func(wantHolder bool) {
 				t.Helper()
 				b := NewSQLServices(f.db, 1).Queue.Branches
 				b.SetWorkerWorkspaceManager(f.manager)
 				_, releaseErr := b.ReleaseDisposedBranches(ctx)
 				testutil.FailErr(t, "resume releases", releaseErr)
 				names, err := workerrecords.New(f.db).ReferencedBranchNames(ctx)
-				testutil.FailErr(t, "read owners", err)
-				if _, ok := names[task.ID]; ok != wantOwner {
-					t.Fatalf("after restart owners=%v want retained=%v", names, wantOwner)
+				testutil.FailErr(t, "read holders", err)
+				if _, ok := names[task.ID]; ok != wantHolder {
+					t.Fatalf("after restart holders=%v want retained=%v", names, wantHolder)
 				}
 			}
 			if volume != nil {
@@ -236,7 +236,7 @@ func TestResumeDisposedBranchesAfterUnreadableJob(t *testing.T) {
 	names, err := workerrecords.New(f.db).ReferencedBranchNames(ctx)
 	testutil.FailErr(t, "remaining references", err)
 	if _, ok := names[bad.ID]; !ok || len(names) != 1 {
-		t.Fatalf("remaining owners = %v, want only %s", names, bad.ID)
+		t.Fatalf("remaining holders = %v, want only %s", names, bad.ID)
 	}
 	assertFileHolds(t, filepath.Join(bad.WorkspaceRoot, "main.go"), "package main\n")
 	if _, err := os.Lstat(good.WorkspaceRoot); !os.IsNotExist(err) {

@@ -227,7 +227,7 @@ func listClaimsLocked(c *Coordinator) ([]RetentionClaim, error) {
 // EvictDisposableWorkingMaterial leaves the checkpoint and its claims in
 // place. A stopped eviction can finish after either folder has moved.
 func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, proof *WorkingProof, evict func(checkpoint.Manifest) error) (*EvictionReport, error) {
-	if evict == nil || proof == nil || proof.owner != c || proof.checkpoint == "" {
+	if evict == nil || proof == nil || proof.coordinator != c || proof.checkpoint == "" {
 		return nil, ErrEvictUnsealedWorkRefused
 	}
 	workerID, viewID := proof.worker, proof.view

@@ -120,7 +120,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 				// Keep the lease until teardown and poison the reader. Even a
 				// subsequent query of main must not run with an untrusted peer.
 				if s.reader != nil {
-					s.reader.owner.cancel()
+					s.reader.reader.cancel()
 				}
 				delete(s.store.policy.Schemas, alias)
 				delete(s.store.policy.Sourceless, alias)

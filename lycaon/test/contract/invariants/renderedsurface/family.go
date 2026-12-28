@@ -318,7 +318,7 @@ func checkModelProjectedWritersAreScoped(r *invariants.Run) {
 							continue
 						}
 						if !isBoolConst(pkg.Info, kv.Value, false) {
-							r.ReportAt(kv.Pos(), pkg.Files[fileIndex].Site(kv.Pos()), "requestframe.State.ModelProjected may only be set by declared projection owners")
+							r.ReportAt(kv.Pos(), pkg.Files[fileIndex].Site(kv.Pos()), "requestframe.State.ModelProjected may only be set by declared projection writers")
 						}
 					}
 				case *ast.AssignStmt:
@@ -334,7 +334,7 @@ func checkModelProjectedWritersAreScoped(r *invariants.Run) {
 						if i < len(node.Rhs) && isBoolConst(pkg.Info, node.Rhs[i], false) {
 							continue
 						}
-						r.ReportAt(lhs.Pos(), pkg.Files[fileIndex].Site(lhs.Pos()), "requestframe.State.ModelProjected may only be assigned by declared projection owners")
+						r.ReportAt(lhs.Pos(), pkg.Files[fileIndex].Site(lhs.Pos()), "requestframe.State.ModelProjected may only be assigned by declared projection writers")
 					}
 				}
 				return true

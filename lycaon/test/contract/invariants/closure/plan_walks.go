@@ -119,11 +119,11 @@ type planTypes struct {
 }
 
 type planField struct {
-	owner string
-	field *types.Var
+	typeName string
+	field    *types.Var
 }
 
-func (f planField) place() string { return f.owner + "." + f.field.Name() }
+func (f planField) place() string { return f.typeName + "." + f.field.Name() }
 
 func newPlanTypes(pkg *types.Package) planTypes {
 	plan := planTypes{root: pkg.Scope().Lookup("Statement").Type()}
@@ -208,7 +208,7 @@ func (p planTypes) holders(target string) []planField {
 	for _, named := range built {
 		for _, field := range structFields(named) {
 			if leads(field) {
-				out = append(out, planField{owner: named.Obj().Name(), field: field})
+				out = append(out, planField{typeName: named.Obj().Name(), field: field})
 			}
 		}
 	}

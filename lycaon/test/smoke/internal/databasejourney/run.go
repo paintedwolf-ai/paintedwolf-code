@@ -155,7 +155,7 @@ func (sc *managedSidecar) killGroupAndReap(
 		return sc.awaitReap(done, waitTimeout)
 	}
 	// Do not start reaping or block on cmd.Wait() if signaling failed;
-	// ownership stays intact so a later cleanup attempt can retry signaling.
+	// tracking stays intact so a later cleanup attempt can retry signaling.
 	if sigErr := signalFn(sc.cmd.Process, syscall.SIGKILL); sigErr != nil {
 		sc.reapMu.Unlock()
 		return -1, sigErr
@@ -244,7 +244,7 @@ func (s *sidecarSupervisor) start(req sidecarRequest) sidecarResponse {
 	if _, ok := s.incarnationOf(pid); !ok {
 		// Kill the entire owned process group before reaping so no descendant
 		// escapes even on persistent incarnation-observation failure. If cleanup
-		// fails (e.g. signal error or reap timeout), retain ownership in s.procs
+		// fails (e.g. signal error or reap timeout), retain tracking in s.procs
 		// so a subsequent killAll() completes cleanup.
 		s.nextID++
 		sc := &managedSidecar{

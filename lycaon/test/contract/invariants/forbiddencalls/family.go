@@ -77,7 +77,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	runtimeLock,
 	hostSubprocess,
 	workerViews,
-	workerBranchOwnership,
+	workerBranchReferences,
 	workerPaths,
 	watchCoverage,
 	persistence,

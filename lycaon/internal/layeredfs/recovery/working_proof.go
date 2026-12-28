@@ -13,14 +13,14 @@ import (
 
 // Only the disconnected view can prove that no later mutation is being discarded.
 type WorkingProof struct {
-	dir        os.FileInfo
-	checkpoint string
-	worker     string
-	view       string
-	backing    string
-	owner      *Coordinator
-	removing   bool
-	parents    []string
+	dir         os.FileInfo
+	checkpoint  string
+	worker      string
+	view        string
+	backing     string
+	coordinator *Coordinator
+	removing    bool
+	parents     []string
 }
 
 func (p *WorkingProof) HasPublication() bool {
@@ -95,7 +95,7 @@ func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecyc
 }
 
 // ProveWorkerRelease is called under exclusive use, after disconnect and
-// before dropping ownership. Only a materialized child can lack a journal.
+// before dropping custody. Only a materialized child can lack a journal.
 func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, roots []layeredfs.RootSpec) (*WorkingProof, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -109,7 +109,7 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, r
 	}
 	j, err := c.LoadWorkerJournal(workerID)
 	if errors.Is(err, os.ErrNotExist) {
-		return &WorkingProof{worker: workerID, owner: c}, nil
+		return &WorkingProof{worker: workerID, coordinator: c}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -121,7 +121,7 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, r
 		return nil, err
 	} else if staged != nil {
 		return &WorkingProof{
-			owner: c, worker: workerID, view: j.ViewID, checkpoint: j.LastPublishedCheckpointID,
+			coordinator: c, worker: workerID, view: j.ViewID, checkpoint: j.LastPublishedCheckpointID,
 			backing: j.BackingDir, dir: staged, removing: true, parents: j.ParentCheckpointIDs,
 		}, nil
 	}
@@ -141,13 +141,13 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, r
 		return nil, ErrEvictUnsealedWorkRefused
 	}
 	proof.parents = j.ParentCheckpointIDs
-	proof.owner, proof.worker, proof.view, proof.backing = c, workerID, j.ViewID, j.BackingDir
+	proof.coordinator, proof.worker, proof.view, proof.backing = c, workerID, j.ViewID, j.BackingDir
 	return proof, nil
 }
 
 // WorkerParents returns only the layers the worker still owns.
 func (p *WorkingProof) WorkerParents(ctx context.Context, worker string, ids []string) (StackedParents, error) {
-	if p == nil || p.owner == nil {
+	if p == nil || p.coordinator == nil {
 		if len(ids) == 0 {
 			return StackedParents{}, nil
 		}
@@ -156,7 +156,7 @@ func (p *WorkingProof) WorkerParents(ctx context.Context, worker string, ids []s
 	if worker != p.worker || p.view != "" && !slices.Equal(p.parents, ids) {
 		return StackedParents{}, ErrUnresolvedSettlement
 	}
-	return p.owner.WorkerParents(ctx, p.worker, ids)
+	return p.coordinator.WorkerParents(ctx, p.worker, ids)
 }
 
 // CoversMount ties the observation to the branch being surrendered.

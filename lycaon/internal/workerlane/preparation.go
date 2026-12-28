@@ -17,7 +17,7 @@ type BranchCreator interface {
 	CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error)
 }
 
-// Preparation names a new view and its source. Only the owner's publication
+// Preparation names a new view and its source. Only the caller's publication
 // lets another claim use it. A checkpoint has no provable trunk lineage.
 type Preparation struct {
 	ViewID       string
@@ -28,8 +28,8 @@ type Preparation struct {
 	Snapshot     SourceSnapshotter
 }
 
-// Publish protects the view from reconciliation through the owner's commit.
-// A failed commit leaves the tree to reconciliation, which reads ownership
+// Publish protects the view from reconciliation through the caller's commit.
+// A failed commit leaves the tree to reconciliation, which reads references
 // again before removal, including after a restart.
 func (p Preparation) Publish(ctx context.Context, ws BranchCreator,
 	discard func(context.Context, *workspace.Binding) error,

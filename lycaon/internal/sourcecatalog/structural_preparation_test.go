@@ -181,7 +181,7 @@ func TestRecursiveWaitRetainsCompletionSupersededBeforeHandoff(t *testing.T) {
 	testutil.FailErr(t, "settle superseded completion", <-result)
 	_, err = completed.Entry(t.Context(), "known.txt")
 	testutil.FailErr(t, "read exact completed membership", err)
-	testutil.FailErr(t, "drain completed ownership", catalog.Drain(t.Context()))
+	testutil.FailErr(t, "drain completed work", catalog.Drain(t.Context()))
 	continued, err := completed.pin.OpenNavigation(t.Context())
 	testutil.FailErr(t, "continue retained completion after drain", err)
 	_ = continued.Close()

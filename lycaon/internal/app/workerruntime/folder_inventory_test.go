@@ -476,7 +476,7 @@ func TestReleaseBetweenAdapterConnectionAndWorkerJournal(t *testing.T) {
 			retained := func() {
 				t.Helper()
 				if err := release(); err == nil {
-					t.Fatal("released without establishing the owner")
+					t.Fatal("released without establishing the holder")
 				}
 				_, err := os.Stat(root)
 				testutil.FailErr(t, "preserve worker", err)

@@ -9,7 +9,7 @@ import (
 )
 
 func TestPlacementRegistryOwnership(t *testing.T) {
-	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-placement-ownership")
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-placement-boundaries")
 	const source = `package workerplacement
 import files "os"
 import "syscall"

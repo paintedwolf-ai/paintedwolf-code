@@ -640,7 +640,7 @@ func TestRecordsReachCartesianSweep(t *testing.T) {
 				}
 			}
 			// Internal tables must never be reachable on any cell.
-			for _, internal := range []string{"howl_owner", "howl_commits", "howl_objects"} {
+			for _, internal := range []string{"howl_identity", "howl_commits", "howl_objects"} {
 				if visible[internal] {
 					t.Errorf("internal table %s leaked into metadata", internal)
 				}

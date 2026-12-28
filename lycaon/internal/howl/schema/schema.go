@@ -61,7 +61,7 @@ type Column struct {
 	domain map[any]bool
 }
 type Object struct {
-	Name, Owner string
+	Name, Table string
 	Kind        Kind
 	SQL         string
 	Columns     []Column
@@ -172,7 +172,7 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 	for rows.Next() {
 		var obj Object
 		var typ string
-		if err := rows.Scan(&typ, &obj.Name, &obj.Owner, &obj.SQL); err != nil {
+		if err := rows.Scan(&typ, &obj.Name, &obj.Table, &obj.SQL); err != nil {
 			return nil, err
 		}
 		switch {

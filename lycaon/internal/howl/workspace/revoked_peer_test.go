@@ -36,7 +36,7 @@ func (s *steps) Read(p []byte) (int, error) {
 // savepoint included, saves nothing and returns every reservation.
 func TestLosingAnAttachedFolderSavesNoCopy(t *testing.T) {
 	ctx := t.Context()
-	budget := new(owner)
+	budget := new(testBudget)
 	d := workspace.NewDirectory(t.TempDir(), nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
 	r := roots(root("a", "main"), root("b", "peer"))

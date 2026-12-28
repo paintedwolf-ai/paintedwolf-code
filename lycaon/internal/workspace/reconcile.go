@@ -149,7 +149,7 @@ func sweepFolder(ctx context.Context, stateRoot string, locks *exclusiveBranch, 
 		},
 	})
 	// A published copy stays by policy. Read failures and incomplete
-	// releases still need attention from the owner of the sweep.
+	// releases still need attention from the caller of the sweep.
 	if errors.Is(err, errPublishedCopy) {
 		return metadataUnchanged, nil
 	}

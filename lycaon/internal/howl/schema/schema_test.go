@@ -17,7 +17,7 @@ func TestManifest(t *testing.T) {
 			t.Fatalf("duplicate %s", o.Name)
 		}
 		names[o.Qualified()] = o
-		if o.Kind == Index && names[o.Owner].Kind != Graph {
+		if o.Kind == Index && names[o.Table].Kind != Graph {
 			t.Fatalf("non-graph index %s", o.Name)
 		}
 		if o.Kind == Graph && (!strings.HasPrefix(o.PhysicalSQL(), "CREATE VIRTUAL TABLE ") || len(o.Columns) == 0) {
@@ -31,7 +31,7 @@ func TestManifest(t *testing.T) {
 	}
 	for name, kind := range map[string]Kind{"calls": Graph, "dependencies": View, "base_calls": Graph, "catalog.investigations": Catalog} {
 		if names[name].Kind != kind {
-			t.Errorf("wrong ownership for %s", name)
+			t.Errorf("wrong kind for %s", name)
 		}
 	}
 	objects[0].Columns[0].Name = "edited"

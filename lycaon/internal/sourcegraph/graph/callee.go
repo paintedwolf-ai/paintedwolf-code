@@ -187,13 +187,13 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 			if err := s.charge(ctx, 1024); err != nil {
 				return relation.Snapshot{}, err
 			}
-			owner := m.defs[site.owner]
+			caller := m.defs[site.enclosing]
 			n := site.node
 			id := nodeID(prefix, site.index, n)
 			if site.returned == nil {
 				a.gap(m.file, "calls", "unknown_result_use", "resolution", int64(n.Line), int64(n.Column), id)
 			}
-			a.emit("calls", owner.qualified, target.qualified, m.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, owner.index, owner.node), nodeID(targetPrefix, target.index, target.node), int64(n.Column), site.use, m.file.Lang)
+			a.emit("calls", caller.qualified, target.qualified, m.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, caller.index, caller.node), nodeID(targetPrefix, target.index, target.node), int64(n.Column), site.use, m.file.Lang)
 		}
 		// One row per site keeps the unresolved count without retaining sites.
 		for range unresolved {

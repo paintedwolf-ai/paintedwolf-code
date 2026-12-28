@@ -102,7 +102,7 @@ func TestProjectOpenKeepsOnlyReferencedWorkerFolders(t *testing.T) {
 			testutil.FailErr(t, "enqueue job", err)
 			dir := enginepaths.JobBranchDir(root, project, id)
 			testutil.FailErr(t, "create branch", os.MkdirAll(dir, 0o755))
-			// Both copies can be reconstructed. Only the recorded owner differs.
+			// Both copies can be reconstructed. Only the recorded holder differs.
 			testutil.FailErr(t, "record copy", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(dir), workspace.JobMeta{
 				Roots:            []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: project, IsPrimary: true}},
 				SnapshotComplete: true,
