@@ -25,6 +25,22 @@ const NON_TEXT_INPUT_TYPES = new Set([
   "hidden",
 ]);
 
+/** Input types that support selectionStart/selectionEnd and setSelectionRange per HTML spec. */
+const SELECTION_INPUT_TYPES = new Set([
+  "text",
+  "search",
+  "url",
+  "tel",
+  "password",
+]);
+
+export function supportsTextSelection(
+  el: HTMLInputElement | HTMLTextAreaElement,
+): boolean {
+  if (el instanceof HTMLTextAreaElement) return true;
+  return SELECTION_INPUT_TYPES.has((el.type || "text").toLowerCase());
+}
+
 export type TextEditableElement =
   | HTMLInputElement
   | HTMLTextAreaElement
@@ -76,8 +92,8 @@ function isReadOnly(el: TextEditableElement): boolean {
 
 export function snapshotEditable(el: TextEditableElement): EditableSnapshot {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-    const start = el.selectionStart ?? 0;
-    const end = el.selectionEnd ?? 0;
+    const start = supportsTextSelection(el) ? (el.selectionStart ?? 0) : 0;
+    const end = supportsTextSelection(el) ? (el.selectionEnd ?? 0) : 0;
     return { el, start, end, range: null, readOnly: isReadOnly(el) };
   }
   // Editor state survives context-menu focus and synchronous select-all.
@@ -184,6 +200,7 @@ export function resolveTextEditContext(
 
 export function editableHasSelection(snap: EditableSnapshot): boolean {
   if (snap.el instanceof HTMLInputElement || snap.el instanceof HTMLTextAreaElement) {
+    if (!supportsTextSelection(snap.el)) return false;
     return snap.end > snap.start;
   }
   if (snap.end > snap.start) return true;
@@ -193,6 +210,7 @@ export function editableHasSelection(snap: EditableSnapshot): boolean {
 
 export function selectedTextFromSnapshot(snap: EditableSnapshot): string {
   if (snap.el instanceof HTMLInputElement || snap.el instanceof HTMLTextAreaElement) {
+    if (!supportsTextSelection(snap.el)) return "";
     return snap.el.value.slice(snap.start, snap.end);
   }
   if (snap.end > snap.start && snap.el instanceof HTMLElement) {
@@ -233,8 +251,10 @@ function replaceInputSelection(
   insert: string,
   inputType: string,
 ): void {
+  if (!supportsTextSelection(el)) return;
   const data = insert.length > 0 ? insert : null;
   if (!dispatchBeforeInput(el, data, inputType)) return;
+  if (!supportsTextSelection(el)) return;
   const next = el.value.slice(0, start) + insert + el.value.slice(end);
   const caret = start + insert.length;
   el.focus();
@@ -338,6 +358,7 @@ export async function pasteEditable(snap: EditableSnapshot): Promise<void> {
   if (!read.readable || read.text.length === 0) return;
   const text = read.text;
   if (snap.el instanceof HTMLInputElement || snap.el instanceof HTMLTextAreaElement) {
+    if (!supportsTextSelection(snap.el)) return;
     replaceInputSelection(snap.el, snap.start, snap.end, text, "insertFromPaste");
     return;
   }
@@ -356,7 +377,13 @@ export function restoreEditableSelection(snap: EditableSnapshot): void {
   const el = snap.el;
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     el.focus();
-    el.setSelectionRange(snap.start, snap.end);
+    if (supportsTextSelection(el)) {
+      try {
+        el.setSelectionRange(snap.start, snap.end);
+      } catch {
+        // Some input types reject setSelectionRange.
+      }
+    }
     return;
   }
   const view = EditorView.findFromDOM(el);
@@ -389,7 +416,9 @@ export function selectAllEditable(snap: EditableSnapshot): void {
     try {
       el.select();
     } catch {
-      el.setSelectionRange(0, el.value.length);
+      if (supportsTextSelection(el)) {
+        el.setSelectionRange(0, el.value.length);
+      }
     }
     return;
   }

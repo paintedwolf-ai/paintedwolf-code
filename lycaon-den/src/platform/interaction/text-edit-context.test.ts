@@ -17,10 +17,13 @@ import {
   findTextEditable,
   pasteEditable,
   resolveTextEditContext,
+  restoreEditableSelection,
   selectAllAroundTarget,
   selectAllEditable,
+  selectedTextFromSnapshot,
   selectionCopyTextAtTarget,
   snapshotEditable,
+  supportsTextSelection,
 } from "./text-edit-context.ts";
 
 describe("text-edit-context", () => {
@@ -211,5 +214,88 @@ describe("text-edit-context", () => {
     document.body.appendChild(outer);
     selectAllAroundTarget(inner);
     expect(window.getSelection()?.toString()).toBe("outer inner");
+  });
+
+  it("focuses number inputs for native paste without throwing and avoids fabricated web partial replacement", async () => {
+    const readText = vi.fn(async () => "9");
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { clipboard: { readText, writeText } });
+
+    const num = document.createElement("input");
+    num.type = "number";
+    num.value = "42";
+    const text = document.createElement("input");
+    text.type = "text";
+    text.value = "42";
+    const password = document.createElement("input");
+    password.type = "password";
+    password.value = "42";
+    document.body.append(num, text, password);
+
+    expect(supportsTextSelection(num)).toBe(false);
+    expect(supportsTextSelection(text)).toBe(true);
+    expect(supportsTextSelection(password)).toBe(true);
+    expect(findTextEditable(num)).toBe(num);
+    expect(findTextEditable(password)).toBe(password);
+
+    selectAllEditable(snapshotEditable(num));
+    selectAllEditable(snapshotEditable(text));
+    selectAllEditable(snapshotEditable(password));
+
+    const numSnap = snapshotEditable(num);
+    const textSnap = snapshotEditable(text);
+    const passwordSnap = snapshotEditable(password);
+
+    expect(editableHasSelection(numSnap)).toBe(false);
+    expect(selectedTextFromSnapshot(numSnap)).toBe("");
+    expect(() => restoreEditableSelection(numSnap)).not.toThrow();
+    expect(document.activeElement).toBe(num);
+
+    // Web fallback: number input does not fabricate 0..0 partial replacement; text and password replace selection.
+    await pasteEditable(numSnap);
+    await pasteEditable(textSnap);
+    await pasteEditable(passwordSnap);
+    expect(num.value).toBe("42");
+    expect(text.value).toBe("9");
+    expect(password.value).toBe("9");
+
+    // Native Tauri paste focuses number input and invokes native paste without throwing.
+    host.platform = "macos";
+    host.invoke.mockClear();
+    num.blur();
+    try {
+      await pasteEditable(numSnap);
+      expect(document.activeElement).toBe(num);
+      expect(host.invoke).toHaveBeenCalledWith("paste_into_focused_view");
+    } finally {
+      host.platform = null;
+    }
+  });
+
+  it("handles an input whose type changes from text to number after snapshot without throwing or partial replacement", async () => {
+    const readText = vi.fn(async () => "9");
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { clipboard: { readText, writeText } });
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.value = "42";
+    document.body.appendChild(input);
+    input.setSelectionRange(0, 2);
+
+    const snap = snapshotEditable(input);
+    expect(editableHasSelection(snap)).toBe(true);
+
+    input.type = "number";
+    expect(editableHasSelection(snap)).toBe(false);
+    expect(selectedTextFromSnapshot(snap)).toBe("");
+    expect(() => restoreEditableSelection(snap)).not.toThrow();
+
+    await cutEditable(snap);
+    expect(input.value).toBe("42");
+    expect(writeText).not.toHaveBeenCalled();
+
+    await pasteEditable(snap);
+    expect(input.value).toBe("42");
   });
 });
