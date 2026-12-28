@@ -108,7 +108,7 @@ func TestPendingFeedbackProjectsDeclaredDecisionOptionsAndCardinality(t *testing
 		"decision-proj@1.0.0": manifest,
 	})
 	ctx := context.Background()
-	run, err := startRun(ctx, mgr, "sess-proj", "decision-proj", "1.0.0")
+	run, err := startRun(ctx, mgr, "sess-1", "decision-proj", "1.0.0")
 	testutil.FailErr(t, "startRun", err)
 
 	// 1. Direct PendingFeedbackFromVars preserves options stored by SetDecisionPending.
