@@ -14,29 +14,36 @@ import (
 
 var backtickGitCommandRe = regexp.MustCompile("`(git [^`]+)`")
 
-func runGitFixtureAllowFailure(t *testing.T, dir string, args ...string) (string, error) {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
+func cleanGitEnv() []string {
+	base := os.Environ()
+	env := make([]string, 0, len(base)+7)
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "GIT_") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env,
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_TERMINAL_PROMPT=0",
 		"GIT_AUTHOR_NAME=Test",
 		"GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=Test",
 		"GIT_COMMITTER_EMAIL=test@example.com",
 	)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
 }
 
 func runGitFixture(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	out, err := runGitFixtureAllowFailure(t, dir, args...)
+	cmd := exec.CommandContext(t.Context(), "git", args...)
+	cmd.Dir = dir
+	cmd.Env = cleanGitEnv()
+	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, out)
+		t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, string(out))
 	}
-	return out
+	return string(out)
 }
 
 func seedDisposableRepo(t *testing.T) string {
@@ -77,6 +84,9 @@ func deliveredUnfinishedCloneGitCommands(t *testing.T, repoDir string) [][]strin
 		t.Fatalf("expected non-empty fix guidance on decision=%#v", res.Decision)
 	}
 	matches := backtickGitCommandRe.FindAllStringSubmatch(fix, -1)
+	if len(matches) == 0 {
+		t.Fatalf("expected at least one non-destructive git inspection command in delivered guidance: %q", fix)
+	}
 	cmds := make([][]string, 0, len(matches))
 	for _, m := range matches {
 		fields := strings.Fields(m[1])
@@ -89,6 +99,15 @@ func deliveredUnfinishedCloneGitCommands(t *testing.T, repoDir string) [][]strin
 }
 
 func TestSandboxProjectFolderRefusedGuidancePreservesEditsAndStagedState(t *testing.T) {
+	// Prove fixture isolation against inherited GIT_DIR, GIT_WORK_TREE, and GIT_INDEX_FILE.
+	sentinelRoot := t.TempDir()
+	sentinelGitDir := filepath.Join(sentinelRoot, "sentinel.git")
+	sentinelWorkTree := filepath.Join(sentinelRoot, "sentinel-worktree")
+	sentinelIndex := filepath.Join(sentinelRoot, "sentinel.index")
+	t.Setenv("GIT_DIR", sentinelGitDir)
+	t.Setenv("GIT_WORK_TREE", sentinelWorkTree)
+	t.Setenv("GIT_INDEX_FILE", sentinelIndex)
+
 	t.Run("delayed staged-only edits survive even when working copy is removed", func(t *testing.T) {
 		repo := seedDisposableRepo(t)
 		// Initial state when the warning fires: no index, empty worktree except .agents.
@@ -106,10 +125,10 @@ func TestSandboxProjectFolderRefusedGuidancePreservesEditsAndStagedState(t *test
 		testutil.FailErr(t, "remove working copy after staging", os.Remove(filepath.Join(repo, "app.txt")))
 
 		for _, args := range cmds {
-			_, _ = runGitFixtureAllowFailure(t, repo, args...)
+			runGitFixture(t, repo, args...)
 		}
 
-		// Delivered guidance must never replace the index or overwrite the staged-only blob.
+		// Delivered guidance must succeed as inspection and never replace the index or overwrite staged-only bytes.
 		gotStaged := runGitFixture(t, repo, "show", ":app.txt")
 		if gotStaged != stagedOnly {
 			t.Fatalf("delivered guidance replaced staged-only index content: got %q, want %q", gotStaged, stagedOnly)
@@ -127,7 +146,7 @@ func TestSandboxProjectFolderRefusedGuidancePreservesEditsAndStagedState(t *test
 
 		cmds := deliveredUnfinishedCloneGitCommands(t, repo)
 		for _, args := range cmds {
-			_, _ = runGitFixtureAllowFailure(t, repo, args...)
+			runGitFixture(t, repo, args...)
 		}
 
 		got, err := os.ReadFile(filepath.Join(repo, "app.txt"))
@@ -147,9 +166,6 @@ func TestSandboxProjectFolderRefusedGuidancePreservesEditsAndStagedState(t *test
 		testutil.FailErr(t, "remove index", os.Remove(filepath.Join(repo, ".git", "index")))
 
 		cmds := deliveredUnfinishedCloneGitCommands(t, repo)
-		if len(cmds) == 0 {
-			t.Fatal("expected at least one non-destructive git inspection command in delivered guidance")
-		}
 		for _, args := range cmds {
 			runGitFixture(t, repo, args...)
 		}
@@ -157,4 +173,10 @@ func TestSandboxProjectFolderRefusedGuidancePreservesEditsAndStagedState(t *test
 			t.Fatalf("inspection guidance should not implicitly replace index on its own: err=%v", err)
 		}
 	})
+
+	for _, sentinel := range []string{sentinelGitDir, sentinelWorkTree, sentinelIndex} {
+		if _, err := os.Stat(sentinel); !os.IsNotExist(err) {
+			t.Fatalf("git fixture escaped to sentinel path %s (err=%v)", sentinel, err)
+		}
+	}
 }
