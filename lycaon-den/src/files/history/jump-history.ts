@@ -4,6 +4,8 @@ export type JumpEntry = {
   bufferKey: string;
   rootId: string;
   path: string;
+  worktreeId?: string;
+  branchId?: string;
   jobId?: string;
   workspaceKey?: string;
   line: number;

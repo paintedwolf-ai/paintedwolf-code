@@ -97,6 +97,8 @@ function parseClosedBufferEntry(value: unknown): DenClosedBufferEntry | null {
     path: row.path,
   };
   if (typeof row.rootLabel === "string") entry.rootLabel = row.rootLabel;
+  if (typeof row.worktreeId === "string" && row.worktreeId.trim()) entry.worktreeId = row.worktreeId.trim();
+  if (typeof row.branchId === "string" && row.branchId.trim()) entry.branchId = row.branchId.trim();
   if (row.pinned === true) entry.pinned = true;
   if (row.decodeAs === "utf-16le" || row.decodeAs === "utf-16be") entry.decodeAs = row.decodeAs;
   if (row.viewState != null) {
@@ -112,6 +114,8 @@ function cloneEntry(e: DenClosedBufferEntry): DenClosedBufferEntry {
     rootId: e.rootId,
     path: e.path,
     ...(e.rootLabel != null ? { rootLabel: e.rootLabel } : {}),
+    ...(e.worktreeId ? { worktreeId: e.worktreeId } : {}),
+    ...(e.branchId ? { branchId: e.branchId } : {}),
     ...(e.viewState != null ? { viewState: { ...e.viewState, folds: [...e.viewState.folds] } } : {}),
     ...(e.pinned ? { pinned: true } : {}),
     ...(e.decodeAs ? { decodeAs: e.decodeAs } : {}),
@@ -124,6 +128,8 @@ export function closedEntryFromBuffer(args: {
   rootId: string;
   path: string;
   rootLabel?: string;
+  worktreeId?: string;
+  branchId?: string;
   pinned?: boolean;
   decodeAs?: "utf-16le" | "utf-16be";
   source?: FileBufferSource["source"];
@@ -132,11 +138,15 @@ export function closedEntryFromBuffer(args: {
   viewState?: DenEditorViewStateEntry | null;
 }): DenClosedBufferEntry | null {
   if (args.source || isWorkerFileBuffer(args)) return null;
+  const worktreeId = args.worktreeId?.trim() || undefined;
+  const branchId = args.branchId?.trim() || undefined;
   return {
     key: args.key,
     rootId: args.rootId,
     path: args.path,
     ...(args.rootLabel != null ? { rootLabel: args.rootLabel } : {}),
+    ...(worktreeId ? { worktreeId } : {}),
+    ...(branchId ? { branchId } : {}),
     ...(args.viewState != null ? { viewState: args.viewState } : {}),
     ...(args.pinned ? { pinned: true } : {}),
     ...(args.decodeAs ? { decodeAs: args.decodeAs } : {}),
