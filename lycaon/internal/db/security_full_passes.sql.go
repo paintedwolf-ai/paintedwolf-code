@@ -27,19 +27,25 @@ func (q *Queries) BindFullPassSession(ctx context.Context, arg BindFullPassSessi
 }
 
 const bindFullPassWorkflowRun = `-- name: BindFullPassWorkflowRun :exec
-INSERT INTO full_pass_workflow_bindings (pass_id, workflow_run_id, created_at)
-VALUES (?1, ?2, ?3)
-ON CONFLICT (pass_id, workflow_run_id) DO NOTHING
+INSERT INTO full_pass_workflow_bindings (pass_id, workflow_run_id, workflow_entry_id, created_at)
+VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT (pass_id, workflow_run_id, workflow_entry_id) DO NOTHING
 `
 
 type BindFullPassWorkflowRunParams struct {
-	PassID        string `json:"pass_id"`
-	WorkflowRunID string `json:"workflow_run_id"`
-	CreatedAt     string `json:"created_at"`
+	PassID          string `json:"pass_id"`
+	WorkflowRunID   string `json:"workflow_run_id"`
+	WorkflowEntryID int64  `json:"workflow_entry_id"`
+	CreatedAt       string `json:"created_at"`
 }
 
 func (q *Queries) BindFullPassWorkflowRun(ctx context.Context, arg BindFullPassWorkflowRunParams) error {
-	_, err := q.db.ExecContext(ctx, bindFullPassWorkflowRun, arg.PassID, arg.WorkflowRunID, arg.CreatedAt)
+	_, err := q.db.ExecContext(ctx, bindFullPassWorkflowRun,
+		arg.PassID,
+		arg.WorkflowRunID,
+		arg.WorkflowEntryID,
+		arg.CreatedAt,
+	)
 	return err
 }
 
@@ -542,7 +548,7 @@ func (q *Queries) ListFullPassSessionsInBindingOrder(ctx context.Context, passID
 }
 
 const listFullPassWorkflowRuns = `-- name: ListFullPassWorkflowRuns :many
-SELECT workflow_run_id FROM full_pass_workflow_bindings
+SELECT DISTINCT workflow_run_id FROM full_pass_workflow_bindings
 WHERE pass_id = ?1
 ORDER BY workflow_run_id
 `
@@ -615,8 +621,54 @@ func (q *Queries) ListFullPassesForPath(ctx context.Context, arg ListFullPassesF
 	return items, nil
 }
 
-const listFullPassesForWorkflowRun = `-- name: ListFullPassesForWorkflowRun :many
+const listFullPassesForWorkflowEntry = `-- name: ListFullPassesForWorkflowEntry :many
 SELECT pass.id, pass.canonical_path, pass.scanners_json, pass.trigger, pass.requested_at, pass.started_at, pass.required_roots_json, pass.start_order
+FROM security_full_passes AS pass
+JOIN full_pass_workflow_bindings AS binding ON binding.pass_id = pass.id
+WHERE binding.workflow_run_id = ?1
+  AND binding.workflow_entry_id = ?2
+ORDER BY pass.requested_at DESC, pass.rowid DESC
+`
+
+type ListFullPassesForWorkflowEntryParams struct {
+	WorkflowRunID   string `json:"workflow_run_id"`
+	WorkflowEntryID int64  `json:"workflow_entry_id"`
+}
+
+func (q *Queries) ListFullPassesForWorkflowEntry(ctx context.Context, arg ListFullPassesForWorkflowEntryParams) ([]SecurityFullPasses, error) {
+	rows, err := q.db.QueryContext(ctx, listFullPassesForWorkflowEntry, arg.WorkflowRunID, arg.WorkflowEntryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SecurityFullPasses
+	for rows.Next() {
+		var i SecurityFullPasses
+		if err := rows.Scan(
+			&i.ID,
+			&i.CanonicalPath,
+			&i.ScannersJson,
+			&i.Trigger,
+			&i.RequestedAt,
+			&i.StartedAt,
+			&i.RequiredRootsJson,
+			&i.StartOrder,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFullPassesForWorkflowRun = `-- name: ListFullPassesForWorkflowRun :many
+SELECT DISTINCT pass.id, pass.canonical_path, pass.scanners_json, pass.trigger, pass.requested_at, pass.started_at, pass.required_roots_json, pass.start_order
 FROM security_full_passes AS pass
 JOIN full_pass_workflow_bindings AS binding ON binding.pass_id = pass.id
 WHERE binding.workflow_run_id = ?1
