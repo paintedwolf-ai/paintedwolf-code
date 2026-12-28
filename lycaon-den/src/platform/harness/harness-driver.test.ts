@@ -1,18 +1,69 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installHarnessDriver } from "./harness-driver.ts";
+import {
+  capturePromptSubmissions,
+  sendChatPrompt,
+} from "../../chat/session/session-lifecycle.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import { stubClient, type ClientStubs } from "../../test/client-fixture.ts";
+import { emptyProjects } from "../../test/projects-fixture.ts";
+import { stalledRecents } from "../../chat/session/session-lifecycle-test-fixture.ts";
+import { resetSessionSnapshotReads } from "../../api/session-snapshot-refresh.ts";
+import {
+  bindAppConnection,
+  setLycaonClientForTest,
+} from "../connection/app-connection.ts";
+import { connectionServicesFixture } from "../../test/connection-services-fixture.ts";
 
-const { listMessages } = vi.hoisted(() => ({ listMessages: vi.fn() }));
-vi.mock("../connection/app-connection.ts", async (original) => ({
-  ...await original<typeof import("../connection/app-connection.ts")>(),
-  getLycaonClient: () => ({ listSessionMessages: listMessages }),
-}));
+const idleSession = {
+  mode: "agent" as const,
+  started: true,
+  root_session_id: "session-1",
+  id: "session-1",
+  owner_person_id: "00000000-0000-4000-8000-000000000002",
+  project_id: "proj-1",
+  workspace_path: "/tmp/p",
+  posture: "build" as const,
+  status: "idle" as const,
+  created_at: "t",
+  activity_at: "t",
+  updated_at: "t",
+};
+
+function makeClient(overrides: ClientStubs = {}) {
+  return stubClient({
+    listSessionMessages: vi.fn().mockResolvedValue({ messages: [], watermark: 0 }),
+    sendPrompt: vi.fn().mockResolvedValue({
+      status: "queued" as const,
+      operation_id: "op-1",
+      message_id: "message-1",
+      session_revision: 7,
+    }),
+    getSession: vi.fn().mockResolvedValue(idleSession),
+    getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
+    listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [] }),
+    listWorkflows: vi.fn().mockResolvedValue([]),
+    listBlueprints: vi.fn().mockResolvedValue([]),
+    ...overrides,
+  });
+}
 
 describe("harness prompt admission", () => {
+  let appStore: ReturnType<typeof createAppStore>;
+  let client: ReturnType<typeof makeClient>;
+
   beforeEach(() => {
     vi.useFakeTimers();
-    listMessages.mockReset().mockResolvedValue({ messages: [], watermark: 0 });
-    document.body.innerHTML = '<div data-testid="chat-stream" data-session-id="session-1"></div><textarea data-testid="chat-composer"></textarea><button data-testid="composer-send" disabled>Send</button>';
+    resetSessionSnapshotReads();
+    appStore = createAppStore();
+    bindAppConnection(connectionServicesFixture());
+    client = makeClient();
+    setLycaonClientForTest(client);
+    document.body.innerHTML =
+      '<div data-testid="chat-stream" data-session-id="session-1"></div>' +
+      '<textarea data-testid="chat-composer"></textarea>' +
+      '<button data-testid="composer-send" disabled>Send</button>';
     for (const element of document.body.children) {
       Object.defineProperty(element, "offsetParent", { configurable: true, get: () => document.body });
     }
@@ -21,9 +72,30 @@ describe("harness prompt admission", () => {
 
   afterEach(() => {
     delete window.__harness;
+    setLycaonClientForTest(null);
     document.body.replaceChildren();
     vi.useRealTimers();
   });
+
+  function wireSendButton(button: HTMLButtonElement, onClick?: () => void) {
+    button.addEventListener("click", () => {
+      onClick?.();
+      const input = document.querySelector("textarea")!;
+      const sessionId =
+        document.querySelector('[data-testid="chat-stream"]')?.getAttribute("data-session-id") ??
+        "session-1";
+      void sendChatPrompt(
+        appStore,
+        stalledRecents(),
+        async () => client,
+        sessionId,
+        "proj-1",
+        "/tmp/p",
+        emptyProjects(),
+        input.value,
+      ).catch(() => undefined);
+    });
+  }
 
   it("reports blocked submission instead of claiming an idle chat completed a prompt", async () => {
     const submit = vi.fn();
@@ -35,12 +107,20 @@ describe("harness prompt admission", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it("submits once the actual send control accepts input", async () => {
+  it("submits once the actual send control accepts input and correlates by accepted message_id", async () => {
     const button = document.querySelector("button")!;
     const submit = vi.fn();
-    button.addEventListener("click", submit);
-    listMessages.mockResolvedValueOnce({ messages: [], watermark: 0 });
-    listMessages.mockResolvedValue({ messages: [{ id: "message-1", role: "user", seq: 1 }], watermark: 1 });
+    wireSendButton(button, submit);
+    vi.mocked(client.listSessionMessages)
+      .mockResolvedValueOnce({ messages: [], watermark: 0 })
+      .mockResolvedValue({
+        messages: [
+          { id: "competitor-msg", role: "user", content: "hello", seq: 1 } as never,
+          { id: "message-1", role: "user", content: "hello", seq: 2 } as never,
+        ],
+        watermark: 2,
+      });
+
     const result = window.__harness!.sendPrompt("hello");
     button.disabled = false;
     await vi.advanceTimersByTimeAsync(500);
@@ -48,12 +128,88 @@ describe("harness prompt admission", () => {
     expect(submit).toHaveBeenCalledOnce();
   });
 
-  it("does not report completion when an enabled composer rejects its draft", async () => {
+  it("rejects when an identical-text competitor arrives while the intended submission is refused", async () => {
+    const button = document.querySelector("button")!;
+    button.disabled = false;
+    wireSendButton(button);
+    vi.mocked(client.sendPrompt).mockRejectedValueOnce(new Error("prompt refused"));
+    vi.mocked(client.listSessionMessages)
+      .mockResolvedValueOnce({ messages: [], watermark: 5 })
+      .mockResolvedValue({
+        messages: [{ id: "competitor-msg", role: "user", content: "hello", seq: 6 } as never],
+        watermark: 6,
+      });
+
+    const result = window.__harness!.sendPrompt("hello");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await result).toMatchObject({ ok: false });
+  });
+
+  it("does not report completion when an enabled composer rejects its draft synchronously", async () => {
     document.querySelector("button")!.disabled = false;
     const result = window.__harness!.prompt("rejected inline draft");
-    await vi.advanceTimersByTimeAsync(6_000);
+    await vi.advanceTimersByTimeAsync(500);
     expect(await result).toMatchObject({ ok: false });
-    expect(listMessages).toHaveBeenCalledWith("session-1", { limit: 100, from: "oldest" });
+  });
+
+  it("aborts before clicking when session switches while baseline read is pending", async () => {
+    const button = document.querySelector("button")!;
+    button.disabled = false;
+    const clicks: string[] = [];
+    button.addEventListener("click", () => {
+      clicks.push(
+        document.querySelector('[data-testid="chat-stream"]')?.getAttribute("data-session-id") ?? "",
+      );
+    });
+
+    let resolveBaseline: (v: { messages: []; watermark: number }) => void = () => {};
+    vi.mocked(client.listSessionMessages).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveBaseline = resolve; }),
+    );
+
+    const pending = window.__harness!.sendPrompt("hello");
+    await vi.advanceTimersByTimeAsync(100);
+    document.querySelector('[data-testid="chat-stream"]')!.setAttribute("data-session-id", "session-2");
+    resolveBaseline({ messages: [], watermark: 0 });
+    expect(await pending).toMatchObject({ ok: false });
+    expect(clicks).toEqual([]);
+  });
+
+  it("leaves normal dispatch untouched outside capture and restores outer scope on nested capture", async () => {
+    const { submissions: outer } = capturePromptSubmissions(() => {
+      const { submissions: inner } = capturePromptSubmissions(() => {
+        void sendChatPrompt(
+          appStore,
+          stalledRecents(),
+          async () => client,
+          "session-1",
+          "proj-1",
+          "/tmp/p",
+          emptyProjects(),
+          "nested",
+        );
+      });
+      expect(inner).toHaveLength(1);
+    });
+    expect(outer).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await outer[0]!.outcome).toMatchObject({ kind: "accepted", messageId: "message-1" });
+
+    // After the capture frame exits, a normal sendChatPrompt runs identically and is not captured.
+    const normalPromise = sendChatPrompt(
+      appStore,
+      stalledRecents(),
+      async () => client,
+      "session-1",
+      "proj-1",
+      "/tmp/p",
+      emptyProjects(),
+      "normal",
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(normalPromise).resolves.toBeUndefined();
+    expect(outer).toHaveLength(1);
+    expect(client.sendPrompt).toHaveBeenCalledTimes(2);
   });
 
   it("opens a new chat from a full stage without waiting for an absent conversation", async () => {
@@ -61,7 +217,10 @@ describe("harness prompt admission", () => {
     const button = document.querySelector("button")!;
     Object.defineProperty(button, "offsetParent", { get: () => document.body });
     button.addEventListener("click", () => {
-      document.body.insertAdjacentHTML("beforeend", '<div class="den-resident-surface"><div class="den-shell-stage--chat"><div data-testid="chat-stream" data-session-id="new-session"></div><textarea data-testid="chat-composer"></textarea></div></div>');
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        '<div class="den-resident-surface"><div class="den-shell-stage--chat"><div data-testid="chat-stream" data-session-id="new-session"></div><textarea data-testid="chat-composer"></textarea></div></div>',
+      );
     });
     const result = window.__harness!.newSession();
     await vi.advanceTimersByTimeAsync(1_000);

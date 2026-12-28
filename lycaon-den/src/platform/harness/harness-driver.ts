@@ -26,6 +26,10 @@ import { applyPreviewEvent } from "../../chat/visual/preview-store.ts";
 import { applySourceChangesEvent } from "../../files/source/source-events.ts";
 import { openReviewLens } from "../../files/review/review-pane.ts";
 import type { ReviewLensScope } from "../../files/review/review-model.ts";
+import {
+  capturePromptSubmissions,
+  type PromptSubmissionOutcome,
+} from "../../chat/session/session-lifecycle.ts";
 import * as jump from "./harness-jump.ts";
 import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
@@ -367,31 +371,78 @@ export function installHarnessDriver(): void {
     },
 
     async sendPrompt(text) {
+      const sessionId = readState().sessionId;
+      const client = getLycaonClient();
+      if (typeof sessionId !== "string" || !client) {
+        return { ok: false, error: "no connected session", state: readState() };
+      }
       const composer = liveByTestid("chat-composer") as HTMLTextAreaElement | null;
       if (!composer) return { ok: false, error: "no chat composer — open a session first", state: readState() };
       setNativeValue(composer, text);
       const sendReady = await waitUntil(
         () => {
+          if (readState().sessionId !== sessionId) return true;
           const btn = liveByTestid("composer-send");
           return !!btn && !isDisabled(btn);
         },
         { timeoutMs: 5_000, label: "composer send enabled" },
       );
       if (!sendReady.ok) return { ...sendReady, state: readState() };
-      const send = liveByTestid("composer-send");
-      if (!send || isDisabled(send)) {
-        return { ok: false, error: "composer send is unavailable", state: readState() };
+      if (readState().sessionId !== sessionId) {
+        return { ok: false, error: "session changed before prompt submission", state: readState() };
       }
-      const sessionId = readState().sessionId;
-      const client = getLycaonClient();
-      if (typeof sessionId !== "string" || !client) {
-        return { ok: false, error: "no connected session", state: readState() };
+      const sendBeforeBaseline = liveByTestid("composer-send");
+      if (!sendBeforeBaseline || isDisabled(sendBeforeBaseline)) {
+        return { ok: false, error: "composer send is unavailable", state: readState() };
       }
       const baseline = await client.listSessionMessages(sessionId, { limit: 1 });
       const lastMessageId = baseline.messages.at(-1)?.id;
-      send.click();
-      const started = Date.now();
-      while (Date.now() - started < 5_000) {
+      if (readState().sessionId !== sessionId) {
+        return { ok: false, error: "session changed before prompt submission", state: readState() };
+      }
+      if (!composer.isConnected || liveByTestid("chat-composer") !== composer || composer.value !== text) {
+        return { ok: false, error: "composer changed before prompt submission", state: readState() };
+      }
+      const send = liveByTestid("composer-send");
+      if (!send || send !== sendBeforeBaseline || !send.isConnected || isDisabled(send)) {
+        return { ok: false, error: "composer send is unavailable", state: readState() };
+      }
+      const { submissions } = capturePromptSubmissions(() => send.click());
+      if (submissions.length === 0) {
+        return { ok: false, error: "prompt submission was not started", state: readState() };
+      }
+      if (submissions.length > 1) {
+        return { ok: false, error: "ambiguous prompt submission", state: readState() };
+      }
+      const submission = submissions[0]!;
+      if (submission.sessionId !== sessionId) {
+        return { ok: false, error: "prompt submission targeted another session", state: readState() };
+      }
+      const deadline = Date.now() + 5_000;
+      let settled: PromptSubmissionOutcome | undefined;
+      void submission.outcome.then((result) => {
+        settled = result;
+      });
+      while (!settled && Date.now() < deadline) {
+        if (readState().sessionId !== sessionId) {
+          return { ok: false, error: "session changed during prompt submission", state: readState() };
+        }
+        await sleep(25);
+      }
+      if (!settled) {
+        return { ok: false, error: "prompt submission timed out", state: readState() };
+      }
+      if (settled.kind !== "accepted") {
+        return { ok: false, error: settled.reason || "prompt submission was rejected", state: readState() };
+      }
+      if (
+        settled.sessionId !== sessionId ||
+        settled.operationId !== submission.operationId ||
+        !settled.messageId
+      ) {
+        return { ok: false, error: "prompt submission identity mismatch", state: readState() };
+      }
+      while (Date.now() < deadline) {
         if (readState().sessionId !== sessionId) {
           return { ok: false, error: "session changed during prompt submission", state: readState() };
         }
@@ -399,7 +450,9 @@ export function installHarnessDriver(): void {
           limit: 100,
           ...(lastMessageId ? { afterMessageId: lastMessageId } : { from: "oldest" as const }),
         });
-        const admitted = page.messages.find(message => message.role === MESSAGE_ROLE.USER && message.seq !== undefined && message.seq > baseline.watermark);
+        const admitted = page.messages.find(
+          (message) => message.role === MESSAGE_ROLE.USER && message.id === settled.messageId,
+        );
         if (admitted) {
           return { ok: true, sent: text, messageId: admitted.id, state: readState() };
         }
