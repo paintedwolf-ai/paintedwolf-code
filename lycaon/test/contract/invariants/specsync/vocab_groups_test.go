@@ -133,7 +133,7 @@ func ok(one, two api.State) bool {
 `
 	invariantstest.Expect(t, evaluateConsumer(t, control), invariantstest.Passes, 0)
 
-	// Duplicate comparison chain for ordinary group members and empty/lookalike group members.
+	// Duplicate comparison chain for ordinary and empty/lookalike group members.
 	chainCopy := `package use
 
 import "github.com/lycaon/lycaon/pkg/api"
@@ -145,9 +145,14 @@ func dupChain(s api.State) bool {
 	return ordinary || emptyLike
 }
 `
-	invariantstest.Expect(t, evaluateConsumer(t, chainCopy), invariantstest.Violates, 2)
+	chainRes := evaluateConsumer(t, chainCopy)
+	invariantstest.Expect(t, chainRes, invariantstest.Violates, 2)
+	invariantstest.ExpectSites(t, chainRes.Violations, []invariants.Finding{
+		{Call: "check", Name: "violation", File: "lycaon/internal/use/consumer.go", Line: 7, Column: 14, Key: "internal/use/consumer.go:7"},
+		{Call: "check", Name: "violation", File: "lycaon/internal/use/consumer.go", Line: 8, Column: 15, Key: "internal/use/consumer.go:8"},
+	})
 
-	// Duplicate lookup tables for ordinary group members and empty/lookalike group members.
+	// Duplicate lookup tables for ordinary and empty/lookalike group members.
 	tableCopy := `package use
 
 import "github.com/lycaon/lycaon/pkg/api"
@@ -160,5 +165,10 @@ func dupTable(s api.State) bool {
 	return flags[s] || hasEmpty
 }
 `
-	invariantstest.Expect(t, evaluateConsumer(t, tableCopy), invariantstest.Violates, 2)
+	tableRes := evaluateConsumer(t, tableCopy)
+	invariantstest.Expect(t, tableRes, invariantstest.Violates, 2)
+	invariantstest.ExpectSites(t, tableRes.Violations, []invariants.Finding{
+		{Call: "check", Name: "violation", File: "lycaon/internal/use/consumer.go", Line: 7, Column: 11, Key: "internal/use/consumer.go:7"},
+		{Call: "check", Name: "violation", File: "lycaon/internal/use/consumer.go", Line: 8, Column: 14, Key: "internal/use/consumer.go:8"},
+	})
 }
