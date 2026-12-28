@@ -1,12 +1,11 @@
 package specsync
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 // handlerErrorFixture is a module whose handlers use each pattern the scan
@@ -221,17 +220,11 @@ func (s *Server) fail(w http.ResponseWriter, code wire.ApiErrorCode) { s.respons
 // fixture module and that the rule reports an emitted, undeclared status.
 func TestHandlerErrorScanResolvesEachPattern(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	for rel, body := range handlerErrorFixture {
-		path := filepath.Join(dir, filepath.FromSlash(rel))
-		contractcheck.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(path), 0o755))
-		contractcheck.FailErr(t, "write "+rel, os.WriteFile(path, []byte(body), 0o600))
-	}
 	tree := lycaonHandlers
 	tree.register = map[string]bool{"(*" + lycaonModule + "/internal/api.Server).registerV1Operation": true}
 	var handlers []*handlerErrors
 	var details detailEmissions
-	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
+	res := invariants.Evaluate(invariantstest.Fixture(t, handlerErrorFixture), invariants.Invariant{
 		Name:    "scan",
 		Claim:   "Scan.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
@@ -339,17 +332,11 @@ func (s *Server) handlePut(w http.ResponseWriter, _ *http.Request) {
 }
 `,
 	}
-	dir := t.TempDir()
-	for rel, body := range fixture {
-		path := filepath.Join(dir, filepath.FromSlash(rel))
-		contractcheck.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(path), 0o755))
-		contractcheck.FailErr(t, "write "+rel, os.WriteFile(path, []byte(body), 0o600))
-	}
 	tree := lycaonHandlers
 	tree.register = map[string]bool{"(*" + lycaonModule + "/internal/api.Server).registerV1Operation": true}
 	var handlers []*handlerErrors
 	var details detailEmissions
-	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
+	res := invariants.Evaluate(invariantstest.Fixture(t, fixture), invariants.Invariant{
 		Name:    "scan",
 		Claim:   "Scan.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
@@ -632,18 +619,12 @@ func (s *Server) handleExplicitBoundary(w http.ResponseWriter, _ *http.Request) 
 }
 `,
 	}
-	dir := t.TempDir()
-	for rel, body := range fixture {
-		path := filepath.Join(dir, filepath.FromSlash(rel))
-		contractcheck.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(path), 0o755))
-		contractcheck.FailErr(t, "write "+rel, os.WriteFile(path, []byte(body), 0o600))
-	}
 	tree := lycaonHandlers
 	tree.register = map[string]bool{"(*" + lycaonModule + "/internal/api.Server).registerV1Operation": true}
 	statuses := map[string]int{"internal_error": 500, "confinement_unavailable": 503}
 	var handlers []*handlerErrors
 	var guardedCodes map[string]bool
-	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
+	res := invariants.Evaluate(invariantstest.Fixture(t, fixture), invariants.Invariant{
 		Name:    "scan",
 		Claim:   "Scan.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},

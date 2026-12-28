@@ -63,28 +63,46 @@ var watchCoverage = []invariants.Invariant{{
 				funcs = append(funcs, inspectFallbackEpochFunc(r, f, repochangePkg, packages, fn))
 			})
 		}
-		violations, credentialGoverned := checkWatchCoverageFuncs(funcs, r.Exempt)
+		violations, credentialGoverned := checkWatchCoverageFuncs(funcs, func(key string) bool {
+			return r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: key})
+		})
 		r.Expect(credentialGoverned, "production functions that read credential-stream epochs")
-		for _, violation := range violations {
-			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", violation)
+		for _, v := range violations {
+			r.ReportInput(invariants.InputSite{File: v.file, Key: v.key}, invariants.ID{Call: "check", Finding: "violation", Key: v.key}, "%s", v.msg)
 		}
 	},
 }}
 
+type watchCoverageViolation struct {
+	file string
+	key  string
+	msg  string
+}
+
 // checkWatchCoverageFuncs checks catalog and credential epoch trust separately;
 // credential exemptions carry a "#credential" key suffix. credentialGoverned
 // counts the unexempted functions that read credential-stream epochs.
-func checkWatchCoverageFuncs(funcs []*epochFunc, exempt func(string) bool) (violations []string, credentialGoverned int) {
+func checkWatchCoverageFuncs(funcs []*epochFunc, exempt func(string) bool) (violations []watchCoverageViolation, credentialGoverned int) {
 	consultsCatalog, consultsCred := coverageConsultingFuncs(funcs)
 	for _, fn := range funcs {
+		file, _, _ := strings.Cut(fn.key, ":")
+		file = "lycaon/" + file
 		if fn.comparesCredEpochs && !exempt(fn.key+"#credential") {
 			credentialGoverned++
 			if !consultsCred[fn] {
-				violations = append(violations, fmt.Sprintf("%s trusts credential epoch equality without credential watch coverage", fn.key))
+				violations = append(violations, watchCoverageViolation{
+					file: file,
+					key:  fn.key + "#credential",
+					msg:  fmt.Sprintf("%s trusts credential epoch equality without credential watch coverage", fn.key),
+				})
 			}
 		}
 		if fn.comparesEpochs && !exempt(fn.key) && !consultsCatalog[fn] {
-			violations = append(violations, fmt.Sprintf("%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key))
+			violations = append(violations, watchCoverageViolation{
+				file: file,
+				key:  fn.key,
+				msg:  fmt.Sprintf("%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key),
+			})
 		}
 	}
 	return violations, credentialGoverned

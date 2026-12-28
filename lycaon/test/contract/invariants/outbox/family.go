@@ -2,6 +2,7 @@ package outbox
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
