@@ -12,6 +12,7 @@ import (
 
 	"github.com/fsnotify/fsevents"
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -48,6 +49,84 @@ func TestFSEventsRegistrationReturnsStartFailure(t *testing.T) {
 	if stream != nil || !errors.Is(err, want) {
 		t.Fatalf("stream=%v error=%v, want registration failure", stream, err)
 	}
+}
+
+func TestFSEventsAdmissionCapacityFailureAndCloseRelease(t *testing.T) {
+	controller := descriptors.Process()
+
+	t.Run("capacity exhaustion refuses before starting stream", func(t *testing.T) {
+		var held []*descriptors.Lease
+		defer func() {
+			for _, l := range held {
+				l.Release()
+			}
+		}()
+		for {
+			l, ok := controller.TryAcquire(descriptors.Watch, 4)
+			if !ok {
+				break
+			}
+			held = append(held, l)
+		}
+		if len(held) == 0 {
+			t.Fatal("watch controller had no capacity to drain")
+		}
+		startCalls := 0
+		stream, lease, err := admitFSEventStream([]string{"/project"}, func(*fsevents.EventStream) error {
+			startCalls++
+			return nil
+		})
+		if !errors.Is(err, descriptors.ErrCapacity) || stream != nil || lease != nil {
+			t.Fatalf("admit under saturation = (stream=%v, lease=%v, err=%v), want ErrCapacity", stream, lease, err)
+		}
+		if startCalls != 0 {
+			t.Fatalf("start callback invoked %d times under exhausted admission, want 0", startCalls)
+		}
+	})
+
+	t.Run("start failure releases admitted lease", func(t *testing.T) {
+		before := controller.Snapshot().ByClass[descriptors.Watch]
+		want := errors.New("start refused")
+		stream, lease, err := admitFSEventStream([]string{"/project"}, func(*fsevents.EventStream) error {
+			return want
+		})
+		if !errors.Is(err, want) || stream != nil || lease != nil {
+			t.Fatalf("admit with start error = (stream=%v, lease=%v, err=%v), want %v", stream, lease, err, want)
+		}
+		if after := controller.Snapshot().ByClass[descriptors.Watch]; after != before {
+			t.Fatalf("watch descriptor usage after start failure = %d, want %d", after, before)
+		}
+	})
+
+	t.Run("watcher close releases admitted lease", func(t *testing.T) {
+		before := controller.Snapshot().ByClass[descriptors.Watch]
+		stream, lease, err := admitFSEventStream([]string{"/project"}, func(*fsevents.EventStream) error {
+			return nil
+		})
+		testutil.FailErr(t, "admit stream", err)
+		if stream == nil || lease == nil {
+			t.Fatalf("admit stream returned nil handle (stream=%v, lease=%v)", stream, lease)
+		}
+		if during := controller.Snapshot().ByClass[descriptors.Watch]; during <= before {
+			t.Fatalf("watch descriptor usage during active admission = %d, want > %d", during, before)
+		}
+		w := &fseventsPlatformWatcher{
+			root:         "/project",
+			events:       make(chan fsnotify.Event),
+			resync:       make(chan struct{}),
+			errors:       make(chan error, 1),
+			done:         make(chan struct{}),
+			wake:         make(chan struct{}, 1),
+			watched:      make(map[string]struct{}),
+			streamLeases: []*descriptors.Lease{lease},
+		}
+		w.wg.Add(1)
+		go w.deliver()
+		testutil.FailErr(t, "close watcher", w.Close())
+		if after := controller.Snapshot().ByClass[descriptors.Watch]; after != before {
+			t.Fatalf("watch descriptor usage after Close = %d, want %d", after, before)
+		}
+	})
 }
 
 func TestFSEventsExtendedRootEmitsRegistrationResyncAndDeliversLiveWrites(t *testing.T) {

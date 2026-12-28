@@ -2,6 +2,7 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/build"
 	"go/token"
 	"runtime"
 	"strings"
@@ -30,10 +31,30 @@ var descriptorAdmission = []invariants.Invariant{{
 	}},
 }
 
-// Named physical allocation sites must follow their typed owner's gate.
-// The native open is also required so a renamed or indirect allocation cannot
-// silently make this check vacuous. Runtime tests cover error and close paths.
+// Named physical allocation sites must place their typed owner's admission gate
+// lexically before the native open call. Both resolved calls are required so a
+// renamed or indirect allocation cannot silently make this check vacuous.
+// Lexical order alone does not prove runtime capacity denial; runtime tests
+// cover exhausted admission, start failure release, and close paths.
 type admissionDoor struct{ dir, owner, gate, open string }
+
+func repochangeDoorApplicable(ctx invariants.BuildContext, owner string) bool {
+	goos := ctx.GOOS
+	cgo := ctx.Cgo
+	if goos == "" {
+		goos = build.Default.GOOS
+		cgo = build.Default.CgoEnabled
+	}
+	darwinCgo := goos == "darwin" && cgo
+	switch owner {
+	case "admitFSEventStream":
+		return darwinCgo
+	case "fsnotifyMux.subscribe":
+		return !darwinCgo
+	default:
+		return true
+	}
+}
 
 const engineInternal = "github.com/lycaon/lycaon/internal/"
 
@@ -98,10 +119,10 @@ func (door admissionDoor) rule() invariants.Invariant {
 				}
 			}
 			if fn == nil {
-				if door.dir != "repochange" {
+				if door.dir != "repochange" || repochangeDoorApplicable(r.Types().Context(), door.owner) {
 					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "missing active implementation of %s", door.owner)
 				}
-				return // each platform compiles its own native watch backend
+				return
 			}
 			var firstGate, firstOpen token.Pos
 

@@ -356,6 +356,17 @@ jobs:
             ./internal/workspace \
             ./test/smoke
 
+      - name: macOS watcher descriptor admission contract
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          test "$(go env GOOS)" = "darwin"
+          test "$(go env GOARCH)" = "arm64"
+          test "$(go env CGO_ENABLED)" = "1"
+          ./task test:contract -- -v -run '^TestInvariants$/^forbidden-calls$/^descriptor-open-after-admission-(admitFSEventStream|fsnotifyMux-subscribe)$' ./test/contract/invariants
+          ./task test:contract -- -v -run '^TestPreOpenDescriptorAdmissionOrdering$' ./test/contract/invariants
+
       - name: macOS workspace path identity
         if: ${{ !cancelled() }}
         timeout-minutes: 10

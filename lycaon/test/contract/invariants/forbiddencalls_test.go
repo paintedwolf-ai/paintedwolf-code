@@ -1,8 +1,8 @@
 package invariants_test
 
 import (
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"strings"
@@ -11,6 +11,7 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 var goleakTree = map[string]string{
@@ -546,6 +547,62 @@ func TestPreOpenDescriptorAdmissionOrdering(t *testing.T) {
 		files := map[string]string{"lycaon/internal/exec/pty.go": "package exec\nfunc pipelineLease(){}\nfunc newRunGuard(){}\nfunc StartPTY(){" + tc.body + "}\n"}
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
 	}
+
+	t.Run("repochange backend applicability and ordering", func(t *testing.T) {
+		darwinCgo := build.Default.GOOS == "darwin" && build.Default.CgoEnabled
+		descSrc := "package descriptors\nconst Watch = 1\ntype Controller struct{}\nfunc Process() *Controller { return nil }\nfunc (*Controller) TryAcquire(int, int) (any, bool) { return nil, true }\n"
+		darwinRule := invariantstest.Rule(t, forbiddencalls.Family, "descriptor-open-after-admission-admitFSEventStream")
+		fsnotifyRule := invariantstest.Rule(t, forbiddencalls.Family, "descriptor-open-after-admission-fsnotifyMux-subscribe")
+
+		if darwinCgo {
+			base := map[string]string{
+				"lycaon/internal/descriptors/controller.go": descSrc,
+				"lycaon/internal/repochange/open.go":        "package repochange\nfunc startFSEventStreamPaths() {}\n",
+			}
+			// Active ordered implementation passes.
+			ordered := invariantstest.With(base, map[string]string{
+				"lycaon/internal/repochange/platform_watcher_darwin.go": "//go:build darwin && cgo\npackage repochange\nimport \"github.com/lycaon/lycaon/internal/descriptors\"\nfunc admitFSEventStream() { descriptors.Process().TryAcquire(descriptors.Watch, 1); startFSEventStreamPaths() }\n",
+			})
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, ordered), darwinRule), invariantstest.Passes, 0)
+			// Active inverted implementation violates.
+			inverted := invariantstest.With(base, map[string]string{
+				"lycaon/internal/repochange/platform_watcher_darwin.go": "//go:build darwin && cgo\npackage repochange\nimport \"github.com/lycaon/lycaon/internal/descriptors\"\nfunc admitFSEventStream() { startFSEventStreamPaths(); descriptors.Process().TryAcquire(descriptors.Watch, 1) }\n",
+			})
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, inverted), darwinRule), invariantstest.Violates, 1)
+			// Missing active expected backend violates instead of silently passing.
+			missingActive := invariantstest.With(base, map[string]string{
+				"lycaon/internal/repochange/platform_watcher_other.go": "//go:build linux\npackage repochange\nfunc admitFSEventStream() {}\n",
+			})
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, missingActive), darwinRule), invariantstest.Violates, 1)
+			// Inactive alternative backend (fsnotify on darwin+cgo) stays legal.
+			inactiveAlt := invariantstest.With(base, map[string]string{
+				"lycaon/internal/repochange/platform_watcher_fsnotify.go": "//go:build !darwin || !cgo\npackage repochange\ntype fsnotifyMux struct{}\nfunc (*fsnotifyMux) subscribe() {}\n",
+			})
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, inactiveAlt), fsnotifyRule), invariantstest.Passes, 0)
+			return
+		}
+
+		base := map[string]string{
+			"lycaon/internal/descriptors/controller.go": descSrc,
+			"lycaon/internal/repochange/open.go":        "package repochange\nfunc newBackendStream() {}\n",
+		}
+		ordered := invariantstest.With(base, map[string]string{
+			"lycaon/internal/repochange/platform_watcher_fsnotify.go": "//go:build !darwin || !cgo\npackage repochange\nimport \"github.com/lycaon/lycaon/internal/descriptors\"\ntype fsnotifyMux struct{}\nfunc (*fsnotifyMux) subscribe() { descriptors.Process().TryAcquire(descriptors.Watch, 1); newBackendStream() }\n",
+		})
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, ordered), fsnotifyRule), invariantstest.Passes, 0)
+		inverted := invariantstest.With(base, map[string]string{
+			"lycaon/internal/repochange/platform_watcher_fsnotify.go": "//go:build !darwin || !cgo\npackage repochange\nimport \"github.com/lycaon/lycaon/internal/descriptors\"\ntype fsnotifyMux struct{}\nfunc (*fsnotifyMux) subscribe() { newBackendStream(); descriptors.Process().TryAcquire(descriptors.Watch, 1) }\n",
+		})
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, inverted), fsnotifyRule), invariantstest.Violates, 1)
+		missingActive := invariantstest.With(base, map[string]string{
+			"lycaon/internal/repochange/platform_watcher_other.go": "//go:build darwin && cgo\npackage repochange\ntype fsnotifyMux struct{}\nfunc (*fsnotifyMux) subscribe() {}\n",
+		})
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, missingActive), fsnotifyRule), invariantstest.Violates, 1)
+		inactiveAlt := invariantstest.With(base, map[string]string{
+			"lycaon/internal/repochange/platform_watcher_darwin.go": "//go:build darwin && cgo\npackage repochange\nfunc admitFSEventStream() {}\n",
+		})
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, inactiveAlt), darwinRule), invariantstest.Passes, 0)
+	})
 }
 
 func TestProducerConsumersConstantPurpose(t *testing.T) {
