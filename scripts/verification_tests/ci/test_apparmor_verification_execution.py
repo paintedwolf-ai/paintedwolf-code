@@ -211,6 +211,7 @@ class AppArmorVerificationRendererTests(unittest.TestCase):
 
     def test_release_prepare_linux_packages_orders_and_scopes_candidate_apparmor(self):
         import re
+        import stat
 
         job = workflows.load(".github/workflows/release-prepare.yml")["jobs"]["linux-packages"]
         steps = job["steps"]
@@ -219,10 +220,11 @@ class AppArmorVerificationRendererTests(unittest.TestCase):
             for command in workflows.commands(step.get("run", ""))
             if workflows.invocation(command)[0] == "scripts/ci_policy/render_apparmor_verification.py"
         ]
-        bundle_indices = [
+        bundle_indices = sorted({
             idx for idx, step in enumerate(steps)
-            if "./task den:bundle" in step.get("run", "")
-        ]
+            for command in workflows.commands(step.get("run", ""))
+            if workflows.invocation(command)[0] == "den:bundle"
+        })
         self.assertEqual(len(apparmor_indices), 1)
         self.assertEqual(len(bundle_indices), 1)
         self.assertLess(apparmor_indices[0], bundle_indices[0],
@@ -251,6 +253,7 @@ class AppArmorVerificationRendererTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             smoke_dir = (scratch / "pw-installed-smoke").resolve()
             self.assertTrue(smoke_dir.is_dir())
+            self.assertEqual(stat.S_IMODE(smoke_dir.stat().st_mode), 0o700)
             rendered = (scratch / "loaded").read_text(encoding="utf-8")
             tokens = shlex.split(rendered, comments=True)
             self.assertEqual(tokens[:4], ["abi", "<abi/4.0>,", "include", "<tunables/global>"])
