@@ -50,7 +50,7 @@ func TestGitRestoreCommandEnforcesDistinctTargetBound(t *testing.T) {
 		return h, paths, headSHA
 	}
 
-	assertRejected := func(t *testing.T, h *harness, paths []string, headSHA string, res run, reviewed int, wantRequested int, stageDirty bool) {
+	assertRejected := func(t *testing.T, h *harness, paths []string, headSHA, stagedBefore string, res run, reviewed int, wantRequested int) {
 		t.Helper()
 		rej := toolrejection.AsToolReject(res.err)
 		if rej == nil {
@@ -81,11 +81,8 @@ func TestGitRestoreCommandEnforcesDistinctTargetBound(t *testing.T) {
 		if gotHead := strings.TrimSpace(h.exec("git", "rev-parse", "HEAD").stdout); gotHead != headSHA {
 			t.Fatalf("HEAD changed on rejected restore: %s != %s", gotHead, headSHA)
 		}
-		if stageDirty {
-			staged := strings.Fields(strings.TrimSpace(h.exec("git", "diff", "--cached", "--name-only").stdout))
-			if len(staged) != len(paths) {
-				t.Fatalf("staged index changed on rejected restore: %d != %d", len(staged), len(paths))
-			}
+		if stagedAfter := h.exec("git", "diff", "--cached", "--name-only").stdout; stagedAfter != stagedBefore {
+			t.Fatalf("staged index changed on rejected restore: %q != %q", stagedAfter, stagedBefore)
 		}
 	}
 
@@ -107,24 +104,26 @@ func TestGitRestoreCommandEnforcesDistinctTargetBound(t *testing.T) {
 
 	t.Run("21 explicit targets rejected", func(t *testing.T) {
 		h, paths, headSHA := seed(t, git.DefaultGitRestoreMaxPaths+1, "", false)
+		stagedBefore := h.exec("git", "diff", "--cached", "--name-only").stdout
 		var reviewed int
 		h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
 			reviewed += len(changes)
 			return nil
 		}
 		res := h.exec(append([]string{"git", "restore"}, paths...)...)
-		assertRejected(t, h, paths, headSHA, res, reviewed, git.DefaultGitRestoreMaxPaths+1, false)
+		assertRejected(t, h, paths, headSHA, stagedBefore, res, reviewed, git.DefaultGitRestoreMaxPaths+1)
 	})
 
 	t.Run("21 directory expanded targets rejected", func(t *testing.T) {
 		h, paths, headSHA := seed(t, git.DefaultGitRestoreMaxPaths+1, "bulk", false)
+		stagedBefore := h.exec("git", "diff", "--cached", "--name-only").stdout
 		var reviewed int
 		h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
 			reviewed += len(changes)
 			return nil
 		}
 		res := h.exec("git", "restore", "bulk")
-		assertRejected(t, h, paths, headSHA, res, reviewed, git.DefaultGitRestoreMaxPaths+1, false)
+		assertRejected(t, h, paths, headSHA, stagedBefore, res, reviewed, git.DefaultGitRestoreMaxPaths+1)
 	})
 
 	t.Run("duplicate and overlapping targets deduplicate before bound", func(t *testing.T) {
@@ -140,13 +139,14 @@ func TestGitRestoreCommandEnforcesDistinctTargetBound(t *testing.T) {
 		}
 
 		h21, paths21, headSHA := seed(t, git.DefaultGitRestoreMaxPaths+1, "bulk", false)
+		stagedBefore := h21.exec("git", "diff", "--cached", "--name-only").stdout
 		reviewed = 0
 		h21.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
 			reviewed += len(changes)
 			return nil
 		}
 		res = h21.exec("git", "restore", "bulk", paths21[0], paths21[0])
-		assertRejected(t, h21, paths21, headSHA, res, reviewed, git.DefaultGitRestoreMaxPaths+1, false)
+		assertRejected(t, h21, paths21, headSHA, stagedBefore, res, reviewed, git.DefaultGitRestoreMaxPaths+1)
 	})
 
 	t.Run("staged and worktree allowed at 20 and rejected at 21", func(t *testing.T) {
@@ -165,12 +165,13 @@ func TestGitRestoreCommandEnforcesDistinctTargetBound(t *testing.T) {
 		}
 
 		h21, paths21, headSHA := seed(t, git.DefaultGitRestoreMaxPaths+1, "", true)
+		stagedBefore := h21.exec("git", "diff", "--cached", "--name-only").stdout
 		reviewed = 0
 		h21.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
 			reviewed += len(changes)
 			return nil
 		}
 		res = h21.exec(append([]string{"git", "restore", "--staged", "--worktree"}, paths21...)...)
-		assertRejected(t, h21, paths21, headSHA, res, reviewed, git.DefaultGitRestoreMaxPaths+1, true)
+		assertRejected(t, h21, paths21, headSHA, stagedBefore, res, reviewed, git.DefaultGitRestoreMaxPaths+1)
 	})
 }
