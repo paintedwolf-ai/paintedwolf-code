@@ -206,4 +206,85 @@ describe("connection events post-boundary source recovery", () => {
     events.dispose();
     unsubSource();
   });
+
+  it("reaches disconnected and triggers fallback source invalidation on recurring apply failure through production connection-events onOpen", async () => {
+    const appStore = createAppStore();
+    const client = createLycaonClient(connection);
+    const projectId = "proj-apply-fail";
+
+    const sourceInvalidations: string[] = [];
+    const unsubSource = subscribeSourceInvalidation((scope) => {
+      if (scope.projectId === projectId) sourceInvalidations.push(appStore.state.sidecarStatus);
+    });
+
+    const seenAfter: Array<string | null> = [];
+    const encoder = new TextEncoder();
+    const failingEnvelope = JSON.stringify({
+      v: 1,
+      event_id: "ev-project-fail",
+      cursor: "c-fail-1",
+      published_at: "2026-12-28T00:00:00Z",
+      topic: "project",
+      scope: { kind: "project", project_id: projectId },
+      data: { id: projectId, action: "updated" },
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname === "/v1/events") {
+        seenAfter.push(url.searchParams.get("after"));
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(`: connected\n\ndata: ${failingEnvelope}\n\n`));
+            init?.signal?.addEventListener("abort", () => {
+              try { controller.close(); } catch { /* closed */ }
+            }, { once: true });
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      if (url.pathname === "/v1/projects") {
+        return new Response(JSON.stringify({ projects: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const events = createConnectionEvents({
+      host: { connection, client, generation: 1, assertCurrent: () => {}, getClient: () => client },
+      invalidation: { bind: () => {}, cancel: () => {}, settingsEvent: () => {}, invalidate: () => {}, scheduleProgress: () => {} },
+      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => {} },
+      projects: () => null,
+      recents: () => null,
+      retire: () => null,
+    });
+
+    // Attach a deterministic throwing project listener so applyEnvelope fails on every replay.
+    const unsubProject = events.onProjectEvent(() => {
+      throw new Error("deterministic project listener error");
+    });
+
+    events.subscribeProjectEvents(appStore, projectId);
+    // Advance past 4 backoff cycles (2+4+8+16=30s -> disconnected) and past 120s fallback interval.
+    await vi.advanceTimersByTimeAsync(125_000);
+    await flushMicrotasks();
+
+    // Prefix preserved (cursor never advanced past failing envelope), status reached disconnected,
+    // and fallback source invalidation fired while disconnected!
+    expect(seenAfter.every((a) => a === null)).toBe(true);
+    expect(appStore.state.sidecarStatus).toBe("disconnected");
+    expect(sourceInvalidations.includes("disconnected")).toBe(true);
+
+    unsubProject();
+    events.dispose();
+    unsubSource();
+  });
 });

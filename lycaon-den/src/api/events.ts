@@ -355,6 +355,7 @@ export function subscribeEvents(
   let streamConnected = false;
   let hasOpened = false;
   let applyFailurePending = false;
+  let applyRecoveryOpenAttempted = false;
   let applyRecoveryOpenPending = false;
   let resolveReady!: () => void;
   const ready = new Promise<void>((resolve) => {
@@ -515,6 +516,7 @@ export function subscribeEvents(
       for (const envelope of envelopes) markDelivered(envelope.event_id);
       if (applyFailurePending && !closed) {
         applyFailurePending = false;
+        applyRecoveryOpenAttempted = false;
         const notifyOpen = applyRecoveryOpenPending;
         applyRecoveryOpenPending = false;
         streamConnected = true;
@@ -578,10 +580,17 @@ export function subscribeEvents(
               if (closed || version !== runVersion || signal.aborted) return;
               if (applyFailurePending) {
                 // Keep backoff, status, and fallback active until replay makes progress;
-                // allow one reconnect open on attempt 1 so reconnect-dependent repairs do not deadlock.
-                if (attempt <= 1) {
+                // allow one reconnect open per apply-failure cycle regardless of prior
+                // transport failures so reconnect-dependent repairs do not deadlock.
+                if (!applyRecoveryOpenAttempted) {
+                  applyRecoveryOpenAttempted = true;
                   applyRecoveryOpenPending = false;
                   options.onOpen?.(openReason);
+                  if (applyFailurePending && !closed) {
+                    options.storeActions?.setSidecarStatus(
+                      reconnectStatus(attempt, established()),
+                    );
+                  }
                 } else {
                   applyRecoveryOpenPending = true;
                 }
@@ -624,6 +633,7 @@ export function subscribeEvents(
             seenEventOrder.length = 0;
             afterCursor = boundary;
             applyFailurePending = false;
+            applyRecoveryOpenAttempted = false;
             applyRecoveryOpenPending = false;
             attempt = 0;
             openReason = "reconnect";
@@ -655,7 +665,10 @@ export function subscribeEvents(
     if (closed) return;
     deliveryQueue.cancel();
     streamConnected = false;
-    applyFailurePending = true;
+    if (!applyFailurePending) {
+      applyFailurePending = true;
+      applyRecoveryOpenAttempted = false;
+    }
     armFallback();
     options.onError?.(err);
     const version = (runVersion += 1);
@@ -678,6 +691,7 @@ export function subscribeEvents(
     if (beforeFlush !== runVersion) return;
     afterCursor = cursor;
     applyFailurePending = false;
+    applyRecoveryOpenAttempted = false;
     applyRecoveryOpenPending = false;
     attempt = 0;
     runVersion += 1;
