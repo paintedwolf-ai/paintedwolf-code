@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -305,7 +306,11 @@ func (s *Mutations) HandleDeleteProjectSource(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer release()
-	q := r.URL.Query()
+	q, parseErr := url.ParseQuery(r.URL.RawQuery)
+	if parseErr != nil {
+		s.responses.InvalidQuery(w, parseErr)
+		return
+	}
 	pathQuery := q.Get("path")
 	if pathQuery == "" {
 		s.responses.InvalidQueryParam(w, "path", "is required")

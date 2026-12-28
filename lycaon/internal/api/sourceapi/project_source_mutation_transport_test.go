@@ -3,8 +3,13 @@ package sourceapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -12,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func withChiAndProject(ctx context.Context, rctx *chi.Context, p *project.Project) context.Context {
@@ -19,39 +25,116 @@ func withChiAndProject(ctx context.Context, rctx *chi.Context, p *project.Projec
 	return context.WithValue(ctx, sourceRequestProjectKey{}, p)
 }
 
-func TestHandleDeleteProjectSourceRejectsMalformedBaseSHA256Query(t *testing.T) {
+func decodeAPIError(t *testing.T, w *httptest.ResponseRecorder) wire.ErrorResponse {
+	t.Helper()
+	var resp wire.ErrorResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode error response (status=%d body=%q): %v", w.Code, w.Body.String(), err)
+	}
+	return resp
+}
+
+func sha256HexBytes(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestHandleDeleteProjectSourceTransportValidationAndGuardedDelete(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
+	original := []byte("hello\n")
+	filePath := filepath.Join(root, "a.txt")
+	if err := os.WriteFile(filePath, original, 0o600); err != nil {
+		t.Fatalf("write disposable file: %v", err)
+	}
+	realSHA := sha256HexBytes(original)
+	otherSHA := sha256HexBytes([]byte("different-content\n"))
+
 	p := &project.Project{
 		ID:    "proj-1",
-		Roots: []project.Root{{ID: "root-1", Path: root}},
+		Roots: []project.Root{{ID: "root-1", Path: root, IsPrimary: true, Kind: project.RootKindAttached}},
 	}
+	resp := &httpio.Responder{}
 	m := &Mutations{
-		responses:       &httpio.Responder{},
+		responses:       resp,
+		Workspace:       &Workspace{responses: resp},
 		SourceMutations: projectsource.NewSourceMutationService(nil, nil),
+	}
+
+	assertIntact := func(step string) {
+		t.Helper()
+		got, err := os.ReadFile(filePath)
+		if err != nil {
+			t.Fatalf("%s: expected disposable file to remain intact: %v", step, err)
+		}
+		if !bytes.Equal(got, original) {
+			t.Fatalf("%s: file bytes changed = %q, want %q", step, got, original)
+		}
 	}
 
 	newReq := func(rawQuery string) *http.Request {
 		req := httptest.NewRequest(http.MethodDelete, "/v1/projects/proj-1/source?"+rawQuery, nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", p.ID)
-		ctx := req.Context()
-		ctx = withChiAndProject(ctx, rctx, p)
-		return req.WithContext(ctx)
+		return req.WithContext(withChiAndProject(req.Context(), rctx, p))
 	}
 
-	op1 := uuid.NewString()
+	// 1. Present empty base_sha256 is rejected with 400 invalid_query on param base_sha256.
 	wEmpty := httptest.NewRecorder()
-	m.HandleDeleteProjectSource(wEmpty, newReq("path=a.txt&operation_id="+op1+"&base_sha256="))
+	m.HandleDeleteProjectSource(wEmpty, newReq("path=a.txt&operation_id="+uuid.NewString()+"&base_sha256="))
 	if wEmpty.Code != http.StatusBadRequest {
 		t.Fatalf("empty base_sha256 status = %d, want 400; body=%s", wEmpty.Code, wEmpty.Body.String())
 	}
+	errEmpty := decodeAPIError(t, wEmpty)
+	if errEmpty.Code != wire.ApiErrorCodeInvalidQuery || errEmpty.Details["param"] != "base_sha256" {
+		t.Fatalf("empty base_sha256 error = %+v, want invalid_query param=base_sha256", errEmpty)
+	}
+	assertIntact("empty base_sha256")
 
-	op2 := uuid.NewString()
+	// 2. Duplicate individually well-formed base_sha256 values are rejected with 400 invalid_query.
 	wDup := httptest.NewRecorder()
-	m.HandleDeleteProjectSource(wDup, newReq("path=a.txt&operation_id="+op2+"&base_sha256=aaa&base_sha256=bbb"))
+	m.HandleDeleteProjectSource(wDup, newReq("path=a.txt&operation_id="+uuid.NewString()+"&base_sha256="+realSHA+"&base_sha256="+otherSHA))
 	if wDup.Code != http.StatusBadRequest {
 		t.Fatalf("duplicate base_sha256 status = %d, want 400; body=%s", wDup.Code, wDup.Body.String())
+	}
+	errDup := decodeAPIError(t, wDup)
+	if errDup.Code != wire.ApiErrorCodeInvalidQuery || errDup.Details["param"] != "base_sha256" {
+		t.Fatalf("duplicate base_sha256 error = %+v, want invalid_query param=base_sha256", errDup)
+	}
+	assertIntact("duplicate base_sha256")
+
+	// 3. Malformed URL encoding in query string is rejected rather than silently dropped by URL.Query().
+	wBadEscape := httptest.NewRecorder()
+	m.HandleDeleteProjectSource(wBadEscape, newReq("path=a.txt&operation_id="+uuid.NewString()+"&base_sha256=%ZZ"))
+	if wBadEscape.Code != http.StatusBadRequest {
+		t.Fatalf("malformed query escape status = %d, want 400; body=%s", wBadEscape.Code, wBadEscape.Body.String())
+	}
+	errBadEscape := decodeAPIError(t, wBadEscape)
+	if errBadEscape.Code != wire.ApiErrorCodeInvalidQuery {
+		t.Fatalf("malformed query escape error = %+v, want invalid_query", errBadEscape)
+	}
+	assertIntact("malformed query escape")
+
+	// 4. Guarded mismatch reaches service, refuses with 409 source_write_conflict, and leaves bytes intact.
+	wConflict := httptest.NewRecorder()
+	m.HandleDeleteProjectSource(wConflict, newReq("path=a.txt&operation_id="+uuid.NewString()+"&base_sha256="+otherSHA))
+	if wConflict.Code != http.StatusConflict {
+		t.Fatalf("mismatched base_sha256 status = %d, want 409; body=%s", wConflict.Code, wConflict.Body.String())
+	}
+	errConflict := decodeAPIError(t, wConflict)
+	if errConflict.Code != wire.ApiErrorCodeSourceWriteConflict {
+		t.Fatalf("mismatched base_sha256 error = %+v, want source_write_conflict", errConflict)
+	}
+	assertIntact("guarded conflict")
+
+	// 5. Nearly identical valid request with matching realSHA reaches service and deletes the file.
+	wValid := httptest.NewRecorder()
+	m.HandleDeleteProjectSource(wValid, newReq("path=a.txt&operation_id="+uuid.NewString()+"&base_sha256="+realSHA))
+	if wValid.Code != http.StatusNoContent {
+		t.Fatalf("valid guarded delete status = %d, want 204; body=%s", wValid.Code, wValid.Body.String())
+	}
+	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
+		t.Fatalf("expected disposable file to be deleted after matching guarded request, stat err = %v", err)
 	}
 }
 
@@ -60,10 +143,12 @@ func TestHandleCreateProjectSourceEntryTransportContentEncodingValidation(t *tes
 	root := t.TempDir()
 	p := &project.Project{
 		ID:    "proj-1",
-		Roots: []project.Root{{ID: "root-1", Path: root}},
+		Roots: []project.Root{{ID: "root-1", Path: root, IsPrimary: true, Kind: project.RootKindAttached}},
 	}
+	resp := &httpio.Responder{}
 	m := &Mutations{
-		responses:       &httpio.Responder{},
+		responses:       resp,
+		Workspace:       &Workspace{responses: resp},
 		SourceMutations: projectsource.NewSourceMutationService(nil, nil),
 	}
 
@@ -78,21 +163,57 @@ func TestHandleCreateProjectSourceEntryTransportContentEncodingValidation(t *tes
 		return w
 	}
 
-	// Explicit empty content without encoding is rejected at transport boundary (400).
-	wMissingEnc := post(`{"operation_id":"` + uuid.NewString() + `","path":"empty.txt","kind":"file","content":""}`)
+	// 1. Explicit empty content without encoding is rejected at transport boundary with invalid_request and no file created.
+	wMissingEnc := post(`{"operation_id":"` + uuid.NewString() + `","path":"empty-no-enc.txt","kind":"file","content":""}`)
 	if wMissingEnc.Code != http.StatusBadRequest {
 		t.Fatalf("explicit empty content without encoding status = %d, want 400; body=%s", wMissingEnc.Code, wMissingEnc.Body.String())
 	}
+	if errResp := decodeAPIError(t, wMissingEnc); errResp.Code != wire.ApiErrorCodeInvalidRequest {
+		t.Fatalf("explicit empty content without encoding error = %+v, want invalid_request", errResp)
+	}
+	if _, err := os.Stat(filepath.Join(root, "empty-no-enc.txt")); !os.IsNotExist(err) {
+		t.Fatalf("rejected empty-no-enc.txt should not exist, stat err = %v", err)
+	}
 
-	// Encoding without content is rejected at transport boundary (400).
-	wMissingContent := post(`{"operation_id":"` + uuid.NewString() + `","path":"empty2.txt","kind":"file","encoding":"utf-8"}`)
+	// 2. Explicit empty content WITH utf-8 encoding succeeds (201), creates a 0-byte file, and returns empty SHA-256.
+	wEmptyValid := post(`{"operation_id":"` + uuid.NewString() + `","path":"empty-valid.txt","kind":"file","content":"","encoding":"utf-8"}`)
+	if wEmptyValid.Code != http.StatusCreated {
+		t.Fatalf("explicit empty content with encoding status = %d, want 201; body=%s", wEmptyValid.Code, wEmptyValid.Body.String())
+	}
+	var created wire.ProjectSourceEntryCreatedResponse
+	if err := json.Unmarshal(wEmptyValid.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode created response: %v", err)
+	}
+	emptySHA := sha256HexBytes(nil)
+	if created.Path != "empty-valid.txt" || created.SHA256 != emptySHA || created.SizeBytes != 0 {
+		t.Fatalf("created response = %+v, want path=empty-valid.txt sha256=%s size_bytes=0", created, emptySHA)
+	}
+	gotEmpty, err := os.ReadFile(filepath.Join(root, "empty-valid.txt"))
+	if err != nil || len(gotEmpty) != 0 {
+		t.Fatalf("created empty-valid.txt bytes=%q err=%v", gotEmpty, err)
+	}
+
+	// 3. Encoding without content is rejected at transport boundary with invalid_request and no file created.
+	wMissingContent := post(`{"operation_id":"` + uuid.NewString() + `","path":"enc-no-content.txt","kind":"file","encoding":"utf-8"}`)
 	if wMissingContent.Code != http.StatusBadRequest {
 		t.Fatalf("encoding without content status = %d, want 400; body=%s", wMissingContent.Code, wMissingContent.Body.String())
 	}
+	if errResp := decodeAPIError(t, wMissingContent); errResp.Code != wire.ApiErrorCodeInvalidRequest {
+		t.Fatalf("encoding without content error = %+v, want invalid_request", errResp)
+	}
+	if _, err := os.Stat(filepath.Join(root, "enc-no-content.txt")); !os.IsNotExist(err) {
+		t.Fatalf("rejected enc-no-content.txt should not exist, stat err = %v", err)
+	}
 
-	// Folder with content is rejected at transport boundary (400).
+	// 4. Folder with content and encoding is rejected at transport boundary with invalid_request and no folder created.
 	wFolderContent := post(`{"operation_id":"` + uuid.NewString() + `","path":"dir1","kind":"folder","content":"","encoding":"utf-8"}`)
 	if wFolderContent.Code != http.StatusBadRequest {
 		t.Fatalf("folder with content status = %d, want 400; body=%s", wFolderContent.Code, wFolderContent.Body.String())
+	}
+	if errResp := decodeAPIError(t, wFolderContent); errResp.Code != wire.ApiErrorCodeInvalidRequest {
+		t.Fatalf("folder with content error = %+v, want invalid_request", errResp)
+	}
+	if _, err := os.Stat(filepath.Join(root, "dir1")); !os.IsNotExist(err) {
+		t.Fatalf("rejected dir1 should not exist, stat err = %v", err)
 	}
 }

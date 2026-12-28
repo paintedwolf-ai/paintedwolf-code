@@ -245,6 +245,30 @@ describe("file actions", () => {
     expect(client.deleteProjectSource).not.toHaveBeenCalled();
   });
 
+  it("fails closed when createProjectSourceEntry omits sha256 for non-empty restored content", async () => {
+    const client = stubClient({
+      getProjectSourceComparison: vi.fn().mockResolvedValue(
+        comparison("kept\n", "", { afterAbsent: true }),
+      ),
+      createProjectSourceEntry: vi.fn().mockResolvedValue({ path: "gone.ts" }),
+      deleteProjectSource: vi.fn().mockResolvedValue(undefined),
+    });
+    const res = await revertFileToBaseline(client, "p1", {
+      fileId: "file-gone",
+      rootId: "r1",
+      path: "gone.ts",
+      baseline: "presentation",
+      tip: { state: "absent" },
+    });
+    expect(res).toEqual({
+      ok: false,
+      conflict: false,
+      error: "Host did not confirm the created file content digest.",
+    });
+    expect("undo" in res).toBe(false);
+    expect(client.deleteProjectSource).not.toHaveBeenCalled();
+  });
+
   it("preserves intervening content B when reverting an untracked creation reviewed at tip A", async () => {
     const disk = new Map<string, { content: string; sha256: string }>([
       ["untracked.ts", { content: "content-B\n", sha256: "sha-B" }],
