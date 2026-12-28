@@ -197,33 +197,39 @@ func (o *WorkflowObligation) Status(ctx context.Context, workflowRunID, phase st
 	return out, nil
 }
 
+func (o *WorkflowObligation) fullStatusScans(ctx context.Context, workflowRunID string, passes []FullPass, entryID int64, legacy bool) ([]api.CodeScan, bool, error) {
+	if !legacy {
+		if entryID <= 0 || len(passes) == 0 {
+			return nil, true, nil
+		}
+		var scans []api.CodeScan
+		for _, member := range passes[0].Members {
+			if member.Scan != nil {
+				scans = append(scans, *member.Scan)
+			}
+		}
+		return scans, false, nil
+	}
+	scans, err := o.Reads.ListByWorkflowRunID(ctx, strings.TrimSpace(workflowRunID))
+	if err != nil {
+		return nil, false, err
+	}
+	return scans, len(scans) == 0 && len(passes) == 0, nil
+}
+
 func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, phase, gate string) (api.WorkflowRunObligation, error) {
 	out := api.WorkflowRunObligation{Kind: WorkflowObligationKind}
 	passes, entryID, legacy, err := o.entryPasses(ctx, workflowRunID, phase)
 	if err != nil {
 		return out, err
 	}
-	var scans []api.CodeScan
-	if !legacy {
-		if entryID <= 0 || len(passes) == 0 {
-			out.Status = api.ObligationStatusEmpty
-			return out, nil
-		}
-		// Use the single-snapshot selected members from FullPassesForWorkflowEntry
-		// so superseded predecessor scans and cross-snapshot races cannot skew status.
-		for _, member := range passes[0].Members {
-			if member.Scan != nil {
-				scans = append(scans, *member.Scan)
-			}
-		}
-	} else {
-		if scans, err = o.Reads.ListByWorkflowRunID(ctx, strings.TrimSpace(workflowRunID)); err != nil {
-			return out, err
-		}
-		if len(scans) == 0 && len(passes) == 0 {
-			out.Status = api.ObligationStatusEmpty
-			return out, nil
-		}
+	scans, empty, err := o.fullStatusScans(ctx, workflowRunID, passes, entryID, legacy)
+	if err != nil {
+		return out, err
+	}
+	if empty {
+		out.Status = api.ObligationStatusEmpty
+		return out, nil
 	}
 	// The run's latest pass says which scanners have not started; earlier
 	// passes are represented by the scans they bound.

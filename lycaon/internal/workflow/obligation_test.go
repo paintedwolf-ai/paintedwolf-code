@@ -56,7 +56,7 @@ func obligationTestManifest() workflowdef.Manifest {
 	})
 }
 
-func wireTestObligation(t *testing.T, mgr *RunManager, obligation *stubWorkflowObligation) {
+func wireTestObligation(t *testing.T, mgr *RunManager, obligation ObligationKind) {
 	t.Helper()
 	mgr.Obligations.Register(obligation)
 	deps := conditionstest.Dependencies()
@@ -263,10 +263,7 @@ func TestPauseResumeKeepsExistingCompletedScanWhileReentryStartsFresh(t *testing
 		entryIDFn: mgr.Obligations.EntryID,
 		byEntry:   map[int64]string{},
 	}
-	mgr.Obligations.Register(stub)
-	testutil.FailErr(t, "register obligation gate", conditions.RegisterObligationDomain(mgr.Conditions, map[string]conditions.ObligationStatusReader{
-		"scan": stub,
-	}))
+	wireTestObligation(t, mgr, stub)
 	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
 		ID:       "resume-reentry-scan",
 		Version:  "1.0.0",
