@@ -26,8 +26,20 @@ modelIndependentWebE2e("a restored project joins its selected file without hydra
   await expect(editor).toContainText("file-19.ts");
   await expect(editor).toBeEditable();
   await expect.poll(() => joins.includes("file-18.ts")).toBe(true);
+  await expect(page.getByTestId("files-pane-presentation")).toHaveAttribute("data-pending", "false");
+  await expect.poll(() => page.evaluate(async (projectId) => {
+    const residencyURL = "/src/files/documents/document-residency.ts";
+    const buffersURL = "/src/files/documents/files-buffer-state.ts";
+    const { documentResidency } = await import(/* @vite-ignore */ residencyURL) as typeof import("../src/files/documents/document-residency.ts");
+    const { projectFilesState } = await import(/* @vite-ignore */ buffersURL) as typeof import("../src/files/documents/files-buffer-state.ts");
+    const buffers = Object.values(projectFilesState(projectId).byKey);
+    return {
+      acquiring: documentResidency.snapshot.acquiring,
+      loading: buffers.filter((buffer) => buffer.loading || buffer.editorOpening).length,
+    };
+  }, project.id)).toEqual({ acquiring: 0, loading: 0 });
   await page.evaluate(() => new Promise<void>(resolve =>
-    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 150))),
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
   ));
   expect(joins).toEqual(["file-19.ts", "file-18.ts"]);
   await expect(page.getByTestId("files-tab")).toHaveCount(20);
