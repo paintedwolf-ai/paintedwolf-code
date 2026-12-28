@@ -67,19 +67,20 @@ describe("CodeMirror Emacs patch", () => {
       });
       const handler = new bundled.EmacsHandler(view);
 
-      // Ctrl+E moves caret to end of the first line (proving EmacsHandler.bindKey survived optimization).
-      const ctrlE = new KeyboardEvent("keydown", { key: "e", code: "KeyE", ctrlKey: true, cancelable: true });
-      expect(Boolean(handler.handleKeyboard(ctrlE))).toBe(true);
-      expect(view.state.selection.main.head).toBe(10);
+      // Ctrl+F moves caret forward 1 char (proving EmacsHandler.bindKey survived optimization).
+      const ctrlF = new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, cancelable: true });
+      expect(Boolean(handler.handleKeyboard(ctrlF))).toBe(true);
+      expect(view.state.selection.main.head).toBe(1);
 
-      // Ctrl+A moves back to line start, then Ctrl+K kills to end of line.
-      const ctrlA = new KeyboardEvent("keydown", { key: "a", code: "KeyA", ctrlKey: true, cancelable: true });
-      expect(Boolean(handler.handleKeyboard(ctrlA))).toBe(true);
+      // Ctrl+D deletes the character under the caret ("alpha beta" -> "apha beta").
+      const ctrlD = new KeyboardEvent("keydown", { key: "d", code: "KeyD", ctrlKey: true, cancelable: true });
+      expect(Boolean(handler.handleKeyboard(ctrlD))).toBe(true);
+      expect(view.state.doc.toString()).toBe("apha beta\ngamma");
+
+      // Ctrl+B moves caret back to offset 0.
+      const ctrlB = new KeyboardEvent("keydown", { key: "b", code: "KeyB", ctrlKey: true, cancelable: true });
+      expect(Boolean(handler.handleKeyboard(ctrlB))).toBe(true);
       expect(view.state.selection.main.head).toBe(0);
-
-      const ctrlK = new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true, cancelable: true });
-      expect(Boolean(handler.handleKeyboard(ctrlK))).toBe(true);
-      expect(view.state.doc.toString()).toBe("\ngamma");
 
       // Esc invokes unsetTransientMark (proving EmacsHandler.addCommands survived optimization).
       handler.setEmacsMark(0);
