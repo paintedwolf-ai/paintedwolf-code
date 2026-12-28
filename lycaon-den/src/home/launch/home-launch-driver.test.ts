@@ -842,7 +842,7 @@ describe("home launch persistence", () => {
     client!.sendPrompt = vi.fn(async () => {
       sendCalls++;
       if (sendCalls === 1) throw new TypeError("transient socket drop");
-      return { status: "queued", operation_id: "op", message_id: "msg", session_revision: 1 };
+      return { status: "queued" as const, operation_id: "op", message_id: "msg", session_revision: 1 };
     });
 
     const id = launch("Old prompt before discard");
