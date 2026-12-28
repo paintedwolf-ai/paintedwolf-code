@@ -859,7 +859,7 @@ describe("subscribeEvents topic dispatch", () => {
   ): Promise<string[][]> {
     const invalidations: string[][] = [];
     const appStore = opts?.appStore ?? createAppStore();
-    async function* mockConnect() {
+    async function* mockConnect(signal: AbortSignal) {
       yield { comment: "connected" };
       yield {
         data: eventEnvelope({
@@ -870,7 +870,13 @@ describe("subscribeEvents topic dispatch", () => {
           data,
         }),
       };
-      await new Promise(() => {});
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) {
+          resolve();
+        } else {
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        }
+      });
     }
     const sub = subscribeEvents(
       { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
@@ -879,47 +885,159 @@ describe("subscribeEvents topic dispatch", () => {
       {
         storeActions: appStore.actions,
         onInvalidate: (keys) => invalidations.push([...keys]),
-        connect: () => mockConnect(),
+        connect: (_connection, _projectId, signal) => mockConnect(signal),
       },
     );
-    await vi.waitFor(() => expect(invalidations.length).toBeGreaterThan(0));
-    void sub.close();
+    try {
+      await vi.waitFor(() => expect(invalidations.length).toBeGreaterThan(0));
+    } finally {
+      await sub.close();
+    }
     return invalidations;
   }
 
-  it("refreshes cached permissions after a subsequent tool approval", async () => {
+  it("refreshes cached permissions after a subsequent tool approval while keeping unrelated pending checkpoints", async () => {
     invalidateApprovalGrantsCache();
-    const listApprovalGrants = vi.fn().mockResolvedValue({ grants: [], quiets: [] });
-    const client = stubClient({ listApprovalGrants });
-    await loadApprovalGrantsCache(client);
-    expect(isApprovalGrantsCacheLoaded()).toBe(true);
-    const appStore = createAppStore();
-    appStore.actions.mergeCheckpoint({
-      id: "approval-2",
-      session_id: "s1",
-      kind: "tool_approval",
-      status: "pending",
-      issued_at: "2026-09-19T00:00:00Z",
-    });
-    expect(appStore.state.pendingCheckpoints.map((p) => p.checkpointId)).toEqual(["approval-2"]);
-    const revBefore = appStore.state.approvalsRevision;
-    await driveTopic(
-      "checkpoint",
-      {
+    try {
+      const listApprovalGrants = vi.fn().mockResolvedValue({ grants: [], quiets: [] });
+      const client = stubClient({ listApprovalGrants });
+      await loadApprovalGrantsCache(client);
+      expect(isApprovalGrantsCacheLoaded()).toBe(true);
+      const appStore = createAppStore();
+      appStore.actions.mergeCheckpoint({
         id: "approval-2",
         session_id: "s1",
         kind: "tool_approval",
-        status: "approved",
+        status: "pending",
         issued_at: "2026-09-19T00:00:00Z",
-      },
-      { appStore },
-    );
-    expect(isApprovalGrantsCacheLoaded()).toBe(false);
-    expect(appStore.state.pendingCheckpoints).toEqual([]);
-    expect(appStore.state.approvalsRevision).toBe(revBefore + 1);
-    await loadApprovalGrantsCache(client);
-    expect(listApprovalGrants).toHaveBeenCalledTimes(2);
+      });
+      appStore.actions.mergeCheckpoint({
+        id: "approval-other",
+        session_id: "s1",
+        kind: "tool_approval",
+        status: "pending",
+        issued_at: "2026-09-19T00:00:01Z",
+      });
+      expect(appStore.state.pendingCheckpoints.map((p) => p.checkpointId)).toEqual([
+        "approval-2",
+        "approval-other",
+      ]);
+      const revBefore = appStore.state.approvalsRevision;
+      await driveTopic(
+        "checkpoint",
+        {
+          id: "approval-2",
+          session_id: "s1",
+          kind: "tool_approval",
+          status: "approved",
+          issued_at: "2026-09-19T00:00:00Z",
+        },
+        { appStore },
+      );
+      expect(isApprovalGrantsCacheLoaded()).toBe(false);
+      expect(appStore.state.pendingCheckpoints.map((p) => p.checkpointId)).toEqual(["approval-other"]);
+      expect(appStore.state.approvalsRevision).toBe(revBefore + 1);
+      await loadApprovalGrantsCache(client);
+      expect(listApprovalGrants).toHaveBeenCalledTimes(2);
+    } finally {
+      invalidateApprovalGrantsCache();
+    }
+  });
+
+  it("does not invalidate cached permissions or bump approvalsRevision for pending, non-approved, or non-tool-approval checkpoints", async () => {
     invalidateApprovalGrantsCache();
+    try {
+      const listApprovalGrants = vi.fn().mockResolvedValue({ grants: [], quiets: [] });
+      const client = stubClient({ listApprovalGrants });
+      await loadApprovalGrantsCache(client);
+      expect(isApprovalGrantsCacheLoaded()).toBe(true);
+
+      const appStore = createAppStore();
+      appStore.actions.mergeCheckpoint({
+        id: "approval-keep",
+        session_id: "s1",
+        kind: "tool_approval",
+        status: "pending",
+        issued_at: "2026-09-19T00:00:00Z",
+      });
+      const revBefore = appStore.state.approvalsRevision;
+
+      // Pending tool_approval adds to pending list without cache/revision effects.
+      await driveTopic(
+        "checkpoint",
+        {
+          id: "cp-pending",
+          session_id: "s1",
+          kind: "tool_approval",
+          status: "pending",
+          issued_at: "2026-09-19T00:00:01Z",
+        },
+        { appStore },
+      );
+      expect(isApprovalGrantsCacheLoaded()).toBe(true);
+      expect(appStore.state.approvalsRevision).toBe(revBefore);
+      expect(appStore.state.pendingCheckpoints.map((p) => p.checkpointId)).toEqual([
+        "approval-keep",
+        "cp-pending",
+      ]);
+
+      // Non-approved terminal tool_approval removes target without cache/revision effects.
+      for (const status of ["rejected", "expired", "canceled"] as const) {
+        appStore.actions.mergeCheckpoint({
+          id: "cp-target",
+          session_id: "s1",
+          kind: "tool_approval",
+          status: "pending",
+          issued_at: "2026-09-19T00:00:02Z",
+        });
+        await driveTopic(
+          "checkpoint",
+          {
+            id: "cp-target",
+            session_id: "s1",
+            kind: "tool_approval",
+            status,
+            issued_at: "2026-09-19T00:00:03Z",
+          },
+          { appStore },
+        );
+        expect(isApprovalGrantsCacheLoaded(), status).toBe(true);
+        expect(appStore.state.approvalsRevision, status).toBe(revBefore);
+        expect(appStore.state.pendingCheckpoints.map((p) => p.checkpointId), status).toEqual([
+          "approval-keep",
+          "cp-pending",
+        ]);
+      }
+
+      // Approved content_apply removes target without tool-approval grant effects.
+      appStore.actions.mergeCheckpoint({
+        id: "ca-1",
+        session_id: "s1",
+        kind: "content_apply",
+        status: "pending",
+        issued_at: "2026-09-19T00:00:04Z",
+      });
+      await driveTopic(
+        "checkpoint",
+        {
+          id: "ca-1",
+          session_id: "s1",
+          kind: "content_apply",
+          status: "approved",
+          issued_at: "2026-09-19T00:00:05Z",
+        },
+        { appStore },
+      );
+      expect(isApprovalGrantsCacheLoaded()).toBe(true);
+      expect(appStore.state.approvalsRevision).toBe(revBefore);
+      expect(appStore.state.pendingCheckpoints.map((p) => p.checkpointId)).toEqual([
+        "approval-keep",
+        "cp-pending",
+      ]);
+      expect(listApprovalGrants).toHaveBeenCalledTimes(1);
+    } finally {
+      invalidateApprovalGrantsCache();
+    }
   });
 
   it("workflow event fires workflows + session invalidation", async () => {

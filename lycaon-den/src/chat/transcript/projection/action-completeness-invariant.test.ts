@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CheckpointStatus, Message } from "../../../api/types.ts";
 import { resolvedCheckpointStatuses } from "../../../api/enum-registries.ts";
+import { CHECKPOINT_STATUS } from "../../../api/vocab.generated.ts";
 import { type ActivitySpanEntry, type TranscriptItem } from "./transcript-item-model.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
 import { activityDecision, activityFact, activityProgram, activityTool, outputRead } from "../../../test/command-activity-fixtures.ts";
@@ -220,7 +221,14 @@ describe("action completeness invariant", () => {
   });
 
   it("resolved checkpoint retains the checkpoint lifecycle key", () => {
-    for (const status of resolvedCheckpointStatuses()) {
+    const resolved = resolvedCheckpointStatuses();
+    const expectedResolved = Object.values(CHECKPOINT_STATUS).filter(
+      (status) => status !== CHECKPOINT_STATUS.PENDING,
+    );
+    expect(resolved.length).toBeGreaterThan(0);
+    expect([...resolved].sort()).toEqual([...expectedResolved].sort());
+
+    for (const status of resolved) {
       const msgs = toolWithCheckpointDecision(status);
       const items = createTranscriptDisplayProjector()(msgs, undefined, { verboseMode: true })[0]!;
       const checkpoints = items.flatMap((i) =>

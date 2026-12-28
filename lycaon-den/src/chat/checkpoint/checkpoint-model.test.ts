@@ -37,9 +37,17 @@ describe("upsertPendingCheckpoint", () => {
     expect(updated.some((p) => p.checkpointId === "chk-b")).toBe(true);
   });
 
-  it("removes resolved checkpoints and rejects unknown or absent statuses", () => {
-    const initial = upsertPendingCheckpoint([], {
+  it("removes resolved checkpoints and rejects unknown or absent statuses while preserving unrelated rows", () => {
+    const withA = upsertPendingCheckpoint([], {
       id: "chk-a",
+      session_id: "s",
+      kind: "tool_approval",
+      status: "pending",
+      issued_at: "t1",
+      tool_approval: toolApprovalFixture(),
+    });
+    const initial = upsertPendingCheckpoint(withA, {
+      id: "chk-b",
       session_id: "s",
       kind: "tool_approval",
       status: "pending",
@@ -55,7 +63,8 @@ describe("upsertPendingCheckpoint", () => {
         issued_at: "t2",
         tool_approval: toolApprovalFixture(),
       });
-      expect(next, String(status)).toEqual([]);
+      expect(next.map((p) => p.checkpointId), String(status)).toEqual(["chk-b"]);
+      expect(initial.map((p) => p.checkpointId), String(status)).toEqual(["chk-a", "chk-b"]);
     }
   });
 });
