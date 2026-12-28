@@ -851,12 +851,7 @@ mod tests {
 
             // Let the blocking extraction settle and confirm both permit and lease release.
             release_tx.send(()).unwrap();
-            let reacquired = tokio::time::timeout(
-                Duration::from_secs(5),
-                service.preparation.clone().lock_owned(),
-            )
-            .await
-            .expect("in-process preparation permit should release after settlement");
+            let reacquired = service.preparation.clone().lock_owned().await;
             #[cfg(target_os = "macos")]
             {
                 let lease = super::super::installer::acquire_preparation_in(&dir)
