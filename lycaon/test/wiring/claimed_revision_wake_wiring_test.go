@@ -84,6 +84,8 @@ func TestClaimedRevisionWakeOrderingAndRecovery(t *testing.T) {
 	t.Run("order_1_stale_callback_after_newer_claim_before_prompt_runs", testClaimedRevisionOrder1)
 	t.Run("order_2_claimed_revision_pauses_before_active_read_while_newer_commits", testClaimedRevisionOrder2)
 	t.Run("failed_current_read_allows_recovery_without_regressing_gate", testClaimedRevisionFailedReadRecovery)
+	t.Run("stale_entry_bookkeeping_after_intervening_single_transition", testStaleEntryBookkeepingAfterSingleTransition)
+	t.Run("stale_entry_bookkeeping_after_same_phase_reentry", testStaleEntryBookkeepingAfterSamePhaseReentry)
 }
 
 func testClaimedRevisionOrder1(t *testing.T) {
@@ -295,5 +297,223 @@ func testClaimedRevisionFailedReadRecovery(t *testing.T) {
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	if after := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(after) != 1 {
 		t.Fatalf("wakes after second ReconcileRun = %d, want 1", len(after))
+	}
+}
+
+type barrierPhaseReviews struct {
+	next      workflowphases.PhaseReviews
+	targetRev int64
+	paused    chan struct{}
+	release   chan struct{}
+}
+
+func (b *barrierPhaseReviews) StampEvidence(ctx context.Context, run *api.WorkflowRun) error {
+	if run != nil && run.Revision == b.targetRev {
+		close(b.paused)
+		<-b.release
+	}
+	if b.next != nil {
+		return b.next.StampEvidence(ctx, run)
+	}
+	return nil
+}
+
+func testStaleEntryBookkeepingAfterSingleTransition(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(false)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "stale-bookkeeping-single")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "stale-bookkeeping-flow", Version: "1.0.0", Name: "Stale Bookkeeping Flow",
+		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "go"},
+		Phases:   []string{"start", "mid", "final", "done"},
+		Controls: workflowdef.ManifestControls{},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "start", ActivityLabel: "Start", Next: "done",
+				Transitions: []workflowdef.PhaseTransitionDef{{ID: "to_mid", To: "mid", Actors: []string{workflowdef.TransitionActorHuman}}},
+			},
+			{
+				ID: "mid", ActivityLabel: "Mid", Next: "done",
+				ReviewLoop:  &workflowdef.ReviewLoopDef{EvidenceKey: "mid_review"},
+				OnEnter:     workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				Transitions: []workflowdef.PhaseTransitionDef{{ID: "to_final", To: "final", Actors: []string{workflowdef.TransitionActorHuman}}},
+			},
+			{
+				ID: "final", ActivityLabel: "Final", Next: "done",
+				OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true},
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "stale-bookkeeping-flow", WorkflowVersion: "1.0.0", Request: "go",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	midRev := run.Revision + 1
+	paused := make(chan struct{})
+	release := make(chan struct{})
+	h.Workflows.Manager.Phases.Entries.Reviews = &barrierPhaseReviews{
+		next:      h.Workflows.Manager.Phases.Entries.Reviews,
+		targetRev: midRev,
+		paused:    paused,
+		release:   release,
+	}
+	var observedMidRCRev atomic.Int64
+	origEnter := h.Workflows.Manager.Phases.PhaseEnterHook
+	h.Workflows.Manager.Phases.PhaseEnterHook = func(hCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
+		if rc != nil && rc.Phase == "mid" {
+			observedMidRCRev.Store(rc.Revision)
+		}
+		if origEnter != nil {
+			return origEnter(hCtx, rc, def)
+		}
+		return nil
+	}
+
+	limits.enabled.Store(true)
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	reqCountBefore := countCoordinatorRequests(h.Recording.AllRequests())
+
+	midDone := make(chan error, 1)
+	go func() {
+		_, fErr := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_mid", workflowdef.TransitionActorHuman)
+		midDone <- fErr
+	}()
+	// Wait until mid (R) committed and paused right before StampEvidence.
+	<-paused
+
+	// Commit an intervening single transition to final (R+1) and let it deliver.
+	finalRun, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_final", workflowdef.TransitionActorHuman)
+	testutil.FailErr(t, "FireTransition to_final", err)
+	if finalRun.Revision != midRev+1 {
+		t.Fatalf("finalRun revision = %d, want %d (R+1)", finalRun.Revision, midRev+1)
+	}
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	h.Sessions.Manager.Coordinator.Guidance.Kicks().ClearPending(sess.ID)
+
+	// Release stale mid (R): StampEvidence must NOT adopt R+1, must NOT queue
+	// obsolete guidance, and must NOT emit a second wake.
+	close(release)
+	testutil.FailErr(t, "stale FireTransition to_mid", <-midDone)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	if got := observedMidRCRev.Load(); got != midRev {
+		t.Fatalf("stale mid RunContext.Revision = %d, want %d (must not adopt R+1=%d)", got, midRev, finalRun.Revision)
+	}
+	if kickID, ok := h.Sessions.Manager.Coordinator.Guidance.Kicks().PeekPendingKickID(sess.ID); ok {
+		t.Fatalf("stale mid queued obsolete guidance kick %q", kickID)
+	}
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "final" || wakes[0].PhaseEntryPrompt.Revision != finalRun.Revision {
+		t.Fatalf("wakes = %+v, want 1 wake for final revision %d", wakes, finalRun.Revision)
+	}
+	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
+		t.Fatalf("delivered coordinator LLM requests = %d, want 1", got)
+	}
+}
+
+func testStaleEntryBookkeepingAfterSamePhaseReentry(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(false)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "stale-bookkeeping-reenter")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "stale-reenter-flow", Version: "1.0.0", Name: "Stale Reenter Flow",
+		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "go"},
+		Phases:   []string{"start", "review", "done"},
+		Controls: workflowdef.ManifestControls{},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "start", ActivityLabel: "Start", Next: "done",
+				Transitions: []workflowdef.PhaseTransitionDef{{ID: "to_review", To: "review", Actors: []string{workflowdef.TransitionActorHuman}}},
+			},
+			{
+				ID: "review", ActivityLabel: "Review", Next: "done",
+				ReviewLoop:  &workflowdef.ReviewLoopDef{EvidenceKey: "loop_review"},
+				OnEnter:     workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				Transitions: []workflowdef.PhaseTransitionDef{{ID: "reenter_review", To: "review", Actors: []string{workflowdef.TransitionActorHuman}}},
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "stale-reenter-flow", WorkflowVersion: "1.0.0", Request: "go",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	firstRev := run.Revision + 1
+	paused := make(chan struct{})
+	release := make(chan struct{})
+	h.Workflows.Manager.Phases.Entries.Reviews = &barrierPhaseReviews{
+		next:      h.Workflows.Manager.Phases.Entries.Reviews,
+		targetRev: firstRev,
+		paused:    paused,
+		release:   release,
+	}
+	var enterRevs []int64
+	origEnter := h.Workflows.Manager.Phases.PhaseEnterHook
+	h.Workflows.Manager.Phases.PhaseEnterHook = func(hCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
+		if rc != nil && rc.Phase == "review" {
+			enterRevs = append(enterRevs, rc.Revision)
+		}
+		if origEnter != nil {
+			return origEnter(hCtx, rc, def)
+		}
+		return nil
+	}
+
+	limits.enabled.Store(true)
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	reqCountBefore := countCoordinatorRequests(h.Recording.AllRequests())
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, fErr := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_review", workflowdef.TransitionActorHuman)
+		firstDone <- fErr
+	}()
+	// Wait until first review entry (R) paused right before StampEvidence.
+	<-paused
+
+	// Commit an intervening same-phase reentry (R+1) and let it deliver.
+	reentered, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "reenter_review", workflowdef.TransitionActorHuman)
+	testutil.FailErr(t, "FireTransition reenter_review", err)
+	if reentered.Revision != firstRev+1 {
+		t.Fatalf("reentered revision = %d, want %d (R+1)", reentered.Revision, firstRev+1)
+	}
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	h.Sessions.Manager.Coordinator.Guidance.Kicks().ClearPending(sess.ID)
+
+	// Release stale first entry (R): must NOT adopt R+1, must NOT queue
+	// duplicate guidance, and must NOT emit a duplicate wake.
+	close(release)
+	testutil.FailErr(t, "stale FireTransition to_review", <-firstDone)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	if len(enterRevs) != 2 || enterRevs[0] != reentered.Revision || enterRevs[1] != firstRev {
+		t.Fatalf("review PhaseEnterHook revisions = %v, want [%d %d]", enterRevs, reentered.Revision, firstRev)
+	}
+	if kickID, ok := h.Sessions.Manager.Coordinator.Guidance.Kicks().PeekPendingKickID(sess.ID); ok {
+		t.Fatalf("stale review entry queued duplicate guidance kick %q", kickID)
+	}
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt != nil {
+		t.Fatalf("wakes = %+v, want 1 same-phase reentry wake without PhaseEntryPrompt", wakes)
+	}
+	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
+		t.Fatalf("delivered coordinator LLM requests = %d, want 1", got)
 	}
 }

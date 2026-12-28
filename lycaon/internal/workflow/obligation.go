@@ -106,18 +106,9 @@ func (m *Obligations) stampObligationFailed(ctx context.Context, run *api.Workfl
 		"status": api.ObligationStatusFailed,
 		"error":  strings.TrimSpace(cause.Error()),
 	}
-	expectedRev := run.Revision
-	updated, err := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		if expectedRev > 0 && current.Revision != expectedRev {
-			return vars, false, nil
-		}
-		vars = runstate.SetHostVar(vars, runstate.ObligationsVarKey+"."+kind, summary)
-		vars = runstate.CarryPhaseWakeRevision(vars, current)
-		return vars, true, nil
+	_, err := m.Vars.StampPhaseEntry(ctx, run, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		return runstate.SetHostVar(vars, runstate.ObligationsVarKey+"."+kind, summary), true, nil
 	})
-	if err == nil && updated != nil && (expectedRev == 0 || updated.Revision == expectedRev+1) {
-		*run = *updated
-	}
 	return err
 }
 
@@ -126,11 +117,7 @@ func (m *Obligations) stampObligationVars(ctx context.Context, run *api.Workflow
 	if m == nil || run == nil || !def.HasOnEnterObligations() {
 		return nil
 	}
-	expectedRev := run.Revision
-	updated, err := m.Vars.Stamp(ctx, run.ID, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		if expectedRev > 0 && current.Revision != expectedRev {
-			return vars, false, nil
-		}
+	_, err := m.Vars.StampPhaseEntry(ctx, run, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		changed := false
 		for _, ob := range def.OnEnter.Obligations {
 			kind := m.Kinds[ob.Kind]
@@ -149,14 +136,8 @@ func (m *Obligations) stampObligationVars(ctx context.Context, run *api.Workflow
 			vars = runstate.SetHostVar(vars, runstate.ObligationsVarKey+"."+ob.Kind, summary)
 			changed = true
 		}
-		if changed {
-			vars = runstate.CarryPhaseWakeRevision(vars, current)
-		}
 		return vars, changed, nil
 	})
-	if err == nil && updated != nil && (expectedRev == 0 || updated.Revision == expectedRev+1) {
-		*run = *updated
-	}
 	return err
 }
 
