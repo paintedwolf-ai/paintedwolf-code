@@ -582,7 +582,7 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 		rec := api.CodeScan{
 			ID: m.id, AssessmentID: "pass-mixed-sql", CanonicalPath: canonA,
 			SourceSnapshotID: "snap-m", ScannerID: m.scanner,
-			Categories: []api.ScanCategory{api.ScanCategoryDependencies},
+			Categories: []api.ScanCategory{api.ScanCategorySAST},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: api.ScanTargetFull,
 			ExecutionManifest: &api.ScanExecutionManifest{
