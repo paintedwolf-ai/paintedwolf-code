@@ -458,76 +458,93 @@ describe("ActivityGroupCard I17 mount layout and observer-seeded baseline", () =
   });
 
   it("shifts scroll by the exact fixed delta of an anchored row above the reading line and ignores growth below it", async () => {
+    resetSharedResizeObserverForTests();
     const ro = installFakeResizeObserver();
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      cb(0);
-      return 1;
-    });
-    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const batch = generateCardBatch(777, 12);
+    const item = batch.find((entry) => entry.sectionOrder.length >= 3)!;
+    expect(item).toBeTruthy();
 
     const scroller = document.createElement("div");
-    scroller.className = "chat-scroll-region";
     document.body.appendChild(scroller);
     const scrollerTop = 100;
     const scrollerClientTop = 1;
     Object.defineProperty(scroller, "clientTop", { configurable: true, get: () => scrollerClientTop });
-    vi.spyOn(scroller, "getBoundingClientRect").mockImplementation(() => ({
-      x: 0, y: scrollerTop, top: scrollerTop, left: 0, right: 600, bottom: 700,
-      width: 600, height: 600, toJSON: () => ({}),
-    }));
+    scroller.getBoundingClientRect = () =>
+      ({
+        top: scrollerTop,
+        bottom: 700,
+        left: 0,
+        right: 600,
+        width: 600,
+        height: 600,
+        x: 0,
+        y: scrollerTop,
+        toJSON: () => ({}),
+      }) as DOMRect;
 
-    const item = makeSyntheticItem(101, ["steps", "diffs", "files"], 1, 1);
-    const shiftSpy = vi.fn();
     let disposeController: (() => void) | undefined;
-    let controller!: ReturnType<typeof createTranscriptViewportController>;
-    createRoot((dispose) => {
+    const controller = createRoot((dispose) => {
       disposeController = dispose;
-      controller = createTranscriptViewportController({ sessionId: () => "sess-fixed-offset" });
+      return createTranscriptViewportController({ sessionId: () => "sess-fixed-offset" });
     });
-    controller.setFollowing(false);
-    vi.spyOn(controller, "shiftScrollTop").mockImplementation(shiftSpy);
+    controller.attachStream(scroller);
+    controller.stopFollowing();
+    const shiftSpy = vi.spyOn(controller, "shiftVirtualContent").mockImplementation((d) => d);
 
     const { container } = render(() => (
-      <TranscriptViewportContext.Provider value={controller}>
-        <ActivityGroupCard item={item} />
-      </TranscriptViewportContext.Provider>
-    ), { container: scroller });
+      <TranscriptViewportProvider value={controller}>
+        <ActivityGroupCard
+          item={item}
+          messages={[]}
+          sessionId="sess-fixed-offset"
+          projectId="p1"
+        />
+      </TranscriptViewportProvider>
+    ));
 
     const cardEl = container.querySelector<HTMLElement>('[data-testid="activity-group-card"]')!;
-    vi.spyOn(cardEl, "getBoundingClientRect").mockImplementation(() => ({
-      x: 0, y: 40, top: 40, left: 0, right: 600, bottom: 320,
-      width: 600, height: 280, toJSON: () => ({}),
-    }));
+    cardEl.getBoundingClientRect = () =>
+      ({
+        top: 40,
+        bottom: 320,
+        left: 0,
+        right: 600,
+        width: 600,
+        height: 280,
+        x: 0,
+        y: 40,
+        toJSON: () => ({}),
+      }) as DOMRect;
 
-    // Reading line is at scrollerTop + scrollerClientTop = 101; card top is 40.
-    // Section offsets relative to card: steps=0 (y=40, above), diffs=61 (y=101, exact boundary), files=160 (y=200, below).
-    const offsets = new Map<ActivityGroupSectionKey, number>([
-      ["steps", 0],
-      ["diffs", 61],
-      ["files", 160],
-    ]);
-    const nodes = new Map<ActivityGroupSectionKey, HTMLElement>();
-    for (const sec of ["steps", "diffs", "files"] as const) {
-      const node = cardEl.querySelector<HTMLElement>(`[data-activity-section="${sec}"]`)!;
+    // Reading line is scrollerTop + scrollerClientTop = 101; card top is 40.
+    // Place section[0] at y=40 (above), section[1] at y=101 (exact boundary), section[2+] at y>=200 (below).
+    const order = item.sectionOrder;
+    const offsets = new Map<ActivityGroupSection, number>();
+    const nodes = new Map<ActivityGroupSection, HTMLElement>();
+    order.forEach((sec, idx) => {
+      const node = cardEl.querySelector<HTMLElement>(`[data-activity-group-section="${sec}"]`)!;
+      offsets.set(sec, idx === 0 ? 0 : idx === 1 ? 61 : 160 + (idx - 2) * 40);
       Object.defineProperty(node, "offsetTop", { configurable: true, get: () => offsets.get(sec) ?? 0 });
       nodes.set(sec, node);
-    }
+    });
 
     ro.deliver(ro.observed, 600, 40);
     await flushMicrotasks();
     expect(shiftSpy).not.toHaveBeenCalled();
 
-    // Growing "steps" above the exact-boundary anchor "diffs" by +48px shifts scroll by +48px.
-    offsets.set("diffs", 109);
-    offsets.set("files", 208);
-    ro.deliver([nodes.get("steps")!], 600, 88);
+    // Growing section[0] above exact-boundary anchor section[1] by +48px shifts scroll by +48px.
+    for (let i = 1; i < order.length; i++) {
+      const sec = order[i]!;
+      offsets.set(sec, (offsets.get(sec) ?? 0) + 48);
+    }
+    ro.deliver([nodes.get(order[0]!)!], 600, 88);
     await flushMicrotasks();
     expect(shiftSpy).toHaveBeenCalledTimes(1);
     expect(shiftSpy).toHaveBeenCalledWith(48, expect.any(Number));
 
-    // Growing "files" below the anchored row does not move the anchored row -> zero shift.
+    // Growing section[2] below the anchored row does not move the anchored row -> zero shift.
     shiftSpy.mockClear();
-    ro.deliver([nodes.get("files")!], 600, 120);
+    ro.deliver([nodes.get(order[2]!)!], 600, 120);
     await flushMicrotasks();
     expect(shiftSpy).not.toHaveBeenCalled();
 

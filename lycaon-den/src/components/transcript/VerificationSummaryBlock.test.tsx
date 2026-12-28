@@ -657,7 +657,7 @@ describe("VerificationSummaryBlock", () => {
           observed_verdict: "passed",
           exit_code: 0,
           source_match: "current",
-          coverage: "observation",
+          coverage: "undeclared",
         },
         {
           check_ref: "call-missing",
@@ -668,7 +668,7 @@ describe("VerificationSummaryBlock", () => {
           observed_verdict: "passed",
           exit_code: 0,
           source_match: "current",
-          coverage: "observation",
+          coverage: "undeclared",
         },
         {
           check_ref: "call-child-ref-only",
@@ -678,7 +678,7 @@ describe("VerificationSummaryBlock", () => {
           observed_verdict: "passed",
           exit_code: 0,
           source_match: "current",
-          coverage: "observation",
+          coverage: "undeclared",
         },
       ],
       omitted_count: 0,
