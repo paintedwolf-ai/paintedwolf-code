@@ -200,4 +200,40 @@ describe("browser document outbox atomic retirement", () => {
     await outbox.remove(upd);
     expect(await outbox.read(docId)).toEqual([]);
   });
+
+  it("matches native logical checkpoint behavior across update ACK and preserves authoritative address", async () => {
+    const outbox = documentOutbox();
+    const docId = "doc-browser-ack-address";
+    const preAckCp = makeCheckpoint(docId, "client-a", {
+      pendingOperations: ["op-1"],
+      synchronized: false,
+      path: "old.md",
+    });
+    const pendingUpd = makeUpdate(docId, "client-a", "op-1", {
+      acknowledged: false,
+      path: "old.md",
+    });
+    await outbox.commit([preAckCp, pendingUpd]);
+
+    // Acknowledge the update with a newer path so inventory adopts the authoritative path.
+    const ackedUpd = makeUpdate(docId, "client-a", "op-1", {
+      acknowledged: true,
+      path: "renamed.md",
+    });
+    await outbox.commit([ackedUpd]);
+
+    // Stale pre-ACK checkpoint expectation must not delete the updated checkpoint.
+    expect(await outbox.retireUnchanged(docId, [preAckCp])).toBe(2);
+
+    // Retiring the acked update leaves the older-path checkpoint, while inventory keeps renamed.md.
+    expect(await outbox.retireUnchanged(docId, [ackedUpd])).toBe(1);
+    expect((await outbox.inspect(docId))?.path).toBe("renamed.md");
+
+    // Fresh read returns the logical post-ACK checkpoint, which retires cleanly.
+    const fresh = await outbox.read(docId);
+    expect(fresh).toHaveLength(1);
+    expect(fresh[0]).toMatchObject({ kind: "checkpoint", synchronized: true, pendingOperations: [] });
+    expect(await outbox.retireUnchanged(docId, fresh)).toBe(0);
+    expect(await outbox.inspect(docId)).toBeUndefined();
+  });
 });

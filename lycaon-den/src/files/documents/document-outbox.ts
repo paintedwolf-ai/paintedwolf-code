@@ -226,7 +226,7 @@ const browserOutbox: DocumentOutbox = {
           const retainedClients = (previousReq.result?.retainedClients ?? []).filter((client) =>
             surviving.some((record) => record.kind === "checkpoint" && record.clientId === client),
           );
-          const address = surviving[0] ?? previousReq.result;
+          const address = previousReq.result ?? surviving[0];
           if (address) {
             inventory.put({
               documentId: address.documentId,

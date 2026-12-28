@@ -1,8 +1,8 @@
-use super::storage::{document_dir, header_at, log_generation, log_name, sync_directory};
+use super::storage::{document_dir, frames_at, header_at, log_generation, log_name, sync_directory};
 use super::{digest, field, format, now, record_kind, record_name, Frame, Header, RecordKind};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -259,7 +259,7 @@ pub(super) fn commit_transaction(
     Ok(())
 }
 
-/// Atomically retires only stored frames whose `(name, sha256)` still match `expected`.
+/// Atomically retires only stored frames whose logical current record still matches `expected`.
 /// Returns the number of surviving frames in the document after the transaction.
 pub(super) fn retire_unchanged(
     root: &Path,
@@ -269,50 +269,48 @@ pub(super) fn retire_unchanged(
     if document_id.is_empty() || document_id.len() > 256 {
         return Err("Invalid document identity.".into());
     }
-    let mut expected_pairs = HashSet::with_capacity(expected.len());
+    let mut expected_by_name = HashMap::with_capacity(expected.len());
     for record in expected {
         if field(record, "documentId")? != document_id {
             return Err("An editor transaction must belong to one document.".into());
         }
-        let encoded = encode(record)?;
-        expected_pairs.insert((encoded.frame.name, encoded.frame.sha256));
+        let _ = record_kind(record)?;
+        let name = record_name(record)?;
+        expected_by_name.insert(name, record);
     }
     let directory = document_dir(root, document_id)?;
     let Some(previous) = header_at(&directory)? else {
         return Ok(0);
     };
-    if expected_pairs.is_empty() {
+    if expected_by_name.is_empty() {
         return Ok(previous.frames.len());
     }
+    if previous.live_bytes() > format().max_document_bytes {
+        return Err(
+            "The editor recovery record grew beyond its memory reservation. Retry opening it."
+                .into(),
+        );
+    }
+    let Some(current_records) = frames_at(&directory, &previous, document_id)? else {
+        return Err("Preserved editor records were replaced while retiring.".into());
+    };
 
-    let previous_len = previous.frames.len();
-    let mut frames = Vec::with_capacity(previous_len);
-    let mut removed_format = false;
-    for frame in previous.frames {
-        if expected_pairs.contains(&(frame.name.clone(), frame.sha256.clone())) {
-            if frame.kind == RecordKind::Format {
-                removed_format = true;
-            }
+    let mut frames = Vec::with_capacity(previous.frames.len());
+    let mut removed = Vec::new();
+    for (frame, logical) in previous.frames.into_iter().zip(current_records) {
+        if expected_by_name
+            .get(&frame.name)
+            .is_some_and(|candidate| **candidate == logical)
+        {
+            removed.push(logical);
             continue;
         }
         frames.push(frame);
     }
-    if frames.len() == previous_len {
+    if removed.is_empty() {
         return Ok(frames.len());
     }
-    if removed_format {
-        let has_format = frames.iter().any(|frame| frame.kind == RecordKind::Format);
-        for frame in frames
-            .iter_mut()
-            .filter(|frame| frame.kind == RecordKind::Checkpoint)
-        {
-            if let Some(pending) = frame.pending.as_ref() {
-                if pending.is_empty() && !has_format {
-                    frame.synchronized = Some(true);
-                }
-            }
-        }
-    }
+    acknowledge_checkpoints(&mut frames, &[], &removed);
     let mut retained_clients = previous.retained_clients;
     retained_clients.retain(|client| {
         frames.iter().any(|frame| {
