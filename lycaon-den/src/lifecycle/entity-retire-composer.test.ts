@@ -204,16 +204,17 @@ describe("confirmed deletion composer retirement", () => {
     retire.session(late, { confirmedDeletion: true });
 
     // Start fresh valid activity BEFORE the old pre-retirement stage settles.
+    updateComposerDocumentDraft(late, "fresh draft");
     const freshAtt = makePathAttachment("att-fresh", "p1", "src/fresh.ts");
-    const freshResult = await stageComposerMutation(late, [freshAtt], "fresh draft");
-    expect(freshResult).toEqual({ ok: true, draftPrefillApplied: true });
+    const freshStage = stageComposerMutation(late, [freshAtt]);
 
     // Now the older pre-retirement stage finally resolves: must NOT clobber fresh valid state!
     resolveLate();
     expect((await lateStage).ok).toBe(false);
+    expect(await freshStage).toEqual({ ok: true });
     expect(composerDraftForSession("s-late")).toBe("fresh draft");
     expect(pendingAttachmentsForSession("s-late")).toEqual([freshAtt]);
-    expect(sharedComposerDocument(late)?.draft).toBe("fresh draft");
+    expect(sharedComposerDocument(late)?.attachments).toEqual([freshAtt]);
 
     // Case C: in-flight stage rejection rollback cannot resurrect prior state or clobber newer valid state.
     const rollback = { projectId: "p1", sessionId: "s-rollback" };
