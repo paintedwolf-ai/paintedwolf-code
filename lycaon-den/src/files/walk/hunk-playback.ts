@@ -231,7 +231,8 @@ export function playHunks(
 ): PlaybackSession {
   let cancelled = false;
   const cursor = readCursor(view);
-  const now = opts.now ?? Date.now();
+  const startedAt = Date.now();
+  const typingNow = opts.now ?? startedAt;
   const eventBudget = opts.eventBudgetMs ?? PLAYBACK_EVENT_BUDGET_MS;
   const burstLeft = opts.burstRemainingMs ?? PLAYBACK_BURST_BUDGET_MS;
 
@@ -247,11 +248,12 @@ export function playHunks(
   opts.onSettled(settled, clampCursor(view.state.doc, cursor));
 
   const typingDefer =
-    opts.lastTypedAt != null && now - opts.lastTypedAt < TYPING_DEFER_MS;
+    opts.lastTypedAt != null && typingNow - opts.lastTypedAt < TYPING_DEFER_MS;
   const skipAnim =
     opts.reducedMotion === true ||
     opts.visible === false ||
     typingDefer ||
+    eventBudget <= 0 ||
     burstLeft <= 0;
 
   if (skipAnim) {
@@ -266,7 +268,6 @@ export function playHunks(
   const done = new Promise<void>((r) => {
     resolveDone = r;
   });
-  const started = now;
   let step = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -287,8 +288,9 @@ export function playHunks(
       resolveDone();
       return;
     }
-    const elapsed = Date.now() - started;
-    if (elapsed >= eventBudget || elapsed >= burstLeft || step >= hunks.length) {
+    const elapsed = Math.max(0, Date.now() - startedAt);
+    const remaining = Math.min(eventBudget - elapsed, burstLeft - elapsed);
+    if (remaining <= 0 || step >= hunks.length) {
       finish();
       return;
     }
@@ -302,6 +304,7 @@ export function playHunks(
         "cm-den-hunk-del",
       );
       view.dispatch({ effects: setPlaybackDeco.of(deco) });
+      const wait = Math.min(DELETE_COLLAPSE_MS, remaining);
       timer = setTimeout(() => {
         if (cancelled) {
           resolveDone();
@@ -309,7 +312,7 @@ export function playHunks(
         }
         view.dispatch({ effects: setPlaybackDeco.of(Decoration.none) });
         runStep();
-      }, DELETE_COLLAPSE_MS);
+      }, wait);
       return;
     }
     const deco = lineDecorations(
@@ -319,10 +322,7 @@ export function playHunks(
       "cm-den-hunk-add",
     );
     view.dispatch({ effects: setPlaybackDeco.of(deco) });
-    const wait = Math.min(
-      INSERT_FADE_MS,
-      Math.max(50, eventBudget - (Date.now() - started)),
-    );
+    const wait = Math.min(INSERT_FADE_MS, remaining);
     timer = setTimeout(() => {
       if (cancelled) {
         resolveDone();

@@ -24,7 +24,6 @@ body:not(.den-app-ready) .den-nav-brand {
 .den-brand-lockup {
   --den-brand-glyph-size: 24px;
   --den-brand-label-size: var(--text-den-subhead);
-  --den-brand-glyph-mark: var(--den-accent-signal);
   display: inline-flex;
   align-items: center;
   gap: 8px;
