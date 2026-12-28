@@ -77,7 +77,7 @@ func TestEnqueueJobEventTxCarriesDistinctWorkerRecordIDWhenPresentAndEmptyWhenAb
 		SessionID:   sessionID,
 		Name:        "reviewer-wire",
 		AgentType:   "reviewer",
-		ScopeMode:   "read_only",
+		ScopeMode:   "read",
 		CharterJson: "{}",
 		OperationID: "op-worker-1",
 		CreatedAt:   now,
