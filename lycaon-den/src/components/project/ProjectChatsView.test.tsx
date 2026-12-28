@@ -1,16 +1,24 @@
-import { flush } from "solid-js";
-import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionSummary } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
+import { ConfirmDestructiveHost } from "../ConfirmDestructiveDialog.tsx";
 import { ProjectChatsView } from "./ProjectChatsView.tsx";
 
 const listProjectSessions = vi.fn();
+const listProjectBackgroundProcesses = vi.fn();
 
 vi.mock("../../platform/connection/app-connection.ts", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../../platform/connection/app-connection.ts")>();
-  return { ...actual, getLycaonClient: () => ({ listProjectSessions }) };
+  return {
+    ...actual,
+    getLycaonClient: () => ({
+      listProjectSessions,
+      listProjectBackgroundProcesses,
+    }),
+  };
 });
 
 function chat(overrides: Partial<SessionSummary> = {}): SessionSummary {
@@ -42,7 +50,11 @@ function renderView(onOpenSession = vi.fn()) {
   return onOpenSession;
 }
 
-afterEach(() => listProjectSessions.mockReset());
+afterEach(() => {
+  listProjectSessions.mockReset();
+  listProjectBackgroundProcesses.mockReset();
+  document.querySelector(".den-dialog-backdrop")?.remove();
+});
 
 describe("project chats rows", () => {
   it("lays the row out on a wrapper inside its list item", async () => {
@@ -100,5 +112,65 @@ describe("project chats rows", () => {
     fireEvent.click(screen.getByTestId("project-chats-set-archived"));
     const archivedIndicator = await screen.findByTestId("chat-list-background-running-chat-archived");
     expect(archivedIndicator.getAttribute("data-tip")).toBe("2 background commands running");
+  });
+
+  it("isolates context-menu delete from checkbox selection and invalidates confirmation across an A->B->A project switch", async () => {
+    const rows = [
+      chat({ id: "s-selected", title: "Selected Chat", background_running: 1 }),
+      chat({ id: "s-context", title: "Context Menu Chat", background_running: 1 }),
+    ];
+    listProjectSessions.mockResolvedValue({ sessions: rows, total: 2 });
+    listProjectBackgroundProcesses.mockRejectedValue(new Error("background query unavailable"));
+    const onDeleteSession = vi.fn(async () => true);
+    const [projectId, setProjectId] = createSignal("proj-a");
+
+    const { unmount } = render(() => (
+      <>
+        <ConfirmDestructiveHost />
+        <ProjectChatsView
+          projectId={projectId()}
+          appStore={createAppStore()}
+          onOpenSession={vi.fn()}
+          onOpenRunning={vi.fn()}
+          onSetArchived={vi.fn(async () => true)}
+          onSetPinned={vi.fn(async () => true)}
+          onDeleteSession={onDeleteSession}
+        />
+      </>
+    ));
+
+    await screen.findByTestId("chat-list-row-s-selected");
+    fireEvent.click(screen.getByTestId("chat-list-select-s-selected"));
+    flush();
+
+    // Open context menu delete on distinct row s-context.
+    fireEvent.click(screen.getByTestId("chat-list-menu-s-context"));
+    flush();
+    fireEvent.click(await screen.findByTestId("chat-list-menu-delete"));
+
+    const dialog = await waitFor(() => screen.getByTestId("confirm-destructive-dialog"));
+    expect(dialog.textContent).toContain("Could not verify whether background commands are running");
+    expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete anyway");
+
+    // Switch project A -> B -> A while the confirmation dialog is open; confirmation must be invalidated.
+    setProjectId("proj-b");
+    flush();
+    setProjectId("proj-a");
+    flush();
+
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onDeleteSession).not.toHaveBeenCalled();
+
+    // Fresh delete on s-context without project switch deletes only s-context (never s-selected).
+    fireEvent.click(screen.getByTestId("chat-list-menu-s-context"));
+    flush();
+    fireEvent.click(await screen.findByTestId("chat-list-menu-delete"));
+    await waitFor(() => screen.getByTestId("confirm-destructive-dialog"));
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+    await waitFor(() => expect(onDeleteSession).toHaveBeenCalledTimes(1));
+    expect(onDeleteSession.mock.calls[0]?.[0]?.id).toBe("s-context");
+    unmount();
   });
 });

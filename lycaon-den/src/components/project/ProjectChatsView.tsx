@@ -6,6 +6,7 @@ import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import {
   For,
   Show,
+  createComputed,
   createEffect,
   createMemo,
   createSignal,
@@ -221,8 +222,18 @@ export function ProjectChatsView(props: Props) {
     afterMutation();
   };
 
+  let projectSwitchGen = 0;
+  createComputed(() => {
+    void props.projectId;
+    projectSwitchGen += 1;
+  });
+
   const deleteChats = async (ids: readonly string[]) => {
     if (ids.length === 0) return;
+    const startGen = projectSwitchGen;
+    const targetProjectId = props.projectId;
+    const isStale = () =>
+      projectSwitchGen !== startGen || props.projectId !== targetProjectId;
     const targets = ids.map((id) => {
       const row = rows().find((candidate) => candidate.id === id);
       return { sessionId: id, title: row ? rowTitle(row) : sessionTitle(undefined) };
@@ -230,14 +241,16 @@ export function ProjectChatsView(props: Props) {
     if (
       !(await confirmChatDelete({
         count: ids.length,
-        projectId: props.projectId,
+        projectId: targetProjectId,
         chats: targets,
         client: getLycaonClient(),
         onOpenRunning: props.onOpenRunning,
+        isStale,
       }))
     ) {
       return;
     }
+    if (isStale()) return;
     await runBatch(ids, (row) => props.onDeleteSession(row));
   };
 

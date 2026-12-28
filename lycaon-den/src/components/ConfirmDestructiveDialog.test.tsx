@@ -274,4 +274,196 @@ describe("ConfirmDestructiveHost", () => {
     await expect(pending).resolves.toBe(false);
     unmount();
   });
+
+  it("preserves uncertainty with Cancel default, Retry without deleting, and explicit Delete anyway on connected query failure", async () => {
+    const { unmount } = render(() => <ConfirmDestructiveHost />);
+    let calls = 0;
+    let openedRunning = 0;
+    const pending = confirmChatDelete({
+      count: 1,
+      projectId: "proj-1",
+      chats: [{ sessionId: "s-1", title: "Dev server" }],
+      onOpenRunning: () => {
+        openedRunning += 1;
+      },
+      client: {
+        listProjectBackgroundProcesses: async () => {
+          calls += 1;
+          if (calls <= 2) throw new Error("HTTP 500 background query failed");
+          return {
+            revision: 2,
+            processes: [
+              {
+                process_id: "bg_1",
+                project_id: "proj-1",
+                session_id: "s-1",
+                session_title: "Dev server",
+                command: "vite --port 5173",
+                running: true,
+                ports: ["127.0.0.1:5173"],
+              },
+            ],
+          } as never;
+        },
+      },
+    });
+
+    const dialog = await waitFor(() =>
+      screen.getByTestId("confirm-destructive-dialog"),
+    );
+    expect(dialog.textContent).toContain("Could not verify whether background commands are running");
+    expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete anyway");
+    expect(screen.getByTestId("confirm-destructive-retry").textContent).toBe("Retry check");
+    expect(screen.getByTestId("confirm-destructive-open-running")).toBeTruthy();
+
+    // First Retry still fails -> stays uncertain, never deletes.
+    fireEvent.click(screen.getByTestId("confirm-destructive-retry"));
+    await waitFor(() => expect(calls).toBe(2));
+    expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete anyway");
+
+    // Second Retry succeeds -> refreshes to exact running command warning.
+    fireEvent.click(screen.getByTestId("confirm-destructive-retry"));
+    await waitFor(() =>
+      expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete and stop"),
+    );
+    expect(screen.getByTestId("confirm-destructive-dialog").textContent).toContain("vite --port 5173");
+    expect(screen.queryByTestId("confirm-destructive-retry")).toBeNull();
+
+    // Cancel declines cleanly.
+    fireEvent.click(screen.getByTestId("confirm-destructive-cancel"));
+    await expect(pending).resolves.toBe(false);
+    expect(openedRunning).toBe(0);
+    unmount();
+  });
+
+  it("treats per-session fallback as known only when every target session succeeds", async () => {
+    const { unmount } = render(() => <ConfirmDestructiveHost />);
+    let failSecondSession = true;
+    const pending = confirmChatDelete({
+      count: 2,
+      projectId: "proj-1",
+      chats: [
+        { sessionId: "s-1", title: "API" },
+        { sessionId: "s-2", title: "Web" },
+      ],
+      client: {
+        listProjectBackgroundProcesses: async () => {
+          throw new Error("project endpoint unavailable");
+        },
+        listSessionBackgroundProcesses: async (sid: string) => {
+          if (sid === "s-1") {
+            return [{ process_id: "bg_1", running: true, command: "go run ./cmd/api" }] as never;
+          }
+          if (failSecondSession) throw new Error("session query failed");
+          return [] as never;
+        },
+      },
+    });
+
+    const dialog = await waitFor(() =>
+      screen.getByTestId("confirm-destructive-dialog"),
+    );
+    // Partial fallback stays uncertain while still showing the known running command from s-1.
+    expect(dialog.textContent).toContain("Could not verify whether background commands are running");
+    expect(dialog.textContent).toContain("go run ./cmd/api");
+    expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete and stop anyway");
+
+    // When s-2 recovers on Retry, complete fallback promotes to known ("Delete and stop").
+    failSecondSession = false;
+    fireEvent.click(screen.getByTestId("confirm-destructive-retry"));
+    await waitFor(() =>
+      expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete and stop"),
+    );
+    expect(screen.getByTestId("confirm-destructive-dialog").textContent).not.toContain("Could not verify");
+
+    fireEvent.click(screen.getByTestId("confirm-destructive-cancel"));
+    await expect(pending).resolves.toBe(false);
+    unmount();
+  });
+
+  it("preserves the stop warning when the post-confirm recheck fails instead of dropping it", async () => {
+    const { unmount } = render(() => <ConfirmDestructiveHost />);
+    let calls = 0;
+    const pending = confirmChatDelete({
+      count: 1,
+      projectId: "proj-1",
+      chats: [{ sessionId: "s-1", title: "Dev server" }],
+      onOpenRunning: () => undefined,
+      client: {
+        listProjectBackgroundProcesses: async () => {
+          calls += 1;
+          if (calls === 1) {
+            return {
+              revision: 1,
+              processes: [
+                {
+                  process_id: "bg_1",
+                  project_id: "proj-1",
+                  session_id: "s-1",
+                  session_title: "Dev server",
+                  command: "go run ./cmd/api",
+                  running: true,
+                  ports: ["127.0.0.1:8080"],
+                },
+              ],
+            } as never;
+          }
+          throw new Error("recheck failed");
+        },
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete and stop"),
+    );
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+
+    // Recheck failed -> must re-prompt with uncertainty AND preserve the previously known warning.
+    await waitFor(() =>
+      expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe(
+        "Delete and stop anyway",
+      ),
+    );
+    expect(screen.getByTestId("confirm-destructive-dialog").textContent).toContain("go run ./cmd/api");
+    expect(screen.getByTestId("confirm-destructive-dialog").textContent).toContain("Could not verify");
+    expect(screen.getByTestId("confirm-destructive-open-running")).toBeTruthy();
+
+    // Explicit opt-in on the uncertain prompt admits deletion.
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+    await expect(pending).resolves.toBe(true);
+    unmount();
+  });
+
+  it("renews consent when resolved targets change before confirmation completes and cancels when stale", async () => {
+    const { unmount } = render(() => <ConfirmDestructiveHost />);
+    let targets = [{ sessionId: "s-1", title: "Chat A" }];
+    let stale = false;
+    const pending = confirmChatDelete({
+      projectId: "proj-1",
+      resolveChats: () => targets,
+      isStale: () => stale,
+      client: {
+        listProjectBackgroundProcesses: async () => ({ revision: 1, processes: [] }),
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete"),
+    );
+    // Targets change before user clicks Delete -> consent must renew for 2 chats.
+    targets = [
+      { sessionId: "s-1", title: "Chat A" },
+      { sessionId: "s-2", title: "Chat B" },
+    ];
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+    await waitFor(() =>
+      expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete 2"),
+    );
+
+    // Becoming stale (e.g. project switch) invalidates confirmation.
+    stale = true;
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+    await expect(pending).resolves.toBe(false);
+    unmount();
+  });
 });
