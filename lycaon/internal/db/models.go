@@ -2455,7 +2455,6 @@ type Turns struct {
 	Origin              string         `json:"origin"`
 	InputJson           string         `json:"input_json"`
 	Status              string         `json:"status"`
-	ContinuationHandoff int64          `json:"continuation_handoff"`
 	Revision            int64          `json:"revision"`
 	ActiveAttemptID     sql.NullString `json:"active_attempt_id"`
 	FinalOutputID       sql.NullString `json:"final_output_id"`
@@ -2465,6 +2464,7 @@ type Turns struct {
 	UpdatedAt           string         `json:"updated_at"`
 	CompletedAt         sql.NullString `json:"completed_at"`
 	ProgressedAt        string         `json:"progressed_at"`
+	ContinuationHandoff int64          `json:"continuation_handoff"`
 }
 
 type VaultUnlocks struct {

@@ -241,9 +241,9 @@ func (q *Queries) InterruptUnpublishedTurn(ctx context.Context, arg InterruptUnp
 }
 
 const listRecoveringTurnsForSession = `-- name: ListRecoveringTurnsForSession :many
-SELECT id, session_id, project_id, origin, input_json, status, continuation_handoff, revision,
+SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at
+       created_at, updated_at, completed_at, progressed_at, continuation_handoff
 FROM turns
 WHERE status = 'recovering' AND session_id = ?
 ORDER BY created_at, id
@@ -266,7 +266,6 @@ func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID s
 			&i.Origin,
 			&i.InputJson,
 			&i.Status,
-			&i.ContinuationHandoff,
 			&i.Revision,
 			&i.ActiveAttemptID,
 			&i.FinalOutputID,
@@ -276,6 +275,7 @@ func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID s
 			&i.UpdatedAt,
 			&i.CompletedAt,
 			&i.ProgressedAt,
+			&i.ContinuationHandoff,
 		); err != nil {
 			return nil, err
 		}
