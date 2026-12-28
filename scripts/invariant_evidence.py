@@ -51,7 +51,7 @@ def _suite_signature(suite_record):
         suite_record.get("filtered", False),
         suite_record.get("exit_code", 0),
         suite_record.get("fixture_evidence_status", "unknown"),
-        sig,
+        tuple(sorted(sig.items())),
     )
 
 
