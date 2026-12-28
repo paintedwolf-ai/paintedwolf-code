@@ -323,8 +323,10 @@ describe("GlobalSearchView", () => {
     // Exclude and collapse src/excluded.ts; exclude non-first hunk (index 1) in src/partial.ts.
     const fileChecks = screen.getAllByTestId("search-replace-file-check");
     fireEvent.click(fileChecks[0]!);
+    flush();
     const collapses = screen.getAllByTestId("search-replace-collapse");
     fireEvent.click(collapses[0]!);
+    flush();
     const hunkChecks = screen.getAllByTestId("search-replace-hunk-check");
     // Only src/partial.ts is expanded, so its 3 hunks are indices 0, 1, 2.
     expect(hunkChecks).toHaveLength(3);
@@ -428,6 +430,7 @@ describe("GlobalSearchView", () => {
     // Uncheck hunk 0 in root-b and apply only root-b via single-file Apply.
     const hunkChecks = screen.getAllByTestId("search-replace-hunk-check");
     fireEvent.click(hunkChecks[1]!);
+    flush();
     const fileApplyButtons = screen.getAllByTestId("search-replace-file-apply");
     fireEvent.click(fileApplyButtons[1]!);
     await waitFor(() => expect(replaceApplyMock).toHaveBeenCalledTimes(1));
