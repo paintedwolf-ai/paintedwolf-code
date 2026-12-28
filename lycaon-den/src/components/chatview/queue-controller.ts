@@ -56,10 +56,10 @@ type QueueActionFn = (
   expectedRevision?: number,
 ) => Promise<QueueDraft | void>;
 
-function withOptionalRevision<Args extends unknown[]>(
-  fn: (...args: [...Args, number?]) => Promise<QueueDraft | void>,
-  args: Args,
+function callWithRevision<Args extends readonly unknown[]>(
+  fn: (...args: [...Args, expectedRevision?: number]) => Promise<QueueDraft | void>,
   rev: number | undefined,
+  ...args: Args
 ): Promise<QueueDraft | void> {
   return rev === undefined ? fn(...args) : fn(...args, rev);
 }
@@ -149,7 +149,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     }
     pendingReleases.set(cycle.sessionId, (pendingReleases.get(cycle.sessionId) ?? 0) + 1);
     runQueueAction(
-      (s, c, sid, rev) => withOptionalRevision(setQueueHold, [s, c, sid, false], rev),
+      (s, c, sid, rev) => callWithRevision(setQueueHold, rev, s, c, sid, false),
       {
         sessionId: cycle.sessionId,
         projectId: cycle.projectId,
@@ -197,7 +197,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     setArranging(true);
     if (!holdBeforeArrange) {
       runQueueAction(
-        (s, c, sId, rev) => withOptionalRevision(setQueueHold, [s, c, sId, true], rev),
+        (s, c, sId, rev) => callWithRevision(setQueueHold, rev, s, c, sId, true),
         {
           sessionId: cycle.sessionId,
           projectId: cycle.projectId,
@@ -259,38 +259,38 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       }
       if (paused) pendingReleases.delete(sid);
       runQueueAction(
-        (s, c, sId, rev) => withOptionalRevision(setQueueHold, [s, c, sId, paused], rev),
+        (s, c, sId, rev) => callWithRevision(setQueueHold, rev, s, c, sId, paused),
         { sessionId: sid },
       );
     },
     fireNow: (id) => {
       deps.onSend?.();
-      runQueueAction((s, c, sid, rev) => withOptionalRevision(fireQueueItemNow, [s, c, sid, id], rev));
+      runQueueAction((s, c, sid, rev) => callWithRevision(fireQueueItemNow, rev, s, c, sid, id));
     },
     remove: (id) => runArrangeMutation((s, c, sid, rev) =>
-      withOptionalRevision(removeQueueItems, [s, c, sid, [id]], rev),
+      callWithRevision(removeQueueItems, rev, s, c, sid, [id]),
     ),
     link: (ids) => runArrangeMutation((s, c, sid, rev) =>
-      withOptionalRevision(linkQueueItems, [s, c, sid, ids], rev),
+      callWithRevision(linkQueueItems, rev, s, c, sid, ids),
     ),
     unlink: (ids) => runArrangeMutation((s, c, sid, rev) =>
-      withOptionalRevision(unlinkQueueItems, [s, c, sid, ids], rev),
+      callWithRevision(unlinkQueueItems, rev, s, c, sid, ids),
     ),
     reorder: (ids) => runArrangeMutation((s, c, sid, rev) =>
-      withOptionalRevision(reorderQueue, [s, c, sid, ids], rev),
+      callWithRevision(reorderQueue, rev, s, c, sid, ids),
     ),
     update: (id, text) => runArrangeMutation((s, c, sid, rev) =>
-      withOptionalRevision(updateQueueItem, [s, c, sid, id, text], rev),
+      callWithRevision(updateQueueItem, rev, s, c, sid, id, text),
     ),
     send: () => {
       deps.onSend?.();
       arrangeDepth = 0;
       activeArrange = undefined;
       setArranging(false);
-      runQueueAction((s, c, sid, rev) => withOptionalRevision(sendQueue, [s, c, sid], rev));
+      runQueueAction((s, c, sid, rev) => callWithRevision(sendQueue, rev, s, c, sid));
     },
     cancelSend: () => runQueueAction((s, c, sid, rev) =>
-      withOptionalRevision(cancelQueueSend, [s, c, sid], rev),
+      callWithRevision(cancelQueueSend, rev, s, c, sid),
     ),
   };
 }
