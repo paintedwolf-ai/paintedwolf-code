@@ -454,4 +454,15 @@ func TestReadScopeSingleReaderNeverReentersPool(t *testing.T) {
 			t.Fatalf("statement %d after close = %q, want v2", i, after)
 		}
 	}
+
+	// A snapshot pin failure under an active ReadScope must propagate through
+	// QueryRowContext rather than falling through to an independent reader query.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	pinFailCtx, pinFailScope := WithReadScope(canceledCtx)
+	defer pinFailScope.Close()
+	var unused string
+	if err := store.QueryRowContext(pinFailCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`).Scan(&unused); err == nil {
+		t.Fatal("QueryRowContext succeeded after snapshot pin failure, want error")
+	}
 }
