@@ -1,6 +1,7 @@
 package searchadmin
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -107,12 +108,16 @@ func settleProject(t *testing.T, p *project.Project) {
 }
 
 // settleProjectRoot replaces host kernel watcher noise with a controlled
-// stream, ensures the watcher closes before temporary directory cleanup, and
-// awaits a settled source inventory.
+// stream, releases the catalog tree store and closes its watcher before
+// temporary directory cleanup, and awaits a settled source inventory.
 func settleProjectRoot(t *testing.T, projectID string, root sourcecatalog.Root) {
 	t.Helper()
 	repochangetest.ControlStream(t, root.Path, repochange.SettleQuiet)
-	t.Cleanup(func() { repochange.CloseRoot(root.Path) })
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release source tree root",
+			sourcecatalog.Process().Trees.ReleaseTreeRoot(context.Background(), root.Path))
+		repochange.CloseRoot(root.Path)
+	})
 	testutil.FailErr(t, "settle source inventory for "+root.ID,
 		catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), projectID, root))
 }
