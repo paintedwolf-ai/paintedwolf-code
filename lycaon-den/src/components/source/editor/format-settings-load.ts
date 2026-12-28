@@ -44,9 +44,27 @@ async function resolveFormatSettings(args: ResolveArgs): Promise<Resolution> {
   }
 }
 
+type BufferIdentitySnapshot = {
+  rootId: string;
+  path: string;
+  worktreeId: string | undefined;
+  branchId: string | undefined;
+};
+
+function snapshotBufferIdentity(
+  buffer: Pick<FileBuffer, "rootId" | "path"> & Partial<Pick<FileBuffer, "worktreeId" | "branchId">>,
+): BufferIdentitySnapshot {
+  return {
+    rootId: buffer.rootId,
+    path: buffer.path,
+    worktreeId: buffer.worktreeId,
+    branchId: buffer.branchId,
+  };
+}
+
 function matchesBufferIdentity(
   current: FileBuffer | undefined,
-  expected: Pick<FileBuffer, "rootId" | "path"> & Partial<Pick<FileBuffer, "worktreeId" | "branchId">>,
+  expected: BufferIdentitySnapshot,
 ): boolean {
   if (!current || current.kind !== "text" || current.jobId || current.checkoutUnavailable) {
     return false;
@@ -76,19 +94,20 @@ export async function loadFormatSettingsForBuffer(args: {
       setFilesBufferFormatSettings(args.projectId, args.key, undefined);
       return;
     }
+    const expected = snapshotBufferIdentity(args.buffer);
     const hadTrackedBuffer = Boolean(projectFilesState(args.projectId).byKey[args.key]);
     const worktreeId = bufferCheckoutWorktreeId(args.projectId, args.buffer, activeProjectWorktreeIds(args.projectId));
     const resolution = await resolveFormatSettings({
       client: args.client,
       projectId: args.projectId,
-      rootId: args.buffer.rootId,
-      path: args.buffer.path,
+      rootId: expected.rootId,
+      path: expected.path,
       sessionId: args.sessionId,
       worktreeId,
     });
     if (latestBufferRequest.get(bKey) !== requestId) return;
     const current = projectFilesState(args.projectId).byKey[args.key];
-    if (hadTrackedBuffer ? !matchesBufferIdentity(current, args.buffer) : current && !matchesBufferIdentity(current, args.buffer)) {
+    if (hadTrackedBuffer ? !matchesBufferIdentity(current, expected) : current && !matchesBufferIdentity(current, expected)) {
       return;
     }
     // A failed resolution keeps the buffer's current settings.
@@ -125,7 +144,7 @@ export async function refreshOpenFormatSettings(args: {
     .map(({ key, buffer }) => ({
       key,
       bKey: bufferRequestKey(args.projectId, key),
-      buffer,
+      expected: snapshotBufferIdentity(buffer),
     }));
 
   // Establish ownership for all eligible buffers before the first await so a
@@ -136,18 +155,18 @@ export async function refreshOpenFormatSettings(args: {
   }
 
   try {
-    for (const { key, bKey, buffer } of eligible) {
+    for (const { key, bKey, expected } of eligible) {
       if (latestRootRefresh.get(rKey) !== refreshId) return;
       if (latestBufferRequest.get(bKey) !== refreshId) continue;
       const beforeAwait = projectFilesState(args.projectId).byKey[key];
-      if (!matchesBufferIdentity(beforeAwait, buffer)) continue;
+      if (!matchesBufferIdentity(beforeAwait, expected)) continue;
 
-      const worktreeId = bufferCheckoutWorktreeId(args.projectId, buffer, activeProjectWorktreeIds(args.projectId));
+      const worktreeId = bufferCheckoutWorktreeId(args.projectId, beforeAwait!, activeProjectWorktreeIds(args.projectId));
       const resolution = await resolveFormatSettings({
         client: args.client,
         projectId: args.projectId,
-        rootId: buffer.rootId,
-        path: buffer.path,
+        rootId: expected.rootId,
+        path: expected.path,
         sessionId: args.sessionId,
         worktreeId,
       });
@@ -155,7 +174,7 @@ export async function refreshOpenFormatSettings(args: {
       if (latestBufferRequest.get(bKey) !== refreshId) continue;
       if (!resolution.ok) continue;
       const current = projectFilesState(args.projectId).byKey[key];
-      if (!matchesBufferIdentity(current, buffer)) continue;
+      if (!matchesBufferIdentity(current, expected)) continue;
       setFilesBufferFormatSettings(args.projectId, key, resolution.sources);
     }
   } finally {
