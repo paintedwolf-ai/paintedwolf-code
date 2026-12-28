@@ -2,40 +2,44 @@ package settingsadmin
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestHandleReviewSettingsLayeredSnapshotAndRevisionConflict(t *testing.T) {
-	registry := projecttest.NewRegistry(t)
+	deps := apitestdeps.Deps{}
+	apitestdeps.Fill(t, &deps)
 	rootDir := t.TempDir()
-	proj, err := registry.Create(t.Context(), project.CreateParams{
+	proj, err := deps.Projects.Create(t.Context(), project.CreateParams{
 		Roots: []project.AttachRootParams{{Path: rootDir, Label: "Work"}},
 	})
 	testutil.FailErr(t, "create project", err)
 
-	store, err := settings.NewReviewStoreAt(filepath.Join(t.TempDir(), "global-review.yaml"))
-	testutil.FailErr(t, "NewReviewStoreAt", err)
-	testutil.FailErr(t, "PutGlobal", store.PutGlobal(settings.ReviewConfig{
+	testutil.FailErr(t, "PutGlobal", deps.Settings.Review.PutGlobal(settings.ReviewConfig{
 		ReviewPaths: []settings.ContentReviewRule{{Tool: "edit", Path: "infra/**"}},
 	}))
-	testutil.FailErr(t, "PutProject", store.PutProject(rootDir, settings.ReviewConfig{
+	testutil.FailErr(t, "PutProject", deps.Settings.Review.PutProject(rootDir, settings.ReviewConfig{
 		ReviewPaths: []settings.ContentReviewRule{{Tool: "edit", Path: "src/a.ts"}},
 	}))
 
 	h := &Handler{
-		Deps:      Deps{Projects: registry, Service: &settings.Service{Review: store}},
-		responses: &httpio.Responder{},
+		Deps: Deps{
+			Events:   deps.Events,
+			Projects: deps.Projects,
+			Sessions: deps.Sessions,
+			Service:  deps.Settings,
+		},
+		responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)},
 	}
 
 	// 1. GET returns effective review_paths plus owned, inherited, and revision from one snapshot.
