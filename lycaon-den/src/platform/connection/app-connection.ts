@@ -93,13 +93,12 @@ export function bindAppConnection(next: ConnectionServices): { signal: AbortSign
   setBackendReachabilityObserver({
     reachable: () => {
       if (services !== binding) return;
-      if (binding.app.state.sidecarStatus !== "disconnected") return;
-      if (incompatibleHost()) return;
+      if (host.handshakeInFlight || incompatibleHost()) return;
       markSidecarConnected(binding.app);
     },
     unreachable: () => {
       if (services !== binding) return;
-      if (binding.app.state.sidecarStatus === "connecting") return;
+      if (host.handshakeInFlight) return;
       binding.app.actions.setSidecarStatus("disconnected");
     },
   });
