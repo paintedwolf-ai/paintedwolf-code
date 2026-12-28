@@ -85,10 +85,10 @@ export function PeerViewSwitcher(
 
   props.ref?.({
     open: () => {
-      const list = rows();
-      if (list.length === 0) return;
+      const first = rows()[0];
+      if (!first) return;
       lastKnownIndex = 0;
-      setSelectedId(list[0]!.clientId);
+      setSelectedId(first.clientId);
       setClosingIds(new Set<string>());
       setOpen(true);
       props.onOpenChange?.(true);
@@ -111,10 +111,10 @@ export function PeerViewSwitcher(
         return;
       }
       const idx = activeIndex();
-      if (idx >= 0) {
+      const resolved = idx >= 0 ? list[idx] : undefined;
+      if (resolved) {
         lastKnownIndex = idx;
-        const resolvedId = list[idx]!.clientId;
-        if (selectedId() !== resolvedId) setSelectedId(resolvedId);
+        if (selectedId() !== resolved.clientId) setSelectedId(resolved.clientId);
       }
     },
   );
