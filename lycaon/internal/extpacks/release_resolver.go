@@ -74,7 +74,10 @@ func newGraphResolver(ctx context.Context, projectDir string) *graphResolver {
 
 func resolveReleaseGraph(ctx context.Context, source, constraint, projectDir string) (map[string]packageCandidate, string, error) {
 	r := newGraphResolver(ctx, projectDir)
-	source = strings.TrimSpace(source)
+	source, err := normalizeInstallSource(source)
+	if err != nil {
+		return nil, "", err
+	}
 	constraint = strings.TrimSpace(constraint)
 	if constraint == "" {
 		constraint = "*"

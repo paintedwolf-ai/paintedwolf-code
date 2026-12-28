@@ -79,6 +79,11 @@ func ValidateLock(lock LockFile) error {
 		if pkg.Kind != PackKindGit && pkg.Kind != PackKindPath {
 			return fmt.Errorf("package %s kind %q is invalid", pkg.ID, pkg.Kind)
 		}
+		if pkg.Kind == PackKindPath {
+			if err := validateLocalSourcePath(pkg.Source); err != nil {
+				return fmt.Errorf("package %s source: %w", pkg.ID, err)
+			}
+		}
 		if pkg.Kind == PackKindGit && strings.TrimSpace(pkg.Revision) == "" {
 			return fmt.Errorf("package %s revision is required for git", pkg.ID)
 		}
@@ -128,7 +133,9 @@ func normalizeLock(lock *LockFile) {
 		pkg := &lock.Packages[i]
 		pkg.ID = strings.TrimSpace(pkg.ID)
 		pkg.Version = strings.TrimSpace(pkg.Version)
-		pkg.Source = strings.TrimSpace(pkg.Source)
+		if pkg.Kind != PackKindPath {
+			pkg.Source = strings.TrimSpace(pkg.Source)
+		}
 		pkg.Ref = strings.TrimSpace(pkg.Ref)
 		pkg.Revision = strings.TrimSpace(pkg.Revision)
 		pkg.Integrity = strings.TrimSpace(pkg.Integrity)

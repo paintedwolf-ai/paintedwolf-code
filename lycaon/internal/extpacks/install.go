@@ -62,6 +62,10 @@ func materializeGitSource(ctx context.Context, source, ref string) (staging stri
 	cleanup := func() { _ = os.RemoveAll(staging) }
 
 	switch {
+	case strings.HasPrefix(source, "file:") && !strings.HasPrefix(source, "file://"):
+		cleanup()
+		return "", fmt.Errorf("file source must be a local file:// URL")
+
 	case strings.HasPrefix(source, "file://"):
 		p, err := fileSourcePath(source)
 		if err != nil {
@@ -96,11 +100,63 @@ func materializeGitSource(ctx context.Context, source, ref string) (staging stri
 	}
 }
 
+func hasEdgeWhitespace(p string) bool {
+	if strings.TrimSpace(p) != p {
+		return true
+	}
+	base := filepath.Base(filepath.Clean(p))
+	return strings.TrimSpace(base) != base
+}
+
+func validateLocalSourcePath(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return fmt.Errorf("local source path is required")
+	}
+	if hasEdgeWhitespace(raw) {
+		return fmt.Errorf("local source path %q must not begin or end with whitespace", raw)
+	}
+	return nil
+}
+
+// normalizeInstallSource rejects malformed local sources before trimming remote sources.
+func normalizeInstallSource(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("source required")
+	}
+	switch {
+	case strings.HasPrefix(trimmed, "path:"):
+		if raw != trimmed {
+			return "", fmt.Errorf("path source %q must not begin or end with whitespace", raw)
+		}
+		if err := validateLocalSourcePath(strings.TrimPrefix(raw, "path:")); err != nil {
+			return "", fmt.Errorf("path source: %w", err)
+		}
+		return raw, nil
+	case strings.HasPrefix(trimmed, "file:"):
+		if !strings.HasPrefix(trimmed, "file://") {
+			return "", fmt.Errorf("file source must be a local file:// URL")
+		}
+		if raw != trimmed {
+			return "", fmt.Errorf("file source %q must not begin or end with whitespace", raw)
+		}
+		return raw, nil
+	default:
+		return trimmed, nil
+	}
+}
+
 // resolveLinkedLocalSource returns an absolute author folder for path: and non-git file:// sources.
 func resolveLinkedLocalSource(source, projectDir string) (abs string, linked bool, err error) {
+	if trimmed := strings.TrimSpace(source); (strings.HasPrefix(trimmed, "path:") || strings.HasPrefix(trimmed, "file:")) && source != trimmed {
+		return "", false, fmt.Errorf("local source %q must not begin or end with whitespace", source)
+	}
 	switch {
 	case strings.HasPrefix(source, "path:"):
-		rel := strings.TrimSpace(strings.TrimPrefix(source, "path:"))
+		rel := strings.TrimPrefix(source, "path:")
+		if err := validateLocalSourcePath(rel); err != nil {
+			return "", false, fmt.Errorf("path source: %w", err)
+		}
 		srcPath := rel
 		if !filepath.IsAbs(srcPath) {
 			base := projectDir
@@ -117,7 +173,13 @@ func resolveLinkedLocalSource(source, projectDir string) (abs string, linked boo
 		if err != nil {
 			return "", false, err
 		}
+		if err := validateLocalSourcePath(abs); err != nil {
+			return "", false, fmt.Errorf("path source: %w", err)
+		}
 		return abs, true, nil
+
+	case strings.HasPrefix(source, "file:") && !strings.HasPrefix(source, "file://"):
+		return "", false, fmt.Errorf("file source must be a local file:// URL")
 
 	case strings.HasPrefix(source, "file://"):
 		p, err := fileSourcePath(source)
@@ -353,7 +415,11 @@ func fileSourcePath(source string) (string, error) {
 	if (hostos.Host{}).Conventions().DriveLetters && len(path) >= 3 && path[0] == '/' && path[2] == ':' && isASCIILetter(path[1]) {
 		path = path[1:]
 	}
-	return filepath.FromSlash(path), nil
+	native := filepath.FromSlash(path)
+	if err := validateLocalSourcePath(native); err != nil {
+		return "", fmt.Errorf("file source: %w", err)
+	}
+	return native, nil
 }
 
 func isASCIILetter(value byte) bool {
