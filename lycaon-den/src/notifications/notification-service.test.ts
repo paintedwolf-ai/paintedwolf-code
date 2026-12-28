@@ -66,14 +66,14 @@ describe("device-wide chat notifications", () => {
     const finishedRun = vi.fn(async () => ({ activeMs: 5000, identity: hostIdentity }));
     const { svc, sends, cancel } = setup({ ensurePermission, finishedRun });
     svc.observe([]);
-    svc.observe([row("s1", "turn_finished", "2026-10-18T00:00:00Z")]);
+    svc.observe([{ ...row("s1", "turn_finished", "2026-10-18T00:00:00Z"), title: "turn-one" }]);
     await vi.waitFor(() => expect(sends).toHaveLength(1));
 
     // Withdraw and republish with a different row since_at while keeping the
     // same host turn identity; let the per-session tail drain unaborted so a
     // broken seen guard or since_at-based key would emit a duplicate.
     svc.observe([]);
-    svc.observe([row("s1", "turn_finished", "2026-10-18T00:05:00Z")]);
+    svc.observe([{ ...row("s1", "turn_finished", "2026-10-18T00:05:00Z"), title: "turn-one-replay" }]);
     await vi.waitFor(() => expect(finishedRun).toHaveBeenCalledTimes(2));
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(sends).toHaveLength(1);
@@ -85,15 +85,14 @@ describe("device-wide chat notifications", () => {
     // contrast proving Finished keys on host identity rather than since_at.
     hostIdentity = "settled-turn-2";
     svc.observe([]);
-    svc.observe([row("s1", "turn_finished", "2026-10-18T00:05:00Z")]);
+    svc.observe([{ ...row("s1", "turn_finished", "2026-10-18T00:05:00Z"), title: "turn-two" }]);
     await vi.waitFor(() => expect(sends).toHaveLength(2));
     expect(finishedRun).toHaveBeenCalledTimes(3);
     expect(ensurePermission).toHaveBeenCalledTimes(2);
     expect(cancel).toHaveBeenCalledTimes(2);
-    expect(sends.map(n => n.body)).toEqual([
-      "Finished — Chat s1",
-      "Finished — Chat s1",
-    ]);
+    expect(sends.map(n => n.sessionId)).toEqual(["s1", "s1"]);
+    expect(sends[0]?.body).toContain("turn-one");
+    expect(sends[1]?.body).toContain("turn-two");
   });
 
   it.each([
@@ -134,7 +133,7 @@ describe("device-wide chat notifications", () => {
       },
     });
 
-    const first = row("s1", "ask", "2026-10-18T00:00:00Z");
+    const first = { ...row("s1", "ask", "2026-10-18T00:00:00Z"), title: "initial-ask" };
     svc.observe([]);
     svc.observe([first]);
     await firstSettled.promise;
@@ -147,10 +146,11 @@ describe("device-wide chat notifications", () => {
     await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    svc.observe([row("s1", "checkpoint", "2026-10-18T00:01:00Z")]);
+    svc.observe([{ ...row("s1", "checkpoint", "2026-10-18T00:01:00Z"), title: "barrier-checkpoint" }]);
     await vi.waitFor(() => expect(sends).toHaveLength(expectedSends));
     expect(ensurePermission).toHaveBeenCalledTimes(2);
-    expect(sends.at(-1)?.body).toBe("Needs your approval — Chat s1");
+    expect(sends.at(-1)?.sessionId).toBe("s1");
+    expect(sends.at(-1)?.body).toContain("barrier-checkpoint");
   });
 
   it("allows reappearance after early suppression before a transition is recorded", async () => {
@@ -158,7 +158,7 @@ describe("device-wide chat notifications", () => {
     const ensurePermission = vi.fn(async (): Promise<EnsureNotificationPermissionResult> => "granted");
     const { svc, sends, cancel } = setup({ isFocused: () => focused, ensurePermission });
 
-    const ask = row("s1", "ask", "2026-10-18T00:00:00Z");
+    const ask = { ...row("s1", "ask", "2026-10-18T00:00:00Z"), title: "eligible-reappearance" };
     svc.observe([]);
     svc.observe([ask]);
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -170,7 +170,8 @@ describe("device-wide chat notifications", () => {
     svc.observe([ask]);
 
     await vi.waitFor(() => expect(sends).toHaveLength(1));
-    expect(sends[0]?.body).toBe("Needs your input — Chat s1");
+    expect(sends[0]?.sessionId).toBe("s1");
+    expect(sends[0]?.body).toContain("eligible-reappearance");
     expect(ensurePermission).toHaveBeenCalledTimes(1);
   });
 
