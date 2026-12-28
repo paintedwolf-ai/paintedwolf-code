@@ -177,31 +177,27 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 					events = append(events, ev)
 				},
 			}
-			action := hitl.ProposedAction{
-				Scope:        hitl.ActionScope{SessionID: "sess-direct-ip"},
-				Invocation:   hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "curl 1.1.1.1"}},
-				Presentation: hitl.ActionPresentation{Command: "curl 1.1.1.1"},
-			}
-			lease := hitl.DirectIPLease{
-				ActionDigest:         "act-digest",
-				RequestDigest:        "req-digest",
-				ConfinementDigest:    "conf-digest",
-				DeclaredDestinations: []string{"1.1.1.1:443"},
-			}
 			tctx := tools.ToolContext{
 				Identity: tools.InvocationIdentity{
 					SessionID:  "sess-direct-ip",
 					ToolCallID: "tc-direct-ip",
 				},
 			}
+			review := caps.buildDirectIPApprovalReview(
+				t.Context(),
+				"command",
+				map[string]any{"command": "curl 1.1.1.1"},
+				tctx,
+				[]string{"1.1.1.1:443"},
+			)
 
-			err := caps.awaitDirectIPCapability(t.Context(), action, lease, tctx, nil)
+			err := caps.awaitDirectIPCapability(t.Context(), review.Action, review.Lease, tctx, nil)
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) {
 				t.Fatalf("err = %v, want *toolrejection.ToolReject", err)
 			}
 			if reject.Code != policycode.SandboxDirectIpDenied {
-				t.Fatalf("reject.Code = %q, want %q", reject.Code, policycode.SandboxDirectIpDenied)
+				t.Fatalf("reject.Code = %q (data=%v), want %q", reject.Code, reject.Data, policycode.SandboxDirectIpDenied)
 			}
 			if len(events) != 1 {
 				t.Fatalf("len(events) = %d, want 1 (%+v)", len(events), events)
