@@ -510,7 +510,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 	case cpID := <-evPub.pending:
 		resolved, resolveErr := cpMgr.Authority.ResolveApprovalOption(ownerCtx, sessionID, cpID, "approve_current_action")
 		testutil.FailErr(t, "ResolveApprovalOption approve_current_action", resolveErr)
-		if resolved == nil || resolved.Status != hitl.DecisionStatusApproved {
+		if resolved == nil || resolved.Status != api.CheckpointStatusApproved {
 			t.Fatalf("unexpected resolved checkpoint: %+v", resolved)
 		}
 		out.ApprovalResolutions++

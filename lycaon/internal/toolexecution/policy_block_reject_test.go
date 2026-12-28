@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/pkg/api"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -430,7 +431,7 @@ func (m *recordingCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.Che
 	m.requests++
 	return &hitl.CheckpointResponse{
 		CheckpointID: "chk-policy-test",
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }
@@ -438,7 +439,7 @@ func (m *recordingCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.Che
 func (m *recordingCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: checkpointID,
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }

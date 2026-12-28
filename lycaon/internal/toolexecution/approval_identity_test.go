@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/pkg/api"
 	"slices"
 	"testing"
 
@@ -82,12 +83,12 @@ func (c *chatScopeSpyCheckpoints) ApprovalReviewSuppressed(context.Context, stri
 
 func (c *chatScopeSpyCheckpoints) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	c.requestCalls++
-	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
 }
 
 func (c *chatScopeSpyCheckpoints) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
 	c.pollCalls++
-	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
 }
 
 // For each blank or whitespace chat session, an approval is refused at the
@@ -130,7 +131,7 @@ func TestApprovalWithoutAChatSessionIsRefusedBeforeMinting(t *testing.T) {
 				Scope:      hitl.ActionScope{SessionID: "chat-1"},
 			}
 			response, err := e.Approvals.raiseAndWaitToolApproval(t.Context(), toolApprovalRaise{Action: validAction})
-			if err != nil || response == nil || response.Status != hitl.DecisionStatusApproved {
+			if err != nil || response == nil || response.Status != api.CheckpointStatusApproved {
 				t.Fatalf("valid chat: response=%+v err=%v, want approved", response, err)
 			}
 			if validSpy.requestCalls != 1 {

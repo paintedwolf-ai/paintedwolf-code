@@ -77,7 +77,7 @@ func TestManagerRequestApproveResolve(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "mgr.RequestCheckpoint failed", err)
-	if resp.Status != hitl.DecisionStatusPending {
+	if resp.Status != api.CheckpointStatusPending {
 		t.Fatalf("status = %q", resp.Status)
 	}
 
@@ -92,7 +92,7 @@ func TestManagerRequestApproveResolve(t *testing.T) {
 	approveCurrentOption(t, ctx, mgr, sessionID, resp.CheckpointID)
 	final, err := mgr.PollCheckpoint(ctx, resp.CheckpointID)
 	testutil.FailErr(t, "mgr.PollCheckpoint failed", err)
-	if final.Status != hitl.DecisionStatusApproved {
+	if final.Status != api.CheckpointStatusApproved {
 		t.Fatalf("final status = %q", final.Status)
 	}
 	var operationStatus string
@@ -156,14 +156,14 @@ func TestCancelPendingForSessionResolvesCheckpointWithoutAuthority(t *testing.T)
 	}
 	pendingBeforeStop, err := mgr.PollCheckpoint(ctx, resp.CheckpointID)
 	testutil.FailErr(t, "poll still-pending checkpoint", err)
-	if pendingBeforeStop.Status != hitl.DecisionStatusPending {
+	if pendingBeforeStop.Status != api.CheckpointStatusPending {
 		t.Fatalf("status after rejected approval = %q, want pending", pendingBeforeStop.Status)
 	}
 
 	testutil.FailErr(t, "cancel pending checkpoints", mgr.CancelPendingForSession(ctx, sessionID, "user stopped"))
 	final, err := mgr.PollCheckpoint(ctx, resp.CheckpointID)
 	testutil.FailErr(t, "poll canceled checkpoint", err)
-	if final.Status != hitl.DecisionStatusCanceled {
+	if final.Status != api.CheckpointStatusCanceled {
 		t.Fatalf("status = %q, want canceled", final.Status)
 	}
 	if final.Result == nil || final.Result.Approved {
@@ -173,7 +173,7 @@ func TestCancelPendingForSessionResolvesCheckpointWithoutAuthority(t *testing.T)
 	testutil.FailErr(t, "read canceled checkpoint", sqlDB.QueryRowContext(ctx,
 		`SELECT status, resolved_by FROM checkpoints WHERE id = ?`, resp.CheckpointID,
 	).Scan(&status, &resolvedBy))
-	if status != string(hitl.DecisionStatusCanceled) || resolvedBy != authzledger.ResolvedByUserStop {
+	if status != string(api.CheckpointStatusCanceled) || resolvedBy != authzledger.ResolvedByUserStop {
 		t.Fatalf("persisted status/resolved_by = %q/%q", status, resolvedBy)
 	}
 	events := sessionEvents(t, sqlDB, sessionID)

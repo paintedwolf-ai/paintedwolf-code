@@ -79,7 +79,7 @@ func (c *capabilityReviewCheckpoints) RequestCheckpoint(_ context.Context, req h
 			c.afterApproval()
 		}
 	}
-	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: api.CheckpointStatusPending}, nil
 }
 
 func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta) {
@@ -702,7 +702,7 @@ func (c *controllablePendingCheckpoints) RequestCheckpoint(_ context.Context, re
 	defer c.mu.Unlock()
 	c.requests = append(c.requests, req)
 	id := fmt.Sprintf("cp-%d", len(c.requests))
-	resp := &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusPending}
+	resp := &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusPending}
 	c.states[id] = resp
 	return resp, nil
 }
@@ -719,7 +719,7 @@ func (c *controllablePendingCheckpoints) PollCheckpoint(_ context.Context, check
 		cp := *resp
 		return &cp, nil
 	}
-	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: hitl.DecisionStatusRejected}, nil
+	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: api.CheckpointStatusRejected}, nil
 }
 
 func (c *controllablePendingCheckpoints) pollCount(checkpointID string) int {
@@ -791,7 +791,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			t.Fatalf("equivalent Authorize minted duplicate card: checkpoints = %d, want 1", cp.count())
 		}
 		cp.resolve("cp-1", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
 		res := <-done
@@ -834,7 +834,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			t.Fatalf("equivalent Authorize minted duplicate card: checkpoints = %d, want 1", cp.count())
 		}
 		cp.resolve("cp-1", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman,
+			Status: api.CheckpointStatusRejected, ResolvedBy: authzledger.ResolvedByHuman,
 		})
 		res := <-done
 		if res.Authorized || !res.Denied || res.DenialCause != isolation.PathDenialUserDeclined {
@@ -878,7 +878,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 			t.Fatalf("directory-creation vs write-only checkpoints = %d, want 2 distinct cards", cp.count())
 		}
 		cp.resolve("cp-2", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
 		if res := <-done; !res.Authorized {
@@ -920,7 +920,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 			t.Fatalf("ReviewPathRefusals minted duplicate over pending Authorize: checkpoints = %d, want 1", cp.count())
 		}
 		cp.resolve("cp-1", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
 		if res := <-done; !res.Authorized {
@@ -945,7 +945,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 				}}},
 			},
 		})
-		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: "expired"})
+		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected, ResolvedBy: "expired"})
 		done := make(chan command.SandboxWriteRootResult, 1)
 		go func() {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
@@ -963,7 +963,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 			t.Fatalf("expired review was not replaced: checkpoints = %d, want 2", cp.count())
 		}
 		cp.resolve("cp-2", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
 		if res := <-done; !res.Authorized {
@@ -1026,7 +1026,7 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 			t.Fatalf("overlapping publication minted %d cards, want 1", cp.count())
 		}
 		cp.resolve("cp-1", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
 		if res := <-authDone; !res.Authorized {
@@ -1071,7 +1071,7 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 			t.Fatalf("transient PollCheckpoint error discarded live card: checkpoints = %d, want 1", cp.count())
 		}
 		cp.resolve("cp-1", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
 		if res := <-done; !res.Authorized {
@@ -1160,8 +1160,8 @@ func TestPendingPathRefusalReviewSingleUseIsolation(t *testing.T) {
 		if cp.count() != 2 {
 			t.Fatalf("distinct single-use call-2 did not get its own card: checkpoints = %d, want 2", cp.count())
 		}
-		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}})
-		cp.resolve("cp-2", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman})
+		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true}})
+		cp.resolve("cp-2", &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected, ResolvedBy: authzledger.ResolvedByHuman})
 		if res1 := <-done1; !res1.Authorized {
 			t.Fatalf("call-1 = %+v, want Authorized=true", res1)
 		}

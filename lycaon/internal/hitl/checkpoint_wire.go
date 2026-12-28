@@ -291,11 +291,11 @@ func derefDecisionResult(r *DecisionResult) DecisionResult {
 	return *r
 }
 
-func decisionStatusFromResult(result DecisionResult) DecisionStatus {
+func decisionStatusFromResult(result DecisionResult) api.CheckpointStatus {
 	if !result.Approved {
-		return DecisionStatusRejected
+		return api.CheckpointStatusRejected
 	}
-	return DecisionStatusApproved
+	return api.CheckpointStatusApproved
 }
 
 func storedToCheckpointResponse(row *StoredCheckpoint) *CheckpointResponse {

@@ -24,7 +24,7 @@ func (m *Checkpoints) resolveContentApply(ctx context.Context, sessionID, checkp
 	if row.Kind != api.CheckpointKindContentApply {
 		return nil, ErrCheckpointKindMismatch
 	}
-	if row.Status != DecisionStatusPending {
+	if row.Status != api.CheckpointStatusPending {
 		if contentApplyReplayMatches(row, requested) {
 			return storedToCheckpointResponse(row), nil
 		}
@@ -38,13 +38,13 @@ func (m *Checkpoints) resolveContentApply(ctx context.Context, sessionID, checkp
 		Decision: requested.Decision, ApprovedHunks: append([]string(nil), requested.ApprovedHunks...),
 		Guidance: requested.Guidance,
 	}
-	status := DecisionStatusApproved
+	status := api.CheckpointStatusApproved
 	switch requested.Decision {
 	case api.ContentApplyReject:
 		if len(requested.ApprovedHunks) != 0 {
 			return nil, ErrContentApplySelectionInvalid
 		}
-		status = DecisionStatusRejected
+		status = api.CheckpointStatusRejected
 	case api.ContentApplyApprove, api.ContentApplyApprovePartial:
 		raw, _ := row.Payload["content_apply_plan"].(map[string]any)
 		plan, planErr := contentApplyPlanFromMap(raw)

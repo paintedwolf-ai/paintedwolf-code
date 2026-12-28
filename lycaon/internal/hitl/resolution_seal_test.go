@@ -92,7 +92,7 @@ func TestInstallFailureLeavesCheckpointPending(t *testing.T) {
 	}
 	final, err := mgr.PollCheckpoint(ctx, resp.CheckpointID)
 	testutil.FailErr(t, "PollCheckpoint", err)
-	if final.Status != DecisionStatusPending {
+	if final.Status != api.CheckpointStatusPending {
 		t.Fatalf("checkpoint status = %q want pending", final.Status)
 	}
 	if len(rec.gateTx) != 0 {

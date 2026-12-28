@@ -101,7 +101,7 @@ func TestDetectionResolvedSurvivesRestart(t *testing.T) {
 	testutil.WaitFor(t, "the restored checkpoint expires", func() bool {
 		final, err := restarted.PollCheckpoint(ctx, resp.CheckpointID)
 		testutil.FailErr(t, "PollCheckpoint", err)
-		return final.Status == hitl.DecisionStatusExpired
+		return final.Status == api.CheckpointStatusExpired
 	})
 	rows := sessionEvents(t, sqlDB, sessionID)
 	decisions := eventsByAction(rows, authzcontext.EventActionApprovalDecision)
@@ -164,7 +164,7 @@ func TestRejectFailsClosedWhenLedgerAppendFails(t *testing.T) {
 	}
 	final, err := mgr.PollCheckpoint(ctx, resp.CheckpointID)
 	testutil.FailErr(t, "PollCheckpoint", err)
-	if final.Status != hitl.DecisionStatusPending {
+	if final.Status != api.CheckpointStatusPending {
 		t.Fatalf("denial must not resolve unledgered; status = %q", final.Status)
 	}
 }
