@@ -169,15 +169,18 @@ func TestFireTransitionPublishesPhaseAdvancedWhenEntryStepsFail(t *testing.T) {
 			run, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "parent-flow", WorkflowVersion: "1.0.0"})
 			testutil.FailErr(t, "StartHuman", err)
 
-			var published int
+			var ensured, nudged int
 			mgr.Children.EnsurePhaseWork = func(_ context.Context, r *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
-				if req.NudgeCoordinator && r != nil && r.CurrentPhase == "delegate" {
-					published++
+				if r != nil && r.CurrentPhase == "delegate" {
+					ensured++
+					if req.NudgeCoordinator {
+						nudged++
+					}
 				}
-				return workflow.WakeOutcomeWoken, nil
+				return workflow.WakeOutcomeHeld, nil
 			}
 			if tc.failHook {
-				// Prevent child start from pausing parent so OnPhaseAutoAdvanced runs on the running parent.
+				// Prevent child start from pausing parent so phase work runs on the running parent.
 				failStarts.remaining.Store(1)
 				mgr.Phases.PhaseEnterHook = func(context.Context, *workflowphases.RunContext, workflowdef.PhaseDef) error {
 					return errors.New("transient entry hook failure")
@@ -191,8 +194,8 @@ func TestFireTransitionPublishesPhaseAdvancedWhenEntryStepsFail(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected FireTransition to return entry error")
 			}
-			if published != 1 {
-				t.Fatalf("OnPhaseAutoAdvanced count = %d, want 1", published)
+			if ensured != 1 || nudged != 0 {
+				t.Fatalf("EnsurePhaseWork on failed phase_enter child = (ensured=%d, nudged=%d), want (1, 0)", ensured, nudged)
 			}
 		})
 	}
@@ -204,10 +207,16 @@ func TestFailedInvokeChildPublishesAndRecoversOnRetryAndRestart(t *testing.T) {
 	run, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "parent-flow", WorkflowVersion: "1.0.0"})
 	testutil.FailErr(t, "StartHuman", err)
 
-	var published int
+	var ensured, parentNudged, childNudged int
 	mgr.Children.EnsurePhaseWork = func(_ context.Context, r *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
-		if req.NudgeCoordinator && r != nil && r.CurrentPhase == "delegate" {
-			published++
+		if r != nil && r.CurrentPhase == "delegate" {
+			ensured++
+			if req.NudgeCoordinator {
+				parentNudged++
+			}
+		}
+		if r != nil && r.WorkflowID == "sub-work" && req.NudgeCoordinator {
+			childNudged++
 		}
 		return workflow.WakeOutcomeWoken, nil
 	}
@@ -221,8 +230,8 @@ func TestFailedInvokeChildPublishesAndRecoversOnRetryAndRestart(t *testing.T) {
 	if _, err := mgr.Phases.TryAutoAdvance(ctx, run.ID); err == nil {
 		t.Fatal("expected first TryAutoAdvance to return InvokeChild error")
 	}
-	if published != 1 {
-		t.Fatalf("OnPhaseAutoAdvanced count = %d, want 1", published)
+	if ensured != 1 || parentNudged != 0 {
+		t.Fatalf("EnsurePhaseWork on failed phase_enter child = (ensured=%d, parentNudged=%d), want (1, 0)", ensured, parentNudged)
 	}
 	afterFail, err := mgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "Get run after failed invoke", err)
@@ -235,6 +244,9 @@ func TestFailedInvokeChildPublishesAndRecoversOnRetryAndRestart(t *testing.T) {
 	testutil.FailErr(t, "retry TryAutoAdvance", err)
 	if retried.Status != api.WorkflowRunStatusPausedOnChild {
 		t.Fatalf("retried parent status = %q, want paused_on_child", retried.Status)
+	}
+	if parentNudged != 0 || childNudged != 1 {
+		t.Fatalf("after child retry handoff nudges = (parent=%d, child=%d), want (0, 1)", parentNudged, childNudged)
 	}
 	child, err := mgr.Store.Runs.LatestChildByParentRunID(ctx, run.ID)
 	testutil.FailErr(t, "LatestChildByParentRunID", err)
