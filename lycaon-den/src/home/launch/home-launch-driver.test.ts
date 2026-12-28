@@ -126,7 +126,7 @@ function launch(text: string, chips: LaunchChip[] = [], mode: SessionMode = "age
 describe("home launch driver", () => {
   it.each(["agent", "ask"] as const)("reserves and sends the exact %s idea once before handoff", async (mode) => {
     const id = launch("Build a tic tac game with AI I can beat", [], mode);
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]));
     expect(host.puts).toBe(1);
     expect(client?.reserveHomeStart).toHaveBeenCalledExactlyOnceWith(id, { choices: { mode } });
@@ -147,7 +147,7 @@ describe("home launch driver", () => {
     host.sessionStatus = "idle";
     applyHostState(id, host.view(id));
     expect(homeLaunches.record(id)?.hostState).toMatchObject({ revision: 3, session_status: "idle" });
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]));
     expect(host.prompts).toHaveLength(1);
   });
@@ -155,7 +155,7 @@ describe("home launch driver", () => {
   it("recovers a lost prompt reply through the receipt instead of a second turn", async () => {
     host.loseNextPromptReply = true;
     const id = launch("Lost reply");
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(handoffs).toHaveLength(1));
     expect(host.prompts).toHaveLength(1);
   });
@@ -174,7 +174,7 @@ describe("home launch driver", () => {
       hostState: { ...host.view(id), first_prompt: { operation_id: id, admitted: false }, revision: 2 },
       firstPrompt: { text: "Resume me", attachmentLabels: [], attachments: [], references: [] },
     }));
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(handoffs).toHaveLength(1));
     expect(host.prompts).toHaveLength(1);
     expect(vi.mocked(client!.sendPrompt)).not.toHaveBeenCalled();
@@ -183,7 +183,7 @@ describe("home launch driver", () => {
   it("waits offline with the idea kept, then continues on reconnect", async () => {
     client = null;
     const id = launch("Offline idea");
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("engine_offline"));
     expect(homeLaunches.record(id)?.text).toBe("Offline idea");
     client = host.client();
@@ -194,12 +194,12 @@ describe("home launch driver", () => {
   it("a Stop before the PUT reserves nothing and sends nothing", async () => {
     client = null;
     const id = launch("Never mind");
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("engine_offline"));
     updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
     haltLaunch(id);
     client = host.client();
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("stopped"));
     expect(host.puts).toBe(0);
     expect(host.prompts).toEqual([]);
@@ -211,7 +211,7 @@ describe("home launch driver", () => {
       reserveHomeStart: vi.fn(),
     }) as LycaonClient;
     const id = launch("Old engine");
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("host_outdated"));
     expect(vi.mocked(client.reserveHomeStart)).not.toHaveBeenCalled();
   });
@@ -219,7 +219,7 @@ describe("home launch driver", () => {
   it("never replays into another host without an explicit send", async () => {
     const id = launch("Wrong engine");
     updateLaunch(id, (r) => ({ ...r, expectedHost: { storeId: "store-0", personId: "person-1" } }));
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("destination_changed"));
     expect(host.puts).toBe(0);
     updateLaunch(id, (r) => ({ ...r, destinationAccepted: true }));
@@ -230,7 +230,7 @@ describe("home launch driver", () => {
   it("holds the send for a missing file and sends after it is chosen again", async () => {
     const chip: LaunchChip = { kind: "bytes", itemId: crypto.randomUUID(), name: "notes.txt", mime: "text/plain", byteLength: 4, snapshot: "ready" };
     const id = launch("With notes", [chip]);
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("attachments"));
     expect(host.prompts).toEqual([]);
     expect(homeLaunches.record(id)?.chips[0]).toMatchObject({ snapshot: "missing" });
@@ -250,7 +250,7 @@ describe("home launch driver", () => {
     host.operation = id;
     host.revision = 2;
     updateLaunch(id, (r) => ({ ...r, sendAttempted: true, proposedText: "Second wording", hostState: host.view(id) }));
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(handoffs).toHaveLength(1));
     expect(host.prompts).toHaveLength(1);
     expect(host.prompts[0]?.text).toBe("Second wording");
@@ -283,7 +283,7 @@ describe("home launch driver", () => {
     } as LycaonClient;
     client = gatedClient;
 
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(polls).toBe(2));
     expect(homeLaunches.runtime(id)?.step).toBe("preparing");
     expect(host.prompts).toHaveLength(0);
@@ -306,7 +306,7 @@ describe("home launch driver", () => {
     host.sessionStatus = "error";
     applyHostState(id, host.view(id));
 
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("chat_failed"));
     expect(host.prompts).toHaveLength(0);
     expect(handoffs).toHaveLength(0);
@@ -337,7 +337,7 @@ describe("home launch driver", () => {
       bytes: 128,
     });
     const docLaunch = launch("Read spec", [docChip]);
-    driveLaunch(docLaunch);
+    void driveLaunch(docLaunch);
     await vi.waitFor(() => expect(handoffs).toHaveLength(1));
     expect(host.prompts).toHaveLength(1);
     expect(host.prompts[0]?.attachments).toHaveLength(1);
@@ -361,7 +361,7 @@ describe("home launch driver", () => {
       bytes: 64,
     });
     const textLaunch = launch("Read notes", [textChip]);
-    driveLaunch(textLaunch);
+    void driveLaunch(textLaunch);
     await vi.waitFor(() => expect(handoffs).toHaveLength(2));
     expect(host.prompts).toHaveLength(1);
     expect(host.prompts[0]?.attachments).toBeUndefined();
@@ -379,7 +379,7 @@ describe("home launch driver", () => {
       ...r, sendAttempted: true, proposedText: "Follow-up",
       hostState: { ...host.view(id), first_prompt: { operation_id: id, admitted: false }, revision: 2 },
     }));
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION, followUp: "Follow-up" }]));
   });
 });
@@ -431,7 +431,7 @@ describe("home launch persistence", () => {
     const committed = vi.fn();
     const id = submitHomeLaunch({ text: "Same", mode: "agent", chips: [], compositionId: "c", compositionRevision: 2 }, committed);
     updateLaunch(id, (record) => ({ ...record, text: "Optimistic edit" }));
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(committed).toHaveBeenCalledExactlyOnceWith("winner"));
     await flushHomeLaunchWrites();
     expect(host.puts).toBe(0);
@@ -495,7 +495,7 @@ describe("home launch persistence", () => {
       return baseGet(launchId);
     });
 
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]));
     expect(polls).toBeGreaterThanOrEqual(2);
     expect(host.prompts).toHaveLength(1);
@@ -510,7 +510,7 @@ describe("home launch persistence", () => {
     host.sessionStatus = "error";
     applyHostState(id, host.view(id));
 
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "chat_failed" }));
     expect(host.prompts).toHaveLength(0);
   });
@@ -545,7 +545,7 @@ describe("home launch persistence", () => {
     });
 
     const id = launch("Stop before admission");
-    driveLaunch(id);
+    void driveLaunch(id);
 
     await cap3HeldPromise;
     expect(homeLaunches.record(id)?.firstPrompt?.text).toBe("Stop before admission");
@@ -555,7 +555,7 @@ describe("home launch persistence", () => {
     // Mirror controller stop(): record stop intent, abort old driver, start replacement stop driver.
     updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
     haltLaunch(id);
-    driveLaunch(id);
+    void driveLaunch(id);
     await stopStartedPromise;
 
     // Release old aborted driver capabilities while stop acknowledgement is still delayed.
@@ -612,14 +612,14 @@ describe("home launch persistence", () => {
     });
 
     const id = launch("Abort during retry backoff");
-    driveLaunch(id);
+    void driveLaunch(id);
 
     await sleepStartedPromise;
     expect(sendCalls).toBe(1);
 
     updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
     haltLaunch(id);
-    driveLaunch(id);
+    void driveLaunch(id);
     await stopStartedPromise;
 
     releaseSleep();
@@ -650,7 +650,7 @@ describe("home launch persistence", () => {
     });
 
     const id = launch("Already admitted before stop");
-    driveLaunch(id);
+    void driveLaunch(id);
 
     await pollHeldPromise;
     expect(host.prompts).toHaveLength(1);
@@ -658,7 +658,7 @@ describe("home launch persistence", () => {
 
     updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
     haltLaunch(id);
-    driveLaunch(id);
+    void driveLaunch(id);
     releasePoll();
 
     await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]));
@@ -683,7 +683,7 @@ describe("home launch persistence", () => {
     });
 
     const id = launch("Clean launch without stop");
-    driveLaunch(id);
+    void driveLaunch(id);
 
     await cap3HeldPromise;
     expect(homeLaunches.record(id)?.firstPrompt?.text).toBe("Clean launch without stop");
@@ -716,7 +716,7 @@ describe("home launch persistence", () => {
       return baseStop(launchId);
     });
 
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() =>
       expect(homeLaunches.runtime(id)?.blocker).toEqual({
         code: "host_failed",
@@ -728,7 +728,7 @@ describe("home launch persistence", () => {
     // Abort the blocked driver and replace it with a stop driver.
     updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
     haltLaunch(id);
-    driveLaunch(id);
+    void driveLaunch(id);
     await stopStartedPromise;
     for (let i = 0; i < 20; i++) await Promise.resolve();
 
@@ -749,7 +749,7 @@ describe("home launch persistence", () => {
       failure: { code: "session_create_failed", resumable: true },
     });
 
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() =>
       expect(homeLaunches.runtime(id)?.blocker).toEqual({
         code: "host_failed",
@@ -778,7 +778,7 @@ describe("home launch persistence", () => {
     });
 
     const id = launch("Abort during follow poll");
-    driveLaunch(id);
+    void driveLaunch(id);
     await pollStartedPromise;
 
     // Halt while follow() getHomeStart is in flight; resolving it must not advance to sendPrompt.
@@ -801,7 +801,7 @@ describe("home launch persistence", () => {
     });
 
     const id = launch("Abort before capabilities rejection");
-    driveLaunch(id);
+    void driveLaunch(id);
     await capStartedPromise;
 
     haltLaunch(id);
@@ -836,12 +836,12 @@ describe("home launch persistence", () => {
       snapshot: "ready",
     };
     const id = launch("Abort mid attachment upload", [chip]);
-    driveLaunch(id);
+    void driveLaunch(id);
     await uploadStartedPromise;
 
     updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
     haltLaunch(id);
-    driveLaunch(id);
+    void driveLaunch(id);
 
     releaseUpload();
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "stopped" }));
@@ -874,12 +874,12 @@ describe("home launch persistence", () => {
       proposedText: "Replacement prompt",
     }));
 
-    driveLaunch(id);
+    void driveLaunch(id);
     await reissueStartedPromise;
 
     updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
     haltLaunch(id);
-    driveLaunch(id);
+    void driveLaunch(id);
 
     releaseReissue();
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "stopped" }));
@@ -896,7 +896,7 @@ describe("home launch persistence", () => {
     });
 
     const id = launch("Exhaust retries then halt");
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() =>
       expect(homeLaunches.runtime(id)?.blocker).toMatchObject({ code: "transport_failed" }),
     );
@@ -927,7 +927,7 @@ describe("home launch persistence", () => {
     });
 
     const id = launch("Keep bound to original store");
-    driveLaunch(id);
+    void driveLaunch(id);
 
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "destination_changed" }));
     expect(sendAttempts).toBe(1);
@@ -965,7 +965,7 @@ describe("home launch persistence", () => {
       kind: "bytes", itemId, name: "draft.txt", mime: "text/plain", byteLength: 5, snapshot: "ready",
     };
     const id = launch("Upload then swap", [chip]);
-    driveLaunch(id);
+    void driveLaunch(id);
     await uploadStartedPromise;
 
     client = otherClient;
@@ -998,7 +998,7 @@ describe("home launch persistence", () => {
 
     const id = launch("Swap during capabilities");
     updateLaunch(id, (r) => ({ ...r, expectedHost: { storeId: "store-1", personId: "person-1" } }));
-    driveLaunch(id);
+    void driveLaunch(id);
     await capStartedPromise;
 
     client = replacement;
@@ -1023,7 +1023,7 @@ describe("home launch persistence", () => {
       intent: "stop",
     }));
     client = otherClient;
-    driveLaunch(id);
+    void driveLaunch(id);
 
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "destination_changed" }));
     expect(otherClient.stopHomeStart).not.toHaveBeenCalled();
@@ -1043,7 +1043,7 @@ describe("home launch persistence", () => {
     });
 
     const id = launch("Same-host reconnect after lost reply");
-    driveLaunch(id);
+    void driveLaunch(id);
 
     await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]));
     expect(host.prompts).toHaveLength(1);
@@ -1081,7 +1081,7 @@ describe("home launch persistence", () => {
     };
 
     const id = launch("Original draft", [oldChip], "agent");
-    driveLaunch(id);
+    void driveLaunch(id);
     await firstUploadStartedPromise;
 
     // Simulate internal host progress update AND user edit (text, mode, and same-count chip replacement).
@@ -1126,7 +1126,7 @@ describe("home launch persistence", () => {
     };
 
     const id = launch("Draft with oversized file", [badChip]);
-    driveLaunch(id);
+    void driveLaunch(id);
     await firstUploadStartedPromise;
 
     updateLaunch(id, (r) => ({ ...r, text: "Draft without file", chips: [], firstPrompt: undefined }));
@@ -1151,7 +1151,7 @@ describe("home launch persistence", () => {
     };
 
     const id = launch("Refused attachment", [chip]);
-    driveLaunch(id);
+    void driveLaunch(id);
 
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("send_refused"));
     expect(uploadCalls).toBe(1);
@@ -1202,7 +1202,7 @@ describe("home launch persistence", () => {
       proposedText: "Edited text",
     }));
 
-    driveLaunch(id);
+    void driveLaunch(id);
     await reissueStartedPromise;
 
     client = otherClient;
@@ -1239,14 +1239,14 @@ describe("home launch persistence", () => {
     });
 
     const id = launch("Old prompt before discard");
-    driveLaunch(id);
+    void driveLaunch(id);
     await sleepStartedPromise;
     expect(sendCalls).toBe(1);
 
     // Halt on the same client (as in discard/startAgain) while retry sleep is active.
     updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
     haltLaunch(id);
-    driveLaunch(id);
+    void driveLaunch(id);
 
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "stopped" }));
     for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -1266,14 +1266,14 @@ describe("home launch persistence", () => {
     });
 
     const id = launch("Prompt exhausted retries");
-    driveLaunch(id);
+    void driveLaunch(id);
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("transport_failed"));
     expect(sendCalls).toBe(4);
 
     // Halt while blocked in transport_failed and install a successor stop driver on the same client.
     updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
     haltLaunch(id);
-    driveLaunch(id);
+    void driveLaunch(id);
 
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "stopped" }));
     for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -1301,7 +1301,7 @@ describe("home launch persistence", () => {
       });
 
       const id = launch("Retry via default sleep");
-      driveLaunch(id);
+      void driveLaunch(id);
       await vi.advanceTimersByTimeAsync(300);
       expect(sendCalls).toBe(1);
       await vi.advanceTimersByTimeAsync(1_000);
@@ -1315,7 +1315,7 @@ describe("home launch persistence", () => {
         throw new TypeError("transient drop");
       });
       const id2 = launch("Halted during default sleep");
-      driveLaunch(id2);
+      void driveLaunch(id2);
       await vi.advanceTimersByTimeAsync(300);
       expect(secondSendCalls).toBe(1);
       haltLaunch(id2);
@@ -1352,7 +1352,7 @@ describe("home launch persistence", () => {
     };
 
     const id = launch("Prompt with upload swap", [chip]);
-    driveLaunch(id);
+    void driveLaunch(id);
     await uploadStartedPromise;
 
     client = otherClient;
@@ -1383,13 +1383,42 @@ describe("home launch persistence", () => {
       kind: "bytes", itemId, name: "payload.txt", mime: "text/plain", byteLength: 7, snapshot: "ready",
     };
 
-    const id = launch("Prompt halted mid-upload", [chip]);
-    driveLaunch(id);
+    const haltedId = launch("Prompt halted mid-upload", [chip]);
+    const haltedSettled = driveLaunch(haltedId);
     await uploadStartedPromise;
-    haltLaunch(id);
+    haltLaunch(haltedId);
     releaseUpload();
-    for (let i = 0; i < 10; i++) await Promise.resolve();
+    await haltedSettled;
     expect(host.prompts).toHaveLength(0);
     expect(handoffs).toHaveLength(0);
+  });
+
+  it("delivers and hands off the unhalted same-client mid-upload control on driver settlement", async () => {
+    let uploadStarted!: () => void;
+    let releaseUpload!: () => void;
+    const uploadStartedPromise = new Promise<void>((resolve) => { uploadStarted = resolve; });
+    const uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
+
+    const baseUpload = client!.uploadAttachment;
+    client!.uploadAttachment = vi.fn(async (...args: Parameters<LycaonClient["uploadAttachment"]>) => {
+      uploadStarted();
+      await uploadGate;
+      return baseUpload(...args);
+    });
+
+    const itemId = "item-control-mid-upload";
+    await stageLaunchBytes(itemId, new Blob(["payload"], { type: "text/plain" }));
+    const chip: LaunchChip = {
+      kind: "bytes", itemId, name: "payload.txt", mime: "text/plain", byteLength: 7, snapshot: "ready",
+    };
+
+    const controlId = launch("Prompt completed mid-upload control", [chip]);
+    const controlSettled = driveLaunch(controlId);
+    await uploadStartedPromise;
+    releaseUpload();
+    await controlSettled;
+    expect(host.prompts).toHaveLength(1);
+    expect(host.prompts[0]?.text).toBe("Prompt completed mid-upload control");
+    expect(handoffs).toEqual([{ launchId: controlId, sessionId: SESSION }]);
   });
 });

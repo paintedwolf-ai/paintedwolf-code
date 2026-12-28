@@ -47,7 +47,11 @@ const POLL_CAP_MS = 5_000;
 const SLOW_AFTER_MS = 4_000;
 
 type WakeReason = "action" | "connection";
-type Driver = { controller: AbortController; wake: (reason: WakeReason) => void };
+type Driver = {
+  controller: AbortController;
+  wake: (reason: WakeReason) => void;
+  done: Promise<void>;
+};
 const drivers = new Map<string, Driver>();
 let deps: LaunchDriverDeps | undefined;
 let unsubscribeConnection: (() => void) | undefined;
@@ -68,14 +72,17 @@ export function configureLaunchDriver(next: LaunchDriverDeps): void {
   });
 }
 
-/** Starts the launch's driver unless one is already running. */
-export function driveLaunch(launchId: string): void {
-  if (!deps || drivers.has(launchId)) return;
+/** Starts the launch's driver unless one is already running, returning its completion promise. */
+export function driveLaunch(launchId: string): Promise<void> {
+  const existing = drivers.get(launchId);
+  if (existing) return existing.done;
+  if (!deps) return Promise.resolve();
   const controller = new AbortController();
   let wakeWaiter: ((reason: WakeReason) => void) | undefined;
   const driver: Driver = {
     controller,
     wake: (reason) => { wakeWaiter?.(reason); },
+    done: Promise.resolve(),
   };
   drivers.set(launchId, driver);
   const isCurrent = () => !controller.signal.aborted && drivers.get(launchId) === driver;
@@ -92,7 +99,7 @@ export function driveLaunch(launchId: string): void {
     };
     controller.signal.addEventListener("abort", finish, { once: true });
   });
-  void runLaunch(launchId, deps, controller.signal, isCurrent, waitForWake)
+  const done = runLaunch(launchId, deps, controller.signal, isCurrent, waitForWake)
     .catch((error: unknown) => {
       if (!isCurrent() || error instanceof DriverCancelled) return;
       const message = error instanceof Error ? error.message : String(error);
@@ -102,13 +109,15 @@ export function driveLaunch(launchId: string): void {
     .finally(() => {
       if (drivers.get(launchId) === driver) drivers.delete(launchId);
     });
+  driver.done = done;
+  return done;
 }
 
 /** Re-runs a launch after the person acted on its blocker. */
 export function wakeLaunch(launchId: string): void {
   const driver = drivers.get(launchId);
   if (driver) driver.wake("action");
-  else driveLaunch(launchId);
+  else void driveLaunch(launchId);
 }
 
 /** Cancels the launch's transport; its saved intent decides what follows. */

@@ -178,7 +178,7 @@ export function createHomeLaunchController(options: Options) {
           });
           continue;
         }
-        driveLaunch(record.launchId);
+        void driveLaunch(record.launchId);
       }
     }, () => undefined);
     return loaded;
@@ -212,7 +212,7 @@ export function createHomeLaunchController(options: Options) {
           ).then(() => driveLaunch(winner));
           return;
         }
-        driveLaunch(winner);
+        void driveLaunch(winner);
       },
     );
     options.showProjects();
@@ -230,7 +230,7 @@ export function createHomeLaunchController(options: Options) {
   const stop = (launchId: string) => {
     updateLaunch(launchId, (record) => ({ ...record, intent: "stop" }));
     haltLaunch(launchId);
-    driveLaunch(launchId);
+    void driveLaunch(launchId);
   };
 
   /** Removes the idea. A chat the host already created keeps its project. */
@@ -285,7 +285,7 @@ export function createHomeLaunchController(options: Options) {
         compositionId: crypto.randomUUID(),
         compositionRevision: 1,
       },
-      (winner) => driveLaunch(winner),
+      (winner) => { void driveLaunch(winner); },
     );
     options.shell.openLaunch(next);
   };
