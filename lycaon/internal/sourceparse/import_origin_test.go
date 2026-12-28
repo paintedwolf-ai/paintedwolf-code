@@ -594,3 +594,88 @@ func TestWebFolderSpecifiersResolveOnlyIndexFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestGoPackageMembershipExcludesTestFilesFromProductionAndImports(t *testing.T) {
+	t.Run("external_import_ignores_test_only_exported_symbols", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, testPkg string
+		}{
+			{name: "in_package_test", testPkg: "pkg"},
+			{name: "external_test_pkg", testPkg: "pkg_test"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				w := workspace{
+					"pkg/prod.go":     "package pkg\nfunc Real() int { return 1 }\n",
+					"pkg/foo_test.go": "package " + tc.testPkg + "\nfunc TestOnlyExport() int { return 2 }\n",
+					"use/main.go":     "package use\nimport \"pkg\"\nfunc g() int { return pkg.TestOnlyExport() }\n",
+				}
+				c := managed(t, w)
+				if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='use/main.go'"); got != "0\n" {
+					t.Errorf("calls to test-only export = %q, want 0", got)
+				}
+				if got := anyStatus(t, c, "SELECT COALESCE(target_path, ''), resolution FROM imports WHERE path='use/main.go'"); got != "pkg/prod.go|resolved\n" {
+					t.Errorf("imports = %q, want pkg/prod.go|resolved", got)
+				}
+			})
+		}
+	})
+
+	t.Run("production_file_cannot_call_same_package_test_helper", func(t *testing.T) {
+		w := workspace{
+			"pkg/prod.go":      "package pkg\nfunc Run() int { return testHelper() }\n",
+			"pkg/prod_test.go": "package pkg\nfunc testHelper() int { return 1 }\n",
+		}
+		c := managed(t, w)
+		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='pkg/prod.go'"); got != "0\n" {
+			t.Errorf("production calls to test helper = %q, want 0", got)
+		}
+	})
+
+	t.Run("in_package_test_calls_production_and_test_helpers", func(t *testing.T) {
+		w := workspace{
+			"pkg/prod.go":        "package pkg\nfunc internalHelper() int { return 1 }\n",
+			"pkg/helper_test.go": "package pkg\nfunc testHelper() int { return 2 }\n",
+			"pkg/prod_test.go":   "package pkg\nfunc runTest() int { return internalHelper() + testHelper() }\n",
+		}
+		c := managed(t, w)
+		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='pkg/prod_test.go'"); got != "2\n" {
+			t.Errorf("in-package test calls = %q, want 2", got)
+		}
+	})
+
+	t.Run("external_test_imports_production_not_sibling_tests", func(t *testing.T) {
+		w := workspace{
+			"pkg/prod.go":       "package pkg\nfunc Exported() int { return 1 }\n",
+			"pkg/other_test.go": "package pkg\nfunc TestOnlyExport() int { return 2 }\n",
+			"pkg/ext_test.go":   "package pkg_test\nimport \"pkg\"\nfunc a() int { return pkg.Exported() }\nfunc b() int { return pkg.TestOnlyExport() }\n",
+		}
+		c := managed(t, w)
+		if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='pkg/ext_test.go'"); got != "pkg.a|pkg.Exported\n" {
+			t.Errorf("external test calls = %q, want pkg.a|pkg.Exported", got)
+		}
+	})
+
+	t.Run("multi_file_production_calls_and_malformed_safeguard", func(t *testing.T) {
+		w := workspace{
+			"pkg/a.go": "package pkg\nfunc A() int { return B() }\n",
+			"pkg/b.go": "package pkg\nfunc B() int { return 1 }\n",
+		}
+		c := managed(t, w)
+		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='pkg/a.go'"); got != "1\n" {
+			t.Errorf("multi-file production calls = %q, want 1", got)
+		}
+
+		wBroken := workspace{
+			"pkg/prod.go":   "package pkg\nfunc F() int { return 1 }\nfunc g() int { return F() }\n",
+			"pkg/broken.go": "package pkg\nfunc F( {\n",
+			"use/main.go":   "package use\nimport \"pkg\"\nfunc run() int { return pkg.F() }\n",
+		}
+		cBroken := managed(t, wBroken)
+		if got := anyStatus(t, cBroken, "SELECT count(*) FROM calls WHERE path='pkg/prod.go'"); got != "0\n" {
+			t.Errorf("local calls with malformed production sibling = %q, want 0", got)
+		}
+		if got := anyStatus(t, cBroken, "SELECT count(*) FROM calls WHERE path='use/main.go'"); got != "0\n" {
+			t.Errorf("imported calls with malformed production file = %q, want 0", got)
+		}
+	})
+}
