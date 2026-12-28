@@ -396,8 +396,8 @@ func TestBatchFacts_AssignmentIdentityAggregation(t *testing.T) {
 func TestSourceVerifyBlockerKeyStaysInternalAcrossSerializationAndStaleCheck(t *testing.T) {
 	const syntheticCmd = "go test ./pkg/canary --token=secret-canary"
 	const syntheticCwd = "sub/canary-dir"
-	baseReq := ReportEligibilityRequest{
-		Inputs: EligibilityInputs{
+	baseReq := workeroutcomes.ReportEligibilityRequest{
+		Inputs: workeroutcomes.EligibilityInputs{
 			CoordinatorSessionID: "coord-1",
 			RunID:                "run-1",
 			IntentID:             "intent-1",
@@ -409,7 +409,7 @@ func TestSourceVerifyBlockerKeyStaysInternalAcrossSerializationAndStaleCheck(t *
 		SourceVerifyBlocked:    true,
 		SourceVerifyBlockerKey: syntheticCmd + "|" + syntheticCwd + "@rev-1/root-1:chk-a1=failed",
 	}
-	dispA := EvaluateReportEligibility(baseReq).Disposition()
+	dispA := workeroutcomes.EvaluateReportEligibility(baseReq).Disposition()
 	if dispA.Status != promptresult.EligibilityStatusBlockedReport {
 		t.Fatalf("status = %s, want %s", dispA.Status, promptresult.EligibilityStatusBlockedReport)
 	}
@@ -424,14 +424,14 @@ func TestSourceVerifyBlockerKeyStaysInternalAcrossSerializationAndStaleCheck(t *
 		}
 	}
 
-	dispUnchanged := EvaluateReportEligibility(baseReq).Disposition()
+	dispUnchanged := workeroutcomes.EvaluateReportEligibility(baseReq).Disposition()
 	if dispA.StaleAgainst(dispUnchanged) {
 		t.Fatal("unchanged source blocker must not be stale")
 	}
 
 	replacedReq := baseReq
 	replacedReq.SourceVerifyBlockerKey = "go test ./pkg/other|.|@rev-1/root-1:chk-b1=failed"
-	dispReplaced := EvaluateReportEligibility(replacedReq).Disposition()
+	dispReplaced := workeroutcomes.EvaluateReportEligibility(replacedReq).Disposition()
 	if !dispA.StaleAgainst(dispReplaced) {
 		t.Fatal("replaced source blocker must be stale")
 	}
@@ -439,7 +439,7 @@ func TestSourceVerifyBlockerKeyStaysInternalAcrossSerializationAndStaleCheck(t *
 	removedReq := baseReq
 	removedReq.SourceVerifyBlocked = false
 	removedReq.SourceVerifyBlockerKey = ""
-	dispRemoved := EvaluateReportEligibility(removedReq).Disposition()
+	dispRemoved := workeroutcomes.EvaluateReportEligibility(removedReq).Disposition()
 	if !dispA.StaleAgainst(dispRemoved) {
 		t.Fatal("removed source blocker must be stale")
 	}
