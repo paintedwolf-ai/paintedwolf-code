@@ -145,16 +145,14 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
       expect(replaceProjectSource).not.toHaveBeenCalled();
       expect(makeProjectSourceEditable).not.toHaveBeenCalled();
 
-      // Programmatic & keyboard command dispatch refuses all mutations & worker attachments.
-      invokeCommand("files.save");
-      invokeCommand("files.revertFileChanges");
-      invokeCommand("files.rejectHunk");
-      invokeCommand("editor.inlineEdit");
-      invokeCommand("editor.renameSymbol");
-      invokeCommand("files.markSecret");
-      invokeCommand("files.addSelectionToChat");
-      invokeCommand("editor.convertIndentationToSpaces");
-      invokeCommand("editor.convertIndentationToTabs");
+      // Programmatic & keyboard command dispatch refuses registered mutations & worker attachments.
+      expect(invokeCommand("files.save")).toBe("ran");
+      expect(invokeCommand("files.revertFileChanges")).toBe("ran");
+      expect(invokeCommand("files.rejectHunk")).toBe("ran");
+      expect(invokeCommand("files.markSecret")).toBe("ran");
+      expect(invokeCommand("files.addSelectionToChat")).toBe("ran");
+      expect(invokeCommand("files.saveAndClose")).toBe("ran");
+      expect(invokeCommand("files.toggleLineEndings")).toBe("ran");
 
       expect(performSave).not.toHaveBeenCalled();
       expect(runFileRevert).not.toHaveBeenCalled();
@@ -163,6 +161,35 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
       expect(openMarkSecretDialog).not.toHaveBeenCalled();
       expect(handoffSelectionToChat).not.toHaveBeenCalled();
       expect(replaceProjectSource).not.toHaveBeenCalled();
+
+      // Positive control: switching to an active project buffer executes the same commands.
+      const projectKey = openFilesBuffer("p1", {
+        rootId: "r1",
+        rootLabel: "app",
+        path: "src/project-live.ts",
+        intent: "permanent",
+      });
+      applyFilesBufferLoad("p1", projectKey, {
+        file_id: "pf-1",
+        version_id: "pv-1",
+        workspace_id: "ws-proj",
+        workspace_kind: "project",
+        path: "src/project-live.ts",
+        content: "export const live = 1;\n",
+        writable: true,
+        size_bytes: 23,
+        sha256: "sha-project-live",
+        over_limit: false,
+        binary: false,
+      });
+      expect(invokeCommand("files.save")).toBe("ran");
+      expect(invokeCommand("files.revertFileChanges")).toBe("ran");
+      expect(invokeCommand("files.markSecret")).toBe("ran");
+      expect(invokeCommand("files.addSelectionToChat")).toBe("ran");
+      expect(performSave).toHaveBeenCalledExactlyOnceWith(projectKey);
+      expect(runFileRevert).toHaveBeenCalledExactlyOnceWith("r1", "src/project-live.ts");
+      expect(openMarkSecretDialog).toHaveBeenCalledOnce();
+      expect(handoffSelectionToChat).toHaveBeenCalledOnce();
     } finally {
       dispose();
     }
@@ -311,6 +338,13 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
     expect(screen.queryByTestId("files-tree-rename-input")).toBeNull();
     expect(onCommitRename).not.toHaveBeenCalled();
     expect(onRevertFile).not.toHaveBeenCalled();
+
+    // Positive control: F2 on the project file row opens inline rename input.
+    projectFileBtn.focus();
+    fireEvent.keyDown(projectFileBtn, { key: "F2" });
+    const renameInput = screen.getByTestId("files-tree-rename-input");
+    expect(renameInput).toBeTruthy();
+    fireEvent.keyDown(renameInput, { key: "Escape" });
 
     // Drag out of Workers section does not start a drag or move.
     const workerRow = workerFileBtn.closest<HTMLElement>("[data-files-ctx='tree-row']");

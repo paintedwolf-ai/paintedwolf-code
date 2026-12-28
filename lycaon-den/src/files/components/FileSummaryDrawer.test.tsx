@@ -160,6 +160,39 @@ describe("FileSummaryDrawer", () => {
     expect(client.requestFileBriefing).not.toHaveBeenCalled();
   });
 
+  it("does not issue a fallback requestFileBriefing POST after disabling File summaries during an in-flight GET", async () => {
+    let rejectGet!: (error: unknown) => void;
+    const getFileBriefing = vi.fn(
+      () => new Promise<never>((_resolve, reject) => { rejectGet = reject; }),
+    );
+    const requestFileBriefing = vi.fn();
+    const client = stubClient({
+      getFileBriefing,
+      requestFileBriefing,
+      updateFileSummariesSettings: vi.fn().mockResolvedValue({ enabled: false }),
+    });
+
+    render(() => (
+      <FileSummaryDrawer
+        projectId="p1"
+        client={client}
+        selection={currentSelection}
+        onOpenLocation={() => {}}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("file-summary-toggle"));
+    await waitFor(() => expect(getFileBriefing).toHaveBeenCalledTimes(1));
+
+    // Disable File summaries while getFileBriefing is still in flight.
+    await saveFileSummariesEnabled(client, false);
+    rejectGet(new LycaonApiError(404, "not found", "file_briefing_not_found"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(requestFileBriefing).not.toHaveBeenCalled();
+  });
+
   it("opens without a request when no file is eligible", async () => {
     const client = stubClient({
       getFileBriefing: vi.fn(),
