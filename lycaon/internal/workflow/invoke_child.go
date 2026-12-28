@@ -740,12 +740,15 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 			return true, advanced, entryID, nil
 		}
 		if advEntryID > 0 && advEntryID != prevEntryID {
-			if refreshed, refreshedVars, readErr := m.readParentForChildStart(hostCtx, run.ID); readErr == nil && refreshed != nil {
+			refreshed, refreshedVars, readErr := m.readParentForChildStart(hostCtx, run.ID)
+			if readErr != nil {
+				return false, nil, 0, readErr
+			}
+			if refreshed != nil {
 				run = refreshed
 				vars = refreshedVars
 			}
-		}
-		if advanced != nil {
+		} else if advanced != nil {
 			run = advanced
 		}
 	}
@@ -818,12 +821,14 @@ func (m *Children) settleParentForChildLocked(
 	switch parent.Status {
 	case api.WorkflowRunStatusPausedOnChild:
 		vars = SetChildRunStatusVar(vars, status)
+		prevObligationEntryID := runstate.PhaseWakeFromVars(vars, parent).EffectiveObligationEntryID()
 		vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
-			EntryID:       parent.Revision + 1,
-			Kind:          runstate.PhaseWakeResume,
-			Phase:         parent.CurrentPhase,
-			PreviousPhase: parent.CurrentPhase,
-			WakeOwed:      true,
+			EntryID:           parent.Revision + 1,
+			ObligationEntryID: prevObligationEntryID,
+			Kind:              runstate.PhaseWakeResume,
+			Phase:             parent.CurrentPhase,
+			PreviousPhase:     parent.CurrentPhase,
+			WakeOwed:          true,
 		})
 		parent.Status = api.WorkflowRunStatusRunning
 		parent.UpdatedAt = time.Now().UTC()
