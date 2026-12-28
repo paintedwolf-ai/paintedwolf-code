@@ -634,9 +634,14 @@ class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
         self.assertEqual(findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH), tip)
         assert_caller_identity()
 
-        # 3. Failure path: rejected local bare remote push still leaves caller config untouched.
+        # 3. Failure path: rejected local bare remote push proves hook ran, leaves caller config
+        # untouched, and succeeds on retry once the rejecting hook is removed.
+        hook_marker = self.root / "pre-receive-ran.txt"
         hook = self.remote / "hooks" / "pre-receive"
-        hook.write_text("#!/usr/bin/env sh\nexit 1\n", encoding="utf-8")
+        hook.write_text(
+            f"#!/usr/bin/env sh\nprintf 'hook-ran\\n' > '{hook_marker}'\nexit 1\n",
+            encoding="utf-8",
+        )
         hook.chmod(0o755)
         rel_fail = findings.finding_rel_path("./tagged", "FuzzTagged", "id-fail")
         art_fail = self.root / "art-id-fail"
@@ -646,8 +651,19 @@ class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
         )
         with self.assertRaises(findings.FindingsError):
             findings.file_findings(self.repo, art_fail, main_ref="origin/main", plan=PLAN, stream=io.StringIO())
+        self.assertTrue(hook_marker.is_file(), "pre-receive hook must have executed")
+        self.assertEqual(hook_marker.read_text(encoding="utf-8"), "hook-ran\n")
         assert_caller_identity()
         self.assertEqual(findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH), tip)
+
+        hook.unlink()
+        self.assertEqual(
+            findings.file_findings(self.repo, art_fail, main_ref="origin/main", plan=PLAN, stream=io.StringIO()),
+            0,
+        )
+        assert_caller_identity()
+        retried_tip = findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH)
+        self.assertNotEqual(retried_tip, tip)
 
     def test_fixture_strips_inherited_git_template_dir(self):
         with tempfile.TemporaryDirectory() as td:
@@ -832,6 +848,7 @@ class FindingsGateAndClearTests(GitFixtureMixin, unittest.TestCase):
         (alt_seed / findings.sidecar_rel_path(rel)).write_text(json.dumps(entry) + "\n", encoding="utf-8")
         _git(alt_seed, "add", "--", rel, findings.sidecar_rel_path(rel))
         _git(alt_seed, "commit", "-m", "alt open finding")
+        alt_tip = _git(alt_seed, "rev-parse", "HEAD").strip()
         _git(alt_seed, "push", "origin", "HEAD:refs/heads/alt-findings")
         _git(self.repo, "remote", "add", "alt", str(alt_remote))
 
@@ -869,10 +886,26 @@ class FindingsGateAndClearTests(GitFixtureMixin, unittest.TestCase):
                     self.assertEqual(json.loads(explicit_receipt.read_text(encoding="utf-8"))["open_count"], 0)
                     self.assertEqual(sentinel_receipt.read_text(encoding="utf-8"), "caller-untouched\n")
 
+                    alt_receipt = self.root / "alt-explicit-receipt.json"
                     self.assertEqual(
-                        findings.main(["check", "--repo", str(self.repo), "--remote", "alt", "--branch", "alt-findings"]),
+                        findings.main([
+                            "check",
+                            "--repo", str(self.repo),
+                            "--remote", "alt",
+                            "--branch", "alt-findings",
+                            "--receipt", str(alt_receipt),
+                        ]),
                         1,
                     )
+                    self.assertTrue(alt_receipt.is_file())
+                    alt_doc = json.loads(alt_receipt.read_text(encoding="utf-8"))
+                    self.assertEqual(alt_doc["branch"], "alt-findings")
+                    self.assertEqual(alt_doc["commit"], alt_tip)
+                    self.assertEqual(alt_doc["open_count"], 1)
+                    self.assertEqual(alt_doc["unresolved_count"], 1)
+                    self.assertEqual(alt_doc["unresolved"], [rel])
+                    self.assertEqual(sentinel_receipt.read_text(encoding="utf-8"), "caller-untouched\n")
+                    self.assertEqual(caller_summary.read_text(encoding="utf-8"), "caller-summary\n")
             finally:
                 iso.stop()
             # Parent environment is restored after isolation teardown.
