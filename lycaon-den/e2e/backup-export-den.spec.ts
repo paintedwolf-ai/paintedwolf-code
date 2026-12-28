@@ -37,6 +37,54 @@ function readPendingRestore(dir: string): PendingRestore {
   return marker;
 }
 
+function listZipEntries(bytes: Buffer): string[] {
+  // Locate the End of Central Directory record (signature 0x06054b50).
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, bytes.length - 65_557);
+  for (let offset = bytes.length - 22; offset >= minOffset; offset--) {
+    if (bytes.readUInt32LE(offset) === 0x06054b50) {
+      eocdOffset = offset;
+      break;
+    }
+  }
+  expect(eocdOffset, "backup archive missing ZIP EOCD record").toBeGreaterThanOrEqual(0);
+  const entryCount = bytes.readUInt16LE(eocdOffset + 10);
+  let cursor = bytes.readUInt32LE(eocdOffset + 16);
+  const entries: string[] = [];
+  for (let i = 0; i < entryCount; i++) {
+    expect(bytes.readUInt32LE(cursor), `invalid ZIP central directory header at index ${i}`).toBe(0x02014b50);
+    const nameLen = bytes.readUInt16LE(cursor + 28);
+    const extraLen = bytes.readUInt16LE(cursor + 30);
+    const commentLen = bytes.readUInt16LE(cursor + 32);
+    entries.push(bytes.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8"));
+    cursor += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+type ExportedTranscriptJson = {
+  messages?: Array<{ role?: string; content?: string }>;
+};
+
+function expectStructuredTranscriptMessages(
+  parsed: ExportedTranscriptJson,
+  expectedUserMarker: string,
+  absentMarker: string,
+) {
+  expect(Array.isArray(parsed.messages)).toBe(true);
+  const messages = parsed.messages ?? [];
+  expect(
+    messages.some(
+      (msg) => msg.role === "user" && typeof msg.content === "string" && msg.content.includes(expectedUserMarker),
+    ),
+  ).toBe(true);
+  expect(
+    messages.some(
+      (msg) => typeof msg.content === "string" && msg.content.includes(absentMarker),
+    ),
+  ).toBe(false);
+}
+
 async function openDataPanel(page: Page) {
   await page
     .getByTestId("shell-nav-dock")
@@ -79,8 +127,8 @@ webE2e.describe("backup export den", () => {
       expect(backupPath).toBeTruthy();
       const bytes = fs.readFileSync(backupPath!);
       expect(bytes.subarray(0, 2).toString("utf8")).toBe("PK");
-      expect(bytes.includes(Buffer.from("manifest.json"))).toBeTruthy();
-      expect(bytes.includes(Buffer.from("store.db"))).toBeTruthy();
+      const archiveEntries = listZipEntries(bytes);
+      expect(archiveEntries).toEqual(expect.arrayContaining(["manifest.json", "store.db"]));
 
       const { apiUrl, token } = apiConfig();
       const authHeaders = { Authorization: `Bearer ${token}` };
@@ -198,11 +246,12 @@ webE2e.describe("backup export den", () => {
       const match = /filename="([^"]+)"/.exec(disposition);
       expect(match?.[1]).toMatch(new RegExp(`\\.${format === "md" ? "md" : "json"}$`));
       const body = await res.text();
-      expect(body).toContain(firstMarker);
-      expect(body).not.toContain(secondMarker);
-      if (format === "json") {
-        const pageJson = JSON.parse(body) as { messages?: unknown[] };
-        expect(Array.isArray(pageJson.messages)).toBeTruthy();
+      if (format === "md") {
+        expect(body).toContain(firstMarker);
+        expect(body).not.toContain(secondMarker);
+      } else {
+        const pageJson = JSON.parse(body) as ExportedTranscriptJson;
+        expectStructuredTranscriptMessages(pageJson, firstMarker, secondMarker);
       }
     }
 
@@ -226,10 +275,7 @@ webE2e.describe("backup export den", () => {
     expect(jsonDownload.suggestedFilename()).toMatch(/\.json$/);
     const jsonPath = await jsonDownload.path();
     expect(jsonPath).toBeTruthy();
-    const jsonRaw = fs.readFileSync(jsonPath!, "utf8");
-    expect(jsonRaw).toContain(firstMarker);
-    expect(jsonRaw).not.toContain(secondMarker);
-    const jsonParsed = JSON.parse(jsonRaw) as { messages?: unknown[] };
-    expect(Array.isArray(jsonParsed.messages)).toBeTruthy();
+    const jsonParsed = JSON.parse(fs.readFileSync(jsonPath!, "utf8")) as ExportedTranscriptJson;
+    expectStructuredTranscriptMessages(jsonParsed, firstMarker, secondMarker);
   });
 });

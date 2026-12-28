@@ -199,8 +199,10 @@ webE2e.describe("macOS accessibility", () => {
         data: { session_id: sessionId, command: "ls -la" },
       },
     );
-    const injectBody = await inject.json();
+    const injectBody = (await inject.json()) as { ok?: boolean; checkpoint_id?: string };
     expect(inject.ok(), JSON.stringify(injectBody)).toBeTruthy();
+    const checkpointId = injectBody.checkpoint_id;
+    expect(checkpointId).toBeTruthy();
 
     const card = page.getByTestId("tool-approval-card");
     await expect(card).toBeVisible({ timeout: 30_000 });
@@ -208,27 +210,22 @@ webE2e.describe("macOS accessibility", () => {
     const approve = page.getByTestId("approval-approve-primary");
     await expect(approve).toBeVisible();
 
+    const expectedPath = `/v1/sessions/${sessionId}/checkpoints/${checkpointId}`;
     const resolveWait = page.waitForResponse(
       (resp) =>
-        resp.url().includes("/checkpoints/") &&
+        new URL(resp.url()).pathname === expectedPath &&
         resp.request().method() === "POST",
       { timeout: 30_000 },
     );
     // press() exercises the keyboard path.
     await approve.press("Enter");
     const resolved = await resolveWait;
-    expect(resolved.ok()).toBeTruthy();
+    expect(resolved.ok(), await resolved.text()).toBeTruthy();
+    expect(new URL(resolved.url()).pathname).toBe(expectedPath);
     const resolvePayload = resolved.request().postDataJSON() as {
       action?: string;
-      decision?: string;
-      option_id?: string;
     };
-    expect(resolvePayload.action ?? resolvePayload.decision).toBe("approve");
-    const injectedId = (injectBody as { checkpoint_id?: string; id?: string }).checkpoint_id
-      ?? (injectBody as { id?: string }).id;
-    if (injectedId) {
-      expect(resolved.url()).toContain(injectedId);
-    }
+    expect(resolvePayload.action).toBe("approve");
 
     await expect(card).toHaveCount(0, { timeout: 30_000 });
 

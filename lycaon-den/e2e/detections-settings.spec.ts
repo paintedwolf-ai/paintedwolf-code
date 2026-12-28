@@ -65,6 +65,8 @@ webE2e("den:harness — detections catalog, scope, toggle, and import lifecycle"
 
   const initialAwsEnabled = listed.packs.find((p) => p.id === "aws-cli")?.enabled ?? true;
   const customPackId = `harness-scratch-${crypto.randomUUID().slice(0, 8)}`;
+  let customPackImported = false;
+  let customPackDeleted = false;
 
   try {
   // Persist toggle via API before opening UI.
@@ -215,6 +217,7 @@ detection:
     },
   );
   expect(commit.ok(), await commit.text()).toBeTruthy();
+  customPackImported = true;
 
   await openDetectionsTab(page);
   await expect
@@ -230,12 +233,20 @@ detection:
     { headers: auth },
   );
   expect(del.status()).toBe(204);
+  customPackDeleted = true;
   } finally {
-    await request.delete(`${apiUrl}/v1/detection-packs/${customPackId}`, { headers: auth }).catch(() => undefined);
-    await request.patch(`${apiUrl}/v1/detection-packs/aws-cli`, {
+    if (customPackImported && !customPackDeleted) {
+      const cleanupDel = await request.delete(
+        `${apiUrl}/v1/detection-packs/${customPackId}`,
+        { headers: auth },
+      );
+      expect([204, 404], await cleanupDel.text()).toContain(cleanupDel.status());
+    }
+    const restoreAws = await request.patch(`${apiUrl}/v1/detection-packs/aws-cli`, {
       headers: { ...auth, "Content-Type": "application/json" },
       data: { enabled: initialAwsEnabled },
-    }).catch(() => undefined);
+    });
+    expect(restoreAws.ok(), await restoreAws.text()).toBeTruthy();
   }
 
 });

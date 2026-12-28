@@ -32,7 +32,7 @@ async function updatePricingSettings(
     },
     data: body,
   });
-  expect(res.ok()).toBeTruthy();
+  expect(res.ok(), await res.text()).toBeTruthy();
   return res.json();
 }
 
