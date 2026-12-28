@@ -1,7 +1,9 @@
 import { createSettingsDraft } from "../../../settings/settings-draft.ts";
 import { For, Show, createEffect, createMemo, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
-import type { ContentReviewRule } from "../../../api/types.ts";
+import { LycaonApiError } from "../../../api/http.ts";
+import type { ContentReviewRule, ReviewSettingsResponse } from "../../../api/types.ts";
+import { API_ERROR_CODE } from "../../../api/vocab.generated.ts";
 import type { AppStore } from "../../../store/app-state-model.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
 import { createSettingsAutoSave } from "../../../settings/settings-auto-save.ts";
@@ -31,30 +33,60 @@ function cloneRules(rules: readonly ContentReviewRule[]): ContentReviewRule[] {
   return JSON.parse(JSON.stringify(rules)) as ContentReviewRule[];
 }
 
+function ownedRulesOf(review: ReviewSettingsResponse | undefined): ContentReviewRule[] {
+  if (!review) return [];
+  return cloneRules(review.owned_review_paths ?? review.review_paths);
+}
+
 export function EditReviewSettingsPanel(props: Props) {
   const draftState = createSettingsDraft<ContentReviewRule[]>([]);
   const rules = draftState.value;
   const setRules = draftState.set;
   const rejected = () => props.settingsStore.state.review?.rejected ?? [];
+  const inheritedRules = () => props.settingsStore.state.review?.inherited_review_paths ?? [];
+  const activeScope = () =>
+    resolveEditorSettingsScope(
+      props.alwaysProjectScope,
+      props.projectDir,
+      props.projects.state.projects,
+    );
+  const expectedScopeName = () => (activeScope().projectId ? "project" : "global");
+  const reviewMatchesActiveScope = () => {
+    const review = props.settingsStore.state.review;
+    return review != null && review.scope === expectedScopeName();
+  };
 
   const autoSave = createSettingsAutoSave({
-    isReady: () => props.settingsStore.state.review != null && rejected().length === 0,
+    isReady: () => reviewMatchesActiveScope() && rejected().length === 0,
     isDirty: () => {
+      if (!reviewMatchesActiveScope()) return false;
       const review = props.settingsStore.state.review;
       if (!review) return false;
-      return JSON.stringify(review.review_paths) !== JSON.stringify(rules());
+      return JSON.stringify(ownedRulesOf(review)) !== JSON.stringify(rules());
     },
     save: async () => {
-      const { projectId } = resolveEditorSettingsScope(
-        props.alwaysProjectScope,
-        props.projectDir,
-        props.projects.state.projects,
-      );
+      const { projectId } = activeScope();
+      const currentReview = props.settingsStore.state.review;
+      if (!currentReview || currentReview.scope !== (projectId ? "project" : "global")) return;
       props.settingsStore.actions.setError(undefined);
       try {
-        const updated = await props.client.updateReviewSettings({ review_paths: rules() }, projectId);
+        const updated = await props.client.updateReviewSettings(
+          {
+            review_paths: rules(),
+            ...(currentReview.revision ? { expected_revision: currentReview.revision } : {}),
+          },
+          projectId,
+        );
         props.settingsStore.actions.setReview(updated);
       } catch (err) {
+        if (err instanceof LycaonApiError && err.code === API_ERROR_CODE.SOURCE_WRITE_CONFLICT) {
+          try {
+            const refreshed = await props.client.getReviewSettings(projectId);
+            props.settingsStore.actions.setReview(refreshed);
+          } catch {
+            // Keep conflict error visible even if reload fails.
+          }
+        }
         props.settingsStore.actions.setError(
           err instanceof Error ? err.message : String(err),
         );
@@ -62,11 +94,23 @@ export function EditReviewSettingsPanel(props: Props) {
     },
   });
 
-  createEffect(() => props.settingsStore.state.review, (review) => {
-    if (review) draftState.receive(cloneRules(review.review_paths), autoSave.runSynced);
-  });
+  let lastScopeKey: string | undefined;
   createEffect(
-    () => [rules(), props.settingsStore.state.review] as const,
+    () => [props.settingsStore.state.review, activeScope().projectId ?? "global"] as const,
+    ([review, scopeKey]) => {
+      const scopeChanged = lastScopeKey !== undefined && lastScopeKey !== scopeKey;
+      lastScopeKey = scopeKey;
+      if (scopeChanged) {
+        draftState.receive(review && review.scope === (scopeKey === "global" ? "global" : "project") ? ownedRulesOf(review) : [], autoSave.runSynced);
+        return;
+      }
+      if (review && review.scope === (scopeKey === "global" ? "global" : "project")) {
+        draftState.receive(ownedRulesOf(review), autoSave.runSynced);
+      }
+    },
+  );
+  createEffect(
+    () => [rules(), props.settingsStore.state.review, activeScope().projectId ?? "global"] as const,
     () => untrack(autoSave.schedule),
   );
 
@@ -155,6 +199,28 @@ export function EditReviewSettingsPanel(props: Props) {
         </div>
       </section>
       </SettingsGovernedGroup>
+
+      <Show when={inheritedRules().length > 0}>
+        <section class="den-settings-section" data-testid="edit-review-inherited">
+          <h3 class="den-settings-subhead" {...chromeProps()}>Inherited rules (read-only)</h3>
+          <p class="den-settings-hint">
+            Applied from global or bundled defaults. Edit them in Global settings.
+          </p>
+          <ul class="den-settings-rules den-settings-rules-pairs">
+            <For each={inheritedRules()}>
+              {(rule) => (
+                <li>
+                  <div class="den-settings-rules-row">
+                    <span>{rule.tool || "any"}</span>
+                    <span>{rule.path}</span>
+                    <span />
+                  </div>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
 
       <Show when={props.settingsStore.state.review?.merged_from}>
         {(mergedFrom) => (
