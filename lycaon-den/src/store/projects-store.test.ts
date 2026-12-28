@@ -1,4 +1,5 @@
 import { stubClient } from "../test/client-fixture.ts";
+import type { LycaonClient } from "../api/client.ts";
 import type { Project } from "../api/types.ts";
 import { describe, expect, it, vi } from "vitest";
 import { errorOf, isLoaded, isResolved } from "./load-state.ts";
@@ -512,7 +513,7 @@ describe("project request ordering", () => {
     });
     let resolveSuccess!: (project: Project) => void;
     let rejectStale!: (err: Error) => void;
-    let currentClient: typeof clientA | null = clientA;
+    let currentClient: LycaonClient | null = clientA;
     const store = createProjectsStore(
       () => currentClient,
       bus,
