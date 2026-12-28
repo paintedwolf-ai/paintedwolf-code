@@ -1344,6 +1344,14 @@ func testPendingRequestSamePhaseAutoReentryDeliversOnce(t *testing.T) {
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
 
+	loopKind := &stubObligationKind{name: "loop_ready"}
+	loopKind.status.Store(api.ObligationStatusComplete)
+	condDeps := conditionstest.Dependencies()
+	condDeps.ObligationResolvers = map[string]conditions.ObligationStatusReader{"loop_ready": loopKind}
+	condReg, err := conditions.NewDefaultRegistry(condDeps)
+	testutil.FailErr(t, "conditions registry", err)
+	h.Workflows.Manager.SetConditionRegistry(condReg)
+
 	h.RegisterManifest(workflowdef.Manifest{
 		ID: "pending-req-same-phase", Version: "1.0.0", Name: "Pending Request Same Phase",
 		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What to loop on?"},
@@ -1354,7 +1362,7 @@ func testPendingRequestSamePhaseAutoReentryDeliversOnce(t *testing.T) {
 				ID: "work", ActivityLabel: "Work",
 				OnReenter:    workflowdef.PhaseOnReenter{ReenterLeg: "same-phase-loop:{session_id}"},
 				CompleteWhen: "gates_satisfied",
-				Gates:        []string{"loop_ready"},
+				Gates:        []string{workflowdef.ObligationGateLeaf("loop_ready")},
 				Next:         "work",
 			},
 			{ID: "done", ActivityLabel: "Done", Terminal: true},
@@ -1366,41 +1374,20 @@ func testPendingRequestSamePhaseAutoReentryDeliversOnce(t *testing.T) {
 	})
 	testutil.FailErr(t, "StartHuman same-phase pending request", err)
 
-	// Satisfy loop_ready on initial phase entry so ReconcileInitial takes one
-	// same-phase auto-advance, then clear it on re-entry so the run settles
-	// after delivering that single re-entry wake.
-	origEnter := h.Workflows.Manager.Phases.PhaseEnterHook
+	// Flip loop_ready back to pending on re-entry so ReconcileInitial takes
+	// exactly one same-phase auto-advance, and verify re-entry delivers once.
 	origReenter := h.Workflows.Manager.Phases.PhaseReenterHook
 	var reenterEntryID atomic.Int64
-	h.Workflows.Manager.Phases.PhaseEnterHook = func(hCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
-		if origEnter != nil {
-			if err := origEnter(hCtx, rc, def); err != nil {
-				return err
-			}
-		}
-		if rc != nil && rc.RunID == run.ID && rc.Phase == "work" {
-			_, _, err := h.Workflows.Manager.Vars.StampForPhaseEntry(hCtx, rc.RunID, rc.EntryID, "work", func(_ context.Context, _ *api.WorkflowRun, v map[string]any) (map[string]any, bool, error) {
-				return runstate.SetGateSatisfied(v, "loop_ready", true), true, nil
-			})
-			return err
-		}
-		return nil
-	}
 	h.Workflows.Manager.Phases.PhaseReenterHook = func(hCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) {
 		if origReenter != nil {
 			origReenter(hCtx, rc, def)
 		}
 		if rc != nil && rc.RunID == run.ID && rc.Phase == "work" {
 			reenterEntryID.Store(rc.EntryID)
-			_, _, _ = h.Workflows.Manager.Vars.StampForPhaseEntry(hCtx, rc.RunID, rc.EntryID, "work", func(_ context.Context, _ *api.WorkflowRun, v map[string]any) (map[string]any, bool, error) {
-				return runstate.SetGateSatisfied(v, "loop_ready", false), true, nil
-			})
+			loopKind.status.Store(api.ObligationStatusPending)
 		}
 	}
-	defer func() {
-		h.Workflows.Manager.Phases.PhaseEnterHook = origEnter
-		h.Workflows.Manager.Phases.PhaseReenterHook = origReenter
-	}()
+	defer func() { h.Workflows.Manager.Phases.PhaseReenterHook = origReenter }()
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	reqCountBefore := countCoordinatorRequests(h.Recording.AllRequests())
