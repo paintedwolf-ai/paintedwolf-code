@@ -40,6 +40,7 @@ const [openState, setOpenState] = createSignal<InlineEditOpenState | null>(
 );
 const [instruction, setInstruction] = createSignal("");
 const [running, setRunning] = createSignal(false);
+const [dispatched, setDispatched] = createSignal(false);
 const [progressNoun, setProgressNoun] = createSignal("Rewriting selection…");
 const [error, setError] = createSignal<string | null>(null);
 const [renameScope, setRenameScopeSignal] = createSignal<RenameScope>("file");
@@ -50,6 +51,7 @@ const [renameCountPending, setRenameCountPending] = createSignal(false);
 
 let nextOpenId = 0;
 let currentOpenId = 0;
+let activeRequest: { openId: number; abort: () => void } | null = null;
 let dismissRunningHandler: (() => void) | null = null;
 let history: string[] = [];
 let historyCursor = -1;
@@ -69,6 +71,27 @@ export function inlineEditInstruction() {
 
 export function inlineEditRunning() {
   return running();
+}
+
+export function inlineEditDispatched() {
+  return dispatched();
+}
+
+export function setInlineEditDispatched(openId: number) {
+  if (currentOpenId !== openId || !running()) return;
+  setDispatched(true);
+}
+
+export function registerInlineEditAbort(
+  openId: number,
+  abort: () => void,
+): () => void {
+  if (currentOpenId !== openId) return () => undefined;
+  const entry = { openId, abort };
+  activeRequest = entry;
+  return () => {
+    if (activeRequest === entry) activeRequest = null;
+  };
 }
 
 export function inlineEditProgressNoun() {
@@ -141,9 +164,11 @@ export function openInlineEdit(state: Omit<InlineEditOpenState, "openId">): bool
   if (current && isSameRenameTarget(current, state)) return false;
   nextOpenId += 1;
   currentOpenId = nextOpenId;
+  activeRequest = null;
   setOpenState({ ...state, openId: currentOpenId });
   setInstruction("");
   setRunning(false);
+  setDispatched(false);
   setError(null);
   setProgressNoun(
     state.mode.kind === "rename"
@@ -167,7 +192,9 @@ export function closeInlineEdit() {
 /** Clear both the panel and its running state after settlement. */
 export function finishInlineEdit() {
   currentOpenId = 0;
+  activeRequest = null;
   setRunning(false);
+  setDispatched(false);
   setOpenState(null);
   setInstruction("");
   setError(null);
@@ -175,7 +202,16 @@ export function finishInlineEdit() {
   historyAnchor = null;
 }
 
-export { finishInlineEdit as cancelInlineEdit };
+/** Abort only the currently owned inline request and close the panel. */
+export function cancelInlineEdit() {
+  const owned = activeRequest;
+  const openId = currentOpenId;
+  activeRequest = null;
+  if (owned && owned.openId === openId) {
+    owned.abort();
+  }
+  finishInlineEdit();
+}
 
 export function setInlineEditRunning(value: boolean, noun?: string) {
   setRunning(value);
@@ -242,9 +278,11 @@ registerEscapeLadderLayer("inlineEdit", {
 
 export function resetInlineEditForTests() {
   currentOpenId = 0;
+  activeRequest = null;
   setOpenState(null);
   setInstruction("");
   setRunning(false);
+  setDispatched(false);
   setError(null);
   dismissRunningHandler = null;
   history = [];

@@ -24,6 +24,8 @@ import {
   inlineEditRenameScope,
   openInlineEdit,
   pushInlineEditHistory,
+  registerInlineEditAbort,
+  setInlineEditDispatched,
   setInlineEditError,
   setInlineEditRenameCounts,
   setInlineEditRunning,
@@ -253,6 +255,23 @@ export async function submitInlineEditPanel(
   }
   const openId = open.openId ?? inlineEditOpenId();
   const ownsOpen = () => inlineEditOpenId() === openId && inlineEditOpen()?.openId === open.openId;
+  const runOwned = async (fn: (ownedCtx: EditorActionContext) => Promise<void>) => {
+    const requestAbort = new AbortController();
+    const outerSignal = ctx.abortSignal;
+    const onOuterAbort = () => requestAbort.abort();
+    if (outerSignal?.aborted) {
+      requestAbort.abort();
+    } else if (outerSignal) {
+      outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+    }
+    const unregisterAbort = registerInlineEditAbort(openId, () => requestAbort.abort());
+    try {
+      await fn({ ...ctx, abortSignal: requestAbort.signal });
+    } finally {
+      unregisterAbort();
+      outerSignal?.removeEventListener("abort", onOuterAbort);
+    }
+  };
   if (open.mode.kind === "rename") {
     const symbol = open.mode.symbolName;
     if (!symbol) return;
@@ -272,13 +291,16 @@ export async function submitInlineEditPanel(
     }
     setInlineEditRunning(true, "Renaming symbol…");
     try {
-      await executeEditorAction(ctx, {
-        commandId: EDITOR_ACTION_COMMANDS.renameSymbol,
-        scope: open.scope,
-        instruction,
-        symbol,
-        expectedRevision: open.documentRevision,
-      });
+      await runOwned((ownedCtx) =>
+        executeEditorAction(ownedCtx, {
+          commandId: EDITOR_ACTION_COMMANDS.renameSymbol,
+          scope: open.scope,
+          instruction,
+          symbol,
+          expectedRevision: open.documentRevision,
+          onDispatched: () => setInlineEditDispatched(openId),
+        }),
+      );
       if (ownsOpen()) finishInlineEdit();
     } catch (err) {
       if (!ownsOpen()) return;
@@ -293,12 +315,15 @@ export async function submitInlineEditPanel(
   pushInlineEditHistory(instruction);
   setInlineEditRunning(true, "Rewriting selection…");
   try {
-    await executeEditorAction(ctx, {
-      commandId: EDITOR_ACTION_COMMANDS.inlineEdit,
-      scope: open.scope,
-      instruction,
-      expectedRevision: open.documentRevision,
-    });
+    await runOwned((ownedCtx) =>
+      executeEditorAction(ownedCtx, {
+        commandId: EDITOR_ACTION_COMMANDS.inlineEdit,
+        scope: open.scope,
+        instruction,
+        expectedRevision: open.documentRevision,
+        onDispatched: () => setInlineEditDispatched(openId),
+      }),
+    );
     if (ownsOpen()) finishInlineEdit();
   } catch (err) {
     if (!ownsOpen()) return;
@@ -363,6 +388,7 @@ async function executeEditorAction(
     symbol?: string;
     finding?: EditorActionFinding | null;
     expectedRevision?: number | null;
+    onDispatched?: () => void;
   },
 ): Promise<void> {
   throwIfAborted(ctx.abortSignal);
@@ -394,6 +420,7 @@ async function executeEditorAction(
     sessionId: ctx.sessionId,
     commandId: args.commandId,
     signal: ctx.abortSignal,
+    onDispatched: args.onDispatched,
     context: {
       root_id: ctx.rootId,
       path: ctx.path,

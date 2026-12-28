@@ -7,7 +7,11 @@ import { ContextMenu, type ContextMenuAnchor, type ContextMenuItem } from "../..
 import { clearScopePreview, clearSymbolEmphasis } from "../../components/source/editor/codemirror-theme.ts";
 import { UnsavedChangesDialog } from "../../components/source/editor/UnsavedChangesDialog.tsx";
 import { HunkReviewPanel } from "../../components/source/inline-edit/HunkReviewPanel.tsx";
-import { cancelInlineEdit, inlineEditOpen } from "../../components/source/inline-edit/inline-edit-controller.ts";
+import {
+  cancelInlineEdit,
+  inlineEditDispatched,
+  inlineEditOpen,
+} from "../../components/source/inline-edit/inline-edit-controller.ts";
 import { InlineEditPanel } from "../../components/source/inline-edit/InlineEditPanel.tsx";
 import { submitInlineEditPanel } from "../../components/source/inline-edit/run-editor-action.ts";
 import { MarkSecretDialog } from "../../components/source/secrets/MarkSecretDialog.tsx";
@@ -57,13 +61,12 @@ export function FilesStageDialogs(props: {
           if (ctx) void submitInlineEditPanel(ctx, text);
         }}
         onCancelRunning={() => {
-          props.editorActions.abortEditorAction();
+          const wasDispatched = inlineEditDispatched();
           cancelInlineEdit();
-          const sid = props.appStore.state.currentSession?.id?.trim();
-          if (sid) {
-            void props.client
-              ?.abortSession(sid)
-              .catch(() => undefined);
+          if (wasDispatched) {
+            props.setSaveError(
+              "Stopped waiting for this inline edit. Chat work may still be running; any file edits will appear in chat and review.",
+            );
           }
         }}
       />

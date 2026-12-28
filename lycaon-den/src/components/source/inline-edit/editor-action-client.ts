@@ -46,6 +46,7 @@ export async function runEditorAction(args: {
   /** Poll timeout in milliseconds. */
   timeoutMs?: number;
   signal?: AbortSignal;
+  onDispatched?: () => void;
 }): Promise<EditorActionRunResult> {
   throwIfAborted(args.signal);
   const transcript = await args.client.listSessionMessages(args.sessionId, {
@@ -53,6 +54,7 @@ export async function runEditorAction(args: {
   });
   throwIfAborted(args.signal);
   const newest = transcript.messages[transcript.messages.length - 1];
+  args.onDispatched?.();
   const result = await dispatchContributionCommand(
     args.commandId,
     {
