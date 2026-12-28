@@ -61,7 +61,7 @@ export function presenceAvailable(): boolean {
 
 async function invokeWithPresence<T>(
   command: string,
-  args: Record<string, string>,
+  args: Record<string, unknown>,
   fallbackMessage: string,
 ): Promise<T> {
   if (!presenceAvailable()) {
