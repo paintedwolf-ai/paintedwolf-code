@@ -1284,7 +1284,8 @@ func testPendingRequestAnswerEntryIdentityAndRealAdvance(t *testing.T) {
 
 	// Part 2: When ReconcileInitial auto-advances out of the initial phase,
 	// MarkRequestPhaseActive preserves the new phase's own committed EntryID.
-	sess2, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	dir2 := h.ProjectDir(t, "pending-request-auto-advance")
+	sess2, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir2)
 	testutil.FailErr(t, "create second session", err)
 	h.RegisterManifest(workflowdef.Manifest{
 		ID: "pending-req-auto-advance", Version: "1.0.0", Name: "Pending Request Auto Advance",
