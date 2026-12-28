@@ -120,7 +120,7 @@ type planTypes struct {
 
 type planField struct {
 	typeName string
-	field *types.Var
+	field    *types.Var
 }
 
 func (f planField) place() string { return f.typeName + "." + f.field.Name() }

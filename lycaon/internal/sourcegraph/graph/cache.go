@@ -32,12 +32,12 @@ type entry struct {
 	refs    int
 }
 type work struct {
-	done      chan struct{}
+	done       chan struct{}
 	callerDone <-chan struct{}
-	cancel    context.CancelFunc
-	users     int
-	item      *entry
-	err       error
+	cancel     context.CancelFunc
+	users      int
+	item       *entry
+	err        error
 }
 
 // Cache shares immutable syntax only. Import bindings, negative lookups and
