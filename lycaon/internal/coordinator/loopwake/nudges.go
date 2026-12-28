@@ -80,10 +80,10 @@ func (l *Nudges) ResumeWorkflow(ctx context.Context, sessionID string, inform an
 // committed phase entry with its typed envelope and workflow-release semantics.
 func (l *Nudges) WakeWorkflowPhase(ctx context.Context, sessionID, runID string, entryID int64, env anchor.Envelope) {
 	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{
-		wake:     anchor.PhaseAdvanced,
-		runID:    strings.TrimSpace(runID),
-		revision: entryID,
-		env:      env,
+		wake:    anchor.PhaseAdvanced,
+		runID:   strings.TrimSpace(runID),
+		entryID: entryID,
+		env:     env,
 	}, true)
 }
 
@@ -134,15 +134,15 @@ func (l *Nudges) nudgeNow(ctx context.Context, sessionID string, pending pending
 	q := l.sessionPendingQueue(sessionID)
 	ticket := l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, string(wake))
 	if p := pending.env.PhaseEntryPrompt; p != nil {
-		ticket.SetPhaseEntryPrompt(p.RunID, p.PhaseID, p.Revision)
+		ticket.SetPhaseEntryPrompt(p.RunID, p.PhaseID, p.EntryID)
 	}
 	pending.queue, pending.ticket = q, ticket
 	pending.workflowRelease = workflowRelease
 	pending.seq, pending.raisedAt = seq, l.Waits.nowUTC()
 	if wake == anchor.PhaseAdvanced {
-		if pending.runID == "" || pending.revision <= 0 {
+		if pending.runID == "" || pending.entryID <= 0 {
 			if run, vars, ok := l.Facts.activeRunAndVars(ctx, sessionID); ok && run != nil {
-				pending.runID, pending.revision = run.ID, runstate.PhaseWakeFromVars(vars, run).EntryID
+				pending.runID, pending.entryID = run.ID, runstate.PhaseWakeFromVars(vars, run).EntryID
 			}
 		}
 	} else if pending.runID == "" {

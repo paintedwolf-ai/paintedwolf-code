@@ -146,7 +146,7 @@ func (f *scanPassApp) requestPasses(t *testing.T, store *db.Store) {
 		testdbseed.InsertWorkflowRun(t, store, run.ID, run.SessionID, run.ProjectID)
 	}
 	for _, run := range runs {
-		testutil.FailErr(t, "OnPhaseEnter "+run.ID, f.obligation.OnPhaseEnter(t.Context(), run, f.dirShared, fullPassParams()))
+		testutil.FailErr(t, "OnPhaseEnter "+run.ID, f.obligation.OnPhaseEnter(t.Context(), run, 1, f.dirShared, fullPassParams()))
 	}
 
 	passes1, err := f.scans.FullPasses.ListPassesWithScansForProject(t.Context(), f.proj1.ID, scanbase.PassStatusOptions{})

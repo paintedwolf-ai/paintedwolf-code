@@ -169,9 +169,9 @@ func phaseTargetApplies(run *api.WorkflowRun, vars map[string]any, target *ancho
 	if run == nil || target == nil || run.Status != api.WorkflowRunStatusRunning {
 		return false
 	}
-	if target.RunID == "" || target.PhaseID == "" || target.Revision <= 0 {
+	if target.RunID == "" || target.PhaseID == "" || target.EntryID <= 0 {
 		return false
 	}
 	entryID := runstate.PhaseWakeFromVars(vars, run).EntryID
-	return run.ID == target.RunID && run.CurrentPhase == target.PhaseID && entryID == target.Revision
+	return run.ID == target.RunID && run.CurrentPhase == target.PhaseID && entryID == target.EntryID
 }

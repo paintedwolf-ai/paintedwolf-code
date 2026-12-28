@@ -20,23 +20,24 @@ import (
 
 // Admission owns session start serialization and reviewed workflow activation.
 type Admission struct {
-	Runs         RunReader
-	Starts       StartRepository
-	SessionStore Sessions
-	TurnStore    Turns
-	Resolver     *workflowcatalog.Resolver
-	Events       *events.Publisher
-	Barrier      StartBarrier
-	Controls     *Commands
-	Cleanup      *Cleanup
-	Publication  Publication
-	Plans        Plans
-	Approvals    Approvals
-	Phases       Phases
-	Settlement   Settlement
-	Requests     RequestAdmission
-	Feedback     FeedbackNotifications
-	guards       sync.Map
+	Runs                       RunReader
+	Starts                     StartRepository
+	SessionStore               Sessions
+	TurnStore                  Turns
+	Resolver                   *workflowcatalog.Resolver
+	Events                     *events.Publisher
+	Barrier                    StartBarrier
+	Controls                   *Commands
+	Cleanup                    *Cleanup
+	Publication                Publication
+	Plans                      Plans
+	Approvals                  Approvals
+	Phases                     Phases
+	Settlement                 Settlement
+	Requests                   RequestAdmission
+	Feedback                   FeedbackNotifications
+	CaptureTurnForContinuation func(string) func()
+	guards                     sync.Map
 }
 
 func (m *Admission) Guard(sessionID string) *sync.Mutex {
@@ -170,7 +171,11 @@ func (m *Admission) startAdmitted(ctx context.Context, sessionID string, req api
 		return &workflowStartResult{Run: replayed}, nil
 	}
 	var committed *committedWorkflowStart
+	var cancelPreceding func()
 	err = m.withinModeAdmission(ctx, sessionID, func(admissionCtx context.Context) error {
+		if humanStart && m.CaptureTurnForContinuation != nil {
+			cancelPreceding = m.CaptureTurnForContinuation(sessionID)
+		}
 		var commitErr error
 		committed, commitErr = m.commitStart(admissionCtx, sessionID, req, slashText, startDigest, humanStart, ambientStart)
 		return commitErr
@@ -178,10 +183,10 @@ func (m *Admission) startAdmitted(ctx context.Context, sessionID string, req api
 	if err != nil || committed == nil {
 		return &workflowStartResult{}, err
 	}
-	return m.settleStartedRun(ctx, committed, humanStart)
+	return m.settleStartedRun(ctx, committed, humanStart, cancelPreceding)
 }
 
-func (m *Admission) settleStartedRun(ctx context.Context, committed *committedWorkflowStart, humanStart bool) (*workflowStartResult, error) {
+func (m *Admission) settleStartedRun(ctx context.Context, committed *committedWorkflowStart, humanStart bool, cancelPreceding func()) (*workflowStartResult, error) {
 	for i := range committed.Replaced {
 		m.Controls.AfterCanceled(ctx, &committed.Replaced[i], runstate.ExitReasonSupersededByWorkflowStart)
 	}
@@ -191,7 +196,7 @@ func (m *Admission) settleStartedRun(ctx context.Context, committed *committedWo
 		m.Publication.Publish(ctx, sess, run)
 		return &workflowStartResult{Run: run}, nil
 	}
-	run, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, humanStart)
+	run, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, humanStart, cancelPreceding)
 	if err != nil {
 		return nil, err
 	}
@@ -302,11 +307,17 @@ func (m *Admission) initializeWorkflowStart(
 	if err != nil {
 		return nil, err
 	}
-	if runstate.PhaseEntryAllowedForVars(vars) {
+	if !terminalSink && runstate.PhaseEntryAllowedForVars(vars) {
+		wakeOwed := true
+		if def, ok := manifest.PhaseByID(run.CurrentPhase); ok && def.InvokeWorkflow != nil &&
+			(def.InvokeTrigger == "" || def.InvokeTrigger == workflowdef.InvokeTriggerPhaseEnter) {
+			wakeOwed = false
+		}
 		vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
-			EntryID: 1,
-			Kind:    runstate.PhaseWakeEntry,
-			Phase:   run.CurrentPhase,
+			EntryID:  1,
+			Kind:     runstate.PhaseWakeEntry,
+			Phase:    run.CurrentPhase,
+			WakeOwed: wakeOwed,
 		})
 	}
 	mutation := runstate.StartMutation{ManifestYAML: snapshot, ProjectDir: sess.WorkspacePath, Vars: vars, Messages: messages,
