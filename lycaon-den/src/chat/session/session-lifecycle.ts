@@ -103,19 +103,38 @@ export function bindCreatedSession(appStore: AppStore, session: Session): void {
   appStore.actions.installTranscriptBaseline(session.id, [], 0);
 }
 
+type MergeCreatedSessionBootstrapOpts = {
+  /** Preserve newer live session fields when an event, reconnect, or overlapping read superseded the snapshot. */
+  preserveLive?: boolean;
+};
+
 /** Keep live prompt state when applying a bootstrap snapshot. */
 export function mergeCreatedSessionBootstrap(
   live: Session,
   bootstrap: Session,
+  opts?: MergeCreatedSessionBootstrapOpts,
 ): Session {
   if (live.id.trim() !== bootstrap.id.trim()) return bootstrap;
+  const preserveLive = opts?.preserveLive === true;
+  // Never strand a non-enterable preparing session on unrelated invalidation
+  // or a failed newer request when the bootstrap carries an enterable status.
+  const keepLiveStatus =
+    preserveLive && isEnterableSessionStatus(live.status);
+  const status = keepLiveStatus
+    ? live.status
+    : isEnterableSessionStatus(bootstrap.status)
+      ? bootstrap.status
+      : live.status;
   return {
     ...bootstrap,
-    status: isEnterableSessionStatus(bootstrap.status)
-      ? bootstrap.status
-      : live.status,
-    title: bootstrap.title?.trim() ? bootstrap.title : live.title,
-    ui: bootstrap.ui ?? live.ui,
+    status,
+    prompt_pending: keepLiveStatus ? live.prompt_pending : bootstrap.prompt_pending,
+    title: preserveLive
+      ? (live.title?.trim() ? live.title : bootstrap.title)
+      : (bootstrap.title?.trim() ? bootstrap.title : live.title),
+    ui: preserveLive
+      ? (live.ui ?? bootstrap.ui)
+      : (bootstrap.ui ?? live.ui),
   };
 }
 
@@ -142,33 +161,50 @@ export async function enrichCreatedSession(
   // Start created sessions from an empty cache.
   if (scope) dropSessionChatCache(scope);
 
-  const bootstrap = await client.getSessionBootstrap(sid);
-  if (!shouldApply()) return;
+  const snapshotRead = beginSessionSnapshotRead(appStore, sid);
+  const canApply = () => snapshotRead.isSameBackend() && shouldApply();
+  const matchesCurrentSession = () => {
+    const current = appStore.state.currentSession;
+    return !current || current.id.trim() === sid;
+  };
+  try {
+    const bootstrap = await client.getSessionBootstrap(sid);
+    if (!canApply() || !matchesCurrentSession()) return;
 
-  const live = appStore.state.currentSession;
-  const session = bootstrap.session;
-  let installedSession = session;
-  if (live?.id?.trim() === session.id.trim()) {
-    installedSession = mergeCreatedSessionBootstrap(live, session);
+    const live = appStore.state.currentSession;
+    const session = bootstrap.session;
+    let installedSession = session;
+    if (live?.id?.trim() === session.id.trim()) {
+      installedSession = mergeCreatedSessionBootstrap(live, session, {
+        preserveLive: !snapshotRead.isUnchanged(),
+      });
+    }
+    installSessionBootstrapChrome(appStore, bootstrap, installedSession);
+    if (recents) registerRecentTitle(recents, installedSession);
+
+    const { transcript } = bootstrap;
+    const projectDir = installedSession.workspace_path?.trim() ?? "";
+    await yieldUiThreadIfNeeded(transcript.messages);
+    if (!canApply() || !matchesCurrentSession()) return;
+    await applySessionTranscriptSnapshot(
+      appStore,
+      client,
+      sid,
+      projectDir,
+      transcript,
+      projects,
+    );
+    if (!canApply() || !matchesCurrentSession()) return;
+    const currentAfterTranscript = appStore.state.currentSession;
+    const auxiliarySession =
+      currentAfterTranscript?.id?.trim() === sid
+        ? currentAfterTranscript
+        : installedSession;
+    applySessionBootstrapAuxiliaryChrome(appStore, bootstrap, auxiliarySession);
+    if (scope) rememberSessionChatFromStore(appStore, scope);
+  } finally {
+    snapshotRead.finish();
   }
-  installSessionBootstrapChrome(appStore, bootstrap, installedSession);
-  if (recents) registerRecentTitle(recents, session);
-
-  const { transcript } = bootstrap;
-  const projectDir = session.workspace_path?.trim() ?? "";
-  await yieldUiThreadIfNeeded(transcript.messages);
-  if (!shouldApply()) return;
-  await applySessionTranscriptSnapshot(
-    appStore,
-    client,
-    sid,
-    projectDir,
-    transcript,
-    projects,
-  );
-  if (!shouldApply()) return;
-  applySessionBootstrapAuxiliaryChrome(appStore, bootstrap, installedSession);
-  if (scope) rememberSessionChatFromStore(appStore, scope);
 }
 
 const DEFAULT_PROMPTABLE_TIMEOUT_MS = 60_000;
