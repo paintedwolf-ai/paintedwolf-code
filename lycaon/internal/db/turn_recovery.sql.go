@@ -241,7 +241,7 @@ func (q *Queries) InterruptUnpublishedTurn(ctx context.Context, arg InterruptUnp
 }
 
 const listRecoveringTurnsForSession = `-- name: ListRecoveringTurnsForSession :many
-SELECT id, session_id, project_id, origin, input_json, status, revision,
+SELECT id, session_id, project_id, origin, input_json, status, continuation_handoff, revision,
        active_attempt_id, final_output_id, result_json, error,
        created_at, updated_at, completed_at, progressed_at
 FROM turns
@@ -250,33 +250,15 @@ ORDER BY created_at, id
 LIMIT 256
 `
 
-type ListRecoveringTurnsForSessionRow struct {
-	ID              string         `json:"id"`
-	SessionID       string         `json:"session_id"`
-	ProjectID       string         `json:"project_id"`
-	Origin          string         `json:"origin"`
-	InputJson       string         `json:"input_json"`
-	Status          string         `json:"status"`
-	Revision        int64          `json:"revision"`
-	ActiveAttemptID sql.NullString `json:"active_attempt_id"`
-	FinalOutputID   sql.NullString `json:"final_output_id"`
-	ResultJson      sql.NullString `json:"result_json"`
-	Error           string         `json:"error"`
-	CreatedAt       string         `json:"created_at"`
-	UpdatedAt       string         `json:"updated_at"`
-	CompletedAt     sql.NullString `json:"completed_at"`
-	ProgressedAt    string         `json:"progressed_at"`
-}
-
-func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID string) ([]ListRecoveringTurnsForSessionRow, error) {
+func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID string) ([]Turns, error) {
 	rows, err := q.db.QueryContext(ctx, listRecoveringTurnsForSession, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListRecoveringTurnsForSessionRow
+	var items []Turns
 	for rows.Next() {
-		var i ListRecoveringTurnsForSessionRow
+		var i Turns
 		if err := rows.Scan(
 			&i.ID,
 			&i.SessionID,
@@ -284,6 +266,7 @@ func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID s
 			&i.Origin,
 			&i.InputJson,
 			&i.Status,
+			&i.ContinuationHandoff,
 			&i.Revision,
 			&i.ActiveAttemptID,
 			&i.FinalOutputID,
@@ -363,6 +346,7 @@ SET status = CASE WHEN origin IN (
     'user', 'worker'
     -- codegen:TurnOrigin.resumable:end
 ) THEN 'recovering' ELSE 'interrupted' END,
+    continuation_handoff = 0,
     revision = revision + 1, updated_at = ?,
     completed_at = CASE WHEN origin IN (
         -- codegen:TurnOrigin.resumable:start
