@@ -472,14 +472,18 @@ func TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation(t
 	}
 
 	// 4. Preserve scan IDs and FindingsCount (1) while changing retained finding
-	// evidence; stored proof digest remains intact, yet verification fails with
-	// inventory_revision_mismatch.
-	findingV2 := makeFinding("fp-retained-v2")
-	testutil.FailErr(t, "save retained finding v2", sqlStore.Findings.SaveIngest(ctx, newScanID, evidence.Record{
-		Artifacts: map[string]any{
-			"findings": []api.SecurityFinding{findingV2}, "findings_count": 1, "findings_stored": 1, "findings_merged": 1,
-		},
-	}))
+	// evidence in scan_finding_entries; stored proof digest remains intact, yet
+	// verification fails with inventory_revision_mismatch.
+	findingSetID := after.Scans[0].FindingSetID
+	if findingSetID == "" {
+		t.Fatal("expected non-empty FindingSetID on completed replacement scan")
+	}
+	findingV1Raw, err := json.Marshal(findingV1)
+	testutil.FailErr(t, "marshal finding v1", err)
+	findingV2Raw, err := json.Marshal(makeFinding("fp-retained-v2"))
+	testutil.FailErr(t, "marshal finding v2", err)
+	_, err = rawDB.ExecContext(ctx, `UPDATE scan_finding_entries SET finding_json = ? WHERE finding_set_id = ? AND ordinal = 0`, string(findingV2Raw), findingSetID)
+	testutil.FailErr(t, "update retained finding v2", err)
 	afterDrift, err := sqlStore.FullPasses.PassWithScans(ctx, passID)
 	testutil.FailErr(t, "pass after evidence change", err)
 	if len(afterDrift.Scans) != 1 || afterDrift.Scans[0].ID != newScanID || afterDrift.Scans[0].FindingsCount != 1 ||
@@ -492,13 +496,10 @@ func TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation(t
 		t.Fatalf("evidence-changed status = %+v, want failed with inventory_revision_mismatch", drifted)
 	}
 
-	// Restore original evidence and confirm stored proof is valid again before
-	// independently testing malformed proof digest invalidation.
-	testutil.FailErr(t, "restore retained finding v1", sqlStore.Findings.SaveIngest(ctx, newScanID, evidence.Record{
-		Artifacts: map[string]any{
-			"findings": []api.SecurityFinding{findingV1}, "findings_count": 1, "findings_stored": 1, "findings_merged": 1,
-		},
-	}))
+	// Restore original retained evidence and confirm stored proof is valid again
+	// before independently testing malformed proof digest invalidation.
+	_, err = rawDB.ExecContext(ctx, `UPDATE scan_finding_entries SET finding_json = ? WHERE finding_set_id = ? AND ordinal = 0`, string(findingV1Raw), findingSetID)
+	testutil.FailErr(t, "restore retained finding v1", err)
 	restored, err := ob.Status(ctx, runID, "ingest")
 	testutil.FailErr(t, "status after evidence restore", err)
 	if restored.Status != api.ObligationStatusComplete {
