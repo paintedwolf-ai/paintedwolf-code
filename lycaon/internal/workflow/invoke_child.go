@@ -60,21 +60,21 @@ type RequestPhaseRecovery interface {
 
 // Children starts child runs and settles their parents.
 type Children struct {
-	Runs              runstate.RunsRepository
-	Starts            runstate.StartsRepository
-	Sessions          SessionReader
-	Resolver          *catalog.Resolver
-	Vars              *runstate.Variables
-	Journal           *runstate.Journal
-	Blueprints        *workflowblueprints.Service
-	Approvals         *Approvals
-	Phases            *workflowphases.Service
-	Entries           *workflowphases.Entries
-	Publication       *publication.Runs
-	Cleanup           *workflowlifecycle.Cleanup
-	Requests          RequestPhaseRecovery
-	ReviewSpawnFilter func(context.Context, string, string, []string) []string
-	OnRunCompleted    func(context.Context, *api.WorkflowRun)
+	Runs               runstate.RunsRepository
+	Starts             runstate.StartsRepository
+	Sessions           SessionReader
+	Resolver           *catalog.Resolver
+	Vars               *runstate.Variables
+	Journal            *runstate.Journal
+	Blueprints         *workflowblueprints.Service
+	Approvals          *Approvals
+	Phases             *workflowphases.Service
+	Entries            *workflowphases.Entries
+	Publication        *publication.Runs
+	Cleanup            *workflowlifecycle.Cleanup
+	Requests           RequestPhaseRecovery
+	ReviewSpawnFilter  func(context.Context, string, string, []string) []string
+	OnRunCompleted     func(context.Context, *api.WorkflowRun)
 	EnsurePhaseWork    func(ctx context.Context, run *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error)
 	HostTurnBlocked    func(ctx context.Context, sessionID string) (bool, error)
 	HostObligationHeld func(ctx context.Context, sessionID string) (bool, error)
