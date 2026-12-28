@@ -232,7 +232,11 @@ class LiveCatalogTests(unittest.TestCase):
             if row["lane"] == "stress"
         ]
         self.assertEqual(len(nightly_stress), 1)
-        self.assertIn("./test/contract/database", nightly_stress[0]["packages"])
+        invocations = ci.profile_invocations(ci.lanes()["stress"], "nightly")
+        self.assertTrue(
+            any(inv[0] == "test:stress" and "./test/contract/database" in inv for inv in invocations),
+            f"nightly stress invocations did not select ./test/contract/database: {invocations}",
+        )
 
 
 if __name__ == "__main__":
