@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { runFixtureGit } from "./fixtures/git-fixture.ts";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -31,32 +31,17 @@ type GitWorktreeView = {
   ahead_of_base: number;
 };
 
-function gitEnv(): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_SYSTEM: "/dev/null",
-    GIT_AUTHOR_NAME: "Harness",
-    GIT_AUTHOR_EMAIL: "harness@example.com",
-    GIT_COMMITTER_NAME: "Harness",
-    GIT_COMMITTER_EMAIL: "harness@example.com",
-  };
-}
+const HARNESS_IDENTITY = { name: "Harness", email: "harness@example.com" };
 
 function runGit(cwd: string, ...args: string[]) {
-  execFileSync("git", ["-C", cwd, ...args], {
-    env: gitEnv(),
-    stdio: "pipe",
-  });
+  runFixtureGit(cwd, args, { identity: HARNESS_IDENTITY });
 }
 
 /** Ready views omit path; resolve the linked checkout from git itself. */
 function worktreePathForBranch(toplevel: string, branch: string): string {
-  const out = execFileSync(
-    "git",
-    ["-C", toplevel, "worktree", "list", "--porcelain"],
-    { env: gitEnv(), encoding: "utf8" },
-  );
+  const out = runFixtureGit(toplevel, ["worktree", "list", "--porcelain"], {
+    identity: HARNESS_IDENTITY,
+  });
   const blocks = out.split(/\n\n+/);
   for (const block of blocks) {
     const lines = block.split("\n").filter(Boolean);
