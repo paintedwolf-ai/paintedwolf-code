@@ -364,8 +364,8 @@ it("does not close a buffer or clear a replacement dialog on stale close or bulk
     if (saveStep === 1) return new Promise<boolean>((resolve) => { resolveCloseSave = resolve; });
     return new Promise<boolean>((resolve) => { resolveBulkSave = resolve; });
   });
-  const closeBuffer = vi.fn(() => true);
-  const closeBuffers = vi.fn(() => true);
+  const closeBuffer = vi.fn((key: string, options?: { discardDraft?: boolean }) => closeFilesBuffer(project, key, options));
+  const closeBuffers = vi.fn((keys: string[], options?: { discardDraft?: boolean }) => closeFilesBuffers(project, keys, options));
 
   const confirmations = createRoot((dispose) => {
     onTestFinished(dispose);
