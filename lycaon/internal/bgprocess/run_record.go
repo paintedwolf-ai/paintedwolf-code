@@ -113,8 +113,11 @@ type jobExit struct {
 }
 
 // settle takes over once a job's writers have ended. It releases the last
-// output, records the end and then, in one step, lets every reader find the job
-// ended. The caller announces the end after.
+// output, attempts to persist the end record (falling back to the store's
+// in-memory owed queue for live visibility and retry on storage refusal; a
+// host restart before retry commits leaves the row unended until RecoverLost
+// marks it lost with end_unknown), and then, in one step, lets every reader
+// find the job ended. The caller announces the end after.
 func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	r.jobs.mu.Lock()
 	if proc.settling {
