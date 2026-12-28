@@ -3,6 +3,7 @@ package logscli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,11 +40,9 @@ func decodeJSONLLines[T any](t *testing.T, raw string) []T {
 	return out
 }
 
-func withDeterministicFollowPolls(t *testing.T, steps ...func()) {
-	t.Helper()
-	orig := followWait
+func deterministicFollowWait(steps ...func()) func() bool {
 	idx := 0
-	followWait = func() bool {
+	return func() bool {
 		if idx >= len(steps) {
 			return false
 		}
@@ -54,7 +53,14 @@ func withDeterministicFollowPolls(t *testing.T, steps ...func()) {
 		}
 		return true
 	}
-	t.Cleanup(func() { followWait = orig })
+}
+
+type failingWriter struct {
+	err error
+}
+
+func (w failingWriter) Write([]byte) (int, error) {
+	return 0, w.err
 }
 
 func TestFollowHTTPPreservesBoundarySplitLineAndHonorsFiltersAndJSON(t *testing.T) {
@@ -66,7 +72,7 @@ func TestFollowHTTPPreservesBoundarySplitLineAndHonorsFiltersAndJSON(t *testing.
 	appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:01Z","method":"POST","path":"/err-init","status":500,"duration_ms":12}`+"\n")
 	appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:02Z","method":"POST","path":"/err-split",`)
 
-	withDeterministicFollowPolls(t,
+	wait := deterministicFollowWait(
 		func() {
 			// Complete the split startup line AND append both an excluded 200 and a selected 503 during handoff.
 			appendLine(t, httpPath, `"status":502,"duration_ms":18}`+"\n")
@@ -76,8 +82,8 @@ func TestFollowHTTPPreservesBoundarySplitLineAndHonorsFiltersAndJSON(t *testing.
 	)
 
 	var buf bytes.Buffer
-	if err := runWithWriter(&buf, "pw-logs", []string{"http", "--dir", dir, "--follow", "--errors", "--json", "--no-color"}); err != nil {
-		t.Fatalf("runWithWriter http follow: %v", err)
+	if err := runWithOptions(&buf, wait, "pw-logs", []string{"http", "--dir", dir, "--follow", "--errors", "--json", "--no-color"}); err != nil {
+		t.Fatalf("runWithOptions http follow: %v", err)
 	}
 	got := decodeJSONLLines[logview.HTTPRecord](t, buf.String())
 	if len(got) != 3 {
@@ -92,8 +98,8 @@ func TestFollowHTTPPreservesBoundarySplitLineAndHonorsFiltersAndJSON(t *testing.
 
 	// Non-follow ordinary JSON and human paths remain intact.
 	var nonFollowBuf bytes.Buffer
-	if err := runWithWriter(&nonFollowBuf, "pw-logs", []string{"http", "--dir", dir, "--errors", "--no-color"}); err != nil {
-		t.Fatalf("runWithWriter http non-follow: %v", err)
+	if err := runWithOptions(&nonFollowBuf, nil, "pw-logs", []string{"http", "--dir", dir, "--errors", "--no-color"}); err != nil {
+		t.Fatalf("runWithOptions http non-follow: %v", err)
 	}
 	if !strings.Contains(nonFollowBuf.String(), "/err-init") || strings.Contains(nonFollowBuf.String(), "/ok-init") {
 		t.Fatalf("non-follow human output unexpected:\n%s", nonFollowBuf.String())
@@ -107,13 +113,13 @@ func TestFollowSSELLMAndDenPerfHonorFiltersAndJSON(t *testing.T) {
 	ssePath := filepath.Join(dir, "sse-events.jsonl")
 	appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:00Z","topic":"other","session_id":"s1"}`+"\n")
 	appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:01Z","topic":"settings","session_id":"s1"}`+"\n")
-	withDeterministicFollowPolls(t, func() {
+	sseWait := deterministicFollowWait(func() {
 		appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:02Z","topic":"other","session_id":"s2"}`+"\n")
 		appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:03Z","topic":"settings","session_id":"s2"}`+"\n")
 	})
 	var sseBuf bytes.Buffer
-	if err := runWithWriter(&sseBuf, "pw-logs", []string{"sse", "--dir", dir, "--follow", "--topic", "settings", "--json", "--no-color"}); err != nil {
-		t.Fatalf("runWithWriter sse follow: %v", err)
+	if err := runWithOptions(&sseBuf, sseWait, "pw-logs", []string{"sse", "--dir", dir, "--follow", "--topic", "settings", "--json", "--no-color"}); err != nil {
+		t.Fatalf("runWithOptions sse follow: %v", err)
 	}
 	sseGot := decodeJSONLLines[logview.SSERecord](t, sseBuf.String())
 	if len(sseGot) != 2 || sseGot[0].SessionID != "s1" || sseGot[1].SessionID != "s2" {
@@ -124,13 +130,13 @@ func TestFollowSSELLMAndDenPerfHonorFiltersAndJSON(t *testing.T) {
 	llmPath := filepath.Join(dir, "llm-requests.jsonl")
 	appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:00Z","session_id":"s1","agent_type":"worker","model":"m1"}`+"\n")
 	appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:01Z","session_id":"s1","agent_type":"coordinator","model":"m1"}`+"\n")
-	withDeterministicFollowPolls(t, func() {
+	llmWait := deterministicFollowWait(func() {
 		appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:02Z","session_id":"s2","agent_type":"worker","model":"m2"}`+"\n")
 		appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:03Z","session_id":"s2","agent_type":"coordinator","model":"m2"}`+"\n")
 	})
 	var llmBuf bytes.Buffer
-	if err := runWithWriter(&llmBuf, "pw-logs", []string{"llm", "--dir", dir, "--follow", "--agent", "coordinator", "--json", "--no-color"}); err != nil {
-		t.Fatalf("runWithWriter llm follow: %v", err)
+	if err := runWithOptions(&llmBuf, llmWait, "pw-logs", []string{"llm", "--dir", dir, "--follow", "--agent", "coordinator", "--json", "--no-color"}); err != nil {
+		t.Fatalf("runWithOptions llm follow: %v", err)
 	}
 	llmGot := decodeJSONLLines[logview.LLMRecord](t, llmBuf.String())
 	if len(llmGot) != 2 || llmGot[0].SessionID != "s1" || llmGot[1].SessionID != "s2" {
@@ -140,25 +146,87 @@ func TestFollowSSELLMAndDenPerfHonorFiltersAndJSON(t *testing.T) {
 	// 3. den-perf: follow JSON across initial and appended rows.
 	perfPath := filepath.Join(dir, "den-perf.jsonl")
 	appendLine(t, perfPath, `{"ts":"2026-12-28T10:00:00Z","kind":"stall","duration_ms":120}`+"\n")
-	withDeterministicFollowPolls(t, func() {
+	perfWait := deterministicFollowWait(func() {
 		appendLine(t, perfPath, `{"ts":"2026-12-28T10:00:01Z","kind":"stall","duration_ms":240}`+"\n")
 	})
 	var perfBuf bytes.Buffer
-	if err := runWithWriter(&perfBuf, "pw-logs", []string{"den-perf", "--dir", dir, "--follow", "--json", "--no-color"}); err != nil {
-		t.Fatalf("runWithWriter den-perf follow: %v", err)
+	if err := runWithOptions(&perfBuf, perfWait, "pw-logs", []string{"den-perf", "--dir", dir, "--follow", "--json", "--no-color"}); err != nil {
+		t.Fatalf("runWithOptions den-perf follow: %v", err)
 	}
 	perfGot := decodeJSONLLines[logview.DenPerfRecord](t, perfBuf.String())
 	if len(perfGot) != 2 {
 		t.Fatalf("den-perf follow --json = %+v, want 2 records", perfGot)
 	}
 
-	// 4. Human-mode follow for LLM and HTTP also honors filters and single cursor.
-	withDeterministicFollowPolls(t)
+	// 4. Human-mode LLM follow preserves sequential numbering across polls with filtered rows in between.
+	llmHumanDir := t.TempDir()
+	llmHumanPath := filepath.Join(llmHumanDir, "llm-requests.jsonl")
+	appendLine(t, llmHumanPath, `{"ts":"2026-12-28T10:00:00Z","session_id":"s1","agent_type":"worker","model":"m1"}`+"\n")
+	appendLine(t, llmHumanPath, `{"ts":"2026-12-28T10:00:01Z","session_id":"s1","agent_type":"coordinator","model":"m1"}`+"\n")
+	llmHumanWait := deterministicFollowWait(func() {
+		appendLine(t, llmHumanPath, `{"ts":"2026-12-28T10:00:02Z","session_id":"s2","agent_type":"worker","model":"m2"}`+"\n")
+		appendLine(t, llmHumanPath, `{"ts":"2026-12-28T10:00:03Z","session_id":"s2","agent_type":"coordinator","model":"m2"}`+"\n")
+	})
 	var llmHumanBuf bytes.Buffer
-	if err := runWithWriter(&llmHumanBuf, "pw-logs", []string{"llm", "--dir", dir, "--follow", "--agent", "coordinator", "--no-color"}); err != nil {
-		t.Fatalf("runWithWriter llm follow human: %v", err)
+	if err := runWithOptions(&llmHumanBuf, llmHumanWait, "pw-logs", []string{"llm", "--dir", llmHumanDir, "--follow", "--agent", "coordinator", "--no-color"}); err != nil {
+		t.Fatalf("runWithOptions llm follow human: %v", err)
 	}
-	if !strings.Contains(llmHumanBuf.String(), "coordinator") || strings.Contains(llmHumanBuf.String(), "worker") {
-		t.Fatalf("llm follow human output unexpected:\n%s", llmHumanBuf.String())
+	lines := strings.Split(strings.TrimSpace(llmHumanBuf.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("llm follow human line count = %d, want 2:\n%s", len(lines), llmHumanBuf.String())
+	}
+	if !strings.HasPrefix(lines[0], "#1 ") || !strings.HasPrefix(lines[1], "#2 ") {
+		t.Fatalf("llm follow human numbering unexpected:\n%s", llmHumanBuf.String())
+	}
+	if strings.Contains(llmHumanBuf.String(), "worker") {
+		t.Fatalf("llm follow human leaked excluded agent:\n%s", llmHumanBuf.String())
+	}
+}
+
+func TestFollowReturnsFlushFailureBeforeWaiting(t *testing.T) {
+	dir := t.TempDir()
+	httpPath := filepath.Join(dir, "http-requests.jsonl")
+	appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:01Z","method":"POST","path":"/err-init","status":500,"duration_ms":12}`+"\n")
+	llmPath := filepath.Join(dir, "llm-requests.jsonl")
+	appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:01Z","session_id":"s1","agent_type":"coordinator","model":"m1"}`+"\n")
+
+	wantErr := errors.New("broken pipe")
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "http json", args: []string{"http", "--dir", dir, "--follow", "--json", "--no-color"}},
+		{name: "llm human", args: []string{"llm", "--dir", dir, "--follow", "--no-color"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			waitCalls := 0
+			wait := func() bool {
+				waitCalls++
+				return false
+			}
+			err := runWithOptions(failingWriter{err: wantErr}, wait, "pw-logs", tc.args)
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("runWithOptions error = %v, want %v", err, wantErr)
+			}
+			if waitCalls != 0 {
+				t.Fatalf("waitCalls = %d, want 0 after flush failure", waitCalls)
+			}
+		})
+	}
+}
+
+func TestFollowToleratesInitiallyMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	httpPath := filepath.Join(dir, "http-requests.jsonl")
+	wait := deterministicFollowWait(func() {
+		appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:05Z","method":"GET","path":"/appeared","status":500,"duration_ms":9}`+"\n")
+	})
+	var buf bytes.Buffer
+	if err := runWithOptions(&buf, wait, "pw-logs", []string{"http", "--dir", dir, "--follow", "--errors", "--json", "--no-color"}); err != nil {
+		t.Fatalf("runWithOptions missing-file follow: %v", err)
+	}
+	got := decodeJSONLLines[logview.HTTPRecord](t, buf.String())
+	if len(got) != 1 || got[0].Path != "/appeared" {
+		t.Fatalf("missing-file follow got = %+v, want [/appeared]", got)
 	}
 }

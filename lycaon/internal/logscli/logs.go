@@ -96,10 +96,13 @@ type flags struct {
 
 // Run is the logs viewer entrypoint. prog is the argv0 shown in usage.
 func Run(prog string, args []string) error {
-	return runWithWriter(os.Stdout, prog, args)
+	return runWithOptions(os.Stdout, defaultFollowWait, prog, args)
 }
 
-func runWithWriter(stdout io.Writer, prog string, args []string) error {
+func runWithOptions(stdout io.Writer, wait func() bool, prog string, args []string) error {
+	if wait == nil {
+		wait = defaultFollowWait
+	}
 	u := usage(prog)
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
 		_, _ = fmt.Fprintln(stdout, u)
@@ -197,13 +200,13 @@ func runWithWriter(stdout io.Writer, prog string, args []string) error {
 	case "prompt":
 		return runPrompt(out, f, d)
 	case "llm":
-		return runLLM(out, f, d)
+		return runLLM(out, f, d, wait)
 	case "http":
-		return runHTTP(out, f, d)
+		return runHTTP(out, f, d, wait)
 	case "sse":
-		return runSSE(out, f, d)
+		return runSSE(out, f, d, wait)
 	case "den-perf":
-		return runDenPerf(out, f, d)
+		return runDenPerf(out, f, d, wait)
 	case "sessions":
 		capt, err := logview.Resolve(f.dir)
 		if err != nil {
@@ -219,9 +222,9 @@ func runWithWriter(stdout io.Writer, prog string, args []string) error {
 	}
 }
 
-func runLLM(out *bufio.Writer, f flags, d logview.Display) error {
+func runLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
 	if f.follow && f.file == "" {
-		return followLLM(out, f, d)
+		return followLLM(out, f, d, wait)
 	}
 	recs, err := loadStream[logview.LLMRecord](f, func(c *logview.Capture) ([]logview.LLMRecord, error) { return c.LLM() })
 	if err != nil {
@@ -233,14 +236,14 @@ func runLLM(out *bufio.Writer, f flags, d logview.Display) error {
 	return d.RenderLLMList(out, recs, f.filter())
 }
 
-func runHTTP(out *bufio.Writer, f flags, d logview.Display) error {
+func runHTTP(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
 	if f.follow && f.file == "" {
 		path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.HTTPPath })
 		if err != nil {
 			return err
 		}
 		flt := f.followFilter()
-		return followRows(out, path, f.json, flt.HTTPRecords, d.HTTPRow)
+		return followRows(out, path, f.json, flt.HTTPRecords, d.HTTPRow, wait)
 	}
 	recs, err := loadStream[logview.HTTPRecord](f, func(c *logview.Capture) ([]logview.HTTPRecord, error) { return c.HTTP() })
 	if err != nil {
@@ -252,14 +255,14 @@ func runHTTP(out *bufio.Writer, f flags, d logview.Display) error {
 	return d.RenderHTTP(out, recs, f.filter())
 }
 
-func runSSE(out *bufio.Writer, f flags, d logview.Display) error {
+func runSSE(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
 	if f.follow && f.file == "" {
 		path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.SSEPath })
 		if err != nil {
 			return err
 		}
 		flt := f.followFilter()
-		return followRows(out, path, f.json, flt.SSERecords, d.SSERow)
+		return followRows(out, path, f.json, flt.SSERecords, d.SSERow, wait)
 	}
 	recs, err := loadStream[logview.SSERecord](f, func(c *logview.Capture) ([]logview.SSERecord, error) { return c.SSE() })
 	if err != nil {
@@ -271,13 +274,13 @@ func runSSE(out *bufio.Writer, f flags, d logview.Display) error {
 	return d.RenderSSE(out, recs, f.filter())
 }
 
-func runDenPerf(out *bufio.Writer, f flags, d logview.Display) error {
+func runDenPerf(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
 	if f.follow && f.file == "" {
 		path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.DenPerfPath })
 		if err != nil {
 			return err
 		}
-		return followRows(out, path, f.json, nil, d.DenPerfRow)
+		return followRows(out, path, f.json, nil, d.DenPerfRow, wait)
 	}
 	recs, err := loadStream[logview.DenPerfRecord](f, func(c *logview.Capture) ([]logview.DenPerfRecord, error) { return c.DenPerf() })
 	if err != nil {
@@ -530,10 +533,6 @@ func writeJSONL[T any](out *bufio.Writer, recs []T) error {
 	return nil
 }
 
-// followWait pauses between follow polls and returns false to stop streaming.
-// Tests override it to interleave deterministic appends without sleeps.
-var followWait = defaultFollowWait
-
 func defaultFollowWait() bool {
 	time.Sleep(600 * time.Millisecond)
 	return true
@@ -547,7 +546,7 @@ func (f flags) followFilter() logview.Filter {
 
 // followLLM streams existing then newly-captured LLM rows from a single cursor,
 // applying active filters and honoring --json.
-func followLLM(out *bufio.Writer, f flags, d logview.Display) error {
+func followLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
 	path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.LLMPath })
 	if err != nil {
 		return err
@@ -568,11 +567,15 @@ func followLLM(out *bufio.Writer, f flags, d logview.Display) error {
 		} else {
 			for _, r := range matched {
 				n++
-				_, _ = fmt.Fprintln(out, d.LLMRow(n, r))
+				if _, err := fmt.Fprintln(out, d.LLMRow(n, r)); err != nil {
+					return err
+				}
 			}
 		}
-		_ = out.Flush()
-		if !followWait() {
+		if err := out.Flush(); err != nil {
+			return err
+		}
+		if !wait() {
 			return nil
 		}
 	}
@@ -580,7 +583,7 @@ func followLLM(out *bufio.Writer, f flags, d logview.Display) error {
 
 // followRows streams existing then newly-captured rows from a single cursor,
 // applying any stream filter and honoring --json.
-func followRows[T any](out *bufio.Writer, path string, asJSON bool, filter func([]T) []T, render func(T) string) error {
+func followRows[T any](out *bufio.Writer, path string, asJSON bool, filter func([]T) []T, render func(T) string, wait func() bool) error {
 	t := logview.NewTailer[T](path, true)
 	for {
 		fresh, err := t.Poll()
@@ -596,11 +599,15 @@ func followRows[T any](out *bufio.Writer, path string, asJSON bool, filter func(
 			}
 		} else {
 			for _, r := range fresh {
-				_, _ = fmt.Fprintln(out, render(r))
+				if _, err := fmt.Fprintln(out, render(r)); err != nil {
+					return err
+				}
 			}
 		}
-		_ = out.Flush()
-		if !followWait() {
+		if err := out.Flush(); err != nil {
+			return err
+		}
+		if !wait() {
 			return nil
 		}
 	}
