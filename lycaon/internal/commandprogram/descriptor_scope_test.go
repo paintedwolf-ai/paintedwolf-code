@@ -179,7 +179,7 @@ func (d realExternalCatDispatch) Launch(ctx context.Context, request OperationRe
 		Complete:            true,
 		PublicationEligible: true,
 		EffectCertainty:     toolcontract.EffectAttempted,
-		Evidence: toolcontract.EvidenceRef{
+		Evidence: toolcontract.OperationEvidence{
 			Owner:    "external",
 			OwnerRef: "cat",
 			Kind:     "process",
@@ -188,7 +188,7 @@ func (d realExternalCatDispatch) Launch(ctx context.Context, request OperationRe
 }
 
 func TestExternalDrainOfFailingRedirectedInputDoesNotPublishOrSucceed(t *testing.T) {
-	wantEvidence := toolcontract.EvidenceRef{
+	wantEvidence := toolcontract.OperationEvidence{
 		Owner:    "external",
 		OwnerRef: "cat",
 		Kind:     "process",
