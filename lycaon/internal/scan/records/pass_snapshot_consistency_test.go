@@ -43,8 +43,9 @@ func (h *readSnapshotHookHandle) BeginReadTx(ctx context.Context) (*sql.Tx, erro
 		_ = tx.Rollback()
 		return nil, err
 	}
+	call := int(h.calls.Add(1))
 	if h.onBeginRead != nil {
-		h.onBeginRead(int(h.calls.Add(1)))
+		h.onBeginRead(call)
 	}
 	return tx, nil
 }

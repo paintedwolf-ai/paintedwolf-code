@@ -144,7 +144,7 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 	if len(scoped.TopLocations) > 0 {
 		kept := make([]api.BoardScanTopLocation, 0, len(scoped.TopLocations))
 		for _, loc := range scoped.TopLocations {
-			if folder.Inventory.PathReadable(loc.Path) {
+			if folder.Inventory.PathReadable(loc.URI) {
 				kept = append(kept, loc)
 			} else {
 				withheld = true
