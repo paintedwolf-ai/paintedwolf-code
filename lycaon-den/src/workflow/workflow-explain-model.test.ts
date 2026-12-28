@@ -97,4 +97,39 @@ describe("topology legs", () => {
       ["Waiting", "Starts after Edge case hunt", 0],
     ]);
   });
+
+  it("resolves cross-stage predecessors when passed stage-filtered dependent rows", () => {
+    const triageMeta: WorkflowExplainMeta = {
+      phase_id: "triage",
+      summary: "Triage findings",
+      body: "Why.",
+      progress: { topology: { stages: ["triage"] } },
+    };
+    const filtered = workflowExplainLegs(triageMeta, huntRun);
+    expect(filtered.map((leg) => leg.id)).toEqual(["triage"]);
+
+    // Outside-stage predecessor hunt_edges is still retry_pending while hunt_correctness is complete.
+    expect(
+      topologyLegRows(filtered, huntRun).map((row) => [row.key, row.status, row.readout]),
+    ).toEqual([["triage", "Waiting", "Starts after Edge case hunt"]]);
+
+    // Once the outside-stage predecessor completes, triage no longer waits on it.
+    const settledLegs: WorkflowTopologyLeg[] = legs.map((leg) =>
+      leg.id === "hunt_edges" ? { ...leg, status: "complete" } : leg,
+    );
+    const settledRun = {
+      ...huntRun,
+      ui: { ...huntRun.ui, topology_legs: settledLegs },
+    } as WorkflowRun;
+    const settledFiltered = workflowExplainLegs(triageMeta, settledRun);
+    expect(settledFiltered.map((leg) => leg.id)).toEqual(["triage"]);
+    expect(
+      topologyLegRows(settledFiltered, settledRun).map((row) => [row.key, row.status, row.readout]),
+    ).toEqual([["triage", "Waiting", "Not started yet"]]);
+
+    // Without run topology context, outside-stage predecessors cannot be resolved.
+    expect(
+      topologyLegRows(filtered, undefined).map((row) => [row.key, row.status, row.readout]),
+    ).toEqual([["triage", "Waiting", "Not started yet"]]);
+  });
 });
