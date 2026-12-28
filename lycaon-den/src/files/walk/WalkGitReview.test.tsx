@@ -337,7 +337,7 @@ describe("Git walk review", () => {
       view.unmount();
     }
 
-    // Disposal cancels held failure without emitting late notice, while uncancelled failure reports notice and clears busy state.
+    // Uncancelled failures report a notice; disposal drops held rejections.
     {
       const pendingActive = deferred<SourceComparison>();
       const pendingDisposed = deferred<SourceComparison>();
