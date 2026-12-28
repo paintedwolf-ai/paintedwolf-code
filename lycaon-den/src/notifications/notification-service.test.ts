@@ -61,14 +61,107 @@ describe("device-wide chat notifications", () => {
   });
 
   it("retains the meaningful-turn identity when a finished row is republished", async () => {
-    const { svc, sends } = setup({ finishedRun: async () => ({ activeMs: 5000, identity: "same-settled-turn" }) });
+    const ensurePermission = vi.fn(async (): Promise<EnsureNotificationPermissionResult> => "granted");
+    const finishedRun = vi.fn(async () => ({ activeMs: 5000, identity: "same-settled-turn" }));
+    const { svc, sends, cancel } = setup({ ensurePermission, finishedRun });
     svc.observe([]);
     svc.observe([row("s1", "turn_finished")]);
     await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    // Withdraw and republish the same settled turn; wait for the queued cancel
+    // and second finishedRun lookup to settle unaborted before driving a
+    // distinct same-session notification as a queue barrier.
     svc.observe([]);
     svc.observe([row("s1", "turn_finished")]);
-    await Promise.resolve();
-    expect(sends).toHaveLength(1);
+    await vi.waitFor(() => expect(finishedRun).toHaveBeenCalledTimes(2));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    svc.observe([row("s1", "ask", "2026-10-18T00:02:00Z")]);
+    await vi.waitFor(() => expect(sends).toHaveLength(2));
+    expect(sends.map(n => n.body)).toEqual([
+      "Finished — Chat s1",
+      "Needs your input — Chat s1",
+    ]);
+    expect(ensurePermission).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledWith(["s1"]);
+  });
+
+  it.each([
+    { name: "delivered send", permission: "granted" as const, sendResult: "delivered", expectedSends: 2 },
+    { name: "inhibited send", permission: "granted" as const, sendResult: "inhibited", expectedSends: 2 },
+    { name: "skipped send", permission: "granted" as const, sendResult: "skipped", expectedSends: 2 },
+    { name: "rejected send adapter", permission: "granted" as const, sendResult: "reject", expectedSends: 2 },
+    { name: "denied permission", permission: "denied" as const, sendResult: "delivered", expectedSends: 1 },
+    { name: "unavailable permission", permission: "unavailable" as const, sendResult: "delivered", expectedSends: 1 },
+    { name: "rejected permission adapter", permission: "reject" as const, sendResult: "delivered", expectedSends: 1 },
+  ])("does not retry the same observed transition after $name once settled", async ({ permission, sendResult, expectedSends }) => {
+    const firstSettled = deferred<void>();
+    let permissionCalls = 0;
+    let sendCalls = 0;
+    const ensurePermission = vi.fn(async (): Promise<EnsureNotificationPermissionResult> => {
+      permissionCalls += 1;
+      if (permissionCalls === 1) {
+        if (permission === "reject") {
+          firstSettled.resolve();
+          throw new Error("permission adapter failed");
+        }
+        if (permission !== "granted") firstSettled.resolve();
+        return permission;
+      }
+      return "granted";
+    });
+    const { svc, sends, cancel } = setup({
+      ensurePermission,
+      send: async (n) => {
+        sendCalls += 1;
+        sends.push(n);
+        if (sendCalls === 1) {
+          firstSettled.resolve();
+          if (sendResult === "reject") throw new Error("send adapter failed");
+          return sendResult;
+        }
+        return "delivered";
+      },
+    });
+
+    const first = row("s1", "ask", "2026-10-18T00:00:00Z");
+    svc.observe([]);
+    svc.observe([first]);
+    await firstSettled.promise;
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    // Withdraw and re-observe the same transition, letting the queued cancel
+    // and re-observed emit drain unaborted before driving a distinct barrier.
+    svc.observe([]);
+    svc.observe([first]);
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    svc.observe([row("s1", "checkpoint", "2026-10-18T00:01:00Z")]);
+    await vi.waitFor(() => expect(sends).toHaveLength(expectedSends));
+    expect(ensurePermission).toHaveBeenCalledTimes(2);
+    expect(sends.at(-1)?.body).toBe("Needs your approval — Chat s1");
+  });
+
+  it("allows reappearance after early suppression before a transition is recorded", async () => {
+    let focused = true;
+    const ensurePermission = vi.fn(async (): Promise<EnsureNotificationPermissionResult> => "granted");
+    const { svc, sends, cancel } = setup({ isFocused: () => focused, ensurePermission });
+
+    const ask = row("s1", "ask", "2026-10-18T00:00:00Z");
+    svc.observe([]);
+    svc.observe([ask]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(ensurePermission).not.toHaveBeenCalled();
+
+    svc.observe([]);
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    focused = false;
+    svc.observe([ask]);
+
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+    expect(sends[0]?.body).toBe("Needs your input — Chat s1");
+    expect(ensurePermission).toHaveBeenCalledTimes(1);
   });
 
   it("drops all classes while focused and honors enabled and per-class preferences", async () => {
