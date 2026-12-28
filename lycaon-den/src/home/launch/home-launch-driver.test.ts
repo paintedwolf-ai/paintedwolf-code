@@ -994,11 +994,11 @@ describe("home launch persistence", () => {
     expect(host.prompts).toHaveLength(0);
   });
 
-  it("discards in-flight upload preparation when the launch is halted mid-upload and delivers on the unhalted same-client control", async () => {
+  it("discards in-flight upload preparation when the launch is halted mid-upload", async () => {
     let uploadStarted!: () => void;
     let releaseUpload!: () => void;
-    let uploadStartedPromise = new Promise<void>((resolve) => { uploadStarted = resolve; });
-    let uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
+    const uploadStartedPromise = new Promise<void>((resolve) => { uploadStarted = resolve; });
+    const uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
 
     const baseUpload = client!.uploadAttachment;
     client!.uploadAttachment = vi.fn(async (...args: Parameters<LycaonClient["uploadAttachment"]>) => {
@@ -1022,10 +1022,27 @@ describe("home launch persistence", () => {
     await haltedSettled;
     expect(host.prompts).toHaveLength(0);
     expect(handoffs).toHaveLength(0);
+  });
 
-    // Same-client control without halt settles with the prompt delivered and handed off.
-    uploadStartedPromise = new Promise<void>((resolve) => { uploadStarted = resolve; });
-    uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
+  it("delivers and hands off the unhalted same-client mid-upload control on driver settlement", async () => {
+    let uploadStarted!: () => void;
+    let releaseUpload!: () => void;
+    const uploadStartedPromise = new Promise<void>((resolve) => { uploadStarted = resolve; });
+    const uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
+
+    const baseUpload = client!.uploadAttachment;
+    client!.uploadAttachment = vi.fn(async (...args: Parameters<LycaonClient["uploadAttachment"]>) => {
+      uploadStarted();
+      await uploadGate;
+      return baseUpload(...args);
+    });
+
+    const itemId = "item-control-mid-upload";
+    await stageLaunchBytes(itemId, new Blob(["payload"], { type: "text/plain" }));
+    const chip: LaunchChip = {
+      kind: "bytes", itemId, name: "payload.txt", mime: "text/plain", byteLength: 7, snapshot: "ready",
+    };
+
     const controlId = launch("Prompt completed mid-upload control", [chip]);
     const controlSettled = waitForDriverSettled(controlId);
     driveLaunch(controlId);
