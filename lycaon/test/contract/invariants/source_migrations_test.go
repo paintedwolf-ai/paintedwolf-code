@@ -105,6 +105,7 @@ func EmitBatchTx() {}
 type sourceSettlement struct{}
 func commitSourceMutationTxWithCache() { feed.EmitBatchTx() }
 func (s *sourceSettlement) commitWithoutStore() { feed.EmitBatch() }
+func (s *sourceSettlement) commitPreparedRows() { feed.EmitBatchTx() }
 `,
 		"lycaon/internal/tools/native/record.go": "package native" + importFeed + `
 func commitAgentMutationTx() { feed.EmitTx() }
@@ -112,12 +113,22 @@ func commitAgentMutationWithoutStore() { feed.Emit() }
 `,
 		"lycaon/internal/worker/promotion.go": "package worker" + importFeed + "type SQLStore struct{}; func (*SQLStore) CommitPromotion() { feed.EmitBatchTx() }",
 	}
+	const projectSource = "lycaon/internal/projectsource/commit.go"
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		editor: strings.Replace(files[editor], "feed.EmitTx()", "_ = feed.EmitTx", 1),
 	})), check), invariantstest.Violates, 1)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		editor: strings.Replace(files[editor], "feed.EmitTx()", "_ = feed.EmitTx; feed := struct{ EmitTx func() }{}; feed.EmitTx()", 1),
+	})), check), invariantstest.Violates, 1)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+		projectSource: strings.Replace(files[projectSource], "func (s *sourceSettlement) commitPreparedRows() { feed.EmitBatchTx() }", "func (s *sourceSettlement) commitPreparedRows() {}", 1),
+	})), check), invariantstest.Violates, 1)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+		projectSource: strings.Replace(files[projectSource], "func (s *sourceSettlement) commitPreparedRows() { feed.EmitBatchTx() }", "func (s *sourceSettlement) commitPreparedRows() { feed.EmitTx() }", 1),
+	})), check), invariantstest.Violates, 1)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+		projectSource: strings.Replace(files[projectSource], "func (s *sourceSettlement) commitPreparedRows() { feed.EmitBatchTx() }", "func (s *sourceSettlement) commitPreparedRows() { _ = func() { feed.EmitBatchTx() } }", 1),
 	})), check), invariantstest.Violates, 1)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		sourcefeed: files[sourcefeed] + "\nconst Unregistered = EmitDoor(\"unnamed\")\n",

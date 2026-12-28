@@ -2,11 +2,14 @@ package projectsource
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -213,4 +216,131 @@ func TestAgentEffectBatchAdmitsBeforeIntentAndReleasesAbandonment(t *testing.T) 
 	if row.Status != SourceMutationFailed || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
 		t.Fatalf("abandonment status=%s usage=%+v", row.Status, memory.InUse())
 	}
+}
+
+type recordingFeedSink struct {
+	mu           sync.Mutex
+	staged       []api.SourceChangesEvent
+	deliverCalls int
+	onStageTx    func(ctx context.Context, tx *sql.Tx, ev api.SourceChangesEvent) error
+}
+
+func (s *recordingFeedSink) SourceChanged(context.Context, api.SourceChangesEvent) error { return nil }
+
+func (s *recordingFeedSink) SourceChangedTx(ctx context.Context, tx *sql.Tx, ev api.SourceChangesEvent) error {
+	s.mu.Lock()
+	s.staged = append(s.staged, ev)
+	hook := s.onStageTx
+	s.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, tx, ev)
+	}
+	return nil
+}
+
+func (s *recordingFeedSink) Deliver() {
+	s.mu.Lock()
+	s.deliverCalls++
+	s.mu.Unlock()
+}
+
+func (s *recordingFeedSink) snapshot() ([]api.SourceChangesEvent, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.staged), s.deliverCalls
+}
+
+func prepareAppliedBatch(t *testing.T, service *SourceMutationService, memory *toolcontract.ProgramMemory, p *Project, root, name, body string) sourceeffect.PendingEffects {
+	t.Helper()
+	effect := batchFilePlan(p, root, name, body)
+	batch, err := service.PrepareEffects(t.Context(), memory, []sourceeffect.Plan{effect})
+	testutil.FailErr(t, "prepare "+name, err)
+	result, err := fseffect.Replace(fseffect.ReplaceRequest{Location: effect.Target, Source: strings.NewReader(body), Mode: 0o644})
+	testutil.FailErr(t, "publish "+name, err)
+	testutil.FailErr(t, "record "+name, batch.Record(t.Context(), []sourceeffect.Completion{{Attempted: true, Result: result}}))
+	return batch
+}
+
+func TestAgentEffectBatchSourceFeedCombinedDeliveryAndRollback(t *testing.T) {
+	t.Run("combined multi-row settlement delivers once on commit with exact paths", func(t *testing.T) {
+		service, p, root, _ := sourceMutationFixture(t)
+		sink := &recordingFeedSink{}
+		t.Cleanup(sourcefeed.Bind(sink))
+		sink.onStageTx = func(context.Context, *sql.Tx, api.SourceChangesEvent) error {
+			if _, delivered := sink.snapshot(); delivered != 0 {
+				t.Errorf("Deliver called %d times before tx commit", delivered)
+			}
+			return nil
+		}
+		memory := testSourceOperationMemory(t)
+		b1 := prepareAppliedBatch(t, service, memory, p, root, "a.txt", "alpha")
+		b2 := prepareAppliedBatch(t, service, memory, p, root, "b.txt", "beta")
+
+		testutil.FailErr(t, "settle combined pages", service.SettleEffects(t.Context(), []sourceeffect.PendingEffects{b1, b2}))
+		staged, delivered := sink.snapshot()
+		if len(staged) != 1 || delivered != 1 {
+			t.Fatalf("combined settlement staged=%d delivered=%d, want 1 and 1", len(staged), delivered)
+		}
+		var paths []string
+		for _, ch := range staged[0].Changes {
+			paths = append(paths, ch.Path)
+		}
+		slices.Sort(paths)
+		if !slices.Equal(paths, []string{"a.txt", "b.txt"}) {
+			t.Fatalf("combined paths = %v, want [a.txt b.txt]", paths)
+		}
+	})
+
+	t.Run("single-row settlement control delivers once", func(t *testing.T) {
+		service, p, root, _ := sourceMutationFixture(t)
+		sink := &recordingFeedSink{}
+		t.Cleanup(sourcefeed.Bind(sink))
+		memory := testSourceOperationMemory(t)
+		b := prepareAppliedBatch(t, service, memory, p, root, "single.txt", "one")
+
+		testutil.FailErr(t, "settle single page", service.SettleEffects(t.Context(), []sourceeffect.PendingEffects{b}))
+		staged, delivered := sink.snapshot()
+		if len(staged) != 1 || delivered != 1 {
+			t.Fatalf("single settlement staged=%d delivered=%d, want 1 and 1", len(staged), delivered)
+		}
+		if len(staged[0].Changes) != 1 || staged[0].Changes[0].Path != "single.txt" {
+			t.Fatalf("single settlement changes = %+v, want [single.txt]", staged[0].Changes)
+		}
+	})
+
+	t.Run("commit failure after staging rolls back without visible delivery", func(t *testing.T) {
+		service, p, root, _ := sourceMutationFixture(t)
+		_, err := service.Journal.db.ExecContext(t.Context(), `
+			CREATE TABLE stage_rollback_parent (id INTEGER PRIMARY KEY);
+			CREATE TABLE stage_rollback_guard (parent_id INTEGER NOT NULL REFERENCES stage_rollback_parent(id) DEFERRABLE INITIALLY DEFERRED);
+		`)
+		testutil.FailErr(t, "create deferred FK rollback guard", err)
+
+		sink := &recordingFeedSink{}
+		t.Cleanup(sourcefeed.Bind(sink))
+		sink.onStageTx = func(ctx context.Context, tx *sql.Tx, _ api.SourceChangesEvent) error {
+			// Insert succeeds during staging; deferred FK fails at tx.Commit().
+			_, err := tx.ExecContext(ctx, `INSERT INTO stage_rollback_guard(parent_id) VALUES (999999)`)
+			return err
+		}
+		memory := testSourceOperationMemory(t)
+		b1 := prepareAppliedBatch(t, service, memory, p, root, "r1.txt", "one")
+		b2 := prepareAppliedBatch(t, service, memory, p, root, "r2.txt", "two")
+
+		if err := service.SettleEffects(t.Context(), []sourceeffect.PendingEffects{b1, b2}); err == nil {
+			t.Fatal("expected deferred FK commit failure after staging")
+		}
+		staged, delivered := sink.snapshot()
+		if len(staged) != 1 {
+			t.Fatalf("staged calls = %d, want 1 (staging completed before commit failure)", len(staged))
+		}
+		if delivered != 0 {
+			t.Fatalf("delivered calls after rollback = %d, want 0", delivered)
+		}
+		var guardRows int
+		testutil.FailErr(t, "count rolled-back guard rows", service.Journal.db.QueryRowContext(t.Context(), `SELECT count(*) FROM stage_rollback_guard`).Scan(&guardRows))
+		if guardRows != 0 {
+			t.Fatalf("rolled-back tx retained %d guard rows, want 0", guardRows)
+		}
+	})
 }
