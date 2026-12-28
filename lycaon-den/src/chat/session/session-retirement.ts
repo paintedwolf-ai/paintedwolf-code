@@ -143,7 +143,8 @@ export async function retireSessionLocally(
   const next = removingActive
     ? nextRecentSession(deps.recents.state.recents, row)
     : null;
-  deps.retireEntity(row, options);
+  if (options) deps.retireEntity(row, options);
+  else deps.retireEntity(row);
   if (!removingActive) return;
   if (next) {
     // Retiring a subject does not dismiss the project's management view.

@@ -1,6 +1,6 @@
 /** Pending composer state shared by workspace views. */
 
-import { createSignal, untrack } from "solid-js";
+import { createSignal } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { sameComposerAttachment, type ComposerPendingAttachment } from "./composer-attachments.ts";
 import { isTauriRuntime } from "../../platform/runtime.ts";
@@ -27,9 +27,20 @@ type ComposerDocumentSeed = ChatDestination & {
   attachments: ComposerPendingAttachment[];
 };
 
-const [documents, setDocuments] = createSignal<
-  Record<string, SharedComposerDocument>
->({});
+let docsByKey: Record<string, SharedComposerDocument> = {};
+const [docRevision, bumpDocRevision] = createSignal(0);
+
+function setDocuments(
+  update:
+    | Record<string, SharedComposerDocument>
+    | ((current: Record<string, SharedComposerDocument>) => Record<string, SharedComposerDocument>),
+): void {
+  const next = typeof update === "function" ? update(docsByKey) : update;
+  if (next === docsByKey) return;
+  docsByKey = next;
+  bumpDocRevision((revision) => revision + 1);
+}
+
 const listeners = new Set<(document: SharedComposerDocument) => void>();
 const localPreviewUrls = new Map<string, string>();
 let listening = false;
@@ -74,7 +85,7 @@ function serializableSeed(seed: ComposerDocumentSeed): ComposerDocumentSeed {
 }
 
 function note(document: SharedComposerDocument): SharedComposerDocument {
-  const previous = untrack(documents)[key(document)];
+  const previous = docsByKey[key(document)];
   if (previous && previous.revision > document.revision) return previous;
   const previews = new Map(
     (previous?.attachments ?? []).flatMap((attachment) => {
@@ -124,7 +135,7 @@ function note(document: SharedComposerDocument): SharedComposerDocument {
 
 function localDocument(seed: ComposerDocumentSeed): SharedComposerDocument {
   return (
-    untrack(documents)[key(seed)] ?? {
+    docsByKey[key(seed)] ?? {
       ...restoreSeed(seed),
       revision: 1,
     }
@@ -134,7 +145,8 @@ function localDocument(seed: ComposerDocumentSeed): SharedComposerDocument {
 export function sharedComposerDocument(
   destination: ChatDestination,
 ): SharedComposerDocument | undefined {
-  return documents()[key(destination)];
+  docRevision();
+  return docsByKey[key(destination)];
 }
 
 /** Session IDs provably owned by `projectId` in shared composer memory or persisted attachment drafts. */
@@ -142,7 +154,7 @@ export function sharedComposerSessionIdsForProject(projectId: string): string[] 
   const targetProject = projectId.trim();
   if (!targetProject) return [];
   const ids = new Set<string>();
-  for (const doc of Object.values(untrack(documents))) {
+  for (const doc of Object.values(docsByKey)) {
     if (doc.projectId === targetProject && doc.sessionId.trim()) {
       ids.add(doc.sessionId.trim());
     }
