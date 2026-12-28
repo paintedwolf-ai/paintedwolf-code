@@ -24,7 +24,7 @@ describe("shell contribution effects", () => {
         readyChat: () => ({ projectId: "project", sessionId: "session" }), nav, windowNavCollapsed: () => false,
         contextHidden: () => false, splitLive: () => false, stageColumnStageId: () => null,
         stageFeatureFlags: () => ({ securityScannersEnabled: true }), focusedPeerSubject: () => null,
-        focusedPeerViews: () => [], openStageWithPlacement, openCommand: vi.fn(), windowFocused: () => false });
+        projectPeerViews: () => [], openStageWithPlacement, openCommand: vi.fn(), windowFocused: () => false });
       return null;
     });
     for (const destination of ["context.files", "settings.providers", "home", "chat", "composer", "sidebar", "all_chats"]) seams.effects.navigate(destination);
@@ -39,5 +39,43 @@ describe("shell contribution effects", () => {
     flush(() => setNav("settings"));
     expect(liveShellFactLookup()?.("active_view", "settings")).toBe(true);
     view.unmount(); expect(seams.stop).toHaveBeenCalledOnce();
+  });
+
+  it("gates peer_views_present on same-project peer windows across distinct chats and excludes other projects", () => {
+    const shell = createShellStore("connected");
+    shell.commitStageScope({ projectId: "proj-a", sessionId: "chat-1" });
+    const appStore = createAppStore();
+    const [peers, setPeers] = createSignal<Array<{ label: string; number: number; title: string; kind: "chat"; current: boolean }>>([]);
+    const view = render(() => {
+      createShellContributions({
+        shell, appStore,
+        activeChat: () => ({ projectId: "proj-a", sessionId: "chat-1" }),
+        readyChat: () => ({ projectId: "proj-a", sessionId: "chat-1" }),
+        nav: () => "chats",
+        windowNavCollapsed: () => false,
+        contextHidden: () => false,
+        splitLive: () => false,
+        stageColumnStageId: () => null,
+        stageFeatureFlags: () => ({ securityScannersEnabled: true }),
+        focusedPeerSubject: () => null,
+        projectPeerViews: peers,
+        openStageWithPlacement: vi.fn(),
+        openCommand: vi.fn(),
+        windowFocused: () => true,
+      });
+      return null;
+    });
+
+    // No peer windows in the active project (e.g. only another project has peer windows).
+    expect(liveShellFactLookup()?.("peer_views_present", null)).toBe(false);
+
+    // Same-project peer window for a different chat enables view.jump* and view.switch.
+    flush(() => setPeers([{ label: "peer-2", number: 2, title: "Chat 2", kind: "chat", current: false }]));
+    expect(liveShellFactLookup()?.("peer_views_present", null)).toBe(true);
+
+    // Clearing active-project peers turns the fact back off.
+    flush(() => setPeers([]));
+    expect(liveShellFactLookup()?.("peer_views_present", null)).toBe(false);
+    view.unmount();
   });
 });
