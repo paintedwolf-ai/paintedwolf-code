@@ -191,7 +191,7 @@ async function expectReadingRowHeldAcross(page: Page, gates: { hold: (edge: "bef
     `${edge} returned message identities must be new relative to pre-release DOM`,
   ).toBe(true);
 
-  // Verify an actual returned message identity from this held response is newly present before asserting anchor stability.
+  // Verify a returned message identity from this held response appears before checking anchor stability.
   await expect.poll(async () => {
     const afterKeys = await page.getByTestId("worker-activity").locator("[data-worker-item-key]").evaluateAll(
       (nodes) => nodes.map((node) => node.getAttribute("data-worker-item-key") ?? "").filter(Boolean),
