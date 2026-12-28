@@ -130,6 +130,9 @@ describe("VerifyTestNudge", () => {
 
     fireEvent.click(screen.getByTestId("system-nudge-secondary"));
     await waitFor(() => expect(dismissVerifySettings).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect((screen.getByTestId("system-nudge-primary") as HTMLButtonElement).disabled).toBe(false),
+    );
     expect(screen.getByTestId("verify-test-nudge")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("system-nudge-primary"));
