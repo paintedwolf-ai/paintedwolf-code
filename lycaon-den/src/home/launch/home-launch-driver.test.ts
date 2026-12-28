@@ -909,10 +909,9 @@ describe("home launch persistence", () => {
 
       const id = launch("Retry via default sleep");
       driveLaunch(id);
-      for (let i = 0; i < 30; i++) await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(300);
       expect(sendCalls).toBe(1);
       await vi.advanceTimersByTimeAsync(1_000);
-      for (let i = 0; i < 30; i++) await Promise.resolve();
       expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]);
       expect(sendCalls).toBe(2);
 
@@ -924,7 +923,7 @@ describe("home launch persistence", () => {
       });
       const id2 = launch("Halted during default sleep");
       driveLaunch(id2);
-      for (let i = 0; i < 30; i++) await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(300);
       expect(secondSendCalls).toBe(1);
       haltLaunch(id2);
       await vi.advanceTimersByTimeAsync(5_000);
@@ -941,10 +940,10 @@ describe("home launch persistence", () => {
     const uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
 
     const baseUpload = client!.uploadAttachment;
-    client!.uploadAttachment = vi.fn(async (projectId: string, file: File) => {
+    client!.uploadAttachment = vi.fn(async (...args: Parameters<LycaonClient["uploadAttachment"]>) => {
       uploadStarted();
       await uploadGate;
-      return baseUpload(projectId, file);
+      return baseUpload(...args);
     });
 
     const otherClient = stubClient({
@@ -977,10 +976,10 @@ describe("home launch persistence", () => {
     const upload2StartedPromise = new Promise<void>((resolve) => { upload2Started = resolve; });
     const upload2Gate = new Promise<void>((resolve) => { releaseUpload2 = resolve; });
     client = stubClient({
-      uploadAttachment: vi.fn(async (projectId: string, file: File) => {
+      uploadAttachment: vi.fn(async (...args: Parameters<LycaonClient["uploadAttachment"]>) => {
         upload2Started();
         await upload2Gate;
-        return baseUpload(projectId, file);
+        return baseUpload(...args);
       }),
     });
     const id2 = launch("Prompt halted mid-upload", [chip]);
