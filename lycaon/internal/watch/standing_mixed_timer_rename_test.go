@@ -104,8 +104,8 @@ func TestStandingWatchMetadataRenameWithElapsedInheritedAt(t *testing.T) {
 		t.Fatalf("expected ValidationError for new past At, got %v", err)
 	}
 
-	// Control 2: changing TimeZone on a watch with elapsed At is still rejected.
-	newTZ := "America/New_York"
+	// Control 2: changing TimeZone where At stays past (14:05 CET = 13:05 UTC) is rejected.
+	newTZ := "Europe/Berlin"
 	_, err = h.engine.Update(ctx, h.ownerID, h.projectID, w.WatchID, reloaded.Revision, StandingWatchPatch{
 		TimeZone: &newTZ,
 	})
