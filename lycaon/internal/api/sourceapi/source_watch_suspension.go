@@ -9,14 +9,18 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 )
 
-func (s *Watch) bindWorkspaceWatch(ctx context.Context, p *project.Project) (bound bool, active bool, state *projectWatchCoverage, boundGen uint64) {
+func (s *Watch) bindWorkspaceWatchForEpoch(ctx context.Context, p *project.Project, attemptEpoch uint64) (bound bool, active bool, state *projectWatchCoverage, boundGen uint64) {
 	s.watchBindingMu.Lock()
 	defer s.watchBindingMu.Unlock()
-	if s.suspendedWatches[p.ID] > 0 {
+	if s.suspendedWatches[p.ID] > 0 || s.watchStopped[p.ID] || s.watchLifecycleEpoch[p.ID] != attemptEpoch {
 		return false, false, nil, 0
 	}
 	current, err := s.ProjectRegistry.Get(ctx, p.ID)
-	if err != nil || current.RootsGeneration != p.RootsGeneration {
+	if err != nil || current == nil || current.RootsGeneration != p.RootsGeneration {
+		if err != nil || current == nil {
+			delete(s.watchStopped, p.ID)
+			delete(s.watchLifecycleEpoch, p.ID)
+		}
 		return false, false, nil, 0
 	}
 	roots := make([]sourcefeed.RootSpec, 0, len(p.Roots))
@@ -33,11 +37,31 @@ func (s *Watch) bindWorkspaceWatch(ctx context.Context, p *project.Project) (bou
 func (s *Watch) watchBindingCurrent(ctx context.Context, p *project.Project) bool {
 	s.watchBindingMu.Lock()
 	defer s.watchBindingMu.Unlock()
-	if s.suspendedWatches[p.ID] > 0 {
+	if s.suspendedWatches[p.ID] > 0 || s.watchStopped[p.ID] {
 		return false
 	}
 	current, err := s.ProjectRegistry.Get(ctx, p.ID)
 	return err == nil && current != nil && current.RootsGeneration == p.RootsGeneration
+}
+
+func (s *Watch) watchBindingCurrentForEpoch(ctx context.Context, p *project.Project, attemptEpoch uint64) bool {
+	s.watchBindingMu.Lock()
+	defer s.watchBindingMu.Unlock()
+	if s.suspendedWatches[p.ID] > 0 || s.watchStopped[p.ID] || s.watchLifecycleEpoch[p.ID] != attemptEpoch {
+		return false
+	}
+	current, err := s.ProjectRegistry.Get(ctx, p.ID)
+	return err == nil && current != nil && current.RootsGeneration == p.RootsGeneration
+}
+
+func (s *Watch) retireProjectWatchLifecycle(projectID string) {
+	if s == nil || projectID == "" {
+		return
+	}
+	s.watchBindingMu.Lock()
+	delete(s.watchStopped, projectID)
+	delete(s.watchLifecycleEpoch, projectID)
+	s.watchBindingMu.Unlock()
 }
 
 // RebindProjectWatch updates an active project watch to the project's current
@@ -53,11 +77,11 @@ func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) erro
 		return sourcefeed.StopProjectWatch(ctx, p.ID)
 	}
 	s.retainProjectWatchCoverageRoots(p.ID, p.Roots)
-	if s.suspendedWatches[p.ID] > 0 {
+	if s.suspendedWatches[p.ID] > 0 || s.watchStopped[p.ID] {
 		return nil
 	}
 	current, err := s.ProjectRegistry.Get(ctx, p.ID)
-	if err != nil || current.RootsGeneration != p.RootsGeneration {
+	if err != nil || current == nil || current.RootsGeneration != p.RootsGeneration {
 		return nil
 	}
 	roots := make([]sourcefeed.RootSpec, 0, len(p.Roots))
@@ -72,7 +96,30 @@ func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) erro
 
 // StopProjectWatch stops the project's source watch and clears its tracked coverage state.
 func (s *Watch) StopProjectWatch(ctx context.Context, projectID string) error {
-	s.clearProjectWatchCoverage(projectID)
+	if projectID != "" {
+		retired := false
+		if s.ProjectRegistry != nil {
+			if p, err := s.ProjectRegistry.Get(ctx, projectID); err != nil || p == nil {
+				retired = true
+			}
+		}
+		s.watchBindingMu.Lock()
+		if retired {
+			delete(s.watchStopped, projectID)
+			delete(s.watchLifecycleEpoch, projectID)
+		} else {
+			if s.watchStopped == nil {
+				s.watchStopped = make(map[string]bool)
+			}
+			if s.watchLifecycleEpoch == nil {
+				s.watchLifecycleEpoch = make(map[string]uint64)
+			}
+			s.watchStopped[projectID] = true
+			s.watchLifecycleEpoch[projectID]++
+		}
+		s.clearProjectWatchCoverage(projectID)
+		s.watchBindingMu.Unlock()
+	}
 	return sourcefeed.StopProjectWatch(ctx, projectID)
 }
 
@@ -82,16 +129,30 @@ func (s *Watch) SuspendProjectWatch(ctx context.Context, projectID string) (func
 	if s.suspendedWatches == nil {
 		s.suspendedWatches = make(map[string]int)
 	}
+	if s.watchLifecycleEpoch == nil {
+		s.watchLifecycleEpoch = make(map[string]uint64)
+	}
 	s.suspendedWatches[projectID]++
+	s.watchLifecycleEpoch[projectID]++
 	s.clearProjectWatchCoverage(projectID)
 	s.watchBindingMu.Unlock()
 	resume := sync.OnceFunc(func() {
+		retired := false
+		if s.ProjectRegistry != nil {
+			if p, err := s.ProjectRegistry.Get(context.Background(), projectID); err != nil || p == nil {
+				retired = true
+			}
+		}
 		s.watchBindingMu.Lock()
 		defer s.watchBindingMu.Unlock()
 		if s.suspendedWatches[projectID] <= 1 {
 			delete(s.suspendedWatches, projectID)
 		} else {
 			s.suspendedWatches[projectID]--
+		}
+		if retired {
+			delete(s.watchStopped, projectID)
+			delete(s.watchLifecycleEpoch, projectID)
 		}
 	})
 	return resume, sourcefeed.StopProjectWatch(ctx, projectID)
