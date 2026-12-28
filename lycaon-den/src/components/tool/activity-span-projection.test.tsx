@@ -469,7 +469,7 @@ describe("activity span projections and shell accessibility", () => {
     ));
     const card = view.getByTestId("action-card");
     clickAndCommit(disclosureToggle(card));
-    await waitFor(() => expect(getCommandProgramReceipt).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(getCommandProgramReceipt).toHaveBeenCalledWith("sess-rec", "prog-dec-1", expect.anything()));
     await waitFor(() => expect(view.container.textContent).toContain("verified-receipt-line"));
   });
 });
