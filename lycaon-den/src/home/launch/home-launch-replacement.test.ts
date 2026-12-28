@@ -284,6 +284,10 @@ describe("atomic home launch replacement and intake sweep safety", () => {
 
     const oldRecord = launchStore.state.records[oldLaunchId]!;
     const committedIds: string[] = [];
+    let resolveCommitted!: () => void;
+    const committedDone = new Promise<void>((resolve) => {
+      resolveCommitted = resolve;
+    });
     const replacementId = replaceHomeLaunch(
       oldLaunchId,
       {
@@ -293,7 +297,10 @@ describe("atomic home launch replacement and intake sweep safety", () => {
         compositionId: "comp-browser-replacement",
         compositionRevision: 1,
       },
-      (winner) => committedIds.push(winner),
+      (winner) => {
+        committedIds.push(winner);
+        resolveCommitted();
+      },
     );
 
     // Sweep while replacement is still held in afterPaint: old launch keeps itemId reachable.
@@ -301,10 +308,11 @@ describe("atomic home launch replacement and intake sweep safety", () => {
     expect(await (await outbox.readBlob(itemId))?.text()).toBe("browser-sole-bytes");
     expect(committedIds).toEqual([]);
 
-    // Release afterPaint: atomic CAS commits replacement, then sweep keeps itemId reachable.
+    // Release afterPaint: await observable CAS commit callback, write chain, and post-commit sweep.
     flushPaintCallbacks();
+    await committedDone;
     await launchStore.writeChain;
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await outbox.sweep();
 
     expect(committedIds).toEqual([replacementId]);
     resetLaunchStore();
