@@ -167,17 +167,18 @@ func (d RootDependents) Details() map[string]any {
 		}
 		backgroundProcesses = append(backgroundProcesses, entry)
 	}
-	details := map[string]any{
+	digest, err := d.Digest()
+	if err != nil {
+		digest = ""
+	}
+	return map[string]any{
+		"dependents_digest":    digest,
 		"workers":              workers,
 		"overlays":             overlays,
 		"sessions":             sessions,
 		"documents":            documents,
 		"background_processes": backgroundProcesses,
 	}
-	if digest, err := d.Digest(); err == nil && digest != "" {
-		details["dependents_digest"] = digest
-	}
-	return details
 }
 
 func (d RootDependents) merge(other RootDependents) RootDependents {
