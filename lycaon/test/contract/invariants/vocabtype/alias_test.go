@@ -1,7 +1,6 @@
 package vocabtype_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -62,9 +61,7 @@ func classify(status DecisionStatus) string {
 		})
 		res := invariants.Evaluate(corpus, rule)
 		invariantstest.Expect(t, res, invariantstest.Violates, 1)
-		if !strings.Contains(res.String(), "omits 4 member(s)") {
-			t.Fatalf("expected missing-member violation, got:\n%s", res.String())
-		}
+		invariantstest.ExpectSite(t, res.Violations, "internal/hitl/switch.go", 7, "")
 	})
 
 	t.Run("exhaustive switch over alias passes", func(t *testing.T) {
