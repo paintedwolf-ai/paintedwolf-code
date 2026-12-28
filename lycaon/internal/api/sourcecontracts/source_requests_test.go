@@ -744,7 +744,7 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 	replaceRec := httptest.NewRecorder()
 	srv.ServeHTTP(replaceRec, contractfixture.NewAuthedRequest(http.MethodPut, "/v1/projects/"+p.ID+"/source", bytes.NewReader(mustJSON(wire.PutProjectSourceRequest{
 		OperationID: uuid.NewString(), RootID: rootID, Path: "sync.txt", Content: "after",
-		Encoding: "utf-8", BaseSha256: hex.EncodeToString(beforeSum[:]),
+		Encoding: "utf-8", BaseSHA256: hex.EncodeToString(beforeSum[:]),
 	}))))
 	if replaceRec.Code != http.StatusOK {
 		t.Fatalf("synchronous replace status = %d, want 200 (body=%s)", replaceRec.Code, replaceRec.Body.String())
