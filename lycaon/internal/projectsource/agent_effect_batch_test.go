@@ -318,17 +318,32 @@ func TestAgentEffectBatchSourceFeedCombinedDeliveryAndRollback(t *testing.T) {
 
 		sink := &recordingFeedSink{}
 		t.Cleanup(sourcefeed.Bind(sink))
+		stageSucceeded := false
+		inTxGuardRows := -1
 		sink.onStageTx = func(ctx context.Context, tx *sql.Tx, _ api.SourceChangesEvent) error {
-			// Insert succeeds during staging; deferred FK fails at tx.Commit().
-			_, err := tx.ExecContext(ctx, `INSERT INTO stage_rollback_guard(parent_id) VALUES (999999)`)
-			return err
+			// Insert succeeds during staging; deferred FK fails only at tx.Commit().
+			if _, err := tx.ExecContext(ctx, `INSERT INTO stage_rollback_guard(parent_id) VALUES (999999)`); err != nil {
+				return fmt.Errorf("staging insert failed unexpectedly: %w", err)
+			}
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stage_rollback_guard`).Scan(&inTxGuardRows); err != nil {
+				return fmt.Errorf("count in-tx guard rows: %w", err)
+			}
+			stageSucceeded = true
+			return nil
 		}
 		memory := testSourceOperationMemory(t)
 		b1 := prepareAppliedBatch(t, service, memory, p, root, "r1.txt", "one")
 		b2 := prepareAppliedBatch(t, service, memory, p, root, "r2.txt", "two")
 
-		if err := service.SettleEffects(t.Context(), []sourceeffect.PendingEffects{b1, b2}); err == nil {
+		err = service.SettleEffects(t.Context(), []sourceeffect.PendingEffects{b1, b2})
+		if err == nil {
 			t.Fatal("expected deferred FK commit failure after staging")
+		}
+		if !stageSucceeded || inTxGuardRows != 1 {
+			t.Fatalf("staging did not complete with visible in-tx row: stageSucceeded=%v inTxGuardRows=%d err=%v", stageSucceeded, inTxGuardRows, err)
+		}
+		if !strings.Contains(strings.ToLower(err.Error()), "foreign key") {
+			t.Fatalf("commit failure = %v, want deferred foreign key constraint error", err)
 		}
 		staged, delivered := sink.snapshot()
 		if len(staged) != 1 {
