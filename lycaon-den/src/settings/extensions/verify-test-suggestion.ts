@@ -2,7 +2,14 @@ import { createEffect, createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { VerifySettingsResponse } from "../../api/types.ts";
 import { VERIFY_SUGGESTION_STATE } from "../../api/vocab.generated.ts";
+import { reportSurfaceFailure, type SurfaceFailureCopy } from "../../notices/surface-failure.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
+
+const VERIFY_SUGGESTION_FAILURE: SurfaceFailureCopy = {
+  code: "verify_test_suggestion_failed",
+  title: "Could not update test command",
+  suggestedAction: "Try again or open Tests settings to configure it.",
+};
 
 export type VerifyTestSuggestion = {
   /** The command the host detected, or "" when there is nothing to suggest. */
@@ -80,6 +87,11 @@ export function createVerifyTestSuggestion(args: {
       if (serial === loadSerial && client === args.client() && projectId === args.projectId()) {
         setDoc(next);
       }
+    } catch (err) {
+      if (serial === loadSerial && client === args.client() && projectId === args.projectId()) {
+        reportSurfaceFailure(VERIFY_SUGGESTION_FAILURE, err, projectId);
+      }
+      throw err;
     } finally {
       if (token === writeToken) setBusy(false);
     }

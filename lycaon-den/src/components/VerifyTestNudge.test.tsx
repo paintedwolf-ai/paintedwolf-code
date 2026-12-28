@@ -2,6 +2,8 @@ import { stubClient } from "../test/client-fixture.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { VerifySettingsResponse } from "../api/types.ts";
+import { selectProjectNotices } from "../notices/notice-select.ts";
+import { createNoticeStore, registerNoticePublisher } from "../notices/notice-store.ts";
 import { createAppStore } from "../store/app-state.ts";
 import { createVerifyTestSuggestion } from "../settings/extensions/verify-test-suggestion.ts";
 import { VerifyTestNudge } from "./VerifyTestNudge.tsx";
@@ -115,35 +117,45 @@ describe("VerifyTestNudge", () => {
     expect(screen.queryByTestId("verify-test-nudge")).toBeNull();
   });
 
-  it("settles rejected accept and dismiss clicks cleanly, keeps the nudge visible, and allows retry", async () => {
-    updateVerifySettings
-      .mockRejectedValueOnce(new Error("accept failed"))
-      .mockResolvedValueOnce({
-        ...suggestDoc,
-        test: "./task check",
-        suggestion_state: "accepted",
-      } satisfies VerifySettingsResponse);
-    dismissVerifySettings.mockRejectedValueOnce(new Error("dismiss failed"));
+  it("settles rejected accept and dismiss clicks cleanly, reports failure once, keeps the nudge visible, and allows retry", async () => {
+    const noticeStore = createNoticeStore();
+    registerNoticePublisher(noticeStore);
+    try {
+      updateVerifySettings
+        .mockRejectedValueOnce(new Error("accept failed"))
+        .mockResolvedValueOnce({
+          ...suggestDoc,
+          test: "./task check",
+          suggestion_state: "accepted",
+        } satisfies VerifySettingsResponse);
+      dismissVerifySettings.mockRejectedValueOnce(new Error("dismiss failed"));
 
-    renderNudge();
-    await screen.findByTestId("verify-test-nudge");
+      renderNudge();
+      await screen.findByTestId("verify-test-nudge");
 
-    fireEvent.click(screen.getByTestId("system-nudge-secondary"));
-    await waitFor(() => expect(dismissVerifySettings).toHaveBeenCalledOnce());
-    await waitFor(() =>
-      expect((screen.getByTestId("system-nudge-primary") as HTMLButtonElement).disabled).toBe(false),
-    );
-    expect(screen.getByTestId("verify-test-nudge")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("system-nudge-secondary"));
+      await waitFor(() => expect(dismissVerifySettings).toHaveBeenCalledOnce());
+      await waitFor(() =>
+        expect((screen.getByTestId("system-nudge-primary") as HTMLButtonElement).disabled).toBe(false),
+      );
+      expect(screen.getByTestId("verify-test-nudge")).toBeTruthy();
+      expect(selectProjectNotices(noticeStore.index(), "proj-1")[0]?.message).toContain("dismiss failed");
 
-    fireEvent.click(screen.getByTestId("system-nudge-primary"));
-    await waitFor(() => expect(updateVerifySettings).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect((screen.getByTestId("system-nudge-primary") as HTMLButtonElement).disabled).toBe(false),
-    );
-    expect(screen.getByTestId("verify-test-nudge")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("system-nudge-primary"));
+      await waitFor(() => expect(updateVerifySettings).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect((screen.getByTestId("system-nudge-primary") as HTMLButtonElement).disabled).toBe(false),
+      );
+      expect(screen.getByTestId("verify-test-nudge")).toBeTruthy();
+      const noticesAfterAcceptFail = selectProjectNotices(noticeStore.index(), "proj-1");
+      expect(noticesAfterAcceptFail).toHaveLength(1);
+      expect(noticesAfterAcceptFail[0]?.message).toContain("accept failed");
 
-    fireEvent.click(screen.getByTestId("system-nudge-primary"));
-    await waitFor(() => expect(updateVerifySettings).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByTestId("verify-test-nudge")).toBeNull());
+      fireEvent.click(screen.getByTestId("system-nudge-primary"));
+      await waitFor(() => expect(updateVerifySettings).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(screen.queryByTestId("verify-test-nudge")).toBeNull());
+    } finally {
+      registerNoticePublisher(null);
+    }
   });
 });
