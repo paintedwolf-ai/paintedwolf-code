@@ -815,19 +815,28 @@ describe("ScannersSettingsPanel", () => {
     fireEvent.click(getByTestId("scanners-change-sast"));
     await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
     fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
-    await waitFor(() => expect(screen.queryByTestId("scanners-add-dialog")).toBeNull());
+    await waitFor(() => {
+      expect(screen.queryByTestId("scanners-add-dialog")).toBeNull();
+      expect((getByTestId("scanners-change-sast") as HTMLButtonElement).disabled).toBe(false);
+    });
 
     // Switch back to built-in so semgrep_sast can be deleted from the picker.
     fireEvent.click(getByTestId("scanners-change-sast"));
     await waitFor(() => expect(screen.getByTestId("scanners-add-option-lycaon-sast")).toBeTruthy());
     fireEvent.click(screen.getByTestId("scanners-add-option-lycaon-sast"));
-    await waitFor(() => expect(screen.queryByTestId("scanners-add-dialog")).toBeNull());
+    await waitFor(() => {
+      expect(screen.queryByTestId("scanners-add-dialog")).toBeNull();
+      expect((getByTestId("scanners-change-sast") as HTMLButtonElement).disabled).toBe(false);
+    });
 
     // Delete semgrep_sast and wait for reload showing catalog-only (delete button disappears).
     fireEvent.click(getByTestId("scanners-change-sast"));
     await waitFor(() => expect(screen.getByTestId("scanners-delete-semgrep_sast")).toBeTruthy());
     fireEvent.click(screen.getByTestId("scanners-delete-semgrep_sast"));
-    await waitFor(() => expect(screen.queryByTestId("scanners-delete-semgrep_sast")).toBeNull());
+    await waitFor(() => {
+      expect(screen.queryByTestId("scanners-delete-semgrep_sast")).toBeNull();
+      expect((screen.getByTestId("scanners-add-option-semgrep_sast") as HTMLButtonElement).disabled).toBe(false);
+    });
 
     // Choosing semgrep_sast again must recreate exactly once before slot update.
     fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
@@ -871,18 +880,24 @@ describe("ScannersSettingsPanel", () => {
   });
 
   it("isolates unresolved retry state when client is replaced on the same project ID", async () => {
+    const overridden = {
+      ...catalog,
+      scanners: catalog.scanners.map((s) => ({ ...s, catalog_source: "project" as const })),
+    };
     let client1Loads = 0;
     const client1 = mockClient({
       listProjectScanners: vi.fn(async () => {
         client1Loads += 1;
-        if (client1Loads === 1) return catalog;
+        if (client1Loads === 1) return overridden;
         throw new Error("stale host refresh failed");
       }),
       updateProjectScanner: vi
         .fn()
         .mockRejectedValueOnce(new LycaonApiError("project slot failed", 500, "internal_error")),
     });
-    const client2 = mockClient();
+    const client2 = mockClient({
+      listProjectScanners: vi.fn().mockResolvedValue(overridden),
+    });
 
     const [activeClient, setActiveClient] = createSignal(client1);
     const { getByTestId } = render(() => (
