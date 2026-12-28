@@ -106,4 +106,25 @@ func TestLatestTurnHeadStateAndContinuationHandoff(t *testing.T) {
 	if resumed.Turn.ID != exec2.Turn.ID || resumed.Turn.ContinuationHandoff {
 		t.Fatalf("resumed turn = %+v, want id=%s with continuation_handoff=false", resumed.Turn, exec2.Turn.ID)
 	}
+
+	// ClearContinuationHandoff on a running turn fences late settlement of that
+	// attempt at the write boundary while keeping a later new turn independent.
+	exec3, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+	testutil.FailErr(t, "begin fenced turn", err)
+	testutil.FailErr(t, "fence running turn", st.Turns.ClearContinuationHandoff(ctx, sess.ID))
+	testutil.FailErr(t, "late settle fenced turn", st.Turns.SettleTurnWithHandoff(ctx, exec3.Turn.ID, exec3.Attempt.ID, TurnStatusInterrupted, true, "", "", "paused"))
+	fencedHead, err := NewSQL(st.core.db).Turns.LatestTurnHeadState(ctx, sess.ID)
+	testutil.FailErr(t, "read fenced head state", err)
+	if fencedHead.Status != TurnStatusInterrupted || fencedHead.ContinuationHandoff {
+		t.Fatalf("fenced head = %+v, want interrupted with handoff=false", fencedHead)
+	}
+
+	exec4, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+	testutil.FailErr(t, "begin independent next turn", err)
+	testutil.FailErr(t, "settle next turn with handoff", st.Turns.SettleTurnWithHandoff(ctx, exec4.Turn.ID, exec4.Attempt.ID, TurnStatusInterrupted, true, "", "", "paused"))
+	nextHead, err := NewSQL(st.core.db).Turns.LatestTurnHeadState(ctx, sess.ID)
+	testutil.FailErr(t, "read next head state", err)
+	if nextHead.Status != TurnStatusInterrupted || !nextHead.ContinuationHandoff {
+		t.Fatalf("next head = %+v, want interrupted with handoff=true", nextHead)
+	}
 }

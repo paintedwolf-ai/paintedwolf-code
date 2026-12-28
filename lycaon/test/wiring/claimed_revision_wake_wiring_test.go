@@ -582,6 +582,7 @@ func TestPhaseEntryContinuationHandoffs(t *testing.T) {
 	t.Run("survey_start_during_live_turn_through_scan_completion_delivers_plan_once", testSurveyStartDuringLiveTurnDeliversPlanOnce)
 	t.Run("person_stop_between_host_cancel_and_settlement_wins", testPersonStopBetweenHostCancelAndSettlementWins)
 	t.Run("person_stop_after_settlement_before_restart_wins", testPersonStopAfterSettlementBeforeRestartWins)
+	t.Run("person_stop_overtaking_delayed_settlement_wins_and_next_turn_is_independent", testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent)
 	t.Run("intervening_same_phase_write_preserves_entry_wake_and_obligation_failure", testInterveningSamePhaseWritePreservesWakeAndObligationFailure)
 	t.Run("initial_entry_read_failure_after_bookkeeping_write_recovers_once", testInitialEntryReadFailureAfterBookkeepingWriteRecoversOnce)
 	t.Run("pending_request_answer_keeps_single_entry_id_and_real_advance_keeps_its_own", testPendingRequestAnswerEntryIdentityAndRealAdvance)
@@ -997,6 +998,105 @@ func testPersonStopAfterSettlementBeforeRestartWins(t *testing.T) {
 	testutil.FailErr(t, "HostTurnBlockedStatus after stop+restart", err)
 	if !blocked {
 		t.Fatal("HostTurnBlockedStatus after person stop + restart = false, want true")
+	}
+}
+
+type pauseBeforeSettleTurns struct {
+	execution.Turns
+	targetTurnID string
+	entered      chan struct{}
+	release      chan struct{}
+}
+
+func (p *pauseBeforeSettleTurns) SettleTurnWithHandoff(
+	ctx context.Context,
+	turnID, attemptID string,
+	status store.TurnStatus,
+	continuationHandoff bool,
+	finalOutputID, resultJSON, failure string,
+) error {
+	if turnID == p.targetTurnID && continuationHandoff {
+		close(p.entered)
+		<-p.release
+	}
+	return p.Turns.SettleTurnWithHandoff(ctx, turnID, attemptID, status, continuationHandoff, finalOutputID, resultJSON, failure)
+}
+
+func testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "stop-overtakes-delayed-settlement")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	gate := h.Sessions.Manager.Chats.Gate
+	lt := execution.NewLifetime(gate)
+	turn1, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
+		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+	})
+	testutil.FailErr(t, "begin turn 1", err)
+
+	pauseTurns := &pauseBeforeSettleTurns{
+		Turns:        h.Store.Turns,
+		targetTurnID: turn1.Turn.ID,
+		entered:      make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+	journal := execution.NewJournal(pauseTurns)
+	journal.SetStopAuthority(lt, gate)
+
+	turn1Ctx := lt.Attach(ctx, sess.ID)
+	lt.CancelForContinuation(sess.ID)
+	<-turn1Ctx.Done()
+	runErr1 := lifecycle.Interruption{Source: api.TurnCancellationSourceHost, Cause: context.Cause(turn1Ctx)}
+
+	// Journal.Finish computes handoff=true and suspends right before SettleTurnWithHandoff writes.
+	finishDone := make(chan error, 1)
+	go func() {
+		finishDone <- journal.Finish(ctx, turn1, "", nil, runErr1)
+	}()
+	<-pauseTurns.entered
+
+	// Person stop completes while turn 1's row is still running.
+	testutil.FailErr(t, "Abort session during delayed settlement", h.Sessions.Manager.Stops.Abort(ctx, sess.ID, "user stopped"))
+
+	// Delayed Journal.Finish resumes and attempts FinishTurnHead with handoff=true.
+	close(pauseTurns.release)
+	testutil.FailErr(t, "delayed Journal.Finish", <-finishDone)
+
+	// Across restart on the same SQLite DB, the person stop dominates.
+	restarted := execution.NewJournal(store.NewSQL(h.DB).Turns)
+	blocked, err := restarted.HostTurnBlockedStatus(ctx, sess.ID)
+	testutil.FailErr(t, "HostTurnBlockedStatus after restart", err)
+	if !blocked {
+		t.Fatal("HostTurnBlockedStatus after stop overtaking delayed settlement = false, want true")
+	}
+	head1, err := store.NewSQL(h.DB).Turns.LatestTurnHeadState(ctx, sess.ID)
+	testutil.FailErr(t, "LatestTurnHeadState turn 1", err)
+	if head1.Status != store.TurnStatusInterrupted || head1.ContinuationHandoff {
+		t.Fatalf("turn 1 head = %+v, want interrupted with handoff=false", head1)
+	}
+
+	// A later new turn in the same session is independent and can still hand off.
+	turn2, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
+		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+	})
+	testutil.FailErr(t, "begin turn 2", err)
+	turn2Ctx := lt.Attach(ctx, sess.ID)
+	lt.CancelForContinuation(sess.ID)
+	<-turn2Ctx.Done()
+	runErr2 := lifecycle.Interruption{Source: api.TurnCancellationSourceHost, Cause: context.Cause(turn2Ctx)}
+	testutil.FailErr(t, "Journal.Finish turn 2", journal.Finish(ctx, turn2, "", nil, runErr2))
+
+	blocked2, err := restarted.HostTurnBlockedStatus(ctx, sess.ID)
+	testutil.FailErr(t, "HostTurnBlockedStatus turn 2 after restart", err)
+	if blocked2 {
+		t.Fatal("HostTurnBlockedStatus for independent turn 2 = true, want false")
+	}
+	head2, err := store.NewSQL(h.DB).Turns.LatestTurnHeadState(ctx, sess.ID)
+	testutil.FailErr(t, "LatestTurnHeadState turn 2", err)
+	if head2.Status != store.TurnStatusInterrupted || !head2.ContinuationHandoff {
+		t.Fatalf("turn 2 head = %+v, want interrupted with handoff=true", head2)
 	}
 }
 
