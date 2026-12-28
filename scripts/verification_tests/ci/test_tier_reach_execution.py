@@ -7,7 +7,7 @@ import textwrap
 import unittest
 from unittest.mock import patch
 
-from ci_policy import tier_reach
+from ci_policy import hosted_plan, tier_reach
 from ci_policy.tier_reach import runs as tier_runs
 from ci_policy.tier_reach.conditions import Index
 from ci_policy.tier_reach.expression import Expression, evaluate
@@ -389,8 +389,21 @@ class TierReachTests(unittest.TestCase):
         lanes = tier_runs.lane_runs(workflows, MODULE, {})
         self.assertTrue(lanes)
         self.assertTrue(all(r.environment["PW_X"] is None for r in lanes), "an expression's value is unknown")
+        all_lanes = {r.label.split(":")[0] for r in lanes}
+        matrix_rows = [row for profile in sorted(hosted_plan.PROFILES) for row in hosted_plan.matrix(profile)["include"]]
+        expected_staged = {
+            f"lane {row['lane']}"
+            for row in matrix_rows
+            if row["runner"].startswith("ubuntu") and row["portable_python"] and f"lane {row['lane']}" in all_lanes
+        }
+        expected_unstaged = all_lanes - expected_staged
         staged = {r.label.split(":")[0] for r in lanes if r.environment["PW_STAGED"] is None}
-        self.assertEqual(staged, {"lane behavior"}, "only the lane whose row stages the files may see them")
+        unstaged = {r.label.split(":")[0] for r in lanes if r.environment["PW_STAGED"] == ""}
+        self.assertTrue(expected_staged, "matrix must provide a positive control lane")
+        self.assertTrue(expected_unstaged, "matrix must provide a negative control lane")
+        self.assertEqual(staged, expected_staged, "only Linux lanes whose matrix row declares the provision may see staged files")
+        self.assertEqual(unstaged, expected_unstaged, "lanes without the provision must receive an empty staged output")
+        self.assertTrue(staged.isdisjoint(unstaged))
         self.assertTrue(all(r.environment["PW_STAGED"] in {None, ""} and "PW_OTHER" not in r.environment for r in lanes))
         self.assert_switched_off(workflows)
         workflows["verification.yml"]["jobs"]["verify"]["steps"].pop()
