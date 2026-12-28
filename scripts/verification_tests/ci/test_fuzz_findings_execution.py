@@ -295,6 +295,53 @@ class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
         _, stored = findings.read_branch_findings(self.repo, tip, PLAN)
         self.assertEqual({p for p, _, _ in stored}, {rel_new, rel_peer})
 
+    def test_filing_preserves_caller_git_config_on_success_failure_and_noop(self):
+        _git(self.repo, "config", "--local", "user.name", "Caller Person")
+        _git(self.repo, "config", "--local", "user.email", "caller@example.org")
+
+        def assert_caller_identity():
+            name = _git(self.repo, "config", "--local", "--get", "user.name").stdout.strip()
+            email = _git(self.repo, "config", "--local", "--get", "user.email").stdout.strip()
+            self.assertEqual(name, "Caller Person")
+            self.assertEqual(email, "caller@example.org")
+
+        # 1. Success path: intended CI author/committer retained, caller repo config untouched.
+        rel_ok = findings.finding_rel_path("./plain", "FuzzPlain", "id-ok")
+        art_ok = self.root / "art-id-ok"
+        _write_artifact(art_ok, [(rel_ok, b"payload-ok", _make_entry(finding_id="id-ok"))])
+        self.assertEqual(
+            findings.file_findings(self.repo, art_ok, main_ref="origin/main", plan=PLAN, stream=io.StringIO()),
+            0,
+        )
+        assert_caller_identity()
+        tip = findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH)
+        author = _git(self.repo, "show", "-s", "--format=%an <%ae>", tip).stdout.strip()
+        committer = _git(self.repo, "show", "-s", "--format=%cn <%ce>", tip).stdout.strip()
+        self.assertEqual(author, "Painted Wolf CI <ci@paintedwolf.local>")
+        self.assertEqual(committer, "Painted Wolf CI <ci@paintedwolf.local>")
+
+        # 2. No-op path: re-filing leaves tip and caller config untouched.
+        self.assertEqual(
+            findings.file_findings(self.repo, art_ok, main_ref="origin/main", plan=PLAN, stream=io.StringIO()),
+            0,
+        )
+        self.assertEqual(findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH), tip)
+        assert_caller_identity()
+
+        # 3. Failure path: rejected local bare remote push still leaves caller config untouched.
+        hook = self.remote / "hooks" / "pre-receive"
+        hook.write_text("#!/usr/bin/env sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        rel_fail = findings.finding_rel_path("./tagged", "FuzzTagged", "id-fail")
+        art_fail = self.root / "art-id-fail"
+        _write_artifact(
+            art_fail,
+            [(rel_fail, b"payload-fail", _make_entry(package="./tagged", target="FuzzTagged", finding_id="id-fail"))],
+        )
+        with self.assertRaises(findings.FindingsError):
+            findings.file_findings(self.repo, art_fail, main_ref="origin/main", plan=PLAN, stream=io.StringIO())
+        assert_caller_identity()
+
 
 class FindingsGateAndClearTests(GitFixtureMixin, unittest.TestCase):
     def setUp(self):
