@@ -5,7 +5,7 @@ import {
   popClosedBuffer,
   pushClosedBuffer,
   resetClosedBufferRingForTests,
-  serializeClosedBufferRing,
+  toClosedBufferRingStore,
 } from "./closed-buffer-ring.ts";
 import { createFilesTabTransfers } from "./files-tab-transfer.ts";
 import { createFilesTabCommands } from "./files-tab-commands.ts";
@@ -59,7 +59,7 @@ describe("reopen checkout scope and tab transfer ownership guards", () => {
     expect(entry?.branchId).toBe("br-feature");
 
     pushClosedBuffer("p1", entry!);
-    const wire = serializeClosedBufferRing();
+    const wire = toClosedBufferRingStore();
     const parsed = parseClosedBufferRing(wire);
     expect(parsed?.byProject.p1?.[0]?.worktreeId).toBe("wt-feature");
     expect(parsed?.byProject.p1?.[0]?.branchId).toBe("br-feature");
@@ -67,7 +67,7 @@ describe("reopen checkout scope and tab transfer ownership guards", () => {
     const commands = createFilesTabCommands({
       projectId: () => "p1",
       state: () => projectFilesState("p1"),
-      filesRoots: () => [{ id: "r1", label: "repo", path: "/repo", is_primary: true }],
+      filesRoots: () => [{ id: "r1", label: "repo", path: "/repo", is_primary: true, added_at: "2026-01-01T00:00:00Z", kind: "attached" as const }],
       aimedKey: () => null,
       stripOrder: () => projectFilesState("p1").order,
       rovingTabKey: () => null,
