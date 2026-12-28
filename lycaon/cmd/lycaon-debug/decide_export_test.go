@@ -414,13 +414,31 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 		}
 	})
 
+	t.Run("duplicate_symlink_parent_alias_rejected", func(t *testing.T) {
+		realDir := t.TempDir()
+		symParent := filepath.Join(t.TempDir(), "sym-parent")
+		testutil.FailErr(t, "symlink parent", os.Symlink(realDir, symParent))
+		runErr, stdout := captureDecideExportStdout(t, []string{
+			"--db", f.path,
+			"--out", filepath.Join(realDir, "dup.jsonl"),
+			"--requests", filepath.Join(symParent, "dup.jsonl"),
+		})
+		assertExitCode(t, runErr, 2)
+		if len(stdout) != 0 {
+			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
+		}
+		if _, err := os.Stat(filepath.Join(realDir, "dup.jsonl")); !os.IsNotExist(err) {
+			t.Fatalf("duplicate symlink-parent output should not be created")
+		}
+	})
+
 	t.Run("preexisting_sentinel_preserved_before_invalid_later_target", func(t *testing.T) {
 		dir := t.TempDir()
 		sentinelPath := filepath.Join(dir, "sentinel.jsonl")
 		sentinel := []byte("SENTINEL-MUST-SURVIVE\n")
 		testutil.FailErr(t, "write sentinel", os.WriteFile(sentinelPath, sentinel, 0o600))
 
-		// Invalid later target: directory.
+		// Invalid later target caught in preflight: directory.
 		badDir := t.TempDir()
 		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--out", sentinelPath, "--retention", badDir})
 		assertExitCode(t, runErr, 2)
@@ -433,27 +451,27 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 			t.Fatalf("pre-existing sentinel truncated on directory refusal: got %q", got)
 		}
 
-		// Invalid later target: symlinked parent directory rejected at open time.
-		realTargetDir := t.TempDir()
-		symParent := filepath.Join(t.TempDir(), "sym-parent")
-		testutil.FailErr(t, "symlink parent", os.Symlink(realTargetDir, symParent))
+		// Late open failure after earlier outputs opened non-truncating: read-only parent directory.
+		roDir := filepath.Join(t.TempDir(), "readonly")
+		testutil.FailErr(t, "mkdir readonly", os.MkdirAll(roDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
 		newFirst := filepath.Join(dir, "newly-created-should-rollback.jsonl")
 		runErr, stdout = captureDecideExportStdout(t, []string{
 			"--db", f.path,
 			"--out", sentinelPath,
 			"--retention", newFirst,
-			"--requests", filepath.Join(symParent, "req.jsonl"),
+			"--requests", filepath.Join(roDir, "req.jsonl"),
 		})
 		if runErr == nil {
-			t.Fatalf("expected error on symlinked parent directory target")
+			t.Fatalf("expected error on read-only parent directory target")
 		}
 		if len(stdout) != 0 {
 			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
 		}
 		got, err = os.ReadFile(sentinelPath)
-		testutil.FailErr(t, "read sentinel after symlink-parent refusal", err)
+		testutil.FailErr(t, "read sentinel after late open failure", err)
 		if !bytes.Equal(sentinel, got) {
-			t.Fatalf("pre-existing sentinel modified on symlink-parent refusal: got %q", got)
+			t.Fatalf("pre-existing sentinel modified on late open failure: got %q", got)
 		}
 		if _, err := os.Stat(newFirst); !os.IsNotExist(err) {
 			t.Fatalf("newly created file %s should be rolled back on later open failure, stat err = %v", newFirst, err)
