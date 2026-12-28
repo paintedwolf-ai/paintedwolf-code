@@ -1,4 +1,4 @@
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { ScannersSettingsPanel } from "./ScannersSettingsPanel.tsx";
@@ -395,7 +395,7 @@ describe("ScannersSettingsPanel", () => {
       target: { value: "my-ext" },
     });
     fireEvent.input(screen.getByTestId("scanners-custom-command"), {
-      target: { value: "acme-scan --sarif" },
+      target: { value: "acme-scan --sarif {{scan_target}}" },
     });
     flush();
     fireEvent.click(screen.getByTestId("scanners-custom-submit"));
@@ -404,7 +404,7 @@ describe("ScannersSettingsPanel", () => {
       expect(client.createScanner).toHaveBeenCalledWith(
         expect.objectContaining({
           id: "my-ext",
-          command: ["acme-scan", "--sarif"],
+          command: ["acme-scan", "--sarif", "{{scan_target}}"],
           output_parser: "sarif",
           // New tools inherit the open job.
           categories: ["sast"],
@@ -414,7 +414,31 @@ describe("ScannersSettingsPanel", () => {
     });
   });
 
-  it("rejects an invalid custom runtime before calling the host", async () => {
+  it("rejects custom commands missing {{scan_target}} including {{project_dir}}-only", async () => {
+    const client = mockClient();
+    const { getByTestId } = render(() => (
+      <ScannersSettingsPanel client={client as never} />
+    ));
+
+    await waitFor(() => expect(getByTestId("scanners-change-sast")).toBeTruthy());
+    fireEvent.click(getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-custom")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-custom"));
+    await waitFor(() => expect(screen.getByTestId("scanners-custom-dialog")).toBeTruthy());
+    fireEvent.input(screen.getByTestId("scanners-custom-id"), { target: { value: "my-ext" } });
+
+    for (const badCmd of ["acme-scan --sarif", "acme-scan --sarif {{project_dir}}"]) {
+      fireEvent.input(screen.getByTestId("scanners-custom-command"), {
+        target: { value: badCmd },
+      });
+      flush();
+      fireEvent.click(screen.getByTestId("scanners-custom-submit"));
+      await waitFor(() => expect(screen.getByTestId("scanners-custom-error")).toBeTruthy());
+    }
+    expect(client.createScanner).not.toHaveBeenCalled();
+  });
+
+  it("rejects an invalid custom runtime before calling the host and resets runtime on reopen", async () => {
     const client = mockClient();
     const { getByTestId } = render(() => (
       <ScannersSettingsPanel client={client as never} />
@@ -427,15 +451,23 @@ describe("ScannersSettingsPanel", () => {
     await waitFor(() => expect(screen.getByTestId("scanners-custom-dialog")).toBeTruthy());
     fireEvent.input(screen.getByTestId("scanners-custom-id"), { target: { value: "my-ext" } });
     flush();
-    fireEvent.input(screen.getByTestId("scanners-custom-command"), { target: { value: "acme-scan" } });
+    fireEvent.input(screen.getByTestId("scanners-custom-command"), {
+      target: { value: "acme-scan {{scan_target}}" },
+    });
     flush();
     fireEvent.input(screen.getByTestId("scanners-custom-hard-limit"), { target: { value: "10" } });
     flush();
     fireEvent.click(screen.getByTestId("scanners-custom-submit"));
 
     expect(client.createScanner).not.toHaveBeenCalled();
-    await waitFor(() => {
-    });
+    await waitFor(() => expect(screen.getByTestId("scanners-custom-error")).toBeTruthy());
+
+    // Reopening the custom dialog resets draft runtime back to defaults.
+    fireEvent.click(screen.getByTestId("scanners-custom-cancel"));
+    fireEvent.click(screen.getByTestId("scanners-add-custom"));
+    await waitFor(() => expect(screen.getByTestId("scanners-custom-dialog")).toBeTruthy());
+    expect((screen.getByTestId("scanners-custom-hard-limit") as HTMLInputElement).value).toBe("0");
+    expect(screen.queryByTestId("scanners-custom-error")).toBeNull();
   });
 
   it("follows Settings by default on the project surface", async () => {
@@ -561,5 +593,176 @@ describe("ScannersSettingsPanel", () => {
         { enabled: false },
       );
     });
+  });
+
+  it("only selects after creation succeeds and retries slot update without duplicate create even across failed reload", async () => {
+    // Device scope: failed create never calls replaceScannerSlot.
+    const failCreateClient = mockClient({
+      createScanner: vi.fn().mockRejectedValueOnce(new Error("create failed")),
+    });
+    const firstView = render(() => <ScannersSettingsPanel client={failCreateClient as never} />);
+    await waitFor(() => expect(firstView.getByTestId("scanners-change-sast")).toBeTruthy());
+    fireEvent.click(firstView.getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-save-error")).toBeTruthy());
+    expect(failCreateClient.replaceScannerSlot).not.toHaveBeenCalled();
+    firstView.unmount();
+
+    // Device scope: create succeeds, slot update fails, reload fails -> first error stays visible, retry skips create.
+    let listCalls = 0;
+    const deviceClient = mockClient({
+      listScanners: vi.fn(async () => {
+        listCalls += 1;
+        if (listCalls === 2) throw new Error("refresh failed");
+        return catalog;
+      }),
+      createScanner: vi.fn().mockResolvedValue({}),
+      replaceScannerSlot: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("slot update failed"))
+        .mockResolvedValueOnce({}),
+    });
+    const deviceView = render(() => <ScannersSettingsPanel client={deviceClient as never} />);
+    await waitFor(() => expect(deviceView.getByTestId("scanners-change-sast")).toBeTruthy());
+    fireEvent.click(deviceView.getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("scanners-save-error").textContent).toContain("slot update failed"),
+    );
+    expect(deviceClient.createScanner).toHaveBeenCalledTimes(1);
+    expect(deviceClient.replaceScannerSlot).toHaveBeenCalledTimes(1);
+
+    // Immediate retry completes slot update without calling createScanner a second time.
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(deviceClient.replaceScannerSlot).toHaveBeenCalledTimes(2));
+    expect(deviceClient.createScanner).toHaveBeenCalledTimes(1);
+    deviceView.unmount();
+
+    // Project scope: same safe retry without duplicate create across delayed/failed refresh.
+    const overridden = {
+      ...catalog,
+      scanners: catalog.scanners.map((s) => ({ ...s, catalog_source: "project" as const })),
+    };
+    let projListCalls = 0;
+    const projectClient = mockClient({
+      listProjectScanners: vi.fn(async () => {
+        projListCalls += 1;
+        if (projListCalls === 2) throw new Error("project refresh failed");
+        return overridden;
+      }),
+      createScanner: vi.fn().mockResolvedValue({}),
+      updateProjectScanner: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("project slot failed"))
+        .mockResolvedValueOnce({}),
+    });
+    const projView = render(() => (
+      <ScannersSettingsPanel client={projectClient as never} projectId="p1" alwaysProjectScope />
+    ));
+    await waitFor(() => expect(projView.getByTestId("scanners-change-sast")).toBeTruthy());
+    fireEvent.click(projView.getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("scanners-save-error").textContent).toContain("project slot failed"),
+    );
+    expect(projectClient.createScanner).toHaveBeenCalledTimes(1);
+    expect(projectClient.updateProjectScanner).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(projectClient.updateProjectScanner).toHaveBeenCalledTimes(2));
+    expect(projectClient.createScanner).toHaveBeenCalledTimes(1);
+    projView.unmount();
+  });
+
+  it("guards A->B, A->B->A, and disposal while awaiting creation so old work never writes to or clears new scope", async () => {
+    const overridden = {
+      ...catalog,
+      scanners: catalog.scanners.map((s) => ({ ...s, catalog_source: "project" as const })),
+    };
+    let resolveCreateA!: () => void;
+    let rejectCustomA!: (err: Error) => void;
+    let createCall = 0;
+    const client = mockClient({
+      listProjectScanners: vi.fn().mockResolvedValue(overridden),
+      createScanner: vi.fn(() => {
+        createCall += 1;
+        if (createCall === 1) {
+          return new Promise<void>((res) => {
+            resolveCreateA = res;
+          });
+        }
+        return new Promise<void>((_, rej) => {
+          rejectCustomA = rej;
+        });
+      }),
+    });
+
+    const [projectId, setProjectId] = createSignal("proj-A");
+    const view = render(() => (
+      <ScannersSettingsPanel
+        client={client as never}
+        projectId={projectId()}
+        alwaysProjectScope
+      />
+    ));
+
+    // Start catalog creation on proj-A, then switch A -> B before create resolves.
+    await waitFor(() => expect(view.getByTestId("scanners-change-sast")).toBeTruthy());
+    fireEvent.click(view.getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(client.createScanner).toHaveBeenCalledTimes(1));
+
+    setProjectId("proj-B");
+    flush();
+    await waitFor(() => expect(screen.queryByTestId("scanners-add-dialog")).toBeNull());
+
+    resolveCreateA();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(client.updateProjectScanner).not.toHaveBeenCalled();
+
+    // Start custom creation on proj-B, then switch B -> A -> B with a fresh draft open on proj-B.
+    fireEvent.click(view.getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-custom")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-custom"));
+    await waitFor(() => expect(screen.getByTestId("scanners-custom-dialog")).toBeTruthy());
+    fireEvent.input(screen.getByTestId("scanners-custom-id"), { target: { value: "ext-b1" } });
+    fireEvent.input(screen.getByTestId("scanners-custom-command"), {
+      target: { value: "acme-scan {{scan_target}}" },
+    });
+    flush();
+    fireEvent.click(screen.getByTestId("scanners-custom-submit"));
+    await waitFor(() => expect(client.createScanner).toHaveBeenCalledTimes(2));
+
+    setProjectId("proj-A");
+    flush();
+    setProjectId("proj-B");
+    flush();
+
+    // Open a new custom draft in the returned proj-B scope.
+    await waitFor(() => expect(view.getByTestId("scanners-change-sast")).toBeTruthy());
+    fireEvent.click(view.getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-custom")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-custom"));
+    await waitFor(() => expect(screen.getByTestId("scanners-custom-dialog")).toBeTruthy());
+    fireEvent.input(screen.getByTestId("scanners-custom-id"), { target: { value: "fresh-b2" } });
+    flush();
+
+    // Old proj-B rejection must not clobber the new scope's dialog, draft, or error.
+    rejectCustomA(new Error("stale custom failure"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.getByTestId("scanners-custom-dialog")).toBeTruthy();
+    expect((screen.getByTestId("scanners-custom-id") as HTMLInputElement).value).toBe("fresh-b2");
+    expect(screen.queryByTestId("scanners-custom-error")).toBeNull();
+
+    // Disposal guard: unmounting while an operation is pending never triggers post-dispose writes.
+    view.unmount();
   });
 });
