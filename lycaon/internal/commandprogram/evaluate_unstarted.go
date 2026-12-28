@@ -203,7 +203,7 @@ func (o *operationStreams) effectiveInput() io.Reader {
 	if o.hasPrepared {
 		return o.prepared.Input
 	}
-	return o.descriptorFrame.streams.Input
+	return o.streams.Input
 }
 
 // halted reports that err ends this run here. A stream its reader closed ends
