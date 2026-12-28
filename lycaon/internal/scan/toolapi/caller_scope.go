@@ -130,16 +130,27 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 		scoped.WarningSummary = scanbase.SummarizeWarnings(kept)
 	}
 
-	if len(scoped.IgnoredFindings) > 0 {
-		kept := make([]api.ScanIgnoredFinding, 0, len(scoped.IgnoredFindings))
-		for _, ig := range scoped.IgnoredFindings {
+	if len(scoped.Ignored) > 0 {
+		kept := make([]api.ScanIgnoredFinding, 0, len(scoped.Ignored))
+		for _, ig := range scoped.Ignored {
 			if folder.Inventory.PathReadable(ig.File) {
 				kept = append(kept, ig)
 			} else {
 				withheld = true
 			}
 		}
-		scoped.IgnoredFindings = kept
+		scoped.Ignored = kept
+	}
+	if len(scoped.TopLocations) > 0 {
+		kept := make([]api.BoardScanTopLocation, 0, len(scoped.TopLocations))
+		for _, loc := range scoped.TopLocations {
+			if folder.Inventory.PathReadable(loc.Path) {
+				kept = append(kept, loc)
+			} else {
+				withheld = true
+			}
+		}
+		scoped.TopLocations = kept
 	}
 
 	if len(scoped.Guidance) > 0 {
@@ -279,10 +290,14 @@ func coverageOfScopedScans(records []*api.CodeScan, requiredRoots []scanbase.Req
 			continue
 		}
 		switch rec.CoverageStatus {
-		case api.ScanCoverageDegraded:
-			return api.ScanCoverageDegraded
+		case api.ScanCoverageUnavailable:
+			return api.ScanCoverageUnavailable
 		case api.ScanCoveragePartial, "":
 			cov = api.ScanCoveragePartial
+		case api.ScanCoverageBounded:
+			if cov == api.ScanCoverageComplete {
+				cov = api.ScanCoverageBounded
+			}
 		}
 	}
 	return cov
