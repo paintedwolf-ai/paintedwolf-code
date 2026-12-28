@@ -514,4 +514,183 @@ describe("home launch persistence", () => {
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "chat_failed" }));
     expect(host.prompts).toHaveLength(0);
   });
+
+  it("does not issue sendPrompt when stopped while capabilities read is held after firstPrompt preparation", async () => {
+    let capCalls = 0;
+    let releaseCap3!: () => void;
+    let cap3Held!: () => void;
+    const cap3HeldPromise = new Promise<void>((resolve) => { cap3Held = resolve; });
+    const cap3Gate = new Promise<void>((resolve) => { releaseCap3 = resolve; });
+
+    let releaseStop!: () => void;
+    let stopStarted!: () => void;
+    const stopStartedPromise = new Promise<void>((resolve) => { stopStarted = resolve; });
+    const stopGate = new Promise<void>((resolve) => { releaseStop = resolve; });
+
+    const baseCap = client!.getHomeStartCapabilities;
+    client!.getHomeStartCapabilities = vi.fn(async () => {
+      capCalls++;
+      if (capCalls === 3) {
+        cap3Held();
+        await cap3Gate;
+      }
+      return baseCap();
+    });
+
+    const baseStop = client!.stopHomeStart;
+    client!.stopHomeStart = vi.fn(async (launchId: string) => {
+      stopStarted();
+      await stopGate;
+      return baseStop(launchId);
+    });
+
+    const id = launch("Stop before admission");
+    driveLaunch(id);
+
+    await cap3HeldPromise;
+    expect(homeLaunches.record(id)?.firstPrompt?.text).toBe("Stop before admission");
+    expect(homeLaunches.record(id)?.sendAttempted).toBeFalsy();
+    expect(host.prompts).toHaveLength(0);
+
+    // Mirror controller stop(): record stop intent, abort old driver, start replacement stop driver.
+    updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
+    haltLaunch(id);
+    driveLaunch(id);
+    await stopStartedPromise;
+
+    // Release old aborted driver capabilities while stop acknowledgement is still delayed.
+    releaseCap3();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+
+    expect(host.prompts).toHaveLength(0);
+    expect(client!.sendPrompt).not.toHaveBeenCalled();
+    expect(homeLaunches.record(id)?.sendAttempted).toBeFalsy();
+    expect(homeLaunches.runtime(id)?.blocker).toBeUndefined();
+
+    // Release stop acknowledgement: replacement driver stays intact and reaches stopped blocker.
+    releaseStop();
+    await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "stopped" }));
+    expect(host.prompts).toHaveLength(0);
+    expect(handoffs).toHaveLength(0);
+  });
+
+  it("aborts retry backoff without issuing a retry sendPrompt or reporting a stale error", async () => {
+    let sleepStarted!: () => void;
+    let releaseSleep!: () => void;
+    const sleepStartedPromise = new Promise<void>((resolve) => { sleepStarted = resolve; });
+    const sleepGate = new Promise<void>((resolve) => { releaseSleep = resolve; });
+
+    let stopStarted!: () => void;
+    let releaseStop!: () => void;
+    const stopStartedPromise = new Promise<void>((resolve) => { stopStarted = resolve; });
+    const stopGate = new Promise<void>((resolve) => { releaseStop = resolve; });
+
+    configureLaunchDriver({
+      client: () => client,
+      onConnectionChange: (listener) => { reconnect = listener; return () => undefined; },
+      handoff: (launchId, chat, followUp) => handoffs.push({ launchId, sessionId: chat.sessionId, ...(followUp ? { followUp } : {}) }),
+      sleep: async (_ms, signal) => {
+        sleepStarted();
+        await Promise.race([
+          sleepGate,
+          new Promise<void>((resolve) => { signal.addEventListener("abort", () => resolve(), { once: true }); }),
+        ]);
+      },
+    });
+
+    let sendCalls = 0;
+    client!.sendPrompt = vi.fn(async () => {
+      sendCalls++;
+      throw new TypeError("Load failed");
+    });
+
+    const baseStop = client!.stopHomeStart;
+    client!.stopHomeStart = vi.fn(async (launchId: string) => {
+      stopStarted();
+      await stopGate;
+      return baseStop(launchId);
+    });
+
+    const id = launch("Abort during retry backoff");
+    driveLaunch(id);
+
+    await sleepStartedPromise;
+    expect(sendCalls).toBe(1);
+
+    updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
+    haltLaunch(id);
+    driveLaunch(id);
+    await stopStartedPromise;
+
+    releaseSleep();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+
+    expect(sendCalls).toBe(1);
+    expect(homeLaunches.runtime(id)?.blocker).toBeUndefined();
+
+    releaseStop();
+    await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "stopped" }));
+    expect(sendCalls).toBe(1);
+    expect(handoffs).toHaveLength(0);
+  });
+
+  it("preserves and hands off a turn legitimately admitted before Stop", async () => {
+    let pollHeld!: () => void;
+    let releasePoll!: () => void;
+    const pollHeldPromise = new Promise<void>((resolve) => { pollHeld = resolve; });
+    const pollGate = new Promise<void>((resolve) => { releasePoll = resolve; });
+
+    const baseGet = client!.getHomeStart;
+    client!.getHomeStart = vi.fn(async (launchId: string) => {
+      if (host.admitted) {
+        pollHeld();
+        await pollGate;
+      }
+      return baseGet(launchId);
+    });
+
+    const id = launch("Already admitted before stop");
+    driveLaunch(id);
+
+    await pollHeldPromise;
+    expect(host.prompts).toHaveLength(1);
+    expect(host.admitted).toBe(true);
+
+    updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
+    haltLaunch(id);
+    driveLaunch(id);
+    releasePoll();
+
+    await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]));
+    expect(host.prompts).toHaveLength(1);
+  });
+
+  it("completes the first send once when held capabilities release without Stop", async () => {
+    let capCalls = 0;
+    let cap3Held!: () => void;
+    let releaseCap3!: () => void;
+    const cap3HeldPromise = new Promise<void>((resolve) => { cap3Held = resolve; });
+    const cap3Gate = new Promise<void>((resolve) => { releaseCap3 = resolve; });
+
+    const baseCap = client!.getHomeStartCapabilities;
+    client!.getHomeStartCapabilities = vi.fn(async () => {
+      capCalls++;
+      if (capCalls === 3) {
+        cap3Held();
+        await cap3Gate;
+      }
+      return baseCap();
+    });
+
+    const id = launch("Clean launch without stop");
+    driveLaunch(id);
+
+    await cap3HeldPromise;
+    expect(homeLaunches.record(id)?.firstPrompt?.text).toBe("Clean launch without stop");
+    expect(host.prompts).toHaveLength(0);
+
+    releaseCap3();
+    await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]));
+    expect(host.prompts).toHaveLength(1);
+  });
 });

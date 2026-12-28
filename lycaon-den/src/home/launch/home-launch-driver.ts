@@ -69,13 +69,14 @@ export function driveLaunch(launchId: string): void {
     wake: () => { const waiter = wakeWaiter; wakeWaiter = undefined; waiter?.(); },
   };
   drivers.set(launchId, driver);
+  const isCurrent = () => !controller.signal.aborted && drivers.get(launchId) === driver;
   const waitForWake = () => new Promise<void>((resolve) => {
     wakeWaiter = resolve;
     controller.signal.addEventListener("abort", () => resolve(), { once: true });
   });
-  void runLaunch(launchId, deps, controller.signal, waitForWake)
+  void runLaunch(launchId, deps, controller.signal, isCurrent, waitForWake)
     .catch((error: unknown) => {
-      if (controller.signal.aborted) return;
+      if (!isCurrent() || error instanceof DriverCancelled) return;
       const message = error instanceof Error ? error.message : String(error);
       noteLaunchFailure(launchId, "driver");
       setLaunchRuntime(launchId, { blocker: { code: "unknown", message } });
@@ -106,6 +107,7 @@ function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 class Offline extends Error {}
+class DriverCancelled extends Error {}
 
 /** Network failures and gateway refusals that a repeat can fix. */
 function transient(error: unknown): boolean {
@@ -117,16 +119,21 @@ async function runLaunch(
   launchId: string,
   deps: LaunchDriverDeps,
   signal: AbortSignal,
+  isCurrent: () => boolean,
   waitForWake: () => Promise<void>,
 ): Promise<void> {
+  if (!isCurrent()) return;
   const submission = waitForHomeSubmission(launchId);
   if (submission) await submission;
+  if (!isCurrent()) return;
   const sleep = (ms: number) => (deps.sleep ?? defaultSleep)(ms, signal);
   const record = () => homeLaunches.record(launchId);
   const block = async (blocker: LaunchBlocker) => {
+    if (!isCurrent()) return;
     noteLaunchFailure(launchId, blocker.code);
     setLaunchRuntime(launchId, { blocker });
     await waitForWake();
+    if (!isCurrent()) return;
     clearLaunchBlocker(launchId);
   };
   const connected = (): LycaonClient => {
@@ -137,20 +144,25 @@ async function runLaunch(
   /** One request with bounded retries; a new connection or Retry starts over. */
   const request = async <T>(call: (client: LycaonClient) => Promise<T>): Promise<T> => {
     for (let attempt = 0; ; attempt++) {
+      if (!isCurrent()) throw new DriverCancelled();
       const client = connected();
       try {
-        return await call(client);
+        const result = await call(client);
+        if (!isCurrent()) throw new DriverCancelled();
+        return result;
       } catch (error) {
-        if (signal.aborted) throw error;
+        if (!isCurrent()) throw new DriverCancelled();
         if (!transient(error)) throw error;
         if (deps.client() !== client) continue;
         const delay = RETRY_DELAYS_MS[attempt];
         if (delay === undefined) {
           await block({ code: "transport_failed", message: error instanceof Error ? error.message : String(error) });
+          if (!isCurrent()) throw new DriverCancelled();
           attempt = -1;
           continue;
         }
         await sleep(delay);
+        if (!isCurrent()) throw new DriverCancelled();
       }
     }
   };
@@ -160,7 +172,7 @@ async function runLaunch(
     let delay = POLL_START_MS;
     for (;;) {
       const state = await request((client) => client.getHomeStart(launchId));
-      if (signal.aborted) return;
+      if (!isCurrent()) return;
       applyHostState(launchId, state);
       if (until(state)) {
         setLaunchRuntime(launchId, { slow: false });
@@ -168,36 +180,48 @@ async function runLaunch(
       }
       setLaunchRuntime(launchId, { slow: Date.now() - started >= SLOW_AFTER_MS });
       await sleep(delay);
+      if (!isCurrent()) return;
       delay = Math.min(delay * 2, POLL_CAP_MS);
     }
   };
 
-  while (!signal.aborted) {
+  while (isCurrent()) {
     const current = record();
     if (!current || current.intent === "discard") return;
     try {
       if (current.intent === "stop") {
         const stopped = await request((client) => client.stopHomeStart(launchId));
+        if (!isCurrent()) return;
         applyHostState(launchId, stopped);
         const after = record();
-        if (after && firstPromptAdmitted(after)) return handoff(after, deps);
+        if (after && firstPromptAdmitted(after)) {
+          if (!isCurrent()) return;
+          return handoff(after, deps);
+        }
         await block({ code: "stopped" });
         continue;
       }
       const client = connected();
-      if (!(await bindHost(launchId, client, block))) continue;
-      const hostState = record()?.hostState;
+      if (!(await bindHost(launchId, client, block, isCurrent))) continue;
+      if (!isCurrent()) return;
+      const afterBind = record();
+      if (!afterBind || afterBind.intent !== "send") continue;
+      const hostState = afterBind.hostState;
       if (!hostState) {
         setLaunchRuntime(launchId, { step: "creating" });
-        const reserved = await request((c) => c.reserveHomeStart(launchId, { choices: { mode: current.mode } }));
+        const reserved = await request((c) => c.reserveHomeStart(launchId, { choices: { mode: afterBind.mode } }));
+        if (!isCurrent()) return;
         applyHostState(launchId, reserved);
       }
-      const reserved = record()?.hostState;
+      const latestAfterReserve = record();
+      if (!latestAfterReserve || latestAfterReserve.intent !== "send") continue;
+      const reserved = latestAfterReserve.hostState;
       if (!reserved) continue;
       if (reserved.phase === "stopped") { await block({ code: "stopped" }); continue; }
       if (reserved.phase === "retired") { await block({ code: "retired" }); continue; }
       if (reserved.phase === "failed") {
         await block({ code: "host_failed", failure: reserved.failure?.code ?? "unknown", resumable: reserved.failure?.resumable ?? false });
+        if (!isCurrent()) return;
         if (reserved.failure?.resumable) updateLaunch(launchId, (r) => ({ ...r, hostState: undefined }));
         continue;
       }
@@ -212,12 +236,13 @@ async function runLaunch(
         continue;
       }
       const bound = record();
-      if (!bound) return;
+      if (!bound || !isCurrent()) return;
+      if (bound.intent !== "send") continue;
       if (firstPromptAdmitted(bound)) return handoff(bound, deps, bound.proposedText);
       const chat = boundChat(bound);
       if (!chat || reserved.session_status === SESSION_STATUS.ERROR) { await block({ code: "chat_failed" }); continue; }
       if (bound.proposedText !== undefined && bound.sendAttempted) {
-        await replaceFirstPrompt(launchId, request);
+        await replaceFirstPrompt(launchId, request, isCurrent);
         continue;
       }
       if (launchAttachmentBlockers(bound).length > 0) {
@@ -226,40 +251,51 @@ async function runLaunch(
       }
       if (!bound.firstPrompt) {
         setLaunchRuntime(launchId, { step: "attaching" });
-        const prepared = await prepareFirstPrompt(bound, chat, connected());
+        const prepared = await prepareFirstPrompt(bound, chat, connected(), isCurrent);
+        if (!isCurrent()) return;
         if (prepared.blocked) continue;
+        const latestAfterPrepare = record();
+        if (!latestAfterPrepare || latestAfterPrepare.intent !== "send") continue;
         updateLaunch(launchId, (r) => ({ ...r, firstPrompt: prepared.request }));
         continue;
       }
       setLaunchRuntime(launchId, { step: "sending" });
       if (bound.sendAttempted) {
         const known = await request((c) => c.getHomeStart(launchId));
+        if (!isCurrent()) return;
         applyHostState(launchId, known);
         const latest = record();
-        if (latest && firstPromptAdmitted(latest)) return handoff(latest, deps, latest.proposedText);
+        if (!latest || latest.intent !== "send") continue;
+        if (firstPromptAdmitted(latest)) return handoff(latest, deps, latest.proposedText);
       }
+      const ready = record();
+      if (!isCurrent() || !ready || ready.intent !== "send" || !ready.firstPrompt) continue;
       updateLaunch(launchId, (r) => ({ ...r, sendAttempted: true }));
-      const prompt = bound.firstPrompt;
+      const prompt = ready.firstPrompt;
       try {
         await request((c) => c.sendPrompt(chat.sessionId, {
-          operation_id: bound.promptOperationId,
-          mode: bound.mode,
+          operation_id: ready.promptOperationId,
+          mode: ready.mode,
           text: prompt.text,
           ...(prompt.attachments.length ? { attachments: prompt.attachments as PromptAttachmentPart[] } : {}),
           ...(prompt.references.length ? { references: prompt.references as PromptReferencePart[] } : {}),
         }));
       } catch (error) {
+        if (!isCurrent() || error instanceof DriverCancelled) return;
         if (isApiErrorCode(error, ["session_preparing"])) { await sleep(POLL_START_MS); continue; }
         if (error instanceof LycaonApiError && isApiErrorCodeHomePromptRefresh(error.code)) {
-          applyHostState(launchId, await request((c) => c.getHomeStart(launchId)));
+          const refreshed = await request((c) => c.getHomeStart(launchId));
+          if (!isCurrent()) return;
+          applyHostState(launchId, refreshed);
           continue;
         }
         throw error;
       }
+      if (!isCurrent()) return;
       setLaunchRuntime(launchId, { step: "sent" });
       await follow((state) => state.first_prompt.admitted || state.phase !== "session_bound");
     } catch (error) {
-      if (signal.aborted) return;
+      if (!isCurrent() || error instanceof DriverCancelled) return;
       if (error instanceof Offline) {
         await block({ code: "engine_offline" });
         continue;
@@ -286,17 +322,21 @@ async function bindHost(
   launchId: string,
   client: LycaonClient,
   block: (blocker: LaunchBlocker) => Promise<void>,
+  isCurrent: () => boolean,
 ): Promise<boolean> {
+  if (!isCurrent()) return false;
   let capabilities;
   try {
     capabilities = await client.getHomeStartCapabilities();
   } catch (error) {
+    if (!isCurrent()) return false;
     if (isApiErrorCode(error, ["not_found"])) {
       await block({ code: "host_outdated" });
       return false;
     }
     throw error;
   }
+  if (!isCurrent()) return false;
   const host = { storeId: capabilities.store_id, personId: capabilities.person_id };
   rememberHost(host);
   const record = homeLaunches.record(launchId);
@@ -317,9 +357,10 @@ async function bindHost(
 async function replaceFirstPrompt(
   launchId: string,
   request: <T>(call: (client: LycaonClient) => Promise<T>) => Promise<T>,
+  isCurrent: () => boolean,
 ): Promise<void> {
   const record = homeLaunches.record(launchId);
-  if (!record?.hostState || record.proposedText === undefined) return;
+  if (!isCurrent() || !record?.hostState || record.proposedText === undefined) return;
   const replacement = crypto.randomUUID();
   try {
     const replaced = await request((c) => c.reissueHomeStartFirstPrompt(launchId, {
@@ -327,6 +368,7 @@ async function replaceFirstPrompt(
       operation_id: record.promptOperationId,
       replacement_operation_id: replacement,
     }));
+    if (!isCurrent()) return;
     updateLaunch(launchId, (r) => ({
       ...r,
       hostState: replaced,
@@ -337,8 +379,11 @@ async function replaceFirstPrompt(
       sendAttempted: false,
     }));
   } catch (error) {
+    if (!isCurrent() || error instanceof DriverCancelled) return;
     if (error instanceof LycaonApiError && isApiErrorCodeHomeReplacementRefresh(error.code)) {
-      applyHostState(launchId, await request((c) => c.getHomeStart(launchId)));
+      const refreshed = await request((c) => c.getHomeStart(launchId));
+      if (!isCurrent()) return;
+      applyHostState(launchId, refreshed);
       return;
     }
     throw error;
@@ -362,10 +407,12 @@ async function prepareFirstPrompt(
   record: LaunchRecord,
   chat: { projectId: string; sessionId: string },
   client: LycaonClient,
+  isCurrent: () => boolean,
 ): Promise<Prepared> {
   const staged: ComposerPendingAttachment[] = [];
   const changed: Partial<Record<string, LaunchChip>> = {};
   for (const chip of record.chips) {
+    if (!isCurrent()) return { blocked: true };
     if (chip.kind === "reject") continue;
     if (chip.kind === "bytes") {
       const bytes = await readLaunchBytes(chip.itemId);
@@ -398,6 +445,7 @@ async function prepareFirstPrompt(
       noteLaunchFailure(record.launchId, rejectMessageForCode(code) ? code : "attachment_import");
     }
   }
+  if (!isCurrent()) return { blocked: true };
   const refusals = staged.filter((attachment) => !isSendablePendingAttachment(attachment));
   if (Object.keys(changed).length > 0 || refusals.length > 0) {
     updateLaunch(record.launchId, (r) => ({
