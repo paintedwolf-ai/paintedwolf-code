@@ -109,4 +109,182 @@ describe("createVerifyTestSuggestion", () => {
       dispose();
     });
   });
+
+  it("drops a pre-write GET that resolves after accept or dismiss", async () => {
+    for (const action of ["accept", "dismiss"] as const) {
+      vi.clearAllMocks();
+      let resolveStaleGet!: (doc: VerifySettingsResponse) => void;
+      getVerifySettings
+        .mockResolvedValueOnce(docFor("a"))
+        .mockImplementationOnce(
+          () => new Promise<VerifySettingsResponse>((resolve) => { resolveStaleGet = resolve; }),
+        );
+      updateVerifySettings.mockResolvedValue({
+        ...docFor("a"),
+        test: "./task check-a",
+        suggestion_state: "accepted",
+      } satisfies VerifySettingsResponse);
+      dismissVerifySettings.mockResolvedValue({
+        ...docFor("a"),
+        suggestion_state: "dismissed",
+        dismissed: true,
+      } satisfies VerifySettingsResponse);
+
+      await createRoot(async (dispose) => {
+        const appStore = createAppStore();
+        const suggestion = createVerifyTestSuggestion({
+          client: () => client,
+          appStore,
+          projectId: () => "a",
+        });
+        await flush();
+        expect(suggestion.suggesting()).toBe(true);
+
+        // Start a second GET before the write, then finish the write first.
+        appStore.actions.bumpVerifyDetectRevision();
+        await flush();
+        await (action === "accept" ? suggestion.accept() : suggestion.dismiss());
+        expect(suggestion.suggesting()).toBe(false);
+
+        // Pre-write GET resolves last and must not resurrect the suggestion.
+        resolveStaleGet(docFor("a"));
+        await flush();
+        expect(suggestion.suggesting()).toBe(false);
+        dispose();
+      });
+    }
+  });
+
+  it("drops an old client write reply after reconnecting with a new client on the same project", async () => {
+    let resolveOldWrite!: (doc: VerifySettingsResponse) => void;
+    const oldClient = stubClient({
+      getVerifySettings: vi.fn().mockResolvedValue(docFor("a")),
+      updateVerifySettings: vi.fn(
+        () => new Promise<VerifySettingsResponse>((resolve) => { resolveOldWrite = resolve; }),
+      ),
+    });
+    const newClient = stubClient({
+      getVerifySettings: vi.fn().mockResolvedValue({
+        ...docFor("a"),
+        detected_command: "./task check-new",
+        suggestion_state: "suggest",
+      } satisfies VerifySettingsResponse),
+    });
+
+    await createRoot(async (dispose) => {
+      const [activeClient, setActiveClient] = createSignal(oldClient);
+      const suggestion = createVerifyTestSuggestion({
+        client: activeClient,
+        appStore: createAppStore(),
+        projectId: () => "a",
+      });
+      await flush();
+
+      const pendingWrite = suggestion.accept();
+      setActiveClient(newClient);
+      await flush();
+      expect(suggestion.detectedCommand()).toBe("./task check-new");
+      expect(suggestion.suggesting()).toBe(true);
+
+      resolveOldWrite({
+        ...docFor("a"),
+        test: "./task check-a",
+        suggestion_state: "accepted",
+      });
+      await pendingWrite;
+      await flush();
+
+      expect(suggestion.detectedCommand()).toBe("./task check-new");
+      expect(suggestion.suggesting()).toBe(true);
+      dispose();
+    });
+  });
+
+  it("drops a stale write reply after switching away and back to the same project", async () => {
+    let resolveOldWrite!: (doc: VerifySettingsResponse) => void;
+    getVerifySettings
+      .mockResolvedValueOnce(docFor("a"))
+      .mockResolvedValueOnce(docFor("b"))
+      .mockResolvedValueOnce({
+        ...docFor("a"),
+        detected_command: "./task check-a-fresh",
+        suggestion_state: "suggest",
+      } satisfies VerifySettingsResponse);
+    updateVerifySettings.mockImplementationOnce(
+      () => new Promise<VerifySettingsResponse>((resolve) => { resolveOldWrite = resolve; }),
+    );
+
+    await createRoot(async (dispose) => {
+      const [projectId, setProjectId] = createSignal("a");
+      const suggestion = createVerifyTestSuggestion({
+        client: () => client,
+        appStore: createAppStore(),
+        projectId,
+      });
+      await flush();
+
+      const pendingWrite = suggestion.accept();
+      setProjectId("b");
+      await flush();
+      setProjectId("a");
+      await flush();
+      expect(suggestion.detectedCommand()).toBe("./task check-a-fresh");
+
+      resolveOldWrite({
+        ...docFor("a"),
+        test: "./task check-a",
+        suggestion_state: "accepted",
+      });
+      await pendingWrite;
+      await flush();
+
+      expect(suggestion.detectedCommand()).toBe("./task check-a-fresh");
+      expect(suggestion.suggesting()).toBe(true);
+      dispose();
+    });
+  });
+
+  it("preserves current suggestion on failed write, surfaces rejection, and allows retry and post-write invalidation", async () => {
+    const appStore = createAppStore();
+    getVerifySettings
+      .mockResolvedValueOnce(docFor("a"))
+      .mockResolvedValueOnce({
+        ...docFor("a"),
+        detected_command: "./task check-updated",
+        suggestion_state: "suggest",
+      } satisfies VerifySettingsResponse);
+    updateVerifySettings
+      .mockRejectedValueOnce(new Error("save failed"))
+      .mockResolvedValueOnce({
+        ...docFor("a"),
+        test: "./task check-a",
+        suggestion_state: "accepted",
+      } satisfies VerifySettingsResponse);
+
+    await createRoot(async (dispose) => {
+      const suggestion = createVerifyTestSuggestion({
+        client: () => client,
+        appStore,
+        projectId: () => "a",
+      });
+      await flush();
+      expect(suggestion.suggesting()).toBe(true);
+
+      await expect(suggestion.accept()).rejects.toThrow("save failed");
+      expect(suggestion.busy()).toBe(false);
+      expect(suggestion.suggesting()).toBe(true);
+      expect(suggestion.detectedCommand()).toBe("./task check-a");
+
+      await suggestion.accept();
+      expect(suggestion.busy()).toBe(false);
+      expect(suggestion.suggesting()).toBe(false);
+
+      // Fresh post-write invalidation reloads the latest suggestion state.
+      appStore.actions.bumpVerifyDetectRevision();
+      await flush();
+      expect(suggestion.suggesting()).toBe(true);
+      expect(suggestion.detectedCommand()).toBe("./task check-updated");
+      dispose();
+    });
+  });
 });

@@ -26,17 +26,24 @@ export function createVerifyTestSuggestion(args: {
 }): VerifyTestSuggestion {
   const [doc, setDoc] = createSignal<VerifySettingsResponse | null>(null);
   const [busy, setBusy] = createSignal(false);
-  // Answers land out of order when the project changes mid-flight; only the
-  // newest load may write, or a switched-away project's suggestion shows here.
+  // Answers land out of order when the project, client, or revision changes
+  // mid-flight; only the newest generation may write.
   let loadSerial = 0;
+  let writeToken = 0;
 
   // Re-fetch when async detection publishes a settings event.
   createEffect(
     () => [args.client(), args.projectId(), args.appStore.state.verifyDetectRevision] as const,
     ([client, projectId], previous) => {
       const serial = ++loadSerial;
-      if (previous && (previous[0] !== client || previous[1] !== projectId)) setDoc(null);
+      if (previous && (previous[0] !== client || previous[1] !== projectId)) {
+        writeToken++;
+        setBusy(false);
+        setDoc(null);
+      }
       if (!client || !projectId) {
+        writeToken++;
+        setBusy(false);
         setDoc(null);
         return;
       }
@@ -62,14 +69,19 @@ export function createVerifyTestSuggestion(args: {
     const client = args.client();
     const projectId = args.projectId();
     if (!client || !projectId || busy()) return;
+    const serial = ++loadSerial;
+    const token = ++writeToken;
     setBusy(true);
     try {
       const next = await run(client, projectId);
-      // The write answers for the project it was sent for; a switch since then
-      // controls the view, and its own load is already in flight.
-      if (projectId === args.projectId()) setDoc(next);
+      // Only commit if this write is still the latest generation for the
+      // active client and project; a switch, reconnect, disposal, or newer
+      // invalidation supersedes it.
+      if (serial === loadSerial && client === args.client() && projectId === args.projectId()) {
+        setDoc(next);
+      }
     } finally {
-      setBusy(false);
+      if (token === writeToken) setBusy(false);
     }
   };
 

@@ -114,4 +114,33 @@ describe("VerifyTestNudge", () => {
     await waitFor(() => expect(getVerifySettings).toHaveBeenCalled());
     expect(screen.queryByTestId("verify-test-nudge")).toBeNull();
   });
+
+  it("settles rejected accept and dismiss clicks cleanly, keeps the nudge visible, and allows retry", async () => {
+    updateVerifySettings
+      .mockRejectedValueOnce(new Error("accept failed"))
+      .mockResolvedValueOnce({
+        ...suggestDoc,
+        test: "./task check",
+        suggestion_state: "accepted",
+      } satisfies VerifySettingsResponse);
+    dismissVerifySettings.mockRejectedValueOnce(new Error("dismiss failed"));
+
+    renderNudge();
+    await screen.findByTestId("verify-test-nudge");
+
+    fireEvent.click(screen.getByTestId("system-nudge-secondary"));
+    await waitFor(() => expect(dismissVerifySettings).toHaveBeenCalledOnce());
+    expect(screen.getByTestId("verify-test-nudge")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(updateVerifySettings).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect((screen.getByTestId("system-nudge-primary") as HTMLButtonElement).disabled).toBe(false),
+    );
+    expect(screen.getByTestId("verify-test-nudge")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(updateVerifySettings).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByTestId("verify-test-nudge")).toBeNull());
+  });
 });
