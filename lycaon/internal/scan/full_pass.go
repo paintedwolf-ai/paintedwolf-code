@@ -643,9 +643,14 @@ func summaryScanFromRow(r db.CodeScans, passID string) api.CodeScan {
 		AssessmentID:      passID,
 		CanonicalPath:     r.CanonicalPath,
 		Status:            api.CodeScanStatus(r.Status),
+		DelegationID:      r.DelegationID,
+		HeadSHA:           r.HeadSha,
 		SourceSnapshotID:  r.SourceSnapshotID,
 		ReplacementScanID: r.ReplacementScanID,
 		ScannerID:         db.StringFromNull(r.ScannerID),
+		ClaimedBy:         db.StringFromNull(r.ClaimedBy),
+		ClaimToken:        db.StringFromNull(r.ClaimToken),
+		Attempt:           int(r.Attempt),
 	}
 	if t, err := db.ParseTime(r.CreatedAt); err == nil {
 		scan.CreatedAt = t
