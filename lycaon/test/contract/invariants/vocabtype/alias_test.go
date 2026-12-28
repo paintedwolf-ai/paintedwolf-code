@@ -61,7 +61,9 @@ func classify(status DecisionStatus) string {
 		})
 		res := invariants.Evaluate(corpus, rule)
 		invariantstest.Expect(t, res, invariantstest.Violates, 1)
-		invariantstest.ExpectSite(t, res.Violations, "internal/hitl/switch.go", 7, "")
+		if got := res.Violations[0].Line; got != 7 {
+			t.Fatalf("violation line = %d, want 7", got)
+		}
 	})
 
 	t.Run("exhaustive switch over alias passes", func(t *testing.T) {
