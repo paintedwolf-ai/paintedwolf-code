@@ -244,6 +244,107 @@ class ChangedCoverageSnibIntegrationTests(unittest.TestCase):
         self.assertEqual(len(snib_calls), 1)
         self.assertEqual(snib_calls[0][1], {f"{MODULE}/internal/prompts"})
 
+    def test_merge_go_blocks_fails_on_conflicting_statement_count_at_same_coordinates(self):
+        first = {"lycaon/internal/prompts/a.go": [("10.1", "12.1", 4, True)]}
+        second = {"lycaon/internal/prompts/a.go": [("10.1", "12.1", 5, True)]}
+        with self.assertRaises(ValueError):
+            coverage_changes.merge_go_blocks(first, second)
+
+    def test_read_go_profile_rejects_empty_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp) / "empty.out"
+            empty.write_text("mode: atomic\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                coverage_changes.read_go_profile(empty, MODULE)
+
+    def test_snib_only_importer_is_measured_and_credited(self):
+        pkgs = _sample_packages()
+        pkgs[f"{MODULE}/internal/prompts"]["tested"] = False
+        scope = mock.Mock(base="main", paths=["lycaon/internal/prompts/a.go"])
+
+        def fake_measure(name, coverpkg, tested, module, **kwargs):
+            if name == "changes-go-snib":
+                return {"lycaon/internal/prompts/a.go": [("10.1", "15.1", 6, True)]}
+            raise AssertionError(f"unexpected measure call: {name}")
+
+        with (
+            mock.patch.object(coverage_changes, "go_changed_files", return_value=["lycaon/internal/prompts/a.go"]),
+            mock.patch.object(coverage_changes, "go_packages", return_value=pkgs),
+            mock.patch.object(coverage_changes, "go_touched", return_value={f"{MODULE}/internal/prompts": ["lycaon/internal/prompts/a.go"]}),
+            mock.patch.object(coverage_changes, "measure_go", side_effect=fake_measure),
+            mock.patch.object(coverage_changes, "measure_portable_python_go", return_value={}),
+            mock.patch.object(coverage_changes.change_report, "changed_lines",
+                              return_value={"lycaon/internal/prompts/a.go": set(range(10, 16))}),
+            mock.patch.object(snib_coverage, "snib_contract_binaries",
+                              return_value=[f"{MODULE}/test/contract/invariants/promptrender"]),
+        ):
+            findings, failed, measured = coverage_changes.run_go(scope)
+        self.assertFalse(failed)
+        self.assertIn("+6 Snib-executed statements", measured)
+        self.assertTrue(any("added +6 covered changed statement(s)" in f.text for f in findings))
+
+    def test_continuation_handoff_runs_snib_in_second_stage(self):
+        import json
+        import os
+
+        pkgs = _sample_packages()
+        scope = mock.Mock(base="main", paths=["lycaon/internal/prompts/a.go"])
+        with tempfile.TemporaryDirectory() as tmp:
+            cont_file = Path(tmp) / "continuation.json"
+
+            def stage1_measure(name, coverpkg, tested, module, **kwargs):
+                self.assertEqual(name, "changes-go")
+                return {
+                    "lycaon/internal/prompts/a.go": [
+                        ("10.1", "17.1", 8, True),
+                        ("20.1", "21.1", 2, False),
+                    ]
+                }
+
+            with (
+                mock.patch.dict(os.environ, {"PW_TEST_STAGE_CONTINUATION": str(cont_file)}, clear=False),
+                mock.patch.object(coverage_changes, "go_changed_files", return_value=["lycaon/internal/prompts/a.go"]),
+                mock.patch.object(coverage_changes, "go_packages", return_value=pkgs),
+                mock.patch.object(coverage_changes, "go_touched", return_value={f"{MODULE}/internal/prompts": ["lycaon/internal/prompts/a.go"]}),
+                mock.patch.object(coverage_changes, "measure_go", side_effect=stage1_measure),
+                mock.patch.object(coverage_changes.change_report, "changed_lines",
+                                  return_value={"lycaon/internal/prompts/a.go": set(range(10, 22))}),
+                mock.patch.object(snib_coverage, "snib_contract_binaries",
+                                  return_value=[f"{MODULE}/test/contract/invariants/promptrender"]),
+            ):
+                os.environ.pop("PW_TEST_STAGE_CONTINUE_STATE", None)
+                findings1, failed1, measured1 = coverage_changes.run_go(scope)
+            self.assertIsNone(findings1)
+            self.assertFalse(failed1)
+            self.assertTrue(cont_file.is_file())
+            saved = json.loads(cont_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["own"], [f"{MODULE}/internal/prompts"])
+
+            def stage2_measure(name, coverpkg, tested, module, **kwargs):
+                self.assertEqual(name, "changes-go-snib")
+                return {
+                    "lycaon/internal/prompts/a.go": [
+                        ("10.1", "17.1", 8, True),
+                        ("20.1", "21.1", 2, True),
+                    ]
+                }
+
+            with (
+                mock.patch.dict(os.environ, {"PW_TEST_STAGE_CONTINUE_STATE": str(cont_file)}, clear=False),
+                mock.patch.object(coverage_changes, "go_changed_files", return_value=["lycaon/internal/prompts/a.go"]),
+                mock.patch.object(coverage_changes, "go_packages", return_value=pkgs),
+                mock.patch.object(coverage_changes, "go_touched", return_value={f"{MODULE}/internal/prompts": ["lycaon/internal/prompts/a.go"]}),
+                mock.patch.object(coverage_changes, "measure_go", side_effect=stage2_measure),
+                mock.patch.object(coverage_changes, "measure_portable_python_go", return_value={}),
+                mock.patch.object(coverage_changes.change_report, "changed_lines",
+                                  return_value={"lycaon/internal/prompts/a.go": set(range(10, 22))}),
+                mock.patch.object(snib_coverage, "snib_contract_binaries",
+                                  return_value=[f"{MODULE}/test/contract/invariants/promptrender"]),
+            ):
+                findings2, failed2, measured2 = coverage_changes.run_go(scope)
+            self.assertFalse(failed2)
+            self.assertIn("+2 Snib-executed statements", measured2)
+
 
 if __name__ == "__main__":
     unittest.main()

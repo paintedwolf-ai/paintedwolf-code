@@ -128,13 +128,7 @@ def go_linked(packages, tested):
     """The packages the tested packages' test binaries link: themselves, their test imports and
     every production import below those. go test warns about, and the digest refuses, a coverage
     pattern no tested package depends on."""
-    reached, frontier = set(), set(tested)
-    for path in tested:
-        frontier |= packages.get(path, {}).get("test_imports", set())
-    while frontier:
-        reached |= frontier
-        frontier = {dep for path in frontier for dep in packages.get(path, {}).get("imports", set())} - reached
-    return reached
+    return snib_coverage.go_linked(packages, tested)
 
 
 def go_changed_files(scope):
@@ -150,37 +144,40 @@ def go_changed_files(scope):
 
 
 def read_go_profile(profile, module):
-    """Blocks by file: (start coordinate, end coordinate, statements, covered)."""
-    blocks = {}
-    # Each linked binary can repeat the same blocks. Retain only their union.
-    with profile.open() as stream:
-        rows = (row for line in stream for row in line.splitlines())
-        next(rows, None)
-        for row in rows:
-            location, statements, count = row.rsplit(" ", 2)
-            name, span = location.rsplit(":", 1)
-            start, end = span.split(",")
-            key = (name, start, end)
-            covered = int(count) > 0
-            previous = blocks.get(key)
-            blocks[key] = (int(statements), covered or (previous is not None and previous[1]))
+    """Blocks by file: (start coordinate, end coordinate, statements, covered).
+
+    Delegates to snib_coverage.parse_coverprofile so missing, empty, malformed,
+    or conflicting statement counts at identical coordinates fail loudly."""
+    _mode, raw_blocks = snib_coverage.parse_coverprofile(profile)
+    if not raw_blocks:
+        raise ValueError(f"empty coverage profile (no blocks): {profile}")
     by_file = {}
-    for (name, start, end), (statements, covered) in blocks.items():
+    for (name, start, end), (statements, count) in raw_blocks.items():
         path = "lycaon" + name[len(module):] if name.startswith(module) else name
-        by_file.setdefault(path, []).append((start, end, statements, covered))
+        by_file.setdefault(path, []).append((start, end, statements, count > 0))
     return by_file
 
 
 def merge_go_blocks(first, second):
-    """A successful later test binary cannot erase an earlier covered block."""
+    """A successful later test binary cannot erase an earlier covered block.
+
+    Keys by (start, end) and fails on conflicting statement counts at identical coordinates."""
     merged = {}
     for profile in (first, second):
         for path, rows in profile.items():
             blocks = merged.setdefault(path, {})
             for start, end, statements, covered in rows:
-                key = (start, end, statements)
-                blocks[key] = covered or blocks.get(key, False)
-    return {path: [(*key, covered) for key, covered in blocks.items()] for path, blocks in merged.items()}
+                coord = (start, end)
+                existing = blocks.get(coord)
+                if existing is not None:
+                    if existing[0] != statements:
+                        raise ValueError(f"conflicting statement count for {path}:{start},{end}: "
+                                         f"{existing[0]} vs {statements}")
+                    blocks[coord] = (statements, existing[1] or covered)
+                else:
+                    blocks[coord] = (statements, covered)
+    return {path: [(start, end, statements, covered) for (start, end), (statements, covered) in blocks.items()]
+            for path, blocks in merged.items()}
 
 
 def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, final=False):
