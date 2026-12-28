@@ -821,4 +821,72 @@ describe("home launch persistence", () => {
     expect(otherClient.reissueHomeStartFirstPrompt).not.toHaveBeenCalled();
     expect(otherClient.sendPrompt).not.toHaveBeenCalled();
   });
+
+  it("does not retry sendPrompt or clear a successor blocker when halted on the same client during retry sleep", async () => {
+    let sleepStarted!: () => void;
+    const sleepStartedPromise = new Promise<void>((resolve) => { sleepStarted = resolve; });
+    configureLaunchDriver({
+      client: () => client,
+      onConnectionChange: (listener) => { reconnect = listener; return () => undefined; },
+      handoff: (launchId, chat, followUp) => handoffs.push({ launchId, sessionId: chat.sessionId, ...(followUp ? { followUp } : {}) }),
+      sleep: (_ms, signal) => {
+        sleepStarted();
+        return new Promise<void>((resolve) => {
+          if (signal.aborted) { resolve(); return; }
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    });
+
+    let sendCalls = 0;
+    client!.sendPrompt = vi.fn(async () => {
+      sendCalls++;
+      if (sendCalls === 1) throw new TypeError("transient socket drop");
+      return { status: "queued", operation_id: "op", message_id: "msg", session_revision: 1 };
+    });
+
+    const id = launch("Old prompt before discard");
+    driveLaunch(id);
+    await sleepStartedPromise;
+    expect(sendCalls).toBe(1);
+
+    // Halt on the same client (as in discard/startAgain) while retry sleep is active.
+    updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
+    haltLaunch(id);
+    driveLaunch(id);
+
+    await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "stopped" }));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(sendCalls).toBe(1);
+    expect(host.prompts).toHaveLength(0);
+    expect(handoffs).toHaveLength(0);
+    expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "stopped" });
+  });
+
+  it("does not resend the old prompt or clear a successor blocker when halted while blocked on transport_failed", async () => {
+    let sendCalls = 0;
+    const baseSend = client!.sendPrompt;
+    client!.sendPrompt = vi.fn(async (sessionId: string, req: PromptRequest) => {
+      sendCalls++;
+      if (sendCalls <= 4) throw new TypeError("offline gateway");
+      return baseSend(sessionId, req);
+    });
+
+    const id = launch("Prompt exhausted retries");
+    driveLaunch(id);
+    await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("transport_failed"));
+    expect(sendCalls).toBe(4);
+
+    // Halt while blocked in transport_failed and install a successor stop driver on the same client.
+    updateLaunch(id, (r) => ({ ...r, intent: "stop" }));
+    haltLaunch(id);
+    driveLaunch(id);
+
+    await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "stopped" }));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(sendCalls).toBe(4);
+    expect(host.prompts).toHaveLength(0);
+    expect(handoffs).toHaveLength(0);
+    expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "stopped" });
+  });
 });
