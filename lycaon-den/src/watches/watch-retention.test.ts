@@ -65,7 +65,10 @@ function makeOneShotDelayWatch(overrides: Partial<AgentWatch> = {}): AgentWatch 
   } as AgentWatch;
 }
 
-/** Simulates host Keep persistence: explicit conditions are accepted verbatim; omitted conditions recompute ceilMinute(max(created+delay, now+60s)). */
+/**
+ * Simulates host Keep persistence: explicit conditions are accepted verbatim;
+ * omitted conditions recompute ceilMinute(max(created+delay, now+60s)).
+ */
 function acceptKeepConditions(
   source: AgentWatch,
   req: KeepWatchRequest,
