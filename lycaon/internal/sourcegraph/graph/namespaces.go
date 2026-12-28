@@ -146,19 +146,17 @@ func isGoTestFile(p string) bool {
 	return strings.HasSuffix(p, "_test.go")
 }
 
-// goPackageEligible is the single Go package-membership decision governing
-// both external imports (caller == nil) and same-package local lookups
-// (caller != nil). Imports see only non-test production files; production
-// files see only production files of the same declared package; test files
-// see files of their own declared package (in-package tests see production and
-// in-package test files; external *_test packages see only *_test files locally
-// and reach production through imports).
+// goPackageEligible is the single Go package-membership decision for external
+// imports (caller == nil) and same-package local lookups (caller != nil).
+// External imports see only non-test files; production files see only non-test
+// files of the same declared package; test files see all files of their own
+// declared package.
 func goPackageEligible(caller, candidate *document) bool {
 	if candidate == nil || candidate.unit.malformed || candidate.unit.file.Lang != "go" {
 		return false
 	}
 	if caller == nil {
-		return !isGoTestFile(candidate.unit.file.Path) && !strings.HasSuffix(candidate.packageName, "_test")
+		return !isGoTestFile(candidate.unit.file.Path)
 	}
 	if caller.packageName == "" || candidate.packageName != caller.packageName {
 		return false
