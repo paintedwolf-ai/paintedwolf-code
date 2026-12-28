@@ -1,0 +1,473 @@
+package wiring
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/session/execution"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type stubObligationKind struct {
+	status       atomic.Value
+	onEnterErr   error
+	onEnterCalls atomic.Int32
+}
+
+func (s *stubObligationKind) OnPhaseEnter(_ context.Context, _ *api.WorkflowRun, _ string, _ map[string]any) error {
+	s.onEnterCalls.Add(1)
+	return s.onEnterErr
+}
+
+func (s *stubObligationKind) Status(_ context.Context, _, _ string) (api.WorkflowRunObligation, error) {
+	if v, ok := s.status.Load().(api.ObligationStatus); ok {
+		return api.WorkflowRunObligation{Status: v}, nil
+	}
+	return api.WorkflowRunObligation{Status: api.ObligationStatusPending}, nil
+}
+
+type failingWriteStateRepo struct {
+	runstate.StateRepository
+	fail *atomic.Bool
+	err  error
+}
+
+func (f *failingWriteStateRepo) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error {
+	if f.fail != nil && f.fail.Load() {
+		return f.err
+	}
+	return f.StateRepository.UpdateVars(ctx, run, projectDir, vars)
+}
+
+func TestPhaseEntryContinuationHandoffs(t *testing.T) {
+	t.Run("shipped_plan_approved_during_live_turn_delivers_child_boot_once", testShippedPlanApprovedDuringLiveTurn)
+	t.Run("no_advance_approval_does_not_cancel_live_turn", testNoAdvanceApprovalDoesNotCancelLiveTurn)
+	t.Run("survey_start_during_live_turn_through_scan_completion_delivers_plan_once", testSurveyStartDuringLiveTurnDeliversPlanOnce)
+	t.Run("person_stop_between_host_cancel_and_settlement_wins", testPersonStopBetweenHostCancelAndSettlementWins)
+	t.Run("person_stop_after_settlement_before_restart_wins", testPersonStopAfterSettlementBeforeRestartWins)
+	t.Run("intervening_same_phase_write_preserves_entry_wake_and_obligation_failure", testInterveningSamePhaseWritePreservesWakeAndObligationFailure)
+}
+
+func testShippedPlanApprovedDuringLiveTurn(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(false)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "shipped-plan-live-turn")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureSpec}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "Ship the feature",
+	})
+	testutil.FailErr(t, "StartHuman plan", err)
+	content := conditionstest.PlanWithTasks
+	_, err = h.Workflows.Blueprints.Update(ctx, sess.ProjectID, run.BlueprintPath, &content, nil)
+	testutil.FailErr(t, "write plan blueprint", err)
+
+	// Advance shipped plan to approve phase with gates satisfied.
+	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "read plan vars", err)
+	for _, gate := range []string{"research_complete", "plan_draft_ready", "plan_reviewed", "plan_stub_valid"} {
+		vars = runstate.SetGateSatisfied(vars, gate, true)
+	}
+	testutil.FailErr(t, "seed plan gates", h.Workflows.Manager.Store.State.UpdateVars(ctx, run, dir, vars))
+	run, err = h.Workflows.Manager.Phases.TryAutoAdvanceThroughCommittedGates(ctx, run.ID, 6)
+	testutil.FailErr(t, "advance shipped plan to approve", err)
+	if run.CurrentPhase != "approve" {
+		t.Fatalf("shipped plan phase = %q, want approve", run.CurrentPhase)
+	}
+	bp, err := h.Workflows.Blueprints.Get(ctx, sess.ProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "get plan blueprint", err)
+	digest := workflowdef.HashBlueprintContent(bp.Content)
+
+	// Start a live coordinator turn before approval and hold its LLM response.
+	release := h.Recording.HoldResponses()
+	defer release()
+	limits.enabled.Store(true)
+	preDone := make(chan error, 1)
+	go func() {
+		_, pErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "finishing my plan summary")
+		preDone <- pErr
+	}()
+	_, err = awaitCoordinatorRequest(t.Context(), h.Recording, 0)
+	testutil.FailErr(t, "await pre-approval request", err)
+
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	current, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload plan run", err)
+
+	approved, err := h.Workflows.Manager.Approvals.ApprovePlan(ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID, current.Revision, digest)
+	testutil.FailErr(t, "ApprovePlan shipped plan", err)
+	if approved.CurrentPhase != "execute" || approved.Status != api.WorkflowRunStatusPausedOnChild {
+		t.Fatalf("approved parent = (%q, %q), want (execute, paused_on_child)", approved.CurrentPhase, approved.Status)
+	}
+	child, err := h.Workflows.Manager.Store.Runs.LatestChildByParentRunID(ctx, run.ID)
+	testutil.FailErr(t, "get child implement run", err)
+	if child == nil || child.WorkflowID != "implement" || child.CurrentPhase != "boot" {
+		t.Fatalf("child run = %+v, want implement/boot", child)
+	}
+
+	// Request 1 must reach the model for child implement/boot while responses are still held.
+	_, err = awaitCoordinatorRequest(t.Context(), h.Recording, 1)
+	testutil.FailErr(t, "await child implement/boot coordinator request", err)
+	release()
+	if preErr := <-preDone; preErr == nil {
+		t.Fatal("expected pre-approval turn to be canceled by ApprovePlan")
+	}
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered {
+		t.Fatalf("child boot wakes = %+v, want 1 delivered wake", wakes)
+	}
+
+	// Replay ApprovePlan must emit 0 additional wakes and never cancel a live turn.
+	_, err = h.Workflows.Manager.Approvals.ApprovePlan(ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID, current.Revision, digest)
+	testutil.FailErr(t, "replay ApprovePlan", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	if after := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(after) != 1 {
+		t.Fatalf("wakes after ApprovePlan replay = %d, want 1", len(after))
+	}
+}
+
+func testNoAdvanceApprovalDoesNotCancelLiveTurn(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(false)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "no-advance-approval")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "two-gate-approval", Version: "1.0.0", Name: "Two Gate Approval",
+		Request:   &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "Ship it"},
+		Blueprint: &workflowdef.BlueprintDef{Path: ".paintedwolf/blueprints/two-gate.md"},
+		Phases:    []string{"approve", "execute", "done"},
+		Controls:  workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "approve", ActivityLabel: "Approve",
+				HumanApproval: &workflowdef.HumanApprovalConfig{Readiness: "plan_stub_valid"},
+				CompleteWhen:  "gates_satisfied",
+				Gates:         []string{"human_approval", "second_unmet_gate"},
+				Next:          "execute",
+			},
+			{ID: "execute", ActivityLabel: "Execute", OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true}, Next: "done"},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "two-gate-approval", WorkflowVersion: "1.0.0", Request: "Ship it",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+	content := conditionstest.PlanWithTasks
+	_, err = h.Workflows.Blueprints.Update(ctx, sess.ProjectID, run.BlueprintPath, &content, nil)
+	testutil.FailErr(t, "write blueprint", err)
+	bp, err := h.Workflows.Blueprints.Get(ctx, sess.ProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "get blueprint", err)
+
+	release := h.Recording.HoldResponses()
+	defer release()
+	limits.enabled.Store(true)
+	preDone := make(chan error, 1)
+	go func() {
+		_, pErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "live turn during non-advancing approval")
+		preDone <- pErr
+	}()
+	_, err = awaitCoordinatorRequest(t.Context(), h.Recording, 0)
+	testutil.FailErr(t, "await live request", err)
+
+	current, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload run", err)
+	stayed, err := h.Workflows.Manager.Approvals.ApprovePlan(
+		ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID,
+		current.Revision, workflowdef.HashBlueprintContent(bp.Content),
+	)
+	testutil.FailErr(t, "ApprovePlan non-advancing", err)
+	if stayed.CurrentPhase != "approve" {
+		t.Fatalf("phase after non-advancing approval = %q, want approve", stayed.CurrentPhase)
+	}
+	if !h.Sessions.Manager.Runner.Execution.Running(sess.ID) {
+		t.Fatal("live turn was canceled even though approval did not advance the run")
+	}
+
+	// Releasing the LLM lets the live turn complete normally without error.
+	release()
+	if preErr := <-preDone; preErr != nil {
+		t.Fatalf("live turn err = %v, want nil (uninterrupted)", preErr)
+	}
+	head, err := h.Store.Turns.LatestTurnHeadState(ctx, sess.ID)
+	testutil.FailErr(t, "read head state", err)
+	if head.Status != store.TurnStatusComplete || head.ContinuationHandoff {
+		t.Fatalf("head state = %+v, want complete without handoff", head)
+	}
+}
+
+func testSurveyStartDuringLiveTurnDeliversPlanOnce(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(true)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "survey-live-turn")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureSpec}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	kind := &stubObligationKind{}
+	kind.status.Store(api.ObligationStatusPending)
+	h.Workflows.Manager.Obligations.Kinds["survey_scan"] = kind
+
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "survey-handoff-flow", Version: "1.0.0", Name: "Survey Handoff Flow",
+		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "Survey the repo"},
+		Phases:   []string{"ingest", "plan", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "ingest", ActivityLabel: "Ingest",
+				OnEnter:      workflowdef.PhaseOnEnter{Obligations: []workflowdef.PhaseObligationDef{{Kind: "survey_scan"}}},
+				CompleteWhen: "gates_satisfied",
+				Gates:        []string{workflowdef.ObligationGateLeaf("survey_scan")},
+				Next:         "plan",
+			},
+			{
+				ID: "plan", ActivityLabel: "Plan",
+				OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				Next:    "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+
+	// Start a live turn before launching the survey workflow.
+	release := h.Recording.HoldResponses()
+	defer release()
+	preDone := make(chan error, 1)
+	go func() {
+		_, pErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "unrelated turn before survey")
+		preDone <- pErr
+	}()
+	_, err = awaitCoordinatorRequest(t.Context(), h.Recording, 0)
+	testutil.FailErr(t, "await pre-survey request", err)
+
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "survey-handoff-flow", WorkflowVersion: "1.0.0", Request: "Survey the repo",
+	})
+	testutil.FailErr(t, "StartHuman survey", err)
+	if run.CurrentPhase != "ingest" {
+		t.Fatalf("survey phase = %q, want ingest", run.CurrentPhase)
+	}
+	if preErr := <-preDone; preErr == nil {
+		t.Fatal("expected pre-survey turn to be paused for host obligation")
+	}
+	head, err := h.Store.Turns.LatestTurnHeadState(ctx, sess.ID)
+	testutil.FailErr(t, "read head after survey pause", err)
+	if head.Status != store.TurnStatusInterrupted || !head.ContinuationHandoff {
+		t.Fatalf("head after survey pause = %+v, want interrupted+handoff", head)
+	}
+
+	// Scan completes: RecordObligationTerminal advances ingest -> plan and plan delivers once.
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	reqCountBefore := countCoordinatorRequests(h.Recording.AllRequests())
+	kind.status.Store(api.ObligationStatusComplete)
+	release()
+	testutil.FailErr(t, "RecordObligationTerminal", h.Workflows.Manager.Obligations.RecordObligationTerminal(ctx, run.ID, "survey_scan"))
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	updated, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload survey run", err)
+	if updated.CurrentPhase != "plan" {
+		t.Fatalf("survey phase after scan = %q, want plan", updated.CurrentPhase)
+	}
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "plan" {
+		t.Fatalf("survey plan wakes = %+v, want 1 delivered plan wake", wakes)
+	}
+	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
+		t.Fatalf("survey plan coordinator requests = %d, want 1", got)
+	}
+}
+
+func testPersonStopBetweenHostCancelAndSettlementWins(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "stop-between-cancel-and-settle")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	gate := lifecycle.NewState(nil)
+	lt := execution.NewLifetime(gate)
+	journal := execution.NewJournal(h.Store.Turns)
+	journal.SetStopAuthority(lt, gate)
+
+	turnExec, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
+		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+	})
+	testutil.FailErr(t, "begin turn", err)
+
+	turnCtx := lt.Attach(ctx, sess.ID)
+	// Step 1: host cancels for continuation (consumes the cancel callback).
+	lt.CancelForContinuation(sess.ID)
+	<-turnCtx.Done()
+	runErr := context.Cause(turnCtx)
+	if !lifecycle.IsHostContinuation(runErr) {
+		t.Fatalf("cancel cause = %v, want host continuation", runErr)
+	}
+
+	// Step 2: person clicks Stop BEFORE the turn reaches Journal.Finish.
+	lt.CancelByUser(sess.ID)
+
+	// Step 3: turn settles via Journal.Finish -> real stop authority wins (handoff=0).
+	testutil.FailErr(t, "Journal.Finish", journal.Finish(ctx, turnExec, "", nil, runErr))
+	blocked, err := journal.HostTurnBlockedStatus(ctx, sess.ID)
+	testutil.FailErr(t, "HostTurnBlockedStatus", err)
+	if !blocked {
+		t.Fatal("HostTurnBlockedStatus = false, want true because person stop intervened before settlement")
+	}
+	head, err := h.Store.Turns.LatestTurnHeadState(ctx, sess.ID)
+	testutil.FailErr(t, "LatestTurnHeadState", err)
+	if head.Status != store.TurnStatusInterrupted || head.ContinuationHandoff {
+		t.Fatalf("head = %+v, want interrupted with handoff=false", head)
+	}
+}
+
+func testPersonStopAfterSettlementBeforeRestartWins(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "stop-after-settle-before-restart")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	// Settle a turn with continuation_handoff=true.
+	turnExec, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
+		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+	})
+	testutil.FailErr(t, "begin turn", err)
+	testutil.FailErr(t, "settle with handoff", h.Store.Turns.SettleTurnWithHandoff(ctx, turnExec.Turn.ID, turnExec.Attempt.ID, store.TurnStatusInterrupted, true, "", "", "paused"))
+
+	// Before person stop, a fresh journal (simulating restart) sees not blocked.
+	restartedBeforeStop := execution.NewJournal(store.NewSQL(h.DB).Turns)
+	blocked, err := restartedBeforeStop.HostTurnBlockedStatus(ctx, sess.ID)
+	testutil.FailErr(t, "HostTurnBlockedStatus before stop", err)
+	if blocked {
+		t.Fatal("HostTurnBlockedStatus before person stop = true, want false")
+	}
+
+	// Person stops the session after settlement.
+	testutil.FailErr(t, "Abort session", h.Sessions.Manager.Stops.Abort(ctx, sess.ID, "user stopped"))
+
+	// After restart on the same SQLite DB, the person stop wins over the prior handoff.
+	restartedAfterStop := execution.NewJournal(store.NewSQL(h.DB).Turns)
+	blocked, err = restartedAfterStop.HostTurnBlockedStatus(ctx, sess.ID)
+	testutil.FailErr(t, "HostTurnBlockedStatus after stop+restart", err)
+	if !blocked {
+		t.Fatal("HostTurnBlockedStatus after person stop + restart = false, want true")
+	}
+}
+
+func testInterveningSamePhaseWritePreservesWakeAndObligationFailure(t *testing.T) {
+	h, limits, sess, run := setupClaimedRevisionFlow(t, "intervening-same-phase-write")
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := sess.WorkspacePath
+	limits.enabled.Store(true)
+
+	// Part 1: Controlled intervening same-phase UpdateVars write between commit and WakePhase.
+	origEnter := h.Workflows.Manager.Phases.PhaseEnterHook
+	midEntered := make(chan struct{})
+	releaseMid := make(chan struct{})
+	h.Workflows.Manager.Phases.PhaseEnterHook = func(hCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
+		if rc != nil && rc.Phase == "mid" {
+			close(midEntered)
+			<-releaseMid
+		}
+		if origEnter != nil {
+			return origEnter(hCtx, rc, def)
+		}
+		return nil
+	}
+
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	reqCountBefore := countCoordinatorRequests(h.Recording.AllRequests())
+
+	midDone := make(chan *api.WorkflowRun, 1)
+	midErr := make(chan error, 1)
+	go func() {
+		r, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_mid", workflowdef.TransitionActorHuman)
+		midDone <- r
+		midErr <- err
+	}()
+	<-midEntered
+
+	// Perform an unrelated same-phase var write that bumps run.Revision without transitioning phases.
+	curMid, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload mid run", err)
+	committedEntryID := curMid.Revision
+	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "read mid vars", err)
+	vars = runstate.SetHostVar(vars, "unrelated.marker", "bumped")
+	testutil.FailErr(t, "intervening same-phase UpdateVars", h.Workflows.Manager.Store.State.UpdateVars(ctx, curMid, dir, vars))
+	if curMid.Revision != committedEntryID+1 {
+		t.Fatalf("intervening write revision = %d, want %d", curMid.Revision, committedEntryID+1)
+	}
+
+	close(releaseMid)
+	<-midDone
+	testutil.FailErr(t, "FireTransition to_mid after intervening write", <-midErr)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "mid" || wakes[0].PhaseEntryPrompt.Revision != committedEntryID {
+		t.Fatalf("wakes after intervening same-phase write = %+v, want 1 delivered wake for mid entry %d", wakes, committedEntryID)
+	}
+	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
+		t.Fatalf("delivered coordinator requests after intervening write = %d, want 1", got)
+	}
+
+	// Part 2: Obligation start failure with write error is surfaced and remains recoverable.
+	obErr := errors.New("scan start failed before row")
+	writeErr := errors.New("transient vars write failed")
+	kind := &stubObligationKind{onEnterErr: obErr}
+	kind.status.Store(api.ObligationStatusEmpty)
+	h.Workflows.Manager.Obligations.Kinds["fail_scan"] = kind
+
+	var failWrites atomic.Bool
+	failWrites.Store(true)
+	origVars := h.Workflows.Manager.Obligations.Vars
+	h.Workflows.Manager.Obligations.Vars = runstate.NewVariables(
+		h.Workflows.Manager.Store.Runs,
+		&failingWriteStateRepo{StateRepository: h.Workflows.Manager.Store.State, fail: &failWrites, err: writeErr},
+		h.Store.Sessions,
+	)
+	defer func() { h.Workflows.Manager.Obligations.Vars = origVars }()
+
+	def := workflowdef.PhaseDef{
+		ID:      "mid",
+		OnEnter: workflowdef.PhaseOnEnter{Obligations: []workflowdef.PhaseObligationDef{{Kind: "fail_scan"}}},
+	}
+	if err := h.Workflows.Manager.Obligations.TriggerOnEnter(ctx, curMid, committedEntryID, dir, def); !errors.Is(err, writeErr) {
+		t.Fatalf("TriggerOnEnter with write failure = %v, want %v", err, writeErr)
+	}
+
+	// Once writes recover, retrying TriggerOnEnter for the same entry persists the failed obligation.
+	failWrites.Store(false)
+	testutil.FailErr(t, "retry TriggerOnEnter", h.Workflows.Manager.Obligations.TriggerOnEnter(ctx, curMid, committedEntryID, dir, def))
+	afterVars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "read vars after obligation recovery", err)
+	if !conditions.ObligationFailedInVars(afterVars, "fail_scan") {
+		t.Fatalf("expected fail_scan obligation failure persisted in vars: %+v", afterVars)
+	}
+}

@@ -43,3 +43,58 @@ func TestLatestTurnStatus(t *testing.T) {
 		t.Fatalf("canceled read=%v", err)
 	}
 }
+
+func TestLatestTurnHeadStateAndContinuationHandoff(t *testing.T) {
+	st := openTurnSQLStore(t)
+	ctx := t.Context()
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	// Non-interrupted settlements never record continuation_handoff even if requested.
+	for _, status := range []TurnStatus{TurnStatusComplete, TurnStatusFailed} {
+		exec, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+		testutil.FailErr(t, "begin turn", err)
+		testutil.FailErr(t, "settle turn", st.Turns.SettleTurnWithHandoff(ctx, exec.Turn.ID, exec.Attempt.ID, status, true, "", "{}", ""))
+		head, err := st.Turns.LatestTurnHeadState(ctx, sess.ID)
+		testutil.FailErr(t, "read head state", err)
+		if head.Status != status || head.ContinuationHandoff {
+			t.Fatalf("%s head = %+v, want handoff=false", status, head)
+		}
+	}
+
+	// Host-interrupted settlement atomically persists continuation_handoff=true across reopen.
+	exec, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+	testutil.FailErr(t, "begin interrupted turn", err)
+	testutil.FailErr(t, "settle interrupted with handoff", st.Turns.SettleTurnWithHandoff(ctx, exec.Turn.ID, exec.Attempt.ID, TurnStatusInterrupted, true, "", "", "paused"))
+	head, err := NewSQL(st.core.db).Turns.LatestTurnHeadState(ctx, sess.ID)
+	testutil.FailErr(t, "read reopened head state", err)
+	if head.Status != TurnStatusInterrupted || !head.ContinuationHandoff {
+		t.Fatalf("reopened interrupted head = %+v, want interrupted+handoff", head)
+	}
+
+	// ClearContinuationHandoff durably revokes the handoff across reopen.
+	testutil.FailErr(t, "clear handoff", st.Turns.ClearContinuationHandoff(ctx, sess.ID))
+	cleared, err := NewSQL(st.core.db).Turns.LatestTurnHeadState(ctx, sess.ID)
+	testutil.FailErr(t, "read cleared head state", err)
+	if cleared.Status != TurnStatusInterrupted || cleared.ContinuationHandoff {
+		t.Fatalf("cleared head = %+v, want interrupted without handoff", cleared)
+	}
+
+	// Resuming a turn (reuse) clears continuation_handoff back to false.
+	exec2, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+	testutil.FailErr(t, "begin second turn", err)
+	testutil.FailErr(t, "settle second interrupted with handoff", st.Turns.SettleTurnWithHandoff(ctx, exec2.Turn.ID, exec2.Attempt.ID, TurnStatusInterrupted, true, "", "", "paused"))
+	resumed, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}", ResumeTurnID: exec2.Turn.ID})
+	testutil.FailErr(t, "resume turn", err)
+	if resumed.Turn.ContinuationHandoff {
+		t.Fatalf("resumed turn retained continuation_handoff=true")
+	}
+	// RecoverTurns never sets continuation_handoff=true.
+	_, err = st.Turns.RecoverTurns(ctx)
+	testutil.FailErr(t, "RecoverTurns", err)
+	recovered, err := st.Turns.LatestTurnHeadState(ctx, sess.ID)
+	testutil.FailErr(t, "read recovered head state", err)
+	if recovered.ContinuationHandoff {
+		t.Fatalf("recovered turn has continuation_handoff=true")
+	}
+}
