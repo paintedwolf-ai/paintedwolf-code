@@ -10760,12 +10760,20 @@ export interface components {
         ReviewSettingsResponse: {
             scope: components["schemas"]["SettingsScope"];
             review_paths: components["schemas"]["ContentReviewRule"][];
+            /** @description Rules owned directly by the requested scope (editable layer). */
+            owned_review_paths?: components["schemas"]["ContentReviewRule"][];
+            /** @description Read-only rules inherited from lower layers (bundled or global). */
+            inherited_review_paths?: components["schemas"]["ContentReviewRule"][];
+            /** @description Canonical digest of owned_review_paths for optimistic concurrency on PATCH. */
+            revision?: string;
             merged_from: string[];
             /** @description Present on project scope when the project's review.yaml could not be applied. Every edit asks for review until it is fixed, and the project's review settings cannot be saved until then. */
             rejected?: components["schemas"]["ProjectSettingsRejectedRow"][];
         };
         UpdateReviewSettingsRequest: {
             review_paths?: components["schemas"]["ContentReviewRule"][];
+            /** @description Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently. */
+            expected_revision?: string;
         };
         SkipReviewPathRequest: {
             path: string;

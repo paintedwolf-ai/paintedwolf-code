@@ -8336,7 +8336,13 @@ type RevertEditorDocumentChangeRequest struct {
 type ReviewSettingsResponse struct {
 	Scope       SettingsScope       `json:"scope"`
 	ReviewPaths []ContentReviewRule `json:"review_paths"`
-	MergedFrom  []string            `json:"merged_from"`
+	// Rules owned directly by the requested scope (editable layer).
+	OwnedReviewPaths []ContentReviewRule `json:"owned_review_paths,omitempty"`
+	// Read-only rules inherited from lower layers (bundled or global).
+	InheritedReviewPaths []ContentReviewRule `json:"inherited_review_paths,omitempty"`
+	// Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
+	Revision   string   `json:"revision,omitempty"`
+	MergedFrom []string `json:"merged_from"`
 	// Present on project scope when the project's review.yaml could not be applied. Every edit asks for review until it is fixed, and the project's review settings cannot be saved until then.
 	Rejected []ProjectSettingsRejectedRow `json:"rejected,omitempty"`
 }
@@ -12513,6 +12519,8 @@ type UpdateProviderRequest struct {
 // UpdateReviewSettingsRequest
 type UpdateReviewSettingsRequest struct {
 	ReviewPaths []ContentReviewRule `json:"review_paths,omitempty"`
+	// Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently.
+	ExpectedRevision string `json:"expected_revision,omitempty"`
 }
 
 // UpdateScannerRequest
