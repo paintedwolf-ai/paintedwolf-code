@@ -2,6 +2,11 @@ import { createRoot } from "solid-js";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHomeComposition } from "../home-composition.ts";
+import { intakeHomeIdeaDrop } from "../idea-attachments.ts";
+import { createHomeLaunchController } from "../../components/shell/home-launch-controller.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import { createRecentsStore } from "../../store/recents-store.ts";
+import { createShellStore } from "../../store/shell-store.ts";
 import { emptyManifest, type HomeOutboxManifest, type LaunchRecord } from "./home-launch-model.ts";
 import { homeOutbox } from "./home-outbox.ts";
 import { launchStore } from "./home-launch-state.ts";
@@ -25,6 +30,13 @@ const host = vi.hoisted(() => ({
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: host.invoke }));
 vi.mock("../../platform/runtime.ts", () => ({ isTauriRuntime: host.native }));
+vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: () => null }));
+vi.mock("./home-launch-driver.ts", () => ({
+  configureLaunchDriver: vi.fn(),
+  driveLaunch: vi.fn(),
+  haltLaunch: vi.fn(),
+  wakeLaunch: vi.fn(),
+}));
 vi.mock("../../ui/surface-reveal.ts", () => ({
   afterPaint: (run: () => void) => {
     if (host.holdPaint) {
@@ -65,7 +77,9 @@ function installNativeHomeOutboxMock(options?: { failNextCommit?: boolean }) {
   let manifest: HomeOutboxManifest | null = null;
   const blobs = new Map<string, Uint8Array>();
   let failNextCommit = options?.failNextCommit ?? false;
+  let failSweeps = false;
   let onNextRead: (() => Promise<void> | void) | undefined;
+  let onNextCommit: (() => Promise<void> | void) | undefined;
   let onNextPutBlob: (() => Promise<void> | void) | undefined;
   const sweepCalls: Array<{ reachableIds: string[]; expectedRevision: number; removed: number }> = [];
   const committedManifests: HomeOutboxManifest[] = [];
@@ -80,6 +94,9 @@ function installNativeHomeOutboxMock(options?: { failNextCommit?: boolean }) {
         return manifest ? structuredClone(manifest) : null;
       }
       case "commit_home_outbox": {
+        const hook = onNextCommit;
+        onNextCommit = undefined;
+        if (hook) await hook();
         if (failNextCommit) {
           throw new Error("outbox commit rejected");
         }
@@ -108,6 +125,9 @@ function installNativeHomeOutboxMock(options?: { failNextCommit?: boolean }) {
         return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
       }
       case "sweep_home_outbox": {
+        if (failSweeps) {
+          throw new Error("sweep io error");
+        }
         const { reachableIds, expectedRevision } = args as { reachableIds: string[]; expectedRevision: number };
         const currentRev = manifest?.revision ?? 0;
         let removed = 0;
@@ -134,7 +154,9 @@ function installNativeHomeOutboxMock(options?: { failNextCommit?: boolean }) {
     sweepCalls: () => sweepCalls,
     committedManifests: () => committedManifests,
     setFailCommits: (fail: boolean) => { failNextCommit = fail; },
+    setFailSweeps: (fail: boolean) => { failSweeps = fail; },
     setOnNextRead: (hook: (() => Promise<void> | void) | undefined) => { onNextRead = hook; },
+    setOnNextCommit: (hook: (() => Promise<void> | void) | undefined) => { onNextCommit = hook; },
     setOnNextPutBlob: (hook: (() => Promise<void> | void) | undefined) => { onNextPutBlob = hook; },
     commitExternal: (next: HomeOutboxManifest) => {
       manifest = { ...structuredClone(next), format: 1, revision: (manifest?.revision ?? 0) + 1 };
@@ -733,6 +755,196 @@ describe("atomic home launch replacement and intake sweep safety", () => {
       // Release delayed putBlob -> post-put check sees item removed and automatically sweeps reclamation.
       releasePut!();
       await vi.waitFor(() => expect(bridge.hasBlob(delayedItemId)).toBe(false));
+    } finally {
+      dispose();
+    }
+  });
+
+  it("preserves original intake bytes on immediate submit while initial saveComposition is delayed and reloads without heldBytes", async () => {
+    const bridge = installNativeHomeOutboxMock();
+
+    let dispose!: () => void;
+    let composition!: ReturnType<typeof createHomeComposition>;
+    let controller!: ReturnType<typeof createHomeLaunchController>;
+    createRoot((end) => {
+      dispose = end;
+      composition = createHomeComposition({ mode: () => "agent" });
+      controller = createHomeLaunchController({
+        shell: createShellStore("connected"),
+        appStore: createAppStore(),
+        recents: createRecentsStore(),
+        showProjects: vi.fn(),
+        resumeSession: vi.fn(async () => undefined),
+      });
+    });
+
+    try {
+      let releaseInitialSave: (() => void) | undefined;
+      bridge.setOnNextCommit(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseInitialSave = resolve;
+          }),
+      );
+
+      const file = new File(["immediate-submit-bytes"], "urgent.txt", { type: "text/plain" });
+      const added = await intakeHomeIdeaDrop([{ source: "file", file }], []);
+      expect(added).toHaveLength(1);
+      expect(added[0]?.kind).toBe("web-file");
+      const itemId = added[0]!.id;
+
+      composition.setText("Ship immediately");
+      composition.setAttachments(added);
+      await vi.waitFor(() => expect(releaseInitialSave).toBeDefined());
+
+      // Submit immediately BEFORE the initial saveComposition resolves.
+      const frozen = composition.take();
+      const launchId = controller.submit({ ...frozen, mode: "agent" });
+
+      // Release initial save and afterPaint so submission + staging settle.
+      releaseInitialSave!();
+      flushPaintCallbacks();
+      await vi.waitFor(() => {
+        expect(bridge.manifest()?.launches.some((l) => l.launchId === launchId)).toBe(true);
+        expect(bridge.hasBlob(itemId)).toBe(true);
+      });
+
+      // Reload without heldBytes: original bytes survive and are ready to send.
+      resetLaunchStore();
+      await loadHomeLaunches();
+      expect(launchStore.heldBytes.size).toBe(0);
+      expect(launchStore.state.records[launchId]?.chips[0]?.itemId).toBe(itemId);
+      expect(await (await readLaunchBytes(itemId))?.text()).toBe("immediate-submit-bytes");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("does not sweep or overwrite manifest when submitting while putBlob is pending before afterPaint persistSubmission", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const outbox = homeOutbox();
+
+    let dispose!: () => void;
+    let composition!: ReturnType<typeof createHomeComposition>;
+    let controller!: ReturnType<typeof createHomeLaunchController>;
+    createRoot((end) => {
+      dispose = end;
+      composition = createHomeComposition({ mode: () => "agent" });
+      controller = createHomeLaunchController({
+        shell: createShellStore("connected"),
+        appStore: createAppStore(),
+        recents: createRecentsStore(),
+        showProjects: vi.fn(),
+        resumeSession: vi.fn(async () => undefined),
+      });
+    });
+
+    try {
+      let releasePut: (() => void) | undefined;
+      bridge.setOnNextPutBlob(
+        () =>
+          new Promise<void>((resolve) => {
+            releasePut = resolve;
+          }),
+      );
+
+      const file = new File(["pending-put-submit"], "pending.txt", { type: "text/plain" });
+      const added = await intakeHomeIdeaDrop([{ source: "file", file }], []);
+      const itemId = added[0]!.id;
+      composition.setText("Submit while put pending");
+      composition.setAttachments(added);
+      await vi.waitFor(() => expect(releasePut).toBeDefined());
+
+      // Submit while putBlob is still pending AND afterPaint has NOT fired yet.
+      const frozen = composition.take();
+      const launchId = controller.submit({ ...frozen, mode: "agent" });
+
+      // Complete putBlob while persistSubmission is still held in afterPaint.
+      releasePut!();
+      await flushMicrotasks();
+      await launchStore.writeChain;
+
+      // Transfer must NOT trigger a null composition write or sweep away the bytes.
+      await outbox.sweep();
+      expect(bridge.hasBlob(itemId)).toBe(true);
+      expect(bridge.manifest()?.composition?.chips[0]?.itemId).toBe(itemId);
+
+      // Now release afterPaint so persistSubmission commits the launch and consumes composition.
+      flushPaintCallbacks();
+      await vi.waitFor(() => {
+        expect(bridge.manifest()?.launches.some((l) => l.launchId === launchId)).toBe(true);
+      });
+      await outbox.sweep();
+      expect(bridge.hasBlob(itemId)).toBe(true);
+
+      resetLaunchStore();
+      await loadHomeLaunches();
+      expect(await (await readLaunchBytes(itemId))?.text()).toBe("pending-put-submit");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("does not expose restoredComposition on refused editOnHome and succeeds restore even if post-commit sweep fails", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const outbox = homeOutbox();
+    const itemId = "db6f8c1e-6c0d-4bb4-9f6a-0f3e2b9a7cdd";
+    const refusedLaunchId = "launch-refused-restore";
+    const sweepFailLaunchId = "launch-sweep-fail-restore";
+
+    let dispose!: () => void;
+    let controller!: ReturnType<typeof createHomeLaunchController>;
+    let shell!: ReturnType<typeof createShellStore>;
+    createRoot((end) => {
+      dispose = end;
+      shell = createShellStore("connected");
+      controller = createHomeLaunchController({
+        shell,
+        appStore: createAppStore(),
+        recents: createRecentsStore(),
+        showProjects: vi.fn(),
+        resumeSession: vi.fn(async () => undefined),
+      });
+    });
+
+    try {
+      await outbox.putBlob(itemId, new Blob(["restore-guard-bytes"]));
+      await outbox.commit({ ...emptyManifest(), launches: [makeFailedLaunch(refusedLaunchId, itemId)] }, 0);
+      await loadHomeLaunches();
+      shell.openLaunch(refusedLaunchId);
+
+      // Another window already discarded refusedLaunchId before editOnHome runs.
+      bridge.commitExternal({
+        format: 1,
+        revision: 1,
+        launches: [],
+        forgotten: [refusedLaunchId],
+      });
+
+      const observedRestored: Array<string | undefined> = [];
+      controller.editOnHome(refusedLaunchId);
+      // Must NOT synchronously publish restoredComposition before CAS succeeds.
+      observedRestored.push(controller.restoredComposition()?.text);
+      await launchStore.writeChain;
+      await flushMicrotasks();
+      observedRestored.push(controller.restoredComposition()?.text);
+      expect(observedRestored).toEqual([undefined, undefined]);
+
+      // Now seed a valid launch and fail sweep after durable CAS commit: restore still succeeds!
+      await outbox.commit(
+        { ...emptyManifest(), launches: [makeFailedLaunch(sweepFailLaunchId, itemId)] },
+        bridge.manifest()!.revision,
+      );
+      await loadHomeLaunches();
+      shell.openLaunch(sweepFailLaunchId);
+      bridge.setFailSweeps(true);
+
+      controller.editOnHome(sweepFailLaunchId);
+      await vi.waitFor(() => {
+        expect(controller.restoredComposition()?.text).toBe("Fix workspace setup");
+        expect(shell.state.launch).toBeNull();
+      });
+      expect(bridge.manifest()?.composition?.chips[0]?.itemId).toBe(itemId);
     } finally {
       dispose();
     }

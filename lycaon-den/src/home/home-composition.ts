@@ -25,6 +25,8 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
   const [attachments, setAttachments] = createSignal<HomeIdeaAttachment[]>([]);
   const stagedByteIds = new Set<string>();
   const inFlightByteIds = new Set<string>();
+  const transferredByteIds = new Set<string>();
+  let skipNextEmptySave = false;
 
   const record = (): CompositionRecord | null => {
     if (!text() && attachments().length === 0) return null;
@@ -41,6 +43,11 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
   createEffect(() => [text(), attachments(), options.mode()], () => {
     setRevision((n) => n + 1);
     const currentAttachments = untrack(attachments);
+    if (skipNextEmptySave && !untrack(text) && currentAttachments.length === 0) {
+      skipNextEmptySave = false;
+      return;
+    }
+    skipNextEmptySave = false;
     const pendingFiles = currentAttachments.filter(
       (item): item is Extract<HomeIdeaAttachment, { kind: "web-file" }> =>
         item.kind === "web-file" &&
@@ -53,16 +60,22 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
       void saveComposition(snapshotRecord)
         .then(async () => {
           for (const item of pendingFiles) {
-            if (!untrack(attachments).some((current) => current.id === item.id)) {
+            const stillAttached = untrack(attachments).some((current) => current.id === item.id);
+            const transferred = transferredByteIds.has(item.id);
+            if (!stillAttached && !transferred) {
               inFlightByteIds.delete(item.id);
               continue;
             }
             try {
               await stageLaunchBytes(item.id, item.file);
-              if (untrack(attachments).some((current) => current.id === item.id)) {
+              const attachedAfterPut = untrack(attachments).some((current) => current.id === item.id);
+              const transferredAfterPut = transferredByteIds.has(item.id);
+              if (attachedAfterPut) {
                 stagedByteIds.add(item.id);
+              } else if (transferredAfterPut) {
+                transferredByteIds.delete(item.id);
               } else {
-                // Attachment was cleared while putBlob was in flight; reclaim unreferenced bytes.
+                // Attachment was genuinely removed while putBlob was in flight; reclaim unreferenced bytes.
                 void saveComposition(untrack(record))
                   .then(() => sweepHomeOutbox())
                   .catch(() => undefined);
@@ -85,14 +98,19 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
 
   /** Freezes the current revision and starts a new, empty composition. */
   const take = (): FrozenComposition => {
+    const currentAttachments = attachments();
     const frozen: FrozenComposition = {
       compositionId: id(),
       compositionRevision: revision(),
       text: text(),
-      attachments: attachments(),
+      attachments: currentAttachments,
     };
+    for (const item of currentAttachments) {
+      if (item.kind === "web-file") transferredByteIds.add(item.id);
+    }
     stagedByteIds.clear();
     inFlightByteIds.clear();
+    skipNextEmptySave = true;
     setId(crypto.randomUUID());
     setText("");
     setAttachments([]);

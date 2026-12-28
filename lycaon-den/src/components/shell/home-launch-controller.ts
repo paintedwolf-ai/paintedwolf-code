@@ -109,6 +109,9 @@ export function createHomeLaunchController(options: Options) {
 
   /** Turns the Home buffer into a foreground chat in one reactive update. */
   const submit = (draft: FrozenComposition & { mode: SessionMode }): string => {
+    const byteFiles = draft.attachments.filter(
+      (item): item is Extract<typeof item, { kind: "web-file" }> => item.kind === "web-file",
+    );
     const launchId = submitHomeLaunch(
       {
         text: draft.text,
@@ -120,6 +123,17 @@ export function createHomeLaunchController(options: Options) {
       (winner) => {
         if (winner !== launchId && options.shell.state.launch?.launchId === launchId) {
           options.shell.openLaunch(winner);
+        }
+        const pendingFiles = byteFiles.filter((item) =>
+          homeLaunches
+            .record(winner)
+            ?.chips.some((chip) => chip.kind === "bytes" && chip.itemId === item.id && chip.snapshot !== "ready"),
+        );
+        if (pendingFiles.length > 0) {
+          void Promise.all(
+            pendingFiles.map((item) => stageLaunchBytes(item.id, item.file).catch(() => undefined)),
+          ).then(() => driveLaunch(winner));
+          return;
         }
         driveLaunch(winner);
       },
@@ -168,19 +182,13 @@ export function createHomeLaunchController(options: Options) {
       chips: record.chips,
       updatedAt: Date.now(),
     };
-    setRestoredComposition(composition);
-    options.shell.closeLaunch(launchId);
     void restoreLaunchToComposition(launchId, composition).then(
       (restored) => {
-        if (!restored && restoredComposition()?.id === composition.id) {
-          setRestoredComposition(undefined);
-        }
+        if (!restored) return;
+        options.shell.closeLaunch(launchId);
+        setRestoredComposition(composition);
       },
-      () => {
-        if (restoredComposition()?.id === composition.id) {
-          setRestoredComposition(undefined);
-        }
-      },
+      () => undefined,
     );
   };
 

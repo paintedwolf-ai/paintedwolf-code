@@ -300,15 +300,8 @@ export function restoreLaunchToComposition(
   launchId: string,
   composition: CompositionRecord,
 ): Promise<boolean> {
-  const oldSnapshot = snapshot(state.records)[launchId];
-  const oldRuntime = snapshot(state.runtime)[launchId];
   const requireStoredSource = !pendingSubmissions.has(launchId);
   const targetComposition = unwrap(composition);
-  setState((draft) => {
-    delete draft.records[launchId];
-    delete draft.runtime[launchId];
-    if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = undefined;
-  });
   let aborted = false;
   let lastStored: HomeOutboxManifest | undefined;
   return writeManifest((manifest, stored) => {
@@ -332,17 +325,18 @@ export function restoreLaunchToComposition(
   }, undefined, (committed) => {
     if (committed) {
       removedHere.add(launchId);
-    } else if (aborted) {
-      if (lastStored) adoptManifest(lastStored);
-    } else if (oldSnapshot && !removedHere.has(launchId)) {
       setState((draft) => {
-        draft.records[launchId] = unwrap(oldSnapshot);
-        if (oldRuntime) draft.runtime[launchId] = unwrap(oldRuntime);
+        delete draft.records[launchId];
+        delete draft.runtime[launchId];
+        if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = undefined;
       });
+    } else if (aborted && lastStored) {
+      adoptManifest(lastStored);
     }
-  }).then(async () => {
+  }).then(() => {
     if (aborted) return false;
-    await outbox().sweep();
+    // Durable restore has already committed; sweep is best-effort and must not fail restore.
+    void outbox().sweep().catch(() => undefined);
     return true;
   });
 }
