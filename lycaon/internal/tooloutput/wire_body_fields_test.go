@@ -43,17 +43,18 @@ func TestOnlyDeclaredBodyFieldsAreShortened(t *testing.T) {
 // wireBodyFields) and proves the control fails if "path" is declared as a body.
 func TestGitDiffCompactionOracleRetainsRowIdentitiesAndShrinksBodies(t *testing.T) {
 	t.Parallel()
+	prefix := strings.Repeat("nested_package_segment/", 44)
 	wantPaths := []string{
-		"services/inventory/internal/reconciliation/adapters/alpha_row_00_long_distinct_identity_path_segment.go",
-		"services/inventory/internal/reconciliation/adapters/beta_row_01_long_distinct_identity_path_segment.go",
-		"services/inventory/internal/reconciliation/adapters/gamma_row_02_long_distinct_identity_path_segment.go",
+		prefix + "alpha_row_00_long_distinct_identity_path_segment.go",
+		prefix + "beta_row_01_long_distinct_identity_path_segment.go",
+		prefix + "gamma_row_02_long_distinct_identity_path_segment.go",
 	}
 	const (
 		wantBaseOID = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b"
 		wantCursor  = "cursor:diff:page=2:after=gamma_row_02"
 		wantSpill   = "tool-output/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.txt"
 	)
-	oversizedDiff := strings.Repeat("+added observation line in unified diff hunk\n", 120)
+	oversizedDiff := strings.Repeat("+added observation line in unified diff hunk\n", 200)
 	files := make([]any, len(wantPaths))
 	for i, p := range wantPaths {
 		files[i] = map[string]any{
@@ -75,9 +76,9 @@ func TestGitDiffCompactionOracleRetainsRowIdentitiesAndShrinksBodies(t *testing.
 	testutil.FailErr(t, "marshal nested git diff response", err)
 	wire := "[git_diff#1]\n" + string(raw)
 
-	// Budget fits all three rows with full long paths, cursor, and shrunk diff
-	// bodies while forcing real compaction (len(wire) > 16 KB).
-	const maxBytes = 1500
+	// Budget fits all three rows with full >1024-byte paths, cursor, and shrunk
+	// 1024-byte diff bodies while forcing real compaction (len(wire) > 30 KB).
+	const maxBytes = 7500
 
 	checkOracle := func(out string, changed bool) error {
 		if !changed || len(out) > maxBytes {
