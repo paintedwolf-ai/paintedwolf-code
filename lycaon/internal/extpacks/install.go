@@ -140,6 +140,9 @@ func normalizeInstallSource(raw string) (string, error) {
 		if raw != trimmed {
 			return "", fmt.Errorf("file source %q must not begin or end with whitespace", raw)
 		}
+		if _, err := fileSourcePath(raw); err != nil {
+			return "", err
+		}
 		return raw, nil
 	default:
 		return trimmed, nil
