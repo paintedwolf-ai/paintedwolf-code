@@ -155,55 +155,53 @@ type exportOutputSpec struct {
 	path string
 }
 
-// resolveCanonicalPath resolves symlinks in kernel traversal order before applying
-// lexical cleaning, so paths like link/../file resolve relative to link's target.
-func resolveCanonicalPath(raw string) (string, error) {
-	if resolved, err := filepath.EvalSymlinks(raw); err == nil {
-		abs, err := filepath.Abs(resolved)
-		if err != nil {
-			return "", err
-		}
-		return filepath.Clean(abs), nil
-	}
-	// If the leaf does not exist yet, resolve its parent via EvalSymlinks first when
-	// the leaf is a normal name (not "." or "..") so symlink/.. is never collapsed lexically.
-	trimmed := strings.TrimRight(raw, string(os.PathSeparator))
-	if trimmed != "" {
-		if idx := strings.LastIndexByte(trimmed, os.PathSeparator); idx >= 0 {
-			parent, base := trimmed[:idx], trimmed[idx+1:]
-			if parent == "" {
-				parent = string(os.PathSeparator)
-			}
-			if base != "" && base != "." && base != ".." {
-				if resolvedParent, err := filepath.EvalSymlinks(parent); err == nil {
-					abs, err := filepath.Abs(filepath.Join(resolvedParent, base))
-					if err != nil {
-						return "", err
-					}
-					return filepath.Clean(abs), nil
-				}
-			}
-		}
-	}
-	abs, err := filepath.Abs(raw)
+// resolveExistingPath resolves an existing path in kernel traversal order.
+func resolveExistingPath(raw string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(raw)
 	if err != nil {
 		return "", err
 	}
-	cleaned := filepath.Clean(abs)
-	dir := cleaned
-	var tail []string
-	for {
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return cleaned, nil
-		}
-		tail = append([]string{filepath.Base(dir)}, tail...)
-		dir = parent
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			parts := append([]string{resolved}, tail...)
-			return filepath.Clean(filepath.Join(parts...)), nil
-		}
+	abs, err := filepath.Abs(resolved)
+	if err != nil {
+		return "", err
 	}
+	return filepath.Clean(abs), nil
+}
+
+// resolveOutputPath resolves an output destination without falling back to lexical
+// cleaning over untraversable parents or stripping a trailing directory separator.
+func resolveOutputPath(raw string) (string, error) {
+	if raw == "" || strings.HasSuffix(raw, string(os.PathSeparator)) || strings.HasSuffix(raw, "/") {
+		return "", fmt.Errorf("invalid output file path %q", raw)
+	}
+	var parent, base string
+	if idx := strings.LastIndexAny(raw, string(os.PathSeparator)+"/"); idx >= 0 {
+		parent, base = raw[:idx], raw[idx+1:]
+		if parent == "" {
+			parent = string(os.PathSeparator)
+		}
+	} else {
+		parent, base = ".", raw
+	}
+	if base == "" || base == "." || base == ".." {
+		return "", fmt.Errorf("invalid output file path %q", raw)
+	}
+	resolvedParent, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", err
+	}
+	parentInfo, err := os.Stat(resolvedParent)
+	if err != nil {
+		return "", err
+	}
+	if !parentInfo.IsDir() {
+		return "", fmt.Errorf("parent %q is not a directory", parent)
+	}
+	absParent, err := filepath.Abs(resolvedParent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Clean(absParent), base), nil
 }
 
 func collectExportInputs(dbPath, rootsPath string, rootsInfo os.FileInfo) ([]exportPathIdentity, error) {
@@ -221,7 +219,13 @@ func collectExportInputs(dbPath, rootsPath string, rootsInfo os.FileInfo) ([]exp
 				}
 			}
 		}
-		canonical, err := resolveCanonicalPath(raw)
+		var canonical string
+		var err error
+		if info != nil {
+			canonical, err = resolveExistingPath(raw)
+		} else {
+			canonical, err = resolveOutputPath(raw)
+		}
 		if err != nil {
 			return fmt.Errorf("resolve %s %q: %w", label, raw, err)
 		}
@@ -274,6 +278,10 @@ func openAndVerifyExportOutputs(
 		if spec.path == "" {
 			continue
 		}
+		canonical, err := resolveOutputPath(spec.path)
+		if err != nil {
+			return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("resolve %s %q: %w", spec.flag, spec.path, err)}
+		}
 		linfo, lerr := os.Lstat(spec.path)
 		var existingInfo os.FileInfo
 		if lerr == nil {
@@ -286,10 +294,6 @@ func openAndVerifyExportOutputs(
 			existingInfo = linfo
 		} else if !errors.Is(lerr, os.ErrNotExist) {
 			return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("stat %s %q: %w", spec.flag, spec.path, lerr)}
-		}
-		canonical, err := resolveCanonicalPath(spec.path)
-		if err != nil {
-			return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("resolve %s %q: %w", spec.flag, spec.path, err)}
 		}
 		candidate := exportPathIdentity{label: spec.flag, raw: spec.path, canonical: canonical, info: existingInfo}
 		for _, inp := range inputs {
@@ -330,6 +334,11 @@ func openAndVerifyExportOutputs(
 			closeOpened()
 			return nil, nil, fmt.Errorf("stat opened %s %q: %w", p.label, p.raw, err)
 		}
+		if p.info != nil && !os.SameFile(p.info, fi) {
+			_ = f.Close()
+			closeOpened()
+			return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("%s %q changed between validation and open", p.label, p.raw)}
+		}
 		p.info = fi
 		opened = append(opened, openedHandle{id: p, file: f})
 		if !fi.Mode().IsRegular() {
@@ -347,11 +356,8 @@ func openAndVerifyExportOutputs(
 			if errors.Is(err, os.ErrNotExist) && strings.HasPrefix(inp.label, "--db-") {
 				continue
 			}
-			if inp.info == nil {
-				closeOpened()
-				return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("stat %s %q: %w", inp.label, inp.raw, err)}
-			}
-			continue
+			closeOpened()
+			return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("stat %s %q: %w", inp.label, inp.raw, err)}
 		}
 		if inp.info == nil || !os.SameFile(inp.info, info) {
 			extraInputs = append(extraInputs, exportPathIdentity{label: inp.label, raw: inp.raw, canonical: inp.canonical, info: info})

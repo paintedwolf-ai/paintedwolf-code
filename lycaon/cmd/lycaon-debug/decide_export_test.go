@@ -551,6 +551,123 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 			t.Fatalf("expected exported row in distinct lexical sibling")
 		}
 	})
+
+	t.Run("untraversable_missing_parent_and_trailing_slash_fail_closed", func(t *testing.T) {
+		dir := t.TempDir()
+		existing := filepath.Join(dir, "existing.jsonl")
+		sentinel := []byte("EXISTING-MUST-NOT-BE-TOUCHED\n")
+		testutil.FailErr(t, "write existing sentinel", os.WriteFile(existing, sentinel, 0o600))
+
+		// Raw path literal with absent intermediate directory: missing/../existing.jsonl.
+		rawMissingParent := dir + string(os.PathSeparator) + "missing" + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "existing.jsonl"
+		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--out", rawMissingParent})
+		assertExitCode(t, runErr, 2)
+		if len(stdout) != 0 {
+			t.Fatalf("expected zero stdout on missing/../existing, got %d bytes", len(stdout))
+		}
+		got, err := os.ReadFile(existing)
+		testutil.FailErr(t, "read existing after missing/..", err)
+		if !bytes.Equal(sentinel, got) {
+			t.Fatalf("existing sentinel modified by missing/../existing: got %q", got)
+		}
+
+		// Trailing slash on missing leaf must not create a file.
+		rawTrailingMissing := dir + string(os.PathSeparator) + "trailing-missing.jsonl" + string(os.PathSeparator)
+		runErr, stdout = captureDecideExportStdout(t, []string{"--db", f.path, "--out", rawTrailingMissing})
+		assertExitCode(t, runErr, 2)
+		if len(stdout) != 0 {
+			t.Fatalf("expected zero stdout on trailing slash, got %d bytes", len(stdout))
+		}
+		if _, err := os.Stat(filepath.Join(dir, "trailing-missing.jsonl")); !os.IsNotExist(err) {
+			t.Fatalf("trailing-slash missing leaf should not create a regular file, stat err = %v", err)
+		}
+
+		// Trailing slash on existing file must not modify it.
+		rawTrailingExisting := existing + string(os.PathSeparator)
+		runErr, stdout = captureDecideExportStdout(t, []string{"--db", f.path, "--out", rawTrailingExisting})
+		assertExitCode(t, runErr, 2)
+		if len(stdout) != 0 {
+			t.Fatalf("expected zero stdout on trailing slash existing, got %d bytes", len(stdout))
+		}
+		got, err = os.ReadFile(existing)
+		testutil.FailErr(t, "read existing after trailing slash", err)
+		if !bytes.Equal(sentinel, got) {
+			t.Fatalf("existing sentinel modified by trailing slash: got %q", got)
+		}
+	})
+
+	t.Run("normal_relative_filename_and_normal_overwrite_succeed", func(t *testing.T) {
+		workDir := t.TempDir()
+		t.Chdir(workDir)
+		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--out", "relative-out.jsonl"})
+		testutil.FailErr(t, "relative filename export", runErr)
+		if len(stdout) != 0 {
+			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
+		}
+		first, err := os.ReadFile(filepath.Join(workDir, "relative-out.jsonl"))
+		testutil.FailErr(t, "read relative output", err)
+		if len(bytes.TrimSpace(first)) == 0 {
+			t.Fatalf("expected exported row in relative-out.jsonl")
+		}
+
+		// Pre-existing distinct file is cleanly overwritten on valid export.
+		overwritePath := filepath.Join(workDir, "overwrite.jsonl")
+		testutil.FailErr(t, "seed overwrite", os.WriteFile(overwritePath, []byte("STALE-OVERWRITE-CONTENT\n"), 0o600))
+		runErr, stdout = captureDecideExportStdout(t, []string{"--db", f.path, "--out", overwritePath})
+		testutil.FailErr(t, "normal overwrite export", runErr)
+		if len(stdout) != 0 {
+			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
+		}
+		overwritten, err := os.ReadFile(overwritePath)
+		testutil.FailErr(t, "read overwritten output", err)
+		if bytes.Contains(overwritten, []byte("STALE-OVERWRITE-CONTENT")) || len(bytes.TrimSpace(overwritten)) == 0 {
+			t.Fatalf("expected stale content replaced with exported row, got %q", overwritten)
+		}
+	})
+
+	t.Run("substituted_existing_output_and_post_open_input_stat_failure_fail_closed", func(t *testing.T) {
+		dir := t.TempDir()
+		target := filepath.Join(dir, "target.jsonl")
+		original := []byte("ORIGINAL-OUTPUT\n")
+		substituted := []byte("SUBSTITUTED-INODE-CONTENT\n")
+		testutil.FailErr(t, "write original", os.WriteFile(target, original, 0o600))
+
+		inputs, err := collectExportInputs(f.path, "", nil)
+		testutil.FailErr(t, "collect inputs", err)
+		_, _, err = openAndVerifyExportOutputs(inputs, []exportOutputSpec{{flag: "--out", path: target}}, func(path string, appendMode bool) (*os.File, error) {
+			replacement := filepath.Join(dir, "replacement.jsonl")
+			testutil.FailErr(t, "write replacement", os.WriteFile(replacement, substituted, 0o600))
+			testutil.FailErr(t, "substitute target", os.Rename(replacement, path))
+			return openDecideOutput(path, appendMode)
+		})
+		assertExitCode(t, err, 2)
+		got, readErr := os.ReadFile(target)
+		testutil.FailErr(t, "read substituted target", readErr)
+		if !bytes.Equal(substituted, got) {
+			t.Fatalf("substituted output must not be truncated: got %q, want %q", got, substituted)
+		}
+
+		// Known input disappearing before post-open restat fails closed without truncating output.
+		rootsFile := filepath.Join(dir, "roots-vanish.txt")
+		testutil.FailErr(t, "write roots", os.WriteFile(rootsFile, []byte(f.root.ID+"\n"), 0o600))
+		_, rootsInfo, err := readRoots(rootsFile)
+		testutil.FailErr(t, "read roots", err)
+		inputsWithRoots, err := collectExportInputs(f.path, rootsFile, rootsInfo)
+		testutil.FailErr(t, "collect inputs with roots", err)
+		sentinel := filepath.Join(dir, "out-sentinel.jsonl")
+		sentinelBytes := []byte("SURVIVES-INPUT-RESTAT-ERROR\n")
+		testutil.FailErr(t, "write sentinel", os.WriteFile(sentinel, sentinelBytes, 0o600))
+		_, _, err = openAndVerifyExportOutputs(inputsWithRoots, []exportOutputSpec{{flag: "--out", path: sentinel}}, func(path string, appendMode bool) (*os.File, error) {
+			testutil.FailErr(t, "remove roots before post-open restat", os.Remove(rootsFile))
+			return openDecideOutput(path, appendMode)
+		})
+		assertExitCode(t, err, 2)
+		gotSentinel, readErr := os.ReadFile(sentinel)
+		testutil.FailErr(t, "read sentinel after input restat error", readErr)
+		if !bytes.Equal(sentinelBytes, gotSentinel) {
+			t.Fatalf("sentinel truncated despite post-open input restat failure: got %q", gotSentinel)
+		}
+	})
 }
 
 func TestDecideExportRequiresStrictFlagsAndZeroStdoutOnRejection(t *testing.T) {
