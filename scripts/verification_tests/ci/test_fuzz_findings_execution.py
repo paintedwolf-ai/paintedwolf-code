@@ -314,6 +314,83 @@ class ExplorationCaptureTests(unittest.TestCase):
         self.assertFalse(self.findings_dir.exists())
         self.assertIn("interrupted (0/2 target(s) completed", stderr.getvalue())
 
+    def test_existing_sibling_sentinel_survives_failed_first_rename(self):
+        guard = fuzz_plan._SignalGuard()
+        publisher = fuzz_plan._SnapshotPublisher(self.findings_dir, guard)
+        publisher.validate_destination()
+
+        rel1 = findings.finding_rel_path("./plain", "FuzzPlain", "snap1")
+        entry1 = _make_entry(finding_id="snap1")
+        publisher.add_and_publish(rel1, b"first-snapshot", entry1)
+
+        # Create a sibling sentinel in the same parent directory.
+        sentinel_dir = self.findings_dir.parent / f".{self.findings_dir.name}.prev-sentinel"
+        sentinel_dir.mkdir()
+        sentinel_file = sentinel_dir / "keep.txt"
+        sentinel_file.write_text("unrelated-prior-data", encoding="utf-8")
+
+        real_rename = os.rename
+        def fail_first_rename(src, dst):
+            if Path(src) == self.findings_dir:
+                raise OSError("simulated first rename failure")
+            return real_rename(src, dst)
+
+        rel2 = findings.finding_rel_path("./tagged", "FuzzTagged", "snap2")
+        entry2 = _make_entry(package="./tagged", target="FuzzTagged", finding_id="snap2")
+        with patch.object(fuzz_plan.os, "rename", side_effect=fail_first_rename):
+            with self.assertRaises(OSError):
+                publisher.add_and_publish(rel2, b"second-snapshot", entry2)
+
+        # Sibling sentinel and prior committed snapshot both survive untouched.
+        self.assertEqual(sentinel_file.read_text(encoding="utf-8"), "unrelated-prior-data")
+        loaded = findings.load_artifact(self.findings_dir, PLAN)
+        self.assertEqual([entry["id"] for _, _, entry in loaded], ["snap1"])
+
+    def test_second_rename_failure_recovers_and_preserves_prior_snapshot(self):
+        guard = fuzz_plan._SignalGuard()
+        publisher = fuzz_plan._SnapshotPublisher(self.findings_dir, guard)
+        publisher.validate_destination()
+
+        rel1 = findings.finding_rel_path("./plain", "FuzzPlain", "snap1")
+        entry1 = _make_entry(finding_id="snap1")
+        publisher.add_and_publish(rel1, b"first-snapshot", entry1)
+
+        real_rename = os.rename
+        def fail_second_rename(src, dst):
+            if ".stage-" in Path(src).name and Path(dst) == self.findings_dir:
+                raise OSError("simulated second rename failure")
+            return real_rename(src, dst)
+
+        rel2 = findings.finding_rel_path("./tagged", "FuzzTagged", "snap2")
+        entry2 = _make_entry(package="./tagged", target="FuzzTagged", finding_id="snap2")
+        with patch.object(fuzz_plan.os, "rename", side_effect=fail_second_rename):
+            with self.assertRaises(OSError):
+                publisher.add_and_publish(rel2, b"second-snapshot", entry2)
+
+        # Recovery restored the prior coherent snapshot at target_dir.
+        loaded = findings.load_artifact(self.findings_dir, PLAN)
+        self.assertEqual([entry["id"] for _, _, entry in loaded], ["snap1"])
+        self.assertEqual(loaded[0][1], b"first-snapshot")
+
+    def test_competing_destination_populated_after_validation_is_preserved_untouched(self):
+        guard = fuzz_plan._SignalGuard()
+        publisher = fuzz_plan._SnapshotPublisher(self.findings_dir, guard)
+        publisher.validate_destination()
+
+        # Competing writer populates destination AFTER validation succeeded.
+        self.findings_dir.mkdir(parents=True, exist_ok=True)
+        competing = self.findings_dir / "competing-evidence.txt"
+        competing.write_text("from-other-writer", encoding="utf-8")
+
+        rel1 = findings.finding_rel_path("./plain", "FuzzPlain", "snap1")
+        entry1 = _make_entry(finding_id="snap1")
+        with self.assertRaises(ValueError):
+            publisher.add_and_publish(rel1, b"first-snapshot", entry1)
+
+        self.assertTrue(competing.is_file())
+        self.assertEqual(competing.read_text(encoding="utf-8"), "from-other-writer")
+        self.assertFalse((self.findings_dir / findings.MANIFEST_NAME).exists())
+
 
 class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
     def setUp(self):

@@ -78,13 +78,20 @@ class _SignalGuard:
 
 
 class _SnapshotPublisher:
-    """Publishes complete, coherent fuzz-findings snapshots without extra-file gaps."""
+    """Publishes complete, coherent fuzz-findings snapshots without extra-file gaps.
+
+    Initial publication into an absent destination is a single rename from a
+    private sibling staging directory. Subsequent updates replace only a
+    directory created by this run using a signal-deferred two-rename swap into
+    a private mkdtemp parking container, preserving the prior snapshot if
+    promotion or recovery fails.
+    """
 
     def __init__(self, target_dir, guard):
         self.target_dir = Path(target_dir)
         self.guard = guard
         self._entries = []  # [(rel_path, data_bytes, entry_dict)]
-        self._seq = 0
+        self._published_identity = None  # (st_dev, st_ino) of snapshot published by this run
 
     def validate_destination(self):
         if not self.target_dir.exists():
@@ -101,10 +108,12 @@ class _SnapshotPublisher:
     def _publish(self):
         parent = self.target_dir.parent
         parent.mkdir(parents=True, exist_ok=True)
-        self._seq += 1
-        stage_dir = Path(tempfile.mkdtemp(prefix=f".{self.target_dir.name}.stage-{os.getpid()}-{self._seq}-", dir=parent))
+        stage_dir = Path(tempfile.mkdtemp(prefix=f".{self.target_dir.name}.stage-", dir=parent))
+        park_parent = None
         prev_dir = None
+        moved_prev = False
         moved_stage = False
+        superseded = False
         try:
             for rel_path, data_bytes, _ in self._entries:
                 dest = stage_dir / rel_path
@@ -115,21 +124,56 @@ class _SnapshotPublisher:
                 json.dumps(manifest_records, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8",
             )
+            stage_stat = os.lstat(stage_dir)
+            stage_identity = (stage_stat.st_dev, stage_stat.st_ino)
             self.guard.begin_commit()
             try:
-                if self.target_dir.exists():
-                    prev_dir = parent / f".{self.target_dir.name}.prev-{os.getpid()}-{self._seq}"
-                    os.rename(self.target_dir, prev_dir)
+                if self.target_dir.exists() or self.target_dir.is_symlink():
+                    if self._published_identity is None:
+                        # Destination was absent or empty at validation; rmdir refuses
+                        # any directory populated by another writer since then.
+                        try:
+                            os.rmdir(self.target_dir)
+                        except OSError as error:
+                            raise ValueError(
+                                f"refusing to overwrite destination populated after validation: {self.target_dir}"
+                            ) from error
+                    else:
+                        cur_stat = os.lstat(self.target_dir)
+                        if (cur_stat.st_dev, cur_stat.st_ino) != self._published_identity:
+                            raise ValueError(
+                                f"refusing to overwrite destination replaced by another writer: {self.target_dir}"
+                            )
+                        park_parent = Path(tempfile.mkdtemp(prefix=f".{self.target_dir.name}.prev-", dir=parent))
+                        prev_dir = park_parent / "snapshot"
+                        os.rename(self.target_dir, prev_dir)
+                        moved_prev = True
                 os.rename(stage_dir, self.target_dir)
                 moved_stage = True
+                self._published_identity = stage_identity
+                superseded = moved_prev
             except BaseException:
-                if prev_dir is not None and prev_dir.exists() and not self.target_dir.exists():
-                    os.rename(prev_dir, self.target_dir)
-                    prev_dir = None
+                if moved_prev and not moved_stage and prev_dir is not None:
+                    try:
+                        os.rename(prev_dir, self.target_dir)
+                        moved_prev = False
+                    except OSError:
+                        # Keep prev_dir intact as the only remaining good snapshot.
+                        pass
                 raise
             finally:
-                if prev_dir is not None and prev_dir.exists():
+                if superseded and prev_dir is not None:
                     shutil.rmtree(prev_dir, ignore_errors=True)
+                    if park_parent is not None:
+                        try:
+                            os.rmdir(park_parent)
+                        except OSError:
+                            pass
+                elif not moved_prev and park_parent is not None:
+                    try:
+                        os.rmdir(park_parent)
+                    except OSError:
+                        pass
                 self.guard.end_commit()
         finally:
             if not moved_stage and stage_dir.exists():
