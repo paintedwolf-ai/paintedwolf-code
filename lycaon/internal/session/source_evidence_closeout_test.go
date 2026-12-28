@@ -152,7 +152,7 @@ func TestWorkerSourceEvidenceCloseoutDoesNotGateOnValidation(t *testing.T) {
 					})
 				}
 				reject, blocked := mgr.Coordinator.Guards.SourceEvidence(
-					workercontext.WithJob(t.Context(), task.ID), child, history, nil, "implement_investigate", true,
+					workercontext.WithJob(t.Context(), task.ID), child, history, "implement_investigate", true,
 				)
 				if blocked || reject != nil {
 					t.Fatalf("worker validation blocked closeout: reject=%v blocked=%v", reject, blocked)
