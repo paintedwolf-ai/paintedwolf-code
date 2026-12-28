@@ -494,14 +494,11 @@ export async function removeComposerDocumentAttachment(
   const documentKey = key(destination);
   const epoch = beginDocOp(documentKey);
   try {
-    removePendingAttachment(destination.sessionId, attachmentId);
-    const current = sharedComposerDocument(destination);
-    if (!current) await ensureComposerDocument(destination);
-    if (retiredSince(documentKey, epoch)) return;
     try {
       const updated = await removeSharedComposerAttachment(destination, attachmentId);
       if (retiredSince(documentKey, epoch)) return;
-      mirror(updated);
+      // Preserve local text until its debounced publish.
+      mirror(updated, true);
       await flushAppState();
     } catch {
       if (retiredSince(documentKey, epoch)) return;
