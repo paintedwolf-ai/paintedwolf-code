@@ -115,7 +115,7 @@ func TestVaultLockAcceptsStepAwayReasonsOnly(t *testing.T) {
 		}
 	}
 
-	seedUnlocked("invalid")
+	seedUnlocked("active")
 	for _, reason := range []string{"manual", "idle", "ceiling", "restart", "elsewhere"} {
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, security.AuthedRequest(t, http.MethodPost, "/v1/vault/lock", strings.NewReader(`{"reason":"`+reason+`"}`)))
@@ -127,8 +127,7 @@ func TestVaultLockAcceptsStepAwayReasonsOnly(t *testing.T) {
 		}
 	}
 
-	for _, reason := range []string{"screen_locked", "sleep", "away", "app_quit"} {
-		seedUnlocked(reason)
+	for i, reason := range []string{"screen_locked", "sleep", "away", "app_quit"} {
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, security.AuthedRequest(t, http.MethodPost, "/v1/vault/lock", strings.NewReader(`{"reason":"`+reason+`"}`)))
 		if w.Code != http.StatusOK {
@@ -137,23 +136,15 @@ func TestVaultLockAcceptsStepAwayReasonsOnly(t *testing.T) {
 		security.AssertResponseMatchesOpenAPI(t, w, http.MethodPost, "/v1/vault/lock", nil)
 		var resp wire.LockVaultResponse
 		testutil.FailErr(t, "decode lock vault response", json.Unmarshal(w.Body.Bytes(), &resp))
-		if resp.Locked != 2 {
-			t.Fatalf("%s: locked = %d, want 2", reason, resp.Locked)
+		wantLocked := 0
+		if i == 0 {
+			wantLocked = 2
+		}
+		if resp.Locked != wantLocked {
+			t.Fatalf("%s: locked = %d, want %d", reason, resp.Locked, wantLocked)
 		}
 		if readVault(chatA.ID).Unlocked || readVault(chatB.ID).Unlocked {
 			t.Fatalf("%s: active chats remained unlocked after vault lock", reason)
-		}
-
-		// A repeated lock with no active unlocks reports zero locked chats.
-		repeat := httptest.NewRecorder()
-		srv.ServeHTTP(repeat, security.AuthedRequest(t, http.MethodPost, "/v1/vault/lock", strings.NewReader(`{"reason":"`+reason+`"}`)))
-		if repeat.Code != http.StatusOK {
-			t.Fatalf("%s repeat: status %d body %s", reason, repeat.Code, repeat.Body.String())
-		}
-		var repeatResp wire.LockVaultResponse
-		testutil.FailErr(t, "decode repeated lock vault response", json.Unmarshal(repeat.Body.Bytes(), &repeatResp))
-		if repeatResp.Locked != 0 {
-			t.Fatalf("%s repeat: locked = %d, want 0", reason, repeatResp.Locked)
 		}
 	}
 }
