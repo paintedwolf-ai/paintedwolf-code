@@ -96,9 +96,10 @@ func checkEmitDoors(r *invariants.Run) {
 	declaredItems := r.StringConstants(sourcefeedDir, "EmitDoor", invariants.Value)
 	r.Expect(len(declaredItems), "declared source-feed doors")
 	for _, item := range declaredItems {
-		family, operation, ok := strings.Cut(item.Key, ".")
+		key := item.Key()
+		family, operation, ok := strings.Cut(key, ".")
 		if !ok || family == "" || operation == "" {
-			r.Report(invariants.ID{Call: "check", Finding: "violation", Key: item.Key}, "source-feed door %q must contain a door family and operation", item.Key)
+			r.Report(invariants.ID{Call: "check", Finding: "violation", Key: key}, "source-feed door %q must contain a door family and operation", key)
 		}
 	}
 	var registeredItems []invariants.Item
