@@ -241,6 +241,9 @@ func (m *Module) Begin(ctx context.Context) {
 // BeginStatement starts statement ordinal n: each reader runs at most once per
 // distinct argument set within it.
 func (m *Module) BeginStatement(ctx context.Context, statement int) {
+	if prev := recordrelations.StatementScopeFrom(m.statement); prev != nil {
+		prev.Close()
+	}
 	m.statement = recordrelations.WithStatementScope(ctx)
 	m.statementNum = statement
 	m.releaseHeld()
@@ -331,6 +334,9 @@ func (m *Module) Failure() error { return m.failure }
 
 // End releases the statement's rows.
 func (m *Module) End() {
+	if scope := recordrelations.StatementScopeFrom(m.statement); scope != nil {
+		scope.Close()
+	}
 	m.releaseHeld()
 	m.statement, m.reads, m.readCols, m.stated = nil, nil, nil, nil
 }
