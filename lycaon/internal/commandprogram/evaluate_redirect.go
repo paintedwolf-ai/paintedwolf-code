@@ -80,8 +80,9 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 	if r.Operator == "<" {
 		if subst := field.ProcessSubstitution(); subst != nil {
 			if input, ok := subst.OpenReader(); ok {
-				s.inputs = append(s.inputs, input)
-				g.io.streams.SetReader(redirectDescriptor(r), input)
+				in := newSharedInput(input, input.Close)
+				s.inputs = append(s.inputs, in)
+				g.io.streams.SetReader(redirectDescriptor(r), in)
 				child.settle(ctx, ordinaryResult(0), nil)
 				return nil, false, g.state.latch.withRecordingError(nil)
 			}
@@ -93,8 +94,9 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 			}
 			return nil, true, &descriptorOpenFailure{Status: g.state.control.Status(), Cause: err}
 		}
-		s.inputs = append(s.inputs, input)
-		g.io.streams.SetReader(redirectDescriptor(r), borrowedInput{Reader: input})
+		in := newSharedInput(input, input.Close)
+		s.inputs = append(s.inputs, in)
+		g.io.streams.SetReader(redirectDescriptor(r), in)
 		child.settle(ctx, ordinaryResult(0), nil)
 		return nil, false, g.state.latch.withRecordingError(nil)
 	}

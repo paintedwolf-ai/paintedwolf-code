@@ -321,9 +321,6 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if p.command == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, errors.New("git command is not prepared")
 	}
-	if streams.Input != nil {
-		defer func() { _ = streams.Input.Close() }()
-	}
 	finish, err := p.enterWorkerView(ctx, tc)
 	if err != nil {
 		return settle(0, refuseBorrowed(p.command.spec.Name, err), p.command.spec.Name)

@@ -100,7 +100,15 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	opts.NoTimeout, opts.SeparateStderr, opts.Stdout, opts.HostConsumer = true, true, nonNilWriter(streams.Output), true
 	opts.Child = confine.ProcessAttributes{Limits: childLimits(request.Process.Limits), IgnoreHangup: request.Process.IgnoreHangup}
 	if streams.Input != nil && !commandprogram.IsNullInput(streams.Input) {
-		opts.Stdin = &lycexec.StdinSpec{Reader: streams.Input}
+		stdin := streams.Input
+		if osInput, ok := streams.Input.(commandprogram.OSFileInput); ok {
+			file, err := osInput.MaterializeOSFile()
+			if err != nil {
+				return externalLaunchFailure(err, refusedResult(policycode.ToolOwnerFailed))
+			}
+			stdin = file
+		}
+		opts.Stdin = &lycexec.StdinSpec{Reader: stdin}
 	}
 	if err := tctx.CheckPolicyTargets(ctx, policyTargets); err != nil {
 		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged))

@@ -247,9 +247,6 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("search invocation is not prepared")
 	}
 	if p.Argv.Help && p.spec.Name != "rg" {
-		if streams.Input != nil {
-			_ = streams.Input.Close()
-		}
 		return commandprogram.WriteCatalogHelp(p.spec, streams.Output)
 	}
 	inv := newInvocation(ctx, p, tc, streams)
@@ -276,9 +273,6 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	}
 	if err == nil {
 		err = inv.out.flush()
-	}
-	if streams.Input != nil {
-		_ = streams.Input.Close()
 	}
 	return inv.settle(err)
 }

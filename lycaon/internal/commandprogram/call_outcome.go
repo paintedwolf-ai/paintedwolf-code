@@ -10,13 +10,14 @@ import (
 // CallOutcome keeps the utility's actual result separate from the host's
 // decision. A process can handle a denied request and exit successfully.
 type CallOutcome struct {
-	Producer toolcontract.ProducerResult
-	HostStop policycode.Code
-	missing  *ResultNotRecorded
+	Producer    toolcontract.ProducerResult
+	HostStop    policycode.Code
+	missing     *ResultNotRecorded
+	inputFailed bool
 }
 
 func (c CallOutcome) OutputPublishable() bool {
-	return c.missing == nil && c.HostStop.IsZero() && c.Producer.PublicationEligible
+	return !c.inputFailed && c.missing == nil && c.HostStop.IsZero() && c.Producer.PublicationEligible
 }
 
 // Control is the outcome for the surrounding statement. The child receipt
@@ -29,6 +30,15 @@ func (c CallOutcome) Control() toolcontract.ProducerResult {
 	if !c.HostStop.IsZero() {
 		r.Terminal, r.Status, r.StopCode = toolcontract.ProducerRefused, 2, c.HostStop
 		r.Complete, r.PublicationEligible = false, false
+	}
+	if c.inputFailed {
+		r.Complete, r.PublicationEligible = false, false
+		if r.Terminal == toolcontract.ProducerCompleted {
+			r.Terminal = toolcontract.ProducerFailed
+			if r.Status == 0 {
+				r.Status = 1
+			}
+		}
 	}
 	return r
 }

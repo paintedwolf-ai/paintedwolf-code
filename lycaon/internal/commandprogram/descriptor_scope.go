@@ -23,11 +23,9 @@ type descriptorFrame struct {
 	scope       *descriptorScope
 }
 
-func (d *descriptorFrame) setReader(fd int, r io.ReadCloser) {
-	d.streams.SetReader(fd, r)
-	if fd >= 0 && fd < len(d.generations) {
-		d.generations[fd]++
-	}
+func (d *descriptorFrame) setStdin(r io.Reader) {
+	d.streams.SetReader(0, r)
+	d.generations[0]++
 }
 func (d *descriptorFrame) setWriter(fd int, w io.Writer) {
 	d.streams.SetWriter(fd, w)
@@ -200,7 +198,7 @@ type descriptorScope struct {
 	streams        Streams
 	staged         []*stagedRedirect
 	err            error
-	inputs         []io.ReadCloser
+	inputs         []*sharedInput
 	input          InputRedirection
 	output         OutputPublication
 	releases       []func()
@@ -219,7 +217,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 	s.releases = make([]func(), 0, len(statement.Redirects)+1)
 	s.releases = append(s.releases, release)
 	s.plans = make([]descriptorPlan, 0, len(statement.Redirects))
-	s.inputs = make([]io.ReadCloser, 0, len(statement.Redirects))
+	s.inputs = make([]*sharedInput, 0, len(statement.Redirects))
 	s.staged = make([]*stagedRedirect, 0, len(statement.Redirects))
 	prepared := false
 	defer func() {
@@ -364,7 +362,9 @@ func (s *descriptorScope) open(ctx context.Context) (Streams, error) {
 				return
 			}
 			if r.Operator == "<<" || r.Operator == "<<-" || r.Operator == "<<<" {
-				g.io.streams.SetReader(redirectDescriptor(r), borrowedInput{Reader: strings.NewReader(plan.body)})
+				in := newSharedInput(strings.NewReader(plan.body), nil)
+				s.inputs = append(s.inputs, in)
+				g.io.streams.SetReader(redirectDescriptor(r), in)
 				continue
 			}
 			out, failed, err := s.bind(ctx, &g, r, plan.target)
@@ -388,7 +388,7 @@ func (s *descriptorScope) open(ctx context.Context) (Streams, error) {
 // waiting on process substitutions to finish.
 func (s *descriptorScope) closeEndpoints() {
 	for _, input := range s.inputs {
-		_ = input.Close()
+		_ = input.closeScope()
 	}
 	s.inputs = nil
 	for _, out := range s.staged {
@@ -435,7 +435,7 @@ func (s *descriptorScope) finish(ctx context.Context, publish bool) error {
 	}()
 	defer func() {
 		for _, input := range s.inputs {
-			_ = input.Close()
+			_ = input.closeScope()
 		}
 	}()
 	var first error

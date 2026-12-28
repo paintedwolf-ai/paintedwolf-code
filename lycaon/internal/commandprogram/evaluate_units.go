@@ -42,7 +42,7 @@ func (e *evaluation) Substitute(ctx context.Context, scope ExpansionScope, reque
 	g.parent, g.loops, g.returnable = run.inv, 0, false
 	g.state.options.errexit = false
 	g.io.streams = f.io.streams
-	g.io.setReader(0, NullInput())
+	g.io.setStdin(NullInput())
 	g.io.setWriter(1, stdout)
 	g.io.setWriter(2, f.io.streams.Error)
 	_, err = g.statements(ctx, part.Statements)
