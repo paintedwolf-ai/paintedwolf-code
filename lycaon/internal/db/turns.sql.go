@@ -345,9 +345,9 @@ func (q *Queries) GetModelOutput(ctx context.Context, id string) (ModelOutputs, 
 }
 
 const getTurn = `-- name: GetTurn :one
-SELECT id, session_id, project_id, origin, input_json, status, continuation_handoff, revision,
+SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at
+       created_at, updated_at, completed_at, progressed_at, continuation_handoff
 FROM turns
 WHERE id = ?
 `
@@ -362,7 +362,6 @@ func (q *Queries) GetTurn(ctx context.Context, id string) (Turns, error) {
 		&i.Origin,
 		&i.InputJson,
 		&i.Status,
-		&i.ContinuationHandoff,
 		&i.Revision,
 		&i.ActiveAttemptID,
 		&i.FinalOutputID,
@@ -372,6 +371,7 @@ func (q *Queries) GetTurn(ctx context.Context, id string) (Turns, error) {
 		&i.UpdatedAt,
 		&i.CompletedAt,
 		&i.ProgressedAt,
+		&i.ContinuationHandoff,
 	)
 	return i, err
 }
@@ -640,9 +640,9 @@ func (q *Queries) ListPendingPromptOpenings(ctx context.Context, sessionID strin
 }
 
 const listRecoveringTurns = `-- name: ListRecoveringTurns :many
-SELECT id, session_id, project_id, origin, input_json, status, continuation_handoff, revision,
+SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at
+       created_at, updated_at, completed_at, progressed_at, continuation_handoff
 FROM turns
 WHERE status = 'recovering'
 ORDER BY created_at, id
@@ -665,7 +665,6 @@ func (q *Queries) ListRecoveringTurns(ctx context.Context) ([]Turns, error) {
 			&i.Origin,
 			&i.InputJson,
 			&i.Status,
-			&i.ContinuationHandoff,
 			&i.Revision,
 			&i.ActiveAttemptID,
 			&i.FinalOutputID,
@@ -675,6 +674,7 @@ func (q *Queries) ListRecoveringTurns(ctx context.Context) ([]Turns, error) {
 			&i.UpdatedAt,
 			&i.CompletedAt,
 			&i.ProgressedAt,
+			&i.ContinuationHandoff,
 		); err != nil {
 			return nil, err
 		}
