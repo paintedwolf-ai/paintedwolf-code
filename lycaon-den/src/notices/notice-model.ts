@@ -148,6 +148,7 @@ export function noticeFromUnknown(err: unknown, callSite: NoticeScope): AppNotic
         code: err.kind,
         title: copy.title,
         message: copy.message,
+        suggested_action: copy.suggestedAction,
         actions: copy.action ? [copy.action] : undefined,
       },
       clientNoticeScope(err.kind, callSite),

@@ -77,3 +77,55 @@ it("settles pending work exactly once when the same host reconnects with a new b
   applyActionContinuation("p", { ...action, boot_id: "boot-two", continuation_id: "new", state: "continued" });
   expect(selectSessionNotices(store.index(), "s")).toHaveLength(0);
 });
+
+it("ignores stale pending arrivals after resolution across same-boot reconnects while tracking genuine next pending", () => {
+  const store = createNoticeStore();
+  registerNoticePublisher(store);
+  noteContinuationHostBoot("install", "boot-one");
+  const resolvedAction: ActionContinuation = {
+    boot_id: "boot-one", continuation_id: "c-resolved", session_id: "s-1",
+    action: "feedback", state: "pending", opened_at: "2026-01-01T00:00:00Z",
+  };
+
+  // Terminal arrives first, then a same-boot reconnect resets session notices,
+  // and a stale pending snapshot or buffered pending event arrives afterwards.
+  applyActionContinuation("p", { ...resolvedAction, state: "continued" });
+  resetContinuationNotices();
+  noteContinuationHostBoot("install", "boot-one");
+  applyActionContinuation("p", { ...resolvedAction, state: "pending" });
+
+  // A genuine newer pending continuation on another session must still settle on restart.
+  applyActionContinuation("p", {
+    ...resolvedAction, continuation_id: "c-live", session_id: "s-2", state: "pending",
+  });
+
+  noteContinuationHostBoot("install", "boot-two");
+  expect(selectSessionNotices(store.index(), "s-1")).toHaveLength(0);
+  expect(selectSessionNotices(store.index(), "s-2")).toHaveLength(1);
+});
+
+it("clears resolved tracking on host change and bounds resolved retention in FIFO order", () => {
+  const store = createNoticeStore();
+  registerNoticePublisher(store);
+  noteContinuationHostBoot("host-a", "boot-1");
+  const base: ActionContinuation = {
+    boot_id: "boot-1", continuation_id: "c-0", session_id: "s-evict",
+    action: "feedback", state: "continued", opened_at: "2026-01-01T00:00:00Z",
+  };
+
+  // Fill beyond the 1024 resolved-ID bound so c-0 is evicted while c-1024 remains protected.
+  for (let i = 0; i <= 1024; i += 1) {
+    applyActionContinuation("p", { ...base, continuation_id: `c-${i}` });
+  }
+  applyActionContinuation("p", { ...base, continuation_id: "c-1024", session_id: "s-recent", state: "pending" });
+  applyActionContinuation("p", { ...base, continuation_id: "c-0", session_id: "s-evict", state: "pending" });
+  noteContinuationHostBoot("host-a", "boot-2");
+  expect(selectSessionNotices(store.index(), "s-recent")).toHaveLength(0);
+  expect(selectSessionNotices(store.index(), "s-evict")).toHaveLength(1);
+
+  // Switching to a different host clears prior resolved state.
+  noteContinuationHostBoot("host-b", "boot-1");
+  applyActionContinuation("p", { ...base, continuation_id: "c-1024", session_id: "s-host-b", state: "pending" });
+  noteContinuationHostBoot("host-b", "boot-2");
+  expect(selectSessionNotices(store.index(), "s-host-b")).toHaveLength(1);
+});
