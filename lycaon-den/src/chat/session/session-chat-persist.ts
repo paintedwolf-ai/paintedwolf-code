@@ -55,7 +55,8 @@ function parseScope(value: unknown): SessionChatScope | null {
 function parseSession(value: unknown): Session | null {
   if (!isRecord(value)) return null;
   const id = typeof value.id === "string" ? value.id.trim() : "";
-  if (!id) return null;
+  const projectId = typeof value.project_id === "string" ? value.project_id.trim() : "";
+  if (!id || !projectId) return null;
   return value as unknown as Session;
 }
 

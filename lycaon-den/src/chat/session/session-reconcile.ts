@@ -197,8 +197,8 @@ export async function reconcileActiveScope(
       }
       if (!shouldApply()) return;
       appStore.actions.resetChatForSessionSwitch();
-    } else if (resumeVisible && hydrationLockAllows(appStore, sessionId)) {
-      appStore.actions.completeChatSessionHydration();
+    } else if (resumeVisible && appStore.state.chatHydrationLock?.trim() === sessionId) {
+      completeChatHydrationAndReplay(appStore);
     }
     throw err;
   }
