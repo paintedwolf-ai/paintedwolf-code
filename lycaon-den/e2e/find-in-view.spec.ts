@@ -76,36 +76,46 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect(dock.getByTestId("find-bar-host-composer")).toBeVisible();
 
   const activeMarkContext = async () =>
-    page.locator('span[data-den-find-mark="1"].den-find-mark--active').evaluate((el) => ({
-      index: el.getAttribute("data-den-find-index"),
-      text: el.textContent ?? "",
-      context: (el.closest("[data-testid^='transcript-article-']")?.textContent ?? el.parentElement?.textContent ?? ""),
-    }));
+    page.locator('span[data-den-find-mark="1"].den-find-mark--active').evaluate((el) => {
+      const markRect = el.getBoundingClientRect();
+      const cx = markRect.left + markRect.width / 2;
+      const cy = markRect.top + markRect.height / 2;
+      const articles = [...document.querySelectorAll<HTMLElement>('[data-testid^="transcript-article-"]')];
+      const hostArticle = articles.find((article) => {
+        const box = article.getBoundingClientRect();
+        return cx >= box.left && cx <= box.right && cy >= box.top && cy <= box.bottom;
+      });
+      return {
+        index: el.getAttribute("data-den-find-index"),
+        articleTestId: hostArticle?.getAttribute("data-testid") ?? "",
+        articleText: hostArticle?.textContent ?? "",
+      };
+    });
 
-  // Initial hit is active in the user prompt message.
+  // Initial hit is active over the user prompt message.
   await expect.poll(activeMarkContext).toMatchObject({
     index: "0",
-    text: NEEDLE,
+    articleTestId: "transcript-article-user",
   });
-  expect((await activeMarkContext()).context).toContain(`please remember ${NEEDLE}`);
+  expect((await activeMarkContext()).articleText).toContain(`please remember ${NEEDLE}`);
 
   // Forward navigation advances active mark to the assistant reply message.
   await page.keyboard.press("Meta+g");
   await expect(findCount).toHaveText(/^2 of 2$/);
   await expect.poll(activeMarkContext).toMatchObject({
     index: "1",
-    text: NEEDLE,
+    articleTestId: "transcript-article-assistant",
   });
-  expect((await activeMarkContext()).context).toContain(`ack ${NEEDLE}`);
+  expect((await activeMarkContext()).articleText).toContain(`ack ${NEEDLE}`);
 
   // Reverse navigation returns active mark to the user prompt message.
   await page.keyboard.press("Shift+Meta+g");
   await expect(findCount).toHaveText(/^1 of 2$/);
   await expect.poll(activeMarkContext).toMatchObject({
     index: "0",
-    text: NEEDLE,
+    articleTestId: "transcript-article-user",
   });
-  expect((await activeMarkContext()).context).toContain(`please remember ${NEEDLE}`);
+  expect((await activeMarkContext()).articleText).toContain(`please remember ${NEEDLE}`);
 
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("find-bar")).toHaveCount(0);
