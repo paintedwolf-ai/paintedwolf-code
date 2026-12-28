@@ -386,29 +386,25 @@ export function installHarnessDriver(): void {
         work: Promise<T>,
         deadline: number,
       ): Promise<{ kind: "value"; value: T } | { kind: "invalid" } | { kind: "timeout" }> => {
-        let done = false;
-        let value!: T;
-        let failed = false;
-        let failure: unknown;
-        void work.then(
-          (resolved) => {
-            value = resolved;
-            done = true;
-          },
-          (err) => {
-            failure = err;
-            failed = true;
-            done = true;
-          },
-        );
-        while (!done && Date.now() < deadline) {
-          if (!isActiveContext()) return { kind: "invalid" };
-          await sleep(Math.min(25, Math.max(1, deadline - Date.now())));
-        }
-        if (!done) return { kind: "timeout" };
-        if (failed) throw failure;
         if (!isActiveContext()) return { kind: "invalid" };
-        return { kind: "value", value };
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return { kind: "timeout" };
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const result = await Promise.race<
+            { kind: "value"; value: T } | { kind: "timeout" }
+          >([
+            work.then((value) => ({ kind: "value" as const, value })),
+            new Promise<{ kind: "timeout" }>((resolve) => {
+              timer = setTimeout(() => resolve({ kind: "timeout" }), remaining);
+            }),
+          ]);
+          if (result.kind === "timeout") return result;
+          if (!isActiveContext()) return { kind: "invalid" };
+          return result;
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
       };
 
       const composer = liveByTestid("chat-composer") as HTMLTextAreaElement | null;
