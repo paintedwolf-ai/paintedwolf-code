@@ -1,6 +1,7 @@
 package ignores
 
 import (
+	"encoding/json"
 	"errors"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
 
 func ignoreFinding(rule, path string) api.SecurityFinding {
@@ -244,6 +246,127 @@ func TestRemoveIgnoreEntryReportsAnUnknownID(t *testing.T) {
 	writeIgnoreFile(t, root, "version: 1\nfindings: []\n")
 	if err := RemoveIgnoreEntry(root, "nope"); !errors.Is(err, ErrIgnoreEntryNotFound) {
 		t.Fatalf("err = %v, want ErrIgnoreEntryNotFound", err)
+	}
+}
+
+func TestSharedIgnoreScopeAndPreviewParity(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "ignore-scope-cases.json"))
+	testutil.FailErr(t, "read shared fixture", err)
+	var fixture struct {
+		ScopeCases []struct {
+			Name                 string   `json:"name"`
+			ExpectPathScope      *string  `json:"expectPathScope"`
+			ExpectDirectoryScope *string  `json:"expectDirectoryScope"`
+			SelectedPath         string   `json:"selectedPath"`
+			AdjacentPaths        []string `json:"adjacentPaths"`
+		} `json:"scopeCases"`
+		ExplicitGlobCases []struct {
+			Pattern    string   `json:"pattern"`
+			Matches    []string `json:"matches"`
+			NonMatches []string `json:"nonMatches"`
+		} `json:"explicitGlobCases"`
+		PreviewCases []struct {
+			Name  string `json:"name"`
+			Entry struct {
+				Path          string `json:"path"`
+				Kind          string `json:"kind"`
+				Scanner       string `json:"scanner"`
+				Rule          string `json:"rule"`
+				Advisory      string `json:"advisory"`
+				Fingerprint   string `json:"fingerprint"`
+				Reason        string `json:"reason"`
+				Justification string `json:"justification"`
+				ExpiresOn     string `json:"expires_on"`
+			} `json:"entry"`
+			ExpectedYamlFields map[string]string `json:"expectedYamlFields"`
+		} `json:"previewCases"`
+	}
+	testutil.FailErr(t, "parse shared fixture", json.Unmarshal(raw, &fixture))
+
+	for _, tc := range fixture.ScopeCases {
+		if tc.ExpectPathScope != nil {
+			entry := IgnoreEntry{Path: *tc.ExpectPathScope, Reason: "checked"}
+			if !entry.Matches(IgnoreSubject{Path: tc.SelectedPath}) {
+				t.Fatalf("%s: offered path scope %q did not match selected path %q", tc.Name, *tc.ExpectPathScope, tc.SelectedPath)
+			}
+			for _, adj := range tc.AdjacentPaths {
+				if entry.Matches(IgnoreSubject{Path: adj}) {
+					t.Fatalf("%s: offered path scope %q unexpectedly matched adjacent path %q", tc.Name, *tc.ExpectPathScope, adj)
+				}
+			}
+		}
+		if tc.ExpectDirectoryScope != nil {
+			entry := IgnoreEntry{Path: *tc.ExpectDirectoryScope, Reason: "checked"}
+			if !entry.Matches(IgnoreSubject{Path: tc.SelectedPath}) {
+				t.Fatalf("%s: offered directory scope %q did not match selected path %q", tc.Name, *tc.ExpectDirectoryScope, tc.SelectedPath)
+			}
+			for _, adj := range tc.AdjacentPaths {
+				if entry.Matches(IgnoreSubject{Path: adj}) {
+					t.Fatalf("%s: offered directory scope %q unexpectedly matched adjacent path %q", tc.Name, *tc.ExpectDirectoryScope, adj)
+				}
+			}
+		}
+		// Default fingerprint scope always matches the selected finding without matching adjacent paths.
+		fpEntry := IgnoreEntry{Fingerprint: "fp-selected", Scanner: "opengrep-sast", Reason: "checked"}
+		if !fpEntry.Matches(IgnoreSubject{Path: tc.SelectedPath, Fingerprint: "fp-selected", ScannerID: "opengrep-sast"}) {
+			t.Fatalf("%s: fingerprint scope missed selected finding", tc.Name)
+		}
+		for _, adj := range tc.AdjacentPaths {
+			if fpEntry.Matches(IgnoreSubject{Path: adj, Fingerprint: "fp-adjacent", ScannerID: "opengrep-sast"}) {
+				t.Fatalf("%s: fingerprint scope matched adjacent finding at %q", tc.Name, adj)
+			}
+		}
+	}
+
+	for _, tc := range fixture.ExplicitGlobCases {
+		entry := IgnoreEntry{Path: tc.Pattern, Reason: "explicit glob"}
+		for _, m := range tc.Matches {
+			if !entry.Matches(IgnoreSubject{Path: m}) {
+				t.Fatalf("explicit glob %q should match %q", tc.Pattern, m)
+			}
+		}
+		for _, nm := range tc.NonMatches {
+			if entry.Matches(IgnoreSubject{Path: nm}) {
+				t.Fatalf("explicit glob %q must not match %q", tc.Pattern, nm)
+			}
+		}
+	}
+
+	for _, tc := range fixture.PreviewCases {
+		root := t.TempDir()
+		_, err := AddIgnoreEntry(root, IgnoreEntry{
+			Path:          tc.Entry.Path,
+			Kind:          tc.Entry.Kind,
+			Scanner:       tc.Entry.Scanner,
+			Rule:          tc.Entry.Rule,
+			Advisory:      tc.Entry.Advisory,
+			Fingerprint:   tc.Entry.Fingerprint,
+			Reason:        tc.Entry.Reason,
+			Justification: tc.Entry.Justification,
+			Expires:       tc.Entry.ExpiresOn,
+		})
+		testutil.FailErr(t, tc.Name+": AddIgnoreEntry", err)
+		body, err := os.ReadFile(projectignore.Path(root))
+		testutil.FailErr(t, tc.Name+": read ignores.yaml", err)
+		var doc struct {
+			Version  int                 `yaml:"version"`
+			Findings []map[string]string `yaml:"findings"`
+		}
+		testutil.FailErr(t, tc.Name+": unmarshal ignores.yaml", yaml.Unmarshal(body, &doc))
+		if len(doc.Findings) != 1 {
+			t.Fatalf("%s: expected 1 finding, got %d", tc.Name, len(doc.Findings))
+		}
+		got := doc.Findings[0]
+		delete(got, "id")
+		if len(got) != len(tc.ExpectedYamlFields) {
+			t.Fatalf("%s: host YAML fields = %v, want %v", tc.Name, got, tc.ExpectedYamlFields)
+		}
+		for k, wantV := range tc.ExpectedYamlFields {
+			if got[k] != wantV {
+				t.Fatalf("%s: field %q = %q, want %q", tc.Name, k, got[k], wantV)
+			}
+		}
 	}
 }
 
