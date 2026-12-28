@@ -356,7 +356,7 @@ func webResearchCatalogMatchesDen(r *invariants.Run) {
 
 	parsed := parseDenWebResearchCatalog(r, webResearchCatalogPath)
 	if !parsed.unionFound {
-		r.ReportAtFile(webResearchCatalogPath, 1, invariants.ID{Call: "check", Finding: "violation", Key: "WebResearchProviderId"}, "missing exported type WebResearchProviderId")
+		r.ReportInput(invariants.InputSite{File: webResearchCatalogPath, Line: 1, Key: "WebResearchProviderId"}, invariants.ID{Call: "check", Finding: "violation", Key: "WebResearchProviderId"}, "missing exported type WebResearchProviderId")
 	} else {
 		r.ExactCoverage("web_research_provider_union",
 			invariants.Side{Name: "providers", Items: wantIDs},
@@ -364,7 +364,7 @@ func webResearchCatalogMatchesDen(r *invariants.Run) {
 		)
 	}
 	if !parsed.catalogFound {
-		r.ReportAtFile(webResearchCatalogPath, 1, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG"}, "missing exported const WEB_RESEARCH_CATALOG")
+		r.ReportInput(invariants.InputSite{File: webResearchCatalogPath, Line: 1, Key: "WEB_RESEARCH_CATALOG"}, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG"}, "missing exported const WEB_RESEARCH_CATALOG")
 		return
 	}
 
@@ -558,14 +558,14 @@ func parseDenWebResearchCatalog(r *invariants.Run, rel string) denWebResearchPar
 				valNode := unwrapTSDirectExpr(vd.ChildByFieldName("value", lang), lang)
 				if valNode == nil || valNode.Type(lang) != "array" {
 					line := int(vd.StartPoint().Row) + 1
-					r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG"}, "WEB_RESEARCH_CATALOG must be a direct array literal")
+					r.ReportInput(invariants.InputSite{File: rel, Line: line, Key: "WEB_RESEARCH_CATALOG"}, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG"}, "WEB_RESEARCH_CATALOG must be a direct array literal")
 					continue
 				}
 				for k := 0; k < valNode.NamedChildCount(); k++ {
 					elem := unwrapTSDirectExpr(valNode.NamedChild(k), lang)
 					if elem == nil || elem.Type(lang) != "object" {
 						line := int(valNode.NamedChild(k).StartPoint().Row) + 1
-						r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:element"}, "WEB_RESEARCH_CATALOG entries must be direct object literals")
+						r.ReportInput(invariants.InputSite{File: rel, Line: line, Key: "WEB_RESEARCH_CATALOG:element"}, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:element"}, "WEB_RESEARCH_CATALOG entries must be direct object literals")
 						continue
 					}
 					if row, ok := parseDenWebResearchObject(r, rel, elem, lang, src); ok {
@@ -595,10 +595,10 @@ func collectTSUnionStringLiterals(r *invariants.Run, rel string, node *gotreesit
 			}
 		}
 		line := int(node.StartPoint().Row) + 1
-		r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WebResearchProviderId:nonliteral"}, "WebResearchProviderId union member %q must be a string literal", node.Text(src))
+		r.ReportInput(invariants.InputSite{File: rel, Line: line, Key: "WebResearchProviderId:nonliteral"}, invariants.ID{Call: "check", Finding: "violation", Key: "WebResearchProviderId:nonliteral"}, "WebResearchProviderId union member %q must be a string literal", node.Text(src))
 	default:
 		line := int(node.StartPoint().Row) + 1
-		r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WebResearchProviderId:nonliteral"}, "WebResearchProviderId union member %q must be a string literal", node.Text(src))
+		r.ReportInput(invariants.InputSite{File: rel, Line: line, Key: "WebResearchProviderId:nonliteral"}, invariants.ID{Call: "check", Finding: "violation", Key: "WebResearchProviderId:nonliteral"}, "WebResearchProviderId union member %q must be a string literal", node.Text(src))
 	}
 }
 
@@ -608,7 +608,7 @@ func parseDenWebResearchObject(r *invariants.Run, rel string, obj *gotreesitter.
 		pair := obj.NamedChild(i)
 		if pair.Type(lang) != "pair" {
 			line := int(pair.StartPoint().Row) + 1
-			r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:property"}, "WEB_RESEARCH_CATALOG entry contains unsupported non-literal property %q", pair.Text(src))
+			r.ReportInput(invariants.InputSite{File: rel, Line: line, Key: "WEB_RESEARCH_CATALOG:property"}, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:property"}, "WEB_RESEARCH_CATALOG entry contains unsupported non-literal property %q", pair.Text(src))
 			continue
 		}
 		k := pair.ChildByFieldName("key", lang)
@@ -621,7 +621,7 @@ func parseDenWebResearchObject(r *invariants.Run, rel string, obj *gotreesitter.
 			val, ok := tsStringLiteral(v, lang, src)
 			if !ok {
 				line := int(v.StartPoint().Row) + 1
-				r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:id"}, "WEB_RESEARCH_CATALOG entry id %q must be a string literal", v.Text(src))
+				r.ReportInput(invariants.InputSite{File: rel, Line: line, Key: "WEB_RESEARCH_CATALOG:id"}, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:id"}, "WEB_RESEARCH_CATALOG entry id %q must be a string literal", v.Text(src))
 				return row, false
 			}
 			row.id = val
@@ -636,12 +636,12 @@ func parseDenWebResearchObject(r *invariants.Run, rel string, obj *gotreesitter.
 				row.defaultLine = int(v.StartPoint().Row) + 1
 			default:
 				line := int(v.StartPoint().Row) + 1
-				r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:default_enabled"}, "WEB_RESEARCH_CATALOG default_enabled value %q must be a boolean literal", v.Text(src))
+				r.ReportInput(invariants.InputSite{File: rel, Line: line, Key: "WEB_RESEARCH_CATALOG:default_enabled"}, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:default_enabled"}, "WEB_RESEARCH_CATALOG default_enabled value %q must be a boolean literal", v.Text(src))
 			}
 		case "roles":
 			if v.Type(lang) != "array" {
 				line := int(v.StartPoint().Row) + 1
-				r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:roles"}, "WEB_RESEARCH_CATALOG roles value %q must be an array literal", v.Text(src))
+				r.ReportInput(invariants.InputSite{File: rel, Line: line, Key: "WEB_RESEARCH_CATALOG:roles"}, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:roles"}, "WEB_RESEARCH_CATALOG roles value %q must be an array literal", v.Text(src))
 				continue
 			}
 			for j := 0; j < v.NamedChildCount(); j++ {
@@ -649,7 +649,7 @@ func parseDenWebResearchObject(r *invariants.Run, rel string, obj *gotreesitter.
 				val, ok := tsStringLiteral(elt, lang, src)
 				if !ok {
 					line := int(elt.StartPoint().Row) + 1
-					r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:roles"}, "WEB_RESEARCH_CATALOG role %q must be a string literal", elt.Text(src))
+					r.ReportInput(invariants.InputSite{File: rel, Line: line, Key: "WEB_RESEARCH_CATALOG:roles"}, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:roles"}, "WEB_RESEARCH_CATALOG role %q must be a string literal", elt.Text(src))
 					continue
 				}
 				row.roles = append(row.roles, invariants.InputItem(invariants.InputSite{File: rel, Line: int(elt.StartPoint().Row) + 1, Key: val}))
@@ -658,7 +658,7 @@ func parseDenWebResearchObject(r *invariants.Run, rel string, obj *gotreesitter.
 	}
 	if row.id == "" {
 		line := int(obj.StartPoint().Row) + 1
-		r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:id"}, "WEB_RESEARCH_CATALOG entry is missing literal id")
+		r.ReportInput(invariants.InputSite{File: rel, Line: line, Key: "WEB_RESEARCH_CATALOG:id"}, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:id"}, "WEB_RESEARCH_CATALOG entry is missing literal id")
 		return row, false
 	}
 	return row, true
