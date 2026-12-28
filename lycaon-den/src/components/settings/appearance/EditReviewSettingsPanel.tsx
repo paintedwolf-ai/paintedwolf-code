@@ -39,11 +39,17 @@ function ownedRulesOf(review: ReviewSettingsResponse | undefined): ContentReview
 
 export function EditReviewSettingsPanel(props: Props) {
   const [rules, setRulesSignal] = createSignal<ContentReviewRule[]>([]);
-  const [staleReview, setStaleReview] = createSignal<ReviewSettingsResponse | undefined>(undefined);
+  const [staleReview, setStaleReviewSignal] = createSignal<ReviewSettingsResponse | undefined>(undefined);
+  let currentStaleReview: ReviewSettingsResponse | undefined;
   let draftVersion = 0;
   let lastSyncedVersion = 0;
   let lastScopeKey: string | undefined;
   let lastReview: ReviewSettingsResponse | undefined;
+
+  const setStaleReview = (next: ReviewSettingsResponse | undefined) => {
+    currentStaleReview = next;
+    setStaleReviewSignal(next);
+  };
 
   const setRules = (
     next: ContentReviewRule[] | ((previous: ContentReviewRule[]) => ContentReviewRule[]),
@@ -60,12 +66,16 @@ export function EditReviewSettingsPanel(props: Props) {
     );
   const activeScopeKey = () => activeScope().projectId ?? "global";
   const expectedScopeName = () => (activeScope().projectId ? "project" : "global");
+  const reviewIsStale = () => {
+    const review = props.settingsStore.state.review;
+    return review != null && review === staleReview();
+  };
   const reviewMatchesActiveScope = () => {
     const review = props.settingsStore.state.review;
-    if (!review || review === staleReview()) return false;
+    if (!review || reviewIsStale()) return false;
     return review.scope === expectedScopeName();
   };
-  const rejected = () => (reviewMatchesActiveScope() ? props.settingsStore.state.review?.rejected ?? [] : []);
+  const rejected = () => (reviewIsStale() ? [] : props.settingsStore.state.review?.rejected ?? []);
   const inheritedRules = () =>
     reviewMatchesActiveScope() ? props.settingsStore.state.review?.inherited_review_paths ?? [] : [];
 
@@ -141,13 +151,15 @@ export function EditReviewSettingsPanel(props: Props) {
         return;
       }
 
-      if (staleReview() !== undefined && review !== staleReview()) {
+      if (currentStaleReview !== undefined && review !== currentStaleReview) {
         setStaleReview(undefined);
       }
-      if (review && review !== staleReview() && review.scope === (scopeKey === "global" ? "global" : "project")) {
-        if (draftVersion === lastSyncedVersion) {
-          autoSave.runSynced(() => setRulesSignal(ownedRulesOf(review)));
-        }
+      const matchesScope =
+        review != null &&
+        review !== currentStaleReview &&
+        (review.scope === (scopeKey === "global" ? "global" : "project") || (review.rejected?.length ?? 0) > 0);
+      if (matchesScope && draftVersion === lastSyncedVersion) {
+        autoSave.runSynced(() => setRulesSignal(ownedRulesOf(review)));
       }
     },
   );
