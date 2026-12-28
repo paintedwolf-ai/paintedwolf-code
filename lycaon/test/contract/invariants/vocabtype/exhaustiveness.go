@@ -223,9 +223,9 @@ func exprHasVocabType(pkg *invariants.TypedPackage, expr ast.Expr, vt *VocabType
 	if !ok || tv.Type == nil {
 		return false
 	}
-	t := tv.Type
+	t := types.Unalias(tv.Type)
 	if ptr, ok := t.(*types.Pointer); ok {
-		t = ptr.Elem()
+		t = types.Unalias(ptr.Elem())
 	}
 	return types.Identical(t, vt.Named)
 }

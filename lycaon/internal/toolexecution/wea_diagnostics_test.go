@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/debugpaths"
@@ -31,7 +32,7 @@ func TestPostExecutionAuthorityEffectWEALifecycleAndBypassDetection(t *testing.T
 	}
 	final := &hitl.CheckpointResponse{
 		CheckpointID: "cp-auth-1",
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true, OptionID: "allow_once"},
 	}
 
@@ -58,7 +59,7 @@ func TestPostExecutionAuthorityEffectWEALifecycleAndBypassDetection(t *testing.T
 	ctxCanceled := withAuthorityExecutionWitness(context.Background())
 	recordAuthorizedCheckpoint(ctxCanceled, action, &hitl.CheckpointResponse{
 		CheckpointID: "cp-canceled-never-ran",
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true},
 	})
 	// Execution fails or is canceled -> observePostExecutionAuthorityEffectWEA is NOT called.

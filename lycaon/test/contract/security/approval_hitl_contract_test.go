@@ -313,13 +313,13 @@ type denyingHITL struct {
 
 func (m *denyingHITL) RequestCheckpoint(_ context.Context, request hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	m.request = request
-	return &hitl.CheckpointResponse{CheckpointID: "chk-denied", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "chk-denied", Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *denyingHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: checkpointID,
-		Status:       hitl.DecisionStatusRejected,
+		Status:       api.CheckpointStatusRejected,
 		Result:       &hitl.DecisionResult{Approved: false, Comments: m.guidance},
 	}, nil
 }

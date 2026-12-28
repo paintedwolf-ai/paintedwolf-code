@@ -20,7 +20,7 @@ type StoredCheckpoint struct {
 	// ProjectDir is the folder at mint time.
 	ProjectDir    string
 	Kind          api.CheckpointKind
-	Status        DecisionStatus
+	Status        api.CheckpointStatus
 	Type          DecisionType
 	Title         string
 	Description   string
@@ -59,8 +59,8 @@ type Store interface {
 	SessionProjectID(ctx context.Context, sessionID string) (string, error)
 	Insert(ctx context.Context, row StoredCheckpoint) error
 	Get(ctx context.Context, checkpointID string) (*StoredCheckpoint, error)
-	resolveCheckpoint(ctx context.Context, row StoredCheckpoint, status DecisionStatus, result *DecisionResult, contentResult *ContentApplyResolve, resolvedAt time.Time, resolution Resolution, seal func(*sql.Tx, StoredCheckpoint) error) (bool, error)
-	ListBySession(ctx context.Context, sessionID string, status DecisionStatus, kind *api.CheckpointKind) ([]StoredCheckpoint, error)
+	resolveCheckpoint(ctx context.Context, row StoredCheckpoint, status api.CheckpointStatus, result *DecisionResult, contentResult *ContentApplyResolve, resolvedAt time.Time, resolution Resolution, seal func(*sql.Tx, StoredCheckpoint) error) (bool, error)
+	ListBySession(ctx context.Context, sessionID string, status api.CheckpointStatus, kind *api.CheckpointKind) ([]StoredCheckpoint, error)
 	ListPendingForParent(ctx context.Context, sessionID string, kind *api.CheckpointKind) ([]StoredCheckpoint, error)
 	// ListPending returns every live checkpoint across sessions so restart can
 	// restore expiry and coalescing before serving new actions.

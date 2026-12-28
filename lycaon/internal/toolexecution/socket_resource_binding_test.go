@@ -4,6 +4,7 @@ package toolexecution
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/pkg/api"
 	"net"
 	"os"
 	"path/filepath"
@@ -44,10 +45,10 @@ func (r *resourceSocketReview) RequestCheckpoint(_ context.Context, req hitl.Che
 			}
 		}
 	}
-	return &hitl.CheckpointResponse{CheckpointID: "human-review", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "human-review", Status: api.CheckpointStatusPending}, nil
 }
 func (*resourceSocketReview) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
+	return &hitl.CheckpointResponse{Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
 }
 func (*resourceSocketReview) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
 	return false, nil

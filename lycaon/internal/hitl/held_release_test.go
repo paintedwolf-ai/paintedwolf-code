@@ -164,7 +164,7 @@ func TestLockedChatRefusesAnApprovalWithoutPresence(t *testing.T) {
 func TestPresenceOnAnApprovalUnlocksTheChat(t *testing.T) {
 	f := newHeldFixture(t)
 	final, challenge := f.approveWithPresence(t, f.requestHeld(t), "send_unchanged")
-	if final.Status != hitl.DecisionStatusApproved {
+	if final.Status != api.CheckpointStatusApproved {
 		t.Fatalf("final = %+v", final)
 	}
 	if len(f.recorded.unlocks) != 1 || f.recorded.unlocks[0].ID != challenge.ID {
@@ -185,7 +185,7 @@ func TestUnlockedChatApprovesWithoutPresence(t *testing.T) {
 	}
 	final, err := f.mgr.Authority.ResolveApprovalOption(f.ctx, f.sessionID, next, "send_unchanged")
 	testutil.FailErr(t, "unlocked approval", err)
-	if final.Status != hitl.DecisionStatusApproved || len(f.recorded.unlocks) != 1 {
+	if final.Status != api.CheckpointStatusApproved || len(f.recorded.unlocks) != 1 {
 		t.Fatalf("final = %+v, unlocks = %d", final, len(f.recorded.unlocks))
 	}
 }
@@ -258,7 +258,7 @@ func TestUnlockingLeavesOtherRecipientsCardsOpen(t *testing.T) {
 	f.approveWithPresence(t, f.requestUnlock(t), "unlock_for_chat")
 	pending, err := f.mgr.PollCheckpoint(f.ctx, other)
 	testutil.FailErr(t, "poll recipient card", err)
-	if pending.Status != hitl.DecisionStatusPending {
+	if pending.Status != api.CheckpointStatusPending {
 		t.Fatalf("recipient card = %+v", pending)
 	}
 }

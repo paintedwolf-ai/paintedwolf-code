@@ -48,7 +48,7 @@ type batch6StubCheckpointManager struct {
 func (m batch6StubCheckpointManager) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: "batch6-cp-1",
-		Status:       hitl.DecisionStatusPending,
+		Status:       api.CheckpointStatusPending,
 	}, nil
 }
 
@@ -216,7 +216,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execHostRejected := newBatch6Executor(t, nil)
 	execHostRejected.Approvals.SetCheckpointManager(
 		ctx,
-		batch6StubCheckpointManager{final: &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman}},
+		batch6StubCheckpointManager{final: &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected, ResolvedBy: authzledger.ResolvedByHuman}},
 		batch6StubApprovalGate{result: &hitl.ApprovalResult{Decision: hostDecision}},
 	)
 	t.Cleanup(func() { _ = execHostRejected.Approvals.ReleaseEgressResolver(context.Background()) })
@@ -235,7 +235,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execHostExpired := newBatch6Executor(t, nil)
 	execHostExpired.Approvals.SetCheckpointManager(
 		ctx,
-		batch6StubCheckpointManager{final: &hitl.CheckpointResponse{Status: hitl.DecisionStatusExpired}},
+		batch6StubCheckpointManager{final: &hitl.CheckpointResponse{Status: api.CheckpointStatusExpired}},
 		batch6StubApprovalGate{result: &hitl.ApprovalResult{Decision: hostDecision}},
 	)
 	t.Cleanup(func() { _ = execHostExpired.Approvals.ReleaseEgressResolver(context.Background()) })

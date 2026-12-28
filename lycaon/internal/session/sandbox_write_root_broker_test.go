@@ -371,18 +371,18 @@ type cannedWriteRootCheckpoints struct {
 
 func (c *cannedWriteRootCheckpoints) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	c.requested = &req
-	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: api.CheckpointStatusPending}, nil
 }
 
 func (c *cannedWriteRootCheckpoints) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
 	if c.approve {
 		return &hitl.CheckpointResponse{
-			CheckpointID: "cp-1", Status: hitl.DecisionStatusApproved,
+			CheckpointID: "cp-1", Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		}, nil
 	}
 	return &hitl.CheckpointResponse{
-		CheckpointID: "cp-1", Status: hitl.DecisionStatusRejected,
+		CheckpointID: "cp-1", Status: api.CheckpointStatusRejected,
 		Result: &hitl.DecisionResult{},
 	}, nil
 }
@@ -896,7 +896,7 @@ func (c *captureApproveCheckpoints) RequestCheckpoint(_ context.Context, req hit
 	}
 	return &hitl.CheckpointResponse{
 		CheckpointID: "cp-i8-" + chosen.ID,
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }
@@ -904,7 +904,7 @@ func (c *captureApproveCheckpoints) RequestCheckpoint(_ context.Context, req hit
 func (c *captureApproveCheckpoints) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: id,
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }
