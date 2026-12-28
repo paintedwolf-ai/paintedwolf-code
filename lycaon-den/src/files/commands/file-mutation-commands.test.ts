@@ -384,9 +384,11 @@ it("does not close a buffer or clear a replacement dialog on stale close or bulk
 
   // Single-tab close save cancelled and replaced by another close prompt.
   confirmations.requestCloseTab(first);
+  flush();
   confirmations.onConfirmSave();
   confirmations.onConfirmCancel();
   confirmations.requestCloseTab(second);
+  flush();
   resolveCloseSave(true);
   await Promise.resolve();
   await Promise.resolve();
@@ -396,9 +398,11 @@ it("does not close a buffer or clear a replacement dialog on stale close or bulk
   // Bulk-close save cancelled before completion must not close buffers or clear a replacement prompt.
   confirmations.setBulkClose({ keys: [first, second], dirtyKeys: [first] });
   confirmations.setConfirm({ intent: "bulk-close", fileNames: ["first.md"] });
+  flush();
   confirmations.onConfirmSave();
   confirmations.onConfirmCancel();
   confirmations.requestCloseTab(second);
+  flush();
   resolveBulkSave(true);
   await Promise.resolve();
   await Promise.resolve();
