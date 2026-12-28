@@ -28,6 +28,8 @@ func run(args []string) error {
 	license := fs.String("license", "", "reviewed license for a selected release without a declaration")
 	expectedCommit := fs.String("expected-commit", "", "expected 40-char PY07 producer git commit")
 	root := fs.String("root", "", "engine stage root directory")
+	imageDir := fs.String("image-dir", "", "explicit staged image directory for verify-bundle")
+	engineDir := fs.String("engine-dir", "", "explicit staged native engine directory for verify-bundle")
 	cacheDir := fs.String("cache-dir", "", "local cache directory for fetched native engine artifacts")
 	imageSource := fs.String("image-source", "", "optional path/URL to checked-hash .pyc image tarball or directory")
 	artifactDir := fs.String("artifact-dir", "", "optional local directory containing retained producer artifacts")
@@ -157,7 +159,7 @@ func run(args []string) error {
 		}, resolvedGOOS, resolvedGOARCH)
 
 	case "verify-bundle":
-		return verifyBundle(ctx, *manifestPath, *root, resolvedGOOS, resolvedGOARCH, *buildIdentity)
+		return verifyBundle(ctx, *manifestPath, *root, *imageDir, *engineDir, resolvedGOOS, resolvedGOARCH, *buildIdentity)
 
 	case "identity":
 		m, err := loadManifest(*manifestPath)
@@ -219,10 +221,26 @@ func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resol
 	return nil
 }
 
-func verifyBundle(ctx context.Context, manifest, root, resolvedGOOS, resolvedGOARCH, buildIdentity string) error {
+func verifyBundle(ctx context.Context, manifest, root, imageDir, engineDir, resolvedGOOS, resolvedGOARCH, buildIdentity string) error {
 	m, err := loadManifestWithIdentity(manifest, buildIdentity)
 	if err != nil {
 		return err
+	}
+	explicitImg, explicitEng := strings.TrimSpace(imageDir), strings.TrimSpace(engineDir)
+	if explicitImg != "" || explicitEng != "" {
+		if explicitImg == "" || explicitEng == "" {
+			return fmt.Errorf("-image-dir and -engine-dir must both be set together for verify-bundle mode")
+		}
+		if err := pythonruntime.VerifyStagedImageDir(m, explicitImg); err != nil {
+			return err
+		}
+		libPath, err := pythonruntime.VerifyEngineDir(ctx, m, explicitEng, resolvedGOOS, resolvedGOARCH, nil)
+		if err != nil {
+			return err
+		}
+		fmt.Println(explicitImg)
+		fmt.Println(libPath)
+		return nil
 	}
 	if strings.TrimSpace(root) == "" {
 		return fmt.Errorf("-root is required for verify-bundle mode")

@@ -2578,8 +2578,22 @@
     },
     "portable_python": {
       "targets": {
-        "test:full": []
-      }
+        "test:integration:changes": []
+      },
+      "packages": [
+        "./cmd/portable-python-artifact",
+        "./internal/app",
+        "./internal/app/execution",
+        "./internal/portablepython",
+        "./internal/pythonruntime",
+        "./internal/toolhost",
+        "./test/contract/portablepython",
+        "./test/wiring/commands"
+      ],
+      "package_modes": [
+        "full",
+        "integration"
+      ]
     },
     "portable_python_coverage": {
       "targets": {
