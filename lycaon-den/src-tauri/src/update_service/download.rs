@@ -830,7 +830,9 @@ mod tests {
                 .fetch_add(1, Ordering::AcqRel);
             service.wake_scheduler();
 
-            let cancelled = task.await.unwrap().unwrap_err();
+            let Err(cancelled) = task.await.unwrap() else {
+                panic!("expected cancelled preparation");
+            };
             assert_eq!(cancelled.code, Failure::Cancelled);
 
             // Both the in-process permit and installation lease must remain held while extraction runs.

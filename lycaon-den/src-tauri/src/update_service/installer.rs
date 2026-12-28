@@ -20,7 +20,7 @@ mod coordination;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) use coordination::acquire_preparation_in;
 #[cfg(target_os = "macos")]
 pub use coordination::{
