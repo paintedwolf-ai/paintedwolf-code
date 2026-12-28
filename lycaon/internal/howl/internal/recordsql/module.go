@@ -53,6 +53,7 @@ type Module struct {
 	origins                map[string]Origin
 	boundTables            map[string]map[string]bool
 	statement              context.Context
+	statementScope         *recordrelations.StatementScope
 	statementNum           int
 	reads                  map[string][]recordrelations.ReadRow
 	budget                 graph.Budget
@@ -241,10 +242,13 @@ func (m *Module) Begin(ctx context.Context) {
 // BeginStatement starts statement ordinal n: each reader runs at most once per
 // distinct argument set within it.
 func (m *Module) BeginStatement(ctx context.Context, statement int) {
-	if prev := recordrelations.StatementScopeFrom(m.statement); prev != nil {
-		prev.Close()
+	if m.statementScope != nil {
+		m.statementScope.Close()
+		m.statementScope = nil
 	}
-	m.statement = recordrelations.WithStatementScope(ctx)
+	stmtCtx := recordrelations.WithStatementScope(ctx)
+	m.statement = stmtCtx
+	m.statementScope = recordrelations.StatementScopeFrom(stmtCtx)
 	m.statementNum = statement
 	m.releaseHeld()
 	m.reads = map[string][]recordrelations.ReadRow{}
@@ -334,8 +338,9 @@ func (m *Module) Failure() error { return m.failure }
 
 // End releases the statement's rows.
 func (m *Module) End() {
-	if scope := recordrelations.StatementScopeFrom(m.statement); scope != nil {
-		scope.Close()
+	if m.statementScope != nil {
+		m.statementScope.Close()
+		m.statementScope = nil
 	}
 	m.releaseHeld()
 	m.statement, m.reads, m.readCols, m.stated = nil, nil, nil, nil

@@ -39,7 +39,7 @@ type countingPassStore struct {
 }
 
 func (c *countingPassStore) OpenReadSession(ctx context.Context) (scanrecords.PassReadSession, error) {
-	view, err := c.FullPassStore.OpenReadView(ctx)
+	view, err := c.OpenReadView(ctx)
 	if err != nil {
 		return nil, err
 	}
