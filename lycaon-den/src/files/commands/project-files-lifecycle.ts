@@ -64,12 +64,16 @@ export async function renameSourcePath(
 ): Promise<ProjectSourceLifecycleResponse> {
   const operationId = args.operationId ?? crypto.randomUUID();
   const req = { operation_id: operationId, root_id: args.rootId, from: args.from, to: args.to };
+  let resolvedWorktreeId: string | undefined;
   const res = args.retry
     ? await client.retrySourceOperation(projectId, operationId) as ProjectSourceLifecycleResponse
-    : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) => wt
-      ? client.renameProjectSource(projectId, req, sessionId, wt)
-      : client.renameProjectSource(projectId, req, sessionId));
-  retargetOpenFilesUnderPath(projectId, args.rootId, args.from, res.path);
+    : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) => {
+      resolvedWorktreeId = wt;
+      return wt
+        ? client.renameProjectSource(projectId, req, sessionId, wt)
+        : client.renameProjectSource(projectId, req, sessionId);
+    });
+  retargetOpenFilesUnderPath(projectId, args.rootId, args.from, res.path, args.rootId, resolvedWorktreeId);
   hooks.confirmChange({
     root_id: res.root_id,
     path: res.path,

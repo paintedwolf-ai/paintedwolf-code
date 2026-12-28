@@ -15,12 +15,15 @@ export function retargetOpenFilesUnderPath(
   fromPath: string,
   toPath: string,
   toRootId = rootId,
+  worktreeId?: string,
 ): void {
+  const scopedWorktree = worktreeId?.trim() || undefined;
   const state = projectFilesState(projectId);
   for (const key of state.order) {
     const buffer = state.byKey[key];
     if (
       buffer?.rootId === rootId &&
+      (!scopedWorktree || buffer.worktreeId === scopedWorktree) &&
       !buffer.source &&
       !isWorkerFileBuffer(buffer) &&
       retargetPathUnderPath(buffer.path, fromPath, toPath) != null
@@ -30,6 +33,6 @@ export function retargetOpenFilesUnderPath(
   }
   rekeyFilesEditorHostsUnderPath(projectId, rootId, fromPath, toPath, toRootId);
   rekeySessionFidelityUnderPath(rootId, fromPath, toPath, toRootId);
-  retargetFilesBufferStoreUnderPath(projectId, rootId, fromPath, toPath, toRootId);
+  retargetFilesBufferStoreUnderPath(projectId, rootId, fromPath, toPath, toRootId, scopedWorktree);
   retargetProjectJumpHistory(projectId, rootId, fromPath, toPath, toRootId);
 }

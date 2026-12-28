@@ -17,6 +17,7 @@ type Listener = (
 ) => void;
 
 const briefings = new Map<string, LiveFileBriefing>();
+const briefingWorktrees = new Map<string, string>();
 const targetByRequest = new Map<string, string>();
 const MAX_LIVE_BRIEFINGS = 128;
 const MAX_LIVE_BRIEFING_REQUESTS = 256;
@@ -71,6 +72,7 @@ function storeBriefing(entryKey: string, briefing: LiveFileBriefing): void {
       entries.find(([, candidate]) => candidate.status !== "pending") ?? entries[0];
     if (!evicted) break;
     briefings.delete(evicted[0]);
+    briefingWorktrees.delete(evicted[0]);
     for (const [request, mapped] of targetByRequest) {
       if (mapped === evicted[0]) targetByRequest.delete(request);
     }
@@ -115,10 +117,14 @@ export function receiveFileBriefingSnapshot(
   projectId: string,
   response: FileBriefingResponse,
   requestIdentity: string,
+  worktreeId?: string,
 ): LiveFileBriefing {
   const id = projectId.trim();
   const entryKey = key(id, response.root_id, response.path, response.target_key);
   mapRequest(requestKey(id, requestIdentity), entryKey);
+  const scopedWorktree = worktreeId?.trim() || undefined;
+  if (scopedWorktree) briefingWorktrees.set(entryKey, scopedWorktree);
+  else briefingWorktrees.delete(entryKey);
   const prior = briefings.get(entryKey);
   if (
     prior &&
@@ -186,20 +192,33 @@ export function applyFileBriefingEvent(event: FileBriefingEvent): void {
 export function markFileBriefingSourceChanged(
   projectId: string,
   event: SourceChange,
+  worktreeId?: string,
 ): void {
   const id = projectId.trim();
   if (!id || !event.root_id) return;
-  markBriefingPathChanged(id, event.root_id, event.path, event.after_sha256);
+  const scopedWorktree = worktreeId?.trim() || undefined;
+  markBriefingPathChanged(id, event.root_id, event.path, event.after_sha256, scopedWorktree);
   if (event.from_path && event.op === SOURCE_CHANGE_OP.RENAME) {
-    markBriefingPathChanged(id, event.from_root_id ?? event.root_id, event.from_path);
+    markBriefingPathChanged(id, event.from_root_id ?? event.root_id, event.from_path, undefined, scopedWorktree);
   }
 }
 
-function markBriefingPathChanged(projectId: string, rootId: string, path: string, afterSHA256?: string): void {
+function markBriefingPathChanged(
+  projectId: string,
+  rootId: string,
+  path: string,
+  afterSHA256?: string,
+  worktreeId?: string,
+): void {
   const prefix = `${fileKey(projectId, rootId, path)}\0`;
   const staleUpdates: Array<[string, LiveFileBriefing]> = [];
   for (const [entryKey, prior] of briefings) {
     if (!entryKey.startsWith(prefix) || prior.presentation !== "current") continue;
+    if (worktreeId) {
+      const entryWorktree = briefingWorktrees.get(entryKey);
+      if (entryWorktree && entryWorktree !== worktreeId) continue;
+      if (!entryWorktree && prior.target_key.includes(":") && !prior.target_key.startsWith(`${worktreeId}:`)) continue;
+    }
     if (afterSHA256 && afterSHA256 === prior.source_sha256) continue;
     staleUpdates.push([entryKey, { ...prior, stale: true }]);
   }
@@ -225,6 +244,7 @@ export function requestFileBriefingResync(): void {
 
 export function clearFileBriefingLive(): void {
   briefings.clear();
+  briefingWorktrees.clear();
   targetByRequest.clear();
 }
 
