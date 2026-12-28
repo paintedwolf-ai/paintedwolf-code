@@ -3,8 +3,10 @@ type BackendReachabilityObserver = {
   unreachable: () => void;
 };
 
+const UNSCOPED = Symbol("unscoped-reachability");
+
 let observer: BackendReachabilityObserver | null = null;
-let activeConnection: object | null = null;
+let activeConnection: object | null | typeof UNSCOPED = UNSCOPED;
 let revision = 0;
 
 export function setBackendReachabilityObserver(
@@ -12,6 +14,7 @@ export function setBackendReachabilityObserver(
 ): void {
   revision++;
   observer = next;
+  activeConnection = UNSCOPED;
 }
 
 export function setActiveReachabilityConnection(
@@ -22,7 +25,11 @@ export function setActiveReachabilityConnection(
 }
 
 function isCurrentReachabilityConnection(connection?: object): boolean {
-  return connection === undefined || connection === activeConnection;
+  return (
+    connection === undefined ||
+    activeConnection === UNSCOPED ||
+    connection === activeConnection
+  );
 }
 
 export function noteBackendReachable(connection?: object): void {

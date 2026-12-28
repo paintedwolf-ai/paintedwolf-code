@@ -19,7 +19,10 @@ import { clearBackendConnection, discoverBackend, fetchHealth, getBackendConnect
 import { createEngineFollower } from "./connection-engine-follower.ts";
 import { noteHealthResponse, noteStoreRevision, resetStoreRevisionTracking } from "./health.ts";
 import { incompatibleHost } from "./host-identity.ts";
-import { setBackendReachabilityObserver } from "./request-connectivity.ts";
+import {
+  setActiveReachabilityConnection,
+  setBackendReachabilityObserver,
+} from "./request-connectivity.ts";
 import { ConnectionHost } from "./connection-host.ts";
 import { createConnectionReconcile } from "./connection-reconcile.ts";
 import { ConnectionInvalidation } from "./connection-invalidation.ts";
@@ -102,6 +105,7 @@ export function bindAppConnection(next: ConnectionServices): { signal: AbortSign
       binding.app.actions.setSidecarStatus("disconnected");
     },
   });
+  setActiveReachabilityConnection(null);
   return { signal: lifetime.signal, dispose: () => {
     if (services !== binding) return;
     engineFollower?.dispose();
