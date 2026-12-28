@@ -136,7 +136,7 @@ webE2e("@scratch work is one editable location without program temp", async ({ p
   await expect(content).toContainText("draft");
   await content.click();
   await expect(content).toBeFocused();
-  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Backspace");
   await expect(content).not.toContainText("draft");
   await page.keyboard.insertText("edited draft");

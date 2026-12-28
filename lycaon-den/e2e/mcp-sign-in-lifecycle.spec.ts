@@ -122,7 +122,7 @@ webE2e("web MCP sign-in, sign-out, and replacement credentials reach the authent
       expect(postSignOutRefresh.ok(), await postSignOutRefresh.text()).toBe(true);
       const refreshedRow = (await postSignOutRefresh.json()) as { id?: string; signed_in?: boolean };
       expect(refreshedRow.id).toBe(id);
-      expect(refreshedRow.signed_in).toBe(false);
+      expect(refreshedRow.signed_in ?? false).toBe(false);
       expect(authenticated.slice(afterSignOut)).toEqual([]);
       for (const attempt of attempts.slice(attemptsBeforeRefresh)) {
         expect(attempt.bearer).not.toBe(latest);

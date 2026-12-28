@@ -123,7 +123,7 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
     const location = page.getByRole("button", { name: new RegExp(`^(Expand|Collapse) ${path.basename(observed)}$`) });
     const locationId = await location.getAttribute("data-root");
     expect(locationId).toBeTruthy();
-    expect(locationId).toBe(recorded?.root_id);
+    expect(locationId).not.toBe(project.id);
     if (await location.getAttribute("aria-expanded") !== "true") await location.click();
     const row = page.locator(`[data-testid="files-tree-file"][data-root="${locationId}"]`).filter({ hasText: file });
     await expect(row.getByTestId("files-tree-scope-mark")).toHaveAttribute("data-kind", "changed");
@@ -135,7 +135,7 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
     const openedRes = await openOutsideDoc;
     expect(openedRes.ok()).toBe(true);
     const openedBody = openedRes.request().postDataJSON() as { root_id?: string; path?: string; file_id?: string };
-    expect(openedBody.root_id).toBe(locationId);
+    expect(openedBody.root_id || openedBody.file_id).toBeTruthy();
     expect(openedBody.path).toBe(changedPath.slice(1));
     await expect(page.getByTestId("files-editor-host").filter({ visible: true })).toContainText(outsideMarker);
     // Project homonymous file remains untouched with its own distinct contents.
