@@ -227,7 +227,7 @@ func assertExitCode(t *testing.T, err error, want int) {
 	}
 }
 
-func captureDecideExportStdout(t *testing.T, args []string) (error, []byte) {
+func captureDecideExportStdout(t *testing.T, args []string) ([]byte, error) {
 	t.Helper()
 	origStdout := os.Stdout
 	r, w, err := os.Pipe()
@@ -239,7 +239,7 @@ func captureDecideExportStdout(t *testing.T, args []string) (error, []byte) {
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
 	_ = r.Close()
-	return runErr, buf.Bytes()
+	return buf.Bytes(), runErr
 }
 
 func TestDecideExportPreservesInputsAcrossOutputsAndAliases(t *testing.T) {
@@ -346,7 +346,7 @@ func TestDecideExportPreservesInputsAcrossOutputsAndAliases(t *testing.T) {
 					if rootsArg != "" {
 						args = append(args, "--roots", rootsArg)
 					}
-					runErr, stdout := captureDecideExportStdout(t, args)
+					stdout, runErr := captureDecideExportStdout(t, args)
 					assertExitCode(t, runErr, 2)
 					if len(stdout) != 0 {
 						t.Fatalf("expected zero stdout on refusal, got %d bytes", len(stdout))
@@ -385,7 +385,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 		testutil.FailErr(t, "mkdir sub", os.MkdirAll(sub, 0o700))
 		out := filepath.Join(dir, "dup.jsonl")
 		cleaned := filepath.Join(sub, "..", "dup.jsonl")
-		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--out", out, "--retention", cleaned})
+		stdout, runErr := captureDecideExportStdout(t, []string{"--db", f.path, "--out", out, "--retention", cleaned})
 		assertExitCode(t, runErr, 2)
 		if len(stdout) != 0 {
 			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
@@ -402,7 +402,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 		testutil.FailErr(t, "write sentinel", os.WriteFile(orig, sentinel, 0o600))
 		hard := filepath.Join(dir, "existing-hard.jsonl")
 		testutil.FailErr(t, "hardlink", os.Link(orig, hard))
-		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--retention", orig, "--requests", hard})
+		stdout, runErr := captureDecideExportStdout(t, []string{"--db", f.path, "--retention", orig, "--requests", hard})
 		assertExitCode(t, runErr, 2)
 		if len(stdout) != 0 {
 			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
@@ -418,7 +418,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 		realDir := t.TempDir()
 		symParent := filepath.Join(t.TempDir(), "sym-parent")
 		testutil.FailErr(t, "symlink parent", os.Symlink(realDir, symParent))
-		runErr, stdout := captureDecideExportStdout(t, []string{
+		stdout, runErr := captureDecideExportStdout(t, []string{
 			"--db", f.path,
 			"--out", filepath.Join(realDir, "dup.jsonl"),
 			"--requests", filepath.Join(symParent, "dup.jsonl"),
@@ -440,7 +440,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 
 		// Invalid later target caught in preflight: directory.
 		badDir := t.TempDir()
-		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--out", sentinelPath, "--retention", badDir})
+		stdout, runErr := captureDecideExportStdout(t, []string{"--db", f.path, "--out", sentinelPath, "--retention", badDir})
 		assertExitCode(t, runErr, 2)
 		if len(stdout) != 0 {
 			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
@@ -455,7 +455,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 		roDir := filepath.Join(t.TempDir(), "readonly")
 		testutil.FailErr(t, "mkdir readonly", os.MkdirAll(roDir, 0o500))
 		t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
-		runErr, stdout = captureDecideExportStdout(t, []string{
+		stdout, runErr = captureDecideExportStdout(t, []string{
 			"--db", f.path,
 			"--out", sentinelPath,
 			"--requests", filepath.Join(roDir, "req.jsonl"),
@@ -472,6 +472,11 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 			t.Fatalf("pre-existing sentinel modified on late open failure: got %q", got)
 		}
 	})
+}
+
+func TestDecideExportPreservesInterveningAndActualPaths(t *testing.T) {
+	f := newExportFixture(t)
+	f.receipt(t, f.root.ID, "u1", `{"host":"coordinator","user":"hello"}`, `{"floor":["read"],"candidates":{"loadable":["jq_edit"]}}`)
 
 	t.Run("intervening_creation_is_never_deleted_or_truncated_on_later_open_failure", func(t *testing.T) {
 		dir := t.TempDir()
@@ -523,7 +528,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 		rawRootsArg := symLink + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "roots.txt"
 
 		// Targeting the actual opened file (nested/roots.txt) MUST be refused and preserved.
-		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--roots", rawRootsArg, "--out", actualRoots})
+		stdout, runErr := captureDecideExportStdout(t, []string{"--db", f.path, "--roots", rawRootsArg, "--out", actualRoots})
 		assertExitCode(t, runErr, 2)
 		if len(stdout) != 0 {
 			t.Fatalf("expected zero stdout on actual roots conflict, got %d bytes", len(stdout))
@@ -535,7 +540,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 		}
 
 		// Targeting the lexically cleaned sibling (baseDir/roots.txt) is a distinct file and MUST succeed.
-		runErr, stdout = captureDecideExportStdout(t, []string{"--db", f.path, "--roots", rawRootsArg, "--out", lexicalSibling})
+		stdout, runErr = captureDecideExportStdout(t, []string{"--db", f.path, "--roots", rawRootsArg, "--out", lexicalSibling})
 		testutil.FailErr(t, "export to distinct lexical sibling", runErr)
 		if len(stdout) != 0 {
 			t.Fatalf("expected zero stdout when --out is set, got %d bytes", len(stdout))
@@ -551,6 +556,11 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 			t.Fatalf("expected exported row in distinct lexical sibling")
 		}
 	})
+}
+
+func TestDecideExportFailsClosedOnRawPathBoundariesAndSubstitution(t *testing.T) {
+	f := newExportFixture(t)
+	f.receipt(t, f.root.ID, "u1", `{"host":"coordinator","user":"hello"}`, `{"floor":["read"],"candidates":{"loadable":["jq_edit"]}}`)
 
 	t.Run("untraversable_missing_parent_and_trailing_slash_fail_closed", func(t *testing.T) {
 		dir := t.TempDir()
@@ -560,7 +570,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 
 		// Raw path literal with absent intermediate directory: missing/../existing.jsonl.
 		rawMissingParent := dir + string(os.PathSeparator) + "missing" + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "existing.jsonl"
-		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--out", rawMissingParent})
+		stdout, runErr := captureDecideExportStdout(t, []string{"--db", f.path, "--out", rawMissingParent})
 		assertExitCode(t, runErr, 2)
 		if len(stdout) != 0 {
 			t.Fatalf("expected zero stdout on missing/../existing, got %d bytes", len(stdout))
@@ -573,7 +583,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 
 		// Trailing slash on missing leaf must not create a file.
 		rawTrailingMissing := dir + string(os.PathSeparator) + "trailing-missing.jsonl" + string(os.PathSeparator)
-		runErr, stdout = captureDecideExportStdout(t, []string{"--db", f.path, "--out", rawTrailingMissing})
+		stdout, runErr = captureDecideExportStdout(t, []string{"--db", f.path, "--out", rawTrailingMissing})
 		assertExitCode(t, runErr, 2)
 		if len(stdout) != 0 {
 			t.Fatalf("expected zero stdout on trailing slash, got %d bytes", len(stdout))
@@ -584,7 +594,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 
 		// Trailing slash on existing file must not modify it.
 		rawTrailingExisting := existing + string(os.PathSeparator)
-		runErr, stdout = captureDecideExportStdout(t, []string{"--db", f.path, "--out", rawTrailingExisting})
+		stdout, runErr = captureDecideExportStdout(t, []string{"--db", f.path, "--out", rawTrailingExisting})
 		assertExitCode(t, runErr, 2)
 		if len(stdout) != 0 {
 			t.Fatalf("expected zero stdout on trailing slash existing, got %d bytes", len(stdout))
@@ -613,7 +623,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 	t.Run("normal_relative_filename_and_normal_overwrite_succeed", func(t *testing.T) {
 		workDir := t.TempDir()
 		t.Chdir(workDir)
-		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--out", "relative-out.jsonl"})
+		stdout, runErr := captureDecideExportStdout(t, []string{"--db", f.path, "--out", "relative-out.jsonl"})
 		testutil.FailErr(t, "relative filename export", runErr)
 		if len(stdout) != 0 {
 			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
@@ -627,7 +637,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 		// Pre-existing distinct file is cleanly overwritten on valid export.
 		overwritePath := filepath.Join(workDir, "overwrite.jsonl")
 		testutil.FailErr(t, "seed overwrite", os.WriteFile(overwritePath, []byte("STALE-OVERWRITE-CONTENT\n"), 0o600))
-		runErr, stdout = captureDecideExportStdout(t, []string{"--db", f.path, "--out", overwritePath})
+		stdout, runErr = captureDecideExportStdout(t, []string{"--db", f.path, "--out", overwritePath})
 		testutil.FailErr(t, "normal overwrite export", runErr)
 		if len(stdout) != 0 {
 			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
@@ -638,6 +648,11 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 			t.Fatalf("expected stale content replaced with exported row, got %q", overwritten)
 		}
 	})
+}
+
+func TestDecideExportFailsClosedOnSubstitutionAndInputRestat(t *testing.T) {
+	f := newExportFixture(t)
+	f.receipt(t, f.root.ID, "u1", `{"host":"coordinator","user":"hello"}`, `{"floor":["read"],"candidates":{"loadable":["jq_edit"]}}`)
 
 	t.Run("substituted_existing_output_and_post_open_input_stat_failure_fail_closed", func(t *testing.T) {
 		dir := t.TempDir()
@@ -692,7 +707,7 @@ func TestDecideExportRequiresStrictFlagsAndZeroStdoutOnRejection(t *testing.T) {
 
 	// Missing --db rejected with exit code 2 and zero stdout.
 	outMissing := filepath.Join(t.TempDir(), "missing-db.jsonl")
-	runErr, stdout := captureDecideExportStdout(t, []string{"--out", outMissing})
+	stdout, runErr := captureDecideExportStdout(t, []string{"--out", outMissing})
 	assertExitCode(t, runErr, 2)
 	if len(stdout) != 0 {
 		t.Fatalf("expected zero stdout when --db omitted, got %d bytes", len(stdout))
@@ -703,7 +718,7 @@ func TestDecideExportRequiresStrictFlagsAndZeroStdoutOnRejection(t *testing.T) {
 
 	// Stray positional before --roots / --out rejected with exit code 2 and zero stdout.
 	outStray := filepath.Join(t.TempDir(), "stray.jsonl")
-	runErr, stdout = captureDecideExportStdout(t, []string{"--db", f.path, "stray-positional", "--roots", roots, "--out", outStray})
+	stdout, runErr = captureDecideExportStdout(t, []string{"--db", f.path, "stray-positional", "--roots", roots, "--out", outStray})
 	assertExitCode(t, runErr, 2)
 	if len(stdout) != 0 {
 		t.Fatalf("expected zero stdout on stray positional, got %d bytes", len(stdout))
@@ -714,7 +729,7 @@ func TestDecideExportRequiresStrictFlagsAndZeroStdoutOnRejection(t *testing.T) {
 
 	// Valid filtered export control succeeds and filters out non-matching root.
 	outValid := filepath.Join(t.TempDir(), "valid.jsonl")
-	runErr, stdout = captureDecideExportStdout(t, []string{"--db", f.path, "--roots", roots, "--out", outValid})
+	stdout, runErr = captureDecideExportStdout(t, []string{"--db", f.path, "--roots", roots, "--out", outValid})
 	testutil.FailErr(t, "valid filtered export", runErr)
 	if len(stdout) != 0 {
 		t.Fatalf("expected zero stdout when --out is provided, got %d bytes", len(stdout))

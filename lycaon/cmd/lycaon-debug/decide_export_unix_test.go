@@ -24,7 +24,7 @@ func TestDecideExportRejectsFIFODestinationWithoutTruncatingEarlierOutput(t *tes
 	fifoPath := filepath.Join(dir, "named.fifo")
 	testutil.FailErr(t, "mkfifo", syscall.Mkfifo(fifoPath, 0o600))
 
-	runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--out", sentinelPath, "--retention", fifoPath})
+	stdout, runErr := captureDecideExportStdout(t, []string{"--db", f.path, "--out", sentinelPath, "--retention", fifoPath})
 	assertExitCode(t, runErr, 2)
 	if len(stdout) != 0 {
 		t.Fatalf("expected zero stdout on FIFO refusal, got %d bytes", len(stdout))

@@ -361,7 +361,9 @@ func openAndVerifyExportOutputs(
 			extraInputs = append(extraInputs, exportPathIdentity{label: inp.label, raw: inp.raw, canonical: inp.canonical, info: info})
 		}
 	}
-	allInputs := append(inputs, extraInputs...)
+	allInputs := make([]exportPathIdentity, 0, len(inputs)+len(extraInputs))
+	allInputs = append(allInputs, inputs...)
+	allInputs = append(allInputs, extraInputs...)
 	for i, o := range opened {
 		for _, inp := range allInputs {
 			if inp.info != nil && os.SameFile(o.id.info, inp.info) {
