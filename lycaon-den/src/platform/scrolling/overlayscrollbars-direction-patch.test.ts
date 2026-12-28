@@ -85,14 +85,17 @@ describe("OverlayScrollbars direction and deferred measure patch", () => {
     }
   });
 
-  it("observes native scroll on the viewport without eagerly moving the handle, while explicit update moves and reverses it", () => {
+  it("observes native scroll on the viewport without eagerly moving the handle, while explicit update moves and reverses it", async () => {
     const raf = installBoundedRaf();
+    // overlayscrollbars captures window.requestAnimationFrame at module evaluation time.
+    vi.resetModules();
+    const { OverlayScrollbars: IsolatedOverlayScrollbars } = await import("overlayscrollbars");
     const host = document.body.appendChild(document.createElement("div"));
     const content = host.appendChild(document.createElement("div"));
     content.textContent = "scrollable";
     const onScroll = vi.fn();
 
-    const scrollbars = OverlayScrollbars(
+    const scrollbars = IsolatedOverlayScrollbars(
       host,
       {
         overflow: { x: "hidden", y: "scroll" },
