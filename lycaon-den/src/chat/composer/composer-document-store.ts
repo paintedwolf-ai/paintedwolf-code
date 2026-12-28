@@ -16,6 +16,7 @@ import {
   flushComposerDraftsToDisk,
   replaceComposerDraftFromShared,
   setComposerDraft,
+  subscribeComposerDraftEvictions,
 } from "./composer-drafts.ts";
 import {
   applySharedComposerMutation,
@@ -40,9 +41,14 @@ type StageResult = { ok: true } | { ok: false; reason: string };
 const DRAFT_PUBLISH_DEBOUNCE_MS = 120;
 const draftPublishTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingDrafts = new Map<string, string>();
+const pendingPrefillOwners = new Map<string, symbol>();
 const editorClaims = new Map<string, Promise<SharedComposerDocument>>();
 const attachmentWrites = new Map<string, Promise<StageResult>>();
 let stopMirror: (() => void) | undefined;
+
+function invalidatePrefillOwner(sessionId: string): void {
+  pendingPrefillOwners.delete(sessionId.trim());
+}
 
 function key(destination: ChatDestination): string {
   return `${destination.projectId}\0${destination.sessionId}`;
@@ -68,7 +74,26 @@ function mirror(
     pendingDrafts.delete(documentKey);
   }
   replaceComposerDraftFromShared(document.sessionId, document.draft);
+  invalidatePrefillOwner(document.sessionId);
 }
+
+function cancelPendingDraftsForSessions(sessionIds: readonly string[]): void {
+  if (sessionIds.length === 0) return;
+  const evicted = new Set(sessionIds);
+  for (const sessionId of evicted) {
+    pendingPrefillOwners.delete(sessionId);
+  }
+  for (const documentKey of [...pendingDrafts.keys()]) {
+    const separator = documentKey.indexOf("\0");
+    const sessionId = documentKey.slice(separator + 1);
+    if (!evicted.has(sessionId)) continue;
+    clearTimeout(draftPublishTimers.get(documentKey));
+    draftPublishTimers.delete(documentKey);
+    pendingDrafts.delete(documentKey);
+  }
+}
+
+subscribeComposerDraftEvictions(cancelPendingDraftsForSessions);
 
 export function startComposerDocumentMirror(): () => void {
   stopMirror?.();
@@ -78,7 +103,12 @@ export function startComposerDocumentMirror(): () => void {
     if (stopped) return;
     stopped = true;
     unsubscribe();
-    if (stopMirror === stop) stopMirror = undefined;
+    if (stopMirror === stop) {
+      stopMirror = undefined;
+      for (const timer of draftPublishTimers.values()) clearTimeout(timer);
+      draftPublishTimers.clear();
+      pendingDrafts.clear();
+    }
   };
   stopMirror = stop;
   return stop;
@@ -188,12 +218,17 @@ async function applyComposerMutation(
   const result = addPendingAttachments(sessionId, attachments);
   if (!result.ok) return result;
   if (result.additions.length === 0 && !draftPrefill) return { ok: true };
+  let prefillOwner: symbol | undefined;
+  const normalizedSessionId = sessionId.trim();
   if (!previousDraft.trim() && draftPrefill) {
     setComposerDraft(sessionId, draftPrefill);
+    prefillOwner = Symbol("prefill");
+    pendingPrefillOwners.set(normalizedSessionId, prefillOwner);
   }
 
+  let document: SharedComposerDocument;
   try {
-    const document = await applySharedComposerMutation(
+    document = await applySharedComposerMutation(
       {
         ...destination,
         draft: previousDraft,
@@ -202,17 +237,32 @@ async function applyComposerMutation(
       result.additions,
       draftPrefill,
     );
-    // Preserve local text until its debounced publish.
-    mirror(document, true);
-    await flushAppState();
-    return { ok: true };
   } catch {
-    replacePendingAttachmentsForSession(sessionId, previousAttachments);
-    if (composerDraftForSession(sessionId) !== previousDraft) {
+    for (const addition of result.additions) {
+      removePendingAttachment(sessionId, addition.id);
+    }
+    if (
+      prefillOwner !== undefined &&
+      pendingPrefillOwners.get(normalizedSessionId) === prefillOwner &&
+      composerDraftForSession(sessionId) === draftPrefill
+    ) {
+      pendingPrefillOwners.delete(normalizedSessionId);
       setComposerDraft(sessionId, previousDraft);
     }
     return { ok: false, reason: "Could not stage content in that chat." };
+  } finally {
+    if (prefillOwner !== undefined && pendingPrefillOwners.get(normalizedSessionId) === prefillOwner) {
+      pendingPrefillOwners.delete(normalizedSessionId);
+    }
   }
+  // Preserve local text until its debounced publish; persistence failure after commit does not roll back.
+  mirror(document, true);
+  try {
+    await flushAppState();
+  } catch {
+    // Committed shared state stays mirrored locally for subsequent persistence.
+  }
+  return { ok: true };
 }
 
 export async function protectComposerSelection(
@@ -247,6 +297,7 @@ export function updateComposerDocumentDraft(
 ): boolean {
   if (!inlineTextWithinLimit(draft, composerAttachmentCapabilities())) return false;
   setComposerDraft(destination.sessionId, draft);
+  invalidatePrefillOwner(destination.sessionId);
   const documentKey = key(destination);
   pendingDrafts.set(documentKey, draft);
   clearTimeout(draftPublishTimers.get(documentKey));
@@ -321,6 +372,7 @@ export async function replaceComposerDocumentDraft(
   cancelPendingDraft(destination);
   pendingDrafts.set(key(destination), draft);
   setComposerDraft(destination.sessionId, draft);
+  invalidatePrefillOwner(destination.sessionId);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     await acquireComposerDocumentLease(destination);
     try {
@@ -372,6 +424,7 @@ export async function consumeComposerDocument(
   cancelPendingDraft(destination);
   clearPendingAttachments(destination.sessionId);
   clearComposerDraft(destination.sessionId);
+  invalidatePrefillOwner(destination.sessionId);
   await flushComposerDraftsToDisk();
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!sharedComposerDocument(destination)) {
@@ -394,6 +447,7 @@ export function resetComposerDocumentStoreForTests(): void {
   for (const timer of draftPublishTimers.values()) clearTimeout(timer);
   draftPublishTimers.clear();
   pendingDrafts.clear();
+  pendingPrefillOwners.clear();
   attachmentWrites.clear();
   editorClaims.clear();
   stopMirror?.();

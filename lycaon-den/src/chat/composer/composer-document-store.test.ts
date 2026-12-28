@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { COMPOSER_DRAFTS_SESSION_CAP } from "../../../shared/app-state-types.ts";
 import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,8 +17,10 @@ import {
   ensureComposerDocument,
   flushComposerDocumentsToDisk,
   protectComposerSelection,
+  removeComposerDocumentAttachment,
   resetComposerDocumentStoreForTests,
   stageComposerMutation,
+  startComposerDocumentMirror,
   updateComposerDocumentDraft,
 } from "./composer-document-store.ts";
 
@@ -265,5 +268,109 @@ describe("shared composer mutation boundary", () => {
     await vi.runAllTimersAsync();
 
     expect(composerDraftForSession("session-2")).toBe("");
+  });
+
+  it("reverts only failed mutation additions and preserves newer edits including same-value edits", async () => {
+    const destination = { projectId: "project-1", sessionId: "session-rollback" };
+    await ensureComposerDocument(destination);
+    await acquireComposerDocumentLease(destination);
+    const existing = {
+      id: "att-existing",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "root-1",
+      path: "src/a.ts",
+      name: "a.ts",
+    };
+    const added = {
+      id: "att-added",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "root-1",
+      path: "src/b.ts",
+      name: "b.ts",
+    };
+    expect(await stageComposerMutation(destination, [existing])).toEqual({ ok: true });
+
+    let rejectMutation!: (error: Error) => void;
+    sharedComposerBehavior.nextMutation = new Promise((_, reject) => { rejectMutation = reject; });
+    const pending = stageComposerMutation(destination, [added], "Prefilled prompt");
+    await Promise.resolve();
+
+    // User concurrently takes ownership of the draft with the exact same text value, and removes the prior attachment.
+    updateComposerDocumentDraft(destination, "Prefilled prompt");
+    await removeComposerDocumentAttachment(destination, existing.id);
+
+    rejectMutation(new Error("shared write failed"));
+    expect((await pending).ok).toBe(false);
+
+    // Only `added` is reverted; user's removal of `existing` and same-value newer draft edit are preserved.
+    expect(pendingAttachmentsForSession(destination.sessionId)).toEqual([]);
+    expect(composerDraftForSession(destination.sessionId)).toBe("Prefilled prompt");
+  });
+
+  it("does not roll back committed attachments when post-commit persistence fails", async () => {
+    const destination = { projectId: "project-1", sessionId: "session-post-commit" };
+    const added = {
+      id: "att-committed",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "root-1",
+      path: "src/c.ts",
+      name: "c.ts",
+    };
+    const setItemSpy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    try {
+      const result = await stageComposerMutation(destination, [added], "Keep committed");
+      expect(result).toEqual({ ok: true });
+      expect(pendingAttachmentsForSession(destination.sessionId)).toEqual([added]);
+      expect(sharedComposerDocument(destination)?.attachments).toEqual([added]);
+      expect(composerDraftForSession(destination.sessionId)).toBe("Keep committed");
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("cancels evicted pending writes beyond the draft cap and reads back retained shared state", async () => {
+    vi.useFakeTimers();
+    const first = { projectId: "project-1", sessionId: "sess-0" };
+    await ensureComposerDocument(first);
+    await acquireComposerDocumentLease(first);
+    updateComposerDocumentDraft(first, "retained published");
+    await vi.runAllTimersAsync();
+    expect(sharedComposerDocument(first)?.draft).toBe("retained published");
+
+    // Queue an unacknowledged edit on sess-0, then edit COMPOSER_DRAFTS_SESSION_CAP newer sessions before debounce fires.
+    updateComposerDocumentDraft(first, "pending evicted");
+    for (let i = 1; i <= COMPOSER_DRAFTS_SESSION_CAP; i += 1) {
+      const dest = { projectId: "project-1", sessionId: `sess-${i}` };
+      updateComposerDocumentDraft(dest, `draft-${i}`);
+    }
+
+    // sess-0 was evicted from the bounded local cache; advancing timers must NOT publish the evicted pending write.
+    expect(composerDraftForSession(first.sessionId)).toBe("");
+    await vi.runAllTimersAsync();
+    expect(sharedComposerDocument(first)?.draft).toBe("retained published");
+    expect(composerDraftForSession("sess-1")).toBe("draft-1");
+
+    // Returning to sess-0 reads back its retained published shared draft into the bounded cache.
+    await ensureComposerDocument(first);
+    expect(composerDraftForSession(first.sessionId)).toBe("retained published");
+    expect(composerDraftForSession("sess-1")).toBe("");
+  });
+
+  it("cancels pending debounced writes on mirror disposal", async () => {
+    vi.useFakeTimers();
+    const stop = startComposerDocumentMirror();
+    const destination = { projectId: "project-1", sessionId: "session-dispose" };
+    await ensureComposerDocument(destination);
+    await acquireComposerDocumentLease(destination);
+    updateComposerDocumentDraft(destination, "unsent before dispose");
+
+    stop();
+    await vi.runAllTimersAsync();
+    expect(sharedComposerDocument(destination)?.draft).toBe("");
   });
 });
