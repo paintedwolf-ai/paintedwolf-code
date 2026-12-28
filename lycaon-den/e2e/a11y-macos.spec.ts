@@ -138,7 +138,7 @@ webE2e.describe("macOS accessibility", () => {
     await expect(searchSurface).toHaveAttribute("inert", "");
     await expect(config).toHaveClass(/project-cluster__icon-btn--active/);
 
-    await page.keyboard.press("ControlOrMeta+k");
+    await page.keyboard.press(`${mod}+k`);
     await expect(page.getByTestId("crossbar")).toBeVisible({ timeout: 15_000 });
     await page.getByTestId("crossbar-input").fill("kind:code");
     await page.getByTestId("crossbar-escalate").click();
