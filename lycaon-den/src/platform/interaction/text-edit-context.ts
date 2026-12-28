@@ -34,7 +34,7 @@ const SELECTION_INPUT_TYPES = new Set([
   "password",
 ]);
 
-export function supportsTextSelection(
+function supportsTextSelection(
   el: HTMLInputElement | HTMLTextAreaElement,
 ): boolean {
   if (el instanceof HTMLTextAreaElement) return true;

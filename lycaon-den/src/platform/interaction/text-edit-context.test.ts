@@ -23,7 +23,6 @@ import {
   selectedTextFromSnapshot,
   selectionCopyTextAtTarget,
   snapshotEditable,
-  supportsTextSelection,
 } from "./text-edit-context.ts";
 
 describe("text-edit-context", () => {
@@ -232,10 +231,8 @@ describe("text-edit-context", () => {
     password.value = "42";
     document.body.append(num, text, password);
 
-    expect(supportsTextSelection(num)).toBe(false);
-    expect(supportsTextSelection(text)).toBe(true);
-    expect(supportsTextSelection(password)).toBe(true);
     expect(findTextEditable(num)).toBe(num);
+    expect(findTextEditable(text)).toBe(text);
     expect(findTextEditable(password)).toBe(password);
 
     selectAllEditable(snapshotEditable(num));
