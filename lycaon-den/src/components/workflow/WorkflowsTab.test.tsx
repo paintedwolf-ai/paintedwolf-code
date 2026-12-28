@@ -105,6 +105,54 @@ describe("WorkflowsTab", () => {
     expect(onArmWorkflow).toHaveBeenCalledWith(expect.objectContaining({ id: recon.id }));
   });
 
+  it("arms the exact version when adjacent versions share a preset id", () => {
+    const onArmWorkflow = vi.fn();
+    const versionedCatalog: WorkflowSummary[] = [
+      {
+        id: "options",
+        version: "1.0.0",
+        name: "Options v1",
+        trigger: "/options",
+        presets: [{ id: "quick", name: "Quick v1", trigger: "/opt-q1" }],
+      },
+      {
+        id: "options",
+        version: "2.0.0",
+        name: "Options v2",
+        trigger: "/options",
+        presets: [{ id: "quick", name: "Quick v2", trigger: "/opt-q2" }],
+      },
+    ];
+    render(() => (
+      <WorkflowsTab
+        {...baseProps()}
+        pickerOpen
+        catalog={versionedCatalog}
+        onArmWorkflow={onArmWorkflow}
+      />
+    ));
+
+    fireEvent.click(screen.getByRole("button", { name: /Quick v1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Quick v2/ }));
+
+    expect(onArmWorkflow).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        id: "options",
+        version: "1.0.0",
+        start_preset_id: "quick",
+      }),
+    );
+    expect(onArmWorkflow).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        id: "options",
+        version: "2.0.0",
+        start_preset_id: "quick",
+      }),
+    );
+  });
+
   it("shows resting launch state when no active run", () => {
     render(() => <WorkflowsTab {...baseProps()} />);
     expect(screen.getByTestId("workflows-tab-empty")).toBeTruthy();

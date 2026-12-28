@@ -175,26 +175,57 @@ describe("native app menu projection and publication", () => {
     error.mockRestore();
   });
 
-  it("retries a projection queued behind a failed push", async () => {
-    let reject!: (reason: Error) => void;
+  it("drains a projection queued behind a failed push without a third publish or early settlement", async () => {
+    let rejectFirst!: (reason: Error) => void;
+    let resolveSecond!: (applied: boolean) => void;
+    invoke
+      .mockImplementationOnce(
+        () => new Promise<boolean>((_, fail) => { rejectFirst = fail; }),
+      )
+      .mockImplementationOnce(
+        () => new Promise<boolean>((resolve) => { resolveSecond = resolve; }),
+      );
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const first = publishCurrentMenu();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+    buildAppMenuSpec.mockReturnValue(specB);
+    let secondSettled = false;
+    const queued = publishCurrentMenu().then(() => { secondSettled = true; });
+
+    rejectFirst(new Error("denied"));
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+    expect(invoke).toHaveBeenLastCalledWith("set_app_menu", { sections: specB });
+    expect(secondSettled).toBe(false);
+
+    resolveSecond(true);
+    await Promise.all([first, queued]);
+    expect(secondSettled).toBe(true);
+    expect(error).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+  });
+
+  it("coalesces multiple updates queued behind a failed push to only the latest spec", async () => {
+    const specC = [{ menu: "file", title: "Archivo", groups: [] }];
+    let rejectFirst!: (reason: Error) => void;
     invoke.mockImplementationOnce(
-      () =>
-        new Promise<boolean>((_, fail) => {
-          reject = fail;
-        }),
+      () => new Promise<boolean>((_, fail) => { rejectFirst = fail; }),
     );
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const first = publishCurrentMenu();
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
     buildAppMenuSpec.mockReturnValue(specB);
-    const queued = publishCurrentMenu();
-    reject(new Error("denied"));
-    await Promise.all([first, queued]);
+    const second = publishCurrentMenu();
+    buildAppMenuSpec.mockReturnValue(specC);
+    const third = publishCurrentMenu();
 
-    await publishCurrentMenu();
+    rejectFirst(new Error("denied"));
+    await Promise.all([first, second, third]);
+
     expect(invoke).toHaveBeenCalledTimes(2);
-    expect(invoke).toHaveBeenLastCalledWith("set_app_menu", { sections: specB });
+    expect(invoke).toHaveBeenLastCalledWith("set_app_menu", { sections: specC });
+    expect(error).toHaveBeenCalledTimes(1);
     error.mockRestore();
   });
 

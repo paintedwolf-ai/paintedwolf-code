@@ -240,22 +240,77 @@ describe("watch formatting and schedule preview", () => {
       ),
     ).toBe("Every minute or Every 30s");
 
+    const emptySummary = formatWatchConditionsSummary([]);
+    expect(emptySummary.length).toBeGreaterThan(0);
+
+    // Parameterized condition families reflect differing values and fallbacks.
+    const processDoneA = formatWatchConditionsSummary([{ kind: "process_done", process_id: "proc-1" }]);
+    const processDoneB = formatWatchConditionsSummary([{ kind: "process_done", process_id: "proc-9" }]);
+    const processDoneAny = formatWatchConditionsSummary([{ kind: "process_done" }]);
+    expect(processDoneA).toContain("proc-1");
+    expect(processDoneB).toContain("proc-9");
+    expect(processDoneA).not.toBe(processDoneB);
+    expect(processDoneAny).not.toContain("proc-1");
+    expect(processDoneAny).not.toBe(processDoneA);
+
+    const processOutA = formatWatchConditionsSummary([{ kind: "process_output", process_id: "proc-2" }]);
+    const processOutB = formatWatchConditionsSummary([{ kind: "process_output", process_id: "proc-8" }]);
+    const processOutAny = formatWatchConditionsSummary([{ kind: "process_output" }]);
+    expect(processOutA).toContain("proc-2");
+    expect(processOutB).toContain("proc-8");
+    expect(processOutA).not.toBe(processOutB);
+    expect(processOutAny).not.toContain("proc-2");
+    expect(processOutAny).not.toBe(processDoneAny);
+
+    const httpA = formatWatchConditionsSummary([{ kind: "http_ready", url: "http://127.0.0.1:8080/ready" }]);
+    const httpB = formatWatchConditionsSummary([{ kind: "http_ready", url: "http://127.0.0.1:9090/health" }]);
+    const httpFallback = formatWatchConditionsSummary([{ kind: "http_ready" }]);
+    expect(httpA).toContain("http://127.0.0.1:8080/ready");
+    expect(httpB).toContain("http://127.0.0.1:9090/health");
+    expect(httpA).not.toBe(httpB);
+    expect(httpFallback).not.toBe(httpA);
+
+    const portA = formatWatchConditionsSummary([{ kind: "port_ready", host: "127.0.0.1", port: 5432 }]);
+    const portB = formatWatchConditionsSummary([{ kind: "port_ready", host: "10.0.0.2", port: 6379 }]);
+    expect(portA).toContain("127.0.0.1:5432");
+    expect(portB).toContain("10.0.0.2:6379");
+    expect(portA).not.toBe(portB);
+
+    const gitRefA = formatWatchConditionsSummary([{ kind: "git_ref", ref: "refs/heads/main" }]);
+    const gitRefB = formatWatchConditionsSummary([{ kind: "git_ref", ref: "refs/tags/v2" }]);
+    expect(gitRefA).toContain("refs/heads/main");
+    expect(gitRefB).toContain("refs/tags/v2");
+    expect(gitRefA).not.toBe(gitRefB);
+
+    const fileA = formatWatchConditionsSummary([{ kind: "file_change", path: "src/alpha" }]);
+    const fileB = formatWatchConditionsSummary([{ kind: "file_change", path: "src/beta" }]);
+    expect(fileA).toContain("src/alpha");
+    expect(fileB).toContain("src/beta");
+    expect(fileA).not.toBe(fileB);
+
+    // Event-kind condition families each produce distinct non-empty summaries.
+    const eventSummaries = [
+      formatWatchConditionsSummary([{ kind: "next_worker_done" }]),
+      formatWatchConditionsSummary([{ kind: "all_workers_idle" }]),
+      formatWatchConditionsSummary([{ kind: "worker_decision_needed" }]),
+      formatWatchConditionsSummary([{ kind: "worker_failed" }]),
+      formatWatchConditionsSummary([{ kind: "overlay_promote_pending" }]),
+      formatWatchConditionsSummary([{ kind: "scan_done" }]),
+    ];
+    for (const summary of eventSummaries) {
+      expect(summary.length).toBeGreaterThan(0);
+      expect(summary).not.toBe(emptySummary);
+    }
+    expect(new Set(eventSummaries).size).toBe(eventSummaries.length);
+
+    // Combined summary joins individual condition summaries.
     expect(
       formatWatchConditionsSummary([
         { kind: "process_done", process_id: "proc-1" },
-        { kind: "process_done" },
-        { kind: "process_output", process_id: "proc-2" },
-        { kind: "process_output" },
-        { kind: "http_ready", url: "http://127.0.0.1:8080/ready" },
         { kind: "port_ready", host: "127.0.0.1", port: 5432 },
-        { kind: "next_worker_done" },
-        { kind: "all_workers_idle" },
-        { kind: "worker_decision_needed" },
-        { kind: "worker_failed" },
-        { kind: "overlay_promote_pending" },
         { kind: "scan_done" },
       ]),
-    ).toContain("When command proc-1 finishes or When command finishes");
+    ).toBe(`${processDoneA} or ${portA} or ${eventSummaries[5]}`);
 
     expect(formatNanoUsdShort(2_000_000_000)).toBe("$2");
     expect(formatNanoUsdShort(2_500_000_000)).toBe("$2.5");
