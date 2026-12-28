@@ -233,8 +233,7 @@ function AttemptRow(props: {
   const activeRevealSessionId = () => (props.revealSessionId ?? props.sessionId)?.trim() || "";
   let revealEpoch = 0;
   let disposed = false;
-  createEffect(() => {
-    activeRevealSessionId();
+  createEffect(activeRevealSessionId, () => {
     revealEpoch++;
   });
   onCleanup(() => {
