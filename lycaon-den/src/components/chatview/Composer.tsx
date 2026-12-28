@@ -32,8 +32,10 @@ import {
   composerAttachmentCapabilities,
   rejectMessageForCode,
 } from "../../chat/composer/composer-attachments.ts";
+import { pendingAttachmentsForSession } from "../../chat/composer/composer-attachment-store.ts";
 import {
   acquireComposerDocumentLease,
+  consumeComposerDocument,
   removeComposerDocumentAttachment,
   stageComposerMutation,
   updateComposerDocumentDraft,
@@ -456,10 +458,37 @@ export function Composer(props: Props) {
     const { attachments: attachParts, references, secrets } =
       promptPartsFromPendingAttachments(pending);
     // Release only the submitted draft and attachments owned by this attempt.
-    const clearSubmittedDraft = () => {
-      if (
-        composerDraftForSession(submittedDestination.sessionId) === submittedDraft
-      ) {
+    const clearSubmittedParts = (
+      mode: "all" | "text-only",
+      clearSecrets: boolean,
+    ) => {
+      const currentDraftMatches =
+        composerDraftForSession(submittedDestination.sessionId) === submittedDraft;
+      if (mode === "all") {
+        const currentAttachments = pendingAttachmentsForSession(
+          submittedDestination.sessionId,
+        );
+        const ownedIds = new Set(pending.map((attachment) => attachment.id));
+        const attachmentsUnchanged =
+          currentAttachments.length === pending.length &&
+          currentAttachments.every((attachment) => ownedIds.has(attachment.id));
+        if (currentDraftMatches && attachmentsUnchanged) {
+          void consumeComposerDocument(submittedDestination).catch((error) => {
+            setComposerError(
+              submittedDestination,
+              error instanceof Error
+                ? error.message
+                : "Message sent, but its staged composer state could not be cleared.",
+            );
+          });
+          if (props.sessionId === submittedDestination.sessionId) {
+            replaceText("");
+            clearDraft();
+          }
+          return;
+        }
+      }
+      if (currentDraftMatches) {
         updateComposerDocumentDraft(submittedDestination, "");
         void flushComposerDraftsToDisk();
         if (props.sessionId === submittedDestination.sessionId) {
@@ -467,11 +496,12 @@ export function Composer(props: Props) {
           clearDraft();
         }
       }
-    };
-    const clearSubmittedAttachments = (onlySecrets: boolean) => {
-      const owned = onlySecrets
-        ? pending.filter((attachment) => attachment.kind === "secret")
-        : pending;
+      const owned =
+        mode === "all"
+          ? pending
+          : clearSecrets
+            ? pending.filter((attachment) => attachment.kind === "secret")
+            : [];
       for (const attachment of owned) {
         void removeComposerDocumentAttachment(submittedDestination, attachment.id);
       }
@@ -481,8 +511,7 @@ export function Composer(props: Props) {
       if (eagerCleared) return;
       eagerCleared = true;
       recordSentPrompt(submittedDestination.sessionId, value);
-      clearSubmittedDraft();
-      clearSubmittedAttachments(false);
+      clearSubmittedParts("all", false);
       setComposerError(submittedDestination, null);
     };
     // Restore a failed send only when no newer input exists.
@@ -534,12 +563,7 @@ export function Composer(props: Props) {
 
       // Non-prompt sends clear only the submitted parts owned by this attempt.
       recordSentPrompt(submittedDestination.sessionId, value);
-      clearSubmittedDraft();
-      if (consumption === "all") {
-        clearSubmittedAttachments(false);
-      } else if (clearSecrets) {
-        clearSubmittedAttachments(true);
-      }
+      clearSubmittedParts(consumption, clearSecrets);
       setComposerError(submittedDestination, null);
     } catch {
       restoreDraft();
