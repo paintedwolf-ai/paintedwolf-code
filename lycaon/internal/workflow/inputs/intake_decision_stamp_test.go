@@ -38,18 +38,16 @@ func sharedIntakeKeyManifest() workflowdef.Manifest {
 		Version: "1.0.0",
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
-				ID:                 "phase_a",
-				Intake:             []string{"change_size"},
-				CompleteWhen:       "gates_satisfied",
-				Gates:              []string{"user_decision_received:change_size"},
-				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
-				Next:               "phase_b",
+				ID:           "phase_a",
+				Intake:       []string{"change_size"},
+				CompleteWhen: "manual",
+				Next:         "phase_b",
 			},
 			{
 				ID:                 "phase_b",
 				Intake:             []string{"change_size"},
 				CompleteWhen:       "gates_satisfied",
-				Gates:              []string{"user_decision:change_size,large"},
+				Gates:              []string{"user_decision_received:change_size"},
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 				Next:               "done",
 			},
@@ -103,12 +101,12 @@ func TestResolveIntakeDecisionRevalidatesInsideStampLock(t *testing.T) {
 			t.Fatalf("stale-revision err = %v want ErrRevisionConflict", err)
 		}
 
-		reloaded, err := store.Runs.Get(ctx, run.ID)
+		reloaded, err := mgr.Store.Runs.Get(ctx, run.ID)
 		testutil.FailErr(t, "reload run", err)
 		if reloaded.CurrentPhase != "phase_a" || reloaded.Revision != driftedRev {
 			t.Fatalf("refused submit mutated run: phase=%q rev=%d want phase_a rev=%d", reloaded.CurrentPhase, reloaded.Revision, driftedRev)
 		}
-		vars, err := store.Runs.GetScaffoldVars(ctx, run.ID)
+		vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 		testutil.FailErr(t, "reload vars", err)
 		if got, _ := runstate.DotPathString(vars, "intake.change_size"); got != "" {
 			t.Fatalf("refused submit recorded intake.change_size=%q want empty", got)
@@ -119,14 +117,19 @@ func TestResolveIntakeDecisionRevalidatesInsideStampLock(t *testing.T) {
 			t.Fatalf("refused submit stamped %d cards want 0", len(fb))
 		}
 
-		// Control: submitting with the current revision succeeds and advances phase_a -> phase_b.
-		advanced, err := mgr.Feedback.ResolveUserDecision(
+		// Control: submitting with the current revision succeeds in phase_a.
+		answered, err := mgr.Feedback.ResolveUserDecision(
 			runstate.WithExpectedRevision(ctx, driftedRev),
 			"sess-1", run.ID, "change_size", []string{"small"}, "fresh-rev note",
 		)
 		testutil.FailErr(t, "fresh ResolveUserDecision", err)
-		if advanced.CurrentPhase != "phase_b" {
-			t.Fatalf("fresh phase = %q want phase_b", advanced.CurrentPhase)
+		if answered.CurrentPhase != "phase_a" {
+			t.Fatalf("fresh phase = %q want phase_a", answered.CurrentPhase)
+		}
+		varsAfter, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+		testutil.FailErr(t, "reload vars after control", err)
+		if got, _ := runstate.DotPathString(varsAfter, "intake.change_size"); got != "small" {
+			t.Fatalf("control intake.change_size = %q want small", got)
 		}
 	})
 
@@ -152,9 +155,7 @@ func TestResolveIntakeDecisionRevalidatesInsideStampLock(t *testing.T) {
 			onGet: func(_ context.Context, _ *api.WorkflowRun) error {
 				mgr.Feedback.Runs = baseRuns
 				var advErr error
-				phaseBRun, advErr = mgr.Feedback.ResolveUserDecision(
-					ctx, "sess-1", run.ID, "change_size", []string{"small"}, "phase-a answer",
-				)
+				phaseBRun, advErr = mgr.Phases.Advance(ctx, run.ID)
 				return advErr
 			},
 		}
@@ -167,27 +168,26 @@ func TestResolveIntakeDecisionRevalidatesInsideStampLock(t *testing.T) {
 			t.Fatalf("cross-phase stale submit err = %v want ErrDecisionNotPending", err)
 		}
 		if phaseBRun == nil || phaseBRun.CurrentPhase != "phase_b" {
-			t.Fatalf("concurrent phase_a completion phase = %+v want phase_b", phaseBRun)
+			t.Fatalf("phase_a -> phase_b advance = %+v want phase_b", phaseBRun)
 		}
 
-		reloaded, err := store.Runs.Get(ctx, run.ID)
+		reloaded, err := mgr.Store.Runs.Get(ctx, run.ID)
 		testutil.FailErr(t, "reload run", err)
 		if reloaded.CurrentPhase != "phase_b" || reloaded.Revision != phaseBRun.Revision {
 			t.Fatalf("refused cross-phase submit mutated run: phase=%q rev=%d want phase_b rev=%d", reloaded.CurrentPhase, reloaded.Revision, phaseBRun.Revision)
 		}
-		vars, err := store.Runs.GetScaffoldVars(ctx, run.ID)
+		vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 		testutil.FailErr(t, "reload vars", err)
-		if got, _ := runstate.DotPathString(vars, "intake.change_size"); got != "small" {
-			t.Fatalf("intake.change_size = %q want small (must not overwrite phase_b)", got)
+		if got, _ := runstate.DotPathString(vars, "intake.change_size"); got != "" {
+			t.Fatalf("intake.change_size = %q want empty (must not answer phase_b)", got)
 		}
 		if !runstate.DecisionPending(vars, "change_size") {
 			t.Fatal("phase_b shared intake key must remain pending after stale phase_a refusal")
 		}
 		msgs, err := store.Transcript.GetMessages(ctx, "sess-1")
 		testutil.FailErr(t, "GetMessages", err)
-		fb := feedbackMessages(msgs)
-		if len(fb) != 1 || fb[0].WorkflowFeedback == nil || fb[0].WorkflowFeedback.Answer != "small — phase-a answer" {
-			t.Fatalf("cards after refusal = %+v want only phase_a card", fb)
+		if fb := feedbackMessages(msgs); len(fb) != 0 {
+			t.Fatalf("cards after refusal = %+v want 0", fb)
 		}
 
 		// Control: answering phase_b directly succeeds and advances phase_b -> done.

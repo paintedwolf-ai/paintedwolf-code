@@ -322,23 +322,21 @@ func TestIntakeDecisionRoutingAndCommentPreservation(t *testing.T) {
 			PhaseDefs: []def.PhaseDef{
 				{
 					ID: "phase_a", Intake: []string{"change_size"},
-					CompleteWhen: "gates_satisfied", Gates: []string{"user_decision_received:change_size"},
-					AdvanceWhenGateMet: wire.AdvanceWhenGateMetAuto, Next: "phase_b",
+					CompleteWhen: "manual", Next: "phase_b",
 				},
 				{
 					ID: "phase_b", Intake: []string{"change_size"},
-					CompleteWhen: "gates_satisfied", Gates: []string{"user_decision:change_size,large"},
+					CompleteWhen: "gates_satisfied", Gates: []string{"user_decision_received:change_size"},
 					AdvanceWhenGateMet: wire.AdvanceWhenGateMetAuto, Next: "done",
 				},
 				{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
 			},
 		})
 		revA := run.Revision
-		rec1, runB := postDecision(t, h, run.ID, "change_size", wire.ResolveWorkflowDecisionRequest{
-			Choices: []string{"small"}, Comment: "phase-a note", ExpectedRevision: revA,
-		})
-		if rec1.Code != http.StatusOK || runB == nil || runB.CurrentPhase != "phase_b" {
-			t.Fatalf("phase_a status=%d run=%+v body=%s", rec1.Code, runB, rec1.Body.String())
+		runB, err := h.Server.Admin.Workflow.RunControl.Workflows.Phases.Advance(t.Context(), run.ID)
+		testutil.FailErr(t, "advance phase_a -> phase_b", err)
+		if runB == nil || runB.CurrentPhase != "phase_b" {
+			t.Fatalf("advanced run=%+v want phase_b", runB)
 		}
 		// Replaying phase_a's revision while phase_b is pending must fail without mutating phase_b.
 		staleRec, _ := postDecision(t, h, run.ID, "change_size", wire.ResolveWorkflowDecisionRequest{
@@ -358,7 +356,7 @@ func TestIntakeDecisionRoutingAndCommentPreservation(t *testing.T) {
 			t.Fatalf("phase_b status=%d run=%+v body=%s", rec2.Code, runDone, rec2.Body.String())
 		}
 		cards := feedbackCards(t, h, sessID, run.ID)
-		if len(cards) != 2 || cards[1].WorkflowFeedback.Answer != "large — phase-b note" {
+		if len(cards) != 1 || cards[0].WorkflowFeedback.Answer != "large — phase-b note" {
 			t.Fatalf("phase_b cards=%+v", cards)
 		}
 	})
