@@ -259,14 +259,12 @@ describe("editor context menu origin lifetime", () => {
     menuActions.editorSelectionVerb!("explain");
     menuActions.editorEmphasizeScope!();
     menuActions.editorSecret!.markSelection!();
-    await Promise.resolve();
-    await Promise.resolve();
 
+    await vi.waitFor(() => expect(mockEmphasizeScopePreview).toHaveBeenCalledTimes(1));
     expect(mockAddEditorSelectionToChat).toHaveBeenCalledTimes(1);
     expect(mockBeginRenameCard).toHaveBeenCalledTimes(1);
     expect(mockRunSelectionVerbAction).toHaveBeenCalledTimes(1);
     expect(mockResolveScopeForView).toHaveBeenCalledTimes(1);
-    expect(mockEmphasizeScopePreview).toHaveBeenCalledTimes(1);
     expect(f.actions.markSecretTarget()).toMatchObject({ path: "src/a.ts", line: 1 });
 
     // 2. After switching to another buffer, every stale callback suppresses its own effect.
@@ -280,8 +278,6 @@ describe("editor context menu origin lifetime", () => {
     menuActions.editorSelectionVerb!("explain");
     menuActions.editorEmphasizeScope!();
     menuActions.editorSecret!.markSelection!();
-    await Promise.resolve();
-    await Promise.resolve();
 
     expect(mockAddEditorSelectionToChat).not.toHaveBeenCalled();
     expect(mockBeginRenameCard).not.toHaveBeenCalled();
@@ -306,8 +302,6 @@ describe("editor context menu origin lifetime", () => {
     menuActions2.editorSelectionVerb!("explain");
     menuActions2.editorEmphasizeScope!();
     menuActions2.editorSecret!.markSelection!();
-    await Promise.resolve();
-    await Promise.resolve();
 
     expect(f2.copyAbsolutePathRef).not.toHaveBeenCalled();
     expect(f2.copyRelativePathRef).not.toHaveBeenCalled();
@@ -318,5 +312,46 @@ describe("editor context menu origin lifetime", () => {
     expect(mockResolveScopeForView).not.toHaveBeenCalled();
     expect(mockEmphasizeScopePreview).not.toHaveBeenCalled();
     expect(f2.actions.markSecretTarget()).toBeNull();
+  });
+
+  it("rechecks origin liveness after awaiting scope resolution before emphasizing preview", async () => {
+    // 1. Invalidate origin while resolveScopeForView is pending -> release -> no preview.
+    let resolveStale!: (scope: { startLine: number; endLine: number }) => void;
+    const pendingStale = new Promise<{ startLine: number; endLine: number }>((resolve) => {
+      resolveStale = resolve;
+    });
+    mockResolveScopeForView.mockImplementationOnce(() => pendingStale);
+
+    const staleFixture = setupActionsFixture();
+    const staleMenu = staleFixture.actions.editorContextActions(staleFixture.symbolTarget, staleFixture.viewA, 6);
+    staleMenu.editorEmphasizeScope!();
+    await vi.waitFor(() => expect(mockResolveScopeForView).toHaveBeenCalledTimes(1));
+
+    staleFixture.setActive(staleFixture.bufB);
+    flush();
+
+    resolveStale({ startLine: 1, endLine: 1 });
+    await pendingStale;
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    expect(mockEmphasizeScopePreview).not.toHaveBeenCalled();
+
+    // 2. Control: origin remains live across the same deferred resolution -> preview runs.
+    vi.clearAllMocks();
+    let resolveLive!: (scope: { startLine: number; endLine: number }) => void;
+    const pendingLive = new Promise<{ startLine: number; endLine: number }>((resolve) => {
+      resolveLive = resolve;
+    });
+    mockResolveScopeForView.mockImplementationOnce(() => pendingLive);
+
+    const liveFixture = setupActionsFixture();
+    const liveMenu = liveFixture.actions.editorContextActions(liveFixture.symbolTarget, liveFixture.viewA, 6);
+    liveMenu.editorEmphasizeScope!();
+    await vi.waitFor(() => expect(mockResolveScopeForView).toHaveBeenCalledTimes(1));
+
+    resolveLive({ startLine: 1, endLine: 1 });
+    await pendingLive;
+    await vi.waitFor(() =>
+      expect(mockEmphasizeScopePreview).toHaveBeenCalledExactlyOnceWith(liveFixture.viewA, 1, 1),
+    );
   });
 });
