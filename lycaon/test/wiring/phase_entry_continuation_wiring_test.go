@@ -54,6 +54,19 @@ func (f *failingWriteStateRepo) UpdateVars(ctx context.Context, run *api.Workflo
 	return f.StateRepository.UpdateVars(ctx, run, projectDir, vars)
 }
 
+type failingVarsRunsRepo struct {
+	runstate.RunsRepository
+	fail *atomic.Bool
+	err  error
+}
+
+func (f *failingVarsRunsRepo) GetScaffoldVars(ctx context.Context, runID string) (map[string]any, error) {
+	if f.fail != nil && f.fail.Load() {
+		return nil, f.err
+	}
+	return f.RunsRepository.GetScaffoldVars(ctx, runID)
+}
+
 func TestPhaseEntryContinuationHandoffs(t *testing.T) {
 	t.Run("shipped_plan_approved_during_live_turn_delivers_child_boot_once", testShippedPlanApprovedDuringLiveTurn)
 	t.Run("no_advance_approval_does_not_cancel_live_turn", testNoAdvanceApprovalDoesNotCancelLiveTurn)
@@ -61,6 +74,7 @@ func TestPhaseEntryContinuationHandoffs(t *testing.T) {
 	t.Run("person_stop_between_host_cancel_and_settlement_wins", testPersonStopBetweenHostCancelAndSettlementWins)
 	t.Run("person_stop_after_settlement_before_restart_wins", testPersonStopAfterSettlementBeforeRestartWins)
 	t.Run("intervening_same_phase_write_preserves_entry_wake_and_obligation_failure", testInterveningSamePhaseWritePreservesWakeAndObligationFailure)
+	t.Run("initial_entry_read_failure_after_bookkeeping_write_recovers_once", testInitialEntryReadFailureAfterBookkeepingWriteRecoversOnce)
 }
 
 func testShippedPlanApprovedDuringLiveTurn(t *testing.T) {
@@ -565,5 +579,106 @@ func testInterveningSamePhaseWritePreservesWakeAndObligationFailure(t *testing.T
 	testutil.FailErr(t, "read vars after obligation recovery", err)
 	if !conditions.ObligationFailedInVars(afterVars, "fail_scan") {
 		t.Fatalf("expected fail_scan obligation failure persisted in vars: %+v", afterVars)
+	}
+}
+
+func testInitialEntryReadFailureAfterBookkeepingWriteRecoversOnce(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(true)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "initial-entry-read-failure")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "initial-read-fail-flow", Version: "1.0.0", Name: "Initial Read Fail Flow",
+		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "Begin"},
+		Phases:   []string{"start", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "start", ActivityLabel: "Start",
+				OnEnter:      workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				CompleteWhen: "gates_satisfied",
+				Gates:        []string{"start_done"},
+				Next:         "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+
+	readErr := errors.New("transient vars read failed")
+	var failRead atomic.Bool
+	origChildrenRuns := h.Workflows.Manager.Children.Runs
+	h.Workflows.Manager.Children.Runs = &failingVarsRunsRepo{
+		RunsRepository: origChildrenRuns,
+		fail:           &failRead,
+		err:            readErr,
+	}
+	defer func() { h.Workflows.Manager.Children.Runs = origChildrenRuns }()
+
+	origEnter := h.Workflows.Manager.Phases.PhaseEnterHook
+	var hooked atomic.Bool
+	h.Workflows.Manager.Phases.PhaseEnterHook = func(hCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
+		if origEnter != nil {
+			if err := origEnter(hCtx, rc, def); err != nil {
+				return err
+			}
+		}
+		if rc != nil && rc.Phase == "start" && hooked.CompareAndSwap(false, true) {
+			// Bookkeeping write moves revision 1 -> 2 while EntryID remains 1.
+			updated, committed, sErr := h.Workflows.Manager.Vars.StampForPhaseEntry(hCtx, rc.RunID, 1, "start", func(_ context.Context, _ *api.WorkflowRun, v map[string]any) (map[string]any, bool, error) {
+				return runstate.SetHostVar(v, "start.bookkeeping", "done"), true, nil
+			})
+			if sErr != nil {
+				return sErr
+			}
+			if !committed || updated == nil || updated.Revision != 2 {
+				return errors.New("expected bookkeeping write to commit revision 2")
+			}
+			// Fail the next vars read during ReconcileInitial before any wake can claim.
+			failRead.Store(true)
+		}
+		return nil
+	}
+	defer func() { h.Workflows.Manager.Phases.PhaseEnterHook = origEnter }()
+
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	reqCountBefore := countCoordinatorRequests(h.Recording.AllRequests())
+
+	_, startErr := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "initial-read-fail-flow", WorkflowVersion: "1.0.0", Request: "Begin",
+	})
+	if !errors.Is(startErr, readErr) {
+		t.Fatalf("StartHuman err = %v, want %v", startErr, readErr)
+	}
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	if wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(wakes) != 0 {
+		t.Fatalf("wakes during failed read = %+v, want 0", wakes)
+	}
+	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 0 {
+		t.Fatalf("coordinator requests during failed read = %d, want 0", got)
+	}
+
+	// Recovery after read heals must deliver EntryID=1 exactly once.
+	failRead.Store(false)
+	active, err := h.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sess.ID)
+	testutil.FailErr(t, "active run after failed start read", err)
+	if active == nil || active.Revision != 2 {
+		t.Fatalf("active run = %+v, want revision 2", active)
+	}
+	_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, active.ID)
+	testutil.FailErr(t, "ReconcileRun recovery", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "start" || wakes[0].PhaseEntryPrompt.Revision != 1 {
+		t.Fatalf("recovery wakes = %+v, want 1 delivered wake for start entry 1", wakes)
+	}
+	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
+		t.Fatalf("recovery coordinator requests = %d, want 1", got)
 	}
 }

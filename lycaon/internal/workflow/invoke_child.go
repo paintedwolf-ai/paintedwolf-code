@@ -413,19 +413,20 @@ func (m *Children) ReconcileCommandReplay(ctx context.Context, runID, kind strin
 
 // ReconcileInitial converges a newly started run without emitting coordinator
 // wakes; ActivateInitial emits the single initial wake when requested.
-func (m *Children) ReconcileInitial(ctx context.Context, runID string) (*api.WorkflowRun, error) {
-	return m.reconcileRun(ctx, runID, reconcileOptions{wakeUnchanged: false, suppressWake: true, activatingInitial: true})
+func (m *Children) ReconcileInitial(ctx context.Context, runID string) (*api.WorkflowRun, int64, error) {
+	return m.reconcileRunWithEntry(ctx, runID, reconcileOptions{wakeUnchanged: false, suppressWake: true, activatingInitial: true})
 }
 
 // WakePhase wakes the coordinator for run at its committed phase entry at most
 // once. It records the wake only when the coordinator was woken or held for a
-// known reason; read failures return an error and leave the entry unclaimed.
+// known reason; missing or unreadable entry evidence returns an error without
+// claiming or dispatching.
 func (m *Children) WakePhase(ctx context.Context, run *api.WorkflowRun, entryID int64) error {
 	if m == nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
 		return nil
 	}
 	if entryID <= 0 {
-		entryID = run.Revision
+		return fmt.Errorf("workflow wake missing committed phase entry identity for run %s phase %s", run.ID, run.CurrentPhase)
 	}
 	if !m.woken.claim(run.ID, entryID) {
 		return nil
@@ -450,28 +451,35 @@ func (m *Children) WakePhase(ctx context.Context, run *api.WorkflowRun, entryID 
 }
 
 func (m *Children) reconcileRun(ctx context.Context, runID string, opts reconcileOptions) (*api.WorkflowRun, error) {
+	run, _, err := m.reconcileRunWithEntry(ctx, runID, opts)
+	return run, err
+}
+
+func (m *Children) reconcileRunWithEntry(ctx context.Context, runID string, opts reconcileOptions) (*api.WorkflowRun, int64, error) {
 	if m == nil || m.Runs == nil || strings.TrimSpace(runID) == "" {
-		return nil, nil
+		return nil, 0, nil
 	}
 	hostCtx := runstate.FollowUpContext(ctx)
 	runID = strings.TrimSpace(runID)
 	var last *api.WorkflowRun
+	var lastEntryID int64
 	changed := false
 	for range maxReconcileSteps {
 		run, vars, err := m.readParentForChildStart(hostCtx, runID)
 		if err != nil {
-			return nil, wrapReconcileRunError(runID, err)
+			return nil, 0, wrapReconcileRunError(runID, err)
 		}
 		last = run
 		if run == nil {
-			return nil, nil
+			return nil, 0, nil
 		}
+		lastEntryID = runstate.PhaseWakeFromVars(vars, run).EntryID
 		switch run.Status {
 		case api.WorkflowRunStatusPaused:
 			if err := m.reconcilePausedRun(hostCtx, run.ID); err != nil {
-				return run, wrapReconcileRunError(run.ID, err)
+				return run, lastEntryID, wrapReconcileRunError(run.ID, err)
 			}
-			return run, nil
+			return run, lastEntryID, nil
 		case api.WorkflowRunStatusComplete, api.WorkflowRunStatusFailed, api.WorkflowRunStatusCanceled, api.WorkflowRunStatusInterrupted:
 			m.woken.forget(run.ID)
 			parentOpts := opts
@@ -481,24 +489,24 @@ func (m *Children) reconcileRun(ctx context.Context, runID string, opts reconcil
 			}
 			if run.ParentRunID != nil && strings.TrimSpace(*run.ParentRunID) != "" {
 				if _, err := m.reconcileRun(hostCtx, strings.TrimSpace(*run.ParentRunID), parentOpts); err != nil {
-					return run, err
+					return run, lastEntryID, err
 				}
 			}
-			return run, nil
+			return run, lastEntryID, nil
 		case api.WorkflowRunStatusPausedOnChild:
 			progressed, err := m.reconcilePausedOnChild(hostCtx, run, vars, opts)
 			if err != nil {
-				return nil, wrapReconcileRunError(run.ID, err)
+				return nil, 0, wrapReconcileRunError(run.ID, err)
 			}
 			if progressed {
 				changed = true
 				continue
 			}
-			return run, nil
+			return run, lastEntryID, nil
 		case api.WorkflowRunStatusRunning:
 			progressed, next, err := m.reconcileRunning(hostCtx, run, vars, opts.wakeUnchanged || changed, opts)
 			if err != nil {
-				return nil, wrapReconcileRunError(run.ID, err)
+				return nil, 0, wrapReconcileRunError(run.ID, err)
 			}
 			if progressed {
 				changed = true
@@ -508,14 +516,14 @@ func (m *Children) reconcileRun(ctx context.Context, runID string, opts reconcil
 				continue
 			}
 			if next != nil {
-				return next, nil
+				return next, lastEntryID, nil
 			}
-			return run, nil
+			return run, lastEntryID, nil
 		default:
-			return nil, wrapReconcileRunError(run.ID, fmt.Errorf("unexpected workflow run status %q", run.Status))
+			return nil, 0, wrapReconcileRunError(run.ID, fmt.Errorf("unexpected workflow run status %q", run.Status))
 		}
 	}
-	return last, wrapReconcileRunError(runID, fmt.Errorf("reconcile workflow run %s did not settle after %d steps", runID, maxReconcileSteps))
+	return last, lastEntryID, wrapReconcileRunError(runID, fmt.Errorf("reconcile workflow run %s did not settle after %d steps", runID, maxReconcileSteps))
 }
 
 func (m *Children) reconcilePausedRun(hostCtx context.Context, runID string) error {
