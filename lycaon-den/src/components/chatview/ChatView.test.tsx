@@ -106,7 +106,7 @@ function mountChat(options: { client?: ClientStubs; session?: Partial<Session>; 
   });
   // Session data publishes before mounting its composer.
   flush();
-  const onSend = vi.fn(async () => true);
+  const onSend = vi.fn(async (_payload: import("./Composer.tsx").ComposerSendPayload) => true);
   const [surfaceActive, setSurfaceActive] = createSignal(true);
   const [destination, setDestination] = createSignal({session: SESSION, project: PROJECT});
   const mounted = render(() => (
