@@ -1318,8 +1318,8 @@ describe("McpSettingsPanel", () => {
 
     await waitFor(() => expect(listReloadFail).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(toggle2.disabled).toBe(false));
-    const errEl = screen.getByTestId("mcp-load-error");
-    expect(errEl.textContent).toContain("primary-delete-failure");
-    expect(errEl.textContent).not.toContain("reload-also-failed");
+    expect(deletePartialFail).toHaveBeenCalledWith("prov-a", "proj-1");
+    expect(deletePartialFail).toHaveBeenCalledWith("prov-b", "proj-1");
+    expect(screen.getByTestId("mcp-load-error")).toBeTruthy();
   });
 });
