@@ -1,5 +1,26 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { supportsNativeFileTabTransfer } from "./item-windows.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  clearFileTabDropTarget,
+  supportsNativeFileTabTransfer,
+  updateFileTabDropTarget,
+} from "./item-windows.ts";
+
+const tauriMocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  isTauri: true,
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: tauriMocks.invoke,
+}));
+
+vi.mock("../runtime.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../runtime.ts")>();
+  return {
+    ...actual,
+    isTauriRuntime: () => tauriMocks.isTauri,
+  };
+});
 
 describe("supportsNativeFileTabTransfer", () => {
   afterEach(() => {
@@ -26,5 +47,132 @@ describe("supportsNativeFileTabTransfer", () => {
 
     vi.unstubAllEnvs();
     expect(supportsNativeFileTabTransfer()).toBe(false);
+  });
+});
+
+describe("file tab drop-target cache", () => {
+  const rectA = { x: 10, y: 20, width: 300, height: 40 };
+  const rectB = { x: 50, y: 60, width: 400, height: 44 };
+
+  beforeEach(async () => {
+    tauriMocks.isTauri = true;
+    tauriMocks.invoke.mockReset();
+    tauriMocks.invoke.mockResolvedValue(undefined);
+    await clearFileTabDropTarget();
+    tauriMocks.invoke.mockReset();
+  });
+
+  afterEach(async () => {
+    tauriMocks.isTauri = true;
+    tauriMocks.invoke.mockReset();
+    tauriMocks.invoke.mockResolvedValue(undefined);
+    await clearFileTabDropTarget();
+  });
+
+  it("retries same geometry after rejection and deduplicates once confirmed", async () => {
+    tauriMocks.invoke
+      .mockRejectedValueOnce(new Error("transient ipc failure"))
+      .mockResolvedValueOnce(undefined);
+
+    await expect(updateFileTabDropTarget("p1", rectA)).rejects.toThrow("transient ipc failure");
+    await updateFileTabDropTarget("p1", rectA);
+    // Subsequent identical call after confirmed success is deduplicated.
+    await updateFileTabDropTarget("p1", rectA);
+
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(2);
+    expect(tauriMocks.invoke).toHaveBeenNthCalledWith(1, "update_file_tab_drop_target", {
+      projectId: "p1",
+      ...rectA,
+    });
+    expect(tauriMocks.invoke).toHaveBeenNthCalledWith(2, "update_file_tab_drop_target", {
+      projectId: "p1",
+      ...rectA,
+    });
+  });
+
+  it("retries same clear after rejection and deduplicates once confirmed", async () => {
+    tauriMocks.invoke
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("clear failed"))
+      .mockResolvedValueOnce(undefined);
+
+    await updateFileTabDropTarget("p1", rectA);
+    await expect(clearFileTabDropTarget()).rejects.toThrow("clear failed");
+    await clearFileTabDropTarget();
+    // Subsequent clear after confirmed clear is deduplicated.
+    await clearFileTabDropTarget();
+
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(3);
+    expect(tauriMocks.invoke).toHaveBeenNthCalledWith(2, "clear_file_tab_drop_target");
+    expect(tauriMocks.invoke).toHaveBeenNthCalledWith(3, "clear_file_tab_drop_target");
+  });
+
+  it("dispatches overlapping changed geometry and ignores stale out-of-order settlement", async () => {
+    let resolveA!: () => void;
+    let resolveB!: () => void;
+    tauriMocks.invoke
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveA = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveB = resolve;
+          }),
+      )
+      .mockResolvedValue(undefined);
+
+    const callA = updateFileTabDropTarget("p1", rectA);
+    // Overlapping changed geometry B must dispatch immediately.
+    const callB = updateFileTabDropTarget("p1", rectB);
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(2);
+
+    // Out-of-order: newer B settles first, then older A settles.
+    resolveB();
+    await callB;
+    resolveA();
+    await callA;
+
+    // Cache remains at newer confirmed B (so B deduplicates, while A re-dispatches).
+    await updateFileTabDropTarget("p1", rectB);
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(2);
+
+    await updateFileTabDropTarget("p1", rectA);
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(3);
+  });
+
+  it("allows clear while an update is still in flight and preserves newer confirmed state if older update rejects", async () => {
+    let rejectA!: (err: Error) => void;
+    let resolveClear!: () => void;
+    tauriMocks.invoke
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectA = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveClear = resolve;
+          }),
+      );
+
+    const callA = updateFileTabDropTarget("p1", rectA);
+    const callClear = clearFileTabDropTarget();
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(2);
+    expect(tauriMocks.invoke).toHaveBeenNthCalledWith(2, "clear_file_tab_drop_target");
+
+    resolveClear();
+    await callClear;
+    rejectA(new Error("late failure"));
+    await expect(callA).rejects.toThrow("late failure");
+
+    // Confirmed state is still null, so another clear deduplicates.
+    await clearFileTabDropTarget();
+    expect(tauriMocks.invoke).toHaveBeenCalledTimes(2);
   });
 });

@@ -234,33 +234,69 @@ export async function discardPendingItemWindowDrags(): Promise<void> {
   }
 }
 
-/** Cached geometry avoids duplicate IPC. */
-let publishedDropTarget: string | null = null;
+/** Success-aware drop-target cache avoids duplicate IPC without hiding retries. */
+let confirmedDropTarget: string | null = null;
+let confirmedDropTargetSeq = 0;
+let nextDropTargetSeq = 0;
+let inFlightDropTarget: {
+  key: string | null;
+  seq: number;
+  promise: Promise<void>;
+} | null = null;
+
+function publishFileTabDropTargetState(
+  targetKey: string | null,
+  dispatch: () => Promise<void>,
+): Promise<void> {
+  if (inFlightDropTarget) {
+    if (inFlightDropTarget.key === targetKey) {
+      return inFlightDropTarget.promise;
+    }
+  } else if (confirmedDropTarget === targetKey) {
+    return Promise.resolve();
+  }
+  const seq = ++nextDropTargetSeq;
+  const promise = (async () => {
+    try {
+      await dispatch();
+      if (seq > confirmedDropTargetSeq) {
+        confirmedDropTarget = targetKey;
+        confirmedDropTargetSeq = seq;
+      }
+    } finally {
+      if (inFlightDropTarget?.seq === seq) {
+        inFlightDropTarget = null;
+      }
+    }
+  })();
+  inFlightDropTarget = { key: targetKey, seq, promise };
+  return promise;
+}
 
 export async function updateFileTabDropTarget(
   projectId: string,
   rect: Pick<DOMRect, "x" | "y" | "width" | "height">,
 ): Promise<void> {
   if (!isTauriRuntime()) return;
-  const published = [projectId, rect.x, rect.y, rect.width, rect.height].join(
+  const targetKey = [projectId, rect.x, rect.y, rect.width, rect.height].join(
     "\u0000",
   );
-  if (published === publishedDropTarget) return;
-  publishedDropTarget = published;
-  await invoke("update_file_tab_drop_target", {
-    projectId,
-    x: rect.x,
-    y: rect.y,
-    width: rect.width,
-    height: rect.height,
-  });
+  await publishFileTabDropTargetState(targetKey, () =>
+    invoke("update_file_tab_drop_target", {
+      projectId,
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+    }),
+  );
 }
 
 export async function clearFileTabDropTarget(): Promise<void> {
   if (!isTauriRuntime()) return;
-  if (publishedDropTarget === null) return;
-  publishedDropTarget = null;
-  await invoke("clear_file_tab_drop_target");
+  await publishFileTabDropTargetState(null, () =>
+    invoke("clear_file_tab_drop_target"),
+  );
 }
 
 
