@@ -190,8 +190,8 @@ export function AskUserDock(props: Props) {
     const store = props.appStore;
     if (!store || !stamp) return;
     const existing = store.state.messages.find((m) => m.id === stamp.id);
-    const feedback = existing?.workflow_feedback as StampedWorkflowFeedback | undefined;
-    if (!existing || !feedback) return;
+    if (!existing?.workflow_feedback) return;
+    const feedback = existing.workflow_feedback as StampedWorkflowFeedback;
     if ((existing.seq ?? 0) !== stamp.seq) return;
     if (feedback[OPTIMISTIC_FEEDBACK_STAMP] !== stamp.token) return;
     if (feedback.answer !== stamp.answer || feedback.resolved_by !== stamp.resolvedBy) return;

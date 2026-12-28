@@ -889,7 +889,7 @@ describe("AskUserDock", () => {
       workflow_feedback: {
         ...current.workflow_feedback!,
         answer: "host settled answer",
-        resolved_by: "system",
+        resolved_by: "coordinator",
       },
     });
 
@@ -897,7 +897,7 @@ describe("AskUserDock", () => {
     await expect(inFlight).resolves.toBe(expectedOk);
     expect(onResolved).toHaveBeenCalledTimes(expectedResolvedCalls);
     expect(appStore.state.messages[0]?.workflow_feedback?.answer).toBe("host settled answer");
-    expect(appStore.state.messages[0]?.workflow_feedback?.resolved_by).toBe("system");
+    expect(appStore.state.messages[0]?.workflow_feedback?.resolved_by).toBe("coordinator");
   });
 
   it("rolls back the local optimistic stamp on ordinary failure without a host event and allows retry", async () => {
