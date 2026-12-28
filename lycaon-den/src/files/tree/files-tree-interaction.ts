@@ -260,10 +260,13 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     return res.path;
   };
 
+  let disposed = false;
+  onCleanup(() => { disposed = true; });
   let openRevision = 0;
   const openFile = (selection: FilesTreeSelection, intent: BufferOpenIntent) => {
     const projectId = props.projectId;
     const current = ++openRevision;
+    const aimRevision = state().aimRevision;
     const address = selection.rootId === outsideRootId(projectId)
       ? treeAddress(projectId, selection.rootId, selection.rootId, selection.path)
       : undefined;
@@ -275,10 +278,10 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
       return;
     }
     void c.openChatLocationFile(projectId, location.id, { path: row }).then(opened => {
-      if (current !== openRevision || props.projectId !== projectId) return;
+      if (disposed || current !== openRevision || state().aimRevision !== aimRevision || props.projectId !== projectId) return;
       publishOpenedFile({ rootId: opened.root_id, rootLabel: OUTSIDE_ROOT_LABEL, path: opened.path, fileId: opened.file_id }, intent);
     }).catch(error => {
-      if (current !== openRevision || props.projectId !== projectId) return;
+      if (disposed || current !== openRevision || state().aimRevision !== aimRevision || props.projectId !== projectId) return;
       reportSurfaceFailure({ code: "files_open_outside_failed", title: "Couldn’t open file", suggestedAction: "Try opening the location again." }, error, projectId);
     });
   };

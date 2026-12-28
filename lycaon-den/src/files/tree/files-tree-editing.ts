@@ -54,6 +54,15 @@ export function createFilesTreeEditing(options: TreeEditingOptions) {
 
   const [renameError, setRenameError] = createSignal<string | null>(null);
   const [renamingBusy, setRenamingBusy] = createSignal(false);
+  const draftGenerations = new Map<string, number>();
+  let renameGeneration = 0;
+
+  const bumpDraftGeneration = (rootId: string, dir: string): number => {
+    const key = filesTreeDirKey(rootId, dir);
+    const next = (draftGenerations.get(key) ?? 0) + 1;
+    draftGenerations.set(key, next);
+    return next;
+  };
 
   const patchDir = (rootId: string, dir: string, patch: Partial<DirState>) => {
     const key = filesTreeDirKey(rootId, dir);
@@ -77,16 +86,19 @@ export function createFilesTreeEditing(options: TreeEditingOptions) {
     dir: string,
     kind: NewEntryKind,
   ) => {
+    bumpDraftGeneration(rootId, dir);
     patchDir(rootId, dir, {
       naming: kind,
       namingDraft: "",
       createError: null,
+      creating: false,
     });
     await disclose(rootId, dir, true);
   };
 
   const cancelNaming = (rootId: string, dir: string) => {
-    patchDir(rootId, dir, { naming: null, namingDraft: "", createError: null });
+    bumpDraftGeneration(rootId, dir);
+    patchDir(rootId, dir, { naming: null, namingDraft: "", createError: null, creating: false });
   };
 
   const submitName = async (
@@ -106,6 +118,9 @@ export function createFilesTreeEditing(options: TreeEditingOptions) {
       });
       return;
     }
+    const dirKey = filesTreeDirKey(rootId, dir);
+    const draftGen = draftGenerations.get(dirKey) ?? 0;
+    const isCurrentDraft = () => (draftGenerations.get(dirKey) ?? 0) === draftGen;
     patchDir(rootId, dir, {
       creating: true,
       createError: null,
@@ -113,7 +128,6 @@ export function createFilesTreeEditing(options: TreeEditingOptions) {
     });
     try {
       const created = await createEntry(kind, rootId, resolved.path);
-      patchDir(rootId, dir, { naming: null, namingDraft: "", creating: false });
       confirmSourceChange({
         root_id: rootId,
         path: created,
@@ -122,10 +136,13 @@ export function createFilesTreeEditing(options: TreeEditingOptions) {
         is_dir: kind === "folder",
         changed_at: new Date().toISOString(),
       });
+      if (!isCurrentDraft()) return;
+      patchDir(rootId, dir, { naming: null, namingDraft: "", creating: false });
       if (kind === "file") {
         openFile({ rootId, rootLabel, path: created }, "permanent");
       }
     } catch (err) {
+      if (!isCurrentDraft()) return;
       patchDir(rootId, dir, {
         creating: false,
         createError: sourceCreateErrorMessage(err),
@@ -150,28 +167,39 @@ export function createFilesTreeEditing(options: TreeEditingOptions) {
       setRenameError(resolved.error);
       return false;
     }
+    const activeTarget = renaming();
+    const opGen = renameGeneration;
+    const isCurrentRename = () =>
+      renameGeneration === opGen &&
+      renaming() === activeTarget &&
+      activeTarget?.rootId === rootId &&
+      activeTarget?.path === fromPath;
     setRenamingBusy(true);
     setRenameError(null);
     try {
       await callbacks.onCommitRename(rootId, fromPath, resolved.path, isDir);
-      callbacks.onCancelRename?.();
+      if (isCurrentRename()) callbacks.onCancelRename?.();
       return true;
     } catch (err) {
-      setRenameError(sourceLifecycleErrorMessage(err));
+      if (isCurrentRename()) setRenameError(sourceLifecycleErrorMessage(err));
       return false;
     } finally {
-      setRenamingBusy(false);
+      if (isCurrentRename()) setRenamingBusy(false);
     }
   };
 
   const cancelRename = () => {
+    renameGeneration++;
+    setRenamingBusy(false);
     callbacks.onCancelRename?.();
     setRenameError(null);
   };
 
   const observeRename = () => {
-    createEffect(renaming, (active) => {
-      if (!active) setRenameError(null);
+    createEffect(renaming, () => {
+      renameGeneration++;
+      setRenamingBusy(false);
+      setRenameError(null);
     });
   };
 
