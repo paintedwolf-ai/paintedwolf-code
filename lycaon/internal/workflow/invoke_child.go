@@ -289,6 +289,13 @@ func (m *Children) invokeChild(
 	if err != nil {
 		return nil, err
 	}
+	if runstate.PhaseEntryAllowedForVars(vars) {
+		vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
+			EntryID: 1,
+			Kind:    runstate.PhaseWakeEntry,
+			Phase:   childRun.CurrentPhase,
+		})
+	}
 	parentVars = SetChildRunIDVar(parentVars, childRun.ID)
 	mutation := runstate.ChildStartMutation{ManifestYAML: snapshot, ProjectDir: projectDir, Vars: vars, ParentVars: parentVars, Messages: messages,
 		Posture: runstate.MutationPosture(childRun, vars, workflowdef.StartPosture(childManifest, childRun.CurrentPhase))}
