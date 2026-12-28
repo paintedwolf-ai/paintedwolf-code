@@ -212,9 +212,9 @@ class ExplorationCaptureTests(unittest.TestCase):
             if any("/crash1" in arg for arg in args):
                 return subprocess.CompletedProcess(args, 1, stdout="FAIL\n", stderr="")
             if any(arg.startswith("-fuzz=^FuzzTagged$") for arg in args):
-                # Controlled dummy child that waits until terminated by SIGTERM.
+                # Controlled dummy child that pauses until terminated by SIGTERM.
                 proc = real_popen(
-                    [sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(60)"],
+                    [sys.executable, "-c", "import signal; print('ready', flush=True); signal.pause()"],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
@@ -229,7 +229,7 @@ class ExplorationCaptureTests(unittest.TestCase):
                 except BaseException:
                     if proc.poll() is None:
                         proc.terminate()
-                        proc.wait(timeout=5)
+                        proc.wait()
                     if proc.stdout is not None:
                         proc.stdout.close()
                     if proc.stderr is not None:
