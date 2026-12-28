@@ -450,10 +450,7 @@ func returnSliceConstValues(body *ast.BlockStmt, constVals map[string]string) (s
 }
 
 func vocabMemberKey(v string) string {
-	if strings.TrimSpace(v) == "" {
-		return "<empty>"
-	}
-	return v
+	return strconv.Quote(v)
 }
 
 func resolveConstOrLit(expr ast.Expr, constVals map[string]string) (string, bool) {
