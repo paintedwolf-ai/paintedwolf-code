@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -54,6 +55,7 @@ type Module struct {
 	boundTables            map[string]map[string]bool
 	statement              context.Context
 	statementScope         *recordrelations.StatementScope
+	readScope              *db.ReadScope
 	statementNum           int
 	reads                  map[string][]recordrelations.ReadRow
 	budget                 graph.Budget
@@ -246,9 +248,15 @@ func (m *Module) BeginStatement(ctx context.Context, statement int) {
 		m.statementScope.Close()
 		m.statementScope = nil
 	}
-	stmtCtx := recordrelations.WithStatementScope(ctx)
+	if m.readScope != nil {
+		m.readScope.Close()
+		m.readScope = nil
+	}
+	stmtCtx, rs := db.WithReadScope(ctx)
+	stmtCtx = recordrelations.WithStatementScope(stmtCtx)
 	m.statement = stmtCtx
 	m.statementScope = recordrelations.StatementScopeFrom(stmtCtx)
+	m.readScope = rs
 	m.statementNum = statement
 	m.releaseHeld()
 	m.reads = map[string][]recordrelations.ReadRow{}
@@ -341,6 +349,10 @@ func (m *Module) End() {
 	if m.statementScope != nil {
 		m.statementScope.Close()
 		m.statementScope = nil
+	}
+	if m.readScope != nil {
+		m.readScope.Close()
+		m.readScope = nil
 	}
 	m.releaseHeld()
 	m.statement, m.reads, m.readCols, m.stated = nil, nil, nil, nil

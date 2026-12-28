@@ -89,18 +89,42 @@ func (s *Store) PrepareContext(ctx context.Context, query string) (*sql.Stmt, er
 	return s.writer.PrepareContext(ctx, query)
 }
 
-// QueryContext runs on the read-only pool.
+// QueryContext runs on the read-only pool, reusing any active ReadScope
+// snapshot pinned to ctx so statement-wide reads never acquire a second
+// connection from the reader pool.
 func (s *Store) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	if s == nil || s.reader == nil {
 		return nil, errors.New("query durable store: reader is closed")
 	}
+	if scope := readScopeFrom(ctx); scope != nil {
+		tx, owned, err := scope.pin(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		if tx != nil && !owned {
+			return tx.QueryContext(ctx, query, args...)
+		}
+		if owned && tx != nil {
+			_ = tx.Rollback()
+		}
+	}
 	return s.reader.QueryContext(ctx, query, args...)
 }
 
-// QueryRowContext runs on the read-only pool.
+// QueryRowContext runs on the read-only pool, reusing any active ReadScope
+// snapshot pinned to ctx.
 func (s *Store) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	if s == nil || s.reader == nil {
 		panic("query durable store: nil reader")
+	}
+	if scope := readScopeFrom(ctx); scope != nil {
+		tx, owned, err := scope.pin(ctx, s)
+		if err == nil && tx != nil && !owned {
+			return tx.QueryRowContext(ctx, query, args...)
+		}
+		if owned && tx != nil {
+			_ = tx.Rollback()
+		}
 	}
 	return s.reader.QueryRowContext(ctx, query, args...)
 }

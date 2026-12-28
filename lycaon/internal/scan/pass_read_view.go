@@ -20,39 +20,44 @@ type PassReadView struct {
 	store *FullPassStore
 	mu    sync.Mutex
 	tx    *sql.Tx
+	owned bool
 	qtx   *db.Queries
 	roots map[string]fullPassRoot
 }
 
-// OpenReadView begins one read-only SQLite snapshot transaction on s.
+// OpenReadView begins one read-only SQLite snapshot transaction on s, or reuses
+// the transaction pinned to ctx's active ReadScope.
 func (s *FullPassStore) OpenReadView(ctx context.Context) (*PassReadView, error) {
 	if s == nil || s.tx.db == nil {
 		return nil, nil
 	}
-	tx, err := db.BeginReadSnapshot(ctx, s.tx.db)
+	tx, owned, err := db.PinReadSnapshot(ctx, s.tx.db)
 	if err != nil {
 		return nil, err
 	}
 	return &PassReadView{
 		store: s,
 		tx:    tx,
+		owned: owned,
 		qtx:   s.tx.queries.WithTx(tx),
 		roots: make(map[string]fullPassRoot),
 	}, nil
 }
 
-// Close releases the pinned read-only SQLite snapshot. It is safe to call more
-// than once.
+// Close releases the pinned read-only SQLite snapshot when this view owns it.
+// It is safe to call more than once.
 func (v *PassReadView) Close() {
 	if v == nil {
 		return
 	}
 	v.mu.Lock()
 	tx := v.tx
+	owned := v.owned
 	v.tx = nil
+	v.owned = false
 	v.qtx = nil
 	v.mu.Unlock()
-	if tx != nil {
+	if owned && tx != nil {
 		_ = tx.Rollback()
 	}
 }

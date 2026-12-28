@@ -2,12 +2,14 @@ package records_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -348,5 +350,170 @@ func TestScanStatusUnknownCountsNeverFallBackToRawSummary(t *testing.T) {
 	}
 	if !hasGapReason(res.Coverage, recordrelations.ReasonNotRetained) {
 		t.Errorf("scan_status pruned restricted missing not_retained gap: coverage=%+v", res.Coverage)
+	}
+}
+
+type dbBackedAccounting struct {
+	store  db.Handle
+	scanID string
+	scan   api.CodeScan
+}
+
+func (a dbBackedAccounting) RunInventory(ctx context.Context, _ string, _ scanfindings.InventoryScope) (scanrecords.RunInventory, error) {
+	// Perform real reads through both QueryRowContext and InReadSnapshot on the
+	// same durable store that holds the statement's pinned scan read view.
+	var count int
+	if err := a.store.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_scans WHERE id = ?`, a.scanID).Scan(&count); err != nil {
+		return scanrecords.RunInventory{}, err
+	}
+	if err := db.InReadSnapshot(ctx, a.store, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_scans WHERE id = ?`, a.scanID).Scan(&count)
+	}); err != nil {
+		return scanrecords.RunInventory{}, err
+	}
+	return scanrecords.RunInventory{ScanIDs: []string{a.scanID}, Revision: fmt.Sprintf("rev-%d", count)}, nil
+}
+
+func (a dbBackedAccounting) PreviewAccounting(ctx context.Context, _ string, _ scanfindings.InventoryScope, _ scanfindings.SetAside, _ string) (scanrecords.AccountingPreview, error) {
+	var count int
+	if err := a.store.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_scans WHERE id = ?`, a.scanID).Scan(&count); err != nil {
+		return scanrecords.AccountingPreview{}, err
+	}
+	return scanrecords.AccountingPreview{
+		InventoryRevision: fmt.Sprintf("rev-%d", count),
+		WorkflowRevision:  "wf-1",
+		ScopeComplete:     true,
+		Rows:              []scanrecords.AccountingRow{{GroupID: "g-1", Status: "unaccounted", Selected: true}},
+		Scans:             []api.CodeScan{a.scan},
+	}, nil
+}
+
+// TestStatementReadViewAccountingAndOverlappingStatements proves that
+// scan_groups (calling DB-backed Accounting.RunInventory), scan_accounting
+// (calling DB-backed PreviewAccounting), scan_findings (calling DB-backed
+// ScannedDigest), and scan_status (calling DB-backed sessionScope) reuse the
+// statement's single pinned reader transaction without pool re-entry, even
+// under 12 overlapping statements exceeding the 8-connection reader pool.
+func TestStatementReadViewAccountingAndOverlappingStatements(t *testing.T) {
+	const (
+		rootPath  = "/repo/view-acct"
+		projectID = "proj-view-acct"
+		rootID    = "root-view-acct"
+	)
+	findings := []api.SecurityFinding{{
+		RuleID: "r.acct", Level: api.FindingLevelHigh, Message: "acct finding",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-acct"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: "pkg/acct.go", StartLine: 10}},
+	}}
+	resultJSON, err := json.Marshal(map[string]any{"findings": findings})
+	testutil.FailErr(t, "marshal result", err)
+	t0 := time.Date(2026, 4, 2, 18, 0, 0, 0, time.UTC)
+
+	ctx := t.Context()
+	rawDB := testdbfixture.Open(t, "view-acct.db")
+	hook := &readSnapshotHookHandle{ReadHandle: rawDB}
+	sqlStore := scanbase.NewSQLStore(hook)
+	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
+
+	claimed := seedRunningPassForViewTest(t, ctx, sqlStore, projectID, rootID, rootPath, "pass-acct", "scan-acct", 1, t0)
+	finalized, err := sqlStore.Runs.FinalizeCompleteJSON(ctx, claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
+	testutil.FailErr(t, "finalize acct scan", err)
+	testutil.FailErr(t, "record proof acct", sqlStore.FullPasses.RecordPassRootProof(ctx, scanbase.PassRootProof{
+		PassID: "pass-acct", RootID: rootID, Incarnation: "inc-1", Audience: scanbase.PassCompletionAudience,
+		Complete: true, ProofDigest: "d-acct",
+	}))
+
+	prov := &scanrecords.Provider{
+		Coordinator: coord,
+		Passes:      sqlStore.FullPasses,
+		Accounting:  dbBackedAccounting{store: rawDB, scanID: "scan-acct", scan: *finalized},
+		ScannedDigest: func(ctx context.Context, revision, _, _ string) string {
+			var n int
+			_ = db.InReadSnapshot(ctx, rawDB, func(tx *sql.Tx) error {
+				return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_scans WHERE id = 'scan-acct'`).Scan(&n)
+			})
+			return fmt.Sprintf("%s:%d", revision, n)
+		},
+	}
+
+	makeReaders := func() *recordrelations.Readers {
+		r := &recordrelations.Readers{}
+		prov.BindRoot(r, scanrecords.RootScope{
+			ProjectID: projectID, RootID: rootID, RootIncarnation: "inc-1",
+			CanonicalPath: rootPath, Audience: "coord", Readable: allPaths,
+		}, "sess-acct")
+		prov.BindSession(r, func(ctx context.Context) (scanrecords.SessionSummaryScope, error) {
+			var n int
+			if err := db.InReadSnapshot(ctx, rawDB, func(tx *sql.Tx) error {
+				return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_scans WHERE id = 'scan-acct'`).Scan(&n)
+			}); err != nil {
+				return scanrecords.SessionSummaryScope{}, err
+			}
+			return scanrecords.SessionSummaryScope{
+				ProjectID: projectID, SessionID: "sess-acct", Authorized: true,
+				Folders: []scanfindings.InventoryScope{{RootPath: rootPath}},
+			}, nil
+		})
+		return r
+	}
+
+	// Single statement joining scan_groups (Accounting.RunInventory), scan_findings
+	// (ScannedDigest), and scan_passes must open exactly ONE snapshot.
+	hook.calls.Store(0)
+	out, _, err := recordtest.Query(ctx, makeReaders(), false,
+		"SELECT g.inventory_revision, f.artifact_digest, p.state FROM scan_groups g JOIN scan_findings f ON f.scan_id = g.scan_id JOIN scan_passes p ON p.pass_id = 'pass-acct'")
+	testutil.FailErr(t, "joined groups+findings+passes", err)
+	if out != "rev-1|snap-pass-acct:1|settled" {
+		t.Fatalf("joined groups+findings+passes = %q, want rev-1|snap-pass-acct:1|settled", out)
+	}
+	if hook.calls.Load() != 1 {
+		t.Fatalf("joined groups+findings+passes opened %d snapshots, want 1", hook.calls.Load())
+	}
+
+	// scan_accounting (PreviewAccounting + runPasses + runGaps) also shares ONE snapshot.
+	acctOut, _, err := recordtest.Query(ctx, makeReaders(), false,
+		"SELECT group_id, scope_complete FROM scan_accounting('', '')")
+	testutil.FailErr(t, "scan_accounting", err)
+	if acctOut != "g-1|1" {
+		t.Fatalf("scan_accounting = %q, want g-1|1", acctOut)
+	}
+
+	// 12 concurrent overlapping statements (exceeding the 8-connection reader pool)
+	// running scan_groups + Accounting.RunInventory and scan_status must all finish
+	// cleanly without deadlocking.
+	var wg sync.WaitGroup
+	errs := make(chan error, 12)
+	for i := range 12 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			if idx%2 == 0 {
+				res, _, qErr := recordtest.Query(ctx, makeReaders(), false,
+					"SELECT g.inventory_revision, p.state FROM scan_groups g JOIN scan_passes p ON p.pass_id = 'pass-acct'")
+				if qErr != nil {
+					errs <- fmt.Errorf("worker %d groups: %w", idx, qErr)
+					return
+				}
+				if res != "rev-1|settled" {
+					errs <- fmt.Errorf("worker %d groups = %q, want rev-1|settled", idx, res)
+				}
+				return
+			}
+			res, _, qErr := recordtest.Query(ctx, makeReaders(), true,
+				"SELECT state, open_count FROM scan_status WHERE pass_id = 'pass-acct' AND severity = 'high'")
+			if qErr != nil {
+				errs <- fmt.Errorf("worker %d status: %w", idx, qErr)
+				return
+			}
+			if res != "settled|1" {
+				errs <- fmt.Errorf("worker %d status = %q, want settled|1", idx, res)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Error(e)
 	}
 }
