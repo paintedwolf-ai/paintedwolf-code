@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -128,31 +129,78 @@ func TestRequestDecisionValidation(t *testing.T) {
 }
 
 func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
-	const first = "11111111-1111-4111-8111-111111111111"
-	cases := []map[string]any{
-		{"artifact_id": nil}, {"artifact_id": ""}, {"artifact_id": 42},
-		{"artifact_ids": nil}, {"artifact_ids": "bad"}, {"artifact_ids": []any{}},
-		{"artifact_ids": []any{first, 42}}, {"artifact_ids": []any{first, ""}},
-		{"artifact_ids": []any{first, "bad"}}, {"artifact_ids": []any{first, first}},
-		{"artifact_id": first, "artifact_ids": []any{}},
+	const (
+		first  = "11111111-1111-4111-8111-111111111111"
+		second = "22222222-2222-4222-8222-222222222222"
+		third  = "33333333-3333-4333-8333-333333333333"
+		fourth = "44444444-4444-4444-8444-444444444444"
+		fifth  = "55555555-5555-4555-8555-555555555555"
+	)
+	cfg, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load stock hint config", err)
+
+	cases := []struct {
+		name       string
+		attachment map[string]any
+		wantCode   policycode.Code
+		wantCount  int
+		wantReason string
+	}{
+		{"nil artifact_id", map[string]any{"artifact_id": nil}, policycode.RequestDecisionArtifactShape, 0, "artifact IDs must be UUID strings"},
+		{"empty artifact_id", map[string]any{"artifact_id": ""}, policycode.RequestDecisionArtifactShape, 0, "artifact IDs must be nonempty valid UUID strings"},
+		{"numeric artifact_id", map[string]any{"artifact_id": 42}, policycode.RequestDecisionArtifactShape, 0, "artifact IDs must be UUID strings"},
+		{"nil artifact_ids", map[string]any{"artifact_ids": nil}, policycode.RequestDecisionArtifactShape, 0, "artifact_ids must be an array of UUID strings"},
+		{"string artifact_ids", map[string]any{"artifact_ids": "bad"}, policycode.RequestDecisionArtifactShape, 0, "artifact_ids must be an array of UUID strings"},
+		{"empty artifact_ids", map[string]any{"artifact_ids": []any{}}, policycode.RequestDecisionArtifactArity, 0, ""},
+		{"single artifact_ids", map[string]any{"artifact_ids": []any{first}}, policycode.RequestDecisionArtifactArity, 1, ""},
+		{"overflow artifact_ids", map[string]any{"artifact_ids": []any{first, second, third, fourth, fifth}}, policycode.RequestDecisionArtifactArity, 5, ""},
+		{"numeric element in artifact_ids", map[string]any{"artifact_ids": []any{first, 42}}, policycode.RequestDecisionArtifactShape, 0, "artifact IDs must be UUID strings"},
+		{"empty element in artifact_ids", map[string]any{"artifact_ids": []any{first, ""}}, policycode.RequestDecisionArtifactShape, 0, "artifact IDs must be nonempty valid UUID strings"},
+		{"invalid uuid in artifact_ids", map[string]any{"artifact_ids": []any{first, "bad"}}, policycode.RequestDecisionArtifactShape, 0, "artifact IDs must be nonempty valid UUID strings"},
+		{"duplicate artifact_ids", map[string]any{"artifact_ids": []any{first, first}}, policycode.RequestDecisionArtifactShape, 0, "artifact_ids must name distinct artifacts"},
+		{"mutually exclusive fields", map[string]any{"artifact_id": first, "artifact_ids": []any{}}, policycode.RequestDecisionArtifactShape, 0, "artifact_id and artifact_ids are mutually exclusive"},
 	}
-	for _, attachment := range cases {
-		reg := tools.NewDefaultRegistry()
-		rec := &fakeDecisionRecorder{}
-		testutil.FailErr(t, "register decision", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
-		args := map[string]any{"question": "Which design?", "options": []any{"first", "second"}}
-		for k, v := range attachment {
-			args[k] = v
-		}
-		_, err := reg.Run(t.Context(), workertools.RequestDecisionTool, args, tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: "child",
-				ParentSessionID: "parent",
-				WorkerJobID:     "job"},
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := tools.NewDefaultRegistry()
+			rec := &fakeDecisionRecorder{}
+			testutil.FailErr(t, "register decision", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
+			args := map[string]any{"question": "Which design?", "options": []any{"first", "second"}}
+			for k, v := range tc.attachment {
+				args[k] = v
+			}
+			_, err := reg.Run(t.Context(), workertools.RequestDecisionTool, args, tools.ToolContext{
+				Identity: tools.InvocationIdentity{SessionID: "child",
+					ParentSessionID: "parent",
+					WorkerJobID:     "job"},
+			})
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) || reject.Code != tc.wantCode || rec.calls != 0 {
+				t.Fatalf("args=%v err=%v want=%s calls=%d", tc.attachment, err, tc.wantCode, rec.calls)
+			}
+			if tc.wantCode == policycode.RequestDecisionArtifactArity {
+				if reject.Data["count"] != tc.wantCount {
+					t.Fatalf("arity data = %+v, want count=%d", reject.Data, tc.wantCount)
+				}
+				if _, hasReason := reject.Data["reason"]; hasReason {
+					t.Fatalf("arity data unexpectedly carried reason: %+v", reject.Data)
+				}
+			} else {
+				if reject.Data["reason"] != tc.wantReason {
+					t.Fatalf("shape data = %+v, want reason=%q", reject.Data, tc.wantReason)
+				}
+				if _, hasCount := reject.Data["count"]; hasCount {
+					t.Fatalf("shape data unexpectedly carried count: %+v", reject.Data)
+				}
+			}
+			rendered := guidance.EnvelopeHintMessage(t.Context(), cfg, nil, reject.Code.String(), reject.Data)
+			if rendered == "" || rendered == reject.Code.String() {
+				t.Fatalf("guidance fell back to bare code for %s: %q", reject.Code, rendered)
+			}
+			if tc.wantReason != "" && !strings.Contains(rendered, tc.wantReason) {
+				t.Fatalf("shape guidance omitted reason %q:\n%s", tc.wantReason, rendered)
+			}
 		})
-		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || (reject.Code != policycode.RequestDecisionArtifactShape && reject.Code != policycode.RequestDecisionArtifactArity) || rec.calls != 0 {
-			t.Fatalf("malformed attachments were lost or recorded: args=%v err=%v calls=%d", attachment, err, rec.calls)
-		}
 	}
 }
 

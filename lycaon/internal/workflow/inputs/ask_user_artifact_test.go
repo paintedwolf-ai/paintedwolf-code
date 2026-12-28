@@ -299,3 +299,57 @@ func TestAskUserWorkspacePathNotCopiedWhenPending(t *testing.T) {
 		t.Fatalf("pending refusal stored %d artifacts", len(items))
 	}
 }
+
+func TestAskUserMultiArtifactReviewRetryKeepsOrderedEvidence(t *testing.T) {
+	fx, store := startWorkspaceAsk(t)
+	ctx := context.Background()
+	art1, err := store.Put(ctx, fx.sess.ID, visual.Entry{
+		Meta:  wire.VisualArtifact{Mime: "image/png", Source: wire.VisualArtifactSourceCapture, EvidenceHandle: "page#1"},
+		Bytes: visual.TestPNG1x1Bytes(),
+	})
+	testutil.FailErr(t, "Put art1", err)
+	art2, err := store.Put(ctx, fx.sess.ID, visual.Entry{
+		Meta:  wire.VisualArtifact{Mime: "image/png", Source: wire.VisualArtifactSourceCapture, EvidenceHandle: "page#2"},
+		Bytes: visual.TestPNG1x1Bytes(),
+	})
+	testutil.FailErr(t, "Put art2", err)
+
+	_, err = fx.runAskUser(ctx, map[string]any{
+		"prompt":    "Review both states?",
+		"purpose":   "review",
+		"artifacts": []any{art1.ID, art2.ID},
+		"options":   []any{"Ship", "Hold"},
+	}, workspaceAskContext(fx, "call_review_conflict"))
+	if err == nil || !strings.Contains(err.Error(), "ASK_USER_REVIEW_OPTIONS") {
+		t.Fatalf("want ASK_USER_REVIEW_OPTIONS, got %v", err)
+	}
+
+	out, err := fx.runAskUser(ctx, map[string]any{
+		"prompt":    "Review both states?",
+		"purpose":   "review",
+		"artifacts": []any{art1.ID, art2.ID},
+	}, workspaceAskContext(fx, "call_review_retry"))
+	testutil.FailErr(t, "review retry", err)
+	var body map[string]any
+	testutil.FailErr(t, "unmarshal", json.Unmarshal([]byte(out), &body))
+	phaseID, _ := body["phase_id"].(string)
+
+	msgs, err := fx.repositories.Transcript.GetMessages(ctx, fx.sess.ID)
+	testutil.FailErr(t, "GetMessages", err)
+	for _, m := range msgs {
+		if m.WorkflowFeedback == nil || m.WorkflowFeedback.PhaseID != phaseID {
+			continue
+		}
+		if m.WorkflowFeedback.Purpose != "review" {
+			t.Fatalf("purpose = %q, want review", m.WorkflowFeedback.Purpose)
+		}
+		if len(m.WorkflowFeedback.ArtifactIDs) != 2 || m.WorkflowFeedback.ArtifactIDs[0] != art1.ID || m.WorkflowFeedback.ArtifactIDs[1] != art2.ID {
+			t.Fatalf("ordered artifact_ids = %v, want [%s %s]", m.WorkflowFeedback.ArtifactIDs, art1.ID, art2.ID)
+		}
+		if len(m.WorkflowFeedback.Options) != 3 {
+			t.Fatalf("review options = %v, want 3 synthesized options", m.WorkflowFeedback.Options)
+		}
+		return
+	}
+	t.Fatal("retried multi-artifact review card missing")
+}

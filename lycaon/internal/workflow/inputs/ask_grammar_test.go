@@ -3,9 +3,11 @@ package inputs
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -23,7 +25,8 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 		{"prompt too long", UserInputRequest{Prompt: strings.Repeat("🚀", MaxAskUserPromptRunes+1)}, "ASK_USER_PROMPT_TOO_LONG"},
 		{"options on text", UserInputRequest{Prompt: "q", Options: []string{"a", "b"}}, "ASK_USER_OPTIONS_FORBIDDEN"},
 		{"choice needs options", UserInputRequest{Prompt: "q", ResponseType: api.FeedbackResponseSingleChoice}, "ASK_USER_OPTIONS_REQUIRED"},
-		{"artifact missing", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}}, "ASK_USER_ARTIFACT_NOT_FOUND"},
+		{"review artifact overflow", UserInputRequest{Prompt: "q", Artifacts: []string{"a", "b", "c", "d", "e"}}, "ASK_USER_COMPARE_ARITY"},
+		{"compare artifact overflow", UserInputRequest{Prompt: "q", Purpose: "compare", Artifacts: []string{"a", "b", "c", "d", "e"}}, "ASK_USER_COMPARE_ARITY"},
 		{"compare options forbidden", UserInputRequest{Prompt: "q", Purpose: "compare", Artifacts: []string{"a", "b"}, Options: []string{"Approve", "Reject"}}, "ASK_USER_COMPARE_OPTIONS"},
 		{"clarify with artifacts", UserInputRequest{Prompt: "q", Purpose: "clarify", Artifacts: []string{"a"}}, "ASK_USER_PURPOSE_INVALID"},
 		{"review without artifacts", UserInputRequest{Prompt: "q", Purpose: "review"}, "ASK_USER_PURPOSE_INVALID"},
@@ -39,15 +42,6 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "artifact missing" {
-				_, err := normalizeAskUserRequest(UserInputRequest{Prompt: "q", Artifacts: []string{"a", "b", "c", "d", "e"}})
-				reject := &AskUserReject{}
-				ok := errors.As(err, &reject)
-				if !ok || reject.Code != policycode.AskUserCompareArity {
-					t.Fatalf("err = %v want ASK_USER_COMPARE_ARITY", err)
-				}
-				return
-			}
 			_, err := normalizeAskUserRequest(tc.req)
 			reject := &AskUserReject{}
 			ok := errors.As(err, &reject)
@@ -55,6 +49,62 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 				t.Fatalf("err = %v want %s", err, tc.code)
 			}
 		})
+	}
+}
+
+func TestAskUserReviewRetryPreservesOrderedArtifactsAndDistinguishesBounds(t *testing.T) {
+	ordered := []string{
+		"017d0ba9-2b68-4931-b1b5-124b62684e66",
+		"52f0e958-f6b4-4f5c-9a4b-0644c65d76e7",
+		"9f8e8af1-6507-4772-b141-12648dc16e20",
+	}
+	_, err := normalizeAskUserRequest(UserInputRequest{
+		Prompt:    "Review ordered screens",
+		Purpose:   "review",
+		Artifacts: ordered,
+		Options:   []string{"Ship", "Hold"},
+	})
+	var reviewReject *AskUserReject
+	if !errors.As(err, &reviewReject) || reviewReject.Code != policycode.AskUserReviewOptions {
+		t.Fatalf("err = %v want ASK_USER_REVIEW_OPTIONS", err)
+	}
+
+	// Retrying review without options keeps all ordered artifacts intact.
+	retried, err := normalizeAskUserRequest(UserInputRequest{
+		Prompt:    "Review ordered screens",
+		Purpose:   "review",
+		Artifacts: ordered,
+	})
+	testutil.FailErr(t, "review retry without options", err)
+	if retried.purpose != "review" || !slices.Equal(retried.artifactRefs, ordered) || len(retried.options) != 3 {
+		t.Fatalf("retried = %+v, want purpose=review ordered=%v options=3", retried, ordered)
+	}
+
+	// Underflow (compare with 1 artifact) and overflow (5 artifacts) carry distinct
+	// counts and render distinct guidance through the stock policy pack.
+	_, errUnder := normalizeAskUserRequest(UserInputRequest{
+		Prompt:    "Compare",
+		Purpose:   "compare",
+		Artifacts: []string{"a"},
+	})
+	_, errOver := normalizeAskUserRequest(UserInputRequest{
+		Prompt:    "Review too many",
+		Purpose:   "review",
+		Artifacts: []string{"a", "b", "c", "d", "e"},
+	})
+	var underRej, overRej *AskUserReject
+	if !errors.As(errUnder, &underRej) || underRej.Code != policycode.AskUserCompareArity || underRej.Data["ask_artifact_count"] != 1 {
+		t.Fatalf("underflow = %v want ASK_USER_COMPARE_ARITY count=1", errUnder)
+	}
+	if !errors.As(errOver, &overRej) || overRej.Code != policycode.AskUserCompareArity || overRej.Data["ask_artifact_count"] != 5 {
+		t.Fatalf("overflow = %v want ASK_USER_COMPARE_ARITY count=5", errOver)
+	}
+	cfg, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load stock hint config", err)
+	underMsg := guidance.EnvelopeHintMessage(t.Context(), cfg, nil, underRej.Code.String(), underRej.Data)
+	overMsg := guidance.EnvelopeHintMessage(t.Context(), cfg, nil, overRej.Code.String(), overRej.Data)
+	if underMsg == overMsg || !strings.Contains(underMsg, "1") || !strings.Contains(overMsg, "5") {
+		t.Fatalf("underflow and overflow guidance did not distinguish bounds:\nunder=%s\nover=%s", underMsg, overMsg)
 	}
 }
 
