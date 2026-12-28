@@ -1,0 +1,453 @@
+package workflowadmin_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/scan"
+	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
+	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/testutil/scantest"
+	"github.com/lycaon/lycaon/internal/workflow"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+type gatedScanObligation struct {
+	workflow.ObligationKind
+	mu       sync.Mutex
+	armed    bool
+	observed chan struct{}
+	release  chan struct{}
+}
+
+func (g *gatedScanObligation) Status(ctx context.Context, workflowRunID, phase string) (wire.WorkflowRunObligation, error) {
+	st, err := g.ObligationKind.Status(ctx, workflowRunID, phase)
+	if err == nil && st.Status == wire.ObligationStatusEmpty {
+		g.mu.Lock()
+		armed := g.armed
+		if armed {
+			g.armed = false
+		}
+		g.mu.Unlock()
+		if armed {
+			close(g.observed)
+			<-g.release
+		}
+	}
+	return st, err
+}
+
+func registerObligationTestManifest(wfMgr *workflow.RunManager, manifest workflowdef.Manifest) {
+	m := workflowdef.FinalizeManifest(manifest)
+	all := wfMgr.Resolver.Overlay.All()
+	if all == nil {
+		all = map[string]workflowdef.Manifest{}
+	}
+	all[m.ID+"@"+m.Version] = m
+	wfMgr.Resolver.Overlay = workflowdef.NewRegistry(all)
+}
+
+func TestObligationEntryIdentityAndNoOpPendingReconcile(t *testing.T) {
+	f := newRoutesFixture(t, nil)
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	sqlDB := f.sessions.DB()
+	projectDir := f.workDir
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(projectDir, "main.go"), []byte("package main\n"), 0o600))
+
+	scanStore := scan.NewSQLStore(sqlDB)
+	coord := scantest.Coordinator(t, scanStore, nil)
+	reg := &scannerfixture.MockRegistry{Scanners: []scan.CodeScanner{
+		&scannerfixture.MockScanner{IDVal: "lycaon-sast", CategoryList: []wire.ScanCategory{wire.ScanCategorySAST, wire.ScanCategorySecurity}},
+	}}
+	gates := scancfg.DefaultGatesConfig()
+	triggers := &scan.TriggerService{Coordinator: coord, Registry: reg, Gates: gates}
+	cadenceSvc := scancadence.New(scanStore, coord, reg, nil, gates, triggers)
+
+	scanOb := &scan.WorkflowObligation{
+		Triggers: triggers,
+		Reads:    scanStore.Reads,
+		Passes:   scanStore.FullPasses,
+		Full:     cadenceSvc,
+		Runs:     wfMgr.Store.Runs.Get,
+		Params:   wfMgr.Obligations.ObligationParams,
+		EntryID:  wfMgr.Obligations.EntryID,
+		ProjectRoots: func(context.Context, string) ([]string, error) {
+			return []string{projectDir}, nil
+		},
+	}
+	wfMgr.Obligations.Register(scanOb)
+
+	condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	wfMgr.SetConditionRegistry(condReg)
+
+	registerObligationTestManifest(wfMgr, workflowdef.Manifest{
+		ID: "obligation-entry-reconcile-flow", Version: "1.0.0", Name: "Obligation Entry Reconcile Flow",
+		Phases:   []string{"verify", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "verify", ActivityLabel: "Verify",
+				OnEnter: workflowdef.PhaseOnEnter{
+					PromptCoordinator: true,
+					Obligations: []workflowdef.ObligationDef{
+						{Kind: scan.WorkflowObligationKind, Params: map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}},
+					},
+				},
+				CompleteWhen: "gates_satisfied",
+				Gates:        []string{"obligation_settled:scan", "separate_ready_gate"},
+				Next:         "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+
+	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+	testutil.FailErr(t, "CreateForProject", err)
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "obligation-entry-reconcile-flow", WorkflowVersion: "1.0.0", Request: "verify",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+
+	vars1, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "GetScaffoldVars", err)
+	entry1 := runstate.PhaseWakeFromVars(vars1, run).EntryID
+	manifest, err := wfMgr.Resolver.ForRun(ctx, run)
+	testutil.FailErr(t, "Resolver.ForRun", err)
+	def, _ := manifest.PhaseByID("verify")
+
+	// Start entry 1 pass and establish stable pending summary.
+	testutil.FailErr(t, "TriggerOnEnter entry 1", wfMgr.Obligations.TriggerOnEnter(ctx, run, entry1, projectDir, def))
+
+	// Unchanged pending reconcile must not bump SQL revision or break expected-revision actions.
+	runBefore, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload runBefore", err)
+	revBefore := runBefore.Revision
+	var outboxBefore int
+	_ = sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_outbox`).Scan(&outboxBefore)
+
+	testutil.FailErr(t, "EnsureOnEnter unchanged pending", wfMgr.Obligations.EnsureOnEnter(ctx, runBefore, entry1, projectDir, def))
+
+	runAfter, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload runAfter", err)
+	var outboxAfter int
+	_ = sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_outbox`).Scan(&outboxAfter)
+	if runAfter.Revision != revBefore || outboxAfter != outboxBefore {
+		t.Fatalf("unchanged pending reconcile mutated state: rev %d->%d outbox %d->%d", revBefore, runAfter.Revision, outboxBefore, outboxAfter)
+	}
+	// Expected-revision action using runBefore still succeeds.
+	snapVars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "GetScaffoldVars snap", err)
+	snapVars = runstate.SetHostVar(snapVars, "expected_rev_probe", "ok")
+	testutil.FailErr(t, "expected-revision UpdateVars after no-op reconcile", wfMgr.Store.State.UpdateVars(ctx, runBefore, projectDir, snapVars))
+
+	// Timeout bound scanner for entry 1 and notify terminal.
+	passes1, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entry1)
+	testutil.FailErr(t, "passes1", err)
+	scanID1 := passes1[0].Members[0].Scan.ID
+	_, err = sqlDB.ExecContext(ctx,
+		`UPDATE code_scans SET status = ?, error = ?, completed_at = ? WHERE id = ?`,
+		string(wire.CodeScanStatusFailed), "scanner timed out", time.Now().UTC().Format(time.RFC3339Nano), scanID1,
+	)
+	testutil.FailErr(t, "mark scan 1 timed out", err)
+	testutil.FailErr(t, "RecordObligationTerminal", wfMgr.Obligations.RecordObligationTerminal(ctx, run.ID, scan.WorkflowObligationKind))
+
+	// Durable JSON numeric round-trip check: entry_id is stamped and preserved.
+	varsAfterFail, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "GetScaffoldVars after fail", err)
+	rawJSON, err := json.Marshal(varsAfterFail)
+	testutil.FailErr(t, "marshal vars", err)
+	var roundTripped map[string]any
+	testutil.FailErr(t, "unmarshal vars", json.Unmarshal(rawJSON, &roundTripped))
+	if !conditions.ObligationFailedInVars(roundTripped, scan.WorkflowObligationKind) {
+		t.Fatalf("expected ObligationFailedInVars = true for matching entry %d after JSON round-trip", entry1)
+	}
+
+	// Reused effective entry (pause/resume retaining obligation_entry_id=entry1) still honors failure.
+	reusedVars := runstate.StampPhaseWake(roundTripped, runstate.PhaseWakeRecord{
+		EntryID:           entry1 + 10,
+		ObligationEntryID: entry1,
+		Kind:              runstate.PhaseWakeResume,
+		Phase:             "verify",
+		WakeOwed:          true,
+	})
+	if !conditions.ObligationFailedInVars(reusedVars, scan.WorkflowObligationKind) {
+		t.Fatal("expected reused effective obligation_entry_id to retain entry 1 failure")
+	}
+
+	// True legacy control (no phase_wake): untagged failure is honored.
+	legacyVars := map[string]any{
+		"obligations": map[string]any{
+			"scan": map[string]any{"status": wire.ObligationStatusFailed, "error": "legacy"},
+		},
+	}
+	if !conditions.ObligationFailedInVars(legacyVars, scan.WorkflowObligationKind) {
+		t.Fatal("expected true legacy untagged failure to be honored")
+	}
+
+	// Stale untagged summary on a stamped entry must NOT block reentry or settle gate.
+	run, err = wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload run", err)
+	entry2 := run.Revision + 1
+	untaggedFailVars := runstate.SetHostVar(varsAfterFail, "obligations.scan", map[string]any{
+		"status": wire.ObligationStatusFailed,
+		"error":  "stale untagged failure",
+	})
+	varsEntry2 := runstate.StampPhaseWake(untaggedFailVars, runstate.PhaseWakeRecord{
+		EntryID:       entry2,
+		Kind:          runstate.PhaseWakeReenter,
+		Phase:         "verify",
+		PreviousPhase: "verify",
+		WakeOwed:      true,
+	})
+	testutil.FailErr(t, "commit reentry entry 2", wfMgr.Store.State.UpdateVars(ctx, run, projectDir, varsEntry2))
+	if conditions.ObligationFailedInVars(varsEntry2, scan.WorkflowObligationKind) {
+		t.Fatal("stale untagged failure must not match stamped entry 2")
+	}
+	statusBefore, err := scanOb.Status(ctx, run.ID, "verify")
+	testutil.FailErr(t, "scanOb.Status entry 2", err)
+	if conditions.ObligationSettled(statusBefore, varsEntry2, scan.WorkflowObligationKind) {
+		t.Fatal("stale untagged failure must not settle empty entry 2 gate")
+	}
+
+	// EnsureOnEnter starts the exact new scan pass for entry 2 and updates summary once.
+	testutil.FailErr(t, "EnsureOnEnter entry 2", wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, projectDir, def))
+	passes2, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entry2)
+	testutil.FailErr(t, "passes2", err)
+	if len(passes2) != 1 {
+		t.Fatalf("entry 2 passes = %d, want 1", len(passes2))
+	}
+}
+
+func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffects(t *testing.T) {
+	setup := func(t *testing.T, flowID string) (*routesFixture, *scan.SQLStore, *scancadence.Service, *gatedScanObligation, *wire.WorkflowRun, workflowdef.PhaseDef, *[]string) {
+		t.Helper()
+		f := newRoutesFixture(t, nil)
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+		sqlDB := f.sessions.DB()
+		projectDir := f.workDir
+		testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(projectDir, "main.go"), []byte("package main\n"), 0o600))
+
+		scanStore := scan.NewSQLStore(sqlDB)
+		coord := scantest.Coordinator(t, scanStore, nil)
+		reg := &scannerfixture.MockRegistry{Scanners: []scan.CodeScanner{
+			&scannerfixture.MockScanner{IDVal: "lycaon-sast", CategoryList: []wire.ScanCategory{wire.ScanCategorySAST, wire.ScanCategorySecurity}},
+		}}
+		gates := scancfg.DefaultGatesConfig()
+		triggers := &scan.TriggerService{Coordinator: coord, Registry: reg, Gates: gates}
+		cadenceSvc := scancadence.New(scanStore, coord, reg, nil, gates, triggers)
+
+		var preemptMu sync.Mutex
+		var preempted []string
+		cadenceSvc.Preempt = func(_ context.Context, scanID, reason string) {
+			preemptMu.Lock()
+			preempted = append(preempted, scanID+":"+reason)
+			preemptMu.Unlock()
+		}
+
+		realOb := &scan.WorkflowObligation{
+			Triggers: triggers,
+			Reads:    scanStore.Reads,
+			Passes:   scanStore.FullPasses,
+			Full:     cadenceSvc,
+			Runs:     wfMgr.Store.Runs.Get,
+			Params:   wfMgr.Obligations.ObligationParams,
+			EntryID:  wfMgr.Obligations.EntryID,
+			ProjectRoots: func(context.Context, string) ([]string, error) {
+				return []string{projectDir}, nil
+			},
+		}
+		gated := &gatedScanObligation{
+			ObligationKind: realOb,
+			observed:       make(chan struct{}),
+			release:        make(chan struct{}),
+		}
+		wfMgr.Obligations.Register(gated)
+
+		condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+		testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+		wfMgr.SetConditionRegistry(condReg)
+
+		registerObligationTestManifest(wfMgr, workflowdef.Manifest{
+			ID: flowID, Version: "1.0.0", Name: flowID,
+			Phases:   []string{"verify", "done"},
+			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+			PhaseDefs: []workflowdef.PhaseDef{
+				{
+					ID: "verify", ActivityLabel: "Verify",
+					OnEnter: workflowdef.PhaseOnEnter{
+						PromptCoordinator: true,
+						Obligations: []workflowdef.ObligationDef{
+							{Kind: scan.WorkflowObligationKind, Params: map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}},
+						},
+					},
+					CompleteWhen: "gates_satisfied",
+					Gates:        []string{"obligation_settled:scan", "separate_ready_gate"},
+					Next:         "done",
+				},
+				{ID: "done", ActivityLabel: "Done", Terminal: true},
+			},
+		})
+
+		sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+		testutil.FailErr(t, "CreateForProject", err)
+		run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+			WorkflowID: flowID, WorkflowVersion: "1.0.0", Request: "verify",
+		})
+		testutil.FailErr(t, "StartHuman", err)
+		manifest, err := wfMgr.Resolver.ForRun(ctx, run)
+		testutil.FailErr(t, "Resolver.ForRun", err)
+		def, _ := manifest.PhaseByID("verify")
+		return f, scanStore, cadenceSvc, gated, run, def, &preempted
+	}
+
+	t.Run("cancel_first_leaves_no_pass_owed_work_binding_or_preemption", func(t *testing.T) {
+		f, scanStore, _, gated, run, def, preempted := setup(t, "cancel-first-flow")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		run, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload run", err)
+		vars1, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		entry2 := run.Revision + 1
+		vars2 := runstate.StampPhaseWake(vars1, runstate.PhaseWakeRecord{
+			EntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit entry2", wfMgr.Store.State.UpdateVars(ctx, run, f.workDir, vars2))
+
+		gated.mu.Lock()
+		gated.armed = true
+		gated.mu.Unlock()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, f.workDir, def)
+		}()
+		select {
+		case <-gated.observed:
+		case err := <-done:
+			t.Fatalf("EnsureOnEnter returned early: %v", err)
+		}
+
+		_, err = wfMgr.Controls.Cancel(ctx, run.ID, "")
+		testutil.FailErr(t, "Cancel", err)
+		close(gated.release)
+		testutil.FailErr(t, "EnsureOnEnter after cancel", <-done)
+
+		passes, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entry2)
+		testutil.FailErr(t, "FullPassesForWorkflowEntry", err)
+		if len(passes) != 0 {
+			t.Fatalf("cancel-first admitted %d passes for entry %d, want 0", len(passes), entry2)
+		}
+		if len(*preempted) != 0 {
+			t.Fatalf("cancel-first preempted %v, want none", *preempted)
+		}
+		canonical, err := scan.CanonicalPath(f.workDir)
+		testutil.FailErr(t, "CanonicalPath", err)
+		series, err := scanStore.Series.ListSeriesForPath(ctx, canonical)
+		testutil.FailErr(t, "ListSeriesForPath", err)
+		for _, row := range series {
+			if row.OwedFullPassID != "" {
+				t.Fatalf("cancel-first left owed full pass %q on series %+v", row.OwedFullPassID, row)
+			}
+		}
+	})
+
+	t.Run("same_name_reentry_first_rejects_stale_entry_admission", func(t *testing.T) {
+		f, scanStore, _, gated, run, def, _ := setup(t, "reentry-first-flow")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		run, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload run", err)
+		vars1, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		entry2 := run.Revision + 1
+		vars2 := runstate.StampPhaseWake(vars1, runstate.PhaseWakeRecord{
+			EntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit entry2", wfMgr.Store.State.UpdateVars(ctx, run, f.workDir, vars2))
+
+		gated.mu.Lock()
+		gated.armed = true
+		gated.mu.Unlock()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, f.workDir, def)
+		}()
+		select {
+		case <-gated.observed:
+		case err := <-done:
+			t.Fatalf("EnsureOnEnter returned early: %v", err)
+		}
+
+		// Commit a newer same-name reentry (entry3) before entry2 resumes.
+		runCur, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload runCur", err)
+		entry3 := runCur.Revision + 1
+		vars3 := runstate.StampPhaseWake(vars2, runstate.PhaseWakeRecord{
+			EntryID: entry3, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit entry3", wfMgr.Store.State.UpdateVars(ctx, runCur, f.workDir, vars3))
+
+		close(gated.release)
+		testutil.FailErr(t, "EnsureOnEnter stale entry2", <-done)
+
+		passes2, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entry2)
+		testutil.FailErr(t, "passes2", err)
+		if len(passes2) != 0 {
+			t.Fatalf("same-name reentry-first admitted %d passes for stale entry %d, want 0", len(passes2), entry2)
+		}
+	})
+
+	t.Run("simultaneous_ensure_admits_single_pass", func(t *testing.T) {
+		f, scanStore, _, _, run, def, _ := setup(t, "simultaneous-ensure-flow")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		run, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload run", err)
+		vars1, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		entry2 := run.Revision + 1
+		vars2 := runstate.StampPhaseWake(vars1, runstate.PhaseWakeRecord{
+			EntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit entry2", wfMgr.Store.State.UpdateVars(ctx, run, f.workDir, vars2))
+
+		var wg sync.WaitGroup
+		errs := make(chan error, 2)
+		for range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs <- wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, f.workDir, def)
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			testutil.FailErr(t, "simultaneous EnsureOnEnter", err)
+		}
+		passes2, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entry2)
+		testutil.FailErr(t, "passes2", err)
+		if len(passes2) != 1 {
+			t.Fatalf("simultaneous EnsureOnEnter admitted %d passes for entry %d, want 1", len(passes2), entry2)
+		}
+	})
+}

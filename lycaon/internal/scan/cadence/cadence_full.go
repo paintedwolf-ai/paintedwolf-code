@@ -47,6 +47,17 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	}
 	admission := fullPassAdmission{c: c}
 	c.mu.Lock()
+	if bind.AllowAdmission != nil {
+		allowed, allowErr := bind.AllowAdmission(ctx)
+		if allowErr != nil {
+			c.mu.Unlock()
+			return scanbase.FullPass{}, allowErr
+		}
+		if !allowed {
+			c.mu.Unlock()
+			return scanbase.FullPass{}, scanbase.ErrWorkflowAdmissionStale
+		}
+	}
 	if workflowRunID := strings.TrimSpace(bind.WorkflowRunID); workflowRunID != "" && bind.WorkflowEntryID > 0 {
 		existing, err := c.fullPasses.FullPassesForWorkflowEntry(ctx, workflowRunID, bind.WorkflowEntryID)
 		if err != nil {

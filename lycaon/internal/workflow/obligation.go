@@ -1,7 +1,10 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"log/slog"
@@ -150,12 +153,18 @@ func (m *Obligations) stampObligationFailed(ctx context.Context, run *api.Workfl
 	return err
 }
 
-// stampObligationVars refreshes phase obligation summaries.
+// stampObligationVars refreshes phase obligation summaries only when changed.
 func (m *Obligations) stampObligationVars(ctx context.Context, run *api.WorkflowRun, entryID int64, def workflowdef.PhaseDef) error {
 	if m == nil || run == nil || !def.HasOnEnterObligations() {
 		return nil
 	}
 	_, _, err := m.Vars.StampForPhaseEntry(ctx, run.ID, entryID, def.ID, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		effectiveEntryID := entryID
+		if wake, ok := runstate.CommittedPhaseWakeFromVars(vars, current); ok {
+			if eff := wake.EffectiveObligationEntryID(); eff > 0 {
+				effectiveEntryID = eff
+			}
+		}
 		changed := false
 		for _, ob := range def.OnEnter.Obligations {
 			kind := m.Kinds[ob.Kind]
@@ -166,9 +175,12 @@ func (m *Obligations) stampObligationVars(ctx context.Context, run *api.Workflow
 			if err != nil {
 				return nil, false, err
 			}
-			summary := obligationSummaryVar(status)
+			summary := obligationSummaryVar(status, effectiveEntryID)
 			if status.Status == api.ObligationStatusEmpty && conditions.ObligationFailedInVars(vars, ob.Kind) {
 				// Keep failures that have no ledger row.
+				continue
+			}
+			if obligationSummariesEqual(existingObligationSummary(vars, ob.Kind), summary) {
 				continue
 			}
 			vars = runstate.SetHostVar(vars, runstate.ObligationsVarKey+"."+ob.Kind, summary)
@@ -179,11 +191,32 @@ func (m *Obligations) stampObligationVars(ctx context.Context, run *api.Workflow
 	return err
 }
 
-// obligationSummaryVar flattens detail beside status and error.
-func obligationSummaryVar(status api.WorkflowRunObligation) map[string]any {
+func existingObligationSummary(vars map[string]any, kind string) map[string]any {
+	raw, ok := vars[runstate.ObligationsVarKey].(map[string]any)
+	if !ok {
+		return nil
+	}
+	existing, _ := raw[kind].(map[string]any)
+	return existing
+}
+
+func obligationSummariesEqual(a, b map[string]any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	aj, aErr := json.Marshal(a)
+	bj, bErr := json.Marshal(b)
+	if aErr != nil || bErr != nil {
+		return false
+	}
+	return bytes.Equal(aj, bj)
+}
+
+// obligationSummaryVar flattens detail beside status, error, and effective entry_id.
+func obligationSummaryVar(status api.WorkflowRunObligation, effectiveEntryID int64) map[string]any {
 	out := map[string]any{}
 	for k, v := range status.Detail {
-		if k == "status" || k == "error" {
+		if k == "status" || k == "error" || k == "entry_id" {
 			continue
 		}
 		out[k] = v
@@ -191,6 +224,9 @@ func obligationSummaryVar(status api.WorkflowRunObligation) map[string]any {
 	out["status"] = status.Status
 	if strings.TrimSpace(status.Error) != "" {
 		out["error"] = strings.TrimSpace(status.Error)
+	}
+	if effectiveEntryID > 0 {
+		out["entry_id"] = effectiveEntryID
 	}
 	return out
 }
@@ -219,17 +255,66 @@ func (m *Obligations) EnsureOnEnter(ctx context.Context, run *api.WorkflowRun, e
 	return m.runOnEnter(ctx, run, entryID, projectDir, def, true)
 }
 
+type staleAdmissionError interface {
+	StaleObligationAdmission() bool
+}
+
+func isStaleObligationAdmission(err error) bool {
+	var stale staleAdmissionError
+	return errors.As(err, &stale) && stale.StaleObligationAdmission()
+}
+
+func (m *Obligations) entryCurrent(ctx context.Context, runID, phaseID string, expectedEntryID, expectedObligationEntryID int64) (bool, error) {
+	if m == nil || m.Runs == nil {
+		return true, nil
+	}
+	current, err := m.Runs.Get(ctx, strings.TrimSpace(runID))
+	if err != nil {
+		return false, err
+	}
+	if current == nil || current.Status != api.WorkflowRunStatusRunning {
+		return false, nil
+	}
+	if phaseID = strings.TrimSpace(phaseID); phaseID != "" && strings.TrimSpace(current.CurrentPhase) != phaseID {
+		return false, nil
+	}
+	if expectedEntryID <= 0 && expectedObligationEntryID <= 0 {
+		return true, nil
+	}
+	vars, err := m.Runs.GetScaffoldVars(ctx, current.ID)
+	if err != nil {
+		return false, err
+	}
+	if !runstate.HasPhaseWakeVar(vars) {
+		return true, nil
+	}
+	wake, ok := runstate.CommittedPhaseWakeFromVars(vars, current)
+	if !ok {
+		return false, nil
+	}
+	if expectedEntryID > 0 && wake.EntryID != expectedEntryID {
+		return false, nil
+	}
+	if expectedObligationEntryID > 0 && wake.EffectiveObligationEntryID() != expectedObligationEntryID {
+		return false, nil
+	}
+	return true, nil
+}
+
 func (m *Obligations) runOnEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, def workflowdef.PhaseDef, skipStarted bool) error {
 	if m == nil || run == nil || !def.HasOnEnterObligations() {
 		return nil
 	}
 	var currentVars map[string]any
-	if skipStarted && m.Runs != nil {
+	if m.Runs != nil {
 		v, err := m.Runs.GetScaffoldVars(ctx, run.ID)
 		if err != nil {
-			return fmt.Errorf("read workflow vars before ensuring obligations: %w", err)
+			if skipStarted {
+				return fmt.Errorf("read workflow vars before ensuring obligations: %w", err)
+			}
+		} else {
+			currentVars = v
 		}
-		currentVars = v
 	}
 	obligationEntryID := entryID
 	if wake, ok := runstate.CommittedPhaseWakeFromVars(currentVars, run); ok {
@@ -255,7 +340,15 @@ func (m *Obligations) runOnEnter(ctx context.Context, run *api.WorkflowRun, entr
 				continue
 			}
 		}
+		if current, curErr := m.entryCurrent(ctx, run.ID, def.ID, entryID, obligationEntryID); curErr != nil {
+			return curErr
+		} else if !current {
+			return nil
+		}
 		if err := kind.OnPhaseEnter(ctx, run, obligationEntryID, projectDir, ob.Params); err != nil {
+			if isStaleObligationAdmission(err) {
+				return nil
+			}
 			if stampErr := m.stampObligationFailed(ctx, run, entryID, obligationEntryID, def.ID, ob.Kind, err); stampErr != nil {
 				slog.WarnContext(ctx, "persist failed workflow phase obligation",
 					"run_id", run.ID, "phase", def.ID, "kind", ob.Kind, "error", stampErr)

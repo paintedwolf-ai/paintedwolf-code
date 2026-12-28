@@ -1014,6 +1014,36 @@ var ErrSecurityScannersOff = errors.New("security scanners are off")
 var ErrNoScannerAvailable = errors.New("no selected scanner is available for this project")
 
 // FullScanContext binds a full pass to who asked for it.
+type staleWorkflowAdmissionError struct{}
+
+func (staleWorkflowAdmissionError) Error() string                  { return "workflow full pass admission stale" }
+func (staleWorkflowAdmissionError) StaleObligationAdmission() bool { return true }
+
+// ErrWorkflowAdmissionStale reports that a workflow-scoped full pass request
+// was rejected before durable admission because the run is no longer running
+// on the expected phase, entry, and effective obligation identity.
+var ErrWorkflowAdmissionStale error = staleWorkflowAdmissionError{}
+
+type workflowAdmissionCheckKey struct{}
+
+// WithWorkflowAdmissionCheck attaches a short admission-time liveness predicate
+// to ctx so workflow-scoped RequestFull calls reject stale runs before durable
+// pass creation, widening, or owed-series writes.
+func WithWorkflowAdmissionCheck(ctx context.Context, check func(context.Context) (bool, error)) context.Context {
+	if check == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, workflowAdmissionCheckKey{}, check)
+}
+
+func workflowAdmissionCheckFromContext(ctx context.Context) func(context.Context) (bool, error) {
+	if ctx == nil {
+		return nil
+	}
+	check, _ := ctx.Value(workflowAdmissionCheckKey{}).(func(context.Context) (bool, error))
+	return check
+}
+
 type FullScanContext struct {
 	SessionID           string
 	WorkflowRunID       string
@@ -1021,6 +1051,9 @@ type FullScanContext struct {
 	ProjectID           string
 	Categories          []api.ScanCategory
 	AdditionalRootPaths []string
+	// AllowAdmission, when set, is evaluated under the cadence admission mutex
+	// before any durable pass creation, widening, or series owed-work writes.
+	AllowAdmission func(context.Context) (bool, error)
 }
 
 type FullScanRequester interface {
