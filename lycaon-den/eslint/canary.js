@@ -75,6 +75,24 @@ for (const entry of cases) {
   }
 }
 
+// Verify configured ESLint routing covers every test-code.json path class under Den roots.
+const clockScopeRouteChecks = [
+  { file: "shared/__tests__/clock.ts", active: true },
+  { file: "src/test_clock.ts", active: true },
+  { file: "src/testcorpus/clock.ts", active: true },
+  { file: "src/verification_tests/clock.ts", active: true },
+  { file: "e2e/sidecar-cors.spec.ts", active: true },
+  { file: "src/App.tsx", active: false },
+];
+for (const route of clockScopeRouteChecks) {
+  const cfg = await eslint.calculateConfigForFile(path.join(denRoot, route.file));
+  const setting = cfg?.rules?.["den/no-unscoped-real-time-in-tests"];
+  const active = Array.isArray(setting) ? setting[0] !== 0 && setting[0] !== "off" : Boolean(setting && setting !== "off");
+  if (active !== route.active) {
+    failures.push(`den/no-unscoped-real-time-in-tests routing: expected active=${route.active} for ${route.file}, got ${active}`);
+  }
+}
+
 if (failures.length > 0) {
   console.error(`Lint canary failed:\n  ${failures.join("\n  ")}`);
   process.exit(1);

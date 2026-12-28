@@ -1,8 +1,36 @@
+import fs from "node:fs";
+import path from "node:path";
 import solid from "eslint-plugin-solid/configs/typescript";
 import tailwind from "eslint-plugin-tailwindcss";
 import tseslint from "typescript-eslint";
 import invariants from "./eslint/invariants/index.js";
 import den from "./eslint/plugin.js";
+
+const testCodeRule = JSON.parse(
+  fs.readFileSync(
+    path.resolve(import.meta.dirname, "../lycaon/test/contract/maintainability/test-code.json"),
+    "utf8",
+  ),
+);
+
+const denTestCodeFiles = [
+  "e2e/**/*.{ts,tsx}",
+  ...testCodeRule.directories.flatMap((dir) => [
+    `src/${dir}/**/*.{ts,tsx}`,
+    `src/**/${dir}/**/*.{ts,tsx}`,
+    `shared/${dir}/**/*.ts`,
+    `shared/**/${dir}/**/*.ts`,
+  ]),
+  ...testCodeRule.names
+    .filter((glob) => !/\.(rs|go|py)$/.test(glob))
+    .flatMap((glob) => {
+      if (glob.endsWith(".*")) {
+        const stem = glob.slice(0, -2);
+        return [`src/**/${stem}.{ts,tsx}`, `shared/**/${stem}.ts`];
+      }
+      return [`src/**/${glob}.{ts,tsx}`, `shared/**/${glob}.ts`];
+    }),
+];
 
 export default tseslint.config(
   {
@@ -133,23 +161,7 @@ export default tseslint.config(
     },
   },
   {
-    files: [
-      "src/**/*.test.{ts,tsx}",
-      "src/**/*.spec.{ts,tsx}",
-      "src/**/test/**/*.{ts,tsx}",
-      "src/**/tests/**/*.{ts,tsx}",
-      "src/**/__tests__/**/*.{ts,tsx}",
-      "src/**/testutil/**/*.{ts,tsx}",
-      "src/**/testsupport/**/*.{ts,tsx}",
-      "src/**/testfixture/**/*.{ts,tsx}",
-      "src/**/test_support/**/*.{ts,tsx}",
-      "src/**/*_testutil.{ts,tsx}",
-      "src/**/*_testsupport.{ts,tsx}",
-      "shared/**/*.test.ts",
-      "shared/**/*.spec.ts",
-      "shared/**/test/**/*.ts",
-      "e2e/**/*.{ts,tsx}",
-    ],
+    files: denTestCodeFiles,
     rules: {
       "den/no-unscoped-real-time-in-tests": "error",
     },

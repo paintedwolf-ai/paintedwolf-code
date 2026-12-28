@@ -226,8 +226,19 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(self.lines("src/fixture.test.ts", "vi.useFakeTimers({ shouldAdvanceTime: true });\n"), [1])
 
     def test_typescript_test_support_directories_are_checked(self):
-        self.assertEqual(self.lines("lycaon-den/e2e/helpers.ts", TYPESCRIPT), flagged_lines(TYPESCRIPT))
+        self.assertEqual(self.lines("scripts/e2e/helpers.ts", TYPESCRIPT), flagged_lines(TYPESCRIPT))
+        self.assertEqual(self.lines("lycaon-den/src/api/mocks/fixture.test.ts", TYPESCRIPT), flagged_lines(TYPESCRIPT))
         self.assertEqual(self.findings("lycaon-den/e2e/types.d.ts", TYPESCRIPT), [])
+        # Den ESLint-covered test paths delegate sleeps/deadlines while retaining race/ordering checks.
+        for covered in (
+            "lycaon-den/shared/__tests__/clock.ts",
+            "lycaon-den/src/test_clock.ts",
+            "lycaon-den/src/testcorpus/clock.ts",
+            "lycaon-den/src/verification_tests/clock.ts",
+            "lycaon-den/e2e/helpers.ts",
+        ):
+            self.assertTrue(check.covered_by_den_eslint(pathlib.Path(covered)), covered)
+            self.assertEqual(self.lines(covered, TYPESCRIPT), [98, 99, 120])
 
     def test_rust_timing_dependences_are_reported_in_test_code_only(self):
         self.assertEqual(self.lines("src/fixture.rs", RUST), flagged_lines(RUST))

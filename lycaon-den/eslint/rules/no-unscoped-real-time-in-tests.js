@@ -350,8 +350,7 @@ export default {
             ) {
               context.report({ node: cur, messageId: "fixedSleep" });
             } else if (
-              path.length === 1 &&
-              NUMERIC_SLEEP_NAMES.has(path[0]) &&
+              NUMERIC_SLEEP_NAMES.has(path[path.length - 1]) &&
               cur.arguments.length >= 1 &&
               isPositiveNumberLiteral(cur.arguments[0]) &&
               !isInsideLoopInSameFn(cur) &&
@@ -360,16 +359,13 @@ export default {
               context.report({ node: cur, messageId: "fixedSleep" });
             } else if (
               path.length >= 2 &&
-              path[path.length - 1] === "waitForTimeout" &&
-              !caps.timers
+              path[path.length - 1] === "waitForTimeout"
             ) {
               context.report({ node: cur, messageId: "fixedSleep" });
             } else if (
-              path.length === 2 &&
-              path[0] === "browser" &&
-              path[1] === "pause" &&
-              !isLocalBinding(sourceCode, cur, "browser") &&
-              !caps.timers
+              path.length >= 2 &&
+              path[path.length - 2] === "browser" &&
+              path[path.length - 1] === "pause"
             ) {
               context.report({ node: cur, messageId: "fixedSleep" });
             }
@@ -600,36 +596,41 @@ export const cases = [
     `,
     errors: 2,
   },
-  // 7. Playwright destructured page.waitForTimeout and page.clock.install does not exempt runner sleeps.
+  // 7. Playwright waitForTimeout and browser.pause are external to runner timers even under vi.useFakeTimers().
   {
     file: "e2e/sidecar-cors.spec.ts",
     code: `
       import { test } from "@playwright/test";
-      test("playwright page waitForTimeout", async ({ page }) => {
+      declare const vi: { useFakeTimers(): void };
+      test("playwright external waits", async ({ page }) => {
         await page.clock.install();
+        vi.useFakeTimers();
         await page.waitForTimeout(100);
-        setTimeout(() => {}, 50);
+        const browser = { pause: (_ms: number) => Promise.resolve() };
+        await browser.pause(50);
       });
     `,
     errors: 2,
   },
-  // 8. Restored TS_SLEEPS coverage (window.setTimeout, numeric sleep/delay/wait) & non-vitest vi import / local shadows.
+  // 8. Restored TS_SLEEPS coverage (window.setTimeout, numeric sleep/utils.delay) & non-vitest vi import / local shadows.
   {
     file: CANARY_TEST_FILE,
     code: `
       import { it } from "vitest";
       import { vi } from "./not-vitest.ts";
       declare function sleep(ms: number): Promise<void>;
+      declare const utils: { delay(ms: number): Promise<void> };
       it("non-vitest vi and restored sleep forms", async () => {
         vi.useFakeTimers();
         window.setTimeout(() => {}, 50);
         await sleep(50);
+        await utils.delay(50);
       });
       it("shadowed setTimeout", () => {
         const setTimeout = (_fn: () => void, _ms: number) => 0;
         setTimeout(() => {}, 50);
       });
     `,
-    errors: 2,
+    errors: 3,
   },
 ];
