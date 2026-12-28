@@ -743,7 +743,7 @@ describe("AskUserDock", () => {
   it("multi says the typed answer joins the picked options rather than replacing them", () => {
     const { getByTestId, container } = render(() => (
       <AskUserDock
-        meta={{ ...choiceMeta, response_type: "multi_choice" }}
+        meta={{ ...choiceMeta, response_type: "multi_choice", allow_other: true }}
         client={client()}
         {...base}
       />
@@ -918,7 +918,7 @@ describe("AskUserDock", () => {
         }}
       />
     ));
-    const secretInput = secretView.getByTestId("ask-user-secret-input") as HTMLInputElement;
+    const secretInput = secretView.getByLabelText("API_TOKEN") as HTMLInputElement;
     fireEvent.input(secretInput, { target: { value: "s3cr3t-val" } });
     expect(await secretSubmit!("unrelated draft", undefined, true)).toBe("keep-draft");
     expect(cSecret.resolveWorkflowSecret).toHaveBeenCalledWith("run-1", "ask-secret", {
