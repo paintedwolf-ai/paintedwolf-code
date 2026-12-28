@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -97,18 +97,19 @@ func runDecideExport(args []string) error {
 	if err := parseStrictFlags(fs, args); err != nil {
 		return exitCodeError{code: 2, err: err}
 	}
-	roots, err := readRoots(*rootsPath)
+	roots, rootsInfo, err := readRoots(*rootsPath)
 	if err != nil {
 		return exitCodeError{code: 2, err: err}
 	}
 	ctx := context.Background()
+	// openReceiptStore requires a non-empty --db path (there is no implicit default DB).
 	queries, closeDB, err := openReceiptStore(ctx, *dbPath)
 	if err != nil {
 		return err
 	}
 	defer closeDB()
 
-	inputs, err := collectExportInputs(*dbPath, *rootsPath)
+	inputs, err := collectExportInputs(*dbPath, *rootsPath, rootsInfo)
 	if err != nil {
 		return exitCodeError{code: 2, err: err}
 	}
@@ -117,7 +118,7 @@ func runDecideExport(args []string) error {
 		{flag: "--retention", path: *retentionPath},
 		{flag: "--requests", path: *requestsPath},
 	}
-	opened, cleanup, err := openAndVerifyExportOutputs(inputs, specs)
+	opened, cleanup, err := openAndVerifyExportOutputs(inputs, specs, openDecideOutput)
 	if err != nil {
 		return err
 	}
@@ -144,7 +145,7 @@ func runDecideExport(args []string) error {
 
 type exportPathIdentity struct {
 	label     string
-	abs       string
+	raw       string
 	canonical string
 	info      os.FileInfo
 }
@@ -154,118 +155,128 @@ type exportOutputSpec struct {
 	path string
 }
 
-type openedExportOutput struct {
-	flag          string
-	abs           string
-	canonical     string
-	existedBefore bool
-	file          *os.File
-	info          os.FileInfo
-}
-
-func resolveCanonicalPath(abs string) string {
-	cleaned := filepath.Clean(abs)
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
-		return filepath.Clean(resolved)
+// resolveCanonicalPath resolves symlinks in kernel traversal order before applying
+// lexical cleaning, so paths like link/../file resolve relative to link's target.
+func resolveCanonicalPath(raw string) (string, error) {
+	if resolved, err := filepath.EvalSymlinks(raw); err == nil {
+		abs, err := filepath.Abs(resolved)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Clean(abs), nil
 	}
-	// Resolve the nearest existing ancestor so symlinked parents and uncleaned tails match.
+	// If the leaf does not exist yet, resolve its parent via EvalSymlinks first when
+	// the leaf is a normal name (not "." or "..") so symlink/.. is never collapsed lexically.
+	trimmed := strings.TrimRight(raw, string(os.PathSeparator))
+	if trimmed != "" {
+		if idx := strings.LastIndexByte(trimmed, os.PathSeparator); idx >= 0 {
+			parent, base := trimmed[:idx], trimmed[idx+1:]
+			if parent == "" {
+				parent = string(os.PathSeparator)
+			}
+			if base != "" && base != "." && base != ".." {
+				if resolvedParent, err := filepath.EvalSymlinks(parent); err == nil {
+					abs, err := filepath.Abs(filepath.Join(resolvedParent, base))
+					if err != nil {
+						return "", err
+					}
+					return filepath.Clean(abs), nil
+				}
+			}
+		}
+	}
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", err
+	}
+	cleaned := filepath.Clean(abs)
 	dir := cleaned
 	var tail []string
 	for {
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return cleaned
+			return cleaned, nil
 		}
 		tail = append([]string{filepath.Base(dir)}, tail...)
 		dir = parent
 		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 			parts := append([]string{resolved}, tail...)
-			return filepath.Clean(filepath.Join(parts...))
+			return filepath.Clean(filepath.Join(parts...)), nil
 		}
 	}
 }
 
-func collectExportInputs(dbPath, rootsPath string) ([]exportPathIdentity, error) {
+func collectExportInputs(dbPath, rootsPath string, rootsInfo os.FileInfo) ([]exportPathIdentity, error) {
 	var inputs []exportPathIdentity
-	addInput := func(label, raw string) error {
-		abs, err := filepath.Abs(raw)
+	addInput := func(label, raw string, optional bool, existingInfo os.FileInfo) error {
+		info := existingInfo
+		if info == nil {
+			var err error
+			info, err = os.Stat(raw)
+			if err != nil {
+				if optional && errors.Is(err, os.ErrNotExist) {
+					info = nil
+				} else {
+					return fmt.Errorf("stat %s %q: %w", label, raw, err)
+				}
+			}
+		}
+		canonical, err := resolveCanonicalPath(raw)
 		if err != nil {
 			return fmt.Errorf("resolve %s %q: %w", label, raw, err)
 		}
-		abs = filepath.Clean(abs)
-		canonical := resolveCanonicalPath(abs)
-		info, _ := os.Stat(abs)
-		inputs = append(inputs, exportPathIdentity{label: label, abs: abs, canonical: canonical, info: info})
+		inputs = append(inputs, exportPathIdentity{label: label, raw: raw, canonical: canonical, info: info})
 		return nil
 	}
-	addDBWithSidecars := func(raw string) error {
-		if err := addInput("--db", raw); err != nil {
-			return err
+	if strings.TrimSpace(dbPath) != "" {
+		if err := addInput("--db", dbPath, false, nil); err != nil {
+			return nil, err
 		}
 		base := inputs[len(inputs)-1]
-		seen := map[string]bool{base.abs: true}
-		bases := []string{base.abs}
-		if base.canonical != "" && !seen[base.canonical] {
-			seen[base.canonical] = true
+		bases := []string{dbPath}
+		if base.canonical != "" && base.canonical != dbPath {
 			bases = append(bases, base.canonical)
 		}
 		for _, b := range bases {
 			for _, suffix := range []string{"-wal", "-shm", "-journal"} {
-				sidecar := b + suffix
-				if err := addInput("--db"+suffix, sidecar); err != nil {
-					return err
+				if err := addInput("--db"+suffix, b+suffix, true, nil); err != nil {
+					return nil, err
 				}
 			}
 		}
-		return nil
-	}
-	if strings.TrimSpace(dbPath) != "" {
-		if err := addDBWithSidecars(dbPath); err != nil {
-			return nil, err
-		}
 	}
 	if strings.TrimSpace(rootsPath) != "" {
-		if err := addInput("--roots", rootsPath); err != nil {
+		if err := addInput("--roots", rootsPath, false, rootsInfo); err != nil {
 			return nil, err
 		}
 	}
 	return inputs, nil
 }
 
-func matchesIdentity(abs, canonical string, info os.FileInfo, other exportPathIdentity) bool {
-	if abs == other.abs || canonical == other.canonical {
+func matchesIdentity(a, b exportPathIdentity) bool {
+	if a.canonical != "" && a.canonical == b.canonical {
 		return true
 	}
-	if info != nil && other.info != nil && os.SameFile(info, other.info) {
+	if a.info != nil && b.info != nil && os.SameFile(a.info, b.info) {
 		return true
 	}
 	return false
 }
 
-func openAndVerifyExportOutputs(inputs []exportPathIdentity, specs []exportOutputSpec) (map[string]*os.File, func(), error) {
-	// 1. Preflight every output before opening or creating anything.
-	type preparedSpec struct {
-		flag          string
-		abs           string
-		canonical     string
-		existedBefore bool
-		info          os.FileInfo
-	}
-	var prepared []preparedSpec
+func openAndVerifyExportOutputs(
+	inputs []exportPathIdentity,
+	specs []exportOutputSpec,
+	openFn func(path string, appendMode bool) (*os.File, error),
+) (map[string]*os.File, func(), error) {
+	// 1. Preflight every output before opening anything.
+	var prepared []exportPathIdentity
 	for _, spec := range specs {
 		if spec.path == "" {
 			continue
 		}
-		abs, err := filepath.Abs(spec.path)
-		if err != nil {
-			return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("resolve %s %q: %w", spec.flag, spec.path, err)}
-		}
-		abs = filepath.Clean(abs)
-		linfo, lerr := os.Lstat(abs)
-		var existedBefore bool
+		linfo, lerr := os.Lstat(spec.path)
 		var existingInfo os.FileInfo
 		if lerr == nil {
-			existedBefore = true
 			if linfo.Mode()&os.ModeSymlink != 0 {
 				return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("%s %q must not be a symlink", spec.flag, spec.path)}
 			}
@@ -273,132 +284,125 @@ func openAndVerifyExportOutputs(inputs []exportPathIdentity, specs []exportOutpu
 				return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("%s %q must be a regular file", spec.flag, spec.path)}
 			}
 			existingInfo = linfo
-		} else if !os.IsNotExist(lerr) {
+		} else if !errors.Is(lerr, os.ErrNotExist) {
 			return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("stat %s %q: %w", spec.flag, spec.path, lerr)}
 		}
-		canonical := resolveCanonicalPath(abs)
+		canonical, err := resolveCanonicalPath(spec.path)
+		if err != nil {
+			return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("resolve %s %q: %w", spec.flag, spec.path, err)}
+		}
+		candidate := exportPathIdentity{label: spec.flag, raw: spec.path, canonical: canonical, info: existingInfo}
 		for _, inp := range inputs {
-			if matchesIdentity(abs, canonical, existingInfo, inp) {
+			if matchesIdentity(candidate, inp) {
 				return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("%s %q conflicts with input %s", spec.flag, spec.path, inp.label)}
 			}
 		}
 		for _, prev := range prepared {
-			if matchesIdentity(abs, canonical, existingInfo, exportPathIdentity{abs: prev.abs, canonical: prev.canonical, info: prev.info}) {
-				return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("%s %q duplicates output %s", spec.flag, spec.path, prev.flag)}
+			if matchesIdentity(candidate, prev) {
+				return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("%s %q duplicates output %s", spec.flag, spec.path, prev.label)}
 			}
 		}
-		prepared = append(prepared, preparedSpec{
-			flag:          spec.flag,
-			abs:           abs,
-			canonical:     canonical,
-			existedBefore: existedBefore,
-			info:          existingInfo,
-		})
+		prepared = append(prepared, candidate)
 	}
 
-	// 2. Open all outputs non-truncating (appendMode=true) so pre-existing outputs stay intact on any failure.
-	var opened []openedExportOutput
-	rollback := func() {
+	// 2. Open all outputs non-truncating (appendMode=true). Never delete on rollback
+	//    because OpenWrite does not use O_EXCL and cannot prove exclusive creation.
+	type openedHandle struct {
+		id   exportPathIdentity
+		file *os.File
+	}
+	var opened []openedHandle
+	closeOpened := func() {
 		for _, o := range opened {
 			_ = o.file.Close()
-			if !o.existedBefore && o.info != nil && o.info.Size() == 0 {
-				expected := o.info
-				_ = fseffect.Remove(fseffect.RemoveRequest{
-					Location: fseffect.PathLocation(o.abs),
-					BeforeCommit: func(target fseffect.Target) error {
-						info, err := target.Lstat()
-						if err != nil {
-							return err
-						}
-						if !os.SameFile(info, expected) || info.Size() != 0 {
-							return fmt.Errorf("destination changed during cleanup")
-						}
-						return nil
-					},
-				})
-			}
 		}
 	}
 
 	for _, p := range prepared {
-		f, err := openDecideOutput(p.abs, true)
+		f, err := openFn(p.canonical, true)
 		if err != nil {
-			rollback()
+			closeOpened()
 			return nil, nil, err
 		}
 		fi, err := f.Stat()
 		if err != nil {
 			_ = f.Close()
-			rollback()
-			return nil, nil, fmt.Errorf("stat opened %s %q: %w", p.flag, p.abs, err)
+			closeOpened()
+			return nil, nil, fmt.Errorf("stat opened %s %q: %w", p.label, p.raw, err)
 		}
-		entry := openedExportOutput{
-			flag:          p.flag,
-			abs:           p.abs,
-			canonical:     p.canonical,
-			existedBefore: p.existedBefore,
-			file:          f,
-			info:          fi,
-		}
-		opened = append(opened, entry)
+		p.info = fi
+		opened = append(opened, openedHandle{id: p, file: f})
 		if !fi.Mode().IsRegular() {
-			rollback()
-			return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("%s %q must be a regular file", p.flag, p.abs)}
+			closeOpened()
+			return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("%s %q must be a regular file", p.label, p.raw)}
 		}
 	}
 
-	// 3. Re-verify descriptor identities against inputs (refreshing sidecar stats) and each other before truncating.
-	for i := range inputs {
-		if info, err := os.Stat(inputs[i].abs); err == nil {
-			inputs[i].info = info
+	// 3. Re-verify opened descriptor identities against inputs (preserving original input
+	//    identities while also checking any newly materialized sidecars) and each other.
+	var extraInputs []exportPathIdentity
+	for _, inp := range inputs {
+		info, err := os.Stat(inp.raw)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && strings.HasPrefix(inp.label, "--db-") {
+				continue
+			}
+			if inp.info == nil {
+				closeOpened()
+				return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("stat %s %q: %w", inp.label, inp.raw, err)}
+			}
+			continue
+		}
+		if inp.info == nil || !os.SameFile(inp.info, info) {
+			extraInputs = append(extraInputs, exportPathIdentity{label: inp.label, raw: inp.raw, canonical: inp.canonical, info: info})
 		}
 	}
+	allInputs := append(inputs, extraInputs...)
 	for i, o := range opened {
-		for _, inp := range inputs {
-			if inp.info != nil && os.SameFile(o.info, inp.info) {
-				rollback()
-				return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("%s %q conflicts with input %s", o.flag, o.abs, inp.label)}
+		for _, inp := range allInputs {
+			if inp.info != nil && os.SameFile(o.id.info, inp.info) {
+				closeOpened()
+				return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("%s %q conflicts with input %s", o.id.label, o.id.raw, inp.label)}
 			}
 		}
 		for _, prev := range opened[:i] {
-			if os.SameFile(o.info, prev.info) {
-				rollback()
-				return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("%s %q duplicates output %s", o.flag, o.abs, prev.flag)}
+			if os.SameFile(o.id.info, prev.id.info) {
+				closeOpened()
+				return nil, nil, exitCodeError{code: 2, err: fmt.Errorf("%s %q duplicates output %s", o.id.label, o.id.raw, prev.id.label)}
 			}
 		}
 	}
 
-	// 4. All outputs are verified; truncate each descriptor to 0 before writing.
+	// 4. Truncate each verified descriptor sequentially before writing.
 	byFlag := make(map[string]*os.File, len(opened))
 	for _, o := range opened {
 		if err := o.file.Truncate(0); err != nil {
-			rollback()
-			return nil, nil, fmt.Errorf("truncate %s %q: %w", o.flag, o.abs, err)
+			closeOpened()
+			return nil, nil, fmt.Errorf("truncate %s %q: %w", o.id.label, o.id.raw, err)
 		}
 		if _, err := o.file.Seek(0, io.SeekStart); err != nil {
-			rollback()
-			return nil, nil, fmt.Errorf("seek %s %q: %w", o.flag, o.abs, err)
+			closeOpened()
+			return nil, nil, fmt.Errorf("seek %s %q: %w", o.id.label, o.id.raw, err)
 		}
-		byFlag[o.flag] = o.file
+		byFlag[o.id.label] = o.file
 	}
 
-	closeAll := func() {
-		for _, o := range opened {
-			_ = o.file.Close()
-		}
-	}
-	return byFlag, closeAll, nil
+	return byFlag, closeOpened, nil
 }
 
-func readRoots(path string) (map[string]bool, error) {
+func readRoots(path string) (map[string]bool, os.FileInfo, error) {
 	if strings.TrimSpace(path) == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	f, err := os.Open(path) // #nosec G304 -- operator-selected input path
 	if err != nil {
-		return nil, fmt.Errorf("open --roots: %w", err)
+		return nil, nil, fmt.Errorf("open --roots: %w", err)
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, fmt.Errorf("stat --roots: %w", err)
+	}
 	roots := map[string]bool{}
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
@@ -406,7 +410,7 @@ func readRoots(path string) (map[string]bool, error) {
 			roots[id] = true
 		}
 	}
-	return roots, scanner.Err()
+	return roots, info, scanner.Err()
 }
 
 type rowExporter struct {

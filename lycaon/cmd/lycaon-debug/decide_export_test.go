@@ -451,15 +451,13 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 			t.Fatalf("pre-existing sentinel truncated on directory refusal: got %q", got)
 		}
 
-		// Late open failure after earlier outputs opened non-truncating: read-only parent directory.
+		// Late open failure after earlier output opened non-truncating: read-only parent directory.
 		roDir := filepath.Join(t.TempDir(), "readonly")
 		testutil.FailErr(t, "mkdir readonly", os.MkdirAll(roDir, 0o500))
 		t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
-		newFirst := filepath.Join(dir, "newly-created-should-rollback.jsonl")
 		runErr, stdout = captureDecideExportStdout(t, []string{
 			"--db", f.path,
 			"--out", sentinelPath,
-			"--retention", newFirst,
 			"--requests", filepath.Join(roDir, "req.jsonl"),
 		})
 		if runErr == nil {
@@ -473,8 +471,84 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 		if !bytes.Equal(sentinel, got) {
 			t.Fatalf("pre-existing sentinel modified on late open failure: got %q", got)
 		}
-		if _, err := os.Stat(newFirst); !os.IsNotExist(err) {
-			t.Fatalf("newly created file %s should be rolled back on later open failure, stat err = %v", newFirst, err)
+	})
+
+	t.Run("intervening_creation_is_never_deleted_or_truncated_on_later_open_failure", func(t *testing.T) {
+		dir := t.TempDir()
+		racePath := filepath.Join(dir, "intervening.jsonl")
+		roDir := filepath.Join(t.TempDir(), "readonly")
+		testutil.FailErr(t, "mkdir readonly", os.MkdirAll(roDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+
+		inputs, err := collectExportInputs(f.path, "", nil)
+		testutil.FailErr(t, "collect inputs", err)
+		intervening := []byte("INTERVENING-WRITER-CONTENT\n")
+		specs := []exportOutputSpec{
+			{flag: "--out", path: racePath},
+			{flag: "--requests", path: filepath.Join(roDir, "req.jsonl")},
+		}
+		// Simulate another process creating racePath after preflight Lstat saw ENOENT
+		// and right before openDecideOutput opens it non-truncating.
+		_, _, err = openAndVerifyExportOutputs(inputs, specs, func(path string, appendMode bool) (*os.File, error) {
+			if filepath.Base(path) == "intervening.jsonl" {
+				testutil.FailErr(t, "simulate intervening creation", os.WriteFile(path, intervening, 0o600))
+			}
+			return openDecideOutput(path, appendMode)
+		})
+		if err == nil {
+			t.Fatalf("expected error from read-only later output")
+		}
+		got, readErr := os.ReadFile(racePath)
+		testutil.FailErr(t, "intervening file must not be deleted on rollback", readErr)
+		if !bytes.Equal(intervening, got) {
+			t.Fatalf("intervening file content modified: got %q, want %q", got, intervening)
+		}
+	})
+
+	t.Run("symlink_parent_dotdot_preserves_actual_opened_roots_not_lexical_sibling", func(t *testing.T) {
+		baseDir := t.TempDir()
+		nestedSub := filepath.Join(baseDir, "nested", "sub")
+		testutil.FailErr(t, "mkdir nested/sub", os.MkdirAll(nestedSub, 0o700))
+		symLink := filepath.Join(baseDir, "link")
+		testutil.FailErr(t, "symlink to nested/sub", os.Symlink(nestedSub, symLink))
+
+		actualRoots := filepath.Join(baseDir, "nested", "roots.txt")
+		actualBytes := []byte(f.root.ID + "\n")
+		testutil.FailErr(t, "write actual roots", os.WriteFile(actualRoots, actualBytes, 0o600))
+
+		lexicalSibling := filepath.Join(baseDir, "roots.txt")
+		testutil.FailErr(t, "write lexical sibling", os.WriteFile(lexicalSibling, []byte("decoy-sibling\n"), 0o600))
+
+		// Keep raw uncleaned path link/../roots.txt (do NOT use filepath.Join, which cleans .. lexically).
+		rawRootsArg := symLink + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "roots.txt"
+
+		// Targeting the actual opened file (nested/roots.txt) MUST be refused and preserved.
+		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--roots", rawRootsArg, "--out", actualRoots})
+		assertExitCode(t, runErr, 2)
+		if len(stdout) != 0 {
+			t.Fatalf("expected zero stdout on actual roots conflict, got %d bytes", len(stdout))
+		}
+		gotActual, err := os.ReadFile(actualRoots)
+		testutil.FailErr(t, "read actual roots", err)
+		if !bytes.Equal(actualBytes, gotActual) {
+			t.Fatalf("actual roots modified: got %q, want %q", gotActual, actualBytes)
+		}
+
+		// Targeting the lexically cleaned sibling (baseDir/roots.txt) is a distinct file and MUST succeed.
+		runErr, stdout = captureDecideExportStdout(t, []string{"--db", f.path, "--roots", rawRootsArg, "--out", lexicalSibling})
+		testutil.FailErr(t, "export to distinct lexical sibling", runErr)
+		if len(stdout) != 0 {
+			t.Fatalf("expected zero stdout when --out is set, got %d bytes", len(stdout))
+		}
+		gotActual, err = os.ReadFile(actualRoots)
+		testutil.FailErr(t, "read actual roots after sibling export", err)
+		if !bytes.Equal(actualBytes, gotActual) {
+			t.Fatalf("actual roots modified during sibling export: got %q", gotActual)
+		}
+		gotSibling, err := os.ReadFile(lexicalSibling)
+		testutil.FailErr(t, "read exported sibling", err)
+		if len(bytes.TrimSpace(gotSibling)) == 0 {
+			t.Fatalf("expected exported row in distinct lexical sibling")
 		}
 	})
 }
