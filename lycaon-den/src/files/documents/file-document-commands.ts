@@ -211,7 +211,10 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
     const isSameDestination = () => {
       if (explicitDestinationWorktree) return true;
       const live = resolveLiveDestination();
-      return live.worktreeId === targetWorktreeId && live.branchId === targetBranchId;
+      return (
+        live.worktreeId === initialLiveDestination?.worktreeId &&
+        live.branchId === initialLiveDestination?.branchId
+      );
     };
     const isSameOpening = () => {
       if (!isOriginContext() || !isSameDestination()) return false;

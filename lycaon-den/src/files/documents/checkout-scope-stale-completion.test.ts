@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClient } from "../../test/client-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
@@ -409,14 +410,17 @@ describe("checkout scope and stale completion guards", () => {
       reportHistoryFailure: vi.fn(),
     });
 
-    mutations.setMoveSource({ rootId: "r1", path: "src/item.ts", isDir: false, name: "item.ts" });
+    mutations.setMoveSource({ rootId: "r1", path: "src/item.ts", isDir: false });
+    flush();
     await mutations.runMoveSource("dst");
+    flush();
 
     // Switch live root checkout to wt-b before retrying operation A.
     setFilesStore("p1", (state) => {
       state.rootCheckouts.r1 = { path: "/repo-wt-b", worktreeId: "wt-b", branchId: "worktree:wt-b" };
     });
     await mutations.runMoveSource("dst");
+    flush();
 
     const paths = Object.values(projectFilesState("p1").byKey)
       .map((b) => `${b.worktreeId}:${b.path}`)
