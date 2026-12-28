@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { createRoot, onCleanup } from "solid-js";
+import { createRoot, createSignal, flush, onCleanup } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -159,6 +159,41 @@ describe("definition navigation request lifetime", () => {
     } finally {
       disposeSecond();
       outer.disposeOuter();
+    }
+  });
+
+  it("cancels an in-flight lookup when switching projects even if activeKey matches", async () => {
+    const pending = deferred();
+    const request = vi.fn(() => pending.promise);
+    const [projectId, setProjectId] = createSignal("project-a");
+    const subject = createRoot((dispose) => {
+      const nav = createDefinitionNavigation({
+        projectId,
+        state: () => ({ activeKey: "source" }) as ProjectFilesState,
+        activeBuffer: () => ({ key: "source", kind: "text", rootId: "root", path: "source.ts" }) as FileBuffer,
+        client: () => stubClient({ resolveProjectSourceDefinition: request }),
+        sourceSessionId: () => "session",
+        rootLabelFor: () => "Project root",
+        cursor: () => ({ line: 2, col: 3 }),
+      });
+      onCleanup(nav.clearNoticeTimer);
+      nav.observeKeyboardAndBuffer();
+      return { ...nav, dispose };
+    });
+    try {
+      flush();
+      const lookup = subject.runGoToDefinition();
+      setProjectId("project-b");
+      flush();
+      expect(clearPending).toHaveBeenCalledTimes(1);
+
+      pending.resolve({ candidates: [candidate("wrong-project.ts")], truncated: false });
+      await lookup;
+      expect(openBuffer).not.toHaveBeenCalled();
+      expect(pushJump).not.toHaveBeenCalled();
+      expect(subject.definitionPicker()).toBeNull();
+    } finally {
+      subject.dispose();
     }
   });
 });

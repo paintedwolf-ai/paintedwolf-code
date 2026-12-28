@@ -14,7 +14,7 @@ import { type FilesContextMenuActions } from "../commands/project-files-context-
 import type { HunkReviewTarget } from "../../components/source/inline-edit/HunkReviewPanel.tsx";
 import type { FileBufferKey } from "../components/project-files-model.ts";
 import { EditorView } from "@codemirror/view";
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import {
   runSelectionVerbAction,
   type EditorActionContext,
@@ -54,19 +54,25 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     copyAbsolutePathRef, copyRelativePathRef, runGoToDefinition } = options;
   const [ignoreSecretTarget, setIgnoreSecretTarget] = createSignal<IgnoreSecretTarget | null>(null);
   let editorActionAbort: AbortController | null = null;
-  let activeBufferEpoch = 0;
-  let lastSeenActiveKey: FileBufferKey | undefined = activeBuffer()?.key;
-  const noteActiveBufferKey = (key: FileBufferKey | undefined): FileBufferKey | undefined => {
-    if (key !== lastSeenActiveKey) {
-      lastSeenActiveKey = key;
-      activeBufferEpoch++;
+  let ownerDisposed = false;
+  onCleanup(() => {
+    ownerDisposed = true;
+  });
+  let activeOriginEpoch = 0;
+  const formatOrigin = (pid: string, key: FileBufferKey | undefined): string | undefined =>
+    key ? `${pid}\0${key}` : undefined;
+  let lastSeenOrigin: string | undefined = formatOrigin(projectId(), activeBuffer()?.key);
+  const noteActiveOrigin = (origin: string | undefined): string | undefined => {
+    if (origin !== lastSeenOrigin) {
+      lastSeenOrigin = origin;
+      activeOriginEpoch++;
     }
-    return key;
+    return origin;
   };
-  const syncActiveBufferEpoch = (): FileBufferKey | undefined =>
-    noteActiveBufferKey(activeBuffer()?.key);
-  createEffect(() => activeBuffer()?.key, (key) => {
-    noteActiveBufferKey(key);
+  const syncActiveOrigin = (): string | undefined =>
+    noteActiveOrigin(formatOrigin(projectId(), activeBuffer()?.key));
+  createEffect(() => formatOrigin(projectId(), activeBuffer()?.key), (origin) => {
+    noteActiveOrigin(origin);
   });
   const handoffSelectionToChat = (capturedView?: EditorView) => {
     const buf = activeBuffer();
@@ -236,22 +242,25 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
   const editorContextActions = (capturedSymbolTarget: EditorSymbolTarget, capturedEditorView?: EditorView,
     capturedPosition?: number | null): Pick<FilesContextMenuActions,
     "editorCopyAsShown" | "editorCopyPath" | "editorCopyRelativePath" | "editorAddSelectionToChat" | "editorSymbol" | "editorSelectionVerb" | "renameShortcutHint" | "goToDefinitionShortcutHint" | "editorEmphasizeScope" | "editorSecret" | "editorHasFinding" | "addSelectionShortcutHint"> => {
-    const originBufferKey = syncActiveBufferEpoch();
-    const originEpoch = activeBufferEpoch;
-    const originView = capturedEditorView ?? (originBufferKey ? getFilesEditorView(projectId(), originBufferKey) : undefined);
-    const originRegistered = Boolean(originBufferKey && originView && getFilesEditorView(projectId(), originBufferKey) === originView);
+    const originProjectId = projectId();
+    const originBufferKey = activeBuffer()?.key;
+    const originId = syncActiveOrigin();
+    const originEpoch = activeOriginEpoch;
+    const originView = capturedEditorView ?? (originBufferKey ? getFilesEditorView(originProjectId, originBufferKey) : undefined);
+    const originRegistered = Boolean(originBufferKey && originView && getFilesEditorView(originProjectId, originBufferKey) === originView);
     const originConnected = originView?.dom?.isConnected === true;
     const isOriginLive = (): boolean => {
-      const currentKey = syncActiveBufferEpoch();
-      if (!originBufferKey || currentKey !== originBufferKey || activeBufferEpoch !== originEpoch) {
+      if (ownerDisposed) return false;
+      const currentOrigin = syncActiveOrigin();
+      if (!originId || !originBufferKey || currentOrigin !== originId || activeOriginEpoch !== originEpoch) {
         return false;
       }
       if (originView) {
-        if ((originView as unknown as { destroyed?: boolean }).destroyed) return false;
-        const liveView = getFilesEditorView(projectId(), originBufferKey);
+        const liveView = getFilesEditorView(originProjectId, originBufferKey);
         if (originRegistered && liveView !== originView) return false;
         if (!originRegistered && liveView && liveView !== originView) return false;
         if (originConnected && !originView.dom.isConnected) return false;
+        if ((originView as unknown as { destroyed?: boolean }).destroyed) return false;
       }
       return true;
     };

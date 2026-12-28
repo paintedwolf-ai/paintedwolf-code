@@ -170,9 +170,9 @@ export function createDefinitionNavigation({
       }
     });
   
-    // Changing buffers cancels the active lookup.
+    // Changing projects or buffers cancels the active lookup.
     let observed = false;
-    createEffect(() => state().activeKey, () => {
+    createEffect(() => `${projectId()}\0${state().activeKey ?? ""}`, () => {
       if (observed) cancelGoToDefinition();
       observed = true;
     });

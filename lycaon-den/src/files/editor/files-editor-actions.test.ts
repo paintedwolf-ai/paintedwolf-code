@@ -42,8 +42,9 @@ function makeBuffer(key: string, path: string): FileBuffer {
   } as unknown as FileBuffer;
 }
 
-function setupActionsFixture() {
+function setupActionsFixture(opts?: { attachView?: boolean }) {
   const f = filesControllerFixture("proj-editor-actions");
+  const [currentProjectId, setCurrentProjectId] = createSignal(f.projectId);
   const bufA = makeBuffer("root:src/a.ts", "src/a.ts");
   const bufB = makeBuffer("root:src/b.ts", "src/b.ts");
   const [active, setActive] = createSignal<FileBuffer | null>(bufA);
@@ -53,27 +54,32 @@ function setupActionsFixture() {
 
   const hostA = document.createElement("div");
   document.body.appendChild(hostA);
-  const viewA = new EditorView({
-    parent: hostA,
-    state: EditorState.create({ doc: "const alpha = 1;\n", selection: { anchor: 6, head: 11 } }),
-  });
-  completeFilesEditorAttach({
-    projectId: f.projectId,
-    key: bufA.key,
-    path: bufA.path,
-    view: viewA,
-    handlers: {},
-    host: hostA,
-  });
+  let viewA: EditorView | undefined;
+  if (opts?.attachView !== false) {
+    viewA = new EditorView({
+      parent: hostA,
+      state: EditorState.create({ doc: "const alpha = 1;\n", selection: { anchor: 6, head: 11 } }),
+    });
+    completeFilesEditorAttach({
+      projectId: f.projectId,
+      key: bufA.key,
+      path: bufA.path,
+      view: viewA,
+      handlers: {},
+      host: hostA,
+    });
+  }
   disposers.push(() => {
-    viewA.destroy();
+    viewA?.destroy();
     hostA.remove();
   });
 
+  let disposeOwner!: () => void;
   const actions = createRoot((dispose) => {
+    disposeOwner = dispose;
     disposers.push(dispose);
     return createFilesEditorActions({
-      projectId: () => f.projectId,
+      projectId: currentProjectId,
       sessionId: () => "session-1",
       client: () => f.client,
       activeBuffer: active,
@@ -104,6 +110,8 @@ function setupActionsFixture() {
 
   return {
     projectId: f.projectId,
+    setCurrentProjectId,
+    disposeOwner,
     bufA,
     bufB,
     viewA,
@@ -169,6 +177,37 @@ describe("editor context menu origin ownership", () => {
     const menuActions = f.actions.editorContextActions(f.symbolTarget, f.viewA, 6);
 
     destroyFilesEditor(f.projectId, f.bufA.key);
+
+    menuActions.editorCopyPath?.();
+    menuActions.editorCopyRelativePath?.();
+    menuActions.editorSymbol?.goToDefinition();
+
+    expect(f.copyAbsolutePathRef).not.toHaveBeenCalled();
+    expect(f.copyRelativePathRef).not.toHaveBeenCalled();
+    expect(f.runGoToDefinition).not.toHaveBeenCalled();
+  });
+
+  it("drops stale menu callbacks when switching projects even with an identical buffer key", () => {
+    const f = setupActionsFixture({ attachView: false });
+    const menuActions = f.actions.editorContextActions(f.symbolTarget, undefined, 6);
+
+    f.setCurrentProjectId("proj-other");
+    flush();
+
+    menuActions.editorCopyPath?.();
+    menuActions.editorCopyRelativePath?.();
+    menuActions.editorSymbol?.goToDefinition();
+
+    expect(f.copyAbsolutePathRef).not.toHaveBeenCalled();
+    expect(f.copyRelativePathRef).not.toHaveBeenCalled();
+    expect(f.runGoToDefinition).not.toHaveBeenCalled();
+  });
+
+  it("drops stale menu callbacks after owner disposal even without a captured editor view", () => {
+    const f = setupActionsFixture({ attachView: false });
+    const menuActions = f.actions.editorContextActions(f.symbolTarget, undefined, 6);
+
+    f.disposeOwner();
 
     menuActions.editorCopyPath?.();
     menuActions.editorCopyRelativePath?.();
