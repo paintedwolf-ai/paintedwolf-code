@@ -1307,6 +1307,19 @@ func TestWW07C27OwnWritesUnattendedRuns(t *testing.T) {
 	}
 	testutil.FailErr(t, "settle run 2", h.engine.SettleRun(ctx, runsAfterExt[0].SessionID, RunCompleted))
 
+	// 5. Agent isolation: agent tools cannot create enabled standing watches or mutate person-owned ones.
+	assertWW07C27AgentIsolation(t, h, fileSW.WatchID)
+
+	emitWW07Evidence(t, "C27-own-writes-unattended-runs", map[string]any{
+		"runs_after_own_writes": len(runsAfterOwn),
+		"runs_after_external":   len(runsAfterExt),
+		"agent_isolation":       true,
+	})
+}
+
+func assertWW07C27AgentIsolation(t *testing.T, h *ww07StandingHarness, personWatchID string) {
+	t.Helper()
+	ctx := t.Context()
 	// 5. Agent isolation: agent tools cannot create enabled standing watches or
 	// inspect/set_delivery/cancel/pause/resume/run/delete/edit/enable them.
 	beforePersonWatches, err := h.engine.List(ctx, h.projectID, true)
@@ -1314,9 +1327,9 @@ func TestWW07C27OwnWritesUnattendedRuns(t *testing.T) {
 	if len(beforePersonWatches) == 0 {
 		t.Fatal("expected seeded person-owned standing watch before isolation checks")
 	}
-	beforeWatch, err := h.engine.Get(ctx, h.projectID, fileSW.WatchID)
+	beforeWatch, err := h.engine.Get(ctx, h.projectID, personWatchID)
 	testutil.FailErr(t, "get person watch before draft", err)
-	beforeRuns, _, err := h.engine.ListRuns(ctx, h.projectID, fileSW.WatchID, "", 10)
+	beforeRuns, _, err := h.engine.ListRuns(ctx, h.projectID, personWatchID, "", 10)
 	testutil.FailErr(t, "list runs before draft", err)
 
 	assertPersonWatchUnchanged := func(label string) {
@@ -1326,12 +1339,12 @@ func TestWW07C27OwnWritesUnattendedRuns(t *testing.T) {
 		if !reflect.DeepEqual(listNow, beforePersonWatches) {
 			t.Fatalf("person-owned standing watches mutated (%s): before=%+v after=%+v", label, beforePersonWatches, listNow)
 		}
-		gotNow, getErr := h.engine.Get(ctx, h.projectID, fileSW.WatchID)
+		gotNow, getErr := h.engine.Get(ctx, h.projectID, personWatchID)
 		testutil.FailErr(t, "get person watch "+label, getErr)
 		if !reflect.DeepEqual(gotNow, beforeWatch) {
 			t.Fatalf("person watch state mutated (%s): before=%+v after=%+v", label, beforeWatch, gotNow)
 		}
-		runsNow, _, runsErr := h.engine.ListRuns(ctx, h.projectID, fileSW.WatchID, "", 10)
+		runsNow, _, runsErr := h.engine.ListRuns(ctx, h.projectID, personWatchID, "", 10)
 		testutil.FailErr(t, "list runs "+label, runsErr)
 		if !reflect.DeepEqual(runsNow, beforeRuns) {
 			t.Fatalf("person watch runs mutated (%s): before=%+v after=%+v", label, beforeRuns, runsNow)
@@ -1356,17 +1369,17 @@ func TestWW07C27OwnWritesUnattendedRuns(t *testing.T) {
 		op   string
 		args map[string]any
 	}{
-		{op: "inspect", args: map[string]any{"handle": fileSW.WatchID, "operation": "inspect"}},
-		{op: "set_delivery", args: map[string]any{"handle": fileSW.WatchID, "operation": "set_delivery", "delivery": "wake"}},
-		{op: "cancel", args: map[string]any{"handle": fileSW.WatchID, "operation": "cancel"}},
+		{op: "inspect", args: map[string]any{"handle": personWatchID, "operation": "inspect"}},
+		{op: "set_delivery", args: map[string]any{"handle": personWatchID, "operation": "set_delivery", "delivery": "wake"}},
+		{op: "cancel", args: map[string]any{"handle": personWatchID, "operation": "cancel"}},
 	} {
 		out, ctrlErr := h.execTool(ctx, "watch_control", tc.args, "ww07-c27-ctrl-"+tc.op)
 		if out != "" || ctrlErr == nil {
 			t.Fatalf("agent watch_control(operation=%q) must fail with empty output on person watch, got out=%q err=%v", tc.op, out, ctrlErr)
 		}
 		var reject *toolrejection.ToolReject
-		if !errors.As(ctrlErr, &reject) || reject.Code != policycode.WatchHandleUnknown || reject.Data["handle"] != fileSW.WatchID {
-			t.Fatalf("watch_control(operation=%q) want WatchHandleUnknown handle=%q, got %+v (err=%v)", tc.op, fileSW.WatchID, reject, ctrlErr)
+		if !errors.As(ctrlErr, &reject) || reject.Code != policycode.WatchHandleUnknown || reject.Data["handle"] != personWatchID {
+			t.Fatalf("watch_control(operation=%q) want WatchHandleUnknown handle=%q, got %+v (err=%v)", tc.op, personWatchID, reject, ctrlErr)
 		}
 		assertPersonWatchUnchanged("after denied " + tc.op)
 	}
@@ -1374,7 +1387,7 @@ func TestWW07C27OwnWritesUnattendedRuns(t *testing.T) {
 	// Unsupported standing lifecycle operations must fail with typed WatchConditionInvalid on operation before lookup.
 	for _, op := range []string{"pause", "resume", "run", "delete", "edit", "enable"} {
 		out, ctrlErr := h.execTool(ctx, "watch_control", map[string]any{
-			"handle":    fileSW.WatchID,
+			"handle":    personWatchID,
 			"operation": op,
 		}, "ww07-c27-ctrl-"+op)
 		if out != "" || ctrlErr == nil {
@@ -1421,9 +1434,4 @@ func TestWW07C27OwnWritesUnattendedRuns(t *testing.T) {
 	}
 	assertPersonWatchUnchanged("after own agent control")
 
-	emitWW07Evidence(t, "C27-own-writes-unattended-runs", map[string]any{
-		"runs_after_own_writes": len(runsAfterOwn),
-		"runs_after_external":   len(runsAfterExt),
-		"agent_isolation":       true,
-	})
 }
