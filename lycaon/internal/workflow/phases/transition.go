@@ -114,7 +114,8 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	if err != nil {
 		return nil, err
 	}
-	return m.convergeEnteredPhases(followUpCtx, entered, manifest, AdvanceOptions{})
+	converged, _, err := m.convergeEnteredPhases(followUpCtx, entered, manifest, AdvanceOptions{})
+	return converged, err
 }
 
 // prepareTopologyPhaseEntry clears prior completion marks for a topology-bound
