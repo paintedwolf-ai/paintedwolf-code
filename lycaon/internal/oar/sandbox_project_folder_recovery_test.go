@@ -77,9 +77,6 @@ func deliveredUnfinishedCloneGitCommands(t *testing.T, repoDir string) [][]strin
 		t.Fatalf("expected non-empty fix guidance on decision=%#v", res.Decision)
 	}
 	matches := backtickGitCommandRe.FindAllStringSubmatch(fix, -1)
-	if len(matches) == 0 {
-		t.Fatalf("expected at least one git recovery command in delivered guidance: %q", fix)
-	}
 	cmds := make([][]string, 0, len(matches))
 	for _, m := range matches {
 		fields := strings.Fields(m[1])
@@ -91,8 +88,38 @@ func deliveredUnfinishedCloneGitCommands(t *testing.T, repoDir string) [][]strin
 	return cmds
 }
 
-func TestSandboxProjectFolderRefusedGuidancePreservesPopulatedEditsAndRecoversFreshClone(t *testing.T) {
-	t.Run("populated repo lacking index preserves uncommitted user edits", func(t *testing.T) {
+func TestSandboxProjectFolderRefusedGuidancePreservesEditsAndStagedState(t *testing.T) {
+	t.Run("delayed staged-only edits survive even when working copy is removed", func(t *testing.T) {
+		repo := seedDisposableRepo(t)
+		// Initial state when the warning fires: no index, empty worktree except .agents.
+		testutil.FailErr(t, "remove app.txt", os.Remove(filepath.Join(repo, "app.txt")))
+		testutil.FailErr(t, "remove .agents/skill.md", os.Remove(filepath.Join(repo, ".agents", "skill.md")))
+		testutil.FailErr(t, "remove index", os.Remove(filepath.Join(repo, ".git", "index")))
+
+		cmds := deliveredUnfinishedCloneGitCommands(t, repo)
+
+		// After the warning fires and before recovery runs, the user stages new bytes
+		// and removes the working-tree copy so the edit lives only in the index.
+		const stagedOnly = "staged-only edit after warning\n"
+		testutil.FailErr(t, "write staged app.txt", os.WriteFile(filepath.Join(repo, "app.txt"), []byte(stagedOnly), 0o600))
+		runGitFixture(t, repo, "add", "app.txt")
+		testutil.FailErr(t, "remove working copy after staging", os.Remove(filepath.Join(repo, "app.txt")))
+
+		for _, args := range cmds {
+			_, _ = runGitFixtureAllowFailure(t, repo, args...)
+		}
+
+		// Delivered guidance must never replace the index or overwrite the staged-only blob.
+		gotStaged := runGitFixture(t, repo, "show", ":app.txt")
+		if gotStaged != stagedOnly {
+			t.Fatalf("delivered guidance replaced staged-only index content: got %q, want %q", gotStaged, stagedOnly)
+		}
+		if _, err := os.Stat(filepath.Join(repo, "app.txt")); !os.IsNotExist(err) {
+			t.Fatalf("delivered guidance unexpectedly materialized working copy over removed staged-only path: err=%v", err)
+		}
+	})
+
+	t.Run("populated repo lacking index preserves uncommitted working-tree edits", func(t *testing.T) {
 		repo := seedDisposableRepo(t)
 		const userEdits = "uncommitted user edits that must survive\n"
 		testutil.FailErr(t, "edit app.txt", os.WriteFile(filepath.Join(repo, "app.txt"), []byte(userEdits), 0o600))
@@ -100,43 +127,34 @@ func TestSandboxProjectFolderRefusedGuidancePreservesPopulatedEditsAndRecoversFr
 
 		cmds := deliveredUnfinishedCloneGitCommands(t, repo)
 		for _, args := range cmds {
-			// A safe recovery command may exit non-zero when refusing to overwrite
-			// already-present worktree files; it must never clobber user edits.
 			_, _ = runGitFixtureAllowFailure(t, repo, args...)
 		}
 
 		got, err := os.ReadFile(filepath.Join(repo, "app.txt"))
 		testutil.FailErr(t, "read app.txt after recovery", err)
 		if string(got) != userEdits {
-			t.Fatalf("delivered recovery guidance overwrote user edits: got %q, want %q", string(got), userEdits)
+			t.Fatalf("delivered guidance overwrote user edits: got %q, want %q", string(got), userEdits)
+		}
+		if _, err := os.Stat(filepath.Join(repo, ".git", "index")); !os.IsNotExist(err) {
+			t.Fatalf("delivered guidance unexpectedly replaced absent index: err=%v", err)
 		}
 	})
 
-	t.Run("positive fresh clone materializes committed files", func(t *testing.T) {
+	t.Run("positive fresh clone accepts delivered inspection guidance without destructive writes", func(t *testing.T) {
 		repo := seedDisposableRepo(t)
-		// Simulate an interrupted fresh clone: HEAD and objects exist, index is absent,
-		// and worktree has only the empty host-created .agents folder.
 		testutil.FailErr(t, "remove app.txt", os.Remove(filepath.Join(repo, "app.txt")))
 		testutil.FailErr(t, "remove .agents/skill.md", os.Remove(filepath.Join(repo, ".agents", "skill.md")))
 		testutil.FailErr(t, "remove index", os.Remove(filepath.Join(repo, ".git", "index")))
 
 		cmds := deliveredUnfinishedCloneGitCommands(t, repo)
+		if len(cmds) == 0 {
+			t.Fatal("expected at least one non-destructive git inspection command in delivered guidance")
+		}
 		for _, args := range cmds {
 			runGitFixture(t, repo, args...)
 		}
-
-		gotApp, err := os.ReadFile(filepath.Join(repo, "app.txt"))
-		testutil.FailErr(t, "read app.txt after fresh clone recovery", err)
-		if string(gotApp) != "committed v1\n" {
-			t.Fatalf("app.txt = %q, want %q", string(gotApp), "committed v1\n")
-		}
-		gotSkill, err := os.ReadFile(filepath.Join(repo, ".agents", "skill.md"))
-		testutil.FailErr(t, "read .agents/skill.md after fresh clone recovery", err)
-		if string(gotSkill) != "committed skill\n" {
-			t.Fatalf(".agents/skill.md = %q, want %q", string(gotSkill), "committed skill\n")
-		}
-		if _, err := os.Stat(filepath.Join(repo, ".git", "index")); err != nil {
-			t.Fatalf("expected .git/index to be populated after recovery: %v", err)
+		if _, err := os.Stat(filepath.Join(repo, ".git", "index")); !os.IsNotExist(err) {
+			t.Fatalf("inspection guidance should not implicitly replace index on its own: err=%v", err)
 		}
 	})
 }
