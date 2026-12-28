@@ -69,16 +69,20 @@ func parseProvenance(data []byte, readFile func(string) ([]byte, error)) (map[st
 	return out, doc.Fonts, nil
 }
 
-var loadProvenance = sync.OnceValues(func() (map[string]FontProvenance, error) {
-	data, err := readEmbedded("provenance.yaml")
+func loadProvenanceFrom(readFile func(string) ([]byte, error)) (map[string]FontProvenance, error) {
+	data, err := readFile("provenance.yaml")
 	if err != nil {
 		return nil, fmt.Errorf("read provenance.yaml: %w", err)
 	}
-	out, _, err := parseProvenance(data, readEmbedded)
+	out, _, err := parseProvenance(data, readFile)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+var loadProvenance = sync.OnceValues(func() (map[string]FontProvenance, error) {
+	return loadProvenanceFrom(readEmbedded)
 })
 
 // FontProvenanceFor returns the record for family.
