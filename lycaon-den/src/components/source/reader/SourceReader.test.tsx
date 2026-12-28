@@ -606,7 +606,7 @@ it("clears painted source on failed replacement after a real selection and posit
 });
 
 it("recovers projection following and range loading when a rejected revealLine supersedes an offscreen revealRow", async () => {
-  const totalRows = 400;
+  const totalRows = 600;
   const makeFrame = (start: number, projectionRevision: number, withGap = false): SourceComparisonFrame => {
     const end = Math.min(totalRows, start + 200);
     const rows: SourceReaderRow[] = [];
@@ -690,7 +690,7 @@ it("recovers projection following and range loading when a rejected revealLine s
   await waitFor(() => expect(handle).toBeDefined());
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("row-0"));
 
-  const stale = handle!.revealRow(350);
+  const stale = handle!.revealRow(550);
   await staleEntered;
   const current = handle!.revealLine(20, 1);
   await expect(current).rejects.toThrow("locate rejected");
@@ -720,9 +720,9 @@ it("prevents a stale offscreen reveal from resetting navigation state after an a
       intent_revision: "1",
       projection_revision: String(projectionRevision),
       anchor: { row: start },
-      span: { start, end: Math.min(400, start + 200) },
-      extent: { rows: 400, complete: true },
-      rows: Array.from({ length: Math.min(200, 400 - start) }, (_, i) => ({
+      span: { start, end: Math.min(600, start + 200) },
+      extent: { rows: 600, complete: true },
+      rows: Array.from({ length: Math.min(200, 600 - start) }, (_, i) => ({
         index: start + i,
         end: start + i + 1,
         kind: "equal" as const,
@@ -736,9 +736,9 @@ it("prevents a stale offscreen reveal from resetting navigation state after an a
     const access: SourceReaderAccess = {
       summary: vi.fn(async () => ({
         change: "changed" as const,
-        rows: 400,
-        before: { lines: 400, sha256: `${viewId}-b` },
-        after: { lines: 400, sha256: `${viewId}-a` },
+        rows: 600,
+        before: { lines: 600, sha256: `${viewId}-b` },
+        after: { lines: 600, sha256: `${viewId}-a` },
       })),
       content: vi.fn(async () => `${viewId}\n`),
       selection: vi.fn(async () => `${viewId}\n`),
@@ -748,7 +748,7 @@ it("prevents a stale offscreen reveal from resetting navigation state after an a
           state: "ready" as const,
           intent_revision: "1",
           projection_revision: String(projectionRevision),
-          extent: { rows: 400, complete: true },
+          extent: { rows: 600, complete: true },
         }),
         subscribe: (listener: () => void) => {
           listeners.add(listener);
@@ -790,14 +790,14 @@ it("prevents a stale offscreen reveal from resetting navigation state after an a
   render(() => <SourceReader access={currentAccess()} path="example.ts" onHandle={(h) => { handle = h; }} />);
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("view-a-row-0"));
 
-  const navA = handle!.revealRow(350);
+  const navA = handle!.revealRow(550);
   await first.entered;
 
   setCurrentAccess(second.access);
   flush();
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("view-b-row-0"));
 
-  const navB = handle!.revealRow(350);
+  const navB = handle!.revealRow(550);
   await second.entered;
 
   // Settling the prior access's stale reveal must not clear navigating for the active access.
