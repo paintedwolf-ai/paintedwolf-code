@@ -42,7 +42,9 @@ function hasKeybindingShape(value: unknown): boolean {
     && typeof value.command === "string"
     && typeof value.scope === "string"
     && isRecord(value.bindings)
-    && Object.values(value.bindings).every((chord) => typeof chord === "string");
+    && Object.values(value.bindings).every(
+      (chords) => Array.isArray(chords) && chords.every((chord) => typeof chord === "string"),
+    );
 }
 
 function hasBindingDefaultShape(value: unknown): boolean {
