@@ -79,10 +79,10 @@ func (d RootDependents) Digest() string {
 		Documents           []string `json:"documents"`
 		BackgroundProcesses []string `json:"background_processes"`
 	}{
-		Workers:             uniqueSortedStrings(len(d.Workers), func(i int) string { return d.Workers[i].JobID }),
-		Overlays:            uniqueSortedStrings(len(d.Overlays), func(i int) string { return d.Overlays[i].OverlayID + "\x00" + d.Overlays[i].JobID }),
-		Sessions:            uniqueSortedStrings(len(d.Sessions), func(i int) string { return d.Sessions[i].SessionID }),
-		Documents:           uniqueSortedStrings(len(d.Documents), func(i int) string { return d.Documents[i].DocumentID + "\x00" + d.Documents[i].Path }),
+		Workers:   uniqueSortedStrings(len(d.Workers), func(i int) string { return d.Workers[i].JobID }),
+		Overlays:  uniqueSortedStrings(len(d.Overlays), func(i int) string { return d.Overlays[i].OverlayID + "\x00" + d.Overlays[i].JobID }),
+		Sessions:  uniqueSortedStrings(len(d.Sessions), func(i int) string { return d.Sessions[i].SessionID }),
+		Documents: uniqueSortedStrings(len(d.Documents), func(i int) string { return d.Documents[i].DocumentID + "\x00" + d.Documents[i].Path }),
 		BackgroundProcesses: uniqueSortedStrings(len(d.BackgroundProcesses), func(i int) string {
 			p := d.BackgroundProcesses[i]
 			processID := p.ProcessID
