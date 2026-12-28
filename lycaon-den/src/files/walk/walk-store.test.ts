@@ -1371,4 +1371,76 @@ describe("git steps in the walk", () => {
     expect(walkState(PID).comparison?.after).toBe("B-c1-fresh");
     expect(noticeRows()).toEqual([]);
   });
+  it("drops client-A comparison and pending target when first client-B refresh fails at loadWalk or loadStepComparison, then loads B on retry", async () => {
+    const walkTwoSteps = () => ({
+      files: [
+        file("a.ts", [
+          effect("c1", "a.ts", 1, { tool_call_id: "t1" }),
+          effect("c2", "a.ts", 2, { tool_call_id: "t2" }),
+        ]),
+      ],
+      git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+    });
+
+    // Case 1: First B refresh rejects at loadWalk, then B retry succeeds.
+    const clientA1 = fakeClient({
+      listProjectSourceWalk: vi.fn(async () => walkTwoSteps()) as never,
+      readComparison: vi.fn((_project: string, _sel: unknown) => {
+        if ((clientA1.readComparison as ReturnType<typeof vi.fn>).mock.calls.length === 1) {
+          return Promise.resolve({ path: "a.ts", before: "", after: "A-c1" });
+        }
+        return new Promise(() => {});
+      }) as never,
+    });
+    let b1WalkCalls = 0;
+    const clientB1 = fakeClient({
+      listProjectSourceWalk: vi.fn(() => {
+        b1WalkCalls += 1;
+        if (b1WalkCalls === 1) return Promise.reject(new Error("B loadWalk failed"));
+        return Promise.resolve(walkTwoSteps());
+      }) as never,
+      readComparison: vi.fn(async () => ({ path: "a.ts", before: "", after: "B1-c1" })) as never,
+    });
+
+    await enterWalk(PID, clientA1, SID);
+    setWalkAt(PID, 1);
+    expect(walkState(PID).targetAt).toBe(1);
+    expect(walkState(PID).comparison?.after).toBe("A-c1");
+
+    await refreshWalk(PID, clientB1);
+    // Failed first B refresh must NOT retain A's comparison or pending target.
+    expect(walkState(PID).comparison).toBeNull();
+    expect(walkState(PID).targetAt).toBe(0);
+
+    // Subsequent B retry with same key must reload B's own comparison.
+    await refreshWalk(PID, clientB1);
+    expect(walkState(PID).comparison?.after).toBe("B1-c1");
+    expect(walkState(PID).targetAt).toBe(0);
+
+    // Case 2: First B refresh succeeds at loadWalk but rejects at loadStepComparison, then B retry succeeds.
+    resetWalkForTests();
+    const clientA2 = fakeClient({
+      listProjectSourceWalk: vi.fn(async () => walkTwoSteps()) as never,
+      readComparison: vi.fn(async () => ({ path: "a.ts", before: "", after: "A2-c1" })) as never,
+    });
+    let b2CompCalls = 0;
+    const clientB2 = fakeClient({
+      listProjectSourceWalk: vi.fn(async () => walkTwoSteps()) as never,
+      readComparison: vi.fn(() => {
+        b2CompCalls += 1;
+        if (b2CompCalls === 1) return Promise.reject(new Error("B comparison failed"));
+        return Promise.resolve({ path: "a.ts", before: "", after: "B2-c1" });
+      }) as never,
+    });
+
+    await enterWalk(PID, clientA2, SID);
+    expect(walkState(PID).comparison?.after).toBe("A2-c1");
+
+    await refreshWalk(PID, clientB2);
+    expect(walkState(PID).comparison).toBeNull();
+    expect(walkState(PID).targetAt).toBe(0);
+
+    await refreshWalk(PID, clientB2);
+    expect(walkState(PID).comparison?.after).toBe("B2-c1");
+  });
 });

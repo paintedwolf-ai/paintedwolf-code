@@ -72,6 +72,7 @@ const epochs = new Map<string, number>();
 const selectionRequests = new Map<string, number>();
 const listeners = new Set<(projectId: string) => void>();
 const clients = new Map<string, LycaonClient>();
+const comparisonClients = new Map<string, LycaonClient>();
 const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const refreshing = new Set<string>();
 const lastRefreshMs = new Map<string, number>();
@@ -275,6 +276,7 @@ export async function enterWalk(
   if (!client) {
     finishEnter(id, epoch);
     clients.delete(id);
+    comparisonClients.delete(id);
     pendingRefresh.delete(id);
     reportSurfaceFailure(WALK_UNAVAILABLE, "Not connected.", id);
     return commit(id, retainPresentation
@@ -318,6 +320,8 @@ export async function enterWalk(
       status: "ready",
       unseenStepKeys: [],
     });
+    if (comparison) comparisonClients.set(id, client);
+    else comparisonClients.delete(id);
     prefetchWalkNeighbors(client, id, sid, walk, at);
     finishEnter(id, epoch);
     flushPendingRefresh(id);
@@ -361,6 +365,8 @@ export async function refreshWalk(
     refreshing.delete(id);
     pendingRefresh.delete(id);
     clients.set(id, client);
+    comparisonClients.delete(id);
+    commit(id, { ...before, targetAt: before.at, comparison: null });
   } else if (isEntering(id) || refreshing.has(id)) {
     pendingRefresh.add(id);
     return before;
@@ -393,14 +399,19 @@ export async function refreshWalk(
     }
     const step = walkStepAt(walk, at);
     if (step) arrivals.delete(step.key);
+    const needsComparison = Boolean(
+      step && (!key || swappedClient || (step.kind === "effect" && comparisonClients.get(id) !== c)),
+    );
     let comparison = !step || step.kind !== "effect" ? null : current.comparison;
-    if (step && (!key || swappedClient)) {
+    if (needsComparison && step) {
       const selectionRequest = selectionRequests.get(id) ?? 0;
       comparison = await loadStepComparison(c, id, current.sessionId, step);
       if (epochs.get(id) !== epoch || selectionRequests.get(id) !== selectionRequest || !walkState(id).active) {
         return walkState(id);
       }
     }
+    if (comparison) comparisonClients.set(id, c);
+    else comparisonClients.delete(id);
     return commit(id, {
       ...current,
       walk,
@@ -461,6 +472,7 @@ export function leaveWalk(projectId: string): void {
   enteringEpochs.delete(id);
   selectionRequests.set(id, (selectionRequests.get(id) ?? 0) + 1);
   clients.delete(id);
+  comparisonClients.delete(id);
   refreshing.delete(id);
   pendingRefresh.delete(id);
   lastRefreshMs.delete(id);
@@ -495,6 +507,7 @@ function selectWalkAt(
   if (step.kind !== "effect") {
     prefetch();
     // A group step settles synchronously: its page needs no comparison.
+    comparisonClients.delete(id);
     commit(id, {
       ...s,
       at: next,
@@ -522,13 +535,16 @@ function selectWalkAt(
         return;
       }
       const resolvedStep = held.walk.steps[resolved]!;
+      const nextComparison = resolvedStep.kind === "effect" ? comparison : null;
+      if (nextComparison) comparisonClients.set(id, client);
+      else comparisonClients.delete(id);
       commit(id, {
         ...held,
         at: resolved,
         targetAt: resolved,
         selectionRevision: selectionRequest,
         focusPending: true,
-        comparison: resolvedStep.kind === "effect" ? comparison : null,
+        comparison: nextComparison,
         status: "ready",
         unseenStepKeys: remainingUnseen(held.unseenStepKeys, resolvedStep.key),
       });
@@ -575,6 +591,7 @@ export function resetWalkForTests(): void {
   epochs.clear();
   selectionRequests.clear();
   clients.clear();
+  comparisonClients.clear();
   refreshing.clear();
   enteringEpochs.clear();
   pendingRefresh.clear();
