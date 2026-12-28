@@ -12,10 +12,13 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/evidence"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -136,5 +139,143 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 	}
 	if hook.calls.Load() != 1 {
 		t.Errorf("recordProofsForPassPath opened %d read snapshots, want 1", hook.calls.Load())
+	}
+}
+
+// TestWorkflowObligationFrozenRootReplacementWithRetainedFindingsAndInvalidProof
+// proves that a real frozen-root pass with a replaced predecessor scan and a
+// completed replacement scan holding an actual retained finding reaches
+// complete through production proof verification (both via reconciliation and
+// from stored proofs), while an invalid stored proof stays blocked.
+func TestWorkflowObligationFrozenRootReplacementWithRetainedFindingsAndInvalidProof(t *testing.T) {
+	ctx := t.Context()
+	rawDB := testdbfixture.Open(t, "proof-replacement-retained.db")
+	sqlStore := scanbase.NewSQLStore(rawDB)
+	dir := t.TempDir()
+	rootPath, err := scanbase.CanonicalPath(dir)
+	testutil.FailErr(t, "canonical root", err)
+	t0 := time.Date(2026, 4, 3, 12, 0, 0, 0, time.UTC)
+
+	const (
+		runID     = "run-proof-replace"
+		sessionID = "sess-proof-replace"
+		passID    = "pass-proof-replace"
+		entryID   = int64(3)
+	)
+	testdbseed.InsertWorkflowRun(t, rawDB, runID, sessionID, testdbseed.DefaultProjectID)
+
+	reqRoots := []scanbase.RequiredRoot{{
+		RootID:        "root-1",
+		Incarnation:   "inc-1",
+		ProjectID:     testdbseed.DefaultProjectID,
+		CanonicalPath: rootPath,
+		Scanners:      []string{"lycaon-sast"},
+	}}
+	testutil.FailErr(t, "insert pass", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: passID, CanonicalPath: rootPath, Scanners: []string{"lycaon-sast"},
+		Trigger: api.ScanTriggerPhaseEnter, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
+	}))
+	testutil.FailErr(t, "bind pass requester", sqlStore.FullPasses.BindFullPassRequester(ctx, passID, scanbase.FullScanContext{
+		WorkflowRunID: runID, WorkflowEntryID: entryID, SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID,
+	}))
+
+	makeScan := func(id string, created time.Time) api.CodeScan {
+		return api.CodeScan{
+			ID: id, AssessmentID: passID, CanonicalPath: rootPath,
+			SourceSnapshotID: "snap-replace", ScannerID: "lycaon-sast",
+			Categories: []api.ScanCategory{api.ScanCategorySAST},
+			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerPhaseEnter,
+			TargetKind: api.ScanTargetFull,
+			ExecutionManifest: &api.ScanExecutionManifest{
+				SchemaVersion: "v1", ScannerID: "lycaon-sast", Engine: "test", Driver: "test",
+				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+				FingerprintScheme: api.ScanFingerprintScheme,
+			},
+			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
+			CreatedAt: created,
+		}
+	}
+
+	// 1. Predecessor scan bound to the pass and superseded.
+	testutil.FailErr(t, "insert old scan", sqlStore.Runs.Insert(ctx, makeScan("scan-old-replaced", t0), nil, ""))
+	testutil.FailErr(t, "bind old scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, "scan-old-replaced"))
+	_, err = rawDB.ExecContext(ctx, `UPDATE code_scans SET status = 'superseded', error = 'superseded' WHERE id = 'scan-old-replaced'`)
+	testutil.FailErr(t, "supersede old scan", err)
+
+	// 2. Replacement scan completed with an actual retained finding in scan_finding_sets.
+	retainedFinding := api.SecurityFinding{
+		RuleID: "sast.sql-injection", Level: api.FindingLevelHigh, Message: "retained finding",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-retained-1"},
+		Tool:         api.ToolDescriptor{DriverID: "lycaon-sast"},
+		Locations:    []api.SecurityFindingLocation{{URI: "app/query.go", StartLine: 42}},
+	}
+	testutil.FailErr(t, "insert replacement scan", sqlStore.Runs.Insert(ctx, makeScan("scan-new-complete", t0.Add(time.Second)), nil, ""))
+	testutil.FailErr(t, "bind replacement scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, "scan-new-complete"))
+	claimed, err := sqlStore.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim replacement scan", err)
+	won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{
+		FindingsCount: 1, Findings: []api.SecurityFinding{retainedFinding},
+	})
+	testutil.FailErr(t, "complete replacement scan", err)
+	if !won {
+		t.Fatal("MarkComplete lost for replacement scan")
+	}
+	testutil.FailErr(t, "save retained finding ingest", sqlStore.Findings.SaveIngest(ctx, "scan-new-complete", evidence.Record{
+		Artifacts: map[string]any{
+			"findings": []api.SecurityFinding{retainedFinding}, "findings_count": 1, "findings_stored": 1, "findings_merged": 1,
+		},
+	}))
+
+	svc := &Service{
+		fullPasses: sqlStore.FullPasses,
+		RootVisible: func(context.Context, string, string) (bool, error) {
+			return true, nil
+		},
+	}
+	ob := &scanbase.WorkflowObligation{
+		Reads:           sqlStore.Reads,
+		Passes:          sqlStore.FullPasses,
+		ReconcileProofs: svc.ReconcilePassRootProofs,
+		Runs: func(context.Context, string) (*api.WorkflowRun, error) {
+			return &api.WorkflowRun{ID: runID, SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID}, nil
+		},
+		Params: func(context.Context, string, string, string) (map[string]any, error) {
+			return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}, nil
+		},
+		EntryID: func(_ context.Context, _, phase string) (int64, bool, error) {
+			if phase == "ingest" {
+				return entryID, false, nil
+			}
+			return 0, false, nil
+		},
+	}
+
+	// First status triggers ReconcileProofs and verifies against the exact
+	// PassWithScans inputs (both bound scans + hydrated retained finding).
+	got, err := ob.Status(ctx, runID, "ingest")
+	testutil.FailErr(t, "status with reconcile", err)
+	if got.Status != api.ObligationStatusComplete {
+		t.Fatalf("status with reconcile = %+v, want complete", got)
+	}
+	if scanIDs, _ := got.Detail["scan_ids"].([]string); len(scanIDs) != 1 || scanIDs[0] != "scan-new-complete" {
+		t.Fatalf("entry status scan_ids = %v, want [scan-new-complete]", scanIDs)
+	}
+
+	// Second status verifies directly from the stored proofs without needing reconcile.
+	ob.ReconcileProofs = nil
+	gotStored, err := ob.Status(ctx, runID, "ingest")
+	testutil.FailErr(t, "status from stored proofs", err)
+	if gotStored.Status != api.ObligationStatusComplete {
+		t.Fatalf("status from stored proofs = %+v, want complete", gotStored)
+	}
+
+	// Tampered stored proof must stay blocked.
+	_, err = rawDB.ExecContext(ctx, `UPDATE full_pass_root_proofs SET result_digest = 'tampered-digest' WHERE pass_id = ?`, passID)
+	testutil.FailErr(t, "tamper proof", err)
+	blocked, err := ob.Status(ctx, runID, "ingest")
+	testutil.FailErr(t, "status with tampered proof", err)
+	if blocked.Status != api.ObligationStatusFailed {
+		t.Fatalf("tampered proof status = %+v, want failed", blocked)
 	}
 }

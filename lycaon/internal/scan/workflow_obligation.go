@@ -356,7 +356,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, phas
 		out.Error = errMsg
 	default:
 		var unproven *GateProofError
-		switch err := o.verifyPassGateOnCompletion(ctx, workflowRunID, passes, gate, !legacy); {
+		switch err := o.verifyPassGateOnCompletion(ctx, workflowRunID, passes, gate); {
 		case err == nil:
 			out.Status = api.ObligationStatusComplete
 		case errors.As(err, &unproven), errors.Is(err, ErrCorruptPassRoots):
@@ -376,7 +376,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, phas
 // computed per-root expectations before allowing completion. Missing pass
 // records fail closed. Historical rows without frozen required roots remain
 // distinguishable.
-func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, workflowRunID string, passes []FullPass, gate string, useSelectedMembers bool) error {
+func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, workflowRunID string, passes []FullPass, gate string) error {
 	if len(passes) == 0 {
 		return nil
 	}
@@ -455,14 +455,6 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		}
 		if unrecorded != nil && settled < len(passRec.RequiredRoots) {
 			return fmt.Errorf("record pass proofs: %w", unrecorded)
-		}
-		if useSelectedMembers {
-			passScans = make([]api.CodeScan, 0, len(fp.Members))
-			for _, member := range fp.Members {
-				if member.Scan != nil {
-					passScans = append(passScans, *member.Scan)
-				}
-			}
 		}
 		scansByRoot := map[string][]api.CodeScan{}
 		for _, sc := range passScans {
