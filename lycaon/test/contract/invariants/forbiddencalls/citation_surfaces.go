@@ -19,7 +19,8 @@ var citationSurfaces = []invariants.Invariant{{
 	// evidence.ResolveObservation, citationmd.Parse) is either a registered
 	// citation surface in the I1 surface table or an explicitly reasoned
 	// non-surface exemption.
-	Name: "citation-resolution-callers-are-registered-surfaces",
+	Name:  "citation-resolution-callers-are-registered-surfaces",
+	Claim: "Every caller of citation resolution entry points (evidence.Resolve, evidence.ResolveObservation, citationmd.Parse) is either a registered citation surface in the I1 surface table or an explicitly reasoned non-surface exemption.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/evidence", "Resolve"),
 		invariants.Func("internal/evidence", "ResolveObservation"),
@@ -27,27 +28,27 @@ var citationSurfaces = []invariants.Invariant{{
 	},
 	Exempt: []invariants.Exemption{
 		{
-			Key:    "internal/llm/curator_impl.go",
+			Call: "check", Finding: "violation", Key: "internal/llm/curator_impl.go",
 			Reason: "context-curation selector, not an agent-facing citation surface; filters to matched or excerpt-less traced lines and materializes observed bytes",
 		},
 		{
-			Key:    "internal/guidance/closeout_present_markdown.go",
+			Call: "check", Finding: "violation", Key: "internal/guidance/closeout_present_markdown.go",
 			Reason: "presentation renderer rewriting already-validated synthesis Markdown into display links",
 		},
 		{
-			Key:    "internal/coordinator/guard/finish_guard.go",
+			Call: "check", Finding: "violation", Key: "internal/coordinator/guard/finish_guard.go",
 			Reason: "finish guard projecting Markdown narrative to detect empty-text responses",
 		},
 		{
-			Key:    "internal/coordinator/promptloop/ledger_closeout_emit.go",
+			Call: "check", Finding: "violation", Key: "internal/coordinator/promptloop/ledger_closeout_emit.go",
 			Reason: "host-assembled closeout extracting observed URLs from synthesis Markdown",
 		},
 		{
-			Key:    "internal/coordinator/promptloop/provisional_turn.go",
+			Call: "check", Finding: "violation", Key: "internal/coordinator/promptloop/provisional_turn.go",
 			Reason: "provisional turn projecting citation nodes out of streamed assistant text",
 		},
 		{
-			Key:    "internal/session/policyfacts/reproduced_source.go",
+			Call: "check", Finding: "violation", Key: "internal/session/policyfacts/reproduced_source.go",
 			Reason: "policy fact extractor reading code-fence spans for reproduced-source detection",
 		},
 	},
@@ -64,10 +65,10 @@ var citationSurfaces = []invariants.Invariant{{
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				calls++
-				if citationSurfaceFiles[f.Rel] || r.Exempt(f.Rel) {
+				if citationSurfaceFiles[f.Rel] || r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}) {
 					return
 				}
-				r.ReportAt(ref.Pos, "%s called outside registered citation surfaces; register the surface in GB10 I1 or add a reasoned exemption", ref.Object)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ref.Pos)}, "%s called outside registered citation surfaces; register the surface in GB10 I1 or add a reasoned exemption", ref.Object)
 			}, targets...)
 		}
 		r.Expect(calls, "calls to citation resolution entry points")

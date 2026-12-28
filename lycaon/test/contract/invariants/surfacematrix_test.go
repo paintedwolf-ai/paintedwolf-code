@@ -19,7 +19,7 @@ func TestSurfaceMatrixFailsClosed(t *testing.T) {
 	routing := surfacematrix.Surfaces("routing", []surfacematrix.SurfaceRow{{ID: "implement_routing", Requires: []string{"task"}, Forbids: []string{"delegate_dispatch"}}})
 	seeded := surfacematrix.Surfaces("seeded", []surfacematrix.SurfaceRow{{ID: "implement_routing", Requires: []string{"no_such_tool"}}})
 	exempted := routing
-	exempted.Exempt = []invariants.Exemption{{Key: "implement_routing", Reason: "fixture"}}
+	exempted.Exempt = []invariants.Exemption{{Call: "check", Finding: "violation", Key: "implement_routing", Reason: "fixture"}}
 	for name, tc := range map[string]struct {
 		rule  invariants.Invariant
 		files map[string]string

@@ -16,7 +16,7 @@ func verifyGroupedVocabGoConsumers(r *invariants.Run, wantGoFuncs map[string]map
 	observed := map[string]int{}
 	program := r.Types()
 	report := func(pos token.Pos, typ types.Type, matches []string) {
-		r.ReportAt(pos, "%s membership matches %s. Select the predicate for this decision.", typ, strings.Join(matches, ", "))
+		r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(pos)}, "%s membership matches %s. Select the predicate for this decision.", typ, strings.Join(matches, ", "))
 	}
 	var candidates int
 	for _, path := range program.Order {
@@ -93,7 +93,7 @@ func verifyGroupedVocabDenConsumers(r *invariants.Run, declared map[string]group
 			continue
 		}
 		if observed[req.pred] == 0 {
-			r.Report("no non-generated production Den consumer calls %s (%s.%s)", req.pred, req.vocab, req.group)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "no non-generated production Den consumer calls %s (%s.%s)", req.pred, req.vocab, req.group)
 		}
 	}
 }

@@ -19,12 +19,12 @@ const rulesDir = "lycaon/config/runtime/scanners/rules"
 
 // Family is the vendor-pin rule table.
 var Family = invariants.Family{Name: "vendor-pin", Invariants: []invariants.Invariant{
-	{Name: "scan-rule-vendors-are-pinned", Anchors: []invariants.Anchor{provenance}, Check: scanRuleVendorsArePinned},
-	{Name: "scan-rule-patches-are-pinned", Anchors: []invariants.Anchor{provenance}, Check: scanRulePatchesArePinned},
-	{Name: "scan-rule-vendors-carry-rule-files", Anchors: []invariants.Anchor{provenance}, Check: scanRuleVendorsCarryRuleFiles},
-	{Name: "scan-rule-trees-hold-only-regular-files", Anchors: []invariants.Anchor{invariants.Dir(rulesDir + "/vendor")}, Check: scanRuleTreesHoldOnlyRegularFiles},
-	{Name: "scan-rule-files-are-tracked", Anchors: []invariants.Anchor{invariants.Dir(rulesDir + "/vendor")}, Check: scanRuleFilesAreTracked},
-	{Name: "zxcvbn-passwords-are-pinned", Anchors: []invariants.Anchor{invariants.Decl("config", "SecretMintProvenance")}, Check: zxcvbnPasswordsArePinned},
+	{Name: "scan-rule-vendors-are-pinned", Claim: "Scan rule vendors are pinned.", Anchors: []invariants.Anchor{provenance}, Check: scanRuleVendorsArePinned},
+	{Name: "scan-rule-patches-are-pinned", Claim: "A catalog with local fixes records the patch set and what ships, so the vendor check tells a hand-edited rule from a patched one offline.", Anchors: []invariants.Anchor{provenance}, Check: scanRulePatchesArePinned},
+	{Name: "scan-rule-vendors-carry-rule-files", Claim: "A vendored catalog holds rule YAML, or the gate runs without it.", Anchors: []invariants.Anchor{provenance}, Check: scanRuleVendorsCarryRuleFiles},
+	{Name: "scan-rule-trees-hold-only-regular-files", Claim: "A nested .git turns a catalog into a submodule pointer no clone materializes; a symlink points the bundler outside what the pin covers.", Anchors: []invariants.Anchor{invariants.Dir(rulesDir + "/vendor")}, Check: scanRuleTreesHoldOnlyRegularFiles},
+	{Name: "scan-rule-files-are-tracked", Claim: "A vendored file a clone would miss (ignored, or behind a submodule entry) fails as a missing rule at scan time rather than an error.", Anchors: []invariants.Anchor{invariants.Dir(rulesDir + "/vendor")}, Check: scanRuleFilesAreTracked},
+	{Name: "zxcvbn-passwords-are-pinned", Claim: "Zxcvbn passwords are pinned.", Anchors: []invariants.Anchor{invariants.Decl("config", "SecretMintProvenance")}, Check: zxcvbnPasswordsArePinned},
 }}
 
 var (
@@ -44,16 +44,16 @@ func vendors(r *invariants.Run) []scantest.VendorRulesProvenance {
 // the digest of the tree it produced, an https upstream, include paths.
 func pinned(r *invariants.Run, id, commit, tree, upstream string, include []string, script string) {
 	if !commitSHA.MatchString(commit) {
-		r.Report("%s: commit %q is not a 40-hex SHA; a ref alone is whatever upstream pushed last", id, commit)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: commit %q is not a 40-hex SHA; a ref alone is whatever upstream pushed last", id, commit)
 	}
 	if !treeSHA.MatchString(tree) {
-		r.Report("%s: tree_sha256 %q is not a 64-hex digest; run %s", id, tree, script)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: tree_sha256 %q is not a 64-hex digest; run %s", id, tree, script)
 	}
 	if !strings.HasPrefix(upstream, "https://") {
-		r.Report("%s: upstream %q is not https", id, upstream)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: upstream %q is not https", id, upstream)
 	}
 	if len(include) == 0 {
-		r.Report("%s: no include paths", id)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: no include paths", id)
 	}
 }
 
@@ -61,7 +61,7 @@ func scanRuleVendorsArePinned(r *invariants.Run) {
 	for _, v := range vendors(r) {
 		pinned(r, v.ID, v.Commit, v.TreeSHA256, v.Upstream, v.Include, "scripts/vendor-scan-rules.sh --only "+v.ID)
 		if len(v.Paths) == 0 {
-			r.Report("%s: no paths entries", v.ID)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: no paths entries", v.ID)
 		}
 	}
 }
@@ -75,13 +75,13 @@ func scanRulePatchesArePinned(r *invariants.Run) {
 		patched := len(patches) > 0
 		switch {
 		case !patched && (v.PatchSHA256 != "" || v.VendoredSHA256 != ""):
-			r.Report("%s: has no patches but pins patch_sha256 or vendored_sha256; run scripts/vendor-scan-rules.sh --only %s", v.ID, v.ID)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: has no patches but pins patch_sha256 or vendored_sha256; run scripts/vendor-scan-rules.sh --only %s", v.ID, v.ID)
 		case patched && !treeSHA.MatchString(v.PatchSHA256):
-			r.Report("%s: carries patches but patch_sha256 %q is not a 64-hex digest", v.ID, v.PatchSHA256)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: carries patches but patch_sha256 %q is not a 64-hex digest", v.ID, v.PatchSHA256)
 		case patched && !treeSHA.MatchString(v.VendoredSHA256):
-			r.Report("%s: carries patches but vendored_sha256 %q is not a 64-hex digest", v.ID, v.VendoredSHA256)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: carries patches but vendored_sha256 %q is not a 64-hex digest", v.ID, v.VendoredSHA256)
 		case patched && v.VendoredSHA256 == v.TreeSHA256:
-			r.Report("%s: vendored_sha256 equals tree_sha256; its patches change nothing", v.ID)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: vendored_sha256 equals tree_sha256; its patches change nothing", v.ID)
 		}
 	}
 }
@@ -102,7 +102,7 @@ func scanRuleVendorsCarryRuleFiles(r *invariants.Run) {
 			}
 		}
 		if count == 0 {
-			r.Report("%s: the vendored catalog holds no rule YAML", v.ID)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: the vendored catalog holds no rule YAML", v.ID)
 		}
 	}
 }
@@ -113,11 +113,11 @@ func scanRuleTreesHoldOnlyRegularFiles(r *invariants.Run) {
 	for _, e := range r.Entries(rulesDir + "/vendor") {
 		switch {
 		case strings.HasSuffix(e.Rel, "/.git") || strings.Contains(e.Rel, "/.git/"):
-			r.Report("%s: a vendored tree holds .git", e.Rel)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: a vendored tree holds .git", e.Rel)
 		case e.Mode&fs.ModeSymlink != 0:
-			r.Report("%s: a vendored tree holds a symlink", e.Rel)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: a vendored tree holds a symlink", e.Rel)
 		case !e.Mode.IsDir() && !e.Mode.IsRegular():
-			r.Report("%s: a vendored tree holds a non-regular file", e.Rel)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: a vendored tree holds a non-regular file", e.Rel)
 		}
 	}
 }
@@ -128,14 +128,14 @@ func scanRuleFilesAreTracked(r *invariants.Run) {
 	tracked := map[string]bool{}
 	for _, g := range r.GitFiles(rulesDir + "/vendor") {
 		if g.Mode == "160000" {
-			r.Report("%s is a submodule pointer, not vendored files", g.Rel)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s is a submodule pointer, not vendored files", g.Rel)
 			continue
 		}
 		tracked[g.Rel] = true
 	}
 	for _, e := range r.Entries(rulesDir + "/vendor") {
 		if e.Mode.IsRegular() && !tracked[e.Rel] {
-			r.Report("%s is vendored on disk but not tracked; a clone would miss it", e.Rel)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s is vendored on disk but not tracked; a clone would miss it", e.Rel)
 		}
 	}
 }

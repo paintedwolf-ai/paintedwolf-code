@@ -20,7 +20,7 @@ import (
 func checkCoordinatingReadOnlyInvariant(r *invariants.Run) {
 	sum := cartesianSummary(r)
 	for _, v := range sum.CoordinatingReadOnlyViolations {
-		r.Report("%s", v)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", v)
 	}
 }
 

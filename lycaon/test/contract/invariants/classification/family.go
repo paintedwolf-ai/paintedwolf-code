@@ -14,10 +14,11 @@ import (
 
 // Family is the classification rule table.
 var Family = invariants.Family{Name: "classification", Invariants: []invariants.Invariant{
-	{Name: "coverage-issue-reasons-follow-typed-checks", Anchors: []invariants.Anchor{
-		invariants.Decl("internal/projectroot", "CoverageIssue"),
-		invariants.Decl("internal/projectroot", "CoverageReasonScreeningIncomplete"),
-	}, Check: coverageIssueReasonsFollowTypedChecks},
+	{Name: "coverage-issue-reasons-follow-typed-checks",
+		Claim: "Every coverage issue that names a specific reason is built under an errors.Is or errors.As test of its cause.", Anchors: []invariants.Anchor{
+			invariants.Decl("internal/projectroot", "CoverageIssue"),
+			invariants.Decl("internal/projectroot", "CoverageReasonScreeningIncomplete"),
+		}, Check: coverageIssueReasonsFollowTypedChecks},
 }}
 
 // Every coverage issue that names a specific reason is built under an
@@ -52,10 +53,10 @@ func coverageIssueReasonsFollowTypedChecks(r *invariants.Run) {
 				reason := literalReason(pkg, lit)
 				switch {
 				case reason == nil:
-					r.ReportAt(lit.Pos(), "a coverage issue must name a constant reason")
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(lit.Pos())}, "a coverage issue must name a constant reason")
 				case constant.Compare(reason, token.EQL, fallback.Val()):
 				case !underTypedErrorCheck(pkg, stack):
-					r.ReportAt(lit.Pos(), "coverage reason %s is named without an errors.Is or errors.As test of its cause", reason.ExactString())
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(lit.Pos())}, "coverage reason %s is named without an errors.Is or errors.As test of its cause", reason.ExactString())
 				}
 				return true
 			})

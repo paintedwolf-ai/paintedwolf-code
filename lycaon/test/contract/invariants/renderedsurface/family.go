@@ -18,22 +18,24 @@ var Family = invariants.Family{
 	Name: "rendered-surface",
 	Invariants: []invariants.Invariant{
 		{
-			Name: "host-content-sources-are-declared",
+			Name:  "host-content-sources-are-declared",
+			Claim: "Host content sources are declared.",
 			Anchors: []invariants.Anchor{
 				invariants.Decl("pkg/api", "hostContentSources"),
 				invariants.Func("pkg/api", "HostContentSourceModelVisible"),
 				invariants.Func("internal/llm/transcript", "ProjectContentParts"),
 			},
 			Exempt: []invariants.Exemption{
-				{Key: "pkg/api/message_provenance.go:NormalizeMessageProvenance", Reason: "NormalizeMessageProvenance trims whitespace on existing part.Source"},
-				{Key: "internal/llm/transcript/command_result.go:projectCommandResult", Reason: "projectCommandResult writes tool-origin part.Source after checking Origin == MessageOriginTool"},
-				{Key: "internal/llm/transcript/recall_text.go:recallParts", Reason: "recallParts writes tool-origin part.Source after projectSourceText checks Origin == MessageOriginTool"},
-				{Key: "internal/llm/transcript/source_text.go:sourceParts", Reason: "sourceParts writes tool-origin part.Source after projectSourceText checks Origin == MessageOriginTool"},
+				{Call: "check", Finding: "violation", Key: "pkg/api/message_provenance.go:NormalizeMessageProvenance", Reason: "NormalizeMessageProvenance trims whitespace on existing part.Source"},
+				{Call: "check", Finding: "violation", Key: "internal/llm/transcript/command_result.go:projectCommandResult", Reason: "projectCommandResult writes tool-origin part.Source after checking Origin == MessageOriginTool"},
+				{Call: "check", Finding: "violation", Key: "internal/llm/transcript/recall_text.go:recallParts", Reason: "recallParts writes tool-origin part.Source after projectSourceText checks Origin == MessageOriginTool"},
+				{Call: "check", Finding: "violation", Key: "internal/llm/transcript/source_text.go:sourceParts", Reason: "sourceParts writes tool-origin part.Source after projectSourceText checks Origin == MessageOriginTool"},
 			},
 			Check: checkHostContentSourcesAreDeclared,
 		},
 		{
-			Name: "model-projected-writers-are-scoped",
+			Name:  "model-projected-writers-are-scoped",
+			Claim: "Model projected writers are scoped.",
 			Anchors: []invariants.Anchor{
 				invariants.Func("internal/llm/transcript", "ProjectFor"),
 			},
@@ -160,7 +162,7 @@ func checkHostSourceRegistryParity(r *invariants.Run, prov apiProvenanceTypes) {
 	}
 	for c := range prov.hostSources {
 		if !registered[c] {
-			r.Report("pkg/api declares %s without registering it in hostContentSources", c.Name())
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "pkg/api declares %s without registering it in hostContentSources", c.Name())
 		}
 	}
 }
@@ -241,7 +243,7 @@ func checkPartCompositeLit(
 		return
 	}
 	if !isDeclaredHostSourceExpr(pkg.Info, sourceExpr, prov.hostSources) {
-		r.ReportAt(sourceExpr.Pos(), "host-origin MessageContentPart.Source must use a declared pkg/api ContentSource* constant")
+		r.ReportAt(sourceExpr.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(sourceExpr.Pos())}, "host-origin MessageContentPart.Source must use a declared pkg/api ContentSource* constant")
 	}
 }
 
@@ -275,11 +277,11 @@ func checkPartSourceAssignment(
 		if recvHasNonHostOriginInFunc(pkg.Info, sel.X, stack, prov) {
 			continue
 		}
-		if r.Exempt(enclosingFuncKey(rel, stack)) {
+		if r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: enclosingFuncKey(rel, stack)}) {
 			continue
 		}
 		_ = fset
-		r.ReportAt(rhs.Pos(), "MessageContentPart.Source assignment must use a declared pkg/api ContentSource* constant unless receiver origin is non-host")
+		r.ReportAt(rhs.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(rhs.Pos())}, "MessageContentPart.Source assignment must use a declared pkg/api ContentSource* constant unless receiver origin is non-host")
 	}
 	return matched
 }
@@ -321,7 +323,7 @@ func checkModelProjectedWritersAreScoped(r *invariants.Run) {
 							continue
 						}
 						if !isBoolConst(pkg.Info, kv.Value, false) {
-							r.ReportAt(kv.Pos(), "requestframe.State.ModelProjected may only be set by declared projection owners")
+							r.ReportAt(kv.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(kv.Pos())}, "requestframe.State.ModelProjected may only be set by declared projection owners")
 						}
 					}
 				case *ast.AssignStmt:
@@ -337,7 +339,7 @@ func checkModelProjectedWritersAreScoped(r *invariants.Run) {
 						if i < len(node.Rhs) && isBoolConst(pkg.Info, node.Rhs[i], false) {
 							continue
 						}
-						r.ReportAt(lhs.Pos(), "requestframe.State.ModelProjected may only be assigned by declared projection owners")
+						r.ReportAt(lhs.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(lhs.Pos())}, "requestframe.State.ModelProjected may only be assigned by declared projection owners")
 					}
 				}
 				return true

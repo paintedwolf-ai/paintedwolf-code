@@ -63,7 +63,7 @@ func (p *selectorProof) check(catalog hintregistry.SelectorCatalog, file string,
 func policySelectorsFollowSchemas(r *invariants.Run) {
 	proof := dependencyReads(r).selectors
 	for _, issue := range proof.issues {
-		r.Report("%s", issue)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", issue)
 	}
 	r.Expect(proof.checked, "compiled tool selectors")
 	r.Expect(proof.derived, "declared stock tool selectors")

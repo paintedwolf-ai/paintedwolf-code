@@ -12,6 +12,7 @@ var phaseGraph = []invariants.Invariant{{
 	// Every bundled manifest's phase graph is sound: pointers name declared
 	// phases, every phase is reachable from the first, and one is terminal.
 	Name:    "bundled-manifest-phases-reachable",
+	Claim:   "Every bundled manifest's phase graph is sound: pointers name declared phases, every phase is reachable from the first, and one is terminal.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "RegistryFromDirs")},
 	Check: func(r *invariants.Run) {
 		reg, err := workflowdef.RegistryFromDirs("")
@@ -19,7 +20,9 @@ var phaseGraph = []invariants.Invariant{{
 		all := reg.All()
 		r.Expect(len(all), "bundled manifests")
 		for key, m := range all {
-			assertManifestReachability(func(format string, args ...any) { r.Report(key+": "+format, args...) }, m)
+			assertManifestReachability(func(format string, args ...any) {
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, key+": "+format, args...)
+			}, m)
 		}
 	},
 }}

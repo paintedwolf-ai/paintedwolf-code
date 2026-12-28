@@ -109,7 +109,7 @@ func policyDependenciesFollowReads(r *invariants.Run) {
 	checked := dependencyReads(r)
 	r.Expect(len(checked.proved), "compiled policy dependency sets")
 	for _, issue := range checked.issues {
-		r.Report("%s", issue)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", issue)
 	}
 }
 

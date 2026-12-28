@@ -23,7 +23,7 @@ func TestSQLSchemaFailsClosed(t *testing.T) {
 	t.Parallel()
 	columns := invariantstest.Rule(t, sqlschema.Family, "person-columns-are-keyed-constrained-and-indexed")
 	actors := invariantstest.Bare(invariantstest.Rule(t, sqlschema.Family, "person-actor-vocabulary-names-the-person"))
-	actors.Exempt = []invariants.Exemption{{Key: "retired_table", Reason: "fixture"}}
+	actors.Exempt = []invariants.Exemption{{Call: "check", Finding: "violation", Key: "retired_table", Reason: "fixture"}}
 	tree := func(schema string) map[string]string {
 		return map[string]string{invariants.SchemaPath: schema}
 	}

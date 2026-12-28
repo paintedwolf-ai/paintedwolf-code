@@ -32,6 +32,7 @@ const (
 
 var handlerErrorRules = []invariants.Invariant{{
 	Name:    "handlers-emit-only-declared-errors",
+	Claim:   "Each code a handler can answer has a status its operation declares, and each details key it answers with is declared by the code's notice.",
 	Anchors: []invariants.Anchor{openAPI, routeDoor, invariants.Dir(userNoticesDir)},
 	Check:   handlersEmitOnlyDeclaredErrors,
 }}
@@ -56,7 +57,7 @@ func handlerScan(r *invariants.Run, tree handlerErrorTree) ([]*handlerErrors, de
 		return scan{handlers: handlers, details: details, guardedCodes: prog.sentinels.guardedCodes, problems: problems}, nil
 	})
 	for _, problem := range s.problems {
-		r.Report("registration %s", problem)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "registration %s", problem)
 	}
 	return s.handlers, s.details, s.guardedCodes
 }
@@ -77,7 +78,7 @@ func handlersEmitOnlyDeclaredErrors(r *invariants.Run) {
 	for _, h := range handlers {
 		id := operations[h.operation].OperationID
 		if id == "" {
-			r.Report("%s: registered with no generated operation", h.operation)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: registered with no generated operation", h.operation)
 			continue
 		}
 		for _, site := range h.unresolved {
@@ -86,7 +87,7 @@ func handlersEmitOnlyDeclaredErrors(r *invariants.Run) {
 		reportAll(r, undeclaredErrorViolationsWithCodes(id, h, declared[id], declaredCodes[id], guardedCodes, vocabularyStatus))
 	}
 	for site, ids := range unresolved {
-		r.Report("%s: error code at %s does not resolve to a vocabulary constant (%d operations)", ids[0], site, len(ids))
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: error code at %s does not resolve to a vocabulary constant (%d operations)", ids[0], site, len(ids))
 	}
 	cfg, err := usernotice.LoadNoticeDir(r.Path(userNoticesDir))
 	must(r, "load the platform notice catalog", err)

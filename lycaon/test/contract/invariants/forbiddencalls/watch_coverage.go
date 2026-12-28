@@ -17,7 +17,8 @@ var watchCoverage = []invariants.Invariant{{
 	// DirWatched at the grain of the claim. Credential-stream epochs are
 	// trusted only with credential watch coverage: a call to
 	// CredentialCoverage or a read of a CredentialWatchCoverage value.
-	Name: "epoch-fast-paths-consult-watch-coverage",
+	Name:  "epoch-fast-paths-consult-watch-coverage",
+	Claim: "A truncated watch stops the epoch moving without reporting it, so epoch equality is trusted only after consulting repochange.Coverage or DirWatched at the grain of the claim.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/repochange", "EpochCurrent"),
 		invariants.Func("internal/repochange", "CredentialEpochCurrentByKey"),
@@ -62,28 +63,46 @@ var watchCoverage = []invariants.Invariant{{
 				funcs = append(funcs, inspectFallbackEpochFunc(r, f, repochangePkg, packages, fn))
 			})
 		}
-		violations, credentialGoverned := checkWatchCoverageFuncs(funcs, r.Exempt)
+		violations, credentialGoverned := checkWatchCoverageFuncs(funcs, func(key string) bool {
+			return r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: key})
+		})
 		r.Expect(credentialGoverned, "production functions that read credential-stream epochs")
-		for _, violation := range violations {
-			r.Report("%s", violation)
+		for _, v := range violations {
+			r.ReportInput(invariants.InputSite{File: v.file, Key: v.key}, invariants.ID{Call: "check", Finding: "violation", Key: v.key}, "%s", v.msg)
 		}
 	},
 }}
 
+type watchCoverageViolation struct {
+	file string
+	key  string
+	msg  string
+}
+
 // checkWatchCoverageFuncs checks catalog and credential epoch trust separately;
 // credential exemptions carry a "#credential" key suffix. credentialGoverned
 // counts the unexempted functions that read credential-stream epochs.
-func checkWatchCoverageFuncs(funcs []*epochFunc, exempt func(string) bool) (violations []string, credentialGoverned int) {
+func checkWatchCoverageFuncs(funcs []*epochFunc, exempt func(string) bool) (violations []watchCoverageViolation, credentialGoverned int) {
 	consultsCatalog, consultsCred := coverageConsultingFuncs(funcs)
 	for _, fn := range funcs {
+		file, _, _ := strings.Cut(fn.key, ":")
+		file = "lycaon/" + file
 		if fn.comparesCredEpochs && !exempt(fn.key+"#credential") {
 			credentialGoverned++
 			if !consultsCred[fn] {
-				violations = append(violations, fmt.Sprintf("%s trusts credential epoch equality without credential watch coverage", fn.key))
+				violations = append(violations, watchCoverageViolation{
+					file: file,
+					key:  fn.key + "#credential",
+					msg:  fmt.Sprintf("%s trusts credential epoch equality without credential watch coverage", fn.key),
+				})
 			}
 		}
 		if fn.comparesEpochs && !exempt(fn.key) && !consultsCatalog[fn] {
-			violations = append(violations, fmt.Sprintf("%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key))
+			violations = append(violations, watchCoverageViolation{
+				file: file,
+				key:  fn.key,
+				msg:  fmt.Sprintf("%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key),
+			})
 		}
 	}
 	return violations, credentialGoverned
@@ -200,18 +219,24 @@ func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochang
 					out.calls = append(out.calls, epochCall{name: fun.Sel.Name, pkgPath: f.Pkg, selfReceiver: out.recvType})
 					return true
 				}
-				// Only graph members can delegate a coverage check.
-				if path, imported := f.ImportPath(id.Name); !imported || !packages[path] {
-					return true
-				}
-				obj, ok := r.Qualified(f, fun)
-				if ok && !(obj.Pkg == repochangePkg && out.classifyRepochangeCall(obj.Name)) {
-					out.calls = append(out.calls, epochCall{name: obj.Name, pkgPath: obj.Pkg})
-				}
 			}
 		}
 		return true
 	})
+	for pkgPath := range packages {
+		if !f.Imports(pkgPath) {
+			continue
+		}
+		r.PackageRefs(f, fn.Body, pkgPath, func(ref invariants.Reference) {
+			if ref.Use != invariants.RefCall {
+				return
+			}
+			obj := ref.Object
+			if !(obj.Pkg == repochangePkg && out.classifyRepochangeCall(obj.Name)) {
+				out.calls = append(out.calls, epochCall{name: obj.Name, pkgPath: obj.Pkg})
+			}
+		})
+	}
 	return out
 }
 
@@ -409,22 +434,22 @@ func isRepochangeType(t types.Type, repochangePkg, name string) bool {
 // epochTrustExemptions compare repochange watch epochs where coverage is checked
 // by an injected callback, by callers, or alongside a fresh directory stat stamp.
 var epochTrustExemptions = []invariants.Exemption{
-	{Key: "internal/app/sessions/credential_index.go:nextStreamStepLocked", Reason: "compares shared-stream epochs under the root's sampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
-	{Key: "internal/app/sessions/credential_index_batch.go:enqueue", Reason: "deduplicates identical epoch deliveries in a pending batch; does not trust epoch equality for freshness"},
-	{Key: "internal/app/sessions/credential_index_batch.go:discardUpTo", Reason: "discards pre-cut queued events during a fresh full scan cut; does not trust epoch equality for freshness"},
-	{Key: "internal/app/sessions/credential_index_coverage.go:currentLocked", Reason: "compares shared-stream epochs under the root's sampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
-	{Key: "internal/app/sessions/credential_index_coverage.go:proofStillValidLocked", Reason: "compares shared-stream epochs under the root's resampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
-	{Key: "internal/app/sessions/credential_index_roots.go:containsValidProof", Reason: "matches an already-verified pendingIrrelevantProof entry within projectCurrent after post-probe coverage resampling"},
-	{Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrentByKey", Reason: "the pre-resolved-key credential-stream primitive itself; coverage is a separate question its callers ask"},
-	{Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrentByKey#credential", Reason: "the pre-resolved-key credential-stream primitive itself; coverage is a separate question its callers ask"},
-	{Key: "internal/repochange/debounce.go:NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/debounce.go:NotifyWorktreeChangesWithCause", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/debounce.go:pendingChangesAfterByKey", Reason: "inspects active debounced generations strictly after since; callers separately verify observation coverage"},
-	{Key: "internal/repochange/opening_provenance.go:PureOpening", Reason: "verifies boot identity consistency on an event's opening provenance; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/epoch_continuity.go:ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
-	{Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
-	{Key: "internal/repochange/notify.go:EpochCurrentByKey", Reason: "the pre-resolved-key primitive itself; coverage is a separate question its callers ask"},
-	{Key: "internal/sourcecatalog/refresh.go:buildRoot", Reason: "the comparison rejects a catalog build whose tree moved under it; it reuses nothing, and any consumer of the stamped generation is the one that must trust it"},
-	{Key: "internal/sourcecatalog/directory_collection.go:collectDirectoryObservation", Reason: "reuses a listing only when the directory's fresh stat stamp also matches, which holds whether or not a watch covered the directory"},
-	{Key: "internal/sourcecatalog/store_core.go:settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
+	{Call: "check", Finding: "violation", Key: "internal/app/sessions/credential_index.go:nextStreamStepLocked", Reason: "compares shared-stream epochs under the root's sampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
+	{Call: "check", Finding: "violation", Key: "internal/app/sessions/credential_index_batch.go:enqueue", Reason: "deduplicates identical epoch deliveries in a pending batch; does not trust epoch equality for freshness"},
+	{Call: "check", Finding: "violation", Key: "internal/app/sessions/credential_index_batch.go:discardUpTo", Reason: "discards pre-cut queued events during a fresh full scan cut; does not trust epoch equality for freshness"},
+	{Call: "check", Finding: "violation", Key: "internal/app/sessions/credential_index_coverage.go:currentLocked", Reason: "compares shared-stream epochs under the root's sampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
+	{Call: "check", Finding: "violation", Key: "internal/app/sessions/credential_index_coverage.go:proofStillValidLocked", Reason: "compares shared-stream epochs under the root's resampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
+	{Call: "check", Finding: "violation", Key: "internal/app/sessions/credential_index_roots.go:containsValidProof", Reason: "matches an already-verified pendingIrrelevantProof entry within projectCurrent after post-probe coverage resampling"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrentByKey", Reason: "the pre-resolved-key credential-stream primitive itself; coverage is a separate question its callers ask"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrentByKey#credential", Reason: "the pre-resolved-key credential-stream primitive itself; coverage is a separate question its callers ask"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/debounce.go:NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/debounce.go:NotifyWorktreeChangesWithCause", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/debounce.go:pendingChangesAfterByKey", Reason: "inspects active debounced generations strictly after since; callers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/opening_provenance.go:PureOpening", Reason: "verifies boot identity consistency on an event's opening provenance; cache consumers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/epoch_continuity.go:ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/notify.go:EpochCurrentByKey", Reason: "the pre-resolved-key primitive itself; coverage is a separate question its callers ask"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/refresh.go:buildRoot", Reason: "the comparison rejects a catalog build whose tree moved under it; it reuses nothing, and any consumer of the stamped generation is the one that must trust it"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/directory_collection.go:collectDirectoryObservation", Reason: "reuses a listing only when the directory's fresh stat stamp also matches, which holds whether or not a watch covered the directory"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/store_core.go:settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
 }

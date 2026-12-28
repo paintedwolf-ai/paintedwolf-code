@@ -30,7 +30,7 @@ func TestSpecSyncFailsClosed(t *testing.T) {
 	t.Parallel()
 	operationIDs := invariantstest.Rule(t, specsync.Family, "routes-have-operation-ids")
 	exempted := operationIDs
-	exempted.Exempt = []invariants.Exemption{{Key: "listGadgets", Reason: "fixture"}}
+	exempted.Exempt = []invariants.Exemption{{Call: "check", Finding: "violation", Key: "listGadgets", Reason: "fixture"}}
 	eventSchemas := invariantstest.Rule(t, specsync.Family, "event-schemas-follow-the-topic-vocabulary")
 	for name, tc := range map[string]struct {
 		rule  invariants.Invariant

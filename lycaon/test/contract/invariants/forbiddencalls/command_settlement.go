@@ -14,7 +14,8 @@ const (
 )
 
 var commandSettlement = []invariants.Invariant{{
-	Name: "command-redirects-publish-through-settlement",
+	Name:  "command-redirects-publish-through-settlement",
+	Claim: "Command redirects publish through settlement.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl(commandEvaluatorDir, "StagedOutput.Publish"),
 		invariants.Func(commandEvaluatorDir, "stagedRedirect.finish"),
@@ -23,7 +24,8 @@ var commandSettlement = []invariants.Invariant{{
 		requireCommandMethodBoundary(r, commandEvaluatorDir, "StagedOutput", "Publish", commandEvaluatorDir, "stagedRedirect.finish")
 	},
 }, {
-	Name: "command-child-receipts-settle-through-dispatcher",
+	Name:  "command-child-receipts-settle-through-dispatcher",
+	Claim: "Command child receipts settle through dispatcher.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(invocationDir, "SQLRecorder.SettleChild"),
 		invariants.Func(commandDispatchDir, "ProgramDispatcher.settleWith"),
@@ -53,7 +55,7 @@ func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, met
 				if fn := f.EnclosingFunc(sel.Pos()); f.Dir == scopeDir && fn != nil && invariants.FuncName(fn) == boundary {
 					refs++
 				} else {
-					r.ReportAt(sel.Pos(), "%s.%s must be reached through %s", typeName, methodName, boundary)
+					r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(sel.Pos())}, "%s.%s must be reached through %s", typeName, methodName, boundary)
 				}
 				return true
 			})

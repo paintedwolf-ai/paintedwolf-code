@@ -14,20 +14,21 @@ import (
 var schema = invariants.File(invariants.SchemaPath)
 
 var schemaRules = []invariants.Invariant{
-	{Name: "session-delete-has-one-write-path", Anchors: []invariants.Anchor{invariants.Func("internal/db", "DeleteSessionTreeOnly")}, Check: sessionDeleteHasOneWritePath},
-	{Name: "no-trigger-writes-the-event-outbox", Anchors: []invariants.Anchor{schema}, Check: noTriggerWritesTheOutbox},
-	{Name: "event-tables-have-no-inserting-triggers", Anchors: []invariants.Anchor{schema}, Check: eventTablesHaveNoInsertingTriggers},
-	{Name: "record-stamps-are-never-domain-time", Anchors: []invariants.Anchor{schema}, Exempt: stampAgedCaches, Check: recordStampsAreNeverDomainTime},
-	{Name: "no-inline-ddl-in-internal-db", Anchors: []invariants.Anchor{schema}, Exempt: []invariants.Exemption{
-		{Key: "internal/db/migrations/recovery_format.go", Reason: "registered conversion of two frozen prerelease table layouts into the current schema"},
-		{Key: "internal/db/migrations/authority_kinds.go", Reason: "a registered migration step that rebuilds chat_grants with re-encoded authority rows"},
-		{Key: "internal/db/migrations/retire.go", Reason: "a registered migration step; migrations are where a released schema changes"},
-	}, Check: noInlineDDLInInternalDB},
-	{Name: "person-columns-are-keyed-constrained-and-indexed", Anchors: []invariants.Anchor{schema}, Check: personColumnsAreKeyedConstrainedAndIndexed},
-	{Name: "person-actor-vocabulary-names-the-person", Anchors: []invariants.Anchor{schema}, Exempt: derivedPersonTables, Check: personActorVocabularyNamesThePerson},
-	{Name: "every-table-declares-its-lifetime", Anchors: []invariants.Anchor{schema}, Check: everyTableDeclaresItsLifetime},
-	{Name: "enum-columns-match-go", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
-	{Name: "vocabulary-lists-have-declared-sources", Anchors: []invariants.Anchor{schema}, Check: vocabularyListsHaveDeclaredSources},
+	{Name: "session-delete-has-one-write-path", Claim: "Session deletion spans rows without shared foreign keys, so one function writes it: db.DeleteSessionTree.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "DeleteSessionTreeOnly")}, Check: sessionDeleteHasOneWritePath},
+	{Name: "no-trigger-writes-the-event-outbox", Claim: "Events for durable entities are enqueued in Go, inside the transaction that makes the mutation durable, never from a trigger.", Anchors: []invariants.Anchor{schema}, Check: noTriggerWritesTheOutbox},
+	{Name: "event-tables-have-no-inserting-triggers", Claim: "A trigger on an event table may maintain search indexes and reclamation queues, never insert rows of its own.", Anchors: []invariants.Anchor{schema}, Check: eventTablesHaveNoInsertingTriggers},
+	{Name: "record-stamps-are-never-domain-time", Claim: "A record stamp (updated_at, a file mtime) is never domain time.", Anchors: []invariants.Anchor{schema}, Exempt: stampAgedCaches, Check: recordStampsAreNeverDomainTime},
+	{Name: "no-inline-ddl-in-internal-db",
+		Claim: "The schema lives in schema.sql and migrations, never in internal/db Go.", Anchors: []invariants.Anchor{schema}, Exempt: []invariants.Exemption{
+			{Call: "check", Finding: "violation", Key: "internal/db/migrations/recovery_format.go", Reason: "registered conversion of two frozen prerelease table layouts into the current schema"},
+			{Call: "check", Finding: "violation", Key: "internal/db/migrations/authority_kinds.go", Reason: "a registered migration step that rebuilds chat_grants with re-encoded authority rows"},
+			{Call: "check", Finding: "violation", Key: "internal/db/migrations/retire.go", Reason: "a registered migration step; migrations are where a released schema changes"},
+		}, Check: noInlineDDLInInternalDB},
+	{Name: "person-columns-are-keyed-constrained-and-indexed", Claim: "A people(id) column is constrained when nullable and leads an index, and every *person_id column references people(id).", Anchors: []invariants.Anchor{schema}, Check: personColumnsAreKeyedConstrainedAndIndexed},
+	{Name: "person-actor-vocabulary-names-the-person", Claim: "A row whose actor vocabulary names a person records which person.", Anchors: []invariants.Anchor{schema}, Exempt: derivedPersonTables, Check: personActorVocabularyNamesThePerson},
+	{Name: "every-table-declares-its-lifetime", Claim: "Every table declares its lifetime: owned through a cascading foreign key to its owner, or a reasoned class with no owner.", Anchors: []invariants.Anchor{schema}, Check: everyTableDeclaresItsLifetime},
+	{Name: "enum-columns-match-go", Claim: "Each schema value list marked with a Go vocabulary admits exactly the constants that type declares.", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
+	{Name: "vocabulary-lists-have-declared-sources", Claim: "Check literal IN lists in SQL and Go source. Frozen migrations retain their original lists and the empty string denotes an unset column.", Anchors: []invariants.Anchor{schema}, Check: vocabularyListsHaveDeclaredSources},
 }
 
 // Session deletion spans rows without shared foreign keys, so one function
@@ -55,11 +56,11 @@ func sessionDeleteHasOneWritePath(r *invariants.Run) {
 				found = true
 				continue
 			}
-			r.Report("%s deletes sessions outside db.DeleteSessionTree: %s", src.rel, re)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s deletes sessions outside db.DeleteSessionTree: %s", src.rel, re)
 		}
 	}
 	if !found {
-		r.Report("%s holds no session delete statement", door)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s holds no session delete statement", door)
 	}
 }
 
@@ -68,7 +69,7 @@ func sessionDeleteHasOneWritePath(r *invariants.Run) {
 func noTriggerWritesTheOutbox(r *invariants.Run) {
 	for _, trigger := range outbox.Triggers(r) {
 		if strings.Contains(strings.ToLower(trigger.SQL), "event_outbox") {
-			r.Report("trigger %s writes event_outbox", trigger.Name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "trigger %s writes event_outbox", trigger.Name)
 		}
 	}
 }
@@ -92,7 +93,7 @@ func eventTablesHaveNoInsertingTriggers(r *invariants.Run) {
 		}
 		for _, into := range outbox.TriggerInserts(trigger.SQL) {
 			if !strings.Contains(into, "_fts") && !housekeepingTables[into] {
-				r.Report("trigger %s on event table %s inserts into %s", trigger.Name, trigger.Table, into)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "trigger %s on event table %s inserts into %s", trigger.Name, trigger.Table, into)
 			}
 		}
 	}
@@ -102,12 +103,12 @@ func eventTablesHaveNoInsertingTriggers(r *invariants.Run) {
 // entries by a record stamp, keyed by internal directory, and the file whose
 // mtime check shows a file was written after its record.
 var stampAgedCaches = []invariants.Exemption{
-	{Key: "internal/blobstore", Reason: "reclaims unreferenced blobs past a grace period"},
-	{Key: "internal/debugretention", Reason: "prunes debug captures by age"},
-	{Key: "internal/sourceblob", Reason: "reclaims unreferenced blobs past a grace period"},
-	{Key: "internal/sourcecatalog", Reason: "retires unused index generations"},
-	{Key: "internal/webindex", Reason: "evicts the least recently refreshed cached pages"},
-	{Key: "internal/layeredfs/working_resume.go", Reason: "a view's backing file written after its last working-log record; it orders nothing"},
+	{Call: "check", Finding: "violation", Key: "internal/blobstore", Reason: "reclaims unreferenced blobs past a grace period"},
+	{Call: "check", Finding: "violation", Key: "internal/debugretention", Reason: "prunes debug captures by age"},
+	{Call: "check", Finding: "violation", Key: "internal/sourceblob", Reason: "reclaims unreferenced blobs past a grace period"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog", Reason: "retires unused index generations"},
+	{Call: "check", Finding: "violation", Key: "internal/webindex", Reason: "evicts the least recently refreshed cached pages"},
+	{Call: "check", Finding: "violation", Key: "internal/layeredfs/working_resume.go", Reason: "a view's backing file written after its last working-log record; it orders nothing"},
 }
 
 var (
@@ -121,7 +122,7 @@ func recordStampsAreNeverDomainTime(r *invariants.Run) {
 	check := func(rel string, text string, patterns ...*regexp.Regexp) {
 		for _, pattern := range patterns {
 			if match := pattern.FindString(text); match != "" && !exemptCache(r, rel) {
-				r.Report("lycaon/%s: %s", rel, match)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "lycaon/%s: %s", rel, match)
 			}
 		}
 	}
@@ -136,7 +137,7 @@ func recordStampsAreNeverDomainTime(r *invariants.Run) {
 // exemptCache reports a stamp-aged cache directory or file covering rel.
 func exemptCache(r *invariants.Run, rel string) bool {
 	parts := strings.Split(rel, "/")
-	return len(parts) > 1 && r.Exempt(parts[0]+"/"+parts[1]) || r.Exempt(rel)
+	return len(parts) > 1 && r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: parts[0] + "/" + parts[1]}) || r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: rel})
 }
 
 // The schema lives in schema.sql and migrations, never in internal/db Go.
@@ -145,7 +146,7 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 		base := f.Rel[strings.LastIndexByte(f.Rel, '/')+1:]
 		return !f.IsTest && !strings.HasSuffix(base, ".sql.go") && base != "models.go"
 	}, "internal/db") {
-		if r.Exempt(f.Rel) {
+		if r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}) {
 			continue
 		}
 		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
@@ -155,7 +156,7 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 			}
 			for _, ddl := range []string{"ALTER TABLE", "CREATE TABLE", "CREATE INDEX", "DROP COLUMN"} {
 				if strings.Contains(lit.Value, ddl) {
-					r.ReportAt(lit.Pos(), "contains %q; edit schema.sql instead", ddl)
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(lit.Pos())}, "contains %q; edit schema.sql instead", ddl)
 					break
 				}
 			}
@@ -172,25 +173,25 @@ func everyTableDeclaresItsLifetime(r *invariants.Run) {
 	for _, table := range sortedKeys(parents) {
 		lifetime, ok := lifetimes[table]
 		if !ok {
-			r.Report("%s has no entry in tableLifetimes", table)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has no entry in tableLifetimes", table)
 			continue
 		}
 		switch lifetime.Class {
 		case lifetimeCascadeOwned:
 			if !parents[table][lifetime.Owner] {
-				r.Report("%s has no ON DELETE CASCADE foreign key to its owner %s", table, lifetime.Owner)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has no ON DELETE CASCADE foreign key to its owner %s", table, lifetime.Owner)
 			}
 		case lifetimeForever, lifetimeReceiptWithRetention, lifetimeProjection, lifetimeCache:
 			if lifetime.Reason == "" || lifetime.Owner != "" {
-				r.Report("%s: %s needs a reason and no owner", table, lifetime.Class)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: %s needs a reason and no owner", table, lifetime.Class)
 			}
 		default:
-			r.Report("%s: unknown lifetime class %s", table, lifetime.Class)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: unknown lifetime class %s", table, lifetime.Class)
 		}
 	}
 	for _, table := range sortedKeys(lifetimes) {
 		if _, ok := parents[table]; !ok {
-			r.Report("%s is in tableLifetimes but not in the schema", table)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s is in tableLifetimes but not in the schema", table)
 		}
 	}
 }

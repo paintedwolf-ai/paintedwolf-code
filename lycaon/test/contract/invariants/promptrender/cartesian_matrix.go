@@ -86,7 +86,8 @@ const (
 
 var cartesianInvariants = []invariants.Invariant{
 	{
-		Name: "host-state-matrix-names-only-offered",
+		Name:  "host-state-matrix-names-only-offered",
+		Claim: "Host state matrix names only offered.",
 		Anchors: []invariants.Anchor{
 			personaRenderer,
 			kickRenderer,
@@ -95,18 +96,20 @@ var cartesianInvariants = []invariants.Invariant{
 		Check: checkHostStateMatrix,
 	},
 	{
-		Name: "python-routing-follows-projected-authority",
+		Name:  "python-routing-follows-projected-authority",
+		Claim: "Python routing follows projected authority.",
 		Anchors: []invariants.Anchor{
 			invariants.Func("internal/toolfeedback", "publishPythonOARFacts"),
 		},
 		Check: func(r *invariants.Run) {
 			for _, v := range cartesianSummary(r).PythonRoutingViolations {
-				r.Report("%s", v)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", v)
 			}
 		},
 	},
 	{
-		Name: "stock-templates-and-oar-have-no-dead-or-vacuous-branches",
+		Name:  "stock-templates-and-oar-have-no-dead-or-vacuous-branches",
+		Claim: "Stock templates and oar have no dead or vacuous branches.",
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/pongoplain", "BranchRecorder"),
 			invariants.Decl("internal/oar", "RuleBranchRecorder"),
@@ -114,14 +117,16 @@ var cartesianInvariants = []invariants.Invariant{
 		Check: checkNoDeadOrVacuousBranches,
 	},
 	{
-		Name: "stock-skills-delivered-under-stock-profiles",
+		Name:  "stock-skills-delivered-under-stock-profiles",
+		Claim: "Stock skills delivered under stock profiles.",
 		Anchors: []invariants.Anchor{
 			invariants.Func("internal/toolvocab", "SkillToolsOfferedForReader"),
 		},
 		Check: checkStockSkillsDelivered,
 	},
 	{
-		Name: "coordinating-read-only-never-names-mutations-or-false-return",
+		Name:  "coordinating-read-only-never-names-mutations-or-false-return",
+		Claim: "checkCoordinatingReadOnlyInvariant enforces systemic invariant I14: 1.",
 		Anchors: []invariants.Anchor{
 			personaRenderer,
 			kickRenderer,
@@ -180,10 +185,10 @@ func checkHostStateMatrix(r *invariants.Run) {
 	r.Expect(sum.ToolDescriptionCount, "projected tool description checks")
 	r.Expect(sum.OARRuleEvalCount, "OAR next-steps rule evaluations")
 	if !sum.FolderlessParkVerified {
-		r.Report("0-root WorkflowWorkersInFlight -> implement_park cell was not verified")
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "0-root WorkflowWorkersInFlight -> implement_park cell was not verified")
 	}
 	for _, v := range sum.Violations {
-		r.Report("%s", v)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", v)
 	}
 }
 
@@ -194,13 +199,13 @@ func checkNoDeadOrVacuousBranches(r *invariants.Run) {
 	r.Expect(len(sum.Coverage.TemplateBranches), "discovered template branches")
 	r.Expect(len(sum.Coverage.RuleBranches), "discovered OAR rule branches")
 	if err := sum.Coverage.Validate(); err != nil {
-		r.Report("%v", err)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%v", err)
 	}
 	missing, selected, err := missingSelectedTemplates(stock(r))
 	r.Must(err)
 	r.Expect(selected, "templates selected by surface, mode and run-state selectors")
 	for _, ref := range missing {
-		r.Report("selected template %s is not shipped", ref)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "selected template %s is not shipped", ref)
 	}
 }
 
@@ -212,12 +217,12 @@ func checkStockSkillsDelivered(r *invariants.Run) {
 	r.Expect(len(audit.DeferredCommandImplementSkills), "stock skills delivered under deferred-command implement profile")
 	for _, name := range audit.AllStockSkillNames {
 		if !audit.StockDeliveredSkills[name] {
-			r.Report("stock skill %q was not delivered under any stock profile", name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "stock skill %q was not delivered under any stock profile", name)
 		}
 	}
 	for _, name := range sortedKeys(audit.StockImplementSkills) {
 		if !audit.DeferredCommandImplementSkills[name] {
-			r.Report("stock skill %q delivered under stock implement profile was hidden when command is deferred", name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "stock skill %q delivered under stock implement profile was hidden when command is deferred", name)
 		}
 	}
 }

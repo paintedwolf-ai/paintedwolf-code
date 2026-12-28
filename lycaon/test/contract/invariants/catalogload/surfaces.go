@@ -20,6 +20,7 @@ var surfaces = []invariants.Invariant{{
 	// Every selectable surface has a short, capitalised, distinct activity
 	// label without its own trailing marker; Den adds the marker.
 	Name:    "coordinator-surfaces-declare-activity-labels",
+	Claim:   "Every selectable surface has a short, capitalised, distinct activity label without its own trailing marker; Den adds the marker.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/surface", "LoadCoordinatorSurfaceActivityLabel")},
 	Check: func(r *invariants.Run) {
 		plans, err := surface.CompileToolPlans(1)
@@ -31,19 +32,19 @@ var surfaces = []invariants.Invariant{{
 			first, _ := utf8.DecodeRuneInString(label)
 			switch {
 			case strings.TrimSpace(label) == "":
-				r.Report("surface %s has no activity_label", id)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "surface %s has no activity_label", id)
 				continue
 			case label != strings.TrimSpace(label):
-				r.Report("surface %s activity_label %q has surrounding whitespace", id, label)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "surface %s activity_label %q has surrounding whitespace", id, label)
 			case strings.HasSuffix(label, ".") || strings.HasSuffix(label, "…"):
-				r.Report("surface %s activity_label %q ends in its own punctuation", id, label)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "surface %s activity_label %q ends in its own punctuation", id, label)
 			case utf8.RuneCountInString(label) > 48:
-				r.Report("surface %s activity_label exceeds the 48 runes the composer lane shows", id)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "surface %s activity_label exceeds the 48 runes the composer lane shows", id)
 			case !unicode.IsUpper(first):
-				r.Report("surface %s activity_label %q does not start with a capital", id, label)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "surface %s activity_label %q does not start with a capital", id, label)
 			}
 			if prev, dup := seen[label]; dup {
-				r.Report("surfaces %s and %s share activity_label %q", prev, id, label)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "surfaces %s and %s share activity_label %q", prev, id, label)
 			}
 			seen[label] = id
 		}
@@ -51,6 +52,7 @@ var surfaces = []invariants.Invariant{{
 }, {
 	// A surface and the batch-phase chip for the same phase share one label.
 	Name:    "batch-phase-labels-twin-their-surfaces",
+	Claim:   "A surface and the batch-phase chip for the same phase share one label.",
 	Anchors: []invariants.Anchor{invariants.File("docs/openapi/vocab/CoordinatorBatchPhase.yaml")},
 	Check: func(r *invariants.Run) {
 		var doc struct {
@@ -66,13 +68,14 @@ var surfaces = []invariants.Invariant{{
 		}
 		for surfaceID, phase := range map[string]string{"implement_dispatch": "dispatch", "implement_overlay_promote": "integrate", "implement_synthesis": "synthesize"} {
 			if got := surface.LoadCoordinatorSurfaceActivityLabel(surfaceID); labels[phase] == "" || got != labels[phase] {
-				r.Report("surface %s activity_label %q differs from batch phase %s label %q", surfaceID, got, phase, labels[phase])
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "surface %s activity_label %q differs from batch phase %s label %q", surfaceID, got, phase, labels[phase])
 			}
 		}
 	},
 }, {
 	// Every implement surface maps to an execution-mode family.
 	Name:    "implement-surfaces-map-to-an-execution-mode-family",
+	Claim:   "Every implement surface maps to an execution-mode family.",
 	Anchors: []invariants.Anchor{invariants.File("lycaon/config/packs/painted-wolf/platform/host/coordinator-surfaces.yaml")},
 	Check: func(r *invariants.Run) {
 		var all map[string]any
@@ -82,7 +85,7 @@ var surfaces = []invariants.Invariant{{
 			if strings.HasPrefix(id, "implement_") {
 				implement++
 				if surfacecatalog.ExecutionMode(id) == "" {
-					r.Report("surface %s maps to no execution-mode family", id)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "surface %s maps to no execution-mode family", id)
 				}
 			}
 		}
@@ -91,6 +94,7 @@ var surfaces = []invariants.Invariant{{
 }, {
 	// SKILL.md frontmatter carries only documented keys.
 	Name:    "stock-skill-frontmatter-is-documented",
+	Claim:   "SKILL.md frontmatter carries only documented keys.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs")},
 	Check: func(r *invariants.Run) {
 		skills := 0
@@ -101,12 +105,12 @@ var surfaces = []invariants.Invariant{{
 			skills++
 			keys, err := frontmatterKeys(f.Text())
 			if err != nil {
-				r.Report("%s: %v", f.Rel, err)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: %v", f.Rel, err)
 				continue
 			}
 			for _, key := range keys {
 				if !contains(skillFrontmatterKeys, key) {
-					r.Report("%s: undocumented frontmatter key %q", f.Rel, key)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: undocumented frontmatter key %q", f.Rel, key)
 				}
 			}
 		}
@@ -115,26 +119,28 @@ var surfaces = []invariants.Invariant{{
 }, {
 	// Every role that may wait supports HTTP and port readiness.
 	Name:    "wait-roles-publish-readiness-conditions",
+	Claim:   "Every role that may wait supports HTTP and port readiness.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sandbox", "LoadToolProfiles")},
 	Check: func(r *invariants.Run) {
 		profiles, err := sandbox.LoadToolProfiles()
 		r.Must(err)
 		for _, p := range profiles {
 			if p.ToolAllowed("wait") && (!contains(p.WaitConditions, "http_ready") || !contains(p.WaitConditions, "port_ready")) {
-				r.Report("wait profile %s conditions %v lack http_ready or port_ready", p.ID, p.WaitConditions)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "wait profile %s conditions %v lack http_ready or port_ready", p.ID, p.WaitConditions)
 			}
 		}
 	},
 }, {
 	// A notice with conditional copy ships a scenario for each branch to render.
 	Name:    "conditional-notices-carry-scenarios",
+	Claim:   "A notice with conditional copy ships a scenario for each branch to render.",
 	Anchors: []invariants.Anchor{invariants.Dir(noticesDir)},
 	Check: func(r *invariants.Run) {
 		for code, entry := range notices(r).UserNotices {
 			blob := strings.Join([]string{entry.Title, entry.Message, entry.SuggestedAction}, "\n")
 			conditional := strings.Contains(blob, "{% if") || strings.Contains(blob, "{%- if")
 			if !entry.UsesDefaults() && entry.IsUserVisible() && conditional && len(entry.Scenarios) == 0 {
-				r.Report("notice %s has conditional copy and no scenarios", code)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "notice %s has conditional copy and no scenarios", code)
 			}
 		}
 	},

@@ -19,11 +19,12 @@ var catalogSQLiteTargets = []invariants.Identity{
 // pool from an uncharged open silently bypasses physical connection ownership.
 var descriptorAdmission = []invariants.Invariant{{
 	Name:    "catalog-sqlite-opens-use-admission",
+	Claim:   "Catalog sqlite opens use admission.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/db", "OpenCatalog")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/sourcecatalog") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "catalog SQLite requires db.OpenCatalog for physical handle admission")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ref.Pos)}, "catalog SQLite requires db.OpenCatalog for physical handle admission")
 			}, catalogSQLiteTargets...)
 		}
 	}},
@@ -82,6 +83,7 @@ func (door admissionDoor) rule() invariants.Invariant {
 	dir := "internal/" + door.dir
 	return invariants.Invariant{
 		Name:    "descriptor-open-after-admission-" + strings.ReplaceAll(door.owner, ".", "-"),
+		Claim:   "Invariant holds across the repository.",
 		Anchors: []invariants.Anchor{invariants.Func(dir, door.owner)},
 		Check: func(r *invariants.Run) {
 			pkg := r.TypedPackage(dir)
@@ -97,7 +99,7 @@ func (door admissionDoor) rule() invariants.Invariant {
 			}
 			if fn == nil {
 				if door.dir != "repochange" {
-					r.Report("missing active implementation of %s", door.owner)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "missing active implementation of %s", door.owner)
 				}
 				return // each platform compiles its own native watch backend
 			}
@@ -126,7 +128,7 @@ func (door admissionDoor) rule() invariants.Invariant {
 				}
 			})
 			if firstGate == token.NoPos || firstOpen == token.NoPos || firstGate >= firstOpen {
-				r.ReportAt(fn.Pos(), "%s must reserve via %s before %s", door.owner, door.gate, door.open)
+				r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(fn.Pos())}, "%s must reserve via %s before %s", door.owner, door.gate, door.open)
 			}
 		},
 	}

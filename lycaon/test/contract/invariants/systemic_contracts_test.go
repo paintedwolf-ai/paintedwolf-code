@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -134,7 +135,8 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(forcedGCTree, tc.overrides)), gcRule)
 			invariantstest.Expect(t, res, tc.want, 1)
 			if tc.wantFile != "" {
-				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, "")
+				f := res.Violations[0]
+				invariantstest.ExpectSite(t, res.Violations, "lycaon/"+tc.wantFile, tc.wantLine, f.Column, f.ID())
 			}
 		})
 	}
@@ -224,7 +226,8 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(onceMemoTree, tc.overrides)), memoRule)
 			invariantstest.Expect(t, res, tc.want, 1)
 			if tc.wantFile != "" {
-				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, "")
+				f := res.Violations[0]
+				invariantstest.ExpectSite(t, res.Violations, "lycaon/"+tc.wantFile, tc.wantLine, f.Column, f.ID())
 			}
 		})
 	}
@@ -400,26 +403,28 @@ func TestSharedAnalysisRepeatedRunsPreserveFindingsAndLoadOnce(t *testing.T) {
 	subsetB := evalAll([]invariants.Invariant{gcRule, memoRule})
 
 	// Seeded violations must be non-empty so two empty runs cannot pass.
+	gcV := forward[gcRule.Name].violations[0]
 	invariantstest.ExpectSites(t, forward[gcRule.Name].violations, []invariants.Finding{
-		{File: "test/contract/sample/seeded_test.go", Line: 5},
+		{Call: "check", Name: "violation", File: "lycaon/test/contract/sample/seeded_test.go", Line: 5, Column: gcV.Column, Key: "test/contract/sample/seeded_test.go:5"},
 	})
+	pongoV := forward[pongoRule.Name].violations[0]
 	invariantstest.ExpectSites(t, forward[pongoRule.Name].violations, []invariants.Finding{
-		{File: "internal/fixture/render.go", Line: 6},
+		{Call: "check", Name: "violation", File: "lycaon/internal/fixture/render.go", Line: 6, Column: pongoV.Column, Key: "internal/fixture/render.go:6"},
 	})
 	if len(forward[memoRule.Name].violations) != 0 {
 		t.Fatalf("memoRule violations = %v, want 0", forward[memoRule.Name].violations)
 	}
 
 	for name, want := range forward {
-		if !slices.Equal(reversed[name].violations, want.violations) || reversed[name].failed != want.failed {
+		if !reflect.DeepEqual(reversed[name].violations, want.violations) || reversed[name].failed != want.failed {
 			t.Fatalf("reversed run drifted for %s: got %+v, want %+v", name, reversed[name], want)
 		}
 	}
-	if !slices.Equal(subsetA[pongoRule.Name].violations, forward[pongoRule.Name].violations) {
+	if !reflect.DeepEqual(subsetA[pongoRule.Name].violations, forward[pongoRule.Name].violations) {
 		t.Fatalf("subsetA drifted for %s: got %v, want %v", pongoRule.Name, subsetA[pongoRule.Name].violations, forward[pongoRule.Name].violations)
 	}
 	for _, name := range []string{gcRule.Name, memoRule.Name} {
-		if !slices.Equal(subsetB[name].violations, forward[name].violations) {
+		if !reflect.DeepEqual(subsetB[name].violations, forward[name].violations) {
 			t.Fatalf("subsetB drifted for %s: got %v, want %v", name, subsetB[name].violations, forward[name].violations)
 		}
 	}
@@ -492,6 +497,7 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 	// even when the calling package does not directly import pongo2.
 	typedCeilingRule := invariants.Invariant{
 		Name:    "typed-template-execute-ceiling",
+		Claim:   "Typed template execute ceiling.",
 		Anchors: []invariants.Anchor{invariants.Func("internal/pongoplain", "Compile")},
 		Check: func(r *invariants.Run) {
 			for _, pkg := range r.TypedPackages("internal/target") {
@@ -503,7 +509,7 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 						}
 						if res := r.ResolveCall(f, call); res.IsResolved() &&
 							res.Object.Pkg == "github.com/flosch/pongo2/v6" && res.Object.Name == "Execute" {
-							r.ReportAt(call.Pos(), "direct pongo2.Template.Execute bypasses pongoplain.Execute")
+							r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(call.Pos())}, "direct pongo2.Template.Execute bypasses pongoplain.Execute")
 						}
 						return true
 					})
@@ -520,7 +526,7 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 	directRes := invariants.Evaluate(invariantstest.Fixture(t, directFiles), typedCeilingRule)
 	invariantstest.Expect(t, directRes, invariantstest.Violates, 1)
 	if got := normalizeFindings("typed", typedCeilingRule, directRes); !slices.Equal(got, []normalizedFinding{
-		{ruleID: "typed/typed-template-execute-ceiling", location: "internal/target/direct.go:7"},
+		{ruleID: "typed/typed-template-execute-ceiling", location: "lycaon/internal/target/direct.go:7"},
 	}) {
 		t.Fatalf("direct findings = %+v", got)
 	}
@@ -538,7 +544,7 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 	chainRes := invariants.Evaluate(invariantstest.Fixture(t, chainFiles), typedCeilingRule)
 	invariantstest.Expect(t, chainRes, invariantstest.Violates, 1)
 	if got := normalizeFindings("typed", typedCeilingRule, chainRes); !slices.Equal(got, []normalizedFinding{
-		{ruleID: "typed/typed-template-execute-ceiling", location: "internal/target/call.go:7"},
+		{ruleID: "typed/typed-template-execute-ceiling", location: "lycaon/internal/target/call.go:7"},
 	}) {
 		t.Fatalf("multi-package chain findings = %+v", got)
 	}
@@ -546,6 +552,7 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 	// 3. Valid requested subtree with a malformed sibling vs error inside scope.
 	scopedRule := invariants.Invariant{
 		Name:    "scoped-subtree-forced-gc",
+		Claim:   "Scoped subtree forced gc.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/target")},
 		Check: func(r *invariants.Run) {
 			astCorpus, err := contractcheck.LoadGoASTCorpus(r.Path("lycaon/internal/target"))
@@ -560,7 +567,7 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 						pos := astCorpus.Fset.Position(sel.Pos())
 						rel, err := filepath.Rel(r.Path("lycaon"), pos.Filename)
 						r.Must(err)
-						r.Report("%s:%d: explicit runtime.GC in scoped subtree", filepath.ToSlash(rel), pos.Line)
+						r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s:%d: explicit runtime.GC in scoped subtree", filepath.ToSlash(rel), pos.Line)
 					}
 					return true
 				})

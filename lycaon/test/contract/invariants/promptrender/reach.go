@@ -29,13 +29,13 @@ import (
 // reachInvariants verify that rendered guidance names only the tools,
 // command programs, schema fields, and subjects its reader is offered.
 var reachInvariants = []invariants.Invariant{
-	{Name: "coordinator-kicks-name-only-offered-tools", Anchors: []invariants.Anchor{kickRenderer}, Check: coordinatorKicksNameOnlyOffered},
-	{Name: "phase-kicks-name-only-their-surface-tools", Anchors: []invariants.Anchor{kickRenderer, phaseSurfaceResolver}, Check: phaseKicksNameOnlyTheirSurface},
-	{Name: "worker-kicks-name-only-offered-tools", Anchors: []invariants.Anchor{kickRenderer}, Check: workerKicksNameOnlyOffered},
-	{Name: "worker-personas-name-only-offered-tools", Anchors: []invariants.Anchor{personaRenderer}, Check: workerPersonasNameOnlyOffered},
-	{Name: "skills-name-only-offered-tools", Anchors: []invariants.Anchor{invariants.Func("internal/toolvocab", "SkillToolsOfferedForReader")}, Check: skillsNameOnlyOffered},
-	{Name: "reject-copy-names-only-schema-fields", Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "NewStaticRejectFormatter")}, Check: rejectCopyNamesOnlySchemaFields},
-	{Name: "phase-exits-are-callable-on-their-surface", Anchors: []invariants.Anchor{phaseSurfaceResolver, invariants.Func("internal/workflow/presentation", "ProjectPhaseExit")}, Check: phaseExitsAreCallable},
+	{Name: "coordinator-kicks-name-only-offered-tools", Claim: "coordinatorKicksNameOnlyOffered verifies every non-phase coordinator kick across the coordinator host states and anchor envelopes.", Anchors: []invariants.Anchor{kickRenderer}, Check: coordinatorKicksNameOnlyOffered},
+	{Name: "phase-kicks-name-only-their-surface-tools", Claim: "phaseKicksNameOnlyTheirSurface verifies workflow-event kicks across the coordinator host states bound to each phase.", Anchors: []invariants.Anchor{kickRenderer, phaseSurfaceResolver}, Check: phaseKicksNameOnlyTheirSurface},
+	{Name: "worker-kicks-name-only-offered-tools", Claim: "workerKicksNameOnlyOffered verifies worker kicks across the worker host states and anchor envelopes, including the follow-up leg on worker-closeout.", Anchors: []invariants.Anchor{kickRenderer}, Check: workerKicksNameOnlyOffered},
+	{Name: "worker-personas-name-only-offered-tools", Claim: "workerPersonasNameOnlyOffered verifies every worker persona across hoststate.WorkerStates.", Anchors: []invariants.Anchor{personaRenderer}, Check: workerPersonasNameOnlyOffered},
+	{Name: "skills-name-only-offered-tools", Claim: "skillsNameOnlyOffered verifies every rendered stock skill across CoordinatorStates and WorkerStates through EvaluateClaimBlock and closed backtick vocabulary.", Anchors: []invariants.Anchor{invariants.Func("internal/toolvocab", "SkillToolsOfferedForReader")}, Check: skillsNameOnlyOffered},
+	{Name: "reject-copy-names-only-schema-fields", Claim: "rejectCopyNamesOnlySchemaFields checks the argument claims rejection copy makes, which come only from call expressions and tool.path spans.", Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "NewStaticRejectFormatter")}, Check: rejectCopyNamesOnlySchemaFields},
+	{Name: "phase-exits-are-callable-on-their-surface", Claim: "Phase exits are callable on their surface.", Anchors: []invariants.Anchor{phaseSurfaceResolver, invariants.Func("internal/workflow/presentation", "ProjectPhaseExit")}, Check: phaseExitsAreCallable},
 }
 
 var phaseSurfaceResolver = invariants.Func("internal/workflow/definition", "ResolveSurfaceBinding")
@@ -227,7 +227,7 @@ func coordinatorKicksNameOnlyOffered(r *invariants.Run) {
 	r.Must(err)
 	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
 	r.Must(err)
-	sweep := newKickSweep(stock(r), anchorReg, hoststate.NewRenderCache(), func(v string) { r.Report("%s", v) })
+	sweep := newKickSweep(stock(r), anchorReg, hoststate.NewRenderCache(), func(v string) { r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", v) })
 	sweep.envelopes = canonicalKickEnvelope
 	r.Must(sweep.coordinatorKicks(context.Background(), anchorReg, informKickIDs(anchorReg, "coordinator-", "session-agent-enabled"), reps))
 	r.Expect(sweep.rendered, "coordinator kick renders")
@@ -243,12 +243,12 @@ func reportMatrixKicks(r *invariants.Run, family, label string) bool {
 	}
 	fam := cartesianSummary(r).Kicks[family]
 	if fam == nil {
-		r.Report("host-state matrix swept no %s kicks", family)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "host-state matrix swept no %s kicks", family)
 		return true
 	}
 	r.Expect(fam.Rendered, label)
 	for _, v := range fam.Violations {
-		r.Report("%s", v)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", v)
 	}
 	return true
 }
@@ -329,7 +329,7 @@ func phaseKicksNameOnlyTheirSurface(r *invariants.Run) {
 	r.Must(err)
 	pairs, err := cachedCoordinatorPairs()
 	r.Must(err)
-	sweep := newKickSweep(stock(r), anchorReg, hoststate.NewRenderCache(), func(v string) { r.Report("%s", v) })
+	sweep := newKickSweep(stock(r), anchorReg, hoststate.NewRenderCache(), func(v string) { r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", v) })
 	r.Must(sweep.phaseKicks(context.Background(), reg, anchorReg, pairs))
 	r.Expect(sweep.rendered, "phase kick renders")
 }
@@ -345,7 +345,7 @@ func workerKicksNameOnlyOffered(r *invariants.Run) {
 	r.Must(err)
 	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
 	r.Must(err)
-	sweep := newKickSweep(stock(r), anchorReg, hoststate.NewRenderCache(), func(v string) { r.Report("%s", v) })
+	sweep := newKickSweep(stock(r), anchorReg, hoststate.NewRenderCache(), func(v string) { r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", v) })
 	sweep.envelopes = canonicalKickEnvelope
 	r.Must(sweep.workerKicks(context.Background(), anchorReg, informKickIDs(anchorReg, "worker-"), reps))
 	r.Expect(sweep.rendered, "worker kick renders")
@@ -383,7 +383,7 @@ func workerPersonasNameOnlyOffered(r *invariants.Run) {
 		plain := cartesianSummary(r).PlainPersonas
 		r.Expect(plain.Rendered, "worker persona renders")
 		for _, v := range plain.Violations {
-			r.Report("%s", v)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", v)
 		}
 		return
 	}
@@ -410,7 +410,7 @@ func workerPersonasNameOnlyOffered(r *invariants.Run) {
 		r.Must(rErr)
 		checked++
 		label := fmt.Sprintf("persona %s (%s)", ws.AgentID, ws.ID)
-		checkClaimsCached(cache, rKey, auth.Digest, func(v string) { r.Report("%s", v) }, func() []string {
+		checkClaimsCached(cache, rKey, auth.Digest, func(v string) { r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", v) }, func() []string {
 			return checkClaimsOnce(s, label, text, auth, ws.ParentSessionMode, ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
 		})
 	}
@@ -454,7 +454,7 @@ func skillsNameOnlyOffered(r *invariants.Run) {
 		claims := cartesianSummary(r).SkillClaims
 		r.Expect(claims.Rendered, "stock skill renders")
 		for _, v := range claims.Violations {
-			r.Report("%s", v)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", v)
 		}
 		return
 	}
@@ -469,7 +469,7 @@ func skillsNameOnlyOffered(r *invariants.Run) {
 		joined := strings.Join(texts, "\n")
 		label := fmt.Sprintf("skill %s as read by %s", sr.Skill.Name, sr.Reader)
 		rKey := hoststate.RenderCacheKey("skillcheck:"+sr.Skill.Name, s.Catalog.Revision, nil, map[string]any{"body": joined})
-		checkClaimsCached(cache, rKey, sr.Authority.Digest, func(v string) { r.Report("%s", v) }, func() []string {
+		checkClaimsCached(cache, rKey, sr.Authority.Digest, func(v string) { r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", v) }, func() []string {
 			auth := sr.Authority
 			if !auth.Reader.Valid() {
 				auth.Reader = sr.State
@@ -508,7 +508,7 @@ func rejectCopyNamesOnlySchemaFields(r *invariants.Run) {
 				}
 			}
 			for _, claim := range toolvocabtest.UnacceptedArgs(s.Names, strings.Join(texts, "\n"), schemaOf) {
-				r.Report("%s rendered for %s gives %s argument `%s`, which %s does not accept", code, tool, claim.Tool, claim.Arg, claim.Tool)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s rendered for %s gives %s argument `%s`, which %s does not accept", code, tool, claim.Tool, claim.Arg, claim.Tool)
 			}
 		}
 	}
@@ -546,7 +546,7 @@ func phaseExitsAreCallable(r *invariants.Run) {
 			label := fmt.Sprintf("%s phase %s on %s", key, phase.ID, id)
 			for _, channel := range phaseExitChannels(m, phase) {
 				if !slices.Contains(wire, channel.tool) {
-					r.Report("%s needs %s (%s), which that surface does not offer", label, channel.tool, channel.why)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s needs %s (%s), which that surface does not offer", label, channel.tool, channel.why)
 				}
 			}
 			vars := inject.ActiveWorkflowInjectToMap(inject.ActiveWorkflowInjectData{
@@ -562,7 +562,7 @@ func phaseExitsAreCallable(r *invariants.Run) {
 					continue
 				}
 				seen[name] = true
-				r.Report("%s exit copy names `%s`, which that surface does not offer", label, name)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s exit copy names `%s`, which that surface does not offer", label, name)
 			}
 		}
 	}

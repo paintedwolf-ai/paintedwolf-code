@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -55,35 +54,45 @@ func schemaEnum(r *invariants.Run, schema map[string]any, keys ...string) []stri
 var scanning = []invariants.Invariant{{
 	// The catalog defines each scan tool's description and schema.
 	Name:    "scan-tools-are-catalog-owned",
+	Claim:   "The catalog defines each scan tool's description and schema.",
 	Anchors: goFileAnchors(scanSchemaDir, catalogOwnedScanTools),
 	Check: func(r *invariants.Run) {
 		for _, name := range catalogOwnedScanTools {
 			entry := scanSchemaEntry(r, name)
 			if strings.TrimSpace(entry.Description) == "" || entry.Schema == nil {
-				r.Report("%s.yaml needs a description and a schema", name)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s.yaml needs a description and a schema", name)
 			}
 		}
 	},
 }, {
 	// Scan tool enums equal the wire vocabularies.
 	Name:    "scan-tool-catalog-enums-match-the-wire",
+	Claim:   "Scan tool enums equal the wire vocabularies.",
 	Anchors: []invariants.Anchor{invariants.Func("pkg/api", "AllScanCategoryValues"), invariants.Func("pkg/api", "AllFindingLevelValues")},
 	Check: func(r *invariants.Run) {
-		categories := []string{"all"}
-		for _, c := range api.AllScanCategoryValues() {
-			categories = append(categories, string(c))
+		inputItems := func(file string, keys []string) []invariants.Item {
+			out := make([]invariants.Item, 0, len(keys))
+			for _, k := range keys {
+				out = append(out, invariants.InputItem(invariants.InputSite{File: file, Key: k}))
+			}
+			return out
 		}
-		r.Diff("scan_pack categories", categories, schemaEnum(r, scanSchemaEntry(r, "scan_pack").Schema, "properties", "categories", "items", "enum"))
-		var levels []string
-		for _, l := range api.AllFindingLevelValues() {
-			levels = append(levels, string(l))
-		}
-		r.Diff("scan_query level", levels, schemaEnum(r, scanSchemaEntry(r, "scan_query").Schema, "properties", "level", "enum"))
+		catDecl := r.Declaration("pkg/api", "AllScanCategoryValues")
+		categories := append([]invariants.Item{invariants.GoItem("all", catDecl.Node.Pos())}, r.StringConstants("pkg/api", "ScanCategory", invariants.Value)...)
+		r.ExactCoverage("scan_pack_categories",
+			invariants.Side{Name: "wire ScanCategory", Items: categories},
+			invariants.Side{Name: "scan_pack schema enum", Items: inputItems(scanSchemaDir+"/scan_pack.yaml", schemaEnum(r, scanSchemaEntry(r, "scan_pack").Schema, "properties", "categories", "items", "enum"))},
+		)
+		r.ExactCoverage("scan_query_level",
+			invariants.Side{Name: "wire FindingLevel", Items: r.StringConstants("pkg/api", "FindingLevel", invariants.Value)},
+			invariants.Side{Name: "scan_query schema enum", Items: inputItems(scanSchemaDir+"/scan_query.yaml", schemaEnum(r, scanSchemaEntry(r, "scan_query").Schema, "properties", "level", "enum"))},
+		)
 	},
 }, {
 	// Bundled workflows complete on implemented conditions, never a
 	// deferred scan stub.
 	Name:    "bundled-workflows-avoid-deferred-scan-stubs",
+	Claim:   "Bundled workflows complete on implemented conditions, never a deferred scan stub.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/vocabulary", "IsCatalogOnly")},
 	Check: func(r *invariants.Run) {
 		reg, err := workflowdef.RegistryFromDirs("")
@@ -94,12 +103,12 @@ var scanning = []invariants.Invariant{{
 				phases++
 				leaves, err := workflowdef.CompletionLeaves(def.CompleteWhen)
 				if err != nil {
-					r.Report("%s phase %s completion expression: %v", key, def.ID, err)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s phase %s completion expression: %v", key, def.ID, err)
 					continue
 				}
 				for _, leaf := range leaves {
 					if vocabulary.IsCatalogOnly(leaf) {
-						r.Report("%s phase %s completes on the deferred scan predicate %s", key, def.ID, leaf)
+						r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s phase %s completes on the deferred scan predicate %s", key, def.ID, leaf)
 					}
 				}
 			}
@@ -110,6 +119,7 @@ var scanning = []invariants.Invariant{{
 	// Every scanner names its categories and driver, and an internal driver
 	// its implementation.
 	Name:    "scanner-config-loads",
+	Claim:   "Every scanner names its categories and driver, and an internal driver its implementation.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/scan/catalog", "LoadScannerConfig")},
 	Check: func(r *invariants.Run) {
 		cfg, err := scancatalog.LoadScannerConfig()
@@ -117,7 +127,7 @@ var scanning = []invariants.Invariant{{
 		r.Expect(len(cfg.Scanners), "scanners")
 		for _, s := range cfg.Scanners {
 			if s.ID == "" || len(s.Categories) == 0 || s.Driver == "" || s.Driver != scancatalog.DriverExternal && s.Impl == "" {
-				r.Report("invalid scanner entry %+v", s)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "invalid scanner entry %+v", s)
 			}
 		}
 	},
@@ -125,6 +135,7 @@ var scanning = []invariants.Invariant{{
 	// Every bundled binary is attributed once with a license and exactly one
 	// source; a release-derived artifact carries nothing but its name.
 	Name:    "bundled-binaries-are-attributed",
+	Claim:   "Every bundled binary is attributed once with a license and exactly one source; a release-derived artifact carries nothing but its name.",
 	Anchors: []invariants.Anchor{invariants.File("licensing/bundled-binaries.yaml")},
 	Check: func(r *invariants.Run) {
 		var catalog struct {
@@ -142,21 +153,21 @@ var scanning = []invariants.Invariant{{
 		seen := map[string]bool{}
 		for _, b := range catalog.Binaries {
 			if b.Name == "" || seen[b.Name] {
-				r.Report("binary %q is unnamed or attributed twice", b.Name)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "binary %q is unnamed or attributed twice", b.Name)
 				continue
 			}
 			seen[b.Name] = true
 			if b.Name == "opengrep" || b.Artifact != "" {
 				if b.Name != "opengrep" || b.Artifact != "opengrep" || b.Version+b.License+b.SourcePath+b.SourceURL+b.LicenseTextFile != "" {
-					r.Report("artifact attribution %s must derive from the selected release", b.Name)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "artifact attribution %s must derive from the selected release", b.Name)
 				}
 				continue
 			}
 			if b.Version == "" || b.License == "" || (b.SourceURL == "") == (b.SourcePath == "") {
-				r.Report("binary %s needs a version, a license and exactly one source", b.Name)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "binary %s needs a version, a license and exactly one source", b.Name)
 			}
 			if b.SourcePath != "" && (!filepath.IsLocal(b.SourcePath) || filepath.ToSlash(filepath.Clean(b.SourcePath)) != b.SourcePath) {
-				r.Report("binary %s source path %q escapes the application resources", b.Name, b.SourcePath)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "binary %s source path %q escapes the application resources", b.Name, b.SourcePath)
 			}
 			if b.LicenseTextFile != "" {
 				r.Bytes("licensing/" + b.LicenseTextFile)
@@ -164,7 +175,7 @@ var scanning = []invariants.Invariant{{
 		}
 		for _, name := range []string{"opengrep", "chrome-headless-shell"} {
 			if !seen[name] {
-				r.Report("no attribution for %s", name)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "no attribution for %s", name)
 			}
 		}
 	},

@@ -25,6 +25,7 @@ func configPathExists(r *invariants.Run, rel string) bool {
 var workflows = []invariants.Invariant{{
 	// A manifest's rules files exist.
 	Name:    "workflow-manifest-rules-paths-exist",
+	Claim:   "A manifest's rules files exist.",
 	Anchors: []invariants.Anchor{invariants.Func("test/contract/internal/workflowfixture", "AllResolvedManifests")},
 	Check: func(r *invariants.Run) {
 		all := manifests(r)
@@ -32,7 +33,7 @@ var workflows = []invariants.Invariant{{
 		for key, m := range all {
 			for _, rel := range m.Rules {
 				if strings.TrimSpace(rel) != "" && !configPathExists(r, rel) {
-					r.Report("%s: rules path %s does not exist", key, rel)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: rules path %s does not exist", key, rel)
 				}
 			}
 		}
@@ -40,6 +41,7 @@ var workflows = []invariants.Invariant{{
 }, {
 	// A posture's rules files exist.
 	Name:    "posture-registry-rules-paths-exist",
+	Claim:   "A posture's rules files exist.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/session/profiles", "LoadPostureRegistry")},
 	Check: func(r *invariants.Run) {
 		reg, err := profiles.LoadPostureRegistry()
@@ -51,7 +53,7 @@ var workflows = []invariants.Invariant{{
 			r.Must(err)
 			for _, rel := range spec.Rules {
 				if !configPathExists(r, rel) {
-					r.Report("posture %s: rules path %s does not exist", posture, rel)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "posture %s: rules path %s does not exist", posture, rel)
 				}
 			}
 		}

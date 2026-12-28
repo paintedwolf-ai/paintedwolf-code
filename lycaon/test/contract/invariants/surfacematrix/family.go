@@ -14,7 +14,7 @@ import (
 // Family is the surface-matrix rule table.
 var Family = invariants.Family{Name: "surface-matrix", Invariants: []invariants.Invariant{
 	Surfaces("coordinator-surfaces-carry-their-tools", surfaces),
-	{Name: "synthesis-is-not-a-routing-superset", Anchors: []invariants.Anchor{surfaceCompiler}, Check: synthesisIsNotARoutingSuperset},
+	{Name: "synthesis-is-not-a-routing-superset", Claim: "Read-only wrap-up cannot hold every routing tool.", Anchors: []invariants.Anchor{surfaceCompiler}, Check: synthesisIsNotARoutingSuperset},
 	Profiles("tool-profiles-carry-their-tools", profiles),
 }}
 
@@ -100,20 +100,20 @@ func immediate(r *invariants.Run, id string) []string {
 // Surfaces is a rule that each row's surface carries its required tools and
 // none of its forbidden ones.
 func Surfaces(name string, rows []SurfaceRow) invariants.Invariant {
-	return invariants.Invariant{Name: name, Anchors: []invariants.Anchor{surfaceCompiler}, Check: func(r *invariants.Run) {
+	return invariants.Invariant{Name: name, Claim: "Invariant holds across the repository.", Anchors: []invariants.Anchor{surfaceCompiler}, Check: func(r *invariants.Run) {
 		for _, row := range rows {
 			tools := immediate(r, row.ID)
 			if len(tools) == 0 {
-				r.Report("%s has no tools", row.ID)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has no tools", row.ID)
 			}
 			for _, tool := range row.Requires {
 				if !slices.Contains(tools, tool) {
-					r.Report("%s does not carry %s", row.ID, tool)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s does not carry %s", row.ID, tool)
 				}
 			}
 			for _, tool := range row.Forbids {
 				if slices.Contains(tools, tool) {
-					r.Report("%s carries %s", row.ID, tool)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s carries %s", row.ID, tool)
 				}
 			}
 		}
@@ -128,7 +128,7 @@ func synthesisIsNotARoutingSuperset(r *invariants.Run) {
 			return
 		}
 	}
-	r.Report("implement_synthesis carries every implement_routing tool")
+	r.Report(invariants.ID{Call: "check", Finding: "violation"}, "implement_synthesis carries every implement_routing tool")
 }
 
 // ProfileRow is what one tool profile grants, keeps eager, keeps deferred and
@@ -164,7 +164,7 @@ var profiles = []ProfileRow{
 
 // Profiles is a rule that each row's tool profile matches it.
 func Profiles(name string, rows []ProfileRow) invariants.Invariant {
-	return invariants.Invariant{Name: name, Anchors: []invariants.Anchor{profileLoader}, Check: func(r *invariants.Run) {
+	return invariants.Invariant{Name: name, Claim: "Invariant holds across the repository.", Anchors: []invariants.Anchor{profileLoader}, Check: func(r *invariants.Run) {
 		loaded, err := sandbox.LoadToolProfiles()
 		r.Must(err)
 		byID := map[string]sandbox.ToolProfile{}
@@ -174,34 +174,34 @@ func Profiles(name string, rows []ProfileRow) invariants.Invariant {
 		for _, row := range rows {
 			p, ok := byID[row.ID]
 			if !ok {
-				r.Report("tool profile %s is not declared", row.ID)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "tool profile %s is not declared", row.ID)
 				continue
 			}
 			for _, tool := range row.Grants {
 				if !p.Tools[tool] {
-					r.Report("%s does not grant %s", row.ID, tool)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s does not grant %s", row.ID, tool)
 				}
 			}
 			for _, tool := range row.Eager {
 				if !p.ToolAllowed(tool) || !p.ToolSticky(tool) {
-					r.Report("%s does not keep %s eager", row.ID, tool)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s does not keep %s eager", row.ID, tool)
 				}
 			}
 			for _, tool := range row.Deferred {
 				if !p.ToolAllowed(tool) || !p.ToolDeferred(tool) {
-					r.Report("%s does not keep %s requestable", row.ID, tool)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s does not keep %s requestable", row.ID, tool)
 				}
 			}
 			for _, tool := range row.Denied {
 				if p.ToolAllowed(tool) {
-					r.Report("%s allows %s", row.ID, tool)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s allows %s", row.ID, tool)
 				}
 			}
 			if row.Effects != nil {
 				want, err := toolcontract.NewCommandEffects(row.Effects...)
 				r.Must(err)
 				if p.CommandEffects != want {
-					r.Report("%s allows command effects %v, want %v", row.ID, p.CommandEffects.Classes(), want.Classes())
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s allows command effects %v, want %v", row.ID, p.CommandEffects.Classes(), want.Classes())
 				}
 			}
 		}

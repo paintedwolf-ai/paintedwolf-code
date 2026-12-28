@@ -20,7 +20,8 @@ const (
 // Every reason why a worker's objects were not kept has the fact that states it, and the policy has
 // words for that fact. A reason without them reads as "not known".
 var objectsNotKeptRule = invariants.Invariant{
-	Name: "every-cause-of-objects-not-kept-is-told",
+	Name:  "every-cause-of-objects-not-kept-is-told",
+	Claim: "Every cause of objects not kept is told.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl(privateGitDir, "KeepCause"),
 		invariants.Decl(privateGitDir, "EntryKind"),
@@ -40,17 +41,17 @@ func everyCauseOfObjectsNotKeptIsTold(r *invariants.Run) {
 		for _, name := range sortedKeys(typedConsts(r, privateGitDir, vocabulary)) {
 			fact := facts[name]
 			if fact == "" {
-				r.Report("privategit.%s has no fact in Prepared.keepFacts", name)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "privategit.%s has no fact in Prepared.keepFacts", name)
 				continue
 			}
 			if !slices.Contains(policy.RequiresFacts, "paintedwolf."+fact) {
-				r.Report("%s does not use %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s does not use %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
 			}
 			if !strings.Contains(policy.Cause, "{% if paintedwolf."+fact+" %}") {
-				r.Report("%s has no words for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has no words for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
 			}
 			if !slices.ContainsFunc(policy.Scenarios, func(s guidance.ScenarioEntry) bool { return s.Vars[fact] == true }) {
-				r.Report("%s has no scenario for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has no scenario for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
 			}
 		}
 	}
@@ -78,7 +79,7 @@ func switchFactsBySelector(r *invariants.Run, node ast.Node) map[string]string {
 		}
 		lit, isLiteral := idx.Index.(*ast.BasicLit)
 		if !isLiteral || lit.Kind != token.STRING {
-			r.ReportAt(assign.Pos(), "expected a string literal fact name")
+			r.ReportAt(assign.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(assign.Pos())}, "expected a string literal fact name")
 			return false
 		}
 		fact, err := strconv.Unquote(lit.Value)

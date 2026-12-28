@@ -19,6 +19,7 @@ var renderIOImports = []string{"net", "net/http", "database/sql", "os/exec", "sy
 
 var renderImports = []invariants.Invariant{{
 	Name:    "render-path-files-avoid-io-imports",
+	Claim:   "Render path files avoid io imports.",
 	Anchors: renderAnchors(),
 	Check: func(r *invariants.Run) {
 		packages := map[string]map[string][]renderFunction{}
@@ -83,7 +84,7 @@ func checkRenderPath(r *invariants.Run, entry string, functions map[string][]ren
 	for file := range files {
 		for _, path := range renderIOImports {
 			if file.Imports(path) {
-				r.Report("%s: %s reaches file with I/O import %s", file.Rel, entry, path)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: %s reaches file with I/O import %s", file.Rel, entry, path)
 			}
 		}
 	}

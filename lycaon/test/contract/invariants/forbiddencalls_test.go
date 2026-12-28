@@ -204,6 +204,7 @@ func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 	for name, tc := range map[string]struct {
 		extra map[string]string
 		want  invariantstest.Outcome
+		count int
 	}{
 		"credential epoch guarded only by worktree coverage": {
 			extra: map[string]string{
@@ -302,7 +303,8 @@ func check(root string) bool {
 }
 `,
 			},
-			want: invariantstest.Unresolved,
+			want:  invariantstest.Unresolved,
+			count: 2,
 		},
 		"imported package function delegation": {
 			extra: map[string]string{
@@ -321,8 +323,12 @@ func check(root string) bool {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			wantCount := tc.count
+			if wantCount == 0 {
+				wantCount = 1
+			}
 			files := invariantstest.With(invariantstest.With(base, credentialStreamFixture), tc.extra)
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, wantCount)
 		})
 	}
 }
@@ -627,6 +633,8 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "envelope-only-tools-use-safecmd")
 	base := map[string]string{
 		"lycaon/internal/tools/safecmd/safecmd.go":         "package safecmd\n",
+		"lycaon/internal/tools/projectpaths/paths.go":      "package projectpaths\n\nfunc ResolveRead() {}\n",
+		"lycaon/internal/confine/confine.go":               "package confine\n\nfunc DefaultConfinement() {}\n",
 		"lycaon/internal/tools/native/toolkit/toolkit.go":  "package toolkit\n\nfunc PathEscapeReject() {}\n",
 		"lycaon/internal/tools/native/survey/find.go":      "package survey\n",
 		"lycaon/internal/tools/native/survey/find_walk.go": "package survey\n",
@@ -640,7 +648,7 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	})
 	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/survey/find.go", 5, "")
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/tools/native/survey/find.go", 5, 23, invariants.ID{Call: "check", Finding: "violation", Key: "internal/tools/native/survey/find.go:5"})
 }
 
 func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
@@ -649,6 +657,15 @@ func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
 	base := map[string]string{
 		"lycaon/internal/extpacks/extpacks.go": "package extpacks\n\n" +
 			"func PrepareInstall() {}\n" +
+			"func PrepareInstallMeta() {}\n" +
+			"func PrepareRemoval() {}\n" +
+			"func PrepareUpdate() {}\n" +
+			"func PrepareReload() {}\n" +
+			"func PrepareLockDesired() {}\n" +
+			"func ApplyMutationToState() {}\n" +
+			"func PrepareMetaMemberMutation() {}\n" +
+			"func EncodeDesired() {}\n" +
+			"func EncodeLock() {}\n" +
 			"func AcquireIntentLocks() {}\n" +
 			"type EffectiveCatalog struct{}\n" +
 			"func (*EffectiveCatalog) WithOmitted() *EffectiveCatalog { return nil }\n",
@@ -661,7 +678,7 @@ func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
 	})
 	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/api/extensionadmin/extensions.go", 5, "")
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/api/extensionadmin/extensions.go", 5, 51, invariants.ID{Call: "check", Finding: "violation", Key: "internal/api/extensionadmin/extensions.go:5"})
 }
 
 func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
@@ -787,7 +804,8 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			rule.Exempt = nil
 			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
 			invariantstest.Expect(t, res, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, res.Violations, tc.file, tc.line, "")
+			f := res.Violations[0]
+			invariantstest.ExpectSite(t, res.Violations, "lycaon/"+tc.file, tc.line, f.Column, f.ID())
 		})
 	}
 }

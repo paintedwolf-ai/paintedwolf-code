@@ -44,6 +44,6 @@ func must(r *invariants.Run, what string, err error) {
 // reportAll records each violation.
 func reportAll(r *invariants.Run, violations []string) {
 	for _, v := range violations {
-		r.Report("%s", v)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", v)
 	}
 }

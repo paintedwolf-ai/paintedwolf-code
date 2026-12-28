@@ -19,15 +19,16 @@ import (
 
 // Family is the prompt-render rule table.
 var Family = invariants.Family{Name: "prompt-render", Invariants: append([]invariants.Invariant{
-	{Name: "agent-personas-render", Anchors: []invariants.Anchor{personaRenderer}, Check: agentPersonasRender},
-	{Name: "agent-templates-render", Anchors: []invariants.Anchor{personaRenderer}, Check: agentTemplatesRender},
-	{Name: "coordinator-kicks-render-non-empty", Anchors: []invariants.Anchor{kickRenderer}, Check: coordinatorKicksRenderNonEmpty},
-	{Name: "read-only-profiles-never-name-mutation-subcommands", Anchors: []invariants.Anchor{personaRenderer, kickRenderer}, Check: readOnlyProfilesNeverNameMutations},
-	{Name: "skills-fit-their-budgets", Anchors: []invariants.Anchor{invariants.Decl("internal/skills", "BundledBodyBudget")}, Check: skillsFitTheirBudgets},
-	{Name: "skill-prose-stays-intact", Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "RenderedProseStructureDrift")}, Check: skillProseStaysIntact},
-	{Name: "templates-render-no-host-paths", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/platform/guidance")}, Exempt: []invariants.Exemption{
-		{Key: "config/packs/painted-wolf/platform/guidance/curator/user.md: c.path", Reason: "the curator's evidence path is a display path, not a host root"},
-	}, Check: templatesRenderNoHostPaths},
+	{Name: "agent-personas-render", Claim: "Every agent the persona contract declares renders its persona.", Anchors: []invariants.Anchor{personaRenderer}, Check: agentPersonasRender},
+	{Name: "agent-templates-render", Claim: "Every bundled agent's system prompt template renders, and the gate agents it references exist.", Anchors: []invariants.Anchor{personaRenderer}, Check: agentTemplatesRender},
+	{Name: "coordinator-kicks-render-non-empty", Claim: "Every coordinator kick renders non-empty prose, with every event field set and with none.", Anchors: []invariants.Anchor{kickRenderer}, Check: coordinatorKicksRenderNonEmpty},
+	{Name: "read-only-profiles-never-name-mutation-subcommands", Claim: "A persona or worker kick read on a read-only command profile never names a command form that mutates files.", Anchors: []invariants.Anchor{personaRenderer, kickRenderer}, Check: readOnlyProfilesNeverNameMutations},
+	{Name: "skills-fit-their-budgets", Claim: "Every rendered skill text fits its byte budget and is never empty: a guard that hides everything leaves the reader nothing, and a body that only fits unrendered still rides every model call of the turn over budget.", Anchors: []invariants.Anchor{invariants.Decl("internal/skills", "BundledBodyBudget")}, Check: skillsFitTheirBudgets},
+	{Name: "skill-prose-stays-intact", Claim: "Template conditionals never hollow out a numbered step, leave an empty backtick span, put space before punctuation, or blank a table cell on any reader state.", Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "RenderedProseStructureDrift")}, Check: skillProseStaysIntact},
+	{Name: "templates-render-no-host-paths",
+		Claim: "No config template renders a host absolute path: workspace roots, scratch and worker workspaces are addressed by @label.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/platform/guidance")}, Exempt: []invariants.Exemption{
+			{Call: "check", Finding: "violation", Key: "config/packs/painted-wolf/platform/guidance/curator/user.md: c.path", Reason: "the curator's evidence path is a display path, not a host root"},
+		}, Check: templatesRenderNoHostPaths},
 }, append(reachInvariants, cartesianInvariants...)...)}
 
 var (
@@ -73,7 +74,7 @@ func agentPersonasRender(r *invariants.Run) {
 		reader, err := prompts.DeclaredReader(stock(r).Catalog, id)
 		r.Must(err)
 		if _, err := prompts.RenderPersona(context.Background(), engine, id, reader, nil); err != nil {
-			r.Report("agent %s: %v", id, err)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "agent %s: %v", id, err)
 		}
 	}
 }
@@ -84,7 +85,7 @@ func agentTemplatesRender(r *invariants.Run) {
 	reg := orchestration.NewMemoryAgentRegistry()
 	r.Must(orchestration.LoadRequiredAgentRegistry(context.Background(), reg))
 	if err := orchestration.ValidateGateAgents(reg); err != nil {
-		r.Report("gate agent references: %v", err)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "gate agent references: %v", err)
 	}
 	contract, err := prompts.LoadPersonaContractWithCatalog(stock(r).Catalog)
 	r.Must(err)
@@ -97,12 +98,12 @@ func agentTemplatesRender(r *invariants.Run) {
 			reader, err := prompts.DeclaredReader(stock(r).Catalog, profile.ID)
 			r.Must(err)
 			if _, err := prompts.RenderPersona(context.Background(), engine, profile.ID, reader, nil); err != nil {
-				r.Report("agent %s persona: %v", profile.ID, err)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "agent %s persona: %v", profile.ID, err)
 			}
 			continue
 		}
 		if _, err := engine.Render(context.Background(), profile.SystemPromptTemplate, nil); err != nil {
-			r.Report("agent %s template %s: %v", profile.ID, profile.SystemPromptTemplate, err)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "agent %s template %s: %v", profile.ID, profile.SystemPromptTemplate, err)
 		}
 	}
 }
@@ -178,9 +179,9 @@ func coordinatorKicksRenderNonEmpty(r *invariants.Run) {
 			out, err := engine.RenderKick(context.Background(), reader, id, data)
 			switch {
 			case err != nil:
-				r.Report("%s with %s: %v", id, label, err)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s with %s: %v", id, label, err)
 			case strings.TrimSpace(out) == "":
-				r.Report("%s renders empty with %s", id, label)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s renders empty with %s", id, label)
 			}
 		}
 	}
@@ -260,7 +261,7 @@ func reportMention(r *invariants.Run, label, text string) {
 	}
 	line := 1 + strings.Count(text[:loc[0]], "\n")
 	shown, _, _ := strings.Cut(text[loc[0]:], "\n")
-	r.Report("%s names a mutating command at line %d: %q", label, line, shown)
+	r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s names a mutating command at line %d: %q", label, line, shown)
 }
 
 // Every rendered skill text fits its byte budget and is never empty: a guard
@@ -276,10 +277,10 @@ func skillsFitTheirBudgets(r *invariants.Run) {
 				budget, kind = skills.BundledResourceBudget, "resource "+part.Label
 			}
 			if len(part.Text) > budget {
-				r.Report("skill %s %s as read by %s renders %d bytes, over the %d-byte budget", sr.Skill.Name, kind, sr.Reader, len(part.Text), budget)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "skill %s %s as read by %s renders %d bytes, over the %d-byte budget", sr.Skill.Name, kind, sr.Reader, len(part.Text), budget)
 			}
 			if strings.TrimSpace(part.Text) == "" {
-				r.Report("skill %s %s as read by %s renders empty", sr.Skill.Name, kind, sr.Reader)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "skill %s %s as read by %s renders empty", sr.Skill.Name, kind, sr.Reader)
 			}
 		}
 	}
@@ -294,7 +295,7 @@ func skillProseStaysIntact(r *invariants.Run) {
 	for _, sr := range renders {
 		for _, part := range sr.Parts {
 			for _, drift := range ProseDrift(part.Text) {
-				r.Report("skill %s %s as read by %s: %s", sr.Skill.Name, part.Label, sr.Reader, drift)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "skill %s %s as read by %s: %s", sr.Skill.Name, part.Label, sr.Reader, drift)
 			}
 		}
 	}
@@ -317,8 +318,12 @@ func templatesRenderNoHostPaths(r *invariants.Run) {
 			if hit == "" && expr == "path" && coordinatorKicks.MatchString(rel) {
 				hit = expr
 			}
-			if hit != "" && !r.Exempt(rel+": "+hit) {
-				r.Report("%s renders a host path: {{%s}}", rel, expr)
+			if hit != "" {
+				key := rel + ": " + hit
+				id := invariants.ID{Call: "check", Finding: "violation", Key: key}
+				if !r.Exempt(id) {
+					r.ReportInput(invariants.InputSite{File: rel, Key: key}, id, "%s renders a host path: {{%s}}", rel, expr)
+				}
 			}
 		}
 	}

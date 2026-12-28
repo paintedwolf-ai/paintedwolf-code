@@ -13,7 +13,7 @@ var Layout = snib.Layout{
 	ModuleSubdir:        "lycaon",
 	GoRoots:             []string{"internal", "cmd", "pkg", "config", "test"},
 	SourceRoots:         []string{"internal", "cmd", "pkg"},
-	FixturePlaceholders: []string{"cmd", "pkg", "config", "test"},
+	FixturePlaceholders: []string{"internal", "cmd", "pkg", "config", "test"},
 }
 
 // Source names the module's product source directories.
@@ -21,32 +21,41 @@ var Source = []string{"internal", "cmd", "pkg"}
 
 // Type aliases re-exported from github.com/paintedwolf-ai/snib.
 type (
-	Family           = snib.Family
-	Invariant        = snib.Invariant
-	Anchor           = snib.Anchor
-	Exemption        = snib.Exemption
-	Result           = snib.Result
-	Finding          = snib.Finding
-	Run              = snib.Run
-	Corpus           = snib.Corpus
-	Stats            = snib.Stats
-	GoCorpus         = snib.GoCorpus
-	GoFile           = snib.GoFile
-	Declaration      = snib.Declaration
-	Program          = snib.Program
-	TypedPackage     = snib.TypedPackage
-	Entry            = snib.Entry
-	GitEntry         = snib.GitEntry
-	TreeFile         = snib.TreeFile
-	Resolution       = snib.Resolution
-	ResolutionKind   = snib.ResolutionKind
-	NotRefKind       = snib.NotRefKind
-	UnresolvedReason = snib.UnresolvedReason
-	ObjectKind       = snib.ObjectKind
-	Identity         = snib.Identity
-	FileCoverage     = snib.FileCoverage
-	RefUse           = snib.RefUse
-	Reference        = snib.Reference
+	Family             = snib.Family
+	Invariant          = snib.Invariant
+	Anchor             = snib.Anchor
+	ID                 = snib.ID
+	Exemption          = snib.Exemption
+	Result             = snib.Result
+	Finding            = snib.Finding
+	InputSite          = snib.InputSite
+	SiteError          = snib.SiteError
+	TargetFailure      = snib.TargetFailure
+	FixtureImportError = snib.FixtureImportError
+	Run                = snib.Run
+	Corpus             = snib.Corpus
+	Stats              = snib.Stats
+	GoCorpus           = snib.GoCorpus
+	GoFile             = snib.GoFile
+	Declaration        = snib.Declaration
+	Program            = snib.Program
+	TypedPackage       = snib.TypedPackage
+	BuildContext       = snib.BuildContext
+	UnexaminedFile     = snib.UnexaminedFile
+	Entry              = snib.Entry
+	GitEntry           = snib.GitEntry
+	TreeFile           = snib.TreeFile
+	Resolution         = snib.Resolution
+	UnresolvedReason   = snib.UnresolvedReason
+	ObjectKind         = snib.ObjectKind
+	Identity           = snib.Identity
+	RefUse             = snib.RefUse
+	Reference          = snib.Reference
+	UsePolicy          = snib.UsePolicy
+	StringStatus       = snib.StringStatus
+	Projection         = snib.Projection
+	Item               = snib.Item
+	Side               = snib.Side
 )
 
 // RefUse values re-exported from snib.
@@ -60,30 +69,43 @@ const (
 	ObjType = snib.ObjType
 )
 
+// StringStatus and Projection values re-exported from snib.
+const (
+	StringConstant   = snib.StringConstant
+	NotConstant      = snib.NotConstant
+	StringUnresolved = snib.StringUnresolved
+	Value            = snib.Value
+	ByIdentity       = snib.ByIdentity
+)
+
 // Core evaluation, anchor, and AST helpers re-exported from snib.
 var (
-	Evaluate     = snib.Evaluate
-	AnchorFunc   = snib.AnchorFunc
-	File         = snib.File
-	Dir          = snib.Dir
-	GoPath       = snib.GoPath
-	Package      = snib.Package
-	Decl         = snib.Decl
-	Func         = snib.Func
-	Named        = snib.Named
-	Production   = snib.Production
-	Tests        = snib.Tests
-	AnyGo        = snib.AnyGo
-	Under        = snib.Under
-	FuncName     = snib.FuncName
-	StringLit    = snib.StringLit
-	StringLits   = snib.StringLits
-	SelectorName = snib.SelectorName
-	CalleeName   = snib.CalleeName
-	CallExprs    = snib.CallExprs
-	ReceiverType = snib.ReceiverType
-	TypeName     = snib.TypeName
-	IdentityOf   = snib.IdentityOf
+	Evaluate      = snib.Evaluate
+	AnchorFunc    = snib.AnchorFunc
+	File          = snib.File
+	Dir           = snib.Dir
+	GoPath        = snib.GoPath
+	Package       = snib.Package
+	Decl          = snib.Decl
+	Func          = snib.Func
+	Named         = snib.Named
+	Production    = snib.Production
+	Tests         = snib.Tests
+	AnyGo         = snib.AnyGo
+	Under         = snib.Under
+	FuncName      = snib.FuncName
+	LiteralString = snib.LiteralString
+	StringLits    = snib.StringLits
+	SelectorName  = snib.SelectorName
+	CalleeName    = snib.CalleeName
+	CallExprs     = snib.CallExprs
+	ReceiverType  = snib.ReceiverType
+	TypeName      = snib.TypeName
+	IdentityOf    = snib.IdentityOf
+	GoItem        = snib.GoItem
+	InputItem     = snib.InputItem
+	ReportUse     = snib.ReportUse
+	AcceptUse     = snib.AcceptUse
 )
 
 // Part memoizes a derived input on c under name.

@@ -18,8 +18,8 @@ const settingsNavModel = "lycaon-den/src/settings/settings-nav-model.ts"
 
 // Family is the den-source rule table.
 var Family = invariants.Family{Name: "den-source", Invariants: []invariants.Invariant{
-	{Name: "den-names-no-closeout-surface", Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/surface", "SurfaceDeliversReport")}, Check: denNamesNoCloseoutSurface},
-	{Name: "settings-pointers-name-real-sections", Anchors: []invariants.Anchor{invariants.File(settingsNavModel)}, Check: settingsPointersNameRealSections},
+	{Name: "den-names-no-closeout-surface", Claim: "Den branches on CoordinatorLoopProgress.provisional_hidden, never on a closeout surface id; the closeout surfaces exist in the catalog.", Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/surface", "SurfaceDeliversReport")}, Check: denNamesNoCloseoutSurface},
+	{Name: "settings-pointers-name-real-sections", Claim: "A \"Settings → Section → Tab\" pointer in stock packs or docs names a real navigation section, and a real tab where the section has tabs.", Anchors: []invariants.Anchor{invariants.File(settingsNavModel)}, Check: settingsPointersNameRealSections},
 }}
 
 // Den branches on CoordinatorLoopProgress.provisional_hidden, never on a
@@ -28,10 +28,10 @@ func denNamesNoCloseoutSurface(r *invariants.Run) {
 	closeout := []string{toolcontract.SurfaceImplementInvestigate, spawn.SurfaceImplementSynthesis}
 	for _, id := range closeout {
 		if !surface.SurfaceDeliversReport(id) {
-			r.Report("%s is not a closeout surface", id)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s is not a closeout surface", id)
 		}
 		if _, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: id}, 1); err != nil {
-			r.Report("closeout surface %s is not in the surface catalog: %v", id, err)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "closeout surface %s is not in the surface catalog: %v", id, err)
 		}
 	}
 	for _, f := range r.Tree("lycaon-den/src", ".ts", ".tsx") {
@@ -40,7 +40,7 @@ func denNamesNoCloseoutSurface(r *invariants.Run) {
 		}
 		for _, id := range closeout {
 			if strings.Contains(f.Text(), `"`+id+`"`) {
-				r.Report("lycaon-den/src/%s names %s", f.Rel, id)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "lycaon-den/src/%s names %s", f.Rel, id)
 			}
 		}
 	}
@@ -85,9 +85,9 @@ func settingsPointersNameRealSections(r *invariants.Run) {
 				where := dir + "/" + f.Rel
 				switch tabs, checked := settingsTabs[p.section]; {
 				case !slices.Contains(sections, p.section):
-					r.Report("%s: \"Settings → %s\" names no section; sections: %s", where, p.section, strings.Join(sections, ", "))
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: \"Settings → %s\" names no section; sections: %s", where, p.section, strings.Join(sections, ", "))
 				case checked && p.tab != "" && !slices.Contains(tabs, p.tab):
-					r.Report("%s: \"Settings → %s → %s\" names no tab under %s; tabs: %s", where, p.section, p.tab, p.section, strings.Join(tabs, ", "))
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: \"Settings → %s → %s\" names no tab under %s; tabs: %s", where, p.section, p.tab, p.section, strings.Join(tabs, ", "))
 				}
 			}
 		}

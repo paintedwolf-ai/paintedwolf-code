@@ -31,7 +31,7 @@ func TestGroundingEscalationInvariantFailClosed(t *testing.T) {
 	withExtraExemption := rule
 	withExtraExemption.Exempt = append([]invariants.Exemption(nil), rule.Exempt...)
 	withExtraExemption.Exempt = append(withExtraExemption.Exempt, invariants.Exemption{
-		Key:    "internal/stale/unused.go",
+		Call: "check", Finding: "violation", Key: "internal/stale/unused.go",
 		Reason: "fixture stale exemption check",
 	})
 

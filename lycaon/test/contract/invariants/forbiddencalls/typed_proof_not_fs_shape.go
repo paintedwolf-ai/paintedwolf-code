@@ -10,7 +10,8 @@ var typedProofNotFSShape = []invariants.Invariant{{
 	// Completion, artifact, and gate checks never treat directory contents or
 	// emptiness (os.ReadDir, filepath.Walk, filepath.WalkDir, io/fs.WalkDir) as
 	// proof of work (GB10 I8, first case GB06-F2 / #2911).
-	Name: "completion-and-gates-never-read-dir-as-proof",
+	Name:  "completion-and-gates-never-read-dir-as-proof",
+	Claim: "Completion, artifact, and gate checks never treat directory contents or emptiness (os.ReadDir, filepath.Walk, filepath.WalkDir, io/fs.WalkDir) as proof of work (GB10 I8, first case GB06-F2 / #2911).",
 	Anchors: []invariants.Anchor{
 		invariants.Package("internal/session/workercompletion"),
 		invariants.Package("internal/session/closeoutassembly"),
@@ -30,10 +31,10 @@ var typedProofNotFSShape = []invariants.Invariant{{
 		)
 		for _, f := range files {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if r.Exempt(f.Rel) {
+				if r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}) {
 					return
 				}
-				r.ReportAt(ref.Pos, "%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", ref.Object)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ref.Pos)}, "%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", ref.Object)
 			}, targets...)
 			// Match Readdir and Readdirnames by name because interfaces and other
 			// file-like types share these method names beyond *os.File.
@@ -42,10 +43,10 @@ var typedProofNotFSShape = []invariants.Invariant{{
 				if name != "Readdir" && name != "Readdirnames" {
 					return
 				}
-				if r.Exempt(f.Rel) {
+				if r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}) {
 					return
 				}
-				r.ReportAt(call.Pos(), "%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", name)
+				r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(call.Pos())}, "%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", name)
 			})
 		}
 	},

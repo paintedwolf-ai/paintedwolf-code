@@ -22,6 +22,7 @@ var derivedSessionLimits = []string{"max_tool_result_bytes", "max_coordinator_lo
 var sessionCatalog = []invariants.Invariant{{
 	// Catalog scenario spill paths use the host-data-relative wire form.
 	Name:    "catalog-spill-path-fixtures-are-relative",
+	Claim:   "Catalog scenario spill paths use the host-data-relative wire form.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/tooloutput", "IsAgentWireSpillRel")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.Tree("lycaon/config/packs", ".yaml") {
@@ -33,7 +34,7 @@ var sessionCatalog = []invariants.Invariant{{
 				entry, _ := item.(map[string]any)
 				data, _ := entry["data"].(map[string]any)
 				if spill, _ := data["spill_path"].(string); spill != "" && !tooloutput.IsAgentWireSpillRel(spill) {
-					r.Report("lycaon/config/packs/%s: spill_path %s is not host-data-relative", f.Rel, spill)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "lycaon/config/packs/%s: spill_path %s is not host-data-relative", f.Rel, spill)
 				}
 			}
 		}
@@ -42,6 +43,7 @@ var sessionCatalog = []invariants.Invariant{{
 	// A gate's satisfy arm is live: some bundled phase lists the gate under
 	// the matching advance policy.
 	Name:    "gate-feedback-satisfy-arms-are-selectable",
+	Claim:   "A gate's satisfy arm is live: some bundled phase lists the gate under the matching advance policy.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "EffectiveAdvancePolicy")},
 	Check: func(r *invariants.Run) {
 		catalog, err := feedback.LoadGateFeedbackCatalog()
@@ -63,16 +65,17 @@ var sessionCatalog = []invariants.Invariant{{
 		for _, id := range ids {
 			def, _ := catalog.Def(id)
 			if len(def.SatisfyAuto) > 0 && !auto[id] {
-				r.Report("gate %s has satisfy_auto but no bundled phase advances it automatically", id)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "gate %s has satisfy_auto but no bundled phase advances it automatically", id)
 			}
 			if len(def.SatisfyCoordinator) > 0 && !coordinator[id] {
-				r.Report("gate %s has satisfy_coordinator but no bundled phase lets the coordinator advance it", id)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "gate %s has satisfy_coordinator but no bundled phase lets the coordinator advance it", id)
 			}
 		}
 	},
 }, {
 	// session.yaml sets exactly the session limits that are not derived.
 	Name:    "session-yaml-keys-match-session-limits",
+	Claim:   "session.yaml sets exactly the session limits that are not derived.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/settings", "SessionLimits"), invariants.File(sessionYAML)},
 	Check: func(r *invariants.Run) {
 		var raw map[string]any
@@ -87,14 +90,14 @@ var sessionCatalog = []invariants.Invariant{{
 		for key := range raw {
 			switch {
 			case !fields[key]:
-				r.Report("session.yaml key %s has no SessionLimits field", key)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "session.yaml key %s has no SessionLimits field", key)
 			case contains(derivedSessionLimits, key):
-				r.Report("session.yaml sets the derived limit %s", key)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "session.yaml sets the derived limit %s", key)
 			}
 		}
 		for key := range fields {
 			if _, ok := raw[key]; !ok && !contains(derivedSessionLimits, key) {
-				r.Report("SessionLimits field %s is missing from session.yaml", key)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "SessionLimits field %s is missing from session.yaml", key)
 			}
 		}
 	},

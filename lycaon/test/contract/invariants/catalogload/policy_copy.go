@@ -21,6 +21,7 @@ var copyFields = []string{"what", "cause", "why", "fix", "instead", "message"}
 var policyCopy = []invariants.Invariant{{
 	// Rule copy uses only the frozen copy constructs and declared facts.
 	Name:    "stock-policy-copy-uses-frozen-bindings",
+	Claim:   "Rule copy uses only the frozen copy constructs and declared facts.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/oarcore", "ParseCopy"), invariants.Func("internal/oar", "DeclaresCopyFact")},
 	Check: func(r *invariants.Run) {
 		rules := 0
@@ -38,12 +39,12 @@ var policyCopy = []invariants.Invariant{{
 				}
 				bindings, err := oarcore.ParseCopy(field)
 				if err != nil {
-					r.Report("%s %s: illegal copy construct: %v", rel, key, err)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: illegal copy construct: %v", rel, key, err)
 					continue
 				}
 				for _, b := range bindings {
 					if !oar.DeclaresCopyFact(b.Name) {
-						r.Report("%s %s: undeclared copy fact %s", rel, key, b.Name)
+						r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: undeclared copy fact %s", rel, key, b.Name)
 					}
 				}
 			}
@@ -54,6 +55,7 @@ var policyCopy = []invariants.Invariant{{
 	// A shipped policy unit is reachable: a hint ships copy beyond its bare
 	// code, and a rule can apply.
 	Name:    "shipped-policy-units-are-reachable",
+	Claim:   "A shipped policy unit is reachable: a hint ships copy beyond its bare code, and a rule can apply.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "NormalizeRejectCodeView")},
 	Check: func(r *invariants.Run) {
 		for _, rel := range r.Glob(policyGlob) {
@@ -69,11 +71,11 @@ var policyCopy = []invariants.Invariant{{
 				r.Must(yaml.Unmarshal(raw, &entry))
 				view := guidance.NormalizeRejectCodeView(unit.ID, entry)
 				if view.What == unit.ID && view.Cause == "" && view.Why == "" && view.Fix == "" && view.Instead == "" {
-					r.Report("%s: hint ships no copy beyond its bare code", rel)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: hint ships no copy beyond its bare code", rel)
 				}
 			}
 			if strings.TrimSpace(unit.When) == "false" {
-				r.Report("%s: when 'false' is unreachable; the agent would receive the bare code %s", rel, unit.ID)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: when 'false' is unreachable; the agent would receive the bare code %s", rel, unit.ID)
 			}
 		}
 	},
@@ -81,6 +83,7 @@ var policyCopy = []invariants.Invariant{{
 	// Skill bodies name no spawnable agent: the spawn roster is injected
 	// live, and a copied id drifts into DISALLOWED_AGENT.
 	Name:    "bundled-skills-name-no-spawnable-agent",
+	Claim:   "Skill bodies name no spawnable agent: the spawn roster is injected live, and a copied id drifts into DISALLOWED_AGENT.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/spawn", "AmbientAllowedAgents")},
 	Check: func(r *invariants.Run) {
 		ids := spawn.AmbientAllowedAgents()
@@ -106,7 +109,7 @@ var policyCopy = []invariants.Invariant{{
 					word := regexp.MustCompile(`(?i)(^|[^a-z0-9_-])` + regexp.QuoteMeta(id) + `([^a-z0-9_-]|$)`)
 					for _, line := range strings.Split(string(raw), "\n") {
 						if word.MatchString(line) {
-							r.Report("skill %s names agent %s: %s", entry.Name(), id, strings.TrimSpace(line))
+							r.Report(invariants.ID{Call: "check", Finding: "violation"}, "skill %s names agent %s: %s", entry.Name(), id, strings.TrimSpace(line))
 						}
 					}
 				}

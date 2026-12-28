@@ -22,7 +22,7 @@ func TestCatalogLoadFailsClosed(t *testing.T) {
 	partials := invariantstest.Rule(t, catalogload.Family, "prompt-partials-are-reachable")
 	yamlSyntax := invariantstest.Rule(t, catalogload.Family, "config-yaml-is-syntactically-valid")
 	exempted := partials
-	exempted.Exempt = []invariants.Exemption{{Key: "partials/retired.md", Reason: "fixture"}}
+	exempted.Exempt = []invariants.Exemption{{Call: "check", Finding: "violation", Key: "partials/retired.md", Reason: "fixture"}}
 	for name, tc := range map[string]struct {
 		rule  invariants.Invariant
 		files map[string]string
