@@ -392,7 +392,7 @@ describe("useCrossbarDataSources file symbol status and error lifecycle", () => 
         capturedSignal = opts?.signal;
         return new Promise((_res, rej) => { rejectInFlight = rej; });
       })
-      .mockRejectedValueOnce(new LycaonApiError("worktree missing", 409, "worktree_missing"))
+      .mockRejectedValueOnce(new LycaonApiError("worktree missing", 409, "worktree_not_found"))
       .mockResolvedValueOnce({
         sha256: "sha-retry",
         symbols: [{ name: "recoveredFn", kind: "function", line: 7 }],
@@ -403,7 +403,7 @@ describe("useCrossbarDataSources file symbol status and error lifecycle", () => 
       try {
         return await fn("stale-wt");
       } catch (err) {
-        if (err instanceof LycaonApiError && err.code === "worktree_missing") {
+        if (err instanceof LycaonApiError && err.code === "worktree_not_found") {
           return await fn(undefined);
         }
         throw err;
