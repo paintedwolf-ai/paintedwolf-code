@@ -228,9 +228,25 @@ export function forgetLaunch(launchId: string): void {
 }
 
 /** Saves the Home composition; the latest revision wins. */
-export function saveComposition(composition: CompositionRecord | null): Promise<void> {
-  launchStore.compositionToSave = unwrap(composition);
+export function saveComposition(
+  composition: CompositionRecord | null,
+  clearScope?: { id: string; maxRevision: number },
+): Promise<void> {
+  launchStore.compositionToSave = composition
+    ? { kind: "save", composition: unwrap(composition) }
+    : { kind: "clear", ...(clearScope ? { id: clearScope.id, maxRevision: clearScope.maxRevision } : {}) };
   return writeManifest(() => undefined);
+}
+
+/** Drops any queued save for a composition that was just handed off to a launch. */
+export function discardPendingCompositionSave(compositionId: string, maxRevision: number): void {
+  const pending = launchStore.compositionToSave;
+  if (!pending) return;
+  if (pending.kind === "save" && pending.composition.id === compositionId && pending.composition.revision <= maxRevision) {
+    launchStore.compositionToSave = undefined;
+  } else if (pending.kind === "clear" && pending.id === compositionId && (pending.maxRevision ?? Infinity) <= maxRevision) {
+    launchStore.compositionToSave = undefined;
+  }
 }
 
 /** Attachment bytes this window still holds in memory, by item id. */
@@ -318,9 +334,19 @@ function mergeManifest(stored: HomeOutboxManifest): HomeOutboxManifest {
   }
   const next: HomeOutboxManifest = { ...stored, launches: [...byId.values()], ...(forgotten.length ? { forgotten } : {}) };
   if (launchStore.compositionToSave !== undefined) {
-    const stale = launchStore.compositionToSave && stored.composition?.id === launchStore.compositionToSave.id &&
-      stored.composition.revision > launchStore.compositionToSave.revision;
-    if (!stale) next.composition = launchStore.compositionToSave ?? undefined;
+    const pending = launchStore.compositionToSave;
+    if (pending.kind === "save") {
+      const stale = stored.composition?.id === pending.composition.id &&
+        stored.composition.revision > pending.composition.revision;
+      if (!stale) next.composition = pending.composition;
+    } else if (pending.id === undefined) {
+      next.composition = undefined;
+    } else if (
+      stored.composition?.id === pending.id &&
+      (pending.maxRevision === undefined || stored.composition.revision <= pending.maxRevision)
+    ) {
+      next.composition = undefined;
+    }
   }
   return next;
 }
