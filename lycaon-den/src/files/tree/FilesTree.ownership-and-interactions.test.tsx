@@ -287,11 +287,7 @@ describe("FilesTree directory ownership", () => {
     const ws = workerDescriptor();
     recordWorkerWorkspaces("p1", [ws]);
     const appStore = createAppStore();
-    let disposeScope!: () => void;
-    createRoot((dispose) => {
-      disposeScope = dispose;
-      createWorktreeChoiceScope({ appStore, activeProjectId: () => "p1", client: () => null } as never);
-    });
+    const scope = createWorktreeChoiceScope({ appStore, activeProjectId: () => "p1", client: () => null, loadRepos: async () => [] });
     try {
       adoptFilesWorkspaceRoots("p1", {
         workspace_id: "w1",
@@ -340,7 +336,7 @@ describe("FilesTree directory ownership", () => {
       expect(projectRootRow.querySelector('[data-testid="files-root-worktree-tag"]')).not.toBeNull();
       expect(workerRootRow.querySelector('[data-testid="files-root-worktree-tag"]')).toBeNull();
     } finally {
-      disposeScope();
+      scope.dispose();
       resetWorktreeInventoryForTests();
     }
   });
