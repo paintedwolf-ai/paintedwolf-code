@@ -50,26 +50,12 @@ func (v ResultViews) runScanPack(
 			},
 		}, rejectFmt)
 	}
-	var matched []scanbase.ScannerMeta
-	if lister, ok := scannerReg.(interface {
-		ListVisible(categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error)
-	}); ok {
-		matched, err = lister.ListVisible(categories...)
-		if err != nil {
-			return "", fmt.Errorf("load scanner inventory: %w", err)
-		}
-	} else {
-		matched = scannerReg.List(categories...)
+	visible, err := listVisibleScanners(scannerReg)
+	if err != nil {
+		return "", fmt.Errorf("load scanner inventory: %w", err)
 	}
-	if len(matched) == 0 {
-		if lister, ok := scannerReg.(interface {
-			ListVisible(categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error)
-		}); ok {
-			if _, err := lister.ListVisible(); err != nil {
-				return "", fmt.Errorf("load scanner inventory: %w", err)
-			}
-		}
-		ids := RegistryScannerIDs(scannerReg)
+	if len(filterMetasByCategories(visible, categories)) == 0 {
+		ids := scannerIDsFromMetas(visible)
 		return "", scanbase.FormatPackReject(&scanbase.PackReject{
 			Code: policycode.ScanPackNoHostEngine,
 			Data: map[string]any{
@@ -77,7 +63,7 @@ func (v ResultViews) runScanPack(
 				"project_dir":      scanRootDisplay(tctx),
 				"engines":          strings.Join(ids, ", "),
 				"scan_no_engines":  len(ids) == 0,
-				"valid_categories": packCategoryHintList(scannerReg),
+				"valid_categories": packCategoryHintListFromMetas(visible),
 			},
 		}, rejectFmt)
 	}

@@ -32,6 +32,27 @@ func (r failingVisibleRegistry) ListVisible(...api.ScanCategory) ([]scanbase.Sca
 	return nil, r.err
 }
 
+type singleReadChangingRegistry struct {
+	scanbase.CodeScannerRegistry
+	firstMetas       []scanbase.ScannerMeta
+	secondErr        error
+	listVisibleCalls int
+	listCalls        int
+}
+
+func (r *singleReadChangingRegistry) ListVisible(...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
+	r.listVisibleCalls++
+	if r.listVisibleCalls == 1 {
+		return r.firstMetas, nil
+	}
+	return nil, r.secondErr
+}
+
+func (r *singleReadChangingRegistry) List(...api.ScanCategory) []scanbase.ScannerMeta {
+	r.listCalls++
+	return nil
+}
+
 type missingSnapshotRequester struct {
 	pass scanbase.FullPass
 }
@@ -198,6 +219,29 @@ func TestScanPackDistinguishesEmptyInventoryIncompatibleEngineInvalidCategoryAnd
 	}, scanToolContext("sess-1", projectDir, "coordinator"))
 	if !errors.Is(err, listErr) || toolrejection.AsToolReject(err) != nil {
 		t.Fatalf("inventory load error returned %v, want wrapped list error without ScanPackNoHostEngine", err)
+	}
+
+	// 4b. A failing or changing subsequent read must not alter the rejection metadata from the first snapshot.
+	changing := &singleReadChangingRegistry{
+		CodeScannerRegistry: &fanOutMockRegistry{},
+		firstMetas: []scanbase.ScannerMeta{
+			{ID: "lycaon-sca", Name: "lycaon-sca", Categories: []api.ScanCategory{api.ScanCategorySCA}},
+		},
+		secondErr: errors.New("config changed on second read"),
+	}
+	changingReg := register(changing)
+	_, err = changingReg.Run(context.Background(), "scan_pack", map[string]any{
+		"categories": []any{string(api.ScanCategorySecret)},
+	}, scanToolContext("sess-1", projectDir, "coordinator"))
+	changingRej := toolrejection.AsToolReject(err)
+	if changingRej == nil || changingRej.Code != policycode.ScanPackNoHostEngine {
+		t.Fatalf("changing inventory returned %v, want %s", err, policycode.ScanPackNoHostEngine)
+	}
+	if changingRej.Data["scan_no_engines"] != false || changingRej.Data["engines"] != "lycaon-sca" || changingRej.Data["valid_categories"] != "all, sca" {
+		t.Fatalf("changing inventory data = %+v", changingRej.Data)
+	}
+	if changing.listVisibleCalls != 1 || changing.listCalls != 0 {
+		t.Fatalf("expected single ListVisible read without List fallback, got ListVisible=%d List=%d", changing.listVisibleCalls, changing.listCalls)
 	}
 
 	// 5. Control: matching secret engine succeeds.
