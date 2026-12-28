@@ -103,7 +103,15 @@ else
   # native payload. Never run a qualification server during signing.
   case "${GITHUB_ACTIONS:-}:${GITHUB_JOB:-}:${HOST_KIND}:${PHASE}" in
     true:linux-packages:linux:all|true:macos-app:darwin:compile)
-      (cd "${ROOT}" && env -i HOME="${HOME}" PATH="${PATH}" TMPDIR="${TMPDIR:-/tmp}" \
+      SMOKE_TMPDIR="${TMPDIR:-/tmp}"
+      if [[ "${HOST_KIND}" == "linux" ]]; then
+        if [[ -z "${PW_INSTALLED_SMOKE_TMPDIR:-}" || ! -d "${PW_INSTALLED_SMOKE_TMPDIR}" ]]; then
+          echo "error: PW_INSTALLED_SMOKE_TMPDIR must name an existing private directory on Linux CI" >&2
+          exit 1
+        fi
+        SMOKE_TMPDIR="$(cd "${PW_INSTALLED_SMOKE_TMPDIR}" && pwd -P)"
+      fi
+      (cd "${ROOT}" && env -i HOME="${HOME}" PATH="${PATH}" TMPDIR="${SMOKE_TMPDIR}" \
         GOMAXPROCS="${GOMAXPROCS:-1}" GOFLAGS="-p=${GO_TEST_P:-1}" \
         python3 -B lycaon/test/smoke/testdata/database/installed.py \
           --payload "${ENGINE_ROOT}" --core "${DOCUMENT_CORE_BIN}" --shipping "${SIDECAR_BIN}")
