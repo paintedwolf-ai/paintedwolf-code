@@ -276,6 +276,7 @@ describe("checkout scope and stale completion guards", () => {
       rootId: "r1",
       rootLabel: "repo",
       path: "src/app.ts",
+      branchId: "",
       intent: "permanent",
     });
     openFilesBuffer("p1", {
