@@ -1,13 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClient } from "../../test/client-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import { API_ERROR_CODE, SOURCE_CHANGE_OP } from "../../api/vocab.generated.ts";
-import {
-  getLiveFileBriefing,
-  markFileBriefingSourceChanged,
-  receiveFileBriefingSnapshot,
-  resetFileBriefingLiveForTest,
-} from "../components/file-briefing-live.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+import { renameSourcePath } from "../commands/project-files-lifecycle.ts";
 import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.ts";
 import { createFileDocumentCommands } from "./file-document-commands.ts";
 import {
@@ -18,6 +13,7 @@ import {
 import {
   filesBufferText,
   projectFilesState,
+  setFilesStore,
 } from "./files-buffer-state.ts";
 import {
   applyFilesBufferDraft,
@@ -54,17 +50,15 @@ function loadedSource(path: string, content: string, sha256 = "s1") {
   };
 }
 
-describe("checkout and buffer ownership guards", () => {
+describe("checkout scope and stale completion guards", () => {
   beforeEach(() => {
     resetProjectFilesForTests();
     resetEditorDocumentsForTests();
-    resetFileBriefingLiveForTest();
   });
 
   afterEach(() => {
     resetProjectFilesForTests();
     resetEditorDocumentsForTests();
-    resetFileBriefingLiveForTest();
   });
 
   it("aborts create and replace when project switches during lookup, with no wrong-project dispatch or stale UI error", async () => {
@@ -228,13 +222,68 @@ describe("checkout and buffer ownership guards", () => {
     expect(projectFilesState("proj-b").order).toEqual([]);
   });
 
-  it("scopes retargetOpenFilesUnderPath to the renamed checkout when two checkouts hold the same path", () => {
+  it("aborts saveToActiveCheckout when session, client, or live destination checkout switches during lookup", async () => {
+    let activeSession = "sess-a";
+    let saveError: string | null = null;
+    const lookup = deferred<{ sha256: string; encoding: "utf-8" }>();
+    const replaceProjectSource = vi.fn(async () => ({ path: "src/a.ts", size_bytes: 5, sha256: "s2" }));
+    let activeClient = stubClient({
+      getProjectSource: vi.fn(() => lookup.promise),
+      createProjectSourceEntry: vi.fn(),
+      replaceProjectSource,
+    });
+
+    const key = openFilesBuffer("proj-a", {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "src/a.ts",
+      worktreeId: "wt-old",
+      intent: "permanent",
+    });
+    setFilesStore("proj-a", (state) => {
+      state.rootCheckouts.r1 = { path: "/repo-wt-1", worktreeId: "wt-1", branchId: "worktree:wt-1" };
+    });
+    applyFilesBufferLoad("proj-a", key, loadedSource("src/a.ts", "draft-v1"));
+    applyFilesBufferDraft("proj-a", key, "draft-v1");
+
+    const commands = createFileDocumentCommands({
+      projectId: () => "proj-a",
+      client: () => activeClient,
+      sourceSessionId: () => activeSession,
+      state: () => projectFilesState("proj-a"),
+      versionForBuffer: () => null,
+      refreshScopeMarks: async () => undefined,
+      setSaveError: (msg) => {
+        saveError = msg;
+      },
+    });
+
+    const pending = commands.saveToActiveCheckout(key);
+    activeSession = "sess-b";
+    activeClient = stubClient();
+    setFilesStore("proj-a", (state) => {
+      state.rootCheckouts.r1 = { path: "/repo-wt-2", worktreeId: "wt-2", branchId: "worktree:wt-2" };
+    });
+    lookup.resolve({ sha256: "s1", encoding: "utf-8" });
+
+    expect(await pending).toBeNull();
+    expect(replaceProjectSource).not.toHaveBeenCalled();
+    expect(saveError).toBeNull();
+  });
+
+  it("scopes renameSourcePath retargeting to the root checkout, leaves siblings untouched on primary rename, and never relocates siblings on unknown-checkout retry", async () => {
+    openFilesBuffer("p1", {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "src/app.ts",
+      intent: "permanent",
+    });
     openFilesBuffer("p1", {
       rootId: "r1",
       rootLabel: "repo",
       path: "src/app.ts",
       worktreeId: "wt-a",
-      branchId: "br-a",
+      branchId: "worktree:wt-a",
       intent: "permanent",
     });
     openFilesBuffer("p1", {
@@ -242,52 +291,49 @@ describe("checkout and buffer ownership guards", () => {
       rootLabel: "repo",
       path: "src/app.ts",
       worktreeId: "wt-b",
-      branchId: "br-b",
+      branchId: "worktree:wt-b",
       intent: "permanent",
     });
 
-    retargetOpenFilesUnderPath("p1", "r1", "src/app.ts", "src/renamed.ts", "r1", "wt-a");
-
-    const paths = Object.values(projectFilesState("p1").byKey)
-      .map((b) => `${b.worktreeId}:${b.path}`)
-      .sort();
-    expect(paths).toEqual(["wt-a:src/renamed.ts", "wt-b:src/app.ts"]);
-  });
-
-  it("scopes markFileBriefingSourceChanged to the matching checkout while preserving sibling checkout freshness", () => {
-    const base = {
-      attempt_id: "a1",
-      root_id: "r1",
-      path: "src/app.ts",
-      presentation: "current" as const,
-      source_sha256: "sha-old",
-      status: "complete" as const,
-      preview: { language: "ts", line_count: 10 },
-      locations: [],
-      sections: [],
-      fallback_text: "",
-      truncated: false,
-      updated_at: "2026-01-01T00:00:00Z",
-    };
-    receiveFileBriefingSnapshot("p1", { ...base, target_key: "wt-a:src/app.ts" }, "req-a", "wt-a");
-    receiveFileBriefingSnapshot("p1", { ...base, target_key: "wt-b:src/app.ts" }, "req-b", "wt-b");
-
-    markFileBriefingSourceChanged(
+    // Retry with unknown checkout (no rootCheckouts entry and no explicit worktreeId) must not relocate any sibling buffer.
+    const retryClient = stubClient({
+      retrySourceOperation: vi.fn(async () => ({ root_id: "r1", path: "src/retried.ts" })),
+    });
+    await renameSourcePath(
+      retryClient,
       "p1",
-      {
-        root_id: "r1",
-        path: "src/app.ts",
-        op: SOURCE_CHANGE_OP.WRITE,
-        origin: "user",
-        is_dir: false,
-        after_sha256: "sha-new",
-        changed_at: "2026-01-01T00:01:00Z",
-      },
-      "wt-a",
+      { rootId: "r1", from: "src/app.ts", to: "src/retried.ts", isDir: false, operationId: "op-1", retry: true },
+      { guardDirtyUnderPath: async () => "proceed", confirmChange: vi.fn(), rootLabelFor: () => "repo" },
     );
+    const afterRetry = Object.values(projectFilesState("p1").byKey)
+      .map((b) => `${b.worktreeId ?? "primary"}:${b.path}`)
+      .sort();
+    expect(afterRetry).toEqual(["primary:src/app.ts", "wt-a:src/app.ts", "wt-b:src/app.ts"]);
 
-    expect(getLiveFileBriefing("p1", "req-a")?.stale).toBe(true);
-    expect(getLiveFileBriefing("p1", "req-b")?.stale).toBe(false);
+    // Root checkout resolved to wt-a: renameSourcePath retargets only wt-a, leaving primary and wt-b untouched.
+    setFilesStore("p1", (state) => {
+      state.rootCheckouts.r1 = { path: "/repo-wt-a", worktreeId: "wt-a", branchId: "worktree:wt-a" };
+    });
+    const renameClient = stubClient({
+      renameProjectSource: vi.fn(async () => ({ root_id: "r1", path: "src/renamed-a.ts" })),
+    });
+    await renameSourcePath(
+      renameClient,
+      "p1",
+      { rootId: "r1", from: "src/app.ts", to: "src/renamed-a.ts", isDir: false },
+      { guardDirtyUnderPath: async () => "proceed", confirmChange: vi.fn(), rootLabelFor: () => "repo" },
+    );
+    const afterWtA = Object.values(projectFilesState("p1").byKey)
+      .map((b) => `${b.worktreeId ?? "primary"}:${b.path}`)
+      .sort();
+    expect(afterWtA).toEqual(["primary:src/app.ts", "wt-a:src/renamed-a.ts", "wt-b:src/app.ts"]);
+
+    // Primary-checkout retarget (worktreeId omitted) retargets only primary, leaving wt-b untouched.
+    retargetOpenFilesUnderPath("p1", "r1", "src/app.ts", "src/renamed-primary.ts", "r1");
+    const afterPrimary = Object.values(projectFilesState("p1").byKey)
+      .map((b) => `${b.worktreeId ?? "primary"}:${b.path}`)
+      .sort();
+    expect(afterPrimary).toEqual(["primary:src/renamed-primary.ts", "wt-a:src/renamed-a.ts", "wt-b:src/app.ts"]);
   });
 
   it("drops late observeEditorDocument result when same key was closed and reopened", async () => {

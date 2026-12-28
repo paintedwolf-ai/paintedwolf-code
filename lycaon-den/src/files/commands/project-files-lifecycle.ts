@@ -8,7 +8,7 @@ import type { SourceChange } from "../../api/types.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";
 import { retargetOpenFilesUnderPath } from "./project-files-retarget.ts";
-import { activeProjectWorktreeIds } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
 
 export type LifecycleClient = Pick<
   LycaonClient,
@@ -58,22 +58,35 @@ export function nextDuplicatePath(
 export async function renameSourcePath(
   client: LifecycleClient,
   projectId: string,
-  args: { rootId: string; from: string; to: string; isDir: boolean; operationId?: string; retry?: boolean },
+  args: { rootId: string; from: string; to: string; isDir: boolean; operationId?: string; retry?: boolean; worktreeId?: string },
   hooks: LifecycleHooks,
   sessionId?: string,
 ): Promise<ProjectSourceLifecycleResponse> {
   const operationId = args.operationId ?? crypto.randomUUID();
   const req = { operation_id: operationId, root_id: args.rootId, from: args.from, to: args.to };
-  let resolvedWorktreeId: string | undefined;
+  const rootCheckout = workspaceRootCheckout(projectId, args.rootId);
+  let pickedWorktrees: readonly string[] | undefined;
   const res = args.retry
     ? await client.retrySourceOperation(projectId, operationId) as ProjectSourceLifecycleResponse
     : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) => {
-      resolvedWorktreeId = wt?.[0];
+      pickedWorktrees = wt;
       return wt
         ? client.renameProjectSource(projectId, req, sessionId, wt)
         : client.renameProjectSource(projectId, req, sessionId);
     });
-  retargetOpenFilesUnderPath(projectId, args.rootId, args.from, res.path, args.rootId, resolvedWorktreeId);
+  const explicitWorktree = args.worktreeId?.trim() || undefined;
+  const resolvedCheckout = explicitWorktree
+    ? { known: true, worktreeId: explicitWorktree }
+    : rootCheckout
+      ? { known: true, worktreeId: rootCheckout.branchId === "" ? undefined : rootCheckout.worktreeId?.trim() || undefined }
+      : pickedWorktrees && pickedWorktrees.length === 1
+        ? { known: true, worktreeId: pickedWorktrees[0]?.trim() || undefined }
+        : !args.retry && (!pickedWorktrees || pickedWorktrees.length === 0)
+          ? { known: true, worktreeId: undefined }
+          : { known: false, worktreeId: undefined };
+  if (resolvedCheckout.known) {
+    retargetOpenFilesUnderPath(projectId, args.rootId, args.from, res.path, args.rootId, resolvedCheckout.worktreeId);
+  }
   hooks.confirmChange({
     root_id: res.root_id,
     path: res.path,
