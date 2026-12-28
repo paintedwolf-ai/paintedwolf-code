@@ -290,6 +290,7 @@ func coverageOfScopedScans(records []*api.CodeScan, requiredRoots []scanbase.Req
 			continue
 		}
 		switch rec.CoverageStatus {
+		case api.ScanCoverageComplete:
 		case api.ScanCoverageUnavailable:
 			return api.ScanCoverageUnavailable
 		case api.ScanCoveragePartial, "":

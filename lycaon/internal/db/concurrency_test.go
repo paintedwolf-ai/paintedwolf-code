@@ -420,13 +420,16 @@ func TestReadScopeSingleReaderNeverReentersPool(t *testing.T) {
 		t.Fatalf("QueryRowContext saw %q, want pinned v1", viaRow)
 	}
 
-	rows, err := store.QueryContext(scopedCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`)
-	testutil.FailErr(t, "QueryContext under ReadScope", err)
 	var viaQuery string
-	if rows.Next() {
-		testutil.FailErr(t, "scan QueryContext", rows.Scan(&viaQuery))
-	}
-	_ = rows.Close()
+	func() {
+		rows, err := store.QueryContext(scopedCtx, `SELECT val FROM scope_probe WHERE id = 'k1'`)
+		testutil.FailErr(t, "QueryContext under ReadScope", err)
+		defer func() { _ = rows.Close() }()
+		if rows.Next() {
+			testutil.FailErr(t, "scan QueryContext", rows.Scan(&viaQuery))
+		}
+		testutil.FailErr(t, "rows err under ReadScope", rows.Err())
+	}()
 	if viaQuery != "v1" {
 		t.Fatalf("QueryContext saw %q, want pinned v1", viaQuery)
 	}
