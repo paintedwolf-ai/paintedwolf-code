@@ -420,6 +420,71 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
   });
 
+  it("defaults disabled plain Edit checkbox unchecked, omits state on ordinary save, and preserves deliberate opt-in across rerenders", async () => {
+    const existing = makeStandingWatch({
+      state: "disabled", revision: 7, name: "Nightly check", prompt: "Summarize failures",
+    });
+    const renamed = makeStandingWatch({
+      ...existing, revision: 8, name: "Nightly check renamed", state: "disabled",
+    });
+    const enabled = makeStandingWatch({
+      ...existing, revision: 9, name: "Nightly check enabled", state: "enabled",
+    });
+    const updateStandingWatch = vi.fn()
+      .mockResolvedValueOnce(renamed)
+      .mockResolvedValueOnce(enabled);
+    const client = stubClient({
+      updateStandingWatch,
+      listWorkflows: async () => ["default"],
+      getProject: async () => ({ id: PROJ_ID, roots: [{ id: "app", label: "App", path: "/app" }] }),
+    });
+    upsertStandingWatchInStore(existing);
+
+    // 1. Plain Edit starts unchecked; ordinary rename Save must NOT send state: "enabled".
+    const saved1 = vi.fn();
+    const seed1 = seedFromExistingStandingWatch(existing);
+    const first = render(() => (
+      <StandingWatchEditor projectId={PROJ_ID} seed={seed1} existingWatch={existing}
+        client={() => client} canSave onSaved={saved1} onCancel={vi.fn()} onDiscard={vi.fn()} onReload={vi.fn()} />
+    ));
+    const checkbox1 = screen.getByTestId("standing-watch-enable-takeover") as HTMLInputElement;
+    expect(checkbox1.checked).toBe(false);
+    fireEvent.input(screen.getByTestId("standing-watch-name-input"), { target: { value: "Nightly check renamed" } });
+    flush();
+    fireEvent.submit(screen.getByTestId("standing-watch-editor"));
+    await waitFor(() => expect(saved1).toHaveBeenCalledWith(renamed));
+    expect(updateStandingWatch).toHaveBeenNthCalledWith(1, PROJ_ID, existing.watch_id, {
+      revision: 7,
+      name: "Nightly check renamed",
+    });
+    first.unmount();
+
+    // 2. Deliberate opt-in persists through reactive store updates and field edits, sending state: "enabled".
+    upsertStandingWatchInStore(renamed);
+    const saved2 = vi.fn();
+    const seed2 = seedFromExistingStandingWatch(renamed);
+    render(() => (
+      <StandingWatchEditor projectId={PROJ_ID} seed={seed2} existingWatch={renamed}
+        client={() => client} canSave onSaved={saved2} onCancel={vi.fn()} onDiscard={vi.fn()} onReload={vi.fn()} />
+    ));
+    const checkbox2 = screen.getByTestId("standing-watch-enable-takeover") as HTMLInputElement;
+    expect(checkbox2.checked).toBe(false);
+    fireEvent.click(checkbox2);
+    expect(checkbox2.checked).toBe(true);
+    // Trigger store update and another input edit; explicit consent must stay checked.
+    upsertStandingWatchInStore({ ...renamed, name: "Nightly check renamed" });
+    fireEvent.input(screen.getByTestId("standing-watch-name-input"), { target: { value: "Nightly check enabled" } });
+    flush();
+    expect((screen.getByTestId("standing-watch-enable-takeover") as HTMLInputElement).checked).toBe(true);
+    fireEvent.submit(screen.getByTestId("standing-watch-editor"));
+    await waitFor(() => expect(saved2).toHaveBeenCalledWith(enabled));
+    expect(updateStandingWatch).toHaveBeenNthCalledWith(2, PROJ_ID, renamed.watch_id, {
+      revision: 8,
+      name: "Nightly check enabled",
+      state: "enabled",
+    });
+  });
+
   it("stacks 4 proposals (2 oldest + overflow card) alongside an active session slot, supports Hide watermark reset, conflict Review changes, Keep, Edit and keep, and Dismiss", async () => {
     const p1 = makeAgentWatch({
       watch_id: "00000000-0000-4000-8000-000000000101",
