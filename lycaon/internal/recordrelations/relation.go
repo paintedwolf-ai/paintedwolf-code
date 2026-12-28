@@ -58,11 +58,17 @@ func (s *StatementScope) Close() {
 
 // WithStatementScope attaches a fresh StatementScope to ctx for one statement.
 func WithStatementScope(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return context.WithValue(ctx, statementScopeKey{}, &StatementScope{})
 }
 
 // StatementScopeFrom returns the active StatementScope, or nil outside a statement.
 func StatementScopeFrom(ctx context.Context) *StatementScope {
+	if ctx == nil {
+		return nil
+	}
 	s, _ := ctx.Value(statementScopeKey{}).(*StatementScope)
 	return s
 }
