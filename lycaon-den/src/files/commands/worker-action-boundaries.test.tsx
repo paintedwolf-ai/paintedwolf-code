@@ -149,8 +149,6 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
       expect(makeProjectSourceEditable).not.toHaveBeenCalled();
 
       // Programmatic & keyboard command dispatch refuses registered mutations & worker attachments.
-      setActiveKey(projectKey);
-      flush();
       expect(invokeCommand("files.save")).toBe("ran");
       expect(invokeCommand("files.revertFileChanges")).toBe("ran");
       expect(invokeCommand("files.rejectHunk")).toBe("ran");
