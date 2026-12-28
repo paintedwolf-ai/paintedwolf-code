@@ -136,6 +136,9 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
         self._write_executable(
             self.root / "record.py",
             "#!/usr/bin/env python3\nimport fcntl, json, os, pathlib, sys\n"
+            "consumer_cwd = os.environ.get('FIXTURE_CONSUMER_CWD', '')\n"
+            "if consumer_cwd:\n"
+            "  os.chdir(consumer_cwd)\n"
             "lock_held = False\n"
             "lock_file = os.environ.get('FIXTURE_CHECK_LOCK', '')\n"
             "if lock_file:\n"
@@ -146,9 +149,13 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
             "    lock_held = True\n"
             "  finally:\n"
             "    os.close(fd)\n"
+            "manifest_env = os.environ.get('PW_PORTABLE_PYTHON_ENGINE_MANIFEST', '')\n"
+            "manifest_readable = bool(manifest_env and pathlib.Path(manifest_env).is_file())\n"
             f"pathlib.Path({str(self.result_file)!r}).write_text(json.dumps({{\n"
             "  'image': os.environ.get('PW_PORTABLE_PYTHON_IMAGE_DIR', ''),\n"
             "  'engine': os.environ.get('PW_PORTABLE_PYTHON_ENGINE_DIR', ''),\n"
+            "  'manifest': manifest_env,\n"
+            "  'manifest_readable': manifest_readable,\n"
             "  'lock_held': lock_held,\n"
             "  'args': sys.argv[1:],\n"
             "}))\n",
@@ -189,6 +196,7 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
         rec1 = json.loads(self.result_file.read_text())
         self.assertTrue(rec1["image"].endswith("/portable-python/image"))
         self.assertTrue(rec1["engine"].endswith("/portable-python/engine"))
+        self.assertEqual(rec1["manifest"], "")
         self.assertTrue(rec1["lock_held"], "shared kernel lock must be held while consumer runs")
         self.assertEqual(self.stage_count.read_text().splitlines(), ["1"])
 
@@ -253,19 +261,39 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
         rec = json.loads(self.result_file.read_text())
         self.assertEqual(rec["image"], str((supplied / "portable-python/image").resolve()))
         self.assertEqual(rec["engine"], str((supplied / "portable-python/engine").resolve()))
+        self.assertEqual(rec["manifest"], "")
 
-        # Relative caller-supplied paths and manifest resolve once to exact absolute paths.
+        # Relative caller-supplied paths and explicit relative manifest resolve once to
+        # exact absolute paths and remain readable when the consumer runs in another cwd.
+        other_cwd = self.root / "pkg-subdir"
+        other_cwd.mkdir()
+        want_manifest = str((self.root / "lycaon/config/runtime/portable-python/bundled-manifest.yaml").resolve())
         self.result_file.unlink()
         res_rel = self.run_wrapper({
             "PW_PORTABLE_PYTHON_IMAGE_DIR": "ci-staged/portable-python/image",
             "PW_PORTABLE_PYTHON_ENGINE_DIR": "ci-staged/portable-python/engine",
             "PW_PORTABLE_PYTHON_ENGINE_MANIFEST": "lycaon/config/runtime/portable-python/bundled-manifest.yaml",
+            "FIXTURE_CONSUMER_CWD": str(other_cwd),
         })
         self.assertEqual(res_rel.returncode, 0, res_rel.stdout + res_rel.stderr)
         self.assertFalse(self.stage_count.exists())
         rec_rel = json.loads(self.result_file.read_text())
         self.assertEqual(rec_rel["image"], str((supplied / "portable-python/image").resolve()))
         self.assertEqual(rec_rel["engine"], str((supplied / "portable-python/engine").resolve()))
+        self.assertEqual(rec_rel["manifest"], want_manifest)
+        self.assertTrue(rec_rel["manifest_readable"])
+
+        # Same explicit relative manifest override on the staged route exports the absolute path.
+        self.result_file.unlink()
+        res_staged = self.run_wrapper({
+            "PW_PORTABLE_PYTHON_STAGE_ROOT": "rel-stage",
+            "PW_PORTABLE_PYTHON_ENGINE_MANIFEST": "lycaon/config/runtime/portable-python/bundled-manifest.yaml",
+            "FIXTURE_CONSUMER_CWD": str(other_cwd),
+        })
+        self.assertEqual(res_staged.returncode, 0, res_staged.stdout + res_staged.stderr)
+        rec_staged = json.loads(self.result_file.read_text())
+        self.assertEqual(rec_staged["manifest"], want_manifest)
+        self.assertTrue(rec_staged["manifest_readable"])
 
 
 class WithPortablePythonInProcessTests(unittest.TestCase):

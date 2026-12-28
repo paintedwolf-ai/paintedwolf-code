@@ -39,6 +39,18 @@ def verify_pair(manifest: Path, image_dir: Path, engine_dir: Path, quiet: bool =
     return result.returncode == 0
 
 
+def consumer_env(image_dir: Path, engine_dir: Path, manifest: Path, explicit_manifest: bool) -> dict[str, str]:
+    """Build the consumer environment with verified absolute runtime paths."""
+    env = os.environ.copy()
+    env[IMAGE_ENV] = str(image_dir)
+    env[ENGINE_ENV] = str(engine_dir)
+    if explicit_manifest:
+        env[MANIFEST_ENV] = str(manifest)
+    else:
+        env.pop(MANIFEST_ENV, None)
+    return env
+
+
 def run_consumer(command: list[str], env: dict[str, str]) -> int:
     """Run the consumer command while preserving signals and exit status."""
     proc = subprocess.Popen(command, env=env)
@@ -64,8 +76,10 @@ def main(argv: list[str]) -> int:
         print("usage: with-portable-python.sh -- command [args...]", file=sys.stderr)
         return 2
 
+    raw_manifest = os.environ.get(MANIFEST_ENV, "").strip()
+    explicit_manifest = bool(raw_manifest)
     manifest = Path(
-        os.environ.get(MANIFEST_ENV)
+        raw_manifest
         or (ROOT / "lycaon" / "config" / "runtime" / "portable-python" / "bundled-manifest.yaml")
     ).resolve()
     if not manifest.is_file():
@@ -89,10 +103,7 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return 1
-        env = os.environ.copy()
-        env[IMAGE_ENV] = str(img_path)
-        env[ENGINE_ENV] = str(eng_path)
-        return run_consumer(argv, env)
+        return run_consumer(argv, consumer_env(img_path, eng_path, manifest, explicit_manifest))
 
     manifest_hash = hashlib.sha256(manifest.read_bytes()).hexdigest()[:16]
     stage_root = Path(
@@ -129,10 +140,7 @@ def main(argv: list[str]) -> int:
                     return 1
             fcntl.flock(fd, fcntl.LOCK_SH)
 
-        env = os.environ.copy()
-        env[IMAGE_ENV] = str(image_dir)
-        env[ENGINE_ENV] = str(engine_dir)
-        return run_consumer(argv, env)
+        return run_consumer(argv, consumer_env(image_dir, engine_dir, manifest, explicit_manifest))
     finally:
         os.close(fd)
 
