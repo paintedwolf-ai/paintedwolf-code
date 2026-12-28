@@ -17,7 +17,7 @@ func makeSyntheticLedgerEntries(start, count int) []api.FindingLedgerEntry {
 			Finding: api.SecurityFinding{
 				RuleID: fmt.Sprintf("rule-%05d", idx),
 				Level:  api.FindingLevelHigh,
-				Fingerprints: api.FindingFingerprints{
+				Fingerprints: api.SecurityFindingFingerprints{
 					Primary: fmt.Sprintf("fp-%05d", idx),
 				},
 			},

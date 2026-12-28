@@ -138,11 +138,17 @@ func extractOpenVEXVulnNames(t *testing.T, body []byte) []string {
 
 func makeAdvisoryFinding(ruleID, cveID string, line int) wire.SecurityFinding {
 	f := findingstest.Finding(ruleID, wire.FindingLevelHigh, "vulnerable dependency", "go.mod", line)
-	f.Category = wire.ScanCategorySCA
-	f.Advisory = &wire.FindingAdvisory{
-		ID:      cveID,
-		Package: "example.com/pkg",
-		Version: "1.0.0",
+	f.Properties = &wire.SecurityFindingProperties{
+		Lycaon: &wire.SecurityFindingLycaonProperties{
+			Advisory: &wire.AdvisoryRef{
+				CVEIDs: []string{cveID},
+				Package: &wire.AdvisoryPackageRef{
+					Name:      "example.com/pkg",
+					Ecosystem: "go",
+					Version:   "1.0.0",
+				},
+			},
+		},
 	}
 	return f
 }
