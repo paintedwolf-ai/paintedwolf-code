@@ -356,6 +356,7 @@ export async function refreshWalk(
   const swappedClient = Boolean(client && client !== clients.get(id));
   if (swappedClient && client) {
     claim(id);
+    selectionRequests.set(id, (selectionRequests.get(id) ?? 0) + 1);
     enteringEpochs.delete(id);
     refreshing.delete(id);
     pendingRefresh.delete(id);
@@ -392,8 +393,8 @@ export async function refreshWalk(
     }
     const step = walkStepAt(walk, at);
     if (step) arrivals.delete(step.key);
-    let comparison = current.comparison;
-    if (!key && step) {
+    let comparison = !step || step.kind !== "effect" ? null : current.comparison;
+    if (step && (!key || swappedClient)) {
       const selectionRequest = selectionRequests.get(id) ?? 0;
       comparison = await loadStepComparison(c, id, current.sessionId, step);
       if (epochs.get(id) !== epoch || selectionRequests.get(id) !== selectionRequest || !walkState(id).active) {
@@ -404,7 +405,7 @@ export async function refreshWalk(
       ...current,
       walk,
       at,
-      targetAt: target < 0 ? at : target,
+      targetAt: swappedClient || target < 0 ? at : target,
       comparison,
       status: "ready",
       unseenStepKeys: walk.steps.filter((row) => arrivals.has(row.key)).map((row) => row.key),
@@ -508,11 +509,12 @@ function selectWalkAt(
   }
   const client = clients.get(id);
   if (!client) return;
+  const requestEpoch = epochs.get(id) ?? 0;
   commit(id, { ...s, targetAt: next, status: "ready" });
   void loadStepComparison(client, id, s.sessionId, step).then(
     (comparison) => {
       const held = walkState(id);
-      if (selectionRequests.get(id) !== selectionRequest || !held.active) return;
+      if (epochs.get(id) !== requestEpoch || selectionRequests.get(id) !== selectionRequest || !held.active) return;
       // Re-resolve by step key or regrouped outside run after concurrent rail refreshes.
       const resolved = stepIndexAfterRefresh(held.walk, step);
       if (resolved < 0) {
@@ -533,7 +535,7 @@ function selectWalkAt(
     },
     (failure: unknown) => {
       const held = walkState(id);
-      if (selectionRequests.get(id) !== selectionRequest || !held.active) return;
+      if (epochs.get(id) !== requestEpoch || selectionRequests.get(id) !== selectionRequest || !held.active) return;
       reportSurfaceFailure(WALK_STEP_UNAVAILABLE, failure instanceof Error ? failure : "Could not load this walk step.", id);
       commit(id, {
         ...held,
