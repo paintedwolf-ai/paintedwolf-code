@@ -86,8 +86,18 @@ export function createHomeLaunchController(options: Options) {
       } catch (err: unknown) {
         refusalMessage = err instanceof Error ? err.message : "Could not stage follow-up in that chat.";
       }
-      // If the launch was already discarded/forgotten while staging was in flight, do not revive it.
-      if (!homeLaunches.record(launchId)) return applied;
+      // If the launch was discarded or its proposedText/destination changed while staging was in flight,
+      // never forget newer outbox content and never record a stale blocker on the replacement.
+      const latest = homeLaunches.record(launchId);
+      if (!latest) return applied;
+      const latestChat = boundChat(latest);
+      if (
+        latest.proposedText !== followUp ||
+        latestChat?.projectId !== chat.projectId ||
+        latestChat?.sessionId !== chat.sessionId
+      ) {
+        return false;
+      }
       if (applied) {
         clearLaunchBlocker(launchId);
         forgetLaunch(launchId);
@@ -260,9 +270,15 @@ export function createHomeLaunchController(options: Options) {
 
   /** Edits the unsent idea; after an uncertain send the host fences the old one first. */
   const edit = (launchId: string, text: string) => {
+    const existing = homeLaunches.record(launchId);
+    const admitted = Boolean(existing && firstPromptAdmitted(existing));
     updateLaunch(launchId, (record) => record.sendAttempted || firstPromptAdmitted(record)
       ? { ...record, proposedText: text }
       : { ...record, text, firstPrompt: undefined });
+    if (admitted) {
+      clearLaunchBlocker(launchId);
+      return;
+    }
     wakeLaunch(launchId);
   };
 

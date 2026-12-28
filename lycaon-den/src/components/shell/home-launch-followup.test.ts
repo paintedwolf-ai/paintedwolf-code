@@ -18,7 +18,7 @@ import {
   updateComposerDocumentDraft,
 } from "../../chat/composer/composer-document-store.ts";
 import { sharedComposerDocument } from "../../chat/composer/shared-composer-document.ts";
-import { configureLaunchDriver, driveLaunch } from "../../home/launch/home-launch-driver.ts";
+import { configureLaunchDriver, driveLaunch, wakeLaunch } from "../../home/launch/home-launch-driver.ts";
 import {
   applyHostState,
   homeLaunches,
@@ -255,5 +255,66 @@ describe("home launch durable follow-up handoff", () => {
     // Newer input is preserved and follow-up remains durable rather than silently dropped.
     expect(composerDraftForSession(chat.sessionId)).toBe("Newer user input");
     expect(homeLaunches.record(id)?.proposedText).toBe("Late follow-up");
+  });
+
+  it("never forgets newer edited follow-up on older late success, never blocks replacement on stale rejection, and recovers across reload", async () => {
+    const outbox = memoryHomeOutbox();
+    resetHomeLaunchesForTest(outbox);
+    const first = createControllerFixture();
+    const chat = { projectId: "proj-1", sessionId: "sess-edit-race" };
+
+    const id = first.controller.submit(baseDraft);
+    await waitForHomeSubmission(id);
+    applyHostState(id, admittedHostState(id, chat.projectId, chat.sessionId));
+    updateLaunch(id, (r) => ({ ...r, sendAttempted: true, proposedText: "Older follow-up" }));
+
+    // Subcase A: older stage succeeds late after edit() changed proposedText under the same launchId.
+    let releaseOlderSuccess!: () => void;
+    sharedBehavior.mutationGate = new Promise<void>((resolve) => { releaseOlderSuccess = resolve; });
+    first.handoff(id, chat, "Older follow-up");
+    await Promise.resolve();
+
+    vi.mocked(wakeLaunch).mockClear();
+    vi.mocked(driveLaunch).mockClear();
+    first.controller.edit(id, "Edited replacement");
+    expect(wakeLaunch).not.toHaveBeenCalled();
+    expect(driveLaunch).not.toHaveBeenCalled();
+
+    releaseOlderSuccess();
+    await vi.waitFor(() => expect(composerDraftForSession(chat.sessionId)).toBe("Older follow-up"));
+    // Newer outbox content must NOT be forgotten by the older late success!
+    expect(homeLaunches.record(id)?.proposedText).toBe("Edited replacement");
+
+    // Subcase B: older stage rejects late after edit() replaced proposedText again.
+    updateComposerDocumentDraft(chat, "");
+    let releaseOlderFailure!: () => void;
+    sharedBehavior.mutationGate = new Promise<void>((resolve) => { releaseOlderFailure = resolve; });
+    sharedBehavior.failNextMutation = true;
+    first.controller.retry(id);
+    await Promise.resolve();
+
+    first.controller.edit(id, "Surviving replacement");
+    releaseOlderFailure();
+    // Wait for outbox manifest write of "Surviving replacement" and settlement of the failed stage.
+    await vi.waitFor(async () => {
+      const manifest = await outbox.read();
+      expect(manifest.launches.find((l) => l.launchId === id)?.proposedText).toBe("Surviving replacement");
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Stale rejection must NOT block the replacement.
+    expect(homeLaunches.runtime(id)?.blocker).toBeUndefined();
+    expect(homeLaunches.record(id)?.proposedText).toBe("Surviving replacement");
+
+    // Subcase C: reload recovers "Surviving replacement" without reissuing the admitted initial prompt.
+    vi.mocked(driveLaunch).mockClear();
+    resetHomeLaunchesForTest(outbox);
+    const reloaded = createControllerFixture();
+    await reloaded.controller.load();
+
+    await vi.waitFor(() => expect(composerDraftForSession(chat.sessionId)).toBe("Surviving replacement"));
+    await vi.waitFor(() => expect(homeLaunches.record(id)).toBeUndefined());
+    expect(driveLaunch).not.toHaveBeenCalledWith(id);
   });
 });
