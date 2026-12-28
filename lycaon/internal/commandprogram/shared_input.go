@@ -240,6 +240,34 @@ func (a activitySharedInput) MaterializeOSFile() (*os.File, error) {
 	return a.shared.MaterializeOSFile()
 }
 
+func (a activitySharedInput) sourceErr() error { return a.shared.sourceErr() }
+
+type inputSourceError interface {
+	sourceErr() error
+}
+
+// applyEffectiveInputError checks whether the effective input stream observed a
+// non-EOF copier read failure and, if so, marks the call outcome as failed
+// before settlement and publication.
+func applyEffectiveInputError(input io.Reader, call *CallOutcome) error {
+	src, ok := input.(inputSourceError)
+	if !ok {
+		return nil
+	}
+	inputErr := src.sourceErr()
+	if inputErr == nil {
+		return nil
+	}
+	if call.Producer.Status == 0 {
+		call.Producer = toolcontract.ProducerResult{
+			Status:          1,
+			Terminal:        toolcontract.ProducerFailed,
+			EffectCertainty: toolcontract.EffectNone,
+		}
+	}
+	return inputErr
+}
+
 func writeAll(w io.Writer, data []byte) (int, error) {
 	total := 0
 	for total < len(data) {

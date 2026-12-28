@@ -388,7 +388,8 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 		return f.expansionRefusal(ctx, s.SyntaxLocation, err)
 	}
 	defer releaseEnvironment()
-	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.streamsFor(s),
+	streams := f.streamsFor(s)
+	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: streams,
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}}
 	var call CallOutcome
 	if !launches && gap == nil {
@@ -404,6 +405,9 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 		}
 		call, err = f.state.dispatch.Launch(ctx, request, f.io.streams)
 		f.e.release("concurrent_processes", 1)
+	}
+	if inputErr := applyEffectiveInputError(streams.effectiveInput(), &call); inputErr != nil {
+		return errors.Join(f.settle(ctx, child, call, errors.Join(err, inputErr)), inputErr)
 	}
 	return f.settle(ctx, child, call, err)
 }
