@@ -62,7 +62,7 @@ func TestParseConfidenceFloorAccuracyAt160And200Lines(t *testing.T) {
 		name         string
 		totalLines   int
 		brokenCount  int
-		wantTier     Tier
+		wantTier     int
 		wantLanguage string
 	}{
 		{"clean-short", 60, 0, TierParseConfidence, "go"},
