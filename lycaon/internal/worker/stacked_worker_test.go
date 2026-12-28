@@ -849,3 +849,139 @@ func TestStackedLandingRollbackAndExplicitParentOverride(t *testing.T) {
 		assertFileHolds(t, filepath.Join(f.source, "c2.txt"), "child2\n")
 	})
 }
+
+func TestStackedWholeChainCancellationDoesNotResurrectDeletedOrRestoredPaths(t *testing.T) {
+	t.Run("create_then_delete_with_and_without_undo", func(t *testing.T) {
+		source := t.TempDir()
+		testutil.FailErr(t, "write seed", os.WriteFile(filepath.Join(source, "seed.txt"), []byte("seed\n"), 0o644))
+		f := layeredWorkerAt(t, nil, source, workspace.Filesystem{})
+		t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(f.branches))
+
+		grand := f.claim(t)
+		grand = f.completeWithChange(t, grand, func() {
+			testutil.FailErr(t, "G creates x.txt", os.WriteFile(filepath.Join(grand.WorkspaceRoot, "x.txt"), []byte("from g\n"), 0o644))
+		})
+		parent := f.claimChild(t, grand.ID)
+		parent = f.completeWithChange(t, parent, func() {
+			testutil.FailErr(t, "P deletes x.txt", os.Remove(filepath.Join(parent.WorkspaceRoot, "x.txt")))
+			testutil.FailErr(t, "P adds y.txt", os.WriteFile(filepath.Join(parent.WorkspaceRoot, "y.txt"), []byte("from p\n"), 0o644))
+		})
+		child := claimStackedChildWrite(t, f, parent.ID, "c.txt", "from c\n")
+
+		svc := newMergeServiceForFixture(t, f)
+		_, err := svc.PromoteOverlay(t.Context(), "", grand.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "land G", err)
+		_, err = svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "land P", err)
+		if _, statErr := os.Stat(filepath.Join(f.source, "x.txt")); !os.IsNotExist(statErr) {
+			t.Fatalf("expected x.txt absent after P landed, stat err = %v", statErr)
+		}
+
+		// Without undoing y.txt: x.txt must not reappear in child preview.
+		reloadedNoUndo := newMergeServiceForFixture(t, f)
+		prevNoUndo, err := reloadedNoUndo.PreviewForSession(t.Context(), "", child.ID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview child without undo", err)
+		if slices.Contains(prevNoUndo.Paths, "x.txt") || slices.Contains(prevNoUndo.ChangedPaths, "x.txt") {
+			t.Fatalf("cancelled x.txt reappeared without undo: paths=%v changed=%v", prevNoUndo.Paths, prevNoUndo.ChangedPaths)
+		}
+
+		// Undo y.txt on disk, reload from disk, preview and apply child: y.txt and c.txt land, x.txt stays absent.
+		testutil.FailErr(t, "undo y.txt", os.Remove(filepath.Join(f.source, "y.txt")))
+		reloaded := newMergeServiceForFixture(t, f)
+		prev, err := reloaded.PreviewForSession(t.Context(), "", child.ID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview child after undo", err)
+		if slices.Contains(prev.Paths, "x.txt") || slices.Contains(prev.ChangedPaths, "x.txt") {
+			t.Fatalf("cancelled x.txt reappeared after y undo: paths=%v changed=%v", prev.Paths, prev.ChangedPaths)
+		}
+		if !slices.Contains(prev.Paths, "y.txt") || !slices.Contains(prev.Paths, "c.txt") {
+			t.Fatalf("expected y.txt and c.txt in preview, got %v", prev.Paths)
+		}
+		out, err := reloaded.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "promote child", err)
+		if out.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("child status = %q, want merged", out.Status)
+		}
+		if _, statErr := os.Stat(filepath.Join(f.source, "x.txt")); !os.IsNotExist(statErr) {
+			t.Fatalf("child resurrected deleted x.txt, stat err = %v", statErr)
+		}
+		assertFileHolds(t, filepath.Join(f.source, "y.txt"), "from p\n")
+		assertFileHolds(t, filepath.Join(f.source, "c.txt"), "from c\n")
+	})
+
+	t.Run("modify_then_restore_original_bytes", func(t *testing.T) {
+		source := t.TempDir()
+		testutil.FailErr(t, "write x.txt", os.WriteFile(filepath.Join(source, "x.txt"), []byte("orig\n"), 0o644))
+		f := layeredWorkerAt(t, nil, source, workspace.Filesystem{})
+		t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(f.branches))
+
+		grand := f.claim(t)
+		grand = f.completeWithChange(t, grand, func() {
+			testutil.FailErr(t, "G edits x.txt", os.WriteFile(filepath.Join(grand.WorkspaceRoot, "x.txt"), []byte("from g\n"), 0o644))
+		})
+		parent := f.claimChild(t, grand.ID)
+		parent = f.completeWithChange(t, parent, func() {
+			testutil.FailErr(t, "P restores x.txt", os.WriteFile(filepath.Join(parent.WorkspaceRoot, "x.txt"), []byte("orig\n"), 0o644))
+			testutil.FailErr(t, "P adds y.txt", os.WriteFile(filepath.Join(parent.WorkspaceRoot, "y.txt"), []byte("from p\n"), 0o644))
+		})
+		child := claimStackedChildWrite(t, f, parent.ID, "c.txt", "from c\n")
+
+		svc := newMergeServiceForFixture(t, f)
+		_, err := svc.PromoteOverlay(t.Context(), "", grand.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "land G", err)
+		_, err = svc.PromoteOverlay(t.Context(), "", parent.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "land P", err)
+		testutil.FailErr(t, "undo y.txt", os.Remove(filepath.Join(f.source, "y.txt")))
+
+		reloaded := newMergeServiceForFixture(t, f)
+		prev, err := reloaded.PreviewForSession(t.Context(), "", child.ID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview child", err)
+		if slices.Contains(prev.Paths, "x.txt") || slices.Contains(prev.ChangedPaths, "x.txt") {
+			t.Fatalf("restored x.txt reappeared in preview: paths=%v changed=%v", prev.Paths, prev.ChangedPaths)
+		}
+		out, err := reloaded.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "promote child", err)
+		if out.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("child status = %q, want merged", out.Status)
+		}
+		assertFileHolds(t, filepath.Join(f.source, "x.txt"), "orig\n")
+		assertFileHolds(t, filepath.Join(f.source, "y.txt"), "from p\n")
+		assertFileHolds(t, filepath.Join(f.source, "c.txt"), "from c\n")
+	})
+}
+
+func TestStackedOrderAdviceExcludesIncludedAncestorsButKeepsRealSiblings(t *testing.T) {
+	source := t.TempDir()
+	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(source, "a.txt"), []byte("base a\n"), 0o644))
+	testutil.FailErr(t, "write s.txt", os.WriteFile(filepath.Join(source, "s.txt"), []byte("base s\n"), 0o644))
+	f := layeredWorkerAt(t, nil, source, workspace.Filesystem{})
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(f.branches))
+
+	parent := f.claim(t)
+	parent = f.completeWithChange(t, parent, func() {
+		testutil.FailErr(t, "parent a.txt", os.WriteFile(filepath.Join(parent.WorkspaceRoot, "a.txt"), []byte("parent a\n"), 0o644))
+		testutil.FailErr(t, "parent s.txt", os.WriteFile(filepath.Join(parent.WorkspaceRoot, "s.txt"), []byte("parent s\n"), 0o644))
+	})
+	child := claimStackedChildWrite(t, f, parent.ID, "c.txt", "child c\n")
+
+	sibling := f.claim(t)
+	sibling = f.completeWithChange(t, sibling, func() {
+		testutil.FailErr(t, "sibling s.txt", os.WriteFile(filepath.Join(sibling.WorkspaceRoot, "s.txt"), []byte("sibling s\n"), 0o644))
+	})
+
+	svc := newMergeServiceForFixture(t, f)
+	svc.Sessions = overlayPendingSessionLister{queue: f.queue, ids: []string{parent.ID, child.ID, sibling.ID}}
+	prev, err := svc.PreviewForSession(t.Context(), "", child.ID, PromoteDetailFull, nil)
+	testutil.FailErr(t, "preview child with sessions", err)
+
+	if slices.Contains(prev.OverlapJobIDs, parent.ID) {
+		t.Fatalf("included pending ancestor %s reported as competing sibling: %v", parent.ID, prev.OverlapJobIDs)
+	}
+	if !slices.Contains(prev.OverlapJobIDs, sibling.ID) {
+		t.Fatalf("real competing sibling %s missing from OverlapJobIDs: %v", sibling.ID, prev.OverlapJobIDs)
+	}
+	for _, row := range prev.PathStatus {
+		if row.Path == "a.txt" && row.PromoteOrder != "" && row.PromoteOrder != api.WorkerPromoteOrderIndependent {
+			t.Fatalf("ancestor-only path a.txt flagged with competing order: %+v", row)
+		}
+	}
+}

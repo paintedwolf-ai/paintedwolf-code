@@ -332,6 +332,17 @@ func (b *boundCheckpointPlan) effectiveManifest() checkpoint.Manifest {
 	return b.manifest
 }
 
+func (b *boundCheckpointPlan) includedAncestorJobIDs() map[string]bool {
+	if b == nil || b.stacked == nil || len(b.stacked.IncludedAncestorIDs) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(b.stacked.IncludedAncestorIDs))
+	for _, id := range b.stacked.IncludedAncestorIDs {
+		out[id] = true
+	}
+	return out
+}
+
 func (s *MergeService) inspectPromotePlan(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]workercompletion.ChangedEntry, *boundCheckpointPlan, error) {
 	if checkpointID != "" {
 		bound, ok, err := s.buildBoundCheckpointPlan(ctx, task, roots, checkpointID, nil)
@@ -474,7 +485,7 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 		}
 	}
 	result := &PromoteResult{PromoteRoots: promote, WorkerResult: session.CheckpointResult(task, roots, store, manifest), task: task}
-	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, result, &out); err != nil {
+	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, result, &out, bound.includedAncestorJobIDs()); err != nil {
 		return PromoteAssessment{}, err
 	}
 	return out, nil

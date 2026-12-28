@@ -112,6 +112,11 @@ func (txn *Transaction) validateJournal(tx transactionJournal) error {
 			return ErrInvalidManifest
 		}
 	}
+	for record, slot := range tx.PriorRecords {
+		if !slices.Contains(tx.Records, record) || !safeComponent(slot) {
+			return ErrInvalidManifest
+		}
+	}
 	seen := map[layeredfs.QualifiedPath]bool{}
 	byPath := make(map[layeredfs.QualifiedPath]targetUndo, len(tx.Targets))
 	for _, target := range tx.Targets {

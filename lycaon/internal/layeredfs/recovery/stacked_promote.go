@@ -36,6 +36,7 @@ type StackedPromotionPlan struct {
 	ResolvedChain         []string
 	LandedAncestors       []string
 	UnlandedAncestors     []string
+	IncludedAncestorIDs   []string
 	EffectiveManifest     checkpoint.Manifest
 	Preview               *checkpoint.PromotionPreview
 	chainManifests        map[string]checkpoint.Manifest
@@ -62,8 +63,7 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 
 	chainManifests := make(map[string]checkpoint.Manifest, len(chain))
 	ancestorStates := make(map[string]ancestorLandingState)
-	ancestorObservations := make(map[string]checkpoint.TargetObservation)
-	var resolvedIDs, landedIDs, unlandedIDs []string
+	var resolvedIDs []string
 	for i, m := range chain {
 		chainManifests[m.CheckpointID] = m
 		resolvedIDs = append(resolvedIDs, m.CheckpointID)
@@ -74,30 +74,87 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 		if err != nil {
 			return nil, err
 		}
-		if !hasFact {
-			unlandedIDs = append(unlandedIDs, m.CheckpointID)
-			continue
-		}
-		stillLanded, undone, obs, err := req.Promoter.AncestorLandingState(m, dropped)
-		if err != nil {
-			return nil, err
-		}
-		maps.Copy(ancestorObservations, obs)
-		ancestorStates[m.CheckpointID] = ancestorLandingState{
-			landed:    true,
-			hadDirect: hadDirect,
-			dropped:   dropped,
-			undone:    undone,
-		}
-		if stillLanded {
-			landedIDs = append(landedIDs, m.CheckpointID)
-		} else {
-			unlandedIDs = append(unlandedIDs, m.CheckpointID)
+		if hasFact {
+			ancestorStates[m.CheckpointID] = ancestorLandingState{
+				landed:    true,
+				hadDirect: hadDirect,
+				dropped:   dropped,
+			}
 		}
 	}
 
+	type landedPathSummary struct {
+		entry         checkpoint.ManifestEntry
+		contributorID string
+	}
+	netLanded := make(map[layeredfs.QualifiedPath]landedPathSummary)
+	for _, m := range chain[:len(chain)-1] {
+		st := ancestorStates[m.CheckpointID]
+		if !st.landed {
+			continue
+		}
+		for _, e := range m.Entries {
+			if st.dropped[e.Path] {
+				continue
+			}
+			if prev, exists := netLanded[e.Path]; exists {
+				merged := e
+				merged.Base = prev.entry.Base
+				merged.DirectoryReplaced = prev.entry.DirectoryReplaced || e.DirectoryReplaced ||
+					(!e.Deleted && layeredfs.ReplacesDirectory(prev.entry.Base.Kind, e.Kind))
+				merged.CandidateBases = append(append([]layeredfs.BaseCapture(nil), prev.entry.CandidateBases...), e.CandidateBases...)
+				netLanded[e.Path] = landedPathSummary{entry: merged, contributorID: m.CheckpointID}
+			} else {
+				netLanded[e.Path] = landedPathSummary{entry: e, contributorID: m.CheckpointID}
+			}
+		}
+	}
+	netEntries := make([]checkpoint.ManifestEntry, 0, len(netLanded))
+	for _, summary := range netLanded {
+		netEntries = append(netEntries, summary.entry)
+	}
+	slices.SortFunc(netEntries, func(a, b checkpoint.ManifestEntry) int {
+		return strings.Compare(a.Path.RootID+":"+a.Path.Rel, b.Path.RootID+":"+b.Path.Rel)
+	})
+	undonePaths, ancestorObservations, err := req.Promoter.ObserveUndoneEntries(netEntries)
+	if err != nil {
+		return nil, err
+	}
+	undoneEntries := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry, len(undonePaths))
+	for p := range undonePaths {
+		summary := netLanded[p]
+		undoneEntries[p] = summary.entry
+		st := ancestorStates[summary.contributorID]
+		if st.undone == nil {
+			st.undone = make(map[layeredfs.QualifiedPath]bool)
+		}
+		st.undone[p] = true
+		ancestorStates[summary.contributorID] = st
+	}
+
+	var landedIDs, unlandedIDs, includedAncestorIDs []string
+	seenIncluded := make(map[string]bool)
+	addIncluded := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seenIncluded[id] {
+			return
+		}
+		seenIncluded[id] = true
+		includedAncestorIDs = append(includedAncestorIDs, id)
+	}
+	for _, m := range chain[:len(chain)-1] {
+		st := ancestorStates[m.CheckpointID]
+		if st.landed && len(st.undone) == 0 {
+			landedIDs = append(landedIDs, m.CheckpointID)
+			continue
+		}
+		unlandedIDs = append(unlandedIDs, m.CheckpointID)
+		addIncluded(m.WorkerID)
+		addIncluded(m.TaskID)
+	}
+
 	childManifest := chain[len(chain)-1]
-	effective := composeEffectiveStackedManifest(childManifest, chain, ancestorStates)
+	effective := composeEffectiveStackedManifest(childManifest, chain, ancestorStates, undoneEntries)
 	if err := saveManifestToCheckpointStore(c, effective); err != nil {
 		return nil, err
 	}
@@ -123,6 +180,7 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 		ResolvedChain:         resolvedIDs,
 		LandedAncestors:       landedIDs,
 		UnlandedAncestors:     unlandedIDs,
+		IncludedAncestorIDs:   includedAncestorIDs,
 		EffectiveManifest:     effective,
 		Preview:               preview,
 		chainManifests:        chainManifests,

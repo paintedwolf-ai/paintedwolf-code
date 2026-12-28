@@ -514,3 +514,36 @@ func TestTransactionRejectsConcurrentMutationAfterCaptureOnProductionPath(t *tes
 		t.Fatalf("expected external write on b.txt to be preserved, got %q", gotB)
 	}
 }
+
+func TestRecoverTransactionRejectsInvalidPriorRecords(t *testing.T) {
+	primary := t.TempDir()
+	recPath := filepath.Join(t.TempDir(), "landing.json")
+	testutil.FailErr(t, "seed record", os.WriteFile(recPath, []byte(`{"ok":true}`), 0o600))
+
+	for _, tc := range []struct {
+		name         string
+		priorRecords map[string]string
+	}{
+		{name: "unlisted_record", priorRecords: map[string]string{filepath.Join(t.TempDir(), "other.json"): "record-backup-000000"}},
+		{name: "traversal_slot", priorRecords: map[string]string{recPath: "../escape"}},
+		{name: "empty_slot", priorRecords: map[string]string{recPath: ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			txDir := filepath.Join(t.TempDir(), "tx-"+tc.name)
+			txn, err := BeginTransaction(TransactionConfig{Dir: txDir, ID: "tx-" + tc.name})
+			testutil.FailErr(t, "begin", err)
+			testutil.FailErr(t, "join record", txn.JoinRecords(recPath))
+			journal := txn.journal
+			journal.Phase = transactionPhaseApplying
+			journal.Roots, err = identifyRoots(&promotionTargets{roots: map[string]string{"primary": primary}})
+			testutil.FailErr(t, "identify roots", err)
+			journal.PriorRecords = tc.priorRecords
+			testutil.FailErr(t, "save invalid journal", txn.saveJournal(journal))
+
+			_, err = RecoverTransaction(t.Context(), TransactionConfig{Dir: txDir, ID: "tx-" + tc.name})
+			if !errors.Is(err, ErrInvalidManifest) {
+				t.Fatalf("RecoverTransaction err = %v, want ErrInvalidManifest", err)
+			}
+		})
+	}
+}

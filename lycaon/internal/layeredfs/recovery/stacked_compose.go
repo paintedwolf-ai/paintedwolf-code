@@ -23,6 +23,7 @@ func composeEffectiveStackedManifest(
 	child checkpoint.Manifest,
 	oldestToNewest []checkpoint.Manifest,
 	ancestorStates map[string]ancestorLandingState,
+	undoneEntries map[layeredfs.QualifiedPath]checkpoint.ManifestEntry,
 ) checkpoint.Manifest {
 	if len(oldestToNewest) <= 1 {
 		return child
@@ -61,8 +62,10 @@ func composeEffectiveStackedManifest(
 				includeGit(m)
 			}
 			for _, e := range m.Entries {
-				if !st.dropped[e.Path] && st.undone[e.Path] {
-					mergeEntryIntoStackedMap(e, landedFinalByPath, effectiveByPath)
+				if st.undone[e.Path] {
+					if undoneEntry, ok := undoneEntries[e.Path]; ok {
+						mergeEntryIntoStackedMap(undoneEntry, nil, effectiveByPath)
+					}
 				}
 				landedFinalByPath[e.Path] = e
 			}
