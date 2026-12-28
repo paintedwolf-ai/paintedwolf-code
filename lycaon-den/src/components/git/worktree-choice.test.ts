@@ -440,6 +440,23 @@ describe("worktree choice per chat", () => {
                   worker_ids: [],
                   status_cached: false,
                 },
+                {
+                  worktree_id: "wt-newer",
+                  kind: "linked",
+                  path: "/repos/newer",
+                  branch: "feat/newer",
+                  detached: false,
+                  locked: false,
+                  prunable: false,
+                  available: true,
+                  managed: false,
+                  is_project_checkout: false,
+                  bound_to_session: false,
+                  created_by_chat: false,
+                  used_by_chat: false,
+                  worker_ids: [],
+                  status_cached: false,
+                },
               ],
             });
           notifyListStarted();
