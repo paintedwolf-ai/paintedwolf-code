@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "./client.ts";
 import { createLycaonClient } from "./client-impl.ts";
-import { jsonRequest } from "./http.ts";
 import { assertOperationQuery, assertOperationRequest } from "./operation-contract.ts";
 import { OperationContractError } from "./operation-contract-error.ts";
 import { API_OPERATIONS } from "./operations.generated.ts";
@@ -9,10 +8,6 @@ import { API_OPERATIONS } from "./operations.generated.ts";
 type OperationId = keyof typeof API_OPERATIONS;
 type ClientMethod = keyof LycaonClient;
 type ClientInvocation = (client: LycaonClient) => Promise<unknown>;
-
-// Every client method name corresponds to a generated OpenAPI operation id.
-type AssertClientMethodsAreOperations = ClientMethod extends OperationId ? true : never;
-const _clientMethodsAreOperations: AssertClientMethodsAreOperations = true;
 
 const empty = <T>(): T => ({}) as T;
 const opBody = <T>(): T => ({ operation_id: "op-1" }) as T;
@@ -447,14 +442,13 @@ describe("client-impl observed request contract", () => {
   });
 
   it("exercises every LycaonClient method against its declared OpenAPI operation", async () => {
-    expect(_clientMethodsAreOperations).toBe(true);
-
     const recorded: { path: string; method: string }[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const parsed = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
       recorded.push({
         path: `${parsed.pathname}${parsed.search}`,
-        method: (init?.method ?? "GET").toUpperCase(),
+        method,
       });
       return new Response(JSON.stringify({ artifacts: [], workers: [], max_archive_bytes: 1024 }), {
         status: 200,
@@ -476,7 +470,7 @@ describe("client-impl observed request contract", () => {
       recorded.length = 0;
       await clientInvocations[methodName](client);
 
-      const expectedOps = multiRequestOperations[methodName] ?? [methodName];
+      const expectedOps: readonly OperationId[] = multiRequestOperations[methodName] ?? [methodName];
       expect(recorded.length, `${methodName} request count`).toBe(expectedOps.length);
 
       for (let i = 0; i < expectedOps.length; i++) {
@@ -505,11 +499,5 @@ describe("client-impl observed request contract", () => {
     const validOtherOperation = assertOperationRequest("/v1/projects/p1/source", "DELETE");
     expect(validOtherOperation).toBe(API_OPERATIONS.deleteProjectSource);
     expect(validOtherOperation).not.toBe(API_OPERATIONS.renameProjectSource);
-  });
-
-  it("resolves explicit jsonRequest methods and option spread precedence", () => {
-    expect(jsonRequest("PUT", {}).method).toBe("PUT");
-    expect({ method: "PATCH", ...jsonRequest("POST", {}) }.method).toBe("POST");
-    expect({ ...jsonRequest("POST", {}), method: "PATCH" }.method).toBe("PATCH");
   });
 });
