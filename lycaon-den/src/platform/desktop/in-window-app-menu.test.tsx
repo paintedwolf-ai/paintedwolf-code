@@ -236,8 +236,8 @@ describe("AppMenuButton", () => {
 
   it("runs in-window Edit Undo and keeps Cut/Copy disabled on a focused number input without throwing", () => {
     const execCommand = vi.fn(() => true);
-    const prevExecCommand = document.execCommand;
-    document.execCommand = execCommand;
+    const prevDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+    Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
     const num = document.createElement("input");
     num.type = "number";
     num.value = "42";
@@ -261,7 +261,11 @@ describe("AppMenuButton", () => {
       expect(document.activeElement).toBe(num);
       expect(execCommand).toHaveBeenCalledWith("undo");
     } finally {
-      document.execCommand = prevExecCommand;
+      if (prevDescriptor) {
+        Object.defineProperty(document, "execCommand", prevDescriptor);
+      } else {
+        Reflect.deleteProperty(document, "execCommand");
+      }
       num.remove();
     }
   });
