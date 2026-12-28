@@ -111,7 +111,7 @@ func TestWorkflowStartWakeCountsHumanVsCoordinator(t *testing.T) {
 		testutil.FailErr(t, "Start without wake", err)
 		manifest, err := h.Workflows.Manager.Resolver.ForRun(ctx, run)
 		testutil.FailErr(t, "resolve manifest", err)
-		_, err = h.Workflows.Manager.Phases.ActivateInitial(ctx, run, workflowdef.Manifest(manifest), dir, false)
+		_, err = h.Workflows.Manager.Phases.ActivateInitial(ctx, run, workflowdef.Manifest(manifest), dir, false, nil)
 		testutil.FailErr(t, "ActivateInitial wake=false", err)
 		h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
