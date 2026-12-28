@@ -91,7 +91,7 @@ export function DiffsPage(props: Props) {
   const copy = createMemo(() => diffsPageCopy(props.address, lens()));
   const turnQuery = createSurfaceQuery({
     name: "turn-diffs",
-    revalidateOnActivation: false,
+    revalidateOnActivation: true,
     source: () => {
       const client = props.client;
       const projectId = props.projectId.trim();
@@ -240,12 +240,14 @@ export function DiffsPage(props: Props) {
         return next;
       });
     },
+    onLoaded: () => setError(undefined),
     onError: (cause) => setError(cause instanceof Error ? cause.message : String(cause)),
     pageHeading: () => (
       <DiffsPageHeading
         title={copy().title}
         note={copy().note}
         reading={loading()}
+        unavailable={unread()}
         fileCount={files().length}
         total={total()}
         writes={props.address.kind === "git" ? null : writeCount(files().reduce((sum, row) => sum + diffsFileWriteCount(row), 0))}
@@ -317,6 +319,7 @@ export function DiffsPage(props: Props) {
   });
   createEffect(comparisonIdentity, () => {
     untrack(() => {
+      setError(undefined);
       setRevisions(new Map());
       setReloading(new Set<string>());
       foldEvery(true);

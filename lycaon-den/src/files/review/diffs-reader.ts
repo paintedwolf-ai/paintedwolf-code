@@ -60,6 +60,8 @@ export type DiffsReaderArgs = {
   revision: (key: string) => number | null;
   /** Notifies when a section begins or finishes a stable reload. */
   onReloading?: (key: string, reloading: boolean) => void;
+  /** Notifies when a section commits a loaded window. */
+  onLoaded?: (key: string) => void;
   pageHeading: () => JSX.Element;
   sectionHeading: (key: string) => JSX.Element;
   onError: (cause: unknown) => void;
@@ -70,6 +72,9 @@ type SectionRuntime = {
   digest?: SourceComparisonDigest;
   revision?: number | null;
   access?: SourceReaderAccess;
+  /** Access and generation bound to the currently painted window. */
+  paintedAccess?: SourceReaderAccess;
+  paintedGeneration?: number;
   session?: SourceComparisonSession;
   detach?: () => void;
   frames: readonly SourceComparisonFrame[];
@@ -157,6 +162,8 @@ export function createDiffsReader(args: DiffsReaderArgs) {
     held.generation += 1;
     held.frames = [];
     held.window = [];
+    held.paintedAccess = undefined;
+    held.paintedGeneration = undefined;
     endReload(key, held);
     loaded.delete(key);
     await closeSession(held);
@@ -329,7 +336,10 @@ export function createDiffsReader(args: DiffsReaderArgs) {
       held.touched = ++clock;
       endReload(key, held);
       held.window = sectionWindow(key, frames, session);
+      held.paintedAccess = access;
+      held.paintedGeneration = token;
       loaded.add(key);
+      args.onLoaded?.(key);
       trim();
       publish();
     } catch (cause) {
@@ -379,7 +389,11 @@ export function createDiffsReader(args: DiffsReaderArgs) {
         scrollPastEnd: false,
         changes: () => true,
         fullSide: () => "after",
-        access: (section) => input(section)?.source.access(args.revision(section)),
+        access: (section) => {
+          const held = runtimes.get(section);
+          if (!held || !held.window.length || held.paintedGeneration === undefined) return undefined;
+          return held.paintedAccess;
+        },
         marks,
         extensions: frameBlockViews(headings),
         load: (slot, offset) => {

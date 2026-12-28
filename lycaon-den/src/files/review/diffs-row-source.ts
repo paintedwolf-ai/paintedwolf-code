@@ -34,9 +34,9 @@ export function diffsFileChange(file: SourceWalkFile): SourceReaderChange {
   const first = writes[0];
   const last = writes[writes.length - 1];
   if (!first || !last) {
-    // Infer change from commit op and tip presence when no writes are recorded.
+    // Infer change from the recorded commit op when no writes are recorded.
     return file.commit
-      ? sourceChangeFromPresence(file.commit.op !== SOURCE_CHANGE_OP.CREATE, file.tip.state !== SOURCE_TIP_STATE.ABSENT)
+      ? sourceChangeFromPresence(file.commit.op !== SOURCE_CHANGE_OP.CREATE, file.commit.op !== SOURCE_CHANGE_OP.DELETE)
       : "changed";
   }
   return sourceChangeFromPresence(first.op !== SOURCE_CHANGE_OP.CREATE, last.op !== SOURCE_CHANGE_OP.DELETE);

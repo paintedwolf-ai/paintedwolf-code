@@ -617,7 +617,7 @@ describe("the diffs page", () => {
 
   it("clears a latched reader error after switching comparisons to a healthy read", async () => {
     const store = createNoticeStore();
-    registerNoticePublisher(store.publish);
+    registerNoticePublisher(store);
 
     let shouldFail = true;
     const client = stubFilesClient({
@@ -639,17 +639,15 @@ describe("the diffs page", () => {
     const [address, setAddress] = createSignal<DiffsAddress>(TURN);
     render(() => <DiffsPage projectId="p1" client={client} address={address()} onWalkTurn={() => {}} />);
 
-    await waitFor(() => {
-      const codes = selectProjectNoticeGroups(store.notices(), "p1").map((g) => g.code);
-      expect(codes).toContain("diffs_unavailable");
-    });
+    const noticeCodes = () =>
+      (selectProjectNoticeGroups(store.index()).find((group) => group.projectId === "p1")?.notices ?? [])
+        .map((notice) => notice.code);
+
+    await waitFor(() => expect(noticeCodes()).toContain("diffs_unavailable"));
 
     shouldFail = false;
     setAddress({ kind: "turn", sessionId: "s1", turn: 5, messageId: "s1-user-5" });
 
-    await waitFor(() => {
-      const codes = selectProjectNoticeGroups(store.notices(), "p1").map((g) => g.code);
-      expect(codes).not.toContain("diffs_unavailable");
-    });
+    await waitFor(() => expect(noticeCodes()).not.toContain("diffs_unavailable"));
   });
 });
