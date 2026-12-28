@@ -2,8 +2,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import type { EditorState as EditorStateType } from "@codemirror/state";
+import type { EditorView as EditorViewType } from "@codemirror/view";
 import { build } from "vite";
 import { describe, expect, it } from "vitest";
 
@@ -28,7 +28,7 @@ describe("CodeMirror Emacs patch", () => {
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    let view: EditorView | undefined;
+    let view: EditorViewType | undefined;
     try {
       await build({
         root: denRoot,
@@ -49,9 +49,11 @@ describe("CodeMirror Emacs patch", () => {
         },
       });
 
+      const { EditorState } = denRequire("@codemirror/state") as { EditorState: typeof EditorStateType };
+      const { EditorView } = denRequire("@codemirror/view") as { EditorView: typeof EditorViewType };
       const bundlePath = join(outDir, "emacs-bundle.cjs");
       const bundled = denRequire(bundlePath) as {
-        EmacsHandler: new (view: EditorView) => {
+        EmacsHandler: new (view: EditorViewType) => {
           $emacsMark: unknown;
           setEmacsMark(pos: number | null): void;
           handleKeyboard(event: KeyboardEvent): unknown;
