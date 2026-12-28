@@ -110,6 +110,7 @@ schema:
   - id: alpha
     kind: keyless
     label: Alpha
+    default_endpoint: https://alpha.example
     hint: Alpha search
     test_query: test
     roles: [results]
@@ -146,7 +147,7 @@ schema:
 			tsPath:   render(`"alpha"`, validRow),
 		}), rule)
 		invariantstest.Expect(t, missingDefault, invariantstest.Violates, 1)
-		invariantstest.ExpectSite(t, missingDefault.Violations, yamlPath, 8, 0, invariants.ID{Call: "web_research_defaults_web_research_catalog", Finding: "only_in_declared", Key: "alpha"})
+		invariantstest.ExpectSite(t, missingDefault.Violations, yamlPath, 9, 0, invariants.ID{Call: "web_research_defaults_web_research_catalog", Finding: "only_in_declared", Key: "alpha"})
 
 		duplicateRow := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
 			yamlPath: validYAML,
