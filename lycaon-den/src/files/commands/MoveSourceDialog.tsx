@@ -85,11 +85,16 @@ export function MoveSourceDialog(props: Props) {
     );
   });
 
-  const destinationValid = createMemo(() => {
+  const validatedDestination = createMemo(() => {
     const state = props.state;
-    if (!state) return false;
-    if (dir() === parentDir(state.path)) return false;
-    return !(state.isDir && (dir() === state.path || dir().startsWith(`${state.path}/`)));
+    if (!state || loading() || loadError()) return null;
+    const displayed = destination.displayed();
+    if (!displayed) return null;
+    const { rootId, subject, dir: loadedDir } = displayed.source;
+    if (rootId !== state.rootId || subject !== state.path || loadedDir !== dir()) return null;
+    if (loadedDir === parentDir(state.path)) return null;
+    if (state.isDir && (loadedDir === state.path || loadedDir.startsWith(`${state.path}/`))) return null;
+    return loadedDir;
   });
   const selectedRootLabel = () => {
     const root = props.roots.find((entry) => entry.id === props.state?.rootId);
@@ -172,9 +177,12 @@ export function MoveSourceDialog(props: Props) {
                 <DenButton variant="ghost" onClick={props.onCancel}>{props.busy ? "Continue working" : "Cancel"}</DenButton>
                 <DenButton
                   variant="primary"
-                  disabled={props.busy || loading() || !destinationValid()}
+                  disabled={props.busy || validatedDestination() === null}
                   data-testid="files-move-confirm"
-                  onClick={() => props.onMove(dir())}
+                  onClick={() => {
+                    const target = validatedDestination();
+                    if (target !== null) props.onMove(target);
+                  }}
                 >
                   {props.busy ? "Moving…" : "Move here"}
                 </DenButton>
