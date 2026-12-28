@@ -66,6 +66,10 @@ func (v ResultViews) runScanPack(
 	if err != nil {
 		return "", err
 	}
+	scope, err := v.resolveCallerScope(ctx, tctx)
+	if err != nil {
+		return "", err
+	}
 	completion, _ := args["completion"].(string)
 	waits := strings.TrimSpace(completion) == "summary"
 	sessionID := strings.TrimSpace(tctx.Identity.SessionID)
@@ -78,9 +82,9 @@ func (v ResultViews) runScanPack(
 			tctx.Effects.Out.OwnerRef = ids[0]
 		}
 		if !waits {
-			return v.scanPackReceipt(ctx, ids, ReceiptOptions{})
+			return v.scanPackReceipt(ctx, ids, ReceiptOptions{scope: scope})
 		}
-		return v.waitForScanPackReceipt(ctx, ids, scanPackWaitDuration(args["timeout_ms"]))
+		return v.waitForScanPackReceipt(ctx, ids, scanPackWaitDuration(args["timeout_ms"]), scope)
 	}
 	pass, err := requestScanPackPass(ctx, scannerReg, full, projectDir, categories,
 		scanbase.FullScanContext{SessionID: sessionID, ProjectID: strings.TrimSpace(tctx.Identity.ProjectID)})
@@ -91,9 +95,9 @@ func (v ResultViews) runScanPack(
 		tctx.Effects.Out.OwnerRef = pass.ID
 	}
 	if !waits {
-		return v.FullPassReceipt(ctx, pass, ReceiptOptions{})
+		return v.FullPassReceipt(ctx, pass, ReceiptOptions{scope: scope})
 	}
-	return v.waitForFullPassReceipt(ctx, pass, scanPackWaitDuration(args["timeout_ms"]))
+	return v.waitForFullPassReceipt(ctx, pass, scanPackWaitDuration(args["timeout_ms"]), scope)
 }
 
 // scanRootDisplay renders the scan root the way the model addresses the
@@ -107,12 +111,12 @@ func scanRootDisplay(tctx tools.ToolContext) string {
 	return "@" + active.Label
 }
 
-func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.FullPass, timeout time.Duration) (string, error) {
+func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.FullPass, timeout time.Duration, scope CallerScope) (string, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	latest, waitErr := v.waitForFullPass(waitCtx, pass.ID)
 	cancel()
 	if waitErr == nil {
-		return v.FullPassReceipt(ctx, latest, ReceiptOptions{})
+		return v.FullPassReceipt(ctx, latest, ReceiptOptions{scope: scope})
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -121,12 +125,12 @@ func (v ResultViews) waitForFullPassReceipt(ctx context.Context, pass scanbase.F
 		if latest.ID == "" {
 			latest = pass
 		}
-		return v.FullPassReceipt(ctx, latest, ReceiptOptions{waitTimedOut: true})
+		return v.FullPassReceipt(ctx, latest, ReceiptOptions{waitTimedOut: true, scope: scope})
 	}
 	return "", waitErr
 }
 
-func (v ResultViews) waitForScanPackReceipt(ctx context.Context, ids []string, timeout time.Duration) (string, error) {
+func (v ResultViews) waitForScanPackReceipt(ctx context.Context, ids []string, timeout time.Duration, scope CallerScope) (string, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	completedIDs, waitErr := v.waitForScanPack(waitCtx, ids)
 	cancel()
@@ -134,13 +138,13 @@ func (v ResultViews) waitForScanPackReceipt(ctx context.Context, ids []string, t
 		ids = completedIDs
 	}
 	if waitErr == nil {
-		return v.scanPackReceipt(ctx, ids, ReceiptOptions{})
+		return v.scanPackReceipt(ctx, ids, ReceiptOptions{scope: scope})
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if errors.Is(waitErr, context.DeadlineExceeded) || errors.Is(waitErr, context.Canceled) {
-		return v.scanPackReceipt(ctx, ids, ReceiptOptions{waitTimedOut: true})
+		return v.scanPackReceipt(ctx, ids, ReceiptOptions{waitTimedOut: true, scope: scope})
 	}
 	return "", waitErr
 }
