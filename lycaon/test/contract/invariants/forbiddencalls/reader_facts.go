@@ -19,6 +19,7 @@ var readerFacts = []invariants.Invariant{{
 	// data that would shadow a reader fact. Reading the raw facts anywhere
 	// else renders a template without that check.
 	Name:    "prompt-vars-through-vars",
+	Claim:   "Template variables are built by prompts.Vars, which rejects occurrence data that would shadow a reader fact.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "Vars"), invariants.Func("internal/prompts", "buildReaderFacts"), invariants.Decl("internal/prompts", "Reader.Facts"), invariants.Decl("internal/prompts", "ReaderPublisher.Project")},
 	Check: func(r *invariants.Run) {
 		targets := slices.Collect(maps.Keys(readerFactsMethodDoors))
@@ -27,10 +28,10 @@ var readerFacts = []invariants.Invariant{{
 			for i, f := range pkg.Files {
 				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
 					door := readerFactsMethodDoors[ref.Object]
-					if f.Site(ref.Pos) == door || r.Exempt(f.Site(ref.Pos)) {
+					if f.Site(ref.Pos) == door || r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}) {
 						return
 					}
-					r.ReportAt(ref.Pos, "%s outside %s; build template variables with prompts.Vars", ref.Object, door)
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ref.Pos)}, "%s outside %s; build template variables with prompts.Vars", ref.Object, door)
 				}, targets...)
 
 			}

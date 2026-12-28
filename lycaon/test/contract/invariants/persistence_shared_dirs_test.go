@@ -27,7 +27,7 @@ func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
 
 	withStaleExemption := rule
 	withStaleExemption.Exempt = []invariants.Exemption{{
-		Key:    "internal/blobstore/stale.go:unused",
+		Call: "check", Finding: "violation", Key: "internal/blobstore/stale.go:unused",
 		Reason: "fixture stale exemption check",
 	}}
 
@@ -97,7 +97,8 @@ func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
 			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
 			invariantstest.Expect(t, res, tc.want, 1)
 			if name == "seeded value use of os.Remove" {
-				invariantstest.ExpectSite(t, res.Violations, "internal/blobstore/blobstore.go", 10, "")
+				f := res.Violations[0]
+				invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/blobstore/blobstore.go", 10, f.Column, f.ID())
 			}
 		})
 	}

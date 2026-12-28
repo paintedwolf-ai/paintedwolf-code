@@ -9,7 +9,8 @@ import (
 )
 
 var pythonConstruction = []invariants.Invariant{{
-	Name: "portable-python-runtime-construction-verifies-the-image",
+	Name:  "portable-python-runtime-construction-verifies-the-image",
+	Claim: "Classify factories by their result type so a new backend is covered without registering its constructor name. Function values count as uses as well.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/pythonruntime", "NewVerifiedRuntime"),
 		invariants.Func("internal/portablepython", "NewService"),
@@ -17,12 +18,14 @@ var pythonConstruction = []invariants.Invariant{{
 	Check: checkPythonRuntimeConstruction,
 }, {
 	Name:    "portable-python-verification-result-is-construction-local",
+	Claim:   "Keep the verification result internal to construction. Package declarations include aliases, stored fields and inferred package variable initializers.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/pythonruntime", "verifyImageInternal")},
 	Check:   checkPythonVerificationScope,
 }, {
 	// Whether a test may skip for a missing Python has one answer. A test that
 	// reads the requirement itself can pass a run that asked for Python.
 	Name:    "bundled-python-requirement-has-one-reader",
+	Claim:   "Whether a test may skip for a missing Python has one answer. A test that reads the requirement itself can pass a run that asked for Python.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/testutil/bundledpython", "Required")},
 	Exempt: installedPythonQualification(
 		"test/contract/portablepython/native_qual_test.go",
@@ -37,7 +40,7 @@ var pythonConstruction = []invariants.Invariant{{
 func installedPythonQualification(files ...string) []invariants.Exemption {
 	out := make([]invariants.Exemption, 0, len(files))
 	for _, file := range files {
-		out = append(out, invariants.Exemption{Key: file, Reason: "qualifies an installed product, where naming an image or engine is the error"})
+		out = append(out, invariants.Exemption{Call: "check", Finding: "violation", Key: file, Reason: "qualifies an installed product, where naming an image or engine is the error"})
 	}
 	return out
 }
@@ -52,8 +55,8 @@ func checkBundledPythonRequirement(r *invariants.Run) {
 			if ref.Use != invariants.RefCall || !ok || len(call.Args) != 1 {
 				return
 			}
-			if name, _ := invariants.StringLit(call.Args[0]); name == "PW_REQUIRE_NATIVE_QUAL" && !r.Exempt(f.Rel) {
-				r.ReportAt(ref.Pos, "decides alone whether the bundled Python is required; use bundledpython")
+			if name, _ := invariants.LiteralString(call.Args[0]); name == "PW_REQUIRE_NATIVE_QUAL" && !r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}) {
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ref.Pos)}, "decides alone whether the bundled Python is required; use bundledpython")
 			}
 		},
 			invariants.Identity{Pkg: "os", Name: "Getenv"},
@@ -98,7 +101,7 @@ func checkPythonRuntimeConstruction(r *invariants.Run) {
 			results := fn.Signature().Results()
 			for i := range results.Len() {
 				if types.Implements(results.At(i).Type(), iface) {
-					r.ReportAt(id.Pos(), "use pythonruntime.NewVerifiedRuntime to obtain a runtime outside pythonruntime; %s also returns a runtime", fn.Name())
+					r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(id.Pos())}, "use pythonruntime.NewVerifiedRuntime to obtain a runtime outside pythonruntime; %s also returns a runtime", fn.Name())
 					break
 				}
 			}
@@ -151,7 +154,7 @@ func checkPythonVerificationScope(r *invariants.Run) {
 				}
 			}
 			r.RefsTo(f, region, func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "keep the verified image local to runtime construction")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ref.Pos)}, "keep the verified image local to runtime construction")
 			}, proofID, verifyID)
 		}
 	}

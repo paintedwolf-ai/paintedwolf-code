@@ -114,8 +114,11 @@ func checkWhenValue(r *invariants.Run, rel string, val *yaml.Node, seen map[*yam
 	seen[val] = true
 	switch val.Kind {
 	case yaml.ScalarNode:
-		if reason := forbiddenConditionReason(val.Value, true); reason != "" && !r.Exempt(rel) {
-			r.Report("%s:%d: when condition %s (%q)", rel, val.Line, reason, strings.TrimSpace(val.Value))
+		if reason := forbiddenConditionReason(val.Value, true); reason != "" {
+			id := invariants.ID{Call: "check", Finding: "violation", Key: rel}
+			if !r.Exempt(id) {
+				r.ReportInput(invariants.InputSite{File: rel, Line: val.Line, Key: rel}, id, "%s:%d: when condition %s (%q)", rel, val.Line, reason, strings.TrimSpace(val.Value))
+			}
 		}
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(val.Content); i += 2 {
@@ -128,8 +131,9 @@ func checkWhenValue(r *invariants.Run, rel string, val *yaml.Node, seen map[*yam
 				}
 				base := factBaseName(k.Value)
 				if alwaysForbiddenRuleFacts[base] || comparisonForbiddenRuleFacts[base] {
-					if !r.Exempt(rel) {
-						r.Report("%s:%d: structured when tests %q", rel, k.Line, k.Value)
+					id := invariants.ID{Call: "check", Finding: "violation", Key: rel}
+					if !r.Exempt(id) {
+						r.ReportInput(invariants.InputSite{File: rel, Line: k.Line, Key: rel}, id, "%s:%d: structured when tests %q", rel, k.Line, k.Value)
 					}
 				}
 			}
@@ -153,9 +157,12 @@ func inspectTemplateBranches(r *invariants.Run, rel, text string) {
 	for _, re := range []*regexp.Regexp{pongoBranchPattern, goBranchPattern} {
 		for _, loc := range re.FindAllStringSubmatchIndex(text, -1) {
 			cond := strings.TrimSpace(text[loc[2]:loc[3]])
-			if reason := forbiddenConditionReason(cond, false); reason != "" && !r.Exempt(rel) {
-				line := 1 + strings.Count(text[:loc[0]], "\n")
-				r.Report("%s:%d: template branch %s (%q)", rel, line, reason, cond)
+			if reason := forbiddenConditionReason(cond, false); reason != "" {
+				id := invariants.ID{Call: "check", Finding: "violation", Key: rel}
+				if !r.Exempt(id) {
+					line := 1 + strings.Count(text[:loc[0]], "\n")
+					r.ReportInput(invariants.InputSite{File: rel, Line: line, Key: rel}, id, "%s:%d: template branch %s (%q)", rel, line, reason, cond)
+				}
 			}
 		}
 	}

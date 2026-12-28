@@ -75,7 +75,7 @@ func loadGroupedVocabDecls(r *invariants.Run) map[string]groupedVocabDecl {
 		for _, v := range doc.Values {
 			for _, g := range v.Groups {
 				if _, ok := doc.Groups[g]; !ok {
-					r.Report("%s: value %q references undeclared group %q", rel, v.ID, g)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: value %q references undeclared group %q", rel, v.ID, g)
 				}
 			}
 		}
@@ -116,8 +116,14 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 			wantTypes = append(wantTypes, doc.goTypeName())
 		}
 		slices.Sort(wantTypes)
-		r.Diff(dir+" Go grouped types (predicates) vs YAML", wantTypes, sortedMapKeys(goPreds))
-		r.Diff(dir+" Go grouped types (slices) vs YAML", wantTypes, sortedMapKeys(goSlices))
+		r.ExactCoverage(callIdent("go_grouped_pred_types", dir),
+			invariants.Side{Name: dir + " YAML grouped types", Items: inputItems("docs/openapi/vocab", wantTypes)},
+			invariants.Side{Name: dir + " Go predicate types", Items: inputItems("lycaon/"+dir, sortedMapKeys(goPreds))},
+		)
+		r.ExactCoverage(callIdent("go_grouped_slice_types", dir),
+			invariants.Side{Name: dir + " YAML grouped types", Items: inputItems("docs/openapi/vocab", wantTypes)},
+			invariants.Side{Name: dir + " Go slice types", Items: inputItems("lycaon/"+dir, sortedMapKeys(goSlices))},
+		)
 
 		for _, doc := range byPkg[dir] {
 			typeName := doc.goTypeName()
@@ -144,14 +150,26 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 			}
 			gotPreds := goPreds[typeName]
 			gotSlices := goSlices[typeName]
-			r.Diff(doc.Name+" Go group predicate methods vs YAML", sortedMapKeys(wantGroups), sortedMapKeys(gotPreds))
-			r.Diff(doc.Name+" Go group slice functions vs YAML", sortedMapKeys(wantGroups), sortedMapKeys(gotSlices))
+			r.ExactCoverage(callIdent("go_group_preds", dir, doc.Name),
+				invariants.Side{Name: doc.Name + " YAML groups", Items: inputItems("docs/openapi/vocab", sortedMapKeys(wantGroups))},
+				invariants.Side{Name: doc.Name + " Go predicate methods", Items: inputItems("lycaon/"+dir, sortedMapKeys(gotPreds))},
+			)
+			r.ExactCoverage(callIdent("go_group_slices", dir, doc.Name),
+				invariants.Side{Name: doc.Name + " YAML groups", Items: inputItems("docs/openapi/vocab", sortedMapKeys(wantGroups))},
+				invariants.Side{Name: doc.Name + " Go slice functions", Items: inputItems("lycaon/"+dir, sortedMapKeys(gotSlices))},
+			)
 			for _, pg := range sortedMapKeys(wantGroups) {
 				if got, ok := gotPreds[pg]; ok {
-					r.Diff(fmt.Sprintf("%s.Is%s() Go vs YAML", doc.Name, pg), wantGroups[pg], got)
+					r.ExactCoverage(callIdent("go_group_pred_members", dir, doc.Name, pg),
+						invariants.Side{Name: fmt.Sprintf("%s.Is%s() YAML", doc.Name, pg), Items: inputItems("docs/openapi/vocab", wantGroups[pg]), AllowEmptyReason: "a declared group may have zero members"},
+						invariants.Side{Name: fmt.Sprintf("%s.Is%s() Go", doc.Name, pg), Items: inputItems("lycaon/"+dir, got), AllowEmptyReason: "a declared group may have zero members"},
+					)
 				}
 				if got, ok := gotSlices[pg]; ok {
-					r.Diff(fmt.Sprintf("%s%sValues() Go vs YAML", doc.Name, pg), wantGroups[pg], got)
+					r.ExactCoverage(callIdent("go_group_slice_members", dir, doc.Name, pg),
+						invariants.Side{Name: fmt.Sprintf("%s%sValues() YAML", doc.Name, pg), Items: inputItems("docs/openapi/vocab", wantGroups[pg]), AllowEmptyReason: "a declared group may have zero members"},
+						invariants.Side{Name: fmt.Sprintf("%s%sValues() Go", doc.Name, pg), Items: inputItems("lycaon/"+dir, got), AllowEmptyReason: "a declared group may have zero members"},
+					)
 				}
 			}
 		}
@@ -247,7 +265,10 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 		wantByConst[toScreamingSnake(name)] = doc
 	}
 	r.Expect(len(wantByConst), "wire-exposed grouped vocabularies for Den")
-	r.Diff("Den vocab-groups.generated.ts tables vs YAML", sortedMapKeys(wantByConst), sortedMapKeys(denTables))
+	r.ExactCoverage("den_vocab_group_tables",
+		invariants.Side{Name: "YAML grouped vocab tables", Items: inputItems("docs/openapi/vocab", sortedMapKeys(wantByConst))},
+		invariants.Side{Name: "Den vocab-groups.generated.ts tables", Items: inputItems(denVocabGroupsPath, sortedMapKeys(denTables))},
+	)
 
 	for _, constKey := range sortedMapKeys(wantByConst) {
 		doc := wantByConst[constKey]
@@ -261,10 +282,16 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 			slices.Sort(gs)
 			wantMembers[v.ID] = gs
 		}
-		r.Diff(doc.Name+" Den table members vs YAML", sortedMapKeys(wantMembers), sortedMapKeys(gotTable))
+		r.ExactCoverage(callIdent("den_table_members", doc.Name),
+			invariants.Side{Name: doc.Name + " YAML members", Items: inputItems("docs/openapi/vocab", sortedMapKeys(wantMembers))},
+			invariants.Side{Name: doc.Name + " Den table members", Items: inputItems(denVocabGroupsPath, sortedMapKeys(gotTable))},
+		)
 		for _, member := range sortedMapKeys(wantMembers) {
 			if gotGroups, exists := gotTable[member]; exists {
-				r.Diff(fmt.Sprintf("%s[%s] Den groups vs YAML", doc.Name, member), wantMembers[member], gotGroups)
+				r.ExactCoverage(callIdent("den_member_groups", doc.Name, member),
+					invariants.Side{Name: fmt.Sprintf("%s[%s] YAML groups", doc.Name, member), Items: inputItems("docs/openapi/vocab", wantMembers[member]), AllowEmptyReason: "a vocabulary member may belong to no groups"},
+					invariants.Side{Name: fmt.Sprintf("%s[%s] Den groups", doc.Name, member), Items: inputItems(denVocabGroupsPath, gotGroups), AllowEmptyReason: "a vocabulary member may belong to no groups"},
+				)
 			}
 		}
 		wantPreds := make([]string, 0, len(doc.Groups))
@@ -278,7 +305,10 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 				gotPreds = append(gotPreds, fn)
 			}
 		}
-		r.Diff(doc.Name+" Den group predicates vs YAML", wantPreds, gotPreds)
+		r.ExactCoverage(callIdent("den_group_preds", doc.Name),
+			invariants.Side{Name: doc.Name + " YAML predicates", Items: inputItems("docs/openapi/vocab", wantPreds)},
+			invariants.Side{Name: doc.Name + " Den predicates", Items: inputItems(denVocabGroupsPath, gotPreds)},
+		)
 	}
 
 	verifyGroupedVocabDenConsumers(r, declared, denPreds)

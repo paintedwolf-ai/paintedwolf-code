@@ -214,7 +214,7 @@ func openAPISourceNoOrphanDefinitions(r *invariants.Run) {
 	reached, _ := tree.reachable()
 	for _, def := range tree.definitions {
 		if !openAPIDefinitionLive(reached, def) {
-			r.Report("docs/openapi/%s is unreachable from root.yaml", def)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "docs/openapi/%s is unreachable from root.yaml", def)
 		}
 	}
 }
@@ -222,7 +222,7 @@ func openAPISourceNoOrphanDefinitions(r *invariants.Run) {
 func openAPISourceRefsResolve(r *invariants.Run) {
 	_, dangling := sourceTree(r).reachable()
 	for _, ref := range dangling {
-		r.Report("docs/openapi $ref resolves to nothing: %s", ref)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "docs/openapi $ref resolves to nothing: %s", ref)
 	}
 }
 
@@ -231,15 +231,15 @@ func openAPISourceFragmentsAllLive(r *invariants.Run) {
 	reached, _ := tree.reachable()
 	for file := range tree.docs {
 		if file != openAPISourceRoot && len(reached[file]) == 0 {
-			r.Report("docs/openapi/%s has nothing reachable from root.yaml", file)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "docs/openapi/%s has nothing reachable from root.yaml", file)
 		}
 	}
 }
 
 var sourceRules = []invariants.Invariant{
-	{Name: "openapi-sources-have-no-orphan-definitions", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceNoOrphanDefinitions},
-	{Name: "openapi-source-refs-resolve", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceRefsResolve},
-	{Name: "openapi-source-fragments-are-live", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceFragmentsAllLive},
+	{Name: "openapi-sources-have-no-orphan-definitions", Claim: "A definition root.yaml does not reach is invisible to every check of the bundled document: reference it or delete it.", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceNoOrphanDefinitions},
+	{Name: "openapi-source-refs-resolve", Claim: "Openapi source refs resolve.", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceRefsResolve},
+	{Name: "openapi-source-fragments-are-live", Claim: "Openapi source fragments are live.", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceFragmentsAllLive},
 }
 
 var sourceRoot = invariants.File("docs/openapi/" + openAPISourceRoot)

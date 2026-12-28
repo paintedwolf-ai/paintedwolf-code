@@ -23,7 +23,7 @@ func TestTypedProofNotFSShapeInvariantFailClosed(t *testing.T) {
 
 	withStaleExemption := rule
 	withStaleExemption.Exempt = []invariants.Exemption{{
-		Key:    "internal/session/workercompletion/stale.go",
+		Call: "check", Finding: "violation", Key: "internal/session/workercompletion/stale.go",
 		Reason: "fixture stale exemption check",
 	}}
 

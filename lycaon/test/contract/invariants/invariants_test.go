@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
 )
 
@@ -40,26 +41,6 @@ func TestMain(m *testing.M) {
 func TestInvariants(t *testing.T) {
 	corpus, err := invariants.Shared()
 	contractcheck.FailErr(t, "invariants.Shared failed", err)
-	runFamily := func(family invariants.Family) {
-		t.Run(family.Name, func(t *testing.T) {
-			if len(family.Invariants) == 0 {
-				t.Fatal("family has no rules")
-			}
-			seen := map[string]bool{}
-			for _, rule := range family.Invariants {
-				if seen[rule.Name] {
-					t.Errorf("rule %s is declared twice", rule.Name)
-					continue
-				}
-				seen[rule.Name] = true
-				t.Run(rule.Name, func(t *testing.T) {
-					if res := invariants.Evaluate(corpus, rule); res.Failed() {
-						t.Error(res.String())
-					}
-				})
-			}
-		})
-	}
 	typedFamilies := map[string]bool{
 		"closure":            true,
 		"enum-closure":       true,
@@ -76,14 +57,16 @@ func TestInvariants(t *testing.T) {
 		"vocab-sets":         true,
 		"vocab-type":         true,
 	}
+	ordered := make([]invariants.Family, 0, len(families))
 	for _, family := range families {
 		if typedFamilies[family.Name] {
-			runFamily(family)
+			ordered = append(ordered, family)
 		}
 	}
 	for _, family := range families {
 		if !typedFamilies[family.Name] {
-			runFamily(family)
+			ordered = append(ordered, family)
 		}
 	}
+	invariantstest.Check(t, corpus, ordered...)
 }

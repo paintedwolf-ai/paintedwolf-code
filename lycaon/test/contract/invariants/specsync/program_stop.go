@@ -24,7 +24,10 @@ func wireTerminationReasons(r *invariants.Run) []string {
 
 func backgroundTerminationReasonsMatch(r *invariants.Run) {
 	host := stringConsts(r, "internal/bgprocess", "TerminationReason")
-	r.Diff("background process termination reasons", wireTerminationReasons(r), slices.Collect(maps.Values(host)))
+	r.ExactCoverage("termination_reasons",
+		invariants.Side{Name: "OpenAPI BackgroundProcessTerminationReason", Items: inputItems("docs/openapi.yaml", wireTerminationReasons(r))},
+		invariants.Side{Name: "internal/bgprocess.TerminationReason", Items: inputItems("lycaon/internal/bgprocess", slices.Collect(maps.Values(host)))},
+	)
 }
 
 func heldJobsPreserveStopReasons(r *invariants.Run) {
@@ -53,11 +56,11 @@ func checkHeldJobStop(r *invariants.Run, reason bgprocess.TerminationReason, sto
 		// The identity retains the live program but carries no cancellation;
 		// refusal here proves that the admission gate itself has closed.
 		if supervisor.AdmitChild(identity) == nil {
-			r.Report("%s (stop at publication=%t): child admitted at Stop return", reason, stopAtPublication)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s (stop at publication=%t): child admitted at Stop return", reason, stopAtPublication)
 		}
 		if _, _, release, err := supervisor.Hold(identity); err == nil {
 			release()
-			r.Report("%s (stop at publication=%t): hold admitted at Stop return", reason, stopAtPublication)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s (stop at publication=%t): hold admitted at Stop return", reason, stopAtPublication)
 		}
 	}
 	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
@@ -91,11 +94,11 @@ func checkHeldJobStop(r *invariants.Run, reason bgprocess.TerminationReason, sto
 	_, stopped, err := registry.Lifecycle.Wait(ctx, session, handle)
 	must(r, "wait for held job", err)
 	if !errors.Is(runErr, command.ErrProgramInterrupted) {
-		r.Report("%s (stop at publication=%t): expected foreground interruption, got %v", reason, stopAtPublication, runErr)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s (stop at publication=%t): expected foreground interruption, got %v", reason, stopAtPublication, runErr)
 	}
 	snapshot, err := registry.Snapshot(ctx, session, handle, 0)
 	must(r, "read held job outcome", err)
 	if !stopped || snapshot.TerminationReason != reason || bodyRan == stopAtPublication {
-		r.Report("%s (stop at publication=%t): held job stopped=%t reason=%q body ran=%t", reason, stopAtPublication, stopped, snapshot.TerminationReason, bodyRan)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s (stop at publication=%t): held job stopped=%t reason=%q body ran=%t", reason, stopAtPublication, stopped, snapshot.TerminationReason, bodyRan)
 	}
 }

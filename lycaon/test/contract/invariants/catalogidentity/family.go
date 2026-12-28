@@ -14,7 +14,8 @@ import (
 // Family is the catalog identity rule table.
 var Family = invariants.Family{Name: "catalog-identity", Invariants: []invariants.Invariant{
 	{
-		Name: "program-selector-is-declared-not-inferred",
+		Name:  "program-selector-is-declared-not-inferred",
+		Claim: "In the shipped catalog exactly one command declares program_selector; it is the external launch form, and each of its modes requires external-exec.",
 		Anchors: []invariants.Anchor{
 			invariants.Dir("lycaon/config/packs/painted-wolf/platform/tools/command-language-v1"),
 			invariants.Decl("internal/toolcontract", "LanguageCatalog.ProgramSelector"),
@@ -47,7 +48,7 @@ func checkLanguage(r *invariants.Run, language toolcontract.LanguageCatalog) {
 		}
 	}
 	if declared != 1 {
-		r.Report("language v%d declares %d program selectors; want exactly one", language.Version, declared)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "language v%d declares %d program selectors; want exactly one", language.Version, declared)
 		return
 	}
 	shipped, err := toolcontract.BuildCommandReach(language)
@@ -55,7 +56,7 @@ func checkLanguage(r *invariants.Run, language toolcontract.LanguageCatalog) {
 	selector := shipped.ProgramSelector()
 	if language.Version == toolcontract.LanguageVersion {
 		if got := toolcontract.ExternalLaunchForm(); got != selector {
-			r.Report("external launch form is %q, want declared selector %q", got, selector)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "external launch form is %q, want declared selector %q", got, selector)
 		}
 	}
 	names, full, hidden := reachInputs(language)
@@ -81,16 +82,16 @@ func checkLanguage(r *invariants.Run, language toolcontract.LanguageCatalog) {
 		label := "adding " + requirement + " to every non-selector mode"
 		mutated := withRequirement(language, requirement)
 		if err := mutated.ValidateDeclarations(); err != nil {
-			r.Report("%s fails validation: %v", label, err)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s fails validation: %v", label, err)
 			continue
 		}
 		reach, err := toolcontract.BuildCommandReach(mutated)
 		if err != nil {
-			r.Report("%s refuses reach: %v", label, err)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s refuses reach: %v", label, err)
 			continue
 		}
 		if got := reach.ProgramSelector(); got != selector {
-			r.Report("%s moves the program selector from %q to %q", label, selector, got)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s moves the program selector from %q to %q", label, selector, got)
 		}
 		checkSelectorVisibility(r, label, reach, spellings, names, full, hidden)
 	}
@@ -102,18 +103,18 @@ func checkLanguage(r *invariants.Run, language toolcontract.LanguageCatalog) {
 				stripped.Commands[i].Effects[j].Requires = slices.DeleteFunc(slices.Clone(stripped.Commands[i].Effects[j].Requires), isExternalExec)
 			}
 			if stripped.ValidateDeclarations() == nil {
-				r.Report("program selector %q validates without external-exec", spec.Name)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "program selector %q validates without external-exec", spec.Name)
 			}
 			continue
 		}
 		second := withRequirement(language, externalExec(language))
 		second.Commands[i].ProgramSelector = true
 		if second.ValidateDeclarations() == nil {
-			r.Report("a second program selector %q validates", spec.Name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "a second program selector %q validates", spec.Name)
 		}
 		var refusal *toolcontract.CommandReachCatalogError
 		if _, err := toolcontract.BuildCommandReach(second); !errors.As(err, &refusal) {
-			r.Report("a second program selector %q builds reach tables: %v", spec.Name, err)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "a second program selector %q builds reach tables: %v", spec.Name, err)
 		}
 	}
 }
@@ -123,17 +124,17 @@ func checkLanguage(r *invariants.Run, language toolcontract.LanguageCatalog) {
 // name's reach changes.
 func checkSelectorVisibility(r *invariants.Run, label string, reach *toolcontract.CommandReach, spellings, names []string, full, hidden map[string]bool) {
 	if !reach.Reachable(spellings[0], full) {
-		r.Report("%s: program selector %q is unreachable with every mark held", label, spellings[0])
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: program selector %q is unreachable with every mark held", label, spellings[0])
 	}
 	for _, name := range names {
 		if slices.Contains(spellings, name) {
 			if reach.Reachable(name, hidden) {
-				r.Report("%s: program selector spelling %q is reachable without the selector mark", label, name)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: program selector spelling %q is reachable without the selector mark", label, name)
 			}
 			continue
 		}
 		if reach.Reachable(name, full) != reach.Reachable(name, hidden) {
-			r.Report("%s: the selector mark changes reach of %q", label, name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: the selector mark changes reach of %q", label, name)
 		}
 	}
 }

@@ -34,6 +34,7 @@ var emitterSites = map[sourcefeed.EmitDoor][]emitSite{
 
 var emitDoorRule = invariants.Invariant{
 	Name:    "source-feed-doors-have-emit-sites",
+	Claim:   "Source feed doors have emit sites.",
 	Anchors: emitDoorAnchors(),
 	Check:   checkEmitDoors,
 }
@@ -75,15 +76,25 @@ func checkEmitDoors(r *invariants.Run) {
 				seen[site] = found
 			}
 			if !found {
-				r.ReportAt(fn.Pos(), "%s (%s) must call sourcefeed.%s", site.function, door, site.call)
+				r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(fn.Pos())}, "%s (%s) must call sourcefeed.%s", site.function, door, site.call)
 			}
 		}
 	}
 	for value, name := range declared {
 		family, operation, ok := strings.Cut(value, ".")
 		if !ok || family == "" || operation == "" {
-			r.Report("%s = %q must contain a door family and operation", name, value)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s = %q must contain a door family and operation", name, value)
 		}
 	}
-	r.Diff("declared source-feed doors vs registered emit sites", sortedKeys(declared), registered)
+	var declaredItems, registeredItems []invariants.Item
+	for _, k := range sortedKeys(declared) {
+		declaredItems = append(declaredItems, invariants.InputItem(invariants.InputSite{File: "lycaon/" + sourcefeedDir, Key: k}))
+	}
+	for _, k := range registered {
+		registeredItems = append(registeredItems, invariants.InputItem(invariants.InputSite{File: "lycaon/test/contract/invariants/enumclosure/sourcefeed.go", Key: k}))
+	}
+	r.ExactCoverage("emit_doors",
+		invariants.Side{Name: "declared source-feed doors", Items: declaredItems},
+		invariants.Side{Name: "registered emit sites", Items: registeredItems},
+	)
 }

@@ -75,7 +75,8 @@ var _ = filelock.Unlock
 			result := evaluate(t, tc.extra, "")
 			invariantstest.Expect(t, result, tc.want, tc.count)
 			if tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, "internal/workerplacement/folder.go", 24, "")
+				f := result.Violations[0]
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/workerplacement/folder.go", 24, f.Column, f.ID())
 			}
 		})
 	}
@@ -83,7 +84,8 @@ var _ = filelock.Unlock
 		t.Run(call, func(t *testing.T) {
 			result := evaluate(t, "", "var bypass = "+call)
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, result.Violations, "internal/workspace/lease.go", 7, "")
+			f := result.Violations[0]
+			invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/workspace/lease.go", 7, f.Column, f.ID())
 		})
 	}
 }

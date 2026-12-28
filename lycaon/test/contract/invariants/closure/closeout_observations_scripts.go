@@ -18,12 +18,12 @@ func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
 	apiPkg := r.TypedPackage("internal/api")
 	dtoObj := apiPkg.Types.Scope().Lookup("harnessPendingDTO")
 	if dtoObj == nil {
-		r.Report("internal/api.harnessPendingDTO not found")
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "internal/api.harnessPendingDTO not found")
 		return
 	}
 	st, ok := dtoObj.Type().Underlying().(*types.Struct)
 	if !ok {
-		r.Report("internal/api.harnessPendingDTO is not a struct")
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "internal/api.harnessPendingDTO is not a struct")
 		return
 	}
 	typedJSONField := ""
@@ -40,7 +40,7 @@ func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
 		}
 	}
 	if typedJSONField == "" {
-		r.Report("internal/api.harnessPendingDTO is missing CloseoutObservations json field")
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "internal/api.harnessPendingDTO is missing CloseoutObservations json field")
 		return
 	}
 
@@ -70,16 +70,16 @@ func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
 			}
 			switch n.Type(lang) {
 			case "identifier":
-				if n.Text(src) == "_extract_source_checks_from_pending" && !r.Exempt(rel+":_extract_source_checks_from_pending") {
-					r.Report("%s references _extract_source_checks_from_pending; read typed %s from /harness/llm/pending", rel, typedJSONField)
+				if key := rel + ":_extract_source_checks_from_pending"; n.Text(src) == "_extract_source_checks_from_pending" && !r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: key}) {
+					r.ReportInput(invariants.InputSite{File: rel, Key: key}, invariants.ID{Call: "check", Finding: "violation", Key: key}, "%s references _extract_source_checks_from_pending; read typed %s from /harness/llm/pending", rel, typedJSONField)
 				}
 			case "string":
 				lit := unquotePythonString(n.Text(src))
 				if lit == typedJSONField {
 					fileHasTypedReader = true
 				}
-				if forbiddenStrings[lit] && !r.Exempt(rel+":"+lit) {
-					r.Report("%s references legacy inject key %q; read typed %s from /harness/llm/pending", rel, lit, typedJSONField)
+				if key := rel + ":" + lit; forbiddenStrings[lit] && !r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: key}) {
+					r.ReportInput(invariants.InputSite{File: rel, Key: key}, invariants.ID{Call: "check", Finding: "violation", Key: key}, "%s references legacy inject key %q; read typed %s from /harness/llm/pending", rel, lit, typedJSONField)
 				}
 			}
 			for i := 0; i < n.NamedChildCount(); i++ {

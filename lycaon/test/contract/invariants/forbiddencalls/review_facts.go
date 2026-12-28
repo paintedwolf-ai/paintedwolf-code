@@ -21,7 +21,8 @@ var reviewFacts = []invariants.Invariant{{
 	// this invariant restricts all direct and indirect references to IssuePermit, Mint, and
 	// projectReviewDetails to the generated projection function and its sole verdict-rejection
 	// caller, and requires positive production use of every link in the chain.
-	Name: "review-details-minted-only-in-review-domain",
+	Name:  "review-details-minted-only-in-review-domain",
+	Claim: "ReviewDetails carries authoritative review refusal observations into OAR.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workflow/review/internal/reviewmint", "IssuePermit"),
 		invariants.Func("internal/workflow/review/reviewdetails", "Mint"),
@@ -49,32 +50,32 @@ var reviewFacts = []invariants.Invariant{{
 							permitRefs++
 							return true
 						}
-						r.ReportAt(ident.Pos(), "reviewmint.IssuePermit referenced at %s; allowed only in %s", site, reviewMintDoor)
+						r.ReportAt(ident.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ident.Pos())}, "reviewmint.IssuePermit referenced at %s; allowed only in %s", site, reviewMintDoor)
 					case fn.Pkg().Path() == reviewDetailsPkg && fn.Name() == "Mint":
 						if site == reviewMintDoor {
 							mintRefs++
 							return true
 						}
-						r.ReportAt(ident.Pos(), "reviewdetails.Mint referenced at %s; allowed only in %s", site, reviewMintDoor)
+						r.ReportAt(ident.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ident.Pos())}, "reviewdetails.Mint referenced at %s; allowed only in %s", site, reviewMintDoor)
 					case fn.Pkg().Path() == reviewPkg && fn.Name() == "projectReviewDetails":
 						if site == reviewProjectorDoor {
 							projectorRefs++
 							return true
 						}
-						r.ReportAt(ident.Pos(), "projectReviewDetails referenced at %s; allowed only in %s", site, reviewProjectorDoor)
+						r.ReportAt(ident.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ident.Pos())}, "projectReviewDetails referenced at %s; allowed only in %s", site, reviewProjectorDoor)
 					}
 					return true
 				})
 			}
 		}
 		if permitRefs == 0 {
-			r.Report("expected positive production reference to reviewmint.IssuePermit in %s", reviewMintDoor)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "expected positive production reference to reviewmint.IssuePermit in %s", reviewMintDoor)
 		}
 		if mintRefs == 0 {
-			r.Report("expected positive production reference to reviewdetails.Mint in %s", reviewMintDoor)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "expected positive production reference to reviewdetails.Mint in %s", reviewMintDoor)
 		}
 		if projectorRefs == 0 {
-			r.Report("expected positive production reference to projectReviewDetails in %s", reviewProjectorDoor)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "expected positive production reference to projectReviewDetails in %s", reviewProjectorDoor)
 		}
 	},
 }}

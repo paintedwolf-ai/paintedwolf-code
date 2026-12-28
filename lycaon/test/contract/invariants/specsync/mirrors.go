@@ -37,16 +37,16 @@ const (
 )
 
 var mirrorRules = []invariants.Invariant{
-	{Name: "config-root-names-mirror-across-surfaces", Anchors: []invariants.Anchor{invariants.File("lycaon-den/shared/brand.ts"), invariants.File("lycaon-den/src-tauri/src/config_dir.rs"), invariants.File("scripts/config-dir.sh")}, Check: configRootNamesMirror},
-	{Name: "operations-declare-person-action", Anchors: []invariants.Anchor{openAPI}, Check: operationsDeclarePersonAction},
-	{Name: "workflow-vocabulary-export-validates", Anchors: []invariants.Anchor{invariants.File(vocabularySchemaPath), invariants.File(vocabularyCatalogPath)}, Check: workflowVocabularyValidates},
-	{Name: "generated-client-notices-match-the-catalog", Anchors: []invariants.Anchor{invariants.File(clientNoticesPath)}, Check: generatedClientNoticesMatch},
-	{Name: "den-types-are-generated-only", Anchors: []invariants.Anchor{denTypes}, Check: denTypesAreGeneratedOnly},
-	{Name: "api-error-codes-map-to-one-status", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesMapToOneStatus},
-	{Name: "api-error-codes-are-snake-case", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesAreSnakeCase},
-	{Name: "startup-phases-agree", Anchors: []invariants.Anchor{invariants.File(rustStartupPath), invariants.File(tsStartupPath)}, Check: startupPhasesAgree},
-	{Name: "web-research-catalog-matches-den", Anchors: []invariants.Anchor{invariants.File(webResearchCatalogPath)}, Check: webResearchCatalogMatchesDen},
-	{Name: "event-schemas-follow-the-topic-vocabulary", Anchors: []invariants.Anchor{invariants.File(eventTopicVocabPath), invariants.Dir(eventSchemasDir)}, Check: eventSchemasFollowTopics},
+	{Name: "config-root-names-mirror-across-surfaces", Claim: "The config directory names and overlay helpers configdir defines are spelled the same in Den, the Tauri shell and the shell scripts.", Anchors: []invariants.Anchor{invariants.File("lycaon-den/shared/brand.ts"), invariants.File("lycaon-den/src-tauri/src/config_dir.rs"), invariants.File("scripts/config-dir.sh")}, Check: configRootNamesMirror},
+	{Name: "operations-declare-person-action", Claim: "Every write declares whether it is recorded as a person's action; reads never are.", Anchors: []invariants.Anchor{openAPI}, Check: operationsDeclarePersonAction},
+	{Name: "workflow-vocabulary-export-validates", Claim: "The live vocabulary export and the committed snapshot both satisfy the committed schema, and the snapshot holds every exported entry.", Anchors: []invariants.Anchor{invariants.File(vocabularySchemaPath), invariants.File(vocabularyCatalogPath)}, Check: workflowVocabularyValidates},
+	{Name: "generated-client-notices-match-the-catalog", Claim: "The generated client notices hold exactly the catalog's kinds.", Anchors: []invariants.Anchor{invariants.File(clientNoticesPath)}, Check: generatedClientNoticesMatch},
+	{Name: "den-types-are-generated-only", Claim: "Den's wire types come only from codegen: the generated file carries its marker and flat aliases, and no hand mirror sits beside it.", Anchors: []invariants.Anchor{denTypes}, Check: denTypesAreGeneratedOnly},
+	{Name: "api-error-codes-map-to-one-status", Claim: "Each code maps to exactly one error status, the generated lookup agrees, a 404 is named for its resource, and retired codes are deleted.", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesMapToOneStatus},
+	{Name: "api-error-codes-are-snake-case", Claim: "Api error codes are snake case.", Anchors: []invariants.Anchor{invariants.File(apiErrorVocabPath)}, Check: apiErrorCodesAreSnakeCase},
+	{Name: "startup-phases-agree", Claim: "The Tauri shell and Den step through the host's startup phases in order; Den shows every phase but the terminal ready.", Anchors: []invariants.Anchor{invariants.File(rustStartupPath), invariants.File(tsStartupPath)}, Check: startupPhasesAgree},
+	{Name: "web-research-catalog-matches-den", Claim: "The generated Den catalog holds the YAML catalog's providers, roles and default-enabled flags.", Anchors: []invariants.Anchor{invariants.File(webResearchCatalogPath)}, Check: webResearchCatalogMatchesDen},
+	{Name: "event-schemas-follow-the-topic-vocabulary", Claim: "docs/schemas/events holds one generated schema per topic, titled and referenced from the topic's payload, plus the envelope and generated enums.", Anchors: []invariants.Anchor{invariants.File(eventTopicVocabPath), invariants.Dir(eventSchemasDir)}, Check: eventSchemasFollowTopics},
 }
 
 // The config directory names and overlay helpers configdir defines are
@@ -70,7 +70,7 @@ func configRootNamesMirror(r *invariants.Run) {
 		text := r.Text(path)
 		for _, needle := range needles {
 			if !strings.Contains(text, needle) {
-				r.Report("%s does not spell %s", path, needle)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s does not spell %s", path, needle)
 			}
 		}
 	}
@@ -97,11 +97,11 @@ func operationsDeclarePersonAction(r *invariants.Run) {
 			switch strings.ToUpper(method) {
 			case "GET", "HEAD", "OPTIONS":
 				if op.PersonAction != "" {
-					r.Report("%s: a read is never recorded as a person action", label)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: a read is never recorded as a person action", label)
 				}
 			default:
 				if op.PersonAction != "record" && op.PersonAction != "none" {
-					r.Report("%s: declare x-person-action: record or none", label)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: declare x-person-action: record or none", label)
 				}
 			}
 		}
@@ -133,7 +133,7 @@ func workflowVocabularyValidates(r *invariants.Run) {
 		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 		must(r, "decode "+label, err)
 		if err := sch.Validate(doc); err != nil {
-			r.Report("%s does not satisfy %s: %v", label, vocabularySchemaPath, err)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s does not satisfy %s: %v", label, vocabularySchemaPath, err)
 		}
 	}
 	var snapshot struct {
@@ -141,7 +141,7 @@ func workflowVocabularyValidates(r *invariants.Run) {
 	}
 	must(r, "decode "+vocabularyCatalogPath, json.Unmarshal(committed, &snapshot))
 	if len(snapshot.Entries) != len(entries) {
-		r.Report("%s holds %d entries, the export %d; regenerate it", vocabularyCatalogPath, len(snapshot.Entries), len(entries))
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s holds %d entries, the export %d; regenerate it", vocabularyCatalogPath, len(snapshot.Entries), len(entries))
 	}
 }
 
@@ -159,7 +159,10 @@ func generatedClientNoticesMatch(r *invariants.Run) {
 	for _, m := range clientNoticeKey.FindAllStringSubmatch(r.Text(clientNoticesPath), -1) {
 		generated = append(generated, m[1])
 	}
-	r.Diff("client notice kinds; run ./task codegen:client-notices", kinds, generated)
+	r.ExactCoverage("client_notice_kinds",
+		invariants.Side{Name: "catalog client notice kinds", Items: inputItems("lycaon/internal/clientnotice", kinds)},
+		invariants.Side{Name: "generated client notices (run ./task codegen:client-notices)", Items: inputItems(clientNoticesPath, generated)},
+	)
 }
 
 // Den's wire types come only from codegen: the generated file carries its
@@ -167,14 +170,14 @@ func generatedClientNoticesMatch(r *invariants.Run) {
 func denTypesAreGeneratedOnly(r *invariants.Run) {
 	text := r.Text(denTypesPath)
 	if !strings.Contains(text, denTypesMarker) {
-		r.Report("%s lacks %q; regenerate with ./task codegen:den-types", denTypesPath, denTypesMarker)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s lacks %q; regenerate with ./task codegen:den-types", denTypesPath, denTypesMarker)
 	}
 	if !strings.Contains(text, `export type Session = components["schemas"]["Session"]`) {
-		r.Report("%s lacks the flat Session alias codegen emits", denTypesPath)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s lacks the flat Session alias codegen emits", denTypesPath)
 	}
 	for _, path := range r.Glob("lycaon-den/src/api/types*.ts") {
 		if path != denTypesPath && !strings.HasSuffix(path, ".test.ts") {
-			r.Report("%s mirrors wire types by hand beside %s", path, denTypesPath)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s mirrors wire types by hand beside %s", path, denTypesPath)
 		}
 	}
 }
@@ -217,27 +220,27 @@ func apiErrorCodesMapToOneStatus(r *invariants.Run) {
 	vocab := apiErrorVocab(r)
 	for _, entry := range vocab {
 		if len(entry.Status) != 1 {
-			r.Report("%s declares %d statuses; exactly one is required", entry.ID, len(entry.Status))
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s declares %d statuses; exactly one is required", entry.ID, len(entry.Status))
 			continue
 		}
 		status := entry.Status[0]
 		if status < 400 || status > 599 {
-			r.Report("%s declares non-error status %d", entry.ID, status)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s declares non-error status %d", entry.ID, status)
 		}
 		if got := wire.ApiErrorCode(entry.ID).HTTPStatus(); got != status {
-			r.Report("%s: generated HTTPStatus() = %d, the vocabulary says %d", entry.ID, got, status)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: generated HTTPStatus() = %d, the vocabulary says %d", entry.ID, got, status)
 		}
 		if status == 404 && entry.ID != "not_found" && !strings.HasSuffix(entry.ID, "_not_found") {
-			r.Report("%s answers 404 but is not named <resource>_not_found", entry.ID)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s answers 404 but is not named <resource>_not_found", entry.ID)
 		}
 		for _, key := range entry.Keys {
 			if key == "deprecated" || key == "successor" {
-				r.Report("%s carries %s; retired codes are deleted, not deprecated", entry.ID, key)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s carries %s; retired codes are deleted, not deprecated", entry.ID, key)
 			}
 		}
 	}
 	if len(vocab) != len(wire.AllApiErrorCodeValues()) {
-		r.Report("the vocabulary lists %d codes but Go declares %d", len(vocab), len(wire.AllApiErrorCodeValues()))
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "the vocabulary lists %d codes but Go declares %d", len(vocab), len(wire.AllApiErrorCodeValues()))
 	}
 }
 
@@ -246,7 +249,7 @@ var snakeCode = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 func apiErrorCodesAreSnakeCase(r *invariants.Run) {
 	for _, entry := range apiErrorVocab(r) {
 		if !snakeCode.MatchString(entry.ID) {
-			r.Report("error code %q is not lowercase snake_case", entry.ID)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "error code %q is not lowercase snake_case", entry.ID)
 		}
 	}
 }
@@ -270,7 +273,7 @@ func startupPhasesAgree(r *invariants.Run) {
 		rust = append(rust, snakeCase(v[1]))
 	}
 	if !slices.Equal(rust, want) {
-		r.Report("Rust startup phases %v, want %v", rust, want)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "Rust startup phases %v, want %v", rust, want)
 	}
 	list := regexp.MustCompile(`(?s)ENGINE_STARTUP_PHASES = \[(.*?)\] as const`).FindStringSubmatch(r.Text(tsStartupPath))
 	if list == nil {
@@ -281,7 +284,7 @@ func startupPhasesAgree(r *invariants.Run) {
 		ts = append(ts, q[1])
 	}
 	if visible := want[:len(want)-1]; !slices.Equal(ts, visible) {
-		r.Report("TypeScript startup phases %v, want %v", ts, visible)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "TypeScript startup phases %v, want %v", ts, visible)
 	}
 }
 
@@ -315,7 +318,10 @@ func webResearchCatalogMatchesDen(r *invariants.Run) {
 			}
 		}
 	}
-	r.Diff("WebResearchProviderId", cat.IDs(), ids)
+	r.ExactCoverage("web_research_provider_ids",
+		invariants.Side{Name: "catalog WebResearchProviderId", Items: inputItems("lycaon/internal/webresearch", cat.IDs())},
+		invariants.Side{Name: "Den WebResearchProviderId", Items: inputItems(webResearchCatalogPath, ids)},
+	)
 	roles := map[string][]string{}
 	for _, m := range denCatalogRole.FindAllStringSubmatch(den, -1) {
 		roles[m[1]] = nil
@@ -328,7 +334,7 @@ func webResearchCatalogMatchesDen(r *invariants.Run) {
 	for _, entry := range cat.Entries() {
 		got, ok := roles[entry.ID]
 		if !ok {
-			r.Report("WEB_RESEARCH_CATALOG has no entry %s", entry.ID)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "WEB_RESEARCH_CATALOG has no entry %s", entry.ID)
 			continue
 		}
 		want := []string{string(webresearch.RoleResults)}
@@ -338,9 +344,12 @@ func webResearchCatalogMatchesDen(r *invariants.Run) {
 				want = append(want, string(role))
 			}
 		}
-		r.Diff(entry.ID+" roles", want, got)
+		r.ExactCoverage(callIdent("web_research_roles", entry.ID),
+			invariants.Side{Name: entry.ID + " catalog roles", Items: inputItems("lycaon/internal/webresearch", want)},
+			invariants.Side{Name: entry.ID + " Den roles", Items: inputItems(webResearchCatalogPath, got)},
+		)
 		if entry.DefaultEnabled && !strings.Contains(denEntry(den, entry.ID), "default_enabled: true") {
-			r.Report("WEB_RESEARCH_CATALOG entry %s lacks default_enabled: true", entry.ID)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "WEB_RESEARCH_CATALOG entry %s lacks default_enabled: true", entry.ID)
 		}
 	}
 }
@@ -375,7 +384,7 @@ func eventSchemasFollowTopics(r *invariants.Run) {
 		want = append(want, topic.ID+".json")
 		_, payload, ok := strings.Cut(topic.Payload, schemaRefPrefix)
 		if !ok {
-			r.Report("topic %s has payload ref %q outside %s", topic.ID, topic.Payload, schemaRefPrefix)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "topic %s has payload ref %q outside %s", topic.ID, topic.Payload, schemaRefPrefix)
 			continue
 		}
 		var schema struct {
@@ -385,12 +394,15 @@ func eventSchemasFollowTopics(r *invariants.Run) {
 		path := eventSchemasDir + "/" + topic.ID + ".json"
 		must(r, "decode "+path, json.Unmarshal(r.Bytes(path), &schema))
 		if wantRef := "../../openapi/components/schemas/" + topic.Payload; schema.Title != payload || schema.Ref != wantRef {
-			r.Report("%s has title %q and $ref %q, want %q and %q", path, schema.Title, schema.Ref, payload, wantRef)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has title %q and $ref %q, want %q and %q", path, schema.Title, schema.Ref, payload, wantRef)
 		}
 	}
 	var got []string
 	for _, path := range r.Glob(eventSchemasDir + "/*.json") {
 		got = append(got, strings.TrimPrefix(path, eventSchemasDir+"/"))
 	}
-	r.Diff("generated event schemas", want, got)
+	r.ExactCoverage("event_schemas",
+		invariants.Side{Name: "declared event schemas", Items: inputItems(eventTopicVocabPath, want)},
+		invariants.Side{Name: "generated event schemas", Items: inputItems(eventSchemasDir, got)},
+	)
 }

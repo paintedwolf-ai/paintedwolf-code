@@ -16,11 +16,13 @@ import (
 var Family = invariants.Family{Name: "untyped-boundary", Invariants: []invariants.Invariant{
 	{
 		Name:    "sql-arguments-are-driver-values",
+		Claim:   "sqlArgumentsAreDriverValues: every argument bound into a SQL statement is a value database/sql's default parameter converter accepts.",
 		Anchors: []invariants.Anchor{invariants.Package("internal/db")},
 		Check:   sqlArgumentsAreDriverValues,
 	},
 	{
 		Name:    "oar-facts-have-evaluator-types",
+		Claim:   "oarFactsHaveEvaluatorTypes: every value written into a fact map that reaches the rule evaluator has a Go type the evaluator's fact coercion reads.",
 		Anchors: []invariants.Anchor{invariants.Func("internal/oarcore", "coerce"), invariants.Package("internal/oar")},
 		Check:   oarFactsHaveEvaluatorTypes,
 	},

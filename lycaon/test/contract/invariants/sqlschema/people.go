@@ -15,7 +15,7 @@ var personActorValues = []string{"user", "human", "person", "user_stop", "restor
 
 // derivedPersonTables name their person through a linked row.
 var derivedPersonTables = []invariants.Exemption{
-	{Key: "turns", Reason: "a user turn's people are its prompt_submissions.submitted_by, linked by turn_submissions"},
+	{Call: "check", Finding: "violation", Key: "turns", Reason: "a user turn's people are its prompt_submissions.submitted_by, linked by turn_submissions"},
 }
 
 type personColumn struct {
@@ -28,16 +28,16 @@ type personColumn struct {
 func personColumnsAreKeyedConstrainedAndIndexed(r *invariants.Run) {
 	for _, col := range peopleReferences(r) {
 		if !col.notNull && !checkMentions(tableSQL(r, col.table), col.column) {
-			r.Report("%s.%s: a nullable person column needs a CHECK that says when it is absent", col.table, col.column)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s.%s: a nullable person column needs a CHECK that says when it is absent", col.table, col.column)
 		}
 		if count(r, `SELECT COUNT(*) FROM pragma_index_list(?) AS il JOIN pragma_index_info(il.name) AS ii ON ii.seqno = 0 WHERE ii.name = ?`, col.table, col.column) == 0 {
-			r.Report("%s.%s: no index leads with this person column", col.table, col.column)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s.%s: no index leads with this person column", col.table, col.column)
 		}
 	}
 	for _, table := range tables(r) {
 		for _, column := range columnValues(r, `SELECT name FROM pragma_table_info(?)`, table) {
 			if strings.HasSuffix(column, "person_id") && count(r, `SELECT COUNT(*) FROM pragma_foreign_key_list(?) WHERE "from" = ? AND "table" = 'people'`, table, column) == 0 {
-				r.Report("%s.%s: a person column must reference people(id)", table, column)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s.%s: a person column must reference people(id)", table, column)
 			}
 		}
 	}
@@ -54,8 +54,9 @@ func personActorVocabularyNamesThePerson(r *invariants.Run) {
 			continue
 		}
 		column, value, ok := personActor(tableSQL(r, table))
-		if ok && !withPeople[table] && !r.Exempt(table) {
-			r.Report("%s.%s = '%s' names a person but the table has no people(id) column", table, column, value)
+		id := invariants.ID{Call: "check", Finding: "violation", Key: table}
+		if ok && !withPeople[table] && !r.Exempt(id) {
+			r.ReportInput(invariants.InputSite{File: invariants.SchemaPath, Key: table}, id, "%s.%s = '%s' names a person but the table has no people(id) column", table, column, value)
 		}
 	}
 }

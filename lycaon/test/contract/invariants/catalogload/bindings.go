@@ -83,6 +83,7 @@ var bindingClosure = []invariants.Invariant{{
 	// Every binding fires on a catalogued anchor and renders a stock
 	// template, and every catalogued anchor declares its envelope.
 	Name:    "anchor-bindings-close-over-catalog-and-templates",
+	Claim:   "Every binding fires on a catalogued anchor and renders a stock template, and every catalogued anchor declares its envelope.",
 	Anchors: []invariants.Anchor{invariants.File("lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml")},
 	Check: func(r *invariants.Run) {
 		var doc struct {
@@ -97,7 +98,7 @@ var bindingClosure = []invariants.Invariant{{
 			if id := strings.TrimSpace(a.ID); id != "" {
 				catalogued[id] = true
 				if a.Envelope.Kind == 0 {
-					r.Report("anchor %s declares no envelope", id)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "anchor %s declares no envelope", id)
 				}
 			}
 		}
@@ -108,22 +109,22 @@ var bindingClosure = []invariants.Invariant{{
 				return
 			}
 			if !catalogued[string(b.On)] {
-				r.Report("%s binding on %s fires on an uncatalogued anchor", kind, b.On)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s binding on %s fires on an uncatalogued anchor", kind, b.On)
 			}
 			if b.Render == "" {
 				if kind == "inform" {
-					r.Report("inform binding on %s renders nothing", b.On)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "inform binding on %s renders nothing", b.On)
 				}
 				return
 			}
 			if b.HintCode != "" {
 				if _, ok := reg.HintMessage(b.HintCode); !ok {
-					r.Report("%s binding on %s references missing or empty hint %s", kind, b.On, b.HintCode)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s binding on %s references missing or empty hint %s", kind, b.On, b.HintCode)
 				}
 				return
 			}
 			if _, err := catalogfixture.StockGuidancePath(b.Render); err != nil {
-				r.Report("%s binding on %s renders the missing template %s", kind, b.On, b.Render)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s binding on %s renders the missing template %s", kind, b.On, b.Render)
 			}
 		}
 		for _, b := range reg.AllInform() {
@@ -136,6 +137,7 @@ var bindingClosure = []invariants.Invariant{{
 }, {
 	// Every guidance template is rendered by some inform binding.
 	Name:    "guidance-templates-have-inform-bindings",
+	Claim:   "Every guidance template is rendered by some inform binding.",
 	Anchors: []invariants.Anchor{invariants.Dir(guidanceDir)},
 	Check: func(r *invariants.Run) {
 		reg := bindings(r)
@@ -148,7 +150,7 @@ var bindingClosure = []invariants.Invariant{{
 		for _, rel := range r.Glob(guidanceDir + "/*.md") {
 			stem := strings.TrimSuffix(rel[strings.LastIndex(rel, "/")+1:], ".md")
 			if !renders[stem] {
-				r.Report("%s has no inform binding that renders it", rel)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has no inform binding that renders it", rel)
 			}
 		}
 	},

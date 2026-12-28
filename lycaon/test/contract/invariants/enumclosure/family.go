@@ -17,9 +17,9 @@ import (
 var Family = invariants.Family{Name: "enum-closure", Invariants: []invariants.Invariant{
 	discoveryRule,
 	emitDoorRule,
-	{Name: "extension-diagnostics-are-registered-and-graded", Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "allDiagnosticCodes"), invariants.Decl("internal/extpacks", "diagnosticSeverity")}, Check: extensionDiagnosticsRegisteredAndGraded},
-	{Name: "worker-promote-outcomes-are-emitted", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "WorkerPromotePathOutcome")}, Check: workerPromoteOutcomesAreEmitted},
-	{Name: "worker-promote-reasons-are-referenced", Anchors: []invariants.Anchor{invariants.Package("pkg/api")}, Check: workerPromoteReasonsAreReferenced},
+	{Name: "extension-diagnostics-are-registered-and-graded", Claim: "Each Diag* constant is listed in allDiagnosticCodes and graded in diagnosticSeverity, or it silently defaults to error; the registry lists only declared constants.", Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "allDiagnosticCodes"), invariants.Decl("internal/extpacks", "diagnosticSeverity")}, Check: extensionDiagnosticsRegisteredAndGraded},
+	{Name: "worker-promote-outcomes-are-emitted", Claim: "Every WorkerPromotePathOutcome value is produced by the worker package.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "WorkerPromotePathOutcome")}, Check: workerPromoteOutcomesAreEmitted},
+	{Name: "worker-promote-reasons-are-referenced", Claim: "Every WorkerPromoteReason code is referenced by worker or session code.", Anchors: []invariants.Anchor{invariants.Package("pkg/api")}, Check: workerPromoteReasonsAreReferenced},
 	approvalGrantCategoriesRule,
 	executionCapabilitiesRule,
 	approvalTargetKindsRule,
@@ -60,12 +60,12 @@ func stringConstValues(r *invariants.Run, dir string, selected map[string]*types
 	for _, name := range sortedKeys(selected) {
 		c := selected[name]
 		if c.Val().Kind() != constant.String {
-			r.ReportAt(c.Pos(), "%s.%s must have a string value", dir, name)
+			r.ReportAt(c.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(c.Pos())}, "%s.%s must have a string value", dir, name)
 			continue
 		}
 		value := constant.StringVal(c.Val())
 		if previous, duplicate := values[value]; duplicate {
-			r.ReportAt(c.Pos(), "%s.%s duplicates %s with value %q", dir, name, previous, value)
+			r.ReportAt(c.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(c.Pos())}, "%s.%s duplicates %s with value %q", dir, name, previous, value)
 		}
 		values[value] = name
 	}
@@ -106,15 +106,15 @@ func extensionDiagnosticsRegisteredAndGraded(r *invariants.Run) {
 	r.Expect(len(graded), "diagnosticSeverity rows")
 	for _, name := range sortedKeys(declared) {
 		if !slices.Contains(registered, name) {
-			r.Report("%s is declared but missing from allDiagnosticCodes", name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s is declared but missing from allDiagnosticCodes", name)
 		}
 		if !slices.Contains(graded, name) {
-			r.Report("%s has no diagnosticSeverity row, so it defaults to error", name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has no diagnosticSeverity row, so it defaults to error", name)
 		}
 	}
 	for _, name := range registered {
 		if declared[name] == nil {
-			r.Report("allDiagnosticCodes lists %s, which is not a declared diagnostic constant", name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "allDiagnosticCodes lists %s, which is not a declared diagnostic constant", name)
 		}
 	}
 }
@@ -150,7 +150,7 @@ func workerPromoteOutcomesAreEmitted(r *invariants.Run) {
 	used := referenced(r, declared, "internal/worker")
 	for _, name := range sortedKeys(declared) {
 		if !used[name] {
-			r.Report("api.%s is never produced in internal/worker; emit it from a production path or remove it", name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "api.%s is never produced in internal/worker; emit it from a production path or remove it", name)
 		}
 	}
 }
@@ -163,7 +163,7 @@ func workerPromoteReasonsAreReferenced(r *invariants.Run) {
 	used := referenced(r, declared, "internal/worker", "internal/session")
 	for _, name := range sortedKeys(declared) {
 		if !used[name] {
-			r.Report("api.%s is never referenced in worker or session production code", name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "api.%s is never referenced in worker or session production code", name)
 		}
 	}
 }

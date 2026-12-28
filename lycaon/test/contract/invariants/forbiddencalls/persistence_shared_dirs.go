@@ -20,7 +20,8 @@ var designatedSharedDirPruners = map[string]bool{
 var persistenceSharedDirs = []invariants.Invariant{{
 	// No code under the data root removes a shared directory outside the
 	// designated pruners (GB10 I7, first case GB03-F1 / #2924).
-	Name: "persistence-no-shared-dir-removal-outside-pruners",
+	Name:  "persistence-no-shared-dir-removal-outside-pruners",
+	Claim: "No code under the data root removes a shared directory outside the designated pruners (GB10 I7, first case GB03-F1 / #2924).",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/blobstore", "Store.Put"),
 		invariants.Func("internal/blobstore", "Store.Maintain"),
@@ -42,10 +43,10 @@ var persistenceSharedDirs = []invariants.Invariant{{
 				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
 					if ref.Object.Name == "Remove" {
 						if ref.Use != invariants.RefCall {
-							if designatedSharedDirPruners[fnKey] || r.Exempt(fnKey) {
+							if designatedSharedDirPruners[fnKey] || r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: fnKey}) {
 								return
 							}
-							r.ReportAt(ref.Pos, "os.Remove used as a value in %s; its arguments cannot be checked", fn.Name.Name)
+							r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ref.Pos)}, "os.Remove used as a value in %s; its arguments cannot be checked", fn.Name.Name)
 							return
 						}
 						call := ref.Node.(*ast.CallExpr)
@@ -55,10 +56,10 @@ var persistenceSharedDirs = []invariants.Invariant{{
 					} else if ref.Use == invariants.RefCall && len(ref.Node.(*ast.CallExpr).Args) == 0 {
 						return
 					}
-					if designatedSharedDirPruners[fnKey] || r.Exempt(fnKey) {
+					if designatedSharedDirPruners[fnKey] || r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: fnKey}) {
 						return
 					}
-					r.ReportAt(ref.Pos, "os.%s removes a shared directory in %s outside designated pruners (GB10 I7)", ref.Object.Name, fn.Name.Name)
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ref.Pos)}, "os.%s removes a shared directory in %s outside designated pruners (GB10 I7)", ref.Object.Name, fn.Name.Name)
 				}, removeTargets...)
 			})
 		}

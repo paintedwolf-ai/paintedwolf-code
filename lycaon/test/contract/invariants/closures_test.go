@@ -30,7 +30,7 @@ type failureModes struct {
 func (m failureModes) run(t *testing.T) {
 	t.Helper()
 	stale := m.rule
-	stale.Exempt = append(append([]invariants.Exemption(nil), m.rule.Exempt...), invariants.Exemption{Key: "no-such-key", Reason: "fixture"})
+	stale.Exempt = append(append([]invariants.Exemption(nil), m.rule.Exempt...), invariants.Exemption{Call: "check", Finding: "violation", Key: "no-such-key", Reason: "fixture"})
 	for name, tc := range map[string]struct {
 		rule   invariants.Invariant
 		corpus func(t *testing.T) *invariants.Corpus

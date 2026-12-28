@@ -11,7 +11,7 @@ import (
 func awaitOutcomeProjection(domain string) invariants.Exemption {
 	members := []string{"canceled", "completed", "coverage_exceeded", "denied", "dismissed", "error", "expired", "failed", "interrupted", "kept", "matched", "message", "needs_decision", "notice", "redacted", "refused", "rejected", "resync", "revoked", "running", "satisfied", "source_lost", "timed_out", "unavailable", "unpublished"}
 	return invariants.Exemption{
-		Key:    copyIdentity("lycaon/internal/await/outcome.go", "=outcomeFailed", "map", domain, members),
+		Call: "check", Finding: "violation", Key: copyIdentity("lycaon/internal/await/outcome.go", "=outcomeFailed", "map", domain, members),
 		Reason: "TestEveryOutcomeDeclaresWhetherItFailed checks the complete await.Outcome table across tool, turn and approval events.",
 	}
 }
@@ -21,7 +21,7 @@ func awaitOutcomeProjection(domain string) invariants.Exemption {
 // A stale row fails the contract.
 var paddedVocabExemptions = []invariants.Exemption{
 	{
-		Key: copyIdentity(
+		Call: "check", Finding: "violation", Key: copyIdentity(
 			"lycaon/config/packs/painted-wolf/platform/tools/schemas/scan_pack.yaml",
 			"/schema/properties/categories/items/enum",
 			"sequence",
@@ -34,7 +34,7 @@ var paddedVocabExemptions = []invariants.Exemption{
 	awaitOutcomeProjection("InvocationStatus"),
 	awaitOutcomeProjection("ToolResultOutcome"),
 	{
-		Key: copyIdentity(
+		Call: "check", Finding: "violation", Key: copyIdentity(
 			"lycaon/internal/logoutline/template.go",
 			"=templateStopwords",
 			"map",
@@ -44,7 +44,7 @@ var paddedVocabExemptions = []invariants.Exemption{
 		Reason: "English log-outline stopword table coincidentally containing syslog level words.",
 	},
 	{
-		Key: copyIdentity(
+		Call: "check", Finding: "violation", Key: copyIdentity(
 			"scripts/coordinator-benchmark/catalog_feed_search/families/cf09_presentation.py",
 			"=_API_STATE_TO_GAP/dictionary",
 			"dict",
@@ -54,7 +54,7 @@ var paddedVocabExemptions = []invariants.Exemption{
 		Reason: "Benchmark presentation state-to-gap table spanning legacy and current API status strings.",
 	},
 	{
-		Key: copyIdentity(
+		Call: "check", Finding: "violation", Key: copyIdentity(
 			"scripts/coordinator-benchmark/catalog_feed_search/families/cf05_generators.py",
 			"generate_f04_case/=routes/tuple",
 			"tuple",
@@ -154,9 +154,11 @@ func literalSetsDoNotPadDeclaredVocabularies(r *invariants.Run) {
 		}
 	}
 	for _, m := range found {
-		if !r.Exempt(reviewedCount(m.key, counts[m.key])) {
+		exKey := reviewedCount(m.key, counts[m.key])
+		id := invariants.ID{Call: "check", Finding: "violation", Key: exKey}
+		if !r.Exempt(id) {
 			s, v := m.site, m.vocab
-			r.Report("%s:%d: %s %s literal set [%s] pads declared vocabulary %s (%s) with [%s] at %q",
+			r.ReportInput(invariants.InputSite{File: s.File, Line: s.Line, Key: exKey}, id, "%s:%d: %s %s literal set [%s] pads declared vocabulary %s (%s) with [%s] at %q",
 				s.File, s.Line, s.Lang, s.Shape, strings.Join(s.Members, ","), v.Name, v.Source, strings.Join(m.extra, ","), s.Location)
 		}
 	}

@@ -190,10 +190,12 @@ func inspectRustScope(
 
 func reportRust(r *invariants.Run, key, detail string, reported *bool) {
 	*reported = true
-	if r.Exempt(key) {
+	id := invariants.ID{Call: "check", Finding: "violation", Key: key}
+	if r.Exempt(id) {
 		return
 	}
-	r.Report("%s branches on error text via %s", key, detail)
+	file, _, _ := strings.Cut(key, ":")
+	r.ReportInput(invariants.InputSite{File: file, Key: key}, id, "%s branches on error text via %s", key, detail)
 }
 
 func isErrClosureArg(closure *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {

@@ -15,7 +15,7 @@ const (
 // literal, or a generated policycode variable or its String(), by the
 // identifier its generated declaration holds.
 func PolicyCodeID(r *Run, f *GoFile, expr ast.Expr) (string, bool) {
-	if id, ok := StringLit(expr); ok {
+	if id, ok := LiteralString(expr); ok {
 		return id, true
 	}
 	if call, ok := ast.Unparen(expr).(*ast.CallExpr); ok && len(call.Args) == 0 {

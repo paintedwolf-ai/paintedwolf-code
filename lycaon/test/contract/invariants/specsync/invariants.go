@@ -98,10 +98,10 @@ func openAPIPathParameterInvariants(r *invariants.Run) {
 			expectedInPath[paramName] = true
 
 			if !rxSnakeCase.MatchString(paramName) {
-				r.Report("%s: path parameter %q must be lowercase snake_case", path, paramName)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: path parameter %q must be lowercase snake_case", path, paramName)
 			}
 			if forbiddenBareNouns[paramName] {
-				r.Report("%s: path parameter %q is a bare noun; use %s_id", path, paramName, paramName)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: path parameter %q is a bare noun; use %s_id", path, paramName, paramName)
 			}
 		}
 
@@ -131,17 +131,17 @@ func openAPIPathParameterInvariants(r *invariants.Run) {
 					name := asString(resolved["name"])
 					declaredPathParams[name] = true
 					if !expectedInPath[name] {
-						r.Report("%s %s: declared path parameter %q does not exist in URL template", methodUpper, path, name)
+						r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: declared path parameter %q does not exist in URL template", methodUpper, path, name)
 					}
 					if !asBool(resolved["required"]) {
-						r.Report("%s %s: path parameter %q must be required: true", methodUpper, path, name)
+						r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: path parameter %q must be required: true", methodUpper, path, name)
 					}
 				}
 			}
 
 			for p := range expectedInPath {
 				if !declaredPathParams[p] {
-					r.Report("%s %s: template parameter {%s} is missing from operation parameter declarations", methodUpper, path, p)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: template parameter {%s} is missing from operation parameter declarations", methodUpper, path, p)
 				}
 			}
 		}
@@ -192,13 +192,13 @@ func openAPIQueryParameterInvariants(r *invariants.Run) {
 				}
 
 				if !rxSnakeCase.MatchString(name) {
-					r.Report("%s %s: query parameter %q must be lowercase snake_case", methodUpper, path, name)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: query parameter %q must be lowercase snake_case", methodUpper, path, name)
 				}
 				if canonical, bad := forbiddenScoping[name]; bad {
-					r.Report("%s %s: query parameter %q is forbidden; use canonical %q", methodUpper, path, name, canonical)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: query parameter %q is forbidden; use canonical %q", methodUpper, path, name, canonical)
 				}
 				if canonical, bad := forbiddenSearch[name]; bad {
-					r.Report("%s %s: query parameter %q is forbidden; use canonical %q", methodUpper, path, name, canonical)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: query parameter %q is forbidden; use canonical %q", methodUpper, path, name, canonical)
 				}
 			}
 		}
@@ -228,7 +228,7 @@ func openAPIStatusCodeAndBodyInvariants(r *invariants.Run) {
 
 			if resp204 := asMap(responses["204"]); resp204 != nil {
 				if content := asMap(resp204["content"]); len(content) > 0 {
-					r.Report("%s %s: status 204 No Content must not define a response body", methodUpper, path)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: status 204 No Content must not define a response body", methodUpper, path)
 				}
 			}
 
@@ -236,7 +236,7 @@ func openAPIStatusCodeAndBodyInvariants(r *invariants.Run) {
 				content := asMap(resp201["content"])
 				ref := asString(resp201["$ref"])
 				if len(content) == 0 && ref == "" {
-					r.Report("%s %s: status 201 Created must define a response body schema", methodUpper, path)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: status 201 Created must define a response body schema", methodUpper, path)
 				}
 			}
 		}
@@ -255,7 +255,7 @@ func openAPISchemaPropertiesInvariants(r *invariants.Run) {
 		props := asMap(schemaMap["properties"])
 		for propName := range props {
 			if !rxSnakeCase.MatchString(propName) {
-				r.Report("schema %s: property %q must be lowercase snake_case", schemaName, propName)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "schema %s: property %q must be lowercase snake_case", schemaName, propName)
 			}
 		}
 	}
@@ -281,17 +281,17 @@ func openAPIOperationIDInvariants(r *invariants.Run) {
 
 			opID := asString(opMap["operationId"])
 			if opID == "" {
-				r.Report("%s %s: missing operationId", methodUpper, path)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: missing operationId", methodUpper, path)
 				continue
 			}
 
 			if !rxLowerCamelCase.MatchString(opID) {
-				r.Report("%s %s: operationId %q must be lowerCamelCase", methodUpper, path, opID)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: operationId %q must be lowerCamelCase", methodUpper, path, opID)
 			}
 
 			route := methodUpper + " " + path
 			if prior, exists := seenIDs[opID]; exists {
-				r.Report("duplicate operationId %q on %s (first seen on %s)", opID, route, prior)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "duplicate operationId %q on %s (first seen on %s)", opID, route, prior)
 			}
 			seenIDs[opID] = route
 		}
@@ -299,9 +299,9 @@ func openAPIOperationIDInvariants(r *invariants.Run) {
 }
 
 var invariantRules = []invariants.Invariant{
-	{Name: "openapi-path-parameters", Anchors: []invariants.Anchor{openAPI}, Check: openAPIPathParameterInvariants},
-	{Name: "openapi-query-parameters", Anchors: []invariants.Anchor{openAPI}, Check: openAPIQueryParameterInvariants},
-	{Name: "openapi-status-codes-and-bodies", Anchors: []invariants.Anchor{openAPI}, Check: openAPIStatusCodeAndBodyInvariants},
-	{Name: "openapi-property-casing", Anchors: []invariants.Anchor{openAPI}, Check: openAPISchemaPropertiesInvariants},
-	{Name: "openapi-operation-ids", Anchors: []invariants.Anchor{openAPI}, Check: openAPIOperationIDInvariants},
+	{Name: "openapi-path-parameters", Claim: "openAPIPathParameterInvariants verifies path parameter naming and template-parameter parity.", Anchors: []invariants.Anchor{openAPI}, Check: openAPIPathParameterInvariants},
+	{Name: "openapi-query-parameters", Claim: "openAPIQueryParameterInvariants verifies query parameter naming, scoping, and search conventions.", Anchors: []invariants.Anchor{openAPI}, Check: openAPIQueryParameterInvariants},
+	{Name: "openapi-status-codes-and-bodies", Claim: "openAPIStatusCodeAndBodyInvariants verifies response status codes and body shapes.", Anchors: []invariants.Anchor{openAPI}, Check: openAPIStatusCodeAndBodyInvariants},
+	{Name: "openapi-property-casing", Claim: "openAPISchemaPropertiesInvariants verifies schema property casing.", Anchors: []invariants.Anchor{openAPI}, Check: openAPISchemaPropertiesInvariants},
+	{Name: "openapi-operation-ids", Claim: "openAPIOperationIDInvariants verifies operationId presence, format, and uniqueness.", Anchors: []invariants.Anchor{openAPI}, Check: openAPIOperationIDInvariants},
 }

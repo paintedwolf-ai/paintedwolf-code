@@ -1,6 +1,7 @@
 package vocabsets
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -22,11 +23,12 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 	one := func(key collectionRole) *LiteralSet {
 		matches := index[key]
 		if len(matches) != 1 {
-			r.Report("%s %s: expected one %s, got %d", key.file, key.binding, key.shape, len(matches))
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: expected one %s, got %d", key.file, key.binding, key.shape, len(matches))
 			return nil
 		}
 		return &sets[matches[0]]
 	}
+	diffIdx := 0
 	link := func(source collectionRole, consumers ...collectionRole) {
 		decl := one(source)
 		for _, consumer := range consumers {
@@ -35,7 +37,19 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 				continue
 			}
 			if !slices.Equal(use.Members, decl.Members) {
-				r.Diff(consumer.file+" "+consumer.binding+" against "+source.file+" "+source.binding, decl.Members, use.Members)
+				diffIdx++
+				declItems := make([]invariants.Item, 0, len(decl.Members))
+				for _, m := range decl.Members {
+					declItems = append(declItems, invariants.InputItem(invariants.InputSite{File: source.file, Key: m}))
+				}
+				useItems := make([]invariants.Item, 0, len(use.Members))
+				for _, m := range use.Members {
+					useItems = append(useItems, invariants.InputItem(invariants.InputSite{File: consumer.file, Key: m}))
+				}
+				r.EquivalentSets(fmt.Sprintf("schema_consumer_%d", diffIdx),
+					invariants.Side{Name: source.file + " " + source.binding, Items: declItems},
+					invariants.Side{Name: consumer.file + " " + consumer.binding, Items: useItems},
+				)
 				continue
 			}
 			use.NonSet = "verified projection of " + source.file + " " + source.binding
@@ -54,7 +68,7 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 	if core != nil && adapters != nil {
 		for _, key := range adapters.Members {
 			if !slices.Contains(core.Members, key) {
-				r.Report("host adapter for undeclared core anchor %q", key)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "host adapter for undeclared core anchor %q", key)
 			}
 		}
 		adapters.NonSet = "core anchor adapters checked by TestHostCapabilityDocumentCoversEveryCoreAnchor"

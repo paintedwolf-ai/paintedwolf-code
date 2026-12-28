@@ -83,17 +83,19 @@ func eachRule(r *invariants.Run, visit func(p detectionpack.Pack, rule detection
 var detectionPacks = []invariants.Invariant{{
 	// Every shipped rule is one the matcher supports.
 	Name:    "detection-pack-rules-are-supported",
+	Claim:   "Every shipped rule is one the matcher supports.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "LoadEffectiveDetectionPacks")},
 	Check: func(r *invariants.Run) {
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
 			if !rule.Supported {
-				r.Report("%s/%s is unsupported: %s", p.ID, rule.Slug, rule.UnsupportedReason)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s/%s is unsupported: %s", p.ID, rule.Slug, rule.UnsupportedReason)
 			}
 		})
 	},
 }, {
 	// Provider CLI packs stay point-precise: no verbs_* axis shared by rules.
 	Name:    "provider-detection-packs-stay-point-precise",
+	Claim:   "Provider CLI packs stay point-precise: no verbs_* axis shared by rules.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/security/host/detection-packs/aws-cli")},
 	Check: func(r *invariants.Run) {
 		for _, pack := range []string{"aws-cli", "azure-cli", "gcloud-cli"} {
@@ -113,7 +115,7 @@ var detectionPacks = []invariants.Invariant{{
 			}
 			for sel, n := range uses {
 				if n >= 2 {
-					r.Report("%s: %d rules share the %s axis", pack, n, sel)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: %d rules share the %s axis", pack, n, sel)
 				}
 			}
 		}
@@ -122,6 +124,7 @@ var detectionPacks = []invariants.Invariant{{
 	// Authored levels are live: a credential mint is informational, and
 	// anything else escalates above low.
 	Name:    "detection-pack-levels-are-not-inert",
+	Claim:   "Authored levels are live: a credential mint is informational, and anything else escalates above low.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/detectionpack", "EffectFromTags")},
 	Check: func(r *invariants.Run) {
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
@@ -131,7 +134,7 @@ var detectionPacks = []invariants.Invariant{{
 			mint := detectionpack.EffectFromTags(rule.Tags).MintsCredential
 			low := rule.Level == detectionpack.LevelLow || rule.Level == detectionpack.LevelInformational
 			if mint && rule.Level != detectionpack.LevelInformational || !mint && low {
-				r.Report("%s/%s level %s is inert for its effect", p.ID, rule.Slug, rule.Level)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s/%s level %s is inert for its effect", p.ID, rule.Slug, rule.Level)
 			}
 		})
 	},
@@ -139,18 +142,20 @@ var detectionPacks = []invariants.Invariant{{
 	// A rule with an effect class states exactly one place the effect lands,
 	// so it can raise a card.
 	Name:    "detection-pack-rules-are-gate-shaped",
+	Claim:   "A rule with an effect class states exactly one place the effect lands, so it can raise a card.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/detectionpack", "TagEffectExternal"), invariants.Decl("internal/detectionpack", "TagEffectLocal")},
 	Check: func(r *invariants.Run) {
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
 			effect := detectionpack.EffectFromTags(rule.Tags)
 			if effect.Tagged && !effect.MintsCredential && effect.External == effect.Local {
-				r.Report("%s/%s must declare exactly one of %s and %s", p.ID, rule.Slug, detectionpack.TagEffectExternal, detectionpack.TagEffectLocal)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s/%s must declare exactly one of %s and %s", p.ID, rule.Slug, detectionpack.TagEffectExternal, detectionpack.TagEffectLocal)
 			}
 		})
 	},
 }, {
 	// High and critical rules are unrecoverable; lower levels are not.
 	Name:    "detection-pack-level-matches-effect-class",
+	Claim:   "High and critical rules are unrecoverable; lower levels are not.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/detectionpack", "TagEffectUnrecoverable")},
 	Check: func(r *invariants.Run) {
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
@@ -161,11 +166,11 @@ var detectionPacks = []invariants.Invariant{{
 			switch rule.Level {
 			case detectionpack.LevelCritical, detectionpack.LevelHigh:
 				if !effect.Unrecoverable {
-					r.Report("%s/%s is %s but not unrecoverable", p.ID, rule.Slug, rule.Level)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s/%s is %s but not unrecoverable", p.ID, rule.Slug, rule.Level)
 				}
 			case detectionpack.LevelMedium, detectionpack.LevelLow, detectionpack.LevelInformational:
 				if effect.Unrecoverable {
-					r.Report("%s/%s is %s but unrecoverable; it belongs at high or critical", p.ID, rule.Slug, rule.Level)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s/%s is %s but unrecoverable; it belongs at high or critical", p.ID, rule.Slug, rule.Level)
 				}
 			}
 		})
@@ -174,13 +179,14 @@ var detectionPacks = []invariants.Invariant{{
 	// Image lists name the program that acts, never a launcher or a secrets
 	// wrapper in front of it.
 	Name:    "detection-pack-images-name-no-launchers",
+	Claim:   "Image lists name the program that acts, never a launcher or a secrets wrapper in front of it.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/detectionpack", "LoadCatalog")},
 	Check: func(r *invariants.Run) {
 		wrappers := []string{"npx", "bunx", "aws-vault", "sudo", "env", "doppler", "op"}
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
 			for _, img := range ruleImages(r, p.ID, rule.Slug) {
 				if contains(wrappers, img) {
-					r.Report("%s/%s Image lists the wrapper %s", p.ID, rule.Slug, img)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s/%s Image lists the wrapper %s", p.ID, rule.Slug, img)
 				}
 			}
 		})
@@ -188,6 +194,7 @@ var detectionPacks = []invariants.Invariant{{
 }, {
 	// An Image list naming one member of an equivalence class names them all.
 	Name:    "detection-pack-equivalence-classes-are-complete",
+	Claim:   "An Image list naming one member of an equivalence class names them all.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/detectionpack", "Pack.Equivalents")},
 	Check: func(r *invariants.Run) {
 		eachRule(r, func(p detectionpack.Pack, rule detectionpack.Rule) {
@@ -203,7 +210,7 @@ var detectionPacks = []invariants.Invariant{{
 				}
 				for _, m := range members {
 					if named && !contains(images, m) {
-						r.Report("%s/%s Image list names the %s class but not %s", p.ID, rule.Slug, canon, m)
+						r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s/%s Image list names the %s class but not %s", p.ID, rule.Slug, canon, m)
 					}
 				}
 			}
@@ -212,6 +219,7 @@ var detectionPacks = []invariants.Invariant{{
 }, {
 	// Every isolation outcome and sandbox reject code has policy copy.
 	Name:    "sandbox-reject-codes-have-policy-copy",
+	Claim:   "Every isolation outcome and sandbox reject code has policy copy.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/isolation", "Outcomes")},
 	Check: func(r *invariants.Run) {
 		codes := []string{"VERIFY_UNVERIFIABLE", "WEB_SEARCH_HOST_DENIED"}
@@ -220,7 +228,7 @@ var detectionPacks = []invariants.Invariant{{
 		}
 		for _, code := range codes {
 			if _, err := catalogfixture.StockPolicyFile(code); err != nil {
-				r.Report("sandbox code %s has no policy copy: %v", code, err)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "sandbox code %s has no policy copy: %v", code, err)
 			}
 		}
 	},

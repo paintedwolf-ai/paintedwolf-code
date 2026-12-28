@@ -11,17 +11,24 @@ const providerProfileDir = "internal/llm/providerprofile"
 
 var discoveryRule = invariants.Invariant{
 	Name:    "provider-discovery-strategies-have-rationale",
+	Claim:   "Provider discovery strategies have rationale.",
 	Anchors: []invariants.Anchor{invariants.Decl(providerProfileDir, "DiscoveryStrategy")},
 	Check: func(r *invariants.Run) {
 		declared := stringEnumValues(r, providerProfileDir, "DiscoveryStrategy")
-		var documented []string
+		var declaredItems, documentedItems []invariants.Item
+		for _, k := range sortedKeys(declared) {
+			declaredItems = append(declaredItems, invariants.InputItem(invariants.InputSite{File: "lycaon/" + providerProfileDir, Key: k}))
+		}
 		for strategy, rationale := range discoveryKeepSet {
-			documented = append(documented, string(strategy))
+			documentedItems = append(documentedItems, invariants.InputItem(invariants.InputSite{File: "lycaon/test/contract/invariants/enumclosure/discovery.go", Key: string(strategy)}))
 			if strings.TrimSpace(rationale) == "" {
-				r.Report("discovery strategy %q has no rationale", strategy)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "discovery strategy %q has no rationale", strategy)
 			}
 		}
-		r.Diff("declared discovery strategies vs documented strategies", sortedKeys(declared), documented)
+		r.ExactCoverage("discovery_strategies",
+			invariants.Side{Name: "declared discovery strategies", Items: declaredItems},
+			invariants.Side{Name: "documented strategies", Items: documentedItems},
+		)
 	},
 }
 

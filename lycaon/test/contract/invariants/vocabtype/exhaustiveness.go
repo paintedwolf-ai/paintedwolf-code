@@ -77,7 +77,7 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 
 	if defaultClause != nil {
 		if defaulted, pos, ok := defaultAssignsOrReturnsMember(pkg, defaultClause, vt); ok {
-			r.ReportAt(pos, "switch default on %s silently defaults to vocab member %q", vt.Name, defaulted)
+			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(pos)}, "switch default on %s silently defaults to vocab member %q", vt.Name, defaulted)
 			return
 		}
 	}
@@ -96,10 +96,10 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 	}
 	preview := formatMissingPreview(missing)
 	if defaultClause == nil {
-		r.ReportAt(stmt.Pos(), "switch on %s omits %d member(s) (%s) without a fail-closed default", vt.Name, len(missing), preview)
+		r.ReportAt(stmt.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(stmt.Pos())}, "switch on %s omits %d member(s) (%s) without a fail-closed default", vt.Name, len(missing), preview)
 		return
 	}
-	r.ReportAt(defaultClause.Pos(), "switch on %s omits %d member(s) (%s) and default does not return a non-nil error on every reachable path", vt.Name, len(missing), preview)
+	r.ReportAt(defaultClause.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(defaultClause.Pos())}, "switch on %s omits %d member(s) (%s) and default does not return a non-nil error on every reachable path", vt.Name, len(missing), preview)
 }
 
 func checkEmptyVocabDefault(r *invariants.Run, reg *Registry, pkg *invariants.TypedPackage, stmt *ast.IfStmt) {
@@ -117,7 +117,7 @@ func checkEmptyVocabDefault(r *invariants.Run, reg *Registry, pkg *invariants.Ty
 				continue
 			}
 			if val, ok := vocabMemberValue(pkg, assign.Rhs[i], vt); ok {
-				r.ReportAt(assign.Pos(), "empty check on %s silently defaults to vocab member %q", vt.Name, val)
+				r.ReportAt(assign.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(assign.Pos())}, "empty check on %s silently defaults to vocab member %q", vt.Name, val)
 			}
 		}
 	}
@@ -154,7 +154,7 @@ func unwrapStringCast(pkg *invariants.TypedPackage, expr ast.Expr) ast.Expr {
 }
 
 func isEmptyStringLit(expr ast.Expr) bool {
-	s, ok := invariants.StringLit(ast.Unparen(expr))
+	s, ok := invariants.LiteralString(ast.Unparen(expr))
 	return ok && s == ""
 }
 

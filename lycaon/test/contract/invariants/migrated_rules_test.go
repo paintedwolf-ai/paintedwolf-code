@@ -168,7 +168,7 @@ func TestRawSignalsRule(t *testing.T) {
 	t.Parallel()
 	check := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "raw-process-signals-stay-in-platform-adapters"))
 	check.Exempt = []invariants.Exemption{
-		{Key: "internal/osprocess", Reason: "owns platform signaling"},
+		{Call: "check", Finding: "violation", Key: "internal/osprocess", Reason: "owns platform signaling"},
 	}
 	const config = "lycaon/.golangci.yml"
 	files := map[string]string{

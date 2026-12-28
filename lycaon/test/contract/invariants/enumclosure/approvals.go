@@ -10,7 +10,8 @@ import (
 
 var (
 	approvalGrantCategoriesRule = invariants.Invariant{
-		Name: "approval-grant-categories-are-registered",
+		Name:  "approval-grant-categories-are-registered",
+		Claim: "Approval grant categories are registered.",
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/hitl", "approvalGrantCategoryRegistry"),
 			invariants.Decl("internal/hitl", "ApprovalGrantCategory"),
@@ -19,7 +20,8 @@ var (
 		Check: approvalGrantCategoriesAreRegistered,
 	}
 	executionCapabilitiesRule = invariants.Invariant{
-		Name: "execution-capabilities-are-registered",
+		Name:  "execution-capabilities-are-registered",
+		Claim: "Every ExecutionCapability constant in internal/hitl is registered in executionCapabilityRegistry and vice versa.",
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/hitl", "executionCapabilityRegistry"),
 			invariants.Decl("internal/hitl", "ExecutionCapability"),
@@ -27,7 +29,8 @@ var (
 		Check: executionCapabilitiesAreRegistered,
 	}
 	approvalTargetKindsRule = invariants.Invariant{
-		Name: "approval-target-kinds-are-registered",
+		Name:  "approval-target-kinds-are-registered",
+		Claim: "Every ApprovalTargetKind constant in pkg/api is registered in internal/hitl.approvalTargetRegistry and vice versa.",
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/hitl", "approvalTargetRegistry"),
 			invariants.Decl("pkg/api", "ApprovalTargetKind"),
@@ -46,7 +49,7 @@ func approvalGrantCategoriesAreRegistered(r *invariants.Run) {
 	wireValues := stringEnumValues(r, "pkg/api", "ApprovalGrantCategory")
 	for _, value := range sortedKeys(wireValues) {
 		if _, ok := declaredValues[value]; !ok {
-			r.Report("pkg/api.%s (%q) has no matching ApprovalGrantCategory declaration in internal/hitl", wireValues[value], value)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "pkg/api.%s (%q) has no matching ApprovalGrantCategory declaration in internal/hitl", wireValues[value], value)
 		}
 	}
 }
@@ -73,16 +76,16 @@ func compareConstRegistrationBothWays(r *invariants.Run, pkgDir, registryName st
 	seen := map[string]bool{}
 	for _, name := range registered {
 		if seen[name] {
-			r.Report("%s.%s lists %s more than once", pkgDir, registryName, name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s.%s lists %s more than once", pkgDir, registryName, name)
 		}
 		seen[name] = true
 		if declared[name] == nil {
-			r.Report("%s.%s lists %s, which is not a declared constant", pkgDir, registryName, name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s.%s lists %s, which is not a declared constant", pkgDir, registryName, name)
 		}
 	}
 	for _, name := range sortedKeys(declared) {
 		if !slices.Contains(registered, name) {
-			r.Report("%s.%s is declared but missing from %s", pkgDir, name, registryName)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s.%s is declared but missing from %s", pkgDir, name, registryName)
 		}
 	}
 }
@@ -102,7 +105,7 @@ func fieldIdentsInSlice(r *invariants.Run, node ast.Node, fieldName string) []st
 		for _, elt := range lit.Elts {
 			item, ok := elt.(*ast.CompositeLit)
 			if !ok {
-				r.ReportAt(elt.Pos(), "expected a registry literal with %s", fieldName)
+				r.ReportAt(elt.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(elt.Pos())}, "expected a registry literal with %s", fieldName)
 				continue
 			}
 			start := len(out)
@@ -123,7 +126,7 @@ func fieldIdentsInSlice(r *invariants.Run, node ast.Node, fieldName string) []st
 				}
 			}
 			if len(out) == start {
-				r.ReportAt(item.Pos(), "expected a named constant for %s", fieldName)
+				r.ReportAt(item.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(item.Pos())}, "expected a named constant for %s", fieldName)
 			}
 		}
 		return false

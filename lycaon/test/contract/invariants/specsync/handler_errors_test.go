@@ -233,6 +233,7 @@ func TestHandlerErrorScanResolvesEachPattern(t *testing.T) {
 	var details detailEmissions
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
+		Claim:   "Scan.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
 		Check:   func(r *invariants.Run) { handlers, details, _ = handlerScan(r, tree) },
 	})
@@ -350,6 +351,7 @@ func (s *Server) handlePut(w http.ResponseWriter, _ *http.Request) {
 	var details detailEmissions
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
+		Claim:   "Scan.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
 		Check:   func(r *invariants.Run) { handlers, details, _ = handlerScan(r, tree) },
 	})
@@ -643,6 +645,7 @@ func (s *Server) handleExplicitBoundary(w http.ResponseWriter, _ *http.Request) 
 	var guardedCodes map[string]bool
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
+		Claim:   "Scan.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
 		Check: func(r *invariants.Run) {
 			prog := tree.load(r.Types(), r.Go().ModuleDir)
@@ -650,7 +653,7 @@ func (s *Server) handleExplicitBoundary(w http.ResponseWriter, _ *http.Request) 
 			var problems []string
 			handlers, problems = prog.scan()
 			for _, p := range problems {
-				r.Report("%s", p)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s", p)
 			}
 			guardedCodes = prog.sentinels.guardedCodes
 		},

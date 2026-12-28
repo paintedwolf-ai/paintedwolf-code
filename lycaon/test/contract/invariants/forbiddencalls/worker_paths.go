@@ -34,6 +34,7 @@ func recordedNameAnchors() []invariants.Anchor {
 
 var workerPaths = []invariants.Invariant{{
 	Name:    "worker-paths-keep-their-spelling",
+	Claim:   "Worker paths keep their spelling.",
 	Anchors: recordedNameAnchors(),
 	Check: func(r *invariants.Run) {
 		fields := make(map[types.Object]bool)
@@ -70,7 +71,7 @@ var workerPaths = []invariants.Invariant{{
 					}
 					sel, ok := ast.Unparen(call.Args[0]).(*ast.SelectorExpr)
 					if ok && fields[group.Info.Uses[sel.Sel]] {
-						r.ReportAt(sel.Pos(), "trimming a recorded name can select a different file")
+						r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(sel.Pos())}, "trimming a recorded name can select a different file")
 					}
 				}, trims...)
 			}

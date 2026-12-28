@@ -32,7 +32,7 @@ func TestPromptRenderFailsClosed(t *testing.T) {
 	t.Parallel()
 	hostPaths := invariantstest.Rule(t, promptrender.Family, "templates-render-no-host-paths")
 	stale := invariantstest.Bare(hostPaths)
-	stale.Exempt = []invariants.Exemption{{Key: "config/packs/painted-wolf/platform/guidance/retired.md: r.path", Reason: "fixture"}}
+	stale.Exempt = []invariants.Exemption{{Call: "check", Finding: "violation", Key: "config/packs/painted-wolf/platform/guidance/retired.md: r.path", Reason: "fixture"}}
 	for name, tc := range map[string]struct {
 		rule       invariants.Invariant
 		files      map[string]string

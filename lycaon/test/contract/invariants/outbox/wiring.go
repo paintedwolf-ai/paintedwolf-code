@@ -52,7 +52,7 @@ func everyOutboxBearingStoreIsWired(r *invariants.Run) {
 	}
 	for _, pkg := range sortedKeys(declared) {
 		if !wired[pkg] {
-			r.Report("%s declares %s at %s but the app never wires it", pkg, outboxSetterName, declared[pkg])
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s declares %s at %s but the app never wires it", pkg, outboxSetterName, declared[pkg])
 		}
 	}
 }

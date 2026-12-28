@@ -22,6 +22,7 @@ var verificationVocabularies = []string{
 // a new member reaches the projection instead of being refused as unknown.
 var verificationVocabularyRule = invariants.Invariant{
 	Name:    "verification-summary-handles-every-vocabulary-member",
+	Claim:   "Verification summary handles every vocabulary member.",
 	Anchors: verificationVocabularyAnchors(),
 	Check: func(r *invariants.Run) {
 		for _, typeName := range verificationVocabularies {
@@ -32,7 +33,7 @@ var verificationVocabularyRule = invariants.Invariant{
 			used := referenced(r, declared, verificationDir)
 			for _, name := range sortedKeys(declared) {
 				if !used[name] {
-					r.Report("api.%s is never handled in %s; add it to the summary's vocabulary switches", name, verificationDir)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "api.%s is never handled in %s; add it to the summary's vocabulary switches", name, verificationDir)
 				}
 			}
 		}

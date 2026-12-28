@@ -200,7 +200,7 @@ func TestOutboxClosureFailsClosed(t *testing.T) {
 	t.Parallel()
 	mutators := invariantstest.Bare(invariantstest.Rule(t, outbox.Family, "mutators-announce-their-transition"))
 	exempted := mutators
-	exempted.Exempt = []invariants.Exemption{{Key: "internal/store/store.go:CreateWidget", Reason: "fixture"}}
+	exempted.Exempt = []invariants.Exemption{{Call: "check", Finding: "violation", Key: "internal/store/store.go:CreateWidget", Reason: "fixture"}}
 	for name, tc := range map[string]struct {
 		rule  invariants.Invariant
 		files map[string]string

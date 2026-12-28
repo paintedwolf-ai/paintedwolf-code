@@ -37,11 +37,12 @@ var prompts = []invariants.Invariant{{
 	// The retrieval delimiter has one implementation; a second would be a
 	// second boundary for the model to learn.
 	Name:    "retrieval-marker-has-one-implementation",
+	Claim:   "The retrieval delimiter has one implementation; a second would be a second boundary for the model to learn.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/datamark", "Frame")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			if !invariants.Under(f, "internal/datamark") && bytes.ContainsAny(f.Bytes(), "⟪⟫") {
-				r.Report("%s writes the retrieval delimiter outside internal/datamark", f.Rel)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s writes the retrieval delimiter outside internal/datamark", f.Rel)
 			}
 		}
 	},
@@ -49,12 +50,13 @@ var prompts = []invariants.Invariant{{
 	// Marking happens where content becomes a message; a handler that marks
 	// its own output caches a nonce and is wrapped twice.
 	Name:    "tool-handlers-do-not-mark-their-own-output",
+	Claim:   "Marking happens where content becomes a message; a handler that marks its own output caches a nonce and is wrapped twice.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/datamark", "Frame")},
 	Check: func(r *invariants.Run) {
 		frame := invariants.Identity{Pkg: datamarkPkg, Name: "Frame"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/webresearch", "internal/mcp", "internal/tools") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "a tool handler marks its own output; marking belongs to the message seam")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ref.Pos)}, "a tool handler marks its own output; marking belongs to the message seam")
 			}, frame)
 		}
 	},
@@ -62,13 +64,14 @@ var prompts = []invariants.Invariant{{
 	// Surface ids and mode refs come from the flow catalog; coordinator code
 	// names them only where the catalog is loaded and evaluated.
 	Name:    "coordinator-flow-surface-literal-containment",
+	Claim:   "Surface ids and mode refs come from the flow catalog; coordinator code names them only where the catalog is loaded and evaluated.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/coordinator/surface")},
 	Exempt:  surfaceLiteralFiles(),
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/coordinator") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
-				if contains(coordinatorSurfaceLiterals, value) && !r.Exempt(f.Rel) {
-					r.ReportAt(lit.Pos(), "surface or mode literal %q outside the flow catalog code", value)
+				if contains(coordinatorSurfaceLiterals, value) && !r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}) {
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(lit.Pos())}, "surface or mode literal %q outside the flow catalog code", value)
 				}
 			})
 		}
@@ -77,10 +80,16 @@ var prompts = []invariants.Invariant{{
 	// The stable prompt prefix is cache-keyed: no clock, randomness or fresh
 	// ids, and no map iteration order.
 	Name:    "stable-prefix-has-no-silent-invalidators",
+	Claim:   "The stable prompt prefix is cache-keyed: no clock, randomness or fresh ids, and no map iteration order.",
 	Anchors: stablePrefixAnchors(),
 	Check: func(r *invariants.Run) {
 		scan := func(f *invariants.GoFile, fn *ast.FuncDecl) {
-			r.Calls(f, fn.Body, func(call *ast.CallExpr, id invariants.Identity) {
+			invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
+				res := r.ResolveCall(f, call)
+				if !res.IsResolved() {
+					return
+				}
+				id := res.Object
 				if id.Recv != "" {
 					return
 				}
@@ -88,13 +97,13 @@ var prompts = []invariants.Invariant{{
 				case id.Pkg == "math/rand" || id.Pkg == "math/rand/v2" || id.Pkg == "crypto/rand",
 					id.Pkg == "time" && (id.Name == "Now" || id.Name == "Since"),
 					id.Pkg == "github.com/google/uuid" && strings.HasPrefix(id.Name, "New"):
-					r.ReportAt(call.Pos(), "%s calls %s.%s on the stable prefix", fn.Name.Name, id.Pkg, id.Name)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(call.Pos())}, "%s calls %s.%s on the stable prefix", fn.Name.Name, id.Pkg, id.Name)
 				}
 			})
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				if loop, ok := n.(*ast.RangeStmt); ok && loop.Value != nil {
 					if id, ok := loop.X.(*ast.Ident); ok && (id.Name == "vars" || id.Name == "surfaceVars") {
-						r.ReportAt(loop.Pos(), "%s ranges over %s; iterate a sorted key copy", fn.Name.Name, id.Name)
+						r.ReportAt(loop.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(loop.Pos())}, "%s ranges over %s; iterate a sorted key copy", fn.Name.Name, id.Name)
 					}
 				}
 				return true
@@ -117,7 +126,7 @@ func surfaceLiteralFiles() []invariants.Exemption {
 	}
 	out := make([]invariants.Exemption, 0, len(files))
 	for _, file := range files {
-		out = append(out, invariants.Exemption{Key: file, Reason: "loads, evaluates or dispatches on the flow catalog's surfaces"})
+		out = append(out, invariants.Exemption{Call: "check", Finding: "violation", Key: file, Reason: "loads, evaluates or dispatches on the flow catalog's surfaces"})
 	}
 	return out
 }
@@ -143,6 +152,7 @@ var promptInputs = []invariants.Invariant{{
 	// The prompt cache keys on rendered content; a render that reads the
 	// clock misses every time. A timestamp is an explicit parameter.
 	Name:    "prompt-rendering-has-no-wall-clock-calls",
+	Claim:   "The prompt cache keys on rendered content; a render that reads the clock misses every time. A timestamp is an explicit parameter.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/prompts")},
 	Check: func(r *invariants.Run) {
 		wallClockTargets := []invariants.Identity{
@@ -152,7 +162,7 @@ var promptInputs = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/prompts") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "time.%s on the prompt render path; take the time as a parameter", ref.Object.Name)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ref.Pos)}, "time.%s on the prompt render path; take the time as a parameter", ref.Object.Name)
 			}, wallClockTargets...)
 		}
 	},
@@ -160,6 +170,7 @@ var promptInputs = []invariants.Invariant{{
 	// Worker planning spawns and prompts children through its ports, not
 	// the session service directly.
 	Name:    "worker-planning-does-not-spawn-through-sessions",
+	Claim:   "Worker planning spawns and prompts children through its ports, not the session service directly.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/workerplan"), invariants.Package("internal/workertopology")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/workerplan", "internal/workertopology") {
@@ -167,7 +178,7 @@ var promptInputs = []invariants.Invariant{{
 			// caught alongside direct *Service calls.
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if name := invariants.CalleeName(call); name == "SpawnChild" || name == "Prompt" {
-					r.ReportAt(call.Pos(), "calls %s on sessions directly", name)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(call.Pos())}, "calls %s on sessions directly", name)
 				}
 			})
 		}
@@ -176,13 +187,14 @@ var promptInputs = []invariants.Invariant{{
 	// Synthesis reads the whole worker union; summarizing or compacting it
 	// first drops evidence the verdict cites.
 	Name:    "synthesis-evidence-is-not-summarized",
+	Claim:   "Synthesis reads the whole worker union; summarizing or compacting it first drops evidence the verdict cites.",
 	Anchors: goPaths(synthesisEvidenceFiles),
 	Check: func(r *invariants.Run) {
 		for _, rel := range synthesisEvidenceFiles {
 			f := r.GoFile(rel)
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if name := invariants.CalleeName(call); name == "Summarize" || name == "Compact" {
-					r.ReportAt(call.Pos(), "%s on the worker union", name)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(call.Pos())}, "%s on the worker union", name)
 				}
 			})
 		}
@@ -191,6 +203,7 @@ var promptInputs = []invariants.Invariant{{
 
 var workflowVersion = []invariants.Invariant{{
 	Name:    "workflow-version-is-not-branched-on",
+	Claim:   "Workflow version is not branched on.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/workflow/definition"), invariants.Package("internal/coordinator/anchor")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -201,11 +214,11 @@ var workflowVersion = []invariants.Invariant{{
 				switch node := n.(type) {
 				case *ast.BinaryExpr:
 					if comparesWorkflowVersion(node) {
-						r.ReportAt(node.Pos(), "compares a workflow version")
+						r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(node.Pos())}, "compares a workflow version")
 					}
 				case *ast.SwitchStmt:
 					if node.Tag != nil && isWorkflowVersionExpr(node.Tag) {
-						r.ReportAt(node.Pos(), "switches on a workflow version")
+						r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(node.Pos())}, "switches on a workflow version")
 					}
 				case *ast.CallExpr:
 					hasVersionArg := false
@@ -216,7 +229,7 @@ var workflowVersion = []invariants.Invariant{{
 						}
 					}
 					if hasVersionArg && isProhibitedVersionFunc(r, f, node.Fun) {
-						r.ReportAt(node.Pos(), "parses or matches a workflow version")
+						r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(node.Pos())}, "parses or matches a workflow version")
 					}
 				}
 				return true

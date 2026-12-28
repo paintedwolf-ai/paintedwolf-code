@@ -48,6 +48,7 @@ var rulesConfig = []invariants.Invariant{{
 	// Every bundled rule declares a denial. Incomplete or unknown actions
 	// must be rejected before a matching rule can decide a tool invocation.
 	Name:    "posture-rules-require-declared-denials",
+	Claim:   "Every bundled rule declares a denial. Incomplete or unknown actions must be rejected before a matching rule can decide a tool invocation.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/rules", "DecodeRulesConfig")},
 	Check: func(r *invariants.Run) {
 		for name, cfg := range postureRules(r) {
@@ -66,7 +67,7 @@ var rulesConfig = []invariants.Invariant{{
 					data, err := yaml.Marshal(map[string]any{"rules": []any{entry}})
 					r.Must(err)
 					if _, err := rules.DecodeRulesConfig(data); err == nil {
-						r.Report("%s rule %s loaded invalid action %#v", name, rule.ID, action)
+						r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s rule %s loaded invalid action %#v", name, rule.ID, action)
 					}
 				}
 			}
@@ -75,20 +76,21 @@ var rulesConfig = []invariants.Invariant{{
 }, {
 	// A posture rule's when keys are implemented and its posture is valid.
 	Name:    "rule-yaml-when-keys-are-implemented",
+	Claim:   "A posture rule's when keys are implemented and its posture is valid.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/rules", "RegisterRuleConditions")},
 	Check: func(r *invariants.Run) {
 		reg := ruleConditions(r)
 		for name, cfg := range postureRules(r) {
 			for _, rule := range cfg.Rules {
 				if err := rules.ValidateWhen(reg, rule.When); err != nil {
-					r.Report("%s rule %s: %v", name, rule.ID, err)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s rule %s: %v", name, rule.ID, err)
 				}
 				for key, raw := range rule.When {
 					if !knownWhenKey(reg, key) {
-						r.Report("%s rule %s: unknown when key %s", name, rule.ID, key)
+						r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s rule %s: unknown when key %s", name, rule.ID, key)
 					}
 					if val, _ := raw.(string); key == "posture_is" && !sessionposture.ValidSessionPosture(val) {
-						r.Report("%s rule %s: invalid posture_is %q", name, rule.ID, val)
+						r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s rule %s: invalid posture_is %q", name, rule.ID, val)
 					}
 				}
 			}
@@ -98,6 +100,7 @@ var rulesConfig = []invariants.Invariant{{
 	// A rule's canonical when string parses, stays in the whitelist and
 	// names only known keys.
 	Name:    "rule-canonical-when-matches-the-when-keys",
+	Claim:   "A rule's canonical when string parses, stays in the whitelist and names only known keys.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/rules", "CanonicalWhenLeaves"), invariants.Func("internal/boolexpr", "ValidateWhitelist")},
 	Check: func(r *invariants.Run) {
 		reg := ruleConditions(r)
@@ -105,7 +108,7 @@ var rulesConfig = []invariants.Invariant{{
 			for _, rule := range cfg.Rules {
 				leaves, err := rules.CanonicalWhenLeaves(rule.When)
 				if err != nil {
-					r.Report("%s rule %s: %v", name, rule.ID, err)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s rule %s: %v", name, rule.ID, err)
 					continue
 				}
 				rendered := make([]string, 0, len(leaves))
@@ -119,15 +122,15 @@ var rulesConfig = []invariants.Invariant{{
 				canon := strings.Join(rendered, " and ")
 				tree, err := boolexpr.Parse(canon)
 				if err != nil {
-					r.Report("%s rule %s: parse %q: %v", name, rule.ID, canon, err)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s rule %s: parse %q: %v", name, rule.ID, canon, err)
 					continue
 				}
 				if err := boolexpr.ValidateWhitelist(tree); err != nil {
-					r.Report("%s rule %s: whitelist: %v", name, rule.ID, err)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s rule %s: whitelist: %v", name, rule.ID, err)
 				}
 				for _, id := range boolexpr.CollectIdents(tree) {
 					if !strings.HasPrefix(id, "posture_is_") && !knownWhenKey(reg, id) {
-						r.Report("%s rule %s: canonical %q names the unknown key %s", name, rule.ID, canon, id)
+						r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s rule %s: canonical %q names the unknown key %s", name, rule.ID, canon, id)
 					}
 				}
 			}
@@ -136,6 +139,7 @@ var rulesConfig = []invariants.Invariant{{
 }, {
 	// Workflows reference only implemented plan predicates.
 	Name:    "bundled-workflows-reference-implemented-predicates",
+	Claim:   "Workflows reference only implemented plan predicates.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/validation", "ValidateBundled")},
 	Check: func(r *invariants.Run) {
 		manifests, err := workflowdef.RegistryFromDirs("")
@@ -143,12 +147,13 @@ var rulesConfig = []invariants.Invariant{{
 		ruleConfigs, err := rules.LoadBundledRuleConfigs()
 		r.Must(err)
 		for _, diag := range workflowvalidation.ValidateBundled(ruleConditions(r), manifests, ruleConfigs) {
-			r.Report("%v", diag)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%v", diag)
 		}
 	},
 }, {
 	// A workflow agent declares its tools policy.
 	Name:    "workflow-agents-declare-a-tools-policy",
+	Claim:   "A workflow agent declares its tools policy.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf")},
 	Check: func(r *invariants.Run) {
 		seen := 0
@@ -166,7 +171,7 @@ var rulesConfig = []invariants.Invariant{{
 			r.Must(yaml.Unmarshal(f.Bytes(), &doc))
 			for _, agent := range doc.Agents {
 				if strings.TrimSpace(agent.Tools) == "" {
-					r.Report("%s: agent %s declares no tools policy", f.Rel, agent.ID)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: agent %s declares no tools policy", f.Rel, agent.ID)
 				}
 			}
 		}
@@ -175,23 +180,24 @@ var rulesConfig = []invariants.Invariant{{
 }, {
 	// Manifest postures are current session postures, never phase ids.
 	Name:    "bundled-manifest-postures-are-valid",
+	Claim:   "Manifest postures are current session postures, never phase ids.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/session/posture", "ValidSessionPosture")},
 	Check: func(r *invariants.Run) {
 		reg, err := workflowdef.RegistryFromDirs("")
 		r.Must(err)
 		check := func(key, field, value string, m workflowdef.Manifest) {
 			if !sessionposture.ValidSessionPosture(value) || contains(legacyPostures, value) {
-				r.Report("%s %s = %q is not a current session posture", key, field, value)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s = %q is not a current session posture", key, field, value)
 			}
 			if contains(m.Phases, value) {
-				r.Report("%s %s = %q conflates a posture with a phase id", key, field, value)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s = %q conflates a posture with a phase id", key, field, value)
 			}
 		}
 		for key, m := range reg.All() {
 			if ip := strings.TrimSpace(m.InitialPosture); ip != "" {
 				check(key, "initial_posture", ip, m)
 				if got := m.Summary().InitialPosture; got != ip {
-					r.Report("%s: summary initial_posture %q differs from the manifest's %q", key, got, ip)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: summary initial_posture %q differs from the manifest's %q", key, got, ip)
 				}
 			}
 			for _, def := range m.PhaseDefs {
@@ -205,6 +211,7 @@ var rulesConfig = []invariants.Invariant{{
 	// Every gate leaf a bundled manifest uses is a registered condition, and
 	// every complete_when and gate is in the workflow vocabulary.
 	Name:    "bundled-manifest-vocabulary-is-registered",
+	Claim:   "Every gate leaf a bundled manifest uses is a registered condition, and every complete_when and gate is in the workflow vocabulary.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "CollectManifestVocabulary")},
 	Check: func(r *invariants.Run) {
 		reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
@@ -215,15 +222,15 @@ var rulesConfig = []invariants.Invariant{{
 			completeWhen, gates := workflowdef.CollectManifestVocabulary(m)
 			for _, cw := range completeWhen {
 				if !workflowdef.IsKnownCompleteWhen(cw) {
-					r.Report("%s: unknown complete_when %q", key, cw)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: unknown complete_when %q", key, cw)
 				}
 			}
 			for _, leaf := range gates {
 				if !vocabulary.IsPredicate(leaf) {
-					r.Report("%s: unknown gate leaf %q", key, leaf)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: unknown gate leaf %q", key, leaf)
 				}
 				if !reg.Has(leaf) {
-					r.Report("%s: gate %q is not a registered condition", key, leaf)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: gate %q is not a registered condition", key, leaf)
 				}
 			}
 		}

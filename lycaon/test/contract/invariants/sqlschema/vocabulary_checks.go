@@ -29,20 +29,27 @@ func enumColumnsMatchGo(r *invariants.Run) {
 	text := r.Text(invariants.SchemaPath)
 	marks := valuesSource.FindAllStringSubmatch(text, -1)
 	if len(marks) == 0 {
-		r.Report("%s marks no value list with its Go vocabulary", invariants.SchemaPath)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s marks no value list with its Go vocabulary", invariants.SchemaPath)
 	}
-	for _, m := range marks {
+	for i, m := range marks {
 		dir, name := m[1], m[2]
-		var listed []string
+		var listed []invariants.Item
 		for _, literal := range strings.Split(m[3], ",") {
-			listed = append(listed, strings.Trim(strings.TrimSpace(literal), "'"))
+			listed = append(listed, invariants.InputItem(invariants.InputSite{File: invariants.SchemaPath, Key: strings.Trim(strings.TrimSpace(literal), "'")}))
 		}
 		declared := stringConstants(r, dir, name)
 		if len(declared) == 0 {
-			r.Report("values:%s.%s names no string type with constants", dir, name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "values:%s.%s names no string type with constants", dir, name)
 			continue
 		}
-		r.Diff("values:"+dir+"."+name, declared, listed)
+		declItems := make([]invariants.Item, 0, len(declared))
+		for _, v := range declared {
+			declItems = append(declItems, invariants.InputItem(invariants.InputSite{File: "lycaon/" + dir, Key: v}))
+		}
+		r.ExactCoverage("values_"+strconv.Itoa(i),
+			invariants.Side{Name: "Go " + dir + "." + name, Items: declItems},
+			invariants.Side{Name: "schema.sql values:" + dir + "." + name, Items: listed},
+		)
 	}
 }
 
@@ -120,7 +127,7 @@ func reportLiteralLists(r *invariants.Run, source, sql string, allowMarked bool)
 			}
 		}
 		if len(declared) > 0 && !slices.ContainsFunc(declared, func(v string) bool { return !vocabularyID.MatchString(v) }) {
-			r.Report("%s compares %s with a literal list (%s); declare it in a vocabulary and render it in a codegen region", source, m[1], strings.Join(declared, ", "))
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s compares %s with a literal list (%s); declare it in a vocabulary and render it in a codegen region", source, m[1], strings.Join(declared, ", "))
 		}
 	}
 }

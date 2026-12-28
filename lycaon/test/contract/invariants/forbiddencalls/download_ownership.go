@@ -19,7 +19,8 @@ var downloadOwnership = []invariants.Invariant{{
 	// Every declared egressclass.HTTPDownload class must construct its client
 	// through httpclient.Download or httpclient.FixedPublicDownload rather than
 	// a bounded, streaming, or feed constructor.
-	Name: "download-egress-classes-use-httpclient-download",
+	Name:  "download-egress-classes-use-httpclient-download",
+	Claim: "Every declared egressclass.HTTPDownload class must construct its client through httpclient.Download or httpclient.FixedPublicDownload rather than a bounded, streaming, or feed constructor.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(egressClassPackageDir, "All"),
 		invariants.Func(httpClientPackageDir, "Download"),
@@ -34,7 +35,7 @@ func checkDownloadEgressClassOwnership(r *invariants.Run) {
 	downloadFn := lookupPackageFunc(httpClientPkg.Types, "Download")
 	fixedDownloadFn := lookupPackageFunc(httpClientPkg.Types, "FixedPublicDownload")
 	if downloadFn == nil || fixedDownloadFn == nil {
-		r.Report("internal/httpclient is missing typed Download or FixedPublicDownload symbols")
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "internal/httpclient is missing typed Download or FixedPublicDownload symbols")
 		return
 	}
 
@@ -88,7 +89,7 @@ func checkDownloadEgressClassOwnership(r *invariants.Run) {
 						continue
 					}
 					if !res.Object.Is(httpClientPkg.Path, downloadFn.Name()) && !res.Object.Is(httpClientPkg.Path, fixedDownloadFn.Name()) {
-						r.ReportAt(call.Pos(), "HTTPDownload class %q must use httpclient.Download or FixedPublicDownload, not httpclient.%s", classID, res.Object.Name)
+						r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(call.Pos())}, "HTTPDownload class %q must use httpclient.Download or FixedPublicDownload, not httpclient.%s", classID, res.Object.Name)
 						continue
 					}
 					constructions++
@@ -102,7 +103,7 @@ func checkDownloadEgressClassOwnership(r *invariants.Run) {
 	r.Expect(constructions, "httpclient download constructions for declared HTTPDownload classes")
 	for id := range downloadClassIDs {
 		if !constructedClasses[id] {
-			r.Report("declared egressclass.HTTPDownload class %q has no httpclient.Download or FixedPublicDownload construction", id)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "declared egressclass.HTTPDownload class %q has no httpclient.Download or FixedPublicDownload construction", id)
 		}
 	}
 }

@@ -28,21 +28,23 @@ import (
 
 // Family is the closure rule table.
 var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invariant{
-	{Name: "capture-scripts-name-only-catalog-files", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
-	{Name: "evidence-producers-match-fingerprint-arms", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
-	{Name: "summarize-caps-are-read", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
-		{Key: "Version", Reason: "the schema version LoadCaps checks"},
-	}, Check: summarizeCapsAreRead},
-	{Name: "event-topics-have-publish-sites", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
-	{Name: "revisioned-event-topics-never-regress", Anchors: []invariants.Anchor{
-		invariants.Decl("pkg/api", "EventTopic"),
-		invariants.File("docs/openapi/vocab/EventTopic.yaml"),
-		invariants.Decl("internal/events", "PublishKey"),
-	}, Check: revisionedEventTopicsNeverRegress},
-	{Name: "scanner-assets-live-where-the-host-reads-them", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
-	{Name: "launch-workflows-are-in-the-product-catalog", Anchors: []invariants.Anchor{invariants.Decl("internal/workflow/catalog", "Resolver.ListResolved")}, Check: launchWorkflowsAreInTheProductCatalog},
-	{Name: "ambient-attach-is-a-bijection", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ValidateAmbientAttachBijection")}, Check: ambientAttachIsABijection},
-	{Name: "harness-scripts-read-typed-closeout-observations", Anchors: []invariants.Anchor{invariants.Decl("internal/api", "harnessPendingDTO"), invariants.Dir("scripts")}, Check: harnessScriptsReadTypedCloseoutObservations},
+	{Name: "capture-scripts-name-only-catalog-files", Claim: "The capture scripts cannot import the Go catalog, so each capture file and redirect variable they name must be one internal/debugpaths declares.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
+	{Name: "evidence-producers-match-fingerprint-arms", Claim: "Each evidence-producing tool the binding declares has an arm in the fingerprint indexer's switch on toolName, and each arm a declared tool.", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
+	{Name: "summarize-caps-are-read",
+		Claim: "Every summarize.yaml cap leaf is read by production code outside the summarize package's cap loader.", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
+			{Call: "check", Finding: "violation", Key: "Version", Reason: "the schema version LoadCaps checks"},
+		}, Check: summarizeCapsAreRead},
+	{Name: "event-topics-have-publish-sites", Claim: "Every declared event topic is passed to a publish or enqueue call in production code.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
+	{Name: "revisioned-event-topics-never-regress",
+		Claim: "Every topic whose events carry a revision stamps PublishKey.EntityRevision on every publish or enqueue site, and non-outbox direct publishes outside internal/events go through a single publisher per topic so events of one entity never go back.", Anchors: []invariants.Anchor{
+			invariants.Decl("pkg/api", "EventTopic"),
+			invariants.File("docs/openapi/vocab/EventTopic.yaml"),
+			invariants.Decl("internal/events", "PublishKey"),
+		}, Check: revisionedEventTopicsNeverRegress},
+	{Name: "scanner-assets-live-where-the-host-reads-them", Claim: "Scanner engines and their assets live under config/runtime/scanners; packs carry scan guidance only, and every path a script or Go file names exists.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
+	{Name: "launch-workflows-are-in-the-product-catalog", Claim: "The launch workflows are catalog-visible with their triggers; implement, which only session creation attaches, is not offered.", Anchors: []invariants.Anchor{invariants.Decl("internal/workflow/catalog", "Resolver.ListResolved")}, Check: launchWorkflowsAreInTheProductCatalog},
+	{Name: "ambient-attach-is-a-bijection", Claim: "Each ambient workflow attaches one way, and implement@1.0.0 alone attaches at session creation.", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ValidateAmbientAttachBijection")}, Check: ambientAttachIsABijection},
+	{Name: "harness-scripts-read-typed-closeout-observations", Claim: "Non-test Python scripts under scripts/ must consume closeout observations through the typed /harness/llm/pending field declared on harnessPendingDTO rather than scraping legacy source_checks or execution_observations JSON from prompt injects.", Anchors: []invariants.Anchor{invariants.Decl("internal/api", "harnessPendingDTO"), invariants.Dir("scripts")}, Check: harnessScriptsReadTypedCloseoutObservations},
 }}
 
 var scriptWord = regexp.MustCompile(`[A-Za-z0-9._/-]+`)
@@ -62,9 +64,9 @@ func captureScriptsNameOnlyCatalogFiles(r *invariants.Run) {
 			base := word[strings.LastIndexByte(word, '/')+1:]
 			switch {
 			case (strings.HasSuffix(word, ".jsonl") || strings.HasSuffix(word, ".log")) && !names[base]:
-				r.Report("%s writes %s, which the debug path catalog does not declare", rel, word)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s writes %s, which the debug path catalog does not declare", rel, word)
 			case strings.HasPrefix(word, "LYCAON_") && strings.HasSuffix(word, "_FILE") && !envs[word]:
-				r.Report("%s exports %s, which the debug path catalog does not declare", rel, word)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s exports %s, which the debug path catalog does not declare", rel, word)
 			}
 		}
 	}
@@ -75,7 +77,7 @@ func captureScriptsNameOnlyCatalogFiles(r *invariants.Run) {
 func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
 	binding, err := evidence.LoadBinding()
 	r.Must(err)
-	var arms []string
+	var arms []invariants.Item
 	ast.Inspect(r.FuncDecl("internal/evidence", "buildEvidenceRecord").Body, func(n ast.Node) bool {
 		sw, ok := n.(*ast.SwitchStmt)
 		if !ok {
@@ -89,14 +91,21 @@ func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
 				if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
 					name, err := strconv.Unquote(lit.Value)
 					r.Must(err)
-					arms = append(arms, name)
+					arms = append(arms, invariants.GoItem(name, lit.Pos()))
 				}
 			}
 		}
 		return false
 	})
 	r.Expect(len(arms), "toolName arms in buildEvidenceRecord")
-	r.Diff("evidence-producing tools vs fingerprint arms", binding.DeclaredToolNames(), arms)
+	declared := make([]invariants.Item, 0, len(binding.DeclaredToolNames()))
+	for _, name := range binding.DeclaredToolNames() {
+		declared = append(declared, invariants.InputItem(invariants.InputSite{File: "lycaon/internal/evidence", Key: name}))
+	}
+	r.ExactCoverage("fingerprint_arms",
+		invariants.Side{Name: "evidence-producing tools", Items: declared},
+		invariants.Side{Name: "fingerprint arms", Items: arms},
+	)
 }
 
 // Every summarize.yaml cap leaf is read by production code outside the
@@ -112,8 +121,9 @@ func summarizeCapsAreRead(r *invariants.Run) {
 		}
 	}
 	for _, name := range capLeaves(reflect.TypeOf(summarize.Caps{})) {
-		if !read[name] && !r.Exempt(name) {
-			r.Report("summarize cap field %s is defined but never read", name)
+		id := invariants.ID{Call: "check", Finding: "violation", Key: name}
+		if !read[name] && !r.Exempt(id) {
+			r.ReportInput(invariants.InputSite{File: "lycaon/internal/summarize/caps.go", Key: name}, id, "summarize cap field %s is defined but never read", name)
 		}
 	}
 }
@@ -184,7 +194,7 @@ func eventTopicsHavePublishSites(r *invariants.Run) {
 	}
 	for _, topic := range api.AllEventTopicValues() {
 		if !published[string(topic)] {
-			r.Report("event topic %s has no publish or enqueue call in internal/", topic)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "event topic %s has no publish or enqueue call in internal/", topic)
 		}
 	}
 }
@@ -205,7 +215,7 @@ func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 	exists := func(rel string) bool { _, err := os.Stat(r.Path(rel)); return err == nil }
 	for _, f := range r.Tree("lycaon/config/packs/painted-wolf", ".yaml") {
 		if strings.HasSuffix(f.Rel, "extension.yaml") && strings.Contains(f.Text(), "requires_scanners:") {
-			r.Report("stock pack %s ships requires_scanners", f.Rel)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "stock pack %s ships requires_scanners", f.Rel)
 		}
 	}
 	for _, e := range r.Entries("lycaon/config/packs") {
@@ -213,9 +223,9 @@ func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 		parts := strings.Split(rel, "/")
 		switch {
 		case e.Mode.IsDir() && strings.HasSuffix(rel, "/scanners/engines"):
-			r.Report("packs may not ship engines: %s", e.Rel)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "packs may not ship engines: %s", e.Rel)
 		case !e.Mode.IsDir() && len(parts) == 3 && parts[2] == "scanners.yaml":
-			r.Report("packs may not ship a root scanners.yaml: %s", e.Rel)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "packs may not ship a root scanners.yaml: %s", e.Rel)
 		}
 	}
 	packs, err := extpacks.DiscoverStock()
@@ -224,23 +234,23 @@ func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 	for _, p := range packs {
 		switch p.ID {
 		case "painted-wolf/scanners":
-			r.Report("painted-wolf/scanners is discovered; it was renamed painted-wolf/scan-guidance")
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "painted-wolf/scanners is discovered; it was renamed painted-wolf/scan-guidance")
 		case "painted-wolf/scan-guidance":
 			guidance = true
 		}
 	}
 	if !guidance {
-		r.Report("painted-wolf/scan-guidance is not discovered")
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "painted-wolf/scan-guidance is not discovered")
 	}
 	for _, rel := range []string{"scanners.yaml", "bundled-manifest.yaml", "opengrep-gates.yaml", "rules-provenance.yaml", "rules/lycaon", "rules/vendor"} {
 		if !exists("lycaon/config/runtime/scanners/" + rel) {
-			r.Report("stock scanner asset lycaon/config/runtime/scanners/%s is missing", rel)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "stock scanner asset lycaon/config/runtime/scanners/%s is missing", rel)
 		}
 	}
 	for _, script := range r.Glob("scripts/*.sh") {
 		for _, match := range scriptConfigPath.FindAllString(r.Text(script), -1) {
 			if rel := "lycaon/" + strings.TrimSuffix(match, "/"); !exists(rel) {
-				r.Report("%s names %s, which does not exist", script, rel)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s names %s, which does not exist", script, rel)
 			}
 		}
 	}
@@ -257,7 +267,7 @@ func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 				continue
 			}
 			if !exists(scanners + "/" + trimmed) {
-				r.Report("%s names scanner asset %s, which is not under %s", f.Rel, ref, scanners)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s names scanner asset %s, which is not under %s", f.Rel, ref, scanners)
 			}
 		}
 	}
@@ -281,24 +291,24 @@ func productCatalog(r *invariants.Run) []api.WorkflowSummary {
 // which only session creation attaches, is not offered.
 func launchWorkflowsAreInTheProductCatalog(r *invariants.Run) {
 	if m, ok := manifests(r)["bugbash@1.1.1"]; !ok {
-		r.Report("bugbash@1.1.1 is not bundled")
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "bugbash@1.1.1 is not bundled")
 	} else if s := m.Summary(); m.Topology != "bugbash" || !m.IsCatalogVisible() || s.Topology != "bugbash" || s.Trigger != "/bugbash" {
-		r.Report("bugbash@1.1.1: topology %q, visible %t, summary %+v; want topology bugbash, visible, trigger /bugbash", m.Topology, m.IsCatalogVisible(), s)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "bugbash@1.1.1: topology %q, visible %t, summary %+v; want topology bugbash, visible, trigger /bugbash", m.Topology, m.IsCatalogVisible(), s)
 	}
 	want := map[string]string{"bugbash": "/bugbash", "options": "/options", "plan": ""}
 	for _, row := range productCatalog(r) {
 		if row.ID == "implement" {
-			r.Report("implement attaches only at session creation and must not be in the product catalog")
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "implement attaches only at session creation and must not be in the product catalog")
 		}
 		if trigger, ok := want[row.ID]; ok {
 			if trigger != "" && row.Trigger != trigger {
-				r.Report("%s has trigger %q, want %q", row.ID, row.Trigger, trigger)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has trigger %q, want %q", row.ID, row.Trigger, trigger)
 			}
 			delete(want, row.ID)
 		}
 	}
 	for _, id := range sortedKeys(want) {
-		r.Report("the product catalog has no %s", id)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "the product catalog has no %s", id)
 	}
 }
 
@@ -309,12 +319,12 @@ func ambientAttachIsABijection(r *invariants.Run) {
 	ref, err := workflowdef.LoadRegistryConfig(extpacks.Bundled(config.PlatformFlows))
 	r.Must(err)
 	if err := workflowdef.ValidateAmbientAttachBijection(catalog, ref); err != nil {
-		r.Report("%v", err)
+		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%v", err)
 	}
 	for _, key := range sortedKeys(catalog) {
 		m := catalog[key]
 		if (m.Attach.Policy == workflowdef.AttachPolicySessionCreate) != (key == "implement@1.0.0") {
-			r.Report("%s has attach policy %q; only implement@1.0.0 attaches at session creation", key, m.Attach.Policy)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has attach policy %q; only implement@1.0.0 attaches at session creation", key, m.Attach.Policy)
 		}
 	}
 }

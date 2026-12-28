@@ -30,6 +30,7 @@ var promptCodeRE = regexp.MustCompile(`(?m)Code:\s+([A-Z][A-Z0-9_]+)`)
 func codesOnChannel(name, emit string, goSite bool, codes ...string) invariants.Invariant {
 	return invariants.Invariant{
 		Name:    name,
+		Claim:   "Invariant holds across the repository.",
 		Anchors: hintAnchors(codes),
 		Check: func(r *invariants.Run) {
 			cfg := invariants.HintConfig(r.Corpus)
@@ -40,10 +41,10 @@ func codesOnChannel(name, emit string, goSite bool, codes ...string) invariants.
 			for _, code := range codes {
 				entry := cfg.HintCodes[code]
 				if emit != "" && entry.Emit != emit {
-					r.Report("hint %s emits on %q, want %q", code, entry.Emit, emit)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "hint %s emits on %q, want %q", code, entry.Emit, emit)
 				}
 				if goSite && !scan.HasEmissionSite(code) {
-					r.Report("hint %s has no production emission site", code)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "hint %s has no production emission site", code)
 				}
 			}
 		},
@@ -83,12 +84,13 @@ var guidanceCodes = []invariants.Invariant{
 		// Synthesis grounding retries in session, except the missing-citation
 		// warning, which the model cannot fix by retrying.
 		Name:    "synthesis-grounding-retry-policy",
+		Claim:   "Synthesis grounding retries in session, except the missing-citation warning, which the model cannot fix by retrying.",
 		Anchors: append(hintAnchors(SynthesisGroundingCodes), hintCode(policycode.SynthCitationsRequired.String())),
 		Check: func(r *invariants.Run) {
 			cfg := invariants.HintConfig(r.Corpus)
 			for _, code := range SynthesisGroundingCodes {
 				if want := code != policycode.SynthCitationsRequired.String(); cfg.IsInSessionRetry(code) != want {
-					r.Report("synthesis code %s in-session retry = %v, want %v", code, !want, want)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "synthesis code %s in-session retry = %v, want %v", code, !want, want)
 				}
 			}
 		},
@@ -96,6 +98,7 @@ var guidanceCodes = []invariants.Invariant{
 	{
 		// A banner hint is shown only if production code names it.
 		Name:    "banner-hint-codes-have-production-reference",
+		Claim:   "A banner hint is shown only if production code names it.",
 		Anchors: []invariants.Anchor{invariants.Decl("internal/guidance", "EmitBanner")},
 		Check: func(r *invariants.Run) {
 			scan := invariants.GuidanceEmissionOf(r)
@@ -106,7 +109,7 @@ var guidanceCodes = []invariants.Invariant{
 				}
 				banners++
 				if !scan.HasEmissionSite(code) {
-					r.Report("banner hint %s has no production emission site", code)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "banner hint %s has no production emission site", code)
 				}
 			}
 			r.Expect(banners, "banner hint codes")
@@ -115,6 +118,7 @@ var guidanceCodes = []invariants.Invariant{
 	{
 		// A literal Code: line in a prompt names a registered hint.
 		Name:    "prompt-hint-codes-registered",
+		Claim:   "A literal Code: line in a prompt names a registered hint.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/platform/agents/prompts")},
 		Check: func(r *invariants.Run) {
 			cfg := invariants.HintConfig(r.Corpus)
@@ -125,7 +129,7 @@ var guidanceCodes = []invariants.Invariant{
 					}
 					for _, m := range promptCodeRE.FindAllStringSubmatch(line, -1) {
 						if _, ok := cfg.HintCodes[m[1]]; !ok {
-							r.Report("prompts/%s names unregistered Code: %s", f.Rel, m[1])
+							r.Report(invariants.ID{Call: "check", Finding: "violation"}, "prompts/%s names unregistered Code: %s", f.Rel, m[1])
 						}
 					}
 				}
@@ -135,6 +139,7 @@ var guidanceCodes = []invariants.Invariant{
 	{
 		// A posture rule denies with a registered code or a posture-namespaced one.
 		Name:    "posture-rule-deny-codes-registered-or-namespaced",
+		Claim:   "A posture rule denies with a registered code or a posture-namespaced one.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/platform/host/posture-rules")},
 		Check: func(r *invariants.Run) {
 			cfg := invariants.HintConfig(r.Corpus)
@@ -145,7 +150,7 @@ var guidanceCodes = []invariants.Invariant{
 				for _, rule := range rulesCfg.Rules {
 					code := rule.Then.Deny.Code
 					if _, known := cfg.HintCodes[code]; !known && !postureNamespaced(code) {
-						r.Report("%s rule %s denies with unknown code %s", name, rule.ID, code)
+						r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s rule %s denies with unknown code %s", name, rule.ID, code)
 					}
 				}
 			}
@@ -153,14 +158,15 @@ var guidanceCodes = []invariants.Invariant{
 	},
 	{
 		// Workflow feedback and coordinator denials carry registered prose.
-		Name: "workflow-feedback-deny-codes-registered",
+		Name:  "workflow-feedback-deny-codes-registered",
+		Claim: "Workflow feedback and coordinator denials carry registered prose.",
 		Anchors: hintAnchors([]string{"WORKFLOW_GATE_BLOCKED", "WORKFLOW_ADVANCE_INACTIVE", "WORKFLOW_ADVANCE_NOT_COORDINATOR_MODE",
 			"WORKFLOW_TRANSITION_INACTIVE", "WORKFLOW_TRANSITION_UNKNOWN", "WORKFLOW_TRANSITION_ACTOR_DENIED",
 			"WORKFLOW_TRANSITION_NOT_ARMED", "WORKFLOW_DELEGATION_NOT_READY", "DOOM_LOOP_REPEAT", "DOOM_LOOP_REPEAT_WARN"}),
 		Check: func(r *invariants.Run) {
 			for code, entry := range invariants.HintConfig(r.Corpus).HintCodes {
 				if (strings.HasPrefix(code, "WORKFLOW_") || strings.HasPrefix(code, "DOOM_LOOP_")) && strings.TrimSpace(entry.Message) == "" {
-					r.Report("hint %s has no message", code)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "hint %s has no message", code)
 				}
 			}
 		},

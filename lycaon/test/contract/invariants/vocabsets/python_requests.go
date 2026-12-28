@@ -81,13 +81,13 @@ func verifyRequestFields(r *invariants.Run, sets []LiteralSet) {
 			name, valid := strings.CutPrefix(ref, "#/components/schemas/")
 			node, ok := api.Components.Schemas[name]
 			if !valid || !ok {
-				r.Report("%s: missing request schema %q", client.route, ref)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: missing request schema %q", client.route, ref)
 				continue
 			}
 			r.Must(node.Decode(&schema))
 		}
 		if schema.Type != "object" || schema.Additional == nil || *schema.Additional || len(schema.Required) == 0 {
-			r.Report("%s: expected a closed request schema with required properties", client.route)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: expected a closed request schema with required properties", client.route)
 			continue
 		}
 		count := 0
@@ -99,19 +99,19 @@ func verifyRequestFields(r *invariants.Run, sets []LiteralSet) {
 			required := slices.Clone(schema.Required)
 			for _, key := range s.Members {
 				if _, ok := schema.Properties[key]; !ok {
-					r.Report("%s:%d unknown %s field %s", s.File, s.Line, client.route, key)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s:%d unknown %s field %s", s.File, s.Line, client.route, key)
 				}
 				required = append(required, schema.Dependent[key]...)
 			}
 			for _, key := range required {
 				if !slices.Contains(s.Members, key) {
-					r.Report("%s:%d missing %s field %s", s.File, s.Line, client.route, key)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s:%d missing %s field %s", s.File, s.Line, client.route, key)
 				}
 			}
 			sets[i].NonSet = "checked direct request body"
 		}
 		if count != 1 {
-			r.Report("%s %s: expected one direct %s request, got %d", client.file, client.binding, client.route, count)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s %s: expected one direct %s request, got %d", client.file, client.binding, client.route, count)
 		}
 	}
 }

@@ -18,14 +18,16 @@ var Family = invariants.Family{
 	Name: "provider-boundary",
 	Invariants: []invariants.Invariant{
 		{
-			Name: "model-and-provider-identity-stays-in-adapters",
+			Name:  "model-and-provider-identity-stays-in-adapters",
+			Claim: "Model and provider identity stays in adapters.",
 			Anchors: []invariants.Anchor{
 				invariants.Package("internal/llm"),
 			},
 			Check: checkGoIdentityReads,
 		},
 		{
-			Name: "adapter-fields-stay-out-of-loop-structs",
+			Name:  "adapter-fields-stay-out-of-loop-structs",
+			Claim: "Adapter fields stay out of loop structs.",
 			Anchors: []invariants.Anchor{
 				invariants.Package("internal/coordinator/promptloop"),
 				invariants.Dir("lycaon/" + adapterPkgPrefix),
@@ -33,7 +35,8 @@ var Family = invariants.Family{
 			Check: checkAdapterWritesToLoopStructs,
 		},
 		{
-			Name: "rules-and-templates-do-not-branch-on-model-or-provider",
+			Name:  "rules-and-templates-do-not-branch-on-model-or-provider",
+			Claim: "Rules and templates do not branch on model or provider.",
 			Anchors: []invariants.Anchor{
 				invariants.Dir(packsDir),
 			},
