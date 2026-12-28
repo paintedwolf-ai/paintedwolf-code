@@ -259,6 +259,98 @@ pub(super) fn commit_transaction(
     Ok(())
 }
 
+/// Atomically retires only stored frames whose `(name, sha256)` still match `expected`.
+/// Returns the number of surviving frames in the document after the transaction.
+pub(super) fn retire_unchanged(
+    root: &Path,
+    document_id: &str,
+    expected: &[Value],
+) -> Result<usize, String> {
+    if document_id.is_empty() || document_id.len() > 256 {
+        return Err("Invalid document identity.".into());
+    }
+    let mut expected_pairs = HashSet::with_capacity(expected.len());
+    for record in expected {
+        if field(record, "documentId")? != document_id {
+            return Err("An editor transaction must belong to one document.".into());
+        }
+        let encoded = encode(record)?;
+        expected_pairs.insert((encoded.frame.name, encoded.frame.sha256));
+    }
+    let directory = document_dir(root, document_id)?;
+    let Some(previous) = header_at(&directory)? else {
+        return Ok(0);
+    };
+    if expected_pairs.is_empty() {
+        return Ok(previous.frames.len());
+    }
+
+    let mut frames = Vec::with_capacity(previous.frames.len());
+    let mut removed_format = false;
+    for frame in previous.frames {
+        if expected_pairs.contains(&(frame.name.clone(), frame.sha256.clone())) {
+            if frame.kind == RecordKind::Format {
+                removed_format = true;
+            }
+            continue;
+        }
+        frames.push(frame);
+    }
+    if frames.len() == previous.frames.len() {
+        return Ok(frames.len());
+    }
+    if removed_format {
+        let has_format = frames.iter().any(|frame| frame.kind == RecordKind::Format);
+        for frame in frames
+            .iter_mut()
+            .filter(|frame| frame.kind == RecordKind::Checkpoint)
+        {
+            if let Some(pending) = frame.pending.as_ref() {
+                if pending.is_empty() && !has_format {
+                    frame.synchronized = Some(true);
+                }
+            }
+        }
+    }
+    let mut retained_clients = previous.retained_clients;
+    retained_clients.retain(|client| {
+        frames.iter().any(|frame| {
+            frame.kind == RecordKind::Checkpoint
+                && frame.name == digest(format!("{client}\0checkpoint\0checkpoint").as_bytes())
+        })
+    });
+    if frames.is_empty() {
+        if directory.exists() {
+            fs::remove_dir_all(&directory).map_err(|e| e.to_string())?;
+            sync_directory(&root.join(&format().directory))?;
+        }
+        return Ok(0);
+    }
+
+    let remaining = frames.len();
+    let mut header = Header {
+        format: format().version,
+        address: previous.address,
+        updated_at: now(),
+        synchronized: Header::synchronized_by_frames(&frames),
+        log: previous.log,
+        log_bytes: previous.log_bytes,
+        frames,
+        retained_clients,
+    };
+    let dead = header.log_bytes.saturating_sub(header.live_bytes());
+    let retired = if dead >= format().compaction_bytes && dead >= header.live_bytes() {
+        Some(compact(&directory, &mut header)?)
+    } else {
+        None
+    };
+    write_header(&directory, &header)?;
+    if let Some(retired) = retired {
+        let _ = fs::remove_file(directory.join(retired));
+    }
+    Ok(remaining)
+}
+
 pub(super) fn next_generation(directory: &Path) -> Result<u64, String> {
     let mut generation = 0;
     if let Ok(entries) = fs::read_dir(directory) {

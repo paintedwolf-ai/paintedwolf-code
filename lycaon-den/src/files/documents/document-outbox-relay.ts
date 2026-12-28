@@ -8,14 +8,6 @@ import { deliverDocumentCommand, resumeDocumentCommands } from "./document-comma
 import { documentOutbox, recoveryBytes, readReservedRecovery, type DocumentOutbox, type OutboxRecord } from "./document-outbox.ts";
 import { DocumentReplica } from "./document-replica.ts";
 
-function outboxRecordKey(record: OutboxRecord): string {
-  return `${record.documentId}:${record.clientId}:${record.kind === "checkpoint" ? "checkpoint" : `${record.kind}:${record.operationId}`}`;
-}
-
-function snapshotOutboxRecords(records: readonly OutboxRecord[]): Map<string, string> {
-  return new Map(records.map((record) => [outboxRecordKey(record), JSON.stringify(record)]));
-}
-
 type DeliveryAttempt = {
   incarnation: string;
   signature: string;
@@ -62,12 +54,12 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
       attempt = { incarnation: crypto.randomUUID(), signature: "", client, failures: 0, retryAt: 0 };
       state.set(item.documentId, attempt);
     }
-    let observedRecords = new Map<string, string>();
+    let observedRecords: OutboxRecord[] = [];
     const relinquished = () => stopped() || (!isResident && resident(item.documentId));
     try {
       const records = await readReservedRecovery(outbox, item.documentId, reservation);
       if (relinquished()) return;
-      observedRecords = snapshotOutboxRecords(records);
+      observedRecords = records;
       await reservation.expand(1024 * 1024 + recoveryBytes(records) * 2);
       if (relinquished()) return;
       const pending = records.filter((record) => record.kind === "format" || (record.kind === "update" && !record.acknowledged) || (record.kind === "command" && !record.result));
@@ -94,7 +86,7 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
       if (stopped() || resident(item.documentId)) continue;
       const latestRecords = await readReservedRecovery(outbox, item.documentId, reservation);
       if (stopped() || resident(item.documentId)) continue;
-      observedRecords = snapshotOutboxRecords(latestRecords);
+      observedRecords = latestRecords;
       replica = new DocumentReplica(document, () => client, () => undefined, outbox, undefined, attempt.incarnation, undefined, false);
       await replica.initialize(latestRecords);
       attempt.revision = Math.max(attempt.revision ?? 0, replica.accepted.revision);
@@ -107,17 +99,16 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
     } catch (error) {
       if (relinquished()) return;
       if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
-        // Retire only the exact records observed before this failure, leaving fresh or rewritten successor records intact.
-        const current = await readReservedRecovery(outbox, item.documentId, reservation).catch(() => undefined);
-        if (!current || relinquished()) return;
-        const removable = current.filter((record) => observedRecords.get(outboxRecordKey(record)) === JSON.stringify(record));
-        if (removable.length > 0) {
-          await outbox.commit([], removable).catch(() => undefined);
+        // Atomically retire only the exact records observed before this failure; storage failures fall through to retry backoff.
+        try {
+          const remaining = observedRecords.length > 0
+            ? await outbox.retireUnchanged(item.documentId, observedRecords)
+            : 0;
+          if (remaining === 0) state.delete(item.documentId);
+          continue;
+        } catch {
+          // Fall through to backoff below so attempt state is preserved for retry.
         }
-        if (removable.length === current.length) {
-          state.delete(item.documentId);
-        }
-        continue;
       }
       attempt.failures++;
       attempt.retryAt = Date.now() + Math.min(60_000, 5_000 * 2 ** Math.min(attempt.failures - 1, 4));

@@ -113,7 +113,7 @@ describe("document outbox relay ownership and retirement", () => {
     expect(remaining.find((r) => r.kind === "update" && r.operationId === "fresh-op-1")).toEqual(freshSuccessor);
   });
 
-  it("relinquishes before EDITOR_DOCUMENT_NOT_FOUND removal commit if stopped during catch-block read", async () => {
+  it("atomically preserves same-ID rewrites at the deletion boundary, rejects mixed-doc retirement, and retries on storage failure", async () => {
     const host = new DocumentFixture("base");
     const outbox = memoryDocumentOutbox();
     const client = stubClient({
@@ -127,23 +127,48 @@ describe("document outbox relay ownership and retirement", () => {
     initial.replaceLocal("stale edit");
     await initial.close();
 
-    let isStopped = false;
+    const preRecords = await outbox.read(host.wire.id);
+    const staleUpdate = preRecords.find((r): r is PendingDocumentUpdate => r.kind === "update")!;
+    const foreignRecord: PendingDocumentUpdate = { ...staleUpdate, documentId: "other-doc" };
+    await expect(outbox.retireUnchanged(host.wire.id, [staleUpdate, foreignRecord])).rejects.toThrow("one document");
+
+    // Simulate a storage failure on first retirement attempt, then an intervening same-ID rewrite
+    // right at the deletion boundary on retry.
+    const origRetire = outbox.retireUnchanged.bind(outbox);
+    let failOnce = true;
+    const retireSpy = vi.spyOn(outbox, "retireUnchanged").mockImplementation(async (docId, expected) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("transient storage failure");
+      }
+      // Intervening same-ID rewrite lands right before the atomic deletion transaction executes.
+      await outbox.put({ ...staleUpdate, epoch: staleUpdate.epoch + 1, update: "AQID" });
+      return origRetire(docId, expected);
+    });
+
     const failingClient = stubClient({
       createEditorDocumentSnapshot: vi.fn(async () => {
         throw new LycaonApiError("Missing", 404, "editor_document_not_found");
       }),
     });
-    const origRead = outbox.read.bind(outbox);
-    let readCount = 0;
-    vi.spyOn(outbox, "read").mockImplementation(async (docId, maxBytes) => {
-      readCount++;
-      const recs = await origRead(docId, maxBytes);
-      if (readCount === 2) isStopped = true;
-      return recs;
-    });
 
-    await relayDocumentOutbox(host.wire.project_id, failingClient, () => false, outbox, () => isStopped);
-    expect((await origRead(host.wire.id)).some((r) => r.kind === "update")).toBe(true);
+    // First attempt fails storage retirement -> attempt state is preserved with backoff (not wiped).
+    await relayDocumentOutbox(host.wire.project_id, failingClient, () => false, outbox, () => false);
+    expect(retireSpy).toHaveBeenCalledTimes(1);
+    expect((await outbox.read(host.wire.id)).length).toBeGreaterThanOrEqual(2);
+
+    // After backoff expires (using a new client instance to bypass backoff cleanly), retry runs:
+    const retryClient = stubClient({
+      createEditorDocumentSnapshot: vi.fn(async () => {
+        throw new LycaonApiError("Missing", 404, "editor_document_not_found");
+      }),
+    });
+    await relayDocumentOutbox(host.wire.project_id, retryClient, () => false, outbox, () => false);
+    expect(retireSpy).toHaveBeenCalledTimes(2);
+    const remaining = await outbox.read(host.wire.id);
+    // Unchanged checkpoint was retired, while the rewritten same-ID update survived atomically.
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]).toMatchObject({ kind: "update", operationId: staleUpdate.operationId, update: "AQID" });
   });
 
   it("retries on schedule without manual wake and stops scheduling after disposal", async () => {

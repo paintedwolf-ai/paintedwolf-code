@@ -580,3 +580,42 @@ fn record_kind_exhaustive_round_trip_and_refusal() {
     assert!(serde_json::from_str::<RecordKind>("\"unknown_kind\"").is_err());
     assert_eq!(RecordKind::from_value(&record("unknown_kind")), None);
 }
+
+#[test]
+fn retire_unchanged_removes_only_matching_frames_and_preserves_rewrites_and_successors() {
+    let root = TempDir::new("outbox-retire-unchanged");
+    let checkpoint = record("checkpoint");
+    let mut update = record("update");
+    update["operationId"] = "op-1".into();
+    update["text"] = "v1".into();
+    commit_at(&root, &[checkpoint.clone(), update.clone()], &[]).expect("seed initial records");
+
+    // Rewrite same-ID update and add an unrelated successor record before retirement runs.
+    let mut rewritten = update.clone();
+    rewritten["text"] = "v2-rewritten".into();
+    let mut successor = record("update");
+    successor["clientId"] = "successor-window".into();
+    successor["operationId"] = "op-2".into();
+    commit_at(&root, &[rewritten.clone(), successor.clone()], &[]).expect("write successor");
+
+    // Retire against the stale pre-rewrite snapshot: only the unchanged checkpoint is removed.
+    let remaining = retire_unchanged(&root, "document", &[checkpoint.clone(), update.clone()])
+        .expect("retire unchanged");
+    assert_eq!(remaining, 2);
+    let stored = read_at(&root, "document").expect("read surviving records");
+    assert_eq!(stored.len(), 2);
+    assert!(stored.iter().any(|r| r["operationId"] == "op-1" && r["text"] == "v2-rewritten"));
+    assert!(stored.iter().any(|r| r["operationId"] == "op-2" && r["clientId"] == "successor-window"));
+
+    // Mixed-document expected records are rejected without mutating storage.
+    let mut foreign = record("update");
+    foreign["documentId"] = "other-doc".into();
+    assert!(retire_unchanged(&root, "document", &[rewritten.clone(), foreign]).is_err());
+    assert_eq!(read_at(&root, "document").expect("unchanged after mixed-doc rejection").len(), 2);
+
+    // Retiring the exact surviving records removes the document directory completely.
+    let after_all = retire_unchanged(&root, "document", &[rewritten, successor])
+        .expect("retire all exact matches");
+    assert_eq!(after_all, 0);
+    assert!(!directory(&root).exists());
+}
