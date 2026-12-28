@@ -42,7 +42,9 @@ import {
   inlineEditRunning,
   openInlineEdit,
   resetInlineEditForTests,
+  setInlineEditRunning,
 } from "./inline-edit-controller.ts";
+import { InlineEditPanel } from "./InlineEditPanel.tsx";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -543,5 +545,71 @@ describe("inline edit and rename ownership and cancellation", () => {
 
     viewA.destroy();
     viewB.destroy();
+  });
+
+  it("wires Escape dismissal to onCancelRunning only while running and retires stale handlers on unmount", () => {
+    const paneHost = document.createElement("div");
+    document.body.appendChild(paneHost);
+    const onCancelRunning = vi.fn();
+
+    const rendered = render(() => (
+      <InlineEditPanel
+        mountEl={paneHost}
+        onSubmit={vi.fn()}
+        onCancelRunning={onCancelRunning}
+      />
+    ));
+
+    // Idle contrast: Escape closes without invoking onCancelRunning.
+    flush(() => openInlineEdit({
+      projectId: "proj-1",
+      rootId: "root-1",
+      path: "src/idle.ts",
+      bufferKey: fileBufferKey("root-1", "src/idle.ts"),
+      scope: { kind: "selection", startLine: 1, endLine: 1 },
+      mode: { kind: "inline" },
+      anchor: { top: 0, left: 0, width: 300 },
+    }));
+    expect(flush(() => tryConsumeEscapeLadder())).toBe(true);
+    expect(onCancelRunning).not.toHaveBeenCalled();
+    expect(inlineEditOpen()).toBeNull();
+
+    // Running cancel: Escape invokes onCancelRunning and closes the panel.
+    flush(() => {
+      openInlineEdit({
+        projectId: "proj-1",
+        rootId: "root-1",
+        path: "src/running.ts",
+        bufferKey: fileBufferKey("root-1", "src/running.ts"),
+        scope: { kind: "selection", startLine: 1, endLine: 1 },
+        mode: { kind: "inline" },
+        anchor: { top: 0, left: 0, width: 300 },
+      });
+      setInlineEditRunning(true);
+    });
+    expect(flush(() => tryConsumeEscapeLadder())).toBe(true);
+    expect(onCancelRunning).toHaveBeenCalledOnce();
+    expect(inlineEditOpen()).toBeNull();
+
+    // Stale cleanup: after unmount, a later Escape while running does not call the retired handler.
+    rendered.unmount();
+    onCancelRunning.mockClear();
+    flush(() => {
+      openInlineEdit({
+        projectId: "proj-1",
+        rootId: "root-1",
+        path: "src/after-unmount.ts",
+        bufferKey: fileBufferKey("root-1", "src/after-unmount.ts"),
+        scope: { kind: "selection", startLine: 1, endLine: 1 },
+        mode: { kind: "inline" },
+        anchor: { top: 0, left: 0, width: 300 },
+      });
+      setInlineEditRunning(true);
+    });
+    expect(flush(() => tryConsumeEscapeLadder())).toBe(true);
+    expect(onCancelRunning).not.toHaveBeenCalled();
+    expect(inlineEditOpen()).toBeNull();
+
+    paneHost.remove();
   });
 });
