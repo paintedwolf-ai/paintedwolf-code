@@ -22,9 +22,12 @@ export function EngineStartupStage(): JSX.Element {
   const [stopping, setStopping] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
   const [status, setStatus] = createSignal<string>();
+  let startupPhaseGeneration = 0;
   // The native update decision defers itself after 30 seconds; the view says so and offers diagnostics.
   const [updateElapsed, setUpdateElapsed] = createSignal(0);
   createEffect(() => nativeUpdateState.state()?.startup_pending, (pending) => {
+    startupPhaseGeneration += 1;
+    setStatus(undefined);
     if (!pending) {
       setUpdateElapsed(0);
       return;
@@ -61,23 +64,30 @@ export function EngineStartupStage(): JSX.Element {
 
   const stopStarting = async () => {
     if (stopping()) return;
+    const generation = startupPhaseGeneration;
     setStopping(true);
     setStatus(undefined);
     try {
       const requested = await cancelBackendStart();
-      if (!requested) setStatus("Startup already finished.");
+      if (generation === startupPhaseGeneration && !requested) {
+        setStatus("Startup already finished.");
+      }
     } catch {
-      setStatus("Could not stop startup. Waiting will continue.");
+      if (generation === startupPhaseGeneration) {
+        setStatus("Could not stop startup. Waiting will continue.");
+      }
       setStopping(false);
     }
   };
 
   const saveBundle = async () => {
     if (saving()) return;
+    const generation = startupPhaseGeneration;
     setSaving(true);
     setStatus(undefined);
     try {
       const result = await saveStartupDiagnosticsBundle();
+      if (generation !== startupPhaseGeneration) return;
       if (result.kind === "saved") {
         setStatus(`Saved to ${result.path}.`);
       } else if (result.kind === "failed") {
@@ -111,6 +121,11 @@ export function EngineStartupStage(): JSX.Element {
                 {saving() ? "Saving…" : "Save report bundle…"}
               </DenButton>
             </div>
+          </Show>
+          <Show when={status()}>
+            <p class="den-engine-startup__status" role="status" data-testid="engine-startup-status">
+              {status()}
+            </p>
           </Show>
         </div>
       </Show>
