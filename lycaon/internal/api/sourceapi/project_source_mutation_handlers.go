@@ -139,7 +139,7 @@ func (s *Mutations) HandleCreateProjectSourceEntry(w http.ResponseWriter, r *htt
 	}
 	defer release()
 	var req wire.CreateProjectSourceEntryRequest
-	if err := httpio.DecodeJSON(w, r, &req); err != nil {
+	if err := httpio.DecodeSourceJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
 		return
 	}
@@ -155,19 +155,39 @@ func (s *Mutations) HandleCreateProjectSourceEntry(w http.ResponseWriter, r *htt
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "operation_id must be a UUID")
 		return
 	}
+	kind := projectsource.SourceEntryKind(strings.TrimSpace(req.Kind))
+	encoding := strings.TrimSpace(string(req.Encoding))
+	if kind == projectsource.SourceEntryFolder && (req.Content != nil || encoding != "") {
+		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "content and encoding are only supported for files")
+		return
+	}
+	if (req.Content != nil) != (encoding != "") {
+		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "content and encoding must be supplied together")
+		return
+	}
 	sessionID, turn := s.Workspace.UserSourceChatAffiliation(r)
-	rel, err := s.SourceMutations.Create(r.Context(), operationID.String(), p, projectsource.SourceEntryCreateRequest{
+	created, err := s.SourceMutations.Create(r.Context(), operationID.String(), p, projectsource.SourceEntryCreateRequest{
 		Path:      req.Path,
-		Kind:      projectsource.SourceEntryKind(strings.TrimSpace(req.Kind)),
+		Kind:      kind,
 		RootID:    strings.TrimSpace(req.RootID),
+		Content:   req.Content,
+		Encoding:  encoding,
 		SessionID: sessionID,
 		Turn:      turn,
 	})
+	if errors.Is(err, projectsource.ErrSourceBinary) {
+		s.responses.Fail(w, wire.ApiErrorCodeSourceBinaryDenied, "binary content cannot be written as text")
+		return
+	}
 	if err != nil {
 		s.Workspace.WriteProjectSourceError(w, r, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusCreated, wire.ProjectSourceEntryCreatedResponse{Path: rel})
+	httpio.WriteJSON(w, http.StatusCreated, wire.ProjectSourceEntryCreatedResponse{
+		Path:      created.Path,
+		Sha256:    created.SHA256,
+		SizeBytes: created.SizeBytes,
+	})
 }
 
 func (s *Mutations) HandleRenameProjectSource(w http.ResponseWriter, r *http.Request) {
@@ -296,11 +316,12 @@ func (s *Mutations) HandleDeleteProjectSource(w http.ResponseWriter, r *http.Req
 	}
 	sessionID, turn := s.Workspace.UserSourceChatAffiliation(r)
 	err = s.SourceMutations.Delete(r.Context(), operationID.String(), p, projectsource.SourceDeleteRequest{
-		RootID:    strings.TrimSpace(q.Get("root_id")),
-		Path:      pathQuery,
-		Recursive: recursive,
-		SessionID: sessionID,
-		Turn:      turn,
+		RootID:     strings.TrimSpace(q.Get("root_id")),
+		Path:       pathQuery,
+		Recursive:  recursive,
+		BaseSHA256: strings.TrimSpace(q.Get("base_sha256")),
+		SessionID:  sessionID,
+		Turn:       turn,
 	})
 	if err != nil {
 		s.Workspace.WriteProjectSourceError(w, r, err)

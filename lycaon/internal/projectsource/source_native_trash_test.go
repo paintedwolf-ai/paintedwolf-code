@@ -173,7 +173,11 @@ func TestSourceLifecycleKeepsListedNames(t *testing.T) {
 		names = append(names, `a\b`)
 	}
 	for _, name := range names {
-		path, err := service.Create(ctx, uuid.NewString(), p, SourceEntryCreateRequest{RootID: rootID, Path: name, Kind: SourceEntryFile})
+		created, err := service.Create(ctx, uuid.NewString(), p, SourceEntryCreateRequest{RootID: rootID, Path: name, Kind: SourceEntryFile})
+		path := ""
+		if created != nil {
+			path = created.Path
+		}
 		testutil.FailErr(t, "create "+name, err)
 		if path != name {
 			t.Fatalf("created %q as %q", name, path)

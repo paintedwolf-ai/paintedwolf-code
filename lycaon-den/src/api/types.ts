@@ -14904,13 +14904,20 @@ export interface components {
          */
         SourceOperationPhase: "preparing" | "preserving" | "copying" | "restoring" | "verifying" | "applying" | "completed" | "interrupted";
         /**
-         * @description Completed in-app creation. Only the normalized path comes back — a new
-         *     file is read through GET /source like any other, which is where the
-         *     editor gets the sha256 its first save must echo.
+         * @description Completed in-app creation. File creations also return the committed
+         *     sha256 and byte length so callers can guard subsequent mutations without
+         *     a separate read.
          */
         ProjectSourceEntryCreatedResponse: {
             /** @description Normalized repo-relative path (slash-separated) */
             path: string;
+            /** @description Lowercase hex SHA-256 of the created file bytes (omitted for folders) */
+            sha256?: string;
+            /**
+             * Format: int64
+             * @description Size in bytes of the created file (omitted for folders)
+             */
+            size_bytes?: number;
         };
         /** @description Canonical address a rename or copy landed on. */
         ProjectSourceLifecycleResponse: {
@@ -15211,6 +15218,9 @@ export interface components {
              * @description Attached root the new entry lands on; omitted uses the primary root
              */
             root_id?: string;
+            /** @description Optional initial text content when creating a file (kind=file); written atomically with absent-only semantics and zero intermediate empty write. Refused for folders. */
+            content?: string;
+            encoding?: components["schemas"]["SourceEncoding"];
             /**
              * Format: uuid
              * @description Worker workspace selector; always refused with 403 source_read_only.
@@ -24151,6 +24161,8 @@ export interface operations {
                 root_id?: string;
                 /** @description Required true when deleting a non-empty folder */
                 recursive?: boolean;
+                /** @description Expected SHA-256 hex digest of the file before moving to Trash; when provided and the live file differs, returns 409 source_write_conflict without deleting. */
+                base_sha256?: string;
                 /** @description Worker workspace selector; always refused with 403 source_read_only. */
                 workspace_key?: components["parameters"]["SourceReadOnlyWorkspaceKeyQuery"];
             };

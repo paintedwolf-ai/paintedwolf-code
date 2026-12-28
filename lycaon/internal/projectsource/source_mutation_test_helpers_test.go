@@ -14,7 +14,11 @@ func writeProjectSource(p *Project, req SourceWriteRequest) (*SourceWriteResult,
 }
 
 func createProjectSourceEntry(p *Project, req SourceEntryCreateRequest) (string, error) {
-	return NewSourceMutationService(nil, nil).Create(context.Background(), uuid.NewString(), p, req)
+	res, err := NewSourceMutationService(nil, nil).Create(context.Background(), uuid.NewString(), p, req)
+	if err != nil {
+		return "", err
+	}
+	return res.Path, nil
 }
 
 func renameProjectSource(p *Project, req SourceRenameRequest) (*SourceLifecycleResult, error) {
