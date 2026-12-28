@@ -66,8 +66,10 @@ func TestScanRecordsSayWhatTheyLack(t *testing.T) {
 		"scan-done->scan-failed":  &scanbase.CompareReject{Code: policycode.ScanCompareNotComplete},
 	}
 	public := func(rel string) bool { return !strings.HasPrefix(rel, "private/") }
-	readers := answerReaders(provider, func(context.Context) (func(string) bool, error) { return public, nil })
-	run, err := runAccounting{scans: []api.CodeScan{hidden}}.RunInventory(t.Context(), "", scanfindings.InventoryScope{RootPath: answerRoot, Readable: public})
+	readers := answerReaders(provider, func(context.Context) (scanfindings.PathScope, error) {
+		return scanfindings.PathScope{Readable: public, Restricted: true}, nil
+	})
+	run, err := runAccounting{scans: []api.CodeScan{hidden}}.RunInventory(t.Context(), "", scanfindings.InventoryScope{RootPath: answerRoot, Readable: public, Restricted: true})
 	testutil.FailErr(t, "revision", err)
 
 	const (
@@ -590,14 +592,16 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 		} else if recorded {
 			provider.Passes.(*stubPassStore).passes[0].Complete = true
 		}
-		return answerReaders(provider, func(context.Context) (func(string) bool, error) { return public, nil })
+		return answerReaders(provider, func(context.Context) (scanfindings.PathScope, error) {
+			return scanfindings.PathScope{Readable: public, Restricted: true}, nil
+		})
 	}
 	accounting := func(state string) string {
 		var held []api.CodeScan
 		if scan, recorded := scans[state]; recorded {
 			held = append(held, scan)
 		}
-		run, err := runAccounting{scans: held}.RunInventory(t.Context(), "", scanfindings.InventoryScope{RootPath: answerRoot, Readable: public})
+		run, err := runAccounting{scans: held}.RunInventory(t.Context(), "", scanfindings.InventoryScope{RootPath: answerRoot, Readable: public, Restricted: true})
 		testutil.FailErr(t, "revision", err)
 		return "SELECT status FROM scan_accounting('', '" + run.Revision + "')"
 	}

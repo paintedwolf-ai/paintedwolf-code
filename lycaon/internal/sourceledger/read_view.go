@@ -45,16 +45,20 @@ func (s *History) OpenReadView(ctx context.Context) (*ReadView, error) {
 	if s.sqlDB == nil {
 		return nil, fmt.Errorf("ledger not configured")
 	}
-	tx, err := db.BeginReadSnapshot(ctx, s.sqlDB)
+	tx, owned, err := db.PinReadSnapshot(ctx, s.sqlDB)
 	if err != nil {
 		return nil, err
 	}
 	hist := s.withReadTx(tx)
+	var ownedTx *sql.Tx
+	if owned {
+		ownedTx = tx
+	}
 	return &ReadView{
 		History:     hist,
 		Comparisons: hist.viewComparisons,
 		Git:         hist.viewGit,
-		tx:          tx,
+		tx:          ownedTx,
 	}, nil
 }
 
@@ -95,9 +99,12 @@ func (s *History) readSnapshot(ctx context.Context) (*sql.Tx, func(), error) {
 	if s.sqlDB == nil {
 		return nil, nil, fmt.Errorf("ledger not configured")
 	}
-	tx, err := db.BeginReadSnapshot(ctx, s.sqlDB)
+	tx, owned, err := db.PinReadSnapshot(ctx, s.sqlDB)
 	if err != nil {
 		return nil, nil, err
+	}
+	if !owned {
+		return tx, func() {}, nil
 	}
 	return tx, func() { _ = tx.Rollback() }, nil
 }

@@ -30,64 +30,65 @@ func encodeRequiredRoots(roots []scanbase.RequiredRoot) string {
 	return string(raw)
 }
 
-func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]scanbase.PassRecord, error) {
-	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" {
+func passMatchesScope(pass scanbase.PassRecord, scope RootScope) bool {
+	if !pass.HasFrozenRoots {
+		return true
+	}
+	for _, rr := range pass.RequiredRoots {
+		if scanbase.RequiredRootMatchesScope(rr, scope.ProjectID, scope.RootID, scope.RootIncarnation) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Provider) loadScopedPasses(ctx context.Context, view PassReadSession, scope RootScope) ([]scanbase.PassWithScans, error) {
+	if view == nil || scope.ProjectID == "" || scope.RootID == "" {
 		return nil, nil
 	}
-	passes, err := p.Passes.ListPassesForScope(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath)
+	passes, err := view.PassesForScope(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]scanbase.PassRecord, 0, len(passes))
-	for _, pass := range passes {
-		if !pass.HasFrozenRoots {
-			out = append(out, pass)
-			continue
+	out := make([]scanbase.PassWithScans, 0, len(passes))
+	for _, item := range passes {
+		if passMatchesScope(item.Pass, scope) {
+			out = append(out, item)
 		}
-		if pass.ProjectID != scope.ProjectID {
-			continue
-		}
-		if scope.RootIncarnation != "" {
-			matchedInc := false
-			for _, rr := range pass.RequiredRoots {
-				if rr.RootID == scope.RootID && rr.Incarnation == scope.RootIncarnation {
-					matchedInc = true
-					break
-				}
-			}
-			if !matchedInc {
-				continue
-			}
-		}
-		out = append(out, pass)
 	}
 	return out, nil
 }
 
 func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanPassesRow, []recordrelations.Incomplete, error) {
-	passes, err := p.loadRootPasses(ctx, scope)
-	if err != nil {
-		return nil, nil, err
-	}
-	rows := make([]recordrelations.ScanPassesRow, 0, len(passes))
-	var unrooted int64
+	var rows []recordrelations.ScanPassesRow
 	var gaps []recordrelations.Incomplete
-	for _, pass := range passes {
-		if !pass.HasFrozenRoots {
-			unrooted++
+	err := p.inView(ctx, func(view PassReadSession) error {
+		passes, err := p.loadScopedPasses(ctx, view, scope)
+		if err != nil {
+			return err
 		}
-		if pass.ProofsOwed > 0 {
-			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
+		rows = make([]recordrelations.ScanPassesRow, 0, len(passes))
+		var unrooted int64
+		for _, item := range passes {
+			pass := item.Pass
+			if !pass.HasFrozenRoots {
+				unrooted++
+			}
+			if pass.ProofsOwed > 0 {
+				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
+			}
+			rows = append(rows, recordrelations.ScanPassesRow{
+				PassId:        pass.PassID,
+				StartedAt:     pass.StartedAt,
+				RequiredRoots: encodeRequiredRoots(pass.RequiredRoots),
+				State:         pass.State,
+				Complete:      boolInt64(pass.Complete),
+			})
 		}
-		rows = append(rows, recordrelations.ScanPassesRow{
-			PassId:        pass.PassID,
-			StartedAt:     pass.StartedAt,
-			RequiredRoots: encodeRequiredRoots(pass.RequiredRoots),
-			State:         pass.State,
-			Complete:      boolInt64(pass.Complete),
-		})
-	}
-	return rows, append(unrecordedPassRoots(scope.RootID, unrooted), gaps...), nil
+		gaps = append(unrecordedPassRoots(scope.RootID, unrooted), gaps...)
+		return nil
+	})
+	return rows, gaps, err
 }
 
 // readScanCurrentAssessment returns the latest pass with complete = 1,
@@ -95,54 +96,62 @@ func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, _ record
 // an assessment from the newest scan_runs row of each root. Any newer pass
 // whose proofs are still owed is named as a settling gap.
 func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, []recordrelations.Incomplete, error) {
-	passes, err := p.loadRootPasses(ctx, scope)
-	if err != nil {
-		return nil, nil, err
-	}
+	var rows []recordrelations.ScanCurrentAssessmentRow
 	var gaps []recordrelations.Incomplete
-	for _, pass := range passes {
-		if !pass.Complete {
-			if pass.ProofsOwed > 0 {
-				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
-			}
-			continue
+	err := p.inView(ctx, func(view PassReadSession) error {
+		passes, err := p.loadScopedPasses(ctx, view, scope)
+		if err != nil {
+			return err
 		}
-		return []recordrelations.ScanCurrentAssessmentRow{{
-			PassId:        pass.PassID,
-			StartedAt:     pass.StartedAt,
-			RequiredRoots: encodeRequiredRoots(pass.RequiredRoots),
-			State:         pass.State,
-			Complete:      1,
-		}}, gaps, nil
-	}
-	return nil, gaps, nil
+		for _, item := range passes {
+			pass := item.Pass
+			if !pass.Complete {
+				if pass.ProofsOwed > 0 {
+					gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
+				}
+				continue
+			}
+			rows = []recordrelations.ScanCurrentAssessmentRow{{
+				PassId:        pass.PassID,
+				StartedAt:     pass.StartedAt,
+				RequiredRoots: encodeRequiredRoots(pass.RequiredRoots),
+				State:         pass.State,
+				Complete:      1,
+			}}
+			return nil
+		}
+		return nil
+	})
+	return rows, gaps, err
 }
 
 // readScanLatestAttempt returns the newest pass in any state, ordered
 // started_at DESC, start_order DESC, pass_id DESC.
 func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanLatestAttemptRow, []recordrelations.Incomplete, error) {
-	passes, err := p.loadRootPasses(ctx, scope)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(passes) == 0 {
-		return nil, nil, nil
-	}
-	pass := passes[0]
+	var rows []recordrelations.ScanLatestAttemptRow
 	var gaps []recordrelations.Incomplete
-	if !pass.HasFrozenRoots {
-		gaps = unrecordedPassRoots(scope.RootID, 1)
-	}
-	if pass.ProofsOwed > 0 {
-		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
-	}
-	return []recordrelations.ScanLatestAttemptRow{{
-		PassId:        pass.PassID,
-		StartedAt:     pass.StartedAt,
-		RequiredRoots: encodeRequiredRoots(pass.RequiredRoots),
-		State:         pass.State,
-		Complete:      boolInt64(pass.Complete),
-	}}, gaps, nil
+	err := p.inView(ctx, func(view PassReadSession) error {
+		passes, err := p.loadScopedPasses(ctx, view, scope)
+		if err != nil || len(passes) == 0 {
+			return err
+		}
+		pass := passes[0].Pass
+		if !pass.HasFrozenRoots {
+			gaps = unrecordedPassRoots(scope.RootID, 1)
+		}
+		if pass.ProofsOwed > 0 {
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
+		}
+		rows = []recordrelations.ScanLatestAttemptRow{{
+			PassId:        pass.PassID,
+			StartedAt:     pass.StartedAt,
+			RequiredRoots: encodeRequiredRoots(pass.RequiredRoots),
+			State:         pass.State,
+			Complete:      boolInt64(pass.Complete),
+		}}
+		return nil
+	})
+	return rows, gaps, err
 }
 
 // readScanStatus returns session-level pass status and the open findings of
@@ -153,86 +162,107 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 	if p.Passes == nil || !scope.Authorized || scope.ProjectID == "" {
 		return nil, nil, nil
 	}
-	allPasses, err := p.Passes.ListPassesForProject(ctx, scope.ProjectID)
-	if err != nil {
-		return nil, nil, err
+	statusOpts := scanbase.PassStatusOptions{
+		PassID:          reqString(req, "pass_id"),
+		HydrateFindings: req.Reads("open_count"),
 	}
-	passes := slices.DeleteFunc(allPasses, func(pass scanbase.PassRecord) bool {
-		return pass.ProjectID != scope.ProjectID || len(pass.RequiredRoots) == 0
-	})
-	current := slices.IndexFunc(passes, func(pass scanbase.PassRecord) bool { return pass.Complete })
+	if v, ok := req.Equal["current_assessment"].(int64); ok {
+		statusOpts.HasCurrent, statusOpts.WantCurrent = true, v != 0
+	}
+	if v, ok := req.Equal["latest_attempt"].(int64); ok {
+		statusOpts.HasLatest, statusOpts.WantLatest = true, v != 0
+	}
 	var rows []recordrelations.ScanStatusRow
-	var unrooted, unscanned int64
-	for _, folder := range scope.Folders {
-		ids, err := p.Passes.PassIDsWithoutRoots(ctx, folder.RootPath)
+	var gaps []recordrelations.Incomplete
+	err := p.inView(ctx, func(view PassReadSession) error {
+		if view == nil {
+			return nil
+		}
+		allPasses, err := view.PassesForProject(ctx, scope.ProjectID, statusOpts)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
-		unrooted += int64(len(ids))
-		// A pass recorded without its roots may have scanned the folder.
-		if len(ids) == 0 && !inSomePass(folder, passes) {
-			unscanned++
-		}
-	}
-	gaps := unrecordedPassRoots(scope.ProjectID, unrooted)
-	if reqString(req, "pass_id") == "" && req.Reads("open_count") {
-		gaps = append(gaps, notStartedGap(scope.ProjectID, unscanned)...)
-	}
-	for i, pass := range passes {
-		isCurrent, isLatest := boolInt64(i == current), boolInt64(i == 0)
-		if !wants(req, "pass_id", pass.PassID) || !wants(req, "current_assessment", isCurrent) || !wants(req, "latest_attempt", isLatest) {
-			if pass.ProofsOwed > 0 && (current < 0 || i < current) {
-				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
+		passes := slices.DeleteFunc(allPasses, func(item scanbase.PassWithScans) bool {
+			return item.Pass.ProjectID != scope.ProjectID || len(item.Pass.RequiredRoots) == 0
+		})
+		current := slices.IndexFunc(passes, func(item scanbase.PassWithScans) bool { return item.Pass.Complete })
+		var unrooted, unscanned int64
+		for _, folder := range scope.Folders {
+			ids, err := view.PassIDsWithoutRoots(ctx, folder.RootPath)
+			if err != nil {
+				return err
 			}
-			continue
-		}
-		scans, err := p.Passes.PassScans(ctx, pass.PassID)
-		if err != nil {
-			return nil, nil, err
-		}
-		awaited, ended, err := missingResults(pass, scans)
-		if err != nil {
-			return nil, nil, err
-		}
-		awaited += pass.ProofsOwed
-		if awaited > 0 {
-			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: awaited})
-		}
-		if req.Reads("open_count") {
-			gaps = append(gaps, notCompletedGap(pass.PassID, ended)...)
-		}
-		visible, withheld := scope.narrow(scans)
-		counts, known := openCounts(visible)
-		if req.Reads("open_count") {
-			unchecked := func(s api.CodeScan) bool { return scanfindings.InventoryScope{}.Counts(s).Unchecked }
-			gaps = append(gaps, scanGap(recordrelations.ReasonNotRetained, pass.PassID, visible, unchecked)...)
-			gaps = append(gaps, withheldGap(pass.PassID, withheld)...)
-		}
-		for _, level := range closedSeverities {
-			sev := string(level)
-			row := recordrelations.ScanStatusRow{
-				PassId:            pass.PassID,
-				StartedAt:         pass.StartedAt,
-				State:             pass.State,
-				Complete:          boolInt64(pass.Complete),
-				CurrentAssessment: isCurrent,
-				LatestAttempt:     isLatest,
-				Severity:          sev,
+			unrooted += int64(len(ids))
+			// A pass recorded without its roots may have scanned the folder.
+			if len(ids) == 0 && !inSomePass(folder, passes) {
+				unscanned++
 			}
-			if awaited == 0 && ended == 0 && known {
-				n := counts[sev]
-				row.OpenCount = &n
-			}
-			rows = append(rows, row)
 		}
-	}
-	return rows, gaps, nil
+		gaps = unrecordedPassRoots(scope.ProjectID, unrooted)
+		if reqString(req, "pass_id") == "" && req.Reads("open_count") {
+			gaps = append(gaps, notStartedGap(scope.ProjectID, unscanned)...)
+		}
+		for i, item := range passes {
+			pass, scans := item.Pass, item.Scans
+			isCurrent, isLatest := boolInt64(i == current), boolInt64(i == 0)
+			if !wants(req, "pass_id", pass.PassID) || !wants(req, "current_assessment", isCurrent) || !wants(req, "latest_attempt", isLatest) {
+				if pass.ProofsOwed > 0 && (current < 0 || i < current) {
+					gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
+				}
+				continue
+			}
+			awaited, ended, err := missingResults(pass, scans)
+			if err != nil {
+				return err
+			}
+			awaited += pass.ProofsOwed
+			if awaited > 0 {
+				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: awaited})
+			}
+			if req.Reads("open_count") {
+				gaps = append(gaps, notCompletedGap(pass.PassID, ended)...)
+			}
+			visible, withheld := scope.narrow(scans)
+			counts, known := openCounts(visible)
+			if req.Reads("open_count") {
+				var uncheckedCount int64
+				for _, item := range visible {
+					if item.counts.Unchecked {
+						uncheckedCount++
+					}
+				}
+				if uncheckedCount > 0 {
+					gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonNotRetained, Subject: pass.PassID, Count: uncheckedCount})
+				}
+				gaps = append(gaps, withheldGap(pass.PassID, withheld)...)
+			}
+			for _, level := range closedSeverities {
+				sev := string(level)
+				row := recordrelations.ScanStatusRow{
+					PassId:            pass.PassID,
+					StartedAt:         pass.StartedAt,
+					State:             pass.State,
+					Complete:          boolInt64(pass.Complete),
+					CurrentAssessment: isCurrent,
+					LatestAttempt:     isLatest,
+					Severity:          sev,
+				}
+				if awaited == 0 && ended == 0 && known {
+					n := counts[sev]
+					row.OpenCount = &n
+				}
+				rows = append(rows, row)
+			}
+		}
+		return nil
+	})
+	return rows, gaps, err
 }
 
 // inSomePass reports whether a pass was ever to scan the folder.
-func inSomePass(folder scanfindings.InventoryScope, passes []scanbase.PassRecord) bool {
-	return slices.ContainsFunc(passes, func(pass scanbase.PassRecord) bool {
-		return slices.ContainsFunc(pass.RequiredRoots, func(root scanbase.RequiredRoot) bool { return root.CanonicalPath == folder.RootPath })
+func inSomePass(folder scanfindings.InventoryScope, passes []scanbase.PassWithScans) bool {
+	return slices.ContainsFunc(passes, func(item scanbase.PassWithScans) bool {
+		return slices.ContainsFunc(item.Pass.RequiredRoots, func(root scanbase.RequiredRoot) bool { return root.CanonicalPath == folder.RootPath })
 	})
 }
 
@@ -268,22 +298,24 @@ func missingResults(pass scanbase.PassRecord, scans []api.CodeScan) (awaited, en
 	return awaited, ended, nil
 }
 
-// openCounts counts open findings by severity. It reports false when a scan's
-// findings are no longer stored, so which of them are open is unknown.
-func openCounts(scans []api.CodeScan) (map[string]int64, bool) {
+// openCounts counts open findings by severity from already-scoped scans.
+// It reports false whenever a scan's visible findings are unknown or no longer
+// retained — never falling back to raw FindingsByLevel.
+func openCounts(scans []scopedScan) (map[string]int64, bool) {
 	counts := map[string]int64{}
-	for _, s := range scans {
+	for _, item := range scans {
+		s := item.scan
 		if s.Status != api.CodeScanStatusComplete {
 			continue
 		}
-		if (scanfindings.InventoryScope{}).Counts(s).Unchecked {
+		if !item.counts.Known || item.counts.Unchecked {
 			return nil, false
 		}
 		if len(s.Findings) == 0 {
-			for lvl, n := range s.FindingsByLevel {
-				counts[normalizeSeverity(api.FindingLevel(lvl))] += int64(n)
+			if item.counts.Stored != nil && *item.counts.Stored == 0 {
+				continue
 			}
-			continue
+			return nil, false
 		}
 		for _, f := range s.Findings {
 			if scanfindings.Open(f) {

@@ -13,6 +13,7 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -137,21 +138,23 @@ func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, ep
 	}, true
 }
 
-// scanRootReadable returns the profile's path filter for scan visibility, or
-// nil when the reader has no path restrictions in root.
+// scanRootReadable returns the profile's compiled path predicate together with
+// its explicit profile restriction flag. The path predicate is always applied
+// so unconditional rules (such as recovery paths and root bounds) still hold
+// even when the profile declares no read globs.
 func scanRootReadable(host *toolhost.Runtime, tctx tools.ToolContext, root projectroot.RootRef) scanrecords.Readable {
-	return func(ctx context.Context) (func(string) bool, error) {
+	return func(ctx context.Context) (scanfindings.PathScope, error) {
 		scope, err := host.Boundary.CompileReadScope(ctx, root.Path, tctx.ProfileID())
 		if err != nil {
-			return nil, err
+			return scanfindings.PathScope{}, err
 		}
-		if !scope.Restricted {
-			return nil, nil
+		var readable func(string) bool
+		if scope.Filter != nil {
+			readable = func(rel string) bool { return scope.Filter(rel, false) }
+		} else if scope.Restricted {
+			readable = func(string) bool { return false }
 		}
-		if scope.Filter == nil {
-			return func(string) bool { return false }, nil
-		}
-		return func(rel string) bool { return scope.Filter(rel, false) }, nil
+		return scanfindings.PathScope{Readable: readable, Restricted: scope.Restricted}, nil
 	}
 }
 
@@ -248,13 +251,51 @@ func (r scanRoots) sessionScope(ctx context.Context, tctx tools.ToolContext) (sc
 			if root.Kind == project.RootKindOutside || strings.TrimSpace(root.Path) == "" {
 				continue
 			}
-			readable, err := scanRootReadable(r.host, tctx, projectroot.RootRef{ID: root.ID, Path: root.Path})(ctx)
+			pathScope, err := scanRootReadable(r.host, tctx, projectroot.RootRef{ID: root.ID, Path: root.Path})(ctx)
 			if err != nil {
 				return scope, err
 			}
-			scope.Folders = append(scope.Folders, scanfindings.InventoryScope{RootPath: scanRootPath(root.Path), Readable: readable})
+			scope.Folders = append(scope.Folders, scanfindings.InventoryScope{
+				RootPath:   scanRootPath(root.Path),
+				Readable:   pathScope.Readable,
+				Restricted: pathScope.Restricted,
+			})
 		}
 	}
 	scope.Authorized = true
+	return scope, nil
+}
+
+// toolScope resolves the invocation's authorized folders and compiled path
+// policies for scan tools from the same root and path authority as SQL record
+// relations.
+func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (scantoolapi.CallerScope, error) {
+	scope := scantoolapi.CallerScope{
+		Enforced:  true,
+		ProjectID: strings.TrimSpace(tctx.Identity.ProjectID),
+	}
+	for _, ref := range tctx.Source.Roots {
+		if ref.Outside || strings.TrimSpace(ref.ID) == "" {
+			continue
+		}
+		rootScope, ok := r.scope(ctx, tctx, ref.ID, "")
+		if !ok {
+			continue
+		}
+		pathScope, err := rootScope.Readable(ctx)
+		if err != nil {
+			return scantoolapi.CallerScope{}, err
+		}
+		scope.Folders = append(scope.Folders, scantoolapi.AuthorizedFolder{
+			RootID:        rootScope.RootID,
+			Incarnation:   rootScope.RootIncarnation,
+			CanonicalPath: rootScope.CanonicalPath,
+			Inventory: scanfindings.InventoryScope{
+				RootPath:   rootScope.CanonicalPath,
+				Readable:   pathScope.Readable,
+				Restricted: pathScope.Restricted,
+			},
+		})
+	}
 	return scope, nil
 }

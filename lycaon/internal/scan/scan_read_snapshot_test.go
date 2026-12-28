@@ -2,18 +2,44 @@ package scan
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type snapshotTestHandle struct {
+	db.ReadHandle
+	onBeginRead func(call int)
+	calls       atomic.Int64
+}
+
+func (h *snapshotTestHandle) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
+	tx, err := h.ReadHandle.BeginReadTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var dummy int
+	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM sqlite_master LIMIT 1").Scan(&dummy); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	if h.onBeginRead != nil {
+		h.onBeginRead(int(h.calls.Add(1)))
+	}
+	return tx, nil
+}
 
 func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 	assertConsistent := func(t *testing.T, label string, got api.CodeScan) {
@@ -106,8 +132,9 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			dbStore := testdbfixture.Open(t, "scan-snapshot-"+tc.name+".db")
-			sqlStore := NewSQLStore(dbStore)
+			rawDB := testdbfixture.Open(t, "scan-snapshot-"+tc.name+".db")
+			hook := &snapshotTestHandle{ReadHandle: rawDB}
+			sqlStore := NewSQLStore(hook)
 			canonicalPath := "/repo/snap"
 			passID := "pass-snap"
 			scanID := "scan-snap"
@@ -145,9 +172,8 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 
 			var once sync.Once
 			var finErr error
-			prev := afterScanRowRead
-			afterScanRowRead = func(id string) {
-				if id != scanID {
+			hook.onBeginRead = func(call int) {
+				if call != 1 {
 					return
 				}
 				once.Do(func() {
@@ -159,7 +185,6 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 					<-done
 				})
 			}
-			t.Cleanup(func() { afterScanRowRead = prev })
 
 			got, err := tc.read(ctx, sqlStore, passID, scanID, canonicalPath)
 			testutil.FailErr(t, tc.name, err)

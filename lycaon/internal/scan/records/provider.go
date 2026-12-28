@@ -20,8 +20,8 @@ import (
 // closedSeverities is the closed severity vocabulary emitted by scan_status.
 var closedSeverities = api.AllFindingLevelValues()
 
-// Readable compiles the reader's path filter for one root.
-type Readable = func(context.Context) (func(rel string) bool, error)
+// Readable compiles the reader's path scope for one root.
+type Readable = func(context.Context) (scanfindings.PathScope, error)
 
 // RootScope binds a root database's scan readers to one root's identity and
 // to what the reader may see of it.
@@ -37,11 +37,15 @@ type RootScope struct {
 }
 
 func (s RootScope) inventory(ctx context.Context) (scanfindings.InventoryScope, error) {
-	readable, err := s.Readable(ctx)
+	ps, err := s.Readable(ctx)
 	if err != nil {
 		return scanfindings.InventoryScope{}, err
 	}
-	return scanfindings.InventoryScope{RootPath: s.CanonicalPath, Readable: readable}, nil
+	return scanfindings.InventoryScope{
+		RootPath:   s.CanonicalPath,
+		Readable:   ps.Readable,
+		Restricted: ps.Restricted,
+	}, nil
 }
 
 // SessionSummaryScope authorizes session-level scan_status summary reads
@@ -58,33 +62,55 @@ type SessionSummaryScope struct {
 	Folders []scanfindings.InventoryScope
 }
 
-// narrow keeps what the reader may see of a pass's scans, and reports whether
-// it left anything out.
-func (s SessionSummaryScope) narrow(scans []api.CodeScan) (kept []api.CodeScan, withheld bool) {
+type scopedScan struct {
+	scan   api.CodeScan
+	counts scanfindings.ScanCounts
+}
+
+// narrow keeps what the reader may see of a pass's scans, preserving each
+// scan's counts and whether anything was withheld.
+func (s SessionSummaryScope) narrow(scans []api.CodeScan) (kept []scopedScan, withheld bool) {
 	for _, scan := range scans {
 		i := slices.IndexFunc(s.Folders, func(folder scanfindings.InventoryScope) bool { return folder.RootPath == scan.CanonicalPath })
 		if i < 0 {
-			withheld = withheld || scan.FindingsCount > 0 || len(scan.Findings) > 0
+			withheld = withheld || scan.FindingsCount > 0 || scan.FindingsStored > 0 || len(scan.Findings) > 0
 			continue
 		}
-		visible, dropped := s.Folders[i].Scan(scan)
-		kept, withheld = append(kept, visible), withheld || dropped
+		visible, counts := s.Folders[i].ViewScan(scan)
+		kept = append(kept, scopedScan{scan: visible, counts: counts})
+		withheld = withheld || counts.Withheld
 	}
 	return kept, withheld
 }
 
-// PassStore supplies durable frozen pass metadata, owner-scoped pass and scan
-// queries, per-pass scan inventories, and direct scan-to-pass resolution.
-// In production, *scan.FullPassStore implements this directly.
+// PassReadSession is one pinned read view over durable passes and scans for the
+// lifetime of a single SQL statement (or one direct read).
+type PassReadSession interface {
+	Close()
+	PassesForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassWithScans, error)
+	PassDetail(ctx context.Context, passID, fallbackCanonicalPath string, hydrateFindings bool) (*scanbase.PassWithScans, error)
+	PassesForProject(ctx context.Context, projectID string, opts scanbase.PassStatusOptions) ([]scanbase.PassWithScans, error)
+	ScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
+	ScanByID(ctx context.Context, scanID string) (*api.CodeScan, error)
+	ResolveScanPass(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error)
+	PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error)
+}
+
+type readViewOpener interface {
+	OpenReadView(ctx context.Context) (*scanbase.PassReadView, error)
+}
+
+type readSessionOpener interface {
+	OpenReadSession(ctx context.Context) (PassReadSession, error)
+}
+
+// PassStore supplies durable frozen pass metadata and read views over passes
+// and scans. In production, *scan.FullPassStore implements this directly.
 type PassStore interface {
-	ListPassesForProject(ctx context.Context, projectID string) ([]scanbase.PassRecord, error)
-	ListPassesForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassRecord, error)
+	ListPassesWithScansForProject(ctx context.Context, projectID string, opts scanbase.PassStatusOptions) ([]scanbase.PassWithScans, error)
 	ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error)
 	ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
 	PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error)
-	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
-	PassIDsForScan(ctx context.Context, scanID string) ([]string, error)
-	FullPass(ctx context.Context, passID string) (*scanbase.FullPass, error)
 }
 
 // AccountingRow is one group's read-only accounting preview row.
@@ -141,38 +167,107 @@ type Provider struct {
 	// unfiltered root scan listing before marking incomplete evidence. Zero
 	// defaults to 500.
 	ScopedScanLimit int
+
+	viewsMu sync.Mutex
+	views   map[*recordrelations.StatementScope]PassReadSession
+}
+
+// inView runs fn against the single pinned PassReadSession for the current SQL
+// statement (shared across all relations and root aliases in that statement and
+// released when the statement ends), or a fresh view closed on return for
+// direct reads outside a statement.
+func (p *Provider) inView(ctx context.Context, fn func(PassReadSession) error) error {
+	if p == nil || p.Passes == nil {
+		return fn(nil)
+	}
+	openSession := func() (PassReadSession, error) {
+		if opener, ok := p.Passes.(readSessionOpener); ok {
+			return opener.OpenReadSession(ctx)
+		}
+		if opener, ok := p.Passes.(readViewOpener); ok {
+			view, err := opener.OpenReadView(ctx)
+			if err != nil || view == nil {
+				return nil, err
+			}
+			return view, nil
+		}
+		return nil, nil
+	}
+	stmt := recordrelations.StatementScopeFrom(ctx)
+	if stmt == nil {
+		view, err := openSession()
+		if err != nil {
+			return err
+		}
+		if view != nil {
+			defer view.Close()
+		}
+		return fn(view)
+	}
+	p.viewsMu.Lock()
+	if p.views == nil {
+		p.views = make(map[*recordrelations.StatementScope]PassReadSession)
+	}
+	if existing, ok := p.views[stmt]; ok {
+		p.viewsMu.Unlock()
+		return fn(existing)
+	}
+	p.viewsMu.Unlock()
+
+	view, err := openSession()
+	if err != nil {
+		return err
+	}
+	if view == nil {
+		return fn(nil)
+	}
+	p.viewsMu.Lock()
+	if existing, ok := p.views[stmt]; ok {
+		p.viewsMu.Unlock()
+		view.Close()
+		return fn(existing)
+	}
+	p.views[stmt] = view
+	p.viewsMu.Unlock()
+
+	stmt.OnClose(func() {
+		p.viewsMu.Lock()
+		delete(p.views, stmt)
+		p.viewsMu.Unlock()
+		view.Close()
+	})
+	return fn(view)
 }
 
 // BindRoot attaches all 11 per-root scan relation readers scoped to scope,
-// sharing bounded pass-membership work across a single statement context.
+// sharing one pinned read snapshot per SQL statement.
 func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, sessionID string) {
 	if readers == nil || p == nil || scope.Readable == nil {
 		return
 	}
-	cache := &statementScopeCache{}
 	readers.ScanPasses = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanPassesRow, []recordrelations.Incomplete, error) {
 		return p.readScanPasses(ctx, scope, req)
 	}
 	readers.ScanRuns = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
-		return p.readScanRuns(ctx, scope, cache, req)
+		return p.readScanRuns(ctx, scope, req)
 	}
 	readers.ScanFindings = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
-		return p.readScanFindings(ctx, scope, cache, req)
+		return p.readScanFindings(ctx, scope, req)
 	}
 	readers.ScanGroups = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanGroupsRow, []recordrelations.Incomplete, error) {
-		return p.readScanGroups(ctx, scope, cache, sessionID, req)
+		return p.readScanGroups(ctx, scope, sessionID, req)
 	}
 	readers.ScanCoverage = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanCoverageRow, []recordrelations.Incomplete, error) {
-		return p.readScanCoverage(ctx, scope, cache, req)
+		return p.readScanCoverage(ctx, scope, req)
 	}
 	readers.ScanTotals = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanTotalsRow, []recordrelations.Incomplete, error) {
-		return p.readScanTotals(ctx, scope, cache, req)
+		return p.readScanTotals(ctx, scope, req)
 	}
 	readers.ScanTotalsForPass = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanTotalsForPassRow, []recordrelations.Incomplete, error) {
-		return p.readScanTotalsForPass(ctx, scope, cache, req)
+		return p.readScanTotalsForPass(ctx, scope, req)
 	}
 	readers.ScanComparison = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanComparisonRow, []recordrelations.Incomplete, error) {
-		return p.readScanComparison(ctx, scope, cache, req)
+		return p.readScanComparison(ctx, scope, req)
 	}
 	readers.ScanCurrentAssessment = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, []recordrelations.Incomplete, error) {
 		return p.readScanCurrentAssessment(ctx, scope, req)
@@ -181,21 +276,8 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 		return p.readScanLatestAttempt(ctx, scope, req)
 	}
 	readers.ScanAccounting = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
-		return p.readScanAccounting(ctx, scope, cache, sessionID, req)
+		return p.readScanAccounting(ctx, scope, sessionID, req)
 	}
-}
-
-type resolvedScanPass struct {
-	passID string
-	ok     bool
-}
-
-type statementScopeCache struct {
-	mu           sync.Mutex
-	stmt         *recordrelations.StatementScope
-	passes       []scanbase.PassRecord
-	passesLoaded bool
-	scanPass     map[string]resolvedScanPass
 }
 
 // BindSession attaches the session-level scan_status reader for records.db

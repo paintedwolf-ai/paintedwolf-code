@@ -40,13 +40,22 @@ func (s stubWorkflowScanLedger) RequiredRootsForPass(_ context.Context, passID s
 	return nil, false, nil
 }
 
-func (s stubWorkflowScanLedger) PassRecord(_ context.Context, passID string) (*PassRecord, error) {
+func (s stubWorkflowScanLedger) PassWithScans(_ context.Context, passID string) (*PassWithScans, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
 	for _, p := range s.passes {
 		if p.ID == passID {
-			return &PassRecord{PassID: p.ID, HasFrozenRoots: false}, nil
+			var scans []api.CodeScan
+			for _, sc := range s.scans {
+				if sc.AssessmentID == passID {
+					scans = append(scans, sc)
+				}
+			}
+			return &PassWithScans{
+				Pass:  PassRecord{PassID: p.ID, HasFrozenRoots: false},
+				Scans: scans,
+			}, nil
 		}
 	}
 	return nil, nil
@@ -54,19 +63,6 @@ func (s stubWorkflowScanLedger) PassRecord(_ context.Context, passID string) (*P
 
 func (s stubWorkflowScanLedger) ListPassRootProofs(context.Context, string) ([]PassRootProof, error) {
 	return nil, s.err
-}
-
-func (s stubWorkflowScanLedger) PassScans(_ context.Context, passID string) ([]api.CodeScan, error) {
-	if s.err != nil {
-		return nil, s.err
-	}
-	var out []api.CodeScan
-	for _, sc := range s.scans {
-		if sc.AssessmentID == passID {
-			out = append(out, sc)
-		}
-	}
-	return out, nil
 }
 
 func TestWorkflowObligationValidateParams(t *testing.T) {
@@ -298,11 +294,20 @@ type frozenPassLedger struct {
 	stubWorkflowScanLedger
 }
 
-func (l frozenPassLedger) PassRecord(_ context.Context, passID string) (*PassRecord, error) {
+func (l frozenPassLedger) PassWithScans(_ context.Context, passID string) (*PassWithScans, error) {
 	if passID != "pass-1" {
 		return nil, nil
 	}
-	return &PassRecord{PassID: "pass-1", HasFrozenRoots: true, RequiredRoots: []RequiredRoot{{RootID: "root-a"}}}, nil
+	var scans []api.CodeScan
+	for _, sc := range l.scans {
+		if sc.AssessmentID == passID {
+			scans = append(scans, sc)
+		}
+	}
+	return &PassWithScans{
+		Pass:  PassRecord{PassID: "pass-1", HasFrozenRoots: true, RequiredRoots: []RequiredRoot{{RootID: "root-a"}}},
+		Scans: scans,
+	}, nil
 }
 
 // The gate decides from what it read. An unread run or proof is neither a

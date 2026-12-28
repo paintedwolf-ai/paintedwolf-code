@@ -99,7 +99,7 @@ func answerReaders(prov *scanrecords.Provider, readable scanrecords.Readable) *r
 		visible, err := readable(ctx)
 		return scanrecords.SessionSummaryScope{
 			ProjectID: "proj-a", SessionID: "sess-1", Authorized: true,
-			Folders: []scanfindings.InventoryScope{{RootPath: answerRoot, Readable: visible}},
+			Folders: []scanfindings.InventoryScope{{RootPath: answerRoot, Readable: visible.Readable, Restricted: visible.Restricted}},
 		}, err
 	})
 	return readers
@@ -124,14 +124,17 @@ func TestScanReadersCountOnlyWhatTheReaderSees(t *testing.T) {
 	prov.Coordinator.(*stubCoordinator).compareResp["scan-1->scan-2"] = &scanbase.Comparison{
 		NewFindings: []api.SecurityFinding{open, secret}, PersistedFindings: []api.SecurityFinding{flow},
 	}
-	publicOnly := func(context.Context) (func(string) bool, error) {
-		return func(rel string) bool { return !strings.HasPrefix(rel, "private/") }, nil
+	publicOnly := func(context.Context) (scanfindings.PathScope, error) {
+		return scanfindings.PathScope{
+			Readable:   func(rel string) bool { return !strings.HasPrefix(rel, "private/") },
+			Restricted: true,
+		}, nil
 	}
 	errFilter := errors.New("filter unavailable")
-	broken := func(context.Context) (func(string) bool, error) { return nil, errFilter }
+	broken := func(context.Context) (scanfindings.PathScope, error) { return scanfindings.PathScope{}, errFilter }
 
 	run, err := runAccounting{scans: []api.CodeScan{scan}}.RunInventory(t.Context(), "", scanfindings.InventoryScope{
-		RootPath: answerRoot, Readable: func(rel string) bool { return !strings.HasPrefix(rel, "private/") }})
+		RootPath: answerRoot, Readable: func(rel string) bool { return !strings.HasPrefix(rel, "private/") }, Restricted: true})
 	testutil.FailErr(t, "public revision", err)
 	whole, err := scanfindings.InventoryRevision([]api.CodeScan{scan})
 	testutil.FailErr(t, "whole revision", err)
