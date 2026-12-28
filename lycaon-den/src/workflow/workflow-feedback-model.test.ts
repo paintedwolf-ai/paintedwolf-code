@@ -159,6 +159,53 @@ describe("askUserDockMeta", () => {
       response_type: "text",
     });
   });
+
+  it("projects host single_choice and multi_choice options and allow_other without a transcript announcement", () => {
+    expect(
+      askUserDockMeta(
+        {
+          phase_id: "pick-multi",
+          prompt: "Select targets",
+          response_type: "multi_choice",
+          options: ["linux", "macos", "windows"],
+          allow_other: true,
+        },
+        undefined,
+      ),
+    ).toEqual({
+      phase_id: "pick-multi",
+      prompt: "Select targets",
+      response_type: "multi_choice",
+      options: ["linux", "macos", "windows"],
+      allow_other: true,
+      artifact_id: undefined,
+      artifact_ids: undefined,
+      purpose: undefined,
+      secret: undefined,
+    });
+    expect(
+      askUserDockMeta(
+        {
+          phase_id: "pick-single",
+          prompt: "Choose one mode",
+          response_type: "single_choice",
+          options: ["fast", "thorough"],
+          allow_other: false,
+        },
+        undefined,
+      ),
+    ).toEqual({
+      phase_id: "pick-single",
+      prompt: "Choose one mode",
+      response_type: "single_choice",
+      options: ["fast", "thorough"],
+      allow_other: false,
+      artifact_id: undefined,
+      artifact_ids: undefined,
+      purpose: undefined,
+      secret: undefined,
+    });
+  });
 });
 
 describe("retainAskDockMeta", () => {
