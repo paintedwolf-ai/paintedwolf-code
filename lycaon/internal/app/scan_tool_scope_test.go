@@ -167,8 +167,15 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 			{RootID: rootB.ID, Incarnation: rootB.Incarnation(), ProjectID: proj.ID, CanonicalPath: canonB, Scanners: []string{"opengrep"}},
 		},
 	}))
-	testutil.FailErr(t, "bind scan-a", sqlStore.FullPasses.BindFullPassScan(ctx, "pass-two", "scan-a"))
-	testutil.FailErr(t, "bind scan-b", sqlStore.FullPasses.BindFullPassScan(ctx, "pass-two", "scan-b"))
+	bindScan := func(passID, canonPath, scanID string) {
+		t.Helper()
+		_, err := store.ExecContext(ctx,
+			`INSERT OR IGNORE INTO assessment_scan_bindings(assessment_id, canonical_path, scan_id, bound_at) VALUES(?, ?, ?, ?)`,
+			passID, canonPath, scanID, t0.UTC().Format(time.RFC3339Nano))
+		testutil.FailErr(t, "bind "+scanID+" to "+passID, err)
+	}
+	bindScan("pass-two", canonA, "scan-a")
+	bindScan("pass-two", canonB, "scan-b")
 
 	testutil.FailErr(t, "insert pass-foreign", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
 		ID: "pass-foreign", CanonicalPath: canonForeign, Scanners: []string{"opengrep"},
@@ -177,7 +184,7 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 			{RootID: rootForeign.ID, Incarnation: rootForeign.Incarnation(), ProjectID: foreignProj.ID, CanonicalPath: canonForeign, Scanners: []string{"opengrep"}},
 		},
 	}))
-	testutil.FailErr(t, "bind scan-foreign", sqlStore.FullPasses.BindFullPassScan(ctx, "pass-foreign", "scan-foreign"))
+	bindScan("pass-foreign", canonForeign, "scan-foreign")
 
 	profiles := []sandbox.ToolProfile{
 		{ID: "unlimited", Tools: map[string]bool{"read": true}},
