@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -17,6 +18,17 @@ const (
 	ledgerDefaultLimit = 50
 	MaxLedgerPageSize  = 500
 )
+
+// LedgerExportLimitError reports that a ledger export query matched more
+// findings than the configured export ceiling.
+type LedgerExportLimitError struct {
+	TotalMatch int
+	Limit      int
+}
+
+func (e *LedgerExportLimitError) Error() string {
+	return fmt.Sprintf("export matches %d findings, which exceeds the limit of %d; narrow the filters and try again", e.TotalMatch, e.Limit)
+}
 
 var findingLedgerPages = pagecursor.For[int]("finding_ledger")
 
@@ -37,26 +49,7 @@ func (s *IgnoreStore) FindingLedger(ctx context.Context, canonicalPath string, r
 		descending = "1"
 	}
 	scope := pagecursor.Scope(canonicalPath, filter.FilterJson, string(order.key), descending)
-	offset := 0
-	if req.Cursor != "" {
-		dec, err := findingLedgerPages.Decode(req.Cursor, scope)
-		if err != nil {
-			return nil, err
-		}
-		offset = dec
-	}
-	offset = max(offset, 0)
-	limit := req.Limit
-	if limit <= 0 {
-		limit = ledgerDefaultLimit
-	}
-	limit = min(limit, MaxLedgerPageSize)
-
-	total, err := s.countLedger(ctx, filter)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := s.ledgerPage(ctx, filter, order, limit, offset)
+	out, err := findingLedgerPageWithQueries(ctx, s.tx.queries, filter, order, scope, req.Cursor, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -64,8 +57,151 @@ func (s *IgnoreStore) FindingLedger(ctx context.Context, canonicalPath string, r
 	if err != nil {
 		return nil, err
 	}
+	out.Counts = counts
+	out.ByLevel = byLevel
+	return out, nil
+}
+
+// FindingLedgerExport reads every matching ledger entry up to maxEntries from
+// one consistent read-only snapshot, failing closed if total matches exceed
+// maxEntries or if pagination cannot complete without duplicates or omissions.
+func (s *IgnoreStore) FindingLedgerExport(
+	ctx context.Context,
+	canonicalPath string,
+	req api.FindingLedgerQueryRequest,
+	maxEntries int,
+) ([]api.FindingLedgerEntry, error) {
+	if s == nil {
+		return nil, fmt.Errorf("scan store not configured")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if maxEntries <= 0 {
+		return nil, fmt.Errorf("invalid finding ledger export limit %d", maxEntries)
+	}
+	filter, err := newLedgerFilter(canonicalPath, req)
+	if err != nil {
+		return nil, err
+	}
+	order, err := ledgerSortOrder(req.Sort, req.Order)
+	if err != nil {
+		return nil, err
+	}
+	descending := "0"
+	if order.descending {
+		descending = "1"
+	}
+	scope := pagecursor.Scope(canonicalPath, filter.FilterJson, string(order.key), descending)
+
+	tx, err := s.tx.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin finding ledger export snapshot: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := s.tx.queries.WithTx(tx)
+
+	return collectLedgerExportPages(ctx, maxEntries, func(ctx context.Context, cursor string, pageSize int) (*api.FindingLedgerResponse, error) {
+		return findingLedgerPageWithQueries(ctx, qtx, filter, order, scope, cursor, pageSize)
+	})
+}
+
+func collectLedgerExportPages(
+	ctx context.Context,
+	maxEntries int,
+	fetch func(ctx context.Context, cursor string, pageSize int) (*api.FindingLedgerResponse, error),
+) ([]api.FindingLedgerEntry, error) {
+	if maxEntries <= 0 {
+		return nil, fmt.Errorf("invalid finding ledger export limit %d", maxEntries)
+	}
+	seenCursors := make(map[string]struct{})
+	cursor := ""
+	expectedTotal := -1
+	var entries []api.FindingLedgerEntry
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		page, err := fetch(ctx, cursor, MaxLedgerPageSize)
+		if err != nil {
+			return nil, err
+		}
+		if page == nil {
+			return nil, fmt.Errorf("finding ledger export received nil page")
+		}
+		if expectedTotal < 0 {
+			expectedTotal = page.TotalMatch
+			if expectedTotal > maxEntries {
+				return nil, &LedgerExportLimitError{TotalMatch: expectedTotal, Limit: maxEntries}
+			}
+			entries = make([]api.FindingLedgerEntry, 0, expectedTotal)
+		} else if page.TotalMatch != expectedTotal {
+			return nil, fmt.Errorf("finding ledger export snapshot changed mid-read: total_match %d != %d", page.TotalMatch, expectedTotal)
+		}
+		if len(entries)+len(page.Entries) > maxEntries {
+			return nil, &LedgerExportLimitError{
+				TotalMatch: max(expectedTotal, len(entries)+len(page.Entries)),
+				Limit:      maxEntries,
+			}
+		}
+		entries = append(entries, page.Entries...)
+		if page.NextCursor == "" {
+			break
+		}
+		if len(page.Entries) == 0 {
+			return nil, fmt.Errorf("finding ledger export cursor did not advance")
+		}
+		if page.NextCursor == cursor {
+			return nil, fmt.Errorf("finding ledger export encountered repeated cursor")
+		}
+		if _, repeated := seenCursors[page.NextCursor]; repeated {
+			return nil, fmt.Errorf("finding ledger export encountered repeated cursor")
+		}
+		seenCursors[page.NextCursor] = struct{}{}
+		cursor = page.NextCursor
+	}
+
+	if len(entries) != expectedTotal {
+		return nil, fmt.Errorf("finding ledger export collected %d entries, expected %d", len(entries), expectedTotal)
+	}
+	return entries, nil
+}
+
+func findingLedgerPageWithQueries(
+	ctx context.Context,
+	queries *db.Queries,
+	filter db.CountFindingLedgerParams,
+	order ledgerOrder,
+	scope string,
+	cursor string,
+	limit int,
+) (*api.FindingLedgerResponse, error) {
+	offset := 0
+	if cursor != "" {
+		dec, err := findingLedgerPages.Decode(cursor, scope)
+		if err != nil {
+			return nil, err
+		}
+		offset = dec
+	}
+	offset = max(offset, 0)
+	if limit <= 0 {
+		limit = ledgerDefaultLimit
+	}
+	limit = min(limit, MaxLedgerPageSize)
+
+	total64, err := queries.CountFindingLedger(ctx, filter)
+	if err != nil {
+		return nil, fmt.Errorf("count finding ledger: %w", err)
+	}
+	total := int(total64)
+	entries, err := ledgerPageWithQueries(ctx, queries, filter, order, limit, offset)
+	if err != nil {
+		return nil, err
+	}
 	out := &api.FindingLedgerResponse{
-		Entries: entries, Counts: counts, ByLevel: byLevel,
+		Entries:    entries,
 		TotalMatch: total,
 	}
 	if offset+len(entries) < total {
@@ -78,20 +214,12 @@ func (s *IgnoreStore) FindingLedger(ctx context.Context, canonicalPath string, r
 	return out, nil
 }
 
-func (s *IgnoreStore) countLedger(ctx context.Context, filter db.CountFindingLedgerParams) (int, error) {
-	total, err := s.tx.queries.CountFindingLedger(ctx, filter)
-	if err != nil {
-		return 0, fmt.Errorf("count finding ledger: %w", err)
-	}
-	return int(total), nil
-}
-
-func (s *IgnoreStore) ledgerPage(ctx context.Context, filter db.CountFindingLedgerParams, order ledgerOrder, limit, offset int) ([]api.FindingLedgerEntry, error) {
+func ledgerPageWithQueries(ctx context.Context, queries *db.Queries, filter db.CountFindingLedgerParams, order ledgerOrder, limit, offset int) ([]api.FindingLedgerEntry, error) {
 	descending := int64(0)
 	if order.descending {
 		descending = 1
 	}
-	rows, err := s.tx.queries.ListFindingLedger(ctx, db.ListFindingLedgerParams{
+	rows, err := queries.ListFindingLedger(ctx, db.ListFindingLedgerParams{
 		CanonicalPath: filter.CanonicalPath, FilterJson: filter.FilterJson,
 		SortKey: string(order.key), SortDescending: descending,
 		PageLimit: int64(limit), PageOffset: int64(offset),

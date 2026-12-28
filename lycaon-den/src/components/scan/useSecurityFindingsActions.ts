@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import type {
   CodeScan,
   FindingLedgerEntry,
@@ -71,16 +72,44 @@ export function useSecurityFindingsActions(options: UseSecurityFindingsActionsOp
     await downloadExport(blob, findingsExportFilename(id, format, scope));
   };
 
+  const formatExportError = (error: unknown): string => {
+    if (error instanceof LycaonApiError) {
+      const reason =
+        typeof error.details?.reason === "string" ? error.details.reason.trim() : "";
+      const message = error.message.trim();
+      const base =
+        reason && (!message || message === "Invalid request")
+          ? reason
+          : message || reason;
+      const suggestion = error.suggestedAction?.trim() ?? "";
+      if (base && suggestion && !base.includes(suggestion)) {
+        return `${base} ${suggestion}`;
+      }
+      if (base) return base;
+    }
+    return error instanceof Error && error.message.trim()
+      ? error.message.trim()
+      : String(error);
+  };
+
   /** Exports all matching findings using the current filters. */
   const exportLedger = async (format: "sarif" | "openvex") => {
     const c = options.client();
     const projectId = options.projectId()?.trim();
     if (!c || !projectId) return;
-    const { blob, filename } = await c.exportProjectFindings(projectId, {
-      format,
-      query: options.ledger.exportQuery(),
-    });
-    await downloadExport(blob, filename);
+    options.setError(null);
+    try {
+      const { blob, filename } = await c.exportProjectFindings(projectId, {
+        format,
+        query: options.ledger.exportQuery(),
+      });
+      if (options.projectId()?.trim() !== projectId) return;
+      await downloadExport(blob, filename);
+    } catch (error) {
+      if (options.projectId()?.trim() === projectId) {
+        options.setError(formatExportError(error));
+      }
+    }
   };
 
   const exportLedgerRows = async (format: ScanExportFormat) => {
@@ -134,14 +163,12 @@ export function useSecurityFindingsActions(options: UseSecurityFindingsActionsOp
         contextAction("exportSarif", {
           testId: "ledger-export-sarif",
           disabled: empty(),
-          onSelect: () =>
-            void exportLedger("sarif").catch((err) => options.setError(String(err))),
+          onSelect: () => void exportLedger("sarif"),
         }),
         contextAction("exportOpenVex", {
           testId: "ledger-export-openvex",
           disabled: empty(),
-          onSelect: () =>
-            void exportLedger("openvex").catch((err) => options.setError(String(err))),
+          onSelect: () => void exportLedger("openvex"),
         }),
         contextAction("exportCsvPage", {
           testId: "ledger-export-csv",

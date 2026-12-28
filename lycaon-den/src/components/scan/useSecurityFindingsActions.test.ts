@@ -1,6 +1,7 @@
 import { createRoot, createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClient } from "../../test/client-fixture.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import type { CodeScan, FindingLedgerEntry, ProjectRoot, SecurityFinding } from "../../api/types.ts";
 import type { FindingLedgerModel } from "./create-finding-ledger.ts";
 import { useSecurityFindingsActions } from "./useSecurityFindingsActions.ts";
@@ -146,6 +147,89 @@ describe("useSecurityFindingsActions", () => {
       fixFindingsWithAgent.mockResolvedValueOnce({ ok: false, reason: "agent busy" });
       await actions.handOffToAgent([sampleEntry]);
       expect(errors).toContain("agent busy");
+
+      dispose();
+    });
+  });
+
+  it("surfaces host ledger export ceiling errors without downloading and clears errors on retry", async () => {
+    const [projectId, setProjectId] = createSignal("proj-1");
+    const errors: (string | null)[] = [];
+    const ceilingReason =
+      "export matches 5001 findings, which exceeds the limit of 5000; narrow the filters and try again";
+
+    const exportProjectFindings = vi
+      .fn<Parameters<typeof stubClient>[0]["exportProjectFindings"]>()
+      .mockRejectedValueOnce(
+        new LycaonApiError("Invalid request", 400, "invalid_request", {
+          details: {
+            field: "query",
+            reason: ceilingReason,
+            total_match: 5001,
+            limit: 5000,
+          },
+        }),
+      )
+      .mockResolvedValueOnce({
+        blob: new Blob(["{}"], { type: "application/sarif+json" }),
+        filename: "project-findings.sarif",
+      });
+
+    const client = stubClient({ exportProjectFindings });
+    const ledger = {
+      totalMatch: () => 5001,
+      entries: () => [sampleEntry],
+      exportQuery: () => ({ levels: ["high" as const] }),
+      clearSelection: vi.fn(),
+    } as unknown as FindingLedgerModel;
+
+    await createRoot(async (dispose) => {
+      const actions = useSecurityFindingsActions({
+        client: () => client,
+        projectId,
+        rootId: () => "root-1",
+        repoRoot: () => "/repo",
+        roots: () => [sampleRoot],
+        isLedger: () => true,
+        ledger,
+        selectedScan: () => sampleScan,
+        scanResultsValue: () => undefined,
+        scanResultsLoading: () => false,
+        allFindings: () => [sampleFinding],
+        runFilteredFindings: () => [sampleFinding],
+        runFiltersActive: () => false,
+        setError: (err) => errors.push(err),
+        onOpenCatalog: vi.fn(),
+        onOpenRuns: vi.fn(),
+        onBackToLedger: vi.fn(),
+      });
+
+      const sarifAction = actions
+        .overflowItems()
+        .find((item) => "testId" in item && item.testId === "ledger-export-sarif");
+      expect(sarifAction && "onSelect" in sarifAction).toBe(true);
+
+      if (sarifAction && "onSelect" in sarifAction) sarifAction.onSelect?.();
+      await vi.waitFor(() => expect(errors).toContain(ceilingReason));
+      expect(downloadExport).not.toHaveBeenCalled();
+
+      // Retry after narrowing filters clears error and downloads.
+      if (sarifAction && "onSelect" in sarifAction) sarifAction.onSelect?.();
+      await vi.waitFor(() => expect(downloadExport).toHaveBeenCalledOnce());
+      expect(errors.at(-1)).toBeNull();
+
+      // Project switch during in-flight rejection drops stale error.
+      let rejectPending!: (error: Error) => void;
+      exportProjectFindings.mockImplementationOnce(
+        () => new Promise((_, reject) => { rejectPending = reject; }),
+      );
+      if (sarifAction && "onSelect" in sarifAction) sarifAction.onSelect?.();
+      await Promise.resolve();
+      setProjectId("proj-2");
+      rejectPending(new LycaonApiError("stale error", 400, "invalid_request"));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(errors).not.toContain("stale error");
 
       dispose();
     });
