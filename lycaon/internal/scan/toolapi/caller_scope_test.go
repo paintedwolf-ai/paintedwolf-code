@@ -173,9 +173,9 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 		{File: "pkg/a.go", Kind: api.ScanWarningFilePartialParse, Message: "ok"},
 		{File: "secret/x.go", Kind: api.ScanWarningFilePartialParse, Message: "secret"},
 	}
-	seedScan("scan-scope-0001", "a1", "opengrep", []api.SecurityFinding{vis, hid}, warns, t0)
+	seedScan("scan-scope-0001", "a1", "opengrep", []api.SecurityFinding{vis, hid}, nil, t0)
 	seedScan("scan-scope-0002", "a2", "gitleaks", []api.SecurityFinding{vis, hid}, warns, t0.Add(time.Second))
-	seedScan("scan-scope-0003", "a3", "opengrep", []api.SecurityFinding{vis, hid}, warns, t0.Add(2*time.Second))
+	seedScan("scan-scope-0003", "a3", "opengrep", []api.SecurityFinding{vis, hid}, nil, t0.Add(2*time.Second))
 
 	views := ResultViews{
 		Reads:      sqlStore.Reads,
@@ -207,7 +207,7 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 	}
 
 	// scan_query coverage view
-	covOut, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-scope-0001"}, "view": "coverage"}, tctx, coord, nil)
+	covOut, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-scope-0002"}, "view": "coverage"}, tctx, coord, nil)
 	testutil.FailErr(t, "runScanQuery coverage", err)
 	if strings.Contains(covOut, "secret/x.go") {
 		t.Fatalf("coverage query leaked hidden warning: %s", covOut)
