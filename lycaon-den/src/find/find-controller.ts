@@ -205,6 +205,7 @@ export function setFindScopeToSelection(on: boolean): boolean {
 }
 
 export function selectAllFindMatches(): boolean {
+  flushFindQuery();
   const view = resolveActiveView();
   if (viewProvider(view) !== "codemirror") return false;
   const result = ensureCmProvider(view!).selectAllMatches();
@@ -845,6 +846,7 @@ export function findSupportsReplacement(): boolean {
 }
 
 export function replaceCurrentFindMatch(): boolean {
+  flushFindQuery();
   const view = resolveActiveView();
   if (
     viewProvider(view) !== "codemirror" ||
@@ -857,6 +859,7 @@ export function replaceCurrentFindMatch(): boolean {
 }
 
 export function replaceAllFindMatches(): { replaced: number; capped: boolean } {
+  flushFindQuery();
   const view = resolveActiveView();
   if (
     viewProvider(view) !== "codemirror" ||

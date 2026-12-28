@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { search } from "@codemirror/search";
 import {
   closeFind,
   editorCommandBarPlacement,
@@ -9,6 +12,10 @@ import {
   findPrev,
   isChatScopedFindable,
   openFind,
+  replaceAllFindMatches,
+  replaceCurrentFindMatch,
+  selectAllFindMatches,
+  setFindReplacement,
   toggleFind,
   registerFindableView,
   resetFindControllerForTests,
@@ -401,5 +408,99 @@ describe("FindController", () => {
     setPrimaryFindableView("files-editor");
     openFind();
     expect(editorCommandBarPlacement()).toBe("files-editor");
+  });
+
+  it("flushes debounced query before replace, replace-all, and select-all on a writable CodeMirror editor", () => {
+    vi.useFakeTimers();
+    vi.stubEnv("MODE", "development");
+    const mount = (doc: string) => {
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const view = new EditorView({
+        state: EditorState.create({
+          doc,
+          extensions: [search(), EditorState.allowMultipleSelections.of(true)],
+        }),
+        parent: host,
+      });
+      const unregister = registerFindableView({
+        id: "files-editor:debounce",
+        rootEl: () => host,
+        scrollMatchIntoView: () => {},
+        provider: "codemirror",
+        getEditorView: () => view,
+      });
+      setPrimaryFindableView("files-editor:debounce");
+      return { view, unregister };
+    };
+    try {
+      // 1. Replace All during 120ms debounce replaces visible "beta", not stale "alpha".
+      const all = mount("alpha and beta");
+      openFind();
+      setFindQuery("alpha");
+      vi.advanceTimersByTime(200);
+      setFindQuery("beta");
+      setFindReplacement("GAMMA");
+      expect(replaceAllFindMatches()).toEqual({ replaced: 1, capped: false });
+      expect(all.view.state.doc.toString()).toBe("alpha and GAMMA");
+      closeFind();
+      all.unregister();
+      all.view.destroy();
+
+      // 2. Replace Current during 120ms debounce replaces visible "beta", not stale "alpha".
+      const one = mount("alpha and beta");
+      openFind();
+      setFindQuery("alpha");
+      vi.advanceTimersByTime(200);
+      setFindQuery("beta");
+      setFindReplacement("GAMMA");
+      expect(replaceCurrentFindMatch()).toBe(true);
+      expect(one.view.state.doc.toString()).toBe("alpha and GAMMA");
+      closeFind();
+      one.unregister();
+      one.view.destroy();
+
+      // 3. Select All during 120ms debounce selects visible "beta" (10..14), not stale "alpha".
+      const sel = mount("alpha and beta");
+      openFind();
+      setFindQuery("alpha");
+      vi.advanceTimersByTime(200);
+      setFindQuery("beta");
+      expect(selectAllFindMatches()).toBe(true);
+      expect(sel.view.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[10, 14]]);
+      sel.unregister();
+      sel.view.destroy();
+
+      // 4. Prior stale selection with no match for current query makes zero edits.
+      const miss = mount("alpha and beta");
+      openFind();
+      setFindQuery("alpha");
+      vi.advanceTimersByTime(200);
+      findNext();
+      setFindQuery("missing");
+      setFindReplacement("GAMMA");
+      expect(replaceCurrentFindMatch()).toBe(false);
+      expect(replaceAllFindMatches()).toEqual({ replaced: 0, capped: false });
+      expect(miss.view.state.doc.toString()).toBe("alpha and beta");
+      closeFind();
+      miss.unregister();
+      miss.view.destroy();
+
+      // 5. Literal regex-invalid pattern during debounce matches literally without error or widening.
+      const lit = mount("keep [a-z( end");
+      openFind();
+      setFindQuery("keep");
+      vi.advanceTimersByTime(200);
+      setFindQuery("[a-z(");
+      setFindReplacement("REPL");
+      expect(replaceAllFindMatches()).toEqual({ replaced: 1, capped: false });
+      expect(lit.view.state.doc.toString()).toBe("keep REPL end");
+      closeFind();
+      lit.unregister();
+      lit.view.destroy();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
   });
 });

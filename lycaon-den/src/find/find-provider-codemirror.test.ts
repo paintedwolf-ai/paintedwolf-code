@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { history, undo } from "@codemirror/commands";
 import { search } from "@codemirror/search";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createCodeMirrorFindProvider } from "./find-provider-codemirror.ts";
@@ -12,7 +13,7 @@ function mountDoc(doc: string): EditorView {
   return new EditorView({
     state: EditorState.create({
       doc,
-      extensions: [search(), EditorState.allowMultipleSelections.of(true)],
+      extensions: [search(), history(), EditorState.allowMultipleSelections.of(true)],
     }),
     parent,
   });
@@ -129,5 +130,108 @@ describe("find-provider-codemirror", () => {
     expect(result?.capped).toBe(true);
     expect(view.state.selection.ranges.length).toBe(FIND_SELECT_ALL_CURSOR_CAP);
     view.destroy();
+  });
+
+  it("maps multiline scope across shrinking, growing, equal-length, full-selection, and empty-deletion replacements", () => {
+    // 1. Shrink: second replaceAll must not reach the outside third alpha.
+    const shrinkView = mountDoc("alpha\nalpha\nalpha");
+    shrinkView.dispatch({ selection: EditorSelection.range(0, 11) });
+    const shrink = createCodeMirrorFindProvider({ getView: () => shrinkView });
+    expect(shrink.scopeToSelection(true)).toBe(true);
+    shrink.setQuery("alpha", { caseSensitive: false });
+    expect(shrink.replaceAll("x")).toEqual({ replaced: 2, capped: false });
+    expect(shrinkView.state.doc.toString()).toBe("x\nx\nalpha");
+    expect(shrink.replaceAll("x")).toEqual({ replaced: 0, capped: false });
+    expect(shrinkView.state.doc.toString()).toBe("x\nx\nalpha");
+    shrinkView.destroy();
+
+    // 2. Grow: second replaceCurrent still finds the second match inside the original scope and leaves outside untouched.
+    const growView = mountDoc("aa\naa\naa");
+    growView.dispatch({ selection: EditorSelection.range(0, 5) });
+    const grow = createCodeMirrorFindProvider({ getView: () => growView });
+    expect(grow.scopeToSelection(true)).toBe(true);
+    grow.setQuery("aa", { caseSensitive: false });
+    expect(grow.replaceCurrent("LONG_AA")).toBe(true);
+    expect(grow.replaceCurrent("LONG_AA")).toBe(true);
+    expect(grow.replaceCurrent("LONG_AA")).toBe(false);
+    expect(growView.state.doc.toString()).toBe("LONG_AA\nLONG_AA\naa");
+    growView.destroy();
+
+    // 3. Equal-length control.
+    const equalView = mountDoc("ab\nab\nab");
+    equalView.dispatch({ selection: EditorSelection.range(0, 5) });
+    const equal = createCodeMirrorFindProvider({ getView: () => equalView });
+    expect(equal.scopeToSelection(true)).toBe(true);
+    equal.setQuery("ab", { caseSensitive: false });
+    expect(equal.replaceAll("cd")).toEqual({ replaced: 2, capped: false });
+    expect(equalView.state.doc.toString()).toBe("cd\ncd\nab");
+    equalView.destroy();
+
+    // 4. Entire selection replaced.
+    const wholeView = mountDoc("alpha\nalpha\nalpha");
+    wholeView.dispatch({ selection: EditorSelection.range(0, 11) });
+    const whole = createCodeMirrorFindProvider({ getView: () => wholeView });
+    expect(whole.scopeToSelection(true)).toBe(true);
+    whole.setQuery("alpha\nalpha", { caseSensitive: false });
+    expect(whole.replaceAll("Z")).toEqual({ replaced: 1, capped: false });
+    expect(wholeView.state.doc.toString()).toBe("Z\nalpha");
+    whole.setQuery("alpha", { caseSensitive: false });
+    expect(whole.replaceAll("W")).toEqual({ replaced: 0, capped: false });
+    expect(wholeView.state.doc.toString()).toBe("Z\nalpha");
+    wholeView.destroy();
+
+    // 5. Empty deletion leaves exterior untouched.
+    const delView = mountDoc("alpha\nalpha\nalpha");
+    delView.dispatch({ selection: EditorSelection.range(0, 11) });
+    const del = createCodeMirrorFindProvider({ getView: () => delView });
+    expect(del.scopeToSelection(true)).toBe(true);
+    del.setQuery("alpha", { caseSensitive: false });
+    expect(del.replaceAll("")).toEqual({ replaced: 2, capped: false });
+    expect(delView.state.doc.toString()).toBe("\n\nalpha");
+    expect(del.replaceAll("W")).toEqual({ replaced: 0, capped: false });
+    expect(delView.state.doc.toString()).toBe("\n\nalpha");
+    delView.destroy();
+  });
+
+  it("fails closed without widening scope on zero-width insertion, external edits, and undo", () => {
+    // 1. Zero-width external insertion at boundary invalidates scope rather than widening.
+    const zwView = mountDoc("alpha\nalpha\nalpha");
+    zwView.dispatch({ selection: EditorSelection.range(0, 11) });
+    const zw = createCodeMirrorFindProvider({ getView: () => zwView });
+    expect(zw.scopeToSelection(true)).toBe(true);
+    zw.setQuery("alpha", { caseSensitive: false });
+    zwView.dispatch({ changes: { from: 0, to: 0, insert: "Z" } });
+    expect(zw.count().total).toBe(0);
+    expect(zw.replaceAll("X")).toEqual({ replaced: 0, capped: false });
+    expect(zwView.state.doc.toString()).toBe("Zalpha\nalpha\nalpha");
+    zwView.destroy();
+
+    // 2. External edit invalidates scope fail-closed (never widens to outside third alpha).
+    const extView = mountDoc("alpha\nalpha\nalpha");
+    extView.dispatch({ selection: EditorSelection.range(0, 11) });
+    const ext = createCodeMirrorFindProvider({ getView: () => extView });
+    expect(ext.scopeToSelection(true)).toBe(true);
+    ext.setQuery("alpha", { caseSensitive: false });
+    extView.dispatch({ changes: { from: 0, to: 5, insert: "beta" } });
+    expect(ext.count().total).toBe(0);
+    expect(ext.replaceCurrent("X")).toBe(false);
+    expect(ext.replaceAll("X")).toEqual({ replaced: 0, capped: false });
+    expect(extView.state.doc.toString()).toBe("beta\nalpha\nalpha");
+    extView.destroy();
+
+    // 3. Undo after scoped replacement invalidates scope fail-closed (never widens).
+    const undoView = mountDoc("alpha\nalpha\nalpha");
+    undoView.dispatch({ selection: EditorSelection.range(0, 11) });
+    const undoProv = createCodeMirrorFindProvider({ getView: () => undoView });
+    expect(undoProv.scopeToSelection(true)).toBe(true);
+    undoProv.setQuery("alpha", { caseSensitive: false });
+    expect(undoProv.replaceAll("x")).toEqual({ replaced: 2, capped: false });
+    expect(undoView.state.doc.toString()).toBe("x\nx\nalpha");
+    expect(undo(undoView)).toBe(true);
+    expect(undoView.state.doc.toString()).toBe("alpha\nalpha\nalpha");
+    expect(undoProv.count().total).toBe(0);
+    expect(undoProv.replaceAll("y")).toEqual({ replaced: 0, capped: false });
+    expect(undoView.state.doc.toString()).toBe("alpha\nalpha\nalpha");
+    undoView.destroy();
   });
 });
