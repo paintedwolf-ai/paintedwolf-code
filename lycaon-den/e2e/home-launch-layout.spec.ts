@@ -94,7 +94,7 @@ webE2e("a Home idea opens in the settled split frame while its reservation is he
   const prompts = countPrompts(page);
   await launchJourney(page, request, testInfo, {
     held: RESERVATION,
-    expectLayout: () => ({ split: true, chatOrder: "left-of-stage" }),
+    expectLayout: () => ({ split: true, chatOrder: "right-of-stage" }),
   });
   await expect(liveChatStage(page).getByTestId("transcript-article-user")).toHaveCount(1);
   expect(prompts()).toEqual([1]);
@@ -103,7 +103,7 @@ webE2e("a Home idea opens in the settled split frame while its reservation is he
 webE2e("a Home idea keeps its frame while the bound transcript is held", async ({ page, request }, testInfo) => {
   await launchJourney(page, request, testInfo, {
     held: BOOTSTRAP,
-    expectLayout: () => ({ split: true, chatOrder: "left-of-stage" }),
+    expectLayout: () => ({ split: true, chatOrder: "right-of-stage" }),
   });
 });
 
@@ -186,7 +186,7 @@ webE2e("a resize and a layout change during a held launch take effect at once", 
       await phase(page, "changed", 20);
       return "changed";
     },
-    expectLayout: () => ({ split: true, chatOrder: "right-of-stage" }),
+    expectLayout: () => ({ split: true, chatOrder: "left-of-stage" }),
   });
 });
 
