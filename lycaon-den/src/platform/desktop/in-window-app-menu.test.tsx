@@ -241,6 +241,42 @@ describe("AppMenuButton", () => {
     textarea.remove();
   });
 
+  it("runs in-window Edit Undo and keeps Cut/Copy disabled on a focused number input without throwing", () => {
+    const execCommand = vi.fn(() => true);
+    const prevDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+    Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+    const num = document.createElement("input");
+    num.type = "number";
+    num.value = "42";
+    document.body.append(num);
+    num.focus();
+    try {
+      const edit = section(inWindowAppMenuItems(), "Edit").submenu;
+      const undo = edit.find((i) => i.label === "Undo");
+      const cut = edit.find((i) => i.label === "Cut");
+      const copy = edit.find((i) => i.label === "Copy");
+      const paste = edit.find((i) => i.label === "Paste");
+      const selectAll = edit.find((i) => i.label === "Select all");
+      expect(undo?.disabled).toBe(false);
+      expect(cut?.disabled).toBe(true);
+      expect(copy?.disabled).toBe(true);
+      expect(paste?.disabled).toBe(false);
+      expect(selectAll?.disabled).toBe(false);
+
+      num.blur();
+      expect(() => undo?.onSelect?.()).not.toThrow();
+      expect(document.activeElement).toBe(num);
+      expect(execCommand).toHaveBeenCalledWith("undo");
+    } finally {
+      if (prevDescriptor) {
+        Object.defineProperty(document, "execCommand", prevDescriptor);
+      } else {
+        Reflect.deleteProperty(document, "execCommand");
+      }
+      num.remove();
+    }
+  });
+
   it("aborts app-menu Cut on clipboard failure and reports an error notice without exposing text", async () => {
     const notices = createNoticeStore();
     registerNoticePublisher(notices);
