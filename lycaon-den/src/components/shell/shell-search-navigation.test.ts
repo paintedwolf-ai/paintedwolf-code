@@ -69,4 +69,44 @@ describe("shell search navigation", () => {
       expect.arrayContaining(["api key", "acme-cloud", "acme cloud", "custom-gateway", "work gateway"]),
     );
   });
+
+  it("suppresses worklog and worker reveal when resumeSession is denied or superseded", async () => {
+    const shell = createShellStore("connected");
+    const openWorklog = vi.fn();
+    const openWorkers = vi.fn();
+    const resumeSession = vi.fn(async () => false);
+    const navigation = createRoot((dispose) => {
+      onTestFinished(dispose);
+      return createShellSearchNavigation({
+        shell, recents: { state: { recents: [] } } as never, closeSearch: vi.fn(), closeLauncher: vi.fn(),
+        showProjects: vi.fn(), openProject: vi.fn(), resumeSession, openWorkers, openWorklog,
+        projects: { state: { projects: [] } } as never, activeProject: () => undefined,
+        setNav: vi.fn(), attentionIndex: () => new Map(), securityScannersFeatureOn: () => true,
+        routeToStage: vi.fn(), selectSettingsSection: vi.fn(), openSettings: vi.fn(),
+        openStageWithPlacement: vi.fn(), openConfiguration: vi.fn(), goHome: vi.fn(),
+      });
+    });
+
+    await navigation.navigateFromSearch({
+      projectId: "p1",
+      sessionId: "s-denied",
+      openWorklog: true,
+      reveal: { chicklet: "tool", anchorId: "t1", worker: { workerId: "w1", childSessionId: "c1" } },
+    });
+    await Promise.resolve();
+    expect(openWorklog).not.toHaveBeenCalled();
+    expect(openWorkers).not.toHaveBeenCalled();
+
+    // Current-intent positive control: admitted resume opens worklog and worker reveal
+    resumeSession.mockResolvedValueOnce(true);
+    await navigation.navigateFromSearch({
+      projectId: "p1",
+      sessionId: "s-admitted",
+      openWorklog: true,
+      reveal: { chicklet: "tool", anchorId: "t2", worker: { workerId: "w2", childSessionId: "c2" } },
+    });
+    await Promise.resolve();
+    expect(openWorklog).toHaveBeenCalledTimes(1);
+    expect(openWorkers).toHaveBeenCalledWith("w2", { scrollTo: "evidence" });
+  });
 });

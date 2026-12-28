@@ -84,12 +84,18 @@ export function navigateFromActivity(
 }
 
 // Session callers await hydration. Superseding or declining a visit settles
-// that caller without ever starting the session switch.
-export function navigateSessionFromActivity(open: () => Promise<void>, retainProject?: string): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
+// that caller with false without ever starting the session switch.
+export function navigateSessionFromActivity(
+  open: () => Promise<boolean | void>,
+  retainProject?: string,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
     navigateFromActivity(() => {
-      try { resolve(open()); }
-      catch (error) { reject(error instanceof Error ? error : new Error(String(error))); }
-    }, retainProject, resolve);
+      try {
+        resolve(Promise.resolve(open()).then((result) => result !== false));
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    }, retainProject, () => resolve(false));
   });
 }

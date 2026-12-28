@@ -163,9 +163,9 @@ export function createSessionNavigation(options: Pick<ShellScope,
     options.closeCrossbar();
     options.closeLauncher();
     options.showProjects();
-    // A failed creation returns Home, where no composer should take a pending focus request.
-    void startEmptySession({ kind: "new-project" }).then(() => {
-      if (options.activeChat()) options.focusComposer();
+    // Only focus the composer when this creation still owns the active chat.
+    void startEmptySession({ kind: "new-project" }).then((created) => {
+      if (created && options.activeChat()) options.focusComposer();
     });
   });
 
@@ -235,7 +235,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
   const resumeSession = async (
     row: RecentSession,
     opts?: { kind?: SwitchKind; stageSwitchDone?: boolean; keepStage?: boolean },
-  ) => navigateSessionFromActivity(async () => {
+  ): Promise<boolean> => navigateSessionFromActivity(async () => {
     const navigationGeneration = shellSessionSwitchGeneration.next();
     // A conversation column keeps its split companion during navigation.
     const keepStage = opts?.keepStage ?? options.conversationInLayout();
@@ -257,7 +257,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
       !options.appStore.state.chatHydrationLock &&
       currentId === row.sessionId
     ) {
-      return;
+      return true;
     }
     let client = getLycaonClient();
     if (!client) {
@@ -267,7 +267,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
         client = null;
       }
     }
-    if (!shellSessionSwitchGeneration.isLatest(navigationGeneration)) return;
+    if (!shellSessionSwitchGeneration.isLatest(navigationGeneration)) return false;
     const hadClient = Boolean(client);
     const scope: SessionScope = {
       projectId: row.projectId,
@@ -304,6 +304,9 @@ export function createSessionNavigation(options: Pick<ShellScope,
     if (!hadClient && !keepStage) {
       options.showProjects();
     }
+    if (!shellSessionSwitchGeneration.isLatest(navigationGeneration)) return false;
+    const settled = activeChatScope();
+    return settled?.projectId === scope.projectId && settled.sessionId === scope.sessionId;
   }, (opts?.keepStage ?? options.conversationInLayout()) ? row.projectId : undefined);
 
   /** Resolve a sidebar pick from local and peer visibility. */
@@ -402,9 +405,11 @@ export function createSessionNavigation(options: Pick<ShellScope,
       options.focusComposer();
       return;
     }
-    await startEmptySession({ kind: "new-session", projectId });
+    const created = await startEmptySession({ kind: "new-session", projectId });
+    if (!created) return false;
     void options.projectSessions.refresh();
     options.focusComposer();
+    return true;
   }, options.conversationInLayout() ? projectId : undefined);
 
   return {

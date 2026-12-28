@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
-import { createRoot } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
 import { resetLayoutForTests } from "../../layout/layout-test-support.ts";
 import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
+import { createAppStore } from "../../store/app-state.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 import { saveStagePlacementMode, stagePlacementMode } from "../../shell/workspace-layout.ts";
-import { createShellStagePlacement } from "./shell-stage-placement.ts";
+import { createShellStagePlacement, createStageAvailability } from "./shell-stage-placement.ts";
+
+let mockedClient: { getSecurityScannersSettings: () => Promise<{ enabled: boolean }> } | null = null;
+vi.mock("../../platform/connection/app-connection.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../platform/connection/app-connection.ts")>()),
+  getLycaonClient: () => mockedClient,
+}));
 
 vi.mock("../../platform/windows/window-chrome.ts", () => ({ widenWindowBy: async () => undefined }));
 
@@ -55,5 +62,34 @@ describe("stage placement", () => {
     await view.placement.applyStagePlacement("files", "inline");
     expect(stagePlacementMode()).toBe("split");
     view.dispose();
+  });
+
+  it("redirects active security stage to projects when host disables security scanners", async () => {
+    const appStore = createAppStore();
+    const [nav, setNav] = createSignal<string>("security");
+    mockedClient = {
+      getSecurityScannersSettings: vi.fn(async () => ({ enabled: false })),
+    };
+    let dispose!: () => void;
+    const availability = createRoot((d) => {
+      dispose = d;
+      return createStageAvailability({
+        appStore,
+        shell: { state: { activeProjectId: "p1" } } as never,
+        nav: nav as never,
+        setNav: setNav as never,
+      });
+    });
+    try {
+      flush();
+      await new Promise((r) => setTimeout(r, 0));
+      flush();
+      expect(availability.securityScannersFeatureOn()).toBe(false);
+      expect(availability.stageAvailable("security")).toBe(false);
+      expect(nav()).toBe("projects");
+    } finally {
+      mockedClient = null;
+      dispose();
+    }
   });
 });

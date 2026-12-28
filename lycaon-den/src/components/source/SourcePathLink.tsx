@@ -132,6 +132,10 @@ function defaultLabel(
 }
 
 export function SourcePathLink(props: SourcePathLinkProps) {
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+  });
   const source = useSourceContext();
   const notices = useNoticesOptional();
   const projectId = () => (props.projectId ?? source()?.projectId ?? "").trim();
@@ -234,6 +238,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       const client = getLycaonClient();
       const roots = rootRefs() ?? [];
       if (client && "browseProjectSource" in client && roots.length > 0 && (roots.length > 1 || "listGitWorktrees" in client)) {
+        const navigation = beginSourceNavigation();
         void (async () => {
           try {
             const ref = await resolveLegacyLiveCandidates({
@@ -243,18 +248,19 @@ export function SourcePathLink(props: SourcePathLinkProps) {
               path: p,
               sessionId: chatDestination()?.sessionId,
             });
+            if (disposed || !navigation.current()) return;
             if (ref.status === NAVIGATION_STATUS.RESOLVED && ref.candidates?.[0]) {
-              await openTargetLocation(openArgsFromNavigationTarget(ref.candidates[0]));
+              await openTargetLocation(openArgsFromNavigationTarget(ref.candidates[0]), navigation);
               return;
             }
             const resolvedAnchor = anchorEl ?? buttonEl;
-            if (ref.status === NAVIGATION_STATUS.AMBIGUOUS && resolvedAnchor) {
-              beginSourceNavigation();
+            if (ref.status === NAVIGATION_STATUS.AMBIGUOUS && resolvedAnchor && resolvedAnchor.isConnected) {
               setChooser({ anchor: resolvedAnchor, reference: ref, busy: false });
               return;
             }
             publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
           } catch (error) {
+            if (disposed || !navigation.current()) return;
             notices.reportError(error);
           }
         })();
@@ -314,11 +320,17 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     void openTargetLocation(openTarget());
   };
 
-  const openTargetLocation = async (target: OpenSourceLocationArgs) => {
+  const openTargetLocation = async (
+    target: OpenSourceLocationArgs,
+    intent?: ReturnType<typeof beginSourceNavigation>,
+  ) => {
     try {
       const result = await (target.entryKind === SOURCE_ENTRY_KIND_UNKNOWN
-        ? openSourceLocation(target, { client: getLycaonClient() })
-        : openSourceLocation(target));
+        ? openSourceLocation(target, { client: getLycaonClient(), ...(intent ? { intent } : {}) })
+        : intent
+          ? openSourceLocation(target, { intent })
+          : openSourceLocation(target));
+      if (intent && (disposed || !intent.current())) return;
       if (result.status === "rejected") {
         if (result.kind === "worker_outside_tree") {
           publishPathNotice(

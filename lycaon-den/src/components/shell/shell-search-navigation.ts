@@ -118,18 +118,17 @@ export function createShellSearchNavigation({ shell, recents, closeSearch, close
       (r) =>
         r.projectId === target.projectId && r.sessionId === target.sessionId,
     );
-    if (row) {
-      await resumeSession(row, { kind, stageSwitchDone: true });
-    } else {
-      await resumeSession(
-        {
-          projectId: target.projectId,
-          sessionId: target.sessionId,
-          title: "",
-        },
-        { kind, stageSwitchDone: true },
-      );
-    }
+    const resumed = await (row
+      ? resumeSession(row, { kind, stageSwitchDone: true })
+      : resumeSession(
+          {
+            projectId: target.projectId,
+            sessionId: target.sessionId,
+            title: "",
+          },
+          { kind, stageSwitchDone: true },
+        ));
+    if (resumed === false) return;
     if (target.openWorklog) openWorklog();
     const reveal = target.reveal;
     const revealSessionId = target.sessionId;

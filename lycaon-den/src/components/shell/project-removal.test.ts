@@ -226,3 +226,66 @@ it("bounds initial status recovery and preserves the exact request for retry", a
   expect(f.client.createProjectRemoval.mock.calls[0]).toEqual(f.client.createProjectRemoval.mock.calls[1]);
   expect(f.retire).toHaveBeenCalledOnce();
 });
+
+it("does not loop indefinitely when assessment fails with unchanged live workers, never auto-confirms, and leaves project intact on cancel", async () => {
+  const proc = {
+    process_id: "proc-1",
+    session_id: "s1",
+    session_title: "Chat",
+    command: "npm run dev",
+    running: true,
+    ports: ["3000"],
+  };
+  const f = setup();
+  f.client.assessProjectRemoval.mockRejectedValue(new Error("assess failed"));
+  const listBg = vi.fn(async () => ({ processes: [proc] }));
+  Object.assign(f.client, { listProjectBackgroundProcesses: listBg });
+
+  // Stable failed assessment never auto-confirms even with confirmed: true, and cancellation leaves project intact
+  f.review.mockResolvedValueOnce(null);
+  await f.remove("p", { confirmed: true });
+  expect(f.review).toHaveBeenCalledTimes(1);
+  expect(f.client.createProjectRemoval).not.toHaveBeenCalled();
+  expect(f.retire).not.toHaveBeenCalled();
+
+  // Approving after failed assessment re-prompts once when live worker appears, then proceeds once unchanged
+  f.review.mockResolvedValue([]);
+  await f.remove("p", { confirmed: true });
+  expect(f.review).toHaveBeenCalledTimes(3);
+  expect(f.client.createProjectRemoval).toHaveBeenCalledTimes(1);
+  expect(f.retire).toHaveBeenCalledTimes(1);
+});
+
+it("re-prompts review when live workers genuinely change during review", async () => {
+  const procA = {
+    process_id: "proc-a",
+    session_id: "s1",
+    session_title: "Chat",
+    command: "npm run dev",
+    running: true,
+    ports: ["3000"],
+  };
+  const procB = {
+    process_id: "proc-b",
+    session_id: "s1",
+    session_title: "Chat",
+    command: "vite",
+    running: true,
+    ports: ["5173"],
+  };
+  const f = setup();
+  f.client.assessProjectRemoval.mockResolvedValue({
+    assessment_token: "tok",
+    extensions: [],
+    background_processes: [procA],
+  });
+  const listBg = vi
+    .fn()
+    .mockResolvedValueOnce({ processes: [procA, procB] })
+    .mockResolvedValueOnce({ processes: [procA, procB] });
+  Object.assign(f.client, { listProjectBackgroundProcesses: listBg });
+
+  await f.remove("p");
+  expect(f.review).toHaveBeenCalledTimes(2);
+  expect(f.client.createProjectRemoval).toHaveBeenCalledTimes(1);
+});

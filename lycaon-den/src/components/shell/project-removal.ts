@@ -96,10 +96,10 @@ export function createProjectRemoval(options: {
     } catch {
       // Deletion can proceed while keeping extensions.
     }
+    let reviewedProcesses: readonly RunningCommandSummary[] =
+      assessment?.background_processes ?? [];
     for (;;) {
-      const hasBackground = Boolean(
-        assessment?.background_processes && assessment.background_processes.length > 0,
-      );
+      const hasBackground = reviewedProcesses.length > 0;
       const skipReview = Boolean(
         opts?.confirmed && assessment && assessment.extensions.length === 0 && !hasBackground,
       );
@@ -117,11 +117,12 @@ export function createProjectRemoval(options: {
         }
         if (
           liveRunning !== null &&
-          !sameRunningCommandList(assessment?.background_processes ?? [], liveRunning)
+          !sameRunningCommandList(reviewedProcesses, liveRunning)
         ) {
-          assessment = assessment
-            ? { ...assessment, background_processes: liveRunning }
-            : null;
+          reviewedProcesses = liveRunning;
+          if (assessment) {
+            assessment = { ...assessment, background_processes: liveRunning };
+          }
           continue;
         }
       }
