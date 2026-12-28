@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -239,7 +240,7 @@ func collectExportInputs(dbPath, rootsPath string, rootsInfo os.FileInfo) ([]exp
 			bases = append(bases, base.canonical)
 		}
 		for _, b := range bases {
-			for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+			for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 				if err := addInput("--db"+suffix, b+suffix, true, nil); err != nil {
 					return nil, err
 				}
