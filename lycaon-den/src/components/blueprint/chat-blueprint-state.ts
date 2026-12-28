@@ -372,21 +372,46 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     return path && root ? fileBufferKey(root.id, path) : null;
   };
 
-  // Host actions save the current Files draft first.
-  const flushPendingEdits = async (): Promise<boolean> => {
+  // Host actions save the pinned Files draft first without retrying failed saves.
+  const flushPendingEdits = async (pinned?: {
+    projectId: string;
+    sessionId: string;
+    bufferKey: FileBufferKey | null;
+  }): Promise<{ ok: boolean; savedContent: string | null }> => {
     setError(null);
-    if (documentSession && (await documentSession.save())) return true;
-    const key = documentBufferKey();
-    if (!key || !projectFilesState(projectId()).byKey[key]?.dirty) return true;
+    const targetProjectId = pinned?.projectId ?? projectId();
+    const targetSessionId = pinned?.sessionId ?? deps.sessionId();
+    const targetKey = pinned ? pinned.bufferKey : documentBufferKey();
+    const targetSession = documentSession;
+    if (targetSession) {
+      const saved = await targetSession.save();
+      if (!saved) return { ok: false, savedContent: null };
+      if (
+        projectId() !== targetProjectId ||
+        deps.sessionId() !== targetSessionId ||
+        documentBufferKey() !== targetKey
+      ) {
+        return { ok: false, savedContent: null };
+      }
+      return { ok: true, savedContent: readBufferBaseContent(targetProjectId, targetKey) };
+    }
+    if (!targetKey || !projectFilesState(targetProjectId).byKey[targetKey]?.dirty) {
+      return { ok: true, savedContent: null };
+    }
     const result = await saveProjectFileDocument({
       client: deps.clientOrThrow(),
-      projectId: projectId(),
-      key,
-      sessionId: deps.sessionId(),
+      projectId: targetProjectId,
+      key: targetKey,
+      sessionId: targetSessionId,
     });
-    if (result.status === "saved" || result.status === "clean") return true;
+    if (result.status === "saved") {
+      return { ok: true, savedContent: readBufferBaseContent(targetProjectId, targetKey) };
+    }
+    if (result.status === "clean") {
+      return { ok: true, savedContent: null };
+    }
     setError(result.message);
-    return false;
+    return { ok: false, savedContent: null };
   };
 
   const approve = (blueprintPath?: string, options?: { reviewedContent?: string | null }) =>
@@ -409,13 +434,22 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       const openBuffer = clickedBufferKey
         ? projectFilesState(clickedProjectId).byKey[clickedBufferKey]
         : undefined;
-      const hadDirtyBuffer = Boolean(openBuffer?.dirty);
+      const hasExplicitReviewedContent = Boolean(options && "reviewedContent" in options);
+      const hadDirtyBuffer = !hasExplicitReviewedContent && Boolean(openBuffer?.dirty);
+      const deliberateDraftContent =
+        hadDirtyBuffer && openBuffer
+          ? (openBuffer.documentId
+              ? editorReplica(openBuffer.documentId)?.history.state.doc.toString() ?? null
+              : openBuffer.content.state === "source"
+                ? openBuffer.content.text
+                : null)
+          : null;
       const cachedBlueprint = blueprints().get(clickedKey) ?? null;
 
       // Pin the exact bytes shown by the acting surface before any async work.
       let displayedContent: string | null;
-      if (options && "reviewedContent" in options) {
-        displayedContent = options.reviewedContent ?? null;
+      if (hasExplicitReviewedContent) {
+        displayedContent = options?.reviewedContent ?? null;
       } else if (reviewOpen() && openBuffer) {
         displayedContent = readBufferBaseContent(clickedProjectId, clickedBufferKey);
       } else {
@@ -435,12 +469,30 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       };
 
       setError(null);
-      if (!(await flushPendingEdits())) return;
+      let savedContent: string | null = null;
+      if (!hasExplicitReviewedContent) {
+        const flushed = await flushPendingEdits({
+          projectId: clickedProjectId,
+          sessionId: clickedSessionId,
+          bufferKey: clickedBufferKey,
+        });
+        if (!flushed.ok) return;
+        savedContent = flushed.savedContent;
+      }
       if (!isSameScope()) return;
 
-      const approvedContent = hadDirtyBuffer
-        ? readBufferBaseContent(clickedProjectId, clickedBufferKey)
-        : displayedContent;
+      let approvedContent: string | null;
+      if (hadDirtyBuffer) {
+        approvedContent = savedContent ?? deliberateDraftContent;
+        // If newer content replaced the buffer after save before continuation, refuse to approve it unseen.
+        const currentBase = readBufferBaseContent(clickedProjectId, clickedBufferKey);
+        if (approvedContent == null || (currentBase != null && currentBase !== approvedContent)) {
+          fetchBlueprint(clickedPath, clickedProjectId);
+          throw new Error("The blueprint changed. Review it and approve again.");
+        }
+      } else {
+        approvedContent = displayedContent;
+      }
       if (approvedContent == null) {
         fetchBlueprint(clickedPath, clickedProjectId);
         throw new Error("The blueprint changed. Review it and approve again.");
@@ -452,6 +504,13 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       const contentDigest = await sha256Hex(approvedContent);
       // Verify scope again after asynchronous hashing and before posting.
       if (!isSameScope()) return;
+      if (hadDirtyBuffer) {
+        const currentBase = readBufferBaseContent(clickedProjectId, clickedBufferKey);
+        if (currentBase != null && currentBase !== approvedContent) {
+          fetchBlueprint(clickedPath, clickedProjectId);
+          throw new Error("The blueprint changed. Review it and approve again.");
+        }
+      }
 
       try {
         await client.approveBlueprint(clickedProjectId, blueprintId, {
@@ -509,8 +568,14 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       if (!clickedSessionId || !clickedRun || !clickedRunId || !id || !awaitingApproval()) return;
       const clickedRevision = clickedRun.revision;
       const clickedReviewInstance = reviewInstance;
+      const clickedBufferKey = documentBufferKey();
       setError(null);
-      if (!(await flushPendingEdits())) return;
+      const flushed = await flushPendingEdits({
+        projectId: clickedProjectId,
+        sessionId: clickedSessionId,
+        bufferKey: clickedBufferKey,
+      });
+      if (!flushed.ok) return;
       const currentRun = deps.catalogRun();
       if (
         deps.sessionId() !== clickedSessionId ||
@@ -588,7 +653,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     closeReview,
     openInFiles,
     setDocumentSession,
-    savePendingEdits: flushPendingEdits,
+    savePendingEdits: async () => (await flushPendingEdits()).ok,
     approve,
     fireChoiceTransition,
     scrollToBlueprintCard,

@@ -486,11 +486,20 @@ describe("createChatBlueprintState", () => {
     await resolveEditorDocument("project-1", projectFilesState("project-1").byKey[key]!);
     editorReplica("document-1")!.replaceLocal("# Edited\n");
     applyFilesBufferDraft("project-1", key, "# Edited\n");
+
+    // A failed modal save must NOT be retried via saveProjectFileDocument into approval.
     const modalSave = vi.fn(async () => false);
     state.setDocumentSession({ save: modalSave });
     state.approve();
+    await vi.waitFor(() => expect(modalSave).toHaveBeenCalledOnce());
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    expect(client.approveBlueprint).not.toHaveBeenCalled();
+
+    // When no modal documentSession is mounted, approve flushes the dirty Files buffer before approving.
+    state.setDocumentSession(null);
+    state.approve();
     await vi.waitFor(() => expect(client.approveBlueprint).toHaveBeenCalled());
-    expect(modalSave).toHaveBeenCalledOnce();
     expect(order.slice(0, 2)).toEqual(["save", "approve"]);
     dispose();
   });

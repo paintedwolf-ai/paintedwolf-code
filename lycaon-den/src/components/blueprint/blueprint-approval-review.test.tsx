@@ -930,4 +930,214 @@ describe("blueprint approval review binding", () => {
       dispose();
     }
   });
+
+  it("never overrides transcript reviewedContent A with dirty Files B, and refuses newer C arriving after save before continuation", async () => {
+    const planC = `${PLAN_B}\n## Unreviewed C\n`;
+    const host = new SyntheticBlueprintHost();
+    const docHost = new DocumentFixture(PLAN_A, { path: BLUEPRINT_PATH, base_sha256: sha256(PLAN_A) });
+    const savedBodies: string[] = [];
+    let replaceWithCAfterSave = false;
+
+    const baseClient = host.client();
+    const client = stubClient({
+      ...baseClient,
+      openEditorDocument: async () => docHost.snapshot(),
+      syncEditorDocument: docHost.sync,
+      submitEditorDocumentUpdate: docHost.submit,
+      leaveEditorDocument: async () => undefined,
+      createEditorDocumentSnapshot: async () => docHost.snapshot(),
+      saveEditorDocument: vi.fn(async () => {
+        const savedText = docHost.text.toString();
+        savedBodies.push(savedText);
+        docHost.wire.base_content = savedText;
+        docHost.wire.base_sha256 = sha256(savedText);
+        docHost.wire.dirty = false;
+        docHost.wire.revision++;
+        host.content = savedText;
+        const snap = docHost.snapshot();
+        if (replaceWithCAfterSave) {
+          // Newer unreviewed content C replaces the base right after save before approve continues.
+          queueMicrotask(() => {
+            editorReplica("document-1")!.replaceLocal(planC);
+            const replica = editorReplica("document-1")!;
+            Object.defineProperty(replica, "baseText", { configurable: true, get: () => planC });
+          });
+        }
+        return snap;
+      }),
+    });
+    mocks.client = client;
+
+    const key = seedOpenBuffer(PLAN_A);
+    connectFilesEditorDocuments("project-1", () => client, () => "sess-1");
+    await resolveEditorDocument("project-1", projectFilesState("project-1").byKey[key]!);
+    editorReplica("document-1")!.replaceLocal(PLAN_B);
+    applyFilesBufferDraft("project-1", key, PLAN_B);
+
+    const { appStore } = statefulStore("project-1");
+    const [run] = createSignal<WorkflowRun>(host.run);
+    const errors: unknown[] = [];
+    let state!: ChatBlueprintState;
+
+    render(() => {
+      state = createChatBlueprintState({
+        appStore,
+        projects: SYNTHETIC_PROJECTS,
+        sessionId: () => "sess-1",
+        projectDir: () => "/synthetic/repo",
+        catalogRun: run,
+        catalog: () => PLAN_CATALOG,
+        workflowsOpen: () => false,
+        setWorkflowsOpen: () => {},
+        withWorkflow: (fn) => void fn().catch((err) => errors.push(err)),
+        clientOrThrow: () => client,
+        onOpenFiles: () => {},
+        exitWorkflow: () => {},
+      });
+      return (
+        <BlueprintCard
+          anchorId="card-dirty-isolation"
+          view={blueprintCardViewFromMeta(makeMeta())}
+          blueprintName="Plan A"
+          content={PLAN_A}
+          loading={false}
+          warning={null}
+          onRevise={() => {}}
+          onOpen={() => state.openReview({ blueprintPath: BLUEPRINT_PATH })}
+          onApprove={() => state.approve(BLUEPRINT_PATH, { reviewedContent: PLAN_A })}
+        />
+      );
+    });
+
+    await waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe(PLAN_A));
+
+    // 1. Transcript card shows A while Files buffer has dirty B:
+    // clicking Approve on the transcript card MUST approve A only and MUST NOT save or substitute dirty B.
+    screen.getByTestId("blueprint-approve").click();
+    await waitFor(() => expect(host.approvedContent).toBe(PLAN_A));
+    expect(savedBodies).toEqual([]);
+    expect(host.submittedDigests).toEqual([sha256(PLAN_A)]);
+    expect(projectFilesState("project-1").byKey[key]?.dirty).toBe(true);
+
+    // 2. Modal deliberate save of B, where newer C arrives on the buffer after save before continuation:
+    // MUST NOT approve C unseen.
+    host.approvedContent = null;
+    host.approvedDigest = null;
+    host.submittedDigests = [];
+    host.run = makeRun({ revision: 1 });
+    replaceWithCAfterSave = true;
+    flush(() => state.openReview({ view: "code" }));
+    state.approve();
+    await waitFor(() => expect(errors).toHaveLength(1));
+    expect(savedBodies).toEqual([PLAN_B]);
+    expect(host.submittedDigests).toEqual([]);
+    expect(host.approvedContent).toBeNull();
+    expect(state.reviewOpen()).toBe(true);
+  });
+
+  it("prevents switched scope from saving another project buffer and never retries failed modal saves into approval", async () => {
+    const saveGate = deferred<boolean>();
+    const saveCalls: string[] = [];
+    const docHost2 = new DocumentFixture(PLAN_A, { path: BLUEPRINT_PATH, base_sha256: sha256(PLAN_A) });
+
+    const host = new SyntheticBlueprintHost();
+    const baseClient = host.client();
+    const client = stubClient({
+      ...baseClient,
+      openEditorDocument: async () => docHost2.snapshot(),
+      syncEditorDocument: docHost2.sync,
+      submitEditorDocumentUpdate: docHost2.submit,
+      leaveEditorDocument: async () => undefined,
+      createEditorDocumentSnapshot: async () => docHost2.snapshot(),
+      saveEditorDocument: vi.fn(async () => {
+        saveCalls.push("saved-other-buffer");
+        return docHost2.snapshot();
+      }),
+    });
+    mocks.client = client;
+
+    // Seed a dirty buffer in project-2 so a scope switch during documentSession.save() would hit it if unpinned.
+    const key2 = openFilesBuffer("project-2", {
+      rootId: "root-2",
+      rootLabel: "repo-2",
+      path: BLUEPRINT_PATH,
+      intent: "permanent",
+    });
+    applyFilesBufferLoad("project-2", key2, {
+      file_id: "",
+      version_id: "",
+      workspace_id: "workspace-2",
+      workspace_kind: "project",
+      root_id: "root-2",
+      path: BLUEPRINT_PATH,
+      content: PLAN_A,
+      sha256: sha256(PLAN_A),
+      encoding: "utf-8",
+      writable: true,
+      over_limit: false,
+      binary: false,
+      size_bytes: PLAN_A.length,
+    });
+    applyFilesBufferEditorDocument("project-2", key2, {
+      encoding: "utf-8",
+      fileId: "file-2",
+      documentId: "document-2",
+      revision: 1,
+      diverged: false,
+      absent: false,
+      heldAgentVersionId: null,
+      localGeneration: 1,
+      dirty: false,
+      baseSha256: sha256(PLAN_A),
+      eol: "lf",
+      baseEol: "lf",
+      mixedEol: false,
+      baseMixedEol: false,
+      sizeBytes: PLAN_A.length,
+    });
+    connectFilesEditorDocuments("project-2", () => client, () => "sess-1");
+    await resolveEditorDocument("project-2", projectFilesState("project-2").byKey[key2]!);
+    editorReplica("document-2")!.replaceLocal(PLAN_EDITED);
+    applyFilesBufferDraft("project-2", key2, PLAN_EDITED);
+
+    const { appStore, setCurrentProjectId } = statefulStore("project-1");
+    const [run] = createSignal<WorkflowRun>(host.run);
+
+    const { state, dispose } = createRoot((dispose) => ({
+      state: createChatBlueprintState({
+        appStore,
+        projects: SYNTHETIC_PROJECTS,
+        sessionId: () => "sess-1",
+        projectDir: () => "/synthetic/repo",
+        catalogRun: run,
+        catalog: () => PLAN_CATALOG,
+        workflowsOpen: () => false,
+        setWorkflowsOpen: () => {},
+        withWorkflow: (fn) => void fn(),
+        clientOrThrow: () => client,
+        onOpenFiles: () => {},
+        exitWorkflow: () => {},
+      }),
+      dispose,
+    }));
+
+    try {
+      await waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe(PLAN_A));
+      state.setDocumentSession({ save: () => saveGate.promise });
+      state.approve();
+
+      // Switch to project-2 while documentSession.save() is pending, then fail save (false).
+      setCurrentProjectId("project-2");
+      saveGate.resolve(false);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // Switched scope MUST NOT save project-2's dirty buffer and MUST NOT approve.
+      expect(saveCalls).toEqual([]);
+      expect(host.approveCalls).toBe(0);
+      expect(projectFilesState("project-2").byKey[key2]?.dirty).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
 });
