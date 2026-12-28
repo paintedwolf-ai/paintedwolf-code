@@ -80,9 +80,9 @@ describe("ActionLinks chat attachment drag payload", () => {
     const { getByTestId } = render(() => (
       <ToolContentProvider
         value={{
-          open: vi.fn(),
-          isActive: () => false,
           identity: () => ({ sessionId: "sess-1", messageId: "m1", toolCallId: "call-lead" }),
+          output: () => undefined,
+          args: () => undefined,
           revealedCallId,
           argsOffset: () => undefined,
           outputOffset: () => undefined,
