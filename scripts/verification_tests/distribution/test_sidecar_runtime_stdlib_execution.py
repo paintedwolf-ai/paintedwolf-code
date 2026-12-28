@@ -92,7 +92,7 @@ artifact = SidecarRunArtifact(
 )
 serialized = artifact.to_dict()
 assert serialized["session_id"] == "s1"
-assert serialized["friction_before"]["repair_attempts"]["value"] == 0
+assert serialized["friction_before"]["counters"]["repair_attempts"]["value"] == 0
 assert SidecarSessionClient is not None
 """
         proc = subprocess.run(
