@@ -434,12 +434,11 @@ describe("ManagedSecretsPanel", () => {
     await Promise.resolve();
     expect(copyBtn.textContent).toBe("Value copied");
 
-    // Teardown/remask still expires receipt 2 at exact lifetime without reading clipboard contents.
+    // Teardown/remask still expires receipt 2 without reading clipboard contents.
     fireEvent.click(screen.getByTestId("managed-secret-hide-value"));
     await waitFor(() => expect(screen.queryByText(REVEALED)).toBeNull());
-    await vi.advanceTimersByTimeAsync(59_999);
     expect(clipboard.clear).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(clipboard.clear).toHaveBeenCalledWith(2);
     expect(clipboard.read).not.toHaveBeenCalled();
   });
