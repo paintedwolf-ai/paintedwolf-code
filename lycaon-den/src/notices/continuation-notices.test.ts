@@ -198,7 +198,7 @@ it("reconciles buffered pending against terminal snapshot and vice versa via Eve
   registerNoticePublisher(store);
   const appStore = createAppStore();
   noteContinuationHostBoot("host-a", "boot-1");
-  const manualScheduler = { request: () => {}, cancel: () => {} };
+  const manualScheduler = { request: () => 1, cancel: () => {} };
   const makeEnvelope = (id: string, action: ActionContinuation): EventEnvelope => ({
     event_id: id,
     cursor: id,

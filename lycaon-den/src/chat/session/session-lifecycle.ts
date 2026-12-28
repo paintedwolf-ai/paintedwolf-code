@@ -145,13 +145,14 @@ export async function enrichCreatedSession(
 
   const continuationFetch = beginContinuationSnapshotFetch(sid);
   let bootstrap;
+  let installedSession;
   try {
     bootstrap = await client.getSessionBootstrap(sid);
     if (!shouldApply()) return;
 
     const live = appStore.state.currentSession;
     const session = bootstrap.session;
-    let installedSession = session;
+    installedSession = session;
     if (live?.id?.trim() === session.id.trim()) {
       installedSession = mergeCreatedSessionBootstrap(live, session);
     }
