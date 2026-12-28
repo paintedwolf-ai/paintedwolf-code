@@ -50,14 +50,17 @@ func (r *registryCore) fetchProviderModels(ctx context.Context, profile provider
 }
 
 func fetchDiscoveredModels(ctx context.Context, client *http.Client, profile providerprofile.Profile, baseURL, apiKey string) ([]modelinfo.Entry, error) {
-	if profile.Discovery == providerprofile.DiscoveryNone {
-		return nil, nil
-	}
 	var discovered []modelinfo.Entry
 	var err error
 	switch profile.Discovery {
+	case providerprofile.DiscoveryNone:
+		return nil, nil
 	case providerprofile.DiscoveryNativeGeneration:
 		return nil, fmt.Errorf("native generation discovery requires the host runtime")
+	case providerprofile.DiscoveryConfigured:
+		probeCtx, cancel := context.WithTimeout(ctx, discoverModelsTimeout)
+		discovered, err = discovery.FromProfile(probeCtx, baseURL, apiKey, client, profile.DiscoveryProfile)
+		cancel()
 	case providerprofile.DiscoveryFireworks:
 		fwCtx, fwCancel := context.WithTimeout(ctx, discovery.FireworksTimeout)
 		var ids []string
@@ -116,9 +119,7 @@ func fetchDiscoveredModels(ctx context.Context, client *http.Client, profile pro
 		discovered, err = discovery.VertexModels(vxCtx, client)
 		vxCancel()
 	default:
-		probeCtx, cancel := context.WithTimeout(ctx, discoverModelsTimeout)
-		discovered, err = discovery.FromProfile(probeCtx, baseURL, apiKey, client, profile.DiscoveryProfile)
-		cancel()
+		return nil, fmt.Errorf("unsupported discovery strategy %q", profile.Discovery)
 	}
 	if err != nil {
 		return nil, err

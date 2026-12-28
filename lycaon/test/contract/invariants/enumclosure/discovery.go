@@ -1,6 +1,9 @@
 package enumclosure
 
 import (
+	"go/ast"
+	"go/constant"
+	"go/types"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
@@ -25,6 +28,73 @@ var discoveryRule = invariants.Invariant{
 		r.ExactCoverage("discovery_strategies",
 			invariants.Side{Name: "declared discovery strategies", Items: declaredItems},
 			invariants.Side{Name: "documented strategies", Items: documentedItems},
+		)
+	},
+}
+
+var discoveryDispatchRule = invariants.Invariant{
+	Name:  "provider-discovery-strategies-are-dispatched",
+	Claim: "fetchDiscoveredModels handles every declared DiscoveryStrategy explicitly and never falls back to FromProfile in default.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl(providerProfileDir, "DiscoveryStrategy"),
+		invariants.Func("internal/llm", "fetchDiscoveredModels"),
+	},
+	Check: func(r *invariants.Run) {
+		declaredItems := r.StringConstants(providerProfileDir, "DiscoveryStrategy", invariants.Value)
+		strategyObj := r.TypedPackage(providerProfileDir).Types.Scope().Lookup("DiscoveryStrategy")
+		if strategyObj == nil {
+			r.Fatalf("%s.DiscoveryStrategy not found", providerProfileDir)
+		}
+		strategyType := strategyObj.Type()
+		llmPkg := r.TypedPackage("internal/llm")
+		fn := r.FuncDecl("internal/llm", "fetchDiscoveredModels")
+		if fn == nil || fn.Body == nil {
+			r.Fatalf("internal/llm.fetchDiscoveredModels has no body")
+		}
+		var handled []invariants.Item
+		switches := 0
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			sw, ok := n.(*ast.SwitchStmt)
+			if !ok || sw.Tag == nil {
+				return true
+			}
+			if !types.Identical(types.Unalias(llmPkg.Info.TypeOf(sw.Tag)), types.Unalias(strategyType)) {
+				return true
+			}
+			switches++
+			for _, stmt := range sw.Body.List {
+				cc, ok := stmt.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				if len(cc.List) == 0 {
+					ast.Inspect(cc, func(dn ast.Node) bool {
+						call, ok := dn.(*ast.CallExpr)
+						if !ok {
+							return true
+						}
+						if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "FromProfile" {
+							r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(call.Pos())}, "default arm in fetchDiscoveredModels must fail closed instead of falling back to FromProfile")
+						}
+						return true
+					})
+					continue
+				}
+				for _, expr := range cc.List {
+					tv, ok := llmPkg.Info.Types[expr]
+					if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
+						r.ReportAt(expr.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(expr.Pos())}, "fetchDiscoveredModels case must be a constant DiscoveryStrategy")
+						continue
+					}
+					handled = append(handled, invariants.GoItem(constant.StringVal(tv.Value), expr.Pos()))
+				}
+			}
+			return false
+		})
+		r.Expect(switches, "DiscoveryStrategy switches in fetchDiscoveredModels")
+		r.ExactCoverage("discovery_dispatch",
+			invariants.Side{Name: "declared discovery strategies", Items: declaredItems},
+			invariants.Side{Name: "fetchDiscoveredModels switch arms", Items: handled},
 		)
 	},
 }
