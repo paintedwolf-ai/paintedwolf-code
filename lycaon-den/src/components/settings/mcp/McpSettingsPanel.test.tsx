@@ -1118,6 +1118,7 @@ describe("McpSettingsPanel", () => {
       id: "local-stdio",
       enabled: true,
       class: "local",
+      tool_loading: "auto",
       transport: "stdio",
       command: "mcp-server",
       args: [...initialArgs],
@@ -1192,6 +1193,7 @@ describe("McpSettingsPanel", () => {
       id: "prov-a",
       enabled: true,
       class: "web",
+      tool_loading: "auto",
       transport: "http",
       url: "https://a-initial.example/mcp",
     };
@@ -1199,6 +1201,7 @@ describe("McpSettingsPanel", () => {
       id: "prov-b",
       enabled: true,
       class: "web",
+      tool_loading: "auto",
       transport: "http",
       url: "https://b-initial.example/mcp",
     };
@@ -1257,6 +1260,7 @@ describe("McpSettingsPanel", () => {
       id: "prov-a",
       enabled: true,
       class: "local",
+      tool_loading: "auto",
       transport: "http",
       url: "http://127.0.0.1:4101/mcp",
       source: "override",
@@ -1265,6 +1269,7 @@ describe("McpSettingsPanel", () => {
       id: "prov-b",
       enabled: true,
       class: "local",
+      tool_loading: "auto",
       transport: "http",
       url: "http://127.0.0.1:4102/mcp",
       source: "override",
@@ -1275,7 +1280,7 @@ describe("McpSettingsPanel", () => {
     const listMcpProviders = vi.fn(async () => store.map((p) => ({ ...p })));
     const deleteMcpProvider = vi.fn(async (id: string) => {
       if (id === "prov-a") {
-        store = store.map((p) => (p.id === "prov-a" ? { ...p, source: "inherited" } : p));
+        store = store.map((p) => (p.id === "prov-a" ? { ...p, source: "default" } : p));
         return;
       }
       throw new Error("delete-b-failed");
