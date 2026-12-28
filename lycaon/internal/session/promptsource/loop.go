@@ -75,9 +75,6 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				}
 			}
 			slog.InfoContext(ctx, "workflow wake requesting a turn", "session_id", wake.SessionID, "wake", wake.Wake, "inform", wake.Inform)
-			if wake.AfterApprovalCancel {
-				return m.Submissions.WorkflowReleaseWake(ctx, wake.SessionID)
-			}
 			return m.Submissions.LoopWake(ctx, wake.SessionID)
 		},
 		RunWaitResume:          m.Submissions.WaitResume,
@@ -129,6 +126,12 @@ func (m *Loop) Build() loopwake.LoopDeps {
 					return nil, nil
 				}
 				return m.ActiveRuns.ActiveBySession(ctx, sessionID)
+			},
+			ActiveRunVars: func(ctx context.Context, runID string) (map[string]any, error) {
+				if m == nil || m.Workflow == nil || m.Workflow.Runs == nil {
+					return nil, nil
+				}
+				return m.Workflow.Runs.GetScaffoldVars(ctx, runID)
 			},
 			WorkflowObligationsOpen: m.Guidance.WorkflowObligationsOpen,
 			HasRequest: func(ctx context.Context, sessionID string, history []api.Message) bool {

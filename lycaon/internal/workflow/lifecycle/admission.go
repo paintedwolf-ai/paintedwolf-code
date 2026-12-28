@@ -302,6 +302,13 @@ func (m *Admission) initializeWorkflowStart(
 	if err != nil {
 		return nil, err
 	}
+	if runstate.PhaseEntryAllowedForVars(vars) {
+		vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
+			EntryID: 1,
+			Kind:    runstate.PhaseWakeEntry,
+			Phase:   run.CurrentPhase,
+		})
+	}
 	mutation := runstate.StartMutation{ManifestYAML: snapshot, ProjectDir: sess.WorkspacePath, Vars: vars, Messages: messages,
 		Posture: runstate.MutationPosture(run, vars, workflowdef.StartPosture(manifest, run.CurrentPhase))}
 	return &initializedWorkflowStart{Run: run, Vars: vars, Mutation: mutation}, nil

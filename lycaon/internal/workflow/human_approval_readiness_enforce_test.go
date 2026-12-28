@@ -187,7 +187,12 @@ func TestOptionsTerminalApprovalDoesNotWakeAmbientImplementation(t *testing.T) {
 	}
 	phaseWakeCount := 0
 	phaseEnterCount := 0
-	mgr.Publication.OnPhaseAutoAdvanced = func(context.Context, string, string, string, string) { phaseWakeCount++ }
+	mgr.Children.EnsurePhaseWork = func(_ context.Context, _ *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error) {
+		if req.NudgeCoordinator {
+			phaseWakeCount++
+		}
+		return WakeOutcomeWoken, nil
+	}
 	mgr.Phases.PhaseEnterHook = func(context.Context, *workflowphases.RunContext, workflowdef.PhaseDef) error {
 		phaseEnterCount++
 		return nil

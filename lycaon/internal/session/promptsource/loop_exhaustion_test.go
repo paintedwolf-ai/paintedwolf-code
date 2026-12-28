@@ -177,6 +177,11 @@ func (s *flakyTurnStatusStore) LatestTurnStatus(context.Context, string) (store.
 	return s.status, nil
 }
 
+func (s *flakyTurnStatusStore) LatestTurnHeadState(ctx context.Context, sessionID string) (store.TurnHeadState, error) {
+	status, err := s.LatestTurnStatus(ctx, sessionID)
+	return store.TurnHeadState{Status: status}, err
+}
+
 type flakyWorkflowRuns struct {
 	activeErrs int32
 	varsErrs   int32

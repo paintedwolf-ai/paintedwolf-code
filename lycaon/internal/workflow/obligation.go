@@ -90,7 +90,7 @@ func (m *Obligations) RecordObligationTerminal(ctx context.Context, workflowRunI
 	if !ok || !workflowdef.PhaseHasGate(def, workflowdef.ObligationGateLeaf(kind)) {
 		return nil
 	}
-	if err := m.stampObligationVars(ctx, run, def); err != nil {
+	if err := m.stampObligationVars(ctx, run, 0, def); err != nil {
 		return err
 	}
 	_, err = m.Phases.TryAutoAdvance(ctx, run.ID)
@@ -98,7 +98,7 @@ func (m *Obligations) RecordObligationTerminal(ctx context.Context, workflowRunI
 }
 
 // stampObligationFailed settles work that failed before enqueue.
-func (m *Obligations) stampObligationFailed(ctx context.Context, run *api.WorkflowRun, kind string, cause error) error {
+func (m *Obligations) stampObligationFailed(ctx context.Context, run *api.WorkflowRun, entryID int64, phaseID, kind string, cause error) error {
 	if m == nil || run == nil || cause == nil {
 		return nil
 	}
@@ -106,21 +106,18 @@ func (m *Obligations) stampObligationFailed(ctx context.Context, run *api.Workfl
 		"status": api.ObligationStatusFailed,
 		"error":  strings.TrimSpace(cause.Error()),
 	}
-	updated, committed, err := m.Vars.StampPhaseEntry(ctx, run.ID, run.Revision, run.CurrentPhase, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	_, _, err := m.Vars.StampForPhaseEntry(ctx, run.ID, entryID, phaseID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		return runstate.SetHostVar(vars, runstate.ObligationsVarKey+"."+kind, summary), true, nil
 	})
-	if err == nil && committed && updated != nil {
-		*run = *updated
-	}
 	return err
 }
 
 // stampObligationVars refreshes phase obligation summaries.
-func (m *Obligations) stampObligationVars(ctx context.Context, run *api.WorkflowRun, def workflowdef.PhaseDef) error {
+func (m *Obligations) stampObligationVars(ctx context.Context, run *api.WorkflowRun, entryID int64, def workflowdef.PhaseDef) error {
 	if m == nil || run == nil || !def.HasOnEnterObligations() {
 		return nil
 	}
-	updated, committed, err := m.Vars.StampPhaseEntry(ctx, run.ID, run.Revision, run.CurrentPhase, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	_, _, err := m.Vars.StampForPhaseEntry(ctx, run.ID, entryID, def.ID, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		changed := false
 		for _, ob := range def.OnEnter.Obligations {
 			kind := m.Kinds[ob.Kind]
@@ -141,9 +138,6 @@ func (m *Obligations) stampObligationVars(ctx context.Context, run *api.Workflow
 		}
 		return vars, changed, nil
 	})
-	if err == nil && committed && updated != nil {
-		*run = *updated
-	}
 	return err
 }
 
@@ -172,11 +166,13 @@ func ObligationsFromVars(vars map[string]any) map[string]any {
 	return raw
 }
 
-// TriggerOnEnter starts phase work and records status.
-func (m *Obligations) TriggerOnEnter(ctx context.Context, run *api.WorkflowRun, projectDir string, def workflowdef.PhaseDef) {
+// TriggerOnEnter starts phase work and records status. A failed write for a
+// still-current obligation failure is surfaced so reconciliation can recover it.
+func (m *Obligations) TriggerOnEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, def workflowdef.PhaseDef) error {
 	if m == nil || run == nil || !def.HasOnEnterObligations() {
-		return
+		return nil
 	}
+	var firstErr error
 	for _, ob := range def.OnEnter.Obligations {
 		kind := m.Kinds[ob.Kind]
 		if kind == nil {
@@ -185,10 +181,19 @@ func (m *Obligations) TriggerOnEnter(ctx context.Context, run *api.WorkflowRun, 
 			continue
 		}
 		if err := kind.OnPhaseEnter(ctx, run, projectDir, ob.Params); err != nil {
-			_ = m.stampObligationFailed(ctx, run, ob.Kind, err)
+			if stampErr := m.stampObligationFailed(ctx, run, entryID, def.ID, ob.Kind, err); stampErr != nil {
+				slog.WarnContext(ctx, "persist failed workflow phase obligation",
+					"run_id", run.ID, "phase", def.ID, "kind", ob.Kind, "error", stampErr)
+				if firstErr == nil {
+					firstErr = stampErr
+				}
+			}
 		}
 	}
-	_ = m.stampObligationVars(ctx, run, def)
+	if err := m.stampObligationVars(ctx, run, entryID, def); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	return firstErr
 }
 
 // Status returns current host waits.

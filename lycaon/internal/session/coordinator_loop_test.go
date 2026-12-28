@@ -63,22 +63,29 @@ func wireImplementConvergenceHooks(t *testing.T, mgr *session.Host, wfMgr *workf
 			mgr.Coordinator.Guidance.Emit(ctx, rc.SessionID, id, mgr.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, ""))
 		}
 	}
-	wfMgr.Publication.OnPhaseAutoAdvanced = func(ctx context.Context, sessionID, runID, previousPhase, newPhase string) {
-		manifest, err := wfMgr.Resolver.ForRunID(ctx, runID)
+	wfMgr.Children.EnsurePhaseWork = func(ctx context.Context, run *wire.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if !req.NudgeCoordinator || run == nil {
+			return workflow.WakeOutcomeHeld, nil
+		}
+		vars, _ := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+		wake := runstate.PhaseWakeFromVars(vars, run)
+		previousPhase, newPhase := wake.PreviousPhase, run.CurrentPhase
+		manifest, err := wfMgr.Resolver.ForRunID(ctx, run.ID)
 		if err == nil {
-			if _, ok := workflowphases.ReenterLegForAdvance(manifest, previousPhase, newPhase, sessionID); ok {
-				reenter.NudgeOnManifestReenter(ctx, mgr.Coordinator.Runtime.CoordinatorLoop().Nudges, sessionID, manifest, previousPhase, newPhase)
-				return
+			if _, ok := workflowphases.ReenterLegForAdvance(manifest, previousPhase, newPhase, run.SessionID); ok {
+				reenter.NudgeOnManifestReenter(ctx, mgr.Coordinator.Runtime.CoordinatorLoop().Nudges, run.SessionID, manifest, previousPhase, newPhase)
+				return workflow.WakeOutcomeWoken, nil
 			}
 		}
 		if strings.TrimSpace(previousPhase) == "" && strings.TrimSpace(newPhase) != "" {
-			mgr.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
-			return
+			mgr.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, run.SessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+			return workflow.WakeOutcomeWoken, nil
 		}
 		if strings.TrimSpace(previousPhase) != strings.TrimSpace(newPhase) {
-			return
+			return workflow.WakeOutcomeHeld, nil
 		}
-		mgr.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+		mgr.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, run.SessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+		return workflow.WakeOutcomeWoken, nil
 	}
 	wfMgr.Phases.PhaseEnterHook = func(ctx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
 		if rc == nil {

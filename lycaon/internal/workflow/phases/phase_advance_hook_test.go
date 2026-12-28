@@ -54,14 +54,18 @@ func TestTryAutoAdvanceInvokesPhaseAdvancedHook(t *testing.T) {
 	}
 
 	var hooked bool
-	mgr.Publication.OnPhaseAutoAdvanced = func(_ context.Context, sessionID, runID, previousPhase, newPhase string) {
-		if sessionID != sess.ID || runID != run.ID {
-			t.Fatalf("hook session=%q run=%q", sessionID, runID)
+	mgr.Children.EnsurePhaseWork = func(_ context.Context, r *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if !req.NudgeCoordinator || r == nil {
+			return workflow.WakeOutcomeHeld, nil
 		}
-		if previousPhase != "stub" || newPhase != "done" {
-			t.Fatalf("phases %q -> %q", previousPhase, newPhase)
+		if r.SessionID != sess.ID || r.ID != run.ID {
+			t.Fatalf("hook session=%q run=%q", r.SessionID, r.ID)
+		}
+		if r.CurrentPhase != "done" {
+			t.Fatalf("phase %q want done", r.CurrentPhase)
 		}
 		hooked = true
+		return workflow.WakeOutcomeWoken, nil
 	}
 
 	vars, err := wfStore.Runs.GetScaffoldVars(ctx, run.ID)
@@ -166,10 +170,11 @@ func TestFireTransitionPublishesPhaseAdvancedWhenEntryStepsFail(t *testing.T) {
 			testutil.FailErr(t, "StartHuman", err)
 
 			var published int
-			mgr.Publication.OnPhaseAutoAdvanced = func(_ context.Context, _, _, prev, next string) {
-				if prev == "plan" && next == "delegate" {
+			mgr.Children.EnsurePhaseWork = func(_ context.Context, r *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+				if req.NudgeCoordinator && r != nil && r.CurrentPhase == "delegate" {
 					published++
 				}
+				return workflow.WakeOutcomeWoken, nil
 			}
 			if tc.failHook {
 				// Prevent child start from pausing parent so OnPhaseAutoAdvanced runs on the running parent.
@@ -200,10 +205,11 @@ func TestFailedInvokeChildPublishesAndRecoversOnRetryAndRestart(t *testing.T) {
 	testutil.FailErr(t, "StartHuman", err)
 
 	var published int
-	mgr.Publication.OnPhaseAutoAdvanced = func(_ context.Context, _, _, prev, next string) {
-		if prev == "plan" && next == "delegate" {
+	mgr.Children.EnsurePhaseWork = func(_ context.Context, r *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if req.NudgeCoordinator && r != nil && r.CurrentPhase == "delegate" {
 			published++
 		}
+		return workflow.WakeOutcomeWoken, nil
 	}
 	failStarts.remaining.Store(1)
 
