@@ -8,6 +8,7 @@ import {
   onSessionEvent,
   resumeProjectEventsAfter,
 } from "../../platform/connection/app-connection.ts";
+import { beginContinuationSnapshotFetch } from "../../notices/continuation-notices.ts";
 import { sessionScope } from "../../notices/notice-scope.ts";
 import { DEFAULT_SESSION_TITLE } from "../../../shared/app-state-types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -142,16 +143,23 @@ export async function enrichCreatedSession(
   // Start created sessions from an empty cache.
   if (scope) dropSessionChatCache(scope);
 
-  const bootstrap = await client.getSessionBootstrap(sid);
-  if (!shouldApply()) return;
+  const continuationFetch = beginContinuationSnapshotFetch(sid);
+  let bootstrap;
+  try {
+    bootstrap = await client.getSessionBootstrap(sid);
+    if (!shouldApply()) return;
 
-  const live = appStore.state.currentSession;
-  const session = bootstrap.session;
-  let installedSession = session;
-  if (live?.id?.trim() === session.id.trim()) {
-    installedSession = mergeCreatedSessionBootstrap(live, session);
+    const live = appStore.state.currentSession;
+    const session = bootstrap.session;
+    let installedSession = session;
+    if (live?.id?.trim() === session.id.trim()) {
+      installedSession = mergeCreatedSessionBootstrap(live, session);
+    }
+    installSessionBootstrapChrome(appStore, bootstrap, installedSession, continuationFetch);
+  } finally {
+    continuationFetch.finish();
   }
-  installSessionBootstrapChrome(appStore, bootstrap, installedSession);
+  const session = bootstrap.session;
   if (recents) registerRecentTitle(recents, session);
 
   const { transcript } = bootstrap;
@@ -320,20 +328,27 @@ export async function resumeChatSession(
     }
   }
 
-  const bootstrap = await client.getSessionBootstrap(sid, { signal: opts?.signal });
+  const continuationFetch = beginContinuationSnapshotFetch(sid);
+  let bootstrap;
+  try {
+    bootstrap = await client.getSessionBootstrap(sid, { signal: opts?.signal });
+    const { session } = bootstrap;
+    if (!shouldApply()) return;
+    const actualSessionId = session.id?.trim();
+    if (actualSessionId && actualSessionId !== sid) {
+      throw new Error(`bootstrap returned session ${actualSessionId}, expected ${sid}`);
+    }
+    const expectedProjectId = opts?.projectId?.trim();
+    const actualProjectId = session.project_id?.trim();
+    if (expectedProjectId && actualProjectId && actualProjectId !== expectedProjectId) {
+      throw new Error(`session ${sid} belongs to project ${actualProjectId}, expected ${expectedProjectId}`);
+    }
+    installSessionBootstrapChrome(appStore, bootstrap, session, continuationFetch);
+  } finally {
+    continuationFetch.finish();
+  }
   const { session, transcript } = bootstrap;
-  if (!shouldApply()) return;
-  const actualSessionId = session.id?.trim();
-  if (actualSessionId && actualSessionId !== sid) {
-    throw new Error(`bootstrap returned session ${actualSessionId}, expected ${sid}`);
-  }
-  const expectedProjectId = opts?.projectId?.trim();
-  const actualProjectId = session.project_id?.trim();
-  if (expectedProjectId && actualProjectId && actualProjectId !== expectedProjectId) {
-    throw new Error(`session ${sid} belongs to project ${actualProjectId}, expected ${expectedProjectId}`);
-  }
   const projectDir = session.workspace_path?.trim() ?? "";
-  installSessionBootstrapChrome(appStore, bootstrap);
   resumeProjectEventsAfter(bootstrap.event_cursor);
   // Registration preserves recent ordering.
   if (recents) registerRecentTitle(recents, session);

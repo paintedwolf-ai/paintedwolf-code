@@ -62,15 +62,18 @@ function reportAuxiliaryChromeError(session: Session, err: unknown): void {
   noticeReporterFor(sessionScope(session.project_id, session.id)).reportError(err);
 }
 
+import type { ContinuationSnapshotFetch } from "../../notices/continuation-notices.ts";
+
 /** Install store-backed bootstrap slices and return the resulting view epoch. */
 export function installSessionBootstrapChrome(
   appStore: AppStore,
   bootstrap: SessionBootstrap,
   session = bootstrap.session,
+  continuationFetch?: ContinuationSnapshotFetch,
 ): number {
   hydrationForEpoch(appStore, session.id, appStore.state.sessionViewEpoch + 1).hydrated = true;
   applyCachedSessionMode(session.id, session);
-  appStore.actions.installSessionBootstrap(bootstrap, session);
+  appStore.actions.installSessionBootstrap(bootstrap, session, continuationFetch);
   hydrationFor(appStore, session.id).hydrated = true;
   return appStore.state.sessionViewEpoch;
 }

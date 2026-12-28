@@ -1,6 +1,16 @@
-import type { ActionContinuation } from "../api/types.ts";
+import type { ActionContinuation, EventEnvelope, SessionBootstrap } from "../api/types.ts";
+import { createEventDeliveryQueue } from "../api/event-delivery-queue.ts";
+import { EVENT_SCOPE_KIND, EVENT_TOPIC } from "../api/vocab.generated.ts";
 import { afterEach, expect, it, vi } from "vitest";
-import { applyActionContinuation, applyContinuationNotice, currentContinuationId, noteContinuationHostBoot, resetContinuationNotices } from "./continuation-notices.ts";
+import {
+  applyActionContinuation,
+  applyContinuationNotice,
+  beginContinuationSnapshotFetch,
+  currentContinuationId,
+  noteContinuationHostBoot,
+  resetContinuationNotices,
+} from "./continuation-notices.ts";
+import { createAppStore } from "../store/app-state.ts";
 import { noticeAction, registerSessionPromptActions, resetNoticeActionSinksForTest } from "./notice-actions.ts";
 import { selectSessionNotices } from "./notice-select.ts";
 import { createNoticeStore, registerNoticePublisher } from "./notice-store.ts";
@@ -104,58 +114,189 @@ it("ignores stale pending arrivals after resolution across same-boot reconnects 
   expect(selectSessionNotices(store.index(), "s-2")).toHaveLength(1);
 });
 
-it("blocks stale snapshots delayed beyond the 4096 replay FIFO via per-session watermark while allowing newer pending and concurrent siblings", () => {
+function bootstrapWithContinuations(
+  projectId: string,
+  sessionId: string,
+  continuations: ActionContinuation[],
+): SessionBootstrap {
+  return {
+    event_cursor: "cursor-1",
+    continuations,
+    session: {
+      id: sessionId,
+      project_id: projectId,
+      title: "Test",
+      status: "idle",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+    transcript: { messages: [], has_more: false },
+    progress: null,
+    turn_clock: null,
+    findings: null,
+    queue: null,
+    coordinator: null,
+    workers: [],
+    checkpoints: [],
+    background_outputs: [],
+    previews: [],
+    activities: [],
+  } as unknown as SessionBootstrap;
+}
+
+it("preserves an older live pending sibling after 4096+ resolutions while blocking a delayed in-flight stale snapshot", () => {
   const store = createNoticeStore();
   registerNoticePublisher(store);
+  const appStore = createAppStore();
   noteContinuationHostBoot("host-a", "boot-1");
   const t0 = "2026-01-01T00:00:00.000Z";
   const t1 = "2026-01-01T00:00:01.000Z";
-  const t2 = "2026-01-01T00:00:02.000Z";
   const base: ActionContinuation = {
-    boot_id: "boot-1", continuation_id: "c-old", session_id: "s-delayed",
-    action: "feedback", state: "continued", opened_at: t0,
+    boot_id: "boot-1", continuation_id: "c-stale", session_id: "s-1",
+    action: "feedback", state: "pending", opened_at: t0,
   };
 
-  // Concurrent sibling control within the FIFO: a newer sibling resolving first
-  // must not suppress an older concurrent sibling that is still pending.
-  applyActionContinuation("p", {
-    ...base, continuation_id: "c-sib-new", session_id: "s-sib", state: "continued", opened_at: t1,
-  });
-  applyActionContinuation("p", {
-    ...base, continuation_id: "c-sib-old", session_id: "s-sib", state: "pending", opened_at: t0,
-  });
+  // Start an in-flight bootstrap fetch before c-stale and sibling B resolve.
+  const delayedFetch = beginContinuationSnapshotFetch("s-1");
+  const siblingA: ActionContinuation = { ...base, continuation_id: "c-sib-a", opened_at: t0 };
+  const siblingB: ActionContinuation = { ...base, continuation_id: "c-sib-b", opened_at: t0 };
 
-  // Resolve c-old on s-delayed at t0, then churn 4096 newer resolutions on another
-  // session so c-old is evicted from the 4096-entry exact-ID FIFO.
-  applyActionContinuation("p", base);
-  for (let i = 1; i <= 4096; i += 1) {
+  // c-stale and sibling B resolve via SSE; sibling A remains live on the host.
+  applyActionContinuation("p", { ...base, state: "continued" });
+  applyActionContinuation("p", { ...siblingB, state: "continued" });
+
+  // Churn 4096+ other resolutions so c-stale and sibling B age out of the replay FIFO.
+  for (let i = 1; i <= 4100; i += 1) {
     applyActionContinuation("p", {
-      ...base, continuation_id: `c-churn-${i}`, session_id: "s-churn", opened_at: t1,
+      ...base, continuation_id: `c-churn-${i}`, session_id: "s-churn", state: "continued", opened_at: t1,
     });
   }
 
-  // Even after same-boot reconnect and FIFO eviction, the delayed snapshot for
-  // c-old (opened_at === t0) cannot resurrect pending.
+  // Same-boot reconnect resets session notices, then the delayed old snapshot arrives
+  // with stale c-stale:pending -> blocked by its own fetch fence.
   resetContinuationNotices();
   noteContinuationHostBoot("host-a", "boot-1");
-  applyActionContinuation("p", { ...base, state: "pending" });
+  appStore.actions.installSessionBootstrap(
+    bootstrapWithContinuations("p", "s-1", [base]),
+    undefined,
+    delayedFetch,
+  );
+  delayedFetch.finish();
 
-  // A genuinely newer continuation on s-delayed (opened_at === t2 > t0) IS tracked.
-  applyActionContinuation("p", {
-    ...base, continuation_id: "c-fresh", session_id: "s-delayed", state: "pending", opened_at: t2,
-  });
+  // A fresh bootstrap started AFTER the churn first observes genuinely live sibling A
+  // (same millisecond t0 as resolved B) -> sibling A MUST be preserved!
+  const freshFetch = beginContinuationSnapshotFetch("s-1");
+  appStore.actions.installSessionBootstrap(
+    bootstrapWithContinuations("p", "s-1", [siblingA]),
+    undefined,
+    freshFetch,
+  );
+  freshFetch.finish();
 
   noteContinuationHostBoot("host-a", "boot-2");
-  expect(selectSessionNotices(store.index(), "s-sib")).toHaveLength(1);
-  expect(currentContinuationId("s-sib")).toBe("c-sib-old");
-  expect(selectSessionNotices(store.index(), "s-delayed")).toHaveLength(1);
-  expect(currentContinuationId("s-delayed")).toBe("c-fresh");
+  expect(selectSessionNotices(store.index(), "s-1")).toHaveLength(1);
+  expect(currentContinuationId("s-1")).toBe("c-sib-a");
+});
 
-  // Switching to a different host clears prior resolved IDs and watermarks.
-  noteContinuationHostBoot("host-b", "boot-1");
-  applyActionContinuation("p", {
-    ...base, continuation_id: "c-old", session_id: "s-delayed", state: "pending", opened_at: t0,
+it("reconciles buffered pending against terminal snapshot and vice versa via EventDeliveryQueue", () => {
+  const store = createNoticeStore();
+  registerNoticePublisher(store);
+  const appStore = createAppStore();
+  noteContinuationHostBoot("host-a", "boot-1");
+  const manualScheduler = { request: () => {}, cancel: () => {} };
+  const makeEnvelope = (id: string, action: ActionContinuation): EventEnvelope => ({
+    event_id: id,
+    cursor: id,
+    topic: EVENT_TOPIC.CONTINUATION,
+    scope: { kind: EVENT_SCOPE_KIND.SESSION, project_id: "p", session_id: action.session_id },
+    data: action,
+  } as EventEnvelope);
+
+  const action1: ActionContinuation = {
+    boot_id: "boot-1", continuation_id: "c-buf-stale", session_id: "s-buf-1",
+    action: "feedback", state: "pending", opened_at: "2026-01-01T00:00:00Z",
+  };
+  const queue1 = createEventDeliveryQueue((env) => {
+    if (env.topic === EVENT_TOPIC.CONTINUATION && env.scope.kind === EVENT_SCOPE_KIND.SESSION) {
+      applyActionContinuation(env.scope.project_id, env.data);
+    }
+  }, { scheduler: manualScheduler });
+
+  // Buffered stale pending flushes AFTER terminal snapshot -> must not resurrect.
+  queue1.enqueue(makeEnvelope("ev-1", action1), false);
+  appStore.actions.installSessionBootstrap(
+    bootstrapWithContinuations("p", "s-buf-1", [{ ...action1, state: "continued" }]),
+  );
+  queue1.flush();
+
+  // Buffered newer terminal flushes AFTER stale pending snapshot -> clears pending.
+  const action2: ActionContinuation = {
+    ...action1, continuation_id: "c-buf-term", session_id: "s-buf-2",
+  };
+  const queue2 = createEventDeliveryQueue((env) => {
+    if (env.topic === EVENT_TOPIC.CONTINUATION && env.scope.kind === EVENT_SCOPE_KIND.SESSION) {
+      applyActionContinuation(env.scope.project_id, env.data);
+    }
+  }, { scheduler: manualScheduler });
+  queue2.enqueue(makeEnvelope("ev-2", { ...action2, state: "continued" }), false);
+  appStore.actions.installSessionBootstrap(
+    bootstrapWithContinuations("p", "s-buf-2", [action2]),
+  );
+  queue2.flush();
+
+  noteContinuationHostBoot("host-a", "boot-2");
+  expect(selectSessionNotices(store.index(), "s-buf-1")).toHaveLength(0);
+  expect(selectSessionNotices(store.index(), "s-buf-2")).toHaveLength(0);
+});
+
+it("invalidates in-flight fetches on boot/host switch and clears current and restarted on host switch", () => {
+  const store = createNoticeStore();
+  registerNoticePublisher(store);
+  const appStore = createAppStore();
+  noteContinuationHostBoot("host-a", "boot-1");
+  const action: ActionContinuation = {
+    boot_id: "boot-1", continuation_id: "c-host-a", session_id: "s-host",
+    action: "feedback", state: "pending", opened_at: "2026-01-01T00:00:00Z",
+  };
+
+  // Populate current + restarted on host-a, plus an overlapping in-flight fetch.
+  applyContinuationNotice("p", {
+    session_id: "s-cur", revision: 5, continuation_id: "c-cur", boot_id: "boot-1",
+    host_error: {
+      code: "coordinator_not_continued", title: "T", message: "M", actions: ["prompt_keep_going"],
+    },
   });
-  noteContinuationHostBoot("host-b", "boot-2");
-  expect(currentContinuationId("s-delayed")).toBe("c-old");
+  applyActionContinuation("p", action);
+  const staleInFlight = beginContinuationSnapshotFetch("s-host");
+  const canceledFetch = beginContinuationSnapshotFetch("s-host");
+  canceledFetch.finish();
+
+  // Boot change on host-a creates a restarted notice AND invalidates staleInFlight.
+  noteContinuationHostBoot("host-a", "boot-2");
+  expect(currentContinuationId("s-host")).toBe("c-host-a");
+
+  // Populate a live current notice on boot-2 so BOTH current and restarted are active on host-a.
+  applyContinuationNotice("p", {
+    session_id: "s-cur", revision: 6, continuation_id: "c-cur-2", boot_id: "boot-2",
+    host_error: {
+      code: "coordinator_not_continued", title: "T", message: "M", actions: ["prompt_keep_going"],
+    },
+  });
+  expect(currentContinuationId("s-cur")).toBe("c-cur-2");
+  expect(selectSessionNotices(store.index(), "s-cur")).toHaveLength(1);
+
+  // Even if staleInFlight later arrives with a boot-2 payload, it was invalidated on boot change.
+  appStore.actions.installSessionBootstrap(
+    bootstrapWithContinuations("p", "s-host", [{ ...action, boot_id: "boot-2", continuation_id: "c-after" }]),
+    undefined,
+    staleInFlight,
+  );
+  staleInFlight.finish();
+
+  // Switching hosts without manually calling resetContinuationNotices clears BOTH current and restarted.
+  noteContinuationHostBoot("host-b", "boot-b1");
+  expect(currentContinuationId("s-cur")).toBeUndefined();
+  expect(currentContinuationId("s-host")).toBeUndefined();
+  expect(selectSessionNotices(store.index(), "s-cur")).toHaveLength(0);
+  expect(selectSessionNotices(store.index(), "s-host")).toHaveLength(0);
 });
