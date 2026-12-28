@@ -106,13 +106,14 @@ def backstop_seconds(name):
 
 
 def valid_input_declarations(section_name, entries, allow_worktree_fields=False):
-    """Validate `{targets, packages, go_recipes, consumers}` input declarations."""
+    """Validate `{targets, packages, package_modes, go_recipes, consumers}` input declarations."""
     if not isinstance(entries, dict):
         raise ValueError(f"{section_name} must be a mapping")
-    allowed = {"targets", "packages"} | ({"go_recipes", "consumers"} if allow_worktree_fields else set())
+    allowed = {"targets", "packages", "package_modes"} | ({"go_recipes", "consumers"} if allow_worktree_fields else set())
     for name, spec in entries.items():
         targets = spec.get("targets", {})
         packages = spec.get("packages", [])
+        package_modes = spec.get("package_modes", [])
         go_recipes = spec.get("go_recipes", False)
         consumers = spec.get("consumers", {})
         if (not isinstance(spec, dict) or set(spec) - allowed
@@ -121,7 +122,10 @@ def valid_input_declarations(section_name, entries, allow_worktree_fields=False)
                 or not (targets or packages or go_recipes or consumers)
                 or not all(isinstance(legs, list) and all(isinstance(leg, str) and leg for leg in legs)
                            for legs in targets.values())
-                or not isinstance(packages, list) or not all(isinstance(p, str) and p.startswith("./") for p in packages)):
+                or not isinstance(packages, list) or not all(isinstance(p, str) and p.startswith("./") for p in packages)
+                or not isinstance(package_modes, list)
+                or ("package_modes" in spec and (not packages or not package_modes))
+                or any(mode not in {"full", "integration"} for mode in package_modes)):
             raise ValueError(f"{section_name} {name} needs declared targets, packages, consumers, or go_recipes")
         for consumer, req in consumers.items():
             if (not isinstance(req, dict) or set(req) - {"bins", "packages", "legs"}
@@ -695,6 +699,47 @@ def selects_package(pattern, package):
     return pattern == package
 
 
+def normalize_package_pattern(pattern):
+    """Normalize a Go import path, ./relative package pattern, or .go file path to ./relative form."""
+    if not pattern.startswith("./") and pattern != ".":
+        module = module_path()
+        if pattern == module:
+            return "./"
+        if pattern.startswith(module + "/"):
+            pattern = "./" + pattern[len(module) + 1:]
+    if pattern.endswith(".go"):
+        parent = Path(pattern).parent.as_posix().lstrip("./")
+        return "./" + parent if parent and parent != "." else "./"
+    stripped = pattern.rstrip("/")
+    if not stripped or stripped == ".":
+        return "./"
+    return stripped
+
+
+def go_stage_modes(stage):
+    """Execution modes (`full`, `integration`) active for a Go stage."""
+    modes = set()
+    options = stage.get("options", ())
+    flags = stage.get("flags", ())
+    short = "--full" not in options
+    for flag in flags:
+        name, sep, value = flag.partition("=")
+        if name == "-short":
+            if not sep:
+                short = True
+            else:
+                low = value.lower()
+                if low in {"false", "0", "f"}:
+                    short = False
+                elif low in {"true", "1", "t"}:
+                    short = True
+    if not short:
+        modes.add("full")
+    if "integration" in flag_tags(options, flags):
+        modes.add("integration")
+    return modes
+
+
 def resolve_target_scope(invocations, data=None):
     """Expand `(target, arguments)` invocations into stage names, Go targets, per-target arguments, and Go packages."""
     data = data if data is not None else catalog()
@@ -703,6 +748,7 @@ def resolve_target_scope(invocations, data=None):
     go_targets = set()
     target_arguments = {}
     packages = []
+    go_stages = []
     for target, raw_args in invocations:
         args = list(raw_args)
         names.add(target)
@@ -721,11 +767,13 @@ def resolve_target_scope(invocations, data=None):
             if stage["kind"] == "go":
                 go_targets.add(stage_name)
                 packages.extend(stage["packages"])
+                go_stages.append(stage)
             elif stage_name == target:
                 target_arguments.setdefault(stage_name, []).extend(args)
         if target not in data["go"]:
             target_arguments.setdefault(target, []).extend(args)
-    return {"names": names, "go_targets": go_targets, "target_arguments": target_arguments, "packages": packages}
+    return {"names": names, "go_targets": go_targets, "target_arguments": target_arguments,
+            "packages": packages, "go_stages": go_stages}
 
 
 def matching_consumers(spec, scope):
@@ -742,7 +790,7 @@ def matching_consumers(spec, scope):
 
 
 def needs_declared_input(spec, scope, data=None):
-    """Whether a declared input `{targets, packages, go_recipes, consumers}` is needed by a resolved scope."""
+    """Whether a declared input `{targets, packages, package_modes, go_recipes, consumers}` is needed by a resolved scope."""
     if spec.get("go_recipes"):
         free = (data or {}).get("provisions", {}).get("engine_free", {}).get("targets", {})
         for go_target in scope.get("go_targets", ()):
@@ -760,20 +808,46 @@ def needs_declared_input(spec, scope, data=None):
             return True
     if matching_consumers(spec, scope):
         return True
-    for pattern in scope["packages"]:
-        normalized = pattern
-        if pattern.endswith(".go"):
-            parent = Path(pattern).parent.as_posix().lstrip("./")
-            normalized = "./" + parent if parent and parent != "." else "./"
+    package_modes = set(spec.get("package_modes", ()))
+    if package_modes:
+        candidates = [
+            pattern
+            for stage in scope.get("go_stages", ())
+            if go_stage_modes(stage) & package_modes
+            for pattern in stage.get("packages", ())
+        ]
+    else:
+        candidates = scope["packages"]
+    for pattern in candidates:
+        normalized = normalize_package_pattern(pattern)
         for needed in spec.get("packages", []):
             if selects_package(normalized, needed) or selects_package(needed, normalized):
                 return True
     return False
 
 
+def stage_needs_portable_python(stage, packages, data=None):
+    """Whether a Go stage with `packages` needs the pinned Portable Python runtime."""
+    data = data if data is not None else catalog()
+    spec = data.get("provisions", {}).get("portable_python")
+    if not spec or stage.get("kind") != "go":
+        return False
+    scoped = {**stage, "packages": list(packages)}
+    scope = {
+        "names": {stage["name"]},
+        "go_targets": {stage["name"]},
+        "target_arguments": {},
+        "packages": list(packages),
+        "go_stages": [scoped],
+    }
+    return needs_declared_input(spec, scope, data=data)
+
+
 def digest_command(stage, packages):
     command = ["bash", "scripts/go-test-digest.sh", *stage["options"], "--name", stage["name"],
                "--", *packages, *stage["flags"]]
+    if stage_needs_portable_python(stage, packages):
+        command = ["bash", "scripts/portable-python/with-portable-python.sh", "--", *command]
     if stage["bundled"]:
         command = ["bash", "scripts/with-bundled-scanners.sh", "--", *command]
     return command
