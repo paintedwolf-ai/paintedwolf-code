@@ -26,7 +26,8 @@ export type GitDiscardGuard = {
 };
 
 export type GitDiscardTarget = {
-  worktreeId?: string;
+  /** Confirmed worktree id, or null for the default checkout. */
+  worktreeId: string | null;
   guard?: GitDiscardGuard;
 };
 

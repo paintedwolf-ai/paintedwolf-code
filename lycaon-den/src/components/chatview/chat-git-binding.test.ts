@@ -194,6 +194,46 @@ describe("chat Git binding", () => {
     );
   });
 
+  it("keeps an explicit default-checkout discard target without falling back to a live worktree pick", async () => {
+    const discardGit = vi.fn(async (_p: string, _r: string, _s?: string, wt?: string) => ({
+      repo_id: REPO_ID,
+      worktree_id: wt,
+      revision: 6,
+      refreshing: false,
+    }));
+    const client = stubClient({
+      discardGit,
+      getGitStatus: vi.fn(async (_p, _r, _s, wt) => summaryOf({ worktree_id: wt, revision: 6 })),
+      listGitChanges: vi.fn(async (_p, _r, q) => ({
+        repo_id: REPO_ID,
+        worktree_id: q?.worktree_id,
+        revision: q?.revision ?? 6,
+        refreshing: false,
+        files: [],
+      })),
+      listGitRepos: vi.fn(async () => repoSet({})),
+    });
+    setLycaonClientForTest(client);
+    const appStore = createAppStore();
+    appStore.actions.setGitRepos([repo], REPO_ID);
+    appStore.actions.setGitWorktreeTarget(project.id, "", REPO_ID, "wt-b");
+    const binding = bindingFor(client, appStore, vi.fn());
+
+    binding.onDiscard({
+      worktreeId: null,
+      guard: { expectedHead: "sha-main" },
+    });
+
+    await vi.waitFor(() => expect(discardGit).toHaveBeenCalledTimes(1));
+    expect(discardGit).toHaveBeenCalledWith(
+      project.id,
+      REPO_ID,
+      "session-1",
+      undefined,
+      { expectedHead: "sha-main" },
+    );
+  });
+
   it("pulls the repository whose status is shown before the repository set loads", async () => {
     const client = stubClient({
       pullGit: vi.fn(async () => {

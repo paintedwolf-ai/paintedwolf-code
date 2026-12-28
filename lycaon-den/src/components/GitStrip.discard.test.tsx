@@ -262,4 +262,74 @@ describe("GitStrip discard target guard", () => {
       { expectedHead: "sha-main" },
     );
   });
+
+  it("disables discard on reverse transition from picked B back to default while status still shows B", () => {
+    const { store, discardGit, view } = makeHarness();
+    const statusB = dirtyStatus({ worktree_id: "wt-b", head_sha: "sha-b-222", file: "b.txt" });
+    const defaultStatus = dirtyStatus({ worktree_id: undefined, head_sha: "sha-main", file: "main.txt" });
+
+    store.actions.setGitWorktreeTarget(PROJECT_ID, "", REPO_ID, "wt-b");
+    store.actions.setGitStatus(statusB);
+    flush();
+    expect(asButton(view.getByTestId("git-discard")).disabled).toBe(false);
+
+    // Clear pick back to default checkout before status refreshes away from wt-b.
+    store.actions.setGitWorktreeTarget(PROJECT_ID, "", REPO_ID, null);
+    flush();
+
+    const discardBtn = asButton(view.getByTestId("git-discard"));
+    expect(discardBtn.disabled).toBe(true);
+    fireEvent.click(discardBtn);
+    flush();
+    expect(screen.queryByTestId("git-discard-modal")).toBeNull();
+    expect(discardGit).not.toHaveBeenCalled();
+
+    // Once default checkout status settles, discard is enabled again and targets default checkout.
+    store.actions.setGitStatus(defaultStatus);
+    flush();
+    expect(asButton(view.getByTestId("git-discard")).disabled).toBe(false);
+    fireEvent.click(asButton(view.getByTestId("git-discard")));
+    flush();
+    fireEvent.click(asButton(screen.getByTestId("git-discard-confirm")));
+    flush();
+
+    expect(discardGit).toHaveBeenCalledTimes(1);
+    expect(discardGit).toHaveBeenCalledWith(
+      PROJECT_ID,
+      REPO_ID,
+      SESSION_ID,
+      undefined,
+      { expectedHead: "sha-main" },
+    );
+  });
+
+  it("reads the active session chat pick matching the git binding", () => {
+    const { store, discardGit, view } = makeHarness();
+    const statusA = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", file: "a.txt" });
+
+    store.actions.setCurrentSession({
+      id: SESSION_ID,
+      root_session_id: SESSION_ID,
+      project_id: PROJECT_ID,
+      owner_person_id: "00000000-0000-4000-8000-000000000002",
+      workspace_path: "/tmp/proj",
+      mode: "agent",
+      started: true,
+      posture: "build",
+      status: "idle",
+      created_at: "t",
+      activity_at: "t",
+      updated_at: "t",
+    });
+    store.actions.setGitWorktreeTarget(PROJECT_ID, SESSION_ID, REPO_ID, "wt-b");
+    store.actions.setGitStatus(statusA);
+    flush();
+
+    const discardBtn = asButton(view.getByTestId("git-discard"));
+    expect(discardBtn.disabled).toBe(true);
+    fireEvent.click(discardBtn);
+    flush();
+    expect(screen.queryByTestId("git-discard-modal")).toBeNull();
+    expect(discardGit).not.toHaveBeenCalled();
+  });
 });

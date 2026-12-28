@@ -26,7 +26,7 @@ import type { GitDiscardGuard, GitDiscardTarget } from "../api/http-capabilities
 import { GitStatusLoadingError, type GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
 import type { ResolveProjectRoot } from "../api/project-path.ts";
 import type { AppStore } from "../store/app-state-model.ts";
-import { resolveGitWorktreeTarget } from "../store/git-cache-actions.ts";
+import { repoWorktreeChoice } from "./git/git-worktree-inspection.ts";
 import { GitCheckout, type GitCheckoutActions } from "./GitCheckout.tsx";
 import { GitStripChangedFiles } from "./GitStripChangedFiles.tsx";
 import {
@@ -308,30 +308,37 @@ export function GitStrip(props: Props) {
     return fromStatus || undefined;
   };
 
-  const pickedWorktreeId = (): string | undefined => {
+  const worktreeChoice = () => {
     const store = props.appStore;
     const pid = (props.projectId ?? "").trim();
     const rid = worktreeRepoId();
     if (!store || !pid || !rid) return undefined;
-    return resolveGitWorktreeTarget(store.state, pid, rid);
+    return repoWorktreeChoice(store, pid, rid);
   };
   const worktreeEpoch = (): number => props.appStore?.state.gitWorktreeEpoch ?? 0;
   const canDiscard = (): boolean => {
     if (!canMutateCheckout() || !isLoaded(props.status)) return false;
     const current = status();
     if (!current || current.refreshing === true) return false;
-    const picked = pickedWorktreeId();
     const shown = (current.worktree_id ?? "").trim() || undefined;
-    if (picked !== undefined && picked !== shown) return false;
+    const choice = worktreeChoice();
+    if (choice) {
+      const expected = choice.shownWorktreeId;
+      if (expected !== undefined) {
+        if (shown !== expected && !(shown === undefined && !choice.picked)) return false;
+      } else if (shown !== undefined) {
+        return false;
+      }
+    }
     return true;
   };
   const buildDiscardTarget = (current: GitWorkspaceStatus | undefined): GitDiscardTarget => {
-    const worktreeId = (current?.worktree_id ?? "").trim() || undefined;
+    const worktreeId = (current?.worktree_id ?? "").trim() || null;
     const expectedHead = (current?.head_sha ?? "").trim() || undefined;
     const guard: GitDiscardGuard | undefined =
       expectedHead !== undefined ? { expectedHead } : undefined;
     return {
-      ...(worktreeId !== undefined ? { worktreeId } : {}),
+      worktreeId,
       ...(guard !== undefined ? { guard } : {}),
     };
   };
@@ -343,7 +350,7 @@ export function GitStrip(props: Props) {
       props.projectId ?? "",
       props.sessionId ?? "",
       worktreeRepoId() ?? "",
-      pickedWorktreeId() ?? "",
+      worktreeChoice()?.shownWorktreeId ?? "",
       String(worktreeEpoch()),
       status()?.worktree_id ?? "",
       status()?.head_sha ?? "",
