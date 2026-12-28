@@ -57,6 +57,7 @@ export function ProjectTrustPanel(props: Props) {
   let epoch = 0;
   let openingEpoch: number | null = null;
   let deferredLoad: boolean | null = null;
+  let activeClient = untrack(() => props.client);
 
   const load = async (captureReview = false, preserveError = false) => {
     if (openingEpoch !== null) {
@@ -72,8 +73,8 @@ export function ProjectTrustPanel(props: Props) {
     setResolved(false);
     if (!preserveError) setError(null);
     try {
-      if (captureReview) await openProjectTrust(props.client, props.projectId);
-      else await loadProjectTrust(props.client, props.projectId);
+      if (captureReview) await openProjectTrust(activeClient, props.projectId);
+      else await loadProjectTrust(activeClient, props.projectId);
       if (mine !== epoch) return;
       setResolved(true);
     } catch (err) {
@@ -90,7 +91,8 @@ export function ProjectTrustPanel(props: Props) {
     }
   };
 
-  createEffect(() => [props.projectId, props.client] as const, () => {
+  createEffect(() => [props.projectId, props.client] as const, ([, client]) => {
+    activeClient = client;
     epoch++;
     openingEpoch = null;
     deferredLoad = null;
@@ -149,7 +151,7 @@ export function ProjectTrustPanel(props: Props) {
     setError(null);
     let saveFailed = false;
     try {
-      await saveProjectTrust(props.client, props.projectId, {
+      await saveProjectTrust(activeClient, props.projectId, {
         enabled: { [id]: enabled },
       });
       if (mine !== epoch) return;

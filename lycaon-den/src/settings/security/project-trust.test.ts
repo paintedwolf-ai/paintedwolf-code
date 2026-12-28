@@ -33,8 +33,10 @@ describe("project trust publication", () => {
       .mockResolvedValueOnce(latest);
     const client = stubClient({ openProjectTrustReview: open });
     const pending = openProjectTrust(client, "project");
-    await openProjectTrust(client, "project");
-    finish(trust); await pending;
+    const newer = openProjectTrust(client, "project");
+    finish(trust);
+    await pending;
+    await newer;
     expect(projectTrustView("project").value).toBe(latest);
   });
 

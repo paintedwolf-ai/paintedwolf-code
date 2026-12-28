@@ -418,22 +418,22 @@ describe("ProjectTrustPanel", () => {
     fireEvent.click(screen.getByTestId("project-trust-suggestions-toggle-extension_suggestions"));
     await waitFor(() => expect(updateProjectTrust).toHaveBeenCalledTimes(2));
     expect(updateProjectTrust).toHaveBeenNthCalledWith(2, "project-1", {
-      enabled: { extension_suggestions: true },
+      enabled: { extension_suggestions: false },
     });
     await waitFor(() => expect(screen.queryByTestId("project-trust-error")).toBeNull());
   });
 
   it("preserves save failure across deferred source refresh (both refresh success and secondary read failure) and clears on retry or scope change", async () => {
     vi.useFakeTimers();
-    const initial = instructionsTrust(true);
-    const authoritativeAfterRefresh = instructionsTrust(false);
+    const initial = suggestionTrust(true);
+    const authoritativeAfterRefresh = suggestionTrust(false);
     let rejectSave!: (error: Error) => void;
     let resolveDeferredGet!: (value: ProjectTrust) => void;
     let rejectSecondaryGet!: (error: Error) => void;
     const updateProjectTrust = vi.fn()
       .mockImplementationOnce(() => new Promise<ProjectTrust>((_resolve, reject) => { rejectSave = reject; }))
       .mockImplementationOnce(() => new Promise<ProjectTrust>((_resolve, reject) => { rejectSave = reject; }))
-      .mockResolvedValueOnce(instructionsTrust(true));
+      .mockResolvedValueOnce(suggestionTrust(true));
     const getProjectTrust = vi.fn<() => Promise<ProjectTrust>>()
       .mockImplementationOnce(() => new Promise<ProjectTrust>(resolve => { resolveDeferredGet = resolve; }))
       .mockImplementationOnce(() => new Promise<ProjectTrust>((_resolve, reject) => { rejectSecondaryGet = reject; }));
@@ -446,7 +446,7 @@ describe("ProjectTrustPanel", () => {
     const [pid, setPid] = createSignal("project-1");
     render(() => <ProjectTrustPanel client={client} projectId={pid()} projectRoots={[]} />);
     await vi.advanceTimersByTimeAsync(0);
-    const toggle = screen.getByTestId("project-trust-steering-toggle-agents_md") as HTMLInputElement;
+    const toggle = screen.getByTestId("project-trust-suggestions-toggle-extension_suggestions") as HTMLInputElement;
     expect(toggle.checked).toBe(true);
 
     // 1) Start save, fire source invalidation while save is pending, then reject save.
@@ -465,10 +465,10 @@ describe("ProjectTrustPanel", () => {
     resolveDeferredGet(authoritativeAfterRefresh);
     await vi.advanceTimersByTimeAsync(0);
     expect(screen.getByTestId("project-trust-error").textContent).toBe("primary save failed");
-    expect((screen.getByTestId("project-trust-steering-toggle-agents_md") as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByTestId("project-trust-suggestions-toggle-extension_suggestions") as HTMLInputElement).checked).toBe(false);
 
     // 2) Secondary read failure during deferred refresh MUST NOT mask the original save failure.
-    fireEvent.click(screen.getByTestId("project-trust-steering-toggle-agents_md"));
+    fireEvent.click(screen.getByTestId("project-trust-suggestions-toggle-extension_suggestions"));
     flush();
     invalidateSourceQueries({ projectId: "project-1" });
     await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
@@ -480,7 +480,7 @@ describe("ProjectTrustPanel", () => {
     expect(screen.getByTestId("project-trust-error").textContent).toBe("second save failed");
 
     // 3) Valid retry clears the error.
-    fireEvent.click(screen.getByTestId("project-trust-steering-toggle-agents_md"));
+    fireEvent.click(screen.getByTestId("project-trust-suggestions-toggle-extension_suggestions"));
     await vi.advanceTimersByTimeAsync(0);
     expect(screen.queryByTestId("project-trust-error")).toBeNull();
 
