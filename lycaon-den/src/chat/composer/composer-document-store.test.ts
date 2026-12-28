@@ -272,6 +272,8 @@ describe("shared composer mutation boundary", () => {
 
   it("reverts only failed mutation additions and preserves newer edits including same-value edits", async () => {
     const destination = { projectId: "project-1", sessionId: "session-rollback" };
+    await ensureComposerDocument(destination);
+    await acquireComposerDocumentLease(destination);
     const existing = {
       id: "att-existing",
       kind: "path-file" as const,
