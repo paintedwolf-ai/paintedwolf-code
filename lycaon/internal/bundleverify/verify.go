@@ -189,7 +189,7 @@ func checkLayout(appPath string) []Finding {
 	return findings
 }
 
-var gitengineWalkDir = filepath.WalkDir
+var gitengineWalkDir func(string, fs.WalkDirFunc) error
 
 func checkGitengineWeight(appPath string) ([]Finding, error) {
 	root := filepath.Join(appPath, engineGitRelPath)
@@ -228,7 +228,11 @@ func checkGitengineWeight(appPath string) ([]Finding, error) {
 	}
 
 	var total int64
-	if err := gitengineWalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+	walkDir := gitengineWalkDir
+	if walkDir == nil {
+		walkDir = filepath.WalkDir
+	}
+	if err := walkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
 			return walkErr
 		}
