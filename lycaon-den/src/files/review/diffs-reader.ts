@@ -64,7 +64,7 @@ export type DiffsReaderArgs = {
   onLoaded?: (key: string) => void;
   pageHeading: () => JSX.Element;
   sectionHeading: (key: string) => JSX.Element;
-  onError: (cause: unknown) => void;
+  onError: (cause: unknown, key?: string) => void;
 };
 
 type SectionRuntime = {
@@ -72,9 +72,8 @@ type SectionRuntime = {
   digest?: SourceComparisonDigest;
   revision?: number | null;
   access?: SourceReaderAccess;
-  /** Access and generation bound to the currently painted window. */
-  paintedAccess?: SourceReaderAccess;
-  paintedGeneration?: number;
+  /** Access loaded for `window`, promoted to `publishedAccess` when `publishNow` paints those rows. */
+  loadedAccess?: SourceReaderAccess;
   session?: SourceComparisonSession;
   detach?: () => void;
   frames: readonly SourceComparisonFrame[];
@@ -96,6 +95,8 @@ type SectionRuntime = {
 /** Single virtualized reader editor rendering all file diff sections. */
 export function createDiffsReader(args: DiffsReaderArgs) {
   const runtimes = new Map<string, SectionRuntime>();
+  /** Access snapshotted per section at actual `publishNow` row publication. */
+  let publishedAccess = new Map<string, SourceReaderAccess>();
   /** Keys of sections with loaded rows. */
   const loaded = new Set<string>();
   const headings = new SolidBlockViews(RETAINED_HEADINGS);
@@ -165,8 +166,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
     held.generation += 1;
     held.frames = [];
     held.window = [];
-    held.paintedAccess = undefined;
-    held.paintedGeneration = undefined;
+    held.loadedAccess = undefined;
     endReload(key, held);
     loaded.delete(key);
     await closeSession(held);
@@ -246,6 +246,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
         runtimes.delete(key);
       }
     }
+    const nextPublished = new Map<string, SourceReaderAccess>();
     const slots = diffsDocumentSlots(currentSections.map((input) => {
       const rev = args.revision(input.key);
       const held = runtimes.get(input.key);
@@ -278,12 +279,16 @@ export function createDiffsReader(args: DiffsReaderArgs) {
         reloading: held?.reloading ?? false,
         revision: rev,
       };
+      if (state.open && state.window.length && !sectionIsTitleOnly(state) && held?.loadedAccess) {
+        nextPublished.set(input.key, held.loadedAccess);
+      }
       if (!state.open || state.window.length || sectionIsTitleOnly(state)) return state;
       const placeholder = sectionPlaceholder(input.key, input.digest, held?.placeholder);
       if (held) held.placeholder = placeholder;
       return { ...state, placeholder };
     }));
     editor.setRows(slots, reset);
+    publishedAccess = nextPublished;
   }
 
   /** Reads comparison frames around an offset, unfolding folded runs when requested. */
@@ -342,8 +347,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
       held.touched = ++clock;
       endReload(key, held);
       held.window = sectionWindow(key, frames, session);
-      held.paintedAccess = access;
-      held.paintedGeneration = token;
+      held.loadedAccess = access;
       loaded.add(key);
       args.onLoaded?.(key);
       trim();
@@ -355,7 +359,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
       failed = outcome === "failed";
       if (failed) held.failed = true;
       void clearRows(key, held).then(() => publish());
-      if (failed) args.onError(cause);
+      if (failed) args.onError(cause, key);
     } finally {
       held.loading = false;
       const queued = held.queued;
@@ -396,11 +400,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
         scrollPastEnd: false,
         changes: () => true,
         fullSide: () => "after",
-        access: (section) => {
-          const held = runtimes.get(section);
-          if (!held || !held.window.length || held.paintedGeneration === undefined) return undefined;
-          return held.paintedAccess;
-        },
+        access: (section) => publishedAccess.get(section),
         marks,
         extensions: frameBlockViews(headings),
         load: (slot, offset) => {
@@ -435,6 +435,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
       heldSince = undefined;
       for (const [key, held] of runtimes.entries()) void clearRows(key, held);
       runtimes.clear();
+      publishedAccess.clear();
       loaded.clear();
       factsSection = MAIN_SECTION;
       if (editor) {
@@ -479,6 +480,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
       if (holdTimer !== undefined) { clearTimeout(holdTimer); holdTimer = undefined; }
       for (const key of [...runtimes.keys()]) void release(key);
       runtimes.clear();
+      publishedAccess.clear();
       editor?.destroy();
       editor = undefined;
       headings.destroy();

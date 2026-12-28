@@ -11,6 +11,7 @@ import type { SourceComparisonSession } from "../../api/source-comparison-sessio
 import { clearEditorViewportPool } from "../../components/source/editor/editor-viewport-pool.ts";
 import { mockReaderViewport } from "../../test/reader-viewport-mock.ts";
 import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { resetScrollActivityForTests, setupScrollActivity } from "../../platform/scrolling/scroll-activity.ts";
 
 vi.mock("../../utils/clipboard.ts", () => ({ copyTextToClipboard: vi.fn(async () => {}) }));
 
@@ -692,6 +693,38 @@ it("binds copy access to the painted revision across pending, rejected, stale, a
   bPromise = Promise.resolve([frameB]);
   currentRev = 0;
   reader.reload("file-1");
+  await waitFor(() => expect(parent.querySelector(".cm-content")?.textContent).toContain("beta line"));
+
+  copied.mockClear();
+  triggerRangeCopy();
+  await waitFor(() => expect(copied).toHaveBeenLastCalledWith("selected:revB"));
+
+  // 5. Held publication during an active scroll gesture keeps copy bound to the
+  //    still-painted revision until flush publishes the newly loaded rows.
+  const stopScroll = setupScrollActivity();
+  cleanup.push(() => {
+    stopScroll();
+    resetScrollActivityForTests();
+  });
+  currentRev = null;
+  reader.reload("file-1");
+  await waitFor(() => expect(parent.querySelector(".cm-content")?.textContent).toContain("alpha line"));
+
+  let resolveDeferredB!: (frames: SourceComparisonFrame[]) => void;
+  bPromise = new Promise<SourceComparisonFrame[]>((resolve) => { resolveDeferredB = resolve; });
+  editor.view.scrollDOM.dispatchEvent(new Event("scroll", { bubbles: true }));
+  currentRev = 0;
+  reader.reload("file-1");
+  resolveDeferredB([frameB]);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(parent.querySelector(".cm-content")?.textContent).toContain("alpha line");
+
+  copied.mockClear();
+  triggerRangeCopy();
+  await waitFor(() => expect(copied).toHaveBeenLastCalledWith("selected:revA"));
+
+  editor.view.scrollDOM.dispatchEvent(new Event("scrollend", { bubbles: true }));
   await waitFor(() => expect(parent.querySelector(".cm-content")?.textContent).toContain("beta line"));
 
   copied.mockClear();

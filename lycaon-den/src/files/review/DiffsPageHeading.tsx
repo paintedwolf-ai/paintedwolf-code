@@ -29,7 +29,11 @@ export function DiffsPageHeading(props: Props) {
     <article class="den-diffs-page__article">
       <header class="den-diffs-page__head">
         <p class="den-diffs-page__eyebrow" data-testid="diffs-page-comparison">{props.title}</p>
-        <h1 class="den-diffs-page__title" data-testid="diffs-page-title">
+        <h1
+          class="den-diffs-page__title"
+          data-testid="diffs-page-title"
+          data-unavailable={props.unavailable && props.fileCount === 0 ? "true" : undefined}
+        >
           <Show
             when={props.reading && props.fileCount === 0}
             fallback={props.unavailable && props.fileCount === 0 ? "Comparison unavailable" : fileCount(props.fileCount)}

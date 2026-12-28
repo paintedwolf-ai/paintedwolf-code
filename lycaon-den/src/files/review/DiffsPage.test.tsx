@@ -601,18 +601,22 @@ describe("the diffs page", () => {
     await waitFor(() => expect(wraps()).toBe(false));
   });
 
-  it("shows unavailable heading on failed or disconnected reads instead of 0 files changed", async () => {
+  it("marks failed or disconnected reads unavailable rather than claiming an empty comparison", async () => {
     const failing = stubFilesClient({
       listProjectSourceWalk: async () => { throw new Error("backend down"); },
     });
     render(() => <DiffsPage projectId="p1" client={failing} address={TURN} onWalkTurn={() => {}} />);
 
-    await waitFor(() => expect(screen.getByTestId("diffs-page-title").textContent).toBe("Comparison unavailable"));
+    await waitFor(() => expect(screen.getByTestId("diffs-page-title").getAttribute("data-unavailable")).toBe("true"));
+    expect(screen.getByTestId("diffs-page-title").textContent?.trim()).not.toBe("");
+    expect(screen.getByTestId("diffs-page-title").textContent).not.toMatch(/\b0 files\b/);
     expect(screen.queryByTestId("diffs-page-empty")).toBeNull();
 
     cleanup();
     render(() => <DiffsPage projectId="p1" client={null} address={TURN} onWalkTurn={() => {}} />);
-    await waitFor(() => expect(screen.getByTestId("diffs-page-title").textContent).toBe("Comparison unavailable"));
+    await waitFor(() => expect(screen.getByTestId("diffs-page-title").getAttribute("data-unavailable")).toBe("true"));
+    expect(screen.getByTestId("diffs-page-title").textContent).not.toMatch(/\b0 files\b/);
+    expect(screen.queryByTestId("diffs-page-empty")).toBeNull();
   });
 
   it("clears a latched reader error after switching comparisons so a later identical failure is reported", async () => {
@@ -681,6 +685,91 @@ describe("the diffs page", () => {
     setAddress(gitC);
     await waitFor(() =>
       expect(notices()).toMatchObject([{ code: "files_diffs_unavailable", message: "transient section failure" }]),
+    );
+  });
+
+  it("isolates per-section errors and lets a failed section recover at the same revision via user toggle without background spin", async () => {
+    onTestFinished(mockReaderViewport());
+    const store = createNoticeStore();
+    registerNoticePublisher(store);
+
+    let failA = true;
+    let aReadAttempts = 0;
+    const reader = sourceReaderFixture(async (_project, source) => {
+      const path = source.kind === "git_range" ? source.path : "a.go";
+      return {
+        in_range: true, location_changed: false,
+        before: { state: "content", size_bytes: 8, availability: "available", content: `${path} old\n` },
+        after: { state: "content", size_bytes: 8, availability: "available", content: `${path} new\n` },
+      };
+    });
+    const viewPath = new Map<string, string>();
+    const createSourceView: LycaonClient["createSourceView"] = async (project, request, signal) => {
+      const view = await reader.methods.createSourceView(project, request, signal);
+      if (request.kind === "comparison" && request.source.kind === "git_range") {
+        viewPath.set(view.id, request.source.path);
+      }
+      return view;
+    };
+    const getSourceViewRows: LycaonClient["getSourceViewRows"] = async (project, id, query, signal) => {
+      if (viewPath.get(id) === "a.go") {
+        aReadAttempts += 1;
+        if (failA) throw new Error("section A failure");
+      }
+      return reader.methods.getSourceViewRows(project, id, query, signal);
+    };
+    const file = (path: string) => ({
+      path, before_path: path, op: "write" as const, before_mode: "100644", after_mode: "100644",
+      before_oid: "1".repeat(40), after_oid: "2".repeat(40), insertions: 1, deletions: 1, binary: false,
+    });
+    const getProjectSourceRevisionReview = vi.fn(async () => ({
+      root_id: "r1", before_commit: GIT.beforeCommit, after_commit: GIT.afterCommit,
+      files: [file("a.go"), file("b.go")], files_total: 2, insertions: 2, deletions: 2,
+    }));
+    const client = stubClient({ ...reader.methods, createSourceView, getSourceViewRows, getProjectSourceRevisionReview });
+
+    render(() => <DiffsPage projectId="p1" client={client} address={GIT} />);
+
+    const notices = () =>
+      selectProjectNoticeGroups(store.index()).find((group) => group.projectId === "p1")?.notices ?? [];
+
+    // Section A fails while unrelated section B loads cleanly.
+    await waitFor(() =>
+      expect(notices()).toMatchObject([{ code: "files_diffs_unavailable", message: "section A failure" }]),
+    );
+    const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+    await waitFor(() => expect(view.state.doc.toString()).toContain("b.go new"));
+
+    // No background retry spin on failed section A.
+    const attemptsAfterFailure = aReadAttempts;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(aReadAttempts).toBe(attemptsAfterFailure);
+
+    // Unrelated section B loading did NOT clear section A's unresolved error:
+    // dismissing the notice and collapsing/re-expanding B must not re-enable A's latch.
+    store.dismiss(notices()[0]!.id);
+    await waitFor(() => expect(notices()).toHaveLength(0));
+    const headers = screen.getAllByTestId("diffs-section-header");
+    const toggleB = headers[1]!.querySelector<HTMLButtonElement>(".den-file-edit-diff-disclosure")!;
+    fireEvent.click(toggleB);
+    fireEvent.click(toggleB);
+    await waitFor(() => expect(view.state.doc.toString()).toContain("b.go new"));
+    expect(aReadAttempts).toBe(attemptsAfterFailure);
+
+    // User collapses and re-expands section A at the same revision -> retries and recovers.
+    failA = false;
+    const toggleA = headers[0]!.querySelector<HTMLButtonElement>(".den-file-edit-diff-disclosure")!;
+    fireEvent.click(toggleA);
+    fireEvent.click(toggleA);
+    await waitFor(() => expect(view.state.doc.toString()).toContain("a.go new"));
+    expect(aReadAttempts).toBeGreaterThan(attemptsAfterFailure);
+
+    // After section A recovers, its error is cleared so a subsequent identical failure fires again.
+    failA = true;
+    fireEvent.click(toggleA);
+    fireEvent.click(toggleA);
+    await waitFor(() =>
+      expect(notices()).toMatchObject([{ code: "files_diffs_unavailable", message: "section A failure" }]),
     );
   });
 });
