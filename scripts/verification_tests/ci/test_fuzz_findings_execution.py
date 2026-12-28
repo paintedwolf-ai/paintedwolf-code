@@ -406,16 +406,63 @@ class ExplorationCaptureTests(unittest.TestCase):
 
         rel2 = findings.finding_rel_path("./tagged", "FuzzTagged", "snap2")
         entry2 = _make_entry(package="./tagged", target="FuzzTagged", finding_id="snap2")
-        publisher.add_and_publish(rel2, b"second-snapshot", entry2)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            publisher.add_and_publish(rel2, b"second-snapshot", entry2)
 
         # New target_dir is a clean coherent snapshot of snap1 + snap2.
         loaded = findings.load_artifact(self.findings_dir, PLAN)
         self.assertEqual([entry["id"] for _, _, entry in loaded], ["snap1", "snap2"])
 
-        # Foreign sentinel was NOT deleted during parked snapshot cleanup; it survives in the parked dir.
-        preserved = list(self.findings_dir.parent.glob(f".{self.findings_dir.name}.prev-*/snapshot/foreign-sentinel.txt"))
-        self.assertEqual(len(preserved), 1)
-        self.assertEqual(preserved[0].read_text(encoding="utf-8"), "do-not-delete")
+        # Foreign sentinel was NOT deleted; the whole parked snapshot is retained and locatable.
+        self.assertEqual(len(publisher.retained_parked_dirs), 1)
+        retained = publisher.retained_parked_dirs[0]
+        self.assertIn(str(retained), stderr.getvalue())
+        self.assertEqual((retained / "foreign-sentinel.txt").read_text(encoding="utf-8"), "do-not-delete")
+        self.assertTrue((retained / findings.MANIFEST_NAME).is_file())
+
+    def test_second_publication_preserves_equal_length_in_place_rewrite(self):
+        guard = fuzz_plan._SignalGuard()
+        publisher = fuzz_plan._SnapshotPublisher(self.findings_dir, guard)
+        publisher.validate_destination()
+
+        original_payload = b"first-snapshot"
+        rewritten_payload = b"EDITED-payload"
+        self.assertEqual(len(original_payload), len(rewritten_payload))
+
+        rel1 = findings.finding_rel_path("./plain", "FuzzPlain", "snap1")
+        entry1 = _make_entry(finding_id="snap1")
+        publisher.add_and_publish(rel1, original_payload, entry1)
+
+        published_file = self.findings_dir / rel1
+        before_stat = os.lstat(published_file)
+        with published_file.open("r+b") as handle:
+            handle.seek(0)
+            handle.write(rewritten_payload)
+        after_stat = os.lstat(published_file)
+        # Confirm device, inode, and byte length are unchanged by the in-place edit.
+        self.assertEqual(
+            (before_stat.st_dev, before_stat.st_ino, before_stat.st_size),
+            (after_stat.st_dev, after_stat.st_ino, after_stat.st_size),
+        )
+
+        rel2 = findings.finding_rel_path("./tagged", "FuzzTagged", "snap2")
+        entry2 = _make_entry(package="./tagged", target="FuzzTagged", finding_id="snap2")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            publisher.add_and_publish(rel2, b"second-snapshot", entry2)
+
+        # New target_dir is a clean coherent snapshot of snap1 + snap2.
+        loaded = findings.load_artifact(self.findings_dir, PLAN)
+        self.assertEqual([entry["id"] for _, _, entry in loaded], ["snap1", "snap2"])
+        self.assertEqual(loaded[0][1], original_payload)
+
+        # Equal-length rewrite was detected by digest; entire parked snapshot is retained and locatable.
+        self.assertEqual(len(publisher.retained_parked_dirs), 1)
+        retained = publisher.retained_parked_dirs[0]
+        self.assertIn(str(retained), stderr.getvalue())
+        self.assertEqual((retained / rel1).read_bytes(), rewritten_payload)
+        self.assertTrue((retained / findings.MANIFEST_NAME).is_file())
 
 
 class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):

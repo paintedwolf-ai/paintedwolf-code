@@ -13,12 +13,14 @@ a package the change touches directly.
 """
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -92,8 +94,9 @@ class _SnapshotPublisher:
         self.guard = guard
         self._entries = []  # [(rel_path, data_bytes, entry_dict)]
         self._published_identity = None  # (st_dev, st_ino) of snapshot published by this run
-        self._published_files = {}  # {rel_path: (st_dev, st_ino, st_size)}
+        self._published_files = {}  # {rel_path: (st_dev, st_ino, st_size, sha256_hex)}
         self._published_dirs = []  # relative subdirs created by this run, deepest-first
+        self.retained_parked_dirs = []  # parked snapshot dirs kept intact after mismatch
 
     def validate_destination(self):
         if not self.target_dir.exists():
@@ -108,33 +111,70 @@ class _SnapshotPublisher:
         self._publish()
 
     @staticmethod
-    def _cleanup_parked_snapshot(prev_dir, park_parent, expected_files, expected_dirs):
-        """Unlink only known unchanged files from this run and rmdir empty dirs only."""
-        for rel_path, expected_id in expected_files.items():
-            candidate = prev_dir / rel_path
+    def _parked_snapshot_matches(prev_dir, expected_files, expected_dirs):
+        """Return True iff prev_dir contains only the exact unmodified files/dirs from this run."""
+        expected_dir_set = set(expected_dirs)
+        observed_dirs = set()
+        observed_files = set()
+        try:
+            for root, dirs, files in os.walk(prev_dir, followlinks=False):
+                root_path = Path(root)
+                rel_root = root_path.relative_to(prev_dir)
+                if rel_root != Path("."):
+                    rel_dir = rel_root.as_posix()
+                    if rel_dir not in expected_dir_set:
+                        return False
+                    observed_dirs.add(rel_dir)
+                for dirname in dirs:
+                    if os.path.islink(root_path / dirname):
+                        return False
+                for filename in files:
+                    candidate = root_path / filename
+                    st = os.lstat(candidate)
+                    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                        return False
+                    rel_path = candidate.relative_to(prev_dir).as_posix()
+                    if rel_path not in expected_files:
+                        return False
+                    observed_files.add(rel_path)
+                    exp_dev, exp_ino, exp_size, exp_sha256 = expected_files[rel_path]
+                    if (st.st_dev, st.st_ino, st.st_size) != (exp_dev, exp_ino, exp_size):
+                        return False
+                    if hashlib.sha256(candidate.read_bytes()).hexdigest() != exp_sha256:
+                        return False
+        except OSError:
+            return False
+        return observed_files == set(expected_files) and observed_dirs == expected_dir_set
+
+    @classmethod
+    def _cleanup_parked_snapshot(cls, prev_dir, park_parent, expected_files, expected_dirs):
+        """Remove a parked snapshot only when every entry matches this run's published digests.
+
+        If any file was modified (including an equal-length in-place rewrite) or any
+        foreign entry is present, skip cleanup of the entire parked snapshot and return False.
+        """
+        if not cls._parked_snapshot_matches(prev_dir, expected_files, expected_dirs):
+            return False
+        for rel_path in expected_files:
             try:
-                st = os.lstat(candidate)
+                os.unlink(prev_dir / rel_path)
             except OSError:
-                continue
-            if not candidate.is_symlink() and (st.st_dev, st.st_ino, st.st_size) == expected_id:
-                try:
-                    os.unlink(candidate)
-                except OSError:
-                    pass
+                return False
         for rel_dir in expected_dirs:
             try:
                 os.rmdir(prev_dir / rel_dir)
             except OSError:
-                pass
+                return False
         try:
             os.rmdir(prev_dir)
         except OSError:
-            pass
+            return False
         if park_parent is not None:
             try:
                 os.rmdir(park_parent)
             except OSError:
                 pass
+        return True
 
     def _publish(self):
         parent = self.target_dir.parent
@@ -155,19 +195,21 @@ class _SnapshotPublisher:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data_bytes)
                 st = os.lstat(dest)
-                staged_files[rel_path] = (st.st_dev, st.st_ino, st.st_size)
+                staged_files[rel_path] = (
+                    st.st_dev, st.st_ino, st.st_size, hashlib.sha256(data_bytes).hexdigest(),
+                )
                 rel_parent = PurePosixPath(rel_path).parent
                 while rel_parent != PurePosixPath("."):
                     staged_dir_set.add(rel_parent.as_posix())
                     rel_parent = rel_parent.parent
             manifest_records = [entry for _, _, entry in self._entries]
+            manifest_bytes = (json.dumps(manifest_records, indent=2, sort_keys=True) + "\n").encode("utf-8")
             manifest_path = stage_dir / MANIFEST_NAME
-            manifest_path.write_text(
-                json.dumps(manifest_records, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
+            manifest_path.write_bytes(manifest_bytes)
             m_stat = os.lstat(manifest_path)
-            staged_files[MANIFEST_NAME] = (m_stat.st_dev, m_stat.st_ino, m_stat.st_size)
+            staged_files[MANIFEST_NAME] = (
+                m_stat.st_dev, m_stat.st_ino, m_stat.st_size, hashlib.sha256(manifest_bytes).hexdigest(),
+            )
             staged_dirs = sorted(staged_dir_set, key=lambda p: p.count("/"), reverse=True)
             stage_stat = os.lstat(stage_dir)
             stage_identity = (stage_stat.st_dev, stage_stat.st_ino)
@@ -215,7 +257,12 @@ class _SnapshotPublisher:
                 raise
             finally:
                 if superseded and prev_dir is not None:
-                    self._cleanup_parked_snapshot(prev_dir, park_parent, prior_files, prior_dirs)
+                    if not self._cleanup_parked_snapshot(prev_dir, park_parent, prior_files, prior_dirs):
+                        self.retained_parked_dirs.append(prev_dir)
+                        print(
+                            f"fuzz: retained parked snapshot with unexpected contents: {prev_dir}",
+                            file=sys.stderr,
+                        )
                 elif not moved_prev and park_parent is not None:
                     try:
                         os.rmdir(park_parent)
