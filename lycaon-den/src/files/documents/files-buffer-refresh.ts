@@ -1,3 +1,4 @@
+import { getOwner, onCleanup } from "solid-js";
 import { isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
 import type { ProjectSourceReadResponse } from "../../api/types.ts";
@@ -11,7 +12,7 @@ import { bufferRequestIdentity, sharedBufferReadGenerations } from "./files-buff
 import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
 import { dropFilesEditorHandlers, getFilesEditorView } from "../editor/files-editor-host.ts";
 import { readFileBufferSource } from "../source/files-source-read.ts";
-import { PLAYBACK_BURST_BUDGET_MS, PLAYBACK_EVENT_BUDGET_MS, computeLineHunks, playHunks } from "../walk/hunk-playback.ts";
+import { PLAYBACK_BURST_BUDGET_MS, PLAYBACK_EVENT_BUDGET_MS, computeLineHunks, playHunks, type PlaybackSession } from "../walk/hunk-playback.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
 import { filesBufferNeedsBody, projectFilesState, type FileBuffer } from "../documents/files-buffer-state.ts";
@@ -30,6 +31,38 @@ export function createBufferRefresh({ projectId, client, sourceSessionId, state,
   loadVersionHistory, setSaveError, versionForBuffer,
   reloadFormatSettings, flashUpdatedNote, shouldApply }: BufferRefreshDependencies) {
   const cleanRefreshRequests = sharedBufferReadGenerations;
+  type ActivePlayback = {
+    session: PlaybackSession;
+    started: number;
+    consumed: boolean;
+    projectId: string;
+    key: FileBufferKey;
+  };
+  const activePlaybacks = new Map<string, ActivePlayback>();
+  const consumePlaybackBurstOnce = (entry: ActivePlayback) => {
+    if (entry.consumed) return;
+    entry.consumed = true;
+    consumeBurstMs(
+      entry.projectId,
+      entry.key,
+      Math.max(0, Date.now() - entry.started),
+      PLAYBACK_BURST_BUDGET_MS,
+    );
+  };
+  const cancelActivePlayback = (playbackKey: string) => {
+    const existing = activePlaybacks.get(playbackKey);
+    if (!existing) return;
+    activePlaybacks.delete(playbackKey);
+    consumePlaybackBurstOnce(existing);
+    existing.session.cancel();
+  };
+  if (getOwner()) {
+    onCleanup(() => {
+      for (const playbackKey of [...activePlaybacks.keys()]) {
+        cancelActivePlayback(playbackKey);
+      }
+    });
+  }
   type CleanBufferRefresh = {
     requestKey: string;
     generation: number;
@@ -147,20 +180,17 @@ export function createBufferRefresh({ projectId, client, sourceSessionId, state,
 
       dropFilesEditorHandlers(projectId(), buf.key);
       flashUpdatedNote();
-      consumeBurstMs(
-        projectId(),
-        buf.key,
-        Date.now() - started,
-        PLAYBACK_BURST_BUDGET_MS,
-      );
     };
+    const pid = projectId();
+    const playbackKey = `${pid}\0${buf.key}`;
+    cancelActivePlayback(playbackKey);
     if (!view || !visible) {
       finishStore();
       return;
     }
-    playHunks(view, before, after, {
+    const session = playHunks(view, before, after, {
       reducedMotion: prefersReducedMotion(),
-      lastTypedAt: lastBufferTypedAt(projectId(), buf.key),
+      lastTypedAt: lastBufferTypedAt(pid, buf.key),
       visible: true,
       eventBudgetMs: PLAYBACK_EVENT_BUDGET_MS,
       burstRemainingMs: remaining,
@@ -168,6 +198,21 @@ export function createBufferRefresh({ projectId, client, sourceSessionId, state,
       onDiscarded: discardStale,
       onSettled: () => finishStore(),
     });
+    const entry: ActivePlayback = {
+      session,
+      started,
+      consumed: false,
+      projectId: pid,
+      key: buf.key,
+    };
+    activePlaybacks.set(playbackKey, entry);
+    const settlePlayback = () => {
+      if (activePlaybacks.get(playbackKey) === entry) {
+        activePlaybacks.delete(playbackKey);
+      }
+      consumePlaybackBurstOnce(entry);
+    };
+    void session.done.then(settlePlayback, settlePlayback);
   };
 
   const refreshBufferPresentation = (buf: FileBuffer) => {
