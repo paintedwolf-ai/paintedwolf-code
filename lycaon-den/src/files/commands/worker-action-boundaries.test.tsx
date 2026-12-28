@@ -71,7 +71,6 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
     const buildEditorActionContext = vi.fn(() => null);
     const appStore = createAppStore();
 
-    let dispose!: () => void;
     const [activeKey, setActiveKey] = createSignal(key);
     const scope = {
       projectId: () => "p1",
@@ -125,12 +124,11 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
       });
       return null;
     }
-    const { unmount } = render(() => (
+    const { unmount: dispose } = render(() => (
       <ResidentPresenceProvider presence="active">
         <Probe />
       </ResidentPresenceProvider>
     ));
-    dispose = unmount;
 
     flush();
 
