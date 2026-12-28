@@ -927,4 +927,87 @@ describe("ScannersSettingsPanel", () => {
     await waitFor(() => expect(client2.updateProjectScanner).toHaveBeenCalledTimes(1));
     expect(client2.createScanner).toHaveBeenCalledTimes(1);
   });
+
+  it("does not let a stale prior-project slot completion erase newer unresolved creation on the active project", async () => {
+    const overriddenA = {
+      ...catalog,
+      scanners: [
+        ...catalog.scanners.map((s) => ({ ...s, catalog_source: "project" as const })),
+        {
+          id: "semgrep_sast",
+          driver: "exec",
+          categories: ["sast"],
+          enabled: false,
+          check_ok: true,
+          check_detail: "/usr/local/bin/semgrep",
+          label: "Semgrep",
+          catalog_source: "project" as const,
+        },
+      ],
+    };
+    const overriddenB = {
+      ...catalog,
+      scanners: catalog.scanners.map((s) => ({ ...s, catalog_source: "project" as const })),
+    };
+    let resolveStaleSlotA!: () => void;
+    let projBLoads = 0;
+    let slotCalls = 0;
+    const client = mockClient({
+      listProjectScanners: vi.fn((projectId: string) => {
+        if (projectId === "proj-A") return Promise.resolve(overriddenA);
+        projBLoads += 1;
+        if (projBLoads === 1) return Promise.resolve(overriddenB);
+        return Promise.reject(new Error("proj-B refresh failed"));
+      }),
+      updateProjectScanner: vi.fn((projectId: string) => {
+        slotCalls += 1;
+        if (slotCalls === 1 && projectId === "proj-A") {
+          return new Promise<void>((res) => {
+            resolveStaleSlotA = res;
+          });
+        }
+        if (slotCalls === 2 && projectId === "proj-B") {
+          return Promise.reject(new LycaonApiError("proj-B slot failed", 500, "internal_error"));
+        }
+        return Promise.resolve();
+      }),
+    });
+
+    const [projectId, setProjectId] = createSignal("proj-A");
+    const { getByTestId } = render(() => (
+      <ScannersSettingsPanel
+        client={client as never}
+        projectId={projectId()}
+        alwaysProjectScope
+      />
+    ));
+
+    // 1. On proj-A, start a slot update for semgrep_sast and leave it pending.
+    await waitFor(() => expect(getByTestId("scanners-change-sast")).toBeTruthy());
+    fireEvent.click(getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(client.updateProjectScanner).toHaveBeenCalledTimes(1));
+
+    // 2. Switch to proj-B where semgrep_sast is catalog-only; create succeeds, slot fails, reload fails.
+    setProjectId("proj-B");
+    flush();
+    await waitFor(() => expect(screen.queryByTestId("scanners-add-dialog")).toBeNull());
+    await waitFor(() => expect(getByTestId("scanners-change-sast")).toBeTruthy());
+    fireEvent.click(getByTestId("scanners-change-sast"));
+    await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(getByTestId("scanners-save-error")).toBeTruthy());
+    expect(client.createScanner).toHaveBeenCalledTimes(1);
+
+    // 3. Stale proj-A slot update now resolves; it must NOT clear proj-B's newer unresolved creation.
+    resolveStaleSlotA();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // 4. Retrying semgrep_sast on proj-B must skip createScanner and only retry updateProjectScanner.
+    fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
+    await waitFor(() => expect(client.updateProjectScanner).toHaveBeenCalledTimes(3));
+    expect(client.createScanner).toHaveBeenCalledTimes(1);
+  });
 });
