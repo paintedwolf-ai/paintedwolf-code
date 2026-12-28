@@ -405,7 +405,8 @@ func TestCombinedPathAndHeldReleaseRequiresPathRungsWithPresence(t *testing.T) {
 		t.Fatalf("combined plan has no approving option: %+v", combined.Options)
 	}
 
-	// Missing path_rungs fails closed even with a valid presence proof.
+	// Missing path_rungs fails closed even with a valid presence proof, leaving
+	// the checkpoint pending and the chat locked before retry.
 	challenge, err := f.mgr.Presence.BeginUnlockChallenge(f.ctx, f.sessionID, resp.CheckpointID, approveOptionID, "main")
 	testutil.FailErr(t, "begin unlock challenge", err)
 	if _, err := f.mgr.Authority.ResolveApprovalOptionBy(
@@ -413,6 +414,14 @@ func TestCombinedPathAndHeldReleaseRequiresPathRungsWithPresence(t *testing.T) {
 		hitl.AttestedApproval(f.proof(t, challenge)),
 	); err == nil {
 		t.Fatal("expected resolution without path_rungs to fail closed")
+	}
+	pending, err := f.mgr.PollCheckpoint(f.ctx, resp.CheckpointID)
+	testutil.FailErr(t, "poll checkpoint after omitted path_rungs", err)
+	if pending.Status != hitl.DecisionStatusPending {
+		t.Fatalf("expected checkpoint to remain pending after omitted path_rungs, got %+v", pending)
+	}
+	if _, open := f.unlocks.Active(f.sessionID); open {
+		t.Fatal("failed omitted-rung attempt unlocked the chat")
 	}
 
 	// Supplying the chosen path rung with the same presence proof approves and unlocks the chat.
