@@ -36,7 +36,7 @@ import { windowViewId } from "../../platform/windows/window-subject.ts";
 import { composerAttachmentCapabilities, isByteAttachment } from "./composer-attachments.ts";
 import { INLINE_TEXT_TOO_LARGE_MESSAGE, inlineTextWithinLimit } from "./large-text-paste.ts";
 
-type StageResult = { ok: true } | { ok: false; reason: string };
+type StageResult = { ok: true; draftPrefillApplied?: boolean } | { ok: false; reason: string };
 
 const DRAFT_PUBLISH_DEBOUNCE_MS = 120;
 const draftPublishTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -57,6 +57,7 @@ function key(destination: ChatDestination): string {
 function mirror(
   document: SharedComposerDocument,
   preservePendingDraft = false,
+  keepPrefillOwner = false,
 ): void {
   replacePendingAttachmentsForSession(
     document.sessionId,
@@ -74,7 +75,7 @@ function mirror(
     pendingDrafts.delete(documentKey);
   }
   replaceComposerDraftFromShared(document.sessionId, document.draft);
-  invalidatePrefillOwner(document.sessionId);
+  if (!keepPrefillOwner) invalidatePrefillOwner(document.sessionId);
 }
 
 function cancelPendingDraftsForSessions(sessionIds: readonly string[]): void {
@@ -218,51 +219,76 @@ async function applyComposerMutation(
   const result = addPendingAttachments(sessionId, attachments);
   if (!result.ok) return result;
   if (result.additions.length === 0 && !draftPrefill) return { ok: true };
-  let prefillOwner: symbol | undefined;
+  const wantsPrefill = Boolean(draftPrefill && !previousDraft.trim());
   const normalizedSessionId = sessionId.trim();
-  if (!previousDraft.trim() && draftPrefill) {
-    setComposerDraft(sessionId, draftPrefill);
-    prefillOwner = Symbol("prefill");
-    pendingPrefillOwners.set(normalizedSessionId, prefillOwner);
-  }
+  const prefillOwner = wantsPrefill ? Symbol("prefill") : undefined;
+  const ownsPrefill = () =>
+    prefillOwner !== undefined && pendingPrefillOwners.get(normalizedSessionId) === prefillOwner;
+  const documentKey = key(destination);
+  const pendingClear = wantsPrefill && pendingDrafts.get(documentKey)?.trim() === "";
 
-  let document: SharedComposerDocument;
   try {
-    document = await applySharedComposerMutation(
-      {
-        ...destination,
-        draft: previousDraft,
-        attachments: previousAttachments,
-      },
-      result.additions,
-      draftPrefill,
-    );
-  } catch {
-    for (const addition of result.additions) {
-      removePendingAttachment(sessionId, addition.id);
+    if (wantsPrefill && draftPrefill && prefillOwner) {
+      pendingPrefillOwners.set(normalizedSessionId, prefillOwner);
+      if (pendingClear) {
+        const clearDraft = pendingDrafts.get(documentKey) ?? "";
+        cancelPendingDraft(destination);
+        try {
+          await publishSharedComposerDraft(destination, clearDraft);
+        } catch {
+          // Let applySharedComposerMutation observe the authoritative shared state.
+        }
+      }
+      if (ownsPrefill()) {
+        setComposerDraft(sessionId, draftPrefill);
+      }
     }
-    if (
-      prefillOwner !== undefined &&
-      pendingPrefillOwners.get(normalizedSessionId) === prefillOwner &&
-      composerDraftForSession(sessionId) === draftPrefill
-    ) {
-      pendingPrefillOwners.delete(normalizedSessionId);
-      setComposerDraft(sessionId, previousDraft);
+
+    let document: SharedComposerDocument;
+    try {
+      const prefillArg = ownsPrefill() ? draftPrefill : undefined;
+      document = await applySharedComposerMutation(
+        {
+          ...destination,
+          draft: previousDraft,
+          attachments: previousAttachments,
+        },
+        result.additions,
+        prefillArg,
+      );
+    } catch {
+      for (const addition of result.additions) {
+        removePendingAttachment(sessionId, addition.id);
+      }
+      if (ownsPrefill() && composerDraftForSession(sessionId) === draftPrefill) {
+        setComposerDraft(sessionId, previousDraft);
+      }
+      return { ok: false, reason: "Could not stage content in that chat." };
     }
-    return { ok: false, reason: "Could not stage content in that chat." };
+
+    // Preserve local text until its debounced publish; persistence failure after commit does not roll back.
+    if (prefillOwner !== undefined && !ownsPrefill()) {
+      // A newer user edit took ownership while staging was in flight; never overwrite it.
+      replacePendingAttachmentsForSession(document.sessionId, document.attachments);
+    } else {
+      mirror(document, true, ownsPrefill());
+    }
+    try {
+      await flushAppState();
+    } catch {
+      // Committed shared state stays mirrored locally for subsequent persistence.
+    }
+    if (!draftPrefill) return { ok: true };
+    const draftPrefillApplied =
+      ownsPrefill() &&
+      document.draft === draftPrefill &&
+      composerDraftForSession(sessionId) === draftPrefill;
+    return { ok: true, draftPrefillApplied };
   } finally {
-    if (prefillOwner !== undefined && pendingPrefillOwners.get(normalizedSessionId) === prefillOwner) {
+    if (ownsPrefill()) {
       pendingPrefillOwners.delete(normalizedSessionId);
     }
   }
-  // Preserve local text until its debounced publish; persistence failure after commit does not roll back.
-  mirror(document, true);
-  try {
-    await flushAppState();
-  } catch {
-    // Committed shared state stays mirrored locally for subsequent persistence.
-  }
-  return { ok: true };
 }
 
 export async function protectComposerSelection(
@@ -370,6 +396,7 @@ export async function replaceComposerDocumentDraft(
     throw new Error(INLINE_TEXT_TOO_LARGE_MESSAGE);
   }
   cancelPendingDraft(destination);
+  invalidatePrefillOwner(destination.sessionId);
   pendingDrafts.set(key(destination), draft);
   setComposerDraft(destination.sessionId, draft);
   invalidatePrefillOwner(destination.sessionId);

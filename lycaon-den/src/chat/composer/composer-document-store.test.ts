@@ -174,7 +174,7 @@ describe("shared composer mutation boundary", () => {
       "Explain this.",
     );
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, draftPrefillApplied: true });
     expect(pendingAttachmentsForSession("session-2")).toHaveLength(1);
     expect(composerDraftForSession("session-2")).toBe("Explain this.");
   });
@@ -270,6 +270,78 @@ describe("shared composer mutation boundary", () => {
     expect(composerDraftForSession("session-2")).toBe("");
   });
 
+  it("reports draftPrefillApplied false when the composer already has a draft", async () => {
+    const destination = { projectId: "project-1", sessionId: "session-occupied" };
+    await ensureComposerDocument(destination);
+    await acquireComposerDocumentLease(destination);
+    updateComposerDocumentDraft(destination, "Existing user draft");
+
+    const result = await stageComposerMutation(destination, [], "Proposed prefill");
+    expect(result).toEqual({ ok: true, draftPrefillApplied: false });
+    expect(composerDraftForSession(destination.sessionId)).toBe("Existing user draft");
+  });
+
+  it("reports draftPrefillApplied false and preserves newer input when a prefill resolves late", async () => {
+    const destination = { projectId: "project-1", sessionId: "session-late-prefill" };
+    let resolveMutation!: () => void;
+    sharedComposerBehavior.nextMutation = new Promise<void>((resolve) => { resolveMutation = resolve; });
+
+    const pending = stageComposerMutation(destination, [], "Stale prefill");
+    await Promise.resolve();
+
+    updateComposerDocumentDraft(destination, "Newer user draft");
+    resolveMutation();
+
+    const result = await pending;
+    expect(result).toEqual({ ok: true, draftPrefillApplied: false });
+    expect(composerDraftForSession(destination.sessionId)).toBe("Newer user draft");
+  });
+
+  it("flushes a pending clear before staging a prefill and keeps the prefill after timers run", async () => {
+    vi.useFakeTimers();
+    const destination = { projectId: "project-1", sessionId: "session-pending-clear" };
+    await ensureComposerDocument(destination);
+    await acquireComposerDocumentLease(destination);
+    updateComposerDocumentDraft(destination, "Previous draft");
+    await vi.runAllTimersAsync();
+    expect(sharedComposerDocument(destination)?.draft).toBe("Previous draft");
+
+    // Clear locally (debounced), then immediately stage prefill + attachment before debounce fires.
+    updateComposerDocumentDraft(destination, "");
+    const added = {
+      id: "att-clear-prefill",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "root-1",
+      path: "src/d.ts",
+      name: "d.ts",
+    };
+    const result = await stageComposerMutation(destination, [added], "Fresh prefill");
+    expect(result).toEqual({ ok: true, draftPrefillApplied: true });
+    expect(composerDraftForSession(destination.sessionId)).toBe("Fresh prefill");
+    expect(pendingAttachmentsForSession(destination.sessionId)).toEqual([added]);
+
+    await vi.runAllTimersAsync();
+    expect(composerDraftForSession(destination.sessionId)).toBe("Fresh prefill");
+    expect(sharedComposerDocument(destination)?.draft).toBe("Fresh prefill");
+  });
+
+  it("reports draftPrefillApplied false when a user makes a same-value edit while staging is in flight", async () => {
+    const destination = { projectId: "project-1", sessionId: "session-same-value-prefill" };
+    let resolveMutation!: () => void;
+    sharedComposerBehavior.nextMutation = new Promise<void>((resolve) => { resolveMutation = resolve; });
+
+    const pending = stageComposerMutation(destination, [], "Same text");
+    await Promise.resolve();
+
+    updateComposerDocumentDraft(destination, "Same text");
+    resolveMutation();
+
+    const result = await pending;
+    expect(result).toEqual({ ok: true, draftPrefillApplied: false });
+    expect(composerDraftForSession(destination.sessionId)).toBe("Same text");
+  });
+
   it("reverts only failed mutation additions and preserves newer edits including same-value edits", async () => {
     const destination = { projectId: "project-1", sessionId: "session-rollback" };
     await ensureComposerDocument(destination);
@@ -324,7 +396,7 @@ describe("shared composer mutation boundary", () => {
     });
     try {
       const result = await stageComposerMutation(destination, [added], "Keep committed");
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual({ ok: true, draftPrefillApplied: true });
       expect(pendingAttachmentsForSession(destination.sessionId)).toEqual([added]);
       expect(sharedComposerDocument(destination)?.attachments).toEqual([added]);
       expect(composerDraftForSession(destination.sessionId)).toBe("Keep committed");
