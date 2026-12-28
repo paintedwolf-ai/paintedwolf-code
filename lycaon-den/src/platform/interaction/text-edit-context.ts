@@ -4,7 +4,7 @@
 
 import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { selectAll as cmSelectAll } from "@codemirror/commands";
-import { EditorSelection, type Text as CmText } from "@codemirror/state";
+import { EditorSelection, type EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import {
   copyTextToClipboard,
@@ -43,9 +43,9 @@ export type EditableSnapshot = {
   surface?: "input" | "codemirror" | "contenteditable";
   /** Document text captured at snapshot time for input/textarea and contenteditable. */
   docText?: string;
-  /** Live CodeMirror view and immutable document captured at snapshot time. */
+  /** Live CodeMirror view and immutable state captured at snapshot time. */
   cmView?: EditorView;
-  cmDoc?: CmText;
+  cmState?: EditorState;
 };
 
 export type TextEditContext =
@@ -109,7 +109,7 @@ export function snapshotEditable(el: TextEditableElement): EditableSnapshot {
         readOnly: isReadOnly(el) || view.state.readOnly,
         surface: "codemirror",
         cmView: view,
-        cmDoc: view.state.doc,
+        cmState: view.state,
       };
     }
   }
@@ -342,7 +342,7 @@ function replaceCmSelection(
 
 type ValidatedEditableTarget =
   | { kind: "input"; el: HTMLInputElement | HTMLTextAreaElement; expectedValue: string }
-  | { kind: "codemirror"; el: HTMLElement; view: EditorView; expectedDoc: CmText }
+  | { kind: "codemirror"; el: HTMLElement; view: EditorView; expectedState: EditorState }
   | { kind: "contenteditable"; el: HTMLElement; expectedDocText: string };
 
 /**
@@ -355,7 +355,7 @@ function resolveWritableTarget(
     requireSelection: boolean;
     checkActiveSelection?: boolean;
     expectedValue?: string;
-    expectedDoc?: CmText;
+    expectedState?: EditorState;
     expectedDocText?: string;
   },
 ): ValidatedEditableTarget | null {
@@ -381,15 +381,14 @@ function resolveWritableTarget(
   if (snap.surface === "codemirror" || snap.cmView || liveView) {
     if (!liveView || (snap.cmView && liveView !== snap.cmView)) return null;
     if (liveView.state.readOnly) return null;
-    const expectedDoc = opts.expectedDoc ?? snap.cmDoc ?? liveView.state.doc;
-    if (!liveView.state.doc.eq(expectedDoc)) return null;
+    const expectedState = opts.expectedState ?? snap.cmState ?? liveView.state;
+    // Checking EditorState identity catches doc edits, readOnly flips, explicit
+    // reselection, and same-view owner rebinding even when text is equal, while
+    // ordinary menu blur leaves EditorState unchanged.
+    if (liveView.state !== expectedState) return null;
     if (snap.start < 0 || snap.end < snap.start || snap.end > liveView.state.doc.length) return null;
     if (opts.requireSelection && snap.end <= snap.start) return null;
-    if (opts.checkActiveSelection && liveView.hasFocus) {
-      const main = liveView.state.selection.main;
-      if (main.from !== snap.start || main.to !== snap.end) return null;
-    }
-    return { kind: "codemirror", el: snap.el, view: liveView, expectedDoc };
+    return { kind: "codemirror", el: snap.el, view: liveView, expectedState };
   }
 
   const currentDocText = snap.el.textContent ?? "";
@@ -427,7 +426,7 @@ export async function cutEditable(snap: EditableSnapshot): Promise<void> {
     requireSelection: true,
     checkActiveSelection: true,
     expectedValue: pre.kind === "input" ? pre.expectedValue : undefined,
-    expectedDoc: pre.kind === "codemirror" ? pre.expectedDoc : undefined,
+    expectedState: pre.kind === "codemirror" ? pre.expectedState : undefined,
     expectedDocText: pre.kind === "contenteditable" ? pre.expectedDocText : undefined,
   });
   if (!post || post.kind !== pre.kind) return;
@@ -470,7 +469,7 @@ export async function pasteEditable(snap: EditableSnapshot): Promise<void> {
     requireSelection: false,
     checkActiveSelection: true,
     expectedValue: pre.kind === "input" ? pre.expectedValue : undefined,
-    expectedDoc: pre.kind === "codemirror" ? pre.expectedDoc : undefined,
+    expectedState: pre.kind === "codemirror" ? pre.expectedState : undefined,
     expectedDocText: pre.kind === "contenteditable" ? pre.expectedDocText : undefined,
   });
   if (!post || post.kind !== pre.kind) return;

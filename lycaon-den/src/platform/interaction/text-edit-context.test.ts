@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, Facet } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { textEditMenuItems } from "../../components/text-edit-menu-items.ts";
@@ -579,6 +579,49 @@ describe("text-edit-context", () => {
       vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn(async () => undefined) } });
       await cutEditable(menuSnap);
       expect(menuArea.value).toBe(" world");
+    });
+
+    it("aborts CodeMirror cut/paste on same-view owner rebind with equal text or explicit reselection, while allowing menu blur", async () => {
+      const ownerFacet = Facet.define<string, string | undefined>({ combine: (v) => v[0] });
+      const ownerComp = new Compartment();
+      const hostEl = document.createElement("div");
+      const menuButton = document.createElement("button");
+      document.body.append(hostEl, menuButton);
+      const view = new EditorView({
+        parent: hostEl,
+        state: EditorState.create({
+          doc: "equal text",
+          selection: EditorSelection.range(0, 5),
+          extensions: [ownerComp.of(ownerFacet.of("doc-a"))],
+        }),
+      });
+
+      // Same connected view rebinds to a different document owner with identical text -> abort
+      const rebindGate = deferred<void>();
+      vi.stubGlobal("navigator", { clipboard: { writeText: () => rebindGate.promise } });
+      const pendingRebind = cutEditable(snapshotEditable(view.contentDOM));
+      view.dispatch({ effects: ownerComp.reconfigure(ownerFacet.of("doc-b")) });
+      rebindGate.resolve(undefined);
+      await pendingRebind;
+      expect(view.state.doc.toString()).toBe("equal text");
+
+      // Explicit reselection on CodeMirror -> abort
+      const reselGate = deferred<string>();
+      vi.stubGlobal("navigator", { clipboard: { readText: () => reselGate.promise } });
+      const pendingResel = pasteEditable(snapshotEditable(view.contentDOM));
+      view.dispatch({ selection: EditorSelection.cursor(10) });
+      reselGate.resolve("PASTED");
+      await pendingResel;
+      expect(view.state.doc.toString()).toBe("equal text");
+
+      // Contrast: ordinary menu blur preserves the captured snapshot and completes cut
+      view.dispatch({ selection: EditorSelection.range(0, 5) });
+      const blurSnap = snapshotEditable(view.contentDOM);
+      menuButton.focus();
+      vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn(async () => undefined) } });
+      await cutEditable(blurSnap);
+      expect(view.state.doc.toString()).toBe(" text");
+      view.destroy();
     });
   });
 });
