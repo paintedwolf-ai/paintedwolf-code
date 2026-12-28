@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { GitStrip } from "./GitStrip.tsx";
 import { discardAll } from "../chat/actions/git-actions.ts";
+import { type GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
 import { createAppStore } from "../store/app-state.ts";
-import { loadFailed, loaded, loading } from "../store/load-state.ts";
+import { type LoadState, loaded, loading } from "../store/load-state.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import { gitWorkspaceStatus } from "../test/git-status-fixture.ts";
 
@@ -51,13 +52,15 @@ function makeHarness() {
   }));
   const client = stubClient({ discardGit, getGitStatus, listGitChanges });
 
+  const [statusOverride, setStatusOverride] = createSignal<LoadState<GitWorkspaceStatus> | undefined>(undefined);
+
   const view = render(() => (
     <GitStrip
       appStore={store}
       projectId={PROJECT_ID}
       sessionId={SESSION_ID}
       activeRepoId={REPO_ID}
-      status={store.state.gitStatus}
+      status={statusOverride() ?? store.state.gitStatus}
       onScopePin={vi.fn()}
       onSelectRepo={vi.fn()}
       onInit={vi.fn()}
@@ -74,7 +77,7 @@ function makeHarness() {
     />
   ));
 
-  return { store, client, discardGit, view };
+  return { store, client, discardGit, view, setStatusOverride };
 }
 
 function dirtyStatus(overrides: {
@@ -104,7 +107,7 @@ describe("GitStrip discard target guard", () => {
     const statusA = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", revision: 4, file: "a.txt" });
 
     store.actions.setGitWorktreeTarget(PROJECT_ID, "", REPO_ID, "wt-a");
-    store.actions.setGitStatus(loaded(statusA));
+    store.actions.setGitStatus(statusA);
     flush();
 
     // Pick wt-b before its status settles; stale wt-a status remains in store.
@@ -125,7 +128,7 @@ describe("GitStrip discard target guard", () => {
     const statusA = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", revision: 4, file: "a.txt" });
 
     store.actions.setGitWorktreeTarget(PROJECT_ID, "", REPO_ID, "wt-a");
-    store.actions.setGitStatus(loaded(statusA));
+    store.actions.setGitStatus(statusA);
     flush();
 
     fireEvent.click(asButton(view.getByTestId("git-discard")));
@@ -145,11 +148,12 @@ describe("GitStrip discard target guard", () => {
   });
 
   it("disables discard and closes an open dialog when status refresh fails or is refreshing", () => {
-    const { store, discardGit, view } = makeHarness();
+    const { store, discardGit, view, setStatusOverride } = makeHarness();
     const statusA = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", revision: 4, file: "a.txt" });
 
     store.actions.setGitWorktreeTarget(PROJECT_ID, "", REPO_ID, "wt-a");
-    store.actions.setGitStatus(loadFailed(new Error("refresh failed"), loaded(statusA)));
+    store.actions.setGitStatus(statusA);
+    store.actions.setGitStatusLoadFailed(new Error("refresh failed"));
     flush();
 
     const discardBtn = asButton(view.getByTestId("git-discard"));
@@ -159,24 +163,25 @@ describe("GitStrip discard target guard", () => {
     expect(screen.queryByTestId("git-discard-modal")).toBeNull();
 
     // Loading with retained prior status also disables discard.
-    store.actions.setGitStatus(loading(loaded(statusA)));
+    setStatusOverride(loading(loaded(statusA)));
     flush();
     expect(asButton(view.getByTestId("git-discard")).disabled).toBe(true);
+    setStatusOverride(undefined);
 
     // Loaded with refreshing: true disables discard.
-    store.actions.setGitStatus(loaded(dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", revision: 4, refreshing: true })));
+    store.actions.setGitStatus(dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", revision: 4, refreshing: true }));
     flush();
     expect(asButton(view.getByTestId("git-discard")).disabled).toBe(true);
 
     // Open while settled, then fail refresh while modal is open.
-    store.actions.setGitStatus(loaded(statusA));
+    store.actions.setGitStatus(statusA);
     flush();
     fireEvent.click(asButton(view.getByTestId("git-discard")));
     flush();
     const staleConfirm = asButton(screen.getByTestId("git-discard-confirm"));
     expect(screen.queryByTestId("git-discard-modal")).not.toBeNull();
 
-    store.actions.setGitStatus(loadFailed(new Error("refresh failed"), loaded(statusA)));
+    store.actions.setGitStatusLoadFailed(new Error("refresh failed"));
     flush();
     expect(screen.queryByTestId("git-discard-modal")).toBeNull();
     fireEvent.click(staleConfirm);
@@ -190,7 +195,7 @@ describe("GitStrip discard target guard", () => {
     const statusA2 = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-2", revision: 5, file: "a.txt" });
 
     store.actions.setGitWorktreeTarget(PROJECT_ID, "", REPO_ID, "wt-a");
-    store.actions.setGitStatus(loaded(statusA1));
+    store.actions.setGitStatus(statusA1);
     flush();
 
     fireEvent.click(asButton(view.getByTestId("git-discard")));
@@ -198,7 +203,7 @@ describe("GitStrip discard target guard", () => {
     const staleConfirm = asButton(screen.getByTestId("git-discard-confirm"));
     expect(screen.queryByTestId("git-discard-modal")).not.toBeNull();
 
-    store.actions.setGitStatus(loaded(statusA2));
+    store.actions.setGitStatus(statusA2);
     flush();
 
     expect(screen.queryByTestId("git-discard-modal")).toBeNull();
@@ -212,7 +217,7 @@ describe("GitStrip discard target guard", () => {
     const statusB = dirtyStatus({ worktree_id: "wt-b", head_sha: "sha-b-222", revision: 7, file: "b.txt" });
 
     store.actions.setGitWorktreeTarget(PROJECT_ID, "", REPO_ID, "wt-b");
-    store.actions.setGitStatus(loaded(statusB));
+    store.actions.setGitStatus(statusB);
     flush();
 
     const discardBtn = asButton(view.getByTestId("git-discard"));
@@ -239,7 +244,7 @@ describe("GitStrip discard target guard", () => {
     const { store, discardGit, view } = makeHarness();
     const defaultStatus = dirtyStatus({ worktree_id: undefined, head_sha: "sha-main", revision: 3, file: "main.txt" });
 
-    store.actions.setGitStatus(loaded(defaultStatus));
+    store.actions.setGitStatus(defaultStatus);
     flush();
 
     const discardBtn = asButton(view.getByTestId("git-discard"));
