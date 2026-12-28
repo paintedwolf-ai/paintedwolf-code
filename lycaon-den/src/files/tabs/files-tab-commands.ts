@@ -149,8 +149,6 @@ export function createFilesTabCommands(options: FilesTabCommandsOptions) {
       rootId: entry.rootId,
       rootLabel,
       path: entry.path,
-      ...(entry.worktreeId ? { worktreeId: entry.worktreeId } : {}),
-      ...(entry.branchId !== undefined ? { branchId: entry.branchId } : {}),
       intent: "permanent",
       pinned: entry.pinned === true,
       decodeAs: entry.decodeAs,

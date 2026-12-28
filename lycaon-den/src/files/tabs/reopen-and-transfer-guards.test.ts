@@ -44,8 +44,8 @@ describe("reopen checkout scope and tab transfer ownership guards", () => {
     resetProjectFilesForTests();
   });
 
-  it("persists and restores worktreeId and branchId across closed-buffer ring serialization and reopen", () => {
-    const entry = closedEntryFromBuffer({
+  it("explicitly declines linked-worktree and worker buffers from persisted closed-buffer reopen while preserving same-path primary-checkout files", () => {
+    const wtEntry = closedEntryFromBuffer({
       key: "k-wt",
       rootId: "r1",
       path: "src/feature.ts",
@@ -54,15 +54,29 @@ describe("reopen checkout scope and tab transfer ownership guards", () => {
       branchId: "br-feature",
       pinned: true,
     });
-    expect(entry).not.toBeNull();
-    expect(entry?.worktreeId).toBe("wt-feature");
-    expect(entry?.branchId).toBe("br-feature");
+    expect(wtEntry).toBeNull();
 
-    pushClosedBuffer("p1", entry!);
+    const workerEntry = closedEntryFromBuffer({
+      key: "k-worker",
+      rootId: "r1",
+      path: "src/feature.ts",
+      rootLabel: "repo",
+      jobId: "job-1",
+    });
+    expect(workerEntry).toBeNull();
+
+    const primaryEntry = closedEntryFromBuffer({
+      key: "k-primary",
+      rootId: "r1",
+      path: "src/feature.ts",
+      rootLabel: "repo",
+      pinned: true,
+    });
+    expect(primaryEntry).not.toBeNull();
+    pushClosedBuffer("p1", primaryEntry!);
     const wire = toClosedBufferRingStore();
     const parsed = parseClosedBufferRing(wire);
-    expect(parsed?.byProject.p1?.[0]?.worktreeId).toBe("wt-feature");
-    expect(parsed?.byProject.p1?.[0]?.branchId).toBe("br-feature");
+    expect(parsed?.byProject.p1?.[0]?.path).toBe("src/feature.ts");
 
     const commands = createFilesTabCommands({
       projectId: () => "p1",
@@ -82,12 +96,41 @@ describe("reopen checkout scope and tab transfer ownership guards", () => {
     commands.reopenClosedTab();
     const reopened = Object.values(projectFilesState("p1").byKey);
     expect(reopened).toHaveLength(1);
-    expect(reopened[0]?.worktreeId).toBe("wt-feature");
-    expect(reopened[0]?.branchId).toBe("br-feature");
+    expect(reopened[0]?.worktreeId).toBeUndefined();
     expect(reopened[0]?.path).toBe("src/feature.ts");
   });
 
-  it("preserves ordinary primary-checkout reopen without worktreeId", () => {
+  it("preserves worktreeId and branchId on in-memory jump history restoration", () => {
+    const commands = createFilesTabCommands({
+      projectId: () => "p1",
+      state: () => projectFilesState("p1"),
+      filesRoots: () => [{ id: "r1", label: "repo", path: "/repo", is_primary: true, added_at: "2026-01-01T00:00:00Z", kind: "attached" as const }],
+      rootLabelFor: () => "repo",
+      aimedKey: () => null,
+      stripOrder: () => projectFilesState("p1").order,
+      tabsElement: () => undefined,
+      setSaveError: () => undefined,
+      dropFileVersionState: () => undefined,
+      loadBuffer: () => undefined,
+      setBulkClose: () => undefined,
+      setConfirm: () => undefined,
+    });
+
+    commands.restoreJumpEntry({
+      bufferKey: "k-wt",
+      rootId: "r1",
+      path: "src/feature.ts",
+      worktreeId: "wt-feature",
+      branchId: "br-feature",
+      line: 12,
+    });
+    const reopened = Object.values(projectFilesState("p1").byKey);
+    expect(reopened).toHaveLength(1);
+    expect(reopened[0]?.worktreeId).toBe("wt-feature");
+    expect(reopened[0]?.branchId).toBe("br-feature");
+  });
+
+  it("preserves ordinary primary-checkout reopen", () => {
     const entry = closedEntryFromBuffer({
       key: "k-primary",
       rootId: "r1",
@@ -95,11 +138,9 @@ describe("reopen checkout scope and tab transfer ownership guards", () => {
       rootLabel: "repo",
     });
     expect(entry).not.toBeNull();
-    expect(entry?.worktreeId).toBeUndefined();
     pushClosedBuffer("p1", entry!);
     const popped = popClosedBuffer("p1");
     expect(popped?.path).toBe("src/main.ts");
-    expect(popped?.worktreeId).toBeUndefined();
   });
 
   it("does not fire onFileTabMovedOut when closeBuffer resolves as superseded or restored, and fires on released", async () => {
