@@ -2,7 +2,6 @@ package graph
 
 import (
 	"context"
-	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
