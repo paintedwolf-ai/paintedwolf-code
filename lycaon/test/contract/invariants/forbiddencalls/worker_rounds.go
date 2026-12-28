@@ -18,14 +18,14 @@ var workerRoundEvidence = []invariants.Invariant{{
 }}
 
 func checkWorkerRoundEvidence(r *invariants.Run) {
-	owner := r.Types().Packages[internalPath+"workerrecords"].Types
-	round := owner.Scope().Lookup("Round")
-	field, _, _ := types.LookupFieldOrMethod(round.Type(), false, owner, "CheckpointID")
+	pkg := r.Types().Packages[internalPath+"workerrecords"].Types
+	round := pkg.Scope().Lookup("Round")
+	field, _, _ := types.LookupFieldOrMethod(round.Type(), false, pkg, "CheckpointID")
 	if field == nil {
 		r.Fatalf("worker round has no checkpoint field")
 	}
 	for _, f := range r.GoFiles(invariants.Production, "internal") {
-		if f.Pkg == owner.Path() {
+		if f.Pkg == pkg.Path() {
 			continue
 		}
 		pkg := r.Types().Packages[f.Pkg]

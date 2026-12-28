@@ -40,7 +40,7 @@ func TestContradictoryLedgerIsDamage(t *testing.T) {
 			d := workspace.NewDirectory(dir, nil)
 			frame, err := d.Capture(ctx, r, r.Scope)
 			testutil.FailErr(t, "capture", err)
-			in, err := operand(t, frame, frame.Entries()[0], new(owner), true)
+			in, err := operand(t, frame, frame.Entries()[0], new(testBudget), true)
 			testutil.FailErr(t, "open", err)
 			in.OperationID = "create"
 			in.Args = append(in.Args, "CREATE TABLE kept(n)")

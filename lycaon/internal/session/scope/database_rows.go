@@ -30,7 +30,7 @@ func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
 type databaseAssignment struct {
 	id      string
 	attempt int64
-	owner   string
+	session string
 	mode    api.SessionMode
 }
 
@@ -52,7 +52,7 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 	if sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
 		return databaseAssignment{}, workspace.ErrStale
 	}
-	assignment := databaseAssignment{owner: root.RootSessionID, mode: mode}
+	assignment := databaseAssignment{session: root.RootSessionID, mode: mode}
 	if !sess.IsWorkerChild() {
 		if root.RootSessionID != sess.ID {
 			return databaseAssignment{}, workspace.ErrStale

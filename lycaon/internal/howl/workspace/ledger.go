@@ -12,8 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
-// Ledger uses a dedicated private SQLite handle owned and cleared by the
-// session owner. Its name reservations survive renames and detachments.
+// Ledger uses a dedicated private SQLite handle managed and cleared by the
+// session database layer. Its name reservations survive renames and detachments.
 type Ledger struct{ db *sql.DB }
 
 func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
@@ -25,21 +25,10 @@ func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `
- CREATE TABLE IF NOT EXISTS activations (owner TEXT PRIMARY KEY,ready INTEGER NOT NULL CHECK(ready IN (0,1)));
- CREATE TABLE IF NOT EXISTS namespaces (scope TEXT PRIMARY KEY,name TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS generations (
-   scope TEXT PRIMARY KEY, epoch INTEGER NOT NULL
- );
- CREATE TABLE IF NOT EXISTS reservations (
-   scope TEXT NOT NULL, name TEXT COLLATE NOCASE NOT NULL, owner TEXT NOT NULL,
-   PRIMARY KEY(scope,name)
- );
- CREATE TABLE IF NOT EXISTS incarnations (
-   scope TEXT NOT NULL, owner TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0,
-   PRIMARY KEY(scope,owner)
- );`); err != nil {
-		return nil, err
+	for _, table := range ledgerLayout {
+		if _, err := tx.ExecContext(ctx, table.ddl); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -111,7 +100,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 			return nil, err
 		}
 		if change.Detached {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO incarnations VALUES(?,?,1) ON CONFLICT(scope,owner) DO UPDATE SET retired=1`, scope, key); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO incarnations VALUES(?,?,1) ON CONFLICT(scope,holder) DO UPDATE SET retired=1`, scope, key); err != nil {
 				return nil, err
 			}
 		}
@@ -146,7 +135,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 			delete(active, key)
 		} else {
 			// A duplicate retired ID is an invariant violation. Never resurrect it.
-			if _, err := tx.ExecContext(ctx, "INSERT INTO incarnations(scope,owner) VALUES(?,?)", scope, key); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO incarnations(scope,holder) VALUES(?,?)", scope, key); err != nil {
 				return nil, err
 			}
 		}
@@ -159,7 +148,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 		}
 	}
 	for key := range active {
-		if _, err := tx.ExecContext(ctx, "UPDATE incarnations SET retired=1 WHERE scope=? AND owner=?", scope, key); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE incarnations SET retired=1 WHERE scope=? AND holder=?", scope, key); err != nil {
 			return nil, err
 		}
 	}
@@ -171,24 +160,24 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 
 // reserveRecords fails closed rather than suffixing: the records operand is
 // the same in every session. opaque length-prefixes each part, so this
-// three-part owner key never equals a root's two-part key.
+// three-part holder key never equals a root's two-part key.
 func reserveRecords(ctx context.Context, tx *sql.Tx, scope string) (string, error) {
 	key := opaque(scope, "", RecordsName)
 	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO reservations VALUES(?,?,?)", scope, RecordsName, key); err != nil {
 		return "", err
 	}
-	var owner string
-	if err := tx.QueryRowContext(ctx, "SELECT owner FROM reservations WHERE scope=? AND name=?", scope, RecordsName).Scan(&owner); err != nil {
+	var holder string
+	if err := tx.QueryRowContext(ctx, "SELECT holder FROM reservations WHERE scope=? AND name=?", scope, RecordsName).Scan(&holder); err != nil {
 		return "", err
 	}
-	if owner != key {
+	if holder != key {
 		return "", corrupt("records name belongs to another database")
 	}
 	return key, nil
 }
 
 func activeIDs(ctx context.Context, tx *sql.Tx, scope string) (map[string]bool, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT owner FROM incarnations WHERE scope=? AND retired=0", scope)
+	rows, err := tx.QueryContext(ctx, "SELECT holder FROM incarnations WHERE scope=? AND retired=0", scope)
 	if err != nil {
 		return nil, err
 	}
@@ -231,11 +220,11 @@ func reserve(ctx context.Context, tx *sql.Tx, scope, key, label string) (string,
 		if err != nil {
 			return "", err
 		}
-		var owner string
-		if err := tx.QueryRowContext(ctx, "SELECT owner FROM reservations WHERE scope=? AND name=?", scope, candidate).Scan(&owner); err != nil {
+		var holder string
+		if err := tx.QueryRowContext(ctx, "SELECT holder FROM reservations WHERE scope=? AND name=?", scope, candidate).Scan(&holder); err != nil {
 			return "", err
 		}
-		if owner == key {
+		if holder == key {
 			return candidate, nil
 		}
 	}

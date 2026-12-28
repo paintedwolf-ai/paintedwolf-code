@@ -64,7 +64,7 @@ func borrowTwice(t *testing.T, ctx context.Context, entry grammars.LangEntry, ow
 			t.Fatalf("tag or definition disagreement: %+v", facts)
 		}
 		if owned.RootNode() == nil || !bytes.Equal(owned.Source(), src) {
-			t.Fatal("borrow changed owner tree")
+			t.Fatal("borrow changed caller tree")
 		}
 	}
 	return facts
@@ -91,6 +91,6 @@ func TestBorrowBoundaryFailures(t *testing.T) {
 	f, err = repomap.AnalyzeTree(t.Context(), entry, tree)
 	testutil.FailErr(t, "read original after failed borrowers", err)
 	if !f.HasTagger || !tree.RootNode().HasErrorOrMissing() || !bytes.Equal(tree.Source(), src) {
-		t.Fatalf("lost source ownership or recovery evidence: %+v", f)
+		t.Fatalf("lost source custody or recovery evidence: %+v", f)
 	}
 }

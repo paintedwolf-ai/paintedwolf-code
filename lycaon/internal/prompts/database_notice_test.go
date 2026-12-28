@@ -133,13 +133,13 @@ func TestDatabaseFolderProjectionScope(t *testing.T) {
 					data = map[string]any{key: rows}
 				}
 				for i, r := range refs {
-					owner := profile.ID
+					profileID := profile.ID
 					if mutation == "all" || mutation == "profile" && i == 0 {
-						owner = "former"
+						profileID = "former"
 					}
-					rows[i]["python_folder_candidate"] = prompts.BindFolder(r, owner)
+					rows[i]["python_folder_candidate"] = prompts.BindFolder(r, profileID)
 					rows[i]["python_folder"] = "stale"
-					rows[i]["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(r, owner), RootGeneration: 42, Operand: "\"$db/" + r.Label + ".db\""}
+					rows[i]["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(r, profileID), RootGeneration: 42, Operand: "\"$db/" + r.Label + ".db\""}
 					rows[i]["database_root_generation"] = int64(42)
 				}
 				switch mutation {

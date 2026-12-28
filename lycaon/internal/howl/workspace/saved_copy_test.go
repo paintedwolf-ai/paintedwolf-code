@@ -228,16 +228,19 @@ func TestWaitForACopyHoldsNoOtherDatabase(t *testing.T) {
 	})
 }
 
-// Only damage lets a copy keep more than the ledger records. A ledger that
-// cannot be read for another reason ends the copy.
+// Only damage or an unrecognized layout lets a copy keep more than the ledger
+// records. A ledger that cannot be read because of an actual read or lock
+// failure ends the copy.
 func TestCopyReturnsAnUnreadableLedger(t *testing.T) {
 	source := t.TempDir()
 	chat := filepath.Join(source, "chat")
 	saveChat(t, chat, "a")
 	ledger, err := openLedger(t.Context(), chat, "rw")
 	testutil.FailErr(t, "ledger", err)
-	_, err = ledger.ExecContext(t.Context(), "ALTER TABLE activations RENAME COLUMN owner TO other")
-	testutil.FailErr(t, "change the ledger", errors.Join(err, ledger.Close()))
+	defer func() { _ = ledger.Close() }()
+	_, err = ledger.ExecContext(t.Context(), "BEGIN EXCLUSIVE")
+	testutil.FailErr(t, "hold exclusive lock on ledger", err)
+	defer func() { _, _ = ledger.ExecContext(t.Context(), "ROLLBACK") }()
 	if files, err := copySaved(t.Context(), source, t.TempDir()); err == nil {
 		t.Fatalf("copied %v from a ledger that cannot be read", files)
 	}
@@ -267,14 +270,14 @@ func TestCopyKeepsDamagedFiles(t *testing.T) {
 	}
 }
 
-func TestCopyChatIgnoresUnsafeLedgerOwnersAndCopiesLateDatabase(t *testing.T) {
+func TestCopyChatIgnoresUnsafeLedgerKeysAndCopiesLateDatabase(t *testing.T) {
 	sourceRoot := t.TempDir()
 	chat := filepath.Join(sourceRoot, "chat")
 	otherChat := filepath.Join(sourceRoot, "other")
 	saveChat(t, chat, "a")
 	saveChat(t, otherChat, "secret")
 
-	// Place files outside chat that unsafe ledger owners would target, and make
+	// Place files outside chat that unsafe ledger keys would target, and make
 	// them unreadable so any attempt to read outside chat fails immediately.
 	escapeFile := filepath.Join(sourceRoot, "escape.sqlite")
 	savedRows(t, escapeFile, "CREATE TABLE saved(value); INSERT INTO saved VALUES('escape')")
@@ -284,16 +287,16 @@ func TestCopyChatIgnoresUnsafeLedgerOwnersAndCopiesLateDatabase(t *testing.T) {
 	testutil.FailErr(t, "chmod other secret", os.Chmod(otherSecret, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(otherSecret, 0o600) })
 
-	// Also place a file named ".sqlite" inside chat to verify an empty owner
+	// Also place a file named ".sqlite" inside chat to verify an empty key
 	// cannot match it.
 	savedRows(t, filepath.Join(chat, ".sqlite"), "CREATE TABLE saved(value); INSERT INTO saved VALUES('empty')")
 
 	ledgerBase := strings.TrimSuffix(ledgerName, ".sqlite")
 	ledger, err := openLedger(t.Context(), chat, "rw")
 	testutil.FailErr(t, "open ledger", err)
-	for _, badOwner := range []string{"../escape", "../other/secret", ledgerBase, ""} {
-		_, err := ledger.ExecContext(t.Context(), "INSERT INTO activations VALUES(?, 1)", badOwner)
-		testutil.FailErr(t, "insert bad owner "+badOwner, err)
+	for _, badKey := range []string{"../escape", "../other/secret", ledgerBase, ""} {
+		_, err := ledger.ExecContext(t.Context(), "INSERT INTO activations VALUES(?, 1)", badKey)
+		testutil.FailErr(t, "insert bad key "+badKey, err)
 	}
 	testutil.FailErr(t, "close ledger", ledger.Close())
 

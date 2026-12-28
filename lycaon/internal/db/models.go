@@ -2876,7 +2876,7 @@ type WorkerRoundChanges struct {
 	SettledAt           sql.NullString `json:"settled_at"`
 	CheckpointID        sql.NullString `json:"checkpoint_id"`
 	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderOwners  sql.NullInt64  `json:"legacy_folder_owners"`
+	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
 	Brief               string         `json:"brief"`
 	ResultID            sql.NullString `json:"result_id"`
 	ChangeState         sql.NullString `json:"change_state"`
@@ -2900,7 +2900,7 @@ type WorkerRounds struct {
 	SettledAt           sql.NullString `json:"settled_at"`
 	CheckpointID        sql.NullString `json:"checkpoint_id"`
 	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderOwners  sql.NullInt64  `json:"legacy_folder_owners"`
+	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
 	Brief               string         `json:"brief"`
 }
 

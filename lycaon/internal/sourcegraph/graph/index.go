@@ -27,7 +27,7 @@ type document struct {
 	provider    descriptor
 	module      string
 	ids         []string
-	owner       []int
+	enclosing   []int
 
 	flowRemaining      int
 	candidateRemaining int
@@ -201,7 +201,7 @@ func (pk pythonPackages) computeModuleNames(f File) []string {
 
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
-	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n),
+	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), enclosing: make([]int, n),
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
 	a.byPath[u.file.Path] = d
@@ -246,9 +246,9 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			return err
 		}
 		if i != 0 {
-			d.owner[i] = d.owner[v.Parent]
+			d.enclosing[i] = d.enclosing[v.Parent]
 			if def, ok := d.definitions[v.Parent]; ok && has("function class", def.kind) {
-				d.owner[i] = v.Parent
+				d.enclosing[i] = v.Parent
 			}
 		}
 		if root != "" {
@@ -258,7 +258,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			dartBodies[d.unit.next[i]] = i
 		}
 		if d.unit.file.Lang == "dart" && dartBodies[i] != 0 {
-			d.owner[i] = dartBodies[i]
+			d.enclosing[i] = dartBodies[i]
 		}
 		d.identify(i, tags[[2]int{v.Start, v.End}])
 		if i != 0 && d.unit.file.Lang == "json" && a.request["nodes"] {
@@ -306,11 +306,11 @@ func (d *document) gap(i int, rel, reason string) {
 func (d *document) identify(i int, tag Declaration) {
 	v := d.unit.nodes[i]
 	if i == 0 {
-		owner := d.module
-		if owner == "" {
-			owner = d.unit.file.Path
+		moduleName := d.module
+		if moduleName == "" {
+			moduleName = d.unit.file.Path
 		}
-		d.define(0, "module", owner, owner, place{})
+		d.define(0, "module", moduleName, moduleName, place{})
 		return
 	}
 	if d.analysis.request["nodes"] && isName(v.Kind) {
@@ -367,8 +367,8 @@ func (d *document) identify(i int, tag Declaration) {
 	}
 	// The synthetic initializer's display identity is not a namespace.
 	prefix := d.module
-	if d.owner[i] != 0 {
-		prefix = d.definitions[d.owner[i]].qualified
+	if d.enclosing[i] != 0 {
+		prefix = d.definitions[d.enclosing[i]].qualified
 	}
 	if prefix != "" {
 		prefix += "."
@@ -385,7 +385,7 @@ func (d *document) define(i int, kind, name, qualified string, at place) {
 	b := binding{d, i, kind, name, qualified, at}
 	d.definitions[i] = b
 	d.names[i] = name
-	k := symbol{d.owner[i], name}
+	k := symbol{d.enclosing[i], name}
 	if i != 0 {
 		d.symbols[k] = append(d.symbols[k], b)
 	}

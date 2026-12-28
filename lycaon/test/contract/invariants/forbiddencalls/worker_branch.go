@@ -9,9 +9,9 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-var workerBranchOwnership = []invariants.Invariant{{
-	Name:  "worker-folder-ownership",
-	Claim: "Both worker folder sweeps read the same durable references. Only their owner releases them after the last user settles, and only branch inspection proves disposal. Only rebuilding a view writes its checkpoint entries. JobMeta classifies folder readiness and settlement. Only a retained child claim supplies inherited files and Git state.",
+var workerBranchReferences = []invariants.Invariant{{
+	Name:  "worker-folder-references",
+	Claim: "Both worker folder sweeps read the same durable references. Only branch disposal releases them after the last holder settles, and only branch inspection proves disposal. Only rebuilding a view writes its checkpoint entries. JobMeta classifies folder readiness and settlement. Only a retained child claim supplies inherited files and Git state.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "ReconcileStaleSandboxes"),
 		invariants.Func("internal/workspace", "ReconcileSandboxRoots"),
@@ -37,13 +37,13 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/workspace/branch_removal.go:finishTreeRemoval:Remove", Reason: "clears the staged manifest"},
 		{Key: "internal/workspace/reconcile_roots.go:reconcileDetachedBranchBucket:Remove", Reason: "removes only an empty detached bucket"},
 		{Key: "internal/workspace/branch_folder.go:removeBranchLock:Remove", Reason: "removes a checked lock name from the held project"},
-		{Key: "internal/workspace/unfinished.go:rollbackPreparation:removeBranchMetadata", Reason: "withdraws a failed preparation through its metadata owner"},
+		{Key: "internal/workspace/unfinished.go:rollbackPreparation:removeBranchMetadata", Reason: "withdraws a failed preparation through metadata release"},
 		{Key: "internal/workspace/branch_create.go:removeCreated:removeBranchLock", Reason: "withdraws the lock created by this attempt"},
 		{Key: "internal/workspace/branch_use.go:removeHeldLocks:removeBranchLock", Reason: "clears the two lock names after release"},
 		{Key: "internal/workspace/branch_release.go:removeReleasedTree:removeEmptySkeleton", Reason: "takes back an empty branch without a record"},
 		{Key: "internal/workspace/branch_removal.go:removeVerifiedTree:removeEmptySkeleton", Reason: "checks an unstaged branch without metadata"},
 		{Key: "internal/workspace/branch_create.go:createBranchSkeleton:removeEmptySkeleton", Reason: "withdraws an empty branch before its first record"},
-		{Key: "internal/workspace/branch_inspection.go:accountBranchFiles:permitsCopyRemoval", Reason: "checks before releasing ownership"},
+		{Key: "internal/workspace/branch_inspection.go:accountBranchFiles:permitsCopyRemoval", Reason: "checks before releasing references"},
 		{Key: "internal/workspace/branch_release.go:removeReleasedTree:permitsCopyRemoval", Reason: "checks before using a saved receipt"},
 		{Key: "internal/layeredfs/adapter/eagercopy_git.go:cleanupFailedPrepare:RemoveAllForceWritable", Reason: "withdraws a failed preparation"},
 		{Key: "internal/layeredfs/adapter/eagercopy_release.go:settleRelease:RemoveAllForceWritable", Reason: "clears private runtime files only"},
@@ -73,7 +73,7 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/layeredfs/recovery/retention_gc.go:EvictDisposableWorkingMaterial:retireBacking", Reason: "evicts storage after the tree moves"},
 		{Key: "internal/workspace/branch_removal.go:stageWorkerRemoval:Evicted", Reason: "records eviction while staging the verified tree"},
 		{Key: "internal/workspace/evict_checkpoint.go:RebuildWorkerWorkspaceFromCheckpoint:RecoverWorkerView", Reason: "rebuilds the leased branch"},
-		{Key: "internal/layeredfs/recovery/recover.go:RecoverWorkerView:recoverWorkerView", Reason: "runs the journal and ownership checks"},
+		{Key: "internal/layeredfs/recovery/recover.go:RecoverWorkerView:recoverWorkerView", Reason: "runs the journal and identity checks"},
 		{Key: "internal/layeredfs/recovery/recover.go:recoverWorkerView:reconstructViewFromManifest", Reason: "uses the verified checkpoint"},
 		{Key: "internal/layeredfs/recovery/recover_helpers.go:reconstructViewFromManifest:ApplyCheckpointToView", Reason: "fills the newly prepared view"},
 		{Key: "internal/layeredfs/recovery/reconstruct.go:ApplyCheckpointToView:applyCheckpointToView", Reason: "reconstructs the checkpoint"},
@@ -95,21 +95,21 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/worker/sql_workspace.go:SetWorkerWorkspace:BindWorkerRoundStart", Reason: "records what the bound folder already contained"},
 		{Key: "internal/worker/sql_workspace.go:SetWorkerWorkspace:SetWorkerJobWorkspace", Reason: "binds the job in the same transaction as the round start"},
 		{Key: "internal/workerrecords/branch_references.go:BranchReferences:ListReferencedWorkerBranches", Reason: "reads jobs and lane preparations in one snapshot"},
-		{Key: "internal/workerrecords/branch_references.go:ReleaseBranchReference:ClearWorkerJobWorkspaceRoot", Reason: "checks remaining owners inside the release transaction"},
-		{Key: "internal/workerrecords/branch_references.go:ReleaseBranchReference:ReleaseWorkerPreparationFolder", Reason: "checks remaining owners inside the release transaction"},
+		{Key: "internal/workerrecords/branch_references.go:ReleaseBranchReference:ClearWorkerJobWorkspaceRoot", Reason: "checks remaining holders inside the release transaction"},
+		{Key: "internal/workerrecords/branch_references.go:ReleaseBranchReference:ReleaseWorkerPreparationFolder", Reason: "checks remaining holders inside the release transaction"},
 		{Key: "internal/workspace/branch_inspection.go:accountBranchFiles:VerifyDisposal", Reason: "checks every materialized file before release"},
 		{Key: "internal/workspace/branch_inspection.go:InspectBranch:viewChanges", Reason: "selects the evidence for this use of the folder"},
 		{Key: "internal/workspace/branch_inspection.go:InspectBranch:accountBranchFiles", Reason: "selects the evidence for this use of the folder"},
-		{Key: "internal/worker/branch_disposal.go:releaseFolder:releaseVerifiedBranch", Reason: "settles the last owner through workspace destruction under exclusive use"},
+		{Key: "internal/worker/branch_disposal.go:releaseFolder:releaseVerifiedBranch", Reason: "settles the last holder through workspace destruction under exclusive use"},
 		{Key: "internal/workspace/branch_storage.go:PrepareFolderRelease:settleBranchRuntime", Reason: "closes the recorded runtime before the release transaction"},
 		{Key: "internal/workspace/reconcile_views.go:SettleBranchRuntime:settleBranchRuntime", Reason: "uses the same settlement for cancellation and sweeps"},
 		{Key: "internal/workspace/reconcile_views.go:settleBranchRuntime:releaseBranchRuntime", Reason: "settles the live adapter under the recorded view"},
-		{Key: "internal/worker/branch_disposal.go:releaseVerifiedBranch:ReleaseBranchReference", Reason: "withdraws only the checked reference and verifies the remaining ownership in one transaction"},
+		{Key: "internal/worker/branch_disposal.go:releaseVerifiedBranch:ReleaseBranchReference", Reason: "withdraws only the checked reference and verifies the remaining holders in one transaction"},
 		{Key: "internal/workspace/evict.go:evictTree:removeVerifiedTree", Reason: "verifies the saved files under exclusive use"},
 		{Key: "internal/workspace/reconcile.go:reconcileStaleSandboxCandidate:sweepFolder", Reason: "rechecks references and settles the live project branch"},
 		{Key: "internal/workspace/reconcile_roots.go:removeUnownedBranch:sweepFolder", Reason: "rechecks references and settles the detached project branch"},
 	},
-	Check: checkBranchOwnership,
+	Check: checkBranchReferences,
 }, {
 	Name:  "worker-settled-change-proof",
 	Claim: "Round settlement uses the logical checkpoint changes. Only inventory, journal snapshots and mount flushes inspect physical names. Only a worker paused for a decision can use live entries and a live source revision to build the parent proof.",
@@ -127,16 +127,16 @@ func ownedFolderField(obj types.Object) bool {
 	if !ok || !field.IsField() || field.Pkg() == nil || field.Pkg().Path() != internalPath+"workspace" {
 		return false
 	}
-	var owner string
+	var typeName string
 	switch field.Name() {
 	case "SnapshotComplete", "Settled", "ParentCheckpointIDs":
-		owner = "JobMeta"
+		typeName = "JobMeta"
 	case "Evicted":
-		owner = "folderRelease"
+		typeName = "folderRelease"
 	default:
 		return false
 	}
-	decl := field.Pkg().Scope().Lookup(owner)
+	decl := field.Pkg().Scope().Lookup(typeName)
 	if decl == nil {
 		return false
 	}
@@ -144,7 +144,7 @@ func ownedFolderField(obj types.Object) bool {
 	return want == field
 }
 
-func checkBranchOwnership(r *invariants.Run) {
+func checkBranchReferences(r *invariants.Run) {
 	const workspace = internalPath + "workspace"
 	const records = internalPath + "workerrecords"
 	const db = internalPath + "db"
@@ -222,7 +222,7 @@ func checkBranchOwnership(r *invariants.Run) {
 				})
 			}
 			r.RefsTo(f, file, func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "uses %s outside branch ownership", ref.Object)
+				r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "uses %s outside branch reference control", ref.Object)
 			}, doors...)
 			r.RefsTo(f, file, func(ref invariants.Reference) {
 				if !sweepReadsReferences(pkg.Info, file, ref, reader) {

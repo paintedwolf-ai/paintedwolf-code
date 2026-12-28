@@ -30,7 +30,7 @@ func everyOutboxBearingStoreIsWired(r *invariants.Run) {
 				if fn.Body != nil {
 					ast.Inspect(fn.Body, func(n ast.Node) bool {
 						if sel := setterCall(n); sel != nil {
-							entry.delegates = append(entry.delegates, setterOwner(r, f, sel))
+							entry.delegates = append(entry.delegates, setterReceiver(r, f, sel))
 						}
 						return true
 					})
@@ -49,11 +49,11 @@ func everyOutboxBearingStoreIsWired(r *invariants.Run) {
 				if sel == nil {
 					return true
 				}
-				owner := setterOwner(r, f, sel)
+				recv := setterReceiver(r, f, sel)
 				if _, ok := pkg.Info.TypeOf(sel.X).Underlying().(*types.Interface); ok {
-					owner = concreteOutboxOwner(r, pkg, sel)
+					recv = concreteOutboxOwner(r, pkg, sel)
 				}
-				wired[owner] = true
+				wired[recv] = true
 				return true
 			})
 		}
@@ -64,17 +64,17 @@ func everyOutboxBearingStoreIsWired(r *invariants.Run) {
 	for len(queue) != 0 {
 		next := queue[0]
 		queue = queue[1:]
-		for _, owner := range declared[next].delegates {
-			if !wired[owner] {
-				wired[owner] = true
-				queue = append(queue, owner)
+		for _, recv := range declared[next].delegates {
+			if !wired[recv] {
+				wired[recv] = true
+				queue = append(queue, recv)
 			}
 		}
 	}
-	for _, owner := range sortedKeys(declared) {
-		if !wired[owner] {
-			entry := declared[owner]
-			r.ReportAt(entry.pos, entry.key, "%s declares %s but the app never wires it", owner, outboxSetterName)
+	for _, recv := range sortedKeys(declared) {
+		if !wired[recv] {
+			entry := declared[recv]
+			r.ReportAt(entry.pos, entry.key, "%s declares %s but the app never wires it", recv, outboxSetterName)
 		}
 	}
 }
@@ -91,10 +91,10 @@ func setterCall(n ast.Node) *ast.SelectorExpr {
 	return sel
 }
 
-func setterOwner(r *invariants.Run, f *invariants.GoFile, sel *ast.SelectorExpr) string {
+func setterReceiver(r *invariants.Run, f *invariants.GoFile, sel *ast.SelectorExpr) string {
 	res := r.ResolveSelector(f, sel)
 	if !res.IsResolved() || res.Object.Pkg == "" || res.Object.Recv == "" {
-		r.Fatalf("%s: outbox method owner is unresolved", f.Site(sel.Pos()))
+		r.Fatalf("%s: outbox method receiver is unresolved", f.Site(sel.Pos()))
 	}
 	return res.Object.Pkg + "." + res.Object.Recv
 }

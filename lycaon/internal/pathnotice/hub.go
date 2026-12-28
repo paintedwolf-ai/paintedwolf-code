@@ -167,7 +167,7 @@ func (h *hub) release(s *Set, keep func(path string) bool) {
 }
 
 // changed passes on one kernel notice. A path that is gone is dropped, so that
-// the caller's next Arm follows whatever has its name then. lostAll means that
+// the caller's next Follow follows whatever has its name then. lostAll means that
 // the kernel dropped notices, so any path may have changed.
 func (h *hub) changed(from *kernel, id int, gone bool) {
 	type notice struct {

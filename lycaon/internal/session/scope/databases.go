@@ -79,13 +79,13 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if !ok || r == nil {
 		return nil, workspace.ErrUnavailable
 	}
-	actor, owner := sess.ID, assignment.owner
+	actor, rootSession := sess.ID, assignment.session
 	policy, visible, writable := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
 	if !visible {
 		return nil, workspace.ErrUnavailable
 	}
 	person, agent, parent := sess.OwnerPersonID, sess.AgentType, sess.ParentSessionID
-	name, err := m.databases.SessionName(ctx, owner)
+	name, err := m.databases.SessionName(ctx, rootSession)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +93,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if err != nil {
 		return nil, err
 	}
-	b, bound, err := m.bindingFor(ctx, owner)
+	b, bound, err := m.bindingFor(ctx, rootSession)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +110,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 			checkout[ref.ID] = ref.Path
 		}
 	}
-	scope := workspace.Scope{Project: sess.ProjectID, Session: name, Principal: actor, Actor: fmt.Sprintf("%q/%q/%q/%q/%q", owner, actor, b.ID, person, policy)}
+	scope := workspace.Scope{Project: sess.ProjectID, Session: name, Principal: actor, Actor: fmt.Sprintf("%q/%q/%q/%q/%q", rootSession, actor, b.ID, person, policy)}
 	if assignment.id != "" {
 		scope.Actor += fmt.Sprintf("/%q/%d", assignment.id, assignment.attempt)
 	}
@@ -137,7 +137,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 			return nil, workspace.ErrStale
 		}
 		ctx = active.bind(ctx, actor, profile)
-		now, ok, err := m.bindingFor(ctx, owner)
+		now, ok, err := m.bindingFor(ctx, rootSession)
 		if err != nil {
 			return nil, err
 		}
@@ -180,7 +180,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {
 		return nil, err
 	}
-	d := m.databaseViews.get(owner, name, dir, m.databases)
+	d := m.databaseViews.get(rootSession, name, dir, m.databases)
 	if d == nil {
 		return nil, errDatabasesClosed
 	}
@@ -238,12 +238,12 @@ func (v *databaseViews) restore(ctx context.Context, r *project.SQLRegistry, pro
 }
 
 type databaseView struct {
-	owner     string
+	session   string
 	directory *workspace.Directory
 	retiring  bool
 }
 
-// CloseDatabases ends host ownership, never the durable namespace. A concurrent
+// CloseDatabases ends host handles, never the durable namespace. A concurrent
 // caller sees closed before a directory can disappear from the registry.
 func (m *Service) CloseDatabases() error {
 	if m == nil {
@@ -284,7 +284,7 @@ func (m *Service) DisposeDatabases(_ context.Context, session string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	for name, entry := range v.views {
-		if entry.owner != session {
+		if entry.session != session {
 			continue
 		}
 		if err := v.retire(name, entry); err != nil && !errors.Is(err, workspace.ErrBusy) {
@@ -294,7 +294,7 @@ func (m *Service) DisposeDatabases(_ context.Context, session string) error {
 	return nil
 }
 
-func (v *databaseViews) get(owner, name, dir string, folders *scratch.Folders) *workspace.Directory {
+func (v *databaseViews) get(session, name, dir string, folders *scratch.Folders) *workspace.Directory {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if _, blocked := v.blocked[name]; v.closed || blocked {
@@ -304,7 +304,7 @@ func (v *databaseViews) get(owner, name, dir string, folders *scratch.Folders) *
 		v.views = map[string]databaseView{}
 	}
 	if entry, ok := v.views[name]; ok {
-		if entry.owner != owner {
+		if entry.session != session {
 			return nil
 		}
 		if !entry.retiring {
@@ -316,7 +316,7 @@ func (v *databaseViews) get(owner, name, dir string, folders *scratch.Folders) *
 		delete(v.views, name)
 	}
 	d := workspace.NewDirectory(dir, func() error { return folders.CreateDatabase(name) })
-	v.views[name] = databaseView{owner: owner, directory: d}
+	v.views[name] = databaseView{session: session, directory: d}
 	return d
 }
 func (v *databaseViews) clear(ctx context.Context, name string, r *project.SQLRegistry) (func() error, error) {

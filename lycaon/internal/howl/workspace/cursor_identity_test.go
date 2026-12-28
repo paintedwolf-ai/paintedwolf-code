@@ -26,7 +26,7 @@ func TestHeldCursorIdentity(t *testing.T) {
 			}
 			dir := t.TempDir()
 			d := workspace.NewDirectory(dir, nil)
-			budget := new(owner)
+			budget := new(testBudget)
 			defer func() {
 				must(d.Close())
 				if budget.held != 0 {

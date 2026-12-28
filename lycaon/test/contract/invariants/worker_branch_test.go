@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
-func TestWorkerFolderOwnership(t *testing.T) {
+func TestWorkerFolderReferences(t *testing.T) {
 	t.Parallel()
 	const caller = "internal/worker/sweep.go"
 	const allowed = `package worker
@@ -166,7 +166,7 @@ func reopenMaterializedBranch() { _ = os.RemoveAll("backing") }`,
 	}
 	files["lycaon/internal/layeredfs/recovery/stacked.go"] = "package recovery\nfunc stackedParents(c Coordinator) { c.OpenCheckpointChainLayers() }"
 	files["lycaon/internal/layeredfs/recovery/stacked_promote.go"] = "package recovery\nfunc resolveStackedPromotionPlan(c Coordinator) { c.OpenCheckpointChainLayers() }"
-	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-folder-ownership")
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-folder-references")
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 	invariantstest.Expect(t, result, invariantstest.Passes, 0)
 

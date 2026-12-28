@@ -36,7 +36,7 @@ func (d *document) slots(i int) {
 		d.pythonWrite(i)
 	}
 	n := d.unit.nodes[i]
-	owner := d.owner[i]
+	enclosing := d.enclosing[i]
 	if b, ok := d.definitions[i]; ok && b.kind == "function" {
 		if params := d.unit.params(i); len(params) != 0 {
 			for position, p := range params {
@@ -55,24 +55,24 @@ func (d *document) slots(i int) {
 			d.parameters[i] = params
 		}
 	}
-	if has("return_statement return_expression return", n.Kind) && owner != 0 {
+	if has("return_statement return_expression return", n.Kind) && enclosing != 0 {
 		slot := 0
 		for _, value := range d.unit.children(i) {
 			if d.unit.nodes[value].Kind == "expression_list" {
 				for _, expr := range d.unit.children(value) {
-					d.returnValue(owner, expr, slot, false)
+					d.returnValue(enclosing, expr, slot, false)
 					slot++
 				}
 			} else {
-				d.returnValue(owner, value, slot, false)
+				d.returnValue(enclosing, value, slot, false)
 				slot++
 			}
 		}
 	}
-	if d.callSite(i) && owner != 0 {
+	if d.callSite(i) && enclosing != 0 {
 		_, use := d.result(i)
 		if use == "implicit" {
-			d.returnValue(owner, i, 0, true)
+			d.returnValue(enclosing, i, 0, true)
 		}
 	}
 	// A jsonnet local without parameters binds a value.
@@ -109,9 +109,9 @@ func assignment(kind string) bool {
 	return has("assignment assignment_expression short_var_declaration variable_declarator assignment_statement let_declaration var_spec", kind)
 }
 
-func (d *document) returnValue(owner, value, slot int, implicit bool) {
-	d.returns[owner] = append(d.returns[owner], value)
-	d.analysis.emit("returns", d.ids[value], d.ids[owner], d.ids[value], int64(slot), bit(implicit))
+func (d *document) returnValue(enclosing, value, slot int, implicit bool) {
+	d.returns[enclosing] = append(d.returns[enclosing], value)
+	d.analysis.emit("returns", d.ids[value], d.ids[enclosing], d.ids[value], int64(slot), bit(implicit))
 }
 
 func (d *document) connect(i int, b binding, args []int) {
@@ -152,9 +152,9 @@ func (pass *flowPass) flow(i int) {
 	if n.Parent < 0 {
 		return
 	}
-	if n.Kind == "defer_statement" && d.owner[i] != 0 {
+	if n.Kind == "defer_statement" && d.enclosing[i] != 0 {
 		for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
-			d.edge(j, d.owner[i], relation.EdgeEffect, "possible")
+			d.edge(j, d.enclosing[i], relation.EdgeEffect, "possible")
 		}
 		d.gap(i, "edges", "deferred_effect")
 	}

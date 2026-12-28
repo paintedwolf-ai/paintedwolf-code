@@ -29,7 +29,7 @@ func checkWorkerTouches(r *invariants.Run) {
 	after := invariants.Identity{Pkg: internalPath + "tools", Recv: "WorkerWriteCoordinator", Name: "AfterWorkerWrite"}
 	begin := invariants.Identity{Pkg: internalPath + "tools", Recv: "WorkerWriteCoordinator", Name: "BeginWorkerEffect"}
 	launch := invariants.Identity{Pkg: internalPath + "exec", Name: "AgentLaunch"}
-	owners := map[invariants.Identity]string{
+	allowed := map[invariants.Identity]string{
 		record: workspace + ":Service.AfterWorkerWrite",
 		after:  tools + "/native:observeCommittedWorkerWrite",
 		begin:  tools + ":AgentCommandLaunch",
@@ -42,7 +42,7 @@ func checkWorkerTouches(r *invariants.Run) {
 				return
 			}
 			fn := f.EnclosingFunc(ref.Pos)
-			want := owners[ref.Object]
+			want := allowed[ref.Object]
 			if ref.Object == begin && path.Dir(f.Rel) == tools+"/native" {
 				want = tools + "/native:beginWorkerEffect"
 			}
@@ -58,6 +58,6 @@ func checkWorkerTouches(r *invariants.Run) {
 		}, record, after, begin, launch, concrete)
 	}
 	for _, id := range []invariants.Identity{record, after, begin, launch} {
-		r.Expect(seen[id], "worker write ownership of "+id.Name)
+		r.Expect(seen[id], "worker write boundary of "+id.Name)
 	}
 }

@@ -242,7 +242,7 @@ func (c *startupConnections) recoverFolder(ctx context.Context, stateRoot string
 		c.mu.Lock()
 		for _, set := range c.index.dirs {
 			for rec, state := range set.states {
-				if state.owner == found.root {
+				if state.holder == found.root {
 					set.confirm(rec)
 				}
 			}

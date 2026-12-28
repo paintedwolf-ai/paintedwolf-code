@@ -30,7 +30,7 @@ type connectionSet struct {
 }
 
 type connectionState struct {
-	owner    string
+	holder   string
 	settled  bool
 	settling chan struct{}
 	waiting  map[string]bool
@@ -111,7 +111,7 @@ func (idx *connectionInventory) held(root string) error {
 		}
 		for _, rec := range set.records {
 			state := set.states[rec]
-			if !state.settled && (state.owner == "" || root != "" && state.owner != root) && idx.touches(root, rec.MountPath) {
+			if !state.settled && (state.holder == "" || root != "" && state.holder != root) && idx.touches(root, rec.MountPath) {
 				errs = append(errs, fmt.Errorf("unsettled connection %s at %s", dir, rec.MountPath))
 			}
 		}
@@ -183,7 +183,7 @@ func (c *startupConnections) settle(ctx context.Context, coord *recovery.Coordin
 func (c *startupConnections) settleRecord(ctx context.Context, coord *recovery.Coordinator, set connectionSet, rec adapter.RecordedConnection) {
 	c.mu.Lock()
 	state := set.states[rec]
-	if state.settled || len(state.waiting) != 0 || state.owner != "" {
+	if state.settled || len(state.waiting) != 0 || state.holder != "" {
 		c.mu.Unlock()
 		return
 	}
@@ -334,7 +334,7 @@ func (c *startupConnections) discover(ctx context.Context, branchRoot string, co
 			set := idx.dirs[filepath.Clean(view.RuntimeViewDir)]
 			for _, rec := range view.Connections {
 				state := set.states[rec]
-				state.owner = tree.Root
+				state.holder = tree.Root
 				set.states[rec] = state
 			}
 			views = append(views, found)

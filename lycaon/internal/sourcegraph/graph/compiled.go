@@ -14,7 +14,7 @@ func (b binding) exported() bool {
 	case "python":
 		// An assignment or another import can replace this binding before
 		// the importer reads it, even when the original definition is unique.
-		k := symbol{d.owner[b.index], b.name}
+		k := symbol{d.enclosing[b.index], b.name}
 		_, competing := d.imports[k]
 		_, wildcard := d.imports[symbol{k.scope, "*"}]
 		return !competing && !wildcard && !d.pyWrites[k] && len(d.masks[k]) == 0
@@ -110,7 +110,7 @@ func (d *document) component(i int, b binding) {
 		d.components = map[symbol][]binding{}
 	}
 	name := d.unit.name(d.unit.field(parent, "name"))
-	key := symbol{d.owner[i], name}
+	key := symbol{d.enclosing[i], name}
 	d.components[key] = append(d.components[key], b)
 }
 
@@ -124,7 +124,7 @@ func (d *document) signal(i int) {
 			if name < 0 {
 				return
 			}
-			key := symbol{d.owner[i], d.unit.name(name)}
+			key := symbol{d.enclosing[i], d.unit.name(name)}
 			d.signals[key] = append(d.signals[key], name)
 		}
 	}
@@ -135,7 +135,7 @@ func (d *document) wire(i int) {
 	if obj < 0 || field < 0 {
 		return
 	}
-	comps := d.components[symbol{d.owner[i], d.unit.name(obj)}]
+	comps := d.components[symbol{d.enclosing[i], d.unit.name(obj)}]
 	if len(comps) != 1 {
 		return
 	}

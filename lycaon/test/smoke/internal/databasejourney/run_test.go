@@ -154,7 +154,7 @@ func TestLeaderExitStillCleansUpTermIgnoringDescendant(t *testing.T) {
 	sup := newSidecarSupervisor()
 
 	// Sidecar spawns a descendant that ignores SIGTERM, publishes its PID, and
-	// exits immediately. Group ownership must survive leader exit until cleanup.
+	// exits immediately. Group tracking must survive leader exit until cleanup.
 	resp := sup.handle(sidecarRequest{
 		Op: "start",
 		Argv: []string{
@@ -202,7 +202,7 @@ func TestLeaderExitStillCleansUpTermIgnoringDescendant(t *testing.T) {
 	assertReparentedDescendantGone(t, descendantInc, "TERM-ignoring descendant after leader exit")
 }
 
-func TestFailedOwnershipAfterSpawnKillsGroupAndRejects(t *testing.T) {
+func TestFailedCustodyAfterSpawnKillsGroupAndRejects(t *testing.T) {
 	tmp := t.TempDir()
 	readyPath := filepath.Join(tmp, "ready.json")
 	logPath := filepath.Join(tmp, "sidecar.log")
@@ -216,7 +216,7 @@ func TestFailedOwnershipAfterSpawnKillsGroupAndRejects(t *testing.T) {
 		sidecarInc, ok1 = osprocess.IncarnationOf(pids.Sidecar)
 		descendantInc, ok2 = osprocess.IncarnationOf(pids.Descendant)
 		captured = ok1 && ok2
-		// Inject ownership capture failure AFTER cmd.Start() and descendant spawn.
+		// Inject custody capture failure AFTER cmd.Start() and descendant spawn.
 		return osprocess.Incarnation{}, false
 	}
 
@@ -249,22 +249,22 @@ func TestFailedOwnershipAfterSpawnKillsGroupAndRejects(t *testing.T) {
 		t.Fatalf("expected structured incarnation_failed rejection, got %+v", resp)
 	}
 	if len(sup.procs) != 0 {
-		t.Fatalf("failed ownership left %d tracked sidecars", len(sup.procs))
+		t.Fatalf("failed custody left %d tracked sidecars", len(sup.procs))
 	}
 	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("sidecar incarnation %+v survived failed ownership cleanup: %v", sidecarInc, err)
+		t.Fatalf("sidecar incarnation %+v survived failed custody cleanup: %v", sidecarInc, err)
 	}
-	assertReparentedDescendantGone(t, descendantInc, "descendant after failed ownership")
+	assertReparentedDescendantGone(t, descendantInc, "descendant after failed custody")
 }
 
-func TestManagedSidecarLifecycleAndOwnershipRejection(t *testing.T) {
+func TestManagedSidecarLifecycleAndCustodyRejection(t *testing.T) {
 	module := configlayout.FindModuleRoot()
 	smokeDir := filepath.Join(module, "test", "smoke", "testdata", "database")
 	tmp := t.TempDir()
 	logPath := filepath.Join(tmp, "sidecar.log")
 	scriptPath := filepath.Join(tmp, "lifecycle.py")
 
-	// Exercises positive ownership (start, poll, graceful stop, crash),
+	// Exercises positive custody (start, poll, graceful stop, crash),
 	// structured negative-ACK rejection, and closed-pipe EOF rejection without
 	// matching error prose.
 	script := `import os, subprocess, sys, time
@@ -591,7 +591,7 @@ func TestReapTimeoutSharesSingleWaitAndForbidsResignaling(t *testing.T) {
 	}
 }
 
-func TestFailedStartupSignalingRetainsOwnershipUntilLaterCleanup(t *testing.T) {
+func TestFailedStartupSignalingRetainsCustodyUntilLaterCleanup(t *testing.T) {
 	tmp := t.TempDir()
 	readyPath := filepath.Join(tmp, "ready.json")
 	logPath := filepath.Join(tmp, "sidecar.log")
@@ -649,7 +649,7 @@ func TestFailedStartupSignalingRetainsOwnershipUntilLaterCleanup(t *testing.T) {
 		t.Fatalf("expected incarnation_failed rejection, got %+v", resp)
 	}
 	// Both sidecar and descendant survived the injected EPERM, so the
-	// supervisor must retain cleanup ownership in sup.procs.
+	// supervisor must retain cleanup custody in sup.procs.
 	if err := osprocess.Signal(sidecarInc, 0); err != nil {
 		t.Fatalf("sidecar died despite injected EPERM: %v", err)
 	}

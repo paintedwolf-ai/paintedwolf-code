@@ -50,7 +50,7 @@ func TestInspectDamagedHistory(t *testing.T) {
 		"missing first": "DELETE FROM howl_commits WHERE generation=1",
 		"missing last":  "DELETE FROM howl_commits WHERE generation=2",
 		"unreadable":    "UPDATE howl_commits SET inputs='{'",
-		"wrong owner":   "UPDATE howl_commits SET inputs='{}'",
+		"host table":    "UPDATE howl_commits SET inputs='{}'",
 		"unknown peer":  `UPDATE howl_commits SET inputs='{"rootA":0,"rootB":null}' WHERE generation=1`,
 	} {
 		t.Run(name, func(t *testing.T) {

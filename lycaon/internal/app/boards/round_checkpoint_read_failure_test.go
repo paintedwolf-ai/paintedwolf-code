@@ -132,20 +132,20 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 		t.Errorf("settled round without a checkpoint opened %q", manifest.CheckpointID)
 	}
 
-	// The migration records the number of owners before any of their
-	// references can be released. Only a sole owner can use the folder ID.
-	for _, owners := range []int{1, 2} {
+	// The migration records the number of holders before any of their
+	// references can be released. Only a sole holder can use the folder ID.
+	for _, holders := range []int{1, 2} {
 		migrated := *round1Task
-		migrated.ID = enqueue(fmt.Sprintf("migrated with %d owners", owners))
+		migrated.ID = enqueue(fmt.Sprintf("migrated with %d holders", holders))
 		_, err := database.ExecContext(ctx, `INSERT INTO worker_rounds
-			(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, legacy_folder_owners)
-			VALUES (?, ?, ?, 'local', ?, ?, ?, ?)`, receipt.WorkerID, 3+owners, migrated.ID, "upgrade-"+migrated.ID, stamp, stamp, owners)
+			(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, legacy_folder_holders)
+			VALUES (?, ?, ?, 'local', ?, ?, ?, ?)`, receipt.WorkerID, 3+holders, migrated.ID, "upgrade-"+migrated.ID, stamp, stamp, holders)
 		testutil.FailErr(t, "load migrated round", err)
 		_, manifest, found, readErr := session.OpenTaskCheckpointStore(ctx, &migrated, "")
 		releaseErr := workerrecords.CheckBranchRelease(ctx, queries, migrated.ID)
-		if owners == 1 {
+		if holders == 1 {
 			if readErr != nil || !found || manifest.CheckpointID != "chk-round-2" || releaseErr != nil {
-				t.Fatalf("sole owner: checkpoint=%q found=%v read=%v release=%v", manifest.CheckpointID, found, readErr, releaseErr)
+				t.Fatalf("sole holder: checkpoint=%q found=%v read=%v release=%v", manifest.CheckpointID, found, readErr, releaseErr)
 			}
 		} else if readErr == nil || manifest.CheckpointID != "" || releaseErr == nil {
 			t.Fatalf("shared folder: checkpoint=%q read=%v release=%v", manifest.CheckpointID, readErr, releaseErr)
