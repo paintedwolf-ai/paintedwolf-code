@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, getOwner, onCleanup } from "solid-js";
 import { cancelPointerChatAttachmentDrag, finishPointerChatAttachmentDrag, updatePointerChatAttachmentDrag } from "../../chat/composer/chat-attachment-drag.ts";
 import { clearFileTabDropTarget, commitFileTabTransfer, listenFileTabWindowDrag, returnFileTabTransfer, updateFileTabDropTarget, type FileTabWindowDrag, type FileTabWindowDragEvent, type ItemWindowDropPosition } from "../../platform/windows/item-windows.ts";
 import { createFilesTabTransfers } from "./files-tab-transfer.ts";
@@ -39,11 +39,13 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
     Boolean(buf && !isComposedBufferKind(buf.kind) && !isWorkerFileBuffer(buf) && !buf.worktreeId);
   let activeDragCleanup: (() => void) | null = null;
   let dragDisposed = false;
-  onCleanup(() => {
-    dragDisposed = true;
-    activeDragCleanup?.();
-    activeDragCleanup = null;
-  });
+  if (getOwner()) {
+    onCleanup(() => {
+      dragDisposed = true;
+      activeDragCleanup?.();
+      activeDragCleanup = null;
+    });
+  }
 
   const dropTargetFromPoint = (
     x: number,
@@ -469,6 +471,8 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
           );
         return () => {
           disposed = true;
+          activeDragCleanup?.();
+          activeDragCleanup = null;
           fileTabDropReady = false;
           fileTabDropTargetFingerprint = null;
           observer?.disconnect();
