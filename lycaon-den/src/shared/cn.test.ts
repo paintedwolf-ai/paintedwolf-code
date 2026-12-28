@@ -25,4 +25,19 @@ describe("cn", () => {
   it("lets caller padding override primitive defaults without duplicate px-*", () => {
     expect(cn("btn-primary px-8", "px-4")).toBe("btn-primary px-4");
   });
+
+  it("conflict-merges btn-primary-compact and btn-no as base variants in both orders while preserving orthogonal modifiers", () => {
+    expect(cn("btn-primary-compact", "btn-ghost")).toBe("btn-ghost");
+    expect(cn("btn-ghost", "btn-primary-compact")).toBe("btn-primary-compact");
+    expect(cn("btn-no", "btn-secondary")).toBe("btn-secondary");
+    expect(cn("btn-secondary", "btn-no")).toBe("btn-no");
+    expect(cn("btn-ghost btn-compact", "btn-secondary")).toBe("btn-compact btn-secondary");
+    expect(cn("btn-no btn-no--armed", "btn-danger")).toBe("btn-no--armed btn-danger");
+  });
+
+  it("merges input skins in both orders while keeping wrapper layout utilities orthogonal", () => {
+    expect(cn("den-input", "den-rules-input")).toBe("den-rules-input");
+    expect(cn("den-rules-input", "den-input")).toBe("den-input");
+    expect(cn("den-select w-full", "max-w-xs")).toBe("den-select w-full max-w-xs");
+  });
 });
