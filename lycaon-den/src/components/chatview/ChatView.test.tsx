@@ -651,11 +651,9 @@ describe("attachment-free workflow answer and approval redirect preservation", (
   it("blocks tool_approval, content_apply, and pending ask sends with staged files or pasted text before API calls and allows send after removal", async () => {
     const resolveCheckpoint = vi.fn(async () => undefined);
     const resolveWorkflowFeedback = vi.fn().mockResolvedValue({});
-    const onSend = vi.fn().mockResolvedValue(undefined);
 
-    const { appStore, composer, setWorkflows, unmount } = mountChat({
+    const { appStore, onSend, composer, setWorkflows, unmount } = mountChat({
       client: { resolveCheckpoint, resolveWorkflowFeedback },
-      onSend,
     });
     const setPending = (checkpoints: PendingCheckpoint[]) =>
       appStore.actions.setPendingCheckpoints(
