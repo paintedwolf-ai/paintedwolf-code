@@ -178,72 +178,86 @@ mod tests {
     }
 
     #[test]
-    fn automatic_commit_serializes_with_simultaneous_preference_writer_and_releases_before_spawn() {
+    fn automatic_commit_holds_preference_lock_across_write_and_releases_before_spawn() {
         let root = crate::test_support::TempDir::new("commit-writer-ordering");
         let prefs_dir = root.join("updates");
         std::fs::create_dir_all(&prefs_dir).unwrap();
         persistence::write_preferences(&prefs_dir, &prefs(true)).unwrap();
 
-        // 1. Writer holds preferences.lock and disables updates while commit waits; commit observes disable.
-        let writer_lock =
-            record_lock::acquire(&prefs_dir, persistence::PREFERENCES_LOCK_FILE).unwrap();
-        let dir_for_commit = prefs_dir.clone();
-        let mut tx_waiting = super::super::tests::fixture(&root);
-        tx_waiting.phase = Phase::Prepared;
-        let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
-        let commit_thread = std::thread::spawn(move || {
-            started_tx.send(()).unwrap();
-            let result = commit_with(
-                &mut tx_waiting,
-                ActivationOrigin::Automatic,
-                Some(&dir_for_commit),
-                |_| panic!("must not commit after writer disables"),
-                |_| panic!("must not spawn after writer disables"),
-            );
-            (result, tx_waiting.phase)
-        });
-        started_rx.recv().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        persistence::write_preferences(&prefs_dir, &prefs(false)).unwrap();
-        drop(writer_lock);
-        let (result, phase) = commit_thread.join().unwrap();
-        assert_eq!(result.unwrap_err().code, Failure::Cancelled);
-        assert_eq!(phase, Phase::Prepared);
-
-        // 2. When enabled, preferences.lock is held across journal commit write and released before spawn.
-        persistence::write_preferences(&prefs_dir, &prefs(true)).unwrap();
+        // 1. Direct lock probe proves preferences.lock is held across revalidation + journal commit
+        //    write (blocking concurrent preference writers) and released before helper spawn.
         let mut tx_allowed = super::super::tests::fixture(&root);
         tx_allowed.phase = Phase::Prepared;
         let lock_held_during_write = Arc::new(AtomicBool::new(false));
         let lock_released_before_spawn = Arc::new(AtomicBool::new(false));
+        let (in_write_tx, in_write_rx) = std::sync::mpsc::channel::<()>();
+        let (release_write_tx, release_write_rx) = std::sync::mpsc::channel::<()>();
+        let dir_for_commit = prefs_dir.clone();
         let dir_for_write = prefs_dir.clone();
         let dir_for_spawn = prefs_dir.clone();
         let held_flag = lock_held_during_write.clone();
         let released_flag = lock_released_before_spawn.clone();
-        commit_with(
-            &mut tx_allowed,
-            ActivationOrigin::Automatic,
-            Some(&prefs_dir),
-            move |t| {
-                assert_eq!(t.phase, Phase::Committed);
-                let probe =
-                    record_lock::open(&dir_for_write, persistence::PREFERENCES_LOCK_FILE).unwrap();
-                held_flag.store(
-                    matches!(probe.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
-                    Ordering::SeqCst,
-                );
-                Ok(())
-            },
-            move |_| {
-                let probe =
-                    record_lock::open(&dir_for_spawn, persistence::PREFERENCES_LOCK_FILE).unwrap();
-                released_flag.store(probe.try_lock().is_ok(), Ordering::SeqCst);
-                Ok(())
-            },
-        )
-        .unwrap();
+
+        let commit_thread = std::thread::spawn(move || {
+            commit_with(
+                &mut tx_allowed,
+                ActivationOrigin::Automatic,
+                Some(&dir_for_commit),
+                move |t| {
+                    assert_eq!(t.phase, Phase::Committed);
+                    let probe =
+                        record_lock::open(&dir_for_write, persistence::PREFERENCES_LOCK_FILE)
+                            .unwrap();
+                    held_flag.store(
+                        matches!(probe.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+                        Ordering::SeqCst,
+                    );
+                    in_write_tx.send(()).unwrap();
+                    release_write_rx.recv().unwrap();
+                    Ok(())
+                },
+                move |_| {
+                    let probe =
+                        record_lock::open(&dir_for_spawn, persistence::PREFERENCES_LOCK_FILE)
+                            .unwrap();
+                    released_flag.store(probe.try_lock().is_ok(), Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        });
+
+        // Deterministic barrier: commit_with is paused inside write_transaction holding preferences.lock.
+        in_write_rx.recv().unwrap();
+        let external_probe =
+            record_lock::open(&prefs_dir, persistence::PREFERENCES_LOCK_FILE).unwrap();
+        assert!(matches!(
+            external_probe.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        release_write_tx.send(()).unwrap();
+        commit_thread.join().unwrap();
         assert!(lock_held_during_write.load(Ordering::SeqCst));
         assert!(lock_released_before_spawn.load(Ordering::SeqCst));
+
+        // 2. Writer-before-commit: disabling under preferences.lock before commit causes refusal.
+        {
+            let _writer_lock =
+                record_lock::acquire(&prefs_dir, persistence::PREFERENCES_LOCK_FILE).unwrap();
+            persistence::write_preferences(&prefs_dir, &prefs(false)).unwrap();
+        }
+        let mut tx_after_disable = super::super::tests::fixture(&root);
+        tx_after_disable.phase = Phase::Prepared;
+        let err = commit_with(
+            &mut tx_after_disable,
+            ActivationOrigin::Automatic,
+            Some(&prefs_dir),
+            |_| panic!("must not commit after writer disables"),
+            |_| panic!("must not spawn after writer disables"),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, Failure::Cancelled);
+        assert_eq!(tx_after_disable.phase, Phase::Prepared);
     }
 
     #[test]
