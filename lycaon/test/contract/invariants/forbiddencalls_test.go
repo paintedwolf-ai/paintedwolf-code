@@ -642,7 +642,7 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	})
 	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/tools/native/survey/find.go", 5, 15, invariants.ID{Call: "check", Finding: "violation", Key: "internal/tools/native/survey/find.go:5"})
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/tools/native/survey/find.go", 5, 23, invariants.ID{Call: "check", Finding: "violation", Key: "internal/tools/native/survey/find.go:5"})
 }
 
 func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
@@ -672,7 +672,7 @@ func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
 	})
 	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/api/extensionadmin/extensions.go", 5, 49, invariants.ID{Call: "check", Finding: "violation", Key: "internal/api/extensionadmin/extensions.go:5"})
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/api/extensionadmin/extensions.go", 5, 51, invariants.ID{Call: "check", Finding: "violation", Key: "internal/api/extensionadmin/extensions.go:5"})
 }
 
 func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
