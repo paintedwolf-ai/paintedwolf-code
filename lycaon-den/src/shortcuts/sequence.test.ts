@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   displayBinding,
@@ -21,6 +22,7 @@ import {
   registerCommandHandler,
   resetDispatcherForTests,
   setComposerFocused,
+  setDispatcherContextForTests,
   setDispatcherPlatformForTests,
   setShortcutOverrides,
   shortcutBindingAvailable,
@@ -390,6 +392,68 @@ describe("pending prefix lifecycle", () => {
     });
     expect(esc.handled).toBe(true);
     expect(pendingLeaderChord()).toBeNull();
+  });
+
+  it("gates leader-dispatched files editing commands by the second-key target region", () => {
+    setDispatcherContextForTests(() => ({
+      filesStageActive: true,
+      overlayActive: false,
+      composerFocused: false,
+    }));
+    setShortcutOverrides({
+      [NAV_LEADER_ID]: "Mod+;",
+      [stockBindingId("editor-to-upper-case")]: "Mod+; U",
+      [SEARCH_OPEN_BINDING]: "Mod+; S",
+    });
+    const upper = vi.fn();
+    const search = vi.fn();
+    registerCommandHandler("editor.toUpperCase", upper);
+    registerCommandHandler("search.open", search);
+
+    const input = document.createElement("input");
+    const cmContent = document.createElement("div");
+    cmContent.className = "cm-content";
+    cmContent.setAttribute("contenteditable", "true");
+
+    const leaderOn = (target: EventTarget) =>
+      dispatchKeyboardEvent({
+        key: ";",
+        code: "Semicolon",
+        metaKey: true,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        target,
+      });
+    const secondKeyOn = (key: string, code: string, target: EventTarget) =>
+      dispatchKeyboardEvent({
+        key,
+        code,
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        target,
+      });
+
+    // Leader starts in editor, focus moves to text input before second key: blocked.
+    leaderOn(cmContent);
+    const blocked = secondKeyOn("u", "KeyU", input);
+    expect(blocked.handled).toBe(true);
+    expect(blocked.commandId).toBeNull();
+    expect(upper).not.toHaveBeenCalled();
+
+    // Leader starts in text input, focus moves to editor before second key: allowed.
+    leaderOn(input);
+    const allowed = secondKeyOn("u", "KeyU", cmContent);
+    expect(allowed.handled).toBe(true);
+    expect(upper).toHaveBeenCalledOnce();
+
+    // Existing global leader command still runs when focused in a text input.
+    leaderOn(input);
+    const globalResult = secondKeyOn("s", "KeyS", input);
+    expect(globalResult.handled).toBe(true);
+    expect(search).toHaveBeenCalledOnce();
   });
 
 });

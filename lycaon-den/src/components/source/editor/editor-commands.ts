@@ -296,7 +296,7 @@ function mapCase(upper: boolean): StateCommand {
       if (range.empty) {
         const word = wordAround(state, range.head);
         if (!word) {
-          nextRanges.push(range);
+          nextRanges.push(EditorSelection.cursor(range.head + offset));
           continue;
         }
         from = word.from;
@@ -326,7 +326,7 @@ function mapCase(upper: boolean): StateCommand {
     if (!any) return false;
     apply(state, dispatch, {
       changes,
-      selection: EditorSelection.create(nextRanges, nextRanges.length - 1),
+      selection: EditorSelection.create(nextRanges, state.selection.mainIndex),
       userEvent: "input",
     });
     return true;

@@ -531,6 +531,9 @@ export function dispatchKeyboardEvent(
     if (!matched) {
       return { commandId: null, chord: `${leader} ${bare}`, handled: true };
     }
+    if (!bindingAcceptsTarget(matched, leader, event.target)) {
+      return { commandId: null, chord: `${leader} ${bare}`, handled: true };
+    }
     const commandId = matched.commandId;
     // The leader controls its second key even when the action declines.
     runBinding(matched);

@@ -84,4 +84,41 @@ describe("case conversion selections", () => {
     expect(state.doc.toString()).toBe("i̇");
     expect(state.selection.main.to).toBe(2);
   });
+
+  it("maps multiple empty carets, backward direction, and mainIndex across expanding edits", () => {
+    // "ß" at [0,1] -> "SS" (+1), empty caret at 2 (between spaces),
+    // "ß" at [5,6] -> "SS" (+2), empty caret at 7 (between spaces).
+    const initial = EditorSelection.create(
+      [
+        EditorSelection.range(1, 0),
+        EditorSelection.cursor(2),
+        EditorSelection.range(5, 6),
+        EditorSelection.cursor(7),
+      ],
+      1,
+    );
+    const state = run(toUpperCase, "ß   aß   b", initial);
+    expect(state.doc.toString()).toBe("SS   aSS   b");
+    expect(state.selection.mainIndex).toBe(1);
+    expect(
+      state.selection.ranges.map((r) => ({ anchor: r.anchor, head: r.head })),
+    ).toEqual([
+      { anchor: 2, head: 0 },
+      { anchor: 3, head: 3 },
+      { anchor: 6, head: 8 },
+      { anchor: 9, head: 9 },
+    ]);
+
+    // Subsequent insertion at the mapped empty carets lands at the shifted offsets.
+    const afterInsert = state.update(
+      state.changeByRange((range) => {
+        if (!range.empty) return { range };
+        return {
+          changes: { from: range.head, insert: "X" },
+          range: EditorSelection.cursor(range.head + 1),
+        };
+      }),
+    ).state;
+    expect(afterInsert.doc.toString()).toBe("SS X  aSS X  b");
+  });
 });
