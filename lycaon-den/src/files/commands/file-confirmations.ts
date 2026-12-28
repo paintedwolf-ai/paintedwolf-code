@@ -41,14 +41,10 @@ type ConfirmationDependencies = Pick<FilesScope, "projectId" | "state" | "closeB
 
 export function createFileConfirmations({ projectId, state, closeBuffer, closeBuffers, reloadBuffer,
   discardBuffer, performSave, saveable, setSaveError }: ConfirmationDependencies) {
-  const [confirm, setConfirm] = createSignal<ConfirmTarget | null>(null);
+  const [confirm, setRawConfirm] = createSignal<ConfirmTarget | null>(null);
   const [bulkClose, setBulkClose] = createSignal<BulkCloseState>(null);
   const [deleteGuard, setRawDeleteGuard] = createSignal<DeleteGuard | null>(null);
-  const setDeleteGuard = (next: DeleteGuard | null) => {
-    const previous = deleteGuard();
-    if (previous && previous !== next) previous.resolve("cancel");
-    setRawDeleteGuard(next);
-  };
+  let confirmEpoch = 0;
   let pendingEditorAction: PendingEditorAction | null = null;
   const settleEditorAction = (entry: PendingEditorAction | null, result: "proceed" | "cancel") => {
     if (!entry || entry.settled) return;
@@ -56,15 +52,25 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
     if (pendingEditorAction === entry) pendingEditorAction = null;
     entry.resolve(result);
   };
+  const setConfirm = (next: ConfirmTarget | null) => {
+    confirmEpoch++;
+    settleEditorAction(pendingEditorAction, "cancel");
+    setRawConfirm(next);
+  };
+  const setDeleteGuard = (next: DeleteGuard | null) => {
+    const previous = deleteGuard();
+    if (previous && previous !== next) previous.resolve("cancel");
+    setRawDeleteGuard(next);
+  };
   const ensureCleanDiskForEditorAction = (
     key: FileBufferKey,
   ): Promise<"proceed" | "cancel"> => {
     const buf = state().byKey[key];
     if (!buf?.dirty) return Promise.resolve("proceed");
-    settleEditorAction(pendingEditorAction, "cancel");
     return new Promise((resolve) => {
-      pendingEditorAction = { resolve, settled: false };
+      const entry: PendingEditorAction = { resolve, settled: false };
       setConfirm({ intent: "editor-action", key });
+      pendingEditorAction = entry;
     });
   };
 
@@ -97,8 +103,12 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
   const onConfirmDiscard = () => {
     const target = confirm();
     const bulk = bulkClose();
-    const duringDelete = deleteGuard() != null;
-    setConfirm(null);
+    const capturedGuard = deleteGuard();
+    const duringDelete = capturedGuard != null;
+    const capturedEditorAction = target?.intent === "editor-action" ? pendingEditorAction : null;
+    const discardEpoch = confirmEpoch;
+    // Dismiss the dialog for this in-flight discard without treating it as supersession.
+    setRawConfirm(null);
     setBulkClose(null);
     if (!target) return;
     // Discarded tabs close before host completion.
@@ -114,19 +124,23 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
         if (duringDelete) onConfirmCancel();
         return;
       }
-      if (duringDelete) finishDeleteGuardStep();
+      if (capturedGuard && deleteGuard() === capturedGuard) finishDeleteGuardStep();
       return;
     }
-    const capturedEditorAction = target.intent === "editor-action" ? pendingEditorAction : null;
     void (async () => {
       await discardBuffer(target.key);
+      if (confirmEpoch !== discardEpoch) {
+        settleEditorAction(capturedEditorAction, "cancel");
+        return;
+      }
       if (target.intent === "editor-action") {
         setSaveError(null);
         settleEditorAction(capturedEditorAction, "proceed");
       } else if (target.intent === "discard") {
         setSaveError(null);
-        if (duringDelete) finishDeleteGuardStep();
-        else queueMicrotask(() => {
+        if (capturedGuard) {
+          if (deleteGuard() === capturedGuard) finishDeleteGuardStep();
+        } else queueMicrotask(() => {
           if (state().activeKey === target.key && document.activeElement === document.body) {
             getFilesEditorView(projectId(), target.key)?.focus();
           }
@@ -137,7 +151,7 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
       }
     })().catch((err) => {
       settleEditorAction(capturedEditorAction, "cancel");
-      setSaveError(sourceSaveErrorMessage(err));
+      if (confirmEpoch === discardEpoch) setSaveError(sourceSaveErrorMessage(err));
     });
   };
 
@@ -155,7 +169,7 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
             const ok = await performSave(key);
             if (confirm() !== target || bulkClose() !== bulk) return;
             if (!ok) {
-              setConfirm(null);
+              setRawConfirm(null);
               setBulkClose(null);
               return;
             }
@@ -163,7 +177,7 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
           if (confirm() !== target || bulkClose() !== bulk) return;
           const keys = bulk.keys;
           const foreign = bulk.foreignDelete;
-          setConfirm(null);
+          setRawConfirm(null);
           setBulkClose(null);
           if (!closeBuffers(keys)) return;
           if (foreign) {
@@ -174,7 +188,7 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
             );
           }
         } catch {
-          if (confirm() === target) setConfirm(null);
+          if (confirm() === target) setRawConfirm(null);
           if (bulkClose() === bulk) setBulkClose(null);
         }
       })();
@@ -190,7 +204,7 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
     void performSave(target.key).then(
       async (ok) => {
         const stillCurrent = confirm() === target;
-        if (stillCurrent) setConfirm(null);
+        if (stillCurrent) setRawConfirm(null);
         if (!ok) {
           revokeCapturedGuard();
           settleEditorAction(capturedEditorAction, "cancel");
@@ -211,7 +225,7 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
         }
       },
       () => {
-        if (confirm() === target) setConfirm(null);
+        if (confirm() === target) setRawConfirm(null);
         revokeCapturedGuard();
         settleEditorAction(capturedEditorAction, "cancel");
       },

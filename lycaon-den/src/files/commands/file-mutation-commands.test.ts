@@ -409,3 +409,90 @@ it("does not close a buffer or clear a replacement dialog on stale close or bulk
   expect(closeBuffers).not.toHaveBeenCalled();
   expect(confirmations.confirm()).toEqual({ intent: "close", key: second });
 });
+
+it.each([
+  ["requestCloseTab", (c: ReturnType<typeof createFileConfirmations>, key: string) => c.requestCloseTab(key)],
+  ["requestReload", (c: ReturnType<typeof createFileConfirmations>, key: string) => c.requestReload(key)],
+  ["requestDiscard", (c: ReturnType<typeof createFileConfirmations>, key: string) => c.requestDiscard(key)],
+  ["setConfirm(bulk-close)", (c: ReturnType<typeof createFileConfirmations>, key: string) => {
+    c.setBulkClose({ keys: [key], dirtyKeys: [key] });
+    c.setConfirm({ intent: "bulk-close", fileNames: ["second.md"] });
+  }],
+] as const)("cancels a pending editor-action prompt when %s supersedes it", async (_label, supersede) => {
+  const first = dirtyFile("drafts/first.md");
+  const second = dirtyFile("drafts/second.md");
+  const confirmations = createRoot((dispose) => {
+    onTestFinished(dispose);
+    return createFileConfirmations({
+      projectId: () => project,
+      state: () => projectFilesState(project),
+      closeBuffer: (key, options) => closeFilesBuffer(project, key, options),
+      closeBuffers: (keys, options) => closeFilesBuffers(project, keys, options),
+      reloadBuffer: vi.fn(),
+      discardBuffer: vi.fn(async () => undefined),
+      performSave: vi.fn(async () => true),
+      saveable: () => true,
+      setSaveError: vi.fn(),
+    });
+  });
+
+  const actionA = confirmations.ensureCleanDiskForEditorAction(first);
+  flush();
+  expect(confirmations.confirm()).toEqual({ intent: "editor-action", key: first });
+
+  supersede(confirmations, second);
+  flush();
+  await expect(actionA).resolves.toBe("cancel");
+});
+
+it("distinguishes own in-flight discard from true supersession and ignores stale discard completion", async () => {
+  const first = dirtyFile("drafts/first.md");
+  const second = dirtyFile("drafts/second.md");
+  let resolveOwnDiscard!: () => void;
+  let resolveStaleReloadDiscard!: () => void;
+  let discardStep = 0;
+  const discardBuffer = vi.fn(() => {
+    discardStep++;
+    if (discardStep === 1) return new Promise<void>((resolve) => { resolveOwnDiscard = resolve; });
+    return new Promise<void>((resolve) => { resolveStaleReloadDiscard = resolve; });
+  });
+  const reloadBuffer = vi.fn();
+  const setSaveError = vi.fn();
+
+  const confirmations = createRoot((dispose) => {
+    onTestFinished(dispose);
+    return createFileConfirmations({
+      projectId: () => project,
+      state: () => projectFilesState(project),
+      closeBuffer: (key, options) => closeFilesBuffer(project, key, options),
+      closeBuffers: (keys, options) => closeFilesBuffers(project, keys, options),
+      reloadBuffer,
+      discardBuffer,
+      performSave: vi.fn(async () => true),
+      saveable: () => true,
+      setSaveError,
+    });
+  });
+
+  // 1. Own in-flight discard for editor-action dismisses dialog without cancelling actionA, then proceeds.
+  const actionA = confirmations.ensureCleanDiskForEditorAction(first);
+  flush();
+  confirmations.onConfirmDiscard();
+  expect(confirmations.confirm()).toBeNull();
+  resolveOwnDiscard();
+  await expect(actionA).resolves.toBe("proceed");
+
+  // 2. Stale reload discard superseded by a newer confirmation must not clear newer errors or reload.
+  setSaveError.mockClear();
+  confirmations.requestReload(first);
+  flush();
+  confirmations.onConfirmDiscard();
+  confirmations.requestCloseTab(second);
+  flush();
+  resolveStaleReloadDiscard();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(reloadBuffer).not.toHaveBeenCalled();
+  expect(setSaveError).not.toHaveBeenCalled();
+  expect(confirmations.confirm()).toEqual({ intent: "close", key: second });
+});
