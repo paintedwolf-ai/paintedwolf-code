@@ -1,4 +1,4 @@
-import { APP_SCOPE } from "./notice-scope.ts";
+import { APP_SCOPE, projectScope } from "./notice-scope.ts";
 import { describe, expect, it } from "vitest";
 import { LycaonApiError } from "../api/http.ts";
 import { CLIENT_NOTICES } from "./client-notices.generated.ts";
