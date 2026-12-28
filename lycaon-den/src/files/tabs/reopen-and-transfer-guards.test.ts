@@ -81,6 +81,7 @@ describe("reopen checkout scope and tab transfer guards", () => {
       rootId: "r1",
       rootLabel: "repo",
       path: "src/feature.ts",
+      branchId: "",
       intent: "permanent",
     });
     const wtKey = openFilesBuffer("p1", {
@@ -91,6 +92,7 @@ describe("reopen checkout scope and tab transfer guards", () => {
       branchId: "worktree:wt-feature",
       intent: "permanent",
     });
+    expect(primaryKey).not.toBe(wtKey);
 
     await commands.closeBuffer(primaryKey);
     await commands.closeBuffer(wtKey);
@@ -132,8 +134,10 @@ describe("reopen checkout scope and tab transfer guards", () => {
       rootId: "r1",
       rootLabel: "repo",
       path: "src/feature.ts",
+      branchId: "",
       intent: "permanent",
     });
+    expect(primaryKey).not.toBe(wtKey);
 
     // Real producers push jumps without manually passing worktreeId/branchId.
     pushProjectJump("p1", { bufferKey: wtKey, rootId: "r1", path: "src/feature.ts", line: 12 }, 1_000);
