@@ -3,6 +3,7 @@ package contract
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -11,6 +12,13 @@ import (
 	"testing"
 
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
+)
+
+var (
+	errArchiveDuplicateEntry   = errors.New("duplicate SHA256SUMS entry")
+	errArchiveMissingFile      = errors.New("missing file listed in SHA256SUMS")
+	errArchiveChecksumMismatch = errors.New("archive checksum mismatch")
+	errArchiveUnrecordedFile   = errors.New("unrecorded file in archive")
 )
 
 // TestWorkflowArchiveChecksums verifies that every sealed copy under archive/<workflow>/<version>/
@@ -65,7 +73,7 @@ func verifyWorkflowArchiveDir(archiveDir string) error {
 		}
 		relPath := filepath.ToSlash(filepath.Clean(fields[1]))
 		if _, dup := expectedSums[relPath]; dup {
-			return fmt.Errorf("duplicate SHA256SUMS entry %q in %s", relPath, sumsPath)
+			return fmt.Errorf("%w: %q in %s", errArchiveDuplicateEntry, relPath, sumsPath)
 		}
 		expectedSums[relPath] = fields[0]
 	}
@@ -74,18 +82,22 @@ func verifyWorkflowArchiveDir(archiveDir string) error {
 		return fmt.Errorf("%s has no checksum entries", sumsPath)
 	}
 
-	var errs []string
+	var errs []error
 	// Verify each file listed in SHA256SUMS matches.
 	for relPath, expectedHex := range expectedSums {
 		fullPath := filepath.Join(archiveDir, filepath.FromSlash(relPath))
 		data, err := os.ReadFile(fullPath)
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, fmt.Errorf("%w: %s", errArchiveMissingFile, relPath))
+				continue
+			}
 			return fmt.Errorf("reading file %s listed in SHA256SUMS: %w", fullPath, err)
 		}
 		sum := sha256.Sum256(data)
 		actualHex := hex.EncodeToString(sum[:])
 		if actualHex != expectedHex {
-			errs = append(errs, fmt.Sprintf("checksum mismatch for %s: got %s, want %s", relPath, actualHex, expectedHex))
+			errs = append(errs, fmt.Errorf("%w: %s got %s, want %s", errArchiveChecksumMismatch, relPath, actualHex, expectedHex))
 		}
 	}
 
@@ -106,17 +118,14 @@ func verifyWorkflowArchiveDir(archiveDir string) error {
 			return nil
 		}
 		if _, ok := expectedSums[rel]; !ok {
-			errs = append(errs, fmt.Sprintf("file %s in %s is not recorded in SHA256SUMS", rel, archiveDir))
+			errs = append(errs, fmt.Errorf("%w: %s in %s", errArchiveUnrecordedFile, rel, archiveDir))
 		}
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("walking %s: %w", archiveDir, err)
 	}
-	if len(errs) > 0 {
-		return fmt.Errorf("%s", strings.Join(errs, "; "))
-	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func TestVerifyWorkflowArchiveDirRejectsDuplicatesAndChecksBothDirections(t *testing.T) {
@@ -163,8 +172,8 @@ func TestVerifyWorkflowArchiveDirRejectsDuplicatesAndChecksBothDirections(t *tes
 				dir := filepath.Join(t.TempDir(), "archive", "sample", "1.0.0")
 				writeArchive(t, dir, map[string]string{"workflow.yaml": identicalBody}, tc.sums)
 				err := verifyWorkflowArchiveDir(dir)
-				if err == nil || !strings.Contains(err.Error(), "duplicate SHA256SUMS entry") {
-					t.Fatalf("%s: verifyWorkflowArchiveDir err = %v, want duplicate entry error", tc.name, err)
+				if !errors.Is(err, errArchiveDuplicateEntry) {
+					t.Fatalf("%s: verifyWorkflowArchiveDir err = %v, want %v", tc.name, err, errArchiveDuplicateEntry)
 				}
 			})
 		}
@@ -193,12 +202,22 @@ func TestVerifyWorkflowArchiveDirRejectsDuplicatesAndChecksBothDirections(t *tes
 		contractcheck.FailErr(t, "verify archive v2", verifyWorkflowArchiveDir(v2))
 	})
 
-	t.Run("enforces both directions", func(t *testing.T) {
+	t.Run("enforces both directions against paired valid control", func(t *testing.T) {
 		t.Parallel()
+		validDir := filepath.Join(t.TempDir(), "archive", "sample", "1.0.0")
+		writeArchive(t, validDir, map[string]string{"workflow.yaml": identicalBody}, identicalHex+"  workflow.yaml\n")
+		contractcheck.FailErr(t, "paired valid control", verifyWorkflowArchiveDir(validDir))
+
 		mismatchDir := filepath.Join(t.TempDir(), "archive", "sample", "1.0.0")
 		writeArchive(t, mismatchDir, map[string]string{"workflow.yaml": "tampered\n"}, identicalHex+"  workflow.yaml\n")
-		if err := verifyWorkflowArchiveDir(mismatchDir); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
-			t.Fatalf("checksum mismatch err = %v, want mismatch error", err)
+		if err := verifyWorkflowArchiveDir(mismatchDir); !errors.Is(err, errArchiveChecksumMismatch) {
+			t.Fatalf("checksum mismatch err = %v, want %v", err, errArchiveChecksumMismatch)
+		}
+
+		missingDir := filepath.Join(t.TempDir(), "archive", "sample", "1.0.0")
+		writeArchive(t, missingDir, map[string]string{"workflow.yaml": identicalBody}, identicalHex+"  workflow.yaml\n"+identicalHex+"  missing.yaml\n")
+		if err := verifyWorkflowArchiveDir(missingDir); !errors.Is(err, errArchiveMissingFile) {
+			t.Fatalf("missing listed file err = %v, want %v", err, errArchiveMissingFile)
 		}
 
 		extraDir := filepath.Join(t.TempDir(), "archive", "sample", "1.0.0")
@@ -206,8 +225,8 @@ func TestVerifyWorkflowArchiveDirRejectsDuplicatesAndChecksBothDirections(t *tes
 			"workflow.yaml": identicalBody,
 			"untracked.txt": "extra\n",
 		}, identicalHex+"  workflow.yaml\n")
-		if err := verifyWorkflowArchiveDir(extraDir); err == nil || !strings.Contains(err.Error(), "not recorded in SHA256SUMS") {
-			t.Fatalf("untracked file err = %v, want unrecorded file error", err)
+		if err := verifyWorkflowArchiveDir(extraDir); !errors.Is(err, errArchiveUnrecordedFile) {
+			t.Fatalf("untracked file err = %v, want %v", err, errArchiveUnrecordedFile)
 		}
 	})
 }
