@@ -85,7 +85,7 @@ func TestTriggerPhaseEnterSyncsBlueprintApprovalTranscriptForAnyPhaseName(t *tes
 	vars := runstate.StampHumanApprovalPhase(nil, approvalPhase.HumanApproval, run.BlueprintPath)
 	testutil.FailErr(t, "Store.UpdateVars approval phase", mgr.Store.State.UpdateVars(ctx, run, projectDir, vars))
 
-	mgr.Phases.Entries.Trigger(ctx, run, projectDir, approvalPhase)
+	testutil.FailErr(t, "Entries.Trigger approval phase", mgr.Phases.Entries.Trigger(ctx, run, run.Revision, projectDir, approvalPhase))
 	msgs, err := mgr.TranscriptStore.GetMessages(ctx, run.SessionID)
 	testutil.FailErr(t, "GetMessages", err)
 	blueprintRow, found := findBlueprintTranscriptMessage(msgs, run.BlueprintPath)
