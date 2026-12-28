@@ -125,7 +125,7 @@ describe("checkpoint decisions", () => {
     await owner.skipReviewPath(contentCheckpoint(), mode);
     expect(resolveCheckpoint).toHaveBeenCalledOnce();
     expect(skipReviewPath).toHaveBeenCalledExactlyOnceWith(
-      { path: "notes.txt", tool: "write", mode },
+      { path: "notes.txt", tool: "edit", mode },
       "project",
     );
     dispose();

@@ -111,7 +111,7 @@ describe("content apply skip UI and submission", () => {
   it("does not offer skip when broad or cross-tool rules exist, while keeping ordinary selective apply", async () => {
     const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
     const getReviewSettings = vi.fn().mockResolvedValue({
-      review_paths: [{ tool: "write", path: "notes.txt" }, { tool: "write", path: "**" }],
+      review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "**" }],
     });
     mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, getReviewSettings }));
 
@@ -135,7 +135,7 @@ describe("content apply skip UI and submission", () => {
     const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
     const skipReviewPath = vi.fn().mockResolvedValue({});
     const getReviewSettings = vi.fn().mockResolvedValue({
-      review_paths: [{ tool: "write", path: "notes.txt" }, { tool: "write", path: "other.txt" }],
+      review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "other.txt" }],
     });
     mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, skipReviewPath, getReviewSettings }));
 
@@ -166,7 +166,7 @@ describe("content apply skip UI and submission", () => {
       approved_hunks: ["host-hunk-1"],
     });
     expect(skipReviewPath).toHaveBeenCalledExactlyOnceWith(
-      { path: "notes.txt", tool: "write", mode },
+      { path: "notes.txt", tool: "edit", mode },
       "project",
     );
   });
@@ -175,7 +175,7 @@ describe("content apply skip UI and submission", () => {
     const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
     const skipReviewPath = vi.fn().mockResolvedValue({});
     const getReviewSettings = vi.fn().mockResolvedValue({
-      review_paths: [{ tool: "write", path: "notes.txt" }, { tool: "write", path: "other.txt" }],
+      review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "other.txt" }],
     });
     const base = contentCheckpoint();
     const noHunks: PendingCheckpoint = {
@@ -200,7 +200,7 @@ describe("content apply skip UI and submission", () => {
       decision: "approve",
     });
     expect(skipReviewPath).toHaveBeenCalledExactlyOnceWith(
-      { path: "notes.txt", tool: "write", mode: "always" },
+      { path: "notes.txt", tool: "edit", mode: "always" },
       "project",
     );
   });
@@ -250,7 +250,7 @@ describe("content apply skip UI and submission", () => {
     });
     expect(events).toEqual(["resolve:fail", "resolve:ok", "skip"]);
     expect(skipReviewPath).toHaveBeenCalledExactlyOnceWith(
-      { path: "notes.txt", tool: "write", mode: "always" },
+      { path: "notes.txt", tool: "edit", mode: "always" },
       "project",
     );
     dispose();
