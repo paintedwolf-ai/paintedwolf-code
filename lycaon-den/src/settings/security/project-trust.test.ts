@@ -104,6 +104,7 @@ describe("project trust publication", () => {
     resolveFirst(firstTrust);
     await first;
     expect(projectTrustView("project")).toMatchObject({ value: firstTrust, error: null });
+    await Promise.resolve();
     expect(order).toEqual(["first-start", "second-start"]);
 
     rejectSecond(new Error("suggestions save rejected"));
