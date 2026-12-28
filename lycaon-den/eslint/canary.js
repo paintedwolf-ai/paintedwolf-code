@@ -14,6 +14,7 @@ import { cases as leakCases } from "./rules/no-show-accessor-prop-leak.js";
 import { cases as groupCases } from "./rules/no-redeclared-vocab-groups.js";
 import { cases as vocabLiteralCases } from "./rules/no-vocab-literal-comparisons.js";
 import { cases as vocabExhaustiveCases } from "./rules/require-exhaustive-vocab-defaults.js";
+import { cases as clockScopeCases } from "./rules/no-unscoped-real-time-in-tests.js";
 
 const denRoot = path.resolve(import.meta.dirname, "..");
 const failures = [];
@@ -48,6 +49,7 @@ const cases = [
     ["den/no-redeclared-vocab-groups", groupCases],
     ["den/no-vocab-literal-comparisons", vocabLiteralCases],
     ["den/require-exhaustive-vocab-defaults", vocabExhaustiveCases],
+    ["den/no-unscoped-real-time-in-tests", clockScopeCases],
   ].flatMap(([rule, ruleCases]) => ruleCases.map((entry) => ({ ...entry, label: rule, rule }))),
   ...[
     { code: `export const Seed = () => <div class="flex flex-col flex-row" />;`, some: true },

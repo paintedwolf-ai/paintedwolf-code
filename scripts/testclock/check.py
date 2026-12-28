@@ -290,14 +290,29 @@ TS_FAKE_CLOCK = re.compile(r"\b(vi|jest)\.(useFakeTimers|setSystemTime)\s*\(|\bv
 LATENCY_MARKER = "// injected latency:"
 
 
+# Den JS/TS test files are governed by ESLint AST rule `den/no-unscoped-real-time-in-tests`
+# (executed in `den:lint`) for lexically scoped fake-clock sleep and deadline checks.
+DEN_ESLINT_TEST_ROOTS = {
+    ("lycaon-den", "src"),
+    ("lycaon-den", "shared"),
+    ("lycaon-den", "e2e"),
+}
+
+
+def owned_by_den_eslint(path):
+    parts = path.parts
+    return len(parts) >= 3 and (parts[0], parts[1]) in DEN_ESLINT_TEST_ROOTS
+
+
 def typescript_findings(path, text):
     code = strip_comments_and_strings(text, rust=False)
-    fake = bool(TS_FAKE_CLOCK.search(code))
+    den_owned = owned_by_den_eslint(path)
+    fake = False if den_owned else bool(TS_FAKE_CLOCK.search(code))
     findings = [f"{path}:{line_of(code, m.start())}: {kind}" for pattern, kind in (
         (TS_RACE, "races a real timer"), (TS_HYBRID, "fake clock follows real time"),
-        (None if fake else TS_DEADLINE, "deadline on the real clock")) if pattern for m in pattern.finditer(code)
+        (None if (den_owned or fake) else TS_DEADLINE, "deadline on the real clock")) if pattern for m in pattern.finditer(code)
         if not (pattern is TS_DEADLINE and is_timestamp(code, m.end()))]
-    return findings + timer_findings(path, text, code, fake)
+    return findings + timer_findings(path, text, code, fake, skip_sleeps=den_owned)
 
 
 def is_timestamp(code, offset):
@@ -310,8 +325,8 @@ def marked_latency(lines, number):
     return any(LATENCY_MARKER in line for line in lines[max(0, number - 2):number])
 
 
-def timer_findings(path, text, code, fake):
-    if fake:
+def timer_findings(path, text, code, fake, *, skip_sleeps=False):
+    if fake or skip_sleeps:
         sleeps = []
     else:
         loops = blocks(code, TS_LOOP)

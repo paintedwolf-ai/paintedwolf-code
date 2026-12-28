@@ -133,6 +133,12 @@ export default tseslint.config(
     },
   },
   {
+    files: ["src/**/*.test.{ts,tsx}", "shared/**/*.test.ts", "e2e/**/*.{ts,tsx}"],
+    rules: {
+      "den/no-unscoped-real-time-in-tests": "error",
+    },
+  },
+  {
     // Tests permit setup assertions and non-reactive fixtures.
     files: ["src/**/*.test.{ts,tsx}", "vitest.setup.ts", "eslint.config.js"],
     rules: {
