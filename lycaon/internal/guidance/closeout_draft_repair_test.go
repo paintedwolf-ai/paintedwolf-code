@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/verification"
 )
 
 func repairOptions() citationmd.Options {
@@ -81,16 +80,6 @@ func TestCitationRepairDirectives(t *testing.T) {
 			want: "See [auth](internal/auth.go#L7-L9).",
 		},
 		{
-			name:  "a directive repairs a verification in its ordinary syntax",
-			draft: "Done [read#1:1].\n[verify: inspection - Looked]", raw: "[verify: targeted - Ran the package tests]",
-			want: "Done [read#1:1].\n\n[verify: targeted - Ran the package tests]",
-			check: func(t *testing.T, draft CloseoutDraft) {
-				if draft.Verification == nil || draft.Verification.Method != verification.Targeted {
-					t.Fatalf("verification = %+v", draft.Verification)
-				}
-			},
-		},
-		{
 			name:  "AC-CLO-10 a full corrected Markdown changing only citations is accepted",
 			draft: "One [read#9:1], and [the RFC](https://example.test/old).",
 			raw:   "One [read#5:1], and [the RFC](" + url + ").",
@@ -102,9 +91,9 @@ func TestCitationRepairDirectives(t *testing.T) {
 			want: "One, two [read#5:2].",
 		},
 		{
-			name:  "a full correction keeps a directive it left out",
-			draft: "One [read#9:1].\n[verify: blocked - No network]", raw: "One [read#5:1].",
-			want: "One [read#5:1].\n\n[verify: blocked - No network]",
+			name:  "a full correction keeps an artifact directive it left out",
+			draft: "One [read#9:1].\n[artifact:11111111-1111-1111-1111-111111111111]", raw: "One [read#5:1].",
+			want: "One [read#5:1].\n\n[artifact:11111111-1111-1111-1111-111111111111]",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

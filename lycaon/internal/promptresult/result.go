@@ -57,6 +57,7 @@ const (
 // the exact same decision without reconstructing booleans.
 type EligibilityDisposition struct {
 	TurnTools             []string          `json:"-"`
+	Reach                 toolreach.Request `json:"-"`
 	Status                EligibilityStatus `json:"status,omitempty"`
 	BlockReason           string            `json:"block_reason,omitempty"`
 	RemedyCode            string            `json:"remedy_code,omitempty"`

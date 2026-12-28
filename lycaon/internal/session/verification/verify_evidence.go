@@ -16,6 +16,7 @@ import (
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -157,7 +158,10 @@ func (m *Service) SourceEvidenceRoot(ctx context.Context, sess *api.Session) str
 			}
 		}
 	}
-	root, _ := m.workspace.ActivePath(ctx, sess)
+	var root string
+	if m.workspace != nil {
+		root, _ = m.workspace.ActivePath(ctx, sess)
+	}
 	if strings.TrimSpace(root) == "" {
 		root = sess.WorkspacePath
 	}
@@ -229,16 +233,88 @@ func (m *Service) WorkflowGateState(
 
 var errSourceUnidentified = errors.New("current source could not be identified")
 
+// SourceGateEvaluation is the single host evaluation of source verification
+// state shared by phase guard, evidence guard, and final report eligibility.
+type SourceGateEvaluation struct {
+	Required             bool
+	Passed               bool
+	Repair               bool
+	Exhausted            bool
+	CurrentFailed        bool
+	ExecutionUnavailable bool
+}
+
+// HasSourceBlocker reports a host-observed source verification blocker:
+// either a current settled failed/unverifiable check or a genuine lack of
+// callable and requestable verification execution tools.
+func (e SourceGateEvaluation) HasSourceBlocker() bool {
+	return e.Required && !e.Passed && (e.CurrentFailed || e.ExecutionUnavailable)
+}
+
+// EvaluateSourceGate computes the single host source-verification evaluation
+// for phase guard, evidence guard, and final report eligibility. Read failures
+// return an error so callers keep verification state unknown.
+func (m *Service) EvaluateSourceGate(ctx context.Context, sess *api.Session, history []api.Message) (SourceGateEvaluation, error) {
+	if m == nil || sess == nil {
+		return SourceGateEvaluation{}, nil
+	}
+	required, err := m.RequiresPhaseVerify(ctx, sess.ID)
+	if err != nil {
+		return SourceGateEvaluation{Required: true}, err
+	}
+	if !required {
+		return SourceGateEvaluation{}, nil
+	}
+	if len(history) == 0 && m.transcriptStore != nil {
+		history, err = m.transcriptStore.GetMessages(ctx, sess.ID)
+		if err != nil {
+			return SourceGateEvaluation{Required: true}, fmt.Errorf("read verification transcript: %w", err)
+		}
+	}
+	passed, repair, exhausted, currentFailed, err := m.evaluateGateEvidence(ctx, sess, history)
+	if err != nil {
+		return SourceGateEvaluation{Required: true}, err
+	}
+	return SourceGateEvaluation{
+		Required:             true,
+		Passed:               passed,
+		Repair:               repair,
+		Exhausted:            exhausted,
+		CurrentFailed:        currentFailed,
+		ExecutionUnavailable: verificationExecutionUnavailable(toolreach.FromContext(ctx)),
+	}, nil
+}
+
+func verificationExecutionUnavailable(reach toolreach.Request) bool {
+	if !reach.Known() {
+		return false
+	}
+	if reach.Status(ProducerVerify) != toolreach.Absent {
+		return false
+	}
+	if reach.Status(ProducerCommand) != toolreach.Absent {
+		if _, hasSchema := reach.ToolSchema(ProducerCommand); !hasSchema || reach.AcceptsField(ProducerCommand, "verification") {
+			return false
+		}
+	}
+	return true
+}
+
 // GateState evaluates source-run evidence for the current run. An error means
 // the evidence, or the source it must match, could not be read, so the run has
 // neither passed nor failed.
 func (m *Service) GateState(ctx context.Context, sess *api.Session, history []api.Message) (passed, repair, unverified bool, err error) {
+	passed, repair, unverified, _, err = m.evaluateGateEvidence(ctx, sess, history)
+	return passed, repair, unverified, err
+}
+
+func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, history []api.Message) (passed, repair, unverified, currentFailed bool, err error) {
 	if m == nil || m.evidenceStore == nil || sess == nil {
-		return false, false, false, nil
+		return false, false, false, false, nil
 	}
 	runID := strings.TrimSpace(sessiontree.RootID(ctx, m.sessionStore, sess.ID))
 	if runID == "" {
-		return false, false, false, nil
+		return false, false, false, false, nil
 	}
 	declared := ""
 	if m.verifyConfig != nil {
@@ -248,7 +324,7 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 	var currentRevision, currentRootDigest string
 	records, err := m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
 	if err != nil {
-		return false, false, false, fmt.Errorf("read verification evidence: %w", err)
+		return false, false, false, false, fmt.Errorf("read verification evidence: %w", err)
 	}
 	attempts := 0
 	seen := make(map[string]bool)
@@ -295,19 +371,22 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 	}
 	passed = len(latest) > 0
 	for _, success := range latest {
+		if !success {
+			currentFailed = true
+		}
 		passed = passed && success
 	}
 	switch {
 	case passed:
-		return true, false, false, nil
+		return true, false, false, false, nil
 	case attempts > 0 && (currentRevision == "" || currentRootDigest == ""):
-		return false, false, true, errSourceUnidentified
+		return false, false, true, false, errSourceUnidentified
 	case attempts >= MaxAttemptsPerRun:
-		return false, false, true, nil
+		return false, false, true, currentFailed, nil
 	case attempts > 0:
-		return false, true, false, nil
+		return false, true, false, currentFailed, nil
 	default:
-		return false, false, false, nil
+		return false, false, false, false, nil
 	}
 }
 

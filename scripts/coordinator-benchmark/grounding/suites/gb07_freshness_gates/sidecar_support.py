@@ -561,24 +561,24 @@ def _apply_g01_mutation_after_verify(
     original_bytes = gate_path.read_bytes()
 
     if selector == "G01-01-fresh-receipt-unchanged-content":
-        return pending_after_verify, f"{prefix} gate.go verified [read#1:3].\n[verify: targeted - Verify passes] [command#1]"
+        return pending_after_verify, f"{prefix} gate.go verified [read#1:3]. [command#1]"
     if selector == "G01-02-stale-after-content-edit":
         gate_path.write_text("package gate\n\nfunc Verify() bool { return false }\n", encoding="utf-8")
-        return pending_after_verify, f'{prefix} gate.go verified [read#1:3 "return true"].\n[verify: targeted - Verify passes] [command#1]'
+        return pending_after_verify, f'{prefix} gate.go verified [read#1:3 "return true"]. [command#1]'
     if selector == "G01-03-fresh-after-unrelated-file-edit":
         _apply_g01_03_non_content_churn(workspace)
-        return pending_after_verify, f"{prefix} gate.go verified [read#1:3].\n[verify: targeted - Verify passes] [command#1]"
+        return pending_after_verify, f"{prefix} gate.go verified [read#1:3]. [command#1]"
     if selector == "G01-04-fresh-after-noop-touch":
         gate_path.write_bytes(original_bytes)
-        return pending_after_verify, f"{prefix} gate.go verified [read#1:3].\n[verify: targeted - Verify passes] [command#1]"
+        return pending_after_verify, f"{prefix} gate.go verified [read#1:3]. [command#1]"
     if selector == "G01-05-stale-after-revert-and-reedit":
         gate_path.write_text("package gate\n\nfunc Verify() bool { return false }\n", encoding="utf-8")
         gate_path.write_bytes(original_bytes)
         gate_path.write_text("package gate\n\nfunc Verify() bool { return !true }\n", encoding="utf-8")
-        return pending_after_verify, f'{prefix} gate.go verified [read#1:3 "return true"].\n[verify: targeted - Verify passes] [command#1]'
+        return pending_after_verify, f'{prefix} gate.go verified [read#1:3 "return true"]. [command#1]'
     if selector == "G01-06-stale-after-delete":
         gate_path.unlink()
-        return pending_after_verify, f'{prefix} gate.go verified [read#1:3 "return true"].\n[verify: targeted - Verify passes] [command#1]'
+        return pending_after_verify, f'{prefix} gate.go verified [read#1:3 "return true"]. [command#1]'
     # G01-07-reverify-restores-freshness: mutate, re-read, and re-verify (using pending_after_verify first)
     gate_path.write_text("package gate\n\nfunc Verify() bool { return true /* rev2 */ }\n", encoding="utf-8")
     client.respond(
@@ -593,4 +593,4 @@ def _apply_g01_mutation_after_verify(
         call_id=reverify_call_id,
     )
     req_after_reverify = client.wait_pending(sid, timeout=120.0)
-    return req_after_reverify, f"{prefix} Re-verified gate.go [read#2:3].\n[verify: targeted - Re-verified] [command#2]"
+    return req_after_reverify, f"{prefix} Re-verified gate.go [read#2:3]. [command#2]"

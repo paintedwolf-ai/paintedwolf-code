@@ -28,6 +28,7 @@ const (
 	EligibilityBlockPendingDeliveries       ReportEligibilityBlockReason = "pending_deliveries"
 	EligibilityBlockActiveWorkers           ReportEligibilityBlockReason = "active_workers"
 	EligibilityBlockOpenProgress            ReportEligibilityBlockReason = "open_progress"
+	EligibilityBlockSourceVerification      ReportEligibilityBlockReason = "source_verification"
 	EligibilityBlockSurfaceRequiresAction   ReportEligibilityBlockReason = "surface_requires_action"
 )
 
@@ -62,6 +63,12 @@ type ReportEligibilityRequest struct {
 	ReportPhaseReadFailed bool
 	// Only current, host-verified failures permit a blocked report.
 	BlockedVerificationRowIDs map[string]struct{}
+	// SourceVerifyBlocked records a host-observed source verification blocker
+	// (current failed/unverifiable check or unavailable execution tools) so it
+	// yields blocked_report instead of falling through to ordinary completion.
+	SourceVerifyBlocked bool
+	// SourceVerifyReadFailed keeps an unreadable source verification state unknown.
+	SourceVerifyReadFailed bool
 }
 
 // ReportEligibilityDecision is the single shared assignment report eligibility
@@ -167,6 +174,14 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		d.SubstantiveKey = buildSubstantiveKey(req, d, false)
 		return d
 	}
+	if req.SourceVerifyReadFailed {
+		d.Status = promptresult.EligibilityStatusUnknown
+		d.Eligible = false
+		d.BlockReason = EligibilityBlockSourceVerification
+		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
+		d.SubstantiveKey = buildSubstantiveKey(req, d, false)
+		return d
+	}
 
 	// 4. Priority-ordered blocking obligations: existing overlay, decision,
 	// prerequisite, reconciliation, and active-work remedies take precedence
@@ -204,6 +219,10 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		}
 		d.BlockReason = EligibilityBlockOpenProgress
 		d.RemedyCode = policycode.ProgressOpenBeforeCloseout.String()
+	case req.SourceVerifyBlocked && !(req.HostCycleTurn && !req.SurfaceMayFinish):
+		d.Status = promptresult.EligibilityStatusBlockedReport
+		d.BlockReason = EligibilityBlockSourceVerification
+		d.RemedyCode = policycode.SourceEvidenceUnmetBeforeCloseout.String()
 	case req.HostCycleTurn && !req.SurfaceMayFinish:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockSurfaceRequiresAction

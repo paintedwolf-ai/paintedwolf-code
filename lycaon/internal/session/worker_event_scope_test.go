@@ -219,16 +219,11 @@ func TestCloseoutPhaseGuardAllowsInterimProseAndReportPhase(t *testing.T) {
 	); blocked {
 		t.Fatal("a draft with no answer is no completion report")
 	}
-	// The honest blocked report is the way out.
+	// Literal verify text in prose does not bypass the report phase without a host-observed blocker.
 	if _, blocked := mgr.Coordinator.Guards.BeforeReportPhase(
 		context.Background(), sess, phaseGuardDraft("Done.\n[verify: blocked - The scanner is unavailable]"), "implement_synthesis", true,
-	); blocked {
-		t.Fatal("a blocked verification must pass")
-	}
-	if _, blocked := mgr.Coordinator.Guards.BeforeReportPhase(
-		context.Background(), sess, phaseGuardDraft("Done.\n[verify: targeted - Ran it]"), "implement_synthesis", true,
 	); !blocked {
-		t.Fatal("only blocked is the escape")
+		t.Fatal("prose without a host-observed blocker must remain blocked before report phase")
 	}
 
 	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.ReportPhase{Phase: "report"}}))
