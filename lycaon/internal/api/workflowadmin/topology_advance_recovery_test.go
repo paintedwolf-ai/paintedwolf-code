@@ -187,8 +187,9 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 			Obligations: wfMgr.Obligations,
 		},
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-			GetMessages: f.sessions.Transcript.GetMessages,
-			ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+			GetMessages:   f.sessions.Transcript.GetMessages,
+			ActiveRun:     wfMgr.Store.Runs.ActiveBySession,
+			ActiveRunVars: wfMgr.Store.Runs.GetScaffoldVars,
 		}),
 		QueueInform: func(informCtx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
 			mu.Lock()
@@ -340,8 +341,9 @@ func TestNonAdvanceTopologyFailureUnparksWithoutAdvanceHeldNudge(t *testing.T) {
 			Obligations: wfMgr.Obligations,
 		},
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-			GetMessages: f.sessions.Transcript.GetMessages,
-			ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+			GetMessages:   f.sessions.Transcript.GetMessages,
+			ActiveRun:     wfMgr.Store.Runs.ActiveBySession,
+			ActiveRunVars: wfMgr.Store.Runs.GetScaffoldVars,
 		}),
 		QueueInform: func(context.Context, string, anchor.ID, anchor.Envelope) {
 			mu.Lock()
@@ -435,8 +437,9 @@ func TestCommittedAdvanceWithFailingEntryHookStartsNextPhaseWithoutAdvanceHeldNu
 			Obligations: wfMgr.Obligations,
 		},
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-			GetMessages: f.sessions.Transcript.GetMessages,
-			ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+			GetMessages:   f.sessions.Transcript.GetMessages,
+			ActiveRun:     wfMgr.Store.Runs.ActiveBySession,
+			ActiveRunVars: wfMgr.Store.Runs.GetScaffoldVars,
 		}),
 		QueueInform: func(context.Context, string, anchor.ID, anchor.Envelope) {
 			mu.Lock()
@@ -545,8 +548,9 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 			Obligations: wfMgr.Obligations,
 		},
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-			GetMessages: f.sessions.Transcript.GetMessages,
-			ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+			GetMessages:   f.sessions.Transcript.GetMessages,
+			ActiveRun:     wfMgr.Store.Runs.ActiveBySession,
+			ActiveRunVars: wfMgr.Store.Runs.GetScaffoldVars,
 		}),
 		QueueInform: func(informCtx context.Context, _ string, _ anchor.ID, _ anchor.Envelope) {
 			// Start the second pipeline synchronously BEFORE the first goroutine returns and runs its defer.
@@ -719,8 +723,9 @@ func runNonPipelineEntryFailureScenario(t *testing.T, failKind string) {
 			Obligations: wfMgr.Obligations,
 		},
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-			GetMessages: f.sessions.Transcript.GetMessages,
-			ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+			GetMessages:   f.sessions.Transcript.GetMessages,
+			ActiveRun:     wfMgr.Store.Runs.ActiveBySession,
+			ActiveRunVars: wfMgr.Store.Runs.GetScaffoldVars,
 		}),
 		QueueInform: func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
 			if held, _ := env.Vars["advance_held_phase"].(string); held != "" {
@@ -900,8 +905,9 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 	var closeDelivered sync.Once
 
 	actionable := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-		GetMessages: f.sessions.Transcript.GetMessages,
-		ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+		GetMessages:   f.sessions.Transcript.GetMessages,
+		ActiveRun:     wfMgr.Store.Runs.ActiveBySession,
+		ActiveRunVars: wfMgr.Store.Runs.GetScaffoldVars,
 	})
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
