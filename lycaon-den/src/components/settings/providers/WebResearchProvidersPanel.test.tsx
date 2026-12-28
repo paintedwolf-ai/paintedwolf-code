@@ -272,4 +272,64 @@ describe("WebResearchProvidersPanel rejected credentials", () => {
     expect(testWebResearchProvider).toHaveBeenCalledWith("direct");
     expect(getByTestId("web-research-direct-test-result").textContent).toContain("no results");
   });
+
+  it("clears settled and drops late endpoint test results when config changes, and preserves test outcome on reload failure", async () => {
+    const initial: WebResearchProviderMeta = {
+      id: "searxng",
+      kind: "keyless_endpoint",
+      configured: true,
+      credential_present: false,
+      config: { endpoint: "http://127.0.0.1:8888" },
+    };
+    const updated: WebResearchProviderMeta = {
+      ...initial,
+      config: { endpoint: "http://127.0.0.1:9999" },
+    };
+    let resolveLateTest!: (res: { ok: boolean; latency_ms?: number; message?: string }) => void;
+    const lateTest = new Promise<{ ok: boolean; latency_ms?: number; message?: string }>((resolve) => {
+      resolveLateTest = resolve;
+    });
+    const testWebResearchProvider = vi.fn()
+      .mockResolvedValueOnce({ ok: true, latency_ms: 12 })
+      .mockReturnValueOnce(lateTest);
+    const updateWebResearchProvider = vi.fn().mockResolvedValue(updated);
+    const getWebResearchProviders = vi.fn()
+      .mockRejectedValueOnce(new Error("reload failed after test"))
+      .mockResolvedValue({
+        direct: { configured: false, card: { provider_id: "direct", kind: "direct", label: "Direct" } },
+        providers: [updated],
+      });
+
+    const { getByTestId, queryByTestId } = renderPanel(
+      statusWith(initial),
+      { testWebResearchProvider, updateWebResearchProvider, getWebResearchProviders },
+      ["searxng"],
+    );
+
+    fireEvent.click(await waitFor(() => getByTestId("web-research-row-searxng")));
+    await waitFor(() => getByTestId("web-research-card-searxng"));
+
+    // 1. Primary test outcome survives secondary reload failure.
+    fireEvent.click(getByTestId("web-research-test-searxng"));
+    await waitFor(() => {
+      expect(getByTestId("web-research-test-result-searxng").textContent).toContain("12 ms");
+    });
+
+    // 2. Start a second test, then save a new endpoint before it settles.
+    fireEvent.click(getByTestId("web-research-test-searxng"));
+    const endpointInput = getByTestId("web-research-endpoint-searxng") as HTMLInputElement;
+    endpointInput.value = "http://127.0.0.1:9999";
+    fireEvent.input(endpointInput);
+    fireEvent.click(getByTestId("web-research-save-config-searxng"));
+    await waitFor(() => expect(updateWebResearchProvider).toHaveBeenCalledOnce());
+
+    // Settled result was cleared on save.
+    expect(queryByTestId("web-research-test-result-searxng")).toBeNull();
+
+    // Late test from old endpoint resolves — must be ignored!
+    resolveLateTest({ ok: true, latency_ms: 99 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(queryByTestId("web-research-test-result-searxng")).toBeNull();
+  });
 });

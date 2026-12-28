@@ -33,6 +33,14 @@ export function createProviderActions(options: ProviderActionsOptions) {
   const cards = new Map<string, ProviderCardDraft>();
   const [publishedCards, publishCard] = createStore<Record<string, ProviderCardDraft>>({});
   const validationVersions = new Map<string, number>();
+  let catalogVersion = 0;
+  let pendingAdd: {
+    id: string;
+    kind: string;
+    label: string;
+    baseUrl: string;
+    phase: "credential" | "reload";
+  } | null = null;
   const readCard = (id: string) => {
     void publishedCards[id];
     return cards.get(id);
@@ -59,11 +67,15 @@ export function createProviderActions(options: ProviderActionsOptions) {
   };
 
   const refreshProviders = async () => {
+    const version = ++catalogVersion;
     const list = await client().listProviders();
-    settingsStore().actions.setProviders(list);
+    if (version === catalogVersion) {
+      settingsStore().actions.setProviders(list);
+    }
   };
 
   const onKindChange = (kind: string) => {
+    pendingAdd = null;
     const tmpl = kinds().find((k) => k.kind === kind);
     setForm({
       kind,
@@ -87,14 +99,26 @@ export function createProviderActions(options: ProviderActionsOptions) {
     const ids = existingIds();
     const apiKey = form().apiKey.trim();
 
+    const resuming =
+      pendingAdd != null &&
+      pendingAdd.kind === form().kind &&
+      pendingAdd.label === typedLabel &&
+      pendingAdd.baseUrl === baseUrl;
+
     let id: string;
     let label: string;
-    if (typedLabel) {
-      id = uniqueProviderId(typedLabel, ids);
-      label = typedLabel;
+    if (resuming && pendingAdd) {
+      id = pendingAdd.id;
+      label = typedLabel || id;
     } else {
-      label = nextNumberedProviderLabel(tmpl?.label || form().kind, providers());
-      id = uniqueProviderId(label, ids);
+      pendingAdd = null;
+      if (typedLabel) {
+        id = uniqueProviderId(typedLabel, ids);
+        label = typedLabel;
+      } else {
+        label = nextNumberedProviderLabel(tmpl?.label || form().kind, providers());
+        id = uniqueProviderId(label, ids);
+      }
     }
     const requireApiKey =
       tmpl?.api_key_optional || kindOffersCredentialChoice(tmpl)
@@ -102,20 +126,41 @@ export function createProviderActions(options: ProviderActionsOptions) {
         : (tmpl?.requires_api_key ?? false);
     setForm({ busy: true, error: undefined });
     try {
-      await client().createProvider({
-        id,
-        ...(style === PROVIDER_ENDPOINT_STYLE.DERIVED ? {} : { base_url: baseUrl }),
-        kind: form().kind,
-        label,
-        requires_api_key: requireApiKey,
-        ...(tmpl?.requires_deployments
-          ? { models: parseConfiguredModels(form().models) }
-          : {}),
-      });
-      if (apiKey) {
-        await client().replaceProviderCredential(id, apiKey);
+      if (!resuming) {
+        await client().createProvider({
+          id,
+          ...(style === PROVIDER_ENDPOINT_STYLE.DERIVED ? {} : { base_url: baseUrl }),
+          kind: form().kind,
+          label,
+          requires_api_key: requireApiKey,
+          ...(tmpl?.requires_deployments
+            ? { models: parseConfiguredModels(form().models) }
+            : {}),
+        });
+        pendingAdd = {
+          id,
+          kind: form().kind,
+          label: typedLabel,
+          baseUrl,
+          phase: apiKey ? "credential" : "reload",
+        };
+      }
+      if (pendingAdd?.phase === "credential" && apiKey) {
+        try {
+          await client().replaceProviderCredential(id, apiKey);
+        } catch (credErr) {
+          // Best-effort catalog sync so the already-committed provider is visible; never hide credential error.
+          try {
+            await refreshProviders();
+          } catch {
+            // Preserve primary credential failure.
+          }
+          throw credErr;
+        }
+        pendingAdd.phase = "reload";
       }
       await refreshProviders();
+      pendingAdd = null;
       setForm(emptyForm());
       setShowAddForm(false);
       notifyAddOpenChange?.(false);
@@ -255,9 +300,14 @@ export function createProviderActions(options: ProviderActionsOptions) {
           : res.message ?? "Test failed",
       });
       if (typeof client().listProviders === "function") {
-        const list = await client().listProviders();
-        if (validationVersions.get(provider.id) === version) {
-          settingsStore().actions.setProviders(list);
+        const listVersion = ++catalogVersion;
+        try {
+          const list = await client().listProviders();
+          if (validationVersions.get(provider.id) === version && listVersion === catalogVersion) {
+            settingsStore().actions.setProviders(list);
+          }
+        } catch {
+          // Preserve the primary test outcome if secondary status refresh fails.
         }
       }
     } catch (err) {
@@ -279,6 +329,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
     try {
       const updated = await client().refreshProviderModels(provider.id);
       if (validationVersions.get(provider.id) !== version) return;
+      catalogVersion += 1;
       settingsStore().actions.setProviders({
         providers: providers().map((p) => (p.id === updated.id ? updated : p)),
       });
