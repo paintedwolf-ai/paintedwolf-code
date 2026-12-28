@@ -336,13 +336,16 @@ func TestPassWithoutASessionOrWorkflowSettlesComplete(t *testing.T) {
 	testutil.FailErr(t, "RequestFull unbound", err)
 	f.settle(t, f.claim(t, pass.ID), "sast.unbound", "main.go", 1)
 
-	passes, err := f.store.FullPasses.ListPassesForScope(t.Context(), "proj-1", "root-p1-app", "", f.dirApp)
+	view, err := f.store.FullPasses.OpenReadView(t.Context())
+	testutil.FailErr(t, "open read view", err)
+	defer view.Close()
+	passes, err := view.PassesForScope(t.Context(), "proj-1", "root-p1-app", "", f.dirApp)
 	testutil.FailErr(t, "list the folder's passes", err)
 	found := false
 	for _, p := range passes {
-		if p.PassID == pass.ID {
-			if p.State != "settled" || !p.Complete {
-				t.Fatalf("unbound pass = %+v, want state=settled complete=true", p)
+		if p.Pass.PassID == pass.ID {
+			if p.Pass.State != "settled" || !p.Pass.Complete {
+				t.Fatalf("unbound pass = %+v, want state=settled complete=true", p.Pass)
 			}
 			found = true
 		}

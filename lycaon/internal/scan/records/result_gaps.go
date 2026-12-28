@@ -35,8 +35,8 @@ func notCompletedGap(subject string, count int64) []recordrelations.Incomplete {
 
 // folderGaps reports what the answer about a whole folder lacks, given its
 // scans. cut says that the listing may lack the scan of the whole folder.
-func (p *Provider) folderGaps(ctx context.Context, scope RootScope, passes []scanbase.PassWithScans, scans []api.CodeScan, cut bool) ([]recordrelations.Incomplete, error) {
-	work, err := p.owedWork(ctx, scope, passes, scans)
+func (p *Provider) folderGaps(ctx context.Context, view PassReadSession, scope RootScope, passes []scanbase.PassWithScans, scans []api.CodeScan, cut bool) ([]recordrelations.Incomplete, error) {
+	work, err := p.owedWork(ctx, view, scope, passes, scans)
 	if err != nil {
 		return nil, err
 	}
@@ -50,8 +50,8 @@ func (p *Provider) folderGaps(ctx context.Context, scope RootScope, passes []sca
 // runGaps reports what the answer about a workflow run's scans lacks: what the
 // passes these scans answer did not establish. A run that did not scan the
 // folder as a whole rests on the folder's own scans.
-func (p *Provider) runGaps(ctx context.Context, scope RootScope, run runPasses) ([]recordrelations.Incomplete, error) {
-	work, err := p.owedWork(ctx, scope, run.own, run.scans)
+func (p *Provider) runGaps(ctx context.Context, view PassReadSession, scope RootScope, run runPasses) ([]recordrelations.Incomplete, error) {
+	work, err := p.owedWork(ctx, view, scope, run.own, run.scans)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (p *Provider) runGaps(ctx context.Context, scope RootScope, run runPasses) 
 	if run.folderTruncated {
 		cut = []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1}}
 	}
-	folder, err := p.folderGaps(ctx, scope, run.folder, run.folderScans, run.folderTruncated)
+	folder, err := p.folderGaps(ctx, view, scope, run.folder, run.folderScans, run.folderTruncated)
 	if err != nil {
 		return nil, err
 	}
@@ -98,12 +98,15 @@ func (r runPasses) newestPassID() string {
 	return r.own[0].Pass.PassID
 }
 
-func (p *Provider) runPasses(ctx context.Context, scope RootScope, cache *statementScopeCache, scans []api.CodeScan) (runPasses, error) {
-	snap, err := p.statementSnapshot(ctx, scope, cache, scanbase.ScopedPassOptions{IncludeFolderScans: true})
-	if err != nil || len(snap.Passes) == 0 {
-		return runPasses{scans: scans, folderScans: snap.Scans, folderTruncated: snap.Truncated}, err
+func (p *Provider) runPasses(ctx context.Context, view PassReadSession, scope RootScope, scans []api.CodeScan) (runPasses, error) {
+	folderScans, truncated, err := p.listScopedScans(ctx, view, scope, false)
+	if err != nil {
+		return runPasses{scans: scans}, err
 	}
-	passes := snap.Passes
+	passes, err := p.loadScopedPasses(ctx, view, scope)
+	if err != nil || len(passes) == 0 {
+		return runPasses{scans: scans, folderScans: folderScans, folderTruncated: truncated}, err
+	}
 	byScan := make(map[string][]scanbase.PassWithScans)
 	for _, item := range passes {
 		for _, sc := range item.Scans {
@@ -118,8 +121,8 @@ func (p *Provider) runPasses(ctx context.Context, scope RootScope, cache *statem
 	}
 	run := runPasses{
 		folder:          passes,
-		folderScans:     snap.Scans,
-		folderTruncated: snap.Truncated,
+		folderScans:     folderScans,
+		folderTruncated: truncated,
 		scans:           slices.Clone(scans),
 	}
 	for _, item := range passes {
@@ -147,8 +150,8 @@ func (p *Provider) runPasses(ctx context.Context, scope RootScope, cache *statem
 // owedWork is what today's answer about the folder rests on: its scans, dated
 // by when a pass last confirmed them, and what the passes owe it and never
 // began. A scanner that is no longer selected owes nothing.
-func (p *Provider) owedWork(ctx context.Context, scope RootScope, passes []scanbase.PassWithScans, scans []api.CodeScan) ([]api.CodeScan, error) {
-	confirmed, err := p.withReplacements(ctx, scope, scans)
+func (p *Provider) owedWork(ctx context.Context, view PassReadSession, scope RootScope, passes []scanbase.PassWithScans, scans []api.CodeScan) ([]api.CodeScan, error) {
+	confirmed, err := p.withReplacements(ctx, view, scope, scans)
 	if err != nil {
 		return nil, err
 	}
@@ -182,8 +185,8 @@ func (p *Provider) owedWork(ctx context.Context, scope RootScope, passes []scanb
 
 // withReplacements adds the scans that answer for replaced ones and that a cut
 // listing or a single scan's lacks. One outside the reader's reach stays out.
-func (p *Provider) withReplacements(ctx context.Context, scope RootScope, scans []api.CodeScan) ([]api.CodeScan, error) {
-	return scanbase.WithReplacements(scans, func(id string) (*api.CodeScan, error) { return p.loadScopedScanByID(ctx, scope, nil, id) })
+func (p *Provider) withReplacements(ctx context.Context, view PassReadSession, scope RootScope, scans []api.CodeScan) ([]api.CodeScan, error) {
+	return scanbase.WithReplacements(scans, func(id string) (*api.CodeScan, error) { return p.loadScopedScanByID(ctx, view, scope, id) })
 }
 
 // coversFolder reports that some of the work covers more than single paths, or

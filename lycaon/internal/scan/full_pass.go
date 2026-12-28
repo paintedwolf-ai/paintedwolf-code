@@ -637,18 +637,46 @@ func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.Cod
 	return out, err
 }
 
+func summaryScanFromRow(r db.CodeScans, passID string) api.CodeScan {
+	scan := api.CodeScan{
+		ID:                r.ID,
+		AssessmentID:      passID,
+		CanonicalPath:     r.CanonicalPath,
+		Status:            api.CodeScanStatus(r.Status),
+		SourceSnapshotID:  r.SourceSnapshotID,
+		ReplacementScanID: r.ReplacementScanID,
+		ScannerID:         db.StringFromNull(r.ScannerID),
+	}
+	if t, err := db.ParseTime(r.CreatedAt); err == nil {
+		scan.CreatedAt = t
+	}
+	if r.StartedAt.Valid {
+		if t, err := db.ParseTime(r.StartedAt.String); err == nil {
+			scan.StartedAt = &t
+		}
+	}
+	if r.CompletedAt.Valid {
+		if t, err := db.ParseTime(r.CompletedAt.String); err == nil {
+			scan.CompletedAt = &t
+		}
+	}
+	return scan
+}
+
+func summaryScansFromRows(passID string, rows []db.CodeScans) []api.CodeScan {
+	out := make([]api.CodeScan, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, summaryScanFromRow(row, passID))
+	}
+	return out
+}
+
 func hydratePassScanRows(ctx context.Context, qtx *db.Queries, passID string, rows []db.CodeScans, hydrateFindings bool) ([]api.CodeScan, error) {
 	out := make([]api.CodeScan, 0, len(rows))
 	for _, row := range rows {
 		scan := codeScanFromRow(row)
-		if hydrateFindings {
-			if _, err := hydrateStoredScan(ctx, qtx, scan, true); err != nil {
-				return nil, err
-			}
-		} else {
-			if err := hydrateScanFacts(ctx, qtx, scan); err != nil {
-				return nil, err
-			}
+		if _, err := hydrateStoredScan(ctx, qtx, scan, hydrateFindings); err != nil {
+			return nil, err
 		}
 		scan.AssessmentID = passID
 		out = append(out, *scan)
@@ -803,6 +831,7 @@ func readFullPassWith(ctx context.Context, q *db.Queries, seriesStore *SeriesSto
 	}
 	// Rows arrive newest first; a replacement run supersedes its predecessor within its (folder, scanner) pair.
 	newest := make(map[FullPassTarget]*api.CodeScan, len(scanRows))
+	scans := make([]api.CodeScan, 0, len(scanRows))
 	for _, scanRow := range scanRows {
 		scan := codeScanFromRow(scanRow)
 		key := FullPassTarget{CanonicalPath: scan.CanonicalPath, ScannerID: scan.ScannerID}
@@ -815,12 +844,11 @@ func readFullPassWith(ctx context.Context, q *db.Queries, seriesStore *SeriesSto
 		// A reused execution is projected in the pass that requested this read.
 		scan.AssessmentID = row.ID
 		newest[key] = scan
+		scans = append(scans, *scan)
 	}
-	obligationByTarget := make(map[FullPassTarget]FullPassObligationState, len(obligations))
-	for _, ob := range obligations {
-		if ob.State == FullPassObligationNotStarted || ob.State == FullPassObligationPutBack {
-			obligationByTarget[FullPassTarget{CanonicalPath: ob.CanonicalPath, ScannerID: ob.ScannerID}] = ob.State
-		}
+	phases, err := memberPhasesWith(ctx, q, seriesStore, row.ID, row.CanonicalPath, scanners, requiredRoots, obligations, scans, roots)
+	if err != nil {
+		return FullPass{}, err
 	}
 	pass := FullPass{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Trigger: api.ScanTrigger(row.Trigger),
@@ -829,25 +857,12 @@ func readFullPassWith(ctx context.Context, q *db.Queries, seriesStore *SeriesSto
 		Members:       make([]FullPassMember, 0, len(targets)),
 		RequiredRoots: requiredRoots,
 	}
-	if roots == nil {
-		roots = make(map[string]fullPassRoot)
-	}
 	for _, target := range targets {
-		root, err := fullPassRootWith(ctx, q, seriesStore, roots, target.CanonicalPath)
-		if err != nil {
-			return FullPass{}, err
-		}
-		series := root.series[target.ScannerID]
-		scan := newest[target]
-		obligation := obligationByTarget[target]
-		if obligation == "" {
-			obligation = FullPassObligationDone
-		}
 		pass.Members = append(pass.Members, FullPassMember{
 			CanonicalPath: target.CanonicalPath,
 			ScannerID:     target.ScannerID,
-			Phase:         fullPassMemberPhase(row.ID, scan, series, obligation, root.busy[target.ScannerID]),
-			Scan:          scan,
+			Phase:         phases[target],
+			Scan:          newest[target],
 		})
 	}
 	return pass, nil

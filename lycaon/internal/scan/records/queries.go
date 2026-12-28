@@ -14,161 +14,63 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func cacheSatisfiesSnapshot(cache *statementScopeCache, opts scanbase.ScopedPassOptions) bool {
-	if !cache.passesLoaded {
-		return false
+func (p *Provider) scopedScanLimit() int {
+	if p.ScopedScanLimit > 0 {
+		return p.ScopedScanLimit
 	}
-	if opts.IncludeFolderScans && (!cache.folderScansLoaded || (opts.HydrateFolderFindings && !cache.folderFindingsHydrated)) {
-		return false
-	}
-	if opts.DetailPassID == "*" {
-		for _, item := range cache.passes {
-			if !item.FindingsHydrated {
-				return false
-			}
-		}
-	} else if opts.DetailPassID != "" {
-		if i := slices.IndexFunc(cache.passes, func(item scanbase.PassWithScans) bool { return item.Pass.PassID == opts.DetailPassID }); i >= 0 && !cache.passes[i].FindingsHydrated {
-			return false
-		}
-	}
-	if opts.DetailLatest && len(cache.passes) > 0 && !cache.passes[0].FindingsHydrated {
-		return false
-	}
-	if opts.DetailCurrent {
-		if i := slices.IndexFunc(cache.passes, func(item scanbase.PassWithScans) bool { return item.Pass.Complete }); i >= 0 && !cache.passes[i].FindingsHydrated {
-			return false
-		}
-	}
-	return true
+	return 500
 }
 
-// statementSnapshot returns the root scope's passes and (optionally) its
-// bounded folder scans from a single SQLite read snapshot, sharing that
-// snapshot across relations within one SQL statement lifetime.
-func (p *Provider) statementSnapshot(ctx context.Context, scope RootScope, cache *statementScopeCache, opts scanbase.ScopedPassOptions) (scanbase.ScopedPassSnapshot, error) {
-	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" {
-		return scanbase.ScopedPassSnapshot{}, nil
+func (p *Provider) loadScanByID(ctx context.Context, view PassReadSession, scanID string) (*api.CodeScan, error) {
+	if view != nil {
+		return view.ScanByID(ctx, scanID)
 	}
-	stmt := recordrelations.StatementScopeFrom(ctx)
-	if cache != nil && stmt != nil {
-		cache.mu.Lock()
-		if cache.stmt == stmt && cacheSatisfiesSnapshot(cache, opts) {
-			snap := scanbase.ScopedPassSnapshot{
-				Passes:    cache.passes,
-				Scans:     cache.folderScans,
-				Truncated: cache.folderTruncated,
-			}
-			cache.mu.Unlock()
-			return snap, nil
-		}
-		cache.mu.Unlock()
+	if p.Coordinator == nil {
+		return nil, nil
 	}
-	limit := p.ScopedScanLimit
-	if limit <= 0 {
-		limit = 500
-	}
-	snap, err := p.Passes.ListScopedSnapshot(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, limit, opts)
-	if err != nil {
-		return scanbase.ScopedPassSnapshot{}, err
-	}
-	filtered := make([]scanbase.PassWithScans, 0, len(snap.Passes))
-	for _, item := range snap.Passes {
-		if passMatchesScope(item.Pass, scope) {
-			filtered = append(filtered, item)
-		}
-	}
-	snap.Passes = filtered
-	if cache != nil && stmt != nil {
-		cache.mu.Lock()
-		if cache.stmt != stmt {
-			cache.stmt = stmt
-			cache.scanPass = make(map[string]resolvedScanPass)
-			cache.folderScans = nil
-			cache.folderTruncated = false
-			cache.folderScansLoaded = false
-			cache.folderFindingsHydrated = false
-		}
-		cache.passes = snap.Passes
-		cache.passesLoaded = true
-		if opts.IncludeFolderScans {
-			cache.folderScans = snap.Scans
-			cache.folderTruncated = snap.Truncated
-			cache.folderScansLoaded = true
-			cache.folderFindingsHydrated = opts.HydrateFolderFindings
-		}
-		cache.mu.Unlock()
-	}
-	return snap, nil
+	return p.Coordinator.Get(ctx, scanID)
 }
 
-// matchAuthorizedPassForScan queries the durable owner directly for the single
-// deterministic authorized pass binding scanID without listing all passes or
-// hydrating findings. Results are shared only within an explicit SQL statement
-// lifetime.
-func (p *Provider) matchAuthorizedPassForScan(ctx context.Context, scope RootScope, cache *statementScopeCache, scanID string) (string, bool, error) {
+// matchAuthorizedPassForScan resolves the single deterministic authorized pass
+// binding scanID inside the statement's pinned read view.
+func (p *Provider) matchAuthorizedPassForScan(ctx context.Context, view PassReadSession, scope RootScope, scanID string) (string, bool, error) {
 	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" || scope.CanonicalPath == "" || strings.TrimSpace(scanID) == "" {
 		return "", false, nil
 	}
-	stmt := recordrelations.StatementScopeFrom(ctx)
-	if cache != nil && stmt != nil {
-		cache.mu.Lock()
-		if cache.stmt == stmt {
-			if hit, ok := cache.scanPass[scanID]; ok {
-				cache.mu.Unlock()
-				return hit.passID, hit.ok, nil
-			}
-		}
-		cache.mu.Unlock()
+	if view != nil {
+		return view.ResolveScanPass(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, scanID)
 	}
-	passID, ok, err := p.Passes.ResolveScanPassForScope(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, scanID)
-	if err != nil {
-		return "", false, err
-	}
-	if cache != nil && stmt != nil {
-		cache.mu.Lock()
-		if cache.stmt != stmt {
-			cache.stmt = stmt
-			cache.passes = nil
-			cache.passesLoaded = false
-			cache.scanPass = make(map[string]resolvedScanPass)
-		}
-		if cache.scanPass == nil {
-			cache.scanPass = make(map[string]resolvedScanPass)
-		}
-		cache.scanPass[scanID] = resolvedScanPass{passID: passID, ok: ok}
-		cache.mu.Unlock()
-	}
-	return passID, ok, nil
+	return p.Passes.ResolveScanPassForScope(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, scanID)
 }
 
-// listRootScans scopes to authorized passes at the durable owner BEFORE
-// applying the scan page limit so newer foreign-project scans sharing
-// CanonicalPath can never displace authorized rows. When legitimate authorized
-// scans exceed the limit, it reports the listing as cut by the budget.
-func (p *Provider) listRootScans(ctx context.Context, scope RootScope, hydrateFindings bool) ([]api.CodeScan, []recordrelations.Incomplete, error) {
+// listScopedScans lists authorized scans for scope inside the statement's
+// pinned read view BEFORE applying the scan page limit so newer foreign-project
+// scans sharing CanonicalPath can never displace authorized rows.
+func (p *Provider) listScopedScans(ctx context.Context, view PassReadSession, scope RootScope, hydrateFindings bool) ([]api.CodeScan, bool, error) {
 	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" || scope.CanonicalPath == "" {
-		return nil, nil, nil
+		return nil, false, nil
 	}
-	limit := p.ScopedScanLimit
-	if limit <= 0 {
-		limit = 500
+	limit := p.scopedScanLimit()
+	if view != nil {
+		return view.ScopedScans(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, limit, hydrateFindings)
 	}
-	scans, truncated, err := p.Passes.ListScopedScans(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, limit, hydrateFindings)
-	if err != nil {
-		return nil, nil, err
-	}
-	if truncated {
-		return scans, []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1}}, nil
-	}
-	return scans, nil, nil
+	return p.Passes.ListScopedScans(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath, limit, hydrateFindings)
 }
 
 // unrecordedRoots reports how many of the named passes were recorded without
 // their roots: they are shown to everyone who works in the folder, and for
 // which project they were made is not known.
-func (p *Provider) unrecordedRoots(ctx context.Context, scope RootScope, passIDs ...string) ([]recordrelations.Incomplete, error) {
-	unrooted, err := p.Passes.PassIDsWithoutRoots(ctx, scope.CanonicalPath)
+func (p *Provider) unrecordedRoots(ctx context.Context, view PassReadSession, scope RootScope, passIDs ...string) ([]recordrelations.Incomplete, error) {
+	if p.Passes == nil {
+		return nil, nil
+	}
+	var unrooted []string
+	var err error
+	if view != nil {
+		unrooted, err = view.PassIDsWithoutRoots(ctx, scope.CanonicalPath)
+	} else {
+		unrooted, err = p.Passes.PassIDsWithoutRoots(ctx, scope.CanonicalPath)
+	}
 	if err != nil || len(unrooted) == 0 {
 		return nil, err
 	}
@@ -188,7 +90,7 @@ func unrecordedPassRoots(subject string, count int64) []recordrelations.Incomple
 	return []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: subject, Count: count}}
 }
 
-func (p *Provider) unrecordedScanRoots(ctx context.Context, scope RootScope, scans []api.CodeScan) ([]recordrelations.Incomplete, error) {
+func (p *Provider) unrecordedScanRoots(ctx context.Context, view PassReadSession, scope RootScope, scans []api.CodeScan) ([]recordrelations.Incomplete, error) {
 	if len(scans) == 0 {
 		return nil, nil
 	}
@@ -196,18 +98,18 @@ func (p *Provider) unrecordedScanRoots(ctx context.Context, scope RootScope, sca
 	for i, s := range scans {
 		passIDs[i] = s.AssessmentID
 	}
-	return p.unrecordedRoots(ctx, scope, passIDs...)
+	return p.unrecordedRoots(ctx, view, scope, passIDs...)
 }
 
-func (p *Provider) loadScopedScanByID(ctx context.Context, scope RootScope, cache *statementScopeCache, scanID string) (*api.CodeScan, error) {
+func (p *Provider) loadScopedScanByID(ctx context.Context, view PassReadSession, scope RootScope, scanID string) (*api.CodeScan, error) {
 	if p.Coordinator == nil || scope.CanonicalPath == "" || strings.TrimSpace(scanID) == "" {
 		return nil, nil
 	}
-	matchedPassID, ok, err := p.matchAuthorizedPassForScan(ctx, scope, cache, scanID)
+	matchedPassID, ok, err := p.matchAuthorizedPassForScan(ctx, view, scope, scanID)
 	if err != nil || !ok {
 		return nil, err
 	}
-	rec, err := p.Coordinator.Get(ctx, scanID)
+	rec, err := p.loadScanByID(ctx, view, scanID)
 	if err != nil || rec == nil || rec.CanonicalPath != scope.CanonicalPath {
 		return nil, err
 	}
@@ -215,7 +117,7 @@ func (p *Provider) loadScopedScanByID(ctx context.Context, scope RootScope, cach
 	return rec, nil
 }
 
-func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
+func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, req recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
 	visible, err := scope.inventory(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -223,26 +125,36 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 	wantScanID := reqString(req, "scan_id")
 	var scans []api.CodeScan
 	var incomplete []recordrelations.Incomplete
-	if wantScanID != "" {
-		rec, lErr := p.loadScopedScanByID(ctx, scope, cache, wantScanID)
-		if lErr != nil {
-			return nil, nil, lErr
+	err = p.inView(ctx, func(view PassReadSession) error {
+		if wantScanID != "" {
+			rec, lErr := p.loadScopedScanByID(ctx, view, scope, wantScanID)
+			if lErr != nil {
+				return lErr
+			}
+			if rec != nil {
+				scans = []api.CodeScan{*rec}
+			}
+		} else {
+			needFindings := visible.Readable != nil && (req.Reads("findings_stored") || req.Reads("findings_merged"))
+			var truncated bool
+			scans, truncated, err = p.listScopedScans(ctx, view, scope, needFindings)
+			if err != nil {
+				return err
+			}
+			if truncated {
+				incomplete = []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1}}
+			}
 		}
-		if rec != nil {
-			scans = []api.CodeScan{*rec}
-		}
-	} else {
-		needFindings := visible.Readable != nil && (req.Reads("findings_stored") || req.Reads("findings_merged"))
-		scans, incomplete, err = p.listRootScans(ctx, scope, needFindings)
+		unrecorded, err := p.unrecordedScanRoots(ctx, view, scope, scans)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
-	}
-	unrecorded, err := p.unrecordedScanRoots(ctx, scope, scans)
+		incomplete = append(incomplete, unrecorded...)
+		return nil
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	incomplete = append(incomplete, unrecorded...)
 	rows := make([]recordrelations.ScanRunsRow, 0, len(scans))
 	hidden := false
 	var unchecked int64
@@ -351,64 +263,69 @@ func withheldGap(subject string, withheld bool) []recordrelations.Incomplete {
 // pinned. A scan the statement itself names must exist and be complete; one
 // reached from another relation's row may be neither, and leaves a gap when it
 // has no result. Without a scan the answer is about the whole folder.
-func (p *Provider) completeScans(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]api.CodeScan, []recordrelations.Incomplete, error) {
+func (p *Provider) completeScans(ctx context.Context, scope RootScope, req recordrelations.Request) ([]api.CodeScan, []recordrelations.Incomplete, error) {
 	if p.Coordinator == nil || scope.CanonicalPath == "" {
 		return nil, nil, nil
 	}
 	var scans []api.CodeScan
 	var incomplete []recordrelations.Incomplete
-	if scanID := reqString(req, "scan_id"); scanID != "" {
-		rec, err := p.loadScopedScanByID(ctx, scope, cache, scanID)
+	err := p.inView(ctx, func(view PassReadSession) error {
+		if scanID := reqString(req, "scan_id"); scanID != "" {
+			rec, err := p.loadScopedScanByID(ctx, view, scope, scanID)
+			if err != nil {
+				return err
+			}
+			stated := req.States("scan_id")
+			switch {
+			case rec == nil && stated:
+				return &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": scanID}}
+			case rec == nil:
+				return nil
+			case rec.Status != api.CodeScanStatusComplete && stated:
+				return &scanbase.DrilldownReject{Code: policycode.ScanNotComplete, Data: map[string]any{"scan_id": scanID, "status": string(rec.Status)}}
+			}
+			scans = []api.CodeScan{*rec}
+			work, err := p.withReplacements(ctx, view, scope, scans)
+			if err != nil {
+				return err
+			}
+			incomplete = resultGaps(scope.RootID, work)
+		} else {
+			folderScans, truncated, err := p.listScopedScans(ctx, view, scope, true)
+			if err != nil {
+				return err
+			}
+			passes, err := p.loadScopedPasses(ctx, view, scope)
+			if err != nil {
+				return err
+			}
+			scans = slices.Clone(folderScans)
+			if truncated {
+				incomplete = []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1}}
+			}
+			gaps, err := p.folderGaps(ctx, view, scope, passes, scans, truncated)
+			if err != nil {
+				return err
+			}
+			incomplete = append(incomplete, gaps...)
+		}
+		scans = slices.DeleteFunc(slices.Clone(scans), func(s api.CodeScan) bool { return s.Status != api.CodeScanStatusComplete })
+		unrecorded, err := p.unrecordedScanRoots(ctx, view, scope, scans)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
-		stated := req.States("scan_id")
-		switch {
-		case rec == nil && stated:
-			return nil, nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": scanID}}
-		case rec == nil:
-			return nil, nil, nil
-		case rec.Status != api.CodeScanStatusComplete && stated:
-			return nil, nil, &scanbase.DrilldownReject{Code: policycode.ScanNotComplete, Data: map[string]any{"scan_id": scanID, "status": string(rec.Status)}}
-		}
-		scans = []api.CodeScan{*rec}
-		work, err := p.withReplacements(ctx, scope, scans)
-		if err != nil {
-			return nil, nil, err
-		}
-		incomplete = resultGaps(scope.RootID, work)
-	} else {
-		snap, err := p.statementSnapshot(ctx, scope, cache, scanbase.ScopedPassOptions{
-			IncludeFolderScans:    true,
-			HydrateFolderFindings: true,
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-		scans = snap.Scans
-		if snap.Truncated {
-			incomplete = []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1}}
-		}
-		gaps, err := p.folderGaps(ctx, scope, snap.Passes, scans, snap.Truncated)
-		if err != nil {
-			return nil, nil, err
-		}
-		incomplete = append(incomplete, gaps...)
-	}
-	scans = slices.DeleteFunc(scans, func(s api.CodeScan) bool { return s.Status != api.CodeScanStatusComplete })
-	unrecorded, err := p.unrecordedScanRoots(ctx, scope, scans)
-	if err != nil {
-		return nil, nil, err
-	}
-	return scans, append(incomplete, unrecorded...), nil
+		incomplete = append(incomplete, unrecorded...)
+		return nil
+	})
+	return scans, incomplete, err
 }
 
-func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
+func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 	visible, err := scope.inventory(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	targetScans, incomplete, err := p.visibleScans(ctx, scope, visible, cache, req)
+	targetScans, incomplete, err := p.visibleScans(ctx, scope, visible, req)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -496,8 +413,8 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, cache 
 }
 
 // visibleScans narrows complete scans to the findings the reader may see.
-func (p *Provider) visibleScans(ctx context.Context, scope RootScope, visible scanfindings.InventoryScope, cache *statementScopeCache, req recordrelations.Request) ([]api.CodeScan, []recordrelations.Incomplete, error) {
-	scans, incomplete, err := p.completeScans(ctx, scope, cache, req)
+func (p *Provider) visibleScans(ctx context.Context, scope RootScope, visible scanfindings.InventoryScope, req recordrelations.Request) ([]api.CodeScan, []recordrelations.Incomplete, error) {
+	scans, incomplete, err := p.completeScans(ctx, scope, req)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -508,12 +425,12 @@ func (p *Provider) visibleScans(ctx context.Context, scope RootScope, visible sc
 // readScanGroups gives a group the workflow run's inventory revision only when
 // its scan belongs to the session's settled run, whichever scans the read
 // pinned, so a group's id and revision are what scan_accounting() takes.
-func (p *Provider) readScanGroups(ctx context.Context, scope RootScope, cache *statementScopeCache, sessionID string, req recordrelations.Request) ([]recordrelations.ScanGroupsRow, []recordrelations.Incomplete, error) {
+func (p *Provider) readScanGroups(ctx context.Context, scope RootScope, sessionID string, req recordrelations.Request) ([]recordrelations.ScanGroupsRow, []recordrelations.Incomplete, error) {
 	visible, err := scope.inventory(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	scans, incomplete, err := p.visibleScans(ctx, scope, visible, cache, req)
+	scans, incomplete, err := p.visibleScans(ctx, scope, visible, req)
 	if err != nil || len(scans) == 0 {
 		return nil, incomplete, err
 	}
@@ -586,12 +503,12 @@ func groupsByState(scan api.CodeScan) []stateGroup {
 	return out
 }
 
-func (p *Provider) readScanCoverage(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanCoverageRow, []recordrelations.Incomplete, error) {
+func (p *Provider) readScanCoverage(ctx context.Context, scope RootScope, req recordrelations.Request) ([]recordrelations.ScanCoverageRow, []recordrelations.Incomplete, error) {
 	visible, err := scope.inventory(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	scans, incomplete, err := p.completeScans(ctx, scope, cache, req)
+	scans, incomplete, err := p.completeScans(ctx, scope, req)
 	if err != nil {
 		return nil, nil, err
 	}

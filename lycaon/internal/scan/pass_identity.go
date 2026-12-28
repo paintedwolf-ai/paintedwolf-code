@@ -446,71 +446,16 @@ func (o PassStatusOptions) wantsPass(i, current int, pass PassRecord) bool {
 	return true
 }
 
-// ScopedPassOptions bounds which pass details and folder scans a single
-// read snapshot hydrates.
-type ScopedPassOptions struct {
-	// DetailPassID hydrates findings and missing-member phases for this pass
-	// ("*" hydrates all passes; empty hydrates none).
-	DetailPassID string
-	// DetailLatest hydrates findings and missing-member phases for the newest
-	// pass in scope.
-	DetailLatest bool
-	// DetailCurrent hydrates findings and missing-member phases for the newest
-	// complete pass in scope.
-	DetailCurrent bool
-	// IncludeFolderScans also loads the folder's authorized scans (up to limit)
-	// from the same snapshot.
-	IncludeFolderScans bool
-	// HydrateFolderFindings hydrates findings on the returned folder Scans.
-	HydrateFolderFindings bool
-}
-
-// ScopedPassSnapshot holds one root scope's passes and (optionally) its
-// bounded folder scan listing from a single SQLite read snapshot.
-type ScopedPassSnapshot struct {
-	Passes    []PassWithScans
-	Scans     []api.CodeScan
-	Truncated bool
-}
-
-// ListPassesWithScansForProject returns durable scan passes for projectID from
-// a single SQLite read snapshot, hydrating finding details only for passes
-// selected by opts.
+// ListPassesWithScansForProject returns eligible durable scan passes for
+// projectID from a single SQLite read snapshot, hydrating finding details only
+// for passes selected by opts.
 func (s *FullPassStore) ListPassesWithScansForProject(ctx context.Context, projectID string, opts PassStatusOptions) ([]PassWithScans, error) {
-	projectID = strings.TrimSpace(projectID)
-	if s == nil || s.tx.db == nil || projectID == "" {
-		return nil, nil
+	view, err := s.OpenReadView(ctx)
+	if err != nil || view == nil {
+		return nil, err
 	}
-	var out []PassWithScans
-	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
-		raw, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{ProjectID: projectID})
-		if err != nil {
-			return err
-		}
-		summaries, err := s.readPassSummaries(ctx, qtx, raw, "")
-		if err != nil {
-			return err
-		}
-		current := slices.IndexFunc(summaries, func(item passSummary) bool {
-			return item.rec.ProjectID == projectID && len(item.rec.RequiredRoots) > 0 && item.rec.Complete
-		})
-		out = make([]PassWithScans, 0, len(summaries))
-		for i, sum := range summaries {
-			hydrate := opts.HydrateFindings && opts.wantsPass(i, current, sum.rec) && s.reads != nil
-			scans, err := hydratePassScanRows(ctx, qtx, sum.rec.PassID, sum.scanRows, hydrate)
-			if err != nil {
-				return err
-			}
-			out = append(out, PassWithScans{
-				Pass:             sum.rec,
-				Scans:            scans,
-				OwedOnPath:       sum.owedOnPath,
-				FindingsHydrated: hydrate,
-			})
-		}
-		return nil
-	})
-	return out, err
+	defer view.Close()
+	return view.PassesForProject(ctx, projectID, opts)
 }
 
 // PassIDsWithoutRoots names the passes over a folder that were recorded without
@@ -523,126 +468,16 @@ func (s *FullPassStore) PassIDsWithoutRoots(ctx context.Context, canonicalPath s
 	return s.tx.queries.ListFullPassIDsWithoutRoots(ctx, canonicalPath)
 }
 
-// ListPassesForScope returns durable scan passes matching (projectID, rootID,
-// incarnation), and the folder's passes without roots, directly in SQL without
-// decoding unrelated projects or roots,
-// ordered started_at DESC, start_order DESC, pass_id DESC.
-func (s *FullPassStore) ListPassesForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]PassRecord, error) {
-	projectID = strings.TrimSpace(projectID)
-	rootID = strings.TrimSpace(rootID)
-	incarnation = strings.TrimSpace(incarnation)
-	if s == nil || s.tx.db == nil || projectID == "" || rootID == "" {
-		return nil, nil
-	}
-	return s.passRecords(ctx, db.ListFullPassesInOrderParams{
-		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: strings.TrimSpace(canonicalPath),
-	})
-}
-
-// ListScopedSnapshot returns one root scope's passes and (optionally) its
-// bounded folder scan listing from a single SQLite read snapshot, hydrating
-// finding details and missing-member phases only for the passes selected by opts.
-func (s *FullPassStore) ListScopedSnapshot(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, opts ScopedPassOptions) (ScopedPassSnapshot, error) {
-	projectID = strings.TrimSpace(projectID)
-	rootID = strings.TrimSpace(rootID)
-	incarnation = strings.TrimSpace(incarnation)
-	canonicalPath = strings.TrimSpace(canonicalPath)
-	if s == nil || s.tx.db == nil || projectID == "" || rootID == "" {
-		return ScopedPassSnapshot{}, nil
-	}
-	if limit <= 0 {
-		limit = 500
-	}
-	var snap ScopedPassSnapshot
-	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
-		raw, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{
-			ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath,
-		})
-		if err != nil {
-			return err
-		}
-		summaries, err := s.readPassSummaries(ctx, qtx, raw, canonicalPath)
-		if err != nil {
-			return err
-		}
-		current := slices.IndexFunc(summaries, func(item passSummary) bool { return item.rec.Complete })
-		roots := make(map[string]fullPassRoot)
-		snap.Passes = make([]PassWithScans, 0, len(summaries))
-		for i, sum := range summaries {
-			wantDetails := opts.DetailPassID == "*" ||
-				(opts.DetailPassID != "" && sum.rec.PassID == opts.DetailPassID) ||
-				(opts.DetailLatest && i == 0) ||
-				(opts.DetailCurrent && i == current)
-			hydrate := wantDetails && s.reads != nil
-			scans, err := hydratePassScanRows(ctx, qtx, sum.rec.PassID, sum.scanRows, hydrate)
-			if err != nil {
-				return err
-			}
-			var phases map[FullPassTarget]api.FullPassMemberPhase
-			if wantDetails {
-				phases, err = memberPhasesWith(ctx, qtx, s.series, sum.rec.PassID, sum.canonicalPath, sum.rec.Scanners, sum.rec.RequiredRoots, sum.obligations, scans, roots)
-				if err != nil {
-					return err
-				}
-			}
-			snap.Passes = append(snap.Passes, PassWithScans{
-				Pass:             sum.rec,
-				Scans:            scans,
-				MemberPhases:     phases,
-				OwedOnPath:       sum.owedOnPath,
-				FindingsHydrated: wantDetails,
-			})
-		}
-		if !opts.IncludeFolderScans || canonicalPath == "" {
-			return nil
-		}
-		encoded, err := encodePassOrder(raw)
-		if err != nil {
-			return err
-		}
-		refs, err := qtx.ListScansWithPass(ctx, db.ListScansWithPassParams{
-			CanonicalPath: canonicalPath, PassesJson: encoded, MaxScans: int64(limit) + 1,
-		})
-		if err != nil {
-			return err
-		}
-		snap.Truncated = len(refs) > limit
-		if snap.Truncated {
-			refs = refs[:limit]
-		}
-		snap.Scans = make([]api.CodeScan, 0, len(refs))
-		for _, ref := range refs {
-			row, gErr := qtx.GetCodeScan(ctx, ref.ID)
-			if gErr != nil {
-				if db.IsNoRows(gErr) {
-					continue
-				}
-				return gErr
-			}
-			scan := codeScanFromRow(row)
-			if _, hErr := hydrateStoredScan(ctx, qtx, scan, opts.HydrateFolderFindings); hErr != nil {
-				return hErr
-			}
-			scan.AssessmentID = ref.PassID
-			snap.Scans = append(snap.Scans, *scan)
-		}
-		return nil
-	})
-	return snap, err
-}
-
 // ListScopedScans lists scans authorized for (projectID, rootID, incarnation,
 // canonicalPath) directly in SQL BEFORE applying limit, each with the newest
 // pass of the scope that holds it.
 func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error) {
-	if strings.TrimSpace(canonicalPath) == "" {
-		return nil, false, nil
+	view, err := s.OpenReadView(ctx)
+	if err != nil || view == nil {
+		return nil, false, err
 	}
-	snap, err := s.ListScopedSnapshot(ctx, projectID, rootID, incarnation, canonicalPath, limit, ScopedPassOptions{
-		IncludeFolderScans:    true,
-		HydrateFolderFindings: hydrateFindings,
-	})
-	return snap.Scans, snap.Truncated, err
+	defer view.Close()
+	return view.ScopedScans(ctx, projectID, rootID, incarnation, canonicalPath, limit, hydrateFindings)
 }
 
 // encodePassOrder hands ListScansWithPass the passes in their order.
@@ -664,80 +499,24 @@ func encodePassOrder(passes []db.ListFullPassesInOrderRow) (string, error) {
 // and no findings. A scan outside every pass resolves to no pass ID; the caller
 // checks its folder.
 func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
-	projectID = strings.TrimSpace(projectID)
-	rootID = strings.TrimSpace(rootID)
-	incarnation = strings.TrimSpace(incarnation)
-	scanID = strings.TrimSpace(scanID)
-	if s == nil || s.tx.db == nil || projectID == "" || rootID == "" || scanID == "" {
-		return "", false, nil
+	view, err := s.OpenReadView(ctx)
+	if err != nil || view == nil {
+		return "", false, err
 	}
-	canonicalPath = strings.TrimSpace(canonicalPath)
-	passID, visible := "", false
-	err := s.tx.readSnapshot(ctx, func(queries *db.Queries) error {
-		passes, err := queries.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{
-			ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath, ScanID: scanID,
-		})
-		if err != nil {
-			return err
-		}
-		if len(passes) > 0 {
-			passID, visible = passes[0].ID, true
-			return nil
-		}
-		outside, err := queries.ListScansWithPass(ctx, db.ListScansWithPassParams{
-			CanonicalPath: canonicalPath, ScanID: scanID, PassesJson: "[]", MaxScans: 1,
-		})
-		visible = len(outside) > 0
-		return err
-	})
-	return passID, visible && err == nil, err
+	defer view.Close()
+	return view.ResolveScanPass(ctx, projectID, rootID, incarnation, canonicalPath, scanID)
 }
 
 // PassWithScans reads one durable scan pass together with its hydrated scans,
 // missing-member phases, and per-path obligations from a single SQLite read
 // snapshot. Returns (nil, nil) when unknown.
 func (s *FullPassStore) PassWithScans(ctx context.Context, passID string) (*PassWithScans, error) {
-	passID = strings.TrimSpace(passID)
-	if s == nil || s.tx.db == nil || passID == "" {
-		return nil, nil
+	view, err := s.OpenReadView(ctx)
+	if err != nil || view == nil {
+		return nil, err
 	}
-	var result *PassWithScans
-	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
-		row, err := qtx.GetFullPass(ctx, passID)
-		if db.IsNoRows(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		effectiveAt := row.RequestedAt
-		if row.StartedAt != "" {
-			effectiveAt = row.StartedAt
-		}
-		sum, err := s.readPassSummary(ctx, qtx, row.ID, row.CanonicalPath, row.ScannersJson, row.RequiredRootsJson, effectiveAt, row.StartOrder)
-		if err != nil {
-			return err
-		}
-		hydrate := s.reads != nil
-		scans, err := hydratePassScanRows(ctx, qtx, sum.rec.PassID, sum.scanRows, hydrate)
-		if err != nil {
-			return err
-		}
-		phases, err := memberPhasesWith(ctx, qtx, s.series, sum.rec.PassID, sum.canonicalPath, sum.rec.Scanners, sum.rec.RequiredRoots, sum.obligations, scans, nil)
-		if err != nil {
-			return err
-		}
-		item := PassWithScans{
-			Pass:             sum.rec,
-			Scans:            scans,
-			MemberPhases:     phases,
-			OwedOnPath:       sum.owedOnPath,
-			FindingsHydrated: hydrate,
-		}
-		result = &item
-		return nil
-	})
-	return result, err
+	defer view.Close()
+	return view.PassDetail(ctx, passID, "", true)
 }
 
 type passSummary struct {
