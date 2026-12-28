@@ -129,4 +129,145 @@ describe("CacheSettingsPanel", () => {
     );
     expect(queryByTestId("cache-bucket-list")).toBeNull();
   });
+
+  it("confirms session_scratch without promising rebuild, preserves active scratch bytes after idle clear, and distinguishes rebuildable control", async () => {
+    const confirmMessages: string[] = [];
+    const confirmSpy = vi.spyOn(window, "confirm").mockImplementation((msg) => {
+      confirmMessages.push(String(msg ?? ""));
+      return true;
+    });
+    const clearLocalData = vi.fn().mockImplementation(async ({ buckets }: { buckets: string[] }) => ({
+      results: buckets.map((id) => ({ id, ok: true })),
+    }));
+    const getLocalData = vi
+      .fn<() => Promise<LocalDataStatus>>()
+      // Initial: both rebuildable web_index and session_scratch (idle + active) present.
+      .mockResolvedValueOnce({
+        buckets: [
+          { id: "web_index", present: true, bytes: 4096 },
+          { id: "session_scratch", present: true, bytes: 8192 },
+        ],
+      })
+      // After clearing session_scratch: idle scratch reclaimed, active chat scratch (2048 B) preserved.
+      .mockResolvedValueOnce({
+        buckets: [
+          { id: "web_index", present: true, bytes: 4096 },
+          { id: "session_scratch", present: true, bytes: 2048 },
+        ],
+      })
+      // After clearing rebuildable web_index: emptied completely.
+      .mockResolvedValueOnce({
+        buckets: [
+          { id: "web_index", present: false, bytes: 0 },
+          { id: "session_scratch", present: true, bytes: 2048 },
+        ],
+      });
+
+    const client = { getLocalData, clearLocalData };
+    const { getByTestId } = render(() => (
+      <CacheSettingsPanel client={client as never} />
+    ));
+
+    await waitFor(() => {
+      expect(getByTestId("cache-clear-session_scratch")).toBeTruthy();
+    });
+    fireEvent.click(getByTestId("cache-clear-session_scratch"));
+
+    await waitFor(() => {
+      expect(clearLocalData).toHaveBeenCalledWith({ buckets: ["session_scratch"] });
+      expect(getByTestId("cache-presence-session_scratch").textContent).toBe("2.0 KB");
+    });
+    expect(getByTestId("cache-presence-session_scratch").getAttribute("data-present")).toBe("true");
+    expect(confirmMessages[0]).not.toMatch(/rebuilt|rebuildable/i);
+    expect(confirmMessages[0]).toMatch(/can't be restored/i);
+
+    // Contrast with rebuildable control bucket.
+    fireEvent.click(getByTestId("cache-clear-web_index"));
+    await waitFor(() => {
+      expect(clearLocalData).toHaveBeenCalledWith({ buckets: ["web_index"] });
+      expect(getByTestId("cache-presence-web_index").textContent).toBe(CACHE_SETTINGS_COPY.empty);
+    });
+    expect(getByTestId("cache-presence-web_index").getAttribute("data-present")).toBe("false");
+    expect(confirmMessages[1]).toMatch(/rebuilt/i);
+    confirmSpy.mockRestore();
+  });
+
+  it("cancels session_scratch clear without mutating selected buckets", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const clearLocalData = vi.fn();
+    const client = {
+      getLocalData: vi.fn().mockResolvedValue({
+        buckets: [
+          { id: "web_index", present: true, bytes: 2048 },
+          { id: "session_scratch", present: true, bytes: 4096 },
+        ],
+      }),
+      clearLocalData,
+    };
+
+    const { getByTestId } = render(() => (
+      <CacheSettingsPanel client={client as never} />
+    ));
+
+    await waitFor(() => {
+      expect(getByTestId("cache-clear-session_scratch")).toBeTruthy();
+    });
+    fireEvent.click(getByTestId("cache-clear-session_scratch"));
+
+    await waitFor(() => {
+      expect(confirmSpy).toHaveBeenCalledOnce();
+    });
+    expect(clearLocalData).not.toHaveBeenCalled();
+    expect(getByTestId("cache-presence-session_scratch").getAttribute("data-present")).toBe("true");
+    confirmSpy.mockRestore();
+  });
+
+  it("surfaces partial refusal on mixed clear-all while refreshing cleared vs retained buckets", async () => {
+    let confirmMsg = "";
+    const confirmSpy = vi.spyOn(window, "confirm").mockImplementation((msg) => {
+      confirmMsg = String(msg ?? "");
+      return true;
+    });
+    const clearLocalData = vi.fn().mockResolvedValue({
+      results: [
+        { id: "web_index", ok: true },
+        { id: "session_scratch", ok: false, code: "scratch_in_use", message: "Active chat scratch retained" },
+      ],
+    });
+    const getLocalData = vi
+      .fn<() => Promise<LocalDataStatus>>()
+      .mockResolvedValueOnce({
+        buckets: [
+          { id: "web_index", present: true, bytes: 2048 },
+          { id: "session_scratch", present: true, bytes: 4096 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        buckets: [
+          { id: "web_index", present: false, bytes: 0 },
+          { id: "session_scratch", present: true, bytes: 4096 },
+        ],
+      });
+
+    const client = { getLocalData, clearLocalData };
+    const { getByTestId, queryByTestId } = render(() => (
+      <CacheSettingsPanel client={client as never} />
+    ));
+
+    await waitFor(() => {
+      expect(getByTestId("cache-clear-all")).toBeTruthy();
+    });
+    fireEvent.click(getByTestId("cache-clear-all"));
+
+    await waitFor(() => {
+      expect(clearLocalData).toHaveBeenCalledWith({ buckets: ["web_index", "session_scratch"] });
+      expect(getByTestId("cache-clear-error").textContent).toContain("Active chat scratch retained");
+      expect(getByTestId("cache-presence-web_index").getAttribute("data-present")).toBe("false");
+      expect(getByTestId("cache-presence-session_scratch").getAttribute("data-present")).toBe("true");
+    });
+    expect(confirmMsg).not.toMatch(/Clear all rebuildable/i);
+    expect(confirmMsg).toMatch(/can't be restored/i);
+    expect(queryByTestId("cache-clear-status")).toBeNull();
+    confirmSpy.mockRestore();
+  });
 });

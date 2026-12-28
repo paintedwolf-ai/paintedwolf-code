@@ -9,6 +9,7 @@ import {
   cacheBucketCopy,
   cacheClearAllConfirm,
   cacheClearBucketConfirm,
+  cacheClearConfirmTitle,
   cachePresenceLabel,
 } from "../../../settings/storage/cache-settings-copy.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
@@ -52,10 +53,7 @@ export function CacheSettingsPanel(props: Props) {
     const c = props.client;
     const targetCount = bucketIds.length;
     if (!c || targetCount === 0) return;
-    const title =
-      targetCount > 1
-        ? CACHE_SETTINGS_COPY.clearAllConfirmTitle
-        : CACHE_SETTINGS_COPY.clearBucketTitle;
+    const title = cacheClearConfirmTitle(bucketIds);
     if (!(await confirmClear(title, confirmMsg, okLabel))) return;
 
     const busyKey = targetCount > 1 ? "__all__" : (bucketIds[0] ?? "__all__");
@@ -93,12 +91,11 @@ export function CacheSettingsPanel(props: Props) {
   };
 
   const onClearAll = () => {
-    const buckets = status()?.buckets ?? [];
-    const labels = buckets.map((b) => cacheBucketCopy(b.id).label);
+    const bucketIds = (status()?.buckets ?? []).map((bucket) => bucket.id);
     void clearTargets(
-      buckets.map((bucket) => bucket.id),
+      bucketIds,
       CACHE_SETTINGS_COPY.clearAll,
-      cacheClearAllConfirm(labels),
+      cacheClearAllConfirm(bucketIds),
     );
   };
 
