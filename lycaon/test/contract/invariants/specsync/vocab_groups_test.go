@@ -41,3 +41,124 @@ func TestVocabMemberKeyIsInjectiveForEmptyAndLookalikes(t *testing.T) {
 	invariantstest.Expect(t, runCheck([]string{""}, []string{" "}), invariantstest.Violates, 2)
 	invariantstest.Expect(t, runCheck([]string{""}, []string{"<empty>"}), invariantstest.Violates, 2)
 }
+
+func TestGroupedVocabGoConsumerDetectsYAMLDeclaredCopies(t *testing.T) {
+	t.Parallel()
+
+	const vocabYAML = `name: State
+groups:
+  pair: Two ordinary members.
+  empty_like: Empty and lookalike members.
+values:
+  - id: a
+    groups: [pair]
+  - id: b
+    groups: [pair]
+  - id: c
+  - id: ""
+    groups: [empty_like]
+  - id: "<empty>"
+    groups: [empty_like]
+`
+	const generatedGo = `package api
+
+type State string
+
+const (
+	StateA         State = "a"
+	StateB         State = "b"
+	StateC         State = "c"
+	StateEmpty     State = ""
+	StateLookalike State = "<empty>"
+)
+
+func (s State) IsPair() bool {
+	switch s {
+	case StateA, StateB:
+		return true
+	default:
+		return false
+	}
+}
+
+func StatePairValues() []State {
+	return []State{StateA, StateB}
+}
+
+func (s State) IsEmptyLike() bool {
+	switch s {
+	case StateEmpty, StateLookalike:
+		return true
+	default:
+		return false
+	}
+}
+
+func StateEmptyLikeValues() []State {
+	return []State{StateEmpty, StateLookalike}
+}
+`
+
+	evaluateConsumer := func(t *testing.T, consumerGo string) invariants.Result {
+		t.Helper()
+		corpus := invariantstest.Fixture(t, map[string]string{
+			"docs/openapi/vocab/State.yaml":     vocabYAML,
+			"lycaon/pkg/api/state.generated.go": generatedGo,
+			"lycaon/internal/use/consumer.go":   consumerGo,
+		})
+		return invariants.Evaluate(corpus, invariants.Invariant{
+			Name:    "grouped-vocab-go-consumer",
+			Claim:   "Grouped Go vocabularies detect duplicate membership chains and tables from raw YAML IDs.",
+			Anchors: []invariants.Anchor{invariants.File("docs/openapi/vocab/State.yaml")},
+			Check: func(r *invariants.Run) {
+				declared := loadGroupedVocabDecls(r)
+				verifyGroupedVocabsGo(r, declared)
+			},
+		})
+	}
+
+	// Control: uses generated predicate, distinct-receiver comparison, and partial membership.
+	control := `package use
+
+import "github.com/lycaon/lycaon/pkg/api"
+
+func ok(one, two api.State) bool {
+	if one.IsPair() {
+		return true
+	}
+	distinct := one == api.StateA || two == api.StateB
+	partial := one == api.StateA || one == api.StateC
+	return distinct || partial
+}
+`
+	invariantstest.Expect(t, evaluateConsumer(t, control), invariantstest.Passes, 0)
+
+	// Duplicate comparison chain for ordinary group members and empty/lookalike group members.
+	chainCopy := `package use
+
+import "github.com/lycaon/lycaon/pkg/api"
+
+func dupChain(s api.State) bool {
+	_ = s.IsPair()
+	ordinary := s == api.StateA || s == api.StateB
+	emptyLike := s == api.StateEmpty || s == api.StateLookalike
+	return ordinary || emptyLike
+}
+`
+	invariantstest.Expect(t, evaluateConsumer(t, chainCopy), invariantstest.Violates, 2)
+
+	// Duplicate lookup tables for ordinary group members and empty/lookalike group members.
+	tableCopy := `package use
+
+import "github.com/lycaon/lycaon/pkg/api"
+
+func dupTable(s api.State) bool {
+	_ = s.IsPair()
+	flags := map[api.State]bool{api.StateA: true, api.StateB: true, api.StateC: false}
+	emptySet := map[api.State]struct{}{api.StateEmpty: {}, api.StateLookalike: {}}
+	_, hasEmpty := emptySet[s]
+	return flags[s] || hasEmpty
+}
+`
+	invariantstest.Expect(t, evaluateConsumer(t, tableCopy), invariantstest.Violates, 2)
+}

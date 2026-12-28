@@ -139,7 +139,7 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 			for _, v := range doc.Values {
 				for _, g := range v.Groups {
 					pg := toPascal(g)
-					wantGroups[pg] = append(wantGroups[pg], vocabMemberKey(v.ID))
+					wantGroups[pg] = append(wantGroups[pg], v.ID)
 				}
 			}
 			for pg, list := range wantGroups {
@@ -163,13 +163,13 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 			for _, pg := range sortedMapKeys(wantGroups) {
 				if got, ok := gotPreds[pg]; ok {
 					r.ExactCoverage(callIdent("go_group_pred_members", dir, doc.Name, pg),
-						invariants.Side{Name: fmt.Sprintf("%s.Is%s() YAML", doc.Name, pg), Items: inputItems(doc.file, wantGroups[pg]), AllowEmptyReason: "a declared group may have zero members"},
+						invariants.Side{Name: fmt.Sprintf("%s.Is%s() YAML", doc.Name, pg), Items: vocabMemberItems(doc.file, wantGroups[pg]), AllowEmptyReason: "a declared group may have zero members"},
 						invariants.Side{Name: fmt.Sprintf("%s.Is%s() Go", doc.Name, pg), Items: got.members, AllowEmptyReason: "a declared group may have zero members"},
 					)
 				}
 				if got, ok := gotSlices[pg]; ok {
 					r.ExactCoverage(callIdent("go_group_slice_members", dir, doc.Name, pg),
-						invariants.Side{Name: fmt.Sprintf("%s%sValues() YAML", doc.Name, pg), Items: inputItems(doc.file, wantGroups[pg]), AllowEmptyReason: "a declared group may have zero members"},
+						invariants.Side{Name: fmt.Sprintf("%s%sValues() YAML", doc.Name, pg), Items: vocabMemberItems(doc.file, wantGroups[pg]), AllowEmptyReason: "a declared group may have zero members"},
 						invariants.Side{Name: fmt.Sprintf("%s%sValues() Go", doc.Name, pg), Items: got.members, AllowEmptyReason: "a declared group may have zero members"},
 					)
 				}
@@ -315,8 +315,8 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 			wantMembers[v.ID] = gs
 		}
 		r.ExactCoverage(callIdent("den_table_members", doc.Name),
-			invariants.Side{Name: doc.Name + " YAML members", Items: inputItems(doc.file, sortedMapKeys(wantMembers))},
-			invariants.Side{Name: doc.Name + " Den table members", Items: inputItems(denVocabGroupsPath, sortedMapKeys(gotTable))},
+			invariants.Side{Name: doc.Name + " YAML members", Items: vocabMemberItems(doc.file, sortedMapKeys(wantMembers))},
+			invariants.Side{Name: doc.Name + " Den table members", Items: vocabMemberItems(denVocabGroupsPath, sortedMapKeys(gotTable))},
 		)
 		for _, member := range sortedMapKeys(wantMembers) {
 			if gotGroups, exists := gotTable[member]; exists {
@@ -451,6 +451,14 @@ func returnSliceConstValues(body *ast.BlockStmt, constVals map[string]string) (s
 
 func vocabMemberKey(v string) string {
 	return strconv.Quote(v)
+}
+
+func vocabMemberItems(file string, members []string) []invariants.Item {
+	keys := make([]string, len(members))
+	for i, m := range members {
+		keys[i] = vocabMemberKey(m)
+	}
+	return inputItems(file, keys)
 }
 
 func resolveConstOrLit(expr ast.Expr, constVals map[string]string) (string, bool) {
