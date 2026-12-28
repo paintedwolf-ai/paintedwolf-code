@@ -18,7 +18,7 @@ import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../settings/security/project-s
 import { MODELS_SETTINGS_COPY } from "../../settings/providers/models-settings-copy.ts";
 import { AI_PROVIDERS_SECTION_LABEL } from "../../settings/settings-nav-model.ts";
 import { createSettingsAutoSave } from "../../settings/settings-auto-save.ts";
-import { resolveProjectSettingsScope } from "../../settings/settings-scope.ts";
+import { resolveProjectSettingsScopeById } from "../../settings/settings-scope.ts";
 import type { createProjectsStore } from "../../store/projects-store.ts";
 import { ModelPolicyPanel } from "./ModelPolicyPanel.tsx";
 import { ThinkingOverridesPanel } from "./ThinkingOverridesPanel.tsx";
@@ -30,7 +30,7 @@ type Props = {
   appStore: AppStore;
   settingsStore: SettingsStore;
   projects: ProjectsStore;
-  projectDir?: string;
+  projectId: string;
   counterpartLabel?: string;
   onOpenCounterpart?: () => void;
 };
@@ -69,7 +69,7 @@ export function ModelsEditor(props: Props) {
   const projectOverrideEnabled = () =>
     hasStoredAssignments() || (editingProject() !== undefined && editingProject() === projectScope().projectId);
   const projectScope = () =>
-    resolveProjectSettingsScope(props.projectDir, props.projects.state.projects);
+    resolveProjectSettingsScopeById(props.projectId, props.projects.state.projects);
 
   createEffect(() => [props.client, props.settingsStore.state.modelPolicy] as const, ([client]) => {
     let active = true;
@@ -194,7 +194,7 @@ export function ModelsEditor(props: Props) {
       <Show when={inheritedPolicy()}><ShowLatest when={props.settingsStore.state.modelPolicy}>{(policySnap) => <ThinkingOverridesPanel
         policy={policySnap()}
         inherited={inheritedPolicy()}
-        scopeKey={props.projectDir}
+        scopeKey={props.projectId}
         providers={providers()}
         project
         saving={autoSave.saving() || busyOverride()}

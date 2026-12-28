@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -11,6 +12,7 @@ from unittest import mock
 
 from linux_release.installed_cases import desktop, desktop_clipboard_lifetime as dcl
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
+from linux_release.installed_cases.x11 import ownership as x11_ownership
 
 BINDING = {
     "source_commit": "0" * 40,
@@ -476,3 +478,245 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
             dcl._copy_canary_from_installed_app(app, ui_outside, env, "/usr/bin/xdotool", "CANARY")
         pt_out_mock.assert_called_once_with(env, "/usr/bin/xdotool", "0x94", 140, 212)
         self.assertEqual([c[1] for c in cmds_outside], ["key", "type", "key", "key"])
+
+
+class _FakeExtents:
+    def __init__(self, x: int = 100, y: int = 200, width: int = 120, height: int = 30) -> None:
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+
+
+class _FakeComponent:
+    def __init__(self, extents: _FakeExtents | None = None) -> None:
+        self.grabbed = False
+        self._extents = extents or _FakeExtents()
+
+    def grabFocus(self) -> bool:
+        self.grabbed = True
+        return True
+
+    def getExtents(self, _coord_type) -> _FakeExtents:
+        return self._extents
+
+
+class _FakeEditableEntry:
+    def __init__(self, extents: _FakeExtents | None = None) -> None:
+        self.name = "Filter providers"
+        self._comp = _FakeComponent(extents=extents)
+
+    def queryComponent(self) -> _FakeComponent:
+        return self._comp
+
+    def getRole(self) -> int:
+        return 79
+
+
+class _FakeOwnershipUI:
+    class api:
+        DESKTOP_COORDS = 0
+
+
+class _FakePidApp:
+    def __init__(self, pid: int = 4242) -> None:
+        self.process = mock.MagicMock(pid=pid)
+
+
+def _patch_x11_ownership_run(fake_run):
+    """Bind fake_run into real x11.ownership helpers without modifying production default-arg signatures."""
+    def _activate(env, xdotool_bin, *, window_id=None, pids=None, diag=None):
+        return x11_ownership.activate_x11_window_with_reason(
+            env,
+            xdotool_bin,
+            window_id=window_id,
+            pids=pids,
+            find_fn=lambda e, b, **kw: x11_ownership.find_x11_window_ids(
+                e, b, descendants_fn=lambda p: list(p), run=fake_run, **kw
+            ),
+            class_find_fn=lambda e, b, **kw: x11_ownership.find_x11_class_window_ids(e, b, run=fake_run, **kw),
+            ownership_fn=lambda e, w, pinned, owned: x11_ownership.x11_window_ownership_status(
+                e, w, pinned, owned, local_pid_fn=lambda e2, w2: x11_ownership.x11_window_local_client_pid(e2, w2, run=fake_run)
+            ),
+            active_fn=lambda e, b: x11_ownership.active_x11_window(e, b, run=fake_run),
+            run=fake_run,
+            diag=diag,
+        )
+
+    return (
+        mock.patch.object(dcl, "activate_x11_window_with_reason", side_effect=_activate),
+        mock.patch.object(
+            dcl,
+            "active_x11_window",
+            side_effect=lambda e, b: x11_ownership.active_x11_window(e, b, run=fake_run),
+        ),
+        mock.patch.object(
+            dcl,
+            "x11_point_in_window",
+            side_effect=lambda e, b, w, x, y: x11_ownership.x11_point_in_window(e, b, w, x, y, run=fake_run),
+        ),
+        mock.patch.object(dcl.subprocess, "run", side_effect=fake_run),
+    )
+
+
+class ClipboardLifetimeX11OwnershipTests(unittest.TestCase):
+    def test_clipboard_lifetime_composes_ownership_and_verifies_windowfocus_fallback(self) -> None:
+        entry = _FakeEditableEntry()
+        calls: list[list[str]] = []
+        focused = {"wid": "99999"}
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            if cmd[0] == sys.executable:
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"4242\n", stderr=b"")
+            if cmd[0] == "/usr/bin/gdbus":
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+            sub = cmd[1]
+            if sub == "windowactivate":
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+            if sub == "windowfocus":
+                focused["wid"] = cmd[-1]
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+            if sub == "getactivewindow":
+                return subprocess.CompletedProcess(cmd, 0, stdout=f"{focused['wid']}\n".encode(), stderr=b"")
+            if sub == "getwindowgeometry":
+                geom = b"WINDOW=23068687\nX=0\nY=0\nWIDTH=800\nHEIGHT=600\n"
+                return subprocess.CompletedProcess(cmd, 0, stdout=geom, stderr=b"")
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+        env = {"DISPLAY": ":0", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/fake-bus"}
+        p1, p2, p3, p4 = _patch_x11_ownership_run(fake_run)
+        with (
+            mock.patch.object(
+                dcl,
+                "_find_or_open_editable_entry",
+                return_value=({"pid": 4242, "window_id": "23068687"}, entry, [], ["Settings"]),
+            ),
+            mock.patch.object(x11_ownership.shutil, "which", return_value="/usr/bin/gdbus"),
+            p1, p2, p3, p4,
+        ):
+            obs = dcl._copy_canary_from_installed_app(
+                _FakePidApp(), _FakeOwnershipUI(), env, "/usr/bin/xdotool", "PW-CLIPBOARD-ABC123"
+            )
+
+        self.assertTrue(obs["used_windowfocus_fallback"])
+        self.assertTrue(entry._comp.grabbed)
+        self.assertEqual(obs["window_id"], "23068687")
+        self.assertTrue(any(cmd[0] == "/usr/bin/gdbus" and "OverviewActive" in cmd for cmd in calls))
+        subcommands = [cmd[1] for cmd in calls if cmd[0] == "/usr/bin/xdotool"]
+        self.assertIn("windowactivate", subcommands)
+        self.assertIn("windowfocus", subcommands)
+        self.assertIn("mousemove", subcommands)
+        mousemove_cmd = next(cmd for cmd in calls if cmd[0] == "/usr/bin/xdotool" and cmd[1] == "mousemove")
+        self.assertNotIn("--sync", mousemove_cmd)
+
+    def test_clipboard_lifetime_fails_closed_when_focus_stays_on_foreign_window_after_fallback(self) -> None:
+        entry = _FakeEditableEntry()
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            if cmd[0] == sys.executable:
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"4242\n", stderr=b"")
+            if cmd[1] in ("getactivewindow", "getwindowfocus"):
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"99999\n", stderr=b"")
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+        p1, p2, p3, p4 = _patch_x11_ownership_run(fake_run)
+        with (
+            mock.patch.object(
+                dcl,
+                "_find_or_open_editable_entry",
+                return_value=({"pid": 4242, "window_id": "23068687"}, entry, [], ["Settings"]),
+            ),
+            p1, p2, p3, p4,
+        ):
+            with self.assertRaises(CaseUnavailable):
+                dcl._copy_canary_from_installed_app(
+                    _FakePidApp(), _FakeOwnershipUI(), {"DISPLAY": ":0"}, "/usr/bin/xdotool", "PW-CLIPBOARD-ABC123"
+                )
+
+        self.assertFalse(entry._comp.grabbed)
+        xdotool_subs = [cmd[1] for cmd in calls if cmd[0] == "/usr/bin/xdotool"]
+        self.assertIn("windowfocus", xdotool_subs)
+        self.assertNotIn("mousemove", xdotool_subs)
+        self.assertNotIn("type", xdotool_subs)
+        self.assertNotIn("key", xdotool_subs)
+
+    def test_clipboard_lifetime_fails_closed_on_xres_unavailable_and_focus_drift(self) -> None:
+        entry = _FakeEditableEntry()
+        with (
+            mock.patch.object(
+                dcl,
+                "_find_or_open_editable_entry",
+                return_value=({"pid": 4242, "window_id": "23068687"}, entry, [], ["Settings"]),
+            ),
+            mock.patch.object(
+                dcl,
+                "activate_x11_window_with_reason",
+                return_value=(None, "x11-xres-unavailable"),
+            ),
+            mock.patch.object(dcl.subprocess, "run") as xres_run_mock,
+        ):
+            with self.assertRaises(CaseUnavailable):
+                dcl._copy_canary_from_installed_app(
+                    _FakePidApp(), _FakeOwnershipUI(), {"DISPLAY": ":0"}, "/usr/bin/xdotool", "PW-CLIPBOARD-ABC123"
+                )
+        self.assertFalse(entry._comp.grabbed)
+        xres_run_mock.assert_not_called()
+
+        # Owned activation succeeds, but focus drifts before keyboard copy -> fail closed without typing.
+        with (
+            mock.patch.object(
+                dcl,
+                "_find_or_open_editable_entry",
+                return_value=({"pid": 4242, "window_id": "23068687"}, entry, [], ["Settings"]),
+            ),
+            mock.patch.object(
+                dcl,
+                "activate_x11_window_with_reason",
+                return_value=("23068687", None),
+            ),
+            mock.patch.object(dcl, "x11_point_in_window", return_value=False),
+            mock.patch.object(dcl, "active_x11_window", return_value="99999"),
+            mock.patch.object(dcl.subprocess, "run") as run_mock,
+        ):
+            with self.assertRaises(CaseUnavailable):
+                dcl._copy_canary_from_installed_app(
+                    _FakePidApp(), _FakeOwnershipUI(), {"DISPLAY": ":0"}, "/usr/bin/xdotool", "PW-CLIPBOARD-ABC123"
+                )
+        run_mock.assert_not_called()
+
+    def test_clipboard_lifetime_skips_windowfocus_when_windowactivate_already_focused_target(self) -> None:
+        entry = _FakeEditableEntry()
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            if cmd[0] == sys.executable:
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"4242\n", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"23068687\n", stderr=b"")
+            if cmd[1] == "getwindowgeometry":
+                geom = b"WINDOW=23068687\nX=0\nY=0\nWIDTH=800\nHEIGHT=600\n"
+                return subprocess.CompletedProcess(cmd, 0, stdout=geom, stderr=b"")
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+        p1, p2, p3, p4 = _patch_x11_ownership_run(fake_run)
+        with (
+            mock.patch.object(
+                dcl,
+                "_find_or_open_editable_entry",
+                return_value=({"pid": 4242, "window_id": "23068687"}, entry, [], ["Settings"]),
+            ),
+            p1, p2, p3, p4,
+        ):
+            obs = dcl._copy_canary_from_installed_app(
+                _FakePidApp(), _FakeOwnershipUI(), {"DISPLAY": ":0"}, "/usr/bin/xdotool", "PW-CLIPBOARD-ABC123"
+            )
+
+        self.assertFalse(obs["used_windowfocus_fallback"])
+        subcommands = [cmd[1] for cmd in calls if cmd[0] == "/usr/bin/xdotool"]
+        self.assertIn("windowactivate", subcommands)
+        self.assertIn("getactivewindow", subcommands)
+        self.assertNotIn("windowfocus", subcommands)

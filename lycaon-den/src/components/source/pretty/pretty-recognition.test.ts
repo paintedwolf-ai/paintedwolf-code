@@ -1,7 +1,8 @@
 import { EditorState, Text } from "@codemirror/state";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createPrettyExtension, prettyOutcomeOf } from "./pretty-layout.ts";
 import { prettyPlanFor, prettyTargetFor, recognizeJsonContainers } from "./pretty-recognition.ts";
+import { buildLayout, PRETTY_MAX_INPUT } from "./pretty-rescan.ts";
 import { prettyLayoutDecorations } from "./pretty-view.ts";
 
 function decorationCount(state: EditorState): number {
@@ -135,5 +136,25 @@ describe("grammatical container recognition and active-with-layout outcome", () 
     }
     const plan = prettyPlanFor(Text.of(['{"a":1}']), prettyTargetFor("notes.txt")!);
     expect(plan.kind).toBe("spans");
+  });
+
+  it("skips JSON container stringification on over-cap .log documents and recovers after shrinking", () => {
+    const line = `{"level":"info","msg":"${"x".repeat(80)}"}\n`;
+    const repeats = Math.ceil((PRETTY_MAX_INPUT + 4096) / line.length);
+    const oversized = EditorState.create({ doc: line.repeat(repeats) });
+    const toStringSpy = vi.spyOn(oversized.doc, "toString");
+
+    const overLayout = buildLayout(oversized, { enabled: true, path: "app.log" });
+    expect(overLayout.outcome).toEqual({
+      kind: "limit",
+      reason: "size",
+      length: oversized.doc.length,
+    });
+    expect(toStringSpy).not.toHaveBeenCalled();
+
+    const small = EditorState.create({
+      doc: `{"a":1,"b":2,"c":"${"y".repeat(200)}"}\n`,
+    });
+    expect(buildLayout(small, { enabled: true, path: "app.log" }).outcome.kind).toBe("active");
   });
 });

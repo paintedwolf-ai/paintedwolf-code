@@ -122,9 +122,14 @@ describe("file acquisition", () => {
     const request = openEditorDocument.mock.calls[0]?.[1] as { replica: { document_id: string; epoch: number; state_vector: string; base_sha256: string } };
     expect(request.replica).toMatchObject({ document_id: fixture.wire.id, epoch: 3, base_sha256: "" });
     expect(Y.decodeStateVector(decodeUpdate(request.replica.state_vector)).get(1)).toBe("preserved text".length);
-    // The frame carries only the host's addition; the preserved checkpoint completes it.
+    // The frame carries only the host's addition; applying it onto the preserved checkpoint reconstructs the full text.
     expect(result.document?.crdt_update.length).toBeLessThan(encodeUpdate(Y.encodeStateAsUpdate(fixture.doc)).length);
     expect(result.retained?.checkpoint?.documentId).toBe(fixture.wire.id);
+    const reconstructed = new Y.Doc();
+    Y.applyUpdate(reconstructed, decodeUpdate(result.retained!.checkpoint!.state));
+    Y.applyUpdate(reconstructed, decodeUpdate(result.document!.crdt_update));
+    expect(reconstructed.getText("text").toString()).toBe("host typed preserved text");
+    reconstructed.destroy();
   });
   it("opens in full when its preserved checkpoint still holds unacknowledged work", async () => {
     const fixture = new DocumentFixture("pending", { id: "22222222-2222-4222-8222-222222222222", project_id: "p1", root_id: "r1", path: "wide.txt" });
@@ -158,6 +163,11 @@ describe("file acquisition", () => {
       const opened = await opening;
       expect(opened.offline).toBe(true);
       expect(opened.source.writable).toBe(true);
+      expect(opened.retained?.checkpoint?.documentId).toBe(fixture.wire.id);
+      const offlineDoc = new Y.Doc();
+      Y.applyUpdate(offlineDoc, decodeUpdate(opened.retained!.checkpoint!.state));
+      expect(offlineDoc.getText("text").toString()).toBe("preserved");
+      offlineDoc.destroy();
       opened.reservation?.release();
     }
     expect(openEditorDocument).toHaveBeenCalledOnce();
