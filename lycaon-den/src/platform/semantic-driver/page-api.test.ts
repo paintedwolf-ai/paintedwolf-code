@@ -200,15 +200,31 @@ describe("semantic driver XHR idle tracking", () => {
     expect(window.__lycaonPending).toBe(0);
 
     const effect = await driver.endEffect({ id: Number(started.id) });
+    if (!Array.isArray(effect.requests)) {
+      throw new Error(`expected effect.requests array, got ${typeof effect.requests}`);
+    }
+    const requests = effect.requests.map((entry) => {
+      if (
+        typeof entry !== "object" ||
+        entry === null ||
+        typeof (entry as { seq?: unknown }).seq !== "number" ||
+        typeof (entry as { method?: unknown }).method !== "string" ||
+        typeof (entry as { url?: unknown }).url !== "string" ||
+        typeof (entry as { status?: unknown }).status !== "number"
+      ) {
+        throw new Error(`unexpected request record shape: ${JSON.stringify(entry)}`);
+      }
+      return entry as { seq: number; method: string; url: string; status: number };
+    });
     expect(
-      effect.requests.map(({ method, url, status }) => ({ method, url, status })),
+      requests.map(({ method, url, status }) => ({ method, url, status })),
     ).toEqual([
       { method: "POST", url: "/api/auto-send", status: 202 },
       { method: "GET", url: "/api/chained-1", status: 200 },
       { method: "POST", url: "/api/chained-2", status: 204 },
     ]);
-    expect(effect.requests[0].seq).toBeLessThan(effect.requests[1].seq);
-    expect(effect.requests[1].seq).toBeLessThan(effect.requests[2].seq);
+    expect(requests[0].seq).toBeLessThan(requests[1].seq);
+    expect(requests[1].seq).toBeLessThan(requests[2].seq);
   });
 });
 
