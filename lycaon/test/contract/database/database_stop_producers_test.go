@@ -305,6 +305,7 @@ func uncertainPublication(t *testing.T) {
 			_ = ackW.Close()
 			t.Fatalf("start child: %v", err)
 		}
+		childPID := child.Process.Pid
 		_ = ackW.Close()
 
 		ackBytes, readErr := io.ReadAll(ackR)
@@ -317,8 +318,8 @@ func uncertainPublication(t *testing.T) {
 		}
 		ackToken, ackPIDText, ok := strings.Cut(strings.TrimSpace(string(ackBytes)), ":")
 		ackPID, pidErr := strconv.Atoi(ackPIDText)
-		if !ok || ackToken != nonce || pidErr != nil || ackPID <= 0 || ackPID == os.Getpid() {
-			t.Fatalf("child did not return isolated acknowledgement (got %q, parent pid %d)\n%s", string(ackBytes), os.Getpid(), out.String())
+		if !ok || ackToken != nonce || pidErr != nil || ackPID != childPID {
+			t.Fatalf("child did not return isolated acknowledgement (got %q, want child pid %d)\n%s", string(ackBytes), childPID, out.String())
 		}
 		return
 	}
