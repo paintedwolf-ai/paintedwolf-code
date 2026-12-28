@@ -43,7 +43,6 @@ function clientWith(
 }
 
 afterEach(() => {
-  setContributionRetrySleepForTest((ms) => new Promise((r) => setTimeout(r, ms)));
   resetContributionStoreForTest();
 });
 
