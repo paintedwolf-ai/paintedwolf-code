@@ -588,4 +588,131 @@ describe("project-background-store", () => {
     expect(projectBackgroundFor("proj_1").hydrated).toBe(false);
     expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
   });
+
+  it("arbitrates concurrent resync and metadata refresh so older resync 9 cannot overwrite newer refresh 11", async () => {
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 8,
+      processes: [makeProcess({ process_id: "bg_1", running: true, session_title: "Initial" })],
+    });
+
+    let resolveResync!: (res: ProjectBackgroundProcessListResponse) => void;
+    let resolveMetadata!: (res: ProjectBackgroundProcessListResponse) => void;
+    let calls = 0;
+    const client = stubClient({
+      listProjectBackgroundProcesses: vi.fn(
+        () =>
+          new Promise<ProjectBackgroundProcessListResponse>((resolve) => {
+            calls += 1;
+            if (calls === 1) resolveResync = resolve;
+            else resolveMetadata = resolve;
+          }),
+      ),
+    });
+
+    // 1) Resync starts at floor 8 and is held in flight.
+    const resyncPromise = resyncProjectBackground(client, "proj_1");
+
+    // 2) While resync is held, a session metadata refresh starts and returns snapshot 11.
+    applyProjectBackgroundSessionEvent(
+      { project_id: "proj_1", id: "sess_1", action: "updated", status: "idle", title: "Fresh 11" },
+      client,
+    );
+    resolveMetadata({
+      revision: 11,
+      processes: [
+        makeProcess({
+          process_id: "bg_1",
+          running: false,
+          ended_at: "2026-04-20T12:11:00Z",
+          termination_reason: "exited",
+          session_title: "Fresh 11",
+        }),
+      ],
+    });
+    await Promise.resolve();
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+    expect(projectBackgroundFor("proj_1").recentlyEnded[0]?.session_title).toBe("Fresh 11");
+
+    // 3) Older resync returns snapshot 9 (< 11): must be discarded, NOT misclassified as a restart!
+    resolveResync({
+      revision: 9,
+      processes: [makeProcess({ process_id: "bg_1", running: true, session_title: "Stale 9" })],
+    });
+    await resyncPromise;
+
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+    expect(projectBackgroundFor("proj_1").loading).toBe(false);
+    expect(projectBackgroundFor("proj_1").recentlyEnded[0]?.session_title).toBe("Fresh 11");
+  });
+
+  it("retires a local session patch superseded on the host during disconnect on authoritative resync", async () => {
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 4,
+      processes: [makeProcess({ process_id: "bg_1", session_title: "V1", session_archived: false })],
+    });
+
+    // Local patch recorded before disconnect.
+    patchProjectBackgroundSession("proj_1", "sess_1", {
+      session_title: "Local V2",
+      session_archived: true,
+    });
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.sessionTitle).toBe("Local V2");
+
+    // Later authoritative resync reflects host-side rename V3 that happened during disconnect.
+    const client = stubClient({
+      listProjectBackgroundProcesses: vi.fn().mockResolvedValue({
+        revision: 7,
+        processes: [makeProcess({ process_id: "bg_1", session_title: "Host V3", session_archived: false })],
+      }),
+    });
+    await resyncProjectBackground(client, "proj_1");
+
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.sessionTitle).toBe("Host V3");
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.sessionArchived).toBe(false);
+  });
+
+  it("triggers a follow-up resync when the bounded in-flight resync buffer overflows", async () => {
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 1,
+      processes: [makeProcess({ process_id: "bg_1", running: true })],
+    });
+
+    let resolveFirst!: (res: ProjectBackgroundProcessListResponse) => void;
+    let calls = 0;
+    const client = stubClient({
+      listProjectBackgroundProcesses: vi.fn(() => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise<ProjectBackgroundProcessListResponse>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return Promise.resolve({
+          revision: 600,
+          processes: [makeProcess({ process_id: "bg_1", running: false })],
+        });
+      }),
+    });
+
+    const first = resyncProjectBackground(client, "proj_1");
+    for (let i = 2; i <= 520; i++) {
+      applyProjectBackgroundEvent({
+        project_id: "proj_1",
+        process_id: "bg_1",
+        session_id: "sess_1",
+        action: "ports_changed",
+        revision: i,
+        running: true,
+        ports: [`127.0.0.1:${3000 + i}`],
+      });
+    }
+
+    resolveFirst({
+      revision: 1,
+      processes: [makeProcess({ process_id: "bg_1", running: true })],
+    });
+    await first;
+    await vi.waitFor(() => expect(calls).toBe(2));
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+  });
 });

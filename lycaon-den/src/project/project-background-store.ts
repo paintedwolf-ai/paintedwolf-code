@@ -57,11 +57,13 @@ type ProjectState = {
   pendingDeltas: Map<string, PendingProcessDelta>;
   /** Events received while a resync fetch is in flight (including new-epoch events). */
   resyncBuffer: ProjectBackgroundEvent[];
+  resyncBufferOverflowed: boolean;
   resyncInFlight: boolean;
   /** Events at or below the last snapshot's revision are already reflected. */
   floor: number;
   generation: number;
-  metadataRefreshSeq: number;
+  snapshotSeq: number;
+  lastCommittedSnapshotSeq: number;
   patchSeq: number;
   hydrated: boolean;
   loading: boolean;
@@ -117,10 +119,12 @@ function state(projectId: string): ProjectState {
       revisions: new Map(),
       pendingDeltas: new Map(),
       resyncBuffer: [],
+      resyncBufferOverflowed: false,
       resyncInFlight: false,
       floor: 0,
       generation: 0,
-      metadataRefreshSeq: 0,
+      snapshotSeq: 0,
+      lastCommittedSnapshotSeq: 0,
       patchSeq: 0,
       hydrated: false,
       loading: false,
@@ -370,6 +374,7 @@ export function applyProjectBackgroundEvent(
   if (s.resyncInFlight) {
     if (s.resyncBuffer.length >= MAX_RESYNC_BUFFER) {
       s.resyncBuffer.shift();
+      s.resyncBufferOverflowed = true;
     }
     s.resyncBuffer.push(event);
   }
@@ -411,12 +416,10 @@ function applySnapshotInternal(
     if (
       existingPatch &&
       options.fetchedAtPatchSeq !== undefined &&
-      existingPatch.seq <= options.fetchedAtPatchSeq &&
-      (existingPatch.session_title === undefined ||
-        raw.session_title === existingPatch.session_title) &&
-      (existingPatch.session_archived === undefined ||
-        raw.session_archived === existingPatch.session_archived)
+      existingPatch.seq <= options.fetchedAtPatchSeq
     ) {
+      // An authoritative host snapshot requested after this patch retires it
+      // so later host-side renames during disconnect are not masked.
       s.sessionPatches.delete(raw.session_id);
     }
     const delta = s.pendingDeltas.get(raw.process_id);
@@ -579,18 +582,14 @@ async function refreshProjectBackgroundMetadata(
   if (!id) return;
   const s = states.get(id);
   if (!s) return;
-  const generation = s.generation;
-  const refreshSeq = ++s.metadataRefreshSeq;
+  const seq = ++s.snapshotSeq;
   const fetchedAtPatchSeq = s.patchSeq;
   try {
     const snapshot = await client.listProjectBackgroundProcesses(id);
-    if (
-      states.get(id) !== s ||
-      s.generation !== generation ||
-      s.metadataRefreshSeq !== refreshSeq
-    ) {
+    if (states.get(id) !== s || seq < s.lastCommittedSnapshotSeq) {
       return;
     }
+    s.lastCommittedSnapshotSeq = seq;
     applySnapshotInternal(id, snapshot, { fetchedAtPatchSeq });
   } catch {
     // Keep existing rows when a background metadata refresh fails.
@@ -599,8 +598,9 @@ async function refreshProjectBackgroundMetadata(
 
 /**
  * Re-syncs a project's background processes from the host. Keeps existing rows
- * visible while loading and discards late responses if the project or generation
- * changes before the response arrives.
+ * visible while loading and arbitrates against concurrent metadata refreshes
+ * using a unified snapshot sequence so older resync responses cannot overwrite
+ * newer committed snapshots or be misclassified as epoch resets.
  */
 export async function resyncProjectBackground(
   client: LycaonClient,
@@ -610,18 +610,31 @@ export async function resyncProjectBackground(
   if (!id) return;
   const s = state(id);
   const generation = ++s.generation;
+  const seq = ++s.snapshotSeq;
   const fetchedAtPatchSeq = s.patchSeq;
   s.resyncInFlight = true;
   s.resyncBuffer = [];
+  s.resyncBufferOverflowed = false;
   s.loading = true;
   s.error = null;
   publish(id);
   try {
     const snapshot = await client.listProjectBackgroundProcesses(id);
     if (states.get(id) !== s || s.generation !== generation) return;
+    if (seq < s.lastCommittedSnapshotSeq) {
+      s.resyncInFlight = false;
+      s.resyncBuffer = [];
+      s.resyncBufferOverflowed = false;
+      s.loading = false;
+      publish(id);
+      return;
+    }
     const buffered = s.resyncBuffer;
+    const overflowed = s.resyncBufferOverflowed;
     s.resyncInFlight = false;
     s.resyncBuffer = [];
+    s.resyncBufferOverflowed = false;
+    s.lastCommittedSnapshotSeq = seq;
     applySnapshotInternal(id, snapshot, {
       allowEpochReset: true,
       fetchedAtPatchSeq,
@@ -631,10 +644,14 @@ export async function resyncProjectBackground(
         applyEventToState(id, s, ev, false);
       }
     }
+    if (overflowed) {
+      void resyncProjectBackground(client, id);
+    }
   } catch (err) {
     if (states.get(id) !== s || s.generation !== generation) return;
     s.resyncInFlight = false;
     s.resyncBuffer = [];
+    s.resyncBufferOverflowed = false;
     s.loading = false;
     s.error = err instanceof Error ? err.message : String(err);
     publish(id);
