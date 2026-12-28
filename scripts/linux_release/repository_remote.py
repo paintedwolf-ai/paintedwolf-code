@@ -19,6 +19,34 @@ from scripts.ci_policy.download import package_payload
 
 PACKAGE = "paintedwolf-repository-fixture"
 
+_PACMAN_SIGNATURE_REFUSAL_MARKERS = (
+    "invalid or corrupted database",
+    "invalid or corrupted package",
+    "pgp signature",
+    "unknown trust",
+    "marginal trust",
+    "bad signature",
+    "signature from",
+    "key could not be looked up",
+)
+
+
+class PacmanInstallRefusal(subprocess.CalledProcessError):
+    """Pacman itself refused an untrusted or invalid database/package signature."""
+
+
+def _is_pacman_signature_refusal(exc: subprocess.CalledProcessError) -> bool:
+    if exc.returncode != 1:
+        return False
+    parts = []
+    for raw in (exc.stderr, exc.output):
+        if isinstance(raw, bytes):
+            parts.append(raw.decode("utf-8", errors="replace"))
+        elif isinstance(raw, str):
+            parts.append(raw)
+    diagnostic = "\n".join(parts).lower()
+    return any(marker in diagnostic for marker in _PACMAN_SIGNATURE_REFUSAL_MARKERS)
+
 
 def install(package: Path, root: Path, catalog: Path, expected: str, repository: Path | str | None = None):
     root.mkdir(exist_ok=True)
@@ -41,14 +69,22 @@ def install(package: Path, root: Path, catalog: Path, expected: str, repository:
             action = ["-Syu", "--noconfirm"]
             if not (root / "usr/share" / PACKAGE / "value").exists():
                 action.append(expected)
+        pacman_refusal: PacmanInstallRefusal | None = None
         try:
             subprocess.run(["sudo", "-n", "pacman", "--config", str(config), "--root", str(root),
                             "--dbpath", str(root / "db"), "--cachedir", str(root / "cache"),
                             "--hookdir", str(root / "hooks"), "--gpgdir", str(home),
                             "--logfile", str(root / "pacman.log"), *action],
                            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as exc:
+            if _is_pacman_signature_refusal(exc):
+                pacman_refusal = PacmanInstallRefusal(exc.returncode, exc.cmd, output=exc.output, stderr=exc.stderr)
+            else:
+                raise
         finally:
             subprocess.run(["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", "--", str(root)], check=True)
+        if pacman_refusal is not None:
+            raise pacman_refusal
     query = root / "query.conf"
     query.write_text("[options]\nArchitecture = " + platform.machine() + "\n")
     owned = subprocess.check_output(["pacman", "--config", str(query), "--root", str(root), "--dbpath", str(root / "db"),

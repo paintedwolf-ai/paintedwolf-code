@@ -13,15 +13,23 @@ import uuid
 
 from .native_package_records import PackageInput, PacmanSelection, RepositoryRehearsal
 from .openpgp import ephemeral
-from .repository_remote import PACKAGE, install
+from .repository_remote import PACKAGE, PacmanInstallRefusal, install
 from .pacman_repository import assemble
 from .pacman_validation import admit
 from .pacman_publication import publish
 from .pacman_r2 import publish_r2
-from .r2_objects import (cleanup_rehearsal_prefix, rehearsal_environment, warm_absence,
+from .r2_objects import (ImmutableObjectConflict, cleanup_rehearsal_prefix, rehearsal_environment, warm_absence,
                          tamper_fixture_object, delete_fixture_object, put, public_bytes)
 from .repository_objects import replace
 from .signing import digest
+
+
+def _assert_no_installed_effect(root: Path, package: str) -> None:
+    if (root / "usr/share" / package / "value").exists():
+        raise ValueError(f"refused pacman root unexpectedly installed payload: {root}")
+    local_db = root / "db/local"
+    if local_db.is_dir() and any(local_db.glob(f"{package}-*")):
+        raise ValueError(f"refused pacman root unexpectedly recorded package in local db: {root}")
 
 
 def rejected(action):
@@ -108,13 +116,15 @@ package() {{
             alias = channel / (receipt["repository"] + ".db.sig")
             previous_signature = alias.read_bytes()
             replace(alias, (destination / alias.name).read_bytes())
+            mismatched_root = work / "mismatched-root"
             try:
-                install(destination / package.name, work / "mismatched-root", catalog, PACKAGE, channel)
-            except subprocess.CalledProcessError:
-                pass
+                install(destination / package.name, mismatched_root, catalog, PACKAGE, channel)
+            except PacmanInstallRefusal:
+                _assert_no_installed_effect(mismatched_root, PACKAGE)
             else:
                 raise ValueError("pacman accepted a database/signature mismatch")
-            replace(alias, previous_signature)
+            finally:
+                replace(alias, previous_signature)
         if operation == "rotate":
             rejected(lambda: publish(receipt, destination, origin, "https://repository.example.invalid", catalog, active, True))
         selected = publish(receipt, destination, origin, "https://repository.example.invalid", catalog, active, True, operation)
@@ -123,10 +133,11 @@ package() {{
             retained = receipt, destination
         active = selected["generation"]
         if operation == "rotate":
+            wrong_successor_root = work / "wrong-successor-root"
             try:
-                install(destination / package.name, work / "wrong-successor-root", original_catalog, PACKAGE, channel)
-            except subprocess.CalledProcessError:
-                pass
+                install(destination / package.name, wrong_successor_root, original_catalog, PACKAGE, channel)
+            except PacmanInstallRefusal:
+                _assert_no_installed_effect(wrong_successor_root, PACKAGE)
             else:
                 raise ValueError("pacman accepted an unavailable successor signing key")
         install(destination / package.name, work / "native-root", catalog, PACKAGE, channel)
@@ -149,10 +160,11 @@ package() {{
                 key = storage_prefix + "/channels/pacman/preview/" + architecture + "/" + signature
                 put(key, destination / signature, True)
                 public_bytes(remote_channel + "/" + signature, destination / signature, True)
+                r2_mismatched_root = work / "r2-mismatched-root"
                 try:
-                    install(destination / package.name, work / "r2-mismatched-root", catalog, PACKAGE, remote_channel)
-                except subprocess.CalledProcessError:
-                    pass
+                    install(destination / package.name, r2_mismatched_root, catalog, PACKAGE, remote_channel)
+                except PacmanInstallRefusal:
+                    _assert_no_installed_effect(r2_mismatched_root, PACKAGE)
                 else:
                     raise ValueError("R2 pacman accepted a database/signature mismatch")
                 finally:
@@ -166,8 +178,9 @@ package() {{
                 tamper_fixture_object(key, destination / package_row["file"], work / "tampered-object")
                 try:
                     publish_r2(receipt, destination, catalog, storage_prefix, r2_origin, None, True)
-                except subprocess.CalledProcessError:
-                    pass
+                except ImmutableObjectConflict as exc:
+                    if exc.key != key:
+                        raise ValueError(f"R2 immutable conflict occurred on unexpected key: {exc.key}") from exc
                 else:
                     raise ValueError("R2 admitted a tampered pacman package object")
                 finally:
