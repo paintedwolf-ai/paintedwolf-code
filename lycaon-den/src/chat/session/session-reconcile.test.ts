@@ -800,7 +800,7 @@ describe("reconcileActiveScope", () => {
     expect(store.state.chatHydrationLock).toBeUndefined();
   });
 
-  it("replays buffered live event once in order before later live events on ordinary bootstrap failure and preserves original error", async () => {
+  it("replays two buffered live events once in order before later live events on ordinary bootstrap failure and preserves original error", async () => {
     const store = createAppStore();
     const session: Session = {
       mode: "agent" as const,
@@ -822,11 +822,15 @@ describe("reconcileActiveScope", () => {
     };
     const m2: Message = {
       id: "m2", role: "assistant", origin: "model", authority: "system",
-      trust_tier: "trusted", content: "buffered-live", seq: 2, ord: 2, created_at: "t",
+      trust_tier: "trusted", content: "buffered-live-1", seq: 2, ord: 2, created_at: "t",
     };
     const m3: Message = {
       id: "m3", role: "assistant", origin: "model", authority: "system",
-      trust_tier: "trusted", content: "after-failure", seq: 3, ord: 3, created_at: "t",
+      trust_tier: "trusted", content: "buffered-live-2", seq: 3, ord: 3, created_at: "t",
+    };
+    const m4: Message = {
+      id: "m4", role: "assistant", origin: "model", authority: "system",
+      trust_tier: "trusted", content: "after-failure", seq: 4, ord: 4, created_at: "t",
     };
     store.actions.setCurrentSession(session);
     store.actions.installTranscriptBaseline(session.id, [m1], 1);
@@ -845,21 +849,32 @@ describe("reconcileActiveScope", () => {
     expect(store.state.chatHydrationLock).toBe(session.id);
 
     expect(applyMessageEvent(store, { session_id: session.id, op: "append", message: m2 })).toBe(false);
-    expect(store.state.chatHydrationBuffer.map((e) => e.message.id)).toEqual(["m2"]);
+    expect(applyMessageEvent(store, { session_id: session.id, op: "append", message: m3 })).toBe(false);
+    expect(store.state.chatHydrationBuffer.map((e) => e.message.id)).toEqual(["m2", "m3"]);
 
-    rejectBootstrap(new Error("transient 502"));
-    await expect(pending).rejects.toThrow("transient 502");
+    const boom = new Error("transient 502");
+    rejectBootstrap(boom);
+    await expect(pending).rejects.toBe(boom);
 
     expect(store.state.chatHydrationLock).toBeUndefined();
     expect(store.state.chatHydrationBuffer).toEqual([]);
-    expect(store.state.messages.map((m) => m.id)).toEqual(["m1", "m2"]);
-    expect(upsertSpy.mock.calls.filter(([msg]) => msg.id === "m2")).toHaveLength(1);
+    expect(store.state.messages.map((m) => [m.id, m.content])).toEqual([
+      ["m1", "baseline"],
+      ["m2", "buffered-live-1"],
+      ["m3", "buffered-live-2"],
+    ]);
+    expect(upsertSpy.mock.calls.map(([msg]) => msg.id)).toEqual(["m2", "m3"]);
 
-    expect(applyMessageEvent(store, { session_id: session.id, op: "append", message: m3 })).toBe(true);
-    expect(store.state.messages.map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
+    expect(applyMessageEvent(store, { session_id: session.id, op: "append", message: m4 })).toBe(true);
+    expect(store.state.messages.map((m) => [m.id, m.content])).toEqual([
+      ["m1", "baseline"],
+      ["m2", "buffered-live-1"],
+      ["m3", "buffered-live-2"],
+      ["m4", "after-failure"],
+    ]);
   });
 
-  it("replays buffered live event once in order on mid-hydrate workflow-fetch failure and preserves original error", async () => {
+  it("replays two buffered live events once in order on mid-hydrate workflow-fetch failure and preserves original error", async () => {
     const store = createAppStore();
     const session: Session = {
       mode: "agent" as const,
@@ -881,19 +896,28 @@ describe("reconcileActiveScope", () => {
     };
     const m2: Message = {
       id: "m2", role: "assistant", origin: "model", authority: "system",
-      trust_tier: "trusted", content: "buffered-during-wf", seq: 2, ord: 2, created_at: "t",
+      trust_tier: "trusted", content: "buffered-during-wf-1", seq: 2, ord: 2, created_at: "t",
     };
     const m3: Message = {
       id: "m3", role: "assistant", origin: "model", authority: "system",
-      trust_tier: "trusted", content: "after-wf-failure", seq: 3, ord: 3, created_at: "t",
+      trust_tier: "trusted", content: "buffered-during-wf-2", seq: 3, ord: 3, created_at: "t",
+    };
+    const m4: Message = {
+      id: "m4", role: "assistant", origin: "model", authority: "system",
+      trust_tier: "trusted", content: "after-wf-failure", seq: 4, ord: 4, created_at: "t",
     };
     store.actions.setCurrentSession(session);
     store.actions.installTranscriptBaseline(session.id, [m1], 1);
 
+    let workflowStarted!: () => void;
+    const workflowEntered = new Promise<void>((resolve) => { workflowStarted = resolve; });
     let rejectWorkflow!: (err: Error) => void;
     const client = stubClient({
       getSessionBootstrap: vi.fn(async () => bootstrap(session, [m1], 1)),
-      getActiveWorkflowRun: () => new Promise<undefined>((_res, rej) => { rejectWorkflow = rej; }),
+      getActiveWorkflowRun: () => {
+        workflowStarted();
+        return new Promise<undefined>((_res, rej) => { rejectWorkflow = rej; });
+      },
       listSessionWorkflowRuns: vi.fn(async () => ({ runs: [] })),
       listWorkflows: vi.fn(async () => []),
       listBlueprints: vi.fn(async () => []),
@@ -901,21 +925,33 @@ describe("reconcileActiveScope", () => {
 
     const upsertSpy = vi.spyOn(store.actions, "upsertMessage");
     const pending = reconcileActiveScope(store, client, emptyProjects, { resumeVisible: true });
-    await Promise.resolve();
-    await Promise.resolve();
+    await workflowEntered;
     expect(store.state.chatHydrationLock).toBe(session.id);
 
     expect(applyMessageEvent(store, { session_id: session.id, op: "append", message: m2 })).toBe(false);
-    rejectWorkflow(new Error("workflow 500"));
-    await expect(pending).rejects.toThrow("workflow 500");
+    expect(applyMessageEvent(store, { session_id: session.id, op: "append", message: m3 })).toBe(false);
+    expect(store.state.chatHydrationBuffer.map((e) => e.message.id)).toEqual(["m2", "m3"]);
+
+    const boom = new Error("workflow 500");
+    rejectWorkflow(boom);
+    await expect(pending).rejects.toBe(boom);
 
     expect(store.state.chatHydrationLock).toBeUndefined();
     expect(store.state.chatHydrationBuffer).toEqual([]);
-    expect(store.state.messages.map((m) => m.id)).toEqual(["m1", "m2"]);
-    expect(upsertSpy.mock.calls.filter(([msg]) => msg.id === "m2")).toHaveLength(1);
+    expect(store.state.messages.map((m) => [m.id, m.content])).toEqual([
+      ["m1", "baseline"],
+      ["m2", "buffered-during-wf-1"],
+      ["m3", "buffered-during-wf-2"],
+    ]);
+    expect(upsertSpy.mock.calls.map(([msg]) => msg.id)).toEqual(["m2", "m3"]);
 
-    expect(applyMessageEvent(store, { session_id: session.id, op: "append", message: m3 })).toBe(true);
-    expect(store.state.messages.map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
+    expect(applyMessageEvent(store, { session_id: session.id, op: "append", message: m4 })).toBe(true);
+    expect(store.state.messages.map((m) => [m.id, m.content])).toEqual([
+      ["m1", "baseline"],
+      ["m2", "buffered-during-wf-1"],
+      ["m3", "buffered-during-wf-2"],
+      ["m4", "after-wf-failure"],
+    ]);
   });
 
   it("keeps session-gone reset semantics without replaying buffered events on SessionNotFound", async () => {
@@ -1025,6 +1061,169 @@ describe("reconcileActiveScope", () => {
     expect(store.state.chatHydrationLock).toBeUndefined();
     expect(store.state.messages.map((m) => m.id)).toEqual(["m1", "m2"]);
     expect(upsertSpy.mock.calls.filter(([msg]) => msg.id === "m2")).toHaveLength(1);
+  });
+
+  it("retains hydration lock and buffered events for a pending same-session second request when the first fails", async () => {
+    const store = createAppStore();
+    const session: Session = {
+      mode: "agent" as const,
+      started: true,
+      root_session_id: "sess-superseded-pending",
+      id: "sess-superseded-pending",
+      owner_person_id: "00000000-0000-4000-8000-000000000002",
+      project_id: "proj-1",
+      workspace_path: "/tmp/p",
+      posture: "build",
+      status: "idle",
+      created_at: "t",
+      activity_at: "t",
+      updated_at: "t",
+    };
+    const m1: Message = {
+      id: "m1", role: "assistant", origin: "model", authority: "system",
+      trust_tier: "trusted", content: "baseline", seq: 1, ord: 1, created_at: "t",
+    };
+    const m2: Message = {
+      id: "m2", role: "assistant", origin: "model", authority: "system",
+      trust_tier: "trusted", content: "buffered-1", seq: 2, ord: 2, created_at: "t",
+    };
+    const m3: Message = {
+      id: "m3", role: "assistant", origin: "model", authority: "system",
+      trust_tier: "trusted", content: "buffered-2", seq: 3, ord: 3, created_at: "t",
+    };
+    store.actions.setCurrentSession(session);
+    store.actions.installTranscriptBaseline(session.id, [m1], 1);
+
+    let rejectFirst!: (err: Error) => void;
+    let resolveSecond!: (snap: SessionBootstrap) => void;
+    let calls = 0;
+    const client = stubClient({
+      getSessionBootstrap: () => new Promise<SessionBootstrap>((res, rej) => {
+        if (++calls === 1) rejectFirst = rej;
+        else resolveSecond = res;
+      }),
+      getActiveWorkflowRun: vi.fn(async () => undefined),
+      listSessionWorkflowRuns: vi.fn(async () => ({ runs: [] })),
+      listWorkflows: vi.fn(async () => []),
+      listBlueprints: vi.fn(async () => []),
+    });
+
+    const upsertSpy = vi.spyOn(store.actions, "upsertMessage");
+    const first = reconcileActiveScope(store, client, emptyProjects, { resumeVisible: true });
+    const epochAfterFirst = store.state.sessionViewEpoch;
+    expect(applyMessageEvent(store, { session_id: session.id, op: "append", message: m2 })).toBe(false);
+    expect(applyMessageEvent(store, { session_id: session.id, op: "append", message: m3 })).toBe(false);
+
+    // Same-session second request reuses the matching lock and epoch while still pending.
+    const second = reconcileActiveScope(store, client, emptyProjects, { resumeVisible: true });
+    expect(store.state.sessionViewEpoch).toBe(epochAfterFirst);
+    expect(store.state.chatHydrationLock).toBe(session.id);
+
+    // First request fails before second installs chrome; second must retain lock and buffer.
+    rejectFirst(new Error("superseded bootstrap failure"));
+    await expect(first).resolves.toBeUndefined();
+    expect(store.state.chatHydrationLock).toBe(session.id);
+    expect(store.state.chatHydrationBuffer.map((e) => e.message.id)).toEqual(["m2", "m3"]);
+    expect(store.state.messages.map((m) => m.id)).toEqual(["m1"]);
+    expect(upsertSpy).not.toHaveBeenCalled();
+
+    // Second request completes and drains the retained buffer once in order.
+    resolveSecond(bootstrap(session, [m1], 1));
+    await second;
+    expect(store.state.chatHydrationLock).toBeUndefined();
+    expect(store.state.chatHydrationBuffer).toEqual([]);
+    expect(store.state.messages.map((m) => [m.id, m.content])).toEqual([
+      ["m1", "baseline"],
+      ["m2", "buffered-1"],
+      ["m3", "buffered-2"],
+    ]);
+    expect(upsertSpy.mock.calls.map(([msg]) => msg.id)).toEqual(["m2", "m3"]);
+  });
+
+  it("retains lock and buffer for a pending same-session second request when first workflow fetch fails", async () => {
+    const store = createAppStore();
+    const session: Session = {
+      mode: "agent" as const,
+      started: true,
+      root_session_id: "sess-superseded-wf-pending",
+      id: "sess-superseded-wf-pending",
+      owner_person_id: "00000000-0000-4000-8000-000000000002",
+      project_id: "proj-1",
+      workspace_path: "/tmp/p",
+      posture: "build",
+      status: "idle",
+      created_at: "t",
+      activity_at: "t",
+      updated_at: "t",
+    };
+    const m1: Message = {
+      id: "m1", role: "assistant", origin: "model", authority: "system",
+      trust_tier: "trusted", content: "baseline", seq: 1, ord: 1, created_at: "t",
+    };
+    const m2: Message = {
+      id: "m2", role: "assistant", origin: "model", authority: "system",
+      trust_tier: "trusted", content: "buffered-wf-1", seq: 2, ord: 2, created_at: "t",
+    };
+    const m3: Message = {
+      id: "m3", role: "assistant", origin: "model", authority: "system",
+      trust_tier: "trusted", content: "buffered-wf-2", seq: 3, ord: 3, created_at: "t",
+    };
+    store.actions.setCurrentSession(session);
+    store.actions.installTranscriptBaseline(session.id, [m1], 1);
+
+    let firstWorkflowStarted!: () => void;
+    const firstWorkflowEntered = new Promise<void>((resolve) => { firstWorkflowStarted = resolve; });
+    let rejectFirstWorkflow!: (err: Error) => void;
+    let resolveSecondBootstrap!: (snap: SessionBootstrap) => void;
+    let bootstrapCalls = 0;
+    let workflowCalls = 0;
+    const client = stubClient({
+      getSessionBootstrap: () => {
+        if (++bootstrapCalls === 1) return Promise.resolve(bootstrap(session, [m1], 1));
+        return new Promise<SessionBootstrap>((res) => { resolveSecondBootstrap = res; });
+      },
+      getActiveWorkflowRun: () => {
+        if (++workflowCalls === 1) {
+          firstWorkflowStarted();
+          return new Promise<undefined>((_res, rej) => { rejectFirstWorkflow = rej; });
+        }
+        return Promise.resolve(undefined);
+      },
+      listSessionWorkflowRuns: vi.fn(async () => ({ runs: [] })),
+      listWorkflows: vi.fn(async () => []),
+      listBlueprints: vi.fn(async () => []),
+    });
+
+    const upsertSpy = vi.spyOn(store.actions, "upsertMessage");
+    const first = reconcileActiveScope(store, client, emptyProjects, { resumeVisible: true });
+    await firstWorkflowEntered;
+
+    expect(applyMessageEvent(store, { session_id: session.id, op: "append", message: m2 })).toBe(false);
+    expect(applyMessageEvent(store, { session_id: session.id, op: "append", message: m3 })).toBe(false);
+
+    // Start second same-session reconcile while first is stalled in workflow fetch.
+    const second = reconcileActiveScope(store, client, emptyProjects, { resumeVisible: true });
+    expect(store.state.chatHydrationLock).toBe(session.id);
+
+    // Reject first workflow fetch before second bootstrap resolves; second retains lock and buffer.
+    rejectFirstWorkflow(new Error("superseded workflow failure"));
+    await expect(first).resolves.toBeUndefined();
+    expect(store.state.chatHydrationLock).toBe(session.id);
+    expect(store.state.chatHydrationBuffer.map((e) => e.message.id)).toEqual(["m2", "m3"]);
+    expect(store.state.messages.map((m) => m.id)).toEqual(["m1"]);
+    expect(upsertSpy).not.toHaveBeenCalled();
+
+    // Second request completes and drains the retained buffer once in order.
+    resolveSecondBootstrap(bootstrap(session, [m1], 1));
+    await second;
+    expect(store.state.chatHydrationLock).toBeUndefined();
+    expect(store.state.chatHydrationBuffer).toEqual([]);
+    expect(store.state.messages.map((m) => [m.id, m.content])).toEqual([
+      ["m1", "baseline"],
+      ["m2", "buffered-wf-1"],
+      ["m3", "buffered-wf-2"],
+    ]);
+    expect(upsertSpy.mock.calls.map(([msg]) => msg.id)).toEqual(["m2", "m3"]);
   });
 
   it("ignores late failure after a foreign session switch or expired shouldApply without replaying stale events", async () => {
