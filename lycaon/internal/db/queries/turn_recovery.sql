@@ -77,6 +77,7 @@ SET status = CASE WHEN origin IN (
     'user', 'worker'
     -- codegen:TurnOrigin.resumable:end
 ) THEN 'recovering' ELSE 'interrupted' END,
+    continuation_handoff = 0,
     revision = revision + 1, updated_at = ?,
     completed_at = CASE WHEN origin IN (
         -- codegen:TurnOrigin.resumable:start
@@ -87,7 +88,7 @@ SET status = CASE WHEN origin IN (
 WHERE turns.session_id = ? AND turns.status = 'running';
 
 -- name: ListRecoveringTurnsForSession :many
-SELECT id, session_id, project_id, origin, input_json, status, revision,
+SELECT id, session_id, project_id, origin, input_json, status, continuation_handoff, revision,
        active_attempt_id, final_output_id, result_json, error,
        created_at, updated_at, completed_at, progressed_at
 FROM turns
