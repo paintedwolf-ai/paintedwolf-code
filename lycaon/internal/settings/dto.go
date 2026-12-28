@@ -91,16 +91,6 @@ func SecurityScannersToDTO(cfg SecurityScannersConfig, mergedFrom []string) wire
 	}
 }
 
-// ReviewToDTO converts internal review config to API response.
-func ReviewToDTO(scope wire.SettingsScope, cfg ReviewConfig, mergedFrom []string, rejected []ProjectRejection) wire.ReviewSettingsResponse {
-	return wire.ReviewSettingsResponse{
-		Scope:       scope,
-		ReviewPaths: reviewRulesToDTO(cfg.ReviewPaths),
-		MergedFrom:  mergedFrom,
-		Rejected:    RejectedRows(rejected),
-	}
-}
-
 // ReviewSnapshotToDTO converts a single-snapshot review read into an API response
 // preserving effective review_paths while additively exposing owned, inherited,
 // and revision fields from the same snapshot.
