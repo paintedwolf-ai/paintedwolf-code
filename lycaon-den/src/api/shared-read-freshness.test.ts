@@ -1,8 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLycaonClient } from "./client-impl.ts";
 import { lycaonJson } from "./http.ts";
+import { wireProject } from "./mocks/project-fixture.ts";
 import { createProjectsStore } from "../store/projects-store.ts";
 import type { Project, ProjectEvent } from "./types.ts";
+
+function makeRoot(id: string): Project["roots"][number] {
+  return {
+    id,
+    path: `/site/${id}`,
+    label: id,
+    is_primary: true,
+    added_at: "2026-12-26T00:00:00Z",
+    kind: "attached",
+  };
+}
 
 function makeProject(
   id: string,
@@ -11,23 +23,18 @@ function makeProject(
   rootsGeneration = 1,
 ): Project {
   return {
-    id,
-    display_name: id,
-    name: id,
-    primary_root_id: roots[0]?.id ?? "",
+    ...wireProject("/site", id),
     roots,
     roots_generation: rootsGeneration,
     promotion,
-    created_at: "2026-12-26T00:00:00Z",
-    updated_at: "2026-12-26T00:00:00Z",
-  } as Project;
+  };
 }
 
 describe("connection-scoped shared read freshness", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("prevents stale pre-detach GET from clobbering roots when client A reads, client B mutates, and client A refreshes", async () => {
-    const r1 = { id: "r1", path: "/site/r1", label: "r1", primary: true } as Project["roots"][number];
+    const r1 = makeRoot("r1");
     const before = makeProject("p1", [r1], null, 1);
     const afterDetach = makeProject("p1", [], null, 2);
 
@@ -80,7 +87,7 @@ describe("connection-scoped shared read freshness", () => {
   });
 
   it("prevents stale pre-cancel GET from clobbering promotion (same roots_generation) under reverse layering (B reads, A mutates, B refreshes)", async () => {
-    const r1 = { id: "r1", path: "/site/r1", label: "r1", primary: true } as Project["roots"][number];
+    const r1 = makeRoot("r1");
     const waiting = makeProject("p1", [r1], {
       destination_path: "/target",
       init_git: false,
@@ -139,7 +146,7 @@ describe("connection-scoped shared read freshness", () => {
   });
 
   it("evicts reads started during a mutation and prevents late old completion from evicting the replacement flight", async () => {
-    const r1 = { id: "r1", path: "/site/r1", label: "r1", primary: true } as Project["roots"][number];
+    const r1 = makeRoot("r1");
     const during = makeProject("p1", [r1], null, 1);
     const after = makeProject("p1", [], null, 2);
 
