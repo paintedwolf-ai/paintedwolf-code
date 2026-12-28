@@ -203,7 +203,7 @@ describe("review live rows", () => {
     expect(reviewLiveSnapshot(PROJECT).stats.has(reviewRowKey("r1", "a.ts"))).toBe(false);
   });
 
-  it("keeps concurrent same-path owners separate across sessions, lands only the matching owner, and aggregates in shared scope", () => {
+  it("keeps concurrent same-path writers separate across sessions, lands only the matching operation, and aggregates in shared scope", () => {
     syncReviewPresence(PROJECT, sessions(
       chat("s1", {
         turn: 2,
@@ -227,17 +227,25 @@ describe("review live rows", () => {
     expect(s2Rows).toHaveLength(1);
     expect(s2Rows[0]).toMatchObject({ path: "shared.ts", chatId: "s2", state: "editing" });
 
-    // Worktree-scoped commit view for s2 filters out s1's isolated live row.
-    const worktreeCommitRows = liveRowsInScope(snapshot, {
-      scope: { kind: "commit" },
+    // Session-scoped views isolate s1 and s2 to their own live rows on shared.ts.
+    const s1SessionRows = liveRowsInScope(snapshot, {
+      scope: { kind: "session" },
+      subject: { sessionId: "s1", title: "Chat s1", sessionScoped: true },
+      turn: null,
+      comparisonOff: false,
+    });
+    const s2SessionRows = liveRowsInScope(snapshot, {
+      scope: { kind: "session" },
       subject: { sessionId: "s2", title: "Chat s2", sessionScoped: true },
       turn: null,
       comparisonOff: false,
     });
-    expect(worktreeCommitRows).toHaveLength(1);
-    expect(worktreeCommitRows[0]).toMatchObject({ path: "shared.ts", chatId: "s2", state: "editing" });
+    expect(s1SessionRows).toHaveLength(1);
+    expect(s1SessionRows[0]).toMatchObject({ path: "shared.ts", chatId: "s1", state: "waiting" });
+    expect(s2SessionRows).toHaveLength(1);
+    expect(s2SessionRows[0]).toMatchObject({ path: "shared.ts", chatId: "s2", state: "editing" });
 
-    // Shared-checkout commit view (sessionScoped: false) still aggregates into one strongest row.
+    // Shared-checkout commit view (sessionScoped: false) aggregates into one strongest row.
     const sharedCommitRows = liveRowsInScope(snapshot, {
       scope: { kind: "commit" },
       subject: { sessionId: "s2", title: "Chat s2", sessionScoped: false },

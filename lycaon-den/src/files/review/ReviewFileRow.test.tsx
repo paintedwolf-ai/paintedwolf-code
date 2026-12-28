@@ -89,6 +89,7 @@ describe("ReviewFileRow revert", () => {
       cause: "tool",
       capture_quality: "exact" as const,
       observed_at: "2026-08-14T12:00:00Z",
+      contributors: [],
     };
     const writeStep = {
       ...renameStep,
