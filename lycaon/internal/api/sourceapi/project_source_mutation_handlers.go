@@ -321,12 +321,25 @@ func (s *Mutations) HandleDeleteProjectSource(w http.ResponseWriter, r *http.Req
 		s.responses.InvalidQueryParam(w, "operation_id", "must be a UUID")
 		return
 	}
+	rawBaseSHAs, hasBaseSHA := q["base_sha256"]
+	baseSHA := ""
+	if hasBaseSHA {
+		if len(rawBaseSHAs) > 1 {
+			s.responses.InvalidQueryParam(w, "base_sha256", "may only be specified once")
+			return
+		}
+		baseSHA = strings.TrimSpace(rawBaseSHAs[0])
+		if baseSHA == "" {
+			s.responses.InvalidQueryParam(w, "base_sha256", "must not be empty")
+			return
+		}
+	}
 	sessionID, turn := s.Workspace.UserSourceChatAffiliation(r)
 	err = s.SourceMutations.Delete(r.Context(), operationID.String(), p, projectsource.SourceDeleteRequest{
 		RootID:     strings.TrimSpace(q.Get("root_id")),
 		Path:       pathQuery,
 		Recursive:  recursive,
-		BaseSHA256: strings.TrimSpace(q.Get("base_sha256")),
+		BaseSHA256: baseSHA,
 		SessionID:  sessionID,
 		Turn:       turn,
 	})

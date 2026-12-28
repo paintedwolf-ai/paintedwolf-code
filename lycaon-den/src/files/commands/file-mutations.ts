@@ -250,6 +250,13 @@ async function applyCreate(
     return fileMutationError(err, "Could not recreate the file.");
   }
   const createdSha = created.sha256?.trim() || "";
+  if (!createdSha && member.content.length > 0) {
+    return {
+      ok: false,
+      conflict: false,
+      error: "Host did not confirm the created file content digest.",
+    };
+  }
   return {
     ok: true,
     ...(createdSha
