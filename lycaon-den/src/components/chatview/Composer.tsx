@@ -35,6 +35,7 @@ import {
 import { pendingAttachmentsForSession } from "../../chat/composer/composer-attachment-store.ts";
 import {
   acquireComposerDocumentLease,
+  captureSubmittedComposerOrigin,
   consumeComposerDocument,
   removeComposerDocumentAttachment,
   stageComposerMutation,
@@ -536,6 +537,9 @@ export function Composer(props: Props) {
     inFlight.add(submittedDraft);
     inFlightDrafts.set(submittedKey, inFlight);
     try {
+      const submittedOrigin = captureSubmittedComposerOrigin(
+        submittedDestination,
+      );
       const rawResult = await props.onSend({
         text: value,
         attachments: attachParts.length > 0 ? attachParts : undefined,
@@ -561,8 +565,39 @@ export function Composer(props: Props) {
       }
       if (eagerCleared) return;
 
-      // Non-prompt sends clear only the submitted parts owned by this attempt.
+      // Non-prompt sends clear after resolution only if the submitted revision is still current.
       recordSentPrompt(submittedDestination.sessionId, value);
+      if (consumption === "all") {
+        const draftUnchanged =
+          composerDraftForSession(submittedDestination.sessionId) === submittedDraft;
+        const attachmentsUnchanged =
+          pendingAttachmentsForSession(submittedDestination.sessionId)
+            .map((attachment) => attachment.id)
+            .join("\0") === submittedAttachmentIDs;
+        if (draftUnchanged && attachmentsUnchanged) {
+          void consumeComposerDocument(submittedDestination, submittedOrigin)
+            .then((cleared) => {
+              if (!cleared) return;
+              setComposerError(submittedDestination, null);
+              if (
+                props.sessionId === submittedDestination.sessionId &&
+                composerDraftForSession(submittedDestination.sessionId) === ""
+              ) {
+                replaceText("");
+                clearDraft();
+              }
+            })
+            .catch((error) => {
+              setComposerError(
+                submittedDestination,
+                error instanceof Error
+                  ? error.message
+                  : "Message sent, but its staged composer state could not be cleared.",
+              );
+            });
+          return;
+        }
+      }
       clearSubmittedParts(consumption, clearSecrets);
       setComposerError(submittedDestination, null);
     } catch {
