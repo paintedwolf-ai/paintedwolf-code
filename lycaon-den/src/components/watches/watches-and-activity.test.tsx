@@ -14,7 +14,6 @@ import type {
 } from "../../api/types.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import { ChatTabChromeProvider } from "../../chat/composer/chat-tab-chrome.tsx";
-import { ChatTopChromeStack } from "../nav/ChatTopChromeStack.tsx";
 import { projectScope, noticeScopeKey } from "../../notices/notice-scope.ts";
 import { createNoticeStore } from "../../notices/notice-store.ts";
 import {
