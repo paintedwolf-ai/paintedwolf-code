@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+from license_expression import ExpressionError
 from license_policy import GuestLicense, guest_license
 from scripts.linux_release import nix_closure_notices as notices
 
@@ -120,17 +121,22 @@ class ClosureNoticeCommandTests(unittest.TestCase):
 
 
 class LicensePolicyAliasDecisionTests(unittest.TestCase):
-    def _assert_sourceless_notice(self, expression: str, *, requires_source: bool) -> None:
-        pkg = {**APPLICATION, "name": "fixture", "outputs": [store("fixture", "7")],
-               "licenses": [{"spdx": expression, "name": expression, "free": True, "redistributable": True}],
-               "sources": []}
-        catalog = {"format_version": 2, "nixpkgs_revision": "f" * 40, "application": APPLICATION["outputs"][0],
-                   "source_commit": "a" * 40, "packages": [pkg]}
+    def _assert_notice_source_requirement(self, expression: str, *, requires_source: bool) -> None:
+        base = {**APPLICATION, "name": "fixture", "outputs": [store("fixture", "7")],
+                "licenses": [{"spdx": expression, "name": expression, "free": True, "redistributable": True}]}
+        catalog_of = lambda pkg: {"format_version": 2, "nixpkgs_revision": "f" * 40,
+                                  "application": APPLICATION["outputs"][0], "source_commit": "a" * 40,
+                                  "packages": [pkg]}
+        sourceless = {**base, "sources": []}
+        with_source = {**base, "sources": GLIBC["sources"]}
+        # Admitted control with fixed source always succeeds and records source iff required.
+        admitted = notices.attribute(catalog_of(with_source), with_source["outputs"])
+        self.assertEqual(admitted["paths"][0]["corresponding_sources"], GLIBC["sources"] if requires_source else [])
         if requires_source:
-            with self.assertRaisesRegex(ValueError, "corresponding source"):
-                notices.attribute(catalog, pkg["outputs"])
+            with self.assertRaises(ValueError):
+                notices.attribute(catalog_of(sourceless), sourceless["outputs"])
         else:
-            out = notices.attribute(catalog, pkg["outputs"])
+            out = notices.attribute(catalog_of(sourceless), sourceless["outputs"])
             self.assertEqual(out["paths"][0]["corresponding_sources"], [])
 
     def test_canonical_and_legacy_aliases_yield_equivalent_decisions(self):
@@ -159,7 +165,7 @@ class LicensePolicyAliasDecisionTests(unittest.TestCase):
                 with self.subTest(expr=expr):
                     got = guest_license({"name": "pkg", "version": "1.0", "license": expr}, [])
                     self.assertEqual(got, want_guest)
-                    self._assert_sourceless_notice(expr, requires_source=want_source)
+                    self._assert_notice_source_requirement(expr, requires_source=want_source)
 
     def test_non_gnu_distinction_and_lock_override_mismatch(self):
         # Permissive non-GNU vs Blue Oak weak copyleft non-GNU distinction.
@@ -173,7 +179,7 @@ class LicensePolicyAliasDecisionTests(unittest.TestCase):
             with self.subTest(non_gnu=expr):
                 self.assertEqual(guest_license({"name": "pkg", "version": "1.0", "license": expr}, []),
                                  GuestLicense.ALLOWED)
-                self._assert_sourceless_notice(expr, requires_source=want_source)
+                self._assert_notice_source_requirement(expr, requires_source=want_source)
 
         # Matching lock spdx override applies equally for canonical and legacy spellings.
         for spdx, want in (("GPL-2.0-only", GuestLicense.REFUSED), ("GPL-2.0", GuestLicense.REFUSED),
@@ -183,15 +189,17 @@ class LicensePolicyAliasDecisionTests(unittest.TestCase):
                 locked = [{"name": "pkg", "version": "1.0", "license": "declared", "spdx": spdx}]
                 self.assertEqual(guest_license(dist, locked), want)
 
-        # Lock mismatch refuses before trusting spdx override.
-        with self.assertRaisesRegex(ValueError, "staged license differs from the lock"):
-            guest_license({"name": "pkg", "version": "1.0", "license": "MIT"},
-                          [{"name": "pkg", "version": "1.0", "license": "LGPL-2.1-only", "spdx": "LGPL-2.1-only"}])
+        # Lock mismatch refuses whereas the identical matching-lock control succeeds.
+        locked_row = [{"name": "pkg", "version": "1.0", "license": "LGPL-2.1-only", "spdx": "LGPL-2.1-only"}]
+        self.assertEqual(guest_license({"name": "pkg", "version": "1.0", "license": "LGPL-2.1-only"}, locked_row),
+                         GuestLicense.LGPL_SOURCE)
+        with self.assertRaises(ValueError):
+            guest_license({"name": "pkg", "version": "1.0", "license": "MIT"}, locked_row)
 
-        # Blank and invalid SPDX expressions refuse.
+        # Blank and invalid SPDX expressions refuse with typed exceptions.
         with self.assertRaises(ValueError):
             guest_license({"name": "pkg", "version": "1.0", "license": "   "}, [])
-        with self.assertRaises(Exception):
+        with self.assertRaises(ExpressionError):
             guest_license({"name": "pkg", "version": "1.0", "license": "Not-A-Real-License-1.0"}, [])
 
 
