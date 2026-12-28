@@ -417,8 +417,10 @@ func TestStatementReadViewAccountingAndOverlappingStatements(t *testing.T) {
 	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
 
 	claimed := seedRunningPassForViewTest(t, ctx, sqlStore, projectID, rootID, rootPath, "pass-acct", "scan-acct", 1, t0)
-	finalized, err := sqlStore.Runs.FinalizeCompleteJSON(ctx, claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
+	_, err = sqlStore.Runs.FinalizeCompleteJSON(ctx, claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
 	testutil.FailErr(t, "finalize acct scan", err)
+	finalized, err := sqlStore.Reads.Get(ctx, "scan-acct")
+	testutil.FailErr(t, "get finalized acct scan", err)
 	testutil.FailErr(t, "record proof acct", sqlStore.FullPasses.RecordPassRootProof(ctx, scanbase.PassRootProof{
 		PassID: "pass-acct", RootID: rootID, Incarnation: "inc-1", Audience: scanbase.PassCompletionAudience,
 		Complete: true, ProofDigest: "d-acct",
