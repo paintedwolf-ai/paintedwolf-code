@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import { isWatchRunStatusInSession, isWatchRunStatusNotStarted } from "../../api/vocab-groups.generated.ts";
 import type {
   AgentWatch,
   ProjectBackgroundProcess,
@@ -55,14 +56,14 @@ export function ActivityLiveSection(props: Props) {
   const activeRunBySession = createMemo(() => {
     const linked = new Map<string, WatchRun>();
     for (const run of props.outstandingRuns) {
-      if (run.session_id && (run.status === "running" || run.status === "waiting_for_owner")) {
+      if (run.session_id && isWatchRunStatusInSession(run.status)) {
         linked.set(run.session_id, run);
       }
     }
     return linked;
   });
   const ungrouped = createMemo(() =>
-    props.outstandingRuns.filter((run) => !run.session_id || run.status === "queued" || run.status === "pending"),
+    props.outstandingRuns.filter((run) => !run.session_id || isWatchRunStatusNotStarted(run.status)),
   );
   const sessionIds = createMemo(() => {
     const ordered: string[] = [];
