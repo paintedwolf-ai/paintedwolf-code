@@ -215,3 +215,290 @@ func TestFallbackToolUseExportsWithoutSyntheticRequests(t *testing.T) {
 		t.Fatalf("direct tool observations = %+v, found=%v", labels, found)
 	}
 }
+
+func assertExitCode(t *testing.T, err error, want int) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected exit code %d error, got nil", want)
+	}
+	var coded exitCodeError
+	if !errors.As(err, &coded) || coded.code != want {
+		t.Fatalf("error = %v, want exitCodeError{code: %d}", err, want)
+	}
+}
+
+func captureDecideExportStdout(t *testing.T, args []string) (error, []byte) {
+	t.Helper()
+	origStdout := os.Stdout
+	r, w, err := os.Pipe()
+	testutil.FailErr(t, "stdout pipe", err)
+	os.Stdout = w
+	runErr := runDecideExport(args)
+	_ = w.Close()
+	os.Stdout = origStdout
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(r)
+	_ = r.Close()
+	return runErr, buf.Bytes()
+}
+
+func TestDecideExportPreservesInputsAcrossOutputsAndAliases(t *testing.T) {
+	for _, outFlag := range []string{"--out", "--retention", "--requests"} {
+		t.Run(outFlag, func(t *testing.T) {
+			modes := []string{
+				"same_path",
+				"rel_vs_abs",
+				"cleaned_path",
+				"symlink_output",
+				"symlink_input",
+				"symlink_parent_alias",
+				"hardlink",
+				"sidecar_wal",
+				"sidecar_shm",
+				"sidecar_journal",
+				"resolved_sidecar_journal",
+				"roots_same",
+				"roots_symlink_input",
+				"roots_hardlink",
+			}
+			for _, mode := range modes {
+				t.Run(mode, func(t *testing.T) {
+					f := newExportFixture(t)
+					f.receipt(t, f.root.ID, "u1", `{"host":"coordinator","user":"hello"}`, `{"floor":["read"],"candidates":{"loadable":["jq_edit"]}}`)
+					beforeDB, err := os.ReadFile(f.path)
+					testutil.FailErr(t, "read db before", err)
+
+					rootsPath := filepath.Join(t.TempDir(), "roots.txt")
+					origRoots := []byte(f.root.ID + "\n")
+					testutil.FailErr(t, "write roots", os.WriteFile(rootsPath, origRoots, 0o600))
+
+					dbArg := f.path
+					rootsArg := ""
+					var outArg string
+					var watchedPath string
+					var watchedBefore []byte
+
+					switch mode {
+					case "same_path":
+						outArg = f.path
+					case "rel_vs_abs":
+						wd, err := os.Getwd()
+						testutil.FailErr(t, "getwd", err)
+						rel, err := filepath.Rel(wd, f.path)
+						testutil.FailErr(t, "rel", err)
+						outArg = rel
+					case "cleaned_path":
+						sub := filepath.Join(filepath.Dir(f.path), "sub")
+						testutil.FailErr(t, "mkdir sub", os.MkdirAll(sub, 0o700))
+						outArg = filepath.Join(sub, "..", filepath.Base(f.path))
+					case "symlink_output":
+						link := filepath.Join(t.TempDir(), "db-link.db")
+						testutil.FailErr(t, "symlink db", os.Symlink(f.path, link))
+						outArg = link
+					case "symlink_input":
+						link := filepath.Join(t.TempDir(), "input-db-link.db")
+						testutil.FailErr(t, "symlink input db", os.Symlink(f.path, link))
+						dbArg = link
+						outArg = f.path
+					case "symlink_parent_alias":
+						symParent := filepath.Join(t.TempDir(), "sym-parent")
+						testutil.FailErr(t, "symlink parent", os.Symlink(filepath.Dir(f.path), symParent))
+						outArg = filepath.Join(symParent, filepath.Base(f.path))
+					case "hardlink":
+						link := filepath.Join(filepath.Dir(f.path), "db-hardlink.db")
+						testutil.FailErr(t, "hardlink db", os.Link(f.path, link))
+						outArg = link
+					case "sidecar_wal":
+						outArg = f.path + "-wal"
+					case "sidecar_shm":
+						outArg = f.path + "-shm"
+					case "sidecar_journal":
+						journal := f.path + "-journal"
+						watchedPath = journal
+						watchedBefore = []byte("rollback-journal-sentinel")
+						testutil.FailErr(t, "write journal", os.WriteFile(journal, watchedBefore, 0o600))
+						outArg = journal
+					case "resolved_sidecar_journal":
+						link := filepath.Join(t.TempDir(), "input-db-link.db")
+						testutil.FailErr(t, "symlink input db", os.Symlink(f.path, link))
+						journal := f.path + "-journal"
+						watchedPath = journal
+						watchedBefore = []byte("resolved-journal-sentinel")
+						testutil.FailErr(t, "write journal", os.WriteFile(journal, watchedBefore, 0o600))
+						dbArg = link
+						outArg = journal
+					case "roots_same":
+						rootsArg = rootsPath
+						outArg = rootsPath
+					case "roots_symlink_input":
+						link := filepath.Join(t.TempDir(), "roots-in-link.txt")
+						testutil.FailErr(t, "symlink roots", os.Symlink(rootsPath, link))
+						rootsArg = link
+						outArg = rootsPath
+					case "roots_hardlink":
+						link := filepath.Join(filepath.Dir(rootsPath), "roots-hardlink.txt")
+						testutil.FailErr(t, "hardlink roots", os.Link(rootsPath, link))
+						rootsArg = rootsPath
+						outArg = link
+					}
+
+					args := []string{"--db", dbArg, outFlag, outArg}
+					if rootsArg != "" {
+						args = append(args, "--roots", rootsArg)
+					}
+					runErr, stdout := captureDecideExportStdout(t, args)
+					assertExitCode(t, runErr, 2)
+					if len(stdout) != 0 {
+						t.Fatalf("expected zero stdout on refusal, got %d bytes", len(stdout))
+					}
+
+					afterDB, err := os.ReadFile(f.path)
+					testutil.FailErr(t, "read db after", err)
+					if !bytes.Equal(beforeDB, afterDB) {
+						t.Fatalf("store.db modified on refused %s/%s (%d -> %d bytes)", outFlag, mode, len(beforeDB), len(afterDB))
+					}
+					afterRoots, err := os.ReadFile(rootsPath)
+					testutil.FailErr(t, "read roots after", err)
+					if !bytes.Equal(origRoots, afterRoots) {
+						t.Fatalf("roots file modified on refused %s/%s", outFlag, mode)
+					}
+					if watchedPath != "" {
+						afterWatched, err := os.ReadFile(watchedPath)
+						testutil.FailErr(t, "read watched sidecar after", err)
+						if !bytes.Equal(watchedBefore, afterWatched) {
+							t.Fatalf("sidecar %s modified on refused %s/%s", watchedPath, outFlag, mode)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *testing.T) {
+	f := newExportFixture(t)
+	f.receipt(t, f.root.ID, "u1", `{"host":"coordinator","user":"hello"}`, `{"floor":["read"],"candidates":{"loadable":["jq_edit"]}}`)
+
+	t.Run("duplicate_nonexistent_and_cleaned", func(t *testing.T) {
+		dir := t.TempDir()
+		sub := filepath.Join(dir, "sub")
+		testutil.FailErr(t, "mkdir sub", os.MkdirAll(sub, 0o700))
+		out := filepath.Join(dir, "dup.jsonl")
+		cleaned := filepath.Join(sub, "..", "dup.jsonl")
+		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--out", out, "--retention", cleaned})
+		assertExitCode(t, runErr, 2)
+		if len(stdout) != 0 {
+			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatalf("duplicate output file should not be created, stat err = %v", err)
+		}
+	})
+
+	t.Run("duplicate_existing_hardlink_preserves_content", func(t *testing.T) {
+		dir := t.TempDir()
+		orig := filepath.Join(dir, "existing.jsonl")
+		sentinel := []byte("existing-sentinel-bytes\n")
+		testutil.FailErr(t, "write sentinel", os.WriteFile(orig, sentinel, 0o600))
+		hard := filepath.Join(dir, "existing-hard.jsonl")
+		testutil.FailErr(t, "hardlink", os.Link(orig, hard))
+		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--retention", orig, "--requests", hard})
+		assertExitCode(t, runErr, 2)
+		if len(stdout) != 0 {
+			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
+		}
+		got, err := os.ReadFile(orig)
+		testutil.FailErr(t, "read sentinel", err)
+		if !bytes.Equal(sentinel, got) {
+			t.Fatalf("sentinel modified: got %q, want %q", got, sentinel)
+		}
+	})
+
+	t.Run("preexisting_sentinel_preserved_before_invalid_later_target", func(t *testing.T) {
+		dir := t.TempDir()
+		sentinelPath := filepath.Join(dir, "sentinel.jsonl")
+		sentinel := []byte("SENTINEL-MUST-SURVIVE\n")
+		testutil.FailErr(t, "write sentinel", os.WriteFile(sentinelPath, sentinel, 0o600))
+
+		// Invalid later target: directory.
+		badDir := t.TempDir()
+		runErr, stdout := captureDecideExportStdout(t, []string{"--db", f.path, "--out", sentinelPath, "--retention", badDir})
+		assertExitCode(t, runErr, 2)
+		if len(stdout) != 0 {
+			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
+		}
+		got, err := os.ReadFile(sentinelPath)
+		testutil.FailErr(t, "read sentinel after dir refusal", err)
+		if !bytes.Equal(sentinel, got) {
+			t.Fatalf("pre-existing sentinel truncated on directory refusal: got %q", got)
+		}
+
+		// Invalid later target: symlinked parent directory rejected at open time.
+		realTargetDir := t.TempDir()
+		symParent := filepath.Join(t.TempDir(), "sym-parent")
+		testutil.FailErr(t, "symlink parent", os.Symlink(realTargetDir, symParent))
+		newFirst := filepath.Join(dir, "newly-created-should-rollback.jsonl")
+		runErr, stdout = captureDecideExportStdout(t, []string{
+			"--db", f.path,
+			"--out", sentinelPath,
+			"--retention", newFirst,
+			"--requests", filepath.Join(symParent, "req.jsonl"),
+		})
+		if runErr == nil {
+			t.Fatalf("expected error on symlinked parent directory target")
+		}
+		if len(stdout) != 0 {
+			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
+		}
+		got, err = os.ReadFile(sentinelPath)
+		testutil.FailErr(t, "read sentinel after symlink-parent refusal", err)
+		if !bytes.Equal(sentinel, got) {
+			t.Fatalf("pre-existing sentinel modified on symlink-parent refusal: got %q", got)
+		}
+		if _, err := os.Stat(newFirst); !os.IsNotExist(err) {
+			t.Fatalf("newly created file %s should be rolled back on later open failure, stat err = %v", newFirst, err)
+		}
+	})
+}
+
+func TestDecideExportRequiresStrictFlagsAndZeroStdoutOnRejection(t *testing.T) {
+	f := newExportFixture(t)
+	f.receipt(t, f.root.ID, "u1", `{"host":"coordinator","user":"hello"}`, `{"floor":["read"],"candidates":{"loadable":["jq_edit"]}}`)
+	roots := filepath.Join(t.TempDir(), "roots.txt")
+	testutil.FailErr(t, "write roots", os.WriteFile(roots, []byte("other-session\n"), 0o600))
+
+	// Missing --db rejected with exit code 2 and zero stdout.
+	outMissing := filepath.Join(t.TempDir(), "missing-db.jsonl")
+	runErr, stdout := captureDecideExportStdout(t, []string{"--out", outMissing})
+	assertExitCode(t, runErr, 2)
+	if len(stdout) != 0 {
+		t.Fatalf("expected zero stdout when --db omitted, got %d bytes", len(stdout))
+	}
+	if _, err := os.Stat(outMissing); !os.IsNotExist(err) {
+		t.Fatalf("output should not be created when --db omitted")
+	}
+
+	// Stray positional before --roots / --out rejected with exit code 2 and zero stdout.
+	outStray := filepath.Join(t.TempDir(), "stray.jsonl")
+	runErr, stdout = captureDecideExportStdout(t, []string{"--db", f.path, "stray-positional", "--roots", roots, "--out", outStray})
+	assertExitCode(t, runErr, 2)
+	if len(stdout) != 0 {
+		t.Fatalf("expected zero stdout on stray positional, got %d bytes", len(stdout))
+	}
+	if _, err := os.Stat(outStray); !os.IsNotExist(err) {
+		t.Fatalf("output file should not be created on stray positional")
+	}
+
+	// Valid filtered export control succeeds and filters out non-matching root.
+	outValid := filepath.Join(t.TempDir(), "valid.jsonl")
+	runErr, stdout = captureDecideExportStdout(t, []string{"--db", f.path, "--roots", roots, "--out", outValid})
+	testutil.FailErr(t, "valid filtered export", runErr)
+	if len(stdout) != 0 {
+		t.Fatalf("expected zero stdout when --out is provided, got %d bytes", len(stdout))
+	}
+	raw, err := os.ReadFile(outValid)
+	testutil.FailErr(t, "read valid filtered output", err)
+	if len(bytes.TrimSpace(raw)) != 0 {
+		t.Fatalf("expected 0 filtered rows, got %q", raw)
+	}
+}
