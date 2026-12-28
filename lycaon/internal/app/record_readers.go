@@ -74,12 +74,7 @@ func (r recordReaders) bindProcesses(_ context.Context, tctx tools.ToolContext, 
 		SessionID: tctx.Identity.SessionID,
 		Jobs:      processes.Background,
 		Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
-			tx, err := r.database.BeginReadTx(ctx)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = tx.Rollback() }()
-			return read(tx)
+			return db.InReadSnapshot(ctx, r.database, read)
 		},
 	})
 }
