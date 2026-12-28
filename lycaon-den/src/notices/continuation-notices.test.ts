@@ -104,28 +104,58 @@ it("ignores stale pending arrivals after resolution across same-boot reconnects 
   expect(selectSessionNotices(store.index(), "s-2")).toHaveLength(1);
 });
 
-it("clears resolved tracking on host change and bounds resolved retention in FIFO order", () => {
+it("blocks stale snapshots delayed beyond the 4096 replay FIFO via per-session watermark while allowing newer pending and concurrent siblings", () => {
   const store = createNoticeStore();
   registerNoticePublisher(store);
   noteContinuationHostBoot("host-a", "boot-1");
+  const t0 = "2026-01-01T00:00:00.000Z";
+  const t1 = "2026-01-01T00:00:01.000Z";
+  const t2 = "2026-01-01T00:00:02.000Z";
   const base: ActionContinuation = {
-    boot_id: "boot-1", continuation_id: "c-0", session_id: "s-evict",
-    action: "feedback", state: "continued", opened_at: "2026-01-01T00:00:00Z",
+    boot_id: "boot-1", continuation_id: "c-old", session_id: "s-delayed",
+    action: "feedback", state: "continued", opened_at: t0,
   };
 
-  // Fill beyond the 1024 resolved-ID bound so c-0 is evicted while c-1024 remains protected.
-  for (let i = 0; i <= 1024; i += 1) {
-    applyActionContinuation("p", { ...base, continuation_id: `c-${i}` });
-  }
-  applyActionContinuation("p", { ...base, continuation_id: "c-1024", session_id: "s-recent", state: "pending" });
-  applyActionContinuation("p", { ...base, continuation_id: "c-0", session_id: "s-evict", state: "pending" });
-  noteContinuationHostBoot("host-a", "boot-2");
-  expect(selectSessionNotices(store.index(), "s-recent")).toHaveLength(0);
-  expect(selectSessionNotices(store.index(), "s-evict")).toHaveLength(1);
+  // Concurrent sibling control within the FIFO: a newer sibling resolving first
+  // must not suppress an older concurrent sibling that is still pending.
+  applyActionContinuation("p", {
+    ...base, continuation_id: "c-sib-new", session_id: "s-sib", state: "continued", opened_at: t1,
+  });
+  applyActionContinuation("p", {
+    ...base, continuation_id: "c-sib-old", session_id: "s-sib", state: "pending", opened_at: t0,
+  });
 
-  // Switching to a different host clears prior resolved state.
+  // Resolve c-old on s-delayed at t0, then churn 4096 newer resolutions on another
+  // session so c-old is evicted from the 4096-entry exact-ID FIFO.
+  applyActionContinuation("p", base);
+  for (let i = 1; i <= 4096; i += 1) {
+    applyActionContinuation("p", {
+      ...base, continuation_id: `c-churn-${i}`, session_id: "s-churn", opened_at: t1,
+    });
+  }
+
+  // Even after same-boot reconnect and FIFO eviction, the delayed snapshot for
+  // c-old (opened_at === t0) cannot resurrect pending.
+  resetContinuationNotices();
+  noteContinuationHostBoot("host-a", "boot-1");
+  applyActionContinuation("p", { ...base, state: "pending" });
+
+  // A genuinely newer continuation on s-delayed (opened_at === t2 > t0) IS tracked.
+  applyActionContinuation("p", {
+    ...base, continuation_id: "c-fresh", session_id: "s-delayed", state: "pending", opened_at: t2,
+  });
+
+  noteContinuationHostBoot("host-a", "boot-2");
+  expect(selectSessionNotices(store.index(), "s-sib")).toHaveLength(1);
+  expect(currentContinuationId("s-sib")).toBe("c-sib-old");
+  expect(selectSessionNotices(store.index(), "s-delayed")).toHaveLength(1);
+  expect(currentContinuationId("s-delayed")).toBe("c-fresh");
+
+  // Switching to a different host clears prior resolved IDs and watermarks.
   noteContinuationHostBoot("host-b", "boot-1");
-  applyActionContinuation("p", { ...base, continuation_id: "c-1024", session_id: "s-host-b", state: "pending" });
+  applyActionContinuation("p", {
+    ...base, continuation_id: "c-old", session_id: "s-delayed", state: "pending", opened_at: t0,
+  });
   noteContinuationHostBoot("host-b", "boot-2");
-  expect(selectSessionNotices(store.index(), "s-host-b")).toHaveLength(1);
+  expect(currentContinuationId("s-delayed")).toBe("c-old");
 });

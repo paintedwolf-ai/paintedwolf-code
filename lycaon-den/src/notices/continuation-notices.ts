@@ -3,24 +3,34 @@ import { CLIENT_NOTICES } from "./client-notices.generated.ts";
 import { publishSessionHostError, withdrawNotice } from "./notice-store.ts";
 import { CONTINUATION_STATE } from "../api/vocab.generated.ts";
 
-// Covers the active host boot's SSE replay horizon so late snapshots or
-// buffered pending events cannot resurrect an already-resolved continuation.
-const MAX_RESOLVED_CONTINUATIONS = 1024;
+// Matches lycaon/internal/events/memory_hub.go ReplayCapacity (4096) so every
+// continuation within the SSE replay horizon retains exact-ID protection.
+// When an entry ages past this FIFO, its per-session opened_at watermark still
+// blocks stale snapshots delayed beyond the FIFO from resurrecting it.
+const MAX_RESOLVED_CONTINUATIONS = 4096;
 
 let hostBoot: { host: string; boot: string } | undefined;
 const pending = new Map<string, { project: string; action: ActionContinuation }>();
-const resolved = new Set<string>();
+const resolved = new Map<string, { sessionId: string; openedAtMs: number }>();
+const evictedResolvedWatermarkBySession = new Map<string, number>();
 const restarted = new Map<string, { project: string; action: ActionContinuation }>();
 
 const current = new Map<string, { revision: number; id?: string; project: string }>();
 
-function recordResolved(continuationId: string): void {
+function recordResolved(continuationId: string, sessionId: string, openedAtMs: number): void {
   resolved.delete(continuationId);
-  resolved.add(continuationId);
+  resolved.set(continuationId, { sessionId, openedAtMs });
   while (resolved.size > MAX_RESOLVED_CONTINUATIONS) {
-    const oldest = resolved.values().next().value;
-    if (oldest === undefined) break;
-    resolved.delete(oldest);
+    const oldest = resolved.entries().next().value;
+    if (!oldest) break;
+    const [evictedId, evicted] = oldest;
+    resolved.delete(evictedId);
+    if (Number.isFinite(evicted.openedAtMs)) {
+      const prev = evictedResolvedWatermarkBySession.get(evicted.sessionId);
+      if (prev === undefined || evicted.openedAtMs > prev) {
+        evictedResolvedWatermarkBySession.set(evicted.sessionId, evicted.openedAtMs);
+      }
+    }
   }
 }
 
@@ -49,12 +59,15 @@ export function resetContinuationNotices(): void {
 
 export function applyActionContinuation(project: string, action: ActionContinuation): void {
   if (!hostBoot || action.boot_id !== hostBoot.boot) return;
+  const openedAtMs = Date.parse(action.opened_at);
   if (action.state === CONTINUATION_STATE.PENDING) {
     if (resolved.has(action.continuation_id)) return;
+    const watermark = evictedResolvedWatermarkBySession.get(action.session_id);
+    if (watermark !== undefined && Number.isFinite(openedAtMs) && openedAtMs <= watermark) return;
     pending.set(action.continuation_id, { project, action });
   } else {
     pending.delete(action.continuation_id);
-    recordResolved(action.continuation_id);
+    recordResolved(action.continuation_id, action.session_id, openedAtMs);
     if (action.state === CONTINUATION_STATE.CONTINUED) clearRestartNotice(action.session_id);
   }
 }
@@ -63,6 +76,7 @@ export function noteContinuationHostBoot(host: string, boot?: string): void {
   if (hostBoot && hostBoot.host !== host) {
     pending.clear();
     resolved.clear();
+    evictedResolvedWatermarkBySession.clear();
     for (const session of restarted.keys()) clearRestartNotice(session);
     hostBoot = undefined;
   }
@@ -85,6 +99,7 @@ export function noteContinuationHostBoot(host: string, boot?: string): void {
     }
     pending.clear();
     resolved.clear();
+    evictedResolvedWatermarkBySession.clear();
   }
   hostBoot = { host, boot };
 }
