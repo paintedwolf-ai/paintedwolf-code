@@ -186,7 +186,7 @@ describe("FileSummaryDrawer", () => {
 
     // Disable File summaries while getFileBriefing is still in flight.
     await saveFileSummariesEnabled(client, false);
-    rejectGet(new LycaonApiError(404, "not found", "file_briefing_not_found"));
+    rejectGet(new LycaonApiError("not found", 404, "file_briefing_not_found"));
     await Promise.resolve();
     await Promise.resolve();
 

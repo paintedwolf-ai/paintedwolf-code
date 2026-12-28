@@ -666,14 +666,14 @@ describe("filesContextMenuItems", () => {
     expect(labels).toContain("Inline edit");
     expect(labels).not.toContain("Improve selection");
     expect(labels).not.toContain("Fix this finding");
+    actions.editorAddSelectionToChat.mockClear();
+    actions.editorSelectionVerb.mockClear();
     addToChat?.onSelect?.();
-    expect(actions.addSelectionToChat).toHaveBeenCalledTimes(1);
+    expect(actions.editorAddSelectionToChat).toHaveBeenCalledTimes(1);
     allItems.find((i) => i.testId === "files-ctx-editor-explain")?.onSelect?.();
     allItems.find((i) => i.testId === "files-ctx-editor-document")?.onSelect?.();
     allItems.find((i) => i.testId === "files-ctx-editor-add-test")?.onSelect?.();
-    expect(actions.askSelection).toHaveBeenNthCalledWith(1, "explain");
-    expect(actions.askSelection).toHaveBeenNthCalledWith(2, "document");
-    expect(actions.askSelection).toHaveBeenNthCalledWith(3, "add-test");
+    expect(actions.editorSelectionVerb.mock.calls).toEqual([["explain"], ["document"], ["addTest"]]);
     el.remove();
   });
 
@@ -783,14 +783,14 @@ describe("filesContextMenuItems", () => {
     expect(
       items.find((i) => i.testId === "files-ctx-editor-ask")?.submenu,
     ).toContain(explain);
+    actions.editorAddSelectionToChat.mockClear();
+    actions.editorSelectionVerb.mockClear();
     items.find((item) => item.testId === "files-ctx-editor-add-to-chat")?.onSelect?.();
-    expect(actions.addSelectionToChat).toHaveBeenCalledTimes(1);
+    expect(actions.editorAddSelectionToChat).toHaveBeenCalledTimes(1);
     explain?.onSelect?.();
     documentVerb?.onSelect?.();
     addTest?.onSelect?.();
-    expect(actions.askSelection).toHaveBeenNthCalledWith(1, "explain");
-    expect(actions.askSelection).toHaveBeenNthCalledWith(2, "document");
-    expect(actions.askSelection).toHaveBeenNthCalledWith(3, "add-test");
+    expect(actions.editorSelectionVerb.mock.calls).toEqual([["explain"], ["document"], ["addTest"]]);
     el.remove();
   });
 
