@@ -701,6 +701,7 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string"},
   ] },
   reserveHomeStart: { method: "PUT", path: "/v1/home-starts/{launch_id}" },
+  resetProjectScanners: { method: "DELETE", path: "/v1/projects/{id}/scanners" },
   resetStore: { method: "POST", path: "/v1/store/reset" },
   resolveCheckpoint: { method: "POST", path: "/v1/sessions/{id}/checkpoints/{checkpoint_id}" },
   resolveContributionChoices: { method: "POST", path: "/v1/projects/{id}/commands/{command_id}/choices/{step_id}" },
@@ -1173,6 +1174,7 @@ export type OperationPathParameters = {
   requestBriefing: { id: string | number; };
   requestFileBriefing: { id: string | number; };
   reserveHomeStart: { launch_id: string | number; };
+  resetProjectScanners: { id: string | number; };
   resetStore: Record<string, never>;
   resolveCheckpoint: { id: string | number; checkpoint_id: string | number; };
   resolveContributionChoices: { id: string | number; command_id: string | number; step_id: string | number; };
