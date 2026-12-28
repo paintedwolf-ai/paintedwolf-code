@@ -110,7 +110,7 @@ describe("topology legs", () => {
 
     // Outside-stage predecessor hunt_edges is still retry_pending while hunt_correctness is complete.
     expect(
-      topologyLegRows(filtered, huntRun).map((row) => [row.id, row.status, row.readout]),
+      topologyLegRows(filtered, huntRun).map((row) => [row.key, row.status, row.readout]),
     ).toEqual([["triage", "Waiting", "Starts after Edge case hunt"]]);
 
     // Once the outside-stage predecessor completes, triage no longer waits on it.
@@ -124,12 +124,12 @@ describe("topology legs", () => {
     const settledFiltered = workflowExplainLegs(triageMeta, settledRun);
     expect(settledFiltered.map((leg) => leg.id)).toEqual(["triage"]);
     expect(
-      topologyLegRows(settledFiltered, settledRun).map((row) => [row.id, row.status, row.readout]),
+      topologyLegRows(settledFiltered, settledRun).map((row) => [row.key, row.status, row.readout]),
     ).toEqual([["triage", "Waiting", "Not started yet"]]);
 
     // Without run topology context, outside-stage predecessors cannot be resolved.
     expect(
-      topologyLegRows(filtered, undefined).map((row) => [row.id, row.status, row.readout]),
+      topologyLegRows(filtered, undefined).map((row) => [row.key, row.status, row.readout]),
     ).toEqual([["triage", "Waiting", "Not started yet"]]);
   });
 });
