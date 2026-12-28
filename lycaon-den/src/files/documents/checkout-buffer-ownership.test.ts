@@ -20,8 +20,8 @@ import {
   projectFilesState,
 } from "./files-buffer-state.ts";
 import {
+  applyFilesBufferDraft,
   applyFilesBufferLoad,
-  setFilesBufferContent,
 } from "./project-files-buffer-io.ts";
 import {
   closeFilesBuffer,
@@ -37,6 +37,21 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+function loadedSource(path: string, content: string, sha256 = "s1") {
+  return {
+    workspace_id: "ws-old",
+    workspace_kind: "project" as const,
+    over_limit: false,
+    binary: false,
+    path,
+    content,
+    sha256,
+    size_bytes: content.length,
+    encoding: "utf-8" as const,
+    writable: true,
+  };
 }
 
 describe("checkout and buffer ownership guards", () => {
@@ -71,15 +86,8 @@ describe("checkout and buffer ownership guards", () => {
       worktreeId: "wt-old",
       intent: "permanent",
     });
-    applyFilesBufferLoad("proj-a", key, {
-      path: "src/a.ts",
-      content: "draft-v1",
-      sha256: "s1",
-      size_bytes: 8,
-      encoding: "utf-8",
-      writable: true,
-    });
-    setFilesBufferContent("proj-a", key, "draft-v1");
+    applyFilesBufferLoad("proj-a", key, loadedSource("src/a.ts", "draft-v1"));
+    applyFilesBufferDraft("proj-a", key, "draft-v1");
 
     const commands = createFileDocumentCommands({
       projectId: () => activeProject,
@@ -119,15 +127,8 @@ describe("checkout and buffer ownership guards", () => {
       worktreeId: "wt-old",
       intent: "permanent",
     });
-    applyFilesBufferLoad("proj-a", key, {
-      path: "src/a.ts",
-      content: "base",
-      sha256: "s1",
-      size_bytes: 4,
-      encoding: "utf-8",
-      writable: true,
-    });
-    setFilesBufferContent("proj-a", key, "draft-v1");
+    applyFilesBufferLoad("proj-a", key, loadedSource("src/a.ts", "base"));
+    applyFilesBufferDraft("proj-a", key, "draft-v1");
 
     const commands = createFileDocumentCommands({
       projectId: () => "proj-a",
@@ -141,13 +142,11 @@ describe("checkout and buffer ownership guards", () => {
 
     const pending = commands.saveToActiveCheckout(key, { worktreeId: "wt-live" });
     await vi.waitFor(() => expect(client.replaceProjectSource).toHaveBeenCalledTimes(1));
-    // User types a newer edit while replaceProjectSource is in flight.
-    setFilesBufferContent("proj-a", key, "draft-v2-newer");
+    applyFilesBufferDraft("proj-a", key, "draft-v2-newer");
     write.resolve({ path: "src/a.ts", size_bytes: 8, sha256: "s2" });
 
     const nextKey = await pending;
     expect(nextKey).toBeTruthy();
-    // Source buffer with newer edit must remain open and intact!
     const remaining = projectFilesState("proj-a").byKey[key];
     expect(remaining).toBeDefined();
     expect(filesBufferText(remaining!)).toBe("draft-v2-newer");
@@ -168,15 +167,8 @@ describe("checkout and buffer ownership guards", () => {
       worktreeId: "wt-same",
       intent: "permanent",
     });
-    applyFilesBufferLoad("proj-a", key, {
-      path: "src/same.ts",
-      content: "orig",
-      sha256: "s1",
-      size_bytes: 4,
-      encoding: "utf-8",
-      writable: true,
-    });
-    setFilesBufferContent("proj-a", key, "saved-body");
+    applyFilesBufferLoad("proj-a", key, loadedSource("src/same.ts", "orig"));
+    applyFilesBufferDraft("proj-a", key, "saved-body");
 
     const commands = createFileDocumentCommands({
       projectId: () => "proj-a",
@@ -214,14 +206,7 @@ describe("checkout and buffer ownership guards", () => {
       worktreeId: "wt-old",
       intent: "permanent",
     });
-    applyFilesBufferLoad("proj-a", key, {
-      path: "src/a.ts",
-      content: "base",
-      sha256: "s1",
-      size_bytes: 4,
-      encoding: "utf-8",
-      writable: true,
-    });
+    applyFilesBufferLoad("proj-a", key, loadedSource("src/a.ts", "base"));
 
     const commands = createFileDocumentCommands({
       projectId: () => activeProject,
@@ -292,7 +277,7 @@ describe("checkout and buffer ownership guards", () => {
       {
         root_id: "r1",
         path: "src/app.ts",
-        op: SOURCE_CHANGE_OP.MODIFY,
+        op: SOURCE_CHANGE_OP.WRITE,
         origin: "user",
         is_dir: false,
         after_sha256: "sha-new",

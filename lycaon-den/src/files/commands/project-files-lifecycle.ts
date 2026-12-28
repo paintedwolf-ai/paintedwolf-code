@@ -68,7 +68,7 @@ export async function renameSourcePath(
   const res = args.retry
     ? await client.retrySourceOperation(projectId, operationId) as ProjectSourceLifecycleResponse
     : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) => {
-      resolvedWorktreeId = wt;
+      resolvedWorktreeId = wt?.[0];
       return wt
         ? client.renameProjectSource(projectId, req, sessionId, wt)
         : client.renameProjectSource(projectId, req, sessionId);
