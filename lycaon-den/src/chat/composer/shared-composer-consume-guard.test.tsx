@@ -493,7 +493,9 @@ describe("revision-guarded shared composer consume", () => {
     await Promise.resolve();
 
     resolveSend();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitFor(() =>
+      expect((getByTestId("composer-send") as HTMLButtonElement).disabled).toBe(false),
+    );
 
     // Send was NOT repeated, and peer's newer draft & attachment remain preserved.
     expect(onSend).toHaveBeenCalledTimes(1);
@@ -522,7 +524,8 @@ describe("revision-guarded shared composer consume", () => {
     fireEvent.click(send2);
 
     await waitFor(() => expect(onSend2).toHaveBeenCalledTimes(1));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitFor(() => expect(bridge.clearCalls()).toBe(2));
+    await waitFor(() => expect(send2.disabled).toBe(false));
     expect(onSend2).toHaveBeenCalledTimes(1);
     stopMirror();
   });
