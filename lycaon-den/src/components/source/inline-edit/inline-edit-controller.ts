@@ -49,6 +49,7 @@ const [renameProjectCount, setRenameProjectCountSignal] =
 const [renameCountPending, setRenameCountPending] = createSignal(false);
 
 let nextOpenId = 0;
+let currentOpenId = 0;
 let dismissRunningHandler: (() => void) | null = null;
 let history: string[] = [];
 let historyCursor = -1;
@@ -56,6 +57,10 @@ let historyAnchor: string | null = null;
 
 export function inlineEditOpen() {
   return openState();
+}
+
+export function inlineEditOpenId(): number {
+  return currentOpenId;
 }
 
 export function inlineEditInstruction() {
@@ -135,7 +140,8 @@ export function openInlineEdit(state: Omit<InlineEditOpenState, "openId">): bool
   const current = openState();
   if (current && isSameRenameTarget(current, state)) return false;
   nextOpenId += 1;
-  setOpenState({ ...state, openId: nextOpenId });
+  currentOpenId = nextOpenId;
+  setOpenState({ ...state, openId: currentOpenId });
   setInstruction("");
   setRunning(false);
   setError(null);
@@ -160,6 +166,7 @@ export function closeInlineEdit() {
 
 /** Clear both the panel and its running state after settlement. */
 export function finishInlineEdit() {
+  currentOpenId = 0;
   setRunning(false);
   setOpenState(null);
   setInstruction("");
@@ -234,6 +241,7 @@ registerEscapeLadderLayer("inlineEdit", {
 });
 
 export function resetInlineEditForTests() {
+  currentOpenId = 0;
   setOpenState(null);
   setInstruction("");
   setRunning(false);

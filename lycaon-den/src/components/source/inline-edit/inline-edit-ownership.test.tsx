@@ -371,6 +371,8 @@ describe("inline edit and rename ownership and cancellation", () => {
     flush(() => setActiveBuf(bufA));
     flush(resetInlineEditForTests);
     const ctxA2 = editorActions.buildEditorActionContext()!;
+    expect(ctxA2.path).toBe("src/alpha.ts");
+    expect(editorDocumentRevisionFor(ctxA2.projectId, ctxA2.rootId, ctxA2.path)).toBe(3);
     await beginInlineEditPanel(ctxA2, { kind: "inline" });
     flush();
     expect(inlineEditOpen()?.documentRevision).toBe(3);

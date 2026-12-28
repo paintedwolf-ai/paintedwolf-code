@@ -20,6 +20,7 @@ import {
   closeInlineEdit,
   finishInlineEdit,
   inlineEditOpen,
+  inlineEditOpenId,
   inlineEditRenameScope,
   openInlineEdit,
   pushInlineEditHistory,
@@ -157,8 +158,8 @@ export async function beginInlineEditPanel(
     anchor: anchorForScope(ctx.view, ctx.hostEl, scope),
   });
   if (opened && mode.kind === "rename" && mode.symbolName) {
-    const openId = inlineEditOpen()?.openId;
-    if (openId != null) startRenameCounts(ctx, mode.symbolName, openId);
+    const openId = inlineEditOpenId();
+    if (openId > 0) startRenameCounts(ctx, mode.symbolName, openId);
   }
 }
 
@@ -176,6 +177,7 @@ function startRenameCounts(
   const ownsOpen = () => {
     const open = inlineEditOpen();
     return (
+      inlineEditOpenId() === openId &&
       open != null &&
       open.openId === openId &&
       open.mode.kind === "rename" &&
@@ -250,7 +252,7 @@ export async function submitInlineEditPanel(
     }
   }
   const openId = open.openId;
-  const ownsOpen = () => inlineEditOpen()?.openId === openId;
+  const ownsOpen = () => inlineEditOpenId() === openId && inlineEditOpen()?.openId === openId;
   if (open.mode.kind === "rename") {
     const symbol = open.mode.symbolName;
     if (!symbol) return;
