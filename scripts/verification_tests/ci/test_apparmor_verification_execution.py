@@ -208,3 +208,82 @@ class AppArmorVerificationRendererTests(unittest.TestCase):
             broken.write_text("abi <abi/4.0>,\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 renderer.render_shared("/tmp/pw-r-1", template_path=broken)
+
+    def test_release_prepare_linux_packages_orders_and_scopes_candidate_apparmor(self):
+        import re
+        import stat
+
+        job = workflows.load(".github/workflows/release-prepare.yml")["jobs"]["linux-packages"]
+        steps = job["steps"]
+        apparmor_indices = [
+            idx for idx, step in enumerate(steps)
+            for command in workflows.commands(step.get("run", ""))
+            if workflows.invocation(command)[0] == "scripts/ci_policy/render_apparmor_verification.py"
+        ]
+        bundle_indices = sorted({
+            idx for idx, step in enumerate(steps)
+            for command in workflows.commands(step.get("run", ""))
+            if workflows.invocation(command)[0] == "den:bundle"
+        })
+        self.assertEqual(len(apparmor_indices), 1)
+        self.assertEqual(len(bundle_indices), 1)
+        self.assertLess(apparmor_indices[0], bundle_indices[0],
+                        "AppArmor profile must be installed before den:bundle runs installed.py")
+        bundle_env = steps[bundle_indices[0]].get("env", {})
+        self.assertEqual(bundle_env.get("PW_INSTALLED_SMOKE_TMPDIR"), "${{ runner.temp }}/pw-installed-smoke")
+
+        with self.assertRaises(ValueError):
+            renderer.render_sidecars([])
+
+        script = steps[apparmor_indices[0]]["run"]
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory).resolve()
+            env = {
+                "PATH": f"{scratch}{os.pathsep}/usr/bin{os.pathsep}/bin",
+                "PYTHON": sys.executable,
+                "GITHUB_WORKSPACE": str(ROOT),
+                "RUNNER_TEMP": str(scratch),
+                "RESTRICTED": "1",
+                "TARGET": "paintedwolf-candidate-diagnostic",
+            }
+            result = subprocess.run(
+                ["/bin/bash", "-euo", "pipefail", "-c", STUBS + script],
+                cwd=ROOT, env=env, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            smoke_dir = (scratch / "pw-installed-smoke").resolve()
+            self.assertTrue(smoke_dir.is_dir())
+            self.assertEqual(stat.S_IMODE(smoke_dir.stat().st_mode), 0o700)
+            rendered = (scratch / "loaded").read_text(encoding="utf-8")
+            tokens = shlex.split(rendered, comments=True)
+            self.assertEqual(tokens[:4], ["abi", "<abi/4.0>,", "include", "<tunables/global>"])
+            profiles = {}
+            for start in range(4, len(tokens), 7):
+                kind, name, executable, *policy = tokens[start:start + 7]
+                self.assertEqual(kind, "profile")
+                self.assertEqual(policy, ["flags=(unconfined)", "{", "userns,", "}"])
+                profiles[name] = executable
+            expected_smoke_pattern = f"{smoke_dir}/pw-installed-*/pw"
+            expected_deb_pattern = "/tmp/painted-wolf-linux.*/deb/opt/painted-wolf-code/bin/pw"
+            self.assertEqual(profiles, {
+                "paintedwolf-candidate-installed-smoke": expected_smoke_pattern,
+                "paintedwolf-candidate-diagnostic": expected_deb_pattern,
+            })
+
+            # Verify AppArmor single-segment '*' matching against positive and negative paths.
+            smoke_re = re.compile("^" + re.escape(expected_smoke_pattern).replace(r"\*", "[^/]+") + "$")
+            deb_re = re.compile("^" + re.escape(expected_deb_pattern).replace(r"\*", "[^/]+") + "$")
+            self.assertTrue(smoke_re.match(f"{smoke_dir}/pw-installed-abc123/pw"))
+            self.assertTrue(deb_re.match("/tmp/painted-wolf-linux.xyz/deb/opt/painted-wolf-code/bin/pw"))
+            for negative in (
+                "/tmp/pw-installed-abc123/pw",
+                f"{scratch}/other-dir/pw-installed-abc123/pw",
+                f"{smoke_dir}/pw",
+                f"{smoke_dir}/other-abc123/pw",
+                f"{smoke_dir}/pw-installed-abc123/sub/pw",
+                f"{smoke_dir}/pw-installed-abc123/other-bin",
+                "/tmp/painted-wolf-linux.xyz/other/opt/painted-wolf-code/bin/pw",
+            ):
+                with self.subTest(negative=negative):
+                    self.assertIsNone(smoke_re.match(negative))
+                    self.assertIsNone(deb_re.match(negative))
