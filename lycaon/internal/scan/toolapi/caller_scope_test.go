@@ -175,6 +175,7 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 	}
 	seedScan("scan-scope-0001", "a1", "opengrep", []api.SecurityFinding{vis, hid}, warns, t0)
 	seedScan("scan-scope-0002", "a2", "gitleaks", []api.SecurityFinding{vis, hid}, warns, t0.Add(time.Second))
+	seedScan("scan-scope-0003", "a3", "opengrep", []api.SecurityFinding{vis, hid}, warns, t0.Add(2*time.Second))
 
 	views := ResultViews{
 		Reads:      sqlStore.Reads,
@@ -232,7 +233,7 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 	}
 
 	// scan_compare
-	cmpOut, err := views.runScanCompare(ctx, map[string]any{"old_scan_id": "scan-scope-0001", "new_scan_id": "scan-scope-0002"}, tctx, coord, nil)
+	cmpOut, err := views.runScanCompare(ctx, map[string]any{"old_scan_id": "scan-scope-0001", "new_scan_id": "scan-scope-0003"}, tctx, coord, nil)
 	testutil.FailErr(t, "runScanCompare", err)
 	if strings.Contains(cmpOut, "secret/x.go") {
 		t.Fatalf("runScanCompare leaked hidden finding: %s", cmpOut)
