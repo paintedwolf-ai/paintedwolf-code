@@ -20,11 +20,11 @@ import (
 // first capture already holds both kinds of label.
 func TestRecordsNameReservedBeforeRootLabels(t *testing.T) {
 	label := strings.TrimSuffix(workspace.RecordsName, ".db")
-	path := filepath.Join(t.TempDir(), "map.db")
+	l := newLedger(t)
 	r := roots(root("upper", strings.ToUpper(label)), root("lower", label))
 	r.Generation = 1
 	r.Changes = []workspace.NameChange{{ID: "retired", Label: label, Detached: true, Generation: r.Generation}}
-	f := capture(t, path, r)
+	f := captureWith(t, l, r)
 	records, err := f.Lookup(workspace.RecordsName)
 	testutil.FailErr(t, "lookup records", err)
 	key := records.Key
@@ -44,7 +44,7 @@ func TestRecordsNameReservedBeforeRootLabels(t *testing.T) {
 	}
 	r.Generation++
 	r.Changes, r.Roots = nil, nil
-	empty := capture(t, path, r)
+	empty := captureWith(t, l, r)
 	listed, err := empty.Visible(t.Context())
 	testutil.FailErr(t, "list without roots", err)
 	if len(listed) != 1 || !listed[0].Records() || listed[0].Name != workspace.RecordsName || listed[0].Key != key {
@@ -52,7 +52,7 @@ func TestRecordsNameReservedBeforeRootLabels(t *testing.T) {
 	}
 	testutil.FailErr(t, "guard without roots", empty.Guard(t.Context(), []string{key}, func() error { return nil }))
 	r.Scope.Actor = "worker"
-	if other, err := capture(t, path, r).Lookup(workspace.RecordsName); err != nil || other.Key == key {
+	if other, err := captureWith(t, l, r).Lookup(workspace.RecordsName); err != nil || other.Key == key {
 		t.Fatalf("records key shared across actors: %+v %v", other, err)
 	}
 }
@@ -113,11 +113,11 @@ func TestClosedLeaseIsNotLostAccess(t *testing.T) {
 }
 
 func TestRootNamesKeepTheirHoldersAcrossRenamesAndDetachments(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "map.db")
+	l := newLedger(t)
 	// Give p1 an existing reservation before another root asks for that name.
 	const prior = "root-preview-1~0123456789abcdef-1"
 	r := roots(root("p1", prior))
-	before := capture(t, path, r).Entries()[0]
+	before := captureWith(t, l, r).Entries()[0]
 	r.Roots = []workspace.Root{
 		root("old", prior),
 		root("p1", "preview-1"),
@@ -134,7 +134,7 @@ func TestRootNamesKeepTheirHoldersAcrossRenamesAndDetachments(t *testing.T) {
 		{ID: "retired-prev", Label: "preview-2", Detached: true, Generation: 1},
 		{ID: "retired-rec", Label: "records.db", Detached: true, Generation: 1},
 	}
-	f := capture(t, path, r)
+	f := captureWith(t, l, r)
 
 	current, err := f.Lookup("PREVIEW-1.DB")
 	if err != nil || current.RootID() != "p1" || current.Key != before.Key {
@@ -189,7 +189,7 @@ func TestRootNamesKeepTheirHoldersAcrossRenamesAndDetachments(t *testing.T) {
 		root("p1", "alpha"),
 		root("p5", "preview-1"),
 	}
-	f2 := capture(t, path, r)
+	f2 := captureWith(t, l, r)
 	for _, stale := range []string{oldP1Name, oldP2Name} {
 		if got, err := f2.Lookup(stale); !errors.Is(err, shell.ErrUnknownName) {
 			t.Fatalf("retired name %s resolved to %+v after rename/detach", stale, got)
@@ -213,7 +213,7 @@ func TestRootNamesKeepTheirHoldersAcrossRenamesAndDetachments(t *testing.T) {
 	r.Generation = 3
 	r.Changes = []workspace.NameChange{{ID: "p1", Label: "alpha", Detached: true, Generation: 3}}
 	r.Roots = []workspace.Root{root("p6", "alpha")}
-	f3 := capture(t, path, r)
+	f3 := captureWith(t, l, r)
 	if got, err := f3.Lookup("alpha.db"); !errors.Is(err, shell.ErrUnknownName) {
 		t.Fatalf("retired alpha.db resolved to %+v", got)
 	}
