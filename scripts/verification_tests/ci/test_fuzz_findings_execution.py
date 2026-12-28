@@ -300,8 +300,8 @@ class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
         _git(self.repo, "config", "--local", "user.email", "caller@example.org")
 
         def assert_caller_identity():
-            name = _git(self.repo, "config", "--local", "--get", "user.name").stdout.strip()
-            email = _git(self.repo, "config", "--local", "--get", "user.email").stdout.strip()
+            name = _git(self.repo, "config", "--local", "--get", "user.name").strip()
+            email = _git(self.repo, "config", "--local", "--get", "user.email").strip()
             self.assertEqual(name, "Caller Person")
             self.assertEqual(email, "caller@example.org")
 
@@ -315,8 +315,8 @@ class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
         )
         assert_caller_identity()
         tip = findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH)
-        author = _git(self.repo, "show", "-s", "--format=%an <%ae>", tip).stdout.strip()
-        committer = _git(self.repo, "show", "-s", "--format=%cn <%ce>", tip).stdout.strip()
+        author = _git(self.repo, "show", "-s", "--format=%an <%ae>", tip).strip()
+        committer = _git(self.repo, "show", "-s", "--format=%cn <%ce>", tip).strip()
         self.assertEqual(author, "Painted Wolf CI <ci@paintedwolf.local>")
         self.assertEqual(committer, "Painted Wolf CI <ci@paintedwolf.local>")
 
