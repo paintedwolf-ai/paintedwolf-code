@@ -279,7 +279,7 @@ WHERE head.session_id = ?;
 -- name: ClearSessionHeadContinuationHandoff :exec
 UPDATE turns
 SET continuation_handoff = 0
-WHERE id = (SELECT turn_id FROM session_turn_heads WHERE session_id = ?)
+WHERE id = (SELECT head.turn_id FROM session_turn_heads head WHERE head.session_id = ?)
   AND continuation_handoff != 0;
 
 -- name: GetLatestCompletedTurnOutcome :one
