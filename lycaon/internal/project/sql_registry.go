@@ -282,13 +282,15 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		promotionRows []db.ProjectPromotions
 		err           error
 	)
-	if reader, ok := r.db.(db.ReadHandle); ok {
-		tx, beginErr := reader.BeginReadTx(ctx)
+	if _, ok := r.db.(db.ReadHandle); ok {
+		tx, owned, beginErr := db.PinReadSnapshot(ctx, r.db)
 		if beginErr != nil {
 			return nil, beginErr
 		}
 		rows, allRoots, outsideRows, promotionRows, err = fetchListProjectRows(ctx, r.queries.WithTx(tx))
-		_ = tx.Rollback()
+		if owned {
+			_ = tx.Rollback()
+		}
 	} else {
 		rows, allRoots, outsideRows, promotionRows, err = fetchListProjectRows(ctx, r.queries)
 	}

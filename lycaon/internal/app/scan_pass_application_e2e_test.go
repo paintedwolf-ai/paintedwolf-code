@@ -149,17 +149,17 @@ func (f *scanPassApp) requestPasses(t *testing.T, store *db.Store) {
 		testutil.FailErr(t, "OnPhaseEnter "+run.ID, f.obligation.OnPhaseEnter(t.Context(), run, f.dirShared, fullPassParams()))
 	}
 
-	passes1, err := f.scans.FullPasses.ListPassesForProject(t.Context(), f.proj1.ID)
-	testutil.FailErr(t, "ListPassesForProject proj1", err)
-	if len(passes1) != 1 || len(passes1[0].RequiredRoots) != 2 {
+	passes1, err := f.scans.FullPasses.ListPassesWithScansForProject(t.Context(), f.proj1.ID, scanbase.PassStatusOptions{})
+	testutil.FailErr(t, "ListPassesWithScansForProject proj1", err)
+	if len(passes1) != 1 || len(passes1[0].Pass.RequiredRoots) != 2 {
 		t.Fatalf("proj1 passes = %+v, want 1 pass with 2 frozen roots", passes1)
 	}
-	passes2, err := f.scans.FullPasses.ListPassesForProject(t.Context(), f.proj2.ID)
-	testutil.FailErr(t, "ListPassesForProject proj2", err)
-	if len(passes2) != 1 || len(passes2[0].RequiredRoots) != 1 || passes2[0].PassID == passes1[0].PassID {
+	passes2, err := f.scans.FullPasses.ListPassesWithScansForProject(t.Context(), f.proj2.ID, scanbase.PassStatusOptions{})
+	testutil.FailErr(t, "ListPassesWithScansForProject proj2", err)
+	if len(passes2) != 1 || len(passes2[0].Pass.RequiredRoots) != 1 || passes2[0].Pass.PassID == passes1[0].Pass.PassID {
 		t.Fatalf("proj2 passes = %+v, want 1 distinct pass with 1 frozen root", passes2)
 	}
-	f.pass1 = passes1[0].PassID
+	f.pass1 = passes1[0].Pass.PassID
 }
 
 // finishProjectOneScans completes the scan of each proj1 root. No profile may
@@ -272,9 +272,9 @@ func TestApplicationScanPassAnswersEachSessionByWhatItMaySee(t *testing.T) {
 	}
 
 	// The host's own completion does not depend on what any session may see.
-	passes, err := f.scans.FullPasses.ListPassesForProject(t.Context(), f.proj1.ID)
-	testutil.FailErr(t, "ListPassesForProject proj1 after", err)
-	if len(passes) != 1 || passes[0].State != "settled" || !passes[0].Complete {
+	passes, err := f.scans.FullPasses.ListPassesWithScansForProject(t.Context(), f.proj1.ID, scanbase.PassStatusOptions{})
+	testutil.FailErr(t, "ListPassesWithScansForProject proj1 after", err)
+	if len(passes) != 1 || passes[0].Pass.State != "settled" || !passes[0].Pass.Complete {
 		t.Fatalf("proj1 host pass state = %+v, want settled complete", passes)
 	}
 }

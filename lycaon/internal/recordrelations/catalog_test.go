@@ -1,6 +1,7 @@
 package recordrelations
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -190,5 +191,31 @@ func TestRolesNameDeclaredColumns(t *testing.T) {
 		if _, err := Close(mutated, compiledTables(), compiledVocabulary()); err == nil {
 			t.Errorf("%s closed with an undeclared untrusted column", name)
 		}
+	}
+}
+
+func TestStatementScopeOnCloseAndNilGuards(t *testing.T) {
+	var nilCtx context.Context
+	if StatementScopeFrom(nilCtx) != nil {
+		t.Fatal("StatementScopeFrom(nil) != nil")
+	}
+	var nilScope *StatementScope
+	nilScope.OnClose(func() {})
+	nilScope.Close()
+
+	ctx := WithStatementScope(nilCtx)
+	scope := StatementScopeFrom(ctx)
+	if scope == nil {
+		t.Fatal("WithStatementScope(nil) did not attach StatementScope")
+	}
+	var order []int
+	scope.OnClose(nil)
+	scope.OnClose(func() { order = append(order, 1) })
+	scope.OnClose(func() { order = append(order, 2) })
+	scope.Close()
+	scope.Close() // idempotent
+	scope.OnClose(func() { order = append(order, 3) })
+	if !slices.Equal(order, []int{2, 1, 3}) {
+		t.Fatalf("OnClose execution order = %v, want [2 1 3]", order)
 	}
 }

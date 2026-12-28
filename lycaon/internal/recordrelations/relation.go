@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 )
@@ -13,16 +14,61 @@ import (
 type statementScopeKey struct{}
 
 // StatementScope identifies one SQL statement execution, so a reader can share
-// work within a statement and never across reused caller contexts.
-type StatementScope struct{ _ byte }
+// a pinned read snapshot within a statement and release it when the statement ends.
+type StatementScope struct {
+	mu      sync.Mutex
+	closed  bool
+	onClose []func()
+}
+
+// OnClose registers fn to run when the statement ends. If the statement has
+// already ended, fn runs immediately.
+func (s *StatementScope) OnClose(fn func()) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		fn()
+		return
+	}
+	s.onClose = append(s.onClose, fn)
+	s.mu.Unlock()
+}
+
+// Close runs all registered cleanup callbacks once in reverse order.
+func (s *StatementScope) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	fns := s.onClose
+	s.onClose = nil
+	s.mu.Unlock()
+	for i := len(fns) - 1; i >= 0; i-- {
+		fns[i]()
+	}
+}
 
 // WithStatementScope attaches a fresh StatementScope to ctx for one statement.
 func WithStatementScope(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return context.WithValue(ctx, statementScopeKey{}, &StatementScope{})
 }
 
 // StatementScopeFrom returns the active StatementScope, or nil outside a statement.
 func StatementScopeFrom(ctx context.Context) *StatementScope {
+	if ctx == nil {
+		return nil
+	}
 	s, _ := ctx.Value(statementScopeKey{}).(*StatementScope)
 	return s
 }

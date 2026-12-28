@@ -12,11 +12,13 @@ func (s *Store) RoundHistory(ctx context.Context, actor Actor, workerID string) 
 	if err := actor.check(); err != nil {
 		return nil, nil, err
 	}
-	tx, err := db.BeginReadSnapshot(ctx, s.handle)
+	tx, owned, err := db.PinReadSnapshot(ctx, s.handle)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	if owned {
+		defer func() { _ = tx.Rollback() }()
+	}
 	q := s.q.WithTx(tx)
 	w, _, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {

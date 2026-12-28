@@ -43,7 +43,7 @@ type coverageWarning struct {
 	ScanID string
 }
 
-func queryCoverage(ctx context.Context, coord scanbase.ScanCoordinator, ids []string, args map[string]any) (string, error) {
+func queryCoverage(ctx context.Context, coord scanbase.ScanCoordinator, passes *scanbase.FullPassStore, scope CallerScope, ids []string, args map[string]any) (string, error) {
 	for key := range args {
 		switch key {
 		case "scan_ids", "view", "warning_kind", "construct", "path", "rule_id", "offset", "limit":
@@ -56,6 +56,17 @@ func queryCoverage(ctx context.Context, coord scanbase.ScanCoordinator, ids []st
 		rec, err := coord.Get(ctx, id)
 		if err != nil {
 			return "", err
+		}
+		if scope.Enforced {
+			folder, allowed, err := scope.AuthorizeScan(ctx, passes, rec)
+			if err != nil {
+				return "", err
+			}
+			if !allowed {
+				return "", &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
+			}
+			narrowed, _, _ := scope.NarrowScan(*rec, folder)
+			rec = &narrowed
 		}
 		if rec == nil {
 			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}

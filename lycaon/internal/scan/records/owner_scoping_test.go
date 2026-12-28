@@ -30,30 +30,51 @@ import (
 
 type countingPassStore struct {
 	*scanbase.FullPassStore
+	openViewCalls     atomic.Int64
+	closeViewCalls    atomic.Int64
 	listForScopeCalls atomic.Int64
 	resolveScanCalls  atomic.Int64
 	listScopedCalls   atomic.Int64
-	passScansCalls    atomic.Int64
+	passDetailCalls   atomic.Int64
 }
 
-func (c *countingPassStore) ListPassesForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassRecord, error) {
-	c.listForScopeCalls.Add(1)
-	return c.FullPassStore.ListPassesForScope(ctx, projectID, rootID, incarnation, canonicalPath)
+func (c *countingPassStore) OpenReadSession(ctx context.Context) (scanrecords.PassReadSession, error) {
+	view, err := c.OpenReadView(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.openViewCalls.Add(1)
+	return &countingPassSession{PassReadView: view, store: c}, nil
 }
 
-func (c *countingPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
-	c.resolveScanCalls.Add(1)
-	return c.FullPassStore.ResolveScanPassForScope(ctx, projectID, rootID, incarnation, canonicalPath, scanID)
+type countingPassSession struct {
+	*scanbase.PassReadView
+	store *countingPassStore
 }
 
-func (c *countingPassStore) ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error) {
-	c.listScopedCalls.Add(1)
-	return c.FullPassStore.ListScopedScans(ctx, projectID, rootID, incarnation, canonicalPath, limit, hydrateFindings)
+func (s *countingPassSession) Close() {
+	s.store.closeViewCalls.Add(1)
+	s.PassReadView.Close()
 }
 
-func (c *countingPassStore) PassScans(ctx context.Context, passID string) ([]api.CodeScan, error) {
-	c.passScansCalls.Add(1)
-	return c.FullPassStore.PassScans(ctx, passID)
+func (s *countingPassSession) PassesForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassWithScans, error) {
+	s.store.listForScopeCalls.Add(1)
+	return s.PassReadView.PassesForScope(ctx, projectID, rootID, incarnation, canonicalPath)
+}
+
+func (s *countingPassSession) PassDetail(ctx context.Context, passID, fallbackCanonicalPath string, hydrateFindings bool) (*scanbase.PassWithScans, error) {
+	s.store.passDetailCalls.Add(1)
+	return s.PassReadView.PassDetail(ctx, passID, fallbackCanonicalPath, hydrateFindings)
+}
+
+func (s *countingPassSession) ScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error) {
+	s.store.listScopedCalls.Add(1)
+	return s.PassReadView.ScopedScans(ctx, projectID, rootID, incarnation, canonicalPath, limit, hydrateFindings)
+}
+
+func (s *countingPassSession) ResolveScanPass(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
+	s.store.resolveScanCalls.Add(1)
+	return s.PassReadView.ResolveScanPass(ctx, projectID, rootID, incarnation, canonicalPath, scanID)
 }
 
 func openRealScanRecordsStore(t *testing.T) (db.Handle, *scanbase.SQLStore, *scanbase.CoordinatorImpl) {
@@ -329,13 +350,13 @@ func TestOwnerBoundedWorkWithUnrelatedHistory(t *testing.T) {
 		ProjectID: "proj-auth", RootID: "root-auth", RootIncarnation: "inc-1", CanonicalPath: "/repo/shared",
 	}, "sess-auth")
 
-	// Direct lookup must resolve directly via ResolveScanPassForScope with ZERO
-	// calls to ListPassesForScope or PassScans.
+	// Direct lookup must resolve directly via ResolveScanPass with ZERO
+	// calls to PassesForScope or PassDetail, opening and closing one read view.
 	direct, err := runSQL(ctx, readers, false, fmt.Sprintf("SELECT scan_id, fingerprint FROM scan_findings WHERE scan_id = '%s'", authScanID))
 	testutil.FailErr(t, "direct bounded lookup", err)
-	if spy.resolveScanCalls.Load() != 1 || spy.listForScopeCalls.Load() != 0 || spy.passScansCalls.Load() != 0 {
-		t.Fatalf("direct lookup work not bounded: resolve=%d listForScope=%d passScans=%d",
-			spy.resolveScanCalls.Load(), spy.listForScopeCalls.Load(), spy.passScansCalls.Load())
+	if spy.resolveScanCalls.Load() != 1 || spy.listForScopeCalls.Load() != 0 || spy.passDetailCalls.Load() != 0 {
+		t.Fatalf("direct lookup work not bounded: resolve=%d listForScope=%d passDetail=%d",
+			spy.resolveScanCalls.Load(), spy.listForScopeCalls.Load(), spy.passDetailCalls.Load())
 	}
 
 	unfiltered, err := runSQL(ctx, readers, false, "SELECT scan_id, fingerprint FROM scan_findings")

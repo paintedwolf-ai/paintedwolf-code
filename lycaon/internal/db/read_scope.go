@@ -1,0 +1,144 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"sync"
+)
+
+type readScopeKeyType struct{}
+
+// HandleUnwrapper may be implemented by Handle wrappers (such as test hooks)
+// so ReadScope shares one pinned transaction with the underlying Handle.
+type HandleUnwrapper interface {
+	UnwrapHandle() Handle
+}
+
+func readScopeKey(h Handle) any {
+	for {
+		u, ok := h.(HandleUnwrapper)
+		if !ok {
+			return h
+		}
+		inner := u.UnwrapHandle()
+		if inner == nil || inner == h {
+			return h
+		}
+		h = inner
+	}
+}
+
+// ReadScope pins at most one read-only SQLite snapshot transaction per Handle
+// for the lifetime of a statement. Queries and snapshot reads using the scoped
+// context reuse that pinned transaction without acquiring another connection
+// from the reader pool.
+type ReadScope struct {
+	mu     sync.Mutex
+	closed bool
+	txs    map[any]*sql.Tx
+}
+
+// WithReadScope attaches a fresh ReadScope to ctx. The caller must call Close
+// on the returned scope when the statement ends.
+func WithReadScope(ctx context.Context) (context.Context, *ReadScope) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	scope := &ReadScope{}
+	return context.WithValue(ctx, readScopeKeyType{}, scope), scope
+}
+
+func readScopeFrom(ctx context.Context) *ReadScope {
+	if ctx == nil {
+		return nil
+	}
+	s, _ := ctx.Value(readScopeKeyType{}).(*ReadScope)
+	return s
+}
+
+// Close rolls back every read-only snapshot transaction pinned in this scope.
+// It is safe to call more than once.
+func (s *ReadScope) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	txs := s.txs
+	s.txs = nil
+	s.mu.Unlock()
+	for _, tx := range txs {
+		if tx != nil {
+			_ = tx.Rollback()
+		}
+	}
+}
+
+func (s *ReadScope) pin(ctx context.Context, database Handle) (*sql.Tx, bool, error) {
+	key := readScopeKey(database)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		tx, err := BeginReadSnapshot(ctx, database)
+		return tx, err == nil, err
+	}
+	if tx, ok := s.txs[key]; ok && tx != nil {
+		s.mu.Unlock()
+		return tx, false, nil
+	}
+	s.mu.Unlock()
+
+	tx, err := BeginReadSnapshot(ctx, database)
+	if err != nil {
+		return nil, false, err
+	}
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return tx, true, nil
+	}
+	if existing, ok := s.txs[key]; ok && existing != nil {
+		s.mu.Unlock()
+		_ = tx.Rollback()
+		return existing, false, nil
+	}
+	if s.txs == nil {
+		s.txs = make(map[any]*sql.Tx)
+	}
+	s.txs[key] = tx
+	s.mu.Unlock()
+	return tx, false, nil
+}
+
+// PinReadSnapshot returns the read-only snapshot transaction pinned to ctx's
+// ReadScope for database, or opens a standalone snapshot when ctx has no
+// active ReadScope. Callers must roll back tx if and only if owned is true.
+func PinReadSnapshot(ctx context.Context, database Handle) (tx *sql.Tx, owned bool, err error) {
+	if database == nil {
+		return nil, false, nil
+	}
+	if scope := readScopeFrom(ctx); scope != nil {
+		return scope.pin(ctx, database)
+	}
+	tx, err = BeginReadSnapshot(ctx, database)
+	return tx, err == nil, err
+}
+
+// InReadSnapshot runs fn inside a read-only snapshot on database, reusing ctx's
+// pinned ReadScope transaction when present so nested reads never acquire a
+// second connection from the reader pool.
+func InReadSnapshot(ctx context.Context, database Handle, fn func(*sql.Tx) error) error {
+	tx, owned, err := PinReadSnapshot(ctx, database)
+	if err != nil {
+		return err
+	}
+	if owned && tx != nil {
+		defer func() { _ = tx.Rollback() }()
+	}
+	return fn(tx)
+}

@@ -83,12 +83,9 @@ func (s *transactions) notify() {
 // readSnapshot runs read inside a single SQLite read snapshot so multi-query
 // scan and pass reads observe one consistent moment.
 func (s *transactions) readSnapshot(ctx context.Context, read func(qtx *db.Queries) error) error {
-	tx, err := db.BeginReadSnapshot(ctx, s.db)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	return read(s.queries.WithTx(tx))
+	return db.InReadSnapshot(ctx, s.db, func(tx *sql.Tx) error {
+		return read(s.queries.WithTx(tx))
+	})
 }
 
 // inTx commits the mutation and its staged event together, then wakes delivery.

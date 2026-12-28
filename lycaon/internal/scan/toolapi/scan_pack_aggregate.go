@@ -146,9 +146,22 @@ type folderMergedFindings struct {
 // aggregateScanPackByRoot merges findings and guidance per folder. Within each
 // folder every scan must share one source snapshot and path scope; findings and
 // guidance from different folders are never merged together.
-func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, records []*api.CodeScan, rootIDs map[string]string) ([]folderMergedFindings, error) {
-	if store == nil || len(records) == 0 {
+func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, records []*api.CodeScan, rootIDs map[string]string, preloadedPaths ...map[string][]string) ([]folderMergedFindings, error) {
+	if (store == nil && len(preloadedPaths) == 0) || len(records) == 0 {
 		return nil, nil
+	}
+	var pathsByScan map[string][]string
+	if len(preloadedPaths) > 0 {
+		pathsByScan = preloadedPaths[0]
+	}
+	loadPaths := func(scanID string) ([]string, error) {
+		if pathsByScan != nil {
+			return pathsByScan[scanID], nil
+		}
+		if store == nil {
+			return nil, nil
+		}
+		return store.LoadPaths(ctx, scanID)
 	}
 	var order []string
 	grouped := make(map[string][]*api.CodeScan)
@@ -166,7 +179,7 @@ func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, rec
 	for _, path := range order {
 		group := grouped[path]
 		snapshotID := group[0].SourceSnapshotID
-		basePaths, err := store.LoadPaths(ctx, group[0].ID)
+		basePaths, err := loadPaths(group[0].ID)
 		if err != nil {
 			return nil, err
 		}
@@ -174,7 +187,7 @@ func aggregateScanPackByRoot(ctx context.Context, store *scanbase.ReadStore, rec
 		var folderFindings []api.SecurityFinding
 		var folderGuidance []api.ScanGuidanceSummary
 		for _, record := range group {
-			paths, err := store.LoadPaths(ctx, record.ID)
+			paths, err := loadPaths(record.ID)
 			if err != nil {
 				return nil, err
 			}
