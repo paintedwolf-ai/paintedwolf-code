@@ -108,6 +108,7 @@ pub fn run() {
             app_state::document_outbox::inspect_document_outbox,
             app_state::document_outbox::read_document_outbox,
             app_state::document_outbox::commit_document_outbox,
+            app_state::document_outbox::retire_document_outbox_unchanged,
             app_state::home_outbox::read_home_outbox,
             app_state::home_outbox::commit_home_outbox,
             app_state::home_outbox::put_home_outbox_blob,

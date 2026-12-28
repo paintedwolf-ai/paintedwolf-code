@@ -8,6 +8,8 @@ context_schema:
     - role
     - model
     - provider_id
+    - limit
+    - total_match
 title: This request was not valid
 message: >-
   {% if reason %}{{ reason }}{% else %}Something in the request could not be accepted.{% endif %}

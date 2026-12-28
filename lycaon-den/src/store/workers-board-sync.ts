@@ -16,17 +16,45 @@ export function boardWorkerForTask(
   if (!worker) return undefined;
   const rows = boardWorkerRows(board);
   if (rows.length === 0) return undefined;
+
+  const boardSessionId = board?.session_id?.trim();
+  const parentSessionId = worker.parent_session_id?.trim();
+  if (boardSessionId && parentSessionId && boardSessionId !== parentSessionId) {
+    return undefined;
+  }
+
   const jobId = worker.id?.trim();
+  if (jobId) {
+    const byJob = rows.find((bw) => bw.latest_job_id?.trim() === jobId);
+    if (byJob) return byJob;
+  }
+
   const recordId = worker.worker_record_id?.trim();
+  if (recordId) {
+    const byRecord = rows.find((bw) => bw.worker_id?.trim() === recordId);
+    if (byRecord) return byRecord;
+  }
+
   const childId = worker.child_session_id?.trim();
+  if (childId) {
+    const byChild = rows.find((bw) => bw.child_session_id?.trim() === childId);
+    if (byChild) return byChild;
+  }
+
   const name = worker.worker_name?.trim();
-  return rows.find(
-    (bw) =>
-      (jobId && bw.latest_job_id?.trim() === jobId) ||
-      (recordId && bw.worker_id?.trim() === recordId) ||
-      (childId && bw.child_session_id?.trim() === childId) ||
-      (name && bw.name.trim() === name),
-  );
+  if (!name || !boardSessionId || !parentSessionId || boardSessionId !== parentSessionId) {
+    return undefined;
+  }
+
+  const matches = rows.filter((bw) => {
+    if (bw.name.trim() !== name) return false;
+    const bwRecordId = bw.worker_id?.trim();
+    if (recordId && bwRecordId && bwRecordId !== recordId) return false;
+    const bwChildId = bw.child_session_id?.trim();
+    if (childId && bwChildId && bwChildId !== childId) return false;
+    return true;
+  });
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function reconcileWorkerRow(row: WorkerTask, bw: BoardWorker): WorkerTask {
