@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,11 +14,13 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -242,6 +245,7 @@ type SourceGateEvaluation struct {
 	Exhausted            bool
 	CurrentFailed        bool
 	ExecutionUnavailable bool
+	BlockerKey           string
 }
 
 // HasSourceBlocker reports a host-observed source verification blocker:
@@ -251,18 +255,24 @@ func (e SourceGateEvaluation) HasSourceBlocker() bool {
 	return e.Required && !e.Passed && (e.CurrentFailed || e.ExecutionUnavailable)
 }
 
-// OnlySourceVerifyOpenLeaves reports whether every open workflow gate leaf is
-// the source verification leaf ("evidence_passed:verify").
+// OnlySourceVerifyOpenLeaves reports whether every open workflow gate leaf
+// requires source verification according to the workflow leaf definition.
 func OnlySourceVerifyOpenLeaves(leaves []string) bool {
 	if len(leaves) == 0 {
 		return false
 	}
 	for _, leaf := range leaves {
-		if strings.TrimSpace(leaf) != "evidence_passed:verify" {
+		if workflowdef.LeafEvidenceRequirement(leaf) != string(evidence.GateTypeVerify) {
 			return false
 		}
 	}
 	return true
+}
+
+// AllowsBlockedSourceVerifyLeaves is the single shared predicate authorizing a
+// blocked report to leave only required source-verification gate leaves open.
+func AllowsBlockedSourceVerifyLeaves(disp *promptresult.EligibilityDisposition, openLeaves []string) bool {
+	return disp != nil && disp.AllowsBlockedReport() && disp.SourceVerifyBlocked && OnlySourceVerifyOpenLeaves(openLeaves)
 }
 
 // EvaluateSourceGate computes the single host source-verification evaluation
@@ -285,18 +295,23 @@ func (m *Service) EvaluateSourceGate(ctx context.Context, sess *api.Session, his
 			return SourceGateEvaluation{Required: true}, fmt.Errorf("read verification transcript: %w", err)
 		}
 	}
-	passed, repair, exhausted, currentFailed, err := m.evaluateGateEvidence(ctx, sess, history)
+	passed, repair, exhausted, currentFailed, failedKey, err := m.evaluateGateEvidence(ctx, sess, history)
 	if err != nil {
 		return SourceGateEvaluation{Required: true}, err
 	}
-	return SourceGateEvaluation{
+	execUnavailable := verificationExecutionUnavailable(toolreach.FromContext(ctx))
+	eval := SourceGateEvaluation{
 		Required:             true,
 		Passed:               passed,
 		Repair:               repair,
 		Exhausted:            exhausted,
 		CurrentFailed:        currentFailed,
-		ExecutionUnavailable: verificationExecutionUnavailable(toolreach.FromContext(ctx)),
-	}, nil
+		ExecutionUnavailable: execUnavailable,
+	}
+	if eval.HasSourceBlocker() {
+		eval.BlockerKey = composeSourceBlockerKey(failedKey, execUnavailable)
+	}
+	return eval, nil
 }
 
 func verificationExecutionUnavailable(reach toolreach.Request) bool {
@@ -317,18 +332,39 @@ func verificationExecutionUnavailable(reach toolreach.Request) bool {
 // GateState evaluates source-run evidence for the current run. An error means
 // the evidence, or the source it must match, could not be read, so the run has
 // neither passed nor failed.
+func composeSourceBlockerKey(failedKey string, execUnavailable bool) string {
+	switch {
+	case failedKey != "" && execUnavailable:
+		return failedKey + ";exec_unavailable"
+	case failedKey != "":
+		return failedKey
+	case execUnavailable:
+		return "exec_unavailable"
+	default:
+		return ""
+	}
+}
+
+type sourceGateOutcome struct {
+	passed   bool
+	checkID  string
+	verdict  string
+	revision string
+	root     string
+}
+
 func (m *Service) GateState(ctx context.Context, sess *api.Session, history []api.Message) (passed, repair, unverified bool, err error) {
-	passed, repair, unverified, _, err = m.evaluateGateEvidence(ctx, sess, history)
+	passed, repair, unverified, _, _, err = m.evaluateGateEvidence(ctx, sess, history)
 	return passed, repair, unverified, err
 }
 
-func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, history []api.Message) (passed, repair, unverified, currentFailed bool, err error) {
+func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, history []api.Message) (passed, repair, unverified, currentFailed bool, failedKey string, err error) {
 	if m == nil || m.evidenceStore == nil || sess == nil {
-		return false, false, false, false, nil
+		return false, false, false, false, "", nil
 	}
 	runID := strings.TrimSpace(sessiontree.RootID(ctx, m.sessionStore, sess.ID))
 	if runID == "" {
-		return false, false, false, false, nil
+		return false, false, false, false, "", nil
 	}
 	declared := ""
 	if m.verifyConfig != nil {
@@ -338,11 +374,11 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 	var currentRevision, currentRootDigest string
 	records, err := m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
 	if err != nil {
-		return false, false, false, false, fmt.Errorf("read verification evidence: %w", err)
+		return false, false, false, false, "", fmt.Errorf("read verification evidence: %w", err)
 	}
 	attempts := 0
 	seen := make(map[string]bool)
-	latest := make(map[string]bool)
+	latest := make(map[string]sourceGateOutcome)
 	for _, rec := range records {
 		if rec.TypedGateType() != evidence.GateTypeVerify || rec.GateAt().Before(bound) {
 			continue
@@ -381,26 +417,36 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 			continue
 		}
 		cwd, _ := rec.Artifacts["cwd"].(string)
-		latest[commandsurface.CheckKey(cmd, cwd)] = rec.GateVerdict == string(evidence.GateVerdictPassed)
+		latest[commandsurface.CheckKey(cmd, cwd)] = sourceGateOutcome{
+			passed:   rec.GateVerdict == string(evidence.GateVerdictPassed),
+			checkID:  checkID,
+			verdict:  rec.GateVerdict,
+			revision: revision,
+			root:     rootDigest,
+		}
 	}
 	passed = len(latest) > 0
-	for _, success := range latest {
-		if !success {
+	var failedParts []string
+	for key, outcome := range latest {
+		if !outcome.passed {
 			currentFailed = true
+			failedParts = append(failedParts, fmt.Sprintf("%s@%s/%s:%s=%s", key, outcome.revision, outcome.root, outcome.checkID, outcome.verdict))
 		}
-		passed = passed && success
+		passed = passed && outcome.passed
 	}
+	slices.Sort(failedParts)
+	failedKey = strings.Join(failedParts, ";")
 	switch {
 	case passed:
-		return true, false, false, false, nil
+		return true, false, false, false, "", nil
 	case attempts > 0 && (currentRevision == "" || currentRootDigest == ""):
-		return false, false, true, false, errSourceUnidentified
+		return false, false, true, false, "", errSourceUnidentified
 	case attempts >= MaxAttemptsPerRun:
-		return false, false, true, currentFailed, nil
+		return false, false, true, currentFailed, failedKey, nil
 	case attempts > 0:
-		return false, true, false, currentFailed, nil
+		return false, true, false, currentFailed, failedKey, nil
 	default:
-		return false, false, false, false, nil
+		return false, false, false, false, "", nil
 	}
 }
 

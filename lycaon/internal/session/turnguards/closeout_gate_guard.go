@@ -52,10 +52,10 @@ func refuseUnread(err error) (*guidance.Refusal, bool) {
 
 // OpenGates bounds repair attempts independently of completion admission.
 func (m *Service) OpenGates(ctx context.Context, sess *api.Session, workersIdle, invokeAllowed bool) (*guidance.Refusal, bool) {
-	return m.openGatesWithSourceBlocker(ctx, sess, workersIdle, invokeAllowed, false)
+	return m.openGatesWithDisposition(ctx, sess, workersIdle, invokeAllowed, nil)
 }
 
-func (m *Service) openGatesWithSourceBlocker(ctx context.Context, sess *api.Session, workersIdle, invokeAllowed, allowBlockedVerifyLeaf bool) (*guidance.Refusal, bool) {
+func (m *Service) openGatesWithDisposition(ctx context.Context, sess *api.Session, workersIdle, invokeAllowed bool, disp *promptresult.EligibilityDisposition) (*guidance.Refusal, bool) {
 	if m == nil || sess == nil || sess.IsWorkerChild() || m.workflows == nil {
 		return nil, false
 	}
@@ -66,7 +66,7 @@ func (m *Service) openGatesWithSourceBlocker(ctx context.Context, sess *api.Sess
 	if !state.Gated || len(state.OpenLeaves) == 0 || !workersIdle {
 		return nil, false
 	}
-	if allowBlockedVerifyLeaf && sessionverification.OnlySourceVerifyOpenLeaves(state.OpenLeaves) {
+	if sessionverification.AllowsBlockedSourceVerifyLeaves(disp, state.OpenLeaves) {
 		return nil, false
 	}
 	root := sessiontree.RootID(ctx, m.store, sess.ID)
@@ -166,7 +166,7 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 	if m == nil || sess == nil || sess.IsWorkerChild() {
 		return nil
 	}
-	decision, implState, sourceEval, _ := m.evaluateFinishEligibility(ctx, sess, nil, "", nil)
+	decision, implState, _, _ := m.evaluateFinishEligibility(ctx, sess, nil, "", nil)
 	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkerReadUnknown {
 		cause := guidance.ErrCloseoutStopped
 		if decision.Inputs.Unknown != nil {
@@ -191,10 +191,11 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 	if reject, blocked := m.PlanCloseout(ctx, sess, idle, false); blocked {
 		return reject
 	}
-	allowBlockedVerifyLeaf := mode == promptresult.CompletionBarrierBlockedReport &&
-		decision.Status == promptresult.EligibilityStatusBlockedReport &&
-		sourceEval.HasSourceBlocker()
-	reject, blocked := m.openGatesWithSourceBlocker(ctx, sess, idle, false, allowBlockedVerifyLeaf)
+	var blockedDisp *promptresult.EligibilityDisposition
+	if mode == promptresult.CompletionBarrierBlockedReport {
+		blockedDisp = decision.Disposition()
+	}
+	reject, blocked := m.openGatesWithDisposition(ctx, sess, idle, false, blockedDisp)
 	if blocked {
 		return reject
 	}
@@ -203,7 +204,7 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 	}
 	if err := m.workflows.Policy.AssertSessionCompletion(ctx, sess.ID); err != nil {
 		var incomplete *workflowfacts.IncompleteCloseoutError
-		if allowBlockedVerifyLeaf && errors.As(err, &incomplete) && sessionverification.OnlySourceVerifyOpenLeaves(incomplete.State.OpenLeaves) {
+		if errors.As(err, &incomplete) && sessionverification.AllowsBlockedSourceVerifyLeaves(blockedDisp, incomplete.State.OpenLeaves) {
 			return nil
 		}
 		return err

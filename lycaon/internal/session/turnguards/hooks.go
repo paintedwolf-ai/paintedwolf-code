@@ -181,7 +181,7 @@ func (m *Service) BeforeFinish(
 	if reject, block := m.PlanCloseout(ctx, sess, effectiveWorkersIdle, invokeAllowed); block {
 		return reject, true
 	}
-	if reject, block := m.openGatesWithSourceBlocker(ctx, sess, effectiveWorkersIdle, invokeAllowed, allowsBlocked && sourceEval.HasSourceBlocker()); block {
+	if reject, block := m.openGatesWithDisposition(ctx, sess, effectiveWorkersIdle, invokeAllowed, decision.Disposition()); block {
 		return reject, true
 	}
 	return nil, false

@@ -150,6 +150,7 @@ func (m *Service) evaluateFinishEligibility(
 		ReportPhaseReadFailed:     reportPhaseErr != nil,
 		BlockedVerificationRowIDs: blockedVerificationRowIDs,
 		SourceVerifyBlocked:       sourceEval.HasSourceBlocker(),
+		SourceVerifyBlockerKey:    sourceEval.BlockerKey,
 		SourceVerifyReadFailed:    sourceEvalErr != nil,
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)
