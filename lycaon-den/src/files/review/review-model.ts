@@ -16,7 +16,7 @@ import type {
   DenReviewLensProjectState,
   DenReviewLensState,
 } from "../../../shared/app-state-types.ts";
-import type { AgentFileState } from "../components/agent-presence.ts";
+import { AGENT_FILE_STATE_RANK, type AgentFileState } from "../components/agent-presence.ts";
 import type { LingerPhase } from "../../ui/linger.ts";
 import { effectObservedInCommand } from "../source/source-command-window.ts";
 import { personLabel } from "../../components/source/annotations/source-contributor-label.ts";
@@ -505,27 +505,55 @@ export type LiveRowScope = {
   comparisonOff: boolean;
 };
 
+function aggregateLiveRows<Row extends ReviewLiveRow>(rows: readonly Row[]): Row[] {
+  const byFile = new Map<string, Row>();
+  for (const row of rows) {
+    const key = reviewRowKey(row.rootId, row.path);
+    const held = byFile.get(key);
+    if (!held) {
+      byFile.set(key, row);
+      continue;
+    }
+    const stronger = AGENT_FILE_STATE_RANK[row.state] < AGENT_FILE_STATE_RANK[held.state];
+    const base = stronger ? row : held;
+    const other = stronger ? held : row;
+    byFile.set(key, {
+      ...base,
+      toolCallIds: [...new Set([...base.toolCallIds, ...other.toolCallIds])],
+      jobIds: [...new Set([...base.jobIds, ...other.jobIds])],
+    });
+  }
+  return [...byFile.values()];
+}
+
 /**
  * Live work the comparison will list once it lands. A chat comparison lists
- * only that chat's work, and a turn only that turn's, so nothing is shown that
- * the landed list would then drop.
+ * only that chat's work, a turn only that turn's, and a worktree-scoped view
+ * only that chat's worktree; shared views aggregate surviving rows per file.
  */
 export function liveRowsInScope<Row extends ReviewLiveRow>(
   rows: readonly Row[],
   view: LiveRowScope,
 ): Row[] {
-  if (view.comparisonOff) return [...rows];
+  if (view.comparisonOff) return aggregateLiveRows(rows);
+  let filtered: readonly Row[];
   switch (view.scope.kind) {
     case "turn":
-      return rows.filter((row) =>
+      filtered = rows.filter((row) =>
         row.chatId === view.subject?.sessionId && row.turn === view.turn);
+      break;
     case "session":
-      return rows.filter((row) => row.chatId === view.subject?.sessionId);
+      filtered = rows.filter((row) => row.chatId === view.subject?.sessionId);
+      break;
     case "new":
     case "commit":
     case "pin":
-      return [...rows];
+      filtered = view.subject?.sessionScoped && view.subject.sessionId
+        ? rows.filter((row) => row.chatId === view.subject?.sessionId)
+        : rows;
+      break;
   }
+  return aggregateLiveRows(filtered);
 }
 
 function liveOnlyRow(live: ShownLiveRow): ReviewListRow {
