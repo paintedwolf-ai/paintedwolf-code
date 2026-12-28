@@ -27,7 +27,7 @@ export type SessionRetirementDeps = {
   /** Pinned chats in pin order, as shown. */
   pinnedIds: () => string[];
   refreshProjectRows: () => void;
-  retireLocally: (target: SessionLifecycleTarget) => Promise<void>;
+  retireLocally: (target: SessionLifecycleTarget, options?: { confirmedDeletion?: boolean }) => Promise<void>;
 };
 
 export async function setSessionArchived(
@@ -48,7 +48,7 @@ export async function setSessionArchived(
   });
   if (archived) deps.removeProjectRow(target.sessionId);
   deps.refreshProjectRows();
-  if (archived) await deps.retireLocally(target);
+  if (archived) await deps.retireLocally(target, { confirmedDeletion: false });
   return true;
 }
 
@@ -66,7 +66,7 @@ export async function deleteSession(
   }
   deps.removeProjectRow(target.sessionId);
   deps.refreshProjectRows();
-  await deps.retireLocally(target);
+  await deps.retireLocally(target, { confirmedDeletion: true });
   return true;
 }
 
@@ -121,7 +121,7 @@ export type LocalRetirementDeps = {
   activeChat: () => { projectId: string; sessionId: string } | null;
   recents: Pick<RecentsStore, "state">;
   /** Forgets everything Den keeps for the chat, including its recents row. */
-  retireEntity: (scope: SessionLifecycleTarget) => void;
+  retireEntity: (scope: SessionLifecycleTarget, options?: { confirmedDeletion?: boolean }) => void;
   resumeSession: (next: RecentSession, options: { keepStage: boolean }) => Promise<void>;
   evictConversation: (projectId: string, sessionId: string) => void;
 };
@@ -131,6 +131,7 @@ export type LocalRetirementDeps = {
 export async function retireSessionLocally(
   deps: LocalRetirementDeps,
   target: SessionLifecycleTarget,
+  options?: { confirmedDeletion?: boolean },
 ): Promise<void> {
   const row: RecentSession = {
     ...target,
@@ -142,7 +143,7 @@ export async function retireSessionLocally(
   const next = removingActive
     ? nextRecentSession(deps.recents.state.recents, row)
     : null;
-  deps.retireEntity(row);
+  deps.retireEntity(row, options);
   if (!removingActive) return;
   if (next) {
     // Retiring a subject does not dismiss the project's management view.

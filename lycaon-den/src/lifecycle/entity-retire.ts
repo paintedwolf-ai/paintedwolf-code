@@ -1,4 +1,6 @@
 import { clearComposerDrafts } from "../chat/composer/composer-drafts.ts";
+import { retireComposerDocumentForSession } from "../chat/composer/composer-document-store.ts";
+import { sharedComposerSessionIdsForProject } from "../chat/composer/shared-composer-document.ts";
 import { dropFilesBuffersForProject } from "../files/documents/project-files-buffer-lifecycle.ts";
 import { clearDraftVersionCache } from "../chat/draft/draft-version-cache.ts";
 import {
@@ -19,9 +21,14 @@ import type { AttentionStore } from "../store/attention-store.ts";
 import type { RecentsStore } from "../store/recents-store.ts";
 import { endSourceViewsForChat } from "../ui/paged-view/source-view-session.ts";
 
+type SessionRetireOptions = {
+  /** True for confirmed host deletion; false for reversible hiding/archiving. */
+  confirmedDeletion?: boolean;
+};
+
 export type EntityRetire = {
   /** The one retirement for a chat the host no longer has, however Den learned it. */
-  session: (scope: SessionChatScope) => void;
+  session: (scope: SessionChatScope, options?: SessionRetireOptions) => void;
   project: (projectId: string) => void;
 };
 
@@ -34,19 +41,20 @@ export type EntityRetireDeps = {
 /** Retires Den projections keyed by a deleted session or project. Navigation
  *  away from a retired chat belongs to the caller. */
 export function createEntityRetire(deps: EntityRetireDeps): EntityRetire {
-  const retireChat = (scope: SessionChatScope) => {
-    retireSessionMemory(scope.sessionId);
+  const retireChat = (scope: SessionChatScope, confirmedDeletion: boolean) => {
+    retireSessionMemory(scope, confirmedDeletion);
     retireSessionState(scope);
     void deps.recents.removeRecent(scope).catch(() => undefined);
   };
   return {
-    session(scope) {
+    session(scope, options) {
       const target = { projectId: scope.projectId.trim(), sessionId: scope.sessionId.trim() };
       if (!target.sessionId) return;
+      const confirmedDeletion = options?.confirmedDeletion ?? true;
       deps.notices.clearSession(target.sessionId);
       deps.attention.dropSession(target.sessionId);
       dropSessionChatCacheForSession(target.sessionId);
-      retireChat(target);
+      retireChat(target, confirmedDeletion);
       void cancelNotificationsForSessions([target.sessionId]);
     },
     project(projectId) {
@@ -57,14 +65,18 @@ export function createEntityRetire(deps: EntityRetireDeps): EntityRetire {
       deps.attention.dropProject(id);
       dropFilesBuffersForProject(id);
       dropSessionChatCacheForProject(id);
-      for (const sessionId of sessionIds) retireChat({ projectId: id, sessionId });
+      for (const sessionId of sessionIds) retireChat({ projectId: id, sessionId }, true);
       void cancelNotificationsForSessions(sessionIds);
     },
   };
 }
 
-function retireSessionMemory(sessionId: string): void {
-  clearComposerDrafts([sessionId]);
+function retireSessionMemory(scope: SessionChatScope, confirmedDeletion: boolean): void {
+  const { sessionId } = scope;
+  if (confirmedDeletion) {
+    retireComposerDocumentForSession(scope);
+    clearComposerDrafts([sessionId]);
+  }
   clearDraftVersionCache(sessionId);
 
   clearTranscriptEntryMemory(sessionId);
@@ -92,6 +104,9 @@ function sessionIdsForProject(deps: EntityRetireDeps, projectId: string): string
     if (row.project_id === projectId && row.session_id.trim()) {
       ids.add(row.session_id.trim());
     }
+  }
+  for (const sessionId of sharedComposerSessionIdsForProject(projectId)) {
+    ids.add(sessionId);
   }
   return [...ids];
 }

@@ -27,6 +27,7 @@ import {
   removeSharedComposerAttachment,
   resolveSharedComposerDocument,
   resetSharedComposerDocumentsForTests,
+  retireSharedComposerDocument,
   sharedComposerDocument,
   subscribeSharedComposerDocuments,
   type ChatDestination,
@@ -44,7 +45,28 @@ const pendingDrafts = new Map<string, string>();
 const pendingPrefillOwners = new Map<string, symbol>();
 const editorClaims = new Map<string, Promise<SharedComposerDocument>>();
 const attachmentWrites = new Map<string, Promise<StageResult>>();
+const inFlightOps = new Map<string, number>();
+const retirementEpochs = new Map<string, number>();
 let stopMirror: (() => void) | undefined;
+
+function beginDocOp(documentKey: string): number {
+  inFlightOps.set(documentKey, (inFlightOps.get(documentKey) ?? 0) + 1);
+  return retirementEpochs.get(documentKey) ?? 0;
+}
+
+function endDocOp(documentKey: string): void {
+  const remaining = (inFlightOps.get(documentKey) ?? 1) - 1;
+  if (remaining <= 0) {
+    inFlightOps.delete(documentKey);
+    retirementEpochs.delete(documentKey);
+  } else {
+    inFlightOps.set(documentKey, remaining);
+  }
+}
+
+function retiredSince(documentKey: string, epoch: number): boolean {
+  return (retirementEpochs.get(documentKey) ?? 0) !== epoch;
+}
 
 function invalidatePrefillOwner(sessionId: string): void {
   pendingPrefillOwners.delete(sessionId.trim());
@@ -126,25 +148,41 @@ function seed(destination: ChatDestination) {
 export async function ensureComposerDocument(
   destination: ChatDestination,
 ): Promise<SharedComposerDocument> {
-  const document = await resolveSharedComposerDocument(seed(destination));
-  mirror(document, true);
-  return document;
+  const documentKey = key(destination);
+  const epoch = beginDocOp(documentKey);
+  try {
+    const document = await resolveSharedComposerDocument(seed(destination));
+    if (retiredSince(documentKey, epoch)) {
+      retireSharedComposerDocument(destination);
+      return document;
+    }
+    mirror(document, true);
+    return document;
+  } finally {
+    endDocOp(documentKey);
+  }
 }
 
 export async function acquireComposerDocumentLease(
   destination: ChatDestination,
 ): Promise<SharedComposerDocument> {
   const documentKey = key(destination);
+  const epoch = beginDocOp(documentKey);
   const claim = acquireSharedComposerDocumentLease(seed(destination));
   editorClaims.set(documentKey, claim);
   try {
     const document = await claim;
+    if (retiredSince(documentKey, epoch)) {
+      retireSharedComposerDocument(destination);
+      return document;
+    }
     mirror(document);
     return document;
   } finally {
     if (editorClaims.get(documentKey) === claim) {
       editorClaims.delete(documentKey);
     }
+    endDocOp(documentKey);
   }
 }
 
@@ -225,6 +263,7 @@ async function applyComposerMutation(
   const ownsPrefill = () =>
     prefillOwner !== undefined && pendingPrefillOwners.get(normalizedSessionId) === prefillOwner;
   const documentKey = key(destination);
+  const epoch = beginDocOp(documentKey);
   const pendingClear = wantsPrefill && pendingDrafts.get(documentKey)?.trim() === "";
 
   try {
@@ -237,6 +276,10 @@ async function applyComposerMutation(
           await publishSharedComposerDraft(destination, clearDraft);
         } catch {
           // Let applySharedComposerMutation observe the authoritative shared state.
+        }
+        if (retiredSince(documentKey, epoch)) {
+          retireSharedComposerDocument(destination);
+          return { ok: false, reason: "Chat is no longer available." };
         }
       }
       if (ownsPrefill()) {
@@ -257,6 +300,10 @@ async function applyComposerMutation(
         prefillArg,
       );
     } catch {
+      if (retiredSince(documentKey, epoch)) {
+        retireSharedComposerDocument(destination);
+        return { ok: false, reason: "Chat is no longer available." };
+      }
       for (const addition of result.additions) {
         removePendingAttachment(sessionId, addition.id);
       }
@@ -264,6 +311,11 @@ async function applyComposerMutation(
         setComposerDraft(sessionId, previousDraft);
       }
       return { ok: false, reason: "Could not stage content in that chat." };
+    }
+
+    if (retiredSince(documentKey, epoch)) {
+      retireSharedComposerDocument(destination);
+      return { ok: false, reason: "Chat is no longer available." };
     }
 
     // Preserve local text until its debounced publish; persistence failure after commit does not roll back.
@@ -278,6 +330,10 @@ async function applyComposerMutation(
     } catch {
       // Committed shared state stays mirrored locally for subsequent persistence.
     }
+    if (retiredSince(documentKey, epoch)) {
+      retireSharedComposerDocument(destination);
+      return { ok: false, reason: "Chat is no longer available." };
+    }
     if (!draftPrefill) return { ok: true };
     const draftPrefillApplied =
       ownsPrefill() &&
@@ -288,6 +344,7 @@ async function applyComposerMutation(
     if (ownsPrefill()) {
       pendingPrefillOwners.delete(normalizedSessionId);
     }
+    endDocOp(documentKey);
   }
 }
 
@@ -342,23 +399,35 @@ async function publishPendingDraft(
   draft: string,
 ): Promise<void> {
   const documentKey = key(destination);
-  await editorClaims.get(documentKey)?.catch(() => undefined);
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    if (pendingDrafts.get(documentKey) !== draft) return;
-    try {
-      mirror(await publishSharedComposerDraft(destination, draft));
-      return;
-    } catch {
+  const epoch = beginDocOp(documentKey);
+  try {
+    await editorClaims.get(documentKey)?.catch(() => undefined);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (retiredSince(documentKey, epoch)) return;
+      if (pendingDrafts.get(documentKey) !== draft) return;
+      try {
+        const published = await publishSharedComposerDraft(destination, draft);
+        if (retiredSince(documentKey, epoch)) {
+          retireSharedComposerDocument(destination);
+          return;
+        }
+        mirror(published);
+        return;
+      } catch {
+        if (retiredSince(documentKey, epoch)) return;
+        const latest = sharedComposerDocument(destination);
+        if (latest?.leaseClientId !== windowViewId()) break;
+      }
+    }
+    if (!retiredSince(documentKey, epoch) && pendingDrafts.get(documentKey) === draft) {
       const latest = sharedComposerDocument(destination);
-      if (latest?.leaseClientId !== windowViewId()) break;
+      if (latest?.leaseClientId !== windowViewId()) {
+        pendingDrafts.delete(documentKey);
+        if (latest) mirror(latest);
+      }
     }
-  }
-  if (pendingDrafts.get(documentKey) === draft) {
-    const latest = sharedComposerDocument(destination);
-    if (latest?.leaseClientId !== windowViewId()) {
-      pendingDrafts.delete(documentKey);
-      if (latest) mirror(latest);
-    }
+  } finally {
+    endDocOp(documentKey);
   }
 }
 
@@ -470,6 +539,24 @@ export async function consumeComposerDocument(
   }
 }
 
+/** Retires a confirmed-deleted session's composer draft, pending attachments, timers, and shared document. */
+export function retireComposerDocumentForSession(destination: ChatDestination): void {
+  const projectId = destination.projectId.trim();
+  const sessionId = destination.sessionId.trim();
+  if (!sessionId) return;
+  const normalized = { projectId, sessionId };
+  const documentKey = key(normalized);
+  if ((inFlightOps.get(documentKey) ?? 0) > 0) {
+    retirementEpochs.set(documentKey, (retirementEpochs.get(documentKey) ?? 0) + 1);
+  }
+  cancelPendingDraft(normalized);
+  invalidatePrefillOwner(sessionId);
+  editorClaims.delete(documentKey);
+  clearPendingAttachments(sessionId);
+  clearComposerDraft(sessionId);
+  retireSharedComposerDocument(normalized);
+}
+
 export function resetComposerDocumentStoreForTests(): void {
   for (const timer of draftPublishTimers.values()) clearTimeout(timer);
   draftPublishTimers.clear();
@@ -477,6 +564,8 @@ export function resetComposerDocumentStoreForTests(): void {
   pendingPrefillOwners.clear();
   attachmentWrites.clear();
   editorClaims.clear();
+  inFlightOps.clear();
+  retirementEpochs.clear();
   stopMirror?.();
   stopMirror = undefined;
   resetSharedComposerDocumentsForTests();

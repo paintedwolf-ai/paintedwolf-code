@@ -137,6 +137,59 @@ export function sharedComposerDocument(
   return documents()[key(destination)];
 }
 
+/** Session IDs provably owned by `projectId` in shared composer memory or persisted attachment drafts. */
+export function sharedComposerSessionIdsForProject(projectId: string): string[] {
+  const targetProject = projectId.trim();
+  if (!targetProject) return [];
+  const ids = new Set<string>();
+  for (const doc of Object.values(untrack(documents))) {
+    if (doc.projectId === targetProject && doc.sessionId.trim()) {
+      ids.add(doc.sessionId.trim());
+    }
+  }
+  const retained = parseComposerAttachmentDrafts(getAppStateSnapshot().composerAttachments);
+  for (const [sessionId, entry] of Object.entries(retained)) {
+    if (entry.projectId === targetProject && sessionId.trim()) {
+      ids.add(sessionId.trim());
+    }
+  }
+  return [...ids];
+}
+
+/** Removes a confirmed-deleted session's shared document, previews, and scoped persisted attachment metadata. */
+export function retireSharedComposerDocument(destination: ChatDestination): void {
+  const projectId = destination.projectId.trim();
+  const sessionId = destination.sessionId.trim();
+  if (!sessionId) return;
+  const normalized = { projectId, sessionId };
+  const docKey = key(normalized);
+  const prefix = `${docKey}\0`;
+  for (const localKey of localPreviewUrls.keys()) {
+    if (localKey.startsWith(prefix)) localPreviewUrls.delete(localKey);
+  }
+  setDocuments((current) => {
+    if (!(docKey in current)) return current;
+    const next = { ...current };
+    delete next[docKey];
+    return next;
+  });
+  const retained = parseComposerAttachmentDrafts(getAppStateSnapshot().composerAttachments);
+  const entry = retained[sessionId];
+  if (entry && (!projectId || entry.projectId === projectId)) {
+    delete retained[sessionId];
+    const next = parseComposerAttachmentDrafts(retained);
+    void persistAppStateInBackground({
+      composerAttachments: Object.keys(next).length ? next : undefined,
+    });
+  }
+  if (isTauriRuntime() && projectId) {
+    void invoke<SharedComposerDocument>("clear_shared_composer_document", {
+      ...normalized,
+      clearDraft: true,
+    }).catch(() => undefined);
+  }
+}
+
 export async function resolveSharedComposerDocument(
   seed: ComposerDocumentSeed,
 ): Promise<SharedComposerDocument> {
