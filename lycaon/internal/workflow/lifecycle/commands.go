@@ -330,12 +330,14 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 	if err != nil {
 		return nil, err
 	}
+	prevObligationEntryID := runstate.PhaseWakeFromVars(vars, run).EffectiveObligationEntryID()
 	vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
-		EntryID:       run.Revision + 1,
-		Kind:          runstate.PhaseWakeResume,
-		Phase:         run.CurrentPhase,
-		PreviousPhase: run.CurrentPhase,
-		WakeOwed:      true,
+		EntryID:           run.Revision + 1,
+		ObligationEntryID: prevObligationEntryID,
+		Kind:              runstate.PhaseWakeResume,
+		Phase:             run.CurrentPhase,
+		PreviousPhase:     run.CurrentPhase,
+		WakeOwed:          true,
 	})
 	run.Status = api.WorkflowRunStatusRunning
 	run.PauseReason = ""
