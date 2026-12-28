@@ -404,4 +404,177 @@ describe("QueuePopover arrangement mutation serialization", () => {
     expect(fixture.state("sess-2").hold).toBe(true);
     expect(fixture.calls.filter((c) => c.sessionId === "sess-2" && c.body.op === "hold" && c.body.hold === false)).toHaveLength(0);
   });
+
+  it("aborts queued edit and never releases external pause when initial hold conflicts on stale revision, then recovers", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(makeSession("sess-1"));
+    const staleLocal: QueueDraft = {
+      revision: 1,
+      hold: false,
+      sending: false,
+      queue_items: [makeItem("item-1", "original")],
+    };
+    const serverCompeting: QueueDraft = {
+      revision: 2,
+      hold: true,
+      sending: false,
+      queue_items: [makeItem("item-1", "original")],
+    };
+    appStore.actions.setQueueDraft("sess-1", appStore.state.sessionViewEpoch, staleLocal);
+    const fixture = createStatefulQueueFixture({ "sess-1": serverCompeting }, { manualGate: true });
+    setLycaonClientForTest(fixture.client);
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+
+    const [sessionId] = createSignal("sess-1");
+    render(() => {
+      const controller = createQueueController({ appStore, sessionId });
+      return (
+        <QueuePopover
+          items={appStore.state.queueDraft?.queue_items ?? []}
+          running
+          paused={appStore.state.queueDraft?.hold ?? false}
+          sending={false}
+          arranging={controller.arranging()}
+          onBeginArrange={controller.beginArrange}
+          onEndArrange={controller.endArrange}
+          onSetPaused={controller.setPaused}
+          onFireNow={controller.fireNow}
+          onRemove={controller.remove}
+          onUpdate={controller.update}
+          onReorder={controller.reorder}
+          onLink={controller.link}
+          onUnlink={controller.unlink}
+          onSend={controller.send}
+          onCancelSend={controller.cancelSend}
+          sendWaitingOnApproval={false}
+        />
+      );
+    });
+
+    // Click edit with stale local rev 1 -> queues hold: true (expected_revision: 1).
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    expect(fixture.pending).toHaveLength(1);
+    expect(fixture.pending[0]!.body).toEqual({ op: "hold", hold: true, expected_revision: 1 });
+
+    // Fast Enter before initial hold settles -> queues update + release behind initial hold.
+    const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    input.value = "stale-race edit";
+    flush(() => fireEvent.keyDown(input, { key: "Enter" }));
+    expect(fixture.pending).toHaveLength(1);
+
+    // Resolve initial hold -> 409 conflict refreshes store to { rev: 2, hold: true }.
+    fixture.pending.shift()!.resolve();
+    await waitFor(() => expect([...notices.index().values()].flat().length).toBe(1));
+    await waitFor(() => expect(appStore.state.queueDraft?.revision).toBe(2));
+
+    // Neither update nor hold: false may execute after initial hold failed.
+    expect(fixture.pending).toHaveLength(0);
+    expect(fixture.calls.filter((c) => c.body.op === "update")).toHaveLength(0);
+    expect(fixture.calls.filter((c) => c.body.op === "hold" && c.body.hold === false)).toHaveLength(0);
+    expect(fixture.state("sess-1").hold).toBe(true);
+    expect(fixture.state("sess-1").queue_items[0]?.text).toBe("original");
+
+    // Recovery: edit again against refreshed rev 2 (externally paused) -> saves cleanly and preserves external pause.
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    const retryInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    retryInput.value = "recovered after conflict";
+    flush(() => fireEvent.keyDown(retryInput, { key: "Enter" }));
+
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
+    expect(fixture.pending[0]!.body).toEqual({
+      op: "update", item_ids: ["item-1"], text: "recovered after conflict", expected_revision: 2,
+    });
+    fixture.pending.shift()!.resolve();
+    await waitFor(() => expect(fixture.state("sess-1").revision).toBe(3));
+    expect(fixture.state("sess-1").queue_items[0]?.text).toBe("recovered after conflict");
+    expect(fixture.state("sess-1").hold).toBe(true);
+    expect(fixture.calls.filter((c) => c.body.op === "hold" && c.body.hold === false)).toHaveLength(0);
+  });
+
+  it("re-acquires transient hold on back-to-back edit cycles before the previous release resolves", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(makeSession("sess-1"));
+    const initial: QueueDraft = {
+      revision: 1,
+      hold: false,
+      sending: false,
+      queue_items: [makeItem("item-1", "initial")],
+    };
+    appStore.actions.setQueueDraft("sess-1", appStore.state.sessionViewEpoch, initial);
+    const fixture = createStatefulQueueFixture({ "sess-1": initial }, { manualGate: true });
+    setLycaonClientForTest(fixture.client);
+
+    const [sessionId] = createSignal("sess-1");
+    render(() => {
+      const controller = createQueueController({ appStore, sessionId });
+      return (
+        <QueuePopover
+          items={appStore.state.queueDraft?.queue_items ?? []}
+          running
+          paused={appStore.state.queueDraft?.hold ?? false}
+          sending={false}
+          arranging={controller.arranging()}
+          onBeginArrange={controller.beginArrange}
+          onEndArrange={controller.endArrange}
+          onSetPaused={controller.setPaused}
+          onFireNow={controller.fireNow}
+          onRemove={controller.remove}
+          onUpdate={controller.update}
+          onReorder={controller.reorder}
+          onLink={controller.link}
+          onUnlink={controller.unlink}
+          onSend={controller.send}
+          onCancelSend={controller.cancelSend}
+          sendWaitingOnApproval={false}
+        />
+      );
+    });
+
+    // Cycle 1: acquire hold (1 -> 2), save "first" (2 -> 3), leave release hold: false (3 -> 4) in flight.
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    fixture.pending.shift()!.resolve();
+    await waitFor(() => expect(appStore.state.queueDraft?.hold).toBe(true));
+
+    const firstInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    firstInput.value = "first";
+    flush(() => fireEvent.keyDown(firstInput, { key: "Enter" }));
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
+    expect(fixture.pending[0]!.body).toEqual({
+      op: "update", item_ids: ["item-1"], text: "first", expected_revision: 2,
+    });
+    fixture.pending.shift()!.resolve();
+
+    // Cycle 1's release hold: false is now in flight while appStore.queueDraft.hold is still true.
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
+    expect(fixture.pending[0]!.body).toEqual({ op: "hold", hold: false, expected_revision: 3 });
+    expect(appStore.state.queueDraft?.hold).toBe(true);
+
+    // Cycle 2 starts BEFORE Cycle 1's release resolves: must NOT treat Cycle 1's transient hold as intentional!
+    flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    // Resolve Cycle 1's hold: false (3 -> 4) -> Cycle 2's hold: true (4 -> 5) must run immediately behind it.
+    fixture.pending.shift()!.resolve();
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
+    expect(fixture.pending[0]!.body).toEqual({ op: "hold", hold: true, expected_revision: 4 });
+    fixture.pending.shift()!.resolve();
+    await waitFor(() => expect(fixture.state("sess-1").hold).toBe(true));
+
+    // Finish Cycle 2: save "second" (5 -> 6) and release hold: false (6 -> 7).
+    const secondInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    secondInput.value = "second";
+    flush(() => fireEvent.keyDown(secondInput, { key: "Enter" }));
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
+    expect(fixture.pending[0]!.body).toEqual({
+      op: "update", item_ids: ["item-1"], text: "second", expected_revision: 5,
+    });
+    fixture.pending.shift()!.resolve();
+
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
+    expect(fixture.pending[0]!.body).toEqual({ op: "hold", hold: false, expected_revision: 6 });
+    fixture.pending.shift()!.resolve();
+
+    await waitFor(() => expect(fixture.state("sess-1").revision).toBe(7));
+    expect(fixture.state("sess-1").hold).toBe(false);
+    expect(fixture.state("sess-1").queue_items[0]?.text).toBe("second");
+  });
 });

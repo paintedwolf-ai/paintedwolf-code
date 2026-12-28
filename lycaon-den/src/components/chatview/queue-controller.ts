@@ -44,6 +44,8 @@ type ArrangeCycle = {
   sessionId: string;
   projectId: string;
   holdBeforeArrange: boolean;
+  holdAcquired: boolean;
+  holdFailed: boolean;
   mutationFailed: boolean;
 };
 
@@ -54,6 +56,14 @@ type QueueActionFn = (
   expectedRevision?: number,
 ) => Promise<QueueDraft | void>;
 
+function withOptionalRevision<Args extends unknown[]>(
+  fn: (...args: [...Args, number?]) => Promise<QueueDraft | void>,
+  args: Args,
+  rev: number | undefined,
+): Promise<QueueDraft | void> {
+  return rev === undefined ? fn(...args) : fn(...args, rev);
+}
+
 /** Controls persistent pauses and transient arrangement holds. */
 export function createQueueController(deps: QueueControllerDeps): QueueController {
   const [arranging, setArranging] = createSignal(false);
@@ -61,6 +71,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   let activeArrange: ArrangeCycle | undefined;
   const sessionChains = new Map<string, Promise<void>>();
   const sessionRevisions = new Map<string, number>();
+  const pendingReleases = new Map<string, number>();
 
   const matchesActiveSession = (sid: string): boolean => {
     const activeId = deps.appStore.state.currentSession?.id?.trim();
@@ -73,19 +84,33 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     if (rev !== undefined) sessionRevisions.set(sid, rev);
   };
 
+  const pruneSessionRevision = (sid: string): void => {
+    if (!sessionChains.has(sid) && activeArrange?.sessionId !== sid) {
+      sessionRevisions.delete(sid);
+    }
+  };
+
   const runQueueAction = (
     action: QueueActionFn,
     opts?: {
       sessionId?: string;
       projectId?: string;
       shouldRun?: () => boolean;
+      onSuccess?: () => void;
       onFailure?: () => void;
+      onSettled?: () => void;
     },
   ) => {
     const client = getLycaonClient();
-    if (!client) return;
+    if (!client) {
+      opts?.onSettled?.();
+      return;
+    }
     const sessionId = (opts?.sessionId ?? deps.sessionId()).trim();
-    if (!sessionId) return;
+    if (!sessionId) {
+      opts?.onSettled?.();
+      return;
+    }
     const projectId = opts?.projectId ?? (deps.appStore.state.currentSession?.project_id ?? "");
     rememberActiveRevision(sessionId);
 
@@ -97,6 +122,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
           : sessionRevisions.get(sessionId);
         const draft = await action(deps.appStore, client, sessionId, revision);
         if (draft) sessionRevisions.set(sessionId, draft.revision);
+        opts?.onSuccess?.();
       } catch (err: unknown) {
         opts?.onFailure?.();
         // Queue failures have no inline status surface.
@@ -107,20 +133,37 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     const prior = sessionChains.get(sessionId);
     const run = prior ? prior.then(exec, exec) : exec();
     const settled = run.finally(() => {
-      if (sessionChains.get(sessionId) === settled) sessionChains.delete(sessionId);
+      opts?.onSettled?.();
+      if (sessionChains.get(sessionId) === settled) {
+        sessionChains.delete(sessionId);
+        pruneSessionRevision(sessionId);
+      }
     });
     sessionChains.set(sessionId, settled);
   };
 
   const releaseArrangeCycle = (cycle: ArrangeCycle) => {
-    if (cycle.holdBeforeArrange) return;
+    if (cycle.holdBeforeArrange) {
+      pruneSessionRevision(cycle.sessionId);
+      return;
+    }
+    pendingReleases.set(cycle.sessionId, (pendingReleases.get(cycle.sessionId) ?? 0) + 1);
     runQueueAction(
-      (s, c, sid, rev) => (rev === undefined ? setQueueHold(s, c, sid, false) : setQueueHold(s, c, sid, false, rev)),
+      (s, c, sid, rev) => withOptionalRevision(setQueueHold, [s, c, sid, false], rev),
       {
         sessionId: cycle.sessionId,
         projectId: cycle.projectId,
-        // Never release an intentional pause or blindly unhold after a failed edit.
-        shouldRun: () => !cycle.holdBeforeArrange && !cycle.mutationFailed,
+        // Never release an intentional pause, a hold we never acquired, or after a failed edit.
+        shouldRun: () =>
+          cycle.holdAcquired &&
+          !cycle.holdBeforeArrange &&
+          !cycle.holdFailed &&
+          !cycle.mutationFailed,
+        onSettled: () => {
+          const remaining = (pendingReleases.get(cycle.sessionId) ?? 1) - 1;
+          if (remaining <= 0) pendingReleases.delete(cycle.sessionId);
+          else pendingReleases.set(cycle.sessionId, remaining);
+        },
       },
     );
   };
@@ -137,21 +180,35 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     }
     arrangeDepth += 1;
     if (arrangeDepth > 1) return;
-    const holdBeforeArrange = matchesActiveSession(sid)
+    // A pending transient release means the currently visible hold is from the prior cycle, not an intentional pause.
+    const hasPendingRelease = (pendingReleases.get(sid) ?? 0) > 0;
+    const holdBeforeArrange = !hasPendingRelease && matchesActiveSession(sid)
       ? (deps.appStore.state.queueDraft?.hold ?? false)
       : false;
     const cycle: ArrangeCycle = {
       sessionId: sid,
       projectId: deps.appStore.state.currentSession?.project_id ?? "",
       holdBeforeArrange,
+      holdAcquired: false,
+      holdFailed: false,
       mutationFailed: false,
     };
     activeArrange = cycle;
     setArranging(true);
     if (!holdBeforeArrange) {
       runQueueAction(
-        (s, c, sId, rev) => (rev === undefined ? setQueueHold(s, c, sId, true) : setQueueHold(s, c, sId, true, rev)),
-        { sessionId: cycle.sessionId, projectId: cycle.projectId },
+        (s, c, sId, rev) => withOptionalRevision(setQueueHold, [s, c, sId, true], rev),
+        {
+          sessionId: cycle.sessionId,
+          projectId: cycle.projectId,
+          onSuccess: () => {
+            cycle.holdAcquired = true;
+          },
+          onFailure: () => {
+            cycle.holdFailed = true;
+            cycle.mutationFailed = true;
+          },
+        },
       );
     }
   };
@@ -182,6 +239,8 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     const targetCycle = cycle && cycle.sessionId === sid ? cycle : undefined;
     runQueueAction(action, {
       sessionId: sid,
+      // Do not silently replay an edit against competing changes if the cycle's initial hold failed.
+      shouldRun: () => !targetCycle || !targetCycle.holdFailed,
       onFailure: () => {
         if (targetCycle) targetCycle.mutationFailed = true;
       },
@@ -198,43 +257,40 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       if (activeArrange && activeArrange.sessionId === sid) {
         activeArrange.holdBeforeArrange = paused;
       }
+      if (paused) pendingReleases.delete(sid);
       runQueueAction(
-        (s, c, sId, rev) => (rev === undefined ? setQueueHold(s, c, sId, paused) : setQueueHold(s, c, sId, paused, rev)),
+        (s, c, sId, rev) => withOptionalRevision(setQueueHold, [s, c, sId, paused], rev),
         { sessionId: sid },
       );
     },
     fireNow: (id) => {
       deps.onSend?.();
-      runQueueAction((s, c, sid, rev) =>
-        rev === undefined ? fireQueueItemNow(s, c, sid, id) : fireQueueItemNow(s, c, sid, id, rev),
-      );
+      runQueueAction((s, c, sid, rev) => withOptionalRevision(fireQueueItemNow, [s, c, sid, id], rev));
     },
     remove: (id) => runArrangeMutation((s, c, sid, rev) =>
-      rev === undefined ? removeQueueItems(s, c, sid, [id]) : removeQueueItems(s, c, sid, [id], rev),
+      withOptionalRevision(removeQueueItems, [s, c, sid, [id]], rev),
     ),
     link: (ids) => runArrangeMutation((s, c, sid, rev) =>
-      rev === undefined ? linkQueueItems(s, c, sid, ids) : linkQueueItems(s, c, sid, ids, rev),
+      withOptionalRevision(linkQueueItems, [s, c, sid, ids], rev),
     ),
     unlink: (ids) => runArrangeMutation((s, c, sid, rev) =>
-      rev === undefined ? unlinkQueueItems(s, c, sid, ids) : unlinkQueueItems(s, c, sid, ids, rev),
+      withOptionalRevision(unlinkQueueItems, [s, c, sid, ids], rev),
     ),
     reorder: (ids) => runArrangeMutation((s, c, sid, rev) =>
-      rev === undefined ? reorderQueue(s, c, sid, ids) : reorderQueue(s, c, sid, ids, rev),
+      withOptionalRevision(reorderQueue, [s, c, sid, ids], rev),
     ),
     update: (id, text) => runArrangeMutation((s, c, sid, rev) =>
-      rev === undefined ? updateQueueItem(s, c, sid, id, text) : updateQueueItem(s, c, sid, id, text, rev),
+      withOptionalRevision(updateQueueItem, [s, c, sid, id, text], rev),
     ),
     send: () => {
       deps.onSend?.();
       arrangeDepth = 0;
       activeArrange = undefined;
       setArranging(false);
-      runQueueAction((s, c, sid, rev) =>
-        rev === undefined ? sendQueue(s, c, sid) : sendQueue(s, c, sid, rev),
-      );
+      runQueueAction((s, c, sid, rev) => withOptionalRevision(sendQueue, [s, c, sid], rev));
     },
     cancelSend: () => runQueueAction((s, c, sid, rev) =>
-      rev === undefined ? cancelQueueSend(s, c, sid) : cancelQueueSend(s, c, sid, rev),
+      withOptionalRevision(cancelQueueSend, [s, c, sid], rev),
     ),
   };
 }
