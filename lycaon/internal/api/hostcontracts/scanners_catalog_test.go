@@ -12,6 +12,7 @@ import (
 
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/configlayout"
 
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
@@ -389,7 +390,7 @@ func TestScannersProjectResetDoesNotActOnCWDForMissingOrInvalidProjectRoot(t *te
 	}
 
 	// Direct store calls with empty or relative project root refuse without touching cwd.
-	store := scancatalog.NewCatalogStore("", home, nil)
+	store := scancatalog.NewCatalogStore(configlayout.FindModuleRoot(), home, nil)
 	for _, badRoot := range []string{"", "   ", ".", "relative/project"} {
 		err := store.ClearProjectScannerOverrides(t.Context(), badRoot)
 		if err == nil {
@@ -433,7 +434,7 @@ func TestScannersProjectStorePreservesTrailingSpaceRootWithoutRetargetingSibling
 	siblingSentinel := "scanners:\n  - id: " + hostID + "\n    enabled: false\n"
 	testutil.FailErr(t, "write sibling overlay", os.WriteFile(siblingOverlayPath, []byte(siblingSentinel), 0o600))
 
-	store := scancatalog.NewCatalogStore("", home, nil)
+	store := scancatalog.NewCatalogStore(configlayout.FindModuleRoot(), home, nil)
 	if err := store.SetProjectScannerEnabled(t.Context(), spacedDir, hostID, false); err != nil {
 		t.Fatalf("SetProjectScannerEnabled(spacedDir) err = %v", err)
 	}
