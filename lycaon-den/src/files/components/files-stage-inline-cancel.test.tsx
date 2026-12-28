@@ -10,7 +10,7 @@ import {
   seedContributionFrameForTest,
 } from "../../contributions/contribution-store.ts";
 import { STOCK_FRAME } from "../../contributions/stock-frame.generated.ts";
-import { dispatchEscape } from "../../find/escape-ladder.ts";
+import { tryConsumeEscapeLadder } from "../../find/escape-ladder.ts";
 import {
   completeFilesEditorAttach,
   resetFilesEditorHostForTests,
@@ -337,7 +337,7 @@ describe("FilesStageDialogs owned inline cancellation", () => {
     h.setSaveError.mockClear();
 
     // Dismiss via Escape while still on session-A with a newer unrelated turn active.
-    expect(dispatchEscape()).toBe(true);
+    expect(tryConsumeEscapeLadder()).toBe(true);
     flush();
 
     expect(abortSession).not.toHaveBeenCalled();
