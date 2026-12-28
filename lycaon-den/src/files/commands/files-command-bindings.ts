@@ -15,16 +15,16 @@ import { createSourceHistoryCommands } from "../history/project-files-history.ts
 import { createFilesTreeReveal } from "../tree/files-tree-reveal.ts";
 import type { EditorView } from "@codemirror/view";
 import { createEffect } from "solid-js";
-import { editorIndentStylePref, editorIndentWidthPref } from "../../settings/editor/editor-prefs.ts";
 import { attachDispatcher, registerCommandHandler } from "../../shortcuts/dispatcher.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { useResidentPresence } from "../../ui/resident-presence-context.tsx";
 import { openEditorGotoLine } from "../../components/source/editor/codemirror-theme.ts";
 import { EDITOR_COMMAND_IMPL, EDITOR_EDITING_COMMAND_IDS } from "../../components/source/editor/editor-commands.ts";
-import { indentInfoFromEditorConfig } from "../../components/source/editor/editorconfig.ts";
 import { goToNextFinding, goToPreviousFinding } from "../../components/source/annotations/findings-diagnostics.ts";
 import { convertIndentationCommand } from "../../components/source/editor/indent-convert.ts";
+import { tabSizeForIndent } from "../../components/source/editor/indent-detect.ts";
+import { effectiveIndent } from "../editor/files-editor-display.ts";
 import { beginInlineEditPanel, beginRenameCard } from "../../components/source/inline-edit/run-editor-action.ts";
 import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
 import { getFilesEditorView } from "../editor/files-editor-host.ts";
@@ -100,15 +100,9 @@ export function bindFilesCommands(options: CommandBindings): void {
     const convertIndent = (toStyle: "spaces" | "tabs") => withEditor((view) => {
       const buf = activeBuffer();
       if (!buf) return;
-      const current =
-        buf.indentOverride ??
-        indentInfoFromEditorConfig(buf.editorConfig) ??
-        buf.detectedIndent ?? {
-          style: editorIndentStylePref(),
-          width: editorIndentWidthPref(),
-        };
+      const current = effectiveIndent(buf);
       const to = { style: toStyle, width: current.width } as const;
-      convertIndentationCommand(to, current.width)(view);
+      convertIndentationCommand(to, tabSizeForIndent(current))(view);
       setFilesBufferIndentOverride(scope.projectId(), buf.key, to);
       applyFilesBufferDraft(scope.projectId(), buf.key, view.state.doc.toString());
     }, true);

@@ -1,7 +1,7 @@
 import { contextAction, bindContextAction } from "../../components/context-actions.ts";
 import { type ContextMenuAnchor, type ContextMenuItem } from "../../components/ContextMenu.tsx";
 import { convertIndentationCommand } from "../../components/source/editor/indent-convert.ts";
-import { indentChipLabel, type IndentInfo } from "../../components/source/editor/indent-detect.ts";
+import { indentChipLabel, tabSizeForIndent, type IndentInfo } from "../../components/source/editor/indent-detect.ts";
 import { effectiveIndent } from "./files-editor-display.ts";
 import { settleFilesEditorView } from "./files-editor-host.ts";
 import { applyFilesBufferDraft, setFilesBufferIndentOverride } from "../documents/project-files-buffer-io.ts";
@@ -38,7 +38,7 @@ export function createEditorFormatActions(options: Pick<FilesEditorScope, "proje
   const convertBufferIndent = (to: IndentInfo) => {
     const view = options.currentView();
     if (!options.editable() || !view || view.state.readOnly) return;
-    const fromWidth = effectiveIndent(options.buffer()).width;
+    const fromWidth = tabSizeForIndent(effectiveIndent(options.buffer()));
     convertIndentationCommand(to, fromWidth)(view);
     setFilesBufferIndentOverride(options.projectId(), options.buffer().key, to);
     const text = view.state.doc.toString();
