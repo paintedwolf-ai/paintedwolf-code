@@ -127,6 +127,11 @@ package() {{
                 raise ValueError("pacman accepted a database/signature mismatch")
             finally:
                 replace(alias, previous_signature)
+            # Matched positive control on the same isolated root and unchanged repository generation:
+            # restoring only the valid detached signature must allow installation to succeed.
+            install(destination / package.name, mismatched_root, catalog, PACKAGE, channel)
+            if (mismatched_root / "usr/share" / PACKAGE / "value").read_text() != retained[0]["version"] + "\n":
+                raise ValueError("matched positive control after restoring database signature did not install")
         if operation == "rotate":
             rejected(lambda: publish(receipt, destination, origin, "https://repository.example.invalid", catalog, active, True))
         selected = publish(receipt, destination, origin, "https://repository.example.invalid", catalog, active, True, operation)
@@ -144,6 +149,11 @@ package() {{
                 _assert_no_installed_effect(wrong_successor_root, PACKAGE)
             else:
                 raise ValueError("pacman accepted an unavailable successor signing key")
+            # Matched positive control on the same isolated root and unchanged repository generation:
+            # switching only to the rotated trust catalog must allow installation to succeed.
+            install(destination / package.name, wrong_successor_root, catalog, PACKAGE, channel)
+            if (wrong_successor_root / "usr/share" / PACKAGE / "value").read_text() != version + "\n":
+                raise ValueError("matched positive control with rotated signing catalog did not install")
         install(destination / package.name, work / "native-root", catalog, PACKAGE, channel)
         if (work / "native-root/usr/share" / PACKAGE / "value").read_text() != version + "\n":
             raise ValueError("native pacman upgrade did not install the selected payload")
@@ -177,6 +187,11 @@ package() {{
                     old_signature = retained[1] / signature
                     put(key, old_signature, True)
                     public_bytes(remote_channel + "/" + signature, old_signature, True)
+                # Matched positive control on the same isolated R2 root and unchanged repository generation:
+                # restoring only the valid detached signature must allow installation to succeed.
+                install(destination / package.name, r2_mismatched_root, catalog, PACKAGE, remote_channel)
+                if (r2_mismatched_root / "usr/share" / PACKAGE / "value").read_text() != retained[0]["version"] + "\n":
+                    raise ValueError("matched R2 positive control after restoring database signature did not install")
             staged = publish_r2(receipt, destination, catalog, storage_prefix, r2_origin, remote_active, True, operation, "stage")
             if remote_active is None:
                 package_row = receipt["packages"][0]

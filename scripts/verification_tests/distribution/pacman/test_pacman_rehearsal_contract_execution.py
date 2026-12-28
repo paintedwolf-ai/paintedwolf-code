@@ -253,10 +253,16 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             state["r2_active"] = "r2-" + rec["version"] + "-" + op
             return {"generation": state["r2_active"]}
 
+        refused_once: set[str] = set()
+
         def fake_install(pkg_path, root, *_a):
-            if any(k in root.name for k in ("mismatched", "wrong-successor")):
+            if any(k in root.name for k in ("mismatched", "wrong-successor")) and root.name not in refused_once:
+                refused_once.add(root.name)
                 raise PacmanCommandFailure(1, ["sudo", "-n", "pacman", "-Syu"], root=root)
-            ver = "0.0.3" if ("0.0.3" in pkg_path.name) else ("0.0.2" if "0.0.2" in pkg_path.name else "0.0.1")
+            if root.name in ("mismatched-root", "r2-mismatched-root"):
+                ver = "0.0.1"
+            else:
+                ver = "0.0.3" if ("0.0.3" in pkg_path.name) else ("0.0.2" if "0.0.2" in pkg_path.name else "0.0.1")
             val = root / "usr/share" / PACKAGE / "value"
             val.parent.mkdir(parents=True, exist_ok=True)
             val.write_text(ver + "\n")
@@ -579,6 +585,8 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             return {"generation": state["r2_active"]}
 
         # Exercise the REAL repository_remote.install() boundary adapter alongside fake makepkg.
+        refused_roots_seen: set[str] = set()
+
         def fake_subprocess_run(cmd, cwd=None, **_kw):
             if cmd and cmd[0] == "makepkg":
                 return fake_makepkg(cmd, cwd=cwd, **_kw)
@@ -586,26 +594,40 @@ class PacmanRehearsalContractTests(unittest.TestCase):
                 root = Path(cmd[cmd.index("--root") + 1])
                 logfile = Path(cmd[cmd.index("--logfile") + 1])
                 if root.name in ("mismatched-root", "wrong-successor-root", "r2-mismatched-root"):
-                    if fault_site == root.name:
-                        if fault_kind == "exit_127":
-                            raise subprocess.CalledProcessError(127, cmd, stderr=b"")
-                        if fault_kind == "sudo_exit_1_no_log":
-                            raise subprocess.CalledProcessError(1, cmd, stderr=b"sudo: a password is required\n")
-                        if fault_kind == "installed_payload":
-                            logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
-                            val = root / "usr/share" / PACKAGE / "value"
-                            val.parent.mkdir(parents=True, exist_ok=True)
-                            val.write_text("leaked\n")
-                            raise subprocess.CalledProcessError(1, cmd, stderr=b"")
-                        if fault_kind == "installed_local_db":
-                            logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
-                            (root / "db/local" / f"{PACKAGE}-0.0.2-1").mkdir(parents=True, exist_ok=True)
-                            raise subprocess.CalledProcessError(1, cmd, stderr=b"")
-                    logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
-                    raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+                    first_attempt = root.name not in refused_roots_seen
+                    if first_attempt:
+                        refused_roots_seen.add(root.name)
+                        if fault_site == root.name:
+                            if fault_kind == "exit_127":
+                                raise subprocess.CalledProcessError(127, cmd, stderr=b"")
+                            if fault_kind == "sudo_exit_1_no_log":
+                                raise subprocess.CalledProcessError(1, cmd, stderr=b"sudo: a password is required\n")
+                            if fault_kind == "installed_payload":
+                                logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
+                                val = root / "usr/share" / PACKAGE / "value"
+                                val.parent.mkdir(parents=True, exist_ok=True)
+                                val.write_text("leaked\n")
+                                raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+                            if fault_kind == "installed_local_db":
+                                logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
+                                (root / "db/local" / f"{PACKAGE}-0.0.2-1").mkdir(parents=True, exist_ok=True)
+                                raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+                        logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
+                        raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+                    # Second attempt on the same isolated root is the matched positive control
+                    # immediately after restoring only the valid signature / switching only to the rotated catalog.
+                    if fault_site == root.name and fault_kind == "persistent_unrelated_exit_1":
+                        with logfile.open("a", encoding="utf-8") as stream:
+                            stream.write("[PACMAN] Running 'pacman -Syu' (persistent unrelated failure)\n")
+                        raise subprocess.CalledProcessError(1, cmd, stderr=b"")
                 # Positive install control: write version marker corresponding to active state.
-                active_gen = state["r2_active"] if root.name == "r2-root" else state["active"]
-                ver = "0.0.3" if (active_gen and "0.0.3" in active_gen) else ("0.0.2" if (active_gen and "0.0.2" in active_gen) else "0.0.1")
+                if root.name in ("mismatched-root", "r2-mismatched-root"):
+                    ver = "0.0.1"
+                elif root.name == "wrong-successor-root":
+                    ver = "0.0.3"
+                else:
+                    active_gen = state["r2_active"] if root.name == "r2-root" else state["active"]
+                    ver = "0.0.3" if (active_gen and "0.0.3" in active_gen) else ("0.0.2" if (active_gen and "0.0.2" in active_gen) else "0.0.1")
                 val = root / "usr/share" / PACKAGE / "value"
                 val.parent.mkdir(parents=True, exist_ok=True)
                 if not val.exists() or val.read_text().strip() < ver:
@@ -650,12 +672,14 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pacman_rehearsal._assert_no_installed_effect(ok_work / "r2-root", PACKAGE)
 
-            # All 3 install-refusal sites must reject missing tooling, same-exit sudo failure, cleanup errors, and installed effects.
+            # All 3 install-refusal sites must reject missing tooling, same-exit sudo failure, cleanup errors,
+            # persistent unrelated exit-1 failures (caught by matched positive control on same root/repo), and installed effects.
             for site in ("mismatched-root", "wrong-successor-root", "r2-mismatched-root"):
                 for fault_kind, expected_exc in (
                     ("exit_127", subprocess.CalledProcessError),
                     ("sudo_exit_1_no_log", subprocess.CalledProcessError),
                     ("chown_cleanup", subprocess.CalledProcessError),
+                    ("persistent_unrelated_exit_1", PacmanCommandFailure),
                     ("installed_payload", ValueError),
                     ("installed_local_db", ValueError),
                 ):
