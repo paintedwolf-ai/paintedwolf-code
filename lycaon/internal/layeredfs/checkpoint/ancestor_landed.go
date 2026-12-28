@@ -15,24 +15,30 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
+// UndonePathSuffix names the composed ancestor suffix taken back on target and the index
+// within the path's ordered landed contributions where that suffix begins.
+type UndonePathSuffix struct {
+	Entry    ManifestEntry
+	StartIdx int
+}
+
 // ObserveUndonePathHistory evaluates each path's ordered landed, non-dropped ancestor
 // contributions (oldest to newest) against the live target. If the newest result still stands
 // (including when the chain cancels out), nothing is returned for that path. Otherwise it finds
 // the latest matching earlier base using the changed fields and returns the composed suffix
 // taken back after that state, plus exact target observations for preview revalidation.
-func (pr *Promoter) ObserveUndonePathHistory(histories [][]ManifestEntry) (map[layeredfs.QualifiedPath]ManifestEntry, map[string]TargetObservation, error) {
+func (pr *Promoter) ObserveUndonePathHistory(histories [][]ManifestEntry) (map[layeredfs.QualifiedPath]UndonePathSuffix, map[string]TargetObservation, error) {
 	pr.targets.holdRoots()
 	defer pr.targets.releaseRoots()
 	observations := make(map[string]TargetObservation)
-	var undone map[layeredfs.QualifiedPath]ManifestEntry
+	var undone map[layeredfs.QualifiedPath]UndonePathSuffix
 	for _, contribs := range histories {
 		if len(contribs) == 0 {
 			continue
 		}
 		newest := contribs[len(contribs)-1]
 		overall := composeContributionSuffix(contribs)
-		overallDiff := diffParentEntry(overall)
-		if overallDiff.empty() {
+		if diffParentEntry(overall).empty() {
 			continue
 		}
 		if strings.TrimSpace(pr.targets.roots[newest.Path.RootID]) == "" {
@@ -43,7 +49,7 @@ func (pr *Promoter) ObserveUndonePathHistory(histories [][]ManifestEntry) (map[l
 		if err != nil {
 			return nil, nil, err
 		}
-		if targetMatchesChangedBase(cur, finalAsBaseCapture(newest), overallDiff) {
+		if targetMatchesChangedBase(cur, finalAsBaseCapture(newest), unionParentEntryDiffs(contribs)) {
 			continue
 		}
 		for i := len(contribs) - 1; i >= 0; i-- {
@@ -54,9 +60,9 @@ func (pr *Promoter) ObserveUndonePathHistory(histories [][]ManifestEntry) (map[l
 			}
 			if targetMatchesChangedBase(cur, suffix.Base, diff) {
 				if undone == nil {
-					undone = make(map[layeredfs.QualifiedPath]ManifestEntry)
+					undone = make(map[layeredfs.QualifiedPath]UndonePathSuffix)
 				}
-				undone[newest.Path] = suffix
+				undone[newest.Path] = UndonePathSuffix{Entry: suffix, StartIdx: i}
 				break
 			}
 		}
@@ -319,30 +325,47 @@ func (d parentEntryDiff) empty() bool {
 	return !d.kindChanged && !d.contentChanged && !d.linkChanged && !d.permChanged && len(d.changedAttrs) == 0
 }
 
+func unionParentEntryDiffs(contribs []ManifestEntry) parentEntryDiff {
+	var out parentEntryDiff
+	seenAttr := make(map[string]bool)
+	for _, c := range contribs {
+		d := diffParentEntry(c)
+		out.kindChanged = out.kindChanged || d.kindChanged
+		out.contentChanged = out.contentChanged || d.contentChanged
+		out.linkChanged = out.linkChanged || d.linkChanged
+		out.permChanged = out.permChanged || d.permChanged
+		for _, name := range d.changedAttrs {
+			if !seenAttr[name] {
+				seenAttr[name] = true
+				out.changedAttrs = append(out.changedAttrs, name)
+			}
+		}
+	}
+	return out
+}
+
 func diffParentEntry(e ManifestEntry) parentEntryDiff {
 	finalKind := e.Kind
 	if e.Deleted {
 		finalKind = layeredfs.EntryAbsent
 	}
 	diff := parentEntryDiff{kindChanged: e.Base.Kind != finalKind}
-	switch e.Base.Kind {
-	case layeredfs.EntryRegular:
-		if finalKind != layeredfs.EntryRegular {
-			diff.contentChanged = true
-			diff.permChanged = e.Base.Mode != 0
-		} else {
+	if e.Base.Kind != finalKind {
+		diff.contentChanged = e.Base.Kind == layeredfs.EntryRegular || finalKind == layeredfs.EntryRegular
+		diff.linkChanged = e.Base.Kind == layeredfs.EntrySymlink || finalKind == layeredfs.EntrySymlink
+		diff.permChanged = ((e.Base.Kind == layeredfs.EntryRegular || e.Base.Kind == layeredfs.EntryDirectory) && e.Base.Mode != 0) ||
+			((finalKind == layeredfs.EntryRegular || finalKind == layeredfs.EntryDirectory) && e.Final.Mode != 0)
+	} else {
+		switch e.Base.Kind {
+		case layeredfs.EntryRegular:
 			diff.contentChanged = e.Base.SHA256 != e.Final.SHA256 || e.Base.Size != e.Final.Size
 			diff.permChanged = e.Base.Mode != 0 && e.Final.Mode != 0 && e.Base.Mode.Perm() != e.Final.Mode.Perm()
-		}
-	case layeredfs.EntrySymlink:
-		diff.linkChanged = finalKind != layeredfs.EntrySymlink || e.Base.LinkTarget != e.Final.LinkTarget
-	case layeredfs.EntryDirectory:
-		if finalKind != layeredfs.EntryDirectory {
-			diff.permChanged = e.Base.Mode != 0
-		} else {
+		case layeredfs.EntrySymlink:
+			diff.linkChanged = e.Base.LinkTarget != e.Final.LinkTarget
+		case layeredfs.EntryDirectory:
 			diff.permChanged = e.Base.Mode != 0 && e.Final.Mode != 0 && e.Base.Mode.Perm() != e.Final.Mode.Perm()
+		case layeredfs.EntryAbsent, layeredfs.EntryFIFO, layeredfs.EntrySocket:
 		}
-	case layeredfs.EntryAbsent, layeredfs.EntryFIFO, layeredfs.EntrySocket:
 	}
 	for name := range e.Base.Xattrs {
 		if !sameAttribute(e.Base.Xattrs, e.Final.Xattrs, name) {

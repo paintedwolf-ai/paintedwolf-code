@@ -84,8 +84,8 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 	}
 
 	type landedPathHistory struct {
-		contribs      []checkpoint.ManifestEntry
-		contributorID string
+		contribs       []checkpoint.ManifestEntry
+		contributorIDs []string
 	}
 	landedHistory := make(map[layeredfs.QualifiedPath]*landedPathHistory)
 	for _, m := range chain[:len(chain)-1] {
@@ -103,7 +103,7 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 				landedHistory[e.Path] = hist
 			}
 			hist.contribs = append(hist.contribs, e)
-			hist.contributorID = m.CheckpointID
+			hist.contributorIDs = append(hist.contributorIDs, m.CheckpointID)
 		}
 	}
 	histories := make([][]checkpoint.ManifestEntry, 0, len(landedHistory))
@@ -114,18 +114,22 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 		ap, bp := a[0].Path, b[0].Path
 		return strings.Compare(ap.RootID+":"+ap.Rel, bp.RootID+":"+bp.Rel)
 	})
-	undoneEntries, ancestorObservations, err := req.Promoter.ObserveUndonePathHistory(histories)
+	undoneSuffixes, ancestorObservations, err := req.Promoter.ObserveUndonePathHistory(histories)
 	if err != nil {
 		return nil, err
 	}
-	for p := range undoneEntries {
+	undoneEntries := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry, len(undoneSuffixes))
+	for p, suffix := range undoneSuffixes {
+		undoneEntries[p] = suffix.Entry
 		hist := landedHistory[p]
-		st := ancestorStates[hist.contributorID]
-		if st.undone == nil {
-			st.undone = make(map[layeredfs.QualifiedPath]bool)
+		for _, cid := range hist.contributorIDs[suffix.StartIdx:] {
+			st := ancestorStates[cid]
+			if st.undone == nil {
+				st.undone = make(map[layeredfs.QualifiedPath]bool)
+			}
+			st.undone[p] = true
+			ancestorStates[cid] = st
 		}
-		st.undone[p] = true
-		ancestorStates[hist.contributorID] = st
 	}
 
 	var landedIDs, unlandedIDs, includedAncestorIDs []string
