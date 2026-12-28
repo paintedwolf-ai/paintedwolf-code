@@ -195,11 +195,10 @@ fn source_filename(abs_path: &str) -> Result<String, String> {
 }
 
 fn absolute_path(raw: &str) -> Result<PathBuf, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if raw.trim().is_empty() {
         return Err("attachment import source path is required".to_string());
     }
-    let path = PathBuf::from(trimmed);
+    let path = PathBuf::from(raw);
     if !path.is_absolute() {
         return Err("attachment import source path must be absolute".to_string());
     }
@@ -248,6 +247,29 @@ mod tests {
                 assert_eq!(error.message, "Host explanation");
             }
         }
+    }
+
+    #[test]
+    fn import_source_preserves_trailing_whitespace_without_substituting_trimmed_sibling() {
+        let dir = TempDir::new("ext-import-exact");
+        let plain = dir.path().join("report");
+        let trailing = dir.path().join("report ");
+        fs::write(&plain, b"plain-payload").expect("write plain");
+        fs::write(&trailing, b"trailing-payload").expect("write trailing");
+
+        let resolved_plain = import_source(&plain.to_string_lossy()).expect("resolve plain");
+        let resolved_trailing = import_source(&trailing.to_string_lossy()).expect("resolve trailing");
+        assert_eq!(resolved_plain, plain);
+        assert_eq!(resolved_trailing, trailing);
+        assert_eq!(fs::read(&resolved_plain).expect("read plain"), b"plain-payload");
+        assert_eq!(fs::read(&resolved_trailing).expect("read trailing"), b"trailing-payload");
+        assert_eq!(source_filename(&trailing.to_string_lossy()).expect("filename"), "report ");
+
+        // When only the trimmed sibling exists, requesting the trailing-space path must fail.
+        let only_dir = TempDir::new("ext-import-only-plain");
+        fs::write(only_dir.path().join("report"), b"only-plain").expect("write only plain");
+        let missing = only_dir.path().join("report ");
+        assert!(import_source(&missing.to_string_lossy()).is_err());
     }
 
     #[test]

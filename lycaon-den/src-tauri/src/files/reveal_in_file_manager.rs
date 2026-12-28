@@ -107,11 +107,10 @@ fn typed_reveal_target(absolute_path: &str) -> Result<PathBuf, String> {
 pub(crate) fn path_under_roots(path: &Path, roots: &[String]) -> bool {
     let candidate = normalize_for_jail(path);
     for root_raw in roots {
-        let root_trim = root_raw.trim();
-        if root_trim.is_empty() {
+        if root_raw.trim().is_empty() {
             continue;
         }
-        let root_path = PathBuf::from(root_trim);
+        let root_path = PathBuf::from(root_raw);
         if !root_path.is_absolute() {
             continue;
         }

@@ -16,12 +16,11 @@ export function isAbsolutePath(
   path: string,
   platform: TauriPlatform | null = tauriPlatform(),
 ): boolean {
-  const trimmed = path.trim();
-  if (!trimmed) return false;
+  if (!path.trim()) return false;
   if (platform === TAURI_PLATFORM.WINDOWS) {
-    return /^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith("\\\\");
+    return /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith("\\\\");
   }
-  return trimmed.startsWith("/");
+  return path.startsWith("/");
 }
 
 /** Normalize paths for root comparison without resolving symbolic links. */
@@ -30,7 +29,7 @@ export function normalizePathForJail(
   platform: TauriPlatform | null = tauriPlatform(),
 ): string {
   const windows = platform === TAURI_PLATFORM.WINDOWS;
-  let p = path.trim();
+  let p = path;
   if (windows) p = p.replace(/\//g, "\\");
   else p = p.replace(/\\/g, "/");
 
