@@ -93,7 +93,9 @@ describe("Git walk review", () => {
     const list = vi.fn().mockResolvedValueOnce(gitReview([gitReviewFile("a.ts")], { files_total: 2, next_cursor: "1" }))
       .mockRejectedValueOnce(new Error("Temporary failure"))
       .mockResolvedValueOnce(gitReview([gitReviewFile("b.ts")], { files_total: 2 }));
-    render(() => <WalkGitReview projectId="p1" step={gitReviewStep()} client={stubClient({ getProjectSourceGitReview: list })} onOpenGitFile={vi.fn()} onOpenFile={vi.fn()} />);
+    const client = stubClient({ getProjectSourceGitReview: list });
+    const step = gitReviewStep();
+    render(() => <WalkGitReview projectId="p1" step={step} client={client} onOpenGitFile={vi.fn()} onOpenFile={vi.fn()} />);
     const more = assertNamedControl(await screen.findByTestId("git-review-load-more"), "button");
     expect(more.textContent).toBe("Load more files (1 of 2)");
     expect(screen.getByTestId("git-review-count").textContent).toContain("2 files committed");
@@ -109,7 +111,9 @@ describe("Git walk review", () => {
 
   it("reports a failed review as a notice and never claims it is empty", async () => {
     const list = vi.fn().mockRejectedValue(new Error("Object unavailable"));
-    render(() => <WalkGitReview projectId="p1" step={gitReviewStep()} client={stubClient({ getProjectSourceGitReview: list })} onOpenGitFile={vi.fn()} onOpenFile={vi.fn()} />);
+    const client = stubClient({ getProjectSourceGitReview: list });
+    const step = gitReviewStep();
+    render(() => <WalkGitReview projectId="p1" step={step} client={client} onOpenGitFile={vi.fn()} onOpenFile={vi.fn()} />);
     await waitFor(() => expect(noticeRows()).toMatchObject([{ code: "files_git_review_unavailable", message: "Object unavailable" }]));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByTestId("git-review-count")).toBeNull();
@@ -119,7 +123,9 @@ describe("Git walk review", () => {
 
   it("lists a genuinely empty review", async () => {
     const list = vi.fn().mockResolvedValue(gitReview([], { insertions: 0, deletions: 0 }));
-    render(() => <WalkGitReview projectId="p1" step={gitReviewStep()} client={stubClient({ getProjectSourceGitReview: list })} onOpenGitFile={vi.fn()} onOpenFile={vi.fn()} />);
+    const client = stubClient({ getProjectSourceGitReview: list });
+    const step = gitReviewStep();
+    render(() => <WalkGitReview projectId="p1" step={step} client={client} onOpenGitFile={vi.fn()} onOpenFile={vi.fn()} />);
     await screen.findByTestId("git-review-empty");
     expect(noticeRows()).toEqual([]);
   });
@@ -237,7 +243,9 @@ describe("Git walk review", () => {
       return page1;
     });
 
-    render(() => <WalkGitReview projectId="p1" step={gitReviewStep()} client={stubClient({ getProjectSourceGitReview: list })} onOpenGitFile={vi.fn()} onOpenFile={vi.fn()} />);
+    const client = stubClient({ getProjectSourceGitReview: list });
+    const step = gitReviewStep();
+    render(() => <WalkGitReview projectId="p1" step={step} client={client} onOpenGitFile={vi.fn()} onOpenFile={vi.fn()} />);
     await waitFor(() => reviewRow("a.ts"));
     expect(assertNamedControl(screen.getByTestId("git-review-parent-select"), "button").textContent).toContain("1 · aaaaaaaaaaaa");
 
@@ -280,8 +288,10 @@ describe("Git walk review", () => {
         .mockImplementationOnce(() => pendingReject.promise);
       const host = sourceReaderFixture(compare);
       const [sessionId, setSessionId] = createSignal("s1");
-      const view = render(() => <WalkGitReview projectId="p1" sessionId={sessionId()} step={gitReviewStep()}
-        client={stubClient({ getProjectSourceGitReview: async () => gitReview(), ...host.methods })}
+      const client = stubClient({ getProjectSourceGitReview: async () => gitReview(), ...host.methods });
+      const step = gitReviewStep();
+      const view = render(() => <WalkGitReview projectId="p1" sessionId={sessionId()} step={step}
+        client={client}
         onOpenGitFile={open} onOpenFile={vi.fn()} />);
 
       fireEvent.click(await waitFor(() => reviewRow("src/app.ts")));
@@ -312,8 +322,9 @@ describe("Git walk review", () => {
       const step2 = gitReviewStep();
       step2.change = { ...step2.change, id: "commit-change-2" };
       const [step, setStep] = createSignal(step1);
+      const client = stubClient({ getProjectSourceGitReview: async () => gitReview(), ...host.methods });
       const view = render(() => <WalkGitReview projectId="p1" step={step()}
-        client={stubClient({ getProjectSourceGitReview: async () => gitReview(), ...host.methods })}
+        client={client}
         onOpenGitFile={open} onOpenFile={vi.fn()} />);
 
       fireEvent.click(await waitFor(() => reviewRow("src/app.ts")));
@@ -335,8 +346,10 @@ describe("Git walk review", () => {
         .mockImplementationOnce(() => pendingActive.promise)
         .mockImplementationOnce(() => pendingDisposed.promise);
       const host = sourceReaderFixture(compare);
-      const view = render(() => <WalkGitReview projectId="p1" step={gitReviewStep()}
-        client={stubClient({ getProjectSourceGitReview: async () => gitReview(), ...host.methods })}
+      const client = stubClient({ getProjectSourceGitReview: async () => gitReview(), ...host.methods });
+      const step = gitReviewStep();
+      const view = render(() => <WalkGitReview projectId="p1" step={step}
+        client={client}
         onOpenGitFile={open} onOpenFile={vi.fn()} />);
 
       fireEvent.click(await waitFor(() => reviewRow("src/app.ts")));
