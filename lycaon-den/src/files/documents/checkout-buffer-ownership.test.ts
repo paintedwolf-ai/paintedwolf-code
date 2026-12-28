@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LycaonClient } from "../../api/client.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { API_ERROR_CODE, SOURCE_CHANGE_OP } from "../../api/vocab.generated.ts";
 import {
@@ -73,11 +73,11 @@ describe("checkout and buffer ownership guards", () => {
     const lookup = deferred<never>();
     const createProjectSourceEntry = vi.fn(async () => ({ root_id: "r1", path: "src/a.ts", kind: "file" as const }));
     const replaceProjectSource = vi.fn(async () => ({ path: "src/a.ts", size_bytes: 5, sha256: "s2" }));
-    const client = {
+    const client = stubClient({
       getProjectSource: vi.fn(() => lookup.promise),
       createProjectSourceEntry,
       replaceProjectSource,
-    } as unknown as LycaonClient;
+    });
 
     const key = openFilesBuffer("proj-a", {
       rootId: "r1",
@@ -114,11 +114,11 @@ describe("checkout and buffer ownership guards", () => {
 
   it("preserves later edits made while replaceProjectSource is in flight instead of discarding the source draft", async () => {
     const write = deferred<{ path: string; size_bytes: number; sha256: string }>();
-    const client = {
+    const client = stubClient({
       getProjectSource: vi.fn(async () => ({ sha256: "s1", encoding: "utf-8" })),
       createProjectSourceEntry: vi.fn(),
       replaceProjectSource: vi.fn(() => write.promise),
-    } as unknown as LycaonClient;
+    });
 
     const key = openFilesBuffer("proj-a", {
       rootId: "r1",
@@ -154,11 +154,11 @@ describe("checkout and buffer ownership guards", () => {
 
   it("does not discard a reopened same-key buffer or same-destination buffer after write completes", async () => {
     const write = deferred<{ path: string; size_bytes: number; sha256: string }>();
-    const client = {
+    const client = stubClient({
       getProjectSource: vi.fn(async () => ({ sha256: "s1", encoding: "utf-8" })),
       createProjectSourceEntry: vi.fn(),
       replaceProjectSource: vi.fn(() => write.promise),
-    } as unknown as LycaonClient;
+    });
 
     const key = openFilesBuffer("proj-a", {
       rootId: "r1",
@@ -193,11 +193,11 @@ describe("checkout and buffer ownership guards", () => {
     let activeProject = "proj-a";
     const write = deferred<{ path: string; size_bytes: number; sha256: string }>();
     const refreshScopeMarks = vi.fn(async () => undefined);
-    const client = {
+    const client = stubClient({
       getProjectSource: vi.fn(async () => ({ sha256: "s1", encoding: "utf-8" })),
       createProjectSourceEntry: vi.fn(),
       replaceProjectSource: vi.fn(() => write.promise),
-    } as unknown as LycaonClient;
+    });
 
     const key = openFilesBuffer("proj-a", {
       rootId: "r1",
@@ -294,9 +294,9 @@ describe("checkout and buffer ownership guards", () => {
     const cleanup = configureEditorDocuments(
       "p1",
       () =>
-        ({
+        stubClient({
           observeEditorDocument: vi.fn(async () => undefined),
-        }) as unknown as LycaonClient,
+        }),
       () => undefined,
       {
         get: (k) => projectFilesState("p1").byKey[k],
