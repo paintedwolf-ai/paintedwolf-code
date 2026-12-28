@@ -655,6 +655,20 @@ func TestGoPackageMembershipExcludesTestFilesFromProductionAndImports(t *testing
 		}
 	})
 
+	t.Run("production_file_with_test_suffix_package_name_is_importable", func(t *testing.T) {
+		w := workspace{
+			"helpers/prod.go": "package helpers_test\nfunc Exported() int { return 1 }\n",
+			"caller/main.go":  "package caller\nimport ht \"helpers\"\nfunc g() int { return ht.Exported() }\n",
+		}
+		c := managed(t, w)
+		if got := anyStatus(t, c, "SELECT COALESCE(target_path, ''), resolution FROM imports WHERE path='caller/main.go'"); got != "helpers/prod.go|resolved\n" {
+			t.Errorf("imports = %q, want helpers/prod.go|resolved", got)
+		}
+		if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='caller/main.go'"); got != "caller.g|helpers.Exported\n" {
+			t.Errorf("calls = %q, want caller.g|helpers.Exported", got)
+		}
+	})
+
 	t.Run("multi_file_production_calls_and_malformed_safeguard", func(t *testing.T) {
 		w := workspace{
 			"pkg/a.go": "package pkg\nfunc A() int { return B() }\n",
