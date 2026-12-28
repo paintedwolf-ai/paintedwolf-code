@@ -107,10 +107,16 @@ func TestInstalledPacksReachEngines(t *testing.T) {
 		if docsProfile == nil {
 			t.Fatalf("example/docs-writer ships tools/profiles/example_docs_only; sandbox has %d profiles without it", len(profiles))
 		}
-		if !docsProfile.CommandEffects.Allows(toolcontract.CommandEffectReadOnly) ||
-			!docsProfile.CommandEffects.Allows(toolcontract.CommandEffectMutation) ||
-			docsProfile.CommandEffects.Allows(toolcontract.CommandEffectExec) {
-			t.Fatalf("example_docs_only command_effects = %+v, want read_only+mutation without exec", docsProfile.CommandEffects)
+		readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+		testutil.FailErr(t, "read_only command effect", err)
+		mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+		testutil.FailErr(t, "mutation command effect", err)
+		externalExec, err := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
+		testutil.FailErr(t, "external_exec command effect", err)
+		if !docsProfile.CommandEffects.Allows(readOnly) ||
+			!docsProfile.CommandEffects.Allows(mutation) ||
+			docsProfile.CommandEffects.Allows(externalExec) {
+			t.Fatalf("example_docs_only command_effects = %+v, want read_only+mutation without external_exec", docsProfile.CommandEffects)
 		}
 		boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
 		if err := boundary.AssertToolAllowed(ctx, "example_docs_only", "command", sandbox.ToolAccessAll); err != nil {
