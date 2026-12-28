@@ -88,7 +88,7 @@ webE2e.describe("backup export den", () => {
         request!,
         "POST",
         "/v1/sessions",
-        { project_id: project.id, title: "post-backup-intervening" },
+        { project_id: project.id, posture: "build" },
       );
       const beforeRestoreCheck = await request!.get(
         `${apiUrl}/v1/sessions/${intervening.id}`,
@@ -206,7 +206,7 @@ webE2e.describe("backup export den", () => {
       }
     }
 
-    await page.getByTestId("session-export-menu-trigger").click();
+    await liveChatStage(page).getByTestId("session-export-menu-trigger").click();
     const [mdDownload] = await Promise.all([
       page.waitForEvent("download"),
       page.getByTestId("session-export-md").click(),
@@ -218,7 +218,7 @@ webE2e.describe("backup export den", () => {
     expect(mdContent).toContain(firstMarker);
     expect(mdContent).not.toContain(secondMarker);
 
-    await page.getByTestId("session-export-menu-trigger").click();
+    await liveChatStage(page).getByTestId("session-export-menu-trigger").click();
     const [jsonDownload] = await Promise.all([
       page.waitForEvent("download"),
       page.getByTestId("session-export-json").click(),

@@ -105,7 +105,10 @@ webE2e.describe("macOS accessibility", () => {
     const opener = page.getByTestId("project-search-entry");
     await expect(opener).toBeVisible();
     // The Crossbar front door is the keyboard chord; the sidebar entry is the pane.
-    await page.keyboard.press("ControlOrMeta+k");
+    const mod = (await page.evaluate(() => "__TAURI_INTERNALS__" in window))
+      ? "ControlOrMeta"
+      : "Meta";
+    await page.keyboard.press(`${mod}+k`);
 
     const crossbar = page.getByTestId("crossbar");
     await expect(crossbar).toBeVisible({ timeout: 15_000 });

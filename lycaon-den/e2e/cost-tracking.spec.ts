@@ -137,7 +137,10 @@ webE2e.describe("cost tracking ui", () => {
       await expect(page.getByTestId("project-cost-tracking-off")).toBeVisible();
       await expect(page.getByTestId("project-cost-guardrails")).toBeVisible();
     } finally {
-      await updatePricingSettings(request, originalPricing);
+      await updatePricingSettings(request, {
+        cost_tracking_enabled: originalPricing.cost_tracking_enabled,
+        sources: originalPricing.sources?.map(({ id, enabled }) => ({ id, enabled })),
+      });
     }
   });
 });
