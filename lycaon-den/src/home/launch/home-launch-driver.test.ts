@@ -933,7 +933,7 @@ describe("home launch persistence", () => {
     }
   });
 
-  it("discards in-flight upload preparation when the client swaps or the launch is halted mid-upload", async () => {
+  it("discards in-flight upload preparation when the client swaps mid-upload", async () => {
     let uploadStarted!: () => void;
     let releaseUpload!: () => void;
     const uploadStartedPromise = new Promise<void>((resolve) => { uploadStarted = resolve; });
@@ -969,23 +969,32 @@ describe("home launch persistence", () => {
     expect(otherClient.uploadAttachment).not.toHaveBeenCalled();
     expect(otherClient.sendPrompt).not.toHaveBeenCalled();
     expect(host.prompts).toHaveLength(0);
+  });
 
-    // Also cover halting mid-upload on the same client.
-    let upload2Started!: () => void;
-    let releaseUpload2!: () => void;
-    const upload2StartedPromise = new Promise<void>((resolve) => { upload2Started = resolve; });
-    const upload2Gate = new Promise<void>((resolve) => { releaseUpload2 = resolve; });
-    client = host.client();
-    client.uploadAttachment = vi.fn(async (...args: Parameters<LycaonClient["uploadAttachment"]>) => {
-      upload2Started();
-      await upload2Gate;
+  it("discards in-flight upload preparation when the launch is halted mid-upload", async () => {
+    let uploadStarted!: () => void;
+    let releaseUpload!: () => void;
+    const uploadStartedPromise = new Promise<void>((resolve) => { uploadStarted = resolve; });
+    const uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
+
+    const baseUpload = client!.uploadAttachment;
+    client!.uploadAttachment = vi.fn(async (...args: Parameters<LycaonClient["uploadAttachment"]>) => {
+      uploadStarted();
+      await uploadGate;
       return baseUpload(...args);
     });
-    const id2 = launch("Prompt halted mid-upload", [chip]);
-    driveLaunch(id2);
-    await upload2StartedPromise;
-    haltLaunch(id2);
-    releaseUpload2();
+
+    const itemId = "item-halt-mid-upload";
+    await stageLaunchBytes(itemId, new Blob(["payload"], { type: "text/plain" }));
+    const chip: LaunchChip = {
+      kind: "bytes", itemId, name: "payload.txt", mime: "text/plain", byteLength: 7, snapshot: "ready",
+    };
+
+    const id = launch("Prompt halted mid-upload", [chip]);
+    driveLaunch(id);
+    await uploadStartedPromise;
+    haltLaunch(id);
+    releaseUpload();
     for (let i = 0; i < 10; i++) await Promise.resolve();
     expect(host.prompts).toHaveLength(0);
     expect(handoffs).toHaveLength(0);
