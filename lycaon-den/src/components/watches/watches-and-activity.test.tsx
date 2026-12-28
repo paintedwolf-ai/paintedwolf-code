@@ -1178,21 +1178,14 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
 
     const scopeKey = noticeScopeKey(projectScope(PROJ_ID));
-    let pausedNotice: ReturnType<typeof noticeStore.index> extends Map<string, infer T>
-      ? T extends Array<infer U>
-        ? U | undefined
-        : never
-      : never;
-    let disabledNotice: typeof pausedNotice;
     await waitFor(() => {
       const scoped = noticeStore.index().get(scopeKey);
-      pausedNotice = scoped?.find((n) => n.code === "standing_watch_paused");
-      disabledNotice = scoped?.find((n) => n.code === "standing_watch_disabled");
-      expect(pausedNotice).toBeTruthy();
-      expect(disabledNotice).toBeTruthy();
+      expect(scoped?.find((n) => n.code === "standing_watch_paused")).toBeTruthy();
+      expect(scoped?.find((n) => n.code === "standing_watch_disabled")).toBeTruthy();
     });
-    pausedNotice?.interaction?.actions?.[0]?.run?.();
-    disabledNotice?.interaction?.actions?.[0]?.run?.();
+    const scopedInitial = noticeStore.index().get(scopeKey);
+    scopedInitial?.find((n) => n.code === "standing_watch_paused")?.interaction?.actions?.[0]?.run?.();
+    scopedInitial?.find((n) => n.code === "standing_watch_disabled")?.interaction?.actions?.[0]?.run?.();
     expect(openedTargets).toEqual([
       { projectId: PROJ_ID, watchId: pausedFirstSW.watch_id },
       { projectId: PROJ_ID, watchId: disabledSW.watch_id },
@@ -1205,15 +1198,18 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       state_reason: undefined,
       revision: pausedFirstSW.revision + 1,
     });
-    let nextPausedNotice: typeof pausedNotice;
     await waitFor(() => {
-      nextPausedNotice = noticeStore
+      const nextPaused = noticeStore
         .index()
         .get(scopeKey)
         ?.find((n) => n.code === "standing_watch_paused");
-      expect(nextPausedNotice?.message).toContain(pausedSecondSW.name);
+      expect(nextPaused?.message).toContain(pausedSecondSW.name);
     });
-    nextPausedNotice?.interaction?.actions?.[0]?.run?.();
+    noticeStore
+      .index()
+      .get(scopeKey)
+      ?.find((n) => n.code === "standing_watch_paused")
+      ?.interaction?.actions?.[0]?.run?.();
     expect(openedTargets[2]).toEqual({
       projectId: PROJ_ID,
       watchId: pausedSecondSW.watch_id,
