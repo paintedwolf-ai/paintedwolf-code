@@ -728,7 +728,7 @@ class PacmanRehearsalContractTests(unittest.TestCase):
                  patch.object(pacman_installation.subprocess, "check_output", return_value=PACKAGE + "\n"):
                 pacman_installation.install(pkg, root, self.work / "cat", PACKAGE, self.work / "repo")
 
-        # 1. Pre-existing non-empty pacman.log with NO new bytes written on exit 1 -> unexpected control (plain CalledProcessError).
+        # 1. Pre-existing non-empty pacman.log with NO new bytes on exit 1 -> unexpected control.
         stale_root = self.work / "stale-log-no-growth"
         stale_root.mkdir()
         (stale_root / "pacman.log").write_text("[PACMAN] prior run\n")
@@ -784,7 +784,7 @@ class PacmanRehearsalContractTests(unittest.TestCase):
                 with self.assertRaises(type(unexpected)):
                     pacman_rehearsal.rejected(lambda exc=unexpected: (_ for _ in ()).throw(exc))
 
-        # 5. r2_objects._run_immutable_put child-to-host classification: allowed multi-line JSON at exit 65 vs unexpected controls.
+        # 5. r2_objects._run_immutable_put classification: multi-line JSON at exit 65 vs unexpected controls.
         key = "release-system-tests/classification/pkg.pkg.tar.zst"
         noisy_valid = b"warning: transient retry\n" + json.dumps({"code": "immutable_object_conflict", "key": key}).encode() + b"\n"
         with patch.object(
