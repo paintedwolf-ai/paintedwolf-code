@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lycaon/lycaon/internal/api/editoradmin"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/session"
@@ -17,15 +19,13 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-type stubEditorDocs struct {
-	docs []projectcontrol.RootDependentDocument
+type stubRootWorkers struct {
+	tasks []wire.WorkerTask
 }
 
-func (s *stubEditorDocs) LifecycleDependents(_ context.Context, _, _ string) ([]projectcontrol.RootDependentDocument, error) {
-	return append([]projectcontrol.RootDependentDocument(nil), s.docs...), nil
+func (s *stubRootWorkers) List(_ context.Context, _ string, _ ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
+	return append([]wire.WorkerTask(nil), s.tasks...), nil
 }
-
-func (s *stubEditorDocs) ForgetDocument(string) {}
 
 func TestQueryDependentsDigestParsing(t *testing.T) {
 	projects := &Projects{responses: &httpio.Responder{}}
@@ -51,26 +51,41 @@ func TestQueryDependentsDigestParsing(t *testing.T) {
 
 func TestHandleDetachProjectRootDigestGuardPaths(t *testing.T) {
 	registry := projecttest.NewRegistry(t)
+	rootDir := t.TempDir()
 	created, err := registry.Create(t.Context(), project.CreateParams{
-		Roots: []project.AttachRootParams{{Path: t.TempDir(), Label: "Work"}},
+		Roots: []project.AttachRootParams{{Path: rootDir, Label: "Work"}},
 	})
 	testutil.FailErr(t, "create project", err)
 	rootID := created.Roots[0].ID
 
-	editorDocs := &stubEditorDocs{
-		docs: []projectcontrol.RootDependentDocument{{DocumentID: "doc-1", Path: "src/a.go"}},
+	workers := &stubRootWorkers{
+		tasks: []wire.WorkerTask{{
+			ID:              "job-1",
+			ParentSessionID: "sess-1",
+			ProjectID:       created.ID,
+			WorkspaceRootID: rootID,
+			WorkspacePath:   rootDir,
+			Status:          wire.WorkerStatusRunning,
+		}},
 	}
+	pc := projectcontrol.New(nil, nil, nil, nil, nil, nil, nil, nil)
+	pc.SetProjects(registry)
+	pc.SetWorkers(workers)
+
+	resp := &httpio.Responder{}
 	projects := &Projects{
 		Registry:     registry,
 		MutationGate: project.NewMutationGate(),
-		responses:    &httpio.Responder{},
+		responses:    resp,
 	}
 	roots := &Roots{
-		Projects: projects,
-		Sessions: &session.Host{
-			ProjectControl: projectcontrol.New(projectcontrol.Dependencies{Projects: registry}),
-		},
-		sourceEditor: SourceEditorDeps{EditorDocuments: editorDocs},
+		Projects:     projects,
+		Registry:     registry,
+		MutationGate: projects.MutationGate,
+		Sessions:     &session.Host{ProjectControl: pc},
+		responses:    resp,
+		sourceEditor: &editoradmin.Handler{},
+		sourceWatch:  &sourceapi.Watch{},
 	}
 
 	router := chi.NewRouter()
@@ -98,8 +113,15 @@ func TestHandleDetachProjectRootDigestGuardPaths(t *testing.T) {
 		t.Fatalf("guarded response = %+v, want root_busy with non-empty digest", busy)
 	}
 
-	// 3. Stale digest returns 409 root_busy with refreshed digest when a second document opens.
-	editorDocs.docs = append(editorDocs.docs, projectcontrol.RootDependentDocument{DocumentID: "doc-2", Path: "src/b.go"})
+	// 3. Stale digest returns 409 root_busy with refreshed digest when a second worker arrives.
+	workers.tasks = append(workers.tasks, wire.WorkerTask{
+		ID:              "job-2",
+		ParentSessionID: "sess-1",
+		ProjectID:       created.ID,
+		WorkspaceRootID: rootID,
+		WorkspacePath:   rootDir,
+		Status:          wire.WorkerStatusRunning,
+	})
 	reqStale := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/projects/"+created.ID+"/roots/"+rootID+"?force=true&dependents_digest="+digest1, nil)
 	wStale := httptest.NewRecorder()
 	router.ServeHTTP(wStale, reqStale)
