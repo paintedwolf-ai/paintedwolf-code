@@ -217,11 +217,16 @@ func TestScannersProjectResetFollowsDeviceChanges(t *testing.T) {
 	// Single atomic Follow-device reset clears scanners.yaml and preserves unrelated config.
 	resetRec := httptest.NewRecorder()
 	srv.ServeHTTP(resetRec, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/scanners", nil))
-	if resetRec.Code != http.StatusOK {
+	if resetRec.Code != http.StatusNoContent {
 		t.Fatalf("project reset status = %d body=%s", resetRec.Code, resetRec.Body.String())
 	}
+	afterResetRec := httptest.NewRecorder()
+	srv.ServeHTTP(afterResetRec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/scanners", nil))
+	if afterResetRec.Code != http.StatusOK {
+		t.Fatalf("project list after reset status = %d body=%s", afterResetRec.Code, afterResetRec.Body.String())
+	}
 	var afterReset wire.ScannerListResponse
-	testutil.FailErr(t, "decode reset", json.Unmarshal(resetRec.Body.Bytes(), &afterReset))
+	testutil.FailErr(t, "decode after reset", json.Unmarshal(afterResetRec.Body.Bytes(), &afterReset))
 	for _, s := range afterReset.Scanners {
 		if s.CatalogSource == "project" {
 			t.Fatalf("expected project overrides cleared, got %+v", s)
@@ -240,13 +245,30 @@ func TestScannersProjectResetFollowsDeviceChanges(t *testing.T) {
 	}
 
 	// Device changes after reset propagate immediately to the project view.
-	nextDeviceEnabled := !initialEnabled
-	devicePatchBody, err := json.Marshal(wire.UpdateScannerRequest{Enabled: &nextDeviceEnabled})
-	testutil.FailErr(t, "marshal device patch", err)
-	devicePatchRec := httptest.NewRecorder()
-	srv.ServeHTTP(devicePatchRec, contractfixture.NewAuthedRequest(http.MethodPatch, "/v1/scanners/"+hostID, bytes.NewReader(devicePatchBody)))
-	if devicePatchRec.Code != http.StatusOK {
-		t.Fatalf("device patch status = %d body=%s", devicePatchRec.Code, devicePatchRec.Body.String())
+	altID := "custom-sast-alt"
+	runtimePolicy := wire.ScanRuntimePolicy{SoftLimitMs: 900000, HardLimitMs: 0, CPUUnits: 1, Parallelism: 1}
+	createBody, err := json.Marshal(wire.CreateCustomScannerRequest{
+		Source:       "custom",
+		ID:           altID,
+		Engine:       "alt",
+		ScopeKind:    string(scancatalog.ScopeSourceDriver),
+		Command:      []string{"true", scancatalog.ArgTokenScanTarget},
+		OutputParser: "sarif",
+		Categories:   []string{"sast"},
+		Runtime:      &runtimePolicy,
+	})
+	testutil.FailErr(t, "marshal create custom", err)
+	createRec := httptest.NewRecorder()
+	srv.ServeHTTP(createRec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/scanners", bytes.NewReader(createBody)))
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create alt scanner status = %d body=%s", createRec.Code, createRec.Body.String())
+	}
+	slotBody, err := json.Marshal(wire.SelectScannerSlotRequest{ScannerID: altID})
+	testutil.FailErr(t, "marshal slot replace", err)
+	slotRec := httptest.NewRecorder()
+	srv.ServeHTTP(slotRec, contractfixture.NewAuthedRequest(http.MethodPut, "/v1/scanners/slots/sast", bytes.NewReader(slotBody)))
+	if slotRec.Code != http.StatusOK {
+		t.Fatalf("replace slot status = %d body=%s", slotRec.Code, slotRec.Body.String())
 	}
 	projListRec := httptest.NewRecorder()
 	srv.ServeHTTP(projListRec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/scanners", nil))
@@ -255,23 +277,23 @@ func TestScannersProjectResetFollowsDeviceChanges(t *testing.T) {
 	}
 	var afterDeviceChange wire.ScannerListResponse
 	testutil.FailErr(t, "decode project list", json.Unmarshal(projListRec.Body.Bytes(), &afterDeviceChange))
-	matched := false
+	sawAltEnabled := false
 	for _, s := range afterDeviceChange.Scanners {
-		if s.ID == hostID {
-			matched = true
-			if s.Enabled != nextDeviceEnabled || s.CatalogSource == "project" {
-				t.Fatalf("expected project to follow device enabled=%v, got %+v", nextDeviceEnabled, s)
-			}
+		if s.CatalogSource == "project" {
+			t.Fatalf("expected no project overlay after device change, got %+v", s)
+		}
+		if s.ID == altID && s.Enabled {
+			sawAltEnabled = true
 		}
 	}
-	if !matched {
-		t.Fatalf("scanner %q missing after device change", hostID)
+	if !sawAltEnabled {
+		t.Fatalf("expected project to follow device slot change to %q, got %+v", altID, afterDeviceChange.Scanners)
 	}
 
 	// Resetting again with no overlay is idempotent.
 	secondResetRec := httptest.NewRecorder()
 	srv.ServeHTTP(secondResetRec, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/scanners", nil))
-	if secondResetRec.Code != http.StatusOK {
+	if secondResetRec.Code != http.StatusNoContent {
 		t.Fatalf("second reset status = %d body=%s", secondResetRec.Code, secondResetRec.Body.String())
 	}
 }

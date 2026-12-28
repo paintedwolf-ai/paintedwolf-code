@@ -364,12 +364,7 @@ func (s *Handler) HandleResetProjectScanners(w http.ResponseWriter, r *http.Requ
 		s.writeScannerStoreError(w, r, err)
 		return
 	}
-	cfg, rejected, err := scancatalog.LoadMergedScannerCatalog(s.ModuleRoot, projectDir, homeDir)
-	if err != nil {
-		s.responses.InternalError(w, r, err)
-		return
-	}
-	httpio.WriteJSON(w, http.StatusOK, s.buildScannerListResponse(cfg, rejected, homeDir, projectDir))
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Handler) lookupScannerSummary(w http.ResponseWriter, r *http.Request, id, projectDir, homeDir string) (wire.ScannerSummary, bool) {

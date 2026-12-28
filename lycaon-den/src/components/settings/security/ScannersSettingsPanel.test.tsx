@@ -119,7 +119,7 @@ function mockClient(overrides: Record<string, unknown> = {}) {
     deleteScanner: vi.fn().mockResolvedValue(undefined),
     replaceScannerSlot: vi.fn().mockResolvedValue(catalog),
     updateProjectScanner: vi.fn().mockResolvedValue(catalog.scanners[0]),
-    resetProjectScanners: vi.fn().mockResolvedValue(catalog),
+    resetProjectScanners: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 }
@@ -538,7 +538,6 @@ describe("ScannersSettingsPanel", () => {
     const listProjectScanners = vi.fn(async () => currentCatalog());
     const resetProjectScanners = vi.fn(async () => {
       projectOverridden = false;
-      return currentCatalog();
     });
     const client = mockClient({
       listProjectScanners,

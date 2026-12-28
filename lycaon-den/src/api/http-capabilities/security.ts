@@ -158,7 +158,7 @@ export interface SecurityClient {
     body: UpdateProjectScannerRequest,
   ): Promise<ScannerSummary>;
   /** Clears all project scanner overrides so the project follows device settings. */
-  resetProjectScanners(projectId: string): Promise<ScannerListResponse>;
+  resetProjectScanners(projectId: string): Promise<void>;
   getApprovalsSettings(projectId?: string): Promise<ApprovalConfigResponse>;
   updateApprovalsSettings(req: UpdateApprovalsSettingsRequest, projectId?: string): Promise<ApprovalConfigResponse>;
   getElevatedAccess(sessionId: string): Promise<ElevatedAccessSummary>;
