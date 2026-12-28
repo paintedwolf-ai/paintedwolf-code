@@ -180,6 +180,8 @@ export function rememberClosedBufferForProject(
     rootId: buf.rootId,
     path: buf.path,
     rootLabel: buf.rootLabel,
+    worktreeId: buf.worktreeId,
+    branchId: buf.branchId,
     pinned: buf.pinned,
     decodeAs: explicitSourceEncoding(buf.encoding),
     source: buf.source,
