@@ -333,11 +333,6 @@ describe("WorkerHistorySection", () => {
 
     // Seed the store strictly via a live worker event (no setWorkers / mergeSessionWorkers reseed).
     const store = createAppStore();
-    store.actions.setCurrentProject({
-      id: "proj-evt",
-      name: "Event Project",
-      roots: [],
-    } as never);
     store.actions.updateWorker({
       worker_id: "job-event-1",
       worker_record_id: "rec-event-distinct",
