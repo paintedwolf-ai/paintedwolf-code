@@ -2,7 +2,7 @@ package workflows
 
 import (
 	"context"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
@@ -75,41 +75,62 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 		t.Fatalf("expected coordinator-security-challenge for 2.0.0, got %+v", binding200)
 	}
 
-	// Each run reads gate feedback from its own version.
+	// Each run resolves its own sealed archive key.
 	active100, ok := h.Workflows.Manager.Policy.ActiveManifest(ctx, sessA.ID)
 	if !ok || active100.Archive != "security-survey/1.0.0" {
 		t.Fatalf("1.0.0 run archive = %+v, want security-survey/1.0.0", active100)
 	}
-	if active200, ok := h.Workflows.Manager.Policy.ActiveManifest(ctx, sessB.ID); !ok || active200.Archive != "security-survey/2.0.0" {
+	active200, ok := h.Workflows.Manager.Policy.ActiveManifest(ctx, sessB.ID)
+	if !ok || active200.Archive != "security-survey/2.0.0" {
 		t.Fatalf("2.0.0 run archive = %+v, want security-survey/2.0.0", active200)
 	}
 
 	catalog, err := feedback.LoadGateFeedbackCatalog()
 	testutil.FailErr(t, "LoadGateFeedbackCatalog", err)
 	cat100 := catalog.WithWorkflowArchive(active100.Archive)
+	cat200 := catalog.WithWorkflowArchive(active200.Archive)
 
-	obs100 := cat100.ProjectObligations(ctx, []string{"evidence_passed:survey_challenged"}, "", nil)
-	if len(obs100) == 0 || obs100[0].ID != "evidence_passed:survey_challenged" {
-		t.Fatalf("expected obligation ID evidence_passed:survey_challenged, got %+v", obs100)
-	}
-	for _, step := range obs100[0].Satisfy {
-		if strings.Contains(step, "NEEDS_INVESTIGATION") {
-			t.Fatalf("1.0.0 gate feedback should not mention NEEDS_INVESTIGATION, got: %s", step)
+	const leaf = "evidence_passed:survey_challenged"
+	noTask := feedback.WithReaderFacts(nil, map[string]any{"profile_has_task": false})
+	heldTask := feedback.WithReaderFacts(nil, map[string]any{"profile_has_task": true})
+
+	project := func(label string, cat *feedback.GateFeedbackCatalog, extras map[string]any) []string {
+		t.Helper()
+		obs := cat.ProjectObligations(ctx, []string{leaf}, "", extras)
+		if len(obs) != 1 || obs[0].ID != leaf || len(obs[0].Satisfy) == 0 {
+			t.Fatalf("%s: expected single nonempty obligation %q, got %+v", label, leaf, obs)
 		}
+		return obs[0].Satisfy
 	}
 
-	obs200 := catalog.ProjectObligations(ctx, []string{"evidence_passed:survey_challenged"}, "", nil)
-	if len(obs200) == 0 || obs200[0].ID != "evidence_passed:survey_challenged" {
-		t.Fatalf("expected obligation ID evidence_passed:survey_challenged, got %+v", obs200)
+	// Exercise A -> B -> live -> A across task capability variation without prose matching.
+	steps100NoTask := project("1.0.0 no-task", cat100, noTask)
+	steps100Held := project("1.0.0 held-task", cat100, heldTask)
+	steps200NoTask := project("2.0.0 no-task", cat200, noTask)
+	steps200Held := project("2.0.0 held-task", cat200, heldTask)
+	stepsLiveNoTask := project("live no-task", catalog, noTask)
+	stepsLiveHeld := project("live held-task", catalog, heldTask)
+	steps100Again := project("1.0.0 repeat", cat100, noTask)
+
+	// Both sealed archives remain unconditional across task capability variation, while live branches on it.
+	if !slices.Equal(steps100NoTask, steps100Held) {
+		t.Fatalf("1.0.0 sealed projection varied with task capability: noTask=%v held=%v", steps100NoTask, steps100Held)
 	}
-	foundInvestigate := false
-	for _, step := range obs200[0].Satisfy {
-		if strings.Contains(step, "NEEDS_INVESTIGATION") {
-			foundInvestigate = true
-			break
-		}
+	if !slices.Equal(steps200NoTask, steps200Held) {
+		t.Fatalf("2.0.0 sealed projection varied with task capability: noTask=%v held=%v", steps200NoTask, steps200Held)
 	}
-	if !foundInvestigate {
-		t.Fatalf("2.0.0 gate feedback should mention NEEDS_INVESTIGATION, got %+v", obs200[0].Satisfy)
+	if slices.Equal(stepsLiveNoTask, stepsLiveHeld) {
+		t.Fatalf("live projection did not vary with task capability: noTask=%v held=%v", stepsLiveNoTask, stepsLiveHeld)
+	}
+
+	// Both sealed projections are distinct from each other and from at least one live branch, and A repeats stably.
+	if slices.Equal(steps100NoTask, steps200NoTask) {
+		t.Fatalf("1.0.0 and 2.0.0 sealed projections must differ: both=%v", steps100NoTask)
+	}
+	if slices.Equal(steps200NoTask, stepsLiveNoTask) && slices.Equal(steps200Held, stepsLiveHeld) {
+		t.Fatalf("2.0.0 sealed projection was indistinguishable from live across both capability states: %v", steps200NoTask)
+	}
+	if !slices.Equal(steps100NoTask, steps100Again) {
+		t.Fatalf("1.0.0 projection drifted after B and live queries: first=%v repeat=%v", steps100NoTask, steps100Again)
 	}
 }
