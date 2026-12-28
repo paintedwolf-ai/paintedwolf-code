@@ -78,14 +78,6 @@ func packCategoryHintListFromMetas(metas []scanbase.ScannerMeta) string {
 	return strings.Join(cats, ", ")
 }
 
-// RegistryScannerIDs returns sorted scanner IDs from the registry (empty filter = all).
-func RegistryScannerIDs(reg scanbase.CodeScannerRegistry) []string {
-	if reg == nil {
-		return nil
-	}
-	return scannerIDsFromMetas(reg.List())
-}
-
 // RegistryPackCategories returns sorted category names that have at least one host engine.
 func RegistryPackCategories(reg scanbase.CodeScannerRegistry) []string {
 	if reg == nil {
