@@ -135,8 +135,9 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
     const openedRes = await openOutsideDoc;
     expect(openedRes.ok()).toBe(true);
     const openedBody = openedRes.request().postDataJSON() as { root_id?: string; path?: string; file_id?: string };
+    const openedJson = (await openedRes.json()) as { file_id?: string; path?: string };
     expect(openedBody.root_id || openedBody.file_id).toBeTruthy();
-    expect(openedBody.path).toBe(changedPath.slice(1));
+    expect(openedJson.path).toBe(changedPath.slice(1));
     await expect(page.getByTestId("files-editor-host").filter({ visible: true })).toContainText(outsideMarker);
     // Project homonymous file remains untouched with its own distinct contents.
     expect(readFileSync(path.join(root, file), "utf8")).toBe(projectContents);
