@@ -331,3 +331,39 @@ func save(q *db.Queries) {
 		})
 	}
 }
+
+func TestUnannouncedCallerOfCoveredTxScopedHelperIsCaught(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Bare(invariantstest.Rule(t, outbox.Family, "mutators-announce-their-transition"))
+	files := map[string]string{
+		"lycaon/go.mod": "module github.com/lycaon/lycaon\n\ngo 1.26\n",
+		"lycaon/internal/db/queries/jobs.sql": `-- name: InsertWorkerJob :exec
+INSERT INTO worker_jobs (id) VALUES (?);`,
+		"lycaon/internal/db/db.go": `package db
+type Queries struct{}
+func (*Queries) InsertWorkerJob() {}`,
+		"lycaon/internal/eventoutbox/outbox.go": `package eventoutbox
+import "database/sql"
+type Outbox struct{}
+func (*Outbox) EnqueueTx(*sql.Tx) {}`,
+		"lycaon/internal/worker/store.go": `package worker
+import (
+	"database/sql"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+)
+func insertTask(q *db.Queries) { q.InsertWorkerJob() }
+func InsertTask(q *db.Queries, o *eventoutbox.Outbox, tx *sql.Tx) {
+	insertTask(q)
+	o.EnqueueTx(tx)
+}
+func EnqueueWithTx(q *db.Queries) {
+	insertTask(q)
+}`,
+	}
+	corpus := invariantstest.Fixture(t, files)
+	res := invariants.Evaluate(corpus, rule)
+	corpus.Close()
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/worker/store.go", 12, "internal/worker/store.go:EnqueueWithTx")
+}

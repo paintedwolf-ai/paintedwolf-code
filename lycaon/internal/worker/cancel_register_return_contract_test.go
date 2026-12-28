@@ -245,6 +245,7 @@ func TestCancelPendingAndHeldWorkersFinalizeSynchronously(t *testing.T) {
 			Prompt:          "work",
 			Brief:           "fixture",
 			Status:          status,
+			HoldReason:      pauseHold(status),
 			ExecutionTarget: api.ExecutionTargetLocal,
 		})
 		testutil.FailErr(t, "Enqueue", err)

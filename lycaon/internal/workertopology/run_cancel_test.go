@@ -221,28 +221,20 @@ func TestEndOfARunBesideADispatchLeavesNothing(t *testing.T) {
 		arrest func(f *canceledRun, end func())
 	}{
 		{"the run still took work", func(f *canceledRun, end func()) { f.gate.after = end }},
-		{"enqueued", func(f *canceledRun, end func()) {
-			f.queue.set(func(q *interceptQueue) { q.onAfterEnqueue = func(api.WorkerTask) { end() } })
-		}},
 		{"admitting its round", func(f *canceledRun, end func()) {
-			f.queue.set(func(q *interceptQueue) {
-				q.onAfterEnqueue = func(api.WorkerTask) { f.handle.beforeNextTx(end) }
-			})
+			f.handle.beforeNextTx(end)
 		}},
-		{"releasing its job", func(f *canceledRun, end func()) {
-			f.queue.set(func(q *interceptQueue) { q.onBeforeRel = func() error { end(); return nil } })
-		}},
-		{"released", func(*canceledRun, func()) {}},
+		{"dispatched", func(*canceledRun, func()) {}},
 	} {
 		t.Run(moment.name, func(t *testing.T) {
 			eachEnd(t, func(t *testing.T, end func(*canceledRun)) {
 				f := newCanceledRun(t, 2)
 				moment.arrest(f, func() { end(f) })
 				_, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
-				if moment.name == "released" {
+				if moment.name == "dispatched" {
 					testutil.FailErr(t, "dispatch", err)
 					end(f)
-				} else if err == nil && moment.name != "releasing its job" {
+				} else if err == nil {
 					t.Error("the dispatch for a canceled run reports success")
 				}
 				f.requireNothingLeft()
@@ -324,7 +316,7 @@ func TestEndedRunTakesNoFurtherRound(t *testing.T) {
 		}
 		next, err := f.sql.Enqueue(t.Context(), api.WorkerTask{
 			ParentSessionID: f.run.SessionID, ProjectID: testdbseed.DefaultProjectID, AgentType: "path-explorer", Prompt: "Explore more", Brief: "more",
-			WorkflowRunID: f.run.ID, WorkflowPhase: f.run.CurrentPhase, WorkflowWorkID: "probe-0", Status: api.WorkerStatusHeld, ExecutionTarget: api.ExecutionTargetLocal,
+			WorkflowRunID: f.run.ID, WorkflowPhase: f.run.CurrentPhase, WorkflowWorkID: "probe-0", Status: api.WorkerStatusPending, ExecutionTarget: api.ExecutionTargetLocal,
 		})
 		testutil.FailErr(t, "enqueue the next round", err)
 		end(f)

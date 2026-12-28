@@ -2,10 +2,10 @@ package workerops_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,22 +50,10 @@ type fixture struct {
 	workerID       string
 	enqueued       []workerops.RoundJob
 	woken          []string
-	released       []string
-	canceled       []string
 	observedRounds map[string]int64
 }
 
 func now() string { return timelayout.Format(time.Now().UTC()) }
-
-func (f *fixture) ReleaseAdmitted(_ context.Context, jobID string) error {
-	f.released = append(f.released, jobID)
-	return nil
-}
-
-func (f *fixture) Cancel(_ context.Context, jobID string, _ *api.WorkerResult) error {
-	f.canceled = append(f.canceled, jobID)
-	return nil
-}
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -83,7 +71,6 @@ func newFixture(t *testing.T) *fixture {
 			f.woken = append(f.woken, jobID)
 			return nil
 		},
-		Held: f,
 		Agents: func(agent string) (bool, bool) {
 			switch agent {
 			case "implementer":
@@ -154,17 +141,21 @@ func (f *fixture) settle(t *testing.T, jobID, legStatus, checkpoint string) {
 }
 
 func (f *fixture) enqueue(next string) workerops.Enqueuer {
-	return func(ctx context.Context, job workerops.RoundJob) (string, string, error) {
+	return func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
 		f.enqueued = append(f.enqueued, job)
-		if _, ok := f.jobs[next]; !ok {
-			_, err := f.db.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-				VALUES (?, ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, next, testdbseed.DefaultProjectID, job.Worker.AgentType, now())
-			if err != nil {
-				return "", "", err
-			}
-			f.jobs[next] = &api.WorkerTask{ID: next, Status: api.WorkerStatusPending}
+		err := write(ctx, next, "local", workerops.JobTxHooks{
+			Insert: func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+					VALUES (?, ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, next, testdbseed.DefaultProjectID, job.Worker.AgentType, now())
+				return err
+			},
+		})
+		if err != nil {
+			return api.WorkerTask{}, err
 		}
-		return next, "local", nil
+		task := api.WorkerTask{ID: next, Status: api.WorkerStatusPending, ChildSessionID: "child", AgentType: job.Worker.AgentType}
+		f.jobs[next] = &task
+		return task, nil
 	}
 }
 
@@ -212,9 +203,6 @@ func TestInstructStartsARoundAndAccountsForTheResult(t *testing.T) {
 	testutil.FailErr(t, "instruct", err)
 	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" || receipt.Accounted != "result-job-1" {
 		t.Fatalf("receipt = %+v", receipt)
-	}
-	if len(f.released) != 1 || f.released[0] != "job-2" {
-		t.Fatalf("released = %v, want the new round's job once its round is recorded", f.released)
 	}
 	if len(f.enqueued) != 1 || f.enqueued[0].ScopeMode != "write" || f.enqueued[0].AgentType != "implementer" {
 		t.Fatalf("enqueued = %+v", f.enqueued)
@@ -436,7 +424,6 @@ func TestHeldRoundSaysWhatItWaitsFor(t *testing.T) {
 	}{
 		workerstate.HeldByPause:     {workerstate.Waiting, workerstate.ReasonRunPaused},
 		workerstate.HeldForDecision: {workerstate.Asking, workerstate.ReasonNone},
-		workerstate.HeldForRound:    {workerstate.Working, workerstate.ReasonQueued},
 	} {
 		t.Run(string(reason), func(t *testing.T) {
 			f := newFixture(t)
@@ -505,12 +492,17 @@ func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 func TestConcurrentInstructionsStartOneRound(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
-	for _, id := range []string{"job-a", "job-b"} {
-		f.job(t, id, api.WorkerStatusPending, "")
-	}
 	var next atomic.Int32
-	enqueue := func(context.Context, workerops.RoundJob) (string, string, error) {
-		return []string{"job-a", "job-b"}[next.Add(1)-1], "local", nil
+	enqueue := func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
+		id := []string{"job-a", "job-b"}[next.Add(1)-1]
+		err := write(ctx, id, "local", workerops.JobTxHooks{
+			Insert: func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+					VALUES (?, ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, id, testdbseed.DefaultProjectID, job.Worker.AgentType, now())
+				return err
+			},
+		})
+		return api.WorkerTask{ID: id, Status: api.WorkerStatusPending}, err
 	}
 	var wg sync.WaitGroup
 	receipts := make([]workerops.Receipt, 2)
@@ -648,28 +640,46 @@ func TestReadBoundedParityAndHistoryPagedBounds(t *testing.T) {
 	}
 }
 
-// A run can end between the job and the round: the job must not stay behind.
+// A run can end before the round transaction commits: the job must not stay behind.
 func TestInstructCancelsTheJobOfARefusedRound(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
 	testdbseed.InsertWorkflowRun(t, f.db, "run-1", "coord", testdbseed.DefaultProjectID)
-	enqueue := f.enqueue("job-2")
-	_, err := f.instruct(t, "instruct-1", workerops.Instruction{Worker: "surveyor", Instructions: "go on"}, func(ctx context.Context, job workerops.RoundJob) (string, string, error) {
-		id, target, err := enqueue(ctx, job)
-		if err != nil {
-			return "", "", err
-		}
-		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET workflow_run_id = 'run-1' WHERE id = ?`, id)
-		testutil.FailErr(t, "bind the job", err)
-		_, err = f.db.ExecContext(ctx, `UPDATE workflow_runs SET status = 'canceled', completed_at = updated_at WHERE id = 'run-1'`)
-		testutil.FailErr(t, "end the run", err)
-		return id, target, nil
+	_, err := f.instruct(t, "instruct-1", workerops.Instruction{Worker: "surveyor", Instructions: "go on"}, func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
+		err := write(ctx, "job-2", "local", workerops.JobTxHooks{
+			Insert: func(ctx context.Context, tx *sql.Tx) error {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, workflow_run_id, agent_type, status, prompt, brief, created_at)
+					VALUES ('job-2', ?, 'coord', 'child', 'run-1', ?, 'pending', 'p', 'b', ?)`, testdbseed.DefaultProjectID, job.Worker.AgentType, now()); err != nil {
+					return err
+				}
+				_, err := tx.ExecContext(ctx, `UPDATE workflow_runs SET status = 'canceled', completed_at = updated_at WHERE id = 'run-1'`)
+				return err
+			},
+		})
+		return api.WorkerTask{ID: "job-2"}, err
 	})
 	if stopped, ok := runstate.IsNotRunnable(err); !ok || stopped.RunID != "run-1" {
 		t.Fatalf("instruction for an ended run = %v, want it refused as ended", err)
 	}
-	if len(f.released) != 0 || !slices.Equal(f.canceled, []string{"job-2"}) {
-		t.Fatalf("released %v and canceled %v, want only job-2 canceled", f.released, f.canceled)
+	var count int
+	testutil.FailErr(t, "count job-2", f.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_jobs WHERE id = 'job-2'`).Scan(&count))
+	if count != 0 {
+		t.Fatalf("job-2 rows = %d, want 0 after rollback", count)
+	}
+}
+
+// If enqueue skips write without a committed start_round operation, Instruct
+// refuses the call rather than inventing a synthetic receipt.
+func TestInstructRefusesSkippedWriteWithoutCommittedOperation(t *testing.T) {
+	f := newFixture(t)
+	f.round(t, "job-1", "complete", "")
+	_, err := f.instruct(t, "skipped-write", workerops.Instruction{
+		Worker: "surveyor", Instructions: "continue work",
+	}, func(context.Context, workerops.RoundJob, func(context.Context, string, string, workerops.JobTxHooks) error) (api.WorkerTask, error) {
+		return api.WorkerTask{ID: "job-2"}, nil
+	})
+	if !errors.Is(err, workerrecords.ErrOperationConflict) {
+		t.Fatalf("instruct with skipped write and no operation = %v, want ErrOperationConflict", err)
 	}
 }
 

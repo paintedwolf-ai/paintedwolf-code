@@ -238,8 +238,9 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("blueprint worker plan tools: %w", err)
 	}
 	workerOps := &workerops.Service{
-		Reader: b.boards.WorkerReader(), Agents: prompts.AgentMutationCapable,
-		Accounted: b.boards.ReleaseAccounted, Held: b.workerRuntime.Queue,
+		Reader:     b.boards.WorkerReader(),
+		Agents:     prompts.AgentMutationCapable,
+		Accounted:  b.boards.ReleaseAccounted,
 		WakeParked: b.wakeParkedWorker,
 	}
 	taskDeps := taskToolDeps(b)

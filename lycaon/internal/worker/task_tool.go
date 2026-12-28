@@ -155,9 +155,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			WorkspaceRootID: projScope.WorkspaceRootID,
 			WorkspacePath:   projScope.WorkspacePath,
 			SpawnReason:     api.SpawnReasonHumanRequest,
-			// Held until its round is recorded, so no executor claims it
-			// as work without a round.
-			Status:          api.WorkerStatusHeld,
+			Status:          api.WorkerStatusPending,
 			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
 		}
 		if err := ApplyEnqueueDefaults(&task, projScope, deps.Workers); err != nil {

@@ -252,7 +252,7 @@ func appendSucceededReviewAgent(t *testing.T, h *Harness, ctx context.Context, s
 	t.Helper()
 	task := api.WorkerTask{
 		ID: uuid.NewString(), ParentSessionID: sess.ID, AgentType: agent, Prompt: "review " + agent, Brief: "review " + agent,
-		Status: api.WorkerStatusHeld, SpawnReason: api.SpawnReasonHumanRequest, Scope: &api.TaskScope{Mode: "read"},
+		Status: api.WorkerStatusPending, SpawnReason: api.SpawnReasonHumanRequest, Scope: &api.TaskScope{Mode: "read"},
 	}
 	testutil.FailErr(t, "bind reviewer "+agent, h.Workflows.Manager.Fanout.BindWorkflowTask(ctx, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}, workID, &task))
 	testutil.FailErr(t, "enqueue defaults "+agent, worker.ApplyEnqueueDefaults(&task,
@@ -273,7 +273,6 @@ func appendSucceededReviewAgent(t *testing.T, h *Harness, ctx context.Context, s
 		JobID: jobID, ExecutionTarget: string(api.ExecutionTargetLocal),
 	})
 	testutil.FailErr(t, "admit review round "+agent, err)
-	testutil.FailErr(t, "release review round "+agent, h.Workers.Queue.ReleaseAdmitted(ctx, jobID))
 	completeQueuedFixtureWork(t, h, ctx, sess.ProjectID, jobID)
 	testutil.FailErr(t, "AppendMessages "+agent, h.Store.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 		Role: api.MessageRoleTool,

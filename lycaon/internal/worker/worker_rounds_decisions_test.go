@@ -94,7 +94,6 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 		Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
-		Held:       services.Queue,
 	}
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
@@ -1267,14 +1266,14 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 		t.Fatalf("rev-gamma after crash before account = %v, want ErrWorkerNotFound", err)
 	}
 
-	// Step 4: break off after transaction commits, before StartHeldJob/ReleaseAdmitted.
-	// Both restarts release rev-delta to pending and preserve the committed accounting.
-	execSQL(`CREATE TEMP TRIGGER rev_crash_before_release BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'process died before release'); END;`)
-	if _, err := callReview("rev-call-release-1", "rev-delta"); err == nil {
-		t.Fatal("review task succeeded despite rev_crash_before_release")
+	// Step 4: once the transaction commits, rev-delta is immediately pending
+	// with no follow-up UPDATE to worker_jobs and the accounting preserved.
+	execSQL(`CREATE TEMP TRIGGER rev_forbid_job_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'unexpected post-commit update'); END;`)
+	if _, err := callReview("rev-call-release-1", "rev-delta"); err != nil {
+		t.Fatalf("review task failed when worker_jobs updates were forbidden: %v", err)
 	}
-	execSQL(`DROP TRIGGER rev_crash_before_release;`)
-	restartTwice("crash_before_release")
+	execSQL(`DROP TRIGGER rev_forbid_job_update;`)
+	restartTwice("immediate_pending")
 	if !isAccounted() {
 		t.Fatal("review source was NOT accounted after transaction committed and restart settled rev-delta")
 	}
@@ -1406,14 +1405,14 @@ func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *tes
 		t.Fatalf("attempt-2 after crash before job = %v, want ErrWorkerNotFound", err)
 	}
 
-	// 3. Broken off after tx commits, before ReleaseAdmitted: restart settles
-	// attempt-2 to pending and attempt-1 is superseded.
-	execSQL(`CREATE TEMP TRIGGER wf_crash_before_release BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'process died before release'); END;`)
-	if err := callWF("wf-crash-release", "attempt-2"); err == nil {
-		t.Fatal("workflow replacement succeeded despite wf_crash_before_release")
+	// 3. Committed replacement immediately leaves attempt-2 pending and
+	// attempt-1 superseded without any follow-up UPDATE to worker_jobs.
+	execSQL(`CREATE TEMP TRIGGER wf_forbid_job_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'unexpected post-commit update'); END;`)
+	if err := callWF("wf-crash-release", "attempt-2"); err != nil {
+		t.Fatalf("workflow replacement failed when worker_jobs updates were forbidden: %v", err)
 	}
-	execSQL(`DROP TRIGGER wf_crash_before_release;`)
-	testutil.FailErr(t, "settle after wf_crash_before_release", f.queue.SettleLeftHeldJobs(ctx))
+	execSQL(`DROP TRIGGER wf_forbid_job_update;`)
+	testutil.FailErr(t, "settle after wf_forbid_job_update", f.queue.SettleLeftHeldJobs(ctx))
 	closedOld, err := f.records.Worker(ctx, f.coord, oldW.WorkerID)
 	testutil.FailErr(t, "read earlier worker after committed replacement", err)
 	if closedOld.ClosedAt == "" || closedOld.ClosedReason != workerrecords.CloseSuperseded {
@@ -1509,14 +1508,14 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 		t.Fatalf("planned worker rounds after failed start = %d, want 0", len(rounds))
 	}
 
-	// 2. Broken off after tx commits, before ReleaseAdmitted: restart releases
-	// the job with the updated charter.
-	execSQL(`CREATE TEMP TRIGGER plan_crash_before_release BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'process died before release'); END;`)
-	if err := callPlanned("plan-call-2", "committed updated goal"); err == nil {
-		t.Fatal("planned worker start succeeded despite plan_crash_before_release")
+	// 2. Committed planned start immediately leaves the job pending with the
+	// updated charter and no follow-up UPDATE to worker_jobs.
+	execSQL(`CREATE TEMP TRIGGER plan_forbid_job_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'unexpected post-commit update'); END;`)
+	if err := callPlanned("plan-call-2", "committed updated goal"); err != nil {
+		t.Fatalf("planned worker start failed when worker_jobs updates were forbidden: %v", err)
 	}
-	execSQL(`DROP TRIGGER plan_crash_before_release;`)
-	testutil.FailErr(t, "settle after plan_crash_before_release", f.queue.SettleLeftHeldJobs(ctx))
+	execSQL(`DROP TRIGGER plan_forbid_job_update;`)
+	testutil.FailErr(t, "settle after plan_forbid_job_update", f.queue.SettleLeftHeldJobs(ctx))
 	w, err = f.records.Worker(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker after committed start", err)
 	if !strings.Contains(w.Charter.SharedContext, "committed updated goal") {
@@ -1589,16 +1588,16 @@ func TestInstructWorkerStartBrokenOffLeavesExactBeforeOrAfter(t *testing.T) {
 		t.Fatal("previous result was accounted despite failed instruct")
 	}
 
-	// 2. Broken off after StartRound commits, before ReleaseAdmitted: restart
-	// releases round 2 and preserves accounting.
-	execSQL(`CREATE TEMP TRIGGER inst_crash_before_release BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'process died before release'); END;`)
+	// 2. Committed instruct immediately leaves round 2 pending with the
+	// previous result accounted and no follow-up UPDATE to worker_jobs.
+	execSQL(`CREATE TEMP TRIGGER inst_forbid_job_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'unexpected post-commit update'); END;`)
 	if _, _, err := f.runTool(t, InstructWorkerTool, "inst-crash-2", map[string]any{
 		"worker": "steady", "instructions": "continue work committed",
-	}, false); err == nil {
-		t.Fatal("instruct_worker succeeded despite inst_crash_before_release")
+	}, false); err != nil {
+		t.Fatalf("instruct_worker failed when worker_jobs updates were forbidden: %v", err)
 	}
-	execSQL(`DROP TRIGGER inst_crash_before_release;`)
-	testutil.FailErr(t, "settle after inst_crash_before_release", f.queue.SettleLeftHeldJobs(ctx))
+	execSQL(`DROP TRIGGER inst_forbid_job_update;`)
+	testutil.FailErr(t, "settle after inst_forbid_job_update", f.queue.SettleLeftHeldJobs(ctx))
 	rounds, err = f.records.Rounds(ctx, f.coord, w.WorkerID)
 	testutil.FailErr(t, "rounds after committed instruct", err)
 	if len(rounds) != 2 {

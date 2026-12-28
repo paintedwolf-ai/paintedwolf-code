@@ -2,19 +2,19 @@ package workertopology
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// DispatchUnit enqueues a unit's job held, admits its round and releases it. A
-// job whose dispatch fails before the release is canceled; one that cannot be
-// canceled either stays held, and the end of its run cancels it.
+// DispatchUnit inserts a unit's job and admits its round in one transaction so
+// the job is claimable with the commit and no job exists without a round.
 func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 	batchID = strings.TrimSpace(batchID)
 	r.mu.Lock()
@@ -37,34 +37,57 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		return nil, fmt.Errorf("topology unit %q not found in batch %q: %w", unitID, batchID, orchestration.ErrTopologyUnitNotFound)
 	}
 
-	jobID, err := r.Queue.Enqueue(ctx, buildDispatchTask(batchCopy, unitCopy))
+	actor := coordinatorActorForSession(batchCopy.SessionID)
+	roundOp := workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID}
+	if kind, raw, exists, err := r.Records.Operation(ctx, actor, roundOp.ID); err != nil {
+		return nil, err
+	} else if exists {
+		if kind != "admit_round" {
+			return nil, workerrecords.ErrOperationConflict
+		}
+		var receipt workerrecords.RoundReceipt
+		if err := json.Unmarshal(raw, &receipt); err != nil {
+			return nil, err
+		}
+		if receipt.WorkerID != unitCopy.WorkerID {
+			return nil, workerrecords.ErrOperationConflict
+		}
+		unit := r.recordDispatchedUnit(batchID, unitID, receipt.JobID, "", batchCopy.WorkspacePath)
+		return &unit, nil
+	}
+
+	stored, err := r.Queue.EnqueueWithTx(ctx, batchCopy.ProjectID, buildDispatchTask(batchCopy, unitCopy), func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
+		res, err := r.Records.StartWorkerRound(ctx, workerrecords.StartWorkerRequest{
+			Actor:            actor,
+			RoundOp:          roundOp,
+			ExistingWorkerID: unitCopy.WorkerID,
+			RoundSpec: workerrecords.RoundSpec{
+				JobID:           prepared.ID,
+				ExecutionTarget: string(prepared.ExecutionTarget),
+			},
+			InsertJob:   hooks.Insert,
+			AnnounceJob: hooks.Announce,
+		})
+		if errors.Is(err, workerrecords.ErrWorkerClosed) {
+			return "", fmt.Errorf("topology unit %q closed in batch %q: %w: %w", unitID, batchID, orchestration.ErrTopologyUnitNotFound, err)
+		}
+		if err != nil {
+			return "", err
+		}
+		return res.Round.JobID, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	actor := coordinatorActorForSession(batchCopy.SessionID)
-	roundOp := workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID}
-	admitted := false
-	if err := workerops.StartHeldJob(ctx, r.Queue, jobID, func() error {
-		_, err := r.Records.AdmitRound(ctx, actor, roundOp, unitCopy.WorkerID, workerrecords.RoundSpec{
-			JobID:           jobID,
-			ExecutionTarget: string(api.ExecutionTargetLocal),
-		})
-		admitted = err == nil
-		if errors.Is(err, workerrecords.ErrWorkerClosed) {
-			return fmt.Errorf("topology unit %q closed in batch %q: %w: %w", unitID, batchID, orchestration.ErrTopologyUnitNotFound, err)
-		}
-		return err
-	}); err != nil {
-		if admitted && errors.Is(err, workerops.ErrHeldJobLeft) {
-			r.recordDispatchedUnit(batchID, unitID, jobID)
-		}
-		return nil, err
+	wsRoot := stored.WorkspaceRoot
+	if wsRoot == "" {
+		wsRoot = stored.WorkspacePath
 	}
-	r.recordDispatchedUnit(batchID, unitID, jobID)
-	return r.GetUnit(ctx, batchID, unitID)
+	unit := r.recordDispatchedUnit(batchID, unitID, stored.ID, stored.WorkspaceRootID, wsRoot)
+	return &unit, nil
 }
 
-func (r *Runtime) recordDispatchedUnit(batchID, unitID, jobID string) {
+func (r *Runtime) recordDispatchedUnit(batchID, unitID, jobID, wsID, wsRoot string) orchestration.TopologyUnit {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i := range r.units[batchID] {
@@ -72,11 +95,18 @@ func (r *Runtime) recordDispatchedUnit(batchID, unitID, jobID string) {
 			continue
 		}
 		r.units[batchID][i].JobID = jobID
+		if wsID != "" {
+			r.units[batchID][i].WorkspaceID = wsID
+		}
+		if wsRoot != "" {
+			r.units[batchID][i].WorkspaceRoot = wsRoot
+		}
 		if !r.units[batchID][i].Status.IsTerminal() {
 			r.units[batchID][i].Status = api.LegStatusDispatched
 		}
-		break
+		return r.units[batchID][i]
 	}
+	return orchestration.TopologyUnit{ID: unitID, JobID: jobID, WorkspaceID: wsID, WorkspaceRoot: wsRoot, Status: api.LegStatusDispatched}
 }
 
 func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestration.TopologyUnit) api.WorkerTask {
@@ -117,7 +147,7 @@ func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestra
 		WorkflowPhase:   workflowPhase,
 		WorkflowWorkID:  workflowWorkID,
 		SpawnReason:     api.SpawnReasonInitial,
-		Status:          api.WorkerStatusHeld,
+		Status:          api.WorkerStatusPending,
 		ExecutionTarget: api.ExecutionTargetLocal,
 	}
 }

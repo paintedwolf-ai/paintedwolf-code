@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -459,13 +458,13 @@ func TestDamagedScopeRefusesWorkAndAllowsCancellation(t *testing.T) {
 				t.Fatalf("unknown scope admitted: %v", err)
 			}
 			bad := api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "work", Brief: "work", Scope: &api.TaskScope{Mode: "typo"}}
-			_, err := q.EnqueueWithTx(ctx, bad.ProjectID, bad, func(ctx context.Context, prepared api.WorkerTask, insert func(context.Context, *sql.Tx) error) (string, error) {
+			_, err := q.EnqueueWithTx(ctx, bad.ProjectID, bad, func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error) {
 				tx, err := q.store.db.BeginTx(ctx, nil)
 				if err != nil {
 					return "", err
 				}
 				defer func() { _ = tx.Rollback() }()
-				return prepared.ID, insert(ctx, tx)
+				return prepared.ID, hooks.Insert(ctx, tx)
 			})
 			if !errors.Is(err, workerrecords.ErrInvalidScope) {
 				t.Fatalf("atomic insert accepted invalid scope: %v", err)

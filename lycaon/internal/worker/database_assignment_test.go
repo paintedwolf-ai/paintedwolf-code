@@ -102,7 +102,7 @@ func TestDatabaseAssignmentRequiresRunningStatusEvenWithLiveLease(t *testing.T) 
 	for _, status := range api.AllWorkerStatusValues() {
 		reason := ""
 		if status == api.WorkerStatusHeld {
-			reason = string(workerstate.HeldForRound)
+			reason = string(workerstate.HeldByPause)
 		}
 		_, err := q.store.db.ExecContext(t.Context(), "UPDATE worker_jobs SET status = ?, hold_reason = ? WHERE id = ?", status, reason, task.ID)
 		testutil.FailErr(t, "set worker status "+string(status), err)
