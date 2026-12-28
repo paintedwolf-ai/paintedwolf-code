@@ -20,10 +20,8 @@ import {
   rewindIncompleteMessage,
   runRewind,
 } from "./session-recovery.ts";
-import {
-  pendingAttachmentsFromRestore,
-  restorePendingAttachments,
-} from "../transcript/content/restore-attachments.ts";
+import { restorePendingAttachments } from "../transcript/content/restore-attachments.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import { setPreflightReport } from "../../platform/persistence/preflight-report.ts";
 
 vi.mock("../session/session-transcript-hydrate.ts", () => ({
@@ -428,7 +426,7 @@ describe("runRewind", () => {
     const fence =
       '```attachment filename="notes.txt" mime="text/plain" truncated="false"\n' +
       "SYNTHETIC_ATTACHMENT_PAYLOAD\n```";
-    const client = {
+    const client = stubClient({
       rewindSession: vi.fn(async () => ({
         restored_paths: [],
         truncated_message_count: 1,
@@ -448,7 +446,7 @@ describe("runRewind", () => {
         ],
       })),
       listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0 })),
-    } as unknown as LycaonClient;
+    });
 
     const outcome = await runRewind(
       {
@@ -502,7 +500,7 @@ describe("runRewind", () => {
 
 describe("restored attachment identity", () => {
   it("restages uploaded text and document blob IDs", () => {
-    const pending = pendingAttachmentsFromRestore({
+    const { pending } = restorePendingAttachments({
       projectId: "p1",
       sessionId: "destination",
       project: undefined,
@@ -526,7 +524,7 @@ describe("restored attachment identity", () => {
   });
 
   it("preserves a search hit's source session", () => {
-    const pending = pendingAttachmentsFromRestore({
+    const { pending } = restorePendingAttachments({
       projectId: "p1",
       sessionId: "destination",
       project: undefined,
@@ -550,7 +548,7 @@ describe("restored attachment identity", () => {
   });
 
   it("skips incomplete attachment identities", () => {
-    const pending = pendingAttachmentsFromRestore({
+    const { pending } = restorePendingAttachments({
       projectId: "p1",
       sessionId: "destination",
       project: undefined,

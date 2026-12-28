@@ -115,7 +115,7 @@ function chipToPending(
   }
 }
 
-export type RestoredAttachmentsResult = {
+type RestoredAttachmentsResult = {
   pending: ComposerPendingAttachment[];
   /** Number of attachment chips on the rewound ask that could not be rebuilt. */
   droppedCount: number;
@@ -168,15 +168,4 @@ export function restorePendingAttachments(args: {
   }
   out.push(...sources);
   return { pending: out, droppedCount };
-}
-
-/** Convert restored metadata into pending attachments. */
-export function pendingAttachmentsFromRestore(args: {
-  projectId: string;
-  sessionId: string;
-  project: Project | undefined;
-  contentParts?: readonly MessageContentPart[] | null;
-  artifactIds?: readonly string[] | null;
-}): ComposerPendingAttachment[] {
-  return restorePendingAttachments(args).pending;
 }

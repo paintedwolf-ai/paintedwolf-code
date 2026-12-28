@@ -56,7 +56,7 @@ export type RunRewindDeps = {
   projects: readonly Project[];
 };
 
-export type RewindStagingState =
+type RewindStagingState =
   | { ok: true }
   | { ok: false; reason: string };
 
