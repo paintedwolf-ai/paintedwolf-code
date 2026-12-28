@@ -170,18 +170,15 @@ func resolveExistingPath(raw string) (string, error) {
 
 // resolveOutputPath resolves an output destination without falling back to lexical
 // cleaning over untraversable parents or stripping a trailing directory separator.
+// filepath.Split preserves volume/root prefixes (such as C:\ on Windows) without
+// lexically collapsing ".." components.
 func resolveOutputPath(raw string) (string, error) {
 	if raw == "" || strings.HasSuffix(raw, string(os.PathSeparator)) || strings.HasSuffix(raw, "/") {
 		return "", fmt.Errorf("invalid output file path %q", raw)
 	}
-	var parent, base string
-	if idx := strings.LastIndexAny(raw, string(os.PathSeparator)+"/"); idx >= 0 {
-		parent, base = raw[:idx], raw[idx+1:]
-		if parent == "" {
-			parent = string(os.PathSeparator)
-		}
-	} else {
-		parent, base = ".", raw
+	parent, base := filepath.Split(raw)
+	if parent == "" {
+		parent = "."
 	}
 	if base == "" || base == "." || base == ".." {
 		return "", fmt.Errorf("invalid output file path %q", raw)

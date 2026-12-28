@@ -594,6 +594,20 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 		if !bytes.Equal(sentinel, got) {
 			t.Fatalf("existing sentinel modified by trailing slash: got %q", got)
 		}
+
+		// Valid symlink/.. parent traversal resolves through the symlink target.
+		nestedSub := filepath.Join(dir, "nested", "sub")
+		testutil.FailErr(t, "mkdir nested/sub", os.MkdirAll(nestedSub, 0o700))
+		symLink := filepath.Join(dir, "link")
+		testutil.FailErr(t, "symlink to nested/sub", os.Symlink(nestedSub, symLink))
+		rawValidSymDotDot := symLink + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "via-sym.jsonl"
+		gotResolved, err := resolveOutputPath(rawValidSymDotDot)
+		testutil.FailErr(t, "resolve valid symlink/.. output path", err)
+		wantParent, err := filepath.EvalSymlinks(filepath.Join(dir, "nested"))
+		testutil.FailErr(t, "eval nested dir", err)
+		if wantResolved := filepath.Join(wantParent, "via-sym.jsonl"); gotResolved != wantResolved {
+			t.Fatalf("resolveOutputPath(%q) = %q, want %q", rawValidSymDotDot, gotResolved, wantResolved)
+		}
 	})
 
 	t.Run("normal_relative_filename_and_normal_overwrite_succeed", func(t *testing.T) {
