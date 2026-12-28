@@ -31,7 +31,7 @@ func (r *Runtime) OnWorkflowPhaseEnter(ctx context.Context, rc *workflowphases.R
 		if err != nil {
 			return err
 		}
-		if run == nil || run.Status != wire.WorkflowRunStatusRunning || run.Revision != rc.Revision {
+		if run == nil || run.Status != wire.WorkflowRunStatusRunning || run.Revision != rc.Revision || strings.TrimSpace(run.CurrentPhase) != strings.TrimSpace(rc.Phase) {
 			return nil
 		}
 		currentRun = run
@@ -56,7 +56,9 @@ func (r *Runtime) OnWorkflowPhaseEnter(ctx context.Context, rc *workflowphases.R
 			}
 		}
 		if run != nil && r.deps.StartOrchestratedTopology != nil {
-			run.CurrentPhase = rc.Phase
+			if rc.Revision == 0 {
+				run.CurrentPhase = rc.Phase
+			}
 			if err := r.deps.StartOrchestratedTopology(ctx, rc.SessionID, run); err != nil {
 				return err
 			}
@@ -210,7 +212,9 @@ func (r *Runtime) readActiveForRevision(ctx context.Context, run *wire.WorkflowR
 	if err != nil {
 		return nil, nil, err
 	}
-	if active == nil || active.ID != run.ID || active.Status != wire.WorkflowRunStatusRunning || (run.Revision > 0 && active.Revision != run.Revision) {
+	if active == nil || active.ID != run.ID || active.Status != wire.WorkflowRunStatusRunning ||
+		(run.Revision > 0 && active.Revision != run.Revision) ||
+		(strings.TrimSpace(run.CurrentPhase) != "" && strings.TrimSpace(active.CurrentPhase) != strings.TrimSpace(run.CurrentPhase)) {
 		return nil, nil, nil
 	}
 	vars, err := r.deps.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, active.ID)
