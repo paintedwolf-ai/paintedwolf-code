@@ -455,11 +455,11 @@ it("ignores an older same-projection revealLine that resolves after a newer reve
   ];
   const frameObj: SourceComparisonFrame = {
     view_id: "view-same",
-    intent_revision: 1,
-    projection_revision: 1,
+    intent_revision: "1",
+    projection_revision: "1",
     anchor: { row: 0 },
     span: { start: 0, end: 12 },
-    extent: { rows: 12 },
+    extent: { rows: 12, complete: true },
     rows,
   };
   let firstLocateEntered!: () => void;
@@ -484,9 +484,9 @@ it("ignores an older same-projection revealLine that resolves after a newer reve
       state: () => ({
         id: "view-same",
         state: "ready" as const,
-        intent_revision: 1,
-        projection_revision: 1,
-        extent: { rows: 12 },
+        intent_revision: "1",
+        projection_revision: "1",
+        extent: { rows: 12, complete: true },
       }),
       subscribe: () => () => {},
       attach: () => () => {},
@@ -627,11 +627,11 @@ it("recovers projection following and range loading when a rejected revealLine s
     }
     return {
       view_id: "view-nav",
-      intent_revision: 1,
-      projection_revision: projectionRevision,
+      intent_revision: "1",
+      projection_revision: String(projectionRevision),
       anchor: { row: start },
       span: { start, end },
-      extent: { rows: totalRows },
+      extent: { rows: totalRows, complete: true },
       rows,
     };
   };
@@ -658,9 +658,9 @@ it("recovers projection following and range loading when a rejected revealLine s
       state: () => ({
         id: "view-nav",
         state: "ready" as const,
-        intent_revision: 1,
-        projection_revision: projectionRevision,
-        extent: { rows: totalRows },
+        intent_revision: "1",
+        projection_revision: String(projectionRevision),
+        extent: { rows: totalRows, complete: true },
       }),
       subscribe: (listener: () => void) => {
         listeners.add(listener);
@@ -714,11 +714,11 @@ it("prevents a stale offscreen reveal from resetting navigation state after an a
     const revealGate = new Promise<void>((resolve) => { settleReveal = resolve; });
     const makeFrame = (start: number): SourceComparisonFrame => ({
       view_id: viewId,
-      intent_revision: 1,
-      projection_revision: projectionRevision,
+      intent_revision: "1",
+      projection_revision: String(projectionRevision),
       anchor: { row: start },
       span: { start, end: Math.min(400, start + 200) },
-      extent: { rows: 400 },
+      extent: { rows: 400, complete: true },
       rows: Array.from({ length: Math.min(200, 400 - start) }, (_, i) => ({
         index: start + i,
         end: start + i + 1,
@@ -743,9 +743,9 @@ it("prevents a stale offscreen reveal from resetting navigation state after an a
         state: () => ({
           id: viewId,
           state: "ready" as const,
-          intent_revision: 1,
-          projection_revision: projectionRevision,
-          extent: { rows: 400 },
+          intent_revision: "1",
+          projection_revision: String(projectionRevision),
+          extent: { rows: 400, complete: true },
         }),
         subscribe: (listener: () => void) => {
           listeners.add(listener);

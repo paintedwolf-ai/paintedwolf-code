@@ -204,28 +204,28 @@ describe("FilesEditor", () => {
     registerNoticePublisher(store);
     try {
       const host = sourceReaderFixture();
-      let releaseSummary!: () => void;
-      const summaryGate = new Promise<void>((resolve) => { releaseSummary = resolve; });
+      let releaseRows!: () => void;
+      const rowsGate = new Promise<void>((resolve) => { releaseRows = resolve; });
       const buf = loadedBuffer({ content: "current-body\n" });
+      const reference = host.prepare("historical-v1\n", "historical-v1\n", buf.path);
       const version = {
-        version_id: "ver-1",
+        source: { kind: "reader" as const, reader: reference },
+        versionId: "ver-1",
+        fileId: "file-1",
+        rootId: buf.rootId,
+        path: buf.path,
+        op: undefined,
+        ts: "2026-01-01T00:00:00Z",
+        beforeAvailability: "available" as const,
         sha256: "ver-sha-1",
+        sizeBytes: 14,
         availability: "available" as const,
-        size_bytes: 14,
-        recorded_at: "2026-01-01T00:00:00Z",
       };
-      const baseMethods = host.methods;
       const client = stubClient({
-        ...baseMethods,
-        prepareSourceComparison: vi.fn(async (projectId, body) => {
-          const ref = host.prepare("historical-v1\n", "historical-v1\n", buf.path);
-          return baseMethods.prepareSourceComparison
-            ? { ...ref, project_id: projectId, body_path: body.path }
-            : ref;
-        }),
-        getSourceComparisonSummary: vi.fn(async (projectId, ref) => {
-          await summaryGate;
-          return baseMethods.getSourceComparisonSummary(projectId, ref);
+        ...host.methods,
+        getSourceViewRows: vi.fn(async (...args) => {
+          await rowsGate;
+          return host.methods.getSourceViewRows(...args);
         }),
       });
 
@@ -252,7 +252,7 @@ describe("FilesEditor", () => {
       expect(screen.getByTestId("files-editor-copy").getAttribute("aria-label")).not.toContain("Copied");
 
       // Once painted, toolbar copy-contents writes the displayed historical text.
-      releaseSummary();
+      releaseRows();
       await waitFor(() => {
         expect(screen.getByTestId("source-reader").textContent).toContain("historical-v1");
       });
