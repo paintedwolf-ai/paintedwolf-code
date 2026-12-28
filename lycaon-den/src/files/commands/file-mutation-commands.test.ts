@@ -478,6 +478,7 @@ it("distinguishes own in-flight discard from true supersession and ignores stale
   const actionA = confirmations.ensureCleanDiskForEditorAction(first);
   flush();
   confirmations.onConfirmDiscard();
+  flush();
   expect(confirmations.confirm()).toBeNull();
   resolveOwnDiscard();
   await expect(actionA).resolves.toBe("proceed");
