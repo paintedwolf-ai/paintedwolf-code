@@ -253,7 +253,7 @@ func activated(ctx context.Context, ledger string) (known map[string]bool, err e
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='activations')").Scan(&recorded); err != nil || !recorded {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, "SELECT owner FROM activations")
+	rows, err := db.QueryContext(ctx, "SELECT database_key FROM activations")
 	if err != nil {
 		return nil, err
 	}

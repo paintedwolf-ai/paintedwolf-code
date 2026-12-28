@@ -215,7 +215,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	d := b.frame.area.directory
 	known, ready := true, false
 	err := d.useLedger(ctx, "ro", func(db *sql.DB) error {
-		err := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
+		err := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE database_key=?", key).Scan(&ready)
 		if errors.Is(err, sql.ErrNoRows) {
 			known, err = false, nil
 		}
@@ -284,7 +284,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 				return err
 			}
 			return d.useLedger(ctx, "rw", func(db *sql.DB) error {
-				result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
+				result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE database_key=?", key)
 				if err != nil {
 					return err
 				}

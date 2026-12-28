@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	investigationOwner = "saved"
+	investigationKey = "saved"
 	ledgerFile         = "bindings.sqlite"
 )
 
@@ -32,7 +32,7 @@ func openInvestigation(t *testing.T, path string) *sql.DB {
 func investigationValue(t *testing.T, root string) string {
 	t.Helper()
 	var value string
-	database := openInvestigation(t, filepath.Join(root, enginepaths.SessionDatabaseDirName, "chat", investigationOwner+".sqlite"))
+	database := openInvestigation(t, filepath.Join(root, enginepaths.SessionDatabaseDirName, "chat", investigationKey+".sqlite"))
 	testutil.FailErr(t, "read saved table", database.QueryRowContext(t.Context(), "SELECT value FROM saved").Scan(&value))
 	testutil.FailErr(t, "close saved table", database.Close())
 	return value
@@ -46,9 +46,9 @@ func TestSavedInvestigationsReturnWithARestore(t *testing.T) {
 	chat := filepath.Join(root, enginepaths.SessionDatabaseDirName, "chat")
 	testutil.FailErr(t, "chat folder", os.MkdirAll(chat, 0o700))
 	ledger := openInvestigation(t, filepath.Join(chat, ledgerFile))
-	_, err := ledger.ExecContext(t.Context(), "CREATE TABLE activations(owner TEXT PRIMARY KEY, ready INTEGER); INSERT INTO activations VALUES(?,1)", investigationOwner)
+	_, err := ledger.ExecContext(t.Context(), "CREATE TABLE activations(database_key TEXT PRIMARY KEY, ready INTEGER); INSERT INTO activations VALUES(?,1)", investigationKey)
 	testutil.FailErr(t, "record investigation", err)
-	image := openInvestigation(t, filepath.Join(chat, investigationOwner+".sqlite"))
+	image := openInvestigation(t, filepath.Join(chat, investigationKey+".sqlite"))
 	_, err = image.ExecContext(t.Context(), "CREATE TABLE saved(value); INSERT INTO saved VALUES('archived')")
 	testutil.FailErr(t, "save table", err)
 

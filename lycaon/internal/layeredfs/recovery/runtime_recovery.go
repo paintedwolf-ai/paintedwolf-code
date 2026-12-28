@@ -260,7 +260,7 @@ func (r WorkerRuntimeReport) refuse(err error) WorkerRuntimeReport {
 // discarded, after its runtime settled. Collection then removes only what no other worker,
 // stacked child or unresolved custody still references.
 func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
-	if proof == nil || proof.owner != c {
+	if proof == nil || proof.coordinator != c {
 		return ErrUnresolvedSettlement
 	}
 	workerID := proof.worker

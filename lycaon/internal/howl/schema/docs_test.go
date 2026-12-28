@@ -88,7 +88,7 @@ func isClosingFence(trimmed string, ch byte, minLen int) bool {
 
 // verifyReferenceStructure checks doc against objects bidirectionally by
 // qualified identity, retaining section and block multiplicities while
-// permitting equal SQL under distinct qualified owners.
+// permitting equal SQL under distinct qualified names.
 func verifyReferenceStructure(doc string, objects []Object) error {
 	sections, err := parseReferenceSections(doc)
 	if err != nil {

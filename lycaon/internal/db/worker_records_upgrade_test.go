@@ -86,11 +86,11 @@ func TestReleasedJobsBecomeWorkers(t *testing.T) {
 	if damaged != "[]" {
 		t.Fatalf("migration guessed scope %q", damaged)
 	}
-	for id, owners := range map[string]int64{"j1": 2, "j7": 1, "j8": 0} {
+	for id, holders := range map[string]int64{"j1": 2, "j7": 1, "j8": 0} {
 		round, err := New(reader).GetWorkerRoundByJob(t.Context(), id)
 		testutil.FailErr(t, "read migrated checkpoint evidence", err)
-		if !round.SettledAt.Valid || round.CheckpointID.Valid || !round.LegacyFolderOwners.Valid || round.LegacyFolderOwners.Int64 != owners {
-			t.Fatalf("migrated %s = %+v, want %d folder owners and no recorded checkpoint", id, round, owners)
+		if !round.SettledAt.Valid || round.CheckpointID.Valid || !round.LegacyFolderHolders.Valid || round.LegacyFolderHolders.Int64 != holders {
+			t.Fatalf("migrated %s = %+v, want %d folder holders and no recorded checkpoint", id, round, holders)
 		}
 	}
 

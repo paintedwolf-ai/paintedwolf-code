@@ -176,7 +176,7 @@ func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 		return errors.New("invalid memory-only lease")
 	}
 	if main.New && !s.policy.ReadOnly && main.Initialized == nil {
-		return errors.New("missing initialization owner")
+		return errors.New("missing initialization callback")
 	}
 	path := ":memory:?_dqs=0&_defensive=1"
 	bootstrap := main.New && s.policy.ReadOnly
@@ -245,7 +245,7 @@ func (s *workspaceStore) autocommit() bool {
 }
 
 const privateSchema = `
-CREATE TABLE howl_owner(id INTEGER PRIMARY KEY CHECK(id=1),root TEXT NOT NULL,digest TEXT NOT NULL,generation INTEGER NOT NULL);
+CREATE TABLE howl_identity(id INTEGER PRIMARY KEY CHECK(id=1),root TEXT NOT NULL,digest TEXT NOT NULL,generation INTEGER NOT NULL);
 CREATE TABLE howl_commits(operation TEXT NOT NULL,ordinal INTEGER NOT NULL,generation INTEGER NOT NULL,partial INTEGER NOT NULL,inputs TEXT NOT NULL,PRIMARY KEY(operation,ordinal));
 CREATE TABLE howl_objects(name TEXT COLLATE NOCASE NOT NULL PRIMARY KEY,kind TEXT NOT NULL,generation INTEGER NOT NULL,evidence TEXT NOT NULL);`
 
@@ -378,16 +378,16 @@ func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects
 			return fmt.Errorf("create %s: %w", o.Name, err)
 		}
 	}
-	// #nosec G202 -- quote escapes the database alias. Owner and digest use placeholders.
-	_, err := s.c.ExecContext(ctx, "INSERT INTO "+quote(alias)+".howl_owner VALUES(1,?,?,0)", s.leases[alias].RootID, layoutDigest())
+	// #nosec G202 -- quote escapes the database alias. Root and digest use placeholders.
+	_, err := s.c.ExecContext(ctx, "INSERT INTO "+quote(alias)+".howl_identity VALUES(1,?,?,0)", s.leases[alias].RootID, layoutDigest())
 	return err
 }
 
 func (s *workspaceStore) identity(ctx context.Context, alias string) error {
 	var root, digest string
 	var gen int64
-	err := s.c.QueryRowContext(ctx, "SELECT root,digest,generation FROM "+quote(alias)+".howl_owner WHERE id=1").Scan(&root, &digest, &gen)
-	// A database without its owner record is damaged. Any other failure to
+	err := s.c.QueryRowContext(ctx, "SELECT root,digest,generation FROM "+quote(alias)+".howl_identity WHERE id=1").Scan(&root, &digest, &gen)
+	// A database without its identity record is damaged. Any other failure to
 	// read that record keeps its own kind.
 	if err != nil && Kind(err) != Execution {
 		return err

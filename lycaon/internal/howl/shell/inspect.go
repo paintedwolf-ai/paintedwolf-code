@@ -93,7 +93,7 @@ func (s *workspaceStore) inspect(ctx context.Context, out *Metadata) error {
 		return classify(Unreadable, err)
 	}
 	if !st.Mode().IsRegular() {
-		return fail(Recovery, "invalid metadata owner")
+		return fail(Recovery, "invalid metadata file")
 	}
 	return s.in.Broker.Guard(ctx, deps.roots(s.leases["main"].RootID), func() error {
 		*out = Metadata{Size: st.Size(), UpdatedAt: st.ModTime()}

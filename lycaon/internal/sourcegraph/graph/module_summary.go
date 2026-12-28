@@ -20,7 +20,7 @@ type namedPoint struct {
 type externalName struct{ module, name string }
 type invocation struct {
 	point
-	owner, target int
+	enclosing, target int
 	external      pythonExternal
 	returned      any
 	use           string
@@ -67,7 +67,7 @@ func summarize(ctx context.Context, u *unit, mi moduleIndex) (*moduleSummary, er
 	for i, n := range d.unit.nodes {
 		if b, ok := d.definitions[i]; ok {
 			slots[i] = len(m.defs)
-			m.defs = append(m.defs, namedPoint{point{i, n}, strings.Clone(b.name), strings.Clone(b.qualified), strings.Clone(b.kind), i != 0 && d.owner[i] == 0})
+			m.defs = append(m.defs, namedPoint{point{i, n}, strings.Clone(b.name), strings.Clone(b.qualified), strings.Clone(b.kind), i != 0 && d.enclosing[i] == 0})
 		}
 		if !d.unit.malformed {
 			d.loadImport(i)
@@ -92,7 +92,7 @@ func summarize(ctx context.Context, u *unit, mi moduleIndex) (*moduleSummary, er
 			continue
 		}
 		m.sites++
-		site := invocation{point: point{i, n}, owner: slots[d.owner[i]], target: -1}
+		site := invocation{point: point{i, n}, enclosing: slots[d.enclosing[i]], target: -1}
 		options, _ := d.lookup(i, d.unit.target(i), &site.external)
 		if site.external.target.module != "" && site.external.target.name != "" {
 			site.external.target.module = strings.Clone(site.external.target.module)

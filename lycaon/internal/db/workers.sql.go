@@ -370,7 +370,7 @@ func (q *Queries) GetLandedChangeJobID(ctx context.Context, id string) (string, 
 
 const getLatestSettledChangedWorkerRoundBefore = `-- name: GetLatestSettledChangedWorkerRoundBefore :one
 SELECT r.changed, r.file_result,
-       r.ordinal, r.job_id, r.checkpoint_id, r.legacy_folder_owners,
+       r.ordinal, r.job_id, r.checkpoint_id, r.legacy_folder_holders,
        CAST(COALESCE(r.result_id, '') AS TEXT) AS result_id,
        CAST(COALESCE(r.settled_at, '') AS TEXT) AS settled_at,
        CAST(COALESCE(r.change_state, '') AS TEXT) AS change_state
@@ -386,15 +386,15 @@ type GetLatestSettledChangedWorkerRoundBeforeParams struct {
 }
 
 type GetLatestSettledChangedWorkerRoundBeforeRow struct {
-	Changed            sql.NullBool   `json:"changed"`
-	FileResult         bool           `json:"file_result"`
-	Ordinal            int64          `json:"ordinal"`
-	JobID              string         `json:"job_id"`
-	CheckpointID       sql.NullString `json:"checkpoint_id"`
-	LegacyFolderOwners sql.NullInt64  `json:"legacy_folder_owners"`
-	ResultID           string         `json:"result_id"`
-	SettledAt          string         `json:"settled_at"`
-	ChangeState        string         `json:"change_state"`
+	Changed             sql.NullBool   `json:"changed"`
+	FileResult          bool           `json:"file_result"`
+	Ordinal             int64          `json:"ordinal"`
+	JobID               string         `json:"job_id"`
+	CheckpointID        sql.NullString `json:"checkpoint_id"`
+	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
+	ResultID            string         `json:"result_id"`
+	SettledAt           string         `json:"settled_at"`
+	ChangeState         string         `json:"change_state"`
 }
 
 func (q *Queries) GetLatestSettledChangedWorkerRoundBefore(ctx context.Context, arg GetLatestSettledChangedWorkerRoundBeforeParams) (GetLatestSettledChangedWorkerRoundBeforeRow, error) {
@@ -406,7 +406,7 @@ func (q *Queries) GetLatestSettledChangedWorkerRoundBefore(ctx context.Context, 
 		&i.Ordinal,
 		&i.JobID,
 		&i.CheckpointID,
-		&i.LegacyFolderOwners,
+		&i.LegacyFolderHolders,
 		&i.ResultID,
 		&i.SettledAt,
 		&i.ChangeState,
@@ -417,7 +417,7 @@ func (q *Queries) GetLatestSettledChangedWorkerRoundBefore(ctx context.Context, 
 const getLatestSettledWorkerResultRound = `-- name: GetLatestSettledWorkerResultRound :one
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
        CAST(COALESCE(r.result_id, '') AS TEXT) AS result_id,
        CAST(COALESCE(r.change_state, '') AS TEXT) AS change_state,
        CAST(COALESCE(r.accounted_at, '') AS TEXT) AS accounted_at
@@ -441,7 +441,7 @@ type GetLatestSettledWorkerResultRoundRow struct {
 	SettledAt           sql.NullString `json:"settled_at"`
 	CheckpointID        sql.NullString `json:"checkpoint_id"`
 	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderOwners  sql.NullInt64  `json:"legacy_folder_owners"`
+	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
 	Brief               string         `json:"brief"`
 	ResultID            string         `json:"result_id"`
 	ChangeState         string         `json:"change_state"`
@@ -466,7 +466,7 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 		&i.SettledAt,
 		&i.CheckpointID,
 		&i.StartCheckpointID,
-		&i.LegacyFolderOwners,
+		&i.LegacyFolderHolders,
 		&i.Brief,
 		&i.ResultID,
 		&i.ChangeState,
@@ -498,7 +498,7 @@ func (q *Queries) GetLatestWorkerWorkspacePreparation(ctx context.Context, worke
 
 const getUnsettledWorkerRound = `-- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_owners, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL
 `
 
@@ -518,7 +518,7 @@ func (q *Queries) GetUnsettledWorkerRound(ctx context.Context, workerID string) 
 		&i.SettledAt,
 		&i.CheckpointID,
 		&i.StartCheckpointID,
-		&i.LegacyFolderOwners,
+		&i.LegacyFolderHolders,
 		&i.Brief,
 	)
 	return i, err
@@ -836,7 +836,7 @@ func (q *Queries) GetWorkerResultOwner(ctx context.Context, id string) (GetWorke
 
 const getWorkerRound = `-- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_owners, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?
 `
 
@@ -861,7 +861,7 @@ func (q *Queries) GetWorkerRound(ctx context.Context, arg GetWorkerRoundParams) 
 		&i.SettledAt,
 		&i.CheckpointID,
 		&i.StartCheckpointID,
-		&i.LegacyFolderOwners,
+		&i.LegacyFolderHolders,
 		&i.Brief,
 	)
 	return i, err
@@ -869,7 +869,7 @@ func (q *Queries) GetWorkerRound(ctx context.Context, arg GetWorkerRoundParams) 
 
 const getWorkerRoundByJob = `-- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_owners, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief
 FROM worker_rounds WHERE job_id = ?
 `
 
@@ -889,7 +889,7 @@ func (q *Queries) GetWorkerRoundByJob(ctx context.Context, jobID string) (Worker
 		&i.SettledAt,
 		&i.CheckpointID,
 		&i.StartCheckpointID,
-		&i.LegacyFolderOwners,
+		&i.LegacyFolderHolders,
 		&i.Brief,
 	)
 	return i, err
@@ -2015,7 +2015,7 @@ func (q *Queries) ListWorkerResultDispositions(ctx context.Context, workerID str
 const listWorkerRounds = `-- name: ListWorkerRounds :many
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.worker_id = ? ORDER BY r.ordinal
@@ -2036,7 +2036,7 @@ type ListWorkerRoundsRow struct {
 	SettledAt           sql.NullString `json:"settled_at"`
 	CheckpointID        sql.NullString `json:"checkpoint_id"`
 	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderOwners  sql.NullInt64  `json:"legacy_folder_owners"`
+	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
 	Brief               string         `json:"brief"`
 	ResultID            string         `json:"result_id"`
 }
@@ -2065,7 +2065,7 @@ func (q *Queries) ListWorkerRounds(ctx context.Context, workerID string) ([]List
 			&i.SettledAt,
 			&i.CheckpointID,
 			&i.StartCheckpointID,
-			&i.LegacyFolderOwners,
+			&i.LegacyFolderHolders,
 			&i.Brief,
 			&i.ResultID,
 		); err != nil {
@@ -2085,7 +2085,7 @@ func (q *Queries) ListWorkerRounds(ctx context.Context, workerID string) ([]List
 const listWorkerRoundsBefore = `-- name: ListWorkerRoundsBefore :many
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.worker_id = ?1 AND r.ordinal < ?2
@@ -2113,7 +2113,7 @@ type ListWorkerRoundsBeforeRow struct {
 	SettledAt           sql.NullString `json:"settled_at"`
 	CheckpointID        sql.NullString `json:"checkpoint_id"`
 	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderOwners  sql.NullInt64  `json:"legacy_folder_owners"`
+	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
 	Brief               string         `json:"brief"`
 	ResultID            string         `json:"result_id"`
 }
@@ -2142,7 +2142,7 @@ func (q *Queries) ListWorkerRoundsBefore(ctx context.Context, arg ListWorkerRoun
 			&i.SettledAt,
 			&i.CheckpointID,
 			&i.StartCheckpointID,
-			&i.LegacyFolderOwners,
+			&i.LegacyFolderHolders,
 			&i.Brief,
 			&i.ResultID,
 		); err != nil {
@@ -2259,7 +2259,7 @@ func (q *Queries) OpenWorkerMessagePage(ctx context.Context, arg OpenWorkerMessa
 const readWorkerRoundByJob = `-- name: ReadWorkerRoundByJob :one
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.job_id = ?
@@ -2280,7 +2280,7 @@ type ReadWorkerRoundByJobRow struct {
 	SettledAt           sql.NullString `json:"settled_at"`
 	CheckpointID        sql.NullString `json:"checkpoint_id"`
 	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderOwners  sql.NullInt64  `json:"legacy_folder_owners"`
+	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
 	Brief               string         `json:"brief"`
 	ResultID            string         `json:"result_id"`
 }
@@ -2303,7 +2303,7 @@ func (q *Queries) ReadWorkerRoundByJob(ctx context.Context, jobID string) (ReadW
 		&i.SettledAt,
 		&i.CheckpointID,
 		&i.StartCheckpointID,
-		&i.LegacyFolderOwners,
+		&i.LegacyFolderHolders,
 		&i.Brief,
 		&i.ResultID,
 	)

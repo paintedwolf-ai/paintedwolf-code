@@ -59,7 +59,7 @@ func TestCanceledFirstWriteLeavesDatabaseReadableAtEveryStep(t *testing.T) {
 		testutil.FailErr(t, "capture", err)
 		e := f.Entries()[0]
 
-		in, err := operand(t, f, e, new(owner), true)
+		in, err := operand(t, f, e, new(testBudget), true)
 		testutil.FailErr(t, "write operand", err)
 		var out bytes.Buffer
 		in.Args = append(in.Args, "CREATE TABLE note(body); INSERT INTO note VALUES('ok');")
@@ -71,7 +71,7 @@ func TestCanceledFirstWriteLeavesDatabaseReadableAtEveryStep(t *testing.T) {
 		stopped = ctx.stopped()
 
 		// Reading must always work after a canceled first write.
-		readIn, err := operand(t, f, e, new(owner), false)
+		readIn, err := operand(t, f, e, new(testBudget), false)
 		testutil.FailErr(t, "read operand", err)
 		var readOut bytes.Buffer
 		readIn.Args = append(readIn.Args, "SELECT 1;")
@@ -81,7 +81,7 @@ func TestCanceledFirstWriteLeavesDatabaseReadableAtEveryStep(t *testing.T) {
 		}
 
 		// A subsequent write must also succeed.
-		retryIn, err := operand(t, f, e, new(owner), true)
+		retryIn, err := operand(t, f, e, new(testBudget), true)
 		testutil.FailErr(t, "retry operand", err)
 		var retryOut bytes.Buffer
 		retryIn.Args = append(retryIn.Args, "CREATE TABLE IF NOT EXISTS note(body); INSERT INTO note VALUES('retry');")

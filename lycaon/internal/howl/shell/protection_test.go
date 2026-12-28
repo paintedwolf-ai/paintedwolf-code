@@ -85,7 +85,7 @@ func TestProtectedManifest(t *testing.T) {
 			t.Fatalf("unclassified manifest type %d", o.Kind)
 		}
 	}
-	for _, q := range []string{"CREATE TEMP VIEW x AS SELECT * FROM main.howl_owner", "CREATE TEMP VIEW x AS SELECT * FROM catalog.namespaces", "ATTACH ':memory:' AS peer", "SELECT :x,@x"} {
+	for _, q := range []string{"CREATE TEMP VIEW x AS SELECT * FROM main.howl_identity", "CREATE TEMP VIEW x AS SELECT * FROM catalog.namespaces", "ATTACH ':memory:' AS peer", "SELECT :x,@x"} {
 		deny(q)
 	}
 	if err := s.script(t.Context(), strings.NewReader("ROLLBACK")); err != nil {
@@ -123,7 +123,7 @@ func TestMixedMetadataOrigins(t *testing.T) {
 	const attach = "ATTACH '/db/peer.db' AS p; "
 	invoke(t, h, "peer", 0, "", "/db/peer.db", "CREATE TABLE local_only(n)")
 	invoke(t, h, "catalog", 0, "local_only\n", mainPath, attach+`SELECT "m".name FROM "p"."sqlite_master" AS "m" WHERE name='local_only'`)
-	for _, tail := range []string{"p.local_only", "main.howl_owner", "temp.howl_metadata", "p.sqlite_schema", "catalog.namespaces", "(SELECT 1)"} {
+	for _, tail := range []string{"p.local_only", "main.howl_identity", "temp.howl_metadata", "p.sqlite_schema", "catalog.namespaces", "(SELECT 1)"} {
 		for _, project := range []string{"count(*)", "x.name"} {
 			invoke(t, h, "mixed", 1, "", mainPath, attach+`SELECT `+project+` FROM "p".sqlite_schema AS "x", `+tail+` AS z WHERE 0`)
 		}

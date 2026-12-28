@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// BranchReferences reads job and lane ownership in the same snapshot. Retired
+// BranchReferences reads job and lane references in the same snapshot. Retired
 // preparations still hold their folder until its release has been verified.
 func BranchReferences(ctx context.Context, q *db.Queries) ([]db.ListReferencedWorkerBranchesRow, error) {
 	terminal, err := db.MarshalJSON(api.WorkerStatusTerminalValues())

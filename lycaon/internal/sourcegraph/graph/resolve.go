@@ -118,22 +118,22 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 			suffix = method
 		}
 	}
-	for owner := d.owner[i]; ; owner = d.owner[owner] {
+	for enclosing := d.enclosing[i]; ; enclosing = d.enclosing[enclosing] {
 		if d.unit.file.Lang == "python" {
 			// An enclosing class is not a closure for a method's free names.
-			if owner != d.owner[i] && d.definitions[owner].kind == "class" {
+			if enclosing != d.enclosing[i] && d.definitions[enclosing].kind == "class" {
 				continue
 			}
-			if _, wildcard := d.imports[symbol{owner, "*"}]; wildcard {
+			if _, wildcard := d.imports[symbol{enclosing, "*"}]; wildcard {
 				return nil, "wildcard_import"
 			}
 		}
-		k := symbol{owner, head}
+		k := symbol{enclosing, head}
 		if d.pyWrites[k] || d.shadowed(k, i) {
 			return nil, "shadowed_binding"
 		}
 		local := d.symbols[k]
-		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
+		if enclosing == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
 			if _, complete := d.analysis.goPackageOrigins(path.Dir(d.unit.file.Path)); !complete {
 				return nil, "incomplete_package"
 			}
@@ -195,7 +195,7 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 			}
 			return local, "lexical_binding"
 		}
-		if owner == 0 {
+		if enclosing == 0 {
 			break
 		}
 	}
@@ -205,7 +205,7 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 func (d *document) invoke(i int) {
 	n := d.unit.nodes[i]
 	target := d.unit.target(i)
-	owner := d.definitions[d.owner[i]]
+	enclosing := d.definitions[d.enclosing[i]]
 	args := d.unit.args(i)
 	recv, member := d.unit.receiver(i)
 	if recv >= 0 && member >= 0 && has(memberSyntax[d.unit.file.Lang].invocations, n.Kind) {
@@ -230,9 +230,9 @@ func (d *document) invoke(i int) {
 		d.component(i, b)
 	}
 	r := d.analysis
-	r.emit("calls", owner.qualified, b.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), b.id(), int64(n.Column), use, d.unit.file.Lang)
-	r.emit("refs", d.ids[i], target, b.id(), owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
-	r.emit("edges", owner.id(), b.id(), relation.EdgeInvokes, "proven", d.ids[i])
+	r.emit("calls", enclosing.qualified, b.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], enclosing.id(), b.id(), int64(n.Column), use, d.unit.file.Lang)
+	r.emit("refs", d.ids[i], target, b.id(), enclosing.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
+	r.emit("edges", enclosing.id(), b.id(), relation.EdgeInvokes, "proven", d.ids[i])
 	r.emit("edges", d.ids[i], b.id(), relation.EdgeResolves, "proven", d.ids[i])
 	if d.analysis.request["edges"] || d.analysis.request["arguments"] {
 		d.connect(i, b, args)
@@ -257,8 +257,8 @@ func (d *document) unresolved(i int, name string, options []binding, basis strin
 	} else if len(options) == 1 {
 		reason = "unknown_callable"
 	}
-	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), reason, bit(bounded))
-	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), reason)
+	r.emit("unresolved_calls", d.ids[i], d.ids[d.enclosing[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), reason, bit(bounded))
+	r.emit("refs", d.ids[i], name, nil, d.ids[d.enclosing[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), reason)
 	for _, b := range options[:limit] {
 		r.emit("call_candidates", d.ids[i], b.id(), basis)
 	}
@@ -268,7 +268,7 @@ func (d *document) unresolved(i int, name string, options []binding, basis strin
 }
 
 func (d *document) result(i int) (any, string) {
-	owner := d.owner[i]
+	enclosing := d.enclosing[i]
 	for child := i; ; {
 		parent := d.unit.nodes[child].Parent
 		if parent < 0 {
@@ -277,7 +277,7 @@ func (d *document) result(i int) (any, string) {
 		n := d.unit.nodes[parent]
 		switch n.Kind {
 		case "let_binding":
-			if d.unit.file.Lang == "ocaml" && d.unit.nodes[child].Field == "body" && (parent == owner || n.Parent == owner) {
+			if d.unit.file.Lang == "ocaml" && d.unit.nodes[child].Field == "body" && (parent == enclosing || n.Parent == enclosing) {
 				return int64(1), "implicit"
 			}
 			return int64(0), "wrapped"
@@ -285,12 +285,12 @@ func (d *document) result(i int) (any, string) {
 			if d.unit.file.Lang == "r" && d.unit.nodes[child].Field == "body" {
 				return int64(1), "implicit"
 			}
-			if parent == owner && d.provider.tail {
+			if parent == enclosing && d.provider.tail {
 				return int64(1), "implicit"
 			}
 			return int64(0), "wrapped"
 		case "list", "list_lit":
-			if d.unit.file.Lang == "clojure" && parent == owner && d.unit.next[child] == 0 {
+			if d.unit.file.Lang == "clojure" && parent == enclosing && d.unit.next[child] == 0 {
 				return int64(1), "implicit"
 			}
 			if d.unit.file.Lang == "scheme" && d.unit.raw(d.unit.first[parent]) == "letrec" && d.unit.next[child] == 0 {
@@ -306,7 +306,7 @@ func (d *document) result(i int) (any, string) {
 		case "await", "await_expression":
 			return int64(0), "awaited"
 		case "assignment", "assignment_expression", "short_var_declaration", "variable_declarator", "assignment_statement":
-			if d.unit.file.Lang == "julia" && parent == owner && d.unit.next[child] == 0 {
+			if d.unit.file.Lang == "julia" && parent == enclosing && d.unit.next[child] == 0 {
 				return int64(1), "implicit"
 			}
 			return int64(0), "assigned"
@@ -320,7 +320,7 @@ func (d *document) result(i int) (any, string) {
 				return int64(0), "discarded"
 			}
 		default:
-			if parent == owner && owner != 0 && (d.provider.tail || n.Kind == "arrow_function" || n.Kind == "lambda") {
+			if parent == enclosing && enclosing != 0 && (d.provider.tail || n.Kind == "arrow_function" || n.Kind == "lambda") {
 				return int64(1), "implicit"
 			}
 			if d.provider.call(n.Kind) {

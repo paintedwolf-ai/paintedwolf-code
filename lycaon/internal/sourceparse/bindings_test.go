@@ -113,7 +113,7 @@ func TestDynamicAndFunctionalBindings(t *testing.T) {
 }
 
 // JSX evaluation calls inside the returned element are not themselves
-// direct returns. Preserve UTF-8 offsets through the SQL site and owner join.
+// direct returns. Preserve UTF-8 offsets through the SQL site and enclosing-symbol join.
 func TestJSXBindingResolution(t *testing.T) {
 	for _, path := range []string{"app.jsx", "app.js"} {
 		for _, prefix := range []string{"π", "λ\n中文"} {
@@ -208,7 +208,7 @@ func TestPackageFunctionsAndResultSlotsAcrossFiles(t *testing.T) {
 	}
 }
 
-func TestInitializerOwnerIsNamedWithoutChangingPackageResolution(t *testing.T) {
+func TestInitializerEnclosingSymbolIsNamedWithoutChangingPackageResolution(t *testing.T) {
 	w := workspace{
 		"source.go":     "package api\nfunc Updated() int {return 1}\nfunc Caller() int {return Updated()}\n",
 		"init.go":       "package api\nvar Result = Updated()\n",
@@ -224,7 +224,7 @@ func TestInitializerOwnerIsNamedWithoutChangingPackageResolution(t *testing.T) {
 			t.Fatalf("initializer or callee identity changed: %q", got)
 		}
 		if got := c.query(t, "SELECT name,qualified_name FROM definitions WHERE path='source.go' AND kind='module';", 0); got != "source.go|source.go\n" {
-			t.Fatalf("unnamed warm owner: %q", got)
+			t.Fatalf("unnamed warm enclosing symbol: %q", got)
 		}
 	}
 	if c.parses.Load() != 3 {

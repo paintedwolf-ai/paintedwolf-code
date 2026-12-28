@@ -51,16 +51,16 @@ func WithinAnalysisScope(ctx context.Context) bool {
 	return g != nil
 }
 
-// AttachAnalysisScope joins child to owner's scope. version must identify the
+// AttachAnalysisScope joins child to source's scope. version must identify the
 // same authority, root state and parser; another one, or an ended scope, fails.
-func AttachAnalysisScope(child, owner context.Context, version string) (context.Context, error) {
+func AttachAnalysisScope(child, source context.Context, version string) (context.Context, error) {
 	if err := child.Err(); err != nil {
 		return nil, err
 	}
-	if err := owner.Err(); err != nil {
+	if err := source.Err(); err != nil {
 		return nil, err
 	}
-	g, _ := owner.Value(analysisKey{}).(*analysisScope)
+	g, _ := source.Value(analysisKey{}).(*analysisScope)
 	if g == nil || version == "" || g.version != version {
 		return nil, errors.New("repomap: analysis scope mismatch")
 	}

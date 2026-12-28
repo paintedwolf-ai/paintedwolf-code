@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testvolume"
 )
 
-func TestCheckpointRecoveryUsesTheOwnersStore(t *testing.T) {
+func TestCheckpointRecoveryUsesTheCurrentStore(t *testing.T) {
 	for _, placement := range []string{"local", "placed"} {
 		t.Run(placement, func(t *testing.T) {
 			project := t.TempDir()
@@ -78,15 +78,15 @@ func checkRecoveredStore(t *testing.T, project string, placed bool, recorded, cu
 	if id == "" || meta.LastPublishedCheckpointID != id {
 		t.Fatalf("publication %q, recorded %q", id, meta.LastPublishedCheckpointID)
 	}
-	owner, previous := meta.CheckpointStoreDir, t.TempDir()
-	testutil.FailErr(t, "copy previous store", os.CopyFS(previous, os.DirFS(owner)))
+	currentStore, previous := meta.CheckpointStoreDir, t.TempDir()
+	testutil.FailErr(t, "copy previous store", os.CopyFS(previous, os.DirFS(currentStore)))
 	meta.CheckpointStoreDir = previous
 	testutil.FailErr(t, "restore address", WriteJobMeta(metaDir, meta))
 	setManifestState(t, previous, id, recorded)
-	setManifestState(t, owner, id, current)
+	setManifestState(t, currentStore, id, current)
 	want := previous
 	if recorded == "absent" && (current == "whole" || current == "absent") {
-		want = owner
+		want = currentStore
 	}
 	unavailable := recorded == "damaged" || recorded == "unreadable" ||
 		recorded == "absent" && (current == "damaged" || current == "unreadable")

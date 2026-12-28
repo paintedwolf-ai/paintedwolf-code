@@ -18,7 +18,7 @@ type databaseOutput struct {
 	onRecordPin func(toolcontract.SourcePin)
 }
 
-type databaseStopMarker struct{ owner *databaseOutput }
+type databaseStopMarker struct{ output *databaseOutput }
 
 func (*databaseStopMarker) Error() string { return "database output stopped" }
 
@@ -32,7 +32,7 @@ func (o *databaseOutput) Write(p []byte) (int, error) {
 	n, err := o.sink.Write(p)
 	if errors.Is(err, commandprogram.ErrConsumerClosed) {
 		o.witness = err
-		o.marker = &databaseStopMarker{owner: o}
+		o.marker = &databaseStopMarker{output: o}
 		return n, o.marker
 	}
 	return n, err
@@ -72,7 +72,7 @@ func (o *databaseOutput) closure(err error) error {
 				continue
 			}
 			var marker *databaseStopMarker
-			if errors.As(err, &marker) && marker == o.marker && marker.owner == o {
+			if errors.As(err, &marker) && marker == o.marker && marker.output == o {
 				return o.witness
 			}
 			return nil

@@ -253,8 +253,8 @@ func signatures(groups map[string][]binding, kind string, paired map[string]bool
 		}
 		b := groups[k][0]
 		d := b.doc
-		owner := d.owner[b.index]
-		if b.kind != "function" || owner != 0 && (kind != "renamed" || !paired[d.ids[owner]]) {
+		enclosing := d.enclosing[b.index]
+		if b.kind != "function" || enclosing != 0 && (kind != "renamed" || !paired[d.ids[enclosing]]) {
 			continue
 		}
 		n := d.unit.nodes[b.index]
@@ -263,7 +263,7 @@ func signatures(groups map[string][]binding, kind string, paired map[string]bool
 			if b.at.node == 0 || b.at.start < n.Start || b.at.end > n.End {
 				continue
 			}
-			key = fingerprint(d.unit.file.Lang, d.unit.file.Path, d.definitions[owner].qualified, n.Kind, d.unit.text[n.Start:b.at.start], d.unit.text[b.at.end:n.End])
+			key = fingerprint(d.unit.file.Lang, d.unit.file.Path, d.definitions[enclosing].qualified, n.Kind, d.unit.text[n.Start:b.at.start], d.unit.text[b.at.end:n.End])
 		}
 		result[key] = append(result[key], k)
 	}

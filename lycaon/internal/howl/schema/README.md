@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 475cb318a7e7755db68b830ce4e5c46d8f5e198a39a592bd082c8fda736a19aa
+DDL SHA-256 af797b0d7afa58cc42549cabf8d833565cdc4ce30c8a693ccb206c2047d6eb68
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -45,7 +45,7 @@ CREATE TABLE definitions(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, quali
 ## refs
 
 ```sql
-CREATE TABLE refs(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, target_id TEXT, owner_id TEXT, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, resolution TEXT NOT NULL);
+CREATE TABLE refs(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, target_id TEXT, enclosing_symbol_id TEXT, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, resolution TEXT NOT NULL);
 ```
 
 ## imports
@@ -174,10 +174,10 @@ CREATE INDEX calls_by_target ON calls(callee,caller_id);
 CREATE INDEX calls_by_id ON calls(callee_id,caller_id);
 ```
 
-## calls_by_owner
+## calls_by_caller
 
 ```sql
-CREATE INDEX calls_by_owner ON calls(caller_id,callee_id);
+CREATE INDEX calls_by_caller ON calls(caller_id,callee_id);
 ```
 
 ## by_target

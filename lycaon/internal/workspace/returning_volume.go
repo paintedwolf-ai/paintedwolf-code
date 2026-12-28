@@ -110,7 +110,7 @@ func (c *startupConnections) resume(coord *recovery.Coordinator, stateRoot, root
 			}
 			delete(state.waiting, root)
 			if dir == view.RuntimeViewDir && slices.Contains(view.Connections, rec) || d.owns(dir, rec) {
-				state.owner = root
+				state.holder = root
 			}
 			set.states[rec] = state
 		}

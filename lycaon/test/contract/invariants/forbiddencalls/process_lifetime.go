@@ -171,7 +171,7 @@ var workerViews = []invariants.Invariant{{
 	Claim:   "Job and lane claims create their branch and save its source snapshot through one guarded publication.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workerlane", "Preparation.Publish")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/workerlane/preparation.go:Publish", Reason: "holds the view until the owner records its binding"},
+		{Key: "internal/workerlane/preparation.go:Publish", Reason: "holds the view until the caller records its binding"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/worker", "internal/workerlane") {
@@ -239,7 +239,7 @@ var workerViews = []invariants.Invariant{{
 		{Key: "internal/session/workerresults/cards.go:<package>:Append", Reason: "after it stores a tool result, Append adds the effects held for that result; a worker card has no tool result"},
 	},
 	Check: func(r *invariants.Run) {
-		const ownerSymbol = workerResultsPath + ".workerCompletionMessage"
+		const writerSymbol = workerResultsPath + ".workerCompletionMessage"
 		pkgs := r.TypedPackages(invariants.Source...)
 		updates := loadTranscriptUpdates(r, pkgs)
 		writes := 0
@@ -248,10 +248,10 @@ var workerViews = []invariants.Invariant{{
 				reportCardUpdates(r, pkg, updates)
 			}
 			for _, file := range pkg.Syntax() {
-				inspectWorkerSummaryWrites(pkg.Info, file, func(pos token.Pos, owner string) {
+				inspectWorkerSummaryWrites(pkg.Info, file, func(pos token.Pos, caller string) {
 					writes++
-					if owner != ownerSymbol {
-						r.ReportAt(pos, owner, "%s writes api.Message.WorkerSummary outside workerCompletionMessage", owner)
+					if caller != writerSymbol {
+						r.ReportAt(pos, caller, "%s writes api.Message.WorkerSummary outside workerCompletionMessage", caller)
 					}
 				})
 			}

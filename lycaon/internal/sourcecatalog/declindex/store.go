@@ -731,7 +731,7 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 				s.releaseDB()
 				return nil, metaRecord{}, nil, err
 			}
-			// A different owner can switch the persisted parser without
+			// A different manager can switch the persisted parser without
 			// consulting this process's lease. Re-enter exclusive setup.
 			if meta.parserVersion != parserVersion {
 				s.dbMu.Lock()
@@ -839,7 +839,7 @@ func (s *Store) touchIfDue() {
 }
 
 // bindDatabaseFile runs during an exclusive switch with no live DB leases.
-// Idle handle eviction preserves the same owner's proof. Replacing the file
+// Idle handle eviction preserves the same manager's proof. Replacing the file
 // discards it, even when parser and revision numbers coincide.
 func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) {
 	info, err := os.Stat(s.file)
