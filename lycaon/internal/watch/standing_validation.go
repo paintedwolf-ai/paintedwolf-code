@@ -106,7 +106,7 @@ func normalizeStandingInputWithOptions(ctx context.Context, e *StandingEngine, i
 	allTimers := true
 	normConds := make([]awaitstore.Condition, len(in.Conditions))
 	for i, c := range in.Conditions {
-		nc, cErr := validateStandingCondition(fmt.Sprintf("conditions[%d]", i), c, auth, tz, loc, now, allowInheritedElapsedAt)
+		nc, cErr := validateStandingConditionWithOptions(fmt.Sprintf("conditions[%d]", i), c, auth, tz, loc, now, allowInheritedElapsedAt)
 		if cErr != nil {
 			return preparedStandingInput{}, cErr
 		}
@@ -124,7 +124,7 @@ func normalizeStandingInputWithOptions(ctx context.Context, e *StandingEngine, i
 		if in.Gate.Kind != "git_ref" && in.Gate.Kind != "file_change" {
 			return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.kind", Message: "gate must be git_ref or file_change"}
 		}
-		gc, gErr := validateStandingCondition("gate", *in.Gate, auth, tz, loc, now, false)
+		gc, gErr := validateStandingCondition("gate", *in.Gate, auth, tz, loc, now)
 		if gErr != nil {
 			return preparedStandingInput{}, gErr
 		}
@@ -213,7 +213,11 @@ func normalizeStandingInputWithOptions(ctx context.Context, e *StandingEngine, i
 	}, nil
 }
 
-func validateStandingCondition(prefix string, c awaitstore.Condition, auth Authority, defaultTZ string, defaultLoc *time.Location, now time.Time, allowInheritedElapsedAt bool) (awaitstore.Condition, error) {
+func validateStandingCondition(prefix string, c awaitstore.Condition, auth Authority, defaultTZ string, defaultLoc *time.Location, now time.Time) (awaitstore.Condition, error) {
+	return validateStandingConditionWithOptions(prefix, c, auth, defaultTZ, defaultLoc, now, false)
+}
+
+func validateStandingConditionWithOptions(prefix string, c awaitstore.Condition, auth Authority, defaultTZ string, defaultLoc *time.Location, now time.Time, allowInheritedElapsedAt bool) (awaitstore.Condition, error) {
 	switch strings.TrimSpace(c.Kind) {
 	case "timer":
 		if tz := strings.TrimSpace(c.TimeZone); tz != "" && tz != defaultTZ {
