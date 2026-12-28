@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -105,7 +106,9 @@ func testShippedPlanApprovedDuringLiveTurn(t *testing.T) {
 		_, pErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "finishing my plan summary")
 		preDone <- pErr
 	}()
-	_, err = awaitCoordinatorRequest(t.Context(), h.Recording, 0)
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancelWait()
+	_, err = awaitCoordinatorRequest(waitCtx, h.Recording, 0)
 	testutil.FailErr(t, "await pre-approval request", err)
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
@@ -124,11 +127,21 @@ func testShippedPlanApprovedDuringLiveTurn(t *testing.T) {
 	}
 
 	// Request 1 must reach the model for child implement/boot while responses are still held.
-	_, err = awaitCoordinatorRequest(t.Context(), h.Recording, 1)
-	testutil.FailErr(t, "await child implement/boot coordinator request", err)
+	_, err = awaitCoordinatorRequest(waitCtx, h.Recording, 1)
+	if err != nil {
+		wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
+		head, _ := h.Store.Turns.LatestTurnHeadState(ctx, sess.ID)
+		t.Fatalf("await child implement/boot request: %v (reqs=%d running=%v head=%+v wakes=%+v)",
+			err, len(h.Recording.AllRequests()), h.Sessions.Manager.Runner.Execution.Running(sess.ID), head, wakes)
+	}
 	release()
-	if preErr := <-preDone; preErr == nil {
-		t.Fatal("expected pre-approval turn to be canceled by ApprovePlan")
+	select {
+	case preErr := <-preDone:
+		if preErr == nil {
+			t.Fatal("expected pre-approval turn to be canceled by ApprovePlan")
+		}
+	case <-waitCtx.Done():
+		t.Fatal("timed out waiting for canceled pre-approval turn to unwind")
 	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
@@ -192,7 +205,9 @@ func testNoAdvanceApprovalDoesNotCancelLiveTurn(t *testing.T) {
 		_, pErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "live turn during non-advancing approval")
 		preDone <- pErr
 	}()
-	_, err = awaitCoordinatorRequest(t.Context(), h.Recording, 0)
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancelWait()
+	_, err = awaitCoordinatorRequest(waitCtx, h.Recording, 0)
 	testutil.FailErr(t, "await live request", err)
 
 	current, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
@@ -211,8 +226,13 @@ func testNoAdvanceApprovalDoesNotCancelLiveTurn(t *testing.T) {
 
 	// Releasing the LLM lets the live turn complete normally without error.
 	release()
-	if preErr := <-preDone; preErr != nil {
-		t.Fatalf("live turn err = %v, want nil (uninterrupted)", preErr)
+	select {
+	case preErr := <-preDone:
+		if preErr != nil {
+			t.Fatalf("live turn err = %v, want nil (uninterrupted)", preErr)
+		}
+	case <-waitCtx.Done():
+		t.Fatal("timed out waiting for live turn to finish")
 	}
 	head, err := h.Store.Turns.LatestTurnHeadState(ctx, sess.ID)
 	testutil.FailErr(t, "read head state", err)
@@ -265,7 +285,9 @@ func testSurveyStartDuringLiveTurnDeliversPlanOnce(t *testing.T) {
 		_, pErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "unrelated turn before survey")
 		preDone <- pErr
 	}()
-	_, err = awaitCoordinatorRequest(t.Context(), h.Recording, 0)
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancelWait()
+	_, err = awaitCoordinatorRequest(waitCtx, h.Recording, 0)
 	testutil.FailErr(t, "await pre-survey request", err)
 
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
@@ -275,8 +297,15 @@ func testSurveyStartDuringLiveTurnDeliversPlanOnce(t *testing.T) {
 	if run.CurrentPhase != "ingest" {
 		t.Fatalf("survey phase = %q, want ingest", run.CurrentPhase)
 	}
-	if preErr := <-preDone; preErr == nil {
-		t.Fatal("expected pre-survey turn to be paused for host obligation")
+	select {
+	case preErr := <-preDone:
+		if preErr == nil {
+			t.Fatal("expected pre-survey turn to be paused for host obligation")
+		}
+	case <-waitCtx.Done():
+		head, _ := h.Store.Turns.LatestTurnHeadState(ctx, sess.ID)
+		t.Fatalf("timed out waiting for pre-survey turn to be paused (running=%v head=%+v onEnterCalls=%d)",
+			h.Sessions.Manager.Runner.Execution.Running(sess.ID), head, kind.onEnterCalls.Load())
 	}
 	head, err := h.Store.Turns.LatestTurnHeadState(ctx, sess.ID)
 	testutil.FailErr(t, "read head after survey pause", err)
