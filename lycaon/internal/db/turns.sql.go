@@ -39,9 +39,9 @@ func (q *Queries) CheckpointTurnAttempt(ctx context.Context, arg CheckpointTurnA
 
 const clearSessionHeadContinuationHandoff = `-- name: ClearSessionHeadContinuationHandoff :exec
 UPDATE turns
-SET continuation_handoff = 0
+SET continuation_handoff = CASE WHEN status = 'running' THEN -1 ELSE 0 END
 WHERE id = (SELECT head.turn_id FROM session_turn_heads head WHERE head.session_id = ?)
-  AND continuation_handoff != 0
+  AND (continuation_handoff != 0 OR status = 'running')
 `
 
 func (q *Queries) ClearSessionHeadContinuationHandoff(ctx context.Context, sessionID string) error {
@@ -242,7 +242,9 @@ func (q *Queries) FinishTurnAttempt(ctx context.Context, arg FinishTurnAttemptPa
 const finishTurnHead = `-- name: FinishTurnHead :execrows
 UPDATE turns
 SET status = ?1,
-    continuation_handoff = CASE WHEN ?1 = 'interrupted' AND ?2 != 0 THEN 1 ELSE 0 END,
+    continuation_handoff = CASE
+        WHEN ?1 = 'interrupted' AND ?2 != 0 AND continuation_handoff >= 0
+        THEN 1 ELSE 0 END,
     revision = revision + 1,
     final_output_id = NULLIF(?3, ''),
     result_json = NULLIF(?4, ''), error = ?5,
