@@ -240,7 +240,7 @@ func TestFullPassWorkflowEntryConcurrentAdmissionDeduplicatesAndReentryStartsFre
 	testutil.FailErr(t, "reload pass 1", err)
 	for _, member := range entry1Loaded.Members {
 		if member.Scan != nil {
-			finishBusyScan(t, cadence, store, *member.Scan)
+			finishBusyScan(t, cadence, store, member.Scan.ID)
 		}
 	}
 
