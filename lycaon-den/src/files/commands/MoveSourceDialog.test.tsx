@@ -138,12 +138,13 @@ describe("MoveSourceDialog destination coherence", () => {
     // Switch dialog source to docs/readme.md while docs listing is still pending.
     setState({ rootId: root, path: "docs/readme.md", isDir: false });
     flush();
-    expect(confirm.disabled).toBe(true);
-    fireEvent.click(confirm);
+    const switchedConfirm = screen.getByTestId("files-move-confirm") as HTMLButtonElement;
+    expect(switchedConfirm.disabled).toBe(true);
+    fireEvent.click(switchedConfirm);
     expect(onMove).not.toHaveBeenCalled();
 
     resolveDocs(listing("docs", []));
     await waitFor(() => expect(screen.getByText("Destination: @repo/docs")).toBeTruthy());
-    expect(confirm.disabled).toBe(true); // original parent of docs/readme.md
+    expect((screen.getByTestId("files-move-confirm") as HTMLButtonElement).disabled).toBe(true); // original parent of docs/readme.md
   });
 });
