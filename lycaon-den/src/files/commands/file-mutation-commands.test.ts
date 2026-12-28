@@ -119,6 +119,158 @@ it("preserves the draft and cancels before the host when the reader keeps editin
   expect(projectFilesState(project).byKey[key]?.dirty).toBe(true);
 });
 
+it("revokes deleteGuard on failed save across multiple dirty files so later clean state does not silently delete and explicit retry works", async () => {
+  const first = dirtyFile("drafts/first.md");
+  const second = dirtyFile("drafts/second.md");
+  let failSecond = true;
+  const cleanBuffer = (key: string, path: string) =>
+    applyFilesBufferLoad(project, key, {
+      file_id: "", version_id: "", workspace_id: "workspace", workspace_kind: "project",
+      path, content: "saved", writable: true, size_bytes: 5, sha256: "saved",
+      over_limit: false, binary: false,
+    });
+  const performSave = vi.fn(async (key: string) => {
+    if (key === first) {
+      cleanBuffer(first, "drafts/first.md");
+      return true;
+    }
+    if (failSecond) return false;
+    cleanBuffer(second, "drafts/second.md");
+    return true;
+  });
+
+  const deleteProjectSource = vi.fn(async () => {});
+  const models = createRoot(dispose => {
+    onTestFinished(dispose);
+    const confirmations = createFileConfirmations({
+      projectId: () => project,
+      state: () => projectFilesState(project),
+      closeBuffer: (key, options) => closeFilesBuffer(project, key, options),
+      closeBuffers: (keys, options) => closeFilesBuffers(project, keys, options),
+      reloadBuffer: vi.fn(), discardBuffer: vi.fn(), performSave,
+      saveable: () => true, setSaveError: vi.fn(),
+    });
+    confirmations.observeDeleteGuard();
+    const client = stubClient({ deleteProjectSource });
+    const mutations = createFileMutationCommands({
+      projectId: () => project, client: () => client, sourceSessionId: () => "chat",
+      directoryEntries: () => [], noteLifecycleChange: vi.fn(), reportHistoryFailure: vi.fn(),
+      lifecycleHooks: () => ({
+        guardDirtyUnderPath: async (rootId, path) => {
+          if (!dirtyFilesBuffersUnderPath(project, rootId, path).length) return "proceed";
+          return new Promise(resolve => confirmations.setDeleteGuard({ rootId, path, resolve }));
+        },
+        confirmChange: vi.fn(), rootLabelFor: () => "repo",
+      }),
+    });
+    return { confirmations, mutations };
+  });
+  models.mutations.setTrashConfirm(selection);
+  flush();
+
+  const firstAttempt = models.mutations.runTrashDelete(selection);
+  flush();
+  expect(models.confirmations.confirm()).toEqual({ intent: "close", key: first });
+
+  // First file saves and advances to second file.
+  models.confirmations.onConfirmSave();
+  await vi.waitFor(() => expect(models.confirmations.confirm()).toEqual({ intent: "close", key: second }));
+
+  // Second file save fails -> guard is revoked immediately and delete resolves cancelled.
+  models.confirmations.onConfirmSave();
+  await firstAttempt;
+  flush();
+  expect(models.confirmations.deleteGuard()).toBeNull();
+  expect(models.mutations.trashBusy()).toBe(false);
+  expect(deleteProjectSource).not.toHaveBeenCalled();
+
+  // Later cleaning second file during normal editing must NOT trigger a surprise deletion.
+  cleanBuffer(second, "drafts/second.md");
+  flush();
+  await Promise.resolve();
+  expect(deleteProjectSource).not.toHaveBeenCalled();
+
+  // Re-dirtying second and explicitly retrying succeeds cleanly.
+  applyFilesBufferDraft(project, second, "updated");
+  failSecond = false;
+  models.mutations.setTrashConfirm(selection);
+  const retryAttempt = models.mutations.runTrashDelete(selection);
+  flush();
+  expect(models.confirmations.confirm()).toEqual({ intent: "close", key: second });
+  models.confirmations.onConfirmSave();
+  await retryAttempt;
+  expect(deleteProjectSource).toHaveBeenCalledTimes(1);
+});
+
+it("revokes only the captured guard when an older save rejects after a replacement delete guard was installed", async () => {
+  const first = dirtyFile("drafts/first.md");
+  const other = dirtyFile("other/second.md");
+  let rejectOldSave!: (error: Error) => void;
+  const performSave = vi.fn((key: string) => {
+    if (key === first) {
+      return new Promise<boolean>((_resolve, reject) => { rejectOldSave = reject; });
+    }
+    return Promise.resolve(true);
+  });
+
+  const deleteProjectSource = vi.fn(async () => {});
+  const models = createRoot(dispose => {
+    onTestFinished(dispose);
+    const confirmations = createFileConfirmations({
+      projectId: () => project,
+      state: () => projectFilesState(project),
+      closeBuffer: (key, options) => closeFilesBuffer(project, key, options),
+      closeBuffers: (keys, options) => closeFilesBuffers(project, keys, options),
+      reloadBuffer: vi.fn(), discardBuffer: vi.fn(), performSave,
+      saveable: () => true, setSaveError: vi.fn(),
+    });
+    confirmations.observeDeleteGuard();
+    const client = stubClient({ deleteProjectSource });
+    const mutations = createFileMutationCommands({
+      projectId: () => project, client: () => client, sourceSessionId: () => "chat",
+      directoryEntries: () => [], noteLifecycleChange: vi.fn(), reportHistoryFailure: vi.fn(),
+      lifecycleHooks: () => ({
+        guardDirtyUnderPath: async (rootId, path) => {
+          if (!dirtyFilesBuffersUnderPath(project, rootId, path).length) return "proceed";
+          return new Promise(resolve => confirmations.setDeleteGuard({ rootId, path, resolve }));
+        },
+        confirmChange: vi.fn(), rootLabelFor: () => "repo",
+      }),
+    });
+    return { confirmations, mutations };
+  });
+
+  const firstDelete = models.mutations.runTrashDelete(selection);
+  flush();
+  expect(models.confirmations.confirm()).toEqual({ intent: "close", key: first });
+  models.confirmations.onConfirmSave();
+
+  // Replacement delete guard cancels firstDelete and installs guard for "other".
+  const otherSelection: TrashConfirmState = {
+    ...selection, operationId: "delete-op-other", path: "other", name: "other",
+  };
+  const replacementDelete = models.mutations.runTrashDelete(otherSelection);
+  await firstDelete;
+  flush();
+  expect(models.confirmations.deleteGuard()?.path).toBe("other");
+  expect(models.confirmations.confirm()).toEqual({ intent: "close", key: other });
+
+  // Late rejection of the old save MUST NOT revoke the replacement guard or close its confirmation.
+  rejectOldSave(new Error("old save failed"));
+  await Promise.resolve();
+  await Promise.resolve();
+  flush();
+  expect(models.confirmations.deleteGuard()?.path).toBe("other");
+  expect(models.confirmations.confirm()).toEqual({ intent: "close", key: other });
+
+  // Discarding "other" completes the replacement delete cleanly.
+  models.confirmations.onConfirmDiscard();
+  await replacementDelete;
+  expect(deleteProjectSource).toHaveBeenCalledExactlyOnceWith(project, "other", {
+    operationId: otherSelection.operationId, rootId: root, recursive: true, sessionId: "chat",
+  });
+});
+
 it("retries the exact failed operation and keeps the host explanation until then", async () => {
   const f = fixture();
   f.deleteProjectSource.mockRejectedValueOnce(

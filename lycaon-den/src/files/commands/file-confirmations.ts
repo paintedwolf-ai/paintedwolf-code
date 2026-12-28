@@ -38,7 +38,12 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
   discardBuffer, performSave, saveable, setSaveError }: ConfirmationDependencies) {
   const [confirm, setConfirm] = createSignal<ConfirmTarget | null>(null);
   const [bulkClose, setBulkClose] = createSignal<BulkCloseState>(null);
-  const [deleteGuard, setDeleteGuard] = createSignal<DeleteGuard | null>(null);
+  const [deleteGuard, setRawDeleteGuard] = createSignal<DeleteGuard | null>(null);
+  const setDeleteGuard = (next: DeleteGuard | null) => {
+    const previous = deleteGuard();
+    if (previous && previous !== next) previous.resolve("cancel");
+    setRawDeleteGuard(next);
+  };
   let editorActionDirtyResolve:
     ((result: "proceed" | "cancel") => void) | null = null;
   const ensureCleanDiskForEditorAction = (
@@ -154,28 +159,44 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
       })();
       return;
     }
-    void performSave(target.key).then(async (ok) => {
-      setConfirm(null);
-      if (!ok) {
-        if (target.intent === "editor-action") {
+    const capturedGuard = deleteGuard();
+    const revokeCapturedGuard = () => {
+      if (!capturedGuard) return;
+      capturedGuard.resolve("cancel");
+      if (deleteGuard() === capturedGuard) setRawDeleteGuard(null);
+    };
+    const cancelEditorAction = () => {
+      if (target.intent !== "editor-action") return;
+      const resolve = editorActionDirtyResolve;
+      editorActionDirtyResolve = null;
+      resolve?.("cancel");
+    };
+    void performSave(target.key).then(
+      async (ok) => {
+        if (confirm() === target) setConfirm(null);
+        if (!ok) {
+          revokeCapturedGuard();
+          cancelEditorAction();
+          return;
+        }
+        if (capturedGuard) {
+          if (deleteGuard() === capturedGuard) finishDeleteGuardStep();
+          return;
+        }
+        if (target.intent === "close") {
+          void closeBuffer(target.key);
+        } else if (target.intent === "editor-action") {
           const resolve = editorActionDirtyResolve;
           editorActionDirtyResolve = null;
-          resolve?.("cancel");
+          resolve?.("proceed");
         }
-        return;
-      }
-      if (deleteGuard()) {
-        finishDeleteGuardStep();
-        return;
-      }
-      if (target.intent === "close") {
-        void closeBuffer(target.key);
-      } else if (target.intent === "editor-action") {
-        const resolve = editorActionDirtyResolve;
-        editorActionDirtyResolve = null;
-        resolve?.("proceed");
-      }
-    });
+      },
+      () => {
+        if (confirm() === target) setConfirm(null);
+        revokeCapturedGuard();
+        cancelEditorAction();
+      },
+    );
   };
 
   const confirmBufferSaveable = () => {
@@ -211,7 +232,7 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
     if (!next) return;
     if (!next.key) {
       next.guard.resolve("proceed");
-      setDeleteGuard(null);
+      setRawDeleteGuard(null);
       return;
     }
     setConfirm({ intent: "close", key: next.key });
@@ -221,7 +242,7 @@ export function createFileConfirmations({ projectId, state, closeBuffer, closeBu
     const guard = deleteGuard();
     if (guard) {
       guard.resolve("cancel");
-      setDeleteGuard(null);
+      setRawDeleteGuard(null);
     }
     if (editorActionDirtyResolve) {
       const resolve = editorActionDirtyResolve;
