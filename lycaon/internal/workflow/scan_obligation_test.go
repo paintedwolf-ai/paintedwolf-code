@@ -28,6 +28,9 @@ func (s *workflowScanLedger) ListByWorkflowRunID(context.Context, string) ([]api
 func (s *workflowScanLedger) FullPassesForWorkflowRun(context.Context, string) ([]scan.FullPass, error) {
 	return nil, nil
 }
+func (s *workflowScanLedger) FullPassesForWorkflowEntry(context.Context, string, int64) ([]scan.FullPass, error) {
+	return nil, nil
+}
 
 type workflowFindingHistory struct{}
 

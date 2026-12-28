@@ -56,7 +56,33 @@ func ObligationSettled(status api.WorkflowRunObligation, vars map[string]any, ki
 }
 
 // ObligationFailedInVars reads the enqueue-failure stamp under obligations.<kind>.
+// When both the failure stamp and the current phase_wake carry an entry_id, the
+// failure only applies to the matching committed entry.
 func ObligationFailedInVars(vars map[string]any, kind string) bool {
 	summary := nestedMap(nestedMap(vars, "obligations"), kind)
-	return stringVar(summary, "status") == api.ObligationStatusFailed
+	if stringVar(summary, "status") != api.ObligationStatusFailed {
+		return false
+	}
+	failEntry := int64Var(summary, "entry_id")
+	wakeEntry := int64Var(nestedMap(vars, "phase_wake"), "entry_id")
+	if failEntry > 0 && wakeEntry > 0 && failEntry != wakeEntry {
+		return false
+	}
+	return true
+}
+
+func int64Var(m map[string]any, key string) int64 {
+	if len(m) == 0 {
+		return 0
+	}
+	switch v := m[key].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	default:
+		return 0
+	}
 }

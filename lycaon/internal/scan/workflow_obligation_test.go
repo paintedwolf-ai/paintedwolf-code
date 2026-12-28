@@ -28,6 +28,10 @@ func (s stubWorkflowScanLedger) FullPassesForWorkflowRun(context.Context, string
 	return append([]FullPass(nil), s.passes...), s.err
 }
 
+func (s stubWorkflowScanLedger) FullPassesForWorkflowEntry(ctx context.Context, runID string, _ int64) ([]FullPass, error) {
+	return s.FullPassesForWorkflowRun(ctx, runID)
+}
+
 func (s stubWorkflowScanLedger) RequiredRootsForPass(_ context.Context, passID string) ([]RequiredRoot, bool, error) {
 	if s.err != nil {
 		return nil, false, s.err
@@ -344,7 +348,7 @@ func TestPhaseEntryDoesNotScanPartOfAnUnreadProject(t *testing.T) {
 		Full:         full,
 		ProjectRoots: func(context.Context, string) ([]string, error) { return nil, unread },
 	}
-	err := obligation.OnPhaseEnter(t.Context(), &api.WorkflowRun{ID: "run-1", ProjectID: "project-1"}, t.TempDir(),
+	err := obligation.OnPhaseEnter(t.Context(), &api.WorkflowRun{ID: "run-1", ProjectID: "project-1"}, 1, t.TempDir(),
 		map[string]any{"categories": []any{"security"}, "full": true})
 	if !errors.Is(err, unread) || full.calls != 0 {
 		t.Fatalf("err = %v after %d requests, want the failed read and none", err, full.calls)

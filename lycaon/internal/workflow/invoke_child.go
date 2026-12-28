@@ -46,11 +46,11 @@ const (
 // PhaseWorkRequest describes a single-call request to ensure phase work and
 // optionally wake the coordinator for a committed phase entry.
 type PhaseWorkRequest struct {
-	EntryID           int64
-	NudgeCoordinator  bool
-	ActivatingInitial bool
-	FromReconcile     bool
-	BootRecovery      bool
+	EntryID             int64
+	NudgeCoordinator    bool
+	ActivatingInitial   bool
+	FromReconcile       bool
+	CancelPrecedingTurn func()
 }
 
 // RequestPhaseRecovery resumes a resolved start request whose initial phase was
@@ -76,9 +76,11 @@ type Children struct {
 	Requests          RequestPhaseRecovery
 	ReviewSpawnFilter func(context.Context, string, string, []string) []string
 	OnRunCompleted    func(context.Context, *api.WorkflowRun)
-	EnsurePhaseWork   func(ctx context.Context, run *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error)
-	ScreenRequest     func(context.Context, string, string) string
-	woken             runEntryGate
+	EnsurePhaseWork    func(ctx context.Context, run *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error)
+	HostTurnBlocked    func(ctx context.Context, sessionID string) (bool, error)
+	HostObligationHeld func(ctx context.Context, sessionID string) (bool, error)
+	ScreenRequest      func(context.Context, string, string) string
+	woken              runEntryGate
 }
 
 const maxReconcileSteps = 16
@@ -116,13 +118,13 @@ func (g *runEntryGate) forget(runID string) {
 }
 
 type reconcileOptions struct {
-	wakeUnchanged      bool
-	suppressWake       bool
-	activatingInitial  bool
-	enteredPhaseOnly   bool
-	bootRecovery       bool
-	announcedChildID   string
-	onCommittedAdvance func()
+	wakeUnchanged       bool
+	suppressWake        bool
+	activatingInitial   bool
+	enteredPhaseOnly    bool
+	announcedChildID    string
+	onCommittedAdvance  func()
+	cancelPrecedingTurn func()
 }
 
 type reconcileRunError struct {
@@ -289,11 +291,16 @@ func (m *Children) invokeChild(
 	if err != nil {
 		return nil, err
 	}
-	if runstate.PhaseEntryAllowedForVars(vars) {
+	if !terminalSink && runstate.PhaseEntryAllowedForVars(vars) {
+		wakeOwed := true
+		if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok && workflowphases.NeedsPhaseEnterChildInvoke(def, vars) {
+			wakeOwed = false
+		}
 		vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
-			EntryID: 1,
-			Kind:    runstate.PhaseWakeEntry,
-			Phase:   childRun.CurrentPhase,
+			EntryID:  1,
+			Kind:     runstate.PhaseWakeEntry,
+			Phase:    childRun.CurrentPhase,
+			WakeOwed: wakeOwed,
 		})
 	}
 	parentVars = SetChildRunIDVar(parentVars, childRun.ID)
@@ -426,8 +433,61 @@ func (m *Children) ReconcileCommandReplay(ctx context.Context, runID, kind strin
 
 // ReconcileInitial converges a newly started run without emitting coordinator
 // wakes; ActivateInitial emits the single initial wake when requested.
-func (m *Children) ReconcileInitial(ctx context.Context, runID string) (*api.WorkflowRun, int64, error) {
-	return m.reconcileRunWithEntry(ctx, runID, reconcileOptions{wakeUnchanged: false, suppressWake: true, activatingInitial: true})
+func (m *Children) ReconcileInitial(ctx context.Context, runID string, cancelPreceding func()) (*api.WorkflowRun, int64, error) {
+	return m.reconcileRunWithEntry(ctx, runID, reconcileOptions{
+		wakeUnchanged:       false,
+		suppressWake:        true,
+		activatingInitial:   true,
+		cancelPrecedingTurn: cancelPreceding,
+	})
+}
+
+// AcknowledgePhaseEntry clears WakeOwed when runID is still on the matching
+// committed (entryID, phase). A stale acknowledgement cannot clear newer work.
+func (m *Children) AcknowledgePhaseEntry(ctx context.Context, runID string, entryID int64, phase string) error {
+	if m == nil || m.Vars == nil || strings.TrimSpace(runID) == "" || entryID <= 0 {
+		return nil
+	}
+	_, _, err := m.Vars.StampForPhaseEntry(ctx, runID, entryID, phase, func(_ context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		updated, changed := runstate.ClearPhaseWakeOwed(vars, current, entryID, phase)
+		return updated, changed, nil
+	})
+	return err
+}
+
+// EntryOwesWork is the single common decision for whether run's committed
+// phase entry still owes coordinator delivery (not blocked by a person stop or
+// prior failure) or is held by an open host obligation.
+func (m *Children) EntryOwesWork(ctx context.Context, run *api.WorkflowRun) (bool, error) {
+	if m == nil || m.Runs == nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
+		return false, nil
+	}
+	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return false, err
+	}
+	if wake, ok := runstate.CommittedPhaseWakeFromVars(vars, run); ok && wake.WakeOwed {
+		if m.HostTurnBlocked == nil {
+			return true, nil
+		}
+		blocked, err := m.HostTurnBlocked(ctx, run.SessionID)
+		if err != nil {
+			return false, err
+		}
+		if !blocked {
+			return true, nil
+		}
+	}
+	if m.HostObligationHeld != nil {
+		held, err := m.HostObligationHeld(ctx, run.SessionID)
+		if err != nil {
+			return false, err
+		}
+		if held {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // WakePhase wakes the coordinator for run at its committed phase entry at most
@@ -675,13 +735,27 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 			return false, nil, 0, err
 		}
 		manifest, hasManifest = resolved, true
-		if def, ok := manifest.PhaseForRun(run, run.CurrentPhase); ok && workflowphases.NeedsPhaseEnterChildInvoke(def, vars) {
-			if _, err := m.invokeChild(hostCtx, run.ID, *def.InvokeWorkflow, &def, opts.activatingInitial); err != nil {
-				return false, nil, 0, err
+		if def, ok := manifest.PhaseForRun(run, run.CurrentPhase); ok {
+			if workflowphases.NeedsPhaseEnterChildInvoke(def, vars) {
+				if _, err := m.invokeChild(hostCtx, run.ID, *def.InvokeWorkflow, &def, opts.activatingInitial); err != nil {
+					return false, nil, 0, err
+				}
+				return true, nil, 0, nil
 			}
-			return true, nil, 0, nil
+			if def.HasOnEnterObligations() && m.Entries != nil && m.Entries.Obligations != nil {
+				projectDir := ""
+				if m.Sessions != nil {
+					if sess, sErr := m.Sessions.Get(hostCtx, run.SessionID); sErr == nil && sess != nil {
+						projectDir = sess.WorkspacePath
+					}
+				}
+				if err := m.Entries.Obligations.TriggerOnEnter(hostCtx, run, entryID, projectDir, def); err != nil {
+					return false, nil, 0, err
+				}
+			}
 		}
 	}
+	wake := runstate.PhaseWakeFromVars(vars, run)
 	if m.Phases != nil {
 		advOpts := workflowphases.AdvanceOptions{
 			InReconcile:        true,
@@ -705,6 +779,10 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 			return false, nil, 0, err
 		}
 		if advEntryID > 0 {
+			if advEntryID != entryID {
+				wake.EntryID = advEntryID
+				wake.WakeOwed = true
+			}
 			entryID = advEntryID
 		}
 		if advanced != nil && (advanced.CurrentPhase != run.CurrentPhase || advanced.Status != run.Status) {
@@ -715,13 +793,24 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 		}
 	}
 	if m.EnsurePhaseWork != nil && !runstate.IsAmbientRun(run) {
-		allowNudge := !opts.suppressWake && mayWake && m.woken.claim(run.ID, entryID)
+		shouldWake := mayWake
+		if !shouldWake && !opts.suppressWake && wake.WakeOwed {
+			blocked := false
+			if m.HostTurnBlocked != nil {
+				var bErr error
+				if blocked, bErr = m.HostTurnBlocked(hostCtx, run.SessionID); bErr != nil {
+					return false, nil, 0, bErr
+				}
+			}
+			shouldWake = !blocked
+		}
+		allowNudge := !opts.suppressWake && shouldWake && m.woken.claim(run.ID, entryID)
 		outcome, err := m.EnsurePhaseWork(hostCtx, run, PhaseWorkRequest{
-			EntryID:           entryID,
-			NudgeCoordinator:  allowNudge,
-			ActivatingInitial: opts.activatingInitial,
-			FromReconcile:     true,
-			BootRecovery:      opts.bootRecovery,
+			EntryID:             entryID,
+			NudgeCoordinator:    allowNudge,
+			ActivatingInitial:   opts.activatingInitial,
+			FromReconcile:       true,
+			CancelPrecedingTurn: opts.cancelPrecedingTurn,
 		})
 		if err != nil || outcome == WakeOutcomeError {
 			if allowNudge {
@@ -774,6 +863,13 @@ func (m *Children) settleParentForChildLocked(
 	switch parent.Status {
 	case api.WorkflowRunStatusPausedOnChild:
 		vars = SetChildRunStatusVar(vars, status)
+		vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
+			EntryID:       parent.Revision + 1,
+			Kind:          runstate.PhaseWakeResume,
+			Phase:         parent.CurrentPhase,
+			PreviousPhase: parent.CurrentPhase,
+			WakeOwed:      true,
+		})
 		parent.Status = api.WorkflowRunStatusRunning
 		parent.UpdatedAt = time.Now().UTC()
 		boundary := runstate.NewCommandBoundary(parent, parent.Revision, "resumed", parent.CurrentPhase, resumeDetail)
@@ -814,7 +910,7 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 				continue
 			}
 			seen[runs[i].ID] = struct{}{}
-			if _, err := m.reconcileRun(ctx, runs[i].ID, reconcileOptions{wakeUnchanged: false, bootRecovery: true}); err != nil {
+			if _, err := m.reconcileRun(ctx, runs[i].ID, reconcileOptions{wakeUnchanged: false}); err != nil {
 				target := &runs[i]
 				var recErr *reconcileRunError
 				if errors.As(err, &recErr) && recErr.runID != "" && recErr.runID != target.ID {

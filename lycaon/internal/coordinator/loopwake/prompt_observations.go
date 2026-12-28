@@ -15,11 +15,37 @@ func (l *PromptObservations) ObservePrompt(ctx context.Context, sessionID string
 	turn := actionoutcome.CurrentTurn(ctx)
 	leaseID := actionoutcome.CurrentLeaseID(ctx)
 	return func(frame inject.CoordinatorTurnFrame) {
-		l.promptWorkflow.Store(sessionID, observedWorkflow{sequence: seq, runID: frame.RunContext.RunID, revision: frame.WorkflowRevision, turn: turn})
+		obs := observedWorkflow{sequence: seq, turn: turn}
+		if !frame.AnsweringUnderHost {
+			entryID := frame.WorkflowEntryID
+			if entryID <= 0 {
+				entryID = frame.WorkflowRevision
+			}
+			obs.runID = frame.RunContext.RunID
+			obs.entryID = entryID
+			if l.AcknowledgePhaseEntry != nil && frame.RunContext.RunID != "" && frame.WorkflowEntryID > 0 && frame.RunContext.CurrentPhase != "" {
+				if err := l.AcknowledgePhaseEntry(context.WithoutCancel(ctx), frame.RunContext.RunID, frame.WorkflowEntryID, frame.RunContext.CurrentPhase); err != nil {
+					slog.WarnContext(ctx, "acknowledge workflow phase entry wake",
+						"component", loopLogComponent,
+						"session_id", sessionID,
+						"run_id", frame.RunContext.RunID,
+						"entry_id", frame.WorkflowEntryID,
+						"phase", frame.RunContext.CurrentPhase,
+						"error", err)
+				}
+			}
+		}
+		l.promptWorkflow.Store(sessionID, obs)
 		if l.Deliveries != nil && leaseID != "" {
 			l.Deliveries.observeBatchResumeForLease(sessionID, leaseID, frame.ObservedWorkerResults, frame.BatchWakeCount)
 		}
-		slog.DebugContext(ctx, "prompt wake observation", "component", loopLogComponent, "session_id", sessionID, "sequence", seq, "run_id", frame.RunContext.RunID, "workflow_revision", frame.WorkflowRevision)
+		slog.DebugContext(ctx, "prompt wake observation",
+			"component", loopLogComponent,
+			"session_id", sessionID,
+			"sequence", seq,
+			"run_id", obs.runID,
+			"workflow_entry_id", obs.entryID,
+			"answering_under_host", frame.AnsweringUnderHost)
 	}
 }
 func (l *PromptObservations) wakeConsumed(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
@@ -48,8 +74,8 @@ func (l *PromptObservations) wakeConsumed(ctx context.Context, sessionID string,
 	}
 	seen := value.(observedWorkflow)
 	consumed := pending.seq < seen.sequence
-	if pending.wake == anchor.PhaseAdvanced && pending.runID != "" && pending.revision > 0 {
-		consumed = seen.runID == pending.runID && seen.revision >= pending.revision
+	if pending.wake == anchor.PhaseAdvanced && pending.runID != "" && pending.entryID > 0 {
+		consumed = seen.runID == pending.runID && seen.entryID >= pending.entryID
 	}
 	if consumed {
 		pending.ticket.Consumed(seen.turn)
@@ -58,8 +84,9 @@ func (l *PromptObservations) wakeConsumed(ctx context.Context, sessionID string,
 }
 
 type PromptObservations struct {
-	promptWorkflow sync.Map
-	Nudges         *Nudges
-	Deliveries     *WaitDeliveries
-	Subscriptions  *WaitSubscriptions
+	promptWorkflow        sync.Map
+	Nudges                *Nudges
+	Deliveries            *WaitDeliveries
+	Subscriptions         *WaitSubscriptions
+	AcknowledgePhaseEntry func(ctx context.Context, runID string, entryID int64, phase string) error
 }

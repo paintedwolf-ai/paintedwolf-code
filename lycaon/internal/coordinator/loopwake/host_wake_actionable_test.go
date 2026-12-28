@@ -342,7 +342,7 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 		SessionID: "sess",
 		Wake:      anchor.PhaseAdvanced,
 		Env: anchor.Envelope{
-			AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", Revision: 3},
+			AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", EntryID: 3},
 			Vars:        map[string]any{"advance_held": true, "advance_held_phase": "hunt"},
 		},
 	}
@@ -492,7 +492,7 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 	})
 
 	_ = loop.Nudges.Nudge(t.Context(), "sess-1", anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
-		AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", Revision: 3},
+		AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", EntryID: 3},
 		Vars:        map[string]any{"advance_held": true, "advance_held_phase": "hunt"},
 	})
 

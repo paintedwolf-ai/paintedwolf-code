@@ -150,7 +150,7 @@ func testClaimedRevisionOrder1(t *testing.T) {
 	if len(wakes) != 1 {
 		t.Fatalf("wakes = %d (%+v), want exactly 1 for final revision %d", len(wakes), wakes, finalRun.Revision)
 	}
-	if wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "final" || wakes[0].PhaseEntryPrompt.Revision != finalRun.Revision {
+	if wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "final" || wakes[0].PhaseEntryPrompt.EntryID != finalRun.Revision {
 		t.Fatalf("wake PhaseEntryPrompt = %+v, want phase=final revision=%d", wakes[0].PhaseEntryPrompt, finalRun.Revision)
 	}
 	if wakes[0].State != api.WakeStateDelivered {
@@ -236,7 +236,7 @@ func testClaimedRevisionOrder2(t *testing.T) {
 	if len(wakes) != 1 {
 		t.Fatalf("wakes = %d (%+v), want exactly 1 for final revision %d", len(wakes), wakes, finalRun.Revision)
 	}
-	if wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "final" || wakes[0].PhaseEntryPrompt.Revision != finalRun.Revision {
+	if wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "final" || wakes[0].PhaseEntryPrompt.EntryID != finalRun.Revision {
 		t.Fatalf("wake PhaseEntryPrompt = %+v, want phase=final revision=%d", wakes[0].PhaseEntryPrompt, finalRun.Revision)
 	}
 	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
@@ -287,7 +287,7 @@ func testClaimedRevisionFailedReadRecovery(t *testing.T) {
 	if len(wakes) != 1 {
 		t.Fatalf("recovered wakes = %d (%+v), want 1 for final revision %d", len(wakes), wakes, finalRun.Revision)
 	}
-	if wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "final" || wakes[0].PhaseEntryPrompt.Revision != finalRun.Revision {
+	if wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "final" || wakes[0].PhaseEntryPrompt.EntryID != finalRun.Revision {
 		t.Fatalf("recovered PhaseEntryPrompt = %+v, want phase=final revision=%d", wakes[0].PhaseEntryPrompt, finalRun.Revision)
 	}
 	if wakes[0].State != api.WakeStateDelivered {
@@ -418,7 +418,7 @@ func testStaleEntryBookkeepingAfterSingleTransition(t *testing.T) {
 		t.Fatalf("stale mid queued obsolete guidance kick %q", kickID)
 	}
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "final" || wakes[0].PhaseEntryPrompt.Revision != finalRun.Revision {
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "final" || wakes[0].PhaseEntryPrompt.EntryID != finalRun.Revision {
 		t.Fatalf("wakes = %+v, want 1 wake for final revision %d", wakes, finalRun.Revision)
 	}
 	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
@@ -520,7 +520,7 @@ func testStaleEntryBookkeepingAfterSamePhaseReentry(t *testing.T) {
 		t.Fatalf("stale review entry queued duplicate guidance kick %q", kickID)
 	}
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "review" || wakes[0].PhaseEntryPrompt.Revision != reentered.Revision {
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "review" || wakes[0].PhaseEntryPrompt.EntryID != reentered.Revision {
 		t.Fatalf("wakes = %+v, want 1 wake for reentered review revision %d", wakes, reentered.Revision)
 	}
 	if got := countCoordinatorRequests(h.Recording.AllRequests()); got != reqCountAfterReentered {
@@ -538,7 +538,7 @@ type stubObligationKind struct {
 func (s *stubObligationKind) Kind() string                          { return s.name }
 func (s *stubObligationKind) ValidateParams(_ map[string]any) error { return nil }
 
-func (s *stubObligationKind) OnPhaseEnter(_ context.Context, _ *api.WorkflowRun, _ string, _ map[string]any) error {
+func (s *stubObligationKind) OnPhaseEnter(_ context.Context, _ *api.WorkflowRun, _ int64, _ string, _ map[string]any) error {
 	s.onEnterCalls.Add(1)
 	return s.onEnterErr
 }
@@ -1151,7 +1151,7 @@ func testInterveningSamePhaseWritePreservesWakeAndObligationFailure(t *testing.T
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "mid" || wakes[0].PhaseEntryPrompt.Revision != committedEntryID {
+	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "mid" || wakes[0].PhaseEntryPrompt.EntryID != committedEntryID {
 		t.Fatalf("wakes after intervening same-phase write = %+v, want 1 delivered wake for mid entry %d", wakes, committedEntryID)
 	}
 	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
@@ -1286,7 +1286,7 @@ func testInitialEntryReadFailureAfterBookkeepingWriteRecoversOnce(t *testing.T) 
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "start" || wakes[0].PhaseEntryPrompt.Revision != 1 {
+	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "start" || wakes[0].PhaseEntryPrompt.EntryID != 1 {
 		t.Fatalf("recovery wakes = %+v, want 1 delivered wake for start entry 1", wakes)
 	}
 	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
@@ -1376,7 +1376,7 @@ func testPendingRequestAnswerEntryIdentityAndRealAdvance(t *testing.T) {
 		t.Fatalf("committed wake after MarkRequestPhaseActive = (%+v, %v), want EntryID=%d Kind=entry", wake, ok, committedEntryID)
 	}
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "start" || wakes[0].PhaseEntryPrompt.Revision != committedEntryID {
+	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "start" || wakes[0].PhaseEntryPrompt.EntryID != committedEntryID {
 		t.Fatalf("deferred request wakes = %+v, want 1 delivered wake for start entry %d", wakes, committedEntryID)
 	}
 	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
@@ -1426,7 +1426,7 @@ func testPendingRequestAnswerEntryIdentityAndRealAdvance(t *testing.T) {
 		t.Fatalf("auto-advanced wake = (%+v, %v) at revision %d, want execute entry preserved from advance (not overwritten by MarkRequestPhaseActive)", advWake, ok, advanced.Revision)
 	}
 	wakes2 := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess2.ID).Wakes.Snapshot(), seqBefore2)
-	if len(wakes2) != 1 || wakes2[0].State != api.WakeStateDelivered || wakes2[0].PhaseEntryPrompt == nil || wakes2[0].PhaseEntryPrompt.PhaseID != "execute" || wakes2[0].PhaseEntryPrompt.Revision != advWake.EntryID {
+	if len(wakes2) != 1 || wakes2[0].State != api.WakeStateDelivered || wakes2[0].PhaseEntryPrompt == nil || wakes2[0].PhaseEntryPrompt.PhaseID != "execute" || wakes2[0].PhaseEntryPrompt.EntryID != advWake.EntryID {
 		t.Fatalf("auto-advanced wakes = %+v, want 1 delivered wake for execute entry %d", wakes2, advWake.EntryID)
 	}
 	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore2; got != 1 {

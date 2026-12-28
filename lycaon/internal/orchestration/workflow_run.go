@@ -28,5 +28,5 @@ type WorkflowPolicy interface {
 }
 type WorkflowTopology interface {
 	RecordTopologyStages(context.Context, string, map[string]string, map[string][]string, string) error
-	TryAutoAdvance(context.Context, string) (*api.WorkflowRun, error)
+	TryAutoAdvanceWithEntry(context.Context, string) (*api.WorkflowRun, int64, error)
 }

@@ -22,6 +22,7 @@ type WorkflowRunScanLister interface {
 // per-root proofs its gate is checked against.
 type WorkflowPassReader interface {
 	FullPassesForWorkflowRun(ctx context.Context, workflowRunID string) ([]FullPass, error)
+	FullPassesForWorkflowEntry(ctx context.Context, workflowRunID string, entryID int64) ([]FullPass, error)
 	RequiredRootsForPass(ctx context.Context, passID string) ([]RequiredRoot, bool, error)
 	PassRecord(ctx context.Context, passID string) (*PassRecord, error)
 	ListPassRootProofs(ctx context.Context, passID string) ([]PassRootProof, error)
@@ -44,6 +45,7 @@ type WorkflowObligation struct {
 	ProjectRoots    func(ctx context.Context, projectID string) ([]string, error)
 	History         FindingHistoryReader
 	Params          func(ctx context.Context, workflowRunID, phase, kind string) (map[string]any, error)
+	EntryID         func(ctx context.Context, workflowRunID, phase string) (int64, error)
 	ReconcileProofs func(ctx context.Context, passID string) error
 }
 
@@ -83,7 +85,7 @@ func (o *WorkflowObligation) ValidateParams(params map[string]any) error {
 }
 
 // OnPhaseEnter starts declared full passes. Other phases use automatic delta results.
-func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.WorkflowRun, projectDir string, params map[string]any) error {
+func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, params map[string]any) error {
 	if o == nil {
 		return fmt.Errorf("scan obligation unavailable")
 	}
@@ -103,6 +105,7 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 	bind := FullScanContext{}
 	if run != nil {
 		bind.WorkflowRunID = run.ID
+		bind.WorkflowEntryID = entryID
 		bind.SessionID = strings.TrimSpace(run.SessionID)
 		bind.ProjectID = strings.TrimSpace(run.ProjectID)
 	}
@@ -119,8 +122,24 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 	return err
 }
 
-// ExplainFullPass names the run's newest full pass: the one its latest phase
-// entry requested or joined.
+func (o *WorkflowObligation) entryPasses(ctx context.Context, workflowRunID, phase string) ([]FullPass, int64, error) {
+	workflowRunID = strings.TrimSpace(workflowRunID)
+	var entryID int64
+	if o.EntryID != nil {
+		var err error
+		if entryID, err = o.EntryID(ctx, workflowRunID, strings.TrimSpace(phase)); err != nil {
+			return nil, 0, err
+		}
+	}
+	if entryID > 0 {
+		passes, err := o.Passes.FullPassesForWorkflowEntry(ctx, workflowRunID, entryID)
+		return passes, entryID, err
+	}
+	passes, err := o.Passes.FullPassesForWorkflowRun(ctx, workflowRunID)
+	return passes, 0, err
+}
+
+// ExplainFullPass names the run's full pass for the current committed entry.
 func (o *WorkflowObligation) ExplainFullPass(ctx context.Context, run *api.WorkflowRun, params map[string]any) (*api.WorkflowExplainFullPass, error) {
 	if o == nil || o.Passes == nil || run == nil {
 		return nil, nil
@@ -133,7 +152,7 @@ func (o *WorkflowObligation) ExplainFullPass(ctx context.Context, run *api.Workf
 	if !parsed.Full || projectID == "" {
 		return nil, nil
 	}
-	passes, err := o.Passes.FullPassesForWorkflowRun(ctx, run.ID)
+	passes, _, err := o.entryPasses(ctx, run.ID, run.CurrentPhase)
 	if err != nil || len(passes) == 0 {
 		return nil, err
 	}
@@ -162,30 +181,40 @@ func (o *WorkflowObligation) Status(ctx context.Context, workflowRunID, phase st
 		return out, err
 	}
 	if parsed.Full {
-		out, err = o.fullStatus(ctx, workflowRunID, parsed.Gate)
+		out, err = o.fullStatus(ctx, workflowRunID, phase, parsed.Gate)
 		if err != nil || out.Status != api.ObligationStatusComplete {
 			return out, err
 		}
 	}
 	if parsed.Gate == obligationGateNoNew {
-		return o.noNewStatus(ctx, workflowRunID, parsed.Full, out)
+		return o.noNewStatus(ctx, workflowRunID, phase, parsed.Full, out)
 	}
 	return out, nil
 }
 
-func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate string) (api.WorkflowRunObligation, error) {
+func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, phase, gate string) (api.WorkflowRunObligation, error) {
 	out := api.WorkflowRunObligation{Kind: WorkflowObligationKind}
-	scans, err := o.Reads.ListByWorkflowRunID(ctx, strings.TrimSpace(workflowRunID))
+	passes, entryID, err := o.entryPasses(ctx, workflowRunID, phase)
 	if err != nil {
 		return out, err
 	}
-	passes, err := o.Passes.FullPassesForWorkflowRun(ctx, strings.TrimSpace(workflowRunID))
-	if err != nil {
-		return out, err
-	}
-	if len(scans) == 0 && len(passes) == 0 {
-		out.Status = api.ObligationStatusEmpty
-		return out, nil
+	var scans []api.CodeScan
+	if entryID > 0 {
+		if len(passes) == 0 {
+			out.Status = api.ObligationStatusEmpty
+			return out, nil
+		}
+		if scans, err = o.Passes.PassScans(ctx, passes[0].ID); err != nil {
+			return out, err
+		}
+	} else {
+		if scans, err = o.Reads.ListByWorkflowRunID(ctx, strings.TrimSpace(workflowRunID)); err != nil {
+			return out, err
+		}
+		if len(scans) == 0 && len(passes) == 0 {
+			out.Status = api.ObligationStatusEmpty
+			return out, nil
+		}
 	}
 	// The run's latest pass says which scanners have not started; earlier
 	// passes are represented by the scans they bound.
@@ -490,9 +519,9 @@ func WorkflowEvidenceDigest(ledger WorkflowRunScanLister) func(ctx context.Conte
 // Full runs use the frozen folders of their newest pass (RequiredRootsForPass);
 // non-full runs ask the project's scanned folders (ProjectRoots), the same set
 // automatic delta scans cover.
-func (o *WorkflowObligation) runFolders(ctx context.Context, workflowRunID string, run *api.WorkflowRun, full bool) ([]string, error) {
+func (o *WorkflowObligation) runFolders(ctx context.Context, workflowRunID, phase string, run *api.WorkflowRun, full bool) ([]string, error) {
 	if full && o.Passes != nil {
-		passes, err := o.Passes.FullPassesForWorkflowRun(ctx, strings.TrimSpace(workflowRunID))
+		passes, _, err := o.entryPasses(ctx, workflowRunID, phase)
 		if err != nil {
 			return nil, err
 		}
@@ -534,7 +563,7 @@ func (o *WorkflowObligation) runFolders(ctx context.Context, workflowRunID strin
 }
 
 // noNewStatus checks findings introduced since the workflow run began.
-func (o *WorkflowObligation) noNewStatus(ctx context.Context, workflowRunID string, full bool, out api.WorkflowRunObligation) (api.WorkflowRunObligation, error) {
+func (o *WorkflowObligation) noNewStatus(ctx context.Context, workflowRunID, phase string, full bool, out api.WorkflowRunObligation) (api.WorkflowRunObligation, error) {
 	if o.Runs == nil || o.History == nil {
 		out.Status = api.ObligationStatusEmpty
 		return out, nil
@@ -547,7 +576,7 @@ func (o *WorkflowObligation) noNewStatus(ctx context.Context, workflowRunID stri
 		out.Status = api.ObligationStatusEmpty
 		return out, nil
 	}
-	folders, err := o.runFolders(ctx, workflowRunID, run, full)
+	folders, err := o.runFolders(ctx, workflowRunID, phase, run, full)
 	if errors.Is(err, ErrCorruptPassRoots) {
 		out.Status = api.ObligationStatusFailed
 		out.Error = err.Error()

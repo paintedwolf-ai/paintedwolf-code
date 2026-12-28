@@ -82,7 +82,8 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 			AdvisoryDatabase: b.startup.cfg.TestAdvisoryDatabase,
 		},
 		WorkflowRunsGet:   b.workflows.Store.Runs.Get,
-		WorkflowRunParams: b.workflows.Manager.Obligations.ObligationParams,
+		WorkflowRunParams:  b.workflows.Manager.Obligations.ObligationParams,
+		WorkflowRunEntryID: b.workflows.Manager.Obligations.EntryID,
 		OnDelta: func(ctx context.Context, completed api.CodeScan, introduced, fixed []api.SecurityFinding) {
 			if completed.TargetKind == api.ScanTargetPaths {
 				b.sessions.Manager.Coordinator.Scans.Delta(ctx, completed, introduced, fixed)

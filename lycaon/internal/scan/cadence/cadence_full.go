@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -46,6 +47,17 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	}
 	admission := fullPassAdmission{c: c}
 	c.mu.Lock()
+	if workflowRunID := strings.TrimSpace(bind.WorkflowRunID); workflowRunID != "" && bind.WorkflowEntryID > 0 {
+		existing, err := c.fullPasses.FullPassesForWorkflowEntry(ctx, workflowRunID, bind.WorkflowEntryID)
+		if err != nil {
+			c.mu.Unlock()
+			return scanbase.FullPass{}, err
+		}
+		if len(existing) > 0 {
+			c.mu.Unlock()
+			return existing[0], nil
+		}
+	}
 	passID, err := admission.admitLocked(ctx, canonical, allPaths, scannerIDs, trigger, bind)
 	if err == nil {
 		// Bound before dispatch can start the pass, so its scans carry the binding.

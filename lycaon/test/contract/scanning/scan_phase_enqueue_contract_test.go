@@ -25,7 +25,7 @@ func TestPhaseEnterSecurityRequestsBundledEngines(t *testing.T) {
 		Triggers: &scan.TriggerService{Registry: reg},
 		Full:     requested,
 	}
-	contractcheck.FailErr(t, "OnPhaseEnter", obligation.OnPhaseEnter(context.Background(), run, projectDir, map[string]any{
+	contractcheck.FailErr(t, "OnPhaseEnter", obligation.OnPhaseEnter(context.Background(), run, 1, projectDir, map[string]any{
 		"categories": []any{"security"},
 		"full":       true,
 	}))

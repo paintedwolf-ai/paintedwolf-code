@@ -571,7 +571,8 @@ func TestFailedTurnBlocksAutomaticAdmissionButAllowsExplicitRetry(t *testing.T) 
 		if !errors.Is(err, provider) || failures != attempt {
 			t.Fatalf("explicit attempt %d: failures=%d error=%v", attempt, failures, err)
 		}
-		status, err := st.Turns.LatestTurnStatus(t.Context(), sess.ID)
+		head, err := st.Turns.LatestTurnHeadState(t.Context(), sess.ID)
+		status := head.Status
 		testutil.FailErr(t, "read failed turn", err)
 		if status != store.TurnStatusFailed {
 			t.Fatalf("turn status=%s", status)

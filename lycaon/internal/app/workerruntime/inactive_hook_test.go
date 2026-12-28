@@ -85,7 +85,7 @@ func TestUnreadableObligationStopsTheWakeAndReportsLookupFailure(t *testing.T) {
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	ctx, a := actionoutcome.Capture(cancelled, api.ContinuationActionWorkflowResume)
-	outcome, err := r.parkWorkflowObligation(ctx, "chat", false)
+	outcome, err := r.parkWorkflowObligation(ctx, "chat", nil)
 	if err == nil || outcome != workflow.WakeOutcomeError {
 		t.Fatalf("unreadable obligation = (%v, %v), want (WakeOutcomeError, error)", outcome, err)
 	}
