@@ -17,6 +17,17 @@ import (
 	"github.com/lycaon/lycaon/internal/gitlease"
 )
 
+// RestorePathLimitError reports that a restore operation resolved to more
+// distinct Git target paths than the per-call bound permits.
+type RestorePathLimitError struct {
+	Count int
+	Max   int
+}
+
+func (e *RestorePathLimitError) Error() string {
+	return fmt.Sprintf("git restore resolved %d distinct targets; the maximum is %d", e.Count, e.Max)
+}
+
 // RestoreFile describes one exact file Git will restore, including index-only changes.
 type RestoreFile struct {
 	Path          string
@@ -120,40 +131,97 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 	return r, nil
 }
 
-func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, worktree bool, paths []string) error {
+func checkRestoreTargetLimit(ctx context.Context, dir, source string, paths []string) error {
+	indexTree, err := restoreGit(ctx, dir, hermeticOpts(0), "write-tree")
+	if err != nil {
+		return err
+	}
+	indexSHA := strings.TrimSpace(string(indexTree))
+	if source == "" {
+		source = indexSHA
+	}
+	frozen, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--verify", "--end-of-options", source+"^{tree}")
+	if err != nil {
+		return err
+	}
+	scratch, err := gitexec.MakeScratch(ctx, "restore-limit-*")
+	if err != nil {
+		return err
+	}
+	r := &restoreReview{source: strings.TrimSpace(string(frozen)), indexTree: indexSHA, scratch: scratch}
+	defer r.close()
+	_, _, ordered, err := r.resolveTargets(ctx, dir, paths)
+	if err != nil {
+		return err
+	}
+	if len(ordered) > DefaultGitRestoreMaxPaths {
+		return &RestorePathLimitError{Count: len(ordered), Max: DefaultGitRestoreMaxPaths}
+	}
+	return nil
+}
+
+func (r *restoreReview) resolveTargets(ctx context.Context, dir string, paths []string) (top, prefix string, ordered []string, err error) {
 	top, ok, _ := probeToplevel(ctx, dir)
 	if !ok {
-		return fmt.Errorf("restore repository root is unavailable")
+		return "", "", nil, fmt.Errorf("restore repository root is unavailable")
 	}
 	canonicalDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return err
+		return "", "", nil, err
 	}
-	prefix, err := filepath.Rel(top, canonicalDir)
+	prefix, err = filepath.Rel(top, canonicalDir)
 	if err != nil {
-		return err
+		return "", "", nil, err
 	}
 	selected := make([]string, 0, len(paths))
 	for _, path := range paths {
 		selected = append(selected, filepath.ToSlash(filepath.Join(prefix, path)))
 	}
-	_, beforePaths, err := r.prepareTree(ctx, top, "before", r.indexTree, selected, false)
+	beforePaths, err := r.listTreePaths(ctx, top, "before", r.indexTree, selected)
 	if err != nil {
-		return err
+		return "", "", nil, err
 	}
-	afterDir, afterPaths, err := r.prepareTree(ctx, top, "after", r.source, selected, worktree)
-	if err != nil {
-		return err
+	afterPaths := beforePaths
+	if r.source != r.indexTree {
+		afterPaths, err = r.listTreePaths(ctx, top, "after", r.source, selected)
+		if err != nil {
+			return "", "", nil, err
+		}
 	}
-	all := make(map[string]bool)
-	for _, path := range append(beforePaths, afterPaths...) {
+	all := make(map[string]bool, len(beforePaths)+len(afterPaths))
+	for _, path := range beforePaths {
 		all[path] = true
 	}
-	ordered := make([]string, 0, len(all))
+	for _, path := range afterPaths {
+		all[path] = true
+	}
+	ordered = make([]string, 0, len(all))
 	for path := range all {
 		ordered = append(ordered, path)
 	}
 	sort.Strings(ordered)
+	return top, prefix, ordered, nil
+}
+
+func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, worktree bool, paths []string) error {
+	top, prefix, ordered, err := r.resolveTargets(ctx, dir, paths)
+	if err != nil {
+		return err
+	}
+	if len(ordered) > DefaultGitRestoreMaxPaths {
+		return &RestorePathLimitError{Count: len(ordered), Max: DefaultGitRestoreMaxPaths}
+	}
+	var afterDir string
+	if worktree {
+		label := "after"
+		if r.source == r.indexTree {
+			label = "before"
+		}
+		afterDir, err = r.checkoutTreePaths(ctx, top, label, ordered)
+		if err != nil {
+			return err
+		}
+	}
 	for _, path := range ordered {
 		rel, err := filepath.Rel(prefix, filepath.FromSlash(path))
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -195,11 +263,11 @@ func (r *restoreReview) appendFile(file RestoreFile) {
 	r.files = append(r.files, file)
 }
 
-func (r *restoreReview) prepareTree(ctx context.Context, top, label, tree string, paths []string, checkout bool) (string, []string, error) {
+func (r *restoreReview) listTreePaths(ctx context.Context, top, label, tree string, paths []string) ([]string, error) {
 	opts := hermeticOpts(0)
 	opts.IndexFile = filepath.Join(r.scratch, label+".index")
 	if _, err := restoreGit(ctx, top, opts, "read-tree", tree); err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	args := append([]string{"--literal-pathspecs", "ls-files", "-z", "--"}, paths...)
 	var selected []string
@@ -207,15 +275,18 @@ func (r *restoreReview) prepareTree(ctx context.Context, top, label, tree string
 		selected = append(selected, string(path))
 		return nil
 	}); err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	if !checkout {
-		return "", selected, nil
-	}
+	return selected, nil
+}
+
+func (r *restoreReview) checkoutTreePaths(ctx context.Context, top, label string, selected []string) (string, error) {
+	opts := hermeticOpts(0)
+	opts.IndexFile = filepath.Join(r.scratch, label+".index")
 	for _, path := range selected {
 		for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
 			if err := r.captureInput(filepath.Join(top, parent, ".gitattributes")); err != nil {
-				return "", nil, err
+				return "", err
 			}
 			if parent == "." {
 				break
@@ -224,17 +295,17 @@ func (r *restoreReview) prepareTree(ctx context.Context, top, label, tree string
 	}
 	output := filepath.Join(r.scratch, label)
 	if err := os.Mkdir(output, 0o700); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	// Each path is already an exact index entry; bounded batches avoid argv limits.
 	for start := 0; start < len(selected); start += 100 {
 		end := min(start+100, len(selected))
-		args = append([]string{"checkout-index", "--force", "--prefix=" + output + string(filepath.Separator), "--"}, selected[start:end]...)
+		args := append([]string{"checkout-index", "--force", "--prefix=" + output + string(filepath.Separator), "--"}, selected[start:end]...)
 		if _, err := restoreGit(ctx, top, opts, args...); err != nil {
-			return "", nil, err
+			return "", err
 		}
 	}
-	return output, selected, nil
+	return output, nil
 }
 
 func readRestoreContent(path string) (RestoreContent, error) {

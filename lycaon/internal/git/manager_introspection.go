@@ -160,6 +160,9 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 		defer release()
+		if err := checkRestoreTargetLimit(ctx, dir, source, opts.Paths); err != nil {
+			return err
+		}
 	}
 	args := []string{"--literal-pathspecs", "restore"}
 	if source != "" {
