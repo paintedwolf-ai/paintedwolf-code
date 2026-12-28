@@ -37,6 +37,18 @@ func (q *Queries) CheckpointTurnAttempt(ctx context.Context, arg CheckpointTurnA
 	return result.RowsAffected()
 }
 
+const clearSessionHeadContinuationHandoff = `-- name: ClearSessionHeadContinuationHandoff :exec
+UPDATE turns
+SET continuation_handoff = 0
+WHERE id = (SELECT head.turn_id FROM session_turn_heads head WHERE head.session_id = ?)
+  AND continuation_handoff != 0
+`
+
+func (q *Queries) ClearSessionHeadContinuationHandoff(ctx context.Context, sessionID string) error {
+	_, err := q.db.ExecContext(ctx, clearSessionHeadContinuationHandoff, sessionID)
+	return err
+}
+
 const closeSubmissionsOfEndedTurns = `-- name: CloseSubmissionsOfEndedTurns :exec
 UPDATE prompt_submissions
 SET status = (
@@ -229,28 +241,32 @@ func (q *Queries) FinishTurnAttempt(ctx context.Context, arg FinishTurnAttemptPa
 
 const finishTurnHead = `-- name: FinishTurnHead :execrows
 UPDATE turns
-SET status = ?1, revision = revision + 1,
-    final_output_id = NULLIF(?2, ''),
-    result_json = NULLIF(?3, ''), error = ?4,
-    updated_at = ?5, completed_at = ?6,
-    progressed_at = ?5
-WHERE id = ?7 AND active_attempt_id = ?8 AND status = 'running'
+SET status = ?1,
+    continuation_handoff = CASE WHEN ?1 = 'interrupted' AND ?2 != 0 THEN 1 ELSE 0 END,
+    revision = revision + 1,
+    final_output_id = NULLIF(?3, ''),
+    result_json = NULLIF(?4, ''), error = ?5,
+    updated_at = ?6, completed_at = ?7,
+    progressed_at = ?6
+WHERE id = ?8 AND active_attempt_id = ?9 AND status = 'running'
 `
 
 type FinishTurnHeadParams struct {
-	Status          string         `json:"status"`
-	FinalOutputID   interface{}    `json:"final_output_id"`
-	ResultJson      interface{}    `json:"result_json"`
-	Error           string         `json:"error"`
-	UpdatedAt       string         `json:"updated_at"`
-	CompletedAt     sql.NullString `json:"completed_at"`
-	ID              string         `json:"id"`
-	ActiveAttemptID sql.NullString `json:"active_attempt_id"`
+	Status              string         `json:"status"`
+	ContinuationHandoff interface{}    `json:"continuation_handoff"`
+	FinalOutputID       interface{}    `json:"final_output_id"`
+	ResultJson          interface{}    `json:"result_json"`
+	Error               string         `json:"error"`
+	UpdatedAt           string         `json:"updated_at"`
+	CompletedAt         sql.NullString `json:"completed_at"`
+	ID                  string         `json:"id"`
+	ActiveAttemptID     sql.NullString `json:"active_attempt_id"`
 }
 
 func (q *Queries) FinishTurnHead(ctx context.Context, arg FinishTurnHeadParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, finishTurnHead,
 		arg.Status,
+		arg.ContinuationHandoff,
 		arg.FinalOutputID,
 		arg.ResultJson,
 		arg.Error,
@@ -284,17 +300,22 @@ func (q *Queries) GetLatestCompletedTurnOutcome(ctx context.Context, sessionID s
 	return i, err
 }
 
-const getLatestTurnStatus = `-- name: GetLatestTurnStatus :one
-SELECT turn.status FROM session_turn_heads head
+const getLatestTurnHeadState = `-- name: GetLatestTurnHeadState :one
+SELECT turn.status, turn.continuation_handoff FROM session_turn_heads head
 JOIN turns turn ON turn.id = head.turn_id
 WHERE head.session_id = ?
 `
 
-func (q *Queries) GetLatestTurnStatus(ctx context.Context, sessionID string) (string, error) {
-	row := q.db.QueryRowContext(ctx, getLatestTurnStatus, sessionID)
-	var status string
-	err := row.Scan(&status)
-	return status, err
+type GetLatestTurnHeadStateRow struct {
+	Status              string `json:"status"`
+	ContinuationHandoff int64  `json:"continuation_handoff"`
+}
+
+func (q *Queries) GetLatestTurnHeadState(ctx context.Context, sessionID string) (GetLatestTurnHeadStateRow, error) {
+	row := q.db.QueryRowContext(ctx, getLatestTurnHeadState, sessionID)
+	var i GetLatestTurnHeadStateRow
+	err := row.Scan(&i.Status, &i.ContinuationHandoff)
+	return i, err
 }
 
 const getModelOutput = `-- name: GetModelOutput :one
@@ -324,7 +345,7 @@ func (q *Queries) GetModelOutput(ctx context.Context, id string) (ModelOutputs, 
 }
 
 const getTurn = `-- name: GetTurn :one
-SELECT id, session_id, project_id, origin, input_json, status, revision,
+SELECT id, session_id, project_id, origin, input_json, status, continuation_handoff, revision,
        active_attempt_id, final_output_id, result_json, error,
        created_at, updated_at, completed_at, progressed_at
 FROM turns
@@ -341,6 +362,7 @@ func (q *Queries) GetTurn(ctx context.Context, id string) (Turns, error) {
 		&i.Origin,
 		&i.InputJson,
 		&i.Status,
+		&i.ContinuationHandoff,
 		&i.Revision,
 		&i.ActiveAttemptID,
 		&i.FinalOutputID,
@@ -618,7 +640,7 @@ func (q *Queries) ListPendingPromptOpenings(ctx context.Context, sessionID strin
 }
 
 const listRecoveringTurns = `-- name: ListRecoveringTurns :many
-SELECT id, session_id, project_id, origin, input_json, status, revision,
+SELECT id, session_id, project_id, origin, input_json, status, continuation_handoff, revision,
        active_attempt_id, final_output_id, result_json, error,
        created_at, updated_at, completed_at, progressed_at
 FROM turns
@@ -643,6 +665,7 @@ func (q *Queries) ListRecoveringTurns(ctx context.Context) ([]Turns, error) {
 			&i.Origin,
 			&i.InputJson,
 			&i.Status,
+			&i.ContinuationHandoff,
 			&i.Revision,
 			&i.ActiveAttemptID,
 			&i.FinalOutputID,
@@ -801,6 +824,7 @@ SET status = CASE WHEN origin IN (
     'user', 'worker'
     -- codegen:TurnOrigin.resumable:end
 ) THEN 'recovering' ELSE 'interrupted' END,
+    continuation_handoff = 0,
     revision = revision + 1, updated_at = ?,
     completed_at = CASE WHEN origin IN (
         -- codegen:TurnOrigin.resumable:start
@@ -823,7 +847,7 @@ func (q *Queries) RecoverRunningTurns(ctx context.Context, arg RecoverRunningTur
 
 const resumeTurn = `-- name: ResumeTurn :execrows
 UPDATE turns
-SET status = 'running', revision = revision + 1, active_attempt_id = ?,
+SET status = 'running', continuation_handoff = 0, revision = revision + 1, active_attempt_id = ?,
     error = '', updated_at = ?, completed_at = NULL
 WHERE id = ? AND status IN (
     -- codegen:TurnStatus.resumable:start
