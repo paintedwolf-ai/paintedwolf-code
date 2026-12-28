@@ -96,7 +96,7 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 		return rec, scanfindings.ScanCounts{}, false
 	}
 	scoped, counts := folder.Inventory.ViewScan(rec)
-	withheld := counts.Withheld || counts.Unchecked
+	withheld := counts.Withheld
 
 	if len(scoped.TargetPaths) > 0 {
 		kept := folder.Inventory.PathsReadable(scoped.TargetPaths)
@@ -167,8 +167,8 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 		scoped.Guidance = nil
 		scoped.CoverageStatus = ""
 	}
-	if withheld {
-		// Never expose raw unscoped result JSON alongside narrowed data.
+	if withheld || !counts.Known {
+		// Never expose raw unscoped result JSON alongside narrowed or unverified data.
 		scoped.Result = nil
 	}
 	return scoped, counts, withheld

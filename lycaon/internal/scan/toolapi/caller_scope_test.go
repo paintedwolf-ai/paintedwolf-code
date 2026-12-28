@@ -79,13 +79,14 @@ func TestCallerScopeNarrowScanAndCoverageHelpers(t *testing.T) {
 		t.Fatalf("NarrowScan failed to filter fields: %+v", narrowed)
 	}
 
-	// Restricted pruned scan leaves counts unknown and clears summary counts.
+	// Restricted pruned scan leaves counts unknown and clears summary counts,
+	// without claiming work is outside scope.
 	pruned := rec
 	pruned.DetailPrunedAt = "2026-04-02T00:00:00Z"
 	pruned.Findings = nil
 	narrowedPruned, pCounts, pWithheld := scope.NarrowScan(pruned, folder)
-	if !pWithheld || pCounts.Known || narrowedPruned.FindingsCount != 0 || narrowedPruned.CoverageStatus != "" {
-		t.Fatalf("restricted pruned scan should clear unknown counts: withheld=%v known=%v rec=%+v", pWithheld, pCounts.Known, narrowedPruned)
+	if pWithheld || pCounts.Known || !pCounts.Unchecked || narrowedPruned.FindingsCount != 0 || narrowedPruned.CoverageStatus != "" || narrowedPruned.Result != nil {
+		t.Fatalf("restricted pruned scan mismatch: withheld=%v known=%v unchecked=%v rec=%+v", pWithheld, pCounts.Known, pCounts.Unchecked, narrowedPruned)
 	}
 
 	// Legacy pass with no frozen required roots matches by folder path.
@@ -426,16 +427,19 @@ func TestFullPassReceiptOneSnapshotPrunedAndConcurrentPrune(t *testing.T) {
 	testutil.FailErr(t, "unrestricted pruned SummarizeFullPass", err)
 	var unresReceipt ScanPackToolResult
 	testutil.FailErr(t, "unmarshal unrestricted pruned", json.Unmarshal([]byte(unresRaw), &unresReceipt))
-	if unresReceipt.FindingsCount != 2 || len(unresReceipt.PerScan) != 1 || unresReceipt.PerScan[0].FindingsCount != 2 || unresReceipt.FindingsStored != 0 {
-		t.Fatalf("unrestricted pruned receipt mismatch: count=%d stored=%d per_scan=%+v", unresReceipt.FindingsCount, unresReceipt.FindingsStored, unresReceipt.PerScan)
+	if unresReceipt.FindingsCount != 2 || len(unresReceipt.PerScan) != 1 || unresReceipt.PerScan[0].FindingsCount != 2 ||
+		unresReceipt.FindingsStored != 0 || !unresReceipt.DetailsUnavailable || unresReceipt.Withheld || unresReceipt.Message != "" {
+		t.Fatalf("unrestricted pruned receipt mismatch: count=%d stored=%d unavail=%v withheld=%v msg=%q per_scan=%+v",
+			unresReceipt.FindingsCount, unresReceipt.FindingsStored, unresReceipt.DetailsUnavailable, unresReceipt.Withheld, unresReceipt.Message, unresReceipt.PerScan)
 	}
 
 	resRaw, err := views.SummarizeFullPass(ctx, "pass-prune-snap", "summary", nil, restrictedScope)
 	testutil.FailErr(t, "restricted pruned SummarizeFullPass", err)
 	var resReceipt ScanPackToolResult
 	testutil.FailErr(t, "unmarshal restricted pruned", json.Unmarshal([]byte(resRaw), &resReceipt))
-	if resReceipt.FindingsCount != 0 || !resReceipt.Withheld {
-		t.Fatalf("restricted pruned receipt should clear counts and mark withheld: count=%d withheld=%v", resReceipt.FindingsCount, resReceipt.Withheld)
+	if resReceipt.FindingsCount != 0 || resReceipt.FindingsStored != 0 || !resReceipt.DetailsUnavailable || resReceipt.Withheld || resReceipt.Message != "" {
+		t.Fatalf("restricted pruned receipt mismatch: count=%d stored=%d unavail=%v withheld=%v msg=%q",
+			resReceipt.FindingsCount, resReceipt.FindingsStored, resReceipt.DetailsUnavailable, resReceipt.Withheld, resReceipt.Message)
 	}
 
 	// 3. Frozen root with empty ProjectID must NOT match a named project scope.
@@ -548,5 +552,81 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 	missingPass := scanbase.FullPass{ID: "pass-disappeared", CanonicalPath: canonA, RequestedAt: t0}
 	if _, err := views.fullPassReceiptFromSnapshot(ctx, missingPass, ReceiptOptions{scope: unrestrictedScope}, nil); err == nil {
 		t.Fatal("fullPassReceiptFromSnapshot succeeded for disappeared pass, want ScanPassNotFound")
+	}
+
+	// 4. Persisted mixed retained + pruned pass queried BOTH by pass_id
+	// (SummarizeFullPass) AND by scan_ids (scanPackReceipt) produces identical
+	// aggregate counts and structured flags under unrestricted and restricted views.
+	_, err = sqlStore.FullPasses.RecordFullPass(ctx, scanbase.FullPass{
+		ID: "pass-mixed-sql", CanonicalPath: canonA, RequestedAt: t0,
+		RequiredRoots: []scanbase.RequiredRoot{{
+			RootID: "root-m", Incarnation: "inc-1", ProjectID: "proj-m", CanonicalPath: canonA,
+			Scanners: []string{"osv", "trivy"},
+		}},
+		Members: []scanbase.FullPassMember{
+			{CanonicalPath: canonA, ScannerID: "osv", Phase: api.FullPassMemberWaitingForScanner},
+			{CanonicalPath: canonA, ScannerID: "trivy", Phase: api.FullPassMemberWaitingForScanner},
+		},
+	})
+	testutil.FailErr(t, "RecordFullPass mixed", err)
+	for _, m := range []struct {
+		id, scanner string
+		prune       bool
+	}{
+		{"scan-mixed-osv", "osv", false},
+		{"scan-mixed-trivy", "trivy", true},
+	} {
+		rec := api.CodeScan{
+			ID: m.id, CanonicalPath: canonA, ScannerID: m.scanner, Status: api.CodeScanStatusComplete,
+			CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap-m",
+			StartedAt: t0.Format(time.RFC3339), CompletedAt: t0.Format(time.RFC3339),
+			FindingsCount: 1, FindingsStored: 1, FindingsMerged: 1,
+			Findings: []api.SecurityFinding{sharedFinding},
+		}
+		testutil.FailErr(t, "Save "+m.id, sqlStore.Writes.Save(ctx, rec, []string{"go.mod"}))
+		testutil.FailErr(t, "RecordMemberStarted "+m.id, sqlStore.FullPasses.RecordMemberStarted(ctx, "pass-mixed-sql", canonA, m.scanner, m.id))
+		if m.prune {
+			testutil.FailErr(t, "PruneDetail "+m.id, sqlStore.Writes.PruneDetail(ctx, m.id, t0.Add(time.Minute)))
+		}
+	}
+
+	restrictedScope := CallerScope{
+		Enforced: true, ProjectID: "proj-m",
+		Folders: []AuthorizedFolder{{
+			RootID: "root-m", Incarnation: "inc-1", CanonicalPath: canonA,
+			Inventory: scanfindings.InventoryScope{
+				RootPath:   canonA,
+				Restricted: true,
+				Readable:   func(rel string) bool { return rel == "go.mod" },
+			},
+		}},
+	}
+	for _, tc := range []struct {
+		name           string
+		scope          CallerScope
+		wantCount      int
+		wantPerScanCnt [2]int
+	}{
+		{"unrestricted", unrestrictedScope, 2, [2]int{1, 1}},
+		{"restricted", restrictedScope, 1, [2]int{1, 0}},
+	} {
+		byPassRaw, err := views.SummarizeFullPass(ctx, "pass-mixed-sql", "summary", nil, tc.scope)
+		testutil.FailErr(t, tc.name+" SummarizeFullPass", err)
+		byIDsRaw, err := views.scanPackReceipt(ctx, []string{"scan-mixed-osv", "scan-mixed-trivy"}, ReceiptOptions{scope: tc.scope})
+		testutil.FailErr(t, tc.name+" scanPackReceipt", err)
+		var byPass, byIDs ScanPackToolResult
+		testutil.FailErr(t, "unmarshal byPass", json.Unmarshal([]byte(byPassRaw), &byPass))
+		testutil.FailErr(t, "unmarshal byIDs", json.Unmarshal([]byte(byIDsRaw), &byIDs))
+
+		for label, got := range map[string]ScanPackToolResult{"pass_id": byPass, "scan_ids": byIDs} {
+			if got.FindingsCount != tc.wantCount || got.FindingsStored != 0 ||
+				!got.DetailsUnavailable || got.Withheld || got.Message != "" ||
+				len(got.PerScan) != 2 ||
+				got.PerScan[0].FindingsCount != tc.wantPerScanCnt[0] || got.PerScan[0].DetailsUnavailable ||
+				got.PerScan[1].FindingsCount != tc.wantPerScanCnt[1] || !got.PerScan[1].DetailsUnavailable {
+				t.Fatalf("%s (%s) mismatch: count=%d stored=%d unavail=%v withheld=%v msg=%q per_scan=%+v",
+					tc.name, label, got.FindingsCount, got.FindingsStored, got.DetailsUnavailable, got.Withheld, got.Message, got.PerScan)
+			}
+		}
 	}
 }
