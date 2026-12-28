@@ -135,9 +135,10 @@ var isolation = []invariants.Invariant{{
 				}
 			}
 		}
+		verdictPos := r.Declaration("internal/gate", "Verdict").Node.Pos()
 		wantVerdicts := []invariants.Item{
-			invariants.InputItem(invariants.InputSite{File: "lycaon/internal/gate", Key: "Ask"}),
-			invariants.InputItem(invariants.InputSite{File: "lycaon/internal/gate", Key: "Silent"}),
+			invariants.GoItem("Ask", verdictPos),
+			invariants.GoItem("Silent", verdictPos),
 		}
 		r.ExactCoverage("gate_verdicts",
 			invariants.Side{Name: "allowed gate.Verdict constants", Items: wantVerdicts},

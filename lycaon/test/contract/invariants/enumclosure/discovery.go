@@ -14,11 +14,8 @@ var discoveryRule = invariants.Invariant{
 	Claim:   "Provider discovery strategies have rationale.",
 	Anchors: []invariants.Anchor{invariants.Decl(providerProfileDir, "DiscoveryStrategy")},
 	Check: func(r *invariants.Run) {
-		declared := stringEnumValues(r, providerProfileDir, "DiscoveryStrategy")
-		var declaredItems, documentedItems []invariants.Item
-		for _, k := range sortedKeys(declared) {
-			declaredItems = append(declaredItems, invariants.InputItem(invariants.InputSite{File: "lycaon/" + providerProfileDir, Key: k}))
-		}
+		declaredItems := r.StringConstants(providerProfileDir, "DiscoveryStrategy", invariants.Value)
+		var documentedItems []invariants.Item
 		for strategy, rationale := range discoveryKeepSet {
 			documentedItems = append(documentedItems, invariants.InputItem(invariants.InputSite{File: "lycaon/test/contract/invariants/enumclosure/discovery.go", Key: string(strategy)}))
 			if strings.TrimSpace(rationale) == "" {

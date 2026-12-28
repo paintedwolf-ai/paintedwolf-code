@@ -86,10 +86,8 @@ func checkEmitDoors(r *invariants.Run) {
 			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s = %q must contain a door family and operation", name, value)
 		}
 	}
-	var declaredItems, registeredItems []invariants.Item
-	for _, k := range sortedKeys(declared) {
-		declaredItems = append(declaredItems, invariants.InputItem(invariants.InputSite{File: "lycaon/" + sourcefeedDir, Key: k}))
-	}
+	declaredItems := r.StringConstants(sourcefeedDir, "EmitDoor", invariants.Value)
+	var registeredItems []invariants.Item
 	for _, k := range registered {
 		registeredItems = append(registeredItems, invariants.InputItem(invariants.InputSite{File: "lycaon/test/contract/invariants/enumclosure/sourcefeed.go", Key: k}))
 	}

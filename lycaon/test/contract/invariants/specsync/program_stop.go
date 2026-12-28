@@ -3,8 +3,6 @@ package specsync
 import (
 	"context"
 	"errors"
-	"maps"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -23,10 +21,9 @@ func wireTerminationReasons(r *invariants.Run) []string {
 }
 
 func backgroundTerminationReasonsMatch(r *invariants.Run) {
-	host := stringConsts(r, "internal/bgprocess", "TerminationReason")
 	r.ExactCoverage("termination_reasons",
 		invariants.Side{Name: "OpenAPI BackgroundProcessTerminationReason", Items: inputItems("docs/openapi.yaml", wireTerminationReasons(r))},
-		invariants.Side{Name: "internal/bgprocess.TerminationReason", Items: inputItems("lycaon/internal/bgprocess", slices.Collect(maps.Values(host)))},
+		invariants.Side{Name: "internal/bgprocess.TerminationReason", Items: r.StringConstants("internal/bgprocess", "TerminationReason", invariants.Value)},
 	)
 }
 

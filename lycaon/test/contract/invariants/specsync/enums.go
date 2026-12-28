@@ -57,12 +57,13 @@ func stringEnumsMatch(r *invariants.Run) {
 	must(r, "list OpenAPI enums", err)
 	tsEnums := wirespec.TSEnumUnions(r.Text(denTypesPath))
 	for _, name := range sortedNames(goEnums) {
+		goItems := goEnumItems(r, "pkg/api", name, goEnums[name])
 		ts, ok := tsEnums[name]
 		if !ok {
 			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has no generated types.ts union", name)
 		} else {
 			r.ExactCoverage(callIdent("go_vs_ts", name),
-				invariants.Side{Name: name + " Go", Items: inputItems("lycaon/pkg/api", goEnums[name])},
+				invariants.Side{Name: name + " Go", Items: goItems},
 				invariants.Side{Name: name + " types.ts", Items: inputItems(denTypesPath, ts)},
 			)
 		}
@@ -71,11 +72,38 @@ func stringEnumsMatch(r *invariants.Run) {
 			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has no OpenAPI enum schema", name)
 		} else {
 			r.ExactCoverage(callIdent("go_vs_openapi", name),
-				invariants.Side{Name: name + " Go", Items: inputItems("lycaon/pkg/api", goEnums[name])},
+				invariants.Side{Name: name + " Go", Items: goItems},
 				invariants.Side{Name: name + " OpenAPI", Items: inputItems("docs/openapi.yaml", oapi)},
 			)
 		}
 	}
+}
+
+func goEnumItems(r *invariants.Run, dir, typeName string, values []string) []invariants.Item {
+	pkg := r.TypedPackage(dir).Types
+	byVal := map[string]invariants.Item{}
+	for _, name := range pkg.Scope().Names() {
+		c, ok := pkg.Scope().Lookup(name).(*types.Const)
+		if !ok || c.Val().Kind() != constant.String {
+			continue
+		}
+		if named, ok := c.Type().(*types.Named); ok && named.Obj().Name() == typeName {
+			val := constant.StringVal(c.Val())
+			if _, exists := byVal[val]; !exists {
+				byVal[val] = invariants.GoItem(val, c.Pos())
+			}
+		}
+	}
+	fallbackPos := r.Declaration(dir, typeName).Node.Pos()
+	out := make([]invariants.Item, 0, len(values))
+	for _, v := range values {
+		if item, ok := byVal[v]; ok {
+			out = append(out, item)
+		} else {
+			out = append(out, invariants.GoItem(v, fallbackPos))
+		}
+	}
+	return out
 }
 
 // stringConsts returns the values of the constants of one named string type.
@@ -128,16 +156,9 @@ func secretScreenSurfacesMatchTheWire(r *invariants.Run) {
 // so the provider reasons and the wire values are one set: each reason is a
 // wire value and each wire value has a producer.
 func retryReasonsMatchTheWire(r *invariants.Run) {
-	values := func(dir, typeName string) []string {
-		var out []string
-		for _, value := range stringConsts(r, dir, typeName) {
-			out = append(out, value)
-		}
-		return out
-	}
 	r.ExactCoverage("retry_reasons",
-		invariants.Side{Name: "providerretry.RetryReason", Items: inputItems("lycaon/"+retryReasonsIn, values(retryReasonsIn, "RetryReason"))},
-		invariants.Side{Name: "api.LLMRetryReason", Items: inputItems("lycaon/pkg/api", values("pkg/api", "LLMRetryReason"))},
+		invariants.Side{Name: "providerretry.RetryReason", Items: r.StringConstants(retryReasonsIn, "RetryReason", invariants.Value)},
+		invariants.Side{Name: "api.LLMRetryReason", Items: r.StringConstants("pkg/api", "LLMRetryReason", invariants.Value)},
 	)
 }
 
@@ -274,15 +295,15 @@ func waitTriggersAgree(r *invariants.Run) {
 	must(r, "decode "+waitToolSchema, yaml.Unmarshal(r.Bytes(waitToolSchema), &unit))
 	schema := toolschema.ConditionKindEnum(unit.Schema)
 	r.Expect(len(schema), "wait condition kinds")
-	var host []string
-	for _, trigger := range stringConsts(r, "internal/coordinator/loopwake", "WaitTrigger") {
-		if trigger != string(loopwake.WaitTriggerTimer) && trigger != string(loopwake.WaitTriggerProgramDone) {
-			host = append(host, trigger)
+	var host []invariants.Item
+	for _, item := range r.StringConstants("internal/coordinator/loopwake", "WaitTrigger", invariants.Value) {
+		if item.Key() != string(loopwake.WaitTriggerTimer) && item.Key() != string(loopwake.WaitTriggerProgramDone) {
+			host = append(host, item)
 		}
 	}
 	r.ExactCoverage("wait_triggers_host",
 		invariants.Side{Name: "wait condition kinds", Items: inputItems(waitToolSchema, schema)},
-		invariants.Side{Name: "loopwake triggers", Items: inputItems("lycaon/internal/coordinator/loopwake", host)},
+		invariants.Side{Name: "loopwake triggers", Items: host},
 	)
 	var catalog struct {
 		Conditions []struct {

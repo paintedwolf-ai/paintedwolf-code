@@ -128,7 +128,7 @@ func mutatorsAnnounceTheirTransition(r *invariants.Run) {
 	for _, key := range sortedKeys(silent) {
 		id := invariants.ID{Call: "check", Finding: "violation", Key: key}
 		if !r.Exempt(id) {
-			file := "lycaon/internal/db"
+			file := invariants.SchemaPath
 			if f, _, ok := strings.Cut(key, ":"); ok && strings.HasSuffix(f, ".go") {
 				file = "lycaon/" + f
 			}

@@ -159,8 +159,12 @@ func generatedClientNoticesMatch(r *invariants.Run) {
 	for _, m := range clientNoticeKey.FindAllStringSubmatch(r.Text(clientNoticesPath), -1) {
 		generated = append(generated, m[1])
 	}
+	kindItems := make([]invariants.Item, 0, len(kinds))
+	for _, k := range kinds {
+		kindItems = append(kindItems, invariants.InputItem(invariants.InputSite{File: "lycaon/config/packs/painted-wolf/platform/host/client-notices/" + k + ".yaml", Key: k}))
+	}
 	r.ExactCoverage("client_notice_kinds",
-		invariants.Side{Name: "catalog client notice kinds", Items: inputItems("lycaon/internal/clientnotice", kinds)},
+		invariants.Side{Name: "catalog client notice kinds", Items: kindItems},
 		invariants.Side{Name: "generated client notices (run ./task codegen:client-notices)", Items: inputItems(clientNoticesPath, generated)},
 	)
 }
@@ -318,8 +322,9 @@ func webResearchCatalogMatchesDen(r *invariants.Run) {
 			}
 		}
 	}
+	const webResearchYAML = "lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml"
 	r.ExactCoverage("web_research_provider_ids",
-		invariants.Side{Name: "catalog WebResearchProviderId", Items: inputItems("lycaon/internal/webresearch", cat.IDs())},
+		invariants.Side{Name: "catalog WebResearchProviderId", Items: inputItems(webResearchYAML, cat.IDs())},
 		invariants.Side{Name: "Den WebResearchProviderId", Items: inputItems(webResearchCatalogPath, ids)},
 	)
 	roles := map[string][]string{}
@@ -345,7 +350,7 @@ func webResearchCatalogMatchesDen(r *invariants.Run) {
 			}
 		}
 		r.ExactCoverage(callIdent("web_research_roles", entry.ID),
-			invariants.Side{Name: entry.ID + " catalog roles", Items: inputItems("lycaon/internal/webresearch", want)},
+			invariants.Side{Name: entry.ID + " catalog roles", Items: inputItems(webResearchYAML, want)},
 			invariants.Side{Name: entry.ID + " Den roles", Items: inputItems(webResearchCatalogPath, got)},
 		)
 		if entry.DefaultEnabled && !strings.Contains(denEntry(den, entry.ID), "default_enabled: true") {
@@ -397,12 +402,12 @@ func eventSchemasFollowTopics(r *invariants.Run) {
 			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has title %q and $ref %q, want %q and %q", path, schema.Title, schema.Ref, payload, wantRef)
 		}
 	}
-	var got []string
+	var got []invariants.Item
 	for _, path := range r.Glob(eventSchemasDir + "/*.json") {
-		got = append(got, strings.TrimPrefix(path, eventSchemasDir+"/"))
+		got = append(got, invariants.InputItem(invariants.InputSite{File: path, Key: strings.TrimPrefix(path, eventSchemasDir+"/")}))
 	}
 	r.ExactCoverage("event_schemas",
 		invariants.Side{Name: "declared event schemas", Items: inputItems(eventTopicVocabPath, want)},
-		invariants.Side{Name: "generated event schemas", Items: inputItems(eventSchemasDir, got)},
+		invariants.Side{Name: "generated event schemas", Items: got},
 	)
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -78,20 +77,14 @@ var scanning = []invariants.Invariant{{
 			}
 			return out
 		}
-		categories := []string{"all"}
-		for _, c := range api.AllScanCategoryValues() {
-			categories = append(categories, string(c))
-		}
+		catDecl := r.Declaration("pkg/api", "AllScanCategoryValues")
+		categories := append([]invariants.Item{invariants.GoItem("all", catDecl.Node.Pos())}, r.StringConstants("pkg/api", "ScanCategory", invariants.Value)...)
 		r.ExactCoverage("scan_pack_categories",
-			invariants.Side{Name: "wire ScanCategory", Items: inputItems("lycaon/pkg/api", categories)},
+			invariants.Side{Name: "wire ScanCategory", Items: categories},
 			invariants.Side{Name: "scan_pack schema enum", Items: inputItems(scanSchemaDir+"/scan_pack.yaml", schemaEnum(r, scanSchemaEntry(r, "scan_pack").Schema, "properties", "categories", "items", "enum"))},
 		)
-		var levels []string
-		for _, l := range api.AllFindingLevelValues() {
-			levels = append(levels, string(l))
-		}
 		r.ExactCoverage("scan_query_level",
-			invariants.Side{Name: "wire FindingLevel", Items: inputItems("lycaon/pkg/api", levels)},
+			invariants.Side{Name: "wire FindingLevel", Items: r.StringConstants("pkg/api", "FindingLevel", invariants.Value)},
 			invariants.Side{Name: "scan_query schema enum", Items: inputItems(scanSchemaDir+"/scan_query.yaml", schemaEnum(r, scanSchemaEntry(r, "scan_query").Schema, "properties", "level", "enum"))},
 		)
 	},

@@ -31,25 +31,29 @@ func notices(r *invariants.Run) *usernotice.Config {
 	})
 }
 
+func noticeFile(code string) string {
+	return noticesDir + "/" + code + ".yaml"
+}
+
 // surfaceClosure asserts every raised code has a visible notice on surface
 // and every notice claiming surface is raised.
-func surfaceClosure(r *invariants.Run, surface string, raised map[string]bool, claimed []string, alsoRaised func(string) bool) {
+func surfaceClosure(r *invariants.Run, surface, sourceFile string, raised map[string]bool, claimed []string, alsoRaised func(string) bool) {
 	cfg := notices(r)
 	r.Expect(len(raised), "codes raised on "+surface)
 	for code := range raised {
 		entry, ok := cfg.UserNotices[code]
 		switch {
 		case !ok:
-			r.ReportInput(invariants.InputSite{File: noticesDir, Key: code}, invariants.ID{Call: "surface_closure", Finding: "missing_notice", Key: code}, "%s raises %s, which has no user notice", surface, code)
+			r.ReportInput(invariants.InputSite{File: sourceFile, Key: code}, invariants.ID{Call: "surface_closure", Finding: "missing_notice", Key: code}, "%s raises %s, which has no user notice", surface, code)
 		case !entry.IsUserVisible():
-			r.ReportInput(invariants.InputSite{File: noticesDir, Key: code}, invariants.ID{Call: "surface_closure", Finding: "hidden_notice", Key: code}, "%s raises %s, whose notice is not user visible", surface, code)
+			r.ReportInput(invariants.InputSite{File: noticeFile(code), Key: code}, invariants.ID{Call: "surface_closure", Finding: "hidden_notice", Key: code}, "%s raises %s, whose notice is not user visible", surface, code)
 		case !entry.HasSurface(surface):
-			r.ReportInput(invariants.InputSite{File: noticesDir, Key: code}, invariants.ID{Call: "surface_closure", Finding: "missing_surface", Key: code}, "%s raises %s, whose notice omits surfaces: [%s]", surface, code, surface)
+			r.ReportInput(invariants.InputSite{File: noticeFile(code), Key: code}, invariants.ID{Call: "surface_closure", Finding: "missing_surface", Key: code}, "%s raises %s, whose notice omits surfaces: [%s]", surface, code, surface)
 		}
 	}
 	for _, code := range claimed {
 		if !raised[code] && !alsoRaised(code) {
-			r.ReportInput(invariants.InputSite{File: noticesDir, Key: code}, invariants.ID{Call: "surface_closure", Finding: "unraised_surface", Key: code}, "notice %s claims surface %s, which never raises it", code, surface)
+			r.ReportInput(invariants.InputSite{File: noticeFile(code), Key: code}, invariants.ID{Call: "surface_closure", Finding: "unraised_surface", Key: code}, "notice %s claims surface %s, which never raises it", code, surface)
 		}
 	}
 }
@@ -81,14 +85,16 @@ var noticeClosure = []invariants.Invariant{{
 	Claim:   "User notice host error closure.",
 	Anchors: []invariants.Anchor{invariants.Named("internal/api", "promptHostErrorCode")},
 	Check: func(r *invariants.Run) {
-		surfaceClosure(r, "host_error", errorCodeInventory(r).hostErrors, usernotice.HostErrorCodes(notices(r)), func(string) bool { return false })
+		srcFile := "lycaon/" + r.Declaration("internal/api", "promptHostErrorCode").File.Rel
+		surfaceClosure(r, "host_error", srcFile, errorCodeInventory(r).hostErrors, usernotice.HostErrorCodes(notices(r)), func(string) bool { return false })
 	},
 }, {
 	Name:    "user-notice-worker-failure-closure",
 	Claim:   "User notice worker failure closure.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/worker", "ExecuteFailureCode")},
 	Check: func(r *invariants.Run) {
-		surfaceClosure(r, "worker_failure", errorCodeInventory(r).workerFailures, noticeSurfaceCodes(notices(r), "worker_failure"), func(string) bool { return false })
+		srcFile := "lycaon/" + r.Declaration("internal/worker", "ExecuteFailureCode").File.Rel
+		surfaceClosure(r, "worker_failure", srcFile, errorCodeInventory(r).workerFailures, noticeSurfaceCodes(notices(r), "worker_failure"), func(string) bool { return false })
 	},
 }, {
 	// Every settlement stop notice has visible copy, and every closeout notice
@@ -101,7 +107,8 @@ var noticeClosure = []invariants.Invariant{{
 		for _, code := range turnsettlement.NoticeCodes() {
 			raised[code] = true
 		}
-		surfaceClosure(r, "closeout_blocked", raised, noticeSurfaceCodes(notices(r), "closeout_blocked"), func(string) bool { return false })
+		srcFile := "lycaon/" + r.Declaration("internal/session/turnsettlement", "NoticeCodes").File.Rel
+		surfaceClosure(r, "closeout_blocked", srcFile, raised, noticeSurfaceCodes(notices(r), "closeout_blocked"), func(string) bool { return false })
 	},
 }, {
 	// The notice a stop leaves in the chat has visible copy, and it is the only
@@ -111,7 +118,8 @@ var noticeClosure = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/session/stopping")},
 	Check: func(r *invariants.Run) {
 		raised := map[string]bool{stopping.PromptNotRestoredCode: true}
-		surfaceClosure(r, "transcript", raised, noticeSurfaceCodes(notices(r), "transcript"), func(string) bool { return false })
+		srcFile := "lycaon/" + r.Declaration("internal/session/stopping", "PromptNotRestoredCode").File.Rel
+		surfaceClosure(r, "transcript", srcFile, raised, noticeSurfaceCodes(notices(r), "transcript"), func(string) bool { return false })
 	},
 }, {
 	// HTTP notices are raised by handlers or handed to them as typed values;
@@ -127,7 +135,7 @@ var noticeClosure = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		inv := errorCodeInventory(r)
-		surfaceClosure(r, "http", inv.handlers, noticeSurfaceCodes(notices(r), "http"), func(code string) bool {
+		surfaceClosure(r, "http", "docs/openapi/vocab/ApiErrorCode.yaml", inv.handlers, noticeSurfaceCodes(notices(r), "http"), func(code string) bool {
 			return inv.typed[code] || r.Exempt(invariants.ID{Call: "surface_closure", Finding: "unraised_surface", Key: code})
 		})
 	},
@@ -150,7 +158,7 @@ var noticeClosure = []invariants.Invariant{{
 		for _, code := range wire.AllApiErrorCodeValues() {
 			declared[string(code)] = true
 			if _, ok := cfg.UserNotices[string(code)]; !ok {
-				r.ReportInput(invariants.InputSite{File: noticesDir, Key: string(code)}, invariants.ID{Call: "ledger_notices", Finding: "missing_notice", Key: string(code)}, "the ledger declares %s, which has no user notice", code)
+				r.ReportInput(invariants.InputSite{File: "docs/openapi/vocab/ApiErrorCode.yaml", Key: string(code)}, invariants.ID{Call: "ledger_notices", Finding: "missing_notice", Key: string(code)}, "the ledger declares %s, which has no user notice", code)
 			}
 		}
 		for _, code := range append(turnsettlement.NoticeCodes(), stopping.PromptNotRestoredCode) {
@@ -159,7 +167,7 @@ var noticeClosure = []invariants.Invariant{{
 		for code := range cfg.UserNotices {
 			id := invariants.ID{Call: "ledger_notices", Finding: "undeclared_notice", Key: code}
 			if !declared[code] && !r.Exempt(id) {
-				r.ReportInput(invariants.InputSite{File: noticesDir, Key: code}, id, "user notice %s is not in the ApiErrorCode vocabulary", code)
+				r.ReportInput(invariants.InputSite{File: noticeFile(code), Key: code}, id, "user notice %s is not in the ApiErrorCode vocabulary", code)
 			}
 		}
 	},

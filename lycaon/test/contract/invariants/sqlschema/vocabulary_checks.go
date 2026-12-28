@@ -37,14 +37,10 @@ func enumColumnsMatchGo(r *invariants.Run) {
 		for _, literal := range strings.Split(m[3], ",") {
 			listed = append(listed, invariants.InputItem(invariants.InputSite{File: invariants.SchemaPath, Key: strings.Trim(strings.TrimSpace(literal), "'")}))
 		}
-		declared := stringConstants(r, dir, name)
-		if len(declared) == 0 {
+		declItems := stringConstantItems(r, dir, name)
+		if len(declItems) == 0 {
 			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "values:%s.%s names no string type with constants", dir, name)
 			continue
-		}
-		declItems := make([]invariants.Item, 0, len(declared))
-		for _, v := range declared {
-			declItems = append(declItems, invariants.InputItem(invariants.InputSite{File: "lycaon/" + dir, Key: v}))
 		}
 		r.ExactCoverage("values_"+strconv.Itoa(i),
 			invariants.Side{Name: "Go " + dir + "." + name, Items: declItems},
@@ -53,27 +49,28 @@ func enumColumnsMatchGo(r *invariants.Run) {
 	}
 }
 
-// stringConstants returns the sorted non-empty values of the constants of the
-// named string type declared in the package at dir. An empty constant names
-// an unset field, not a stored value.
-func stringConstants(r *invariants.Run, dir, name string) []string {
+// stringConstantItems returns located GoItems for the non-empty values of the
+// constants of the named string type declared in the package at dir. An empty
+// constant names an unset field, not a stored value.
+func stringConstantItems(r *invariants.Run, dir, name string) []invariants.Item {
 	pkg := r.TypedPackage(dir)
 	named, ok := pkg.Types.Scope().Lookup(name).(*types.TypeName)
 	if !ok {
 		return nil
 	}
-	var out []string
+	seen := map[string]bool{}
+	var out []invariants.Item
 	scope := pkg.Types.Scope()
 	for _, ident := range scope.Names() {
 		c, ok := scope.Lookup(ident).(*types.Const)
 		if !ok || !types.Identical(c.Type(), named.Type()) || c.Val().Kind() != constant.String {
 			continue
 		}
-		if value := constant.StringVal(c.Val()); value != "" && !slices.Contains(out, value) {
-			out = append(out, value)
+		if value := constant.StringVal(c.Val()); value != "" && !seen[value] {
+			seen[value] = true
+			out = append(out, invariants.GoItem(value, c.Pos()))
 		}
 	}
-	slices.Sort(out)
 	return out
 }
 

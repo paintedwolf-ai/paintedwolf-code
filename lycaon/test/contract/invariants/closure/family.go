@@ -100,7 +100,7 @@ func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
 	r.Expect(len(arms), "toolName arms in buildEvidenceRecord")
 	declared := make([]invariants.Item, 0, len(binding.DeclaredToolNames()))
 	for _, name := range binding.DeclaredToolNames() {
-		declared = append(declared, invariants.InputItem(invariants.InputSite{File: "lycaon/internal/evidence", Key: name}))
+		declared = append(declared, invariants.InputItem(invariants.InputSite{File: "lycaon/config/packs/painted-wolf/platform/guidance/evidence-kinds.yaml", Key: name}))
 	}
 	r.ExactCoverage("fingerprint_arms",
 		invariants.Side{Name: "evidence-producing tools", Items: declared},

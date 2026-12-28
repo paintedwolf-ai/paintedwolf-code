@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/constant"
+	"go/token"
 	"go/types"
 	"slices"
 	"sort"
@@ -18,6 +19,7 @@ import (
 const denVocabGroupsPath = "lycaon-den/src/api/vocab-groups.generated.ts"
 
 type groupedVocabDecl struct {
+	file      string
 	Name      string            `yaml:"name"`
 	GoPackage string            `yaml:"go_package"`
 	GoType    string            `yaml:"go_type"`
@@ -79,6 +81,7 @@ func loadGroupedVocabDecls(r *invariants.Run) map[string]groupedVocabDecl {
 				}
 			}
 		}
+		doc.file = rel
 		out[doc.Name] = doc
 	}
 	return out
@@ -111,18 +114,17 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 			wantGoFuncs[pkgPath] = map[string]bool{}
 		}
 
-		wantTypes := make([]string, 0, len(byPkg[dir]))
+		wantTypeItems := make([]invariants.Item, 0, len(byPkg[dir]))
 		for _, doc := range byPkg[dir] {
-			wantTypes = append(wantTypes, doc.goTypeName())
+			wantTypeItems = append(wantTypeItems, invariants.InputItem(invariants.InputSite{File: doc.file, Key: doc.goTypeName()}))
 		}
-		slices.Sort(wantTypes)
 		r.ExactCoverage(callIdent("go_grouped_pred_types", dir),
-			invariants.Side{Name: dir + " YAML grouped types", Items: inputItems("docs/openapi/vocab", wantTypes)},
-			invariants.Side{Name: dir + " Go predicate types", Items: inputItems("lycaon/"+dir, sortedMapKeys(goPreds))},
+			invariants.Side{Name: dir + " YAML grouped types", Items: wantTypeItems},
+			invariants.Side{Name: dir + " Go predicate types", Items: groupTypeItems(goPreds)},
 		)
 		r.ExactCoverage(callIdent("go_grouped_slice_types", dir),
-			invariants.Side{Name: dir + " YAML grouped types", Items: inputItems("docs/openapi/vocab", wantTypes)},
-			invariants.Side{Name: dir + " Go slice types", Items: inputItems("lycaon/"+dir, sortedMapKeys(goSlices))},
+			invariants.Side{Name: dir + " YAML grouped types", Items: wantTypeItems},
+			invariants.Side{Name: dir + " Go slice types", Items: groupTypeItems(goSlices)},
 		)
 
 		for _, doc := range byPkg[dir] {
@@ -151,24 +153,24 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 			gotPreds := goPreds[typeName]
 			gotSlices := goSlices[typeName]
 			r.ExactCoverage(callIdent("go_group_preds", dir, doc.Name),
-				invariants.Side{Name: doc.Name + " YAML groups", Items: inputItems("docs/openapi/vocab", sortedMapKeys(wantGroups))},
-				invariants.Side{Name: doc.Name + " Go predicate methods", Items: inputItems("lycaon/"+dir, sortedMapKeys(gotPreds))},
+				invariants.Side{Name: doc.Name + " YAML groups", Items: inputItems(doc.file, sortedMapKeys(wantGroups))},
+				invariants.Side{Name: doc.Name + " Go predicate methods", Items: groupNameItems(gotPreds)},
 			)
 			r.ExactCoverage(callIdent("go_group_slices", dir, doc.Name),
-				invariants.Side{Name: doc.Name + " YAML groups", Items: inputItems("docs/openapi/vocab", sortedMapKeys(wantGroups))},
-				invariants.Side{Name: doc.Name + " Go slice functions", Items: inputItems("lycaon/"+dir, sortedMapKeys(gotSlices))},
+				invariants.Side{Name: doc.Name + " YAML groups", Items: inputItems(doc.file, sortedMapKeys(wantGroups))},
+				invariants.Side{Name: doc.Name + " Go slice functions", Items: groupNameItems(gotSlices)},
 			)
 			for _, pg := range sortedMapKeys(wantGroups) {
 				if got, ok := gotPreds[pg]; ok {
 					r.ExactCoverage(callIdent("go_group_pred_members", dir, doc.Name, pg),
-						invariants.Side{Name: fmt.Sprintf("%s.Is%s() YAML", doc.Name, pg), Items: inputItems("docs/openapi/vocab", wantGroups[pg]), AllowEmptyReason: "a declared group may have zero members"},
-						invariants.Side{Name: fmt.Sprintf("%s.Is%s() Go", doc.Name, pg), Items: inputItems("lycaon/"+dir, got), AllowEmptyReason: "a declared group may have zero members"},
+						invariants.Side{Name: fmt.Sprintf("%s.Is%s() YAML", doc.Name, pg), Items: inputItems(doc.file, wantGroups[pg]), AllowEmptyReason: "a declared group may have zero members"},
+						invariants.Side{Name: fmt.Sprintf("%s.Is%s() Go", doc.Name, pg), Items: got.members, AllowEmptyReason: "a declared group may have zero members"},
 					)
 				}
 				if got, ok := gotSlices[pg]; ok {
 					r.ExactCoverage(callIdent("go_group_slice_members", dir, doc.Name, pg),
-						invariants.Side{Name: fmt.Sprintf("%s%sValues() YAML", doc.Name, pg), Items: inputItems("docs/openapi/vocab", wantGroups[pg]), AllowEmptyReason: "a declared group may have zero members"},
-						invariants.Side{Name: fmt.Sprintf("%s%sValues() Go", doc.Name, pg), Items: inputItems("lycaon/"+dir, got), AllowEmptyReason: "a declared group may have zero members"},
+						invariants.Side{Name: fmt.Sprintf("%s%sValues() YAML", doc.Name, pg), Items: inputItems(doc.file, wantGroups[pg]), AllowEmptyReason: "a declared group may have zero members"},
+						invariants.Side{Name: fmt.Sprintf("%s%sValues() Go", doc.Name, pg), Items: got.members, AllowEmptyReason: "a declared group may have zero members"},
 					)
 				}
 			}
@@ -178,9 +180,35 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 	verifyGroupedVocabGoConsumers(r, wantGoFuncs, groups)
 }
 
-func collectGeneratedGoGroups(pkg *invariants.TypedPackage, constVals map[string]string) (preds, sliceFns map[string]map[string][]string) {
-	preds = map[string]map[string][]string{}
-	sliceFns = map[string]map[string][]string{}
+type generatedGoGroup struct {
+	pos     token.Pos
+	members []invariants.Item
+}
+
+func groupTypeItems(m map[string]map[string]generatedGoGroup) []invariants.Item {
+	out := make([]invariants.Item, 0, len(m))
+	for _, typeName := range sortedMapKeys(m) {
+		var pos token.Pos
+		for _, g := range sortedMapKeys(m[typeName]) {
+			pos = m[typeName][g].pos
+			break
+		}
+		out = append(out, invariants.GoItem(typeName, pos))
+	}
+	return out
+}
+
+func groupNameItems(m map[string]generatedGoGroup) []invariants.Item {
+	out := make([]invariants.Item, 0, len(m))
+	for _, g := range sortedMapKeys(m) {
+		out = append(out, invariants.GoItem(g, m[g].pos))
+	}
+	return out
+}
+
+func collectGeneratedGoGroups(pkg *invariants.TypedPackage, constVals map[string]string) (preds, sliceFns map[string]map[string]generatedGoGroup) {
+	preds = map[string]map[string]generatedGoGroup{}
+	sliceFns = map[string]map[string]generatedGoGroup{}
 	for _, f := range pkg.Files {
 		if !strings.HasSuffix(f.Rel, ".generated.go") {
 			continue
@@ -196,9 +224,9 @@ func collectGeneratedGoGroups(pkg *invariants.TypedPackage, constVals map[string
 				if recvName != "" && group != "" {
 					if vals, ok := switchCaseConstValues(fn.Body, constVals); ok {
 						if preds[recvName] == nil {
-							preds[recvName] = map[string][]string{}
+							preds[recvName] = map[string]generatedGoGroup{}
 						}
-						preds[recvName][group] = vals
+						preds[recvName][group] = generatedGoGroup{pos: fn.Pos(), members: vals}
 					}
 				}
 			}
@@ -207,9 +235,9 @@ func collectGeneratedGoGroups(pkg *invariants.TypedPackage, constVals map[string
 					group := strings.TrimSuffix(strings.TrimPrefix(fn.Name.Name, typeName), "Values")
 					if typeName != "" && group != "" {
 						if sliceFns[typeName] == nil {
-							sliceFns[typeName] = map[string][]string{}
+							sliceFns[typeName] = map[string]generatedGoGroup{}
 						}
-						sliceFns[typeName][group] = vals
+						sliceFns[typeName][group] = generatedGoGroup{pos: fn.Pos(), members: vals}
 					}
 				}
 			}
@@ -265,8 +293,12 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 		wantByConst[toScreamingSnake(name)] = doc
 	}
 	r.Expect(len(wantByConst), "wire-exposed grouped vocabularies for Den")
+	wantTableItems := make([]invariants.Item, 0, len(wantByConst))
+	for _, k := range sortedMapKeys(wantByConst) {
+		wantTableItems = append(wantTableItems, invariants.InputItem(invariants.InputSite{File: wantByConst[k].file, Key: k}))
+	}
 	r.ExactCoverage("den_vocab_group_tables",
-		invariants.Side{Name: "YAML grouped vocab tables", Items: inputItems("docs/openapi/vocab", sortedMapKeys(wantByConst))},
+		invariants.Side{Name: "YAML grouped vocab tables", Items: wantTableItems},
 		invariants.Side{Name: "Den vocab-groups.generated.ts tables", Items: inputItems(denVocabGroupsPath, sortedMapKeys(denTables))},
 	)
 
@@ -283,13 +315,13 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 			wantMembers[v.ID] = gs
 		}
 		r.ExactCoverage(callIdent("den_table_members", doc.Name),
-			invariants.Side{Name: doc.Name + " YAML members", Items: inputItems("docs/openapi/vocab", sortedMapKeys(wantMembers))},
+			invariants.Side{Name: doc.Name + " YAML members", Items: inputItems(doc.file, sortedMapKeys(wantMembers))},
 			invariants.Side{Name: doc.Name + " Den table members", Items: inputItems(denVocabGroupsPath, sortedMapKeys(gotTable))},
 		)
 		for _, member := range sortedMapKeys(wantMembers) {
 			if gotGroups, exists := gotTable[member]; exists {
 				r.ExactCoverage(callIdent("den_member_groups", doc.Name, member),
-					invariants.Side{Name: fmt.Sprintf("%s[%s] YAML groups", doc.Name, member), Items: inputItems("docs/openapi/vocab", wantMembers[member]), AllowEmptyReason: "a vocabulary member may belong to no groups"},
+					invariants.Side{Name: fmt.Sprintf("%s[%s] YAML groups", doc.Name, member), Items: inputItems(doc.file, wantMembers[member]), AllowEmptyReason: "a vocabulary member may belong to no groups"},
 					invariants.Side{Name: fmt.Sprintf("%s[%s] Den groups", doc.Name, member), Items: inputItems(denVocabGroupsPath, gotGroups), AllowEmptyReason: "a vocabulary member may belong to no groups"},
 				)
 			}
@@ -306,7 +338,7 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 			}
 		}
 		r.ExactCoverage(callIdent("den_group_preds", doc.Name),
-			invariants.Side{Name: doc.Name + " YAML predicates", Items: inputItems("docs/openapi/vocab", wantPreds)},
+			invariants.Side{Name: doc.Name + " YAML predicates", Items: inputItems(doc.file, wantPreds)},
 			invariants.Side{Name: doc.Name + " Den predicates", Items: inputItems(denVocabGroupsPath, gotPreds)},
 		)
 	}
@@ -369,8 +401,8 @@ func pkgStringConstValues(pkg *types.Package) map[string]string {
 	return out
 }
 
-func switchCaseConstValues(body *ast.BlockStmt, constVals map[string]string) ([]string, bool) {
-	var vals []string
+func switchCaseConstValues(body *ast.BlockStmt, constVals map[string]string) ([]invariants.Item, bool) {
+	var vals []invariants.Item
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		cc, ok := n.(*ast.CaseClause)
@@ -380,7 +412,7 @@ func switchCaseConstValues(body *ast.BlockStmt, constVals map[string]string) ([]
 		found = true
 		for _, expr := range cc.List {
 			if v, ok := resolveConstOrLit(expr, constVals); ok {
-				vals = append(vals, v)
+				vals = append(vals, invariants.GoItem(v, expr.Pos()))
 			}
 		}
 		return true
@@ -388,11 +420,10 @@ func switchCaseConstValues(body *ast.BlockStmt, constVals map[string]string) ([]
 	if !found {
 		return nil, false
 	}
-	slices.Sort(vals)
 	return vals, true
 }
 
-func returnSliceConstValues(body *ast.BlockStmt, constVals map[string]string) (string, []string, bool) {
+func returnSliceConstValues(body *ast.BlockStmt, constVals map[string]string) (string, []invariants.Item, bool) {
 	for _, stmt := range body.List {
 		ret, ok := stmt.(*ast.ReturnStmt)
 		if !ok || len(ret.Results) != 1 {
@@ -407,13 +438,12 @@ func returnSliceConstValues(body *ast.BlockStmt, constVals map[string]string) (s
 			continue
 		}
 		typeName := identName(arr.Elt)
-		vals := make([]string, 0, len(lit.Elts))
+		vals := make([]invariants.Item, 0, len(lit.Elts))
 		for _, elt := range lit.Elts {
 			if v, ok := resolveConstOrLit(elt, constVals); ok {
-				vals = append(vals, v)
+				vals = append(vals, invariants.GoItem(v, elt.Pos()))
 			}
 		}
-		slices.Sort(vals)
 		return typeName, vals, true
 	}
 	return "", nil, false
