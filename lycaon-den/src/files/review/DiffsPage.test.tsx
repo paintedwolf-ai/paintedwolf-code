@@ -600,4 +600,56 @@ describe("the diffs page", () => {
     expect(diffWordWrapPref()).toBe(false);
     await waitFor(() => expect(wraps()).toBe(false));
   });
+
+  it("shows unavailable heading on failed or disconnected reads instead of 0 files changed", async () => {
+    const failing = stubFilesClient({
+      listProjectSourceWalk: async () => { throw new Error("backend down"); },
+    });
+    render(() => <DiffsPage projectId="p1" client={failing} address={TURN} onWalkTurn={() => {}} />);
+
+    await waitFor(() => expect(screen.getByTestId("diffs-page-title").textContent).toBe("Comparison unavailable"));
+    expect(screen.queryByTestId("diffs-page-empty")).toBeNull();
+
+    cleanup();
+    render(() => <DiffsPage projectId="p1" client={null} address={TURN} onWalkTurn={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId("diffs-page-title").textContent).toBe("Comparison unavailable"));
+  });
+
+  it("clears a latched reader error after switching comparisons to a healthy read", async () => {
+    const store = createNoticeStore();
+    registerNoticePublisher(store.publish);
+
+    let shouldFail = true;
+    const client = stubFilesClient({
+      listProjectSourceWalk: async (_projectId: string, opts?: { baseline?: string }) => ({
+        baseline: opts?.baseline ?? "presentation",
+        files: [fileFixture("a.go", [3])], turns: [], commands: [], git_changes: [],
+        commit_available: true,
+      }),
+      readComparison: (async () => {
+        if (shouldFail) throw new Error("transient section failure");
+        return {
+          in_range: true, location_changed: false,
+          before: { state: "content", size_bytes: 4, availability: "available", content: "old\n" },
+          after: { state: "content", size_bytes: 4, availability: "available", content: "new\n" },
+        };
+      }) as ComparisonLoader,
+    });
+
+    const [address, setAddress] = createSignal<DiffsAddress>(TURN);
+    render(() => <DiffsPage projectId="p1" client={client} address={address()} onWalkTurn={() => {}} />);
+
+    await waitFor(() => {
+      const codes = selectProjectNoticeGroups(store.notices(), "p1").map((g) => g.code);
+      expect(codes).toContain("diffs_unavailable");
+    });
+
+    shouldFail = false;
+    setAddress({ kind: "turn", sessionId: "s1", turn: 5, messageId: "s1-user-5" });
+
+    await waitFor(() => {
+      const codes = selectProjectNoticeGroups(store.notices(), "p1").map((g) => g.code);
+      expect(codes).not.toContain("diffs_unavailable");
+    });
+  });
 });

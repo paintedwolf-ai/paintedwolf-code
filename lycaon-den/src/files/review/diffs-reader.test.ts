@@ -10,6 +10,9 @@ import type { SourceComparisonFrame } from "../../api/types.ts";
 import type { SourceComparisonSession } from "../../api/source-comparison-session.ts";
 import { clearEditorViewportPool } from "../../components/source/editor/editor-viewport-pool.ts";
 import { mockReaderViewport } from "../../test/reader-viewport-mock.ts";
+import { copyTextToClipboard } from "../../utils/clipboard.ts";
+
+vi.mock("../../utils/clipboard.ts", () => ({ copyTextToClipboard: vi.fn(async () => {}) }));
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -563,4 +566,135 @@ it("rescales loaded windows when the line height changes", async () => {
 
   reader.prefs({ ...base, fontSize: base.fontSize * 2 });
   await waitFor(() => expect(Math.abs(gapLines()! / before - 0.5)).toBeLessThan(0.01));
+});
+
+it("binds copy access to the painted revision across pending, rejected, stale, and committed reloads", async () => {
+  cleanup.push(mockReaderViewport());
+  const copied = vi.mocked(copyTextToClipboard);
+  copied.mockClear();
+
+  const frameA = frameOf("v-rev-a", ["alpha line\n"], 1);
+  const frameB = frameOf("v-rev-b", ["beta line\n"], 1);
+  const frameC = frameOf("v-rev-c", ["gamma line\n"], 1);
+
+  let resolveB!: (frames: SourceComparisonFrame[]) => void;
+  let rejectB!: (err: Error) => void;
+  let bPromise = new Promise<SourceComparisonFrame[]>((resolve, reject) => {
+    resolveB = resolve;
+    rejectB = reject;
+  });
+  let resolveC!: (frames: SourceComparisonFrame[]) => void;
+  const cPromise = new Promise<SourceComparisonFrame[]>((resolve) => { resolveC = resolve; });
+
+  const makeAccess = (label: string, loadFrames: () => Promise<SourceComparisonFrame[]>): SourceReaderAccess => ({
+    selection: vi.fn(async () => `selected:${label}`),
+    content: vi.fn(async () => `whole:${label}`),
+    summary: async () => ({
+      in_range: true,
+      summary: { added: 1, removed: 0, files: 1, total_lines: 1, net_lines: 1, rows: 1, folds: 0 },
+    } as unknown as ReturnType<SourceReaderAccess["summary"]> extends Promise<infer T> ? T : never),
+    presentation: async () => {
+      const frames = await loadFrames();
+      return {
+        attach: () => () => {},
+        ready: async () => {},
+        close: async () => {},
+        state: () => ({
+          id: `session-${label}`,
+          state: "ready" as const,
+          comparison: { in_range: true, summary: { added: 1, removed: 0, rows: 1 } },
+          extent: { rows: 1, complete: true },
+          intent_revision: "1",
+          projection_revision: "1",
+        }),
+        unfold: async () => {},
+        frameAt: async () => frames[0]!,
+        frame: async () => frames[0]!,
+      } as unknown as SourceComparisonSession;
+    },
+  } as unknown as SourceReaderAccess);
+
+  const accessA = makeAccess("revA", async () => [frameA]);
+  const accessB = makeAccess("revB", () => bPromise);
+  const accessC = makeAccess("revC", () => cPromise);
+
+  const source: DiffRowSource = {
+    ...mockSource("copy.ts", () => [frameA]),
+    access: (rev: number | null) => (rev === 0 ? accessB : rev === 1 ? accessC : accessA),
+  };
+
+  let currentRev: number | null = null;
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  let reader!: ReturnType<typeof createDiffsReader>;
+  let editor!: ReturnType<ReturnType<typeof createDiffsReader>["mount"]>;
+  const onError = vi.fn();
+
+  createRoot((dispose) => {
+    cleanup.push(dispose);
+    reader = createDiffsReader({
+      scope: null,
+      sections: () => [{ key: "file-1", source, digest: { in_range: true, changes_rows: 1 } }],
+      prefs: () => editorDisplayPrefs(),
+      open: () => true,
+      revision: () => currentRev,
+      pageHeading: () => document.createElement("div"),
+      sectionHeading: () => document.createElement("div"),
+      onError,
+    });
+    cleanup.push(() => { reader.destroy(); parent.remove(); });
+    editor = reader.mount(parent, { show: vi.fn(), hide: vi.fn() });
+  });
+
+  await waitFor(() => expect(parent.querySelector(".cm-content")?.textContent).toContain("alpha line"));
+
+  const triggerRangeCopy = () => {
+    const entry = editor.document.entries.find((e) => e.section === "file-1" && !e.slot.header && !e.slot.pending)!;
+    editor.view.dispatch({ selection: { anchor: entry.from, head: entry.to } });
+    const ev = new Event("copy", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    editor.view.contentDOM.dispatchEvent(ev);
+  };
+
+  // 1. Switch to pending B while A is still painted: copy MUST read painted A, never pending B.
+  currentRev = 0;
+  reader.reload("file-1");
+  triggerRangeCopy();
+  await waitFor(() => expect(copied).toHaveBeenLastCalledWith("selected:revA"));
+  expect(vi.mocked(accessB.selection)).not.toHaveBeenCalled();
+
+  // 2. Pending B rejects -> rows clear, access safely declines (never reads B).
+  copied.mockClear();
+  rejectB(new Error("rev B failed"));
+  await waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(accessB.selection)).not.toHaveBeenCalled();
+
+  // 3. Reload A, then switch to B (slow) and supersede with C: stale B completing
+  //    must not overwrite C's painted access once C commits.
+  currentRev = null;
+  reader.reload("file-1");
+  await waitFor(() => expect(parent.querySelector(".cm-content")?.textContent).toContain("alpha line"));
+
+  bPromise = new Promise<SourceComparisonFrame[]>((resolve) => { resolveB = resolve; });
+  currentRev = 0;
+  reader.reload("file-1");
+  currentRev = 1;
+  reader.reload("file-1");
+  resolveB([frameB]);
+  resolveC([frameC]);
+  await waitFor(() => expect(parent.querySelector(".cm-content")?.textContent).toContain("gamma line"));
+
+  copied.mockClear();
+  triggerRangeCopy();
+  await waitFor(() => expect(copied).toHaveBeenLastCalledWith("selected:revC"));
+  expect(vi.mocked(accessB.selection)).not.toHaveBeenCalled();
+
+  // 4. Successful switch to B commits B's distinct copy bytes.
+  bPromise = Promise.resolve([frameB]);
+  currentRev = 0;
+  reader.reload("file-1");
+  await waitFor(() => expect(parent.querySelector(".cm-content")?.textContent).toContain("beta line"));
+
+  copied.mockClear();
+  triggerRangeCopy();
+  await waitFor(() => expect(copied).toHaveBeenLastCalledWith("selected:revB"));
 });
