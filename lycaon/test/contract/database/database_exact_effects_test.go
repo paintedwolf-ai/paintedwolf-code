@@ -183,13 +183,13 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 	}
 	private, err := n.folders.DatabasePath("abcdefghij")
 	testutil.FailErr(t, "private directory", err)
-	ledger, err := sql.Open("sqlite", filepath.Join(private, "bindings.sqlite"))
-	testutil.FailErr(t, "open ledger", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close ledger", ledger.Close()) })
+	ledgerPath := filepath.Join(private, "bindings.sqlite")
 	rename := func(from, to string) {
 		t.Helper()
-		_, err := ledger.ExecContext(context.Background(), `ALTER TABLE "`+from+`" RENAME TO "`+to+`"`)
-		testutil.FailErr(t, "rename "+from, err)
+		db, err := sql.Open("sqlite", ledgerPath)
+		testutil.FailErr(t, "open ledger", err)
+		_, execErr := db.ExecContext(context.Background(), `ALTER TABLE "`+from+`" RENAME TO "`+to+`"`)
+		testutil.FailErr(t, "rename "+from, errors.Join(execErr, db.Close()))
 	}
 	// A failure is a code and the reason that names its cause.
 	type failure struct {
@@ -249,9 +249,21 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 			t.Fatalf("healthy %s = %+v", route, healthy[route])
 		}
 	}
+	ledger, err := sql.Open("sqlite", ledgerPath)
+	testutil.FailErr(t, "open ledger", err)
+	defer func() { _ = ledger.Close() }()
 	rows, err := ledger.QueryContext(t.Context(), "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")
 	testutil.FailErr(t, "list ledger", err)
 	defer func() { _ = rows.Close() }()
+	var ledgerTables []string
+	for rows.Next() {
+		var name string
+		testutil.FailErr(t, "scan ledger", rows.Scan(&name))
+		ledgerTables = append(ledgerTables, name)
+	}
+	testutil.FailErr(t, "read ledger", errors.Join(rows.Err(), rows.Close(), ledger.Close()))
+	originalLedger, err := os.ReadFile(ledgerPath)
+	testutil.FailErr(t, "read original ledger", err)
 	type fault struct {
 		name    string
 		failure failure
@@ -284,12 +296,11 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 		testutil.FailErr(t, "remove replacement", os.RemoveAll(private))
 		testutil.FailErr(t, "return folder", os.Rename(private+"_moved", private))
 	}}}
-	for rows.Next() {
-		var name string
-		testutil.FailErr(t, "scan ledger", rows.Scan(&name))
-		faults = append(faults, fault{name, recovery, nil, func() { rename(name, name+"_moved") }, func() { rename(name+"_moved", name) }})
+	for _, name := range ledgerTables {
+		faults = append(faults, fault{name, recovery, nil, func() { rename(name, name+"_moved") }, func() {
+			testutil.FailErr(t, "restore original ledger", os.WriteFile(ledgerPath, originalLedger, 0o600))
+		}})
 	}
-	testutil.FailErr(t, "read ledger", errors.Join(rows.Err(), rows.Close()))
 	reached := map[string]bool{}
 	for _, fault := range faults {
 		fault.start()
