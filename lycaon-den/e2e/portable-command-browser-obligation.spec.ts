@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { expect, type Locator } from "@playwright/test";
 import type { ArtifactListResponse, Message } from "../src/api/types.ts";
 import {
   activateProject,
+  apiConfig,
   apiJson,
   apiPostPrompt,
   bootstrapChatSession,
@@ -25,7 +27,7 @@ async function expandDisclosure(container: Locator) {
   await expect(container).toHaveAttribute("data-expanded", "true");
 }
 
-webE2e("browser-obligation: build receipt leaves browser obligation open until capture_page retains UI artifact provenance", async ({ page, request }, testInfo) => {
+webE2e("capture_page retains verified UI artifact provenance after build command", async ({ page, request }, testInfo) => {
   webE2e.setTimeout(180_000);
 
   const project = await bootstrapChatSession(page, request, {
@@ -70,11 +72,11 @@ webE2e("browser-obligation: build receipt leaves browser obligation open until c
     const capturesBefore = beforeArtifacts.artifacts.filter((a) => a.source === "capture" && a.session_id === sessionId);
     expect(capturesBefore).toHaveLength(0);
 
-    // Load structured browser operation capture_page to satisfy the open browser obligation.
+    // Load structured browser operation capture_page to capture and retain UI artifact provenance.
     await driver.loadTools("capture_page");
 
     // Phase 2: drive actual UI activity via capture_page and retain visual artifact provenance.
-    const caption = "Browser obligation UI check";
+    const caption = "Captured UI verification artifact";
     const captureCallId = await driver.invoke("capture_page", {
       project_dir: siteDir,
       caption,
@@ -86,7 +88,7 @@ webE2e("browser-obligation: build receipt leaves browser obligation open until c
     const captureOutput = await driver.completed(captureCallId);
     expect(captureOutput).toBeTruthy();
 
-    // Mark the progress item complete so closeout is unblocked after browser verification.
+    // Update the progress item after the capture_page verification completes.
     await driver.completed(await driver.invoke("update_progress", {
       update: [{ id: progressItemId, state: "done" }],
     }));
@@ -132,6 +134,19 @@ webE2e("browser-obligation: build receipt leaves browser obligation open until c
     expect(capturedArtifact?.caption).toBe(caption);
     expect(capturedArtifact?.content_hash).toMatch(/^[a-f0-9]{64}$/);
     const artifactId = capturedArtifact!.id;
+
+    // Validate actual retained artifact bytes and hash digest from the host artifact store.
+    const { apiUrl, token } = apiConfig();
+    const artifactRes = await request.get(
+      `${apiUrl}/v1/projects/${project.id}/artifacts/${artifactId}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    expect(artifactRes.ok(), `artifact bytes fetch returned ${artifactRes.status()}`).toBe(true);
+    expect(artifactRes.headers()["content-type"] ?? "").toMatch(/^image\//);
+    const artifactBytes = await artifactRes.body();
+    expect(artifactBytes.byteLength).toBeGreaterThan(0);
+    const actualSha256 = createHash("sha256").update(artifactBytes).digest("hex");
+    expect(actualSha256).toBe(capturedArtifact?.content_hash);
 
     // Verify retained capture artifact renders in Den's Project Artifacts Gallery with Capture badge.
     await page.getByTestId("project-artifacts-entry").click();

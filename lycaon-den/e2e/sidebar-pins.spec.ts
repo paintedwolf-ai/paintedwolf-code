@@ -1,7 +1,11 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import {
+  activateProject,
+  apiCreateProjectWithRoot,
   apiJson,
   bootstrapChatSession,
+  e2eTempDir,
+  e2eUniqueLabel,
   webE2e,
 } from "./helpers.ts";
 
@@ -114,12 +118,22 @@ webE2e("reading a chat leaves it where it is", async ({ page, request }) => {
 });
 
 webE2e("orders chats from the menu beside the heading, on every project", async ({ page, request }) => {
-  const project = await bootstrapChatSession(page, request);
-  await seedChat(request, project.id, "beta");
-  await seedChat(request, project.id, "Charlie");
-  await seedChat(request, project.id, "alpha");
+  const projectA = await bootstrapChatSession(page, request);
+  await seedChat(request, projectA.id, "beta");
+  await seedChat(request, projectA.id, "Charlie");
+  await seedChat(request, projectA.id, "alpha");
   await expect.poll(() => groupTitles(page, "chats"), { timeout: 30_000 })
     .toEqual(["alpha", "Charlie", "beta", UNTITLED]);
+
+  // Seed a second project with opposite recency vs alphabetical title order.
+  const projectB = await apiCreateProjectWithRoot(
+    request,
+    e2eTempDir(request, "sidebar-sort-b"),
+    e2eUniqueLabel("SortB"),
+  );
+  await seedChat(request, projectB.id, "middle");
+  await seedChat(request, projectB.id, "Zebra");
+  await seedChat(request, projectB.id, "apricot");
 
   await page.getByTestId("focused-session-list-sort").click();
   await page.getByTestId("focused-session-list-sort-title").click();
@@ -127,6 +141,17 @@ webE2e("orders chats from the menu beside the heading, on every project", async 
   // An empty title sorts first, as the host pages it.
   await expect.poll(() => groupTitles(page, "chats")).toEqual([UNTITLED, "alpha", "beta", "Charlie"]);
   await expect(page.getByTestId("focused-session-list-sort")).toHaveText(/Title/);
+
+  // Switching to a separate project preserves the global Title sort immediately.
+  await activateProject(page, projectB.id);
+  await expect(page.getByTestId("focused-session-list-sort")).toHaveText(/Title/);
+  await expect.poll(() => groupTitles(page, "chats"), { timeout: 30_000 })
+    .toEqual(["apricot", "middle", "Zebra"]);
+
+  // Switching back to project A and reloading preserves Title sort as well.
+  await activateProject(page, projectA.id);
+  await expect.poll(() => groupTitles(page, "chats"), { timeout: 30_000 })
+    .toEqual([UNTITLED, "alpha", "beta", "Charlie"]);
 
   await page.reload();
   await expect.poll(() => groupTitles(page, "chats"), { timeout: 30_000 })
