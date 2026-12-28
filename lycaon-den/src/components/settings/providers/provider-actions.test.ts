@@ -4,6 +4,7 @@ import type { LycaonClient } from "../../../api/client.ts";
 import type { ProviderMeta } from "../../../api/types.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { includedProvider } from "../../../test/local-generation-fixture.ts";
+import { stubClient } from "../../../test/client-fixture.ts";
 import { providerModel } from "../../../test/provider-fixtures.ts";
 import { createProviderActions } from "./provider-actions.ts";
 import { emptyForm } from "./provider-form-model.ts";
@@ -176,7 +177,7 @@ describe("provider actions", () => {
       .mockResolvedValueOnce({ providers: [createdProvider] });
 
     const actions = createProviderActions({
-      client: () => ({ createProvider, replaceProviderCredential, listProviders }) as unknown as LycaonClient,
+      client: () => stubClient({ createProvider, replaceProviderCredential, listProviders }),
       providers: () => store.state.providers,
       settingsStore: () => store,
       form: () => formState,
@@ -246,11 +247,11 @@ describe("provider actions", () => {
 
     const store = createSettingsStore({ providers: [provA, provB] });
     const actions = createProviderActions({
-      client: () => ({
+      client: () => stubClient({
         testProvider: vi.fn().mockResolvedValue({ ok: true, latency_ms: 14 }),
         updateProvider: vi.fn().mockResolvedValue(provBUpdated),
         listProviders,
-      }) as unknown as LycaonClient,
+      }),
       providers: () => store.state.providers,
       settingsStore: () => store,
       form: emptyForm,
