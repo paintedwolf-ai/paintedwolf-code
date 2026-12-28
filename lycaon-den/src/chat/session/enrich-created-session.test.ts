@@ -180,7 +180,7 @@ async function openLiveEventHarness(appStore: ReturnType<typeof createAppStore>)
     push,
     connectCount: () => connectCount,
     close: () => {
-      sub.close();
+      void sub.close();
       try {
         controller.close();
       } catch {
