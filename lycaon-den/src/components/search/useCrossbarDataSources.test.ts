@@ -235,6 +235,7 @@ describe("useCrossbarDataSources revision scope ownership", () => {
       expect(sources.revisions().comparisons).toEqual([compA]);
 
       sources.resetSearchState();
+      flush();
       expect(sources.revisions().comparisons).toEqual([]);
 
       setOpen(false);
@@ -435,9 +436,10 @@ describe("useCrossbarDataSources file symbol status and error lifecycle", () => 
       expect(capturedSignal).toBeDefined();
       expect(capturedSignal?.aborted).toBe(false);
 
-      // Closing aborts the symbol request and ignores its late rejection.
+      // Closing aborts the symbol request (flight aborts on next microtask) and ignores its late rejection.
       setOpen(false);
       flush();
+      await Promise.resolve();
       expect(capturedSignal?.aborted).toBe(true);
       expect(sources.symbolStatus()).toBe("idle");
 
