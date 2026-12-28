@@ -86,7 +86,7 @@ export function createSessionCreation(options: {
       switchKind?: SwitchKind;
       stageSwitchDone?: boolean;
     },
-  ) => {
+  ): Promise<boolean | void> => {
     const creationGeneration = shellSessionSwitchGeneration.next();
     // Fence responses until the new project has a navigation target.
     let openingToken: number | null = null;

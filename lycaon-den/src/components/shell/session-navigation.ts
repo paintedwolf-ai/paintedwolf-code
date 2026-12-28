@@ -180,7 +180,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
     activeChat: activeChatScope,
     recents: options.recents,
     retireEntity: (scope) => getEntityRetire()?.session(scope),
-    resumeSession: (next, options) => resumeSession(next, options),
+    resumeSession: async (next, opts) => { await resumeSession(next, opts); },
     evictConversation: (projectId, sessionId) => {
       options.shell.evictConversation(projectId, sessionId);
       if (options.appStore.state.currentSession?.id === sessionId) {
@@ -235,7 +235,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
   const resumeSession = async (
     row: RecentSession,
     opts?: { kind?: SwitchKind; stageSwitchDone?: boolean; keepStage?: boolean },
-  ): Promise<boolean> => navigateSessionFromActivity(async () => {
+  ): Promise<boolean | void> => navigateSessionFromActivity(async () => {
     const navigationGeneration = shellSessionSwitchGeneration.next();
     // A conversation column keeps its split companion during navigation.
     const keepStage = opts?.keepStage ?? options.conversationInLayout();

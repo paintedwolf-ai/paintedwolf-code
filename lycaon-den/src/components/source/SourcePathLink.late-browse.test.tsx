@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
+import type { SourceDirListing } from "../../api/types.ts";
 import {
   registerOpenSourceProjectLookup,
   registerOpenSourceSink,
@@ -38,6 +39,28 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
+function listing(rootId: string, names: string[]): SourceDirListing {
+  return {
+    workspace_id: "ws-1",
+    root_id: rootId,
+    dir: ".",
+    watch_complete: true,
+    entries: names.map((name) => ({ name, is_dir: false, size: 12 })),
+  };
+}
+
+function makeBrowseClient(
+  r1: Promise<SourceDirListing>,
+  r2: Promise<SourceDirListing>,
+): Partial<LycaonClient> {
+  return {
+    browseProjectSource: vi.fn((_pid, target) => {
+      const rootId = typeof target === "string" ? undefined : target?.rootId;
+      return rootId === "r1" ? r1 : r2;
+    }),
+  };
+}
+
 beforeEach(() => {
   resetOpenSourceForTests();
   registerOpenSourceProjectLookup((pid) =>
@@ -53,13 +76,9 @@ afterEach(() => {
 
 describe("SourcePathLink legacy browse navigation ownership", () => {
   it("suppresses late unique legacy browse after a newer navigation", async () => {
-    const r1Browse = deferred<{ entries: Array<{ name: string; is_dir: boolean }> }>();
-    const r2Browse = deferred<{ entries: Array<{ name: string; is_dir: boolean }> }>();
-    mockedClient = {
-      browseProjectSource: vi.fn((_pid: string, opts: { rootId?: string }) =>
-        opts.rootId === "r1" ? r1Browse.promise : r2Browse.promise,
-      ) as LycaonClient["browseProjectSource"],
-    };
+    const r1Browse = deferred<SourceDirListing>();
+    const r2Browse = deferred<SourceDirListing>();
+    mockedClient = makeBrowseClient(r1Browse.promise, r2Browse.promise);
     const opened: SourceNavigationRequest[] = [];
     registerOpenSourceSink((req) => opened.push(req));
 
@@ -77,8 +96,8 @@ describe("SourcePathLink legacy browse navigation ownership", () => {
     expect(opened).toHaveLength(1);
     expect(opened[0]).toMatchObject({ rootId: "r2", path: "newer.ts" });
 
-    r1Browse.resolve({ entries: [{ name: "shared.ts", is_dir: false }] });
-    r2Browse.resolve({ entries: [] });
+    r1Browse.resolve(listing("r1", ["shared.ts"]));
+    r2Browse.resolve(listing("r2", []));
     await new Promise((r) => setTimeout(r, 0));
     flush();
 
@@ -87,13 +106,9 @@ describe("SourcePathLink legacy browse navigation ownership", () => {
   });
 
   it("suppresses late ambiguous chooser and late error notice after a newer navigation", async () => {
-    const r1Browse = deferred<{ entries: Array<{ name: string; is_dir: boolean }> }>();
-    const r2Browse = deferred<{ entries: Array<{ name: string; is_dir: boolean }> }>();
-    mockedClient = {
-      browseProjectSource: vi.fn((_pid: string, opts: { rootId?: string }) =>
-        opts.rootId === "r1" ? r1Browse.promise : r2Browse.promise,
-      ) as LycaonClient["browseProjectSource"],
-    };
+    const r1Browse = deferred<SourceDirListing>();
+    const r2Browse = deferred<SourceDirListing>();
+    mockedClient = makeBrowseClient(r1Browse.promise, r2Browse.promise);
     const opened: SourceNavigationRequest[] = [];
     registerOpenSourceSink((req) => opened.push(req));
     const publish = vi.fn();
@@ -114,20 +129,15 @@ describe("SourcePathLink legacy browse navigation ownership", () => {
     await Promise.resolve();
     expect(opened).toHaveLength(1);
 
-    r1Browse.resolve({ entries: [{ name: "shared.ts", is_dir: false }] });
-    r2Browse.resolve({ entries: [{ name: "shared.ts", is_dir: false }] });
+    r1Browse.resolve(listing("r1", ["shared.ts"]));
+    r2Browse.resolve(listing("r2", ["shared.ts"]));
     await new Promise((r) => setTimeout(r, 0));
     flush();
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    // Also verify late rejected browse after a newer click publishes no stale notice/error
-    const fail1 = deferred<{ entries: Array<{ name: string; is_dir: boolean }> }>();
-    const fail2 = deferred<{ entries: Array<{ name: string; is_dir: boolean }> }>();
-    mockedClient = {
-      browseProjectSource: vi.fn((_pid: string, opts: { rootId?: string }) =>
-        opts.rootId === "r1" ? fail1.promise : fail2.promise,
-      ) as LycaonClient["browseProjectSource"],
-    };
+    const fail1 = deferred<SourceDirListing>();
+    const fail2 = deferred<SourceDirListing>();
+    mockedClient = makeBrowseClient(fail1.promise, fail2.promise);
     fireEvent.click(legacyLink!);
     fireEvent.click(newerLink!);
     await Promise.resolve();
@@ -140,13 +150,9 @@ describe("SourcePathLink legacy browse navigation ownership", () => {
   });
 
   it("opens a lone delayed legacy lookup when no newer navigation supersedes it", async () => {
-    const r1Browse = deferred<{ entries: Array<{ name: string; is_dir: boolean }> }>();
-    const r2Browse = deferred<{ entries: Array<{ name: string; is_dir: boolean }> }>();
-    mockedClient = {
-      browseProjectSource: vi.fn((_pid: string, opts: { rootId?: string }) =>
-        opts.rootId === "r1" ? r1Browse.promise : r2Browse.promise,
-      ) as LycaonClient["browseProjectSource"],
-    };
+    const r1Browse = deferred<SourceDirListing>();
+    const r2Browse = deferred<SourceDirListing>();
+    mockedClient = makeBrowseClient(r1Browse.promise, r2Browse.promise);
     const opened: SourceNavigationRequest[] = [];
     registerOpenSourceSink((req) => opened.push(req));
 
@@ -155,8 +161,8 @@ describe("SourcePathLink legacy browse navigation ownership", () => {
     ));
 
     fireEvent.click(screen.getByTestId("source-path-link"));
-    r1Browse.resolve({ entries: [{ name: "shared.ts", is_dir: false }] });
-    r2Browse.resolve({ entries: [] });
+    r1Browse.resolve(listing("r1", ["shared.ts"]));
+    r2Browse.resolve(listing("r2", []));
     await new Promise((r) => setTimeout(r, 0));
     flush();
 
