@@ -322,7 +322,8 @@
         "./internal/toolhost",
         "./internal/tools/native/jq",
         "./internal/worker",
-        "./internal/tools/native/mutation"
+        "./internal/tools/native/mutation",
+        "./test/contract/database"
       ],
       "flags": [
         "-p=1",
@@ -1866,7 +1867,8 @@
         "./internal/sourceledger",
         "./internal/session/store",
         "./internal/sourcecomparison",
-        "./internal/worker"
+        "./internal/worker",
+        "./test/contract/database"
       ]
     },
     "vulnerability-freshness": {
