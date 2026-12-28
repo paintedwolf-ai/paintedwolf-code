@@ -42,17 +42,19 @@ it("submits an applied file change as that checkpoint's decision", async () => {
 
 it("removes the exact path review rule when review is skipped permanently", async () => {
   const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
-  const updateReviewSettings = vi.fn().mockResolvedValue({});
-  const getReviewSettings = vi.fn().mockResolvedValue({ review_paths: [{ path: "notes.txt" }, { path: "other.txt" }] });
-  mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, updateReviewSettings, getReviewSettings }));
+  const skipReviewPath = vi.fn().mockResolvedValue({});
+  const getReviewSettings = vi.fn().mockResolvedValue({
+    review_paths: [{ tool: "edit", path: "notes.txt" }, { tool: "edit", path: "other.txt" }],
+  });
+  mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, skipReviewPath, getReviewSettings }));
   const skipFace = await screen.findByTestId("content-apply-skip-face");
   fireEvent.click(skipFace);
   flush();
   fireEvent.click(screen.getByTestId("approval-grant-menu").querySelector('[data-offer-id="always"]')!);
   flush();
-  await waitFor(() => expect(updateReviewSettings).toHaveBeenCalledOnce());
+  await waitFor(() => expect(skipReviewPath).toHaveBeenCalledOnce());
   expect(resolveCheckpoint).toHaveBeenCalledOnce();
-  expect(updateReviewSettings).toHaveBeenCalledWith({ review_paths: [{ path: "other.txt" }] }, "project");
+  expect(skipReviewPath).toHaveBeenCalledWith({ path: "notes.txt", tool: "edit", mode: "always" }, "project");
   expect(resolveCheckpoint.mock.calls[0]?.[2]).toMatchObject({ kind: "content_apply", decision: "approve" });
 });
 
