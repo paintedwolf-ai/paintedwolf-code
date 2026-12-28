@@ -40,11 +40,16 @@ describe("editor scroll lifecycle", () => {
     expect(recorded.at(-1)?.[0]).toBe("files.measure");
     expect(recorded.at(-1)?.[1]).toBeGreaterThanOrEqual(0);
 
-    // Growing the document changes the viewport extent on the next measure pass.
+    // Discriminate viewportSwap vs stationary measure attribution and duration forwarding.
     recorded.length = 0;
-    view.dispatch({ changes: { from: view.state.doc.length, insert: "\nthree\nfour" } });
-    (view as unknown as { measure(): void }).measure();
-    expect(recorded.some(([label, ms]) => label === "files.viewportSwap" && ms >= 0)).toBe(true);
+    for (const listener of view.state.facet(EditorView.measureTiming)) {
+      listener(12.5, true);
+      listener(3.25, false);
+    }
+    expect(recorded).toEqual([
+      ["files.viewportSwap", 12.5],
+      ["files.measure", 3.25],
+    ]);
   });
 
   it("reports each surface's cost under its own name", () => {
