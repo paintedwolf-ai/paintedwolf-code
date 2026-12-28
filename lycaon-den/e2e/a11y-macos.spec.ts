@@ -105,7 +105,10 @@ webE2e.describe("macOS accessibility", () => {
     const opener = page.getByTestId("project-search-entry");
     await expect(opener).toBeVisible();
     // The Crossbar front door is the keyboard chord; the sidebar entry is the pane.
-    await page.keyboard.press("ControlOrMeta+k");
+    const mod = (await page.evaluate(() => "__TAURI_INTERNALS__" in window))
+      ? "ControlOrMeta"
+      : "Meta";
+    await page.keyboard.press(`${mod}+k`);
 
     const crossbar = page.getByTestId("crossbar");
     await expect(crossbar).toBeVisible({ timeout: 15_000 });
@@ -135,7 +138,7 @@ webE2e.describe("macOS accessibility", () => {
     await expect(searchSurface).toHaveAttribute("inert", "");
     await expect(config).toHaveClass(/project-cluster__icon-btn--active/);
 
-    await page.keyboard.press("ControlOrMeta+k");
+    await page.keyboard.press(`${mod}+k`);
     await expect(page.getByTestId("crossbar")).toBeVisible({ timeout: 15_000 });
     await page.getByTestId("crossbar-input").fill("kind:code");
     await page.getByTestId("crossbar-escalate").click();
@@ -196,8 +199,10 @@ webE2e.describe("macOS accessibility", () => {
         data: { session_id: sessionId, command: "ls -la" },
       },
     );
-    const injectBody = await inject.json();
+    const injectBody = (await inject.json()) as { ok?: boolean; checkpoint_id?: string };
     expect(inject.ok(), JSON.stringify(injectBody)).toBeTruthy();
+    const checkpointId = injectBody.checkpoint_id;
+    expect(checkpointId).toBeTruthy();
 
     const card = page.getByTestId("tool-approval-card");
     await expect(card).toBeVisible({ timeout: 30_000 });
@@ -205,16 +210,22 @@ webE2e.describe("macOS accessibility", () => {
     const approve = page.getByTestId("approval-approve-primary");
     await expect(approve).toBeVisible();
 
+    const expectedPath = `/v1/sessions/${sessionId}/checkpoints/${checkpointId}`;
     const resolveWait = page.waitForResponse(
       (resp) =>
-        resp.url().includes("/checkpoints/") &&
+        new URL(resp.url()).pathname === expectedPath &&
         resp.request().method() === "POST",
       { timeout: 30_000 },
     );
     // press() exercises the keyboard path.
     await approve.press("Enter");
     const resolved = await resolveWait;
-    expect(resolved.ok()).toBeTruthy();
+    expect(resolved.ok(), await resolved.text()).toBeTruthy();
+    expect(new URL(resolved.url()).pathname).toBe(expectedPath);
+    const resolvePayload = resolved.request().postDataJSON() as {
+      action?: string;
+    };
+    expect(resolvePayload.action).toBe("approve");
 
     await expect(card).toHaveCount(0, { timeout: 30_000 });
 
