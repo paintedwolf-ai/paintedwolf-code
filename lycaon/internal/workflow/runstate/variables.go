@@ -70,7 +70,8 @@ func (m *Variables) StampInProject(ctx context.Context, runID, projectDir string
 // loads the run and vars itself, so the caller cannot supply a stale revision
 // even when it loaded the run earlier for its own decisions.
 func (m *Variables) StampLocked(ctx context.Context, runID string, mutate VarsMutation) (*api.WorkflowRun, error) {
-	return m.stampLocked(ctx, runID, "", mutate)
+	run, _, err := m.stampLocked(ctx, runID, "", mutate)
+	return run, err
 }
 
 func (m *Variables) stamp(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, error) {
@@ -88,15 +89,10 @@ func (m *Variables) stampWithStatus(ctx context.Context, runID, projectDir strin
 	}
 	unlock := m.Lock(runID)
 	defer unlock()
-	return m.stampLockedWithStatus(ctx, runID, projectDir, mutate)
+	return m.stampLocked(ctx, runID, projectDir, mutate)
 }
 
-func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, error) {
-	run, _, err := m.stampLockedWithStatus(ctx, runID, projectDir, mutate)
-	return run, err
-}
-
-func (m *Variables) stampLockedWithStatus(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, bool, error) {
+func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, bool, error) {
 	if m == nil || m.reads == nil || m.writes == nil || mutate == nil {
 		return nil, false, nil
 	}
@@ -142,23 +138,22 @@ func (m *Variables) stampLockedWithStatus(ctx context.Context, runID, projectDir
 }
 
 // StampPhaseEntry applies a phase-entry bookkeeping mutation only while the
-// stored run still matches run.Revision and run.CurrentPhase, carrying the
+// stored run still matches expectedRev and expectedPhase, carrying the
 // committed phase-wake record to the new revision in the same transaction.
-// It updates *run only when this call actually committed a write.
-func (m *Variables) StampPhaseEntry(ctx context.Context, run *api.WorkflowRun, mutate VarsMutation) (bool, error) {
-	if m == nil || run == nil || mutate == nil {
-		return false, nil
+// It reports committed == true only when this call actually committed a write.
+func (m *Variables) StampPhaseEntry(ctx context.Context, runID string, expectedRev int64, expectedPhase string, mutate VarsMutation) (*api.WorkflowRun, bool, error) {
+	if m == nil || mutate == nil {
+		return nil, false, nil
 	}
-	expectedRev := run.Revision
-	expectedPhase := strings.TrimSpace(run.CurrentPhase)
-	updated, committed, err := m.stampWithStatus(ctx, run.ID, "", func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	phase := strings.TrimSpace(expectedPhase)
+	return m.stampWithStatus(ctx, runID, "", func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		if current == nil || current.Status != api.WorkflowRunStatusRunning {
 			return vars, false, nil
 		}
 		if expectedRev > 0 && current.Revision != expectedRev {
 			return vars, false, nil
 		}
-		if expectedPhase != "" && strings.TrimSpace(current.CurrentPhase) != expectedPhase {
+		if phase != "" && strings.TrimSpace(current.CurrentPhase) != phase {
 			return vars, false, nil
 		}
 		next, changed, err := mutate(ctx, current, vars)
@@ -167,13 +162,6 @@ func (m *Variables) StampPhaseEntry(ctx context.Context, run *api.WorkflowRun, m
 		}
 		return CarryPhaseWakeRevision(next, current), true, nil
 	})
-	if err != nil {
-		return false, err
-	}
-	if committed && updated != nil {
-		*run = *updated
-	}
-	return committed, nil
 }
 
 // StampTopologyStages records completed topology stages in one transaction,
