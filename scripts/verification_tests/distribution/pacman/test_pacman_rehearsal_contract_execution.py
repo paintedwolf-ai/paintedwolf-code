@@ -333,6 +333,18 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             run_install("sudo-exit1", sudo_denied_exit_1)
         self.assertNotIsInstance(ctx.exception, PacmanCommandFailure)
 
+        # 2b. Empty 0-byte pacman.log created + exit 1 -> does NOT count as log growth -> NOT PacmanCommandFailure.
+        def empty_log_exit_1(cmd, **_kw):
+            if "pacman" in cmd:
+                logfile = Path(cmd[cmd.index("--logfile") + 1])
+                logfile.write_bytes(b"")
+                raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with self.assertRaises(subprocess.CalledProcessError) as ctx:
+            run_install("empty-log-exit1", empty_log_exit_1)
+        self.assertNotIsInstance(ctx.exception, PacmanCommandFailure)
+
         # 3. Missing tooling (exit 127) -> plain CalledProcessError, NOT PacmanCommandFailure.
         def missing_pacman_127(cmd, **_kw):
             if "pacman" in cmd:
@@ -380,35 +392,82 @@ class PacmanRehearsalContractTests(unittest.TestCase):
         self.assertNotIsInstance(ctx.exception, PacmanCommandFailure)
 
     def test_r2_put_and_s3_boundary_adapters_require_structured_conflict_signal(self):
-        key = "release-system-tests/pacman-repositories-abc/generations/g1/pkg.pkg.tar.zst"
+        # Include a key with quotes and backslashes to prove JSON escaping round-trips cleanly across both writers.
+        keys = (
+            "release-system-tests/pacman-repositories-abc/generations/g1/pkg.pkg.tar.zst",
+            'release-system-tests/quote"and\\slash/pkg.pkg.tar.zst',
+        )
         payload = self.work / "payload"
         payload.write_bytes(b"pkg")
 
-        # 1. Exercise real s3.main() -> EX_DATAERR + structured JSON stderr -> fed into real r2_objects.put().
-        s3_stderr = StringIO()
-        with patch.object(sys, "argv", ["s3.py", "immutable", key, str(payload)]), \
-             patch.object(release_s3, "immutable", side_effect=release_s3.ImmutableConflict("conflict", key=key)), \
-             patch.object(sys, "stderr", s3_stderr):
-            with self.assertRaises(SystemExit) as exit_ctx:
-                release_s3.main()
-        self.assertEqual(exit_ctx.exception.code, getattr(os, "EX_DATAERR", 65))
-        structured_err = s3_stderr.getvalue().encode("utf-8")
-        self.assertEqual(json.loads(structured_err.decode("utf-8").strip()),
-                         {"code": "immutable_object_conflict", "key": key})
+        # 1a. Exercise real s3.main() -> EX_DATAERR + structured JSON stderr -> fed into real r2_objects.put().
+        for key in keys:
+            with self.subTest(writer="s3.py", key=key):
+                s3_stderr = StringIO()
+                with patch.object(sys, "argv", ["s3.py", "immutable", key, str(payload)]), \
+                     patch.object(release_s3, "immutable", side_effect=release_s3.ImmutableConflict("conflict", key=key)), \
+                     patch.object(sys, "stderr", s3_stderr):
+                    with self.assertRaises(SystemExit) as exit_ctx:
+                        release_s3.main()
+                self.assertEqual(exit_ctx.exception.code, getattr(os, "EX_DATAERR", 65))
+                structured_err = s3_stderr.getvalue().encode("utf-8")
+                self.assertEqual(json.loads(structured_err.decode("utf-8").strip()),
+                                 {"code": "immutable_object_conflict", "key": key})
 
+                with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}, clear=False):
+                    with patch.object(
+                        r2_objects.subprocess,
+                        "run",
+                        side_effect=subprocess.CalledProcessError(
+                            exit_ctx.exception.code,
+                            ["python3", "s3.py", "immutable", key],
+                            stderr=structured_err,
+                        ),
+                    ):
+                        with self.assertRaises(ImmutableObjectConflict) as ctx:
+                            r2_objects.put(key, payload, False)
+                    self.assertEqual(ctx.exception.key, key)
+
+        # 1b. Exercise real bash release-r2-immutable-put.sh with offline stubbed release-r2-rest.sh -> r2_objects.put().
+        script_dir = self.work / "sh-writer"
+        script_dir.mkdir()
+        src_script = Path(__file__).resolve().parents[3] / "release-r2-immutable-put.sh"
+        (script_dir / "release-r2-immutable-put.sh").write_text(src_script.read_text(encoding="utf-8"), encoding="utf-8")
+        (script_dir / "release-r2-rest.sh").write_text(
+            "r2_rest_require_env() { :; }\n"
+            "r2_rest_file_md5() { echo 'deadbeef'; }\n"
+            "r2_rest_object_stat() { echo 'present'; }\n"
+            "r2_rest_etag() { echo 'different-etag'; }\n",
+            encoding="utf-8",
+        )
+        for key in keys:
+            with self.subTest(writer="release-r2-immutable-put.sh", key=key):
+                proc = subprocess.run(
+                    ["bash", str(script_dir / "release-r2-immutable-put.sh"), "--key", key, "--file", str(payload)],
+                    env={**os.environ, "RELEASE_R2_TRANSPORT": ""},
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, getattr(os, "EX_DATAERR", 65))
+                self.assertEqual(json.loads(proc.stderr.decode("utf-8").strip()),
+                                 {"code": "immutable_object_conflict", "key": key})
+                with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": ""}, clear=False):
+                    with patch.object(
+                        r2_objects.subprocess,
+                        "run",
+                        side_effect=subprocess.CalledProcessError(
+                            proc.returncode,
+                            ["bash", str(script_dir / "release-r2-immutable-put.sh"), "--key", key, "--file", str(payload)],
+                            stderr=proc.stderr,
+                        ),
+                    ):
+                        with self.assertRaises(ImmutableObjectConflict) as ctx:
+                            r2_objects.put(key, payload, False)
+                    self.assertEqual(ctx.exception.key, key)
+
+        key = keys[0]
         with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}, clear=False):
-            with patch.object(
-                r2_objects.subprocess,
-                "run",
-                side_effect=subprocess.CalledProcessError(
-                    exit_ctx.exception.code,
-                    ["python3", "s3.py", "immutable", key],
-                    stderr=structured_err,
-                ),
-            ):
-                with self.assertRaises(ImmutableObjectConflict) as ctx:
-                    r2_objects.put(key, payload, False)
-            self.assertEqual(ctx.exception.key, key)
 
             # 2. Same-exit (EX_DATAERR / 65) raw shell propagation WITHOUT structured JSON -> NOT ImmutableObjectConflict.
             with patch.object(
@@ -519,8 +578,10 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             state["r2_active"] = "r2-" + rec["version"] + "-" + op
             return {"generation": state["r2_active"]}
 
-        # Exercise the REAL repository_remote.install() boundary adapter!
-        def fake_install_subprocess_run(cmd, **_kw):
+        # Exercise the REAL repository_remote.install() boundary adapter alongside fake makepkg.
+        def fake_subprocess_run(cmd, cwd=None, **_kw):
+            if cmd and cmd[0] == "makepkg":
+                return fake_makepkg(cmd, cwd=cwd, **_kw)
             if "pacman" in cmd:
                 root = Path(cmd[cmd.index("--root") + 1])
                 logfile = Path(cmd[cmd.index("--logfile") + 1])
@@ -560,7 +621,6 @@ class PacmanRehearsalContractTests(unittest.TestCase):
         with ExitStack() as stack:
             stack.enter_context(patch.object(pacman_rehearsal.platform, "machine", return_value="x86_64"))
             stack.enter_context(patch.object(pacman_rehearsal, "ephemeral", side_effect=fake_ephemeral))
-            stack.enter_context(patch.object(pacman_rehearsal.subprocess, "run", side_effect=fake_makepkg))
             stack.enter_context(patch.object(pacman_rehearsal, "assemble", side_effect=fake_assemble))
             stack.enter_context(patch.object(pacman_rehearsal, "admit", side_effect=fake_admit))
             stack.enter_context(patch.object(pacman_rehearsal, "publish", side_effect=fake_publish))
@@ -568,7 +628,7 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             stack.enter_context(patch.object(pacman_installation, "selection", return_value=({"fingerprint": "F" * 40}, work / "pub.asc")))
             stack.enter_context(patch.object(pacman_installation, "keyring", side_effect=lambda *_a: fake_keyring(work)))
             stack.enter_context(patch.object(pacman_installation, "run"))
-            stack.enter_context(patch.object(pacman_installation.subprocess, "run", side_effect=fake_install_subprocess_run))
+            stack.enter_context(patch.object(subprocess, "run", side_effect=fake_subprocess_run))
             stack.enter_context(patch.object(pacman_installation.subprocess, "check_output", return_value=PACKAGE + "\n"))
             stack.enter_context(patch.object(pacman_rehearsal, "warm_absence"))
             stack.enter_context(patch.object(pacman_rehearsal, "put"))

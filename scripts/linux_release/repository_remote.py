@@ -21,11 +21,12 @@ PACKAGE = "paintedwolf-repository-fixture"
 
 
 class PacmanCommandFailure(subprocess.CalledProcessError):
-    """External pacman itself started (wrote pacman.log) and exited 1, followed by clean chown.
+    """External pacman itself wrote non-empty bytes to pacman.log and exited 1, followed by clean chown.
 
-    External pacman does not emit a typed exit code distinguishing signature/key refusal from
-    other exit-1 operational errors. Callers pair this with unchanged target-root state and an
-    adjacent positive install control on the same channel rather than grepping English prose.
+    Residual limitation: external pacman does not emit a typed exit code distinguishing signature/key
+    refusal from post-startup unrelated exit-1 operational errors (e.g. mirror outage after writing
+    pacman.log). Callers pair this with unchanged target-root state and an adjacent positive install
+    control on the same channel rather than grepping English prose.
     """
 
     def __init__(self, returncode: int, cmd, *, root: Path, output=None, stderr=None):
@@ -55,7 +56,7 @@ def install(package: Path, root: Path, catalog: Path, expected: str, repository:
             if not (root / "usr/share" / PACKAGE / "value").exists():
                 action.append(expected)
         logfile = root / "pacman.log"
-        log_size_before = logfile.stat().st_size if logfile.is_file() else -1
+        log_size_before = logfile.stat().st_size if logfile.is_file() else 0
         pacman_failure: PacmanCommandFailure | None = None
         try:
             subprocess.run(["sudo", "-n", "pacman", "--config", str(config), "--root", str(root),
@@ -64,7 +65,7 @@ def install(package: Path, root: Path, catalog: Path, expected: str, repository:
                             "--logfile", str(logfile), *action],
                            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except subprocess.CalledProcessError as exc:
-            log_size_after = logfile.stat().st_size if logfile.is_file() else -1
+            log_size_after = logfile.stat().st_size if logfile.is_file() else 0
             if exc.returncode == 1 and log_size_after > log_size_before:
                 pacman_failure = PacmanCommandFailure(
                     exc.returncode, exc.cmd, root=root, output=exc.output, stderr=exc.stderr,
