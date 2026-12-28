@@ -1,6 +1,7 @@
 package catalogload
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
 
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -120,5 +122,85 @@ var workflows = []invariants.Invariant{{
 				}
 			}
 		}
+	},
+}, {
+	Name:    "workflow-injects-close-over-pack-dependencies",
+	Claim:   "Every live workflow inject template must resolve within the owning pack's declared dependency closure.",
+	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "Resolve"), invariants.Func("internal/workflow/definition", "ResolveAllManifests")},
+	Check: func(r *invariants.Run) {
+		packs, err := extpacks.DiscoverStockContent()
+		r.Must(err)
+		byID := make(map[string]extpacks.PackContent, len(packs))
+		for _, p := range packs {
+			byID[p.Manifest.ID] = p
+		}
+		closureCatalog := func(packID string) *extpacks.EffectiveCatalog {
+			seen := map[string]bool{packID: true, extpacks.PlatformPackID: true}
+			queue := []string{packID, extpacks.PlatformPackID}
+			for len(queue) > 0 {
+				cur := queue[0]
+				queue = queue[1:]
+				p, ok := byID[cur]
+				if !ok {
+					continue
+				}
+				for dep := range p.Manifest.Dependencies {
+					if !seen[dep] {
+						seen[dep] = true
+						queue = append(queue, dep)
+					}
+				}
+			}
+			subset := make([]extpacks.PackContent, 0, len(seen))
+			for _, p := range packs {
+				if seen[p.Manifest.ID] {
+					subset = append(subset, p)
+				}
+			}
+			return extpacks.Resolve(context.Background(), extpacks.ResolveInput{
+				Packs:   subset,
+				Desired: extpacks.EmptyDesired(),
+			})
+		}
+
+		set := declarations(r)
+		all := set.resolved(r)
+		r.Expect(len(all), "workflow manifests")
+		cache := map[string]*extpacks.EffectiveCatalog{}
+		checked := 0
+		for key, m := range all {
+			file := set.files[key]
+			if strings.Contains(file, "/archive/") {
+				continue
+			}
+			rest, ok := strings.CutPrefix(file, "lycaon/config/packs/")
+			if !ok {
+				continue
+			}
+			parts := strings.SplitN(rest, "/", 3)
+			if len(parts) < 3 {
+				continue
+			}
+			packID := parts[0] + "/" + parts[1]
+			if _, exists := byID[packID]; !exists {
+				continue
+			}
+			eff, ok := cache[packID]
+			if !ok {
+				eff = closureCatalog(packID)
+				cache[packID] = eff
+			}
+			for _, inj := range m.Injects {
+				render := strings.TrimSpace(inj.Render)
+				if render == "" || strings.TrimSpace(inj.HintCode) != "" {
+					continue
+				}
+				checked++
+				if _, _, found := eff.UnitContent("guidance/" + render); !found {
+					r.ReportInput(set.site(r, key), "%s (%s) renders guidance/%s outside its declared dependency closure", key, packID, render)
+				}
+			}
+		}
+		r.Expect(checked, "workflow inject guidance references")
 	},
 }}

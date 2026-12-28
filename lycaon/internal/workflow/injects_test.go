@@ -1,9 +1,12 @@
 package workflow_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
@@ -125,4 +128,41 @@ func bindingTier(b *anchor.Binding) string {
 		return ""
 	}
 	return string(b.Tier)
+}
+
+func TestReconPackGuidanceResolvesWithPlanPackDisabled(t *testing.T) {
+	packs, err := extpacks.DiscoverStockContent()
+	testutil.FailErr(t, "DiscoverStockContent", err)
+
+	disabled := false
+	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
+		Packs: packs,
+		Desired: extpacks.DesiredState{
+			Format: extpacks.DesiredFormat,
+			Packs:  []extpacks.DesiredPack{{ID: "painted-wolf/plan", Enabled: &disabled}},
+			Own:    map[string]string{},
+		},
+	})
+
+	if _, _, planStillLoaded := eff.UnitContent("workflows/plan"); planStillLoaded {
+		t.Fatal("painted-wolf/plan workflow must be disabled in this test")
+	}
+	if _, _, reconLoaded := eff.UnitContent("workflows/recon-pack"); !reconLoaded {
+		t.Fatal("painted-wolf/recon-pack workflow must remain enabled when plan is disabled")
+	}
+
+	raw, origin, ok := eff.UnitContent("guidance/coordinator-recon-pack-plan")
+	if !ok {
+		t.Fatal("guidance/coordinator-recon-pack-plan missing when painted-wolf/plan is disabled")
+	}
+	if origin != "painted-wolf/recon-pack" {
+		t.Fatalf("guidance/coordinator-recon-pack-plan owner = %q want painted-wolf/recon-pack", origin)
+	}
+	tpl, err := pongoplain.Compile(string(raw))
+	testutil.FailErr(t, "pongoplain.Compile", err)
+	rendered, err := pongoplain.Execute(t.Context(), tpl, map[string]any{"max_fanout_legs": 4})
+	testutil.FailErr(t, "pongoplain.Execute", err)
+	if !strings.Contains(rendered, "1–4") {
+		t.Fatalf("rendered guidance did not substitute max_fanout_legs: %q", rendered)
+	}
 }
