@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { Errored, flush } from "solid-js";
+import { Errored, createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { MarkSecretFailure } from "./mark-secret-failure.ts";
 import { SECRET_SPAN_COPY } from "./secret-span-copy.ts";
@@ -143,5 +143,186 @@ describe("MarkSecretDialog layout", () => {
     }
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(mark).toHaveBeenCalledOnce());
+  });
+
+  it("hides stale trimmed preview while untrimmed preview is pending", async () => {
+    let resolveUntrimmed!: (value: {
+      eligible: boolean;
+      shape: string;
+      rune_length: number;
+      trimmed_leading: number;
+      trimmed_trailing: number;
+    }) => void;
+    const untrimmed = new Promise<{
+      eligible: boolean;
+      shape: string;
+      rune_length: number;
+      trimmed_leading: number;
+      trimmed_trailing: number;
+    }>((resolve) => {
+      resolveUntrimmed = resolve;
+    });
+    const t: MarkSecretTarget = {
+      path: "config.env",
+      line: 3,
+      dirty: false,
+      preview: vi.fn((trim: boolean) =>
+        trim
+          ? Promise.resolve({
+              eligible: true,
+              shape: "TRIMMED_SHAPE",
+              rune_length: 12,
+              trimmed_leading: 2,
+              trimmed_trailing: 0,
+            })
+          : untrimmed,
+      ),
+      mark: vi.fn(async () => "API_KEY"),
+    };
+
+    render(() => (
+      <MarkSecretDialog
+        target={t}
+        onClose={vi.fn()}
+        onMarked={vi.fn()}
+        onError={vi.fn()}
+      />
+    ));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("TRIMMED_SHAPE"),
+    );
+
+    fireEvent.click(screen.getByTestId("mark-secret-trim-toggle"));
+    flush();
+    expect(screen.getByTestId("mark-secret-receipt").textContent).not.toContain("TRIMMED_SHAPE");
+    expect((screen.getByTestId("mark-secret-submit") as HTMLButtonElement).disabled).toBe(true);
+
+    resolveUntrimmed({
+      eligible: true,
+      shape: "UNTRIMMED_SHAPE",
+      rune_length: 14,
+      trimmed_leading: 0,
+      trimmed_trailing: 0,
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("UNTRIMMED_SHAPE"),
+    );
+  });
+
+  it("guards onMarked, onClose, and onError against stale success, failure, and same-target reopen", async () => {
+    let resolveA!: (name: string) => void;
+    const markA = new Promise<string>((resolve) => {
+      resolveA = resolve;
+    });
+    const targetA: MarkSecretTarget = {
+      path: "a.env",
+      line: 1,
+      dirty: false,
+      preview: vi.fn(async () => ({
+        eligible: true,
+        shape: "SHAPE_A",
+        rune_length: 10,
+        trimmed_leading: 0,
+        trimmed_trailing: 0,
+      })),
+      mark: vi.fn(() => markA),
+    };
+
+    let rejectSameFirst!: (err: Error) => void;
+    const sameFirst = new Promise<string>((_res, rej) => {
+      rejectSameFirst = rej;
+    });
+    let resolveSameSecond!: (name: string) => void;
+    const sameSecond = new Promise<string>((res) => {
+      resolveSameSecond = res;
+    });
+    let sameCalls = 0;
+    const targetB: MarkSecretTarget = {
+      path: "b.env",
+      line: 2,
+      dirty: false,
+      preview: vi.fn(async () => ({
+        eligible: true,
+        shape: "SHAPE_B",
+        rune_length: 10,
+        trimmed_leading: 0,
+        trimmed_trailing: 0,
+      })),
+      mark: vi.fn(() => {
+        sameCalls += 1;
+        return sameCalls === 1 ? sameFirst : sameSecond;
+      }),
+    };
+
+    const [activeTarget, setActiveTarget] = createSignal<MarkSecretTarget | null>(targetA);
+    const onClose = vi.fn(() => setActiveTarget(null));
+    const onMarked = vi.fn();
+    const onError = vi.fn();
+
+    render(() => (
+      <MarkSecretDialog
+        target={activeTarget()}
+        onClose={onClose}
+        onMarked={onMarked}
+        onError={onError}
+      />
+    ));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("SHAPE_A"),
+    );
+    fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "KEY_A" } });
+    fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "Purpose A" } });
+    flush();
+    fireEvent.click(screen.getByTestId("mark-secret-submit"));
+    flush();
+
+    // Close target A while markA is in-flight, open target B and enter draft values
+    fireEvent.click(screen.getByTestId("mark-secret-cancel"));
+    flush();
+    flush(() => setActiveTarget(targetB));
+    await waitFor(() =>
+      expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("SHAPE_B"),
+    );
+    fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "KEY_B" } });
+    fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "Purpose B" } });
+    flush();
+
+    // Late success from target A must not call onMarked, dismiss target B, or wipe target B's inputs
+    resolveA("KEY_A");
+    await new Promise((r) => setTimeout(r, 0));
+    flush();
+    expect(onMarked).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("mark-secret-dialog")).toBeTruthy();
+    expect((screen.getByTestId("mark-secret-name") as HTMLInputElement).value).toBe("KEY_B");
+
+    // Submit target B, close, reopen the SAME targetB reference, and submit again
+    fireEvent.click(screen.getByTestId("mark-secret-submit"));
+    flush();
+    fireEvent.click(screen.getByTestId("mark-secret-cancel"));
+    flush();
+    flush(() => setActiveTarget(targetB));
+    await waitFor(() =>
+      expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("SHAPE_B"),
+    );
+    fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "KEY_B2" } });
+    fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "Purpose B2" } });
+    flush();
+    fireEvent.click(screen.getByTestId("mark-secret-submit"));
+    flush();
+
+    // Late rejection from first targetB submit must not call onError or re-enable submit on the active second submit
+    rejectSameFirst(new Error("stale error"));
+    await new Promise((r) => setTimeout(r, 0));
+    flush();
+    expect(onError).not.toHaveBeenCalled();
+    expect((screen.getByTestId("mark-secret-submit") as HTMLButtonElement).disabled).toBe(true);
+
+    // Current-session positive control: second submit succeeds cleanly
+    resolveSameSecond("KEY_B2");
+    await waitFor(() => expect(onMarked).toHaveBeenCalledExactlyOnceWith("KEY_B2"));
+    expect(screen.queryByTestId("mark-secret-dialog")).toBeNull();
   });
 });

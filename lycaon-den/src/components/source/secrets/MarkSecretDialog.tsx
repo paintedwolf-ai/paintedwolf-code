@@ -1,6 +1,6 @@
 import { ChromeDragSurface } from "../../shell/ChromeDragSurface.tsx";
 import { PreparedSurface } from "../../primitives/PreparedSurface.tsx";
-import { Show, createEffect, createSignal } from "solid-js";
+import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { ResidentPortal } from "../../primitives/ResidentPortal.tsx";
 import { Scrollport } from "../../primitives/Scrollport.tsx";
 import type { SecretMarkPreview } from "../../../api/types.ts";
@@ -28,6 +28,7 @@ type Props = {
 
 export function MarkSecretDialog(props: Props) {
   let dialogEl: HTMLDivElement | undefined;
+  let openSession = 0;
   const [name, setName] = createSignal("");
   const [purpose, setPurpose] = createSignal("");
   const [trim, setTrim] = createSignal(true);
@@ -37,7 +38,22 @@ export function MarkSecretDialog(props: Props) {
     onEscape: () => close(),
   });
 
+  createEffect(() => props.target, (next) => {
+    openSession += 1;
+    if (!next) {
+      setName("");
+      setPurpose("");
+      setTrim(true);
+      setSubmitting(false);
+    }
+  });
+
+  onCleanup(() => {
+    openSession += 1;
+  });
+
   const close = () => {
+    openSession += 1;
     setName("");
     setPurpose("");
     setTrim(true);
@@ -76,7 +92,7 @@ export function MarkSecretDialog(props: Props) {
     return result?.trim === trim() ? result : undefined;
   };
   const previewError = () => settledPreview()?.error;
-  const preview = () => resultForTarget()?.value;
+  const preview = () => settledPreview()?.value;
   const previewReady = () => props.target == null || settledPreview() !== undefined;
 
   const canSubmit = () =>
@@ -88,6 +104,7 @@ export function MarkSecretDialog(props: Props) {
   const submit = async () => {
     const target = props.target;
     if (!target || !canSubmit()) return;
+    const session = openSession;
     setSubmitting(true);
     try {
       const marked = await target.mark({
@@ -95,9 +112,11 @@ export function MarkSecretDialog(props: Props) {
         purpose: purpose().trim(),
         trim: trim(),
       });
+      if (session !== openSession || props.target !== target) return;
       props.onMarked(marked);
       close();
     } catch (error) {
+      if (session !== openSession || props.target !== target) return;
       setSubmitting(false);
       props.onError(markFailureMessage(error));
     }
