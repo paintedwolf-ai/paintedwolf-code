@@ -133,7 +133,7 @@ func TestTutorialPackConformanceDetectsYAMLRuleMutation(t *testing.T) {
 	rulePath := filepath.Join(tmpPack, "policy", "TRIAGE_LITE_WRITE_FORBIDDEN.yaml")
 	raw, err := os.ReadFile(rulePath)
 	contractcheck.FailErr(t, "read tutorial rule", err)
-	orig := `when: 'paintedwolf.operation in ["write", "edit"] && paintedwolf.session_posture == "spec"'`
+	orig := `when: paintedwolf.operation in ["write", "edit"] && paintedwolf.session_posture == "spec"`
 	mutated := strings.Replace(string(raw), orig, `when: 'false'`, 1)
 	if mutated == string(raw) {
 		t.Fatal("expected tutorial rule to contain original when predicate")

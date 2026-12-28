@@ -37,7 +37,7 @@ func TestCheckRuleFiles_TutorialPackBaselineAndYAMLOnlyMutation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read copied tutorial rule: %v", err)
 	}
-	orig := `when: 'paintedwolf.operation in ["write", "edit"] && paintedwolf.session_posture == "spec"'`
+	orig := `when: paintedwolf.operation in ["write", "edit"] && paintedwolf.session_posture == "spec"`
 	mutated := strings.Replace(string(raw), orig, `when: 'false'`, 1)
 	if mutated == string(raw) {
 		t.Fatalf("expected %s to contain original when predicate", rulePath)
