@@ -36,15 +36,28 @@ class CandidateDatabaseTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as directory:
                     root = Path(directory).resolve()
                     self.fixture(root, target, mac)
+                    smoke_tmp = root / "pw-installed-smoke"
+                    smoke_tmp.mkdir()
                     env = {**os.environ, "PATH": str(root / "tools") + os.pathsep + os.environ["PATH"],
                            "RUNNER_TEMP": str(root), "GITHUB_WORKSPACE": str(root),
                            "GITHUB_ACTIONS": "true", "GITHUB_JOB": job,
+                           "PW_INSTALLED_SMOKE_TMPDIR": str(smoke_tmp),
                            "GOMAXPROCS": "3", "GO_TEST_P": "2", "GOFLAGS": "-p=50",
                            "PACKAGE_EXTENSIONS": ",".join(row["package_extensions"]), "GH_TOKEN": "forbidden"}
                     for changes, expected in (({}, 31), ({"GITHUB_ACTIONS": ""}, 32), ({"GITHUB_JOB": "other"}, 32)):
                         run = subprocess.run(["bash", "-eu", "-c", command], cwd=root, env={**env, **changes},
                                              text=True, capture_output=True)
                         self.assertEqual(run.returncode, expected, run.stdout + run.stderr)
+                    if not mac:
+                        missing = subprocess.run(
+                            ["bash", "-eu", "-c", command],
+                            cwd=root,
+                            env={**env, "PW_INSTALLED_SMOKE_TMPDIR": ""},
+                            text=True,
+                            capture_output=True,
+                        )
+                        self.assertEqual(missing.returncode, 1, missing.stdout + missing.stderr)
+                        self.assertIn("PW_INSTALLED_SMOKE_TMPDIR", missing.stderr)
 
     def fixture(self, root, target, mac):
         scripts, tools = root / "scripts", root / "tools"
@@ -75,13 +88,21 @@ class CandidateDatabaseTests(unittest.TestCase):
         (root / "lycaon-den/src-tauri").mkdir(parents=True)
         probe = root / "lycaon/test/smoke/testdata/database/installed.py"
         probe.parent.mkdir(parents=True)
-        probe.write_text("""
-import os, sys
+        probe.write_text(f"""
+import os, sys, tempfile
 from pathlib import Path
 if 'GH_TOKEN' in os.environ:
     raise SystemExit('ambient runner credentials')
 if os.environ.get("GOMAXPROCS") != "3" or os.environ.get("GOFLAGS") != "-p=2":
     raise SystemExit("scheduler limits lost")
+if {not mac!r}:
+    expected_tmp = Path({str((root / "pw-installed-smoke").resolve())!r})
+    if Path(os.environ.get("TMPDIR", "")).resolve() != expected_tmp:
+        raise SystemExit(f"TMPDIR not plumbed: {{os.environ.get('TMPDIR')!r}}")
+    with tempfile.TemporaryDirectory(prefix="pw-installed-") as d:
+        exe = Path(d).resolve() / "pw"
+        if exe.parent.parent != expected_tmp or not exe.parent.name.startswith("pw-installed-"):
+            raise SystemExit(f"unexpected resolved exe path: {{exe}}")
 args = dict(zip(sys.argv[1::2], sys.argv[2::2], strict=True))
 for key in ('payload', 'core', 'shipping'):
     path = Path(args['--' + key])
