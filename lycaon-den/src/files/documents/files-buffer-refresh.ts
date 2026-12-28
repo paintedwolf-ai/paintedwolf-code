@@ -119,9 +119,12 @@ export function createBufferRefresh({ projectId, client, sourceSessionId, state,
     }
     const current = projectFilesState(projectId()).byKey[buf.key];
     if (!current) return;
+    const pid = projectId();
+    const playbackKey = `${pid}\0${buf.key}`;
     if (current.kind === "text" && editorReplica(current.documentId) && !res.deleted && !res.binary && !res.over_limit) {
+      cancelActivePlayback(playbackKey);
       cleanRefreshRequests.finish(refresh.requestKey, refresh.generation);
-      void observeEditorDocument(projectId(), current).catch((error) => { if (shouldApply()) setSaveError(sourceSaveErrorMessage(error)); });
+      void observeEditorDocument(pid, current).catch((error) => { if (shouldApply()) setSaveError(sourceSaveErrorMessage(error)); });
       return;
     }
     const before = filesBufferText(current);
@@ -131,12 +134,13 @@ export function createBufferRefresh({ projectId, client, sourceSessionId, state,
         discardStale();
         return;
       }
+      cancelActivePlayback(playbackKey);
       if (current.kind !== "text" || res.binary || res.over_limit) {
-        dropFilesEditorHandlers(projectId(), buf.key);
+        dropFilesEditorHandlers(pid, buf.key);
       }
       const previousDocumentId = current.documentId;
-      const settledKey = applyFilesBufferLoad(projectId(), buf.key, res);
-      const settled = projectFilesState(projectId()).byKey[settledKey];
+      const settledKey = applyFilesBufferLoad(pid, buf.key, res);
+      const settled = projectFilesState(pid).byKey[settledKey];
       // A tombstone, binary, or over-limit rewrite leaves no text document behind.
       if (previousDocumentId && (settled?.deleted || res.binary || res.over_limit)) {
         void evictEditorDocument(previousDocumentId).catch((error) => { if (shouldApply()) setSaveError(sourceSaveErrorMessage(error)); });
@@ -150,15 +154,8 @@ export function createBufferRefresh({ projectId, client, sourceSessionId, state,
       cleanRefreshRequests.finish(refresh.requestKey, refresh.generation);
       return;
     }
-    const view = getFilesEditorView(projectId(), buf.key);
+    const view = getFilesEditorView(pid, buf.key);
     const visible = state().activeKey === buf.key && view != null;
-    const remaining = burstRemainingMs(
-      projectId(),
-      buf.key,
-      PLAYBACK_BURST_BUDGET_MS,
-      PLAYBACK_BURST_BUDGET_MS,
-    );
-    const started = Date.now();
     const hunks = computeLineHunks(before, after);
     let added = 0;
     let removed = 0;
@@ -167,27 +164,34 @@ export function createBufferRefresh({ projectId, client, sourceSessionId, state,
       if (h.kind === "delete") removed += h.beforeEnd - h.beforeStart;
     }
     if (!isWorkerFileBuffer(buf) && (added > 0 || removed > 0)) {
-      noteReviewChangeStats(projectId(), buf.rootId, buf.path, { added, removed });
+      noteReviewChangeStats(pid, buf.rootId, buf.path, { added, removed });
     }
     const finishStore = () => {
       if (!canApply()) {
         discardStale();
         return;
       }
-      const settledKey = applyFilesBufferLoad(projectId(), buf.key, res);
+      const settledKey = applyFilesBufferLoad(pid, buf.key, res);
       reloadFormatSettings(settledKey);
       cleanRefreshRequests.finish(refresh.requestKey, refresh.generation);
 
-      dropFilesEditorHandlers(projectId(), buf.key);
+      dropFilesEditorHandlers(pid, buf.key);
       flashUpdatedNote();
     };
-    const pid = projectId();
-    const playbackKey = `${pid}\0${buf.key}`;
+    // Charge and cancel any in-flight playback before reading the remaining
+    // burst budget so a successor only sees post-charge capacity.
     cancelActivePlayback(playbackKey);
     if (!view || !visible) {
       finishStore();
       return;
     }
+    const remaining = burstRemainingMs(
+      pid,
+      buf.key,
+      PLAYBACK_BURST_BUDGET_MS,
+      PLAYBACK_BURST_BUDGET_MS,
+    );
+    const started = Date.now();
     const session = playHunks(view, before, after, {
       reducedMotion: prefersReducedMotion(),
       lastTypedAt: lastBufferTypedAt(pid, buf.key),
