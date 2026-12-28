@@ -110,22 +110,101 @@ describe("preview-store", () => {
     expect(getPreviewForInvocation("sess", "assistant-1", "call-1")?.jpegB64).toBe("new");
   });
 
-  it("refcounts watches per page", () => {
+  it("refcounts watches per page", async () => {
     resetLivePreviewStoreForTests();
     const watchPreview = vi.fn(async (
       _sessionId: string,
       req: { watching: boolean; page_id: string },
     ) => req);
-    const releaseA = acquirePreviewWatch({ watchPreview }, "sess", "page-1");
-    const releaseB = acquirePreviewWatch({ watchPreview }, "sess", "page-1");
-    const releaseOther = acquirePreviewWatch({ watchPreview }, "sess", "page-2");
+    const client = { watchPreview };
+    const releaseA = acquirePreviewWatch(client, "sess", "page-1");
+    const releaseB = acquirePreviewWatch(client, "sess", "page-1");
+    const releaseOther = acquirePreviewWatch(client, "sess", "page-2");
 
     expect(watchPreview).toHaveBeenCalledTimes(2);
     releaseA();
     expect(watchPreview).toHaveBeenCalledTimes(2);
     releaseB();
     releaseOther();
-    expect(watchPreview).toHaveBeenCalledTimes(4);
+    await vi.waitFor(() => expect(watchPreview).toHaveBeenCalledTimes(4));
+  });
+
+  it("serializes delayed last release against immediate reacquisition on the same page", async () => {
+    resetLivePreviewStoreForTests();
+    const pending: Array<{ req: { watching: boolean; page_id: string }; resolve: () => void }> = [];
+    const watchPreview = vi.fn(
+      (_sessionId: string, req: { watching: boolean; page_id: string }) =>
+        new Promise<{ watching: boolean; page_id: string }>((resolve) => {
+          pending.push({ req, resolve: () => resolve(req) });
+        }),
+    );
+    const client = { watchPreview };
+
+    const release1 = acquirePreviewWatch(client, "sess", "page-1");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.req).toEqual({ watching: true, page_id: "page-1" });
+    pending.shift()!.resolve();
+    await Promise.resolve();
+
+    // Release last hold: watching=false starts in flight.
+    release1();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.req).toEqual({ watching: false, page_id: "page-1" });
+
+    // Immediate reacquisition while watching=false is still pending must NOT send
+    // watching=true concurrently.
+    const release2 = acquirePreviewWatch(client, "sess", "page-1");
+    expect(pending).toHaveLength(1);
+    expect(watchPreview).toHaveBeenCalledTimes(2);
+
+    // Once delayed watching=false settles, reconciler immediately sends watching=true.
+    pending.shift()!.resolve();
+    await vi.waitFor(() => expect(watchPreview).toHaveBeenCalledTimes(3));
+    expect(pending[0]!.req).toEqual({ watching: true, page_id: "page-1" });
+    pending.shift()!.resolve();
+    await Promise.resolve();
+
+    release2();
+    await vi.waitFor(() => expect(watchPreview).toHaveBeenCalledTimes(4));
+    expect(pending[0]!.req).toEqual({ watching: false, page_id: "page-1" });
+    pending.shift()!.resolve();
+  });
+
+  it("retains progress across rejection and release/reacquire while pending, scoped to client lifetime", async () => {
+    resetLivePreviewStoreForTests();
+    let rejectFirst!: (err: Error) => void;
+    const watchPreviewA = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<never>((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockImplementation(async (_sid: string, req: { watching: boolean; page_id: string }) => req);
+    const watchPreviewB = vi.fn(
+      async (_sid: string, req: { watching: boolean; page_id: string }) => req,
+    );
+    const clientA = { watchPreview: watchPreviewA };
+    const clientB = { watchPreview: watchPreviewB };
+
+    const releaseA1 = acquirePreviewWatch(clientA, "sess", "page-1");
+    // Independent client B can watch the same page without waiting on client A.
+    const releaseB = acquirePreviewWatch(clientB, "sess", "page-1");
+    expect(watchPreviewB).toHaveBeenCalledTimes(1);
+
+    // Release and reacquire on client A while its initial watching=true is pending,
+    // then reject the initial request: reconciler must converge to watching=true.
+    releaseA1();
+    const releaseA2 = acquirePreviewWatch(clientA, "sess", "page-1");
+    rejectFirst(new Error("transient network error"));
+    await vi.waitFor(() => expect(watchPreviewA).toHaveBeenCalledTimes(2));
+    expect(watchPreviewA).toHaveBeenNthCalledWith(2, "sess", { watching: true, page_id: "page-1" });
+
+    releaseA2();
+    releaseB();
+    await vi.waitFor(() => expect(watchPreviewA).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(watchPreviewB).toHaveBeenCalledTimes(2));
   });
 
   it("bounds finished invocations per session while keeping every live page", () => {

@@ -313,9 +313,66 @@ export async function refreshLivePreviewSnapshots(
 }
 
 type PreviewWatchClient = Pick<LycaonClient, "watchPreview">;
-const watchHolds = new Map<string, Set<symbol>>();
 
-/** Refcount one visible page watch; concurrent held pages remain independent. */
+type WatchSyncState = {
+  holds: Set<symbol>;
+  inFlight: boolean;
+  synced: boolean | undefined;
+  version: number;
+};
+
+let watchStateByClient = new WeakMap<PreviewWatchClient, Map<string, WatchSyncState>>();
+
+function watchMapForClient(client: PreviewWatchClient): Map<string, WatchSyncState> {
+  let map = watchStateByClient.get(client);
+  if (!map) {
+    map = new Map();
+    watchStateByClient.set(client, map);
+  }
+  return map;
+}
+
+function reconcilePreviewWatch(
+  client: PreviewWatchClient,
+  map: Map<string, WatchSyncState>,
+  key: string,
+  sid: string,
+  pid: string,
+): void {
+  const state = map.get(key);
+  if (!state || state.inFlight) return;
+  const desired = state.holds.size > 0;
+  if (state.synced === desired) {
+    if (!desired) map.delete(key);
+    return;
+  }
+  state.inFlight = true;
+  const attemptVersion = state.version;
+  void client
+    .watchPreview(sid, { watching: desired, page_id: pid })
+    .then(
+      () => {
+        state.inFlight = false;
+        if (map.get(key) !== state) return;
+        state.synced = desired;
+        reconcilePreviewWatch(client, map, key, sid, pid);
+      },
+      () => {
+        state.inFlight = false;
+        if (map.get(key) !== state) return;
+        state.synced = undefined;
+        // If hold state changed while the failed request was pending, converge
+        // toward the latest intention; otherwise stop and let the next hold retry.
+        if (state.version !== attemptVersion) {
+          reconcilePreviewWatch(client, map, key, sid, pid);
+        } else if (state.holds.size === 0) {
+          map.delete(key);
+        }
+      },
+    );
+}
+
+/** Refcount and serialize one visible page watch per client; concurrent pages remain independent. */
 export function acquirePreviewWatch(
   client: PreviewWatchClient,
   sessionId: string,
@@ -325,27 +382,21 @@ export function acquirePreviewWatch(
   const pid = pageId.trim();
   if (!sid || !pid) return () => {};
   const key = `${sid}\u0000${pid}`;
-  let holds = watchHolds.get(key);
-  if (!holds) {
-    holds = new Set();
-    watchHolds.set(key, holds);
+  const map = watchMapForClient(client);
+  let state = map.get(key);
+  if (!state) {
+    state = { holds: new Set(), inFlight: false, synced: undefined, version: 0 };
+    map.set(key, state);
   }
   const token = Symbol("preview-watch");
-  holds.add(token);
-  if (holds.size === 1) {
-    void client
-      .watchPreview(sid, { watching: true, page_id: pid })
-      .catch(() => undefined);
-  }
+  state.holds.add(token);
+  state.version += 1;
+  reconcilePreviewWatch(client, map, key, sid, pid);
   return () => {
-    const set = watchHolds.get(key);
-    if (!set?.delete(token)) return;
-    if (set.size === 0) {
-      watchHolds.delete(key);
-      void client
-        .watchPreview(sid, { watching: false, page_id: pid })
-        .catch(() => undefined);
-    }
+    const current = map.get(key);
+    if (!current?.holds.delete(token)) return;
+    current.version += 1;
+    reconcilePreviewWatch(client, map, key, sid, pid);
   };
 }
 
@@ -362,7 +413,7 @@ export function resetLivePreviewStoreForTests(): void {
   pageInvocation.clear();
   pageSeq.clear();
   listeners.clear();
-  watchHolds.clear();
+  watchStateByClient = new WeakMap();
   refreshTokens.clear();
   revision = 0;
 }
