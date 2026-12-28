@@ -64,10 +64,9 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect(page.getByTestId("find-bar-host-composer")).toBeVisible();
   await expect(page.getByTestId("find-bar-host")).toHaveCount(0);
   await findInput.fill(NEEDLE);
-  await expect(page.getByTestId("find-bar-count")).toContainText(/of/, {
-    timeout: 30_000,
-  });
-  await expect(page.locator('span[data-den-find-mark="1"]').first()).toBeVisible({
+  const findCount = page.getByTestId("find-bar-count");
+  await expect(findCount).toHaveText(/^1 of 2$/, { timeout: 30_000 });
+  await expect(page.locator('span[data-den-find-mark="1"]')).toHaveCount(2, {
     timeout: 30_000,
   });
 
@@ -75,7 +74,14 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect(dock).toBeVisible();
   await expect(dock.getByTestId("find-bar-host-composer")).toBeVisible();
 
+  // Forward navigation advances active match from 1 of 2 -> 2 of 2.
   await page.keyboard.press("ControlOrMeta+g");
+  await expect(findCount).toHaveText(/^2 of 2$/);
+
+  // Reverse navigation returns active match from 2 of 2 -> 1 of 2.
+  await page.keyboard.press("Shift+ControlOrMeta+g");
+  await expect(findCount).toHaveText(/^1 of 2$/);
+
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("find-bar")).toHaveCount(0);
   await expect(page.locator('span[data-den-find-mark="1"]')).toHaveCount(0);

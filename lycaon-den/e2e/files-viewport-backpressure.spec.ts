@@ -8,16 +8,17 @@ modelIndependentWebE2e("viewport backpressure recovers while the editor remains 
   // The page records when each interest write starts and is answered, on its own clock.
   await page.addInitScript(() => {
     const nativeFetch = window.fetch.bind(window);
-    const puts: { url: string; startedAt: number; answeredAt?: number }[] = [];
+    const puts: { url: string; startedAt: number; answeredAt?: number; status?: number }[] = [];
     Object.assign(window, { __interestPuts: puts });
     window.fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
       if (method !== "PUT" || !/\/source\/views\/[^/]+\/interests\//.test(url)) return nativeFetch(input, init);
-      const put: { url: string; startedAt: number; answeredAt?: number } = { url, startedAt: performance.now() };
+      const put: { url: string; startedAt: number; answeredAt?: number; status?: number } = { url, startedAt: performance.now() };
       puts.push(put);
       const response = await nativeFetch(input, init);
       put.answeredAt = performance.now();
+      put.status = response.status;
       return response;
     };
   });
@@ -50,13 +51,22 @@ modelIndependentWebE2e("viewport backpressure recovers while the editor remains 
       }
     },
   });
-  await expect.poll(() => [...attempts.values()].some((attempt) => attempt >= 2)).toBe(true);
-  const puts = await page.evaluate(() => (window as unknown as { __interestPuts: { url: string; startedAt: number; answeredAt?: number }[] }).__interestPuts);
+  await expect.poll(async () => {
+    const recorded = await page.evaluate(() => (window as unknown as { __interestPuts: { url: string; startedAt: number; answeredAt?: number; status?: number }[] }).__interestPuts);
+    for (const url of new Set(recorded.map((put) => put.url))) {
+      const entries = recorded.filter((put) => put.url === url);
+      if (entries[0]?.status === 429 && entries[1]?.status === 200) return true;
+    }
+    return false;
+  }, { timeout: 15_000 }).toBe(true);
+  const puts = await page.evaluate(() => (window as unknown as { __interestPuts: { url: string; startedAt: number; answeredAt?: number; status?: number }[] }).__interestPuts);
   let replays = 0;
   for (const url of new Set(puts.map((put) => put.url))) {
     const [refused, replay] = puts.filter((put) => put.url === url);
-    if (!refused?.answeredAt || !replay) continue;
+    if (!refused?.answeredAt || !replay || replay.status === undefined) continue;
     replays++;
+    expect(refused.status, url).toBe(429);
+    expect(replay.status, url).toBe(200);
     // Retry-After: 1 holds the replay at least a second past the refusal; performance.now is coarsened to 0.1 ms.
     expect(replay.startedAt - refused.answeredAt, url).toBeGreaterThanOrEqual(999.9);
   }

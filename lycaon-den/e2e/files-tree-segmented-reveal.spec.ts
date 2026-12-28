@@ -9,7 +9,7 @@ test.use({ trace: "retain-on-failure" });
 /** Samples every frame until `target` is painted and the tree has stopped moving. */
 async function sampleReveal(page: Page, target: string, action: () => Promise<void>) {
   const sampling = page.getByTestId("files-tree-scroll").evaluate(async (element, target) => {
-    const samples: { rows: number; first: number; top: number; bottom: number }[] = [];
+    const samples: { rows: number; first: number; top: number; bottom: number; maxInteriorGap: number; nonContiguousRanks: number }[] = [];
     for (let still = 0; still < 2;) {
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
       const bounds = element.getBoundingClientRect();
@@ -22,8 +22,22 @@ async function sampleReveal(page: Page, target: string, action: () => Promise<vo
           (match[2] === undefined ? 0 : Number(match[2]) + 1) : -1;
         return [{ rank, address, top: rect.top, bottom: rect.bottom }];
       }).sort((a, b) => a.top - b.top);
-      const sample = { rows: rows.length, first: rows[0]?.rank ?? -1,
-        top: (rows[0]?.top ?? Infinity) - bounds.top, bottom: (rows.at(-1)?.bottom ?? -Infinity) - bounds.bottom };
+      let maxInteriorGap = 0;
+      let nonContiguousRanks = 0;
+      for (let i = 1; i < rows.length; i++) {
+        maxInteriorGap = Math.max(maxInteriorGap, rows[i]!.top - rows[i - 1]!.bottom);
+        if (rows[i]!.rank >= 0 && rows[i - 1]!.rank >= 0 && rows[i]!.rank !== rows[i - 1]!.rank + 1) {
+          nonContiguousRanks++;
+        }
+      }
+      const sample = {
+        rows: rows.length,
+        first: rows[0]?.rank ?? -1,
+        top: (rows[0]?.top ?? Infinity) - bounds.top,
+        bottom: (rows.at(-1)?.bottom ?? -Infinity) - bounds.bottom,
+        maxInteriorGap,
+        nonContiguousRanks,
+      };
       const previous = samples.at(-1);
       samples.push(sample);
       const arrived = rows.some(row => row.address === target);
@@ -76,6 +90,8 @@ test("file reveals paint continuous large-tree frames from the dropdown, tabs, a
   writeFileSync(info.outputPath("tree-reveal-frames.json"), JSON.stringify({ dropdown, tab, explicit }, null, 2));
   for (const [name, samples, direction] of [["dropdown", dropdown, -1], ["tab", tab, 1], ["explicit", explicit, -1]] as const) {
     expect(samples.filter(sample => sample.rows === 0), `${name} must never paint an empty viewport`).toEqual([]);
+    expect(samples.filter(sample => sample.maxInteriorGap > 2), `${name} must maintain continuous interior coverage`).toEqual([]);
+    expect(samples.filter(sample => sample.nonContiguousRanks > 0), `${name} must mount contiguous row ranks`).toEqual([]);
     const positions = samples.map(sample => sample.first);
     expect(new Set(positions).size, `${name} must show intermediate tree locations`).toBeGreaterThan(4);
     expect(positions.every((position, index) => index === 0 || direction * (position - positions[index - 1]!) >= 0),
