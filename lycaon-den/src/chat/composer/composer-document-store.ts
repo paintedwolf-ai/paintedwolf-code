@@ -195,12 +195,28 @@ async function applyComposerMutation(
   if (result.additions.length === 0 && !draftPrefill) return { ok: true };
   const wantsPrefill = Boolean(draftPrefill && !previousDraft.trim());
   const prefillOwner = wantsPrefill ? Symbol("prefill") : undefined;
+  const documentKey = key(destination);
+  const pendingClear = wantsPrefill && pendingDrafts.get(documentKey)?.trim() === "";
   if (wantsPrefill && draftPrefill && prefillOwner) {
     pendingPrefillOwners.set(sessionId, prefillOwner);
-    setComposerDraft(sessionId, draftPrefill);
+    if (pendingClear) {
+      const clearDraft = pendingDrafts.get(documentKey) ?? "";
+      cancelPendingDraft(destination);
+      try {
+        await publishSharedComposerDraft(destination, clearDraft);
+      } catch {
+        // Let applySharedComposerMutation observe the authoritative shared state.
+      }
+    }
+    if (pendingPrefillOwners.get(sessionId) === prefillOwner) {
+      setComposerDraft(sessionId, draftPrefill);
+    }
   }
 
   try {
+    const prefillArg = prefillOwner && pendingPrefillOwners.get(sessionId) === prefillOwner
+      ? draftPrefill
+      : undefined;
     const document = await applySharedComposerMutation(
       {
         ...destination,
@@ -208,7 +224,7 @@ async function applyComposerMutation(
         attachments: previousAttachments,
       },
       result.additions,
-      draftPrefill,
+      prefillArg,
     );
     const stillOwnsPrefill = prefillOwner !== undefined && pendingPrefillOwners.get(sessionId) === prefillOwner;
     if (prefillOwner && !stillOwnsPrefill) {
