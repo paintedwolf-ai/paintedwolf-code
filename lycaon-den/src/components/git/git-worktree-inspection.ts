@@ -196,12 +196,22 @@ export async function pickNavigatedWorktree(appStore: AppStore, projectId: strin
   const pid = projectId.trim();
   const wid = worktreeId.trim();
   if (!pid || !wid) return;
+  const originChatId = currentChatId(appStore.state, pid);
+  const originSessionEpoch = appStore.state.sessionViewEpoch;
+  const originWorktreeEpoch = appStore.state.gitWorktreeEpoch;
   let found = findInventoryWorktree(pid, wid);
   if (!found) {
     await worktreeChoiceScope()?.refresh(pid).catch(() => undefined);
+    if (
+      currentChatId(appStore.state, pid) !== originChatId ||
+      appStore.state.sessionViewEpoch !== originSessionEpoch ||
+      appStore.state.gitWorktreeEpoch !== originWorktreeEpoch
+    ) {
+      return;
+    }
     found = findInventoryWorktree(pid, wid);
   }
-  if (found) pickRepoWorktree(appStore, pid, currentChatId(appStore.state, pid), found.repoId, wid);
+  if (found) pickRepoWorktree(appStore, pid, originChatId, found.repoId, wid);
 }
 
 type CarriedWorktrees = string | readonly string[] | undefined;
@@ -220,13 +230,21 @@ export function isPickRefusal(error: unknown): boolean {
  * After a pick refusal, refreshes each carried pick's inventory, which drops picks it no longer offers; when it
  * drops none, clears every carried pick. Resolves the dropped ids, or undefined when the request carried no pick.
  */
-export async function dropRefusedPicks(carried: { projectId: string; worktreeIds: CarriedWorktrees }): Promise<ReadonlySet<string> | undefined> {
+export async function dropRefusedPicks(carried: {
+  projectId: string;
+  worktreeIds: CarriedWorktrees;
+  chatId?: string;
+  worktreeEpoch?: number;
+}): Promise<ReadonlySet<string> | undefined> {
   const scope = worktreeChoiceScope();
   const ids = carriedList(carried.worktreeIds);
   if (!scope || ids.length === 0) return undefined;
   const pid = carried.projectId.trim();
   const { appStore } = scope;
-  const chatId = currentChatId(appStore.state, pid);
+  if (carried.worktreeEpoch !== undefined && appStore.state.gitWorktreeEpoch !== carried.worktreeEpoch) {
+    return undefined;
+  }
+  const chatId = carried.chatId !== undefined ? carried.chatId.trim() : currentChatId(appStore.state, pid);
   const prefix = gitWorktreeTargetKey(pid, chatId, "");
   const carriedPicks = Object.entries(appStore.state.gitWorktreeTargets ?? {})
     .filter(([key, id]) => key.startsWith(prefix) && ids.includes(id.trim()))
@@ -240,7 +258,10 @@ export async function dropRefusedPicks(carried: { projectId: string; worktreeIds
   flush();
   const stillPicked = (pick: { repoId: string; id: string }) =>
     resolveGitWorktreeTarget(appStore.state, pid, pick.repoId, chatId) === pick.id;
-  if (carriedPicks.every(stillPicked)) {
+  if (
+    carriedPicks.every(stillPicked) &&
+    (carried.worktreeEpoch === undefined || appStore.state.gitWorktreeEpoch === carried.worktreeEpoch)
+  ) {
     for (const { repoId } of carriedPicks) clearRepoWorktreePick(appStore, pid, chatId, repoId);
     flush();
   }
@@ -253,14 +274,24 @@ export async function dropRefusedPicks(carried: { projectId: string; worktreeIds
  */
 export async function recoverPickRefusal<T, W extends string | readonly string[]>(
   kind: "read" | "write",
-  carried: { projectId: string; worktreeIds: W | undefined },
+  carried: { projectId: string; worktreeIds: W | undefined; chatId?: string },
   run: (worktreeIds: W | undefined) => Promise<T>,
 ): Promise<T> {
+  const scope = worktreeChoiceScope();
+  const pid = carried.projectId.trim();
+  const originChatId = carried.chatId !== undefined
+    ? carried.chatId.trim()
+    : (scope ? currentChatId(scope.appStore.state, pid) : undefined);
+  const originWorktreeEpoch = scope?.appStore.state.gitWorktreeEpoch;
   try {
     return await run(carried.worktreeIds);
   } catch (error) {
     if (!isPickRefusal(error)) throw error;
-    const dropped = await dropRefusedPicks(carried);
+    const dropped = await dropRefusedPicks({
+      ...carried,
+      chatId: originChatId,
+      worktreeEpoch: originWorktreeEpoch,
+    });
     if (!dropped || kind === "write") throw error;
     const remaining = carriedList(carried.worktreeIds).filter((id) => !dropped.has(id));
     const retryIds = typeof carried.worktreeIds === "string"

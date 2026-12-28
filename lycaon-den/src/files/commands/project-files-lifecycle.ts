@@ -66,7 +66,7 @@ export async function renameSourcePath(
   const req = { operation_id: operationId, root_id: args.rootId, from: args.from, to: args.to };
   const res = args.retry
     ? await client.retrySourceOperation(projectId, operationId) as ProjectSourceLifecycleResponse
-    : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) => wt
+    : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) => wt
       ? client.renameProjectSource(projectId, req, sessionId, wt)
       : client.renameProjectSource(projectId, req, sessionId));
   retargetOpenFilesUnderPath(projectId, args.rootId, args.from, res.path);
@@ -90,7 +90,7 @@ export async function copySourcePath(
   sessionId?: string,
 ): Promise<ProjectSourceLifecycleResponse> {
   const req = { operation_id: crypto.randomUUID(), root_id: args.rootId, from: args.from, to: args.to };
-  const res = await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) => wt
+  const res = await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) => wt
     ? client.copyProjectSource(projectId, req, sessionId, wt)
     : client.copyProjectSource(projectId, req, sessionId));
   hooks.confirmChange({
@@ -135,7 +135,7 @@ export async function deleteSourcePath(
     if (guard === "cancel") return { ok: false, cancelled: true };
     if (args.retry) await client.retrySourceOperation(projectId, args.operationId);
     else {
-      await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) =>
+      await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId), chatId: sessionId }, (wt) =>
         client.deleteProjectSource(projectId, args.path, {
           operationId: args.operationId,
           rootId: args.rootId,
