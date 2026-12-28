@@ -46,7 +46,13 @@ function begin(client: LycaonClient, projectId: string): number {
 }
 
 function failed(projectId: string, mine: number, error: unknown): void {
-  if (mine === generation) publishView({ projectId, value: null, error: error instanceof Error ? error.message : "Could not load project trust." });
+  if (mine === generation) {
+    publishView({
+      projectId,
+      value: currentView.projectId === projectId ? currentView.value : null,
+      error: error instanceof Error ? error.message : "Could not load project trust.",
+    });
+  }
 }
 
 export async function loadProjectTrust(client: LycaonClient, projectId: string): Promise<ProjectTrust> {
