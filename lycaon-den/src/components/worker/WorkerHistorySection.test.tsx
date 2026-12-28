@@ -14,6 +14,7 @@ import {
   scrollportMotionContaining,
   unbindScrollportMotion,
 } from "../../platform/scrolling/scrollport-motion.ts";
+import { createAppStore } from "../../store/app-state.ts";
 import { WorkerHistorySection, type WorkerHistoryFocusTarget } from "./WorkerHistorySection.tsx";
 
 vi.mock("../../settings/editor/file-summary-settings.ts", () => ({
@@ -301,5 +302,72 @@ describe("WorkerHistorySection", () => {
     await waitFor(() => expect(onFocusHandled).toHaveBeenCalled());
     expect(reveal).toHaveBeenCalledWith(700 - (62 + 32));
     expect(target.classList.contains("den-worker-history-item--highlight")).toBe(true);
+  });
+
+  it("loads worker history from event-first distinct worker_record_id before any reseed", async () => {
+    const getWorkerHistory = vi.fn().mockResolvedValue({
+      worker_id: "rec-event-distinct",
+      name: "reviewer-event",
+      agent_type: "reviewer",
+      state: "delivered",
+      messages: [
+        {
+          seq: 1,
+          sender_role: "worker",
+          round_ordinal: 1,
+          body: "Event-first history payload.",
+          delivered: true,
+          created_at: "2026-12-28T12:00:00Z",
+        },
+      ],
+      rounds: [
+        {
+          ordinal: 1,
+          worker_id: "job-event-1",
+          status: "complete",
+          created_at: "2026-12-28T12:00:00Z",
+        },
+      ],
+    } satisfies WorkerHistoryResponse);
+    setLycaonClientForTest({ getWorkerHistory } as never);
+
+    // Seed the store strictly via a live worker event (no setWorkers / mergeSessionWorkers reseed).
+    const store = createAppStore();
+    store.actions.setCurrentProject({
+      id: "proj-evt",
+      name: "Event Project",
+      roots: [],
+    } as never);
+    store.actions.updateWorker({
+      worker_id: "job-event-1",
+      worker_record_id: "rec-event-distinct",
+      worker_name: "reviewer-event",
+      label: "reviewer-event",
+      parent_session_id: "sess-evt",
+      agent_type: "reviewer",
+      round: 1,
+      status: "complete",
+    });
+
+    const eventSeeded = store.state.workers[0];
+    expect(eventSeeded?.id).toBe("job-event-1");
+    expect(eventSeeded?.worker_record_id).toBe("rec-event-distinct");
+
+    render(() => (
+      <WorkerHistorySection
+        worker={() => ({ ...eventSeeded!, project_id: "proj-evt" })}
+        onSelect={vi.fn()}
+      />
+    ));
+
+    await waitFor(() =>
+      expect(getWorkerHistory).toHaveBeenCalledWith(
+        "proj-evt",
+        "sess-evt",
+        "rec-event-distinct",
+        expect.any(Object),
+      ),
+    );
+    expect(await screen.findByText("Event-first history payload.")).toBeTruthy();
   });
 });
