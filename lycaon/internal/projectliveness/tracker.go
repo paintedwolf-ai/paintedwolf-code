@@ -46,6 +46,8 @@ type projectState struct {
 	sessions        map[string]int
 	turns           map[string]int
 	parked          bool
+	deliveredParked bool
+	notifying       bool
 	lastActive      time.Time
 	parkTimer       *time.Timer
 }
@@ -149,7 +151,6 @@ func (t *Tracker) claim(projectID string, onClaim, onRelease func(*projectState)
 		return func() {}
 	}
 	p := t.getOrCreateLocked(projectID)
-	wasParked := p.parked
 	if p.parkTimer != nil {
 		p.parkTimer.Stop()
 		p.parkTimer = nil
@@ -159,10 +160,11 @@ func (t *Tracker) claim(projectID string, onClaim, onRelease func(*projectState)
 	onClaim(p)
 
 	t.evictOldestActiveLocked(projectID)
+	runSync := t.beginSyncDeliveryLocked(p)
 	t.mu.Unlock()
 
-	if wasParked && t.handler != nil {
-		_ = t.handler.OnProjectActivate(context.Background(), projectID)
+	if runSync {
+		t.drainNotifications(context.Background(), projectID, p)
 	}
 
 	var once sync.Once
@@ -232,10 +234,11 @@ func (t *Tracker) ParkNow(ctx context.Context, projectID string) bool {
 		p.parkTimer = nil
 	}
 	p.parked = true
+	runSync := t.beginSyncDeliveryLocked(p)
 	t.mu.Unlock()
 
-	if t.handler != nil {
-		_ = t.handler.OnProjectPark(ctx, projectID)
+	if runSync {
+		t.drainNotifications(ctx, projectID, p)
 	}
 	return true
 }
@@ -289,11 +292,7 @@ func (t *Tracker) evaluateProjectLocked(ctx context.Context, projectID string, p
 		}
 		cur.parked = true
 		cur.parkTimer = nil
-		if t.handler != nil {
-			go func(id string) {
-				_ = t.handler.OnProjectPark(context.Background(), id)
-			}(projectID)
-		}
+		t.scheduleAsyncDeliveryLocked(projectID, cur)
 	})
 }
 
@@ -331,10 +330,54 @@ func (t *Tracker) evictOldestActiveLocked(currentProjectID string) {
 		oldest.parkTimer = nil
 	}
 	oldest.parked = true
-	if t.handler != nil {
-		go func(id string) {
-			_ = t.handler.OnProjectPark(context.Background(), id)
-		}(oldestID)
+	t.scheduleAsyncDeliveryLocked(oldestID, oldest)
+}
+
+func (t *Tracker) beginSyncDeliveryLocked(p *projectState) bool {
+	if t.handler == nil || t.closed || p.notifying || p.deliveredParked == p.parked {
+		return false
+	}
+	p.notifying = true
+	return true
+}
+
+func (t *Tracker) scheduleAsyncDeliveryLocked(projectID string, p *projectState) {
+	if !t.beginSyncDeliveryLocked(p) {
+		return
+	}
+	go t.drainNotifications(context.Background(), projectID, p)
+}
+
+// drainNotifications delivers per-project lifecycle transitions in order
+// outside t.mu until deliveredParked matches parked or the tracker closes.
+// Handler errors are not retried; each transition is attempted once in order.
+func (t *Tracker) drainNotifications(initialCtx context.Context, projectID string, p *projectState) {
+	ctx := initialCtx
+	for {
+		t.mu.Lock()
+		if t.closed || t.projects[projectID] != p || p.deliveredParked == p.parked {
+			p.notifying = false
+			t.mu.Unlock()
+			return
+		}
+		targetParked := p.parked
+		t.mu.Unlock()
+
+		if targetParked {
+			_ = t.handler.OnProjectPark(ctx, projectID)
+		} else {
+			_ = t.handler.OnProjectActivate(ctx, projectID)
+		}
+		ctx = context.Background()
+
+		t.mu.Lock()
+		p.deliveredParked = targetParked
+		if t.closed || t.projects[projectID] != p || p.deliveredParked == p.parked {
+			p.notifying = false
+			t.mu.Unlock()
+			return
+		}
+		t.mu.Unlock()
 	}
 }
 
