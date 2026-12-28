@@ -13,6 +13,7 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -262,5 +263,39 @@ func (r scanRoots) sessionScope(ctx context.Context, tctx tools.ToolContext) (sc
 		}
 	}
 	scope.Authorized = true
+	return scope, nil
+}
+
+// toolScope resolves the invocation's authorized folders and compiled path
+// policies for scan tools from the same root and path authority as SQL record
+// relations.
+func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (scantoolapi.CallerScope, error) {
+	scope := scantoolapi.CallerScope{
+		Enforced:  true,
+		ProjectID: strings.TrimSpace(tctx.Identity.ProjectID),
+	}
+	for _, ref := range tctx.Source.Roots {
+		if ref.Outside || strings.TrimSpace(ref.ID) == "" {
+			continue
+		}
+		rootScope, ok := r.scope(ctx, tctx, ref.ID, "")
+		if !ok {
+			continue
+		}
+		pathScope, err := rootScope.Readable(ctx)
+		if err != nil {
+			return scantoolapi.CallerScope{}, err
+		}
+		scope.Folders = append(scope.Folders, scantoolapi.AuthorizedFolder{
+			RootID:        rootScope.RootID,
+			Incarnation:   rootScope.RootIncarnation,
+			CanonicalPath: rootScope.CanonicalPath,
+			Inventory: scanfindings.InventoryScope{
+				RootPath:   rootScope.CanonicalPath,
+				Readable:   pathScope.Readable,
+				Restricted: pathScope.Restricted,
+			},
+		})
+	}
 	return scope, nil
 }

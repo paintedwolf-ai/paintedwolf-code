@@ -43,7 +43,7 @@ func sessionProjectDirs(tctx tools.ToolContext) []string {
 	return dirs
 }
 
-func runScanCompare(
+func (v ResultViews) runScanCompare(
 	ctx context.Context,
 	args map[string]any,
 	tctx tools.ToolContext,
@@ -53,6 +53,10 @@ func runScanCompare(
 	projectDirs := sessionProjectDirs(tctx)
 	if len(projectDirs) == 0 {
 		return "", fmt.Errorf("session has no project_dir")
+	}
+	scope, err := v.resolveCallerScope(ctx, tctx)
+	if err != nil {
+		return "", err
 	}
 	oldScanID := strings.TrimSpace(drilldownStringArg(args, "old_scan_id"))
 	newScanID := strings.TrimSpace(drilldownStringArg(args, "new_scan_id"))
@@ -92,9 +96,42 @@ func runScanCompare(
 	if err := assertScanInSessionProject(ctx, coord, projectDirs, resolvedOld, policycode.ScanCompareOldNotFound); err != nil {
 		return "", FormatCompareReject(err, rejectFmt)
 	}
+	var compareFolder AuthorizedFolder
+	if scope.Enforced {
+		newRec, err := coord.Get(ctx, resolvedNew)
+		if err != nil {
+			return "", err
+		}
+		folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, newRec)
+		if err != nil {
+			return "", err
+		}
+		if !allowed {
+			return "", FormatCompareReject(&scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch}, rejectFmt)
+		}
+		oldRec, err := coord.Get(ctx, resolvedOld)
+		if err != nil {
+			return "", err
+		}
+		_, oldAllowed, err := scope.AuthorizeScan(ctx, v.FullPasses, oldRec)
+		if err != nil {
+			return "", err
+		}
+		if !oldAllowed {
+			return "", FormatCompareReject(&scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch}, rejectFmt)
+		}
+		compareFolder = folder
+	}
 	resp, err := coord.Compare(ctx, resolvedOld, resolvedNew)
 	if err != nil {
 		return "", FormatCompareReject(err, rejectFmt)
+	}
+	if scope.Enforced && resp != nil {
+		cp := *resp
+		cp.NewFindings = compareFolder.Inventory.Findings(cp.NewFindings)
+		cp.ResolvedFindings = compareFolder.Inventory.Findings(cp.ResolvedFindings)
+		cp.PersistedFindings = compareFolder.Inventory.Findings(cp.PersistedFindings)
+		resp = &cp
 	}
 	left := scanDisplaySubject(ctx, tctx, coord, []string{resolvedOld})
 	right := scanDisplaySubject(ctx, tctx, coord, []string{resolvedNew})

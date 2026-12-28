@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -55,6 +56,7 @@ type ScanPackToolResult struct {
 	GuidancePreview []ScanPackGuidance      `json:"guidance_preview,omitempty"`
 	FindingsStored  int                     `json:"findings_stored,omitempty"`
 	Findings        []ScanPackFinding       `json:"findings,omitempty"`
+	Withheld        bool                    `json:"withheld,omitempty"`
 	Message         string                  `json:"message,omitempty"`
 	WaitTimedOut    bool                    `json:"wait_timed_out,omitempty"`
 }
@@ -62,12 +64,14 @@ type ScanPackToolResult struct {
 type ReceiptOptions struct {
 	full         bool
 	waitTimedOut bool
+	scope        CallerScope
 }
 
 // ResultViews reads scan and full pass results for tool responses.
 type ResultViews struct {
-	Reads      *scanbase.ReadStore
-	FullPasses *scanbase.FullPassStore
+	Reads        *scanbase.ReadStore
+	FullPasses   *scanbase.FullPassStore
+	ResolveScope func(ctx context.Context, tctx tools.ToolContext) (CallerScope, error)
 }
 
 func (v ResultViews) scanPackReceipt(ctx context.Context, scanIDs []string, options ReceiptOptions) (string, error) {
@@ -80,21 +84,33 @@ func (v ResultViews) scanPackReceipt(ctx context.Context, scanIDs []string, opti
 
 // Include unstarted members; aggregate results only after every member finishes.
 func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass, options ReceiptOptions) (string, error) {
-	rootIDs := passRootIDMap(pass.RequiredRoots)
+	scopedPass, omitted, folderByPath := options.scope.ScopeFullPass(pass)
+	if options.scope.Enforced && len(scopedPass.Members) == 0 && len(scopedPass.RequiredRoots) == 0 {
+		return "", &scanbase.DrilldownReject{
+			Code: policycode.ScanPassNotFound,
+			Data: map[string]any{"pass_id": pass.ID},
+		}
+	}
+	rootIDs := passRootIDMap(scopedPass.RequiredRoots)
 	out := ScanPackToolResult{
-		PassID:  pass.ID,
-		ScanIDs: pass.ScanIDs(),
-		PerScan: make([]ScanPackPerScan, 0, len(pass.Members)),
+		PassID:  scopedPass.ID,
+		ScanIDs: make([]string, 0, len(scopedPass.Members)),
+		PerScan: make([]ScanPackPerScan, 0, len(scopedPass.Members)),
 	}
 	var (
 		missing       []string
 		records       []*api.CodeScan
 		anyFailed     bool
+		anyWithheld   = omitted
 		errMsg        string
 		totalFindings int
 	)
-	for _, member := range pass.Members {
-		rootID := rootIDForPath(rootIDs, member.CanonicalPath)
+	for _, member := range scopedPass.Members {
+		canon := member.CanonicalPath
+		if canon == "" {
+			canon = scopedPass.CanonicalPath
+		}
+		rootID := rootIDForPath(rootIDs, canon)
 		switch member.Phase {
 		case api.FullPassMemberWaitingForScanner, api.FullPassMemberWaitingForPass:
 			out.PerScan = append(out.PerScan, ScanPackPerScan{
@@ -112,7 +128,17 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 				})
 				continue
 			}
-			rec := member.Scan
+			hydrated, err := v.hydrateTerminalScanFindings(ctx, []*api.CodeScan{member.Scan})
+			if err != nil {
+				return "", err
+			}
+			rec := hydrated[0]
+			if options.scope.Enforced {
+				scopedRec, _, withheld := options.scope.NarrowScan(*rec, folderByPath[normalizeScopePath(canon)])
+				rec = &scopedRec
+				anyWithheld = anyWithheld || withheld
+			}
+			out.ScanIDs = append(out.ScanIDs, rec.ID)
 			records = append(records, rec)
 			row, failed, recErr, err := perScanRowFromScan(rec, rootID, options.full)
 			if err != nil {
@@ -129,7 +155,8 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		}
 	}
 	out.FindingsCount = totalFindings
-	if !pass.Finished() {
+	out.Withheld = anyWithheld
+	if !scopedPass.Finished() {
 		out.Status = api.CodeScanStatusPending
 		if options.waitTimedOut {
 			out.WaitTimedOut = true
@@ -139,7 +166,11 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		}
 		return encodeScanPackResult(out)
 	}
-	out.UncoveredRoots = uncoveredPassRoots(pass.RequiredRoots)
+	out.UncoveredRoots = uncoveredPassRoots(scopedPass.RequiredRoots)
+	scopedCoverage := scopedPass.Coverage()
+	if options.scope.Enforced {
+		scopedCoverage = coverageOfScopedScans(records, scopedPass.RequiredRoots, anyWithheld)
+	}
 	switch {
 	case len(missing) > 0:
 		out.Status = api.CodeScanStatusFailed
@@ -151,7 +182,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		}
 	case anyFailed:
 		out.Status = api.CodeScanStatusFailed
-		out.CoverageStatus = pass.Coverage()
+		out.CoverageStatus = scopedCoverage
 		out.Error = errMsg
 		if len(out.UncoveredRoots) > 0 {
 			out.Message = fmt.Sprintf("one or more scanners failed (%s); read per_scan error fields and uncovered_roots", formatUncoveredRoots(out.UncoveredRoots))
@@ -160,13 +191,9 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		}
 	default:
 		out.Status = api.CodeScanStatusComplete
-		out.CoverageStatus = pass.Coverage()
+		out.CoverageStatus = scopedCoverage
 		if len(records) > 0 {
-			hydrated, err := v.hydrateTerminalScanFindings(ctx, records)
-			if err != nil {
-				return "", err
-			}
-			folders, err := aggregateScanPackByRoot(ctx, v.Reads, hydrated, rootIDs)
+			folders, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
 			if err != nil {
 				return "", err
 			}
@@ -185,6 +212,9 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 }
 
 func finishedPassCompleteMessage(out ScanPackToolResult, engineCount int) string {
+	if out.Withheld {
+		return "scan finished with partial visibility; some work or findings are outside this scope"
+	}
 	if out.CoverageStatus != api.ScanCoverageComplete {
 		if len(out.UncoveredRoots) > 0 {
 			return fmt.Sprintf("scan finished with incomplete coverage (%s): %s; review per_scan and uncovered_roots", out.CoverageStatus, formatUncoveredRoots(out.UncoveredRoots))
@@ -326,10 +356,23 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 	}
 	loaded := make([]*api.CodeScan, len(scanIDs))
 	var records []*api.CodeScan
+	anyWithheld := false
 	for i, id := range scanIDs {
 		rec, err := v.Reads.Get(ctx, id)
 		if err != nil {
 			return ScanPackToolResult{}, err
+		}
+		if options.scope.Enforced {
+			folder, allowed, err := options.scope.AuthorizeScan(ctx, v.FullPasses, rec)
+			if err != nil {
+				return ScanPackToolResult{}, err
+			}
+			if !allowed {
+				return ScanPackToolResult{}, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
+			}
+			scoped, _, withheld := options.scope.NarrowScan(*rec, folder)
+			rec = &scoped
+			anyWithheld = anyWithheld || withheld
 		}
 		loaded[i] = rec
 		if rec != nil {
@@ -374,6 +417,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		ScanIDs:       scanIDs,
 		PerScan:       perScan,
 		FindingsCount: totalFindings,
+		Withheld:      anyWithheld,
 		Error:         errMsg,
 	}
 	if !anyRunning && !anyFailed && len(records) == len(scanIDs) {
@@ -402,6 +446,9 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 	case anyFailed:
 		out.Status = api.CodeScanStatusFailed
 		out.Message = "one or more scanners failed; read per_scan error fields or GET /v1/projects/{id}/scans/{scan_id}?view=full"
+	case anyWithheld:
+		out.Status = api.CodeScanStatusComplete
+		out.Message = "scan finished with partial visibility; some work or findings are outside this scope"
 	case packHasIncompleteCoverage(perScan):
 		out.Status = api.CodeScanStatusComplete
 		out.Message = "scan finished with incomplete coverage; review per_scan coverage_status and warning_summary, and use scan_summary with view=full for diagnostic locations"

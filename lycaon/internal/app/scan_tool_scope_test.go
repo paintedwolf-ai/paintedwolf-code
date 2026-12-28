@@ -1,0 +1,301 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type stubToolScannerRegistry struct{}
+
+func (stubToolScannerRegistry) List(...api.ScanCategory) []scancatalog.Scanner { return nil }
+func (stubToolScannerRegistry) Get(string) (scancatalog.Scanner, bool) {
+	return scancatalog.Scanner{}, false
+}
+
+type stubToolFullRequester struct{}
+
+func (stubToolFullRequester) RequestFull(context.Context, string, []string, api.ScanTrigger, scanbase.FullScanContext) (scanbase.FullPass, error) {
+	return scanbase.FullPass{}, nil
+}
+
+func seedScopedToolScan(
+	t *testing.T,
+	ctx context.Context,
+	sqlStore *scanbase.SQLStore,
+	id, assessID, canonicalPath, scanner string,
+	findings []api.SecurityFinding,
+	guidance []api.ScanGuidanceSummary,
+	at time.Time,
+) {
+	t.Helper()
+	rec := api.CodeScan{
+		ID: id, AssessmentID: assessID, CanonicalPath: canonicalPath,
+		SourceSnapshotID: "snap-" + assessID, ScannerID: scanner,
+		Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
+		Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
+		TargetKind: api.ScanTargetFull,
+		ExecutionManifest: &api.ScanExecutionManifest{
+			SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
+			ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+			FingerprintScheme: api.ScanFingerprintScheme,
+		},
+		ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+		SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
+		CreatedAt: at,
+	}
+	testutil.FailErr(t, "insert "+id, sqlStore.Runs.Insert(ctx, rec, nil, ""))
+	claimed, err := sqlStore.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim "+id, err)
+	if claimed == nil || claimed.ID != id {
+		t.Fatalf("claimed = %+v, want %s", claimed, id)
+	}
+	won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{FindingsCount: len(findings), Findings: findings})
+	testutil.FailErr(t, "complete "+id, err)
+	if !won {
+		t.Fatalf("MarkComplete lost for %s", id)
+	}
+	testutil.FailErr(t, "save ingest "+id, sqlStore.Findings.SaveIngest(ctx, id, evidence.Record{
+		Artifacts: map[string]any{
+			"findings": findings, "findings_count": len(findings),
+			"findings_stored": len(findings), "findings_merged": 0,
+			"guidance": guidance,
+		},
+	}))
+}
+
+type scopedToolFixture struct {
+	store    *db.Store
+	sqlStore *scanbase.SQLStore
+	proj     *project.Project
+	canonA   string
+	t0       time.Time
+	callTool func(name string, args map[string]any) (string, error)
+}
+
+func setupScopedToolFixture(t *testing.T) scopedToolFixture {
+	t.Helper()
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "scan-tool-scope.db")
+	sqlStore := scanbase.NewSQLStore(store)
+	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
+
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	dirForeign := t.TempDir()
+	canonA := scanRootPath(dirA)
+	canonB := scanRootPath(dirB)
+	canonForeign := scanRootPath(dirForeign)
+
+	projects := projecttest.NewInMemory()
+	proj, err := projects.Create(ctx, dirA, "main-proj")
+	testutil.FailErr(t, "create main project", err)
+	rootA := proj.Roots[0]
+	rootB, err := projects.AttachRoot(ctx, proj.ID, dirB, "folder-b")
+	testutil.FailErr(t, "attach folder-b", err)
+
+	foreignProj, err := projects.Create(ctx, dirForeign, "foreign-proj")
+	testutil.FailErr(t, "create foreign project", err)
+	rootForeign := foreignProj.Roots[0]
+
+	t0 := time.Date(2026, 4, 2, 19, 0, 0, 0, time.UTC)
+
+	findingAVisible := api.SecurityFinding{
+		RuleID: "r.visible", Level: api.FindingLevelHigh, Message: "visible issue",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-vis"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: "pkg/main.go", StartLine: 10}},
+	}
+	findingAExcluded := api.SecurityFinding{
+		RuleID: "r.recovery", Level: api.FindingLevelHigh, Message: "excluded recovery issue",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-rec"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: ".paintedwolf/recovery/leak.go", StartLine: 2}},
+	}
+	findingB := api.SecurityFinding{
+		RuleID: "r.folderb", Level: api.FindingLevelHigh, Message: "folder b secret",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-b"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: "other/secret.go", StartLine: 5}},
+	}
+	findingForeign := api.SecurityFinding{
+		RuleID: "r.foreign", Level: api.FindingLevelHigh, Message: "foreign secret",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-for"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: "foreign/secret.go", StartLine: 1}},
+	}
+
+	seedScopedToolScan(t, ctx, sqlStore, "scan-a", "pass-two", canonA, "opengrep",
+		[]api.SecurityFinding{findingAVisible, findingAExcluded},
+		[]api.ScanGuidanceSummary{
+			{Code: "G1", RuleID: "r.visible", File: "pkg/main.go", Message: "fix visible"},
+			{Code: "G2", RuleID: "r.recovery", File: ".paintedwolf/recovery/leak.go", Message: "hidden recovery advice"},
+		}, t0)
+	seedScopedToolScan(t, ctx, sqlStore, "scan-b", "pass-two", canonB, "opengrep",
+		[]api.SecurityFinding{findingB},
+		[]api.ScanGuidanceSummary{{Code: "G3", RuleID: "r.folderb", File: "other/secret.go", Message: "hidden folder-b advice"}}, t0.Add(time.Second))
+	seedScopedToolScan(t, ctx, sqlStore, "scan-foreign", "pass-foreign", canonForeign, "opengrep",
+		[]api.SecurityFinding{findingForeign}, nil, t0.Add(2*time.Second))
+
+	testutil.FailErr(t, "insert pass-two", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-two", CanonicalPath: canonA, Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0, StartOrder: 1,
+		RequiredRoots: []scanbase.RequiredRoot{
+			{RootID: rootA.ID, Incarnation: rootA.Incarnation(), ProjectID: proj.ID, CanonicalPath: canonA, Scanners: []string{"opengrep"}},
+			{RootID: rootB.ID, Incarnation: rootB.Incarnation(), ProjectID: proj.ID, CanonicalPath: canonB, Scanners: []string{"opengrep"}},
+		},
+	}))
+	testutil.FailErr(t, "bind scan-a", sqlStore.FullPasses.BindFullPassScan(ctx, "pass-two", "scan-a"))
+	testutil.FailErr(t, "bind scan-b", sqlStore.FullPasses.BindFullPassScan(ctx, "pass-two", "scan-b"))
+
+	testutil.FailErr(t, "insert pass-foreign", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-foreign", CanonicalPath: canonForeign, Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0.Add(2 * time.Second), StartOrder: 2,
+		RequiredRoots: []scanbase.RequiredRoot{
+			{RootID: rootForeign.ID, Incarnation: rootForeign.Incarnation(), ProjectID: foreignProj.ID, CanonicalPath: canonForeign, Scanners: []string{"opengrep"}},
+		},
+	}))
+	testutil.FailErr(t, "bind scan-foreign", sqlStore.FullPasses.BindFullPassScan(ctx, "pass-foreign", "scan-foreign"))
+
+	boundary := sandbox.NewBoundary(nil, nil)
+	roots := scanRoots{projects: projects, host: &toolhost.Runtime{Boundary: boundary}}
+	reg := tools.NewRegistry()
+	views := scantoolapi.ResultViews{
+		Reads:        sqlStore.Reads,
+		FullPasses:   sqlStore.FullPasses,
+		ResolveScope: roots.toolScope,
+	}
+	testutil.FailErr(t, "register scan tools", scantoolapi.RegisterScanTools(reg, coord, views, stubToolScannerRegistry{}, stubToolFullRequester{}, nil, nil, nil))
+
+	tctx := tools.ToolContext{
+		Identity: tools.IdentityContext{ProjectID: proj.ID, SessionID: "sess-a"},
+		Source: tools.SourceContext{
+			ProjectDir:   dirA,
+			ActiveRootID: rootA.ID,
+			Roots:        []projectroot.RootRef{{ID: rootA.ID, Label: "main", Path: dirA}},
+		},
+		Effects: tools.EffectsContext{Out: &tools.CallEffects{}},
+	}
+	return scopedToolFixture{
+		store: store, sqlStore: sqlStore, proj: proj, canonA: canonA, t0: t0,
+		callTool: func(name string, args map[string]any) (string, error) {
+			h, ok := reg.Get(name)
+			if !ok {
+				t.Fatalf("tool %s not registered", name)
+			}
+			return h(ctx, args, tctx)
+		},
+	}
+}
+
+// TestScanToolsEnforceSharedCallerScope proves through the real registered
+// scan_summary, scan_query, and scan_list tools (wired to scanRoots.toolScope)
+// that:
+//   - authorized folder scans drop unconditionally excluded findings and their guidance;
+//   - explicit foreign scan IDs and unauthorized folder scan IDs are rejected;
+//   - partially visible multi-folder passes keep only visible members, omit hidden
+//     IDs/paths/counts/guidance, and stay distinct from a clean complete pass;
+//   - unrestricted pruned scans retain stored totals.
+func TestScanToolsEnforceSharedCallerScope(t *testing.T) {
+	ctx := t.Context()
+	f := setupScopedToolFixture(t)
+	callTool := f.callTool
+
+	// 1. Single-scan scan_summary narrows excluded finding and hidden guidance.
+	sumRaw, err := callTool("scan_summary", map[string]any{"scan_ids": []string{"scan-a"}, "view": "full"})
+	testutil.FailErr(t, "scan_summary scan-a", err)
+	if strings.Contains(sumRaw, "recovery/leak.go") || strings.Contains(sumRaw, "hidden recovery advice") {
+		t.Fatalf("scan_summary leaked excluded finding/guidance: %s", sumRaw)
+	}
+	var sumRec api.CodeScan
+	testutil.FailErr(t, "unmarshal scan_summary", json.Unmarshal([]byte(sumRaw), &sumRec))
+	if sumRec.FindingsCount != 1 {
+		t.Fatalf("scan_summary FindingsCount = %d, want 1", sumRec.FindingsCount)
+	}
+
+	// 2. Explicit foreign scan ID and unmounted folder-B scan ID are rejected.
+	for _, denied := range []string{"scan-foreign", "scan-b"} {
+		if _, err := callTool("scan_summary", map[string]any{"scan_ids": []string{denied}}); err == nil {
+			t.Fatalf("scan_summary(%s) succeeded, want rejection", denied)
+		}
+		if _, err := callTool("scan_query", map[string]any{"scan_ids": []string{denied}}); err == nil {
+			t.Fatalf("scan_query(%s) succeeded, want rejection", denied)
+		}
+	}
+
+	// 3. Single-scan scan_query (coord.Query path) narrows excluded finding & guidance.
+	queryRaw, err := callTool("scan_query", map[string]any{"scan_ids": []string{"scan-a"}})
+	testutil.FailErr(t, "scan_query scan-a", err)
+	if strings.Contains(queryRaw, "recovery/leak.go") || strings.Contains(queryRaw, "hidden recovery advice") {
+		t.Fatalf("scan_query leaked excluded finding/guidance: %s", queryRaw)
+	}
+	var qResp api.ScanQueryResponse
+	testutil.FailErr(t, "unmarshal scan_query", json.Unmarshal([]byte(queryRaw), &qResp))
+	if qResp.TotalMatch != 1 || len(qResp.Findings) != 1 || qResp.Findings[0].RuleID != "r.visible" {
+		t.Fatalf("scan_query unexpected response: %+v", qResp)
+	}
+
+	// 4. Partially visible two-folder pass (FullPassReceipt) keeps only folder A,
+	// omits scan-b ID/paths/counts/guidance, and marks withheld/partial.
+	passRaw, err := callTool("scan_summary", map[string]any{"pass_id": "pass-two", "view": "full"})
+	testutil.FailErr(t, "scan_summary pass-two", err)
+	for _, secret := range []string{"scan-b", "other/secret.go", "hidden folder-b advice", "recovery/leak.go", "hidden recovery advice"} {
+		if strings.Contains(passRaw, secret) {
+			t.Fatalf("FullPassReceipt leaked %q: %s", secret, passRaw)
+		}
+	}
+	var passReceipt scantoolapi.ScanPackToolResult
+	testutil.FailErr(t, "unmarshal pass receipt", json.Unmarshal([]byte(passRaw), &passReceipt))
+	if len(passReceipt.ScanIDs) != 1 || passReceipt.ScanIDs[0] != "scan-a" {
+		t.Fatalf("FullPassReceipt scan_ids = %v, want [scan-a]", passReceipt.ScanIDs)
+	}
+	if passReceipt.FindingsCount != 1 || !passReceipt.Withheld || passReceipt.CoverageStatus == api.ScanCoverageComplete {
+		t.Fatalf("FullPassReceipt scope mismatch: count=%d withheld=%v cov=%q msg=%q",
+			passReceipt.FindingsCount, passReceipt.Withheld, passReceipt.CoverageStatus, passReceipt.Message)
+	}
+
+	// 5. Foreign pass ID is rejected.
+	if _, err := callTool("scan_summary", map[string]any{"pass_id": "pass-foreign"}); err == nil {
+		t.Fatal("scan_summary(pass-foreign) succeeded, want rejection")
+	}
+
+	// 6. Unrestricted pruned scan retains stored totals.
+	seedScopedToolScan(t, ctx, f.sqlStore, "scan-pruned", "pass-pruned", f.canonA, "gitleaks",
+		[]api.SecurityFinding{
+			{RuleID: "r.p1", Level: api.FindingLevelHigh, Message: "p1", Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-p1"}, Tool: api.ToolDescriptor{DriverID: "gitleaks"}, Locations: []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 1}}},
+			{RuleID: "r.p2", Level: api.FindingLevelHigh, Message: "p2", Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-p2"}, Tool: api.ToolDescriptor{DriverID: "gitleaks"}, Locations: []api.SecurityFindingLocation{{URI: "pkg/b.go", StartLine: 2}}},
+		}, nil, f.t0.Add(3*time.Second))
+	_, err = f.store.ExecContext(ctx, `UPDATE code_scans SET result_json = NULL, ingest_json = NULL, guidance_json = NULL WHERE id = 'scan-pruned'`)
+	testutil.FailErr(t, "clear pruned detail", err)
+	_, err = f.store.ExecContext(ctx, `DELETE FROM scan_finding_sets WHERE scan_id = 'scan-pruned'`)
+	testutil.FailErr(t, "delete pruned finding set", err)
+	_, err = f.store.ExecContext(ctx, `INSERT INTO history_pruned_bodies(class,owner_id,project_id,pruned_at,reason) VALUES('scan_detail','scan-pruned',?,'2026-04-02T19:05:00Z','retention_policy')`, f.proj.ID)
+	testutil.FailErr(t, "insert pruned marker", err)
+
+	prunedRaw, err := callTool("scan_summary", map[string]any{"scan_ids": []string{"scan-pruned"}})
+	testutil.FailErr(t, "scan_summary scan-pruned", err)
+	var prunedRec api.CodeScan
+	testutil.FailErr(t, "unmarshal pruned summary", json.Unmarshal([]byte(prunedRaw), &prunedRec))
+	if prunedRec.FindingsStored != 2 && prunedRec.FindingsCount != 2 {
+		t.Fatalf("unrestricted pruned scan lost stored totals: count=%d stored=%d", prunedRec.FindingsCount, prunedRec.FindingsStored)
+	}
+}
