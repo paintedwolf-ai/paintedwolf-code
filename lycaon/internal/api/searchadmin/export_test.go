@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
@@ -76,27 +78,16 @@ func TestExportSearchResultsReportsTruncatedWhileRootRefreshing(t *testing.T) {
 	}
 
 	root := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
-	var releases []func()
-	released := false
-	releaseAll := func() {
-		if released {
-			return
-		}
-		released = true
-		for _, rel := range releases {
-			rel()
-		}
-	}
+	rel, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
+		Lane:      root.Path,
+		Volume:    fspath.VolumesBelow(root.Path).Of(root.Path),
+		Priority:  backgroundwork.PriorityInteractive,
+		Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory},
+		Units:     map[backgroundwork.Resource]int{backgroundwork.ResourceDirectory: 4},
+	})
+	testutil.FailErr(t, "hold directory admission for refreshing root", err)
+	releaseAll := sync.OnceFunc(rel)
 	t.Cleanup(releaseAll)
-	for _, lane := range []string{"searchadmin-export-hold-a", "searchadmin-export-hold-b"} {
-		rel, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
-			Lane: lane, Priority: backgroundwork.PriorityInteractive,
-			Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory},
-			Units:     map[backgroundwork.Resource]int{backgroundwork.ResourceDirectory: 4},
-		})
-		testutil.FailErr(t, "hold directory admission "+lane, err)
-		releases = append(releases, rel)
-	}
 
 	sourcecatalog.Process().InvalidateRoot(root.Path)
 	testutil.WaitFor(t, "source root enters refreshing state", func() bool {
