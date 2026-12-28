@@ -572,7 +572,7 @@ describe("dispatchKeyboardEvent", () => {
     textarea.remove();
   });
 
-  it("Enter on a choice control sends when ask send is armed", () => {
+  it("Enter on an owned choice control sends when ask send is armed and ignores unrelated controls", () => {
     setDispatcherPlatformForTests("macos");
     setDispatcherContextForTests(() => ({
       overlayActive: false,
@@ -582,12 +582,43 @@ describe("dispatchKeyboardEvent", () => {
     const send = vi.fn();
     registerCommandHandler("composer.send", send);
     const claimToken = {};
-    setAskSendArmed(true, claimToken);
-
+    const dock = document.createElement("div");
     const radio = document.createElement("input");
     radio.type = "radio";
-    document.body.appendChild(radio);
+    dock.appendChild(radio);
+    const foreignCheckbox = document.createElement("input");
+    foreignCheckbox.type = "checkbox";
+    const foreignRadio = document.createElement("input");
+    foreignRadio.type = "radio";
+    document.body.append(dock, foreignCheckbox, foreignRadio);
 
+    setAskSendArmed(true, claimToken, (target) => target instanceof Node && dock.contains(target));
+
+    // Unrelated checkbox and radio outside the owning dock do not trigger send.
+    expect(
+      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: foreignCheckbox }))
+        .handled,
+    ).toBe(false);
+    expect(
+      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: foreignRadio }))
+        .handled,
+    ).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+
+    // Disabled owned choice control and IME composition do not trigger send.
+    radio.disabled = true;
+    expect(
+      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: radio }))
+        .handled,
+    ).toBe(false);
+    radio.disabled = false;
+    expect(
+      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: radio, isComposing: true }))
+        .handled,
+    ).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+
+    // Owned enabled radio triggers send once.
     const result = dispatchKeyboardEvent(
       evt({ key: "Enter", code: "Enter", target: radio }),
     );
@@ -595,7 +626,21 @@ describe("dispatchKeyboardEvent", () => {
     expect(result.handled).toBe(true);
     expect(send).toHaveBeenCalledOnce();
 
-    // Unarmed: same chord on a radio is a no-op (not composer-focused).
+    // Remapped composer.send chord is honored for the owned choice control.
+    setShortcutOverrides({ [stockBindingId("composer-send")]: "Mod+Enter" });
+    send.mockClear();
+    expect(
+      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: radio }))
+        .handled,
+    ).toBe(false);
+    expect(
+      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", metaKey: true, target: radio }))
+        .handled,
+    ).toBe(true);
+    expect(send).toHaveBeenCalledOnce();
+    setShortcutOverrides(null);
+
+    // Unarmed: same chord on the owned radio is a no-op (not composer-focused).
     setAskSendArmed(false, claimToken);
     send.mockClear();
     expect(
@@ -603,7 +648,51 @@ describe("dispatchKeyboardEvent", () => {
         .handled,
     ).toBe(false);
     expect(send).not.toHaveBeenCalled();
-    radio.remove();
+    dock.remove();
+    foreignCheckbox.remove();
+    foreignRadio.remove();
+  });
+
+  it("isolates two armed ask owners so one cleanup cannot disarm another current owner", () => {
+    setDispatcherPlatformForTests("macos");
+    setDispatcherContextForTests(() => ({
+      overlayActive: false,
+      composerFocused: false,
+      filesStageActive: false,
+    }));
+    const sendA = vi.fn();
+    const sendB = vi.fn();
+    const claimA = {};
+    const claimB = {};
+    const dockA = document.createElement("div");
+    const radioA = document.createElement("input");
+    radioA.type = "radio";
+    dockA.appendChild(radioA);
+    const dockB = document.createElement("div");
+    const radioB = document.createElement("input");
+    radioB.type = "radio";
+    dockB.appendChild(radioB);
+    document.body.append(dockA, dockB);
+
+    setAskSendArmed(true, claimA, (target) => target instanceof Node && dockA.contains(target), sendA);
+    setAskSendArmed(true, claimB, (target) => target instanceof Node && dockB.contains(target), sendB);
+
+    // Cleanup of claimA does not disarm claimB.
+    setAskSendArmed(false, claimA);
+    expect(
+      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: radioA }))
+        .handled,
+    ).toBe(false);
+    expect(sendA).not.toHaveBeenCalled();
+    expect(
+      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: radioB }))
+        .handled,
+    ).toBe(true);
+    expect(sendB).toHaveBeenCalledOnce();
+
+    setAskSendArmed(false, claimB);
+    dockA.remove();
+    dockB.remove();
   });
 
   it("ask-armed Enter does not steal from overlays or non-choice targets", () => {
@@ -613,7 +702,7 @@ describe("dispatchKeyboardEvent", () => {
     registerCommandHandler("composer.send", send);
     registerCommandHandler("list.confirm", confirm);
     const claimToken = {};
-    setAskSendArmed(true, claimToken);
+    setAskSendArmed(true, claimToken, () => true);
 
     setDispatcherContextForTests(() => ({
       overlayActive: true,

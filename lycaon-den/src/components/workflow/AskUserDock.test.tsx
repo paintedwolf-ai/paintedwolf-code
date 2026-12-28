@@ -1,9 +1,11 @@
-import { flush } from "solid-js";
+import { createSignal, flush, Show } from "solid-js";
 import { stubClient } from "../../test/client-fixture.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { stockBindingId } from "../../contributions/stock-frame-test.ts";
 import { render, fireEvent, screen } from "@solidjs/testing-library";
 import { AskUserDock } from "./AskUserDock.tsx";
+import { Composer } from "../chatview/Composer.tsx";
+import { resetDispatcherForTests } from "../../shortcuts/dispatcher.ts";
 import { assertNamedControl } from "../../test/controls.ts";
 import type { AskUserDockSubmitFn } from "./AskUserDock.tsx";
 import type { LycaonClient } from "../../api/client.ts";
@@ -21,6 +23,7 @@ import {
 } from "../../chat/composer/composer-drafts.ts";
 
 afterEach(() => {
+  resetDispatcherForTests();
   resetShortcutPrefsForTests();
   setShortcutPlatformForTests(null);
   resetComposerDraftsForTests();
@@ -789,6 +792,192 @@ describe("AskUserDock", () => {
     expect(c.resolveWorkflowDecision).toHaveBeenCalledWith("run-1", "compare", {
       expected_revision: 7,
       choices: ["neither — go warmer"],
+    });
+  });
+
+  it("blocks Enter from unrelated pane checkboxes/radios while allowing owned choice controls and explicit secret submission", async () => {
+    const choiceClient = client();
+    let choiceSubmit: AskUserDockSubmitFn | undefined;
+    const [choiceReady, setChoiceReady] = createSignal(false);
+    const [choiceTarget, setChoiceTarget] = createSignal<
+      ((target: EventTarget | null) => boolean) | null
+    >(null);
+    const [showPaneA, setShowPaneA] = createSignal(true);
+
+    const paneBClient = client();
+    let paneBSubmit: AskUserDockSubmitFn | undefined;
+    const [paneBReady, setPaneBReady] = createSignal(false);
+    const [paneBTarget, setPaneBTarget] = createSignal<
+      ((target: EventTarget | null) => boolean) | null
+    >(null);
+
+    const view = render(() => (
+      <div>
+        <Show when={showPaneA()}>
+          <section data-testid="pane-a">
+            <AskUserDock
+              meta={{
+                phase_id: "phase-a",
+                prompt: "Pick mode A",
+                response_type: "single_choice",
+                options: ["Canary", "Full"],
+              }}
+              client={choiceClient}
+              sessionId="sess-a"
+              runId="run-a"
+              runRevision={3}
+              registerSubmit={(fn) => { choiceSubmit = fn; }}
+              onAnswerReadyChange={setChoiceReady}
+              onChoiceEnterTargetChange={(fn) => setChoiceTarget(() => fn)}
+            />
+            <Composer
+              sidecarStatus="connected"
+              sessionId="sess-a"
+              projectId="proj-a"
+              askPending
+              askAnswerReady={choiceReady()}
+              askChoiceEnterTarget={choiceTarget()}
+              onSend={async (payload) => {
+                if (!choiceSubmit) return false;
+                const res = await choiceSubmit(payload.text ?? "", payload.secrets);
+                return res === "keep-draft" ? false : res;
+              }}
+            />
+          </section>
+        </Show>
+        <section data-testid="pane-b">
+          <AskUserDock
+            meta={{
+              phase_id: "phase-b",
+              prompt: "Pick mode B",
+              response_type: "single_choice",
+              options: ["Alpha", "Beta"],
+            }}
+            client={paneBClient}
+            sessionId="sess-b"
+            runId="run-b"
+            runRevision={5}
+            registerSubmit={(fn) => { paneBSubmit = fn; }}
+            onAnswerReadyChange={setPaneBReady}
+            onChoiceEnterTargetChange={(fn) => setPaneBTarget(() => fn)}
+          />
+          <Composer
+            sidecarStatus="connected"
+            sessionId="sess-b"
+            projectId="proj-b"
+            askPending
+            askAnswerReady={paneBReady()}
+            askChoiceEnterTarget={paneBTarget()}
+            onSend={async (payload) => {
+              if (!paneBSubmit) return false;
+              const res = await paneBSubmit(payload.text ?? "", payload.secrets);
+              return res === "keep-draft" ? false : res;
+            }}
+          />
+        </section>
+        <aside>
+          <input type="checkbox" data-testid="foreign-checkbox" />
+          <input type="radio" name="foreign-group" data-testid="foreign-radio" />
+        </aside>
+      </div>
+    ));
+    flush();
+
+    const paneARadios = view.getByTestId("pane-a").querySelectorAll('input[type="radio"]');
+    const paneBRadios = view.getByTestId("pane-b").querySelectorAll('input[type="radio"]');
+    fireEvent.click(paneARadios[0]!);
+    fireEvent.click(paneBRadios[1]!);
+    flush();
+
+    // Unrelated checkbox and radio in a second pane must not submit either armed Ask.
+    fireEvent.keyDown(view.getByTestId("foreign-checkbox"), { key: "Enter", code: "Enter", bubbles: true, cancelable: true });
+    fireEvent.keyDown(view.getByTestId("foreign-radio"), { key: "Enter", code: "Enter", bubbles: true, cancelable: true });
+    await Promise.resolve();
+    expect(choiceClient.resolveWorkflowDecision).not.toHaveBeenCalled();
+    expect(paneBClient.resolveWorkflowDecision).not.toHaveBeenCalled();
+
+    // Disposing pane A does not disarm pane B; Enter on pane B's owned choice submits pane B once.
+    setShowPaneA(false);
+    flush();
+    fireEvent.keyDown(paneBRadios[1]!, { key: "Enter", code: "Enter", bubbles: true, cancelable: true });
+    await Promise.resolve();
+    expect(choiceClient.resolveWorkflowDecision).not.toHaveBeenCalled();
+    expect(paneBClient.resolveWorkflowDecision).toHaveBeenCalledTimes(1);
+    expect(paneBClient.resolveWorkflowDecision).toHaveBeenCalledWith("run-b", "phase-b", {
+      expected_revision: 5,
+      choices: ["Beta"],
+      secrets: undefined,
+    });
+  });
+
+  it("never arms secret phases for unrelated checkbox Enter while preserving explicit secret submit", async () => {
+    const secretClient = client();
+    let secretSubmit: AskUserDockSubmitFn | undefined;
+    const [secretReady, setSecretReady] = createSignal(false);
+    const [secretTarget, setSecretTarget] = createSignal<
+      ((target: EventTarget | null) => boolean) | null
+    >(null);
+    const dummyValue = "dummy-value-only";
+
+    const view = render(() => (
+      <div>
+        <AskUserDock
+          meta={{
+            phase_id: "phase-secret",
+            prompt: "Provide dummy input",
+            response_type: "secret",
+            purpose: "secret",
+            secret: { name: "Dummy input", purpose: "Test stub", scope: "chat" },
+          }}
+          client={secretClient}
+          sessionId="sess-secret"
+          runId="run-secret"
+          runRevision={4}
+          registerSubmit={(fn) => { secretSubmit = fn; }}
+          onAnswerReadyChange={setSecretReady}
+          onChoiceEnterTargetChange={(fn) => setSecretTarget(() => fn)}
+        />
+        <Composer
+          sidecarStatus="connected"
+          sessionId="sess-secret"
+          projectId="proj-secret"
+          askPending
+          askAnswerReady={secretReady()}
+          askChoiceEnterTarget={secretTarget()}
+          onSend={async (payload) => {
+            if (!secretSubmit) return false;
+            const res = await secretSubmit(payload.text ?? "", payload.secrets);
+            return res === "keep-draft" ? false : res;
+          }}
+        />
+        <aside>
+          <input type="checkbox" data-testid="secret-foreign-checkbox" />
+        </aside>
+      </div>
+    ));
+    flush();
+
+    const input = view.getByLabelText("Dummy input") as HTMLInputElement;
+    fireEvent.input(input, { target: { value: dummyValue } });
+    flush();
+
+    // Unrelated checkbox Enter must never submit a staged secret.
+    fireEvent.keyDown(view.getByTestId("secret-foreign-checkbox"), {
+      key: "Enter",
+      code: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    await Promise.resolve();
+    expect(secretClient.resolveWorkflowSecret).not.toHaveBeenCalled();
+
+    // Explicit Enter in the protected input still submits once.
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", bubbles: true, cancelable: true });
+    await Promise.resolve();
+    expect(secretClient.resolveWorkflowSecret).toHaveBeenCalledTimes(1);
+    expect(secretClient.resolveWorkflowSecret).toHaveBeenCalledWith("run-secret", "phase-secret", {
+      expected_revision: 4,
+      secret_value: dummyValue,
     });
   });
 });
