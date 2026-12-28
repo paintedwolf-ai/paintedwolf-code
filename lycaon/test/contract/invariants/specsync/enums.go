@@ -287,7 +287,7 @@ func waitTriggersAgree(r *invariants.Run) {
 }
 
 // The coverage member a review phase offers decodes as the wire
-// CoverageReview: the same members, required set and dispositions.
+// CoverageReview: the same members, required set, field shapes and dispositions.
 func verdictCoverageMatchesTheWire(r *invariants.Run) {
 	cfg, err := toolschema.LoadSchemaDir(r.Path(toolSchemasDir))
 	must(r, "load tool schemas", err)
@@ -297,32 +297,18 @@ func verdictCoverageMatchesTheWire(r *invariants.Run) {
 	}
 	values := stringList(wire["CoverageDisposition"]["enum"])
 	r.Expect(len(values), "coverage dispositions")
+	wireMap := make(map[string]any, len(wire))
+	for name, schema := range wire {
+		wireMap[name] = schema
+	}
 	for _, name := range []string{"submit_verdict", "complete_leg"} {
 		meta, ok := cfg.ToolMeta(name)
 		if !ok {
 			r.Fatalf("%s has no schema", name)
 		}
-		group := "properties"
-		if name == "submit_verdict" {
-			group = "$defs"
+		for _, violation := range compareCoverageToolSchemas(name, meta.ArgsSchema, wireMap) {
+			r.Report("%s", violation)
 		}
-		review := asMap(asMap(meta.ArgsSchema[group])["coverage_review"])
-		assessment := schemaChild(schemaChild(review, "assessments"), "items")
-		sameMembers(r, name+".coverage_review", review, wire["CoverageReview"])
-		sameMembers(r, name+".coverage_review.assessments[]", assessment, wire["CoverageAssessment"])
-		r.Diff(name+" coverage dispositions", values, stringList(schemaChild(assessment, "disposition")["enum"]))
-	}
-}
-
-func sameMembers(r *invariants.Run, name string, fragment, wire map[string]any) {
-	if fragment == nil || wire == nil {
-		r.Report("%s: the fragment or the wire schema is missing", name)
-		return
-	}
-	r.Diff(name+" members", sortedNames(asMap(wire["properties"])), sortedNames(asMap(fragment["properties"])))
-	r.Diff(name+" required", stringList(wire["required"]), stringList(fragment["required"]))
-	if fragment["additionalProperties"] != false {
-		r.Report("%s must refuse undeclared members like the wire decoder", name)
 	}
 }
 
