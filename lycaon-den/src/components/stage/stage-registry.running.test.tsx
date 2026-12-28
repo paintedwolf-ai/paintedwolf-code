@@ -1,3 +1,4 @@
+import { Show } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { STAGE_REGISTRY, type StageRenderContext } from "./stage-registry.tsx";
@@ -15,11 +16,13 @@ vi.mock("../project/ProjectRunningView.tsx", () => ({
         data-back={p.back ? p.back.label : "null"}
         onClick={() => p.onOpenSession("session-from-view")}
       />
-      {p.back && (
-        <button data-testid="running-back" onClick={() => p.back?.onBack()}>
-          {p.back.label}
-        </button>
-      )}
+      <Show when={p.back}>
+        {(back) => (
+          <button data-testid="running-back" onClick={() => back().onBack()}>
+            {back().label}
+          </button>
+        )}
+      </Show>
     </div>
   ),
 }));
