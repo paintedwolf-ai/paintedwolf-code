@@ -941,19 +941,20 @@ describe("project-background-store", () => {
       projectBackgroundFor("proj_1").runningGroups.flatMap((g) => g.processes.map((p) => p.process_id)),
     ).toEqual(["bg_new"]);
 
-    // 2) Delayed coalesced GET begun BEFORE resync on the same client must NOT lose an already-applied same-epoch event.
+    // 2) Delayed coalesced GET begun BEFORE resync on the same client triggers one bounded
+    //    fresh follow-up after the prior read retires and preserves already-applied same-epoch events.
     resetProjectBackgroundForTests();
     applyProjectBackgroundSnapshot("proj_1", {
       revision: 5,
       processes: [makeProcess({ process_id: "bg_same", ports: [] })],
     });
 
-    let resolveShared!: (res: Response) => void;
+    const resolves: Array<(res: Response) => void> = [];
     let fetchCalls = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(() => {
       fetchCalls += 1;
       return new Promise<Response>((resolve) => {
-        resolveShared = resolve;
+        resolves.push(resolve);
       });
     });
     const sharedClient = createLycaonClient({
@@ -983,7 +984,7 @@ describe("project-background-store", () => {
     const resync = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true });
     expect(fetchCalls).toBe(1);
 
-    resolveShared(
+    resolves[0]?.(
       new Response(
         JSON.stringify({
           revision: 5,
@@ -992,11 +993,235 @@ describe("project-background-store", () => {
         { status: 200, headers: { "content-type": "application/json" } },
       ),
     );
+    await vi.waitFor(() => expect(fetchCalls).toBe(2));
+
+    // Bounded fresh follow-up reflects rev 6 after the prior read retired.
+    resolves[1]?.(
+      new Response(
+        JSON.stringify({
+          revision: 6,
+          processes: [makeProcess({ process_id: "bg_same", ports: ["127.0.0.1:9000"] })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
     await resync;
 
+    expect(projectBackgroundFor("proj_1").loading).toBe(false);
     expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.ports).toEqual([
       "127.0.0.1:9000",
     ]);
+  });
+
+  it("recovers from a lower-revision restart during an in-flight metadata read via one bounded fresh follow-up without stuck loading on failure", async () => {
+    // 1) Real shared fetch: metadata refresh in flight at floor 50, host restarts at rev 1,
+    //    intervening event rev 2 arrives during old GET, follow-up GET establishes new epoch + replays rev 2.
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 50,
+      processes: [makeProcess({ process_id: "bg_old", ports: [] })],
+    });
+
+    const resolves: Array<(res: Response) => void> = [];
+    let fetchCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      fetchCalls += 1;
+      return new Promise<Response>((resolve) => {
+        resolves.push(resolve);
+      });
+    });
+    const client = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "test-token",
+    });
+
+    applyProjectBackgroundSessionEvent(
+      { id: "sess_1", project_id: "proj_1", action: "updated", status: "idle" },
+      client,
+    );
+    expect(fetchCalls).toBe(1);
+
+    const reconnect = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    expect(fetchCalls).toBe(1);
+
+    // Intervening new-epoch event rev 2 arrives while the prior read is still in flight.
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_new",
+      session_id: "sess_1",
+      action: "ports_changed",
+      revision: 2,
+      running: true,
+      ports: ["127.0.0.1:4321"],
+    });
+
+    // Old coalesced GET resolves below floor (stale rev 40 < 50): rejected by old floor,
+    // must NOT leave loading stuck and must issue ONE bounded fresh follow-up GET.
+    resolves[0]?.(
+      new Response(
+        JSON.stringify({
+          revision: 40,
+          processes: [makeProcess({ process_id: "bg_old", ports: [] })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await vi.waitFor(() => expect(fetchCalls).toBe(2));
+
+    resolves[1]?.(
+      new Response(
+        JSON.stringify({
+          revision: 1,
+          processes: [makeProcess({ process_id: "bg_new", ports: [] })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await reconnect;
+
+    const view = projectBackgroundFor("proj_1");
+    expect(view.loading).toBe(false);
+    expect(view.error).toBeNull();
+    expect(view.runningGroups.flatMap((g) => g.processes.map((p) => p.process_id))).toEqual(["bg_new"]);
+    expect(view.runningGroups[0]?.processes[0]?.ports).toEqual(["127.0.0.1:4321"]);
+
+    // 2) Follow-up failure clears loading, records error, and does not loop.
+    resetProjectBackgroundForTests();
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 50,
+      processes: [makeProcess({ process_id: "bg_old", ports: [] })],
+    });
+    const resolvers2: Array<{ resolve: (r: Response) => void; reject: (e: unknown) => void }> = [];
+    let calls2 = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      calls2 += 1;
+      return new Promise<Response>((resolve, reject) => {
+        resolvers2.push({ resolve, reject });
+      });
+    });
+    const client2 = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "test-token",
+    });
+
+    applyProjectBackgroundSessionEvent(
+      { id: "sess_1", project_id: "proj_1", action: "updated", status: "idle" },
+      client2,
+    );
+    const reconnectFail = resyncProjectBackground(client2, "proj_1", { reconnect: true });
+    resolvers2[0]?.resolve(
+      new Response(
+        JSON.stringify({ revision: 40, processes: [makeProcess({ process_id: "bg_old" })] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await vi.waitFor(() => expect(calls2).toBe(2));
+    resolvers2[1]?.resolve(
+      new Response(
+        JSON.stringify({ code: "internal_error", message: "host unavailable" }),
+        { status: 500, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await reconnectFail;
+
+    expect(calls2).toBe(2);
+    expect(projectBackgroundFor("proj_1").loading).toBe(false);
+    expect(projectBackgroundFor("proj_1").error).toBe("host unavailable");
+  });
+
+  it("fences pre-restart buffer when a reconnect follows a normal hydration resync and preserves local patches newer than a shared GET start", async () => {
+    // 1) Normal hydration resync followed by same-client reconnect must fence pre-restart rev 60.
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 50,
+      processes: [makeProcess({ process_id: "bg_old", ports: [] })],
+    });
+    const resolves: Array<(res: Response) => void> = [];
+    let fetchCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      fetchCalls += 1;
+      return new Promise<Response>((resolve) => {
+        resolves.push(resolve);
+      });
+    });
+    const client = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "test-token",
+    });
+
+    const normalResync = resyncProjectBackground(client, "proj_1");
+    expect(fetchCalls).toBe(1);
+    // Pre-restart high-revision event arrives during the normal resync.
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_old",
+      session_id: "sess_1",
+      action: "ports_changed",
+      revision: 60,
+      running: true,
+      ports: ["127.0.0.1:6000"],
+    });
+
+    // Reconnect crosses boundary on the same client while GET #1 is still in flight.
+    const reconnect = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    expect(fetchCalls).toBe(1);
+
+    resolves[0]?.(
+      new Response(
+        JSON.stringify({ revision: 50, processes: [makeProcess({ process_id: "bg_old", ports: [] })] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await vi.waitFor(() => expect(fetchCalls).toBe(2));
+
+    resolves[1]?.(
+      new Response(
+        JSON.stringify({ revision: 5, processes: [makeProcess({ process_id: "bg_new", ports: ["127.0.0.1:5000"] })] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await Promise.all([normalResync, reconnect]);
+
+    expect(
+      projectBackgroundFor("proj_1").runningGroups.flatMap((g) => g.processes.map((p) => p.process_id)),
+    ).toEqual(["bg_new"]);
+
+    // 2) Second subscriber sharing an in-flight GET uses the actual request-start patchSeq,
+    //    so a local session patch arriving after GET #1 started is NOT retired.
+    resetProjectBackgroundForTests();
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 5,
+      processes: [makeProcess({ process_id: "bg_1", session_title: "Initial", ports: [] })],
+    });
+    let resolveShared!: (res: Response) => void;
+    let sharedCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      sharedCalls += 1;
+      return new Promise<Response>((resolve) => {
+        resolveShared = resolve;
+      });
+    });
+    const sharedClient = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "test-token",
+    });
+
+    const first = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true });
+    expect(sharedCalls).toBe(1);
+    patchProjectBackgroundSession("proj_1", "sess_1", { session_title: "Newer Local Title" });
+    const second = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true });
+    expect(sharedCalls).toBe(1);
+
+    resolveShared(
+      new Response(
+        JSON.stringify({
+          revision: 5,
+          processes: [makeProcess({ process_id: "bg_1", session_title: "Initial", ports: [] })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await Promise.all([first, second]);
+
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.sessionTitle).toBe("Newer Local Title");
   });
 
   it("applies authoritative remote title rename and removal over later process updates while keeping post-fetch session patches", async () => {

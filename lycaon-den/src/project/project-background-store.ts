@@ -62,12 +62,16 @@ type ProjectState = {
   resyncInFlight: boolean;
   /** Client owning the active resync fetch; used to retain vs fence buffered events. */
   resyncClient: LycaonClient | null;
+  /** True when the active resync fetch was started as a reconnect. */
+  resyncReconnect: boolean;
   /** True when the active resync started while another read on the same client was already in flight. */
   resyncStartedWithPriorRead: boolean;
   /** Number of list reads currently in flight on this project (resync + metadata refresh). */
   activeReads: number;
   /** Client that started the most recent in-flight list read. */
   lastReadClient: LycaonClient | null;
+  /** Patch sequence captured when the active shared read actually started. */
+  sharedReadPatchSeq: number | null;
   /** Coalesces unknown-process hydration requests and prevents refresh loops. */
   hydrateInFlight: boolean;
   lastHydrateAttemptRevision: number;
@@ -134,9 +138,11 @@ function state(projectId: string): ProjectState {
       resyncBufferOverflowed: false,
       resyncInFlight: false,
       resyncClient: null,
+      resyncReconnect: false,
       resyncStartedWithPriorRead: false,
       activeReads: 0,
       lastReadClient: null,
+      sharedReadPatchSeq: null,
       hydrateInFlight: false,
       lastHydrateAttemptRevision: 0,
       floor: 0,
@@ -632,6 +638,41 @@ export function applyProjectBackgroundSessionEvent(
   }
 }
 
+function beginRead(
+  s: ProjectState,
+  client: LycaonClient,
+  forceFresh = false,
+): { hadPriorRead: boolean; fetchedAtPatchSeq: number } {
+  const hadPriorRead = !forceFresh && s.activeReads > 0 && s.lastReadClient === client;
+  const fetchedAtPatchSeq = hadPriorRead
+    ? (s.sharedReadPatchSeq ?? s.patchSeq)
+    : s.patchSeq;
+  if (!hadPriorRead) {
+    s.sharedReadPatchSeq = s.patchSeq;
+  }
+  s.activeReads += 1;
+  s.lastReadClient = client;
+  return { hadPriorRead, fetchedAtPatchSeq };
+}
+
+function endRead(id: string, s: ProjectState): void {
+  if (states.get(id) !== s) return;
+  s.activeReads = Math.max(0, s.activeReads - 1);
+  if (s.activeReads === 0) {
+    s.lastReadClient = null;
+    s.sharedReadPatchSeq = null;
+  }
+}
+
+function clearResyncState(s: ProjectState): void {
+  s.resyncInFlight = false;
+  s.resyncBuffer = [];
+  s.resyncBufferOverflowed = false;
+  s.resyncClient = null;
+  s.resyncReconnect = false;
+  s.resyncStartedWithPriorRead = false;
+}
+
 async function refreshProjectBackgroundMetadata(
   client: LycaonClient,
   projectId: string,
@@ -641,9 +682,7 @@ async function refreshProjectBackgroundMetadata(
   const s = states.get(id);
   if (!s) return;
   const seq = ++s.snapshotSeq;
-  const fetchedAtPatchSeq = s.patchSeq;
-  s.activeReads += 1;
-  s.lastReadClient = client;
+  const { fetchedAtPatchSeq } = beginRead(s, client);
   try {
     const snapshot = await client.listProjectBackgroundProcesses(id);
     if (states.get(id) !== s || seq < s.lastCommittedSnapshotSeq) {
@@ -655,10 +694,7 @@ async function refreshProjectBackgroundMetadata(
   } catch {
     // Keep existing rows when a background metadata refresh fails.
   } finally {
-    if (states.get(id) === s) {
-      s.activeReads = Math.max(0, s.activeReads - 1);
-      if (s.activeReads === 0) s.lastReadClient = null;
-    }
+    endRead(id, s);
   }
 }
 
@@ -678,56 +714,90 @@ export async function resyncProjectBackground(
   projectId: string,
   options: ResyncProjectBackgroundOptions = {},
 ): Promise<void> {
+  return resyncProjectBackgroundInternal(client, projectId, options, false);
+}
+
+async function resyncProjectBackgroundInternal(
+  client: LycaonClient,
+  projectId: string,
+  options: ResyncProjectBackgroundOptions,
+  followUp: boolean,
+): Promise<void> {
   const id = projectId.trim();
   if (!id) return;
   const s = state(id);
   const generation = ++s.generation;
   const seq = ++s.snapshotSeq;
-  const fetchedAtPatchSeq = s.patchSeq;
+  const isReconnect = Boolean(options.reconnect);
   const sameClientResyncInFlight = s.resyncInFlight && s.resyncClient === client;
-  if (!sameClientResyncInFlight) {
-    // Fence replay across client/epoch changes while retaining buffered events
-    // and overflow across overlapping resyncs that share one in-flight GET.
+  const crossesReconnectBoundary =
+    sameClientResyncInFlight && isReconnect && !s.resyncReconnect;
+  const { hadPriorRead, fetchedAtPatchSeq } = beginRead(s, client, followUp);
+
+  if (followUp) {
+    s.resyncClient = client;
+    s.resyncReconnect = isReconnect;
+    s.resyncStartedWithPriorRead = false;
+  } else if (!sameClientResyncInFlight || crossesReconnectBoundary) {
+    // Fence replay across client/epoch changes and reconnect boundaries while
+    // retaining buffered events and overflow across overlapping resyncs that
+    // share one in-flight GET within the same boundary.
     s.resyncBuffer = [];
     s.resyncBufferOverflowed = false;
     s.resyncClient = client;
-    s.resyncStartedWithPriorRead = s.activeReads > 0 && s.lastReadClient === client;
+    s.resyncReconnect = isReconnect;
+    s.resyncStartedWithPriorRead = hadPriorRead;
   }
   s.resyncInFlight = true;
-  s.activeReads += 1;
-  s.lastReadClient = client;
   s.loading = true;
   s.error = null;
   publish(id);
+  let readEnded = false;
+  const finishRead = () => {
+    if (readEnded) return;
+    readEnded = true;
+    endRead(id, s);
+  };
   try {
     const snapshot = await client.listProjectBackgroundProcesses(id);
+    finishRead();
     if (states.get(id) !== s || s.generation !== generation) return;
     if (seq < s.lastCommittedSnapshotSeq) {
-      s.resyncInFlight = false;
-      s.resyncBuffer = [];
-      s.resyncBufferOverflowed = false;
-      s.resyncClient = null;
-      s.resyncStartedWithPriorRead = false;
+      clearResyncState(s);
       s.loading = false;
       publish(id);
       return;
     }
+    const priorRead = s.resyncStartedWithPriorRead;
+    if (isReconnect && priorRead && !followUp) {
+      // A reconnect that coalesced onto an older read cannot trust that response
+      // as a fresh epoch baseline; issue one bounded fresh follow-up after the
+      // prior read retires while retaining intervening live events.
+      if (
+        applySnapshotInternal(id, snapshot, {
+          allowEpochReset: false,
+          forceEpochReset: false,
+          fetchedAtPatchSeq,
+        })
+      ) {
+        s.lastCommittedSnapshotSeq = seq;
+      }
+      await resyncProjectBackgroundInternal(client, id, options, true);
+      return;
+    }
     const buffered = s.resyncBuffer;
     const overflowed = s.resyncBufferOverflowed;
-    const hadPriorRead = s.resyncStartedWithPriorRead;
-    s.resyncInFlight = false;
-    s.resyncBuffer = [];
-    s.resyncBufferOverflowed = false;
-    s.resyncClient = null;
-    s.resyncStartedWithPriorRead = false;
-    if (
-      applySnapshotInternal(id, snapshot, {
-        allowEpochReset: !hadPriorRead,
-        forceEpochReset: Boolean(options.reconnect) && !hadPriorRead,
-        fetchedAtPatchSeq,
-      })
-    ) {
+    clearResyncState(s);
+    const applied = applySnapshotInternal(id, snapshot, {
+      allowEpochReset: !priorRead,
+      forceEpochReset: isReconnect && !priorRead,
+      fetchedAtPatchSeq,
+    });
+    if (applied) {
       s.lastCommittedSnapshotSeq = seq;
+    } else {
+      s.loading = false;
+      publish(id);
     }
     for (const ev of buffered) {
       if (ev.revision > snapshot.revision) {
@@ -735,23 +805,21 @@ export async function resyncProjectBackground(
       }
     }
     if (overflowed) {
-      void resyncProjectBackground(client, id, options);
+      void resyncProjectBackgroundInternal(client, id, options, false);
     }
   } catch (err) {
+    finishRead();
     if (states.get(id) !== s || s.generation !== generation) return;
-    s.resyncInFlight = false;
-    s.resyncBuffer = [];
-    s.resyncBufferOverflowed = false;
-    s.resyncClient = null;
-    s.resyncStartedWithPriorRead = false;
+    if (isReconnect && s.resyncStartedWithPriorRead && !followUp) {
+      await resyncProjectBackgroundInternal(client, id, options, true);
+      return;
+    }
+    clearResyncState(s);
     s.loading = false;
     s.error = err instanceof Error ? err.message : String(err);
     publish(id);
   } finally {
-    if (states.get(id) === s) {
-      s.activeReads = Math.max(0, s.activeReads - 1);
-      if (s.activeReads === 0) s.lastReadClient = null;
-    }
+    finishRead();
   }
 }
 
