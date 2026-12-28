@@ -8,7 +8,7 @@ import { ChromeDragSurface } from "../../shell/ChromeDragSurface.tsx";
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { ResidentPortal } from "../../primitives/ResidentPortal.tsx";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
@@ -165,6 +165,29 @@ export function ScannersSettingsPanel(props: Props) {
 
   const projectLocal = () => props.alwaysProjectScope === true;
   const scopedProjectId = () => (projectLocal() ? props.projectId : undefined);
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+  });
+  let scopeGen = 0;
+  let lastScopeKey: string | undefined;
+  const createdCatalogIds = new Set<string>();
+  createEffect(
+    () => `${projectLocal() ? "project" : "device"}:${scopedProjectId() ?? ""}`,
+    (scopeKey) => {
+      if (lastScopeKey !== undefined && lastScopeKey !== scopeKey) {
+        scopeGen += 1;
+        setPickerSlot(undefined);
+        setCustomOpen(false);
+        setCustomDraft(emptyCustomDraft());
+        setCommandText("");
+        setAddError(undefined);
+        setSaveError(undefined);
+        setSaving(false);
+      }
+      lastScopeKey = scopeKey;
+    },
+  );
 
   const reload = scannerQuery.refresh;
   createEffect(() => [product(), props.onEnabledChange] as const, ([current, onEnabledChange]) => {
@@ -246,13 +269,19 @@ export function ScannersSettingsPanel(props: Props) {
   };
 
   const chooseCandidate = async (slot: ScannerSlot, candidate: SlotCandidate) => {
+    const opGen = scopeGen;
+    const projectId = scopedProjectId();
+    const isCurrent = () => !disposed && opGen === scopeGen;
+    let created = false;
     setSaving(true);
     setSaveError(undefined);
     try {
-      if (!candidate.scanner) {
+      if (!candidate.scanner && !createdCatalogIds.has(candidate.id)) {
         await props.client.createScanner({ source: "catalog", catalog_id: candidate.id });
+        createdCatalogIds.add(candidate.id);
+        created = true;
       }
-      const projectId = scopedProjectId();
+      if (!isCurrent()) return;
       if (projectId) {
         await props.client.updateProjectScanner(projectId, candidate.id, {
           enabled: true,
@@ -260,12 +289,18 @@ export function ScannersSettingsPanel(props: Props) {
       } else {
         await props.client.replaceScannerSlot(slot, candidate.id);
       }
+      if (!isCurrent()) return;
       setPickerSlot(undefined);
-      await reload();
+      await reload().catch(() => undefined);
     } catch (err) {
-      setSaveError(catchNotice(err, C.saveError));
+      if (isCurrent()) {
+        setSaveError(catchNotice(err, C.saveError));
+        if (created) {
+          void reload().catch(() => undefined);
+        }
+      }
     } finally {
-      setSaving(false);
+      if (isCurrent()) setSaving(false);
     }
   };
 
@@ -302,6 +337,10 @@ export function ScannersSettingsPanel(props: Props) {
       setAddError(copyNotice(C.createError));
       return;
     }
+    if (!command.some((arg) => arg.includes("{{scan_target}}"))) {
+      setAddError(copyNotice(C.commandMissingScanTarget));
+      return;
+    }
     const runtime = customRuntime();
     if (
       ![runtime.soft_limit_sec, runtime.cpu_units, runtime.parallelism].every(
@@ -315,6 +354,9 @@ export function ScannersSettingsPanel(props: Props) {
       setAddError(copyNotice(C.runtimeInvalid));
       return;
     }
+    const opGen = scopeGen;
+    const slot = pickerSlot() ?? "sast";
+    const isCurrent = () => !disposed && opGen === scopeGen;
     setSaving(true);
     setAddError(undefined);
     try {
@@ -322,10 +364,10 @@ export function ScannersSettingsPanel(props: Props) {
         source: "custom",
         id: draft.id.trim(),
         engine: draft.id.trim(),
-        scope_kind: scannerScopeKind(pickerSlot() ?? "sast"),
+        scope_kind: scannerScopeKind(slot),
         command,
         output_parser: draft.output_parser,
-        categories: [pickerSlot() ?? "sast"],
+        categories: [slot],
         label: draft.label?.trim() || undefined,
         runtime: {
           soft_limit_ms: runtime.soft_limit_sec * 1000,
@@ -334,14 +376,15 @@ export function ScannersSettingsPanel(props: Props) {
           parallelism: runtime.parallelism,
         },
       });
+      if (!isCurrent()) return;
       setCustomOpen(false);
       setCustomDraft(emptyCustomDraft());
       setCommandText("");
-      await reload();
+      await reload().catch(() => undefined);
     } catch (err) {
-      setAddError(catchNotice(err, C.createError));
+      if (isCurrent()) setAddError(catchNotice(err, C.createError));
     } finally {
-      setSaving(false);
+      if (isCurrent()) setSaving(false);
     }
   };
 
