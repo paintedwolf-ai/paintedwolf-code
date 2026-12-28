@@ -60,30 +60,40 @@ describe("device-wide chat notifications", () => {
     await vi.waitFor(() => expect(sends).toHaveLength(2));
   });
 
-  it("retains the meaningful-turn identity when a finished row is republished", async () => {
+  it("retains the meaningful-turn identity independently of row timestamp when a finished row is republished", async () => {
+    let hostIdentity = "settled-turn-1";
     const ensurePermission = vi.fn(async (): Promise<EnsureNotificationPermissionResult> => "granted");
-    const finishedRun = vi.fn(async () => ({ activeMs: 5000, identity: "same-settled-turn" }));
+    const finishedRun = vi.fn(async () => ({ activeMs: 5000, identity: hostIdentity }));
     const { svc, sends, cancel } = setup({ ensurePermission, finishedRun });
     svc.observe([]);
-    svc.observe([row("s1", "turn_finished")]);
+    svc.observe([row("s1", "turn_finished", "2026-10-18T00:00:00Z")]);
     await vi.waitFor(() => expect(sends).toHaveLength(1));
 
-    // Withdraw and republish the same settled turn; wait for the queued cancel
-    // and second finishedRun lookup to settle unaborted before driving a
-    // distinct same-session notification as a queue barrier.
+    // Withdraw and republish with a different row since_at while keeping the
+    // same host turn identity; let the per-session tail drain unaborted so a
+    // broken seen guard or since_at-based key would emit a duplicate.
     svc.observe([]);
-    svc.observe([row("s1", "turn_finished")]);
+    svc.observe([row("s1", "turn_finished", "2026-10-18T00:05:00Z")]);
     await vi.waitFor(() => expect(finishedRun).toHaveBeenCalledTimes(2));
     await new Promise(resolve => setTimeout(resolve, 0));
+    expect(sends).toHaveLength(1);
+    expect(ensurePermission).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
 
-    svc.observe([row("s1", "ask", "2026-10-18T00:02:00Z")]);
+    // Withdraw and publish a fresh host turn identity while holding the same
+    // row since_at; this acts as both a per-session queue barrier and a
+    // contrast proving Finished keys on host identity rather than since_at.
+    hostIdentity = "settled-turn-2";
+    svc.observe([]);
+    svc.observe([row("s1", "turn_finished", "2026-10-18T00:05:00Z")]);
     await vi.waitFor(() => expect(sends).toHaveLength(2));
+    expect(finishedRun).toHaveBeenCalledTimes(3);
+    expect(ensurePermission).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledTimes(2);
     expect(sends.map(n => n.body)).toEqual([
       "Finished — Chat s1",
-      "Needs your input — Chat s1",
+      "Finished — Chat s1",
     ]);
-    expect(ensurePermission).toHaveBeenCalledTimes(2);
-    expect(cancel).toHaveBeenCalledWith(["s1"]);
   });
 
   it.each([
