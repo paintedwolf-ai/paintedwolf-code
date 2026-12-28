@@ -333,13 +333,14 @@ describe("provider actions", () => {
       .mockResolvedValueOnce({ providers: [provA, provBUpdated] })
       .mockRejectedValueOnce(new Error("secondary list failed"));
 
+    const testClient = stubClient({
+      testProvider: vi.fn().mockResolvedValue({ ok: true, latency_ms: 14 }),
+      updateProvider: vi.fn().mockResolvedValue(provBUpdated),
+      listProviders,
+    });
     const store = createSettingsStore({ providers: [provA, provB] });
     const actions = createProviderActions({
-      client: () => stubClient({
-        testProvider: vi.fn().mockResolvedValue({ ok: true, latency_ms: 14 }),
-        updateProvider: vi.fn().mockResolvedValue(provBUpdated),
-        listProviders,
-      }),
+      client: () => testClient,
       providers: () => store.state.providers,
       settingsStore: () => store,
       form: emptyForm,
