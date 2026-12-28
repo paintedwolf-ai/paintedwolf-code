@@ -549,6 +549,16 @@ describe("TabBar", () => {
     });
     pointerClick(gitChip);
     expect(onOpenChange).toHaveBeenCalledWith("git");
+
+    // Drag starting on blank tab bar space must not consume a subsequent chip pointer click
+    // even without an intervening pointerdown.
+    onOpenChange.mockClear();
+    dragRail(progressChip.parentElement as HTMLElement, 30);
+    await vi.waitFor(() => {
+      expect(startDragging).toHaveBeenCalledTimes(3);
+    });
+    pointerClick(progressChip);
+    expect(onOpenChange).toHaveBeenCalledWith("progress");
   });
 
   it("pointercancel before movement aborts the drag listener and preserves click activation", async () => {
