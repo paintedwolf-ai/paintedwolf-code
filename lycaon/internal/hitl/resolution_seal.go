@@ -13,7 +13,7 @@ import (
 )
 
 // resolutionSeal records the outcome in the checkpoint's resolving transaction.
-func (m *ApprovalAuthority) resolutionSeal(ctx context.Context, status DecisionStatus) func(*sql.Tx, StoredCheckpoint) error {
+func (m *ApprovalAuthority) resolutionSeal(ctx context.Context, status api.CheckpointStatus) func(*sql.Tx, StoredCheckpoint) error {
 	return func(tx *sql.Tx, committed StoredCheckpoint) error {
 		switch committed.Kind {
 		case api.CheckpointKindToolApproval:
@@ -62,8 +62,8 @@ func stopResolution(ctx context.Context) Resolution {
 	return Resolution{By: authzledger.ResolvedByHostStop}
 }
 
-func gateOutcome(status DecisionStatus) string {
-	if status == DecisionStatusApproved {
+func gateOutcome(status api.CheckpointStatus) string {
+	if status == api.CheckpointStatusApproved {
 		return authzledger.OutcomeAllowed
 	}
 	return authzledger.OutcomeDenied
@@ -155,7 +155,7 @@ func detectionFromPayload(row StoredCheckpoint) (storedDetection, bool) {
 
 // sealDetectionResolvedTx appends detection_resolved from the citation stored
 // with the checkpoint, in the same transaction as the decision.
-func (m *ApprovalAuthority) sealDetectionResolvedTx(ctx context.Context, tx *sql.Tx, committed StoredCheckpoint, status DecisionStatus) error {
+func (m *ApprovalAuthority) sealDetectionResolvedTx(ctx context.Context, tx *sql.Tx, committed StoredCheckpoint, status api.CheckpointStatus) error {
 	det, ok := detectionFromPayload(committed)
 	if !ok {
 		return nil

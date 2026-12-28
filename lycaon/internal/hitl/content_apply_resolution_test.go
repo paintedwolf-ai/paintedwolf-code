@@ -58,7 +58,7 @@ func TestManagerContentApplyUnknownHunkStaysPending(t *testing.T) {
 	}
 	loaded, err := mgr.PollCheckpoint(ctx, resp.CheckpointID)
 	testutil.FailErr(t, "reload content_apply", err)
-	if loaded.Status != hitl.DecisionStatusPending {
+	if loaded.Status != api.CheckpointStatusPending {
 		t.Fatalf("status = %q, want pending", loaded.Status)
 	}
 }

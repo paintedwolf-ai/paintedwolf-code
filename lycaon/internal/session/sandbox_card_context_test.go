@@ -70,7 +70,7 @@ func (s attributionRuleSource) RuleLayers(context.Context, string) settings.Appr
 type attributionCheckpoints struct {
 	unusedWriteRootCheckpoints
 	suppressed bool
-	status     hitl.DecisionStatus
+	status     api.CheckpointStatus
 	resolvedBy string
 	reason     string
 	requested  int
@@ -82,12 +82,12 @@ func (c *attributionCheckpoints) ApprovalReviewSuppressed(context.Context, strin
 
 func (c *attributionCheckpoints) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	c.requested++
-	return &hitl.CheckpointResponse{CheckpointID: "cp-attribution", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "cp-attribution", Status: api.CheckpointStatusPending}, nil
 }
 
 func (c *attributionCheckpoints) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
 	res := &hitl.DecisionResult{
-		Approved: c.status == hitl.DecisionStatusApproved,
+		Approved: c.status == api.CheckpointStatusApproved,
 		Comments: c.reason,
 	}
 	return &hitl.CheckpointResponse{
@@ -214,7 +214,7 @@ func assertBrokerHumanAndExpiredAttribution(t *testing.T) {
 	}
 
 	broker.Checkpoints = &attributionCheckpoints{
-		status:     hitl.DecisionStatusRejected,
+		status:     api.CheckpointStatusRejected,
 		resolvedBy: authzledger.ResolvedByHuman,
 		reason:     "Use the attached workspace instead.",
 	}
@@ -241,7 +241,7 @@ func assertBrokerHumanAndExpiredAttribution(t *testing.T) {
 
 	for _, actor := range []string{"", authzledger.ResolvedBySystemDeny} {
 		broker.Checkpoints = &attributionCheckpoints{
-			status:     hitl.DecisionStatusRejected,
+			status:     api.CheckpointStatusRejected,
 			resolvedBy: actor,
 			reason:     "system note must not masquerade as user guidance",
 		}
@@ -283,7 +283,7 @@ func assertBrokerHumanAndExpiredAttribution(t *testing.T) {
 		t.Fatalf("prior-declined read path = %+v (cards=%d)", rPrior, cpPrior.requested)
 	}
 
-	broker.Checkpoints = &attributionCheckpoints{status: hitl.DecisionStatusExpired}
+	broker.Checkpoints = &attributionCheckpoints{status: api.CheckpointStatusExpired}
 	wExpired, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 		SessionID: "sess-expired", ToolCallID: "tc-5", ProposedWriteRoot: outside, ToolName: "command",
 	})

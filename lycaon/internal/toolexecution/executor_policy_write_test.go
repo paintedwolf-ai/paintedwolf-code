@@ -115,11 +115,11 @@ type contentReviewHITL struct {
 
 func (m *contentReviewHITL) RequestCheckpoint(_ context.Context, request hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	m.requests = append(m.requests, request)
-	return &hitl.CheckpointResponse{CheckpointID: "content-review", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "content-review", Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *contentReviewHITL) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusApproved,
+	return &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusApproved,
 		ContentResult: &hitl.ContentApplyResolve{Decision: api.ContentApplyApprovePartial, FinalAfter: m.final}}, nil
 }
 

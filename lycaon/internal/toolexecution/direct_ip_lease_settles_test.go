@@ -108,7 +108,7 @@ type cardCountingHITL struct {
 
 func (m *cardCountingHITL) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	m.requested++
-	return &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected}, nil
+	return &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected}, nil
 }
 
 // A live quiet answers the direct-network ask without a card, so the

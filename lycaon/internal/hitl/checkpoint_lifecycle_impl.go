@@ -52,7 +52,7 @@ func (m *Checkpoints) RestorePending(ctx context.Context) error {
 			d = remaining
 		}
 		if lostByID[row.ID] {
-			if err := m.settlePending(ctx, row.ID, DecisionStatusCanceled,
+			if err := m.settlePending(ctx, row.ID, api.CheckpointStatusCanceled,
 				DecisionResult{Approved: false, Comments: "The local-service reference ended. Request the action again for fresh approval."},
 				Resolution{By: authzledger.ResolvedByHostStop}); err != nil {
 				return err
@@ -66,7 +66,7 @@ func (m *Checkpoints) RestorePending(ctx context.Context) error {
 					return err
 				}
 				if ended {
-					if err := m.settlePending(ctx, row.ID, DecisionStatusCanceled,
+					if err := m.settlePending(ctx, row.ID, api.CheckpointStatusCanceled,
 						DecisionResult{Approved: false, Comments: "The host stopped before this approval was answered. Request the action again for fresh approval."},
 						Resolution{By: authzledger.ResolvedByHostStop}); err != nil {
 						return err
@@ -121,25 +121,25 @@ func (m *Checkpoints) expirePending(ctx context.Context, checkpointID, reason st
 	if err != nil {
 		return err
 	}
-	if row.Status != DecisionStatusPending {
+	if row.Status != api.CheckpointStatusPending {
 		return nil
 	}
 	result := DecisionResult{Approved: false, Comments: reason}
 	now := time.Now().UTC()
 	resolution := Resolution{By: authzledger.ResolvedByExpiry}
-	viaOutbox, err := m.Store.resolveCheckpoint(ctx, *row, DecisionStatusExpired, &result, nil, now, resolution,
-		m.Authority.resolutionSeal(ctx, DecisionStatusExpired))
+	viaOutbox, err := m.Store.resolveCheckpoint(ctx, *row, api.CheckpointStatusExpired, &result, nil, now, resolution,
+		m.Authority.resolutionSeal(ctx, api.CheckpointStatusExpired))
 	if err != nil {
 		return err
 	}
-	row.Status = DecisionStatusExpired
+	row.Status = api.CheckpointStatusExpired
 	row.Result = &result
 	row.ResolvedAt = &now
 	row.Resolution = &resolution
 	m.announceResolved(ctx, *row, viaOutbox)
 	if row.Kind == api.CheckpointKindToolApproval {
 		// Expiry releases coalescing without recording a denial.
-		m.Authority.notifyToolApprovalTerminal(*row, DecisionStatusExpired)
+		m.Authority.notifyToolApprovalTerminal(*row, api.CheckpointStatusExpired)
 	}
 	return nil
 }
@@ -168,7 +168,7 @@ func (m *Checkpoints) RequestCheckpoint(ctx context.Context, req CheckpointReque
 		SessionID:   req.SessionID,
 		ProjectID:   projectID,
 		Kind:        req.Kind,
-		Status:      DecisionStatusPending,
+		Status:      api.CheckpointStatusPending,
 		Type:        req.Type,
 		Title:       req.Title,
 		Description: req.Description,
@@ -320,7 +320,7 @@ func (m *Checkpoints) resolveCheckpointAdmitted(ctx context.Context, sessionID, 
 		return nil, ErrApprovalOptionRequired
 	}
 	status := decisionStatusFromResult(derefDecisionResult(toolResult))
-	if row.Status != DecisionStatusPending {
+	if row.Status != api.CheckpointStatusPending {
 		if row.Status == status && reflect.DeepEqual(row.Result, toolResult) && reflect.DeepEqual(row.ContentResult, contentResult) {
 			return storedToCheckpointResponse(row), nil
 		}
@@ -366,7 +366,7 @@ func (m *Checkpoints) PatchPendingToolApprovalAIRationale(ctx context.Context, c
 		return true, err
 	}
 	// Re-check after load: a concurrent resolve can win between the write and Get.
-	if row.Status == DecisionStatusPending && row.Kind == api.CheckpointKindToolApproval {
+	if row.Status == api.CheckpointStatusPending && row.Kind == api.CheckpointKindToolApproval {
 		m.publishEvent(ctx, *row)
 	}
 	return true, nil
@@ -389,7 +389,7 @@ func (m *Checkpoints) ClearPendingToolApprovalAIRationale(ctx context.Context, c
 	if err != nil {
 		return err
 	}
-	if row.Status != DecisionStatusPending || row.Kind != api.CheckpointKindToolApproval {
+	if row.Status != api.CheckpointStatusPending || row.Kind != api.CheckpointKindToolApproval {
 		return nil
 	}
 	m.publishEvent(ctx, *row)
@@ -423,7 +423,7 @@ func (m *Checkpoints) PatchPendingToolApprovalJoined(ctx context.Context, checkp
 	if err != nil {
 		return err
 	}
-	if row.Status != DecisionStatusPending || row.Kind != api.CheckpointKindToolApproval {
+	if row.Status != api.CheckpointStatusPending || row.Kind != api.CheckpointKindToolApproval {
 		return nil
 	}
 	m.publishEvent(ctx, *row)
@@ -432,7 +432,7 @@ func (m *Checkpoints) PatchPendingToolApprovalJoined(ctx context.Context, checkp
 
 // ListPending returns pending checkpoints for a session.
 func (m *Checkpoints) ListPending(ctx context.Context, sessionID string, kind *api.CheckpointKind) ([]api.CheckpointEvent, error) {
-	rows, err := m.Store.ListBySession(ctx, sessionID, DecisionStatusPending, kind)
+	rows, err := m.Store.ListBySession(ctx, sessionID, api.CheckpointStatusPending, kind)
 	if err != nil {
 		return nil, err
 	}
