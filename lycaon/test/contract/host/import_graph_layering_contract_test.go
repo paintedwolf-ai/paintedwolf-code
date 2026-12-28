@@ -41,11 +41,11 @@ func layeringRules() []layeringRule {
 			why:          "operation facts cannot import parser, executable bindings, live capabilities or domain hubs",
 		},
 		{
-			name:         "commandprogram consumes pure contracts and parsed plans only",
+			name:         "commandprogram consumes pure contracts, parsed plans, and descriptors leaf only",
 			fromGlob:     modulePath + "/internal/commandprogram",
 			forbidden:    modulePath + "/internal/",
-			allowImports: []string{modulePath + "/internal/toolcontract", modulePath + "/internal/commandsurface", modulePath + "/internal/policycode"},
-			why:          "evaluator ports are implemented by adapters; database, native tools, sessions and composition must not enter evaluation",
+			allowImports: []string{modulePath + "/internal/toolcontract", modulePath + "/internal/commandsurface", modulePath + "/internal/policycode", modulePath + "/internal/descriptors"},
+			why:          "evaluator ports are implemented by adapters; it consumes pure contracts, parsed plans, and the descriptors resource leaf — database, native tools, sessions, API, and composition must not enter evaluation",
 		},
 
 		{
@@ -319,6 +319,9 @@ func TestImportGraphLayeringMatcherAndBuildTagDiscovery(t *testing.T) {
 	// 4. Build-tagged files outside host OS/arch must still be discovered by scanGoImports.
 	writeGo("internal/tagged/only_windows.go", "//go:build windows\n\npackage tagged\nimport _ \"github.com/lycaon/lycaon/internal/api/admin\"\n")
 	writeGo("internal/tagged/only_linux.go", "//go:build linux\n\npackage tagged\nimport _ \"github.com/lycaon/lycaon/internal/api/admin\"\n")
+	// 4b. commandprogram must reject child of descriptors (no subtree allowance), sibling db, and composition root app.
+	writeGo("internal/commandprogram/bad_child.go", "package commandprogram\nimport _ \"github.com/lycaon/lycaon/internal/descriptors/child\"\n")
+	writeGo("internal/commandprogram/bad_sibling.go", "package commandprogram\nimport _ \"github.com/lycaon/lycaon/internal/db\"\nimport _ \"github.com/lycaon/lycaon/internal/app\"\n")
 
 	// Permitted edges that MUST NOT trigger violations:
 	// 5. Exact composition root internal/app and internal/app/wire.
@@ -328,6 +331,8 @@ func TestImportGraphLayeringMatcherAndBuildTagDiscovery(t *testing.T) {
 	writeGo("internal/api/a/ok.go", "package a\nimport _ \"github.com/lycaon/lycaon/internal/api/b\"\n")
 	// 7. tools/native/command importing sibling subpackages (toolkit, terminal, other sibling).
 	writeGo("internal/tools/native/command/ok.go", "package command\nimport _ \"github.com/lycaon/lycaon/internal/tools/native/toolkit\"\nimport _ \"github.com/lycaon/lycaon/internal/tools/native/sibling\"\n")
+	// 8. commandprogram importing exact internal/descriptors resource leaf.
+	writeGo("internal/commandprogram/ok.go", "package commandprogram\nimport _ \"github.com/lycaon/lycaon/internal/descriptors\"\n")
 
 	importsByFile := scanGoImports(t, tmp)
 	hits := evaluateLayeringRules(rules, importsByFile, tmp, modulePath)
@@ -343,6 +348,9 @@ func TestImportGraphLayeringMatcherAndBuildTagDiscovery(t *testing.T) {
 		"internal/tools/native/command/bad.go -> github.com/lycaon/lycaon/internal/tools/native",
 		"internal/tagged/only_windows.go -> github.com/lycaon/lycaon/internal/api/admin",
 		"internal/tagged/only_linux.go -> github.com/lycaon/lycaon/internal/api/admin",
+		"internal/commandprogram/bad_child.go -> github.com/lycaon/lycaon/internal/descriptors/child",
+		"internal/commandprogram/bad_sibling.go -> github.com/lycaon/lycaon/internal/db",
+		"internal/commandprogram/bad_sibling.go -> github.com/lycaon/lycaon/internal/app",
 	}
 	for _, w := range want {
 		if !got[w] {
