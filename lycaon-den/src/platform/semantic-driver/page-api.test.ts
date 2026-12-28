@@ -223,8 +223,12 @@ describe("semantic driver XHR idle tracking", () => {
       { method: "GET", url: "/api/chained-1", status: 200 },
       { method: "POST", url: "/api/chained-2", status: 204 },
     ]);
-    expect(requests[0].seq).toBeLessThan(requests[1].seq);
-    expect(requests[1].seq).toBeLessThan(requests[2].seq);
+    const [first, second, third] = requests;
+    if (!first || !second || !third) {
+      throw new Error(`expected 3 request records, got ${requests.length}`);
+    }
+    expect(first.seq).toBeLessThan(second.seq);
+    expect(second.seq).toBeLessThan(third.seq);
   });
 });
 
