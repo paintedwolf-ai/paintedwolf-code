@@ -40,7 +40,6 @@ describe("contribution store wiring", () => {
 
   afterEach(() => {
     setLycaonClientForTest(null);
-    setContributionRetrySleepForTest((ms) => new Promise((r) => setTimeout(r, ms)));
     resetContributionStoreForTest();
   });
 
