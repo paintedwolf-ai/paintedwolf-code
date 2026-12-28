@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { LycaonApiError } from "../api/http.ts";
 import type { CostSummary, SettingsLimitsResponse } from "../api/types.ts";
+import { API_ERROR_CODE } from "../api/vocab.generated.ts";
 import { createNoticeStore } from "../notices/notice-store.ts";
 import { sessionScope } from "../notices/notice-scope.ts";
 import { NANO_PER_USD } from "../cost/nano-usd.ts";
@@ -59,12 +60,25 @@ describe("SpendCeilingReachedNudge", () => {
       code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused.",
     }, sessionScope("proj-1", "sess-1"));
     const getCostSummary = vi.fn().mockResolvedValue({ estimated_nano_usd: 5 * NANO_PER_USD } satisfies Pick<CostSummary, "estimated_nano_usd">);
-    const getLimitsSettings = vi.fn().mockResolvedValue(limitsDoc());
-    const updateLimitsSettings = vi.fn().mockResolvedValue(limitsDoc());
+    let global = limitsDoc();
+    const getLimitsSettings = vi.fn(async (pid?: string) =>
+      pid ? { ...global, scope: "project" as const } : { ...global },
+    );
+    const updateLimitsSettings = vi.fn(async (
+      body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">,
+      pid?: string,
+    ) => {
+      if (!pid) global = { ...global, ...body };
+      return pid ? { ...global, scope: "project" as const } : { ...global };
+    });
     const onResume = vi.fn().mockResolvedValue(undefined);
     const operations = { summary: getCostSummary, limits: getLimitsSettings, update: updateLimitsSettings, resume: onResume };
     if (stage === "refused") onResume.mockResolvedValueOnce(false);
-    else operations[stage].mockRejectedValueOnce(new Error("Connection interrupted"));
+    else if (stage === "update") {
+      updateLimitsSettings.mockRejectedValueOnce(
+        new LycaonApiError("Validation rejected", 422, API_ERROR_CODE.INVALID_REQUEST),
+      );
+    } else operations[stage].mockRejectedValueOnce(new Error("Connection interrupted"));
     render(() => <SpendCeilingReachedNudge
       client={{ getCostSummary, getLimitsSettings, updateLimitsSettings } as never}
       notices={notices} sessionId="sess-1" projectId="proj-1"
