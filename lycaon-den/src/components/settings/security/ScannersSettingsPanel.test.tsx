@@ -853,7 +853,14 @@ describe("ScannersSettingsPanel", () => {
   });
 
   it("clears unresolved retry cache after authoritative catalog reload shows absence", async () => {
+    let listCalls = 0;
     const client = mockClient({
+      listScanners: vi.fn(async () => {
+        listCalls += 1;
+        return listCalls === 1
+          ? catalog
+          : { ...catalog, user_scanners_path: "/tmp/reloaded-scanners.yaml" };
+      }),
       replaceScannerSlot: vi
         .fn()
         .mockRejectedValueOnce(new LycaonApiError("slot update failed", 500, "internal_error"))
@@ -862,16 +869,15 @@ describe("ScannersSettingsPanel", () => {
 
     const { getByTestId } = render(() => <ScannersSettingsPanel client={client as never} />);
     await waitFor(() => expect(getByTestId("scanners-change-sast")).toBeTruthy());
-    const initialListCalls = client.listScanners.mock.calls.length;
 
     fireEvent.click(getByTestId("scanners-change-sast"));
     await waitFor(() => expect(screen.getByTestId("scanners-add-option-semgrep_sast")).toBeTruthy());
     fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
     await waitFor(() => expect(getByTestId("scanners-save-error")).toBeTruthy());
-    // Wait for the authoritative refresh (which still omits semgrep_sast) to settle.
-    await waitFor(() => expect(client.listScanners.mock.calls.length).toBeGreaterThan(initialListCalls));
-    await Promise.resolve();
-    await Promise.resolve();
+    // Wait for the authoritative refresh (which still omits semgrep_sast) to be accepted by the panel.
+    await waitFor(() =>
+      expect(getByTestId("scanners-settings-panel").textContent).toContain("/tmp/reloaded-scanners.yaml"),
+    );
 
     // Choosing again after authoritative absence must recreate before slot update.
     fireEvent.click(screen.getByTestId("scanners-add-option-semgrep_sast"));
