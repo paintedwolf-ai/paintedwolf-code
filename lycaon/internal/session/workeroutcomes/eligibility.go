@@ -369,9 +369,6 @@ func buildSubstantiveKey(req ReportEligibilityRequest, d ReportEligibilityDecisi
 	if len(req.Inputs.Obligations.PendingDeliveryJobs) > 0 {
 		fmt.Fprintf(&b, "|deliveries=%s", strings.Join(req.Inputs.Obligations.PendingDeliveryJobs, ","))
 	}
-	if req.SourceVerifyBlockerKey != "" {
-		fmt.Fprintf(&b, "|source_blocker=%s", req.SourceVerifyBlockerKey)
-	}
 	if len(req.Inputs.WholeSet.OutstandingWorkers) > 0 {
 		ids := make([]string, 0, len(req.Inputs.WholeSet.OutstandingWorkers))
 		for _, w := range req.Inputs.WholeSet.OutstandingWorkers {
