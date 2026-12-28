@@ -47,9 +47,11 @@ export async function runEditorAction(args: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<EditorActionRunResult> {
+  throwIfAborted(args.signal);
   const transcript = await args.client.listSessionMessages(args.sessionId, {
     limit: 1,
   });
+  throwIfAborted(args.signal);
   const newest = transcript.messages[transcript.messages.length - 1];
   const result = await dispatchContributionCommand(
     args.commandId,
@@ -60,6 +62,7 @@ export async function runEditorAction(args: {
     },
     args.context,
   );
+  throwIfAborted(args.signal);
   if (!result.ok) {
     throw new Error(result.message ?? editorActionFailure(result.reason));
   }

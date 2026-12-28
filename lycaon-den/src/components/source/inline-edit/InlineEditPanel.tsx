@@ -1,4 +1,4 @@
-import { Show, createMemo } from "solid-js";
+import { Show, createEffect, createMemo } from "solid-js";
 import { ResidentPortal } from "../../primitives/ResidentPortal.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { createOverlayShortcutScope } from "../../../platform/interaction/modal-focus-trap.ts";
@@ -17,6 +17,7 @@ import {
   inlineEditRenameProjectCount,
   inlineEditRenameScope,
   inlineEditRunning,
+  registerInlineEditDismissRunning,
   setInlineEditInstruction,
   setInlineEditRenameScope,
   walkInlineEditHistory,
@@ -62,6 +63,13 @@ function scopeButton(
 /** Anchored inline edit and rename surface. */
 export function InlineEditPanel(props: Props) {
   createOverlayShortcutScope(() => inlineEditOpen() != null);
+  createEffect(
+    () => (inlineEditOpen() != null ? props.onCancelRunning ?? null : null),
+    (onCancel) => {
+      if (!onCancel) return;
+      return registerInlineEditDismissRunning(onCancel);
+    },
+  );
   const rename = () => {
     const state = inlineEditOpen();
     return state?.mode.kind === "rename" ? state.mode : null;

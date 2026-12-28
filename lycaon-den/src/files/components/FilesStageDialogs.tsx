@@ -7,7 +7,7 @@ import { ContextMenu, type ContextMenuAnchor, type ContextMenuItem } from "../..
 import { clearScopePreview, clearSymbolEmphasis } from "../../components/source/editor/codemirror-theme.ts";
 import { UnsavedChangesDialog } from "../../components/source/editor/UnsavedChangesDialog.tsx";
 import { HunkReviewPanel } from "../../components/source/inline-edit/HunkReviewPanel.tsx";
-import { cancelInlineEdit } from "../../components/source/inline-edit/inline-edit-controller.ts";
+import { cancelInlineEdit, inlineEditOpen } from "../../components/source/inline-edit/inline-edit-controller.ts";
 import { InlineEditPanel } from "../../components/source/inline-edit/InlineEditPanel.tsx";
 import { submitInlineEditPanel } from "../../components/source/inline-edit/run-editor-action.ts";
 import { MarkSecretDialog } from "../../components/source/secrets/MarkSecretDialog.tsx";
@@ -43,9 +43,15 @@ export function FilesStageDialogs(props: {
     <>
       <InlineEditPanel
         mountEl={props.editorPane}
-        docText={() =>
-          buildContext()?.view.state.doc.toString() ?? ""
-        }
+        docText={() => {
+          const open = inlineEditOpen();
+          if (open) {
+            return getFilesEditorView(open.projectId, open.bufferKey)?.state.doc.toString() ?? "";
+          }
+          const buf = props.activeBuffer;
+          if (!buf || isComposedBufferKind(buf.kind)) return "";
+          return getFilesEditorView(props.projectId, buf.key)?.state.doc.toString() ?? "";
+        }}
         onSubmit={(text) => {
           const ctx = buildContext();
           if (ctx) void submitInlineEditPanel(ctx, text);

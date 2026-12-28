@@ -19,10 +19,14 @@ export type InlineEditMode =
   | { kind: "rename"; symbolName: string | null };
 
 export type InlineEditOpenState = {
+  /** Monotonic instance identity stamped on every fresh open. */
+  openId: number;
   projectId: string;
   rootId: string;
   path: string;
   bufferKey: string;
+  /** Tracked editor document revision captured when the panel opened; null for untracked/disk files. */
+  documentRevision?: number | null;
   scope: ResolvedInlineEditScope;
   mode: InlineEditMode;
   /** Anchor coords relative to the editor host (overlay positioning). */
@@ -44,6 +48,8 @@ const [renameProjectCount, setRenameProjectCountSignal] =
   createSignal<RenameProjectCount | null>(null);
 const [renameCountPending, setRenameCountPending] = createSignal(false);
 
+let nextOpenId = 0;
+let dismissRunningHandler: (() => void) | null = null;
 let history: string[] = [];
 let historyCursor = -1;
 let historyAnchor: string | null = null;
@@ -107,7 +113,7 @@ export function setInlineEditInstruction(value: string) {
 
 function isSameRenameTarget(
   current: InlineEditOpenState,
-  next: InlineEditOpenState,
+  next: Omit<InlineEditOpenState, "openId">,
 ): boolean {
   return (
     current.mode.kind === "rename" &&
@@ -125,10 +131,11 @@ function isSameRenameTarget(
 }
 
 /** Open a card; repeated rename for the same target preserves the live card. */
-export function openInlineEdit(state: InlineEditOpenState): boolean {
+export function openInlineEdit(state: Omit<InlineEditOpenState, "openId">): boolean {
   const current = openState();
   if (current && isSameRenameTarget(current, state)) return false;
-  setOpenState(state);
+  nextOpenId += 1;
+  setOpenState({ ...state, openId: nextOpenId });
   setInstruction("");
   setRunning(false);
   setError(null);
@@ -205,9 +212,25 @@ export function walkInlineEditHistory(delta: -1 | 1): string | null {
   return v;
 }
 
+export function registerInlineEditDismissRunning(handler: () => void): () => void {
+  dismissRunningHandler = handler;
+  return () => {
+    if (dismissRunningHandler === handler) dismissRunningHandler = null;
+  };
+}
+
+function dismissFromEscapeLadder() {
+  if (running() && dismissRunningHandler) {
+    dismissRunningHandler();
+    if (openState() != null) finishInlineEdit();
+    return;
+  }
+  finishInlineEdit();
+}
+
 registerEscapeLadderLayer("inlineEdit", {
   isOpen: () => openState() != null,
-  dismiss: finishInlineEdit,
+  dismiss: dismissFromEscapeLadder,
 });
 
 export function resetInlineEditForTests() {
@@ -215,6 +238,7 @@ export function resetInlineEditForTests() {
   setInstruction("");
   setRunning(false);
   setError(null);
+  dismissRunningHandler = null;
   history = [];
   historyCursor = -1;
   historyAnchor = null;
