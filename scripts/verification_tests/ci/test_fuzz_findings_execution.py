@@ -5,8 +5,11 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -198,6 +201,289 @@ class ExplorationCaptureTests(unittest.TestCase):
         self.assertEqual((self.findings_dir / flaky_rel).read_bytes(),
                          (self.module / "tagged/testdata/fuzz/FuzzTagged/flaky2").read_bytes())
 
+    def test_refuses_populated_findings_directory_without_modifying_prior_results(self):
+        self.findings_dir.mkdir(parents=True)
+        prior_file = self.findings_dir / "prior-evidence.txt"
+        prior_file.write_text("keep-me", encoding="utf-8")
+
+        stderr = io.StringIO()
+        with patch.object(fuzz_plan, "listed", return_value={"./plain": ["FuzzPlain"], "./tagged": ["FuzzTagged"]}), \
+             patch.object(fuzz_plan, "go") as mock_go, \
+             contextlib.redirect_stderr(stderr):
+            code = fuzz_plan.main(["run"])
+
+        self.assertEqual(code, 1)
+        mock_go.assert_not_called()
+        self.assertTrue(prior_file.is_file())
+        self.assertEqual(prior_file.read_text(encoding="utf-8"), "keep-me")
+        self.assertIn("non-empty", stderr.getvalue())
+
+    def test_interrupted_batch_with_dummy_child_preserves_completed_snapshot_and_exits_nonzero(self):
+        summary_file = self.findings_dir.parent / "step-summary.md"
+        child_pids = []
+        real_popen = subprocess.Popen
+
+        def fake_go(*args, capture=True):
+            if any(arg.startswith("-fuzz=^FuzzPlain$") for arg in args):
+                crash_dir = self.module / "plain" / "testdata" / "fuzz" / "FuzzPlain"
+                crash_dir.mkdir(parents=True, exist_ok=True)
+                (crash_dir / "crash1").write_bytes(b"go test fuzz v1\nstring(\"crash1\")\n")
+                return subprocess.CompletedProcess(args, 1, stdout="--- FAIL: FuzzPlain\npanic: crash1\n", stderr="")
+            if any("/crash1" in arg for arg in args):
+                return subprocess.CompletedProcess(args, 1, stdout="FAIL\n", stderr="")
+            if any(arg.startswith("-fuzz=^FuzzTagged$") for arg in args):
+                # Controlled dummy child that pauses until terminated by SIGTERM.
+                proc = real_popen(
+                    [sys.executable, "-c", "import signal; print('ready', flush=True); signal.pause()"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                child_pids.append(proc.pid)
+                assert proc.stdout is not None
+                proc.stdout.readline()  # deterministic ready barrier before signaling
+                killer = threading.Thread(target=lambda: os.kill(os.getpid(), signal.SIGTERM), daemon=True)
+                killer.start()
+                try:
+                    stdout, stderr_out = proc.communicate()
+                except BaseException:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        proc.wait()
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                    if proc.stderr is not None:
+                        proc.stderr.close()
+                    raise
+                return subprocess.CompletedProcess(args, proc.returncode, stdout=stdout, stderr=stderr_out)
+            return subprocess.CompletedProcess(args, 0, stdout="ok\n", stderr="")
+
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary_file)}), \
+             patch.object(fuzz_plan, "listed", return_value={"./plain": ["FuzzPlain"], "./tagged": ["FuzzTagged"]}), \
+             patch.object(fuzz_plan, "go", side_effect=fake_go), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+            code = fuzz_plan.main(["run"])
+
+        self.assertEqual(code, 128 + int(signal.SIGTERM))
+        self.assertEqual(len(child_pids), 1)
+        # Strict artifact reader accepts the coherent committed snapshot from completed target 1.
+        loaded = findings.load_artifact(self.findings_dir, PLAN)
+        self.assertEqual(len(loaded), 1)
+        rel, data, entry = loaded[0]
+        self.assertEqual(rel, findings.finding_rel_path("./plain", "FuzzPlain", "crash1"))
+        self.assertEqual(data, b"go test fuzz v1\nstring(\"crash1\")\n")
+        self.assertEqual(entry["id"], "crash1")
+        self.assertTrue(entry["reproduced"])
+        # No stray staging or previous-snapshot directories remain in parent.
+        stray = [p.name for p in self.findings_dir.parent.iterdir() if ".stage-" in p.name or ".prev-" in p.name]
+        self.assertEqual(stray, [])
+        # Stderr and step summary explicitly distinguish interrupted from complete.
+        self.assertIn("interrupted (1/2 target(s) completed", stderr.getvalue())
+        self.assertIn("| `./tagged` | `FuzzTagged` | 2 | interrupted |", stderr.getvalue())
+        step_text = summary_file.read_text(encoding="utf-8")
+        self.assertIn("(interrupted: 1/2 target(s))", step_text)
+
+    def test_signal_during_snapshot_publish_interval_still_leaves_coherent_artifact_and_exits_nonzero(self):
+        real_rename = os.rename
+        signaled = {"done": False}
+
+        def interrupting_rename(src, dst):
+            result = real_rename(src, dst)
+            if not signaled["done"] and Path(dst) == self.findings_dir:
+                signaled["done"] = True
+                os.kill(os.getpid(), signal.SIGTERM)
+            return result
+
+        def fake_go(*args, capture=True):
+            if any(arg.startswith("-fuzz=^FuzzPlain$") for arg in args):
+                crash_dir = self.module / "plain" / "testdata" / "fuzz" / "FuzzPlain"
+                crash_dir.mkdir(parents=True, exist_ok=True)
+                (crash_dir / "c1").write_bytes(b"go test fuzz v1\nstring(\"c1\")\n")
+                return subprocess.CompletedProcess(args, 1, stdout="panic: c1\n", stderr="")
+            if any("/c1" in arg for arg in args):
+                return subprocess.CompletedProcess(args, 1, stdout="FAIL\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="ok\n", stderr="")
+
+        stderr = io.StringIO()
+        with patch.object(fuzz_plan.os, "rename", side_effect=interrupting_rename), \
+             patch.object(fuzz_plan, "listed", return_value={"./plain": ["FuzzPlain"], "./tagged": ["FuzzTagged"]}), \
+             patch.object(fuzz_plan, "go", side_effect=fake_go), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+            code = fuzz_plan.main(["run"])
+
+        self.assertTrue(signaled["done"])
+        self.assertEqual(code, 128 + int(signal.SIGTERM))
+        loaded = findings.load_artifact(self.findings_dir, PLAN)
+        self.assertEqual([entry["id"] for _, _, entry in loaded], ["c1"])
+        self.assertIn("interrupted (0/2 target(s) completed", stderr.getvalue())
+
+    def test_interrupted_run_with_zero_crashers_exits_nonzero_and_writes_no_manifest(self):
+        def fake_go(*args, capture=True):
+            if any(arg.startswith("-fuzz=^FuzzPlain$") for arg in args):
+                os.kill(os.getpid(), signal.SIGTERM)
+            return subprocess.CompletedProcess(args, 0, stdout="ok\n", stderr="")
+
+        stderr = io.StringIO()
+        with patch.object(fuzz_plan, "listed", return_value={"./plain": ["FuzzPlain"], "./tagged": ["FuzzTagged"]}), \
+             patch.object(fuzz_plan, "go", side_effect=fake_go), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+            code = fuzz_plan.main(["run"])
+
+        self.assertEqual(code, 128 + int(signal.SIGTERM))
+        self.assertFalse(self.findings_dir.exists())
+        self.assertIn("interrupted (0/2 target(s) completed", stderr.getvalue())
+
+    def test_existing_sibling_sentinel_survives_failed_first_rename(self):
+        guard = fuzz_plan._SignalGuard()
+        publisher = fuzz_plan._SnapshotPublisher(self.findings_dir, guard)
+        publisher.validate_destination()
+
+        rel1 = findings.finding_rel_path("./plain", "FuzzPlain", "snap1")
+        entry1 = _make_entry(finding_id="snap1")
+        publisher.add_and_publish(rel1, b"first-snapshot", entry1)
+
+        # Create a sibling sentinel in the same parent directory.
+        sentinel_dir = self.findings_dir.parent / f".{self.findings_dir.name}.prev-sentinel"
+        sentinel_dir.mkdir()
+        sentinel_file = sentinel_dir / "keep.txt"
+        sentinel_file.write_text("unrelated-prior-data", encoding="utf-8")
+
+        real_rename = os.rename
+        def fail_first_rename(src, dst):
+            if Path(src) == self.findings_dir:
+                raise OSError("simulated first rename failure")
+            return real_rename(src, dst)
+
+        rel2 = findings.finding_rel_path("./tagged", "FuzzTagged", "snap2")
+        entry2 = _make_entry(package="./tagged", target="FuzzTagged", finding_id="snap2")
+        with patch.object(fuzz_plan.os, "rename", side_effect=fail_first_rename):
+            with self.assertRaises(OSError):
+                publisher.add_and_publish(rel2, b"second-snapshot", entry2)
+
+        # Sibling sentinel and prior committed snapshot both survive untouched.
+        self.assertEqual(sentinel_file.read_text(encoding="utf-8"), "unrelated-prior-data")
+        loaded = findings.load_artifact(self.findings_dir, PLAN)
+        self.assertEqual([entry["id"] for _, _, entry in loaded], ["snap1"])
+
+    def test_second_rename_failure_recovers_and_preserves_prior_snapshot(self):
+        guard = fuzz_plan._SignalGuard()
+        publisher = fuzz_plan._SnapshotPublisher(self.findings_dir, guard)
+        publisher.validate_destination()
+
+        rel1 = findings.finding_rel_path("./plain", "FuzzPlain", "snap1")
+        entry1 = _make_entry(finding_id="snap1")
+        publisher.add_and_publish(rel1, b"first-snapshot", entry1)
+
+        real_rename = os.rename
+        def fail_second_rename(src, dst):
+            if ".stage-" in Path(src).name and Path(dst) == self.findings_dir:
+                raise OSError("simulated second rename failure")
+            return real_rename(src, dst)
+
+        rel2 = findings.finding_rel_path("./tagged", "FuzzTagged", "snap2")
+        entry2 = _make_entry(package="./tagged", target="FuzzTagged", finding_id="snap2")
+        with patch.object(fuzz_plan.os, "rename", side_effect=fail_second_rename):
+            with self.assertRaises(OSError):
+                publisher.add_and_publish(rel2, b"second-snapshot", entry2)
+
+        # Recovery restored the prior coherent snapshot at target_dir.
+        loaded = findings.load_artifact(self.findings_dir, PLAN)
+        self.assertEqual([entry["id"] for _, _, entry in loaded], ["snap1"])
+        self.assertEqual(loaded[0][1], b"first-snapshot")
+
+    def test_competing_destination_populated_after_validation_is_preserved_untouched(self):
+        guard = fuzz_plan._SignalGuard()
+        publisher = fuzz_plan._SnapshotPublisher(self.findings_dir, guard)
+        publisher.validate_destination()
+
+        # Competing writer populates destination AFTER validation succeeded.
+        self.findings_dir.mkdir(parents=True, exist_ok=True)
+        competing = self.findings_dir / "competing-evidence.txt"
+        competing.write_text("from-other-writer", encoding="utf-8")
+
+        rel1 = findings.finding_rel_path("./plain", "FuzzPlain", "snap1")
+        entry1 = _make_entry(finding_id="snap1")
+        with self.assertRaises(ValueError):
+            publisher.add_and_publish(rel1, b"first-snapshot", entry1)
+
+        self.assertTrue(competing.is_file())
+        self.assertEqual(competing.read_text(encoding="utf-8"), "from-other-writer")
+        self.assertFalse((self.findings_dir / findings.MANIFEST_NAME).exists())
+
+    def test_second_publication_preserves_foreign_sentinel_added_inside_published_directory(self):
+        guard = fuzz_plan._SignalGuard()
+        publisher = fuzz_plan._SnapshotPublisher(self.findings_dir, guard)
+        publisher.validate_destination()
+
+        rel1 = findings.finding_rel_path("./plain", "FuzzPlain", "snap1")
+        entry1 = _make_entry(finding_id="snap1")
+        publisher.add_and_publish(rel1, b"first-snapshot", entry1)
+
+        # An unrelated foreign sentinel is placed inside the already-published directory.
+        foreign = self.findings_dir / "foreign-sentinel.txt"
+        foreign.write_text("do-not-delete", encoding="utf-8")
+
+        rel2 = findings.finding_rel_path("./tagged", "FuzzTagged", "snap2")
+        entry2 = _make_entry(package="./tagged", target="FuzzTagged", finding_id="snap2")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            publisher.add_and_publish(rel2, b"second-snapshot", entry2)
+
+        # New target_dir is a clean coherent snapshot of snap1 + snap2.
+        loaded = findings.load_artifact(self.findings_dir, PLAN)
+        self.assertEqual([entry["id"] for _, _, entry in loaded], ["snap1", "snap2"])
+
+        # Foreign sentinel was NOT deleted; the whole parked snapshot is retained and locatable.
+        self.assertEqual(len(publisher.retained_parked_dirs), 1)
+        retained = publisher.retained_parked_dirs[0]
+        self.assertIn(str(retained), stderr.getvalue())
+        self.assertEqual((retained / "foreign-sentinel.txt").read_text(encoding="utf-8"), "do-not-delete")
+        self.assertTrue((retained / findings.MANIFEST_NAME).is_file())
+
+    def test_second_publication_preserves_equal_length_in_place_rewrite(self):
+        guard = fuzz_plan._SignalGuard()
+        publisher = fuzz_plan._SnapshotPublisher(self.findings_dir, guard)
+        publisher.validate_destination()
+
+        original_payload = b"first-snapshot"
+        rewritten_payload = b"EDITED-payload"
+        self.assertEqual(len(original_payload), len(rewritten_payload))
+
+        rel1 = findings.finding_rel_path("./plain", "FuzzPlain", "snap1")
+        entry1 = _make_entry(finding_id="snap1")
+        publisher.add_and_publish(rel1, original_payload, entry1)
+
+        published_file = self.findings_dir / rel1
+        before_stat = os.lstat(published_file)
+        with published_file.open("r+b") as handle:
+            handle.seek(0)
+            handle.write(rewritten_payload)
+        after_stat = os.lstat(published_file)
+        # Confirm device, inode, and byte length are unchanged by the in-place edit.
+        self.assertEqual(
+            (before_stat.st_dev, before_stat.st_ino, before_stat.st_size),
+            (after_stat.st_dev, after_stat.st_ino, after_stat.st_size),
+        )
+
+        rel2 = findings.finding_rel_path("./tagged", "FuzzTagged", "snap2")
+        entry2 = _make_entry(package="./tagged", target="FuzzTagged", finding_id="snap2")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            publisher.add_and_publish(rel2, b"second-snapshot", entry2)
+
+        # New target_dir is a clean coherent snapshot of snap1 + snap2.
+        loaded = findings.load_artifact(self.findings_dir, PLAN)
+        self.assertEqual([entry["id"] for _, _, entry in loaded], ["snap1", "snap2"])
+        self.assertEqual(loaded[0][1], original_payload)
+
+        # Equal-length rewrite was detected by digest; entire parked snapshot is retained and locatable.
+        self.assertEqual(len(publisher.retained_parked_dirs), 1)
+        retained = publisher.retained_parked_dirs[0]
+        self.assertIn(str(retained), stderr.getvalue())
+        self.assertEqual((retained / rel1).read_bytes(), rewritten_payload)
+        self.assertTrue((retained / findings.MANIFEST_NAME).is_file())
+
 
 class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
     def setUp(self):
@@ -375,8 +661,19 @@ class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
 
 
 class FindingsGateAndClearTests(GitFixtureMixin, unittest.TestCase):
+    def _isolate_findings_cli_env(self):
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if not (k.startswith("PW_FUZZ_FINDINGS_") or k == "GITHUB_STEP_SUMMARY")
+        }
+        env_patch = patch.dict(os.environ, clean_env, clear=True)
+        env_patch.start()
+        return env_patch
+
     def setUp(self):
         self.setUpRepo(with_findings_branch=True)
+        env_patch = self._isolate_findings_cli_env()
+        self.addCleanup(env_patch.stop)
 
     def test_gate_passes_empty_fails_unresolved_or_mismatched_and_passes_when_committed(self):
         receipt_file = self.root / "receipt.json"
@@ -516,6 +813,71 @@ class FindingsGateAndClearTests(GitFixtureMixin, unittest.TestCase):
             _write_artifact(art, [(rel, b"x", _make_entry(finding_id="cli1"))])
             self.assertEqual(findings.main(["file", "--repo", str(self.repo), "--artifact-dir", str(art)]), 0)
             self.assertEqual(findings.main(["clear", "--repo", str(self.repo)]), 0)
+
+    def test_cli_isolation_blocks_caller_env_and_allows_explicit_overrides(self):
+        # Create a temp local alternate remote with an unresolved finding so any
+        # leaked PW_FUZZ_FINDINGS_REMOTE/BRANCH/REF/OFFLINE redirects check to fail.
+        alt_remote = self.root / "alt-origin.git"
+        alt_remote.mkdir()
+        _git(alt_remote, "init", "--bare", "-b", "main")
+        alt_seed = self.root / "alt-seed"
+        _git(self.root, "clone", str(alt_remote), str(alt_seed))
+        _git(alt_seed, "config", "user.name", "Alt")
+        _git(alt_seed, "config", "user.email", "alt@example.com")
+        _git(alt_seed, "checkout", "--orphan", "alt-findings")
+        rel = findings.finding_rel_path("./plain", "FuzzPlain", "alt1")
+        entry = _make_entry(finding_id="alt1")
+        (alt_seed / rel).parent.mkdir(parents=True, exist_ok=True)
+        (alt_seed / rel).write_bytes(b"alt-crasher")
+        (alt_seed / findings.sidecar_rel_path(rel)).write_text(json.dumps(entry) + "\n", encoding="utf-8")
+        _git(alt_seed, "add", "--", rel, findings.sidecar_rel_path(rel))
+        _git(alt_seed, "commit", "-m", "alt open finding")
+        _git(alt_seed, "push", "origin", "HEAD:refs/heads/alt-findings")
+        _git(self.repo, "remote", "add", "alt", str(alt_remote))
+
+        sentinel_receipt = self.root / "caller-sentinel-receipt.json"
+        sentinel_receipt.write_text("caller-untouched\n", encoding="utf-8")
+        caller_summary = self.root / "caller-step-summary.md"
+        caller_summary.write_text("caller-summary\n", encoding="utf-8")
+        caller_env = {
+            "PW_FUZZ_FINDINGS_RECEIPT": str(sentinel_receipt),
+            "PW_FUZZ_FINDINGS_REMOTE": "alt",
+            "PW_FUZZ_FINDINGS_BRANCH": "alt-findings",
+            "PW_FUZZ_FINDINGS_REF": "refs/heads/alt-findings",
+            "PW_FUZZ_FINDINGS_OFFLINE": "1",
+            "GITHUB_STEP_SUMMARY": str(caller_summary),
+        }
+
+        with patch.dict(os.environ, caller_env):
+            iso = self._isolate_findings_cli_env()
+            try:
+                for key in caller_env:
+                    self.assertNotIn(key, os.environ)
+                with patch.object(findings, "catalog", return_value=PLAN), contextlib.redirect_stderr(io.StringIO()):
+                    # Isolated defaults read clean origin/fuzz-findings and do not touch caller sentinel.
+                    self.assertEqual(findings.main(["check", "--repo", str(self.repo)]), 0)
+                    self.assertEqual(sentinel_receipt.read_text(encoding="utf-8"), "caller-untouched\n")
+                    self.assertEqual(caller_summary.read_text(encoding="utf-8"), "caller-summary\n")
+
+                    # Explicit overrides write only to the explicit temp receipt and read the explicit temp remote.
+                    explicit_receipt = self.root / "explicit-receipt.json"
+                    self.assertEqual(
+                        findings.main(["check", "--repo", str(self.repo), "--receipt", str(explicit_receipt)]),
+                        0,
+                    )
+                    self.assertTrue(explicit_receipt.is_file())
+                    self.assertEqual(json.loads(explicit_receipt.read_text(encoding="utf-8"))["open_count"], 0)
+                    self.assertEqual(sentinel_receipt.read_text(encoding="utf-8"), "caller-untouched\n")
+
+                    self.assertEqual(
+                        findings.main(["check", "--repo", str(self.repo), "--remote", "alt", "--branch", "alt-findings"]),
+                        1,
+                    )
+            finally:
+                iso.stop()
+            # Parent environment is restored after isolation teardown.
+            for key, expected in caller_env.items():
+                self.assertEqual(os.environ.get(key), expected)
 
 
 class FindingsWorkflowAndPlanLaws(unittest.TestCase):
