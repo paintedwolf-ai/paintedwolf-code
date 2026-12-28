@@ -40,9 +40,7 @@ func TestWorkflowArchiveChecksums(t *testing.T) {
 	for _, archiveDir := range archiveDirs {
 		t.Run(archiveDir, func(t *testing.T) {
 			t.Parallel()
-			if err := verifyWorkflowArchiveDir(archiveDir); err != nil {
-				t.Fatal(err)
-			}
+			contractcheck.FailErr(t, "verify workflow archive", verifyWorkflowArchiveDir(archiveDir))
 		})
 	}
 }
@@ -180,9 +178,7 @@ func TestVerifyWorkflowArchiveDirRejectsDuplicatesAndChecksBothDirections(t *tes
 			"a.yaml": identicalBody,
 			"b.yaml": identicalBody,
 		}, sums)
-		if err := verifyWorkflowArchiveDir(dir); err != nil {
-			t.Fatalf("distinct names with identical contents failed: %v", err)
-		}
+		contractcheck.FailErr(t, "verify distinct names with identical contents", verifyWorkflowArchiveDir(dir))
 	})
 
 	t.Run("accepts same filename across distinct archive versions", func(t *testing.T) {
@@ -193,12 +189,8 @@ func TestVerifyWorkflowArchiveDirRejectsDuplicatesAndChecksBothDirections(t *tes
 		v2Body := "id: sample\nversion: 2.0.0\n"
 		writeArchive(t, v1, map[string]string{"workflow.yaml": identicalBody}, identicalHex+"  workflow.yaml\n")
 		writeArchive(t, v2, map[string]string{"workflow.yaml": v2Body}, hashOf(v2Body)+"  workflow.yaml\n")
-		if err := verifyWorkflowArchiveDir(v1); err != nil {
-			t.Fatalf("v1 failed: %v", err)
-		}
-		if err := verifyWorkflowArchiveDir(v2); err != nil {
-			t.Fatalf("v2 failed: %v", err)
-		}
+		contractcheck.FailErr(t, "verify archive v1", verifyWorkflowArchiveDir(v1))
+		contractcheck.FailErr(t, "verify archive v2", verifyWorkflowArchiveDir(v2))
 	})
 
 	t.Run("enforces both directions", func(t *testing.T) {
