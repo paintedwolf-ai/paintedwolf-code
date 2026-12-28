@@ -49,7 +49,7 @@ func (s *IgnoreStore) FindingLedger(ctx context.Context, canonicalPath string, r
 		descending = "1"
 	}
 	scope := pagecursor.Scope(canonicalPath, filter.FilterJson, string(order.key), descending)
-	out, err := findingLedgerPageWithQueries(ctx, s.tx.queries, filter, order, scope, req.Cursor, limit)
+	out, err := findingLedgerPageWithQueries(ctx, s.tx.queries, filter, order, scope, req.Cursor, req.Limit)
 	if err != nil {
 		return nil, err
 	}
