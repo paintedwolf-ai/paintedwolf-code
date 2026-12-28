@@ -71,8 +71,8 @@ it("does not publish sessions for missing roots or blank document paths", () => 
 
 it("closes an open inline panel and clears its scope preview when switching active buffers", () => {
   const f = filesControllerFixture("editor-buffer-switch");
-  const keyA = f.open({ path: "a.ts" });
-  const keyB = f.open({ path: "b.ts" });
+  const keyA = f.open("a.ts");
+  const keyB = f.open("b.ts");
   const viewA = { id: "view-a" } as unknown as EditorView;
   vi.mocked(getFilesEditorView).mockImplementation((_pid, key) => (key === keyA ? viewA : undefined));
   const [opened, setOpened] = createSignal<ReturnType<typeof inlineEditOpen>>(null);
