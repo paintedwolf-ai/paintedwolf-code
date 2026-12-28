@@ -73,7 +73,7 @@ export function ProvidersPanel(props: Props) {
     currentForm = { ...currentForm, ...patch };
     publishForm(draft => { Object.assign(draft, patch); });
   };
-  const { card, patchCard, onKindChange, addProvider, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders } = createProviderActions({
+  const { card, patchCard, onKindChange, addProvider, resetPendingAdd, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders } = createProviderActions({
     client: () => props.client,
     providers: () => props.providers,
     settingsStore: () => props.settingsStore,
@@ -145,6 +145,7 @@ export function ProvidersPanel(props: Props) {
   };
 
   const closeAddDialog = () => {
+    resetPendingAdd();
     setShowAddForm(false);
     props.onAddOpenChange?.(false);
     setForm(emptyForm());
@@ -158,6 +159,7 @@ export function ProvidersPanel(props: Props) {
   };
 
   const openAddForm = () => {
+    resetPendingAdd();
     setKindQuery("");
     setForm(emptyForm());
     setShowAddForm(true);

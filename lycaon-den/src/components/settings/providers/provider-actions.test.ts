@@ -198,26 +198,112 @@ describe("provider actions", () => {
     expect(replaceProviderCredential).not.toHaveBeenCalled();
     expect(formState.error).toBe("create refused");
 
-    // 2. Committed create + credential failure: catalog refreshes, credential error shown.
+    // 2. Committed create + credential failure: catalog refreshes, credential error shown with remaining step.
     await actions.addProvider();
     expect(createProvider).toHaveBeenCalledTimes(2);
     expect(replaceProviderCredential).toHaveBeenCalledTimes(1);
     expect(store.state.providers.map((p) => p.id)).toEqual(["acme"]);
-    expect(formState.error).toBe("credential store unavailable");
+    expect(formState.error).toContain("credential store unavailable");
 
-    // 3. Retry after credential failure: skips createProvider, runs credential save, fails on reload.
+    // 3. Retry after credential failure: skips createProvider, runs credential save, clears apiKey, fails on reload.
     await actions.addProvider();
     expect(createProvider).toHaveBeenCalledTimes(2);
     expect(replaceProviderCredential).toHaveBeenCalledTimes(2);
-    expect(formState.error).toBe("reload transient failure");
+    expect(formState.apiKey).toBe("");
+    expect(formState.error).toContain("reload transient failure");
 
-    // 4. Retry after reload failure: skips BOTH createProvider and replaceProviderCredential, finishes cleanly.
+    // 4. Editing credential input on a reload-only retry is refused rather than silently discarded.
+    formState = { ...formState, apiKey: "synthetic-key-edited" };
+    await actions.addProvider();
+    expect(createProvider).toHaveBeenCalledTimes(2);
+    expect(replaceProviderCredential).toHaveBeenCalledTimes(2);
+    expect(listProviders).toHaveBeenCalledTimes(2);
+    expect(formState.error).toBeTruthy();
+
+    // 5. Clearing the extra credential input and retrying finishes reload cleanly without re-creating or re-writing credential.
+    formState = { ...formState, apiKey: "" };
     await actions.addProvider();
     expect(createProvider).toHaveBeenCalledTimes(2);
     expect(replaceProviderCredential).toHaveBeenCalledTimes(2);
     expect(setShowAddForm).toHaveBeenCalledWith(false);
     expect(setSelectedId).toHaveBeenCalledWith("acme");
     expect(formState.apiKey).toBe("");
+  });
+
+  it("blocks committed-config drift across retries and prevents client-A create from writing credentials to client-B", async () => {
+    const tmpl = {
+      kind: "azure_openai",
+      label: "Azure",
+      base_url: "https://azure.example.com",
+      endpoint_style: "url",
+      requires_api_key: true,
+      api_key_optional: false,
+      requires_deployments: true,
+    };
+    let formState = {
+      ...emptyForm(),
+      kind: "azure_openai",
+      label: "Az1",
+      baseUrl: "https://azure.example.com",
+      models: "dep-a",
+      apiKey: "synthetic-key-a",
+      requireApiKey: true,
+    };
+    const store = createSettingsStore({ providers: [] });
+    const createdProvider: ProviderMeta = {
+      ...includedProvider(),
+      id: "az1",
+      kind: "azure_openai",
+      label: "Az1",
+      base_url: "https://azure.example.com",
+    };
+
+    const clientA = stubClient({
+      createProvider: vi.fn().mockResolvedValue(createdProvider),
+      replaceProviderCredential: vi.fn().mockRejectedValue(new Error("cred-fail-a")),
+      listProviders: vi.fn().mockResolvedValue({ providers: [createdProvider] }),
+    });
+    const clientB = stubClient({
+      createProvider: vi.fn().mockResolvedValue(createdProvider),
+      replaceProviderCredential: vi.fn().mockResolvedValue(createdProvider),
+      listProviders: vi.fn().mockResolvedValue({ providers: [createdProvider] }),
+    });
+    let activeClient: LycaonClient = clientA;
+
+    const actions = createProviderActions({
+      client: () => activeClient,
+      providers: () => store.state.providers,
+      settingsStore: () => store,
+      form: () => formState,
+      setForm: (patch) => { formState = { ...formState, ...patch }; },
+      kinds: () => [tmpl as never],
+      selectedTemplate: () => tmpl as never,
+      existingIds: () => new Set(store.state.providers.map((p) => p.id)),
+      selectedId: () => null,
+      setSelectedId: vi.fn(),
+      setShowAddForm: vi.fn(),
+      notifyAddOpenChange: vi.fn(),
+      removeProviderFromSettings: vi.fn(),
+    });
+
+    // Commit create on client A; credential fails.
+    await actions.addProvider();
+    expect(clientA.createProvider).toHaveBeenCalledTimes(1);
+    expect(clientA.replaceProviderCredential).toHaveBeenCalledTimes(1);
+
+    // Editing deployment/models between attempts must NOT silently succeed or call credential save.
+    formState = { ...formState, models: "dep-b" };
+    await actions.addProvider();
+    expect(clientA.createProvider).toHaveBeenCalledTimes(1);
+    expect(clientA.replaceProviderCredential).toHaveBeenCalledTimes(1);
+    expect(formState.error).toBeTruthy();
+
+    // Switching to client B invalidates client A's pendingAdd: client B must NOT receive a credential write without its own create.
+    activeClient = clientB;
+    formState = { ...formState, models: "dep-a" };
+    await actions.addProvider();
+    expect(clientB.createProvider).toHaveBeenCalledTimes(1);
+    expect(clientB.replaceProviderCredential).toHaveBeenCalledTimes(1);
   });
 
   it("drops stale cross-provider list snapshots and preserves primary test outcome on secondary list failure", async () => {
