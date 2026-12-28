@@ -603,14 +603,20 @@ describe("FilesTree pointer, location, keyboard, and editing ownership", () => {
     navEl.remove();
   });
 
-  it("guards delayed create and rename settlements by owner and generation", async () => {
+  it("guards delayed create and rename settlements by owner, project, disposal, and generation", async () => {
     let resolveCreate!: (path: string) => void;
     let rejectRename!: (err: Error) => void;
     const createEntry = vi.fn(() => new Promise<string>((r) => { resolveCreate = r; }));
     const openFile = vi.fn();
     const confirmSourceChange = vi.fn();
-    const onCommitRename = vi.fn(() => new Promise<void>((_, rej) => { rejectRename = rej; }));
+    const onCommitRename = vi.fn(
+      (_rootId: string, fromPath: string) =>
+        fromPath === "old.ts"
+          ? new Promise<void>((_, rej) => { rejectRename = rej; })
+          : Promise.resolve(),
+    );
     const onCancelRename = vi.fn();
+    const [projectId, setProjectId] = createSignal("p1");
     const [renaming, setRenaming] = createSignal<{ rootId: string; path: string; isDir: boolean } | null>({
       rootId: "r1",
       path: "old.ts",
@@ -621,6 +627,7 @@ describe("FilesTree pointer, location, keyboard, and editing ownership", () => {
     const editing = createRoot((d) => {
       dispose = d;
       const e = createFilesTreeEditing({
+        projectId,
         displayModel: () => ({ indexOfEntry: () => -1, rowAt: () => undefined } as never),
         disclose: async () => undefined,
         createEntry,
@@ -634,7 +641,7 @@ describe("FilesTree pointer, location, keyboard, and editing ownership", () => {
       return e;
     });
 
-    // Delayed create cannot clear a newer draft or open the stale file.
+    // 1) Delayed create on same project reflects creation without clearing the newer draft or opening the stale file.
     await editing.startNaming("r1", "src", "file");
     const createPromise = editing.submitName("r1", "app", "src", "first.ts");
     editing.cancelNaming("r1", "src");
@@ -645,7 +652,26 @@ describe("FilesTree pointer, location, keyboard, and editing ownership", () => {
     expect(openFile).not.toHaveBeenCalled();
     expect(confirmSourceChange).toHaveBeenCalledTimes(1);
 
-    // Delayed rename failure cannot leak error onto a retargeted rename owner.
+    // 2) Delayed create after switching projects does not notify the new project or open a stale file.
+    confirmSourceChange.mockClear();
+    await editing.startNaming("r1", "src", "file");
+    const switchedCreate = editing.submitName("r1", "app", "src", "second.ts");
+    setProjectId("p2");
+    flush();
+    resolveCreate("src/second.ts");
+    await switchedCreate;
+    expect(confirmSourceChange).not.toHaveBeenCalled();
+    expect(openFile).not.toHaveBeenCalled();
+    setProjectId("p1");
+    flush();
+
+    // 3) Stale/mismatched rename handler cannot commit the wrong owner or strand busy state.
+    const mismatched = await editing.submitRename("r1", "wrong.ts", "bad.ts", false);
+    expect(mismatched).toBe(false);
+    expect(onCommitRename).not.toHaveBeenCalled();
+    expect(editing.renamingBusy()).toBe(false);
+
+    // 4) Delayed rename failure cannot leak onto a retargeted owner, and retrying on the new owner succeeds cleanly.
     const renamePromise = editing.submitRename("r1", "old.ts", "renamed.ts", false);
     setRenaming({ rootId: "r1", path: "other.ts", isDir: false });
     flush();
@@ -654,6 +680,12 @@ describe("FilesTree pointer, location, keyboard, and editing ownership", () => {
     await renamePromise;
     expect(editing.renameError()).toBeNull();
     expect(onCancelRename).not.toHaveBeenCalled();
+
+    const retried = await editing.submitRename("r1", "other.ts", "other-renamed.ts", false);
+    expect(retried).toBe(true);
+    expect(onCommitRename).toHaveBeenCalledWith("r1", "other.ts", "other-renamed.ts", false);
+    expect(editing.renamingBusy()).toBe(false);
+    expect(onCancelRename).toHaveBeenCalledTimes(1);
 
     dispose();
   });
