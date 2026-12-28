@@ -221,7 +221,10 @@ export function createConnectionEvents(ports: EventPorts) {
           listener(ev);
         }
         if (ev.action === SESSION_EVENT_ACTION.DELETED) {
-          ports.reconcile.handleSessionGone({ projectId: ev.project_id, sessionId: ev.id });
+          ports.reconcile.handleSessionGone(
+            { projectId: ev.project_id, sessionId: ev.id },
+            { confirmedDeletion: true },
+          );
           return;
         }
         const title = ev.title?.trim();
