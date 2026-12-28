@@ -317,7 +317,7 @@ func TestIntakeDecisionRoutingAndCommentPreservation(t *testing.T) {
 	})
 
 	t.Run("two intake phases sharing a key reject stale phase-A revision after advancing to phase-B", func(t *testing.T) {
-		h, _, run := setup(t, def.Manifest{
+		h, sessID, run := setup(t, def.Manifest{
 			ID: "two-intake-phases-same-key", Version: "1.0.0",
 			PhaseDefs: []def.PhaseDef{
 				{
@@ -327,7 +327,7 @@ func TestIntakeDecisionRoutingAndCommentPreservation(t *testing.T) {
 				},
 				{
 					ID: "phase_b", Intake: []string{"change_size"},
-					CompleteWhen: "gates_satisfied", Gates: []string{"user_decision_received:change_size"},
+					CompleteWhen: "gates_satisfied", Gates: []string{"user_decision:change_size,large"},
 					AdvanceWhenGateMet: wire.AdvanceWhenGateMetAuto, Next: "done",
 				},
 				{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
@@ -337,13 +337,29 @@ func TestIntakeDecisionRoutingAndCommentPreservation(t *testing.T) {
 		rec1, runB := postDecision(t, h, run.ID, "change_size", wire.ResolveWorkflowDecisionRequest{
 			Choices: []string{"small"}, Comment: "phase-a note", ExpectedRevision: revA,
 		})
-		if rec1.Code != http.StatusOK || runB == nil {
-			t.Fatalf("phase_a status=%d body=%s", rec1.Code, rec1.Body.String())
+		if rec1.Code != http.StatusOK || runB == nil || runB.CurrentPhase != "phase_b" {
+			t.Fatalf("phase_a status=%d run=%+v body=%s", rec1.Code, runB, rec1.Body.String())
 		}
-		// Replaying phase_a's revision after advancing must fail with revision conflict.
+		// Replaying phase_a's revision while phase_b is pending must fail without mutating phase_b.
 		staleRec, _ := postDecision(t, h, run.ID, "change_size", wire.ResolveWorkflowDecisionRequest{
 			Choices: []string{"large"}, ExpectedRevision: revA,
 		})
 		wantError(t, staleRec, wire.ApiErrorCodeWorkflowRevisionConflict)
+		reloaded, err := h.Server.Admin.Workflow.RunControl.Workflows.Store.Runs.Get(t.Context(), run.ID)
+		testutil.FailErr(t, "reload phase_b", err)
+		if reloaded.CurrentPhase != "phase_b" || reloaded.Revision != runB.Revision {
+			t.Fatalf("stale replay mutated phase_b: %+v", reloaded)
+		}
+		// Answering phase_b with its current revision succeeds and advances to done.
+		rec2, runDone := postDecision(t, h, run.ID, "change_size", wire.ResolveWorkflowDecisionRequest{
+			Choices: []string{"large"}, Comment: "phase-b note", ExpectedRevision: runB.Revision,
+		})
+		if rec2.Code != http.StatusOK || runDone == nil || runDone.CurrentPhase != "done" {
+			t.Fatalf("phase_b status=%d run=%+v body=%s", rec2.Code, runDone, rec2.Body.String())
+		}
+		cards := feedbackCards(t, h, sessID, run.ID)
+		if len(cards) != 2 || cards[1].WorkflowFeedback.Answer != "large — phase-b note" {
+			t.Fatalf("phase_b cards=%+v", cards)
+		}
 	})
 }
