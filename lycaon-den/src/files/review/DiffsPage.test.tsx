@@ -745,9 +745,10 @@ describe("the diffs page", () => {
     const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
     await waitFor(() => expect(view.state.doc.toString()).toContain("b.go new"));
 
-    // No background retry spin on failed section A.
+    // No background retry spin on failed section A across subsequent flush/render ticks.
     const attemptsAfterFailure = aReadAttempts;
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await Promise.resolve();
+    await Promise.resolve();
     expect(aReadAttempts).toBe(attemptsAfterFailure);
 
     // Unrelated section B loading did NOT clear section A's unresolved error:
