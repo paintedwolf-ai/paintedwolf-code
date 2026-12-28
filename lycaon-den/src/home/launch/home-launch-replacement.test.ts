@@ -9,8 +9,11 @@ import {
   forgetLaunch,
   loadHomeLaunches,
   readLaunchBytes,
+  rememberHost,
   replaceHomeLaunch,
   restoreLaunchToComposition,
+  saveComposition,
+  submitHomeLaunch,
 } from "./home-launches.ts";
 
 const host = vi.hoisted(() => ({
@@ -62,13 +65,20 @@ function installNativeHomeOutboxMock(options?: { failNextCommit?: boolean }) {
   let manifest: HomeOutboxManifest | null = null;
   const blobs = new Map<string, Uint8Array>();
   let failNextCommit = options?.failNextCommit ?? false;
+  let onNextRead: (() => Promise<void> | void) | undefined;
+  let onNextPutBlob: (() => Promise<void> | void) | undefined;
   const sweepCalls: Array<{ reachableIds: string[]; expectedRevision: number; removed: number }> = [];
+  const committedManifests: HomeOutboxManifest[] = [];
 
   host.native.mockReturnValue(true);
   host.invoke.mockImplementation(async (cmd: string, args?: unknown, reqOptions?: { headers?: Record<string, string> }) => {
     switch (cmd) {
-      case "read_home_outbox":
+      case "read_home_outbox": {
+        const hook = onNextRead;
+        onNextRead = undefined;
+        if (hook) await hook();
         return manifest ? structuredClone(manifest) : null;
+      }
       case "commit_home_outbox": {
         if (failNextCommit) {
           throw new Error("outbox commit rejected");
@@ -79,9 +89,13 @@ function installNativeHomeOutboxMock(options?: { failNextCommit?: boolean }) {
           return { committed: false, manifest: manifest ? structuredClone(manifest) : null };
         }
         manifest = { ...structuredClone(next), format: 1, revision: expectedRevision + 1 };
+        committedManifests.push(structuredClone(manifest));
         return { committed: true, manifest: structuredClone(manifest) };
       }
       case "put_home_outbox_blob": {
+        const hook = onNextPutBlob;
+        onNextPutBlob = undefined;
+        if (hook) await hook();
         const itemId = reqOptions?.headers?.["x-home-item"];
         if (!itemId) throw new Error("missing x-home-item");
         blobs.set(itemId, new Uint8Array(args as Uint8Array));
@@ -118,7 +132,14 @@ function installNativeHomeOutboxMock(options?: { failNextCommit?: boolean }) {
     manifest: () => manifest,
     hasBlob: (id: string) => blobs.has(id),
     sweepCalls: () => sweepCalls,
+    committedManifests: () => committedManifests,
     setFailCommits: (fail: boolean) => { failNextCommit = fail; },
+    setOnNextRead: (hook: (() => Promise<void> | void) | undefined) => { onNextRead = hook; },
+    setOnNextPutBlob: (hook: (() => Promise<void> | void) | undefined) => { onNextPutBlob = hook; },
+    commitExternal: (next: HomeOutboxManifest) => {
+      manifest = { ...structuredClone(next), format: 1, revision: (manifest?.revision ?? 0) + 1 };
+      return manifest;
+    },
   };
 }
 
@@ -408,6 +429,310 @@ describe("atomic home launch replacement and intake sweep safety", () => {
       await flushMicrotasks();
       await outbox.sweep();
       expect(bridge.hasBlob(intakeItemId)).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("aborts second window replacement when another window already replaced the old launch so only one successor drives", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const outbox = homeOutbox();
+    const itemId = "6b6f8c1e-6c0d-4bb4-9f6a-0f3e2b9a7c77";
+    const oldLaunchId = "launch-race-source";
+
+    await outbox.putBlob(itemId, new Blob(["shared-race-bytes"]));
+    await outbox.commit({ ...emptyManifest(), launches: [makeFailedLaunch(oldLaunchId, itemId)] }, 0);
+    await loadHomeLaunches();
+
+    const oldRecord = launchStore.state.records[oldLaunchId]!;
+    const windowBDriven: string[] = [];
+    const windowBReplacement = replaceHomeLaunch(
+      oldLaunchId,
+      {
+        text: oldRecord.text,
+        mode: oldRecord.mode,
+        chips: oldRecord.chips,
+        compositionId: "comp-win-b",
+        compositionRevision: 1,
+      },
+      (winner) => windowBDriven.push(winner),
+    );
+
+    // Window A wins CAS before Window B commits: replaces oldLaunchId with launch-win-a and forgets oldLaunchId.
+    const winALaunch: LaunchRecord = {
+      ...makeFailedLaunch("launch-win-a", itemId),
+      hostState: undefined,
+    };
+    bridge.commitExternal({
+      format: 1,
+      revision: 1,
+      launches: [winALaunch],
+      forgotten: [oldLaunchId],
+      foregroundLaunchId: "launch-win-a",
+    });
+
+    flushPaintCallbacks();
+    await launchStore.writeChain;
+    await flushMicrotasks();
+
+    // Window B revalidated against stored manifest, saw oldLaunchId forgotten, aborted without committing or driving.
+    expect(windowBDriven).toEqual([]);
+    expect(bridge.manifest()?.launches.map((l) => l.launchId)).toEqual(["launch-win-a"]);
+    expect(launchStore.state.records[windowBReplacement]).toBeUndefined();
+    expect(bridge.hasBlob(itemId)).toBe(true);
+  });
+
+  it("refuses stale editOnHome after another window discarded or replaced the old launch", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const outbox = homeOutbox();
+    const itemId = "7b6f8c1e-6c0d-4bb4-9f6a-0f3e2b9a7c88";
+    const oldLaunchId = "launch-stale-edit";
+
+    await outbox.putBlob(itemId, new Blob(["stale-edit-bytes"]));
+    await outbox.commit({ ...emptyManifest(), launches: [makeFailedLaunch(oldLaunchId, itemId)] }, 0);
+    await loadHomeLaunches();
+
+    // Another window discards oldLaunchId and sweeps its blob.
+    bridge.commitExternal({
+      format: 1,
+      revision: 1,
+      launches: [],
+      forgotten: [oldLaunchId],
+    });
+    await outbox.sweep();
+    expect(bridge.hasBlob(itemId)).toBe(false);
+
+    const restored = await restoreLaunchToComposition(oldLaunchId, {
+      id: "comp-stale",
+      revision: 1,
+      text: "Should not restore",
+      mode: "agent",
+      chips: makeFailedLaunch(oldLaunchId, itemId).chips,
+      updatedAt: 3000,
+    });
+
+    expect(restored).toBe(false);
+    expect(bridge.manifest()?.composition).toBeUndefined();
+  });
+
+  it("still allows replacing a legitimately local-only launch that has not persisted yet", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const localLaunchId = submitHomeLaunch(
+      {
+        text: "Local only before paint",
+        mode: "agent",
+        chips: [],
+        compositionId: "comp-local-1",
+        compositionRevision: 1,
+      },
+      () => undefined,
+    );
+
+    const driven: string[] = [];
+    const replacementId = replaceHomeLaunch(
+      localLaunchId,
+      {
+        text: "Replaced local only",
+        mode: "agent",
+        chips: [],
+        compositionId: "comp-local-2",
+        compositionRevision: 1,
+      },
+      (winner) => driven.push(winner),
+    );
+
+    flushPaintCallbacks();
+    await launchStore.writeChain;
+    await flushMicrotasks();
+
+    expect(driven).toEqual([replacementId]);
+    expect(bridge.manifest()?.launches.map((l) => l.launchId)).toEqual([replacementId]);
+  });
+
+  it("commits intended composition successor even when another saveComposition/clear interleaves during delayed read", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const outbox = homeOutbox();
+    const itemId = "8b6f8c1e-6c0d-4bb4-9f6a-0f3e2b9a7c99";
+    const oldLaunchId = "launch-interleave-restore";
+
+    await outbox.putBlob(itemId, new Blob(["interleaved-bytes"]));
+    await outbox.commit({ ...emptyManifest(), launches: [makeFailedLaunch(oldLaunchId, itemId)] }, 0);
+    await loadHomeLaunches();
+
+    let releaseRead!: () => void;
+    bridge.setOnNextRead(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseRead = resolve;
+        }),
+    );
+
+    const restorePromise = restoreLaunchToComposition(oldLaunchId, {
+      id: "comp-intended",
+      revision: 1,
+      text: "Intended successor",
+      mode: "agent",
+      chips: makeFailedLaunch(oldLaunchId, itemId).chips,
+      updatedAt: 4000,
+    });
+    await flushMicrotasks();
+
+    // Interleave a clear while restoreLaunchToComposition's read is delayed.
+    const clearPromise = saveComposition(null);
+    releaseRead();
+
+    await expect(restorePromise).resolves.toBe(true);
+    await clearPromise;
+    // Prove the commit that removed oldLaunchId simultaneously committed its intended composition successor.
+    const removeCommit = bridge
+      .committedManifests()
+      .find((m) => m.forgotten?.includes(oldLaunchId));
+    expect(removeCommit).toBeDefined();
+    expect(removeCommit?.composition?.id).toBe("comp-intended");
+    expect(removeCommit?.composition?.chips[0]?.itemId).toBe(itemId);
+
+    // And on rejection, restoreLaunchToComposition rejects without dropping oldLaunchId from durable state.
+    const rejectId = "launch-reject-restore";
+    await outbox.commit({ ...emptyManifest(), launches: [makeFailedLaunch(rejectId, itemId)] }, bridge.manifest()!.revision);
+    await loadHomeLaunches();
+    bridge.setFailCommits(true);
+    await expect(
+      restoreLaunchToComposition(rejectId, {
+        id: "comp-reject",
+        revision: 1,
+        text: "Rejected edit",
+        mode: "agent",
+        chips: makeFailedLaunch(rejectId, itemId).chips,
+        updatedAt: 5000,
+      }),
+    ).rejects.toThrow("outbox commit rejected");
+    expect(bridge.manifest()?.launches.map((l) => l.launchId)).toEqual([rejectId]);
+    expect(launchStore.state.records[rejectId]?.launchId).toBe(rejectId);
+  });
+
+  it("ensures a later unrelated manifest write never publishes a rejected startAgain replacement after pendingSubmissions clears", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const outbox = homeOutbox();
+    const itemId = "ab6f8c1e-6c0d-4bb4-9f6a-0f3e2b9a7caa";
+    const oldLaunchId = "launch-reject-unrelated";
+
+    await outbox.putBlob(itemId, new Blob(["stay-on-old"]));
+    await outbox.commit({ ...emptyManifest(), launches: [makeFailedLaunch(oldLaunchId, itemId)] }, 0);
+    await loadHomeLaunches();
+
+    bridge.setFailCommits(true);
+    const oldRecord = launchStore.state.records[oldLaunchId]!;
+    const driven: string[] = [];
+    const rejectedId = replaceHomeLaunch(
+      oldLaunchId,
+      {
+        text: oldRecord.text,
+        mode: oldRecord.mode,
+        chips: oldRecord.chips,
+        compositionId: "comp-rejected",
+        compositionRevision: 1,
+      },
+      (winner) => driven.push(winner),
+    );
+
+    flushPaintCallbacks();
+    await launchStore.writeChain;
+    await flushMicrotasks();
+
+    expect(driven).toEqual([]);
+    expect(launchStore.pendingSubmissions.has(rejectedId)).toBe(false);
+    expect(launchStore.state.records[rejectedId]).toBeUndefined();
+
+    // Re-enable commits and perform a later unrelated write: rejected replacement must NOT appear.
+    bridge.setFailCommits(false);
+    rememberHost({ storeId: "store-1", personId: "person-1" });
+    await launchStore.writeChain;
+    await flushMicrotasks();
+
+    expect(bridge.manifest()?.launches.map((l) => l.launchId)).toEqual([oldLaunchId]);
+    expect(bridge.manifest()?.launches.some((l) => l.launchId === rejectedId)).toBe(false);
+    expect(bridge.hasBlob(itemId)).toBe(true);
+  });
+
+  it("retries staging an intake byte chip after a failed first save on subsequent edit and reclaims delayed putBlob after clear", async () => {
+    const bridge = installNativeHomeOutboxMock();
+    const retryItemId = "bb6f8c1e-6c0d-4bb4-9f6a-0f3e2b9a7cbb";
+    const delayedItemId = "cb6f8c1e-6c0d-4bb4-9f6a-0f3e2b9a7ccc";
+
+    let dispose!: () => void;
+    let composition!: ReturnType<typeof createHomeComposition>;
+    createRoot((end) => {
+      dispose = end;
+      composition = createHomeComposition({ mode: () => "agent" });
+    });
+
+    try {
+      // First save fails: retryItemId must NOT be permanently marked staged.
+      bridge.setFailCommits(true);
+      const file = new File(["retry-after-fail"], "retry.txt", { type: "text/plain" });
+      composition.setAttachments([
+        {
+          id: retryItemId,
+          kind: "web-file",
+          name: "retry.txt",
+          file,
+          mime: "text/plain",
+          byteLength: file.size,
+        },
+      ]);
+      await flushMicrotasks();
+      await launchStore.writeChain;
+      await flushMicrotasks();
+      expect(bridge.hasBlob(retryItemId)).toBe(false);
+
+      // Next edit succeeds: retryItemId is saved in manifest and staged durably.
+      bridge.setFailCommits(false);
+      composition.setText("Follow-up edit triggers retry");
+      await vi.waitFor(() => {
+        expect(bridge.manifest()?.composition?.chips[0]?.itemId).toBe(retryItemId);
+        expect(bridge.hasBlob(retryItemId)).toBe(true);
+      });
+
+      resetLaunchStore();
+      await loadHomeLaunches();
+      expect(await (await readLaunchBytes(retryItemId))?.text()).toBe("retry-after-fail");
+
+      // Now test clearAttachments BEFORE a delayed putBlob completes: delayed blob is reclaimed.
+      let releasePut: (() => void) | undefined;
+      bridge.setOnNextPutBlob(
+        () =>
+          new Promise<void>((resolve) => {
+            releasePut = resolve;
+          }),
+      );
+      const delayedFile = new File(["delayed-orphan"], "delayed.txt", { type: "text/plain" });
+      composition.clearAttachments();
+      composition.setText("");
+      await flushMicrotasks();
+      flushPaintCallbacks();
+      await launchStore.writeChain;
+
+      composition.setAttachments([
+        {
+          id: delayedItemId,
+          kind: "web-file",
+          name: "delayed.txt",
+          file: delayedFile,
+          mime: "text/plain",
+          byteLength: delayedFile.size,
+        },
+      ]);
+      await vi.waitFor(() => expect(releasePut).toBeDefined());
+
+      // Clear before delayed putBlob resolves.
+      composition.clearAttachments();
+      await flushMicrotasks();
+      flushPaintCallbacks();
+      await launchStore.writeChain;
+
+      // Release delayed putBlob -> post-put check sees item removed and automatically sweeps reclamation.
+      releasePut!();
+      await vi.waitFor(() => expect(bridge.hasBlob(delayedItemId)).toBe(false));
     } finally {
       dispose();
     }

@@ -154,8 +154,11 @@ async function persistSubmission(launchId: string, settle: () => void): Promise<
 /**
  * Replaces an existing launch with a new submission in one atomic manifest
  * transaction so reused byte-backed chips stay reachable across sweeps.
- * The old launch remains durable until CAS succeeds, and onCommitted is only
- * invoked after the replacement manifest commits.
+ * Revalidates that oldLaunchId is still present (and not forgotten) in the
+ * actual stored manifest on every CAS attempt. On rejection or supersession,
+ * removes the uncommitted replacement from local state so later unrelated
+ * writes cannot publish it, preserves the old durable manifest, and never
+ * invokes onCommitted.
  */
 export function replaceHomeLaunch(
   oldLaunchId: string,
@@ -165,6 +168,9 @@ export function replaceHomeLaunch(
   const launchId = crypto.randomUUID();
   markLaunch(launchId, "submit");
   const { knownHost } = snapshot(state);
+  const oldSnapshot = snapshot(state.records)[oldLaunchId];
+  const oldRuntime = snapshot(state.runtime)[oldLaunchId];
+  const requireStoredSource = !pendingSubmissions.has(oldLaunchId);
   const record: LaunchRecord = {
     launchId,
     localRevision: 1,
@@ -193,7 +199,14 @@ export function replaceHomeLaunch(
   });
   afterPaint(() => {
     markLaunch(launchId, "first_render");
-    void persistReplacement(oldLaunchId, launchId, settleSubmission).then(
+    void persistReplacement(
+      oldLaunchId,
+      launchId,
+      requireStoredSource,
+      oldSnapshot,
+      oldRuntime,
+      settleSubmission,
+    ).then(
       (winner) => { if (winner) onCommitted(winner); },
       () => undefined,
     );
@@ -204,16 +217,30 @@ export function replaceHomeLaunch(
 async function persistReplacement(
   oldLaunchId: string,
   launchId: string,
+  requireStoredSource: boolean,
+  oldSnapshot: LaunchRecord | undefined,
+  oldRuntime: LaunchRuntime | undefined,
   settle: () => void,
 ): Promise<string | undefined> {
   if (!snapshot(state.records)[launchId]) { settle(); return undefined; }
   let winner: string | undefined = launchId;
   let didCommit = false;
-  await writeManifest((manifest) => {
+  let aborted = false;
+  let lastStored: HomeOutboxManifest | undefined;
+  await writeManifest((manifest, stored) => {
+    lastStored = stored;
     const record = snapshot(state.records)[launchId];
-    if (!record || manifest.forgotten?.includes(launchId)) {
+    const oldForgotten = Boolean(stored.forgotten?.includes(oldLaunchId));
+    const oldStored = stored.launches.some((other) => other.launchId === oldLaunchId);
+    if (
+      !record ||
+      stored.forgotten?.includes(launchId) ||
+      oldForgotten ||
+      (requireStoredSource && !oldStored)
+    ) {
       winner = undefined;
-      return;
+      aborted = true;
+      return false;
     }
     const forgotten = [
       ...(manifest.forgotten ?? []).filter((id) => id !== oldLaunchId),
@@ -231,10 +258,32 @@ async function persistReplacement(
     didCommit = committed;
     if (committed) {
       removedHere.add(oldLaunchId);
+    } else {
+      // Remove the rejected/superseded replacement before clearing pendingSubmissions
+      // so a later unrelated manifest write cannot publish it.
+      setState((draft) => {
+        delete draft.records[launchId];
+        delete draft.runtime[launchId];
+        const restoreOld =
+          oldSnapshot &&
+          !removedHere.has(oldLaunchId) &&
+          !lastStored?.forgotten?.includes(oldLaunchId) &&
+          (!aborted || lastStored?.launches.some((other) => other.launchId === oldLaunchId));
+        if (restoreOld) {
+          draft.records[oldLaunchId] = unwrap(oldSnapshot);
+          if (oldRuntime) draft.runtime[oldLaunchId] = unwrap(oldRuntime);
+          if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = oldLaunchId;
+        } else if (draft.foregroundLaunchId === launchId) {
+          draft.foregroundLaunchId = undefined;
+        }
+      });
+      if (aborted && lastStored) {
+        adoptManifest(lastStored);
+      }
     }
     settle();
   });
-  if (!didCommit || !winner) return undefined;
+  if (!didCommit || aborted || !winner) return undefined;
   markLaunch(launchId, "local_commit");
   void outbox().sweep().catch(() => undefined);
   return winner;
@@ -242,20 +291,37 @@ async function persistReplacement(
 
 /**
  * Restores a launch back to Home composition and forgets the old launch in one
- * atomic manifest transaction so reused byte-backed chips stay reachable across
- * sweeps.
+ * atomic manifest transaction without staging through mutable global
+ * compositionToSave. Revalidates that launchId is still present (and not
+ * forgotten) in the stored manifest; returns false if another window already
+ * discarded or replaced it, and rejects if durable persistence fails.
  */
 export function restoreLaunchToComposition(
   launchId: string,
   composition: CompositionRecord,
-): Promise<void> {
+): Promise<boolean> {
+  const oldSnapshot = snapshot(state.records)[launchId];
+  const oldRuntime = snapshot(state.runtime)[launchId];
+  const requireStoredSource = !pendingSubmissions.has(launchId);
+  const targetComposition = unwrap(composition);
   setState((draft) => {
     delete draft.records[launchId];
     delete draft.runtime[launchId];
     if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = undefined;
   });
-  launchStore.compositionToSave = unwrap(composition);
-  return writeManifest((manifest) => {
+  let aborted = false;
+  let lastStored: HomeOutboxManifest | undefined;
+  return writeManifest((manifest, stored) => {
+    lastStored = stored;
+    const oldForgotten = Boolean(stored.forgotten?.includes(launchId));
+    const oldStored = stored.launches.some((other) => other.launchId === launchId);
+    if (oldForgotten || (requireStoredSource && !oldStored)) {
+      aborted = true;
+      return false;
+    }
+    // Write the intended composition directly into this atomic transaction so an
+    // interleaved saveComposition/clear cannot drop the successor while forgetting launchId.
+    manifest.composition = unwrap(targetComposition);
     const forgotten = [
       ...(manifest.forgotten ?? []).filter((id) => id !== launchId),
       launchId,
@@ -266,8 +332,25 @@ export function restoreLaunchToComposition(
   }, undefined, (committed) => {
     if (committed) {
       removedHere.add(launchId);
+    } else if (aborted) {
+      if (lastStored) adoptManifest(lastStored);
+    } else if (oldSnapshot && !removedHere.has(launchId)) {
+      setState((draft) => {
+        draft.records[launchId] = unwrap(oldSnapshot);
+        if (oldRuntime) draft.runtime[launchId] = unwrap(oldRuntime);
+      });
     }
-  }).then(() => outbox().sweep());
+  }).then(async () => {
+    if (aborted) return false;
+    await outbox().sweep();
+    return true;
+  });
+}
+
+/** Triggers a reachability sweep after queued manifest writes settle. */
+export async function sweepHomeOutbox(): Promise<void> {
+  await launchStore.writeChain;
+  await outbox().sweep();
 }
 
 /** The driver waits for the optimistic submission's outbox decision. */
@@ -386,27 +469,29 @@ export function fingerprintPath(path: string) {
  * local revision, so a late write never replaces a newer one.
  */
 function writeManifest(
-  extra: (manifest: HomeOutboxManifest) => void,
+  extra: (manifest: HomeOutboxManifest, stored: HomeOutboxManifest) => boolean | void,
   savingLaunchId?: string,
   settle?: (committed: boolean) => void,
 ): Promise<void> {
-  const run = async () => {
+  const run = async (): Promise<boolean> => {
     for (let attempt = 0; attempt < 8; attempt++) {
       const stored = await outbox().read();
       const composition = launchStore.compositionToSave;
       const next = mergeManifest(stored);
-      extra(next);
+      if (extra(next, stored) === false) {
+        return false;
+      }
       const outcome = await outbox().commit(next, stored.revision);
       if (outcome.committed) {
         if (launchStore.compositionToSave === composition) launchStore.compositionToSave = undefined;
         adoptManifest(outcome.manifest);
-        return;
+        return true;
       }
     }
     throw new Error("Saved Home ideas kept changing in another window.");
   };
   const write = launchStore.writeChain.then(run).then(
-    () => settle?.(true),
+    (committed) => { settle?.(committed); },
     (error: unknown) => { settle?.(false); throw error; },
   );
   launchStore.writeChain = write.catch(() => undefined);

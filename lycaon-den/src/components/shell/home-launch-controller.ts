@@ -168,9 +168,20 @@ export function createHomeLaunchController(options: Options) {
       chips: record.chips,
       updatedAt: Date.now(),
     };
-    void restoreLaunchToComposition(launchId, composition).catch(() => undefined);
-    options.shell.closeLaunch(launchId);
     setRestoredComposition(composition);
+    options.shell.closeLaunch(launchId);
+    void restoreLaunchToComposition(launchId, composition).then(
+      (restored) => {
+        if (!restored && restoredComposition()?.id === composition.id) {
+          setRestoredComposition(undefined);
+        }
+      },
+      () => {
+        if (restoredComposition()?.id === composition.id) {
+          setRestoredComposition(undefined);
+        }
+      },
+    );
   };
 
   /** Sends the same idea as a new launch, leaving the old one behind. */

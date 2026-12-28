@@ -3,7 +3,7 @@ import type { SessionMode } from "../api/types.ts";
 import { afterPaint } from "../ui/surface-reveal.ts";
 import { launchChipsFromIdea, revokeHomeIdeaAttachment, type HomeIdeaAttachment } from "./idea-attachments.ts";
 import type { CompositionRecord } from "./launch/home-launch-model.ts";
-import { readLaunchBytes, saveComposition, stageLaunchBytes } from "./launch/home-launches.ts";
+import { readLaunchBytes, saveComposition, stageLaunchBytes, sweepHomeOutbox } from "./launch/home-launches.ts";
 
 /** What Enter hands to the launch: the frozen revision of one composition. */
 export type FrozenComposition = {
@@ -24,6 +24,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
   const [text, setText] = createSignal("");
   const [attachments, setAttachments] = createSignal<HomeIdeaAttachment[]>([]);
   const stagedByteIds = new Set<string>();
+  const inFlightByteIds = new Set<string>();
 
   const record = (): CompositionRecord | null => {
     if (!text() && attachments().length === 0) return null;
@@ -42,18 +43,39 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
     const currentAttachments = untrack(attachments);
     const pendingFiles = currentAttachments.filter(
       (item): item is Extract<HomeIdeaAttachment, { kind: "web-file" }> =>
-        item.kind === "web-file" && !stagedByteIds.has(item.id),
+        item.kind === "web-file" &&
+        !stagedByteIds.has(item.id) &&
+        !inFlightByteIds.has(item.id),
     );
     if (pendingFiles.length > 0) {
-      for (const item of pendingFiles) stagedByteIds.add(item.id);
+      for (const item of pendingFiles) inFlightByteIds.add(item.id);
       const snapshotRecord = untrack(record);
       void saveComposition(snapshotRecord)
         .then(async () => {
           for (const item of pendingFiles) {
-            await stageLaunchBytes(item.id, item.file).catch(() => undefined);
+            if (!untrack(attachments).some((current) => current.id === item.id)) {
+              inFlightByteIds.delete(item.id);
+              continue;
+            }
+            try {
+              await stageLaunchBytes(item.id, item.file);
+              if (untrack(attachments).some((current) => current.id === item.id)) {
+                stagedByteIds.add(item.id);
+              } else {
+                // Attachment was cleared while putBlob was in flight; reclaim unreferenced bytes.
+                void saveComposition(untrack(record))
+                  .then(() => sweepHomeOutbox())
+                  .catch(() => undefined);
+              }
+            } finally {
+              inFlightByteIds.delete(item.id);
+            }
           }
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // Leave failed IDs out of stagedByteIds so subsequent edits retry cleanly.
+          for (const item of pendingFiles) inFlightByteIds.delete(item.id);
+        });
       return;
     }
     return afterPaint(() => {
@@ -70,6 +92,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
       attachments: attachments(),
     };
     stagedByteIds.clear();
+    inFlightByteIds.clear();
     setId(crypto.randomUUID());
     setText("");
     setAttachments([]);
@@ -108,6 +131,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
   const clearAttachments = () => {
     for (const item of attachments()) revokeHomeIdeaAttachment(item);
     stagedByteIds.clear();
+    inFlightByteIds.clear();
     setAttachments([]);
   };
 
