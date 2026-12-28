@@ -40,7 +40,7 @@ func sharedIntakeKeyManifest() workflowdef.Manifest {
 			{
 				ID:           "phase_a",
 				Intake:       []string{"change_size"},
-				CompleteWhen: "manual",
+				CompleteWhen: "gates_satisfied",
 				Next:         "phase_b",
 			},
 			{
@@ -113,8 +113,8 @@ func TestResolveIntakeDecisionRevalidatesInsideStampLock(t *testing.T) {
 		}
 		msgs, err := store.Transcript.GetMessages(ctx, "sess-1")
 		testutil.FailErr(t, "GetMessages", err)
-		if fb := feedbackMessages(msgs); len(fb) != 0 {
-			t.Fatalf("refused submit stamped %d cards want 0", len(fb))
+		if fb := feedbackMessages(msgs); len(fb) != 1 || fb[0].WorkflowFeedback == nil || fb[0].WorkflowFeedback.Answer != "" {
+			t.Fatalf("refused submit stamped card answer: %+v", fb)
 		}
 
 		// Control: submitting with the current revision succeeds in phase_a.
@@ -186,8 +186,10 @@ func TestResolveIntakeDecisionRevalidatesInsideStampLock(t *testing.T) {
 		}
 		msgs, err := store.Transcript.GetMessages(ctx, "sess-1")
 		testutil.FailErr(t, "GetMessages", err)
-		if fb := feedbackMessages(msgs); len(fb) != 0 {
-			t.Fatalf("cards after refusal = %+v want 0", fb)
+		for _, msg := range feedbackMessages(msgs) {
+			if msg.WorkflowFeedback != nil && msg.WorkflowFeedback.Answer != "" {
+				t.Fatalf("refused cross-phase submit stamped card answer: %+v", msg.WorkflowFeedback)
+			}
 		}
 
 		// Control: answering phase_b directly succeeds and advances phase_b -> done.

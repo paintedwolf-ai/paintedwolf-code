@@ -322,7 +322,7 @@ func TestIntakeDecisionRoutingAndCommentPreservation(t *testing.T) {
 			PhaseDefs: []def.PhaseDef{
 				{
 					ID: "phase_a", Intake: []string{"change_size"},
-					CompleteWhen: "manual", Next: "phase_b",
+					CompleteWhen: "gates_satisfied", Next: "phase_b",
 				},
 				{
 					ID: "phase_b", Intake: []string{"change_size"},
