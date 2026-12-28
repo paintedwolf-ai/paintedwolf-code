@@ -179,11 +179,18 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     payload: import("./Composer.tsx").ComposerSendPayload,
   ): Promise<boolean | void> => {
     if (payload.recovery || payload.recoveryContinuationId) return sendPromptWithStreamFollow(payload);
+    const hasUnsupportedAttachments = Boolean(
+      (payload.attachments?.length ?? 0) > 0 || (payload.references?.length ?? 0) > 0,
+    );
     const pending = pendingAsk();
     if (pending) {
       // The draft survives while the question dock mounts.
       if (!askDockSubmit) return false;
-      const result = await askDockSubmit(payload.text ?? "", payload.secrets);
+      const result = await askDockSubmit(
+        payload.text ?? "",
+        payload.secrets,
+        hasUnsupportedAttachments,
+      );
       if (!result) return false;
       viewport.resumeFollowing();
       if (result === "keep-draft") return false;
@@ -193,6 +200,12 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     // Composer direction rejects the active approval.
     const approval = approvalRedirectCheckpoint();
     if (approval) {
+      if (hasUnsupportedAttachments) {
+        chatNotices().reportError(
+          "Approval guidance cannot include staged files or pasted attachments. Remove them from the composer before sending.",
+        );
+        return false;
+      }
       const direction = payload.text?.trim() ?? "";
       if (!direction && !payload.secrets?.length) return false;
       const client = getLycaonClient();

@@ -18,13 +18,17 @@ export function pendingWorkflowFeedback(
 export function askUserComposerPlaceholder(meta: {
   response_type?: string;
   options?: string[];
+  allow_other?: boolean;
 }): string {
 	if (meta.response_type === "secret") return "Reply without sharing a secret…";
   const options = meta.options ?? [];
   if ((meta.response_type ?? "text") === "text" || options.length === 0) {
     return "Type your answer…";
   }
-  return "Describe another answer…";
+  if (meta.allow_other === true) {
+    return "Describe another answer…";
+  }
+  return "Select an option above or type a listed option…";
 }
 
 /**
@@ -33,7 +37,7 @@ export function askUserComposerPlaceholder(meta: {
  */
 export function workflowFeedbackComposerPlaceholder(
   run: WorkflowRun | null | undefined,
-  meta?: { response_type?: string; options?: string[] },
+  meta?: { response_type?: string; options?: string[]; allow_other?: boolean },
 ): string | undefined {
   if (!pendingWorkflowFeedback(run)) return undefined;
   return askUserComposerPlaceholder(meta ?? { response_type: "text" });

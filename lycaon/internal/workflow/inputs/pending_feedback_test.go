@@ -77,9 +77,9 @@ func TestPendingFeedbackFromVarsTextResponseType(t *testing.T) {
 
 func TestPendingFeedbackProjectsDeclaredDecisionOptionsAndCardinality(t *testing.T) {
 	mgr, _, _, _ := testManagerWithRegistry(t)
-	manifest := workflowdef.Manifest{
-		ID: "decision-proj", Version: "1.0.0", InitialPhase: "pick-multi",
-		Phases: []workflowdef.PhaseDef{
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID: "decision-proj", Version: "1.0.0",
+		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID: "pick-multi", ActivityLabel: "Picking options",
 				OnEnter: workflowdef.PhaseOnEnter{
@@ -103,7 +103,7 @@ func TestPendingFeedbackProjectsDeclaredDecisionOptionsAndCardinality(t *testing
 				},
 			},
 		},
-	}
+	})
 	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
 		"decision-proj@1.0.0": manifest,
 	})

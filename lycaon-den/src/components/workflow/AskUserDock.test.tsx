@@ -165,6 +165,7 @@ describe("AskUserDock", () => {
       prompt: "Pick one",
       response_type: "single_choice",
       options: ["red", "blue"],
+      allow_other: true,
     };
     const { getByLabelText, queryByTestId } = render(() => (
       <AskUserDock
@@ -192,6 +193,7 @@ describe("AskUserDock", () => {
       prompt: "Pick one",
       response_type: "single_choice",
       options: ["red", "blue"],
+      allow_other: true,
     };
     const { getByTestId, getByLabelText } = render(() => (
       <AskUserDock meta={meta} client={client()} {...base} />
@@ -214,6 +216,7 @@ describe("AskUserDock", () => {
       prompt: "Pick one",
       response_type: "single_choice",
       options: ["red", "blue"],
+      allow_other: true,
     };
     const { getByTestId } = render(() => (
       <AskUserDock meta={meta} client={client()} {...base} />
@@ -231,6 +234,7 @@ describe("AskUserDock", () => {
       prompt: "Pick one",
       response_type: "single_choice",
       options: ["red", "blue"],
+      allow_other: true,
     };
     render(() => (
       <AskUserDock
@@ -382,6 +386,7 @@ describe("AskUserDock", () => {
       prompt: "Pick some",
       response_type: "multi_choice",
       options: ["red", "blue"],
+      allow_other: true,
     };
     const { getByLabelText } = render(() => (
       <AskUserDock
@@ -545,6 +550,7 @@ describe("AskUserDock", () => {
       prompt: "Pick some",
       response_type: "multi_choice",
       options: ["red", "blue"],
+      allow_other: true,
     };
     const { getByLabelText, unmount } = render(() => (
       <AskUserDock
@@ -777,6 +783,7 @@ describe("AskUserDock", () => {
           response_type: "single_choice",
           purpose: "compare",
           artifact_ids: ["art-1", "art-2"],
+          allow_other: true,
         }}
         client={c}
         {...base}
@@ -789,6 +796,134 @@ describe("AskUserDock", () => {
     expect(c.resolveWorkflowDecision).toHaveBeenCalledWith("run-1", "compare", {
       expected_revision: 7,
       choices: ["neither — go warmer"],
+    });
+  });
+
+  it("rejects undeclared free text when allow_other is false or omitted while preserving selection and accepting declared option", async () => {
+    for (const allowOtherValue of [false, undefined] as const) {
+      const c = client();
+      let submit: AskUserDockSubmitFn | undefined;
+      const meta: WorkflowFeedbackMeta = {
+        phase_id: "pick",
+        prompt: "Choose one",
+        response_type: "single_choice",
+        options: ["Fast", "Thorough"],
+        ...(allowOtherValue !== undefined ? { allow_other: allowOtherValue } : {}),
+      };
+      const { getByLabelText, unmount } = render(() => (
+        <AskUserDock
+          meta={meta}
+          client={c}
+          {...base}
+          registerSubmit={(fn) => {
+            submit = fn;
+          }}
+        />
+      ));
+      fireEvent.click(getByLabelText("Fast"));
+      // Undeclared text must be rejected without calling the API.
+      expect(await submit!("custom-mode")).toBe(false);
+      expect(c.resolveWorkflowDecision).not.toHaveBeenCalled();
+
+      // Typed declared option conflicting with the selected radio requires disambiguation.
+      expect(await submit!("  thorough  ")).toBe(false);
+      expect(c.resolveWorkflowDecision).not.toHaveBeenCalled();
+
+      // Matching typed declared option (case/whitespace insensitive) submits canonical option.
+      expect(await submit!("  fast  ")).toBe(true);
+      expect(c.resolveWorkflowDecision).toHaveBeenCalledWith("run-1", "pick", {
+        expected_revision: 7,
+        choices: ["Fast"],
+      });
+      unmount();
+    }
+  });
+
+  it("deduplicates typed declared option in multi_choice and rejects undeclared text when allow_other is disallowed", async () => {
+    const c = client();
+    let submit: AskUserDockSubmitFn | undefined;
+    const meta: WorkflowFeedbackMeta = {
+      phase_id: "pick-multi",
+      prompt: "Select targets",
+      response_type: "multi_choice",
+      options: ["Linux", "macOS"],
+      allow_other: false,
+    };
+    const { getByLabelText } = render(() => (
+      <AskUserDock
+        meta={meta}
+        client={c}
+        {...base}
+        registerSubmit={(fn) => {
+          submit = fn;
+        }}
+      />
+    ));
+    fireEvent.click(getByLabelText("Linux"));
+    // Undeclared text rejected without API call.
+    expect(await submit!("Solaris")).toBe(false);
+    expect(c.resolveWorkflowDecision).not.toHaveBeenCalled();
+
+    // Typing an already-checked declared option deduplicates cleanly.
+    expect(await submit!("  linux ")).toBe(true);
+    expect(c.resolveWorkflowDecision).toHaveBeenCalledWith("run-1", "pick-multi", {
+      expected_revision: 7,
+      choices: ["Linux"],
+    });
+  });
+
+  it("blocks workflow answers with unsupported staged attachments before API call while allowing independent protected secret submission", async () => {
+    const c = client();
+    let submit: AskUserDockSubmitFn | undefined;
+    const { unmount } = render(() => (
+      <AskUserDock
+        meta={{
+          phase_id: "ask-text",
+          prompt: "Explain scope",
+          response_type: "text",
+        }}
+        client={c}
+        {...base}
+        registerSubmit={(fn) => {
+          submit = fn;
+        }}
+      />
+    ));
+    expect(await submit!("my answer", undefined, true)).toBe(false);
+    expect(c.resolveWorkflowFeedback).not.toHaveBeenCalled();
+    // After removing attachments, the same answer succeeds.
+    expect(await submit!("my answer", undefined, false)).toBe(true);
+    expect(c.resolveWorkflowFeedback).toHaveBeenCalledWith("run-1", "ask-text", {
+      expected_revision: 7,
+      response: "my answer",
+    });
+    unmount();
+
+    // Independent protected secret field submission is NOT blocked by staged composer attachments
+    // because it returns "keep-draft" and preserves the composer draft and attachments.
+    const cSecret = client();
+    let secretSubmit: AskUserDockSubmitFn | undefined;
+    const secretView = render(() => (
+      <AskUserDock
+        meta={{
+          phase_id: "ask-secret",
+          prompt: "Provide API token",
+          response_type: "secret",
+          secret: { name: "API_TOKEN", purpose: "auth", scope: "project" },
+        }}
+        client={cSecret}
+        {...base}
+        registerSubmit={(fn) => {
+          secretSubmit = fn;
+        }}
+      />
+    ));
+    const secretInput = secretView.getByTestId("ask-user-secret-input") as HTMLInputElement;
+    fireEvent.input(secretInput, { target: { value: "s3cr3t-val" } });
+    expect(await secretSubmit!("unrelated draft", undefined, true)).toBe("keep-draft");
+    expect(cSecret.resolveWorkflowSecret).toHaveBeenCalledWith("run-1", "ask-secret", {
+      expected_revision: 7,
+      secret_value: "s3cr3t-val",
     });
   });
 });

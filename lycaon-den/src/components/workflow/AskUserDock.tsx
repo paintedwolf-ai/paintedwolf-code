@@ -26,7 +26,17 @@ import { isImeComposition } from "../../platform/interaction/ime-composition.ts"
 export type AskUserDockSubmitFn = (
   composerText: string,
   secrets?: PromptSecretReferencePart[],
+  hasUnsupportedAttachments?: boolean,
 ) => Promise<boolean | "keep-draft">;
+
+function matchDeclaredOption(
+  options: readonly string[],
+  raw: string,
+): string | undefined {
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) return undefined;
+  return options.find((opt) => opt.trim().toLowerCase() === normalized);
+}
 
 type Props = {
   meta: WorkflowFeedbackMeta;
@@ -86,6 +96,7 @@ export function AskUserDock(props: Props) {
   const isMulti = () => responseType() === FEEDBACK_RESPONSE_TYPE.MULTI_CHOICE;
   const isText = () => responseType() === FEEDBACK_RESPONSE_TYPE.TEXT;
   const isSecret = () => responseType() === FEEDBACK_RESPONSE_TYPE.SECRET;
+  const allowOther = () => props.meta.allow_other === true;
   const compareOption = (index: number) =>
     options()[index] ?? ASK_COMPARE_LABELS[index] ?? String(index + 1);
 
@@ -131,11 +142,22 @@ export function AskUserDock(props: Props) {
     publishMulti(pickedMulti);
   };
 
-  const composedChoices = (composerText: string): string[] => {
+  const composedChoices = (composerText: string): { choices: string[] } | { error: string } => {
     const other = composerText.trim();
     const picked = options().filter((o) => pickedMulti.has(o));
-    if (other) picked.push(other);
-    return picked;
+    if (other) {
+      const matched = matchDeclaredOption(options(), other);
+      if (matched) {
+        if (!picked.some((p) => p.trim().toLowerCase() === matched.trim().toLowerCase())) {
+          picked.push(matched);
+        }
+      } else if (!allowOther()) {
+        return { error: "Choose from the listed options, or clear the composer text before sending." };
+      } else {
+        picked.push(other);
+      }
+    }
+    return { choices: picked };
   };
 
   // Returns the row to clear if submission fails.
@@ -265,8 +287,19 @@ export function AskUserDock(props: Props) {
     }
   };
 
-  const submitFromComposer: AskUserDockSubmitFn = async (composerText, secrets) => {
+  const submitFromComposer: AskUserDockSubmitFn = async (
+    composerText,
+    secrets,
+    hasUnsupportedAttachments,
+  ) => {
     const submittedProtectedField = isSecret() && secretDraft.length > 0;
+    if (!submittedProtectedField && hasUnsupportedAttachments) {
+      setError(
+        "Workflow answers cannot include staged files or pasted attachments. Remove them from the composer before sending.",
+      );
+      if (collapse.minimized()) collapse.setMinimized(false);
+      return false;
+    }
     const ok = await submitAnswer(composerText, secrets);
     // Reveal incomplete answers.
     if (!ok && collapse.minimized()) collapse.setMinimized(false);
@@ -278,17 +311,38 @@ export function AskUserDock(props: Props) {
     if (isSecret()) {
       return secretDraft.length > 0 ? resolveSecret() : resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, []);
     }
-    // Multi-choice includes typed text as an additional choice.
+    // Multi-choice validates typed text against declared options and allow_other.
     if (isMulti()) {
-      return resolveWith(rt, composerText, composedChoices(composerText), secrets);
+      const result = composedChoices(composerText);
+      if ("error" in result) {
+        setError(result.error);
+        return false;
+      }
+      return resolveWith(rt, "", result.choices, secrets);
     }
     if (rt === FEEDBACK_RESPONSE_TYPE.TEXT || (!isCompare() && options().length === 0)) {
       return resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, [], secrets);
     }
-    // Composer text overrides a selected option.
     const other = composerText.trim();
-    if (other) return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", [other], secrets);
     const picked = isCompare() ? pickedCompare : pickedSingle;
+    const effectiveOptions = isCompare()
+      ? compareIds().map((_, index) => compareOption(index))
+      : options();
+    if (other) {
+      const matched = matchDeclaredOption(effectiveOptions, other);
+      if (allowOther()) {
+        return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", [matched ?? other], secrets);
+      }
+      if (!matched) {
+        setError("Choose one of the listed options, or clear the composer text before sending.");
+        return false;
+      }
+      if (picked && picked.trim().toLowerCase() !== matched.trim().toLowerCase()) {
+        setError("Selected option and typed text disagree. Clear the composer text or select the matching option.");
+        return false;
+      }
+      return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", [matched], secrets);
+    }
     return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", picked ? [picked] : [], secrets);
   };
 
@@ -329,6 +383,9 @@ export function AskUserDock(props: Props) {
 
   const railText = createMemo(() => {
     if (!composerArmed()) return undefined;
+    if (!allowOther()) {
+      return "Only listed options are accepted for this question.";
+    }
     return isMulti()
       ? "Send adds what you typed to the options you picked."
       : "Send submits what you typed instead of an option.";

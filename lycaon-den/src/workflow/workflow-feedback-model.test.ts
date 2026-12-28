@@ -71,13 +71,27 @@ describe("askUserComposerPlaceholder", () => {
     );
   });
 
-  it("uses Describe another answer when options are present", () => {
+  it("uses Describe another answer only when allow_other is true and options are present", () => {
+    expect(
+      askUserComposerPlaceholder({
+        response_type: "single_choice",
+        options: ["a", "b"],
+        allow_other: true,
+      }),
+    ).toBe("Describe another answer…");
+    expect(
+      askUserComposerPlaceholder({
+        response_type: "single_choice",
+        options: ["a", "b"],
+        allow_other: false,
+      }),
+    ).not.toBe("Describe another answer…");
     expect(
       askUserComposerPlaceholder({
         response_type: "single_choice",
         options: ["a", "b"],
       }),
-    ).toBe("Describe another answer…");
+    ).not.toBe("Describe another answer…");
   });
 });
 
@@ -91,6 +105,7 @@ describe("workflowFeedbackComposerPlaceholder", () => {
       workflowFeedbackComposerPlaceholder(r, {
         response_type: "single_choice",
         options: ["a"],
+        allow_other: true,
       }),
     ).toBe("Describe another answer…");
     expect(workflowFeedbackComposerPlaceholder(run({ ui: { current_phase_label: "Working" } }))).toBeUndefined();
