@@ -32,16 +32,28 @@ r2_rest_object_stat() {
 import json, sys
 key = sys.argv[1]
 doc = json.load(sys.stdin)
-if not doc.get("success"):
-    sys.stderr.write("error: R2 list failed: %s\n" % json.dumps(doc.get("errors")))
+if not isinstance(doc, dict) or not doc.get("success"):
+    sys.stderr.write("error: R2 list failed: %s\n" % json.dumps(doc.get("errors") if isinstance(doc, dict) else doc))
     raise SystemExit(1)
-result = doc.get("result") or []
-if isinstance(result, dict):
-    result = result.get("objects") or result.get("keys") or []
+result = doc.get("result")
+if result is None:
+    result = []
+elif isinstance(result, dict):
+    result = result.get("objects") if "objects" in result else result.get("keys")
+if not isinstance(result, list):
+    sys.stderr.write("error: R2 list returned an invalid shape\n")
+    raise SystemExit(1)
 for obj in result:
-    if isinstance(obj, dict) and obj.get("key") == key:
+    if not isinstance(obj, dict):
+        sys.stderr.write("error: R2 list returned an invalid entry\n")
+        raise SystemExit(1)
+    if obj.get("key") == key:
         json.dump(obj, sys.stdout)
-        break
+        raise SystemExit(0)
+info = doc.get("result_info")
+if isinstance(info, dict) and info.get("is_truncated"):
+    sys.stderr.write("error: R2 list truncated before establishing absence\n")
+    raise SystemExit(1)
 ' "${key}"
 }
 

@@ -106,6 +106,10 @@ def put(key, source, content_type, cache_control):
         raise ValueError("S3 upload failed; check bucket credentials and object permissions")
 
 
+def _is_hex_digest(value, length):
+    return isinstance(value, str) and len(value) == length and all(ch in "0123456789abcdefABCDEF" for ch in value)
+
+
 def immutable(key, source, content_type, cache_control):
     size = source.stat().st_size
     sha, md5 = hashlib.sha256(), hashlib.md5()
@@ -116,14 +120,36 @@ def immutable(key, source, content_type, cache_control):
     existing = object_stat(key)
     if existing is not None:
         head = request("head-object", "--key", key)
-        metadata = head.get("Metadata", {})
-        same = metadata.get("sha256") == sha.hexdigest() if "sha256" in metadata else existing["etag"] == md5.hexdigest()
-        if head.get("ContentLength") != size or not same:
+        if not isinstance(head, dict):
+            raise ValueError("S3 object identity is incomplete")
+        content_length = head.get("ContentLength")
+        if type(content_length) is not int or content_length < 0:
+            raise ValueError("S3 object identity is incomplete")
+        if content_length != size:
+            raise ImmutableConflict("immutable R2 object already exists with different bytes", key=key)
+        metadata = head.get("Metadata")
+        if metadata is None:
+            metadata = {}
+        elif not isinstance(metadata, dict):
+            raise ValueError("S3 object identity is incomplete")
+        if "sha256" in metadata:
+            remote_sha = metadata.get("sha256")
+            if not _is_hex_digest(remote_sha, 64):
+                raise ValueError("S3 object identity is incomplete")
+            if remote_sha.lower() != sha.hexdigest():
+                raise ImmutableConflict("immutable R2 object already exists with different bytes", key=key)
+            return
+        etag = existing.get("etag")
+        if not _is_hex_digest(etag, 32):
+            raise ValueError("S3 object identity is incomplete")
+        if etag.lower() != md5.hexdigest():
             raise ImmutableConflict("immutable R2 object already exists with different bytes", key=key)
         return
     put(key, source, content_type, cache_control)
     head = request("head-object", "--key", key)
-    if head.get("ContentLength") != size or head.get("Metadata", {}).get("sha256") != sha.hexdigest():
+    if (not isinstance(head, dict) or head.get("ContentLength") != size
+            or not isinstance(head.get("Metadata"), dict)
+            or head["Metadata"].get("sha256") != sha.hexdigest()):
         raise ValueError("immutable R2 object differs immediately after upload")
 
 

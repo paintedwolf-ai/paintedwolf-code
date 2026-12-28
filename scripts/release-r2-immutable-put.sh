@@ -40,6 +40,11 @@ if [[ "${RELEASE_R2_TRANSPORT:-}" == s3 ]]; then
     --content-type "${CONTENT_TYPE}" --cache-control "${CACHE_CONTROL}"
 fi
 
+emit_immutable_conflict() {
+  python3 -c 'import json, sys; print(json.dumps({"code": "immutable_object_conflict", "key": sys.argv[1]}, sort_keys=True))' "${KEY}" >&2
+  exit 65
+}
+
 # Objects past wrangler's limit go through R2's S3 API; their identity is the
 # SHA-256 recorded in object metadata, since multipart ETags are not MD5s.
 WRANGLER_MAX_BYTES=$((300 * 1024 * 1024))
@@ -47,18 +52,55 @@ FILE_BYTES="$(wc -c < "${FILE}" | tr -d ' ')"
 if (( FILE_BYTES > WRANGLER_MAX_BYTES )); then
   r2_s3_require_env
   LOCAL_SHA256="$(r2_rest_file_sha256 "${FILE}")"
-  if [[ -n "$(r2_rest_object_stat "${KEY}")" ]]; then
-    if [[ "$(r2_s3_object_identity "${KEY}")" == "${FILE_BYTES}"$'\t'"${LOCAL_SHA256}" ]]; then
+  existing_stat="$(r2_rest_object_stat "${KEY}")" || {
+    echo "error: failed to inspect existing R2 object ${KEY}" >&2
+    exit 1
+  }
+  if [[ -n "${existing_stat}" ]]; then
+    identity="$(r2_s3_object_identity "${KEY}")" || {
+      echo "error: failed to inspect metadata for existing R2 object ${KEY}" >&2
+      exit 1
+    }
+    verdict=0
+    python3 -c '
+import sys
+raw, expected_bytes, expected_sha = sys.argv[1], sys.argv[2], sys.argv[3].lower()
+lines = raw.splitlines()
+if len(lines) != 1:
+    sys.stderr.write("error: incomplete metadata for existing R2 object\n")
+    raise SystemExit(1)
+parts = lines[0].split("\t")
+if len(parts) != 2:
+    sys.stderr.write("error: incomplete metadata for existing R2 object\n")
+    raise SystemExit(1)
+remote_bytes, remote_sha = parts[0].strip(), parts[1].strip()
+if not remote_bytes.isdigit():
+    sys.stderr.write("error: missing or invalid ContentLength for existing R2 object\n")
+    raise SystemExit(1)
+if int(remote_bytes) != int(expected_bytes):
+    raise SystemExit(65)
+if len(remote_sha) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in remote_sha):
+    sys.stderr.write("error: missing or invalid sha256 metadata for existing R2 object\n")
+    raise SystemExit(1)
+if remote_sha.lower() != expected_sha:
+    raise SystemExit(65)
+raise SystemExit(0)
+' "${identity}" "${FILE_BYTES}" "${LOCAL_SHA256}" || verdict=$?
+    if [[ "${verdict}" -eq 0 ]]; then
       echo "release-r2-put: ${KEY} already contains identical bytes — ok" >&2
       exit 0
+    elif [[ "${verdict}" -eq 65 ]]; then
+      emit_immutable_conflict
     fi
-    python3 -c 'import json, sys; print(json.dumps({"code": "immutable_object_conflict", "key": sys.argv[1]}, sort_keys=True))' "${KEY}" >&2
-    exit 65
+    exit 1
   fi
   aws s3 cp "${FILE}" "s3://${R2_BUCKET}/${KEY}" --endpoint-url "${R2_S3_ENDPOINT}" \
     --content-type "${CONTENT_TYPE}" --cache-control "${CACHE_CONTROL}" \
     --metadata "sha256=${LOCAL_SHA256}" --only-show-errors
-  identity="$(r2_s3_object_identity "${KEY}")"
+  identity="$(r2_s3_object_identity "${KEY}")" || {
+    echo "error: failed to verify metadata for uploaded R2 object ${KEY}" >&2
+    exit 1
+  }
   [[ "${identity}" == "${FILE_BYTES}"$'\t'"${LOCAL_SHA256}" ]] || {
     echo "error: immutable R2 object ${KEY} differs immediately after upload (${identity})" >&2
     exit 1
@@ -73,15 +115,24 @@ trap cleanup EXIT
 EXISTING="${WORKDIR}/existing"
 LOCAL_MD5="$(r2_rest_file_md5 "${FILE}")"
 
-existing_stat="$(r2_rest_object_stat "${KEY}")"
+existing_stat="$(r2_rest_object_stat "${KEY}")" || {
+  echo "error: failed to inspect existing R2 object ${KEY}" >&2
+  exit 1
+}
 if [[ -n "${existing_stat}" ]]; then
-  existing_etag="$(printf '%s' "${existing_stat}" | r2_rest_etag)"
+  existing_etag="$(printf '%s' "${existing_stat}" | r2_rest_etag)" || {
+    echo "error: failed to inspect ETag for existing R2 object ${KEY}" >&2
+    exit 1
+  }
+  if [[ -z "${existing_etag}" || "${existing_etag}" =~ -[0-9]+$ ]]; then
+    echo "error: missing or non-MD5 ETag for existing R2 object ${KEY}" >&2
+    exit 1
+  fi
   if [[ "${existing_etag}" == "${LOCAL_MD5}" ]]; then
     echo "release-r2-put: ${KEY} already contains identical bytes — ok" >&2
     exit 0
   fi
-  python3 -c 'import json, sys; print(json.dumps({"code": "immutable_object_conflict", "key": sys.argv[1]}, sort_keys=True))' "${KEY}" >&2
-  exit 65
+  emit_immutable_conflict
 fi
 
 # Serialized callers make the list-before-write check authoritative.
@@ -91,8 +142,14 @@ fi
 
 verify_etag=""
 for _ in $(seq 1 30); do
-  verify_stat="$(r2_rest_object_stat "${KEY}")"
-  verify_etag="$(printf '%s' "${verify_stat}" | r2_rest_etag)"
+  verify_stat="$(r2_rest_object_stat "${KEY}")" || {
+    echo "error: failed to verify uploaded R2 object ${KEY}" >&2
+    exit 1
+  }
+  verify_etag="$(printf '%s' "${verify_stat}" | r2_rest_etag)" || {
+    echo "error: failed to inspect ETag for uploaded R2 object ${KEY}" >&2
+    exit 1
+  }
   [[ "${verify_etag}" == "${LOCAL_MD5}" ]] && break
   sleep 1
 done
