@@ -285,7 +285,8 @@ pub(super) fn retire_unchanged(
         return Ok(previous.frames.len());
     }
 
-    let mut frames = Vec::with_capacity(previous.frames.len());
+    let previous_len = previous.frames.len();
+    let mut frames = Vec::with_capacity(previous_len);
     let mut removed_format = false;
     for frame in previous.frames {
         if expected_pairs.contains(&(frame.name.clone(), frame.sha256.clone())) {
@@ -296,7 +297,7 @@ pub(super) fn retire_unchanged(
         }
         frames.push(frame);
     }
-    if frames.len() == previous.frames.len() {
+    if frames.len() == previous_len {
         return Ok(frames.len());
     }
     if removed_format {
