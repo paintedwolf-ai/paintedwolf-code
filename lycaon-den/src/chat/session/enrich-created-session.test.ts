@@ -137,6 +137,9 @@ function createRecentsSpy() {
 function makeClient(overrides: Partial<LycaonClient> = {}) {
   return stubClient({
     getActiveWorkflowRun: vi.fn(async () => ({ run: null })),
+    listSessionWorkflowRuns: vi.fn(async () => ({ runs: [] })),
+    listWorkflows: vi.fn(async () => []),
+    listBlueprints: vi.fn(async () => []),
     ...overrides,
   });
 }
