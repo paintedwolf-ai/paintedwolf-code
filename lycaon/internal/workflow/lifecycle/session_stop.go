@@ -98,21 +98,14 @@ func (m *Commands) stopActiveRun(ctx context.Context, sessionID, reason string) 
 		if err != nil {
 			return active, stopGoesOn, err
 		}
-		_, err = m.Settlement.ResumeParentAfterChildExit(ctx, canceled, string(api.WorkflowRunStatusCanceled))
+		if canceled.ParentRunID != nil && strings.TrimSpace(*canceled.ParentRunID) != "" && m.Settlement != nil {
+			_, err = m.Settlement.ReconcileRun(context.WithoutCancel(ctx), strings.TrimSpace(*canceled.ParentRunID))
+		}
 		return active, stopGoesOn, err
 	}
 
-	posture := m.BaselinePosture(ctx, root, api.SessionPostureSpec)
-	teardowns, err := m.Cleanup.ForSession(ctx, sessionID, reason)
-	if err != nil {
+	if _, err := m.cancelTree(ctx, root, reason); err != nil {
 		return root, stopGoesOn, err
-	}
-	runs, err := m.Trees.CancelActiveTree(ctx, root, reason, posture, teardowns)
-	if err != nil {
-		return root, stopGoesOn, err
-	}
-	for i := range runs {
-		m.AfterCanceled(ctx, &runs[i], reason)
 	}
 	return root, stopNeedsAmbient, nil
 }

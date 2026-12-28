@@ -378,7 +378,8 @@ func (h *transitionHarness) start(t *testing.T, route transitionRoute, faults ..
 			ID: uuid.NewString(), SessionID: sess.ID, WorkflowID: route.manifest.ID, WorkflowVersion: route.manifest.Version,
 			CurrentPhase: route.phase.ID, Status: api.WorkflowRunStatusPausedOnChild,
 		}
-		testutil.FailErr(t, "create parent run", h.mgr.Store.State.CreateState(ctx, parent, h.dir, nil))
+		parentVars := map[string]any{"child_run": map[string]any{"id": run.ID}}
+		testutil.FailErr(t, "create parent run", h.mgr.Store.State.CreateState(ctx, parent, h.dir, parentVars))
 		run.ParentRunID = &parent.ID
 	}
 	testutil.FailErr(t, "create run", h.mgr.Store.State.CreateState(ctx, run, h.dir, c.vars))

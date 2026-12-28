@@ -3,9 +3,11 @@ package workerruntime
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -65,9 +67,18 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Workflows.Manager.Phases.PhaseEnterHook = r.OnWorkflowPhaseEnter
 	deps.Workflows.Manager.Phases.PhaseReenterHook = r.OnWorkflowPhaseReenter
 	deps.Workflows.Manager.Publication.OnPhaseAutoAdvanced = r.OnWorkflowPhaseAutoAdvanced
-	deps.Workflows.Manager.Controls.OnRunResumed = r.OnWorkflowRunResumed
+	deps.Workflows.Manager.Children.EnsurePhaseWork = r.EnsureWorkflowPhaseActive
 	deps.Workflows.Manager.Children.OnRunCompleted = r.OnWorkflowRunCompleted
-	deps.Workflows.Manager.Approvals.OnHumanApprovalAdvanced = r.OnWorkflowHumanApprovalAdvanced
+	if r.Queue != nil {
+		r.Queue.SetOnJobHeldByPause(func(ctx context.Context, jobID, runID string) error {
+			_, err := deps.Workflows.Manager.Children.ReconcileRun(ctx, runID)
+			if err != nil {
+				slog.ErrorContext(ctx, "workerruntime: reconcile paused run for held job", "job_id", jobID, "run_id", runID, "err", err)
+			}
+			return err
+		})
+	}
+	deps.Workflows.Manager.Approvals.CancelSessionTurn = deps.Sessions.Manager.Runner.Execution.Cancel
 	deps.Workflows.Manager.Feedback.OnFeedbackPending = r.OnWorkflowFeedbackPending
 	deps.Workflows.Manager.Asks.OnToolAskOpened = r.OnWorkflowToolAskOpened
 	deps.Workflows.Manager.Feedback.OnFeedbackResolved = r.OnWorkflowFeedbackResolved

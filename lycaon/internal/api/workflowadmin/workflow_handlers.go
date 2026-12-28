@@ -3,6 +3,7 @@ package workflowadmin
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -56,7 +57,13 @@ func (s *RunControl) HandleStartWorkflowRun(w http.ResponseWriter, r *http.Reque
 		s.WriteWorkflowError(w, r, err)
 		return
 	}
-	s.Topology.StartOrchestratedTopologyForRun(ctx, sessionID, run)
+	if err := s.Topology.StartOrchestratedTopologyForRun(ctx, sessionID, run); err != nil {
+		slog.ErrorContext(ctx, "workflowadmin: start orchestrated topology after workflow start failed",
+			"session_id", sessionID,
+			"run_id", run.ID,
+			"error", err,
+		)
+	}
 	out := *run
 	out.ContinuationID = s.commitAction(ctx, action, run)
 	s.SessionView.WriteWorkflowRun(w, r, http.StatusCreated, &out)

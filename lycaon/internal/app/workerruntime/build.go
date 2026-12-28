@@ -39,7 +39,7 @@ type Dependencies struct {
 	Agents                    configuration.Agents
 	Providers                 providers.Runtime
 	Coordinator               func() *coordinator.Runtime
-	StartOrchestratedTopology func(ctx context.Context, sessionID string, run *wire.WorkflowRun)
+	StartOrchestratedTopology func(ctx context.Context, sessionID string, run *wire.WorkflowRun) error
 	Progress                  func() progress.Store
 }
 

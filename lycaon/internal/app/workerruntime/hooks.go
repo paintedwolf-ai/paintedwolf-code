@@ -25,6 +25,17 @@ func (r *Runtime) OnWorkflowPhaseEnter(ctx context.Context, rc *workflowphases.R
 	if rc == nil {
 		return nil
 	}
+	var currentRun *wire.WorkflowRun
+	if rc.Revision > 0 && r.deps.Workflows != nil && r.deps.Workflows.Manager != nil && r.deps.Workflows.Manager.Store != nil {
+		run, err := r.deps.Workflows.Manager.Store.Runs.Get(ctx, rc.RunID)
+		if err != nil {
+			return err
+		}
+		if run == nil || run.Status != wire.WorkflowRunStatusRunning || run.Revision != rc.Revision || strings.TrimSpace(run.CurrentPhase) != strings.TrimSpace(rc.Phase) {
+			return nil
+		}
+		currentRun = run
+	}
 	r.deps.Sessions.Manager.Runner.Closeouts.BeginWorkflowPhase(ctx, rc.SessionID)
 	// Bind progress before checklist writes on this phase.
 	if r.deps.Progress != nil {
@@ -36,10 +47,20 @@ func (r *Runtime) OnWorkflowPhaseEnter(ctx context.Context, rc *workflowphases.R
 	}
 	// Evaluate topology gates against the entering phase.
 	if !rc.IsRunStart() && (strings.TrimSpace(def.BindTopologyStage) != "" || len(def.BindParallelGroup) > 0) {
-		if run, err := r.deps.Workflows.Manager.Store.Runs.Get(ctx, rc.RunID); err == nil && run != nil {
-			run.CurrentPhase = rc.Phase
-			if r.deps.StartOrchestratedTopology != nil {
-				r.deps.StartOrchestratedTopology(ctx, rc.SessionID, run)
+		run := currentRun
+		if run == nil {
+			var err error
+			run, err = r.deps.Workflows.Manager.Store.Runs.Get(ctx, rc.RunID)
+			if err != nil {
+				return err
+			}
+		}
+		if run != nil && r.deps.StartOrchestratedTopology != nil {
+			if rc.Revision == 0 {
+				run.CurrentPhase = rc.Phase
+			}
+			if err := r.deps.StartOrchestratedTopology(ctx, rc.SessionID, run); err != nil {
+				return err
 			}
 		}
 	}
@@ -141,46 +162,26 @@ func (r *Runtime) OnWorkflowPhaseReenter(ctx context.Context, rc *workflowphases
 	r.deps.Sessions.Manager.Coordinator.Guidance.Emit(ctx, rc.SessionID, id, r.deps.Sessions.Manager.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, ""))
 }
 
-// OnWorkflowPhaseAutoAdvanced manages coordinator nudges and topology starts on auto-advance.
-func (r *Runtime) OnWorkflowPhaseAutoAdvanced(ctx context.Context, sessionID, runID, previousPhase, newPhase string) {
+// OnWorkflowPhaseAutoAdvanced delegates phase-advance wakes to the shared wake path.
+func (r *Runtime) OnWorkflowPhaseAutoAdvanced(ctx context.Context, sessionID, runID, _, _ string) {
 	run, runErr := r.deps.Workflows.Manager.Store.Runs.Get(context.WithoutCancel(ctx), runID)
 	if runErr != nil || run == nil || run.Status != wire.WorkflowRunStatusRunning {
 		recordInactiveRun(ctx, sessionID, runErr)
 		return
 	}
-
-	manifest, err := r.deps.Workflows.Manager.Resolver.ForRunID(ctx, runID)
-	if err != nil {
-		recordInactiveRun(ctx, sessionID, err)
-		return
-	}
-	if _, ok := workflowphases.ReenterLegForAdvance(manifest, previousPhase, newPhase, sessionID); ok {
-		reenter.NudgeOnManifestReenter(ctx, r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, sessionID, manifest, previousPhase, newPhase)
-		return
-	}
-	ctx = context.WithoutCancel(ctx)
-	starting := strings.TrimSpace(previousPhase) == "" && strings.TrimSpace(newPhase) != ""
-	if starting && r.deps.StartOrchestratedTopology != nil {
-		r.deps.StartOrchestratedTopology(ctx, sessionID, run)
-	}
-	if previousPhase != newPhase && r.parkWorkflowObligation(ctx, sessionID, starting) {
-		return
-	}
-	env := anchor.Envelope{}
-	if def, ok := manifest.PhaseByID(newPhase); ok && previousPhase != newPhase && run.CurrentPhase == newPhase && def.OnEnter.PromptCoordinator {
-		env.PhaseEntryPrompt = &anchor.PhaseEntryPrompt{RunID: run.ID, PhaseID: newPhase, Revision: run.Revision}
-	}
-	_ = r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sessionID, anchor.PhaseAdvanced, "", "", env)
+	_, _ = r.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{
+		NudgeCoordinator: true,
+	})
 }
 
-func (r *Runtime) parkWorkflowObligation(ctx context.Context, sessionID string, cancelTurn bool) bool {
+func (r *Runtime) parkWorkflowObligation(ctx context.Context, sessionID string, cancelTurn bool) (workflow.WakeOutcome, error) {
 	held, err := r.deps.Workflows.Manager.Obligations.HostObligationHeld(ctx, sessionID)
 	if err != nil {
 		recordInactiveRun(ctx, sessionID, err)
-		return true
+		return workflow.WakeOutcomeError, err
 	}
 	if !held {
-		return false
+		return workflow.WakeOutcomeWoken, nil
 	}
 	if cancelTurn {
 		r.deps.Sessions.Manager.Runner.Execution.Cancel(sessionID)
@@ -189,7 +190,7 @@ func (r *Runtime) parkWorkflowObligation(ctx context.Context, sessionID string, 
 		r.deps.Coordinator().CoordinatorLoop().Waits.ParkForHostObligation(ctx, sessionID)
 	}
 	actionoutcome.Register(ctx, sessionID).Resolve(actionoutcome.WakeResult(wire.WakeReasonHostObligationHeld))
-	return true
+	return workflow.WakeOutcomeHeld, nil
 }
 
 // OnWorkflowRunCompleted settles completed workflow runs.
@@ -202,40 +203,91 @@ func (r *Runtime) OnWorkflowRunCompleted(ctx context.Context, run *wire.Workflow
 	}
 }
 
-// OnWorkflowRunResumed resumes active workflow runs.
-func (r *Runtime) OnWorkflowRunResumed(ctx context.Context, run *wire.WorkflowRun) {
-	ctx = context.WithoutCancel(ctx)
+func (r *Runtime) readActiveForRevision(ctx context.Context, run *wire.WorkflowRun) (*wire.WorkflowRun, map[string]any, error) {
+	if r.deps.Workflows.Manager.Vars != nil {
+		unlock := r.deps.Workflows.Manager.Vars.Lock(run.ID)
+		defer unlock()
+	}
 	active, err := r.deps.Workflows.Manager.Store.Runs.ActiveBySession(ctx, run.SessionID)
-	if err != nil || active == nil || active.ID != run.ID || active.Status != wire.WorkflowRunStatusRunning {
-		recordInactiveRun(ctx, run.SessionID, err)
-		return
+	if err != nil {
+		return nil, nil, err
 	}
-	if r.deps.StartOrchestratedTopology != nil {
-		r.deps.StartOrchestratedTopology(ctx, run.SessionID, active)
+	if active == nil || active.ID != run.ID || active.Status != wire.WorkflowRunStatusRunning ||
+		(run.Revision > 0 && active.Revision != run.Revision) ||
+		(strings.TrimSpace(run.CurrentPhase) != "" && strings.TrimSpace(active.CurrentPhase) != strings.TrimSpace(run.CurrentPhase)) {
+		return nil, nil, nil
 	}
-	if r.parkWorkflowObligation(ctx, run.SessionID, false) {
-		return
+	vars, err := r.deps.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, active.ID)
+	if err != nil {
+		return nil, nil, err
 	}
-	r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.ResumeWorkflow(ctx, run.SessionID, "")
+	return active, vars, nil
 }
 
-// OnWorkflowHumanApprovalAdvanced nudges the loop after human approval.
-func (r *Runtime) OnWorkflowHumanApprovalAdvanced(ctx context.Context, run *wire.WorkflowRun) {
+// EnsureWorkflowPhaseActive ensures a running workflow phase has its topology
+// running and, when allowed, wakes the coordinator once.
+func (r *Runtime) EnsureWorkflowPhaseActive(ctx context.Context, run *wire.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
 	if run == nil {
-		return
+		return workflow.WakeOutcomeHeld, nil
 	}
 	ctx = context.WithoutCancel(ctx)
-	sessionID := run.SessionID
-	active, err := r.deps.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil || active == nil || active.Status != wire.WorkflowRunStatusRunning {
-		recordInactiveRun(ctx, sessionID, err)
-		return
+	active, vars, err := r.readActiveForRevision(ctx, run)
+	if err != nil {
+		recordInactiveRun(ctx, run.SessionID, err)
+		return workflow.WakeOutcomeError, err
 	}
-	r.deps.Sessions.Manager.Runner.Execution.Cancel(sessionID)
-	if r.parkWorkflowObligation(ctx, sessionID, false) {
-		return
+	if active == nil {
+		recordInactiveRun(ctx, run.SessionID, nil)
+		return workflow.WakeOutcomeHeld, nil
 	}
-	r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.ResumeWorkflow(ctx, sessionID, "")
+	switch runstate.PhaseEntryStatus(vars) {
+	case runstate.PhaseEntryAllowed:
+	case runstate.PhaseEntryAwaitingRequest:
+		return workflow.WakeOutcomeHeld, nil
+	case runstate.PhaseEntryNeedsInitialActivation:
+		if !req.ActivatingInitial {
+			return workflow.WakeOutcomeHeld, nil
+		}
+	}
+	manifest, err := r.deps.Workflows.Manager.Resolver.ForRunID(ctx, active.ID)
+	if err != nil {
+		recordInactiveRun(ctx, active.SessionID, err)
+		return workflow.WakeOutcomeError, err
+	}
+	wake := runstate.PhaseWakeFromVars(vars, active)
+	if req.NudgeCoordinator && wake.Kind == runstate.PhaseWakeReenter {
+		if _, ok := workflowphases.ReenterLegForAdvance(manifest, wake.PreviousPhase, active.CurrentPhase, active.SessionID); ok {
+			reenter.NudgeOnManifestReenter(ctx, r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, active.SessionID, manifest, wake.PreviousPhase, active.CurrentPhase)
+			return workflow.WakeOutcomeWoken, nil
+		}
+	}
+	if r.deps.StartOrchestratedTopology != nil && (wake.PreviousPhase == "" || wake.Kind != runstate.PhaseWakeEntry || req.FromReconcile) {
+		if err := r.deps.StartOrchestratedTopology(ctx, active.SessionID, active); err != nil {
+			recordInactiveRun(ctx, active.SessionID, err)
+			return workflow.WakeOutcomeError, err
+		}
+	}
+	if !req.NudgeCoordinator {
+		return workflow.WakeOutcomeHeld, nil
+	}
+	starting := wake.Kind == runstate.PhaseWakeEntry && strings.TrimSpace(wake.PreviousPhase) == ""
+	outcome, err := r.parkWorkflowObligation(ctx, active.SessionID, starting)
+	if err != nil || outcome == workflow.WakeOutcomeHeld {
+		return outcome, err
+	}
+	switch wake.Kind {
+	case runstate.PhaseWakeEntry:
+		env := anchor.Envelope{}
+		if def, ok := manifest.PhaseByID(active.CurrentPhase); ok && def.OnEnter.PromptCoordinator {
+			env.PhaseEntryPrompt = &anchor.PhaseEntryPrompt{RunID: active.ID, PhaseID: active.CurrentPhase, Revision: active.Revision}
+		}
+		r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.WakeWorkflowPhase(ctx, active.SessionID, active.ID, active.Revision, env, wake.AfterApprovalCancel && !req.BootRecovery)
+		return workflow.WakeOutcomeWoken, nil
+	case runstate.PhaseWakeReenter, runstate.PhaseWakeResume:
+		r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.WakeWorkflowPhase(ctx, active.SessionID, active.ID, active.Revision, anchor.Envelope{}, false)
+		return workflow.WakeOutcomeWoken, nil
+	}
+	return workflow.WakeOutcomeHeld, nil
 }
 
 // OnWorkflowFeedbackPending emits a pending feedback kick.

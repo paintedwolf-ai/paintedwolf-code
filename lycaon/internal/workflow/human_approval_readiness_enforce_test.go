@@ -37,7 +37,7 @@ func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
 	run.CurrentPhase = "approve"
 	testutil.FailErr(t, "CommitState", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
 
-	synced, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, projectDir)
+	synced, err := syncHumanApprovalForTest(ctx, mgr, run.ID, projectDir)
 	if !errors.Is(err, runstate.ErrHumanApprovalNotReady) {
 		t.Fatalf("SyncHumanApproval err = %v want runstate.ErrHumanApprovalNotReady", err)
 	}
@@ -84,12 +84,15 @@ func TestPlanApprovalAdvancesWhenReady(t *testing.T) {
 	}
 
 	wakeCount := 0
-	mgr.Approvals.OnHumanApprovalAdvanced = func(_ context.Context, advanced *api.WorkflowRun) {
-		sessionID := advanced.SessionID
-		if sessionID != run.SessionID {
-			t.Fatalf("approval hook session=%q", sessionID)
+	mgr.Children.EnsurePhaseWork = func(_ context.Context, active *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error) {
+		if active.SessionID != run.SessionID {
+			t.Fatalf("wake hook session=%q", active.SessionID)
 		}
-		wakeCount++
+		if req.NudgeCoordinator {
+			wakeCount++
+			return WakeOutcomeWoken, nil
+		}
+		return WakeOutcomeHeld, nil
 	}
 	reviewed, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
 	testutil.FailErr(t, "Get reviewed blueprint", err)
@@ -152,7 +155,7 @@ func TestOptionsTerminalApprovalDoesNotWakeAmbientImplementation(t *testing.T) {
 	mgr, sessStore, blueprintMgr, projectDir := testManagerWithRegistry(t)
 	ctx := workflowCaller(t, sessStore)
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.1",
+		WorkflowID: "options", WorkflowVersion: "1.0.1", Request: "compare options",
 	})
 	testutil.FailErr(t, "StartHuman options", err)
 	content := "---\nstatus: draft\ncriterion: minimal surface\nwinner: package function\n---\nKeep the package API.\n"
@@ -182,10 +185,8 @@ func TestOptionsTerminalApprovalDoesNotWakeAmbientImplementation(t *testing.T) {
 			t.Fatalf("unexpected completion: %+v", completed)
 		}
 	}
-	humanWakeCount := 0
 	phaseWakeCount := 0
 	phaseEnterCount := 0
-	mgr.Approvals.OnHumanApprovalAdvanced = func(context.Context, *api.WorkflowRun) { humanWakeCount++ }
 	mgr.Publication.OnPhaseAutoAdvanced = func(context.Context, string, string, string, string) { phaseWakeCount++ }
 	mgr.Phases.PhaseEnterHook = func(context.Context, *workflowphases.RunContext, workflowdef.PhaseDef) error {
 		phaseEnterCount++
@@ -204,7 +205,7 @@ func TestOptionsTerminalApprovalDoesNotWakeAmbientImplementation(t *testing.T) {
 	if completedCount != 1 {
 		t.Fatalf("replayed approval repeated completion notification: %d", completedCount)
 	}
-	if humanWakeCount != 0 || phaseWakeCount != 0 || phaseEnterCount != 0 {
-		t.Fatalf("terminal approval callbacks: human=%d phase=%d enter=%d", humanWakeCount, phaseWakeCount, phaseEnterCount)
+	if phaseWakeCount != 0 || phaseEnterCount != 0 {
+		t.Fatalf("terminal approval callbacks: phase=%d enter=%d", phaseWakeCount, phaseEnterCount)
 	}
 }

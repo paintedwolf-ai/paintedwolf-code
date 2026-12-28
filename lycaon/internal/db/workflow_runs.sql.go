@@ -743,6 +743,62 @@ func (q *Queries) LatestChildWorkflowRun(ctx context.Context, parentRunID sql.Nu
 	return i, err
 }
 
+const listPausedHoldingWorkersWorkflowRuns = `-- name: ListPausedHoldingWorkersWorkflowRuns :many
+SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
+       blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
+       created_at, updated_at, paused_at, completed_at, review_revision, holds_workers
+FROM workflow_runs
+WHERE status = 'paused' AND holds_workers = 1
+ORDER BY created_at, id
+`
+
+func (q *Queries) ListPausedHoldingWorkersWorkflowRuns(ctx context.Context) ([]WorkflowRuns, error) {
+	rows, err := q.db.QueryContext(ctx, listPausedHoldingWorkersWorkflowRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkflowRuns
+	for rows.Next() {
+		var i WorkflowRuns
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.ProjectID,
+			&i.WorkflowID,
+			&i.WorkflowVersion,
+			&i.AttachPolicy,
+			&i.Status,
+			&i.ParentRunID,
+			&i.Revision,
+			&i.CurrentPhase,
+			&i.ProjectDir,
+			&i.VarsJson,
+			&i.BlueprintPath,
+			&i.PauseReason,
+			&i.FailureJson,
+			&i.StartMessageID,
+			&i.EndMessageID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.PausedAt,
+			&i.CompletedAt,
+			&i.ReviewRevision,
+			&i.HoldsWorkers,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPausedOnChildWorkflowRuns = `-- name: ListPausedOnChildWorkflowRuns :many
 SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,

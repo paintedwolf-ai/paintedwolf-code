@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,6 +40,7 @@ type SQLQueue struct {
 	failureCatalog    ExecuteFailureRenderer
 	criteriaEvaluator CriteriaEvaluator
 	onRoundSettled    func(context.Context, string)
+	onJobHeldByPause  func(context.Context, string, string) error
 	store             *SQLStore
 	reads             *TaskReads
 	mu                sync.Mutex
@@ -58,6 +61,41 @@ func (q *SQLQueue) SetSessionAdmission(admit func(ctx context.Context, sessionID
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.sessionAdmission = admit
+}
+
+// SetOnJobHeldByPause registers a callback invoked when a job returning to
+// pending is immediately held by a paused workflow run.
+func (q *SQLQueue) SetOnJobHeldByPause(fn func(ctx context.Context, jobID, workflowRunID string) error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.onJobHeldByPause = fn
+}
+
+func (q *SQLQueue) notifyHeldByPause(ctx context.Context, jobID string) {
+	if q == nil || q.reads == nil || strings.TrimSpace(jobID) == "" {
+		return
+	}
+	q.mu.Lock()
+	fn := q.onJobHeldByPause
+	q.mu.Unlock()
+	if fn == nil {
+		return
+	}
+	hostCtx := context.WithoutCancel(ctx)
+	task, ok, err := q.reads.ReadTask(hostCtx, jobID)
+	if err != nil {
+		slog.ErrorContext(hostCtx, "worker: read job for pause-hold notice", "job_id", jobID, "err", err)
+		return
+	}
+	if !ok || task == nil {
+		return
+	}
+	runID := strings.TrimSpace(task.WorkflowRunID)
+	if task.Status == api.WorkerStatusHeld && task.HoldReason == string(workerstate.HeldByPause) && runID != "" {
+		if err := fn(hostCtx, jobID, runID); err != nil {
+			slog.ErrorContext(hostCtx, "worker: report job held by pause", "job_id", jobID, "run_id", runID, "err", err)
+		}
+	}
 }
 
 // WithTaskAdmission guards worker admission against session stop.

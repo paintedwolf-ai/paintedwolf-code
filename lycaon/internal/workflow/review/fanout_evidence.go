@@ -23,13 +23,16 @@ func (m *ReviewEvidence) StampEvidence(ctx context.Context, run *api.WorkflowRun
 	if m == nil || run == nil || m.TranscriptStore == nil {
 		return nil
 	}
-	_, err := m.Vars.Stamp(ctx, run.ID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		if digest := compileReviewLoopDigest(ctx, m, run); digest != "" {
+	updated, committed, err := m.Vars.StampPhaseEntry(ctx, run.ID, run.Revision, run.CurrentPhase, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		if digest := compileReviewLoopDigest(ctx, m, current); digest != "" {
 			vars = runstate.SetHostVar(vars, "evidence_digest", digest)
 			return vars, true, nil
 		}
 		return vars, false, nil
 	})
+	if err == nil && committed && updated != nil {
+		*run = *updated
+	}
 	return err
 }
 

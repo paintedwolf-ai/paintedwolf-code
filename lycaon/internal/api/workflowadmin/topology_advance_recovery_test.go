@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
+	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -623,22 +624,24 @@ func (r runFuncOrchestrator) Run(ctx context.Context, req orchestration.RunReque
 
 type failOnceInvokeSettlement struct {
 	workflowphases.PhaseSettlement
+	runs      runstate.RunsRepository
 	mu        sync.Mutex
 	failPhase string
 	failed    bool
 }
 
-func (s *failOnceInvokeSettlement) InvokeOnPhaseEnter(ctx context.Context, run *wire.WorkflowRun, def workflowdef.PhaseDef) error {
+func (s *failOnceInvokeSettlement) ReconcileRun(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
+	run, _ := s.runs.Get(ctx, runID)
 	s.mu.Lock()
-	shouldFail := !s.failed && def.ID == s.failPhase
+	shouldFail := !s.failed && run != nil && run.CurrentPhase == s.failPhase
 	if shouldFail {
 		s.failed = true
 	}
 	s.mu.Unlock()
 	if shouldFail {
-		return errors.New("transient invoke child failure")
+		return nil, errors.New("transient invoke child failure")
 	}
-	return s.PhaseSettlement.InvokeOnPhaseEnter(ctx, run, def)
+	return s.PhaseSettlement.ReconcileRun(ctx, runID)
 }
 
 func runNonPipelineEntryFailureScenario(t *testing.T, failKind string) {
@@ -687,6 +690,7 @@ func runNonPipelineEntryFailureScenario(t *testing.T, failKind string) {
 	if failKind == "invoke" {
 		wfMgr.Phases.Settlement = &failOnceInvokeSettlement{
 			PhaseSettlement: wfMgr.Phases.Settlement,
+			runs:            wfMgr.Store.Runs,
 			failPhase:       "expand",
 		}
 	}
@@ -860,9 +864,15 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 		t.Fatalf("run after retry exhaustion = (%q, %q), want (hunt, running)", heldRun.CurrentPhase, heldRun.Status)
 	}
 
-	// Simulate restart: RecoverOrchestratedTopologies replays the recorded hunt
+	// Simulate restart: RecoverOpenRuns replays the recorded hunt
 	// stages, advances to triage, and completes through to expand.
-	testutil.FailErr(t, "RecoverOrchestratedTopologies after retry exhaustion", f.handler.Topology.RecoverOrchestratedTopologies(ctx))
+	wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if err := f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r); err != nil {
+			return workflow.WakeOutcomeError, err
+		}
+		return workflow.WakeOutcomeHeld, nil
+	}
+	testutil.FailErr(t, "RecoverOpenRuns after retry exhaustion", wfMgr.Children.RecoverOpenRuns(ctx))
 	testutil.WaitFor(t, "restarted run advances through triage to expand", func() bool {
 		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
 		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"

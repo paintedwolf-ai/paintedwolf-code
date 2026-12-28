@@ -154,7 +154,9 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	if o.modelFeedFixture {
 		cfg.TestModelFeedDocument = filepath.Join(configlayout.FindModuleRoot(), "internal", "pricing", "testdata", "models-dev", "api.json")
 	}
-	if o.autoCompleteLegs {
+	if o.failLegs {
+		cfg.TestOrchestrator = failingLegsOrchestrator
+	} else if o.autoCompleteLegs {
 		cfg.TestOrchestrator = autoCompleteOrchestrator
 	}
 	var recording *llmtest.RecordingClient

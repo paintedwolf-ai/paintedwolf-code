@@ -3,6 +3,7 @@ package workflowadmin
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -161,7 +162,13 @@ func (s *BlueprintRoutes) HandleLaunchBlueprint(w http.ResponseWriter, r *http.R
 		BlueprintID: seed.ID,
 	}
 	if run != nil {
-		s.Topology.StartOrchestratedTopologyForRun(r.Context(), sess.ID, run)
+		if err := s.Topology.StartOrchestratedTopologyForRun(r.Context(), sess.ID, run); err != nil {
+			slog.ErrorContext(r.Context(), "workflowadmin: start orchestrated topology after blueprint launch failed",
+				"session_id", sess.ID,
+				"run_id", run.ID,
+				"error", err,
+			)
+		}
 		resp.WorkflowRunID = run.ID
 	}
 	keepSession = true
