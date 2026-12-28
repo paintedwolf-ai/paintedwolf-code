@@ -317,27 +317,25 @@ func TestCombinedPathAndHeldReleaseRequiresPathRungsWithPresence(t *testing.T) {
 	)
 	testutil.FailErr(t, "build path plan", err)
 
-	heldPlan, err := hitl.NewUnlockPlan(action, *f.held(), &hitl.SecretScreen{
-		Surface: string(heldRecipients[0].Surface), SurfaceLabel: heldRecipients[0].Surface.Label(),
-		DestinationKind: heldRecipients[0].Kind, CanRedact: heldRecipients[0].Surface.CanRedact(), Managed: true,
-		DestinationID: heldRecipients[0].ID, DestinationLabel: heldRecipients[0].Label, Recipients: heldRecipients,
-	})
-	testutil.FailErr(t, "build held plan", err)
-	heldPlan.Stage = hitl.ApprovalStagePreSpawn
-	heldDecision := &gate.Decision{Primary: api.GateCapabilityWidening, Posture: gate.PostureBalanced}
-
-	combined, _, err := hitl.ComposeCapabilityApprovals(action, []*hitl.PreparedApproval{
-		{Request: hitl.CheckpointRequest{
-			ProjectID: testdbseed.DefaultProjectID, SessionID: f.sessionID,
-			Kind: api.CheckpointKindToolApproval, ProposedAction: &action,
-			ApprovalPlan: pathPlan, Decision: pathDecision,
+	secretGrant := hitl.ApprovalGrant{
+		ID: "grant_secret_chat", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: f.sessionID, ProjectID: testdbseed.DefaultProjectID,
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySecret},
+		Title:     hitl.TitleAllowForThisChat, Coverage: "protected value for this chat", GrantedAt: time.Now().UTC(),
+		ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a secret value or recipient changes",
+	}
+	combined, err := hitl.ComposeSecretPermission(pathPlan, action, &hitl.SecretPermission{
+		Screen: hitl.SecretScreen{
+			Surface: string(heldRecipients[0].Surface), SurfaceLabel: heldRecipients[0].Surface.Label(),
+			DestinationKind: heldRecipients[0].Kind, CanRedact: heldRecipients[0].Surface.CanRedact(), Managed: true,
+			DestinationID: heldRecipients[0].ID, DestinationLabel: heldRecipients[0].Label, Recipients: heldRecipients,
+			Held: f.held(),
+		},
+		Offers: []hitl.ApprovalGrantOffer{{
+			ID: secretGrant.ID, Rung: hitl.ApprovalRungChat, Scope: secretGrant.Scope, Title: secretGrant.Title,
+			Coverage: secretGrant.Coverage, ExpiresWhen: secretGrant.ExpiresWhen, ReaskWhen: secretGrant.ReaskWhen,
+			Grant: secretGrant, Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &secretGrant}},
 		}},
-		{Request: hitl.CheckpointRequest{
-			ProjectID: testdbseed.DefaultProjectID, SessionID: f.sessionID,
-			Kind: api.CheckpointKindToolApproval, ProposedAction: &action,
-			ApprovalPlan: heldPlan, Decision: heldDecision,
-		}},
-	})
+	}, hitl.FaceContext{})
 	testutil.FailErr(t, "compose combined approval plan", err)
 	if len(combined.PathSubjects) != 1 || combined.Held == nil {
 		t.Fatalf("combined plan missing path subjects or held release: %+v", combined)
