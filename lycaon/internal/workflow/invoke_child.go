@@ -310,7 +310,7 @@ func (m *Children) invokeChild(
 	}
 	var enterErr error
 	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok && !terminalSink {
-		childEntryID := childRun.Revision
+		childEntryID := runstate.PhaseWakeFromVars(vars, childRun).EntryID
 		if childEntryID <= 0 {
 			childEntryID = 1
 		}

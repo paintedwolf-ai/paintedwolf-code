@@ -47,6 +47,11 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 	}
 	if def, ok := manifest.PhaseByID(run.CurrentPhase); ok && !run.Status.IsTerminal() {
 		entryID := run.Revision
+		if m.Runs != nil {
+			if vars, vErr := m.Runs.GetScaffoldVars(ctx, run.ID); vErr == nil {
+				entryID = runstate.PhaseWakeFromVars(vars, run).EntryID
+			}
+		}
 		if entryID <= 0 {
 			entryID = 1
 		}

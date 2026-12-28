@@ -116,6 +116,7 @@ func testShippedPlanApprovedDuringLiveTurn(t *testing.T) {
 	testutil.FailErr(t, "await pre-approval request", err)
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	reqCountBefore := countCoordinatorRequests(h.Recording.AllRequests())
 	current, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "reload plan run", err)
 
@@ -128,6 +129,25 @@ func testShippedPlanApprovedDuringLiveTurn(t *testing.T) {
 	testutil.FailErr(t, "get child implement run", err)
 	if child == nil || child.WorkflowID != "implement" || child.CurrentPhase != "boot" {
 		t.Fatalf("child run = %+v, want implement/boot", child)
+	}
+	// Initial child entry keeps EntryID=1 across consecutive same-entry writes.
+	_, committed1, err := h.Workflows.Manager.Vars.StampForPhaseEntry(ctx, child.ID, 1, "boot", func(_ context.Context, _ *api.WorkflowRun, v map[string]any) (map[string]any, bool, error) {
+		return runstate.SetHostVar(v, "boot.first_write", "ok"), true, nil
+	})
+	testutil.FailErr(t, "child initial entry first write", err)
+	_, committed2, err := h.Workflows.Manager.Vars.StampForPhaseEntry(ctx, child.ID, 1, "boot", func(_ context.Context, _ *api.WorkflowRun, v map[string]any) (map[string]any, bool, error) {
+		return runstate.SetHostVar(v, "boot.second_write", "ok"), true, nil
+	})
+	testutil.FailErr(t, "child initial entry second write", err)
+	if !committed1 || !committed2 {
+		t.Fatalf("child initial entry writes committed=(%v, %v), want (true, true)", committed1, committed2)
+	}
+	childAfter, err := h.Workflows.Manager.Store.Runs.Get(ctx, child.ID)
+	testutil.FailErr(t, "reload child after writes", err)
+	childVars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, child.ID)
+	testutil.FailErr(t, "read child vars after writes", err)
+	if wake := runstate.PhaseWakeFromVars(childVars, childAfter); wake.EntryID != 1 || wake.Kind != runstate.PhaseWakeEntry {
+		t.Fatalf("child initial wake after writes = %+v, want EntryID=1 Kind=entry", wake)
 	}
 
 	// Request 1 must reach the model for child implement/boot while responses are still held.
@@ -150,16 +170,29 @@ func testShippedPlanApprovedDuringLiveTurn(t *testing.T) {
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered {
-		t.Fatalf("child boot wakes = %+v, want 1 delivered wake", wakes)
+	delivered := 0
+	for _, w := range wakes {
+		if w.State == api.WakeStateDelivered {
+			delivered++
+		}
+	}
+	if delivered != 1 {
+		t.Fatalf("child boot delivered wakes = %d (all=%+v), want 1", delivered, wakes)
+	}
+	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
+		t.Fatalf("child boot coordinator requests = %d, want 1", got)
 	}
 
 	// Replay ApprovePlan must emit 0 additional wakes and never cancel a live turn.
+	wakesBeforeReplay := len(wakes)
 	_, err = h.Workflows.Manager.Approvals.ApprovePlan(ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID, current.Revision, digest)
 	testutil.FailErr(t, "replay ApprovePlan", err)
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-	if after := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(after) != 1 {
-		t.Fatalf("wakes after ApprovePlan replay = %d, want 1", len(after))
+	if after := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(after) != wakesBeforeReplay {
+		t.Fatalf("wakes after ApprovePlan replay = %d, want %d", len(after), wakesBeforeReplay)
+	}
+	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
+		t.Fatalf("coordinator requests after ApprovePlan replay = %d, want 1", got)
 	}
 }
 
@@ -279,8 +312,10 @@ func testSurveyStartDuringLiveTurnDeliversPlanOnce(t *testing.T) {
 			},
 			{
 				ID: "plan", ActivityLabel: "Plan",
-				OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true},
-				Next:    "done",
+				OnEnter:      workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				CompleteWhen: "gates_satisfied",
+				Gates:        []string{"plan_done"},
+				Next:         "done",
 			},
 			{ID: "done", ActivityLabel: "Done", Terminal: true},
 		},
@@ -320,6 +355,25 @@ func testSurveyStartDuringLiveTurnDeliversPlanOnce(t *testing.T) {
 	testutil.FailErr(t, "read head after survey pause", err)
 	if head.Status != store.TurnStatusInterrupted || !head.ContinuationHandoff {
 		t.Fatalf("head after survey pause = %+v, want interrupted+handoff", head)
+	}
+	// Initial survey entry keeps EntryID=1 across consecutive same-entry writes.
+	_, committed1, err := h.Workflows.Manager.Vars.StampForPhaseEntry(ctx, run.ID, 1, "ingest", func(_ context.Context, _ *api.WorkflowRun, v map[string]any) (map[string]any, bool, error) {
+		return runstate.SetHostVar(v, "survey.first_write", "ok"), true, nil
+	})
+	testutil.FailErr(t, "survey initial entry first write", err)
+	_, committed2, err := h.Workflows.Manager.Vars.StampForPhaseEntry(ctx, run.ID, 1, "ingest", func(_ context.Context, _ *api.WorkflowRun, v map[string]any) (map[string]any, bool, error) {
+		return runstate.SetHostVar(v, "survey.second_write", "ok"), true, nil
+	})
+	testutil.FailErr(t, "survey initial entry second write", err)
+	if !committed1 || !committed2 {
+		t.Fatalf("survey initial entry writes committed=(%v, %v), want (true, true)", committed1, committed2)
+	}
+	surveyAfter, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload survey after writes", err)
+	surveyVars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "read survey vars after writes", err)
+	if wake := runstate.PhaseWakeFromVars(surveyVars, surveyAfter); wake.EntryID != 1 || wake.Kind != runstate.PhaseWakeEntry {
+		t.Fatalf("survey initial wake after writes = %+v, want EntryID=1 Kind=entry", wake)
 	}
 
 	// Scan completes: RecordObligationTerminal advances ingest -> plan and plan delivers once.
