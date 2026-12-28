@@ -148,15 +148,21 @@ describe("MarkSecretDialog layout", () => {
   it("hides stale trimmed preview while untrimmed preview is pending", async () => {
     let resolveUntrimmed!: (value: {
       eligible: boolean;
+      start: number;
+      end: number;
       shape: string;
       rune_length: number;
+      byte_length: number;
       trimmed_leading: number;
       trimmed_trailing: number;
     }) => void;
     const untrimmed = new Promise<{
       eligible: boolean;
+      start: number;
+      end: number;
       shape: string;
       rune_length: number;
+      byte_length: number;
       trimmed_leading: number;
       trimmed_trailing: number;
     }>((resolve) => {
@@ -170,8 +176,11 @@ describe("MarkSecretDialog layout", () => {
         trim
           ? Promise.resolve({
               eligible: true,
+              start: 0,
+              end: 12,
               shape: "TRIMMED_SHAPE",
               rune_length: 12,
+              byte_length: 12,
               trimmed_leading: 2,
               trimmed_trailing: 0,
             })
@@ -200,8 +209,11 @@ describe("MarkSecretDialog layout", () => {
 
     resolveUntrimmed({
       eligible: true,
+      start: 0,
+      end: 14,
       shape: "UNTRIMMED_SHAPE",
       rune_length: 14,
+      byte_length: 14,
       trimmed_leading: 0,
       trimmed_trailing: 0,
     });
@@ -221,8 +233,11 @@ describe("MarkSecretDialog layout", () => {
       dirty: false,
       preview: vi.fn(async () => ({
         eligible: true,
+        start: 0,
+        end: 10,
         shape: "SHAPE_A",
         rune_length: 10,
+        byte_length: 10,
         trimmed_leading: 0,
         trimmed_trailing: 0,
       })),
@@ -244,8 +259,11 @@ describe("MarkSecretDialog layout", () => {
       dirty: false,
       preview: vi.fn(async () => ({
         eligible: true,
+        start: 0,
+        end: 10,
         shape: "SHAPE_B",
         rune_length: 10,
+        byte_length: 10,
         trimmed_leading: 0,
         trimmed_trailing: 0,
       })),
