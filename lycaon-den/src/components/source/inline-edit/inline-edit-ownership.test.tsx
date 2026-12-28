@@ -253,6 +253,7 @@ describe("inline edit and rename ownership and cancellation", () => {
   it("does not abort on rename rendering and blocks submits after tab switch or revision change", async () => {
     const hostA = new DocumentFixture("const alpha = 1;\n", {
       id: "doc-a",
+      file_id: "file-src/alpha.ts",
       project_id: "proj-1",
       root_id: "root-1",
       path: "src/alpha.ts",
@@ -261,6 +262,7 @@ describe("inline edit and rename ownership and cancellation", () => {
     });
     const hostB = new DocumentFixture("const beta = 2;\n", {
       id: "doc-b",
+      file_id: "file-src/beta.ts",
       project_id: "proj-1",
       root_id: "root-1",
       path: "src/beta.ts",
@@ -285,14 +287,14 @@ describe("inline edit and rename ownership and cancellation", () => {
       replaceEditorDocumentRetention: async () => undefined,
       publishEditorDocumentPresence: async () => undefined,
     });
-    configureEditorDocuments("proj-1", () => client, () => "sess-1", { all: () => [] } as never);
+    const bufA = makeBuffer("root-1", "src/alpha.ts", "const alpha = 1;\n", "doc-a", 3);
+    const bufB = makeBuffer("root-1", "src/beta.ts", "const beta = 2;\n", "doc-b", 7);
+
+    configureEditorDocuments("proj-1", () => client, () => "sess-1", { all: () => [bufA, bufB] } as never);
     await receiveOpenedEditorDocument("proj-1", client, hostA.snapshot());
     await receiveOpenedEditorDocument("proj-1", client, hostB.snapshot());
     expect(editorDocumentRevisionFor("proj-1", "root-1", "src/alpha.ts")).toBe(3);
     expect(editorDocumentRevisionFor("proj-1", "root-1", "src/beta.ts")).toBe(7);
-
-    const bufA = makeBuffer("root-1", "src/alpha.ts", "const alpha = 1;\n", "doc-a", 3);
-    const bufB = makeBuffer("root-1", "src/beta.ts", "const beta = 2;\n", "doc-b", 7);
 
     const paneHost = document.createElement("div");
     document.body.appendChild(paneHost);
@@ -370,6 +372,9 @@ describe("inline edit and rename ownership and cancellation", () => {
     // Changed revision on Buffer A: panel opened at rev 3 must not submit after doc advances to rev 4
     flush(() => setActiveBuf(bufA));
     flush(resetInlineEditForTests);
+    resetEditorDocumentsForTests();
+    configureEditorDocuments("proj-1", () => client, () => "sess-1", { all: () => [bufA, bufB] } as never);
+    await receiveOpenedEditorDocument("proj-1", client, hostA.snapshot());
     const ctxA2 = editorActions.buildEditorActionContext()!;
     expect(ctxA2.path).toBe("src/alpha.ts");
     expect(editorDocumentRevisionFor(ctxA2.projectId, ctxA2.rootId, ctxA2.path)).toBe(3);
