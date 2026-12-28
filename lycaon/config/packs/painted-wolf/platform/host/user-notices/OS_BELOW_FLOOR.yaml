@@ -78,6 +78,11 @@ scenarios:
       component: kernel
       want: "6.2"
       got: "5.15.0"
+  - id: kernel_unreadable
+    resolution: unreadable
+    vars:
+      reason: unreadable
+      component: kernel
   - id: glibc_below_floor
     resolution: below_floor
     vars:
