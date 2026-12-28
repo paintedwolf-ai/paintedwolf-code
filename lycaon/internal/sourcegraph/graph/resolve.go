@@ -2,7 +2,6 @@ package graph
 
 import (
 	"context"
-	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -134,10 +133,11 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 		}
 		local := d.symbols[k]
 		if enclosing == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
-			if _, complete := d.analysis.goPackageOrigins(path.Dir(d.unit.file.Path)); !complete {
+			var complete bool
+			local, complete = d.analysis.goLocalFunctions(d, head)
+			if !complete {
 				return nil, "incomplete_package"
 			}
-			local = d.analysis.goFunctions[goFunction{path.Dir(d.unit.file.Path), d.packageName, head}]
 		}
 		imp, ok := d.imports[k]
 		if ok && len(local) > 0 {
