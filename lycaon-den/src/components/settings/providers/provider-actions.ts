@@ -126,6 +126,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
     const configuredModels = tmpl.requires_deployments
       ? parseConfiguredModels(currentForm.models)
       : [];
+    const configuredModelIds = configuredModels.map((m) => m.id);
     if (tmpl.requires_deployments && configuredModels.length === 0) return;
     if (providerEndpointError(tmpl.requires_account_id, baseUrl)) return;
     const typedLabel = currentForm.label.trim();
@@ -147,7 +148,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
         activePending.label === typedLabel &&
         activePending.baseUrl === baseUrl &&
         activePending.requireApiKey === requireApiKey &&
-        sameModels(activePending.models, configuredModels);
+        sameModels(activePending.models, configuredModelIds);
       if (!configMatches) {
         setForm({
           busy: false,
@@ -205,7 +206,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
           kind,
           label: typedLabel,
           baseUrl,
-          models: [...configuredModels],
+          models: [...configuredModelIds],
           requireApiKey,
           phase: nextPhase,
           committedCredentialHash: null,
