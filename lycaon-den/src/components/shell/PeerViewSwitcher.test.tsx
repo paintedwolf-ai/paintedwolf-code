@@ -239,8 +239,7 @@ describe("PeerViewSwitcher", () => {
 
     // Asynchronous refusal settles; target remains selected and switcher stays open
     resolveClose(false);
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(handle?.isOpen()).toBe(true);
     expect(
       screen.getAllByTestId("peer-view-switcher-row")[0]?.getAttribute("data-active"),
@@ -251,7 +250,7 @@ describe("PeerViewSwitcher", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
     expect(onClose).toHaveBeenLastCalledWith(VIEWS[1]);
     resolveClose(false);
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
   it("closes cleanly and releases focus capture when the live list becomes empty", async () => {

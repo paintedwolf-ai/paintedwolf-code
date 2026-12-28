@@ -30,7 +30,7 @@ export function PeerViewSwitcher(
 ) {
   const [open, setOpen] = createSignal(false);
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
-  const [closingIds, setClosingIds] = createSignal<ReadonlySet<string>>(new Set());
+  const closingIds = new Set<string>();
   let lastKnownIndex = 0;
   let dialogEl: HTMLDivElement | undefined;
 
@@ -40,7 +40,7 @@ export function PeerViewSwitcher(
     if (!untrack(open)) return;
     setOpen(false);
     setSelectedId(null);
-    setClosingIds(new Set<string>());
+    closingIds.clear();
     lastKnownIndex = 0;
     props.onOpenChange?.(false);
   };
@@ -65,21 +65,12 @@ export function PeerViewSwitcher(
 
   const requestClose = (view: EditorWindow) => {
     if (!closable(view)) return;
-    if (closingIds().has(view.clientId)) return;
-    setClosingIds((prev) => {
-      const next = new Set(prev);
-      next.add(view.clientId);
-      return next;
-    });
+    if (closingIds.has(view.clientId)) return;
+    closingIds.add(view.clientId);
     void Promise.resolve(props.onClose(view))
       .catch(() => false)
       .finally(() => {
-        setClosingIds((prev) => {
-          if (!prev.has(view.clientId)) return prev;
-          const next = new Set(prev);
-          next.delete(view.clientId);
-          return next;
-        });
+        closingIds.delete(view.clientId);
       });
   };
 
@@ -89,7 +80,7 @@ export function PeerViewSwitcher(
       if (!first) return;
       lastKnownIndex = 0;
       setSelectedId(first.clientId);
-      setClosingIds(new Set<string>());
+      closingIds.clear();
       setOpen(true);
       props.onOpenChange?.(true);
     },
