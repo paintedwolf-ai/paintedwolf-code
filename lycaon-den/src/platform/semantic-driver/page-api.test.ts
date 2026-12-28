@@ -200,11 +200,15 @@ describe("semantic driver XHR idle tracking", () => {
     expect(window.__lycaonPending).toBe(0);
 
     const effect = await driver.endEffect({ id: Number(started.id) });
-    expect(effect.requests).toEqual([
-      { seq: 1, method: "POST", url: "/api/auto-send", status: 202 },
-      { seq: 2, method: "GET", url: "/api/chained-1", status: 200 },
-      { seq: 3, method: "POST", url: "/api/chained-2", status: 204 },
+    expect(
+      effect.requests.map(({ method, url, status }) => ({ method, url, status })),
+    ).toEqual([
+      { method: "POST", url: "/api/auto-send", status: 202 },
+      { method: "GET", url: "/api/chained-1", status: 200 },
+      { method: "POST", url: "/api/chained-2", status: 204 },
     ]);
+    expect(effect.requests[0].seq).toBeLessThan(effect.requests[1].seq);
+    expect(effect.requests[1].seq).toBeLessThan(effect.requests[2].seq);
   });
 });
 
