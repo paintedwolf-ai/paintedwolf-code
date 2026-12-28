@@ -1,7 +1,7 @@
 package invariants_test
 
 import (
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,6 +11,7 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 var goleakTree = map[string]string{
@@ -575,7 +576,8 @@ func controlPlaneDenyResult() *hitl.ApprovalResult { return &hitl.ApprovalResult
 	// Explicitly permitted constructors pass.
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
 
-	// Alias of gate.Verdict declaring an extra constant violates; a distinct defined type does not.
+	// Alias of gate.Verdict declaring an extra constant violates gate_verdicts independently of Denied writes;
+	// a distinct defined type does not.
 	verdictAlias := invariantstest.With(base, map[string]string{
 		"lycaon/internal/gate/verdict.go": `package gate
 type Verdict string
@@ -587,7 +589,9 @@ const (
 )
 `,
 	})
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, verdictAlias), rule), invariantstest.Violates, 1)
+	aliasRes := invariants.Evaluate(invariantstest.Fixture(t, verdictAlias), rule)
+	invariantstest.Expect(t, aliasRes, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, aliasRes.Violations, "lycaon/internal/gate/verdict.go", 7, 2, invariants.ID{Call: "gate_verdicts", Finding: "extra", Key: "Hidden"})
 
 	distinctDefined := invariantstest.With(base, map[string]string{
 		"lycaon/internal/gate/verdict.go": `package gate
@@ -602,7 +606,7 @@ const (
 	})
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, distinctDefined), rule), invariantstest.Passes, 0)
 
-	// Two writes in the same permitted function fail.
+	// Two writes in the same permitted function fail at that exact site.
 	twoInPermitted := invariantstest.With(base, map[string]string{
 		"lycaon/internal/settings/rule_gate.go": `package settings
 import "github.com/lycaon/lycaon/internal/hitl"
@@ -615,7 +619,9 @@ func deniedByRules(flag bool) *hitl.ApprovalResult {
 func controlPlaneDenyResult() *hitl.ApprovalResult { return &hitl.ApprovalResult{Denied: true} }
 `,
 	})
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, twoInPermitted), rule), invariantstest.Violates, 1)
+	twoRes := invariants.Evaluate(invariantstest.Fixture(t, twoInPermitted), rule)
+	invariantstest.Expect(t, twoRes, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, twoRes.Violations, "lycaon/internal/settings/rule_gate.go", 7, 30, invariants.ID{Call: "check", Finding: "violation", Key: "internal/settings/rule_gate.go:deniedByRules"})
 
 	// Nearby legal cases: const-false writes, non-deny literals, reads, and harmless same-named structs pass.
 	legal := invariantstest.With(base, map[string]string{
@@ -636,50 +642,62 @@ func okCases() bool {
 	})
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, legal), rule), invariantstest.Passes, 0)
 
-	// Typed writes that must violate.
+	// Typed writes that must violate at exact file, line, column, and finding ID.
 	violations := []struct {
 		name string
 		src  string
+		line int
+		col  int
 	}{
 		{
 			name: "field_assign_true",
 			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f() { var r hitl.ApprovalResult; r.Denied = true; _ = r }\n",
+			line: 3, col: 39,
 		},
 		{
 			name: "field_assign_nonliteral",
 			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f(flag bool) { var r hitl.ApprovalResult; r.Denied = flag; _ = r }\n",
+			line: 3, col: 48,
 		},
 		{
 			name: "nonliteral_initializer",
 			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f(flag bool) { _ = hitl.ApprovalResult{Denied: flag} }\n",
+			line: 3, col: 45,
 		},
 		{
 			name: "unkeyed_literal",
 			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f() { _ = hitl.ApprovalResult{true, \"\"} }\n",
+			line: 3, col: 36,
 		},
 		{
 			name: "aliased_type_literal",
 			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\ntype localResult = hitl.ApprovalResult\nfunc f() { _ = localResult{Denied: true} }\n",
+			line: 4, col: 28,
 		},
 		{
 			name: "elided_composite_literal",
 			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f() { _ = []*hitl.ApprovalResult{{Denied: true}} }\n",
+			line: 3, col: 40,
 		},
 		{
 			name: "embedded_selector_write",
 			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\ntype wrap struct{ hitl.ApprovalResult }\nfunc f() { var w wrap; w.Denied = true; _ = w }\n",
+			line: 4, col: 24,
 		},
 		{
 			name: "compound_multi_result_assign",
 			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc pair() (bool, error) { return false, nil }\nfunc f() { var r hitl.ApprovalResult; r.Denied, _ = pair(); _ = r }\n",
+			line: 4, col: 39,
 		},
 		{
 			name: "range_assign_lhs",
 			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f(xs []bool) { var r hitl.ApprovalResult; for _, r.Denied = range xs {}; _ = r }\n",
+			line: 3, col: 55,
 		},
 		{
 			name: "address_taken_field",
 			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f() { var r hitl.ApprovalResult; _ = &r.Denied }\n",
+			line: 3, col: 43,
 		},
 	}
 	for _, tc := range violations {
@@ -687,7 +705,13 @@ func okCases() bool {
 			files := invariantstest.With(base, map[string]string{
 				"lycaon/internal/other/bad.go": tc.src,
 			})
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Violates, 1)
+			res := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+			invariantstest.Expect(t, res, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/other/bad.go", tc.line, tc.col, invariants.ID{
+				Call:    "check",
+				Finding: "violation",
+				Key:     fmt.Sprintf("internal/other/bad.go:%d", tc.line),
+			})
 		})
 	}
 }

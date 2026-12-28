@@ -161,17 +161,18 @@ var isolation = []invariants.Invariant{{
 				continue
 			}
 			minted := map[string]int{}
+			secondPos := map[string]token.Pos{}
 			for _, tp := range prog.Packages {
 				for _, f := range tp.Files {
 					if f.IsTest || !strings.HasPrefix(f.Rel, "internal/") {
 						continue
 					}
-					inspectDeniedWrites(r, f, tp.Info, approvalResult, deniedField, deniedIdx, minted)
+					inspectDeniedWrites(r, f, tp.Info, approvalResult, deniedField, deniedIdx, minted, secondPos)
 				}
 			}
 			for site, n := range minted {
 				if n > 1 {
-					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s mints %d hard denies, want one", site, n)
+					r.ReportAt(secondPos[site], invariants.ID{Call: "check", Finding: "violation", Key: site}, "%s mints %d hard denies, want one", site, n)
 				}
 			}
 		}
@@ -208,10 +209,13 @@ func lookupApprovalResultDenied(hitlPkg *types.Package) (*types.Named, *types.Va
 // aliased literals), direct/embedded/range/multi-result field assignments,
 // and address-taking (&x.Denied). General reflection or cross-function
 // pointer dataflow is intentionally out of scope.
-func inspectDeniedWrites(r *invariants.Run, f *invariants.GoFile, info *types.Info, approvalResult *types.Named, deniedField *types.Var, deniedIdx int, minted map[string]int) {
+func inspectDeniedWrites(r *invariants.Run, f *invariants.GoFile, info *types.Info, approvalResult *types.Named, deniedField *types.Var, deniedIdx int, minted map[string]int, secondPos map[string]token.Pos) {
 	record := func(pos token.Pos) {
 		site := f.Site(pos)
 		minted[site]++
+		if minted[site] == 2 {
+			secondPos[site] = pos
+		}
 		if !r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: site}) {
 			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(pos)}, "ApprovalResult.Denied write outside human policy and control-plane enforcement")
 		}
