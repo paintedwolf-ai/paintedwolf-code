@@ -112,8 +112,9 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 	proj, err := projecttest.CreateWithRoot(ctx, projects, dirA)
 	testutil.FailErr(t, "create main project", err)
 	rootA := proj.Roots[0]
-	rootB, err := projects.AttachRoot(ctx, proj.ID, dirB, "folder-b")
+	rootBChange, err := projects.AttachRoot(ctx, proj.ID, project.AttachRootParams{Path: dirB, Label: "folder-b"})
 	testutil.FailErr(t, "attach folder-b", err)
+	rootB := *rootBChange.Added
 
 	foreignProj, err := projecttest.CreateWithRoot(ctx, projects, dirForeign)
 	testutil.FailErr(t, "create foreign project", err)
@@ -197,7 +198,7 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 		Source: tools.InvocationSource{
 			Roots: []projectroot.RootRef{{ID: rootA.ID, Label: "main", Path: dirA, IsPrimary: true}},
 		},
-		Effects: tools.InvocationEffects{Out: &tools.CallEffects{}},
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
 	return scopedToolFixture{
 		store: store, sqlStore: sqlStore, proj: proj, canonA: canonA, t0: t0,
