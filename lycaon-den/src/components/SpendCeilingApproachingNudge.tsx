@@ -146,9 +146,19 @@ export function SpendCeilingApproachingNudge(props: Props) {
           : undefined;
       const updated = await raiseEffectiveSpendCeiling(client, projectId, spent, {
         committedGlobal: matchingCommitted,
+        onGlobalAttempt: (pendingAttempt) => {
+          if (!disposed) {
+            setCommittedPhase({ sessionId, projectId, sourceCeilingNanoUsd, committed: pendingAttempt });
+          }
+        },
         onGlobalCommitted: (committed) => {
           if (!disposed) {
             setCommittedPhase({ sessionId, projectId, sourceCeilingNanoUsd, committed });
+          }
+        },
+        onGlobalRejected: () => {
+          if (!disposed) {
+            setCommittedPhase(undefined);
           }
         },
       });
