@@ -517,7 +517,7 @@ describe("home launch persistence", () => {
 
   it("revalidates destination on client swap during retry and never leaks payload to a different store", async () => {
     const otherClient = stubClient({
-      getHomeStartCapabilities: vi.fn(async () => ({ protocol_version: 1, store_id: "store-2", person_id: "person-2" })),
+      getHomeStartCapabilities: vi.fn(async () => ({ protocol_version: 1 as const, store_id: "store-2", person_id: "person-2" })),
       reserveHomeStart: vi.fn(),
       getHomeStart: vi.fn(),
       stopHomeStart: vi.fn(),
@@ -553,7 +553,7 @@ describe("home launch persistence", () => {
     const uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
 
     const otherClient = stubClient({
-      getHomeStartCapabilities: vi.fn(async () => ({ protocol_version: 1, store_id: "store-2", person_id: "person-1" })),
+      getHomeStartCapabilities: vi.fn(async () => ({ protocol_version: 1 as const, store_id: "store-2", person_id: "person-1" })),
       uploadAttachment: vi.fn(),
       sendPrompt: vi.fn(),
       reserveHomeStart: vi.fn(),
@@ -594,11 +594,11 @@ describe("home launch persistence", () => {
     client!.getHomeStartCapabilities = vi.fn(async () => {
       capStarted();
       await capGate;
-      return { protocol_version: 1, store_id: "store-stale", person_id: "person-stale" };
+      return { protocol_version: 1 as const, store_id: "store-stale", person_id: "person-stale" };
     });
 
     const replacement = stubClient({
-      getHomeStartCapabilities: vi.fn(async () => ({ protocol_version: 1, store_id: "store-2", person_id: "person-2" })),
+      getHomeStartCapabilities: vi.fn(async () => ({ protocol_version: 1 as const, store_id: "store-2", person_id: "person-2" })),
       reserveHomeStart: vi.fn(),
       sendPrompt: vi.fn(),
     }) as LycaonClient;
@@ -619,7 +619,7 @@ describe("home launch persistence", () => {
 
   it("binds host before stopHomeStart and refuses to stop a different store", async () => {
     const otherClient = stubClient({
-      getHomeStartCapabilities: vi.fn(async () => ({ protocol_version: 1, store_id: "store-2", person_id: "person-2" })),
+      getHomeStartCapabilities: vi.fn(async () => ({ protocol_version: 1 as const, store_id: "store-2", person_id: "person-2" })),
       stopHomeStart: vi.fn(),
     }) as LycaonClient;
 
@@ -790,7 +790,7 @@ describe("home launch persistence", () => {
     });
 
     const otherClient = stubClient({
-      getHomeStartCapabilities: vi.fn(async () => ({ protocol_version: 1, store_id: "store-2", person_id: "person-2" })),
+      getHomeStartCapabilities: vi.fn(async () => ({ protocol_version: 1 as const, store_id: "store-2", person_id: "person-2" })),
       reissueHomeStartFirstPrompt: vi.fn(),
       sendPrompt: vi.fn(),
     }) as LycaonClient;
