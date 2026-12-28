@@ -22,13 +22,14 @@ var silentMutators = []invariants.Exemption{
 	// Worker rounds settle inside job completion and cancellation, which
 	// announce the job; no event payload carries a round.
 	{Key: "internal/workerrecords/rounds.go:admitRoundRow", Reason: "records the round an admitted job runs; the job announces its own admission and no event carries the round"},
-	{Key: "internal/workerrecords/rounds.go:StartRound", Reason: "records the round an instruction starts and the child session's agent; the job announces its admission, and neither the round nor the agent is on an event payload"},
+	{Key: "internal/workerrecords/rounds.go:startRoundRow", Reason: "records the round an instruction starts and the child session's agent; the job announces its admission, and neither the round nor the agent is on an event payload"},
 	// Workers bind inside the job's child-session transaction; the roster reads
 	// worker records on each request and no event payload carries one.
 	{Key: "internal/workerrecords/workers.go:createWorkerRow", Reason: "creates a worker for the task that starts it; the job announces its admission"},
 	{Key: "internal/workerrecords/workers.go:UpdatePlanned", Reason: "reconciles an unstarted planned worker from a blueprint; the roster reads worker records on each request"},
 	{Key: "internal/workerrecords/workers.go:setCharterRow", Reason: "changes a worker's charter, which no event payload carries"},
 	{Key: "internal/workerrecords/workers.go:closeWorkerRow", Reason: "closes a worker; the roster drops it on the next request"},
+	{Key: "internal/workerrecords/workers.go:WithdrawPlannedOfRun", Reason: "closes unstarted planned workers for a run; the roster drops them on the next request"},
 	{Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
 	{Key: "internal/workerrecords/dispositions.go:AccountJobsTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
 	{Key: "internal/workerrecords/dispositions.go:accountResultRow", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
@@ -43,6 +44,12 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/contentblob/density.go:densifyProject", Reason: "marks a densified project's storage tier cold; the tier is storage bookkeeping, not on the project wire"},
 	{Key: "internal/project/sql_registry.go:SetCover", Reason: "moves the project cover reference; session.Manager publishes the project update after visual.DesignateCover"},
 	{Key: "internal/sourceledger/gittrack.go:commitGitTransitions", Reason: "records observed git ref transitions; its projects write only allocates their source-history ordinals"},
+	{Key: "internal/sourceledger/prepared.go:commitObserved", Reason: "records observed source-ledger transitions; its projects write only allocates their source-history ordinals"},
+	{Key: "internal/sourceledger/reconcile.go:commit", Reason: "reconciles source-ledger state; its projects write only allocates source-history ordinals"},
+	{Key: "internal/sourceledger/recording.go:commitRecording", Reason: "records source-ledger entries; its projects write only allocates their source-history ordinals"},
+	{Key: "internal/sourceledger/recording.go:recordBatchTx", Reason: "records a source-ledger batch; its projects write only allocates their source-history ordinals"},
+	{Key: "internal/sourceledger/store.go:trackFileTx", Reason: "tracks a source-ledger file; its projects write only allocates its source-history ordinal"},
+	{Key: "internal/editordoc/publication_failure.go:settle", Reason: "commits a held editor edit on publication failure; its projects write only allocates source-history ordinals"},
 	{Key: "internal/sourceledger/commandwindow_retention.go:pin", Reason: "pins private before-images until the window settles"},
 
 	// The session plan is published through progress write observers.

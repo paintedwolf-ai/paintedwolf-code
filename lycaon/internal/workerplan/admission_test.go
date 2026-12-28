@@ -183,7 +183,7 @@ func (h *closeFirstHandle) BeginTx(ctx context.Context, opts *sql.TxOptions) (*s
 func TestClosingAWorkerSomebodyJustClosedIsDone(t *testing.T) {
 	for name, closes := range map[string]func(t *testing.T, env *planEnv) error{
 		"superseding a settled worker": func(t *testing.T, env *planEnv) error {
-			_, _, err := env.records.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
+			_, err := env.records.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
 				Actor:    env.coord,
 				WorkerOp: workerrecords.Op{ID: "worker-w1-next"},
 				RoundOp:  workerrecords.Op{ID: "round-w1-next"},
@@ -196,7 +196,7 @@ func TestClosingAWorkerSomebodyJustClosedIsDone(t *testing.T) {
 					return env.svc.SupersedeSettledWorkflowWorkerTx(ctx, tx, env.coord, workerrecords.Op{ID: "supersede"}, "run-1", "implement", "w1")
 				},
 				InsertJob: func(ctx context.Context, tx *sql.Tx) error {
-					_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, hold_reason, prompt, brief, created_at) VALUES (?, ?, ?, 'implementer', 'held', 'round', 'next', 'next', '2026-01-01T00:00:00Z')`,
+					_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, hold_reason, prompt, brief, created_at) VALUES (?, ?, ?, 'implementer', 'pending', '', 'next', 'next', '2026-01-01T00:00:00Z')`,
 						"job-w1-next", testdbseed.DefaultProjectID, env.coord.SessionID)
 					return err
 				},
@@ -251,7 +251,7 @@ func TestSupersedingClosesOnlyTheSettledWorkerOfThatWork(t *testing.T) {
 
 	for _, workID := range []string{"w1", "w2"} {
 		jobID := "job-next-" + workID
-		_, _, err := env.records.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
+		_, err := env.records.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
 			Actor:    env.coord,
 			WorkerOp: workerrecords.Op{ID: "worker-next-" + workID},
 			RoundOp:  workerrecords.Op{ID: "round-next-" + workID},
@@ -264,7 +264,7 @@ func TestSupersedingClosesOnlyTheSettledWorkerOfThatWork(t *testing.T) {
 				return env.svc.SupersedeSettledWorkflowWorkerTx(ctx, tx, env.coord, workerrecords.Op{ID: "sup-" + workID}, "run-1", "implement", workID)
 			},
 			InsertJob: func(ctx context.Context, tx *sql.Tx) error {
-				_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, hold_reason, prompt, brief, created_at) VALUES (?, ?, ?, 'implementer', 'held', 'round', 'next', 'next', '2026-01-01T00:00:00Z')`,
+				_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, hold_reason, prompt, brief, created_at) VALUES (?, ?, ?, 'implementer', 'pending', '', 'next', 'next', '2026-01-01T00:00:00Z')`,
 					jobID, testdbseed.DefaultProjectID, env.coord.SessionID)
 				return err
 			},

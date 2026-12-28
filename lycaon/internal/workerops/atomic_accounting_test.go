@@ -22,14 +22,7 @@ func (pendingChecklist) Snapshot(context.Context, string) (progress.Snapshot, er
 	return progress.Snapshot{Rows: []progress.Row{{State: progress.ProgressStatePending}}}, nil
 }
 
-type refusedRelease struct {
-	*fixture
-	err error
-}
-
-func (r refusedRelease) ReleaseAdmitted(context.Context, string) error { return r.err }
-
-func TestInstructChecklistFollowsCommitWhenReleaseFails(t *testing.T) {
+func TestInstructChecklistFollowsCommitAndNotRollback(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	f.job(t, "job-1", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
@@ -43,16 +36,11 @@ func TestInstructChecklistFollowsCommitWhenReleaseFails(t *testing.T) {
 	checklist.SetProgress(pendingChecklist{})
 	checklist.Arm(ctx, f.coord.SessionID, "job-1")
 	f.svc.Accounted = checklist.Release
-	stop := errors.New("refused release")
-	f.svc.Held = refusedRelease{f, stop}
 	in := workerops.Instruction{
 		Worker: "surveyor", Instructions: "follow up", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 	}
 	start := func(operation workerrecords.Op, jobID string) error {
-		_, err := f.svc.Instruct(ctx, f.coord, operation, in, func(context.Context, workerops.RoundJob) (string, string, error) {
-			f.job(t, jobID, api.WorkerStatusHeld, "")
-			return jobID, "local", nil
-		})
+		_, err := f.svc.Instruct(ctx, f.coord, operation, in, f.enqueue(jobID))
 		return err
 	}
 	rollback := errors.New("refused commit")
@@ -65,8 +53,8 @@ func TestInstructChecklistFollowsCommitWhenReleaseFails(t *testing.T) {
 		t.Fatal("rollback released the checklist")
 	}
 	for attempt := range 2 {
-		if err := start(op("commit"), "job-2"); !errors.Is(err, stop) {
-			t.Fatalf("release %d = %v", attempt, err)
+		if err := start(op("commit"), "job-2"); err != nil {
+			t.Fatalf("commit %d = %v", attempt, err)
 		}
 		if _, armed := checklist.Baseline(f.coord.SessionID); armed {
 			t.Errorf("committed instruction %d left the prior result outstanding", attempt)
@@ -107,13 +95,12 @@ func TestInstructReplaySignalsAccountedProgress(t *testing.T) {
 			in := workerops.Instruction{
 				Worker: "surveyor", Instructions: "follow up", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 			}
-			enqueue := func(context.Context, workerops.RoundJob) (string, string, error) {
+			enqueue := func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
 				if tc.prior != "" {
 					_, err := f.records.AccountResult(ctx, f.coord, op(tc.prior), "result-job-1")
 					testutil.FailErr(t, "account between read and start", err)
 				}
-				f.job(t, "job-2", api.WorkerStatusHeld, "")
-				return "job-2", "local", nil
+				return f.enqueue("job-2")(ctx, job, write)
 			}
 			// Leave the checklist untouched until the committed instruction is replayed.
 			first, err := f.svc.Instruct(ctx, f.coord, op("start"), in, enqueue)
@@ -175,12 +162,12 @@ func TestReplayingInstructionsKeepsTheRecordedWorkerAndProfile(t *testing.T) {
 		if got != want {
 			t.Fatalf("%s replay=%+v, original=%+v", id, got, want)
 		}
-		releases, wakes := len(f.released), len(f.woken)
+		wakes := len(f.woken)
 		other := in
 		other.Worker = "peer"
 		_, err = f.instruct(t, id, other, f.enqueue("wrong-worker"))
-		if !errors.Is(err, workerrecords.ErrOperationConflict) || len(f.released) != releases || len(f.woken) != wakes || len(f.enqueued) != 2 {
-			t.Fatalf("%s for peer: %v released=%v woken=%v queued=%d", id, err, f.released, f.woken, len(f.enqueued))
+		if !errors.Is(err, workerrecords.ErrOperationConflict) || len(f.woken) != wakes || len(f.enqueued) != 2 {
+			t.Fatalf("%s for peer: %v woken=%v queued=%d", id, err, f.woken, len(f.enqueued))
 		}
 	}
 }

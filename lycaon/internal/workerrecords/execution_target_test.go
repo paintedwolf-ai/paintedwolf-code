@@ -36,7 +36,7 @@ func TestReviewAdmissionRejectsIncompleteSubjectsBeforeJobInsertion(t *testing.T
 	for i, raw := range []string{"{", "null", "{}", `{"result_id":"result"}`, `{"checkpoint_id":"checkpoint"}`} {
 		job := fmt.Sprintf("review-%d", i)
 		spec := workerrecords.RoundSpec{JobID: job, ExecutionTarget: "local", ReviewSubject: []byte(raw)}
-		_, _, err := f.store.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
+		_, err := f.store.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
 			Actor:            f.coord,
 			WorkerOp:         op("create-" + job),
 			RoundOp:          op("start-" + job),

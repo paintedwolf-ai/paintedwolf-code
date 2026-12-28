@@ -2,6 +2,7 @@ package workerops
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,9 +78,22 @@ type RoundJob struct {
 	ScopeMode    string
 }
 
-// Enqueuer enqueues a round's job on the worker's child session and returns
-// its id; a replayed call returns the job it enqueued before.
-type Enqueuer func(ctx context.Context, job RoundJob) (jobID, executionTarget string, err error)
+// JobInsert inserts the round's worker job row inside the workerrecords
+// transaction that records the round.
+type JobInsert func(ctx context.Context, tx *sql.Tx) error
+
+// JobTxHooks inserts the round's worker job row and stages its outbox event
+// inside the workerrecords transaction that records the round.
+type JobTxHooks struct {
+	Insert   JobInsert
+	Announce JobInsert
+}
+
+// Enqueuer prepares and admits a round's job on the worker's child session,
+// then runs write with the prepared job id, execution target, and transactional
+// hooks, returning the stored worker task (whether freshly written or observed
+// as an existing receipt when write was skipped).
+type Enqueuer func(ctx context.Context, job RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks JobTxHooks) error) (api.WorkerTask, error)
 
 // AgentLane reports whether an agent writes, and whether it is known.
 type AgentLane func(agentType string) (write, ok bool)
@@ -112,9 +126,6 @@ type Service struct {
 	// Accounted hears of results an operation accounted for, by job, so the
 	// checklist latch can release them.
 	Accounted func(sessionID string, jobIDs []string)
-	// Held starts a round's job, which was enqueued held, once the round is
-	// recorded.
-	Held HeldJobs
 	// WakeParked ends the wait of a round that is parked with an unread
 	// instruction; the worker resumes and reads it at its next model call. It
 	// decides from the stored state, so it is asked after every instruction.
@@ -220,22 +231,40 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			accountResultID = result.ResultID
 		}
 	}
-	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
-	if err != nil {
-		return Receipt{}, err
-	}
-	var receipt Receipt
-	if err := StartHeldJob(ctx, s.Held, jobID, func() error {
-		start, err := s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
-			JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-			ReviewSubject: subject, AccountResultID: accountResultID,
+	var (
+		receipt Receipt
+		wrote   bool
+	)
+	if _, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope}, func(ctx context.Context, jobID, target string, hooks JobTxHooks) error {
+		res, err := s.Reader.Records.StartWorkerRound(ctx, workerrecords.StartWorkerRequest{
+			Actor:            actor,
+			RoundOp:          op,
+			ExistingWorkerID: w.ID,
+			RoundStart: &workerrecords.RoundStart{
+				JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
+				ReviewSubject: subject, AccountResultID: accountResultID,
+			},
+			InsertJob:   hooks.Insert,
+			AnnounceJob: hooks.Announce,
 		})
-		if err == nil {
-			receipt = s.startedReceipt(actor.SessionID, snap, start)
+		if err != nil {
+			return err
 		}
-		return err
+		receipt = s.startedReceipt(actor.SessionID, snap, *res.RoundStart)
+		wrote = true
+		return nil
 	}); err != nil {
 		return Receipt{}, err
+	}
+	if !wrote {
+		prior, ok, err := s.replay(ctx, actor, op, snap)
+		if err != nil {
+			return Receipt{}, err
+		}
+		if !ok {
+			return Receipt{}, workerrecords.ErrOperationConflict
+		}
+		return prior, nil
 	}
 	return receipt, nil
 }
@@ -284,11 +313,7 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if start.WorkerID != snap.Worker.ID {
 			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
-		receipt := s.startedReceipt(actor.SessionID, snap, start)
-		if err := s.Held.ReleaseAdmitted(ctx, start.JobID); err != nil {
-			return Receipt{}, false, err
-		}
-		return receipt, true, nil
+		return s.startedReceipt(actor.SessionID, snap, start), true, nil
 	case "append_message":
 		var m workerrecords.MessageReceipt
 		if err := json.Unmarshal(raw, &m); err != nil {

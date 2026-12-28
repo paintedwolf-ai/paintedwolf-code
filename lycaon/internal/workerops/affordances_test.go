@@ -2,6 +2,7 @@ package workerops_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -233,17 +234,21 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 
 	enqueued := map[string]int{}
 	makeEnqueue := func(nextJob string) workerops.Enqueuer {
-		return func(ctx context.Context, job workerops.RoundJob) (string, string, error) {
+		return func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
 			enqueued[job.Worker.Name]++
-			if _, ok := f.jobs[nextJob]; !ok {
-				_, err := f.db.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-					VALUES (?, ?, 'coord', ?, ?, 'running', 'p', 'b', ?)`, nextJob, testdbseed.DefaultProjectID, job.Worker.ChildSessionID, job.Worker.AgentType, now())
-				if err != nil {
-					return "", "", err
-				}
-				f.jobs[nextJob] = &api.WorkerTask{ID: nextJob, Status: api.WorkerStatusRunning}
+			err := write(ctx, nextJob, "local", workerops.JobTxHooks{
+				Insert: func(ctx context.Context, tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+						VALUES (?, ?, 'coord', ?, ?, 'running', 'p', 'b', ?)`, nextJob, testdbseed.DefaultProjectID, job.Worker.ChildSessionID, job.Worker.AgentType, now())
+					return err
+				},
+			})
+			if err != nil {
+				return api.WorkerTask{}, err
 			}
-			return nextJob, "local", nil
+			task := api.WorkerTask{ID: nextJob, Status: api.WorkerStatusRunning}
+			f.jobs[nextJob] = &task
+			return task, nil
 		}
 	}
 

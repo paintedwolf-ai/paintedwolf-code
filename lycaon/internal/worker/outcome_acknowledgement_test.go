@@ -143,7 +143,7 @@ func TestParentReleaseFollowsCommittedOutcomeAcknowledgement(t *testing.T) {
 // A job can be answered between the list of outcomes and its delivery. It then
 // has work left, so only a job that still waits for its answer is reported.
 func TestHeldJobIsReportedOnlyWhileItWaitsForADecision(t *testing.T) {
-	for reason, want := range map[workerstate.HoldReason]int{workerstate.HeldForDecision: 1, workerstate.HeldForRound: 0, workerstate.HeldByPause: 0} {
+	for reason, want := range map[workerstate.HoldReason]int{workerstate.HeldForDecision: 1, workerstate.HeldByPause: 0} {
 		queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 		recorder := &cancellationOutcomeRecorder{}
 		poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)

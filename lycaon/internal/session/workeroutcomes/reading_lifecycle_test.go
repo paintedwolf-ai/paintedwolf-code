@@ -143,6 +143,10 @@ func (f *lifecycleFixture) enqueueAndAdmit(t *testing.T, w workerrecords.Worker,
 	if len(after) > 0 {
 		childID = ""
 	}
+	holdReason := ""
+	if status == api.WorkerStatusHeld {
+		holdReason = string(workerstate.HeldForDecision)
+	}
 	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{
 		ID:              jobID,
 		ProjectID:       f.projectID,
@@ -150,6 +154,7 @@ func (f *lifecycleFixture) enqueueAndAdmit(t *testing.T, w workerrecords.Worker,
 		ChildSessionID:  childID,
 		AgentType:       w.AgentType,
 		Status:          status,
+		HoldReason:      holdReason,
 		ExecutionTarget: api.ExecutionTargetLocal,
 		Scope:           &scope,
 		WorkspaceRootID: f.rootID,
@@ -355,7 +360,7 @@ func TestParentReadingPrerequisitesAndDeliveryExclusion(t *testing.T) {
 		f.settleJob(t, done, 1, finished, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
 		again := f.createWorker(t, "again", "c-again", "path-explorer", "read", "")
 		held := f.enqueueAndAdmit(t, again, "job-again", api.WorkerStatusHeld, readScope, "", nil)
-		for _, reason := range []workerstate.HoldReason{workerstate.HeldByPause, workerstate.HeldForRound} {
+		for _, reason := range []workerstate.HoldReason{workerstate.HeldByPause} {
 			_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET hold_reason = ? WHERE id = ?`, string(reason), held)
 			testutil.FailErr(t, "set the hold", err)
 			r := f.read(t)

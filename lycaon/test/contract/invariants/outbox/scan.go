@@ -212,6 +212,29 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 			scan.writers[table] = append(scan.writers[table], fn.key)
 		}
 	}
+	// A tx-scoped helper that writes an event table and relies on its caller to
+	// announce (covered by one caller, e.g. a fixture path) must not hide another
+	// caller that reaches the same helper without announcing.
+	for changed := true; changed; {
+		changed = false
+		for _, fn := range scan.funcs {
+			if fn.queryLayer {
+				continue
+			}
+			for _, target := range fn.targets {
+				callee := byObj[target]
+				if callee == nil || !callee.txScoped || scan.announces[callee] || !scan.callerAnnounces[callee] {
+					continue
+				}
+				for table := range callee.tables {
+					if scan.eventTables[table] && !fn.tables[table] {
+						fn.tables[table] = true
+						changed = true
+					}
+				}
+			}
+		}
+	}
 	return scan, nil
 }
 

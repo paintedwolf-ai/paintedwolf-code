@@ -2,7 +2,6 @@ package worker_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -117,8 +116,8 @@ func (c *captureQueue) EnqueueWithTx(
 	ctx context.Context,
 	projectID string,
 	task api.WorkerTask,
-	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
-) (string, error) {
+	write func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error),
+) (api.WorkerTask, error) {
 	*c.out = task
 	return c.WorkerQueue.EnqueueWithTx(ctx, projectID, task, write)
 }
@@ -256,8 +255,9 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 
 // TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker verifies
 // that a real task call with a name leaves no orphan worker occupying its name
-// when interrupted before worker_jobs insert, before worker_rounds insert, or
-// before ReleaseAdmitted, and that a worker planned beforehand stays intact.
+// when interrupted before worker_jobs insert or before worker_rounds insert,
+// that a committed start is immediately pending without an extra update, and
+// that a worker planned beforehand stays intact.
 func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -334,15 +334,14 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 	}
 	assertPlannedStillThere("crash_before_round")
 
-	// Step 3: break off after worker + held job + round are committed, before
-	// ReleaseAdmitted flips the job from held to pending (blocking any update
-	// to worker_jobs to simulate process death). Restart releases it to pending.
-	execSQL(`CREATE TEMP TRIGGER crash_before_release BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'process died before release'); END;`)
-	if _, err := callTask("call-before-release-1", "gamma"); err == nil {
-		t.Fatal("task call succeeded despite crash_before_release trigger")
+	// Step 3: once the worker + job + round transaction commits, the job is
+	// immediately pending without any follow-up UPDATE to worker_jobs.
+	execSQL(`CREATE TEMP TRIGGER forbid_job_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'unexpected post-commit update'); END;`)
+	if _, err := callTask("call-immediate-pending-1", "gamma"); err != nil {
+		t.Fatalf("task call failed when worker_jobs updates were forbidden: %v", err)
 	}
-	execSQL(`DROP TRIGGER crash_before_release;`)
-	testutil.FailErr(t, "restart settle after crash_before_release", sqlQueue.SettleLeftHeldJobs(ctx))
+	execSQL(`DROP TRIGGER forbid_job_update;`)
+	testutil.FailErr(t, "restart settle after immediate pending", sqlQueue.SettleLeftHeldJobs(ctx))
 
 	gammaWorker, err := records.Resolve(ctx, coord, "gamma")
 	testutil.FailErr(t, "gamma worker after restart", err)
@@ -397,7 +396,7 @@ func TestEnqueueWithTxPropagatesReceiptLookupErrors(t *testing.T) {
 			AgentType: "repo-researcher",
 			Brief:     "work",
 			Prompt:    "work",
-		}, func(context.Context, api.WorkerTask, func(context.Context, *sql.Tx) error) (string, error) {
+		}, func(context.Context, api.WorkerTask, worker.TxJobHooks) (string, error) {
 			writeCalled = true
 			return "job-never", nil
 		})
@@ -426,7 +425,7 @@ func TestEnqueueWithTxPropagatesReceiptLookupErrors(t *testing.T) {
 			WorkspacePath: dir,
 			Brief:         "work",
 			Prompt:        "work",
-		}, func(context.Context, api.WorkerTask, func(context.Context, *sql.Tx) error) (string, error) {
+		}, func(context.Context, api.WorkerTask, worker.TxJobHooks) (string, error) {
 			cancel()
 			return "", insertErr
 		})

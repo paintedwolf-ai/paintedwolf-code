@@ -45,7 +45,7 @@ func TestWorkerCancellationCoversEveryActiveState(t *testing.T) {
 					admitted = status
 				}
 				jobID, err := queue.Enqueue(t.Context(), api.WorkerTask{
-					Status: admitted, ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+					Status: admitted, HoldReason: pauseHold(admitted), ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
 					WorkflowRunID: runID, AgentType: "implementer", Prompt: "bounded fixture", Brief: "fixture",
 					ExecutionTarget: api.ExecutionTargetLocal,
 				})
