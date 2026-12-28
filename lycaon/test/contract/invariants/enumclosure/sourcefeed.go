@@ -57,8 +57,8 @@ func emitDoorAnchors() []invariants.Anchor {
 	return anchors
 }
 
-// hasStrictDirectCall reports whether body directly invokes target outside
-// any nested function literal or defer statement.
+// hasStrictDirectCall reports whether body directly invokes target synchronously
+// outside any nested function literal, defer statement, or go statement.
 // Note: snib/arch.RequireCalls cannot be used directly here yet because it
 // enforces Layout.Unexamined across internal/projectsource platform files
 // under the current single-context invariants.Layout.
@@ -72,7 +72,7 @@ func hasStrictDirectCall(r *invariants.Run, file *invariants.GoFile, body *ast.B
 			return false
 		}
 		switch n.(type) {
-		case *ast.FuncLit, *ast.DeferStmt:
+		case *ast.FuncLit, *ast.DeferStmt, *ast.GoStmt:
 			return false
 		}
 		call, ok := n.(*ast.CallExpr)

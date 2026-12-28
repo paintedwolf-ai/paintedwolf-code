@@ -137,6 +137,9 @@ func commitAgentMutationWithoutStore() { feed.Emit() }
 		projectSource: strings.Replace(files[projectSource], "func (s *sourceSettlement) commitPreparedRows() { feed.EmitBatchTx() }", "func (s *sourceSettlement) commitPreparedRows() { defer func() { feed.EmitBatchTx() }() }", 1),
 	})), check), invariantstest.Violates, 1)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+		projectSource: strings.Replace(files[projectSource], "func (s *sourceSettlement) commitPreparedRows() { feed.EmitBatchTx() }", "func (s *sourceSettlement) commitPreparedRows() { go feed.EmitBatchTx() }", 1),
+	})), check), invariantstest.Violates, 1)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		sourcefeed: files[sourcefeed] + "\nconst Unregistered = EmitDoor(\"unnamed\")\n",
 	})), check), invariantstest.Violates, 2)
 }

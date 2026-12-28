@@ -20,6 +20,8 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func TestAgentEffectBatchRetainsIndividualIntentAndDefiniteNonEffects(t *testing.T) {
@@ -342,8 +344,9 @@ func TestAgentEffectBatchSourceFeedCombinedDeliveryAndRollback(t *testing.T) {
 		if !stageSucceeded || inTxGuardRows != 1 {
 			t.Fatalf("staging did not complete with visible in-tx row: stageSucceeded=%v inTxGuardRows=%d err=%v", stageSucceeded, inTxGuardRows, err)
 		}
-		if !strings.Contains(strings.ToLower(err.Error()), "foreign key") {
-			t.Fatalf("commit failure = %v, want deferred foreign key constraint error", err)
+		var sqliteErr *sqlite.Error
+		if !errors.As(err, &sqliteErr) || sqliteErr.Code() != sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+			t.Fatalf("commit failure = %v, want SQLITE_CONSTRAINT_FOREIGNKEY (%d)", err, sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY)
 		}
 		staged, delivered := sink.snapshot()
 		if len(staged) != 1 {
