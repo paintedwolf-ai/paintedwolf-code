@@ -2,108 +2,130 @@ package wirespec
 
 import (
 	"fmt"
-	"go/ast"
-	"go/parser"
+	"go/constant"
 	"go/token"
-	"os"
+	"go/types"
 	"path/filepath"
 	"sort"
-	"strings"
+
+	"golang.org/x/tools/go/packages"
 )
 
-// DiscoverAPIStringEnums parses lycaon/pkg/api in a checkout and returns its
-// string enums.
+// EnumConst records one package-level constant declaration of a named string
+// type along with its decoded value and source position.
+type EnumConst struct {
+	Name  string
+	Value string
+	Pos   token.Pos
+}
+
+// StringEnum records all package-level constants of one named string type.
+// Members holds non-empty wire values (preserving alias occurrences and
+// locations); Omitted holds empty-string sentinels naming an omitted field.
+type StringEnum struct {
+	TypeName string
+	Members  []EnumConst
+	Omitted  []EnumConst
+}
+
+// DistinctValues returns the sorted set of distinct non-empty wire values.
+func (e StringEnum) DistinctValues() []string {
+	seen := make(map[string]bool, len(e.Members))
+	out := make([]string, 0, len(e.Members))
+	for _, member := range e.Members {
+		if seen[member.Value] {
+			continue
+		}
+		seen[member.Value] = true
+		out = append(out, member.Value)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// DiscoverAPIStringEnums type-checks lycaon/pkg/api in a checkout and returns
+// the distinct non-empty wire values of each declared string enum.
 func DiscoverAPIStringEnums(repoRoot string) (map[string][]string, error) {
-	files, err := parseAPIPackage(repoRoot)
+	cfg := &packages.Config{
+		Mode: packages.NeedName | packages.NeedTypes,
+		Dir:  filepath.Join(repoRoot, "lycaon"),
+	}
+	pkgs, err := packages.Load(cfg, "./pkg/api")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load lycaon/pkg/api: %w", err)
 	}
-	return APIStringEnums(files), nil
+	if len(pkgs) != 1 {
+		return nil, fmt.Errorf("expected 1 package for lycaon/pkg/api, got %d", len(pkgs))
+	}
+	if len(pkgs[0].Errors) > 0 {
+		return nil, fmt.Errorf("type-check lycaon/pkg/api: %v", pkgs[0].Errors[0])
+	}
+	if pkgs[0].Types == nil {
+		return nil, fmt.Errorf("lycaon/pkg/api produced no type information")
+	}
+	typed := TypedAPIStringEnums(pkgs[0].Types)
+	values := make(map[string][]string, len(typed))
+	for name, enum := range typed {
+		values[name] = enum.DistinctValues()
+	}
+	return values, nil
 }
 
-// APIStringEnums returns the values of each string-typed constant set
-// declared in the pkg/api files.
-func APIStringEnums(files []*ast.File) map[string][]string {
-	stringTypes := make(map[string]bool)
-	for _, f := range files {
-		for _, decl := range f.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok || gen.Tok != token.TYPE {
-				continue
-			}
-			for _, spec := range gen.Specs {
-				ts, ok := spec.(*ast.TypeSpec)
-				if !ok {
-					continue
-				}
-				ident, ok := ts.Type.(*ast.Ident)
-				if ok && ident.Name == "string" {
-					stringTypes[ts.Name.Name] = true
-				}
-			}
+// TypedAPIStringEnums discovers every named string type in pkg that declares
+// at least one non-empty package-level string constant, including inferred,
+// converted, escaped, raw, and aliased declarations.
+func TypedAPIStringEnums(pkg *types.Package) map[string]StringEnum {
+	enums := make(map[string]*StringEnum)
+	scope := pkg.Scope()
+	for _, name := range scope.Names() {
+		c, ok := scope.Lookup(name).(*types.Const)
+		if !ok || c.Val() == nil || c.Val().Kind() != constant.String {
+			continue
 		}
+		named, ok := types.Unalias(c.Type()).(*types.Named)
+		if !ok || named.Obj().Pkg() != pkg {
+			continue
+		}
+		basic, ok := named.Underlying().(*types.Basic)
+		if !ok || basic.Kind() != types.String {
+			continue
+		}
+		typeName := named.Obj().Name()
+		entry := enums[typeName]
+		if entry == nil {
+			entry = &StringEnum{TypeName: typeName}
+			enums[typeName] = entry
+		}
+		member := EnumConst{
+			Name:  name,
+			Value: constant.StringVal(c.Val()),
+			Pos:   c.Pos(),
+		}
+		// A zero-value constant names an omitted field, not a wire value.
+		if member.Value == "" {
+			entry.Omitted = append(entry.Omitted, member)
+			continue
+		}
+		entry.Members = append(entry.Members, member)
 	}
 
-	values := make(map[string][]string)
-	for _, f := range files {
-		for _, decl := range f.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok || gen.Tok != token.CONST {
-				continue
+	out := make(map[string]StringEnum, len(enums))
+	for typeName, entry := range enums {
+		if len(entry.Members) == 0 {
+			continue
+		}
+		sort.Slice(entry.Members, func(i, j int) bool {
+			if entry.Members[i].Value != entry.Members[j].Value {
+				return entry.Members[i].Value < entry.Members[j].Value
 			}
-			for _, spec := range gen.Specs {
-				vs, ok := spec.(*ast.ValueSpec)
-				if !ok {
-					continue
-				}
-				enumType := constEnumType(vs)
-				if enumType == "" || !stringTypes[enumType] {
-					continue
-				}
-				for i, name := range vs.Names {
-					if name.Name == "_" {
-						continue
-					}
-					if len(vs.Values) <= i {
-						continue
-					}
-					lit, ok := vs.Values[i].(*ast.BasicLit)
-					if !ok || lit.Kind != token.STRING {
-						continue
-					}
-					val := strings.Trim(lit.Value, `"`)
-					// A zero-value constant names an omitted field, not a wire value.
-					if val == "" {
-						continue
-					}
-					values[enumType] = appendUnique(values[enumType], val)
-				}
-			}
-		}
+			return entry.Members[i].Name < entry.Members[j].Name
+		})
+		sort.Slice(entry.Omitted, func(i, j int) bool {
+			return entry.Omitted[i].Name < entry.Omitted[j].Name
+		})
+		out[typeName] = *entry
 	}
-
-	for k := range values {
-		sort.Strings(values[k])
-	}
-	return values
-}
-
-func constEnumType(vs *ast.ValueSpec) string {
-	if vs.Type != nil {
-		if ident, ok := vs.Type.(*ast.Ident); ok {
-			return ident.Name
-		}
-	}
-	return ""
-}
-
-func appendUnique(ss []string, v string) []string {
-	for _, existing := range ss {
-		if existing == v {
-			return ss
-		}
-	}
-	return append(ss, v)
+	return out
 }
 
 func GoEnumValues[T ~string](values ...T) []string {
@@ -112,30 +134,4 @@ func GoEnumValues[T ~string](values ...T) []string {
 		out[i] = string(v)
 	}
 	return out
-}
-
-// parseAPIPackage parses the production files of lycaon/pkg/api.
-func parseAPIPackage(repoRoot string) ([]*ast.File, error) {
-	apiDir := filepath.Join(repoRoot, "lycaon", "pkg", "api")
-	entries, err := os.ReadDir(apiDir)
-	if err != nil {
-		return nil, err
-	}
-	fset := token.NewFileSet()
-	var files []*ast.File
-	for _, ent := range entries {
-		name := ent.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, filepath.Join(apiDir, name), nil, 0)
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, f)
-	}
-	if len(files) == 0 {
-		return nil, fmt.Errorf("no Go files in %s", apiDir)
-	}
-	return files, nil
 }

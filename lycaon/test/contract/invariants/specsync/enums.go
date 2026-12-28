@@ -41,10 +41,11 @@ var enumRules = []invariants.Invariant{
 	{Name: "verdict-coverage-matches-the-wire", Claim: "The coverage member a review phase offers decodes as the wire CoverageReview: the same members, required set and dispositions.", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml"), invariants.File(toolSchemasDir + "/complete_leg.yaml")}, Check: verdictCoverageMatchesTheWire},
 }
 
-// apiEnums are the string enums pkg/api declares, read once per corpus.
-func apiEnums(r *invariants.Run) map[string][]string {
-	return invariants.Part(r.Corpus, "pkg/api enums", func() (map[string][]string, error) {
-		return wirespec.APIStringEnums(apiFiles(r)), nil
+// apiEnums are the string enums pkg/api declares, discovered once per corpus
+// from the already type-checked pkg/api package.
+func apiEnums(r *invariants.Run) map[string]wirespec.StringEnum {
+	return invariants.Part(r.Corpus, "pkg/api enums", func() (map[string]wirespec.StringEnum, error) {
+		return wirespec.TypedAPIStringEnums(r.TypedPackage("pkg/api").Types), nil
 	})
 }
 
@@ -57,7 +58,7 @@ func stringEnumsMatch(r *invariants.Run) {
 	must(r, "list OpenAPI enums", err)
 	tsEnums := wirespec.TSEnumUnions(r.Text(denTypesPath))
 	for _, name := range sortedNames(goEnums) {
-		goItems := goEnumItems(r, "pkg/api", name, goEnums[name])
+		goItems := distinctGoEnumItems(goEnums[name])
 		ts, ok := tsEnums[name]
 		if !ok {
 			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has no generated types.ts union", name)
@@ -79,29 +80,15 @@ func stringEnumsMatch(r *invariants.Run) {
 	}
 }
 
-func goEnumItems(r *invariants.Run, dir, typeName string, values []string) []invariants.Item {
-	pkg := r.TypedPackage(dir).Types
-	byVal := map[string]invariants.Item{}
-	for _, name := range pkg.Scope().Names() {
-		c, ok := pkg.Scope().Lookup(name).(*types.Const)
-		if !ok || c.Val().Kind() != constant.String {
+func distinctGoEnumItems(enum wirespec.StringEnum) []invariants.Item {
+	seen := make(map[string]bool, len(enum.Members))
+	out := make([]invariants.Item, 0, len(enum.Members))
+	for _, member := range enum.Members {
+		if seen[member.Value] {
 			continue
 		}
-		if named, ok := c.Type().(*types.Named); ok && named.Obj().Name() == typeName {
-			val := constant.StringVal(c.Val())
-			if _, exists := byVal[val]; !exists {
-				byVal[val] = invariants.GoItem(val, c.Pos())
-			}
-		}
-	}
-	fallbackPos := r.Declaration(dir, typeName).Node.Pos()
-	out := make([]invariants.Item, 0, len(values))
-	for _, v := range values {
-		if item, ok := byVal[v]; ok {
-			out = append(out, item)
-		} else {
-			out = append(out, invariants.GoItem(v, fallbackPos))
-		}
+		seen[member.Value] = true
+		out = append(out, invariants.GoItem(member.Value, member.Pos))
 	}
 	return out
 }
