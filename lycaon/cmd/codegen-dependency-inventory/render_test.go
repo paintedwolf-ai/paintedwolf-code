@@ -254,10 +254,20 @@ func TestCollectedInventoryRetainsAllPolicySections(t *testing.T) {
 func TestPolicyInventoryStructureRejectsMissingDuplicateAndMisplacedRows(t *testing.T) {
 	t.Parallel()
 	sections := []section{{
-		cfg: sectionConfig{Title: "Core", file: "core.yaml"},
+		cfg: &sectionConfig{Title: "Core", file: "core.yaml"},
 		rows: []row{
-			{name: "alpha", Friction: "high", Urgency: "high", Pinned: "1.0.0", Upstream: "1.0.0"},
-			{name: "beta", Updates: updatesHold, Urgency: "low", Pinned: "2.0.0", Upstream: "2.0.0"},
+			{
+				name:      "alpha",
+				pins:      []value{{text: "1.0.0"}},
+				upstream:  []upstreamRef{{key: "alpha"}},
+				judgement: judgement{Friction: "high", Urgency: "high"},
+			},
+			{
+				name:      "beta",
+				pins:      []value{{text: "2.0.0"}},
+				upstream:  []upstreamRef{{key: "beta"}},
+				judgement: judgement{Updates: updatesHold, Urgency: "low"},
+			},
 		},
 	}}
 	snap := snapshot{Fetched: "2026-12-28", Versions: map[string]string{"alpha": "2.0.0"}}
