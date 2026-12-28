@@ -142,13 +142,44 @@ func (a *analysis) moduleOrigins(lang, module string) ([]binding, bool) {
 	return origins, !a.incomplete && !a.missingModules[k]
 }
 
-// goPackageOrigins returns the read Go documents in dir (slash-separated, or
-// "." for the repo root) and whether no omitted or malformed Go file could
-// also belong to dir.
+func isGoTestFile(p string) bool {
+	return strings.HasSuffix(p, "_test.go")
+}
+
+// goPackageEligible is the single Go package-membership decision governing
+// both external imports (caller == nil) and same-package local lookups
+// (caller != nil). Imports see only non-test production files; production
+// files see only production files of the same declared package; test files
+// see files of their own declared package (in-package tests see production and
+// in-package test files; external *_test packages see only *_test files locally
+// and reach production through imports).
+func goPackageEligible(caller, candidate *document) bool {
+	if candidate == nil || candidate.unit.malformed || candidate.unit.file.Lang != "go" {
+		return false
+	}
+	if caller == nil {
+		return !isGoTestFile(candidate.unit.file.Path) && !strings.HasSuffix(candidate.packageName, "_test")
+	}
+	if caller.packageName == "" || candidate.packageName != caller.packageName {
+		return false
+	}
+	return isGoTestFile(caller.unit.file.Path) || !isGoTestFile(candidate.unit.file.Path)
+}
+
+func (a *analysis) goDirComplete(dir string, includeTests bool) bool {
+	if a.incomplete || a.missingGoDirs[dir] {
+		return false
+	}
+	return !includeTests || !a.missingGoTestDirs[dir]
+}
+
+// goPackageOrigins returns the import-eligible Go documents in dir
+// (slash-separated, or "." for the repo root) and whether no omitted or
+// malformed non-test Go file could also belong to dir.
 func (a *analysis) goPackageOrigins(dir string) ([]binding, bool) {
 	var origins []binding
 	for _, candidate := range a.goDirs[dir] {
-		if candidate.unit.malformed {
+		if !goPackageEligible(nil, candidate) {
 			continue
 		}
 		origins = append(origins, candidate.definitions[0])
@@ -156,7 +187,23 @@ func (a *analysis) goPackageOrigins(dir string) ([]binding, bool) {
 			break
 		}
 	}
-	return origins, !a.incomplete && !a.missingGoDirs[dir]
+	return origins, a.goDirComplete(dir, false)
+}
+
+// goLocalFunctions returns same-package Go function bindings visible to caller
+// and whether the directory is complete for caller's membership scope.
+func (a *analysis) goLocalFunctions(caller *document, name string) ([]binding, bool) {
+	dir := path.Dir(caller.unit.file.Path)
+	if !a.goDirComplete(dir, isGoTestFile(caller.unit.file.Path)) {
+		return nil, false
+	}
+	var out []binding
+	for _, b := range a.goFunctions[goFunction{dir, caller.packageName, name}] {
+		if goPackageEligible(caller, b.doc) {
+			out = append(out, b)
+		}
+	}
+	return out, true
 }
 
 // pathOrigins resolves an import strictly by its candidate repo paths through
