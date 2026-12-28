@@ -73,4 +73,22 @@ describe("local model recovery", () => {
     expect(actions.error(provider.id)).toBeUndefined();
     expect(publish).toHaveBeenCalledWith({ providers: [provider] });
   });
+
+  it("preserves resolved repair refusal detail when subsequent status refresh fails", async () => {
+    const provider = includedProvider({ state: "repair_required", recovery_action: "repair" });
+    const client = {
+      loadLocalGeneration: vi.fn(),
+      repairLocalGeneration: vi.fn().mockResolvedValue({
+        ok: false,
+        status: { ...provider.local_runtime, detail: "Invalid bundle signature" },
+      }),
+      listProviders: vi.fn().mockRejectedValue(new Error("status endpoint unavailable")),
+    };
+    const publish = vi.fn();
+    const actions = createLocalGenerationActions(() => client, publish);
+    await actions.recover(provider, "repair");
+    expect(actions.error(provider.id)).toBe("Invalid bundle signature");
+    expect(actions.busy(provider.id)).toBe(false);
+    expect(publish).not.toHaveBeenCalled();
+  });
 });

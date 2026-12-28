@@ -301,4 +301,227 @@ describe("DenSelect", () => {
 
     await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
   });
+
+  it("ignores IME composition keys on trigger and open listbox", async () => {
+    const onValueChange = vi.fn();
+    render(() => (
+      <DenSelect
+        data-testid="preset"
+        aria-label="Preset"
+        options={[
+          { value: "alpha", label: "Alpha" },
+          { value: "beta", label: "Beta" },
+          { value: "gamma", label: "Gamma" },
+        ]}
+        value="alpha"
+        onValueChange={onValueChange}
+      />
+    ));
+    const trigger = screen.getByTestId("preset");
+
+    for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+      fireEvent.keyDown(trigger, { key: " ", ...composition });
+      fireEvent.keyDown(trigger, { key: "Enter", ...composition });
+      fireEvent.keyDown(trigger, { key: "ArrowDown", ...composition });
+      fireEvent.keyDown(trigger, { key: "b", ...composition });
+      flush();
+      expect(screen.queryByRole("listbox")).toBeNull();
+    }
+
+    fireEvent.click(trigger);
+    flush();
+    const listbox = screen.getByRole("listbox");
+    await waitFor(() => expect(document.activeElement).toBe(listbox));
+
+    fireEvent.keyDown(listbox, { key: "ArrowDown" });
+    flush();
+
+    for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+      fireEvent.keyDown(listbox, { key: "Enter", ...composition });
+      fireEvent.keyDown(listbox, { key: " ", ...composition });
+      fireEvent.keyDown(listbox, { key: "Escape", ...composition });
+      flush();
+      expect(screen.getByRole("listbox")).toBe(listbox);
+      expect(onValueChange).not.toHaveBeenCalled();
+    }
+
+    fireEvent.keyDown(listbox, { key: "Enter" });
+    flush();
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith("beta");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("follows the active option identity across same-length live reorders", async () => {
+    const [options, setOptions] = createSignal([
+      { value: "alpha", label: "Alpha" },
+      { value: "beta", label: "Beta" },
+      { value: "gamma", label: "Gamma" },
+    ]);
+    const onValueChange = vi.fn();
+
+    render(() => (
+      <DenSelect
+        data-testid="preset"
+        aria-label="Preset"
+        options={options()}
+        value="alpha"
+        onValueChange={onValueChange}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("preset"));
+    flush();
+    const listbox = screen.getByRole("listbox");
+    await waitFor(() => expect(document.activeElement).toBe(listbox));
+
+    fireEvent.keyDown(listbox, { key: "ArrowDown" });
+    flush();
+    expect(
+      document
+        .getElementById(listbox.getAttribute("aria-activedescendant") ?? "")
+        ?.getAttribute("data-value"),
+    ).toBe("beta");
+
+    setOptions([
+      { value: "beta", label: "Beta" },
+      { value: "gamma", label: "Gamma" },
+      { value: "alpha", label: "Alpha" },
+    ]);
+    flush();
+
+    const activeDesc = listbox.getAttribute("aria-activedescendant");
+    expect(activeDesc).toBeTruthy();
+    const activeEl = document.getElementById(activeDesc!);
+    expect(activeEl?.getAttribute("data-value")).toBe("beta");
+    expect(activeEl?.classList.contains("den-select__option--active")).toBe(true);
+    expect(document.activeElement).toBe(listbox);
+
+    fireEvent.keyDown(listbox, { key: "Enter" });
+    flush();
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith("beta");
+  });
+
+  it("reconciles active descendant when options shrink or the highlighted option becomes disabled", async () => {
+    const [options, setOptions] = createSignal<
+      Array<{ value: string; label: string; disabled?: boolean }>
+    >([
+      { value: "alpha", label: "Alpha" },
+      { value: "beta", label: "Beta" },
+      { value: "gamma", label: "Gamma" },
+    ]);
+    const onValueChange = vi.fn();
+
+    render(() => (
+      <DenSelect
+        data-testid="preset"
+        aria-label="Preset"
+        options={options()}
+        value="alpha"
+        onValueChange={onValueChange}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("preset"));
+    flush();
+    const listbox = screen.getByRole("listbox");
+    await waitFor(() => expect(document.activeElement).toBe(listbox));
+
+    // Highlight beta, then disable beta in place
+    fireEvent.keyDown(listbox, { key: "ArrowDown" });
+    flush();
+    setOptions([
+      { value: "alpha", label: "Alpha" },
+      { value: "beta", label: "Beta", disabled: true },
+      { value: "gamma", label: "Gamma" },
+    ]);
+    flush();
+
+    const afterDisable = document.getElementById(
+      listbox.getAttribute("aria-activedescendant") ?? "",
+    );
+    expect(afterDisable?.getAttribute("data-value")).toBe("alpha");
+    expect(
+      screen
+        .getByTestId("preset-option-beta")
+        .classList.contains("den-select__option--active"),
+    ).toBe(false);
+
+    // Move to gamma, then shrink list to only [delta]
+    fireEvent.keyDown(listbox, { key: "End" });
+    flush();
+    expect(
+      document
+        .getElementById(listbox.getAttribute("aria-activedescendant") ?? "")
+        ?.getAttribute("data-value"),
+    ).toBe("gamma");
+
+    setOptions([{ value: "delta", label: "Delta" }]);
+    flush();
+    const afterShrink = document.getElementById(
+      listbox.getAttribute("aria-activedescendant") ?? "",
+    );
+    expect(afterShrink?.getAttribute("data-value")).toBe("delta");
+    expect(document.activeElement).toBe(listbox);
+
+    fireEvent.keyDown(listbox, { key: "Enter" });
+    flush();
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith("delta");
+  });
+
+  it("clears active descendant and keeps focus reachable when all options are disabled", async () => {
+    const [options, setOptions] = createSignal<
+      Array<{ value: string; label: string; disabled?: boolean }>
+    >([
+      { value: "alpha", label: "Alpha" },
+      { value: "beta", label: "Beta" },
+    ]);
+    const onValueChange = vi.fn();
+
+    render(() => (
+      <DenSelect
+        data-testid="preset"
+        aria-label="Preset"
+        options={options()}
+        value="alpha"
+        onValueChange={onValueChange}
+      />
+    ));
+
+    const trigger = screen.getByTestId("preset");
+    fireEvent.click(trigger);
+    flush();
+    const listbox = screen.getByRole("listbox");
+    await waitFor(() => expect(document.activeElement).toBe(listbox));
+
+    setOptions([
+      { value: "alpha", label: "Alpha", disabled: true },
+      { value: "beta", label: "Beta", disabled: true },
+    ]);
+    flush();
+
+    expect(listbox.getAttribute("aria-activedescendant")).toBeNull();
+    expect(document.querySelector(".den-select__option--active")).toBeNull();
+    expect(document.activeElement).toBe(listbox);
+
+    fireEvent.keyDown(listbox, { key: "ArrowDown" });
+    fireEvent.keyDown(listbox, { key: "Enter" });
+    flush();
+    expect(onValueChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("listbox")).toBe(listbox);
+
+    fireEvent.keyDown(listbox, { key: "Escape" });
+    flush();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+    // Reopening when all options are already disabled keeps focus reachable with no active descendant
+    fireEvent.click(trigger);
+    flush();
+    const reopened = screen.getByRole("listbox");
+    await waitFor(() => expect(document.activeElement).toBe(reopened));
+    expect(reopened.getAttribute("aria-activedescendant")).toBeNull();
+    fireEvent.keyDown(reopened, { key: "Escape" });
+    flush();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
 });

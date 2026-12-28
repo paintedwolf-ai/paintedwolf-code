@@ -8,7 +8,7 @@ mod transaction;
 
 use self::retention::{inspect_at, list_at, maintain, sweep_orphaned_retention};
 use self::storage::{document_lock, open_lock, read_bounded, store_lock};
-use self::transaction::{commit_retaining, Retention};
+use self::transaction::{commit_retaining, retire_unchanged, Retention};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -259,4 +259,25 @@ pub async fn commit_document_outbox(
     .map_err(|e| e.to_string())??;
     tauri::async_runtime::spawn_blocking(move || maintain(&root, &keep));
     Ok(())
+}
+
+#[tauri::command]
+pub async fn retire_document_outbox_unchanged(
+    document_id: String,
+    expected: Vec<Value>,
+) -> Result<usize, String> {
+    let root = crate::config_dir::host_config_dir()
+        .ok()
+        .ok_or("Editor storage is unavailable.")?;
+    let write_root = root.clone();
+    let keep = document_id.clone();
+    let remaining = tauri::async_runtime::spawn_blocking(move || {
+        let _store = store_lock(&write_root)?;
+        let _document = document_lock(&write_root, &document_id)?;
+        retire_unchanged(&write_root, &document_id, &expected)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || maintain(&root, &keep));
+    Ok(remaining)
 }

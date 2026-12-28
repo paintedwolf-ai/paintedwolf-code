@@ -378,6 +378,8 @@ export function ManagedSecretsPanel(props: Props) {
     }
   };
 
+  let copyAttempt = 0;
+
   const copyRevealedValue = (selection?: string) => {
     const current = revealed();
     if (!current) return;
@@ -385,6 +387,7 @@ export function ManagedSecretsPanel(props: Props) {
       hideReveal();
       return;
     }
+    const attempt = ++copyAttempt;
     setRevealCopyFailed(false);
     // A copy event already put the selection on the clipboard.
     if (selection) {
@@ -394,12 +397,12 @@ export function ManagedSecretsPanel(props: Props) {
     setRevealCopied(false);
     void secretClipboard.write(current.value).then(
       (copied) => {
-        if (copied && alive && revealed() === current) {
+        if (copied && alive && revealed() === current && attempt === copyAttempt) {
           setRevealCopied(true);
         }
       },
       () => {
-        if (alive && revealed() === current) {
+        if (alive && revealed() === current && attempt === copyAttempt) {
           setRevealCopyFailed(true);
         }
       },

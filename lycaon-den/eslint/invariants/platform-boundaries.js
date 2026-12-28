@@ -84,6 +84,18 @@ export default [
       file: "src/components/shell/PeerViewSwitcher.tsx",
       code: `import { activateFocusTrap } from "../../platform/interaction/focus-trap.ts"; export { activateFocusTrap };`,
     },
+    cases: [
+      {
+        file: "src/components/shell/PeerViewSwitcher.tsx",
+        code: `import { activateFocusTrap } from "../../platform/interaction/focus-trap"; export { activateFocusTrap };`,
+        errors: 1,
+      },
+      {
+        file: "src/platform/interaction/modal-focus-trap.ts",
+        code: `import { activateFocusTrap } from "./focus-trap"; export { activateFocusTrap };`,
+        errors: 0,
+      },
+    ],
   },
   {
     name: "text-scale-has-one-setter",

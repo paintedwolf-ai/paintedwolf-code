@@ -106,6 +106,7 @@ export function SourceReader(props: {
   let preparation: Promise<void> = Promise.resolve();
   let generation = 0;
   let displayed: { access: SourceReaderAccess; mode: ComparisonMode } | undefined;
+  let paintedAccess: SourceReaderAccess | undefined = restoredWindow ? initial.access : undefined;
   let controller = new AbortController();
   let session: SourceComparisonSession | undefined;
   let detach: (() => void) | undefined;
@@ -126,7 +127,9 @@ export function SourceReader(props: {
   const reportError = (cause: unknown): void => { setError(cause); };
   // A projection rebase cancels reads in the outgoing coordinates; the followed window rescans the viewport.
   const superseded = (cause: unknown): boolean => cause instanceof DOMException && cause.name === "AbortError";
-  const publish = (next: ReaderSlot[], reset = false) => {
+  const publish = (next: ReaderSlot[], reset = false, owner?: SourceReaderAccess) => {
+    if (reset) paintedAccess = owner;
+    else if (owner) paintedAccess = owner;
     // Loads rebuild windows from fresh objects; an unchanged window keeps its published slots.
     if (!reset && sameWindow(slots, next)) return;
     slots = next;
@@ -137,7 +140,7 @@ export function SourceReader(props: {
     const anchor = reset ? undefined : splitEditors?.viewportAnchor() ?? editors[0]?.viewportAnchor();
     const window = comparisonWindow(next, session?.state()?.comparison?.summary?.rows ?? 0, prefs().fontSize * prefs().lineHeight);
     frames = next;
-    publish(window, reset);
+    publish(window, reset, displayed?.access);
     const classification = untrack(change);
     if (props.scrollPastEnd === false && displayed && classification) {
       publishedWindow = { mode: displayed.mode, change: classification, slots, height: retainedHeight() };
@@ -220,7 +223,7 @@ export function SourceReader(props: {
   function buildEditors(after: HTMLElement, before: HTMLDivElement | undefined, divided: boolean): () => void {
     const make = (parent: HTMLElement, side?: ReaderSide) => new ReaderEditor({
       surface: "reader", label: `Text of ${props.path}`,
-      parent, side, scrollPastEnd: props.scrollPastEnd, changes: () => readerShowsChangeMarks(untrack(change) ?? "changed") && isSourceComparisonDisplayModeInterleaved(untrack(mode)), facts: facts.show, hideFacts: facts.hide, prefs: untrack(prefs), access: () => props.access, fullSide,
+      parent, side, scrollPastEnd: props.scrollPastEnd, changes: () => readerShowsChangeMarks(untrack(change) ?? "changed") && isSourceComparisonDisplayModeInterleaved(untrack(mode)), facts: facts.show, hideFacts: facts.hide, prefs: untrack(prefs), access: () => paintedAccess, fullSide,
       load: (slot, offset) => { void loadRange(slot, offset); }, error: reportError,
       heightChanged: (_editor, height) => { setContentHeight(Math.max(60, height + 36)); splitEditors?.measure(); retainContentHeight(); },
       scroll: editor => { splitEditors?.scroll(editor); captureViewState(editor); },
@@ -342,8 +345,12 @@ export function SourceReader(props: {
     }, false),
   );
 
-  async function revealRow(row: number, match?: SourceReaderMatch): Promise<void> {
-    const token = generation, navigation = ++navigationGeneration;
+  async function revealRowWithToken(
+    row: number,
+    match: SourceReaderMatch | undefined,
+    token: number,
+    navigation: number,
+  ): Promise<void> {
     navigating = true;
     rangeGeneration++;
     try {
@@ -362,6 +369,10 @@ export function SourceReader(props: {
     finally { if (navigation === navigationGeneration) { navigating = false; followProjection(); } }
   }
 
+  async function revealRow(row: number, match?: SourceReaderMatch): Promise<void> {
+    await revealRowWithToken(row, match, generation, ++navigationGeneration);
+  }
+
   const handle: SourceReaderHandle = {
     async gotoLine() {
       const token = generation;
@@ -376,19 +387,20 @@ export function SourceReader(props: {
       } catch (cause) { if (token === generation) reportError(cause); }
     },
     async revealLine(line, column = 1) {
-      const token = generation;
+      const token = generation, navigation = ++navigationGeneration;
       try {
         await preparation;
-        if (token !== generation) return;
+        if (token !== generation || navigation !== navigationGeneration) return;
         const current = session;
         if (!current) return;
         const located = await current.locate({ line, side: fullSide() }, controller.signal);
-        if (token !== generation) return;
+        if (token !== generation || current !== session || navigation !== navigationGeneration) return;
         let frame = await current.reveal(located.anchor.row, controller.signal);
+        if (token !== generation || current !== session || navigation !== navigationGeneration) return;
         let selected = frame.rows.find(row => row.index === located.anchor.row);
         // Long source lines span multiple bounded fragments.
         for (;;) {
-          if (token !== generation) return;
+          if (token !== generation || current !== session || navigation !== navigationGeneration) return;
           let done = false;
           for (const slot of frame.rows) {
             const row = fullSide() === "after" ? slot.peer ?? slot : slot;
@@ -400,11 +412,12 @@ export function SourceReader(props: {
           if (done || frame.span.end >= frame.extent.rows) break;
           frame = await current.frame(frame.span.end, 200, controller.signal);
         }
+        if (token !== generation || current !== session || navigation !== navigationGeneration) return;
         if (selected) {
           const at = Math.max(0, Math.min(selected.text.replace(/\n$/, "").length, column - 1 - (selected.column ?? 0)));
-          await revealRow(selected.index, { row: selected.index, from: at, to: at });
+          await revealRowWithToken(selected.index, { row: selected.index, from: at, to: at }, token, navigation);
         }
-      } catch (cause) { if (token === generation) throw cause; }
+      } catch (cause) { if (token === generation && navigation === navigationGeneration) throw cause; }
     },
     focus: () => (editors.find(editor => editor.view.hasFocus) ?? editors[editors.length - 1])?.view.focus(),
     fullFile: () => setMode("full"), content: () => props.access.content(fullSide()), revealRow,

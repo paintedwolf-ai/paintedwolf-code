@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { parse as parseYaml } from "yaml";
 import { describe, expect, it } from "vitest";
 import { pendingAction } from "../action/part-action.ts";
 import { isWaitTool } from "../session/wait-target-activity.ts";
@@ -40,6 +41,32 @@ const RETIREMENTS_PATH = path.resolve(
   "../../../../schemas/agent-public-retirements.json",
 );
 const RETIREMENTS = JSON.parse(readFileSync(RETIREMENTS_PATH, "utf8")) as RetirementDoc;
+
+type PresentationYamlEntry = {
+  activity?: {
+    headline?: string;
+    salience?: "incidental" | "supporting" | "primary" | "defining";
+    role?: string;
+  };
+};
+type PresentationYamlDoc = {
+  tools: Record<string, PresentationYamlEntry>;
+  retired_tools?: Record<string, PresentationYamlEntry>;
+};
+
+const PRESENTATION_YAML_PATH = path.resolve(
+  import.meta.dirname,
+  "../../../../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml",
+);
+const PRESENTATION_YAML = parseYaml(
+  readFileSync(PRESENTATION_YAML_PATH, "utf8"),
+) as PresentationYamlDoc;
+const SALIENCE_WEIGHTS = {
+  incidental: 0,
+  supporting: 1,
+  primary: 3,
+  defining: 6,
+} as const;
 const LIVE_TOOLS = Object.keys(TOOL_CHICKLET_TITLE_KEYS).sort();
 
 function samplePart(tool: string): ToolPartView {
@@ -106,6 +133,22 @@ describe("presentation catalog enumeration", () => {
       if (TOOL_CHAT_ITEMS[tool]) {
         expect(expectedActivity!.role, `${tool} chat_item coordination role`).toBe("coordination");
       }
+    }
+  });
+
+  it("matches every live and retired emitted activity weight to the authored YAML salience", () => {
+    const authoredEntries = [
+      ...Object.entries(PRESENTATION_YAML.tools),
+      ...Object.entries(PRESENTATION_YAML.retired_tools ?? {}),
+    ];
+    expect(authoredEntries.length).toBeGreaterThan(0);
+
+    for (const [tool, entry] of authoredEntries) {
+      const salience = entry.activity?.salience;
+      expect(salience, `${tool} authored salience`).toBeDefined();
+      const expectedWeight = SALIENCE_WEIGHTS[salience!];
+      expect(TOOL_ACTIVITY_PRESENTATION[tool]?.weight, `${tool} emitted weight`).toBe(expectedWeight);
+      expect(sampleActivity(tool).weight, `${tool} candidate weight`).toBe(expectedWeight);
     }
   });
 
