@@ -161,7 +161,7 @@ export function buildLayout(state: EditorState, config: PrettyConfig): PrettyLay
   if (!target) return emptyState(config, null, UNAVAILABLE, state);
   if (!config.enabled) return emptyState(config, null, OFF, state);
   if (doc.length > PRETTY_MAX_INPUT) {
-    return emptyState(config, prettyPlanFor(doc, target), { kind: "limit", reason: "size", length: doc.length }, state);
+    return emptyState(config, null, { kind: "limit", reason: "size", length: doc.length }, state);
   }
   const plan = prettyPlanFor(doc, target);
   if (!planHasLayout(doc, plan)) {

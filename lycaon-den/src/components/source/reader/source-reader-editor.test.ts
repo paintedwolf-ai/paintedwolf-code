@@ -349,3 +349,19 @@ it("drops a removed tail with the separator before it", () => {
   editor.setRows([]);
   expect(editor.view.state.doc.toString()).toBe("");
 });
+
+it("preserves exact semantic endpoints in restoreSelection across a pending gap", () => {
+  const { editor } = fixture();
+  editor.setRows([row(0, "alpha\n"), readerGap(1, 50, true), row(50, "omega\n")], true);
+  const persisted = {
+    ranges: [
+      {
+        anchor: { section: MAIN_SECTION, row: 0, offset: 2 },
+        head: { section: MAIN_SECTION, row: 25, offset: 4 },
+      },
+    ],
+    main: 0,
+  };
+  editor.restoreSelection(persisted);
+  expect(editor.selection().ranges).toEqual(persisted.ranges);
+});
