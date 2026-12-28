@@ -314,7 +314,13 @@ export function ScannersSettingsPanel(props: Props) {
     try {
       if (!candidate.scanner && !hasUnresolved(client, candidate.id)) {
         await client.createScanner({ source: "catalog", catalog_id: candidate.id });
-        if (!isCurrent()) return;
+        if (!isCurrent()) {
+          if (!disposed) {
+            recordUnresolved(client, candidate.id);
+            if (props.client === client) void reload().catch(() => undefined);
+          }
+          return;
+        }
         created = true;
       }
       if (projectId) {
