@@ -371,4 +371,102 @@ describe("SpendCeilingReachedNudge", () => {
       { scope: "global", usd: 20 },
     ]);
   });
+
+  it("aborts without wrong-session continuation or wrong-project update when session/project switches during pending summary or write", async () => {
+    const notices = createNoticeStore();
+    notices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused." },
+      sessionScope("proj-1", "sess-1"),
+    );
+    notices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused." },
+      sessionScope("proj-2", "sess-2"),
+    );
+
+    // Case 1: switch during pending getCostSummary -> zero writes, zero callbacks.
+    const [sessionId, setSessionId] = createSignal("sess-1");
+    const [projectId, setProjectId] = createSignal("proj-1");
+    let resolveSummary!: (summary: Pick<CostSummary, "estimated_nano_usd">) => void;
+    const getCostSummary = vi.fn(() => new Promise<Pick<CostSummary, "estimated_nano_usd">>((resolve) => {
+      resolveSummary = resolve;
+    }));
+    let resolveWrite!: (value: SettingsLimitsResponse) => void;
+    const global = limitsDoc();
+    const getLimitsSettings = vi.fn(async (pid?: string) => (pid ? { ...global, scope: "project" as const } : global));
+    const updateLimitsSettings = vi.fn(() => new Promise<SettingsLimitsResponse>((resolve) => {
+      resolveWrite = resolve;
+    }));
+    const onResume = vi.fn();
+    const onLimitsUpdated = vi.fn();
+
+    render(() => (
+      <SpendCeilingReachedNudge
+        client={{ getCostSummary, getLimitsSettings, updateLimitsSettings } as never}
+        notices={notices}
+        sessionId={sessionId()}
+        projectId={projectId()}
+        onResume={onResume}
+        onLimitsUpdated={onLimitsUpdated}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    setSessionId("sess-2");
+    setProjectId("proj-2");
+    resolveSummary({ estimated_nano_usd: 5 * NANO_PER_USD });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(updateLimitsSettings).not.toHaveBeenCalled();
+    expect(onLimitsUpdated).not.toHaveBeenCalled();
+    expect(onResume).not.toHaveBeenCalled();
+
+    // Case 2: switch back to sess-1/proj-1 during pending updateLimitsSettings -> no stale callbacks or resume.
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    resolveSummary({ estimated_nano_usd: 5 * NANO_PER_USD });
+    await waitFor(() => expect(updateLimitsSettings).toHaveBeenCalledOnce());
+    setSessionId("sess-1");
+    setProjectId("proj-1");
+    resolveWrite({ ...global, session_spend_ceiling_nano_usd: 10 * NANO_PER_USD });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onLimitsUpdated).not.toHaveBeenCalled();
+    expect(onResume).not.toHaveBeenCalled();
+  });
+
+  it("guards against disposal during pending summary without writing or resuming", async () => {
+    const notices = createNoticeStore();
+    notices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused." },
+      sessionScope("proj-1", "sess-1"),
+    );
+    let resolveSummary!: (summary: Pick<CostSummary, "estimated_nano_usd">) => void;
+    const getCostSummary = vi.fn(() => new Promise<Pick<CostSummary, "estimated_nano_usd">>((resolve) => {
+      resolveSummary = resolve;
+    }));
+    const updateLimitsSettings = vi.fn();
+    const onResume = vi.fn();
+    const onLimitsUpdated = vi.fn();
+
+    const view = render(() => (
+      <SpendCeilingReachedNudge
+        client={{ getCostSummary, getLimitsSettings: vi.fn(), updateLimitsSettings } as never}
+        notices={notices}
+        sessionId="sess-1"
+        projectId="proj-1"
+        onResume={onResume}
+        onLimitsUpdated={onLimitsUpdated}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    view.unmount();
+    resolveSummary({ estimated_nano_usd: 5 * NANO_PER_USD });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(updateLimitsSettings).not.toHaveBeenCalled();
+    expect(onLimitsUpdated).not.toHaveBeenCalled();
+    expect(onResume).not.toHaveBeenCalled();
+  });
 });

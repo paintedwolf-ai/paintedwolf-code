@@ -1,4 +1,4 @@
-import { Show, createMemo, createSignal } from "solid-js";
+import { Show, createMemo, createSignal, onCleanup } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import type { AppNotice } from "../notices/notice-model.ts";
 import type { NoticeStore } from "../notices/notice-store.ts";
@@ -8,6 +8,7 @@ import {
 } from "../settings/budgets/spend-ceiling-readout.ts";
 import {
   raiseEffectiveSpendCeiling,
+  SpendCeilingReconcileError,
   type CommittedGlobalSpendCeiling,
   type SpendCeilingUpdate,
 } from "../settings/budgets/spend-ceiling-actions.ts";
@@ -58,58 +59,94 @@ export function SpendCeilingReachedNudge(props: Props) {
   const [raisedScope, setRaisedScope] = createSignal<RaisedScope>();
   const [committedPhase, setCommittedPhase] = createSignal<CommittedPhase>();
   const [failure, setFailure] = createSignal<{ noticeId: string; message: string }>();
+  let disposed = false;
+  let activeAttempt = 0;
+  onCleanup(() => {
+    disposed = true;
+  });
 
   const notice = createMemo(() =>
     spendCeilingReachedNotice(props.notices, props.sessionId),
   );
 
-  const isRaisedFor = (noticeId: string) => {
+  const isRaisedFor = (noticeId: string, sessionId = props.sessionId, projectId = props.projectId) => {
     const scope = raisedScope();
-    return scope?.noticeId === noticeId && scope.sessionId === props.sessionId && scope.projectId === props.projectId;
+    return scope?.noticeId === noticeId && scope.sessionId === sessionId && scope.projectId === projectId;
   };
 
   const raiseAndResume = async () => {
     const row = notice();
     if (!row || busy()) return;
+    const noticeId = row.id;
     const sessionId = props.sessionId;
     const projectId = props.projectId;
+    const client = props.client;
+    const notices = props.notices;
+    const cachedSpent = Number.isFinite(props.spentUsd) ? props.spentUsd ?? 0 : 0;
+    const onResume = props.onResume;
+    const onLimitsUpdated = props.onLimitsUpdated;
     const resume = !props.hasUnsentContent;
+    const attempt = ++activeAttempt;
+    const isCurrentAttempt = () =>
+      !disposed &&
+      activeAttempt === attempt &&
+      props.sessionId === sessionId &&
+      props.projectId === projectId &&
+      notice()?.id === noticeId;
+
     setBusy(true);
     setFailure(undefined);
     try {
-      if (!isRaisedFor(row.id)) {
-        const summary = await props.client.getCostSummary(sessionId);
-        const cached = Number.isFinite(props.spentUsd) ? props.spentUsd ?? 0 : 0;
-        const spent = Math.max(cached, (summary?.estimated_nano_usd ?? 0) / 1e9);
+      if (!isRaisedFor(noticeId, sessionId, projectId)) {
+        const summary = await client.getCostSummary(sessionId);
+        if (!isCurrentAttempt()) return;
+        const spent = Math.max(cachedSpent, (summary?.estimated_nano_usd ?? 0) / 1e9);
         const pending = committedPhase();
         const matchingCommitted =
           pending &&
-          pending.noticeId === row.id &&
+          pending.noticeId === noticeId &&
           pending.sessionId === sessionId &&
           pending.projectId === projectId
             ? pending.committed
             : undefined;
-        const update = await raiseEffectiveSpendCeiling(props.client, projectId, spent, {
+        const update = await raiseEffectiveSpendCeiling(client, projectId, spent, {
           committedGlobal: matchingCommitted,
           onGlobalCommitted: (committed) => {
-            setCommittedPhase({ noticeId: row.id, sessionId, projectId, committed });
+            if (!disposed) {
+              setCommittedPhase({ noticeId, sessionId, projectId, committed });
+            }
           },
         });
+        if (!isCurrentAttempt()) return;
         setCommittedPhase(undefined);
-        props.onLimitsUpdated?.(update);
-        setRaisedScope({ noticeId: row.id, sessionId, projectId });
+        onLimitsUpdated?.(update);
+        setRaisedScope({ noticeId, sessionId, projectId });
       }
-      if (resume && !props.hasUnsentContent && await props.onResume() === false) throw new Error("Continuation was not submitted.");
-      props.notices.dismiss(row.id);
-    } catch {
+      if (resume && !props.hasUnsentContent) {
+        const resumed = await onResume();
+        if (!isCurrentAttempt()) return;
+        if (resumed === false) throw new Error("Continuation was not submitted.");
+      }
+      if (!isCurrentAttempt()) return;
+      notices.dismiss(noticeId);
+    } catch (error) {
+      if (error instanceof SpendCeilingReconcileError && !disposed) {
+        const pending = committedPhase();
+        if (pending?.noticeId === noticeId && pending.sessionId === sessionId && pending.projectId === projectId) {
+          setCommittedPhase(undefined);
+        }
+      }
+      if (!isCurrentAttempt()) return;
       setFailure({
-        noticeId: row.id,
-        message: isRaisedFor(row.id)
+        noticeId,
+        message: isRaisedFor(noticeId, sessionId, projectId)
           ? "The ceiling was raised, but work could not resume. Try again."
           : "Could not raise the ceiling. Try again or open budgets.",
       });
     } finally {
-      setBusy(false);
+      if (!disposed && activeAttempt === attempt) {
+        setBusy(false);
+      }
     }
   };
 

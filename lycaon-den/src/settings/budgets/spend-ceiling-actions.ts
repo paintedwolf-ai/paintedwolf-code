@@ -14,6 +14,14 @@ export type CommittedGlobalSpendCeiling = {
   targetNanoUsd: number;
 };
 
+/** Raised when a committed global ceiling can no longer be reconciled safely. */
+export class SpendCeilingReconcileError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SpendCeilingReconcileError";
+  }
+}
+
 export type RaiseSpendCeilingOptions = {
   /** Reconcile a previously committed global raise for this project without compounding. */
   committedGlobal?: CommittedGlobalSpendCeiling;
@@ -53,13 +61,23 @@ export async function raiseEffectiveSpendCeiling(
   options?: RaiseSpendCeilingOptions,
 ): Promise<SpendCeilingUpdate> {
   const committed = options?.committedGlobal;
-  if (
-    committed &&
-    committed.projectId === projectId &&
-    committed.targetNanoUsd > Math.round(spentUsd * NANO_PER_USD)
-  ) {
-    await reconcileProjectSpendCeiling(client, projectId, spentUsd, committed.limits);
-    return { scope: "global", limits: committed.limits };
+  if (committed && committed.projectId === projectId) {
+    const currentGlobal = await client.getLimitsSettings();
+    const currentGlobalNano = currentGlobal.session_spend_ceiling_nano_usd ?? 0;
+    const currentGlobalEnabled = currentGlobal.spend_ceiling_enabled === true;
+    const spentNano = Math.round(spentUsd * NANO_PER_USD);
+    if (!currentGlobalEnabled || currentGlobalNano < committed.targetNanoUsd) {
+      throw new SpendCeilingReconcileError(
+        "Global spend ceiling changed before reconciliation completed.",
+      );
+    }
+    if (committed.targetNanoUsd <= spentNano) {
+      throw new SpendCeilingReconcileError(
+        "Session spend reached the committed ceiling before reconciliation completed.",
+      );
+    }
+    await reconcileProjectSpendCeiling(client, projectId, spentUsd, currentGlobal);
+    return { scope: "global", limits: currentGlobal };
   }
 
   const global = await client.getLimitsSettings();

@@ -3,6 +3,7 @@ import type { SettingsLimitsResponse } from "../../api/types.ts";
 import { NANO_PER_USD } from "../../cost/nano-usd.ts";
 import {
   raiseEffectiveSpendCeiling,
+  SpendCeilingReconcileError,
   type CommittedGlobalSpendCeiling,
 } from "./spend-ceiling-actions.ts";
 
@@ -163,5 +164,33 @@ describe("raiseEffectiveSpendCeiling", () => {
       { committedGlobal: committed },
     );
     expect((global.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD).toBe(20);
+  });
+
+  it.each([
+    { name: "global ceiling lowered below committed target", mutate: (g: SettingsLimitsResponse) => ({ ...g, session_spend_ceiling_nano_usd: 7 * NANO_PER_USD }), spent: 5 },
+    { name: "global ceiling disabled externally", mutate: (g: SettingsLimitsResponse) => ({ ...g, spend_ceiling_enabled: false }), spent: 5 },
+    { name: "spend reached committed target before reconciliation", mutate: (g: SettingsLimitsResponse) => g, spent: 10 },
+  ])("fails closed without writing or silently compounding when $name", async (scenario) => {
+    const committedLimits = limits(10);
+    const liveGlobal = scenario.mutate(committedLimits);
+    const projectOverlay = { ...limits(5), scope: "project" as const };
+    const getLimitsSettings = vi.fn(async (projectId?: string) => (projectId ? projectOverlay : liveGlobal));
+    const updateLimitsSettings = vi.fn();
+    const committed: CommittedGlobalSpendCeiling = {
+      projectId: "project-1",
+      limits: committedLimits,
+      targetNanoUsd: 10 * NANO_PER_USD,
+    };
+
+    await expect(
+      raiseEffectiveSpendCeiling(
+        { getLimitsSettings, updateLimitsSettings } as never,
+        "project-1",
+        scenario.spent,
+        { committedGlobal: committed },
+      ),
+    ).rejects.toBeInstanceOf(SpendCeilingReconcileError);
+
+    expect(updateLimitsSettings).not.toHaveBeenCalled();
   });
 });

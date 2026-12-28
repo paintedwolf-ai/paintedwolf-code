@@ -1,4 +1,4 @@
-import { Show, createMemo, createSignal } from "solid-js";
+import { Show, createMemo, createSignal, onCleanup } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import type {
   CostSummary,
@@ -12,6 +12,7 @@ import {
 import { NANO_PER_USD } from "../cost/nano-usd.ts";
 import {
   raiseEffectiveSpendCeiling,
+  SpendCeilingReconcileError,
   type CommittedGlobalSpendCeiling,
   type SpendCeilingUpdate,
 } from "../settings/budgets/spend-ceiling-actions.ts";
@@ -88,6 +89,11 @@ export function SpendCeilingApproachingNudge(props: Props) {
   const [busy, setBusy] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
   const [committedPhase, setCommittedPhase] = createSignal<ApproachingCommittedPhase>();
+  let disposed = false;
+  let activeAttempt = 0;
+  onCleanup(() => {
+    disposed = true;
+  });
 
   const visible = createMemo(() =>
     spendCeilingApproachingVisible({
@@ -115,12 +121,21 @@ export function SpendCeilingApproachingNudge(props: Props) {
     if (!limits || busy()) return;
     const sessionId = props.sessionId;
     const projectId = props.projectId;
+    const client = props.client;
+    const onLimitsUpdated = props.onLimitsUpdated;
     const sourceCeilingNanoUsd = limits.session_spend_ceiling_nano_usd ?? 0;
+    const spent = (props.summary?.estimated_nano_usd ?? 0) / NANO_PER_USD;
+    const current = sourceCeilingNanoUsd / NANO_PER_USD;
+    const attempt = ++activeAttempt;
+    const isCurrentAttempt = () =>
+      !disposed &&
+      activeAttempt === attempt &&
+      props.sessionId === sessionId &&
+      props.projectId === projectId;
+
     setBusy(true);
     setFailed(false);
     try {
-      const spent = (props.summary?.estimated_nano_usd ?? 0) / NANO_PER_USD;
-      const current = sourceCeilingNanoUsd / NANO_PER_USD;
       const pending = committedPhase();
       const matchingCommitted =
         pending &&
@@ -129,19 +144,35 @@ export function SpendCeilingApproachingNudge(props: Props) {
         pending.sourceCeilingNanoUsd === sourceCeilingNanoUsd
           ? pending.committed
           : undefined;
-      const updated = await raiseEffectiveSpendCeiling(props.client, projectId, spent, {
+      const updated = await raiseEffectiveSpendCeiling(client, projectId, spent, {
         committedGlobal: matchingCommitted,
         onGlobalCommitted: (committed) => {
-          setCommittedPhase({ sessionId, projectId, sourceCeilingNanoUsd, committed });
+          if (!disposed) {
+            setCommittedPhase({ sessionId, projectId, sourceCeilingNanoUsd, committed });
+          }
         },
       });
+      if (!isCurrentAttempt()) return;
       setCommittedPhase(undefined);
       dismissFor(sessionId, current);
-      props.onLimitsUpdated?.(updated);
-    } catch {
+      onLimitsUpdated?.(updated);
+    } catch (error) {
+      if (error instanceof SpendCeilingReconcileError && !disposed) {
+        const pending = committedPhase();
+        if (
+          pending?.sessionId === sessionId &&
+          pending.projectId === projectId &&
+          pending.sourceCeilingNanoUsd === sourceCeilingNanoUsd
+        ) {
+          setCommittedPhase(undefined);
+        }
+      }
+      if (!isCurrentAttempt()) return;
       setFailed(true);
     } finally {
-      setBusy(false);
+      if (!disposed && activeAttempt === attempt) {
+        setBusy(false);
+      }
     }
   };
 
