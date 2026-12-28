@@ -328,14 +328,8 @@ export function GitStrip(props: Props) {
   const buildDiscardTarget = (current: GitWorkspaceStatus | undefined): GitDiscardTarget => {
     const worktreeId = (current?.worktree_id ?? "").trim() || undefined;
     const expectedHead = (current?.head_sha ?? "").trim() || undefined;
-    const expectedRevision = typeof current?.revision === "number" ? current.revision : undefined;
     const guard: GitDiscardGuard | undefined =
-      expectedHead !== undefined || expectedRevision !== undefined
-        ? {
-            ...(expectedHead !== undefined ? { expectedHead } : {}),
-            ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-          }
-        : undefined;
+      expectedHead !== undefined ? { expectedHead } : undefined;
     return {
       ...(worktreeId !== undefined ? { worktreeId } : {}),
       ...(guard !== undefined ? { guard } : {}),
@@ -353,7 +347,6 @@ export function GitStrip(props: Props) {
       String(worktreeEpoch()),
       status()?.worktree_id ?? "",
       status()?.head_sha ?? "",
-      String(status()?.revision ?? ""),
     ].join("\0");
   createEffect(
     () => ({ key: currentDiscardTargetKey(), allowed: canDiscard(), open: confirmDiscard() }),

@@ -83,7 +83,6 @@ function makeHarness() {
 function dirtyStatus(overrides: {
   worktree_id?: string;
   head_sha: string;
-  revision: number;
   refreshing?: boolean;
   file?: string;
 }) {
@@ -92,7 +91,6 @@ function dirtyStatus(overrides: {
     repo_id: REPO_ID,
     worktree_id: overrides.worktree_id,
     head_sha: overrides.head_sha,
-    revision: overrides.revision,
     refreshing: overrides.refreshing ?? false,
     dirty: true,
     unstaged_count: 1,
@@ -104,7 +102,7 @@ function dirtyStatus(overrides: {
 describe("GitStrip discard target guard", () => {
   it("disables discard while a newly picked worktree status is still pending", () => {
     const { store, discardGit, view } = makeHarness();
-    const statusA = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", revision: 4, file: "a.txt" });
+    const statusA = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", file: "a.txt" });
 
     store.actions.setGitWorktreeTarget(PROJECT_ID, "", REPO_ID, "wt-a");
     store.actions.setGitStatus(statusA);
@@ -125,7 +123,7 @@ describe("GitStrip discard target guard", () => {
 
   it("invalidates an open discard dialog on A -> B -> A worktree pick changes", () => {
     const { store, discardGit, view } = makeHarness();
-    const statusA = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", revision: 4, file: "a.txt" });
+    const statusA = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", file: "a.txt" });
 
     store.actions.setGitWorktreeTarget(PROJECT_ID, "", REPO_ID, "wt-a");
     store.actions.setGitStatus(statusA);
@@ -149,7 +147,7 @@ describe("GitStrip discard target guard", () => {
 
   it("disables discard and closes an open dialog when status refresh fails or is refreshing", () => {
     const { store, discardGit, view, setStatusOverride } = makeHarness();
-    const statusA = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", revision: 4, file: "a.txt" });
+    const statusA = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", file: "a.txt" });
 
     store.actions.setGitWorktreeTarget(PROJECT_ID, "", REPO_ID, "wt-a");
     store.actions.setGitStatus(statusA);
@@ -169,7 +167,7 @@ describe("GitStrip discard target guard", () => {
     setStatusOverride(undefined);
 
     // Loaded with refreshing: true disables discard.
-    store.actions.setGitStatus(dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", revision: 4, refreshing: true }));
+    store.actions.setGitStatus(dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", refreshing: true }));
     flush();
     expect(asButton(view.getByTestId("git-discard")).disabled).toBe(true);
 
@@ -191,8 +189,8 @@ describe("GitStrip discard target guard", () => {
 
   it("invalidates an open discard dialog when HEAD changes for the same worktree", () => {
     const { store, discardGit, view } = makeHarness();
-    const statusA1 = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", revision: 4, file: "a.txt" });
-    const statusA2 = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-2", revision: 5, file: "a.txt" });
+    const statusA1 = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-1", file: "a.txt" });
+    const statusA2 = dirtyStatus({ worktree_id: "wt-a", head_sha: "sha-a-2", file: "a.txt" });
 
     store.actions.setGitWorktreeTarget(PROJECT_ID, "", REPO_ID, "wt-a");
     store.actions.setGitStatus(statusA1);
@@ -214,7 +212,7 @@ describe("GitStrip discard target guard", () => {
 
   it("forwards the confirmed worktree target and guard when the picked worktree has settled", () => {
     const { store, discardGit, view } = makeHarness();
-    const statusB = dirtyStatus({ worktree_id: "wt-b", head_sha: "sha-b-222", revision: 7, file: "b.txt" });
+    const statusB = dirtyStatus({ worktree_id: "wt-b", head_sha: "sha-b-222", file: "b.txt" });
 
     store.actions.setGitWorktreeTarget(PROJECT_ID, "", REPO_ID, "wt-b");
     store.actions.setGitStatus(statusB);
@@ -236,13 +234,13 @@ describe("GitStrip discard target guard", () => {
       REPO_ID,
       SESSION_ID,
       "wt-b",
-      { expectedHead: "sha-b-222", expectedRevision: 7 },
+      { expectedHead: "sha-b-222" },
     );
   });
 
   it("preserves discard with guard on a valid default project checkout without a worktree pick", () => {
     const { store, discardGit, view } = makeHarness();
-    const defaultStatus = dirtyStatus({ worktree_id: undefined, head_sha: "sha-main", revision: 3, file: "main.txt" });
+    const defaultStatus = dirtyStatus({ worktree_id: undefined, head_sha: "sha-main", file: "main.txt" });
 
     store.actions.setGitStatus(defaultStatus);
     flush();
@@ -261,7 +259,7 @@ describe("GitStrip discard target guard", () => {
       REPO_ID,
       SESSION_ID,
       undefined,
-      { expectedHead: "sha-main", expectedRevision: 3 },
+      { expectedHead: "sha-main" },
     );
   });
 });
