@@ -109,6 +109,12 @@ func (o *Outbox) EnqueueTx(ctx context.Context, tx *sql.Tx, topic api.EventTopic
 	eventID := strings.TrimSpace(key.EventID)
 	if eventID == "" {
 		eventID = uuid.NewString()
+	} else {
+		parsed, parseErr := uuid.Parse(eventID)
+		if parseErr != nil {
+			return fmt.Errorf("event outbox: event_id must be a valid UUID: %w", parseErr)
+		}
+		eventID = parsed.String()
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO event_outbox(event_id, topic, project_id, session_id, facet, entity_revision, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		eventID, string(topic), key.Project, key.Session, key.Facet, key.EntityRevision, string(raw), time.Now().UTC().Format(time.RFC3339Nano))
@@ -267,13 +273,15 @@ func (o *Outbox) drain(ctx context.Context) error {
 		}
 		o.epoch.Add(1)
 		key := events.PublishKey{Project: entry.projectID, Session: entry.sessionID, Facet: entry.facet, EventID: entry.eventID, EntityRevision: entry.revision}
-		if entry.topic == "" || !json.Valid(entry.data) || events.ValidatePublishScope(entry.topic, key) != nil {
+		wireEventID, validEventID := events.CanonicalWireEventID(entry.topic, key)
+		if entry.topic == "" || !json.Valid(entry.data) || !validEventID || events.ValidatePublishScope(entry.topic, key) != nil {
 			if err := o.remove(ctx, entry.id); err != nil {
 				return err
 			}
 			slog.ErrorContext(ctx, "discarded malformed event outbox row", "id", entry.id, "event_id", entry.eventID)
 			continue
 		}
+		key.EventID = wireEventID
 		if err := o.hub.Publish(ctx, entry.topic, key, entry.data); err != nil {
 			_, recordErr := o.db.ExecContext(ctx,
 				`UPDATE event_outbox SET attempts = attempts + 1, last_error = ? WHERE id = ?`, err.Error(), entry.id)

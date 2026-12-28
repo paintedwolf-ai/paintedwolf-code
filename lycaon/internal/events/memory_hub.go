@@ -140,6 +140,12 @@ func (h *MemoryHub) Publish(ctx context.Context, topic api.EventTopic, key Publi
 	}
 	if env.EventID == "" {
 		env.EventID = uuid.NewString()
+	} else {
+		parsed, parseErr := uuid.Parse(env.EventID)
+		if parseErr != nil {
+			return fmt.Errorf("event_id must be a valid UUID: %w", parseErr)
+		}
+		env.EventID = parsed.String()
 	}
 	window := DebounceForTopic(topic)
 	if topic == api.EventTopicSession {
