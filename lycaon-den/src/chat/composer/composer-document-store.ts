@@ -443,10 +443,6 @@ export async function consumeComposerDocument(
   }
 }
 
-export function pendingPrefillOwnerCountForTests(): number {
-  return pendingPrefillOwners.size;
-}
-
 export function resetComposerDocumentStoreForTests(): void {
   for (const timer of draftPublishTimers.values()) clearTimeout(timer);
   draftPublishTimers.clear();

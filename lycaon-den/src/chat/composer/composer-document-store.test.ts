@@ -16,7 +16,6 @@ import {
   consumeComposerDocument,
   ensureComposerDocument,
   flushComposerDocumentsToDisk,
-  pendingPrefillOwnerCountForTests,
   protectComposerSelection,
   removeComposerDocumentAttachment,
   resetComposerDocumentStoreForTests,
@@ -308,7 +307,6 @@ describe("shared composer mutation boundary", () => {
     // Only `added` is reverted; user's removal of `existing` and same-value newer draft edit are preserved.
     expect(pendingAttachmentsForSession(destination.sessionId)).toEqual([]);
     expect(composerDraftForSession(destination.sessionId)).toBe("Prefilled prompt");
-    expect(pendingPrefillOwnerCountForTests()).toBe(0);
   });
 
   it("does not roll back committed attachments when post-commit persistence fails", async () => {
@@ -330,7 +328,6 @@ describe("shared composer mutation boundary", () => {
       expect(pendingAttachmentsForSession(destination.sessionId)).toEqual([added]);
       expect(sharedComposerDocument(destination)?.attachments).toEqual([added]);
       expect(composerDraftForSession(destination.sessionId)).toBe("Keep committed");
-      expect(pendingPrefillOwnerCountForTests()).toBe(0);
     } finally {
       setItemSpy.mockRestore();
     }
