@@ -510,8 +510,8 @@ func testStaleEntryBookkeepingAfterSamePhaseReentry(t *testing.T) {
 		t.Fatalf("stale review entry queued duplicate guidance kick %q", kickID)
 	}
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt != nil {
-		t.Fatalf("wakes = %+v, want 1 same-phase reentry wake without PhaseEntryPrompt", wakes)
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "review" || wakes[0].PhaseEntryPrompt.Revision != reentered.Revision {
+		t.Fatalf("wakes = %+v, want 1 wake for reentered review revision %d", wakes, reentered.Revision)
 	}
 	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
 		t.Fatalf("delivered coordinator LLM requests = %d, want 1", got)
