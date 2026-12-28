@@ -17,7 +17,9 @@ import {
   captureSubmittedComposerOrigin,
   consumeComposerDocument,
   ensureComposerDocument,
+  flushComposerDocumentsToDisk,
   resetComposerDocumentStoreForTests,
+  stageComposerMutation,
   startComposerDocumentMirror,
   updateComposerDocumentDraft,
 } from "./composer-document-store.ts";
@@ -35,6 +37,8 @@ const harness = vi.hoisted(() => ({
   native: true,
   listeners: new Map<string, Array<(event: { payload: unknown }) => void>>(),
   holdDraftFlush: undefined as Promise<void> | undefined,
+  holdLeaseClaim: undefined as Promise<void> | undefined,
+  holdClearReturn: undefined as Promise<void> | undefined,
   failClearOnce: false,
   alwaysFailClear: false,
   lostResponseOnce: false,
@@ -103,6 +107,9 @@ function installNativeBridge() {
         return structuredClone(doc);
       }
       case "acquire_shared_composer_document_lease": {
+        if (harness.holdLeaseClaim) {
+          await harness.holdLeaseClaim;
+        }
         const { seed, viewId } = args as {
           seed: { projectId: string; sessionId: string; draft: string; attachments: SharedComposerDocument["attachments"] };
           viewId: string;
@@ -169,7 +176,32 @@ function installNativeBridge() {
           throw new Error("lost ipc response");
         }
         emit(doc);
+        if (harness.holdClearReturn) {
+          await harness.holdClearReturn;
+        }
         return { cleared: true, document: structuredClone(doc) };
+      }
+      case "apply_shared_composer_document_mutation": {
+        const { seed, attachments } = args as {
+          seed: { projectId: string; sessionId: string; draft: string; attachments: SharedComposerDocument["attachments"] };
+          attachments: SharedComposerDocument["attachments"];
+        };
+        const k = keyOf(seed.projectId, seed.sessionId);
+        let doc = docs.get(k);
+        if (!doc) {
+          doc = {
+            projectId: seed.projectId,
+            sessionId: seed.sessionId,
+            draft: seed.draft,
+            attachments: structuredClone(seed.attachments),
+            revision: nextRev++,
+          };
+          docs.set(k, doc);
+        }
+        doc.attachments = [...doc.attachments, ...structuredClone(attachments)];
+        doc.revision = nextRev++;
+        emit(doc);
+        return structuredClone(doc);
       }
       case "read_app_state":
         return {};
@@ -219,6 +251,8 @@ beforeEach(() => {
   harness.native = true;
   harness.listeners.clear();
   harness.holdDraftFlush = undefined;
+  harness.holdLeaseClaim = undefined;
+  harness.holdClearReturn = undefined;
   harness.failClearOnce = false;
   harness.alwaysFailClear = false;
   harness.lostResponseOnce = false;
@@ -229,6 +263,8 @@ beforeEach(() => {
 
 afterEach(() => {
   harness.holdDraftFlush = undefined;
+  harness.holdLeaseClaim = undefined;
+  harness.holdClearReturn = undefined;
   harness.failClearOnce = false;
   harness.alwaysFailClear = false;
   harness.lostResponseOnce = false;
@@ -479,6 +515,103 @@ describe("revision-guarded shared composer consume", () => {
     await waitFor(() => expect(onSend2).toHaveBeenCalledTimes(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(onSend2).toHaveBeenCalledTimes(1);
+    stopMirror();
+  });
+
+  it("does not adopt a peer same-text revision while prior lease claim is delayed before origin.ready settles", async () => {
+    const bridge = installNativeBridge();
+    const stopMirror = startComposerDocumentMirror();
+    await Promise.resolve();
+
+    await ensureComposerDocument(TARGET);
+    const initialRev = sharedComposerDocument(TARGET)!.revision;
+
+    // Hold our own lease claim while a peer publishes the exact same text at a higher revision.
+    let releaseClaim!: () => void;
+    harness.holdLeaseClaim = new Promise<void>((resolve) => {
+      releaseClaim = resolve;
+    });
+    const claimPromise = acquireComposerDocumentLease(TARGET);
+    await Promise.resolve();
+
+    // Local draft has "same text", and origin is captured while claimPromise is still in flight.
+    updateComposerDocumentDraft(TARGET, "same text");
+    const origin = captureSubmittedComposerOrigin(TARGET);
+
+    // Peer publishes the exact same text at a higher revision before our delayed claim completes.
+    const peerSameText = bridge.peerPublish(
+      TARGET.projectId,
+      TARGET.sessionId,
+      "peer-window-b",
+      "same text",
+      [],
+    );
+    await Promise.resolve();
+
+    // Release delayed claim; peer re-publishes same text after claim.
+    releaseClaim();
+    await claimPromise;
+    const peerAfterClaim = bridge.peerPublish(
+      TARGET.projectId,
+      TARGET.sessionId,
+      "peer-window-b",
+      "same text",
+      [],
+    );
+    await origin.ready;
+
+    // Origin must NOT adopt peerAfterClaim.revision via draft-text equality.
+    expect(origin.revision).toBeLessThan(peerAfterClaim.revision);
+    expect(origin.revision).toBeGreaterThanOrEqual(initialRev);
+    const cleared = await consumeComposerDocument(TARGET, origin);
+    expect(cleared).toBe(false);
+    expect(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.revision).toBe(peerAfterClaim.revision);
+    expect(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.draft).toBe("same text");
+    expect(peerSameText.revision).toBeLessThan(peerAfterClaim.revision);
+    stopMirror();
+  });
+
+  it("preserves fresh local debounced draft and attachment added while clearSharedComposerDocument return is in flight", async () => {
+    const bridge = installNativeBridge();
+    const stopMirror = startComposerDocumentMirror();
+    await Promise.resolve();
+
+    await ensureComposerDocument(TARGET);
+    await acquireComposerDocumentLease(TARGET);
+    updateComposerDocumentDraft(TARGET, "submitted first message");
+    const origin = captureSubmittedComposerOrigin(TARGET);
+    await origin.ready;
+
+    // Hold clear_shared_composer_document return AFTER native commit.
+    let releaseClearReturn!: () => void;
+    harness.holdClearReturn = new Promise<void>((resolve) => {
+      releaseClearReturn = resolve;
+    });
+
+    const consumePromise = consumeComposerDocument(TARGET, origin);
+    // Wait until native clear has committed (clearCalls === 1) while IPC return is still held.
+    await waitFor(() => expect(bridge.clearCalls()).toBe(1));
+    expect(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.draft).toBe("");
+
+    // User types a fresh local debounced draft and stages a fresh attachment before clear response returns.
+    updateComposerDocumentDraft(TARGET, "fresh second draft");
+    const stageRes = await stageComposerMutation(TARGET, [PEER_ATT]);
+    expect(stageRes.ok).toBe(true);
+
+    // Deliver the held clear response: fresh local draft + attachment MUST survive.
+    releaseClearReturn();
+    const clearedLocal = await consumePromise;
+    expect(clearedLocal).toBe(false);
+    expect(composerDraftForSession(TARGET.sessionId)).toBe("fresh second draft");
+    expect(pendingAttachmentsForSession(TARGET.sessionId).map((a) => a.id)).toEqual(["att-peer-1"]);
+    expect(
+      parseComposerAttachmentDrafts(getAppStateSnapshot().composerAttachments)[TARGET.sessionId]?.attachments.map((a) => a.id),
+    ).toEqual(["att-peer-1"]);
+
+    // Subsequent flush publishes the fresh local debounced draft cleanly to native.
+    await flushComposerDocumentsToDisk();
+    expect(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.draft).toBe("fresh second draft");
+    expect(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.attachments.map((a) => a.id)).toEqual(["att-peer-1"]);
     stopMirror();
   });
 });

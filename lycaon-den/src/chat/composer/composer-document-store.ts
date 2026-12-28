@@ -41,9 +41,12 @@ type StageResult = { ok: true } | { ok: false; reason: string };
 const DRAFT_PUBLISH_DEBOUNCE_MS = 120;
 const draftPublishTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingDrafts = new Map<string, string>();
-const draftPublishes = new Map<string, Promise<void>>();
+const pendingDraftTokens = new Map<string, number>();
+let nextDraftWriteToken = 1;
+const draftPublishes = new Map<string, Promise<SharedComposerDocument | undefined>>();
 const editorClaims = new Map<string, Promise<SharedComposerDocument>>();
 const attachmentWrites = new Map<string, Promise<StageResult>>();
+const attachmentWriteDocs = new Map<string, Promise<SharedComposerDocument | undefined>>();
 let stopMirror: (() => void) | undefined;
 
 type SubmittedComposerOrigin = {
@@ -76,6 +79,7 @@ function mirror(
       return;
     }
     pendingDrafts.delete(documentKey);
+    pendingDraftTokens.delete(documentKey);
   }
   replaceComposerDraftFromShared(document.sessionId, document.draft);
 }
@@ -178,12 +182,16 @@ export async function stageComposerMutation(
   const documentKey = key(normalized);
   const prior = attachmentWrites.get(documentKey);
   const write = () => applyComposerMutation(normalized, attachments, draftPrefill);
-  const settlement = prior ? prior.then(write, write) : write();
+  const rawSettlement = prior ? prior.then(write, write) : write();
+  const settlement = rawSettlement.then((outcome) => outcome.result);
+  const docSettlement = rawSettlement.then((outcome) => outcome.document, () => undefined);
   attachmentWrites.set(documentKey, settlement);
+  attachmentWriteDocs.set(documentKey, docSettlement);
   try {
     return await settlement;
   } finally {
     if (attachmentWrites.get(documentKey) === settlement) attachmentWrites.delete(documentKey);
+    if (attachmentWriteDocs.get(documentKey) === docSettlement) attachmentWriteDocs.delete(documentKey);
   }
 }
 
@@ -191,13 +199,13 @@ async function applyComposerMutation(
   destination: ChatDestination,
   attachments: ComposerPendingAttachment[],
   draftPrefill?: string,
-): Promise<StageResult> {
+): Promise<{ result: StageResult; document?: SharedComposerDocument }> {
   const { sessionId } = destination;
   const previousAttachments = pendingAttachmentsForSession(sessionId);
   const previousDraft = composerDraftForSession(sessionId);
   const result = addPendingAttachments(sessionId, attachments);
-  if (!result.ok) return result;
-  if (result.additions.length === 0 && !draftPrefill) return { ok: true };
+  if (!result.ok) return { result };
+  if (result.additions.length === 0 && !draftPrefill) return { result: { ok: true } };
   if (!previousDraft.trim() && draftPrefill) {
     setComposerDraft(sessionId, draftPrefill);
   }
@@ -215,13 +223,13 @@ async function applyComposerMutation(
     // Preserve local text until its debounced publish.
     mirror(document, true);
     await flushAppState();
-    return { ok: true };
+    return { result: { ok: true }, document };
   } catch {
     replacePendingAttachmentsForSession(sessionId, previousAttachments);
     if (composerDraftForSession(sessionId) !== previousDraft) {
       setComposerDraft(sessionId, previousDraft);
     }
-    return { ok: false, reason: "Could not stage content in that chat." };
+    return { result: { ok: false, reason: "Could not stage content in that chat." } };
   }
 }
 
@@ -258,13 +266,15 @@ export function updateComposerDocumentDraft(
   if (!inlineTextWithinLimit(draft, composerAttachmentCapabilities())) return false;
   setComposerDraft(destination.sessionId, draft);
   const documentKey = key(destination);
+  const token = nextDraftWriteToken++;
   pendingDrafts.set(documentKey, draft);
+  pendingDraftTokens.set(documentKey, token);
   clearTimeout(draftPublishTimers.get(documentKey));
   draftPublishTimers.set(
     documentKey,
     setTimeout(() => {
       draftPublishTimers.delete(documentKey);
-      void publishPendingDraft(destination, draft);
+      void publishPendingDraft(destination, draft, token);
     }, DRAFT_PUBLISH_DEBOUNCE_MS),
   );
   return true;
@@ -273,14 +283,18 @@ export function updateComposerDocumentDraft(
 async function publishPendingDraft(
   destination: ChatDestination,
   draft: string,
+  token: number,
 ): Promise<SharedComposerDocument | undefined> {
   const documentKey = key(destination);
   const task = (async (): Promise<SharedComposerDocument | undefined> => {
     await editorClaims.get(documentKey)?.catch(() => undefined);
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      if (pendingDrafts.get(documentKey) !== draft) return undefined;
+      if (pendingDraftTokens.get(documentKey) !== token) return undefined;
       try {
         const published = await publishSharedComposerDraft(destination, draft);
+        if (pendingDraftTokens.get(documentKey) === token) {
+          pendingDraftTokens.delete(documentKey);
+        }
         mirror(published);
         return published;
       } catch {
@@ -288,21 +302,21 @@ async function publishPendingDraft(
         if (latest?.leaseClientId !== windowViewId()) break;
       }
     }
-    if (pendingDrafts.get(documentKey) === draft) {
+    if (pendingDraftTokens.get(documentKey) === token) {
       const latest = sharedComposerDocument(destination);
       if (latest?.leaseClientId !== windowViewId()) {
         pendingDrafts.delete(documentKey);
+        pendingDraftTokens.delete(documentKey);
         if (latest) mirror(latest);
       }
     }
     return undefined;
   })();
-  const settled = task.then(() => undefined);
-  draftPublishes.set(documentKey, settled);
+  draftPublishes.set(documentKey, task);
   try {
     return await task;
   } finally {
-    if (draftPublishes.get(documentKey) === settled) {
+    if (draftPublishes.get(documentKey) === task) {
       draftPublishes.delete(documentKey);
     }
   }
@@ -311,7 +325,8 @@ async function publishPendingDraft(
 /**
  * Synchronously captures the immutable submitted origin before send while
  * immediately flushing any pending debounced draft so its resulting revision
- * is reflected even if the flush completes during send.
+ * is reflected even if the flush completes during send. Binds revision only
+ * to the known pre-send document or this client's own acknowledged writes.
  */
 export function captureSubmittedComposerOrigin(
   destination: ChatDestination,
@@ -330,36 +345,37 @@ export function captureSubmittedComposerOrigin(
     ready: Promise.resolve(),
   };
 
-  const pending = pendingDrafts.get(documentKey);
-  if (pending !== undefined) {
+  const submittedToken = pendingDraftTokens.get(documentKey);
+  const pending = submittedToken !== undefined ? pendingDrafts.get(documentKey) : undefined;
+  if (submittedToken !== undefined) {
     clearTimeout(draftPublishTimers.get(documentKey));
     draftPublishTimers.delete(documentKey);
   }
   const priorClaim = editorClaims.get(documentKey);
-  const priorAttachments = attachmentWrites.get(documentKey);
+  const priorAttachmentDoc = attachmentWriteDocs.get(documentKey);
   const priorPublish = draftPublishes.get(documentKey);
 
-  origin.ready = (async () => {
-    await priorClaim?.catch(() => undefined);
-    await priorAttachments?.catch(() => undefined);
-    await priorPublish?.catch(() => undefined);
-    if (pending !== undefined && pendingDrafts.get(documentKey) === pending) {
-      const published = await publishPendingDraft(destination, pending);
-      if (published) {
-        origin.revision = published.revision;
-        return;
-      }
+  const noteOwnRevision = (doc: SharedComposerDocument | undefined) => {
+    if (!doc) return;
+    if (origin.revision === undefined || doc.revision > origin.revision) {
+      origin.revision = doc.revision;
     }
-    if (origin.revision === undefined) {
-      const resolved =
-        sharedComposerDocument(destination) ??
-        (await ensureComposerDocument(destination));
-      origin.revision = resolved.revision;
-    } else if (priorPublish || priorClaim || priorAttachments) {
-      const latest = sharedComposerDocument(destination);
-      if (latest && latest.draft === origin.draft) {
-        origin.revision = latest.revision;
-      }
+  };
+
+  origin.ready = (async () => {
+    const claimed = await priorClaim?.catch(() => undefined);
+    noteOwnRevision(claimed);
+    const attached = await priorAttachmentDoc?.catch(() => undefined);
+    noteOwnRevision(attached);
+    const publishedPrior = await priorPublish?.catch(() => undefined);
+    noteOwnRevision(publishedPrior);
+    if (
+      submittedToken !== undefined &&
+      pending !== undefined &&
+      pendingDraftTokens.get(documentKey) === submittedToken
+    ) {
+      const published = await publishPendingDraft(destination, pending, submittedToken);
+      noteOwnRevision(published);
     }
   })();
 
@@ -371,6 +387,7 @@ function cancelPendingDraft(destination: ChatDestination): void {
   clearTimeout(draftPublishTimers.get(documentKey));
   draftPublishTimers.delete(documentKey);
   pendingDrafts.delete(documentKey);
+  pendingDraftTokens.delete(documentKey);
 }
 
 /** Publishes pending keystrokes before a window releases its composer leases. */
@@ -378,13 +395,15 @@ export async function flushComposerDocumentsToDisk(): Promise<void> {
   // Capture local drafts immediately, including those still inside the debounce.
   await flushComposerDraftsToDisk();
   for (const [documentKey, draft] of [...pendingDrafts]) {
+    const token = pendingDraftTokens.get(documentKey);
+    if (token === undefined) continue;
     clearTimeout(draftPublishTimers.get(documentKey));
     draftPublishTimers.delete(documentKey);
     const separator = documentKey.indexOf("\0");
     const projectId = documentKey.slice(0, separator);
     const sessionId = documentKey.slice(separator + 1);
-    await publishPendingDraft({ projectId, sessionId }, draft);
-    if (pendingDrafts.has(documentKey)) {
+    await publishPendingDraft({ projectId, sessionId }, draft, token);
+    if (pendingDraftTokens.get(documentKey) === token) {
       throw new Error("Could not preserve the latest chat draft.");
     }
   }
@@ -400,7 +419,9 @@ export async function replaceComposerDocumentDraft(
     throw new Error(INLINE_TEXT_TOO_LARGE_MESSAGE);
   }
   cancelPendingDraft(destination);
-  pendingDrafts.set(key(destination), draft);
+  const documentKey = key(destination);
+  pendingDrafts.set(documentKey, draft);
+  pendingDraftTokens.set(documentKey, nextDraftWriteToken++);
   setComposerDraft(destination.sessionId, draft);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     await acquireComposerDocumentLease(destination);
@@ -409,7 +430,8 @@ export async function replaceComposerDocumentDraft(
       return;
     } catch {
       if (attempt === 1) {
-        pendingDrafts.delete(key(destination));
+        pendingDrafts.delete(documentKey);
+        pendingDraftTokens.delete(documentKey);
         const latest = sharedComposerDocument(destination);
         if (latest) mirror(latest);
         throw new Error("Could not update that chat draft.");
@@ -523,18 +545,59 @@ export async function consumeComposerDocument(
       return false;
     }
     try {
+      const documentKey = key(destination);
+      const preClearDraftToken = pendingDraftTokens.get(documentKey);
+      const preClearDraft = composerDraftForSession(destination.sessionId);
       const cleared = await clearSharedComposerDocument(
         destination,
         true,
         expectedRevision,
       );
-      cancelPendingDraft(destination);
-      clearPendingAttachments(destination.sessionId);
-      clearComposerDraft(destination.sessionId);
-      mirror(cleared);
-      await flushComposerDraftsToDisk();
+      const currentDraft = composerDraftForSession(destination.sessionId);
+      const localDraftUnchanged =
+        pendingDraftTokens.get(documentKey) === preClearDraftToken &&
+        !pendingDrafts.has(documentKey) &&
+        (currentDraft === preClearDraft || currentDraft === cleared.draft);
+      const submittedSet = new Set(expected.attachmentIds);
+      const currentPendingAttachments = pendingAttachmentsForSession(
+        destination.sessionId,
+      );
+      const freshLocalAttachments = currentPendingAttachments.filter(
+        (attachment) => !submittedSet.has(attachment.id),
+      );
+      const localAttachmentsUnchanged =
+        freshLocalAttachments.length === 0 &&
+        currentPendingAttachments.length === expected.attachmentIds.length;
+
+      if (localDraftUnchanged && localAttachmentsUnchanged) {
+        cancelPendingDraft(destination);
+        clearPendingAttachments(destination.sessionId);
+        clearComposerDraft(destination.sessionId);
+        mirror(cleared);
+        await flushComposerDraftsToDisk();
+        await flushAppState();
+        return true;
+      }
+
+      // Preserve any fresh local edit or attachment entered while the clear response was returning.
+      if (localDraftUnchanged) {
+        cancelPendingDraft(destination);
+        clearComposerDraft(destination.sessionId);
+        replaceComposerDraftFromShared(destination.sessionId, cleared.draft);
+      }
+      if (localAttachmentsUnchanged) {
+        clearPendingAttachments(destination.sessionId);
+      } else {
+        replacePendingAttachmentsForSession(
+          destination.sessionId,
+          freshLocalAttachments,
+        );
+      }
+      if (localDraftUnchanged) {
+        await flushComposerDraftsToDisk();
+      }
       await flushAppState();
-      return true;
+      return localDraftUnchanged;
     } catch (error) {
       if (isSharedComposerClearConflict(error)) {
         return false;
@@ -558,8 +621,10 @@ export function resetComposerDocumentStoreForTests(): void {
   for (const timer of draftPublishTimers.values()) clearTimeout(timer);
   draftPublishTimers.clear();
   pendingDrafts.clear();
+  pendingDraftTokens.clear();
   draftPublishes.clear();
   attachmentWrites.clear();
+  attachmentWriteDocs.clear();
   editorClaims.clear();
   stopMirror?.();
   stopMirror = undefined;
