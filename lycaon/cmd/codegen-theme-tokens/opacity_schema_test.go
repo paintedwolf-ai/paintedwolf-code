@@ -47,15 +47,12 @@ func TestAuthorSchemaOpacityMatchesCompilerPlanes(t *testing.T) {
 
 	baseTokens := func() map[string]string {
 		return map[string]string{
-			"background":  "#ffffff",
-			"surface":     "#f5f5f7",
-			"border":      "#d2d2d7",
-			"text":        "#1d1d1f",
-			"text-muted":  "#55555a",
-			"text-subtle": "#6e6e73",
-			"accent":      "#005fcc",
-			"accent-text": "#005fcc",
-			"danger":      "#b3261e",
+			"background":      "#ffffff",
+			"text":            "#1c1b1a",
+			"accent":          "#b85c38",
+			"danger":          "#c2453f",
+			"warning":         "#c97a00",
+			"status-positive": "#5d7a55",
 		}
 	}
 
