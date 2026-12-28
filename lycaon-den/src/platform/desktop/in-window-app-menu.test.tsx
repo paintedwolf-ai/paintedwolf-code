@@ -97,22 +97,24 @@ describe("inWindowAppMenuItems", () => {
       section(inWindowAppMenuItems(), "Help").submenu.find(
         (item) => item.testId === `app-menu-item-${commandId}`,
       )?.shortcut;
-    const effectiveFor = () => {
-      const resolved = liveResolvedKeymap("linux", shortcutOverrides()).byCommand.get(commandId)?.[0];
-      return resolved ? displayBinding(resolved, "linux") : undefined;
-    };
+    const effectiveAll = () =>
+      (liveResolvedKeymap("linux", shortcutOverrides()).byCommand.get(commandId) ?? []).map(
+        (chord) => displayBinding(chord, "linux"),
+      );
 
     expect(displayedFor()).toBe("Ctrl+/");
-    expect(displayedFor()).toBe(effectiveFor());
+    expect(effectiveAll()).toContain("Ctrl+/");
 
     const saved = await saveShortcutOverride(bindingId, "Mod+Alt+/");
     expect(saved).toEqual({ ok: true });
     expect(displayedFor()).toBe("Ctrl+Alt+/");
-    expect(displayedFor()).toBe(effectiveFor());
+    expect(effectiveAll()).toContain("Ctrl+Alt+/");
+    expect(effectiveAll()).not.toContain("Ctrl+/");
 
     await clearShortcutOverride(bindingId);
     expect(displayedFor()).toBe("Ctrl+/");
-    expect(displayedFor()).toBe(effectiveFor());
+    expect(effectiveAll()).toContain("Ctrl+/");
+    expect(effectiveAll()).not.toContain("Ctrl+Alt+/");
   });
 
   it("runs a chosen command through the menu activation gate", () => {
