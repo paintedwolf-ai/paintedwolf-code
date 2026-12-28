@@ -269,6 +269,53 @@ describe("menu item ids", () => {
     });
   });
 
+  it("gates stock Edit Fix this finding on an overlapping finding across focus changes", () => {
+    seedStockFrame({
+      ...ALL_SHELL_FACTS,
+      filesStageActive: true,
+      editor: { ...ALL_SHELL_FACTS.editor!, findingId: "finding-1" },
+    });
+    const fixItem = () =>
+      buildAppMenuSpec({ platform: "macos" })
+        .find((section) => section.menu === "edit")
+        ?.groups.flat()
+        .find((item) => item.id === stockId("editor-verb-fix-finding"));
+
+    expect(fixItem()).toMatchObject({ title: "Fix this finding", enabled: true });
+
+    // Moving the caret off the finding disables Edit -> Fix this finding.
+    setShellFactState({
+      ...ALL_SHELL_FACTS,
+      filesStageActive: true,
+      editor: { ...ALL_SHELL_FACTS.editor!, findingId: null },
+    });
+    expect(fixItem()).toMatchObject({ title: "Fix this finding", enabled: false });
+
+    // Losing editor focus keeps the command disabled rather than re-enabling it.
+    setShellFactState({
+      ...ALL_SHELL_FACTS,
+      filesStageActive: true,
+      editor: null,
+    });
+    expect(fixItem()).toMatchObject({ title: "Fix this finding", enabled: false });
+
+    // Returning focus onto a finding restores enablement.
+    setShellFactState({
+      ...ALL_SHELL_FACTS,
+      filesStageActive: true,
+      editor: { ...ALL_SHELL_FACTS.editor!, findingId: "finding-2" },
+    });
+    expect(fixItem()).toMatchObject({ title: "Fix this finding", enabled: true });
+
+    // Leaving the Files stage omits the entry altogether.
+    setShellFactState({
+      ...ALL_SHELL_FACTS,
+      filesStageActive: false,
+      editor: null,
+    });
+    expect(fixItem()).toBeUndefined();
+  });
+
   it("does not choose one declaration arbitrarily for a multi-bound command", () => {
     seedContributionFrameForTest(MULTI_DECLARATION_MENU);
     setShellFactState({ ...ALL_SHELL_FACTS });

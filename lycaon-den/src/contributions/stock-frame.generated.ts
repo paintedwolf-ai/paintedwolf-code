@@ -1111,6 +1111,9 @@ export const STOCK_FRAME: ContributionFrameResponse = {
       "when": {
         "fact": "files_stage_active"
       },
+      "enablement": {
+        "fact": "editor_has_finding"
+      },
       "result_treatment": "receipt"
     },
     {

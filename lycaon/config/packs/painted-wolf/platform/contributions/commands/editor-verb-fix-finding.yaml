@@ -8,6 +8,8 @@ keywords:
 category: "ai"
 when:
   fact: "files_stage_active"
+enablement:
+  fact: "editor_has_finding"
 action:
   kind: editor_action
   ref: painted-wolf/platform:action-fix-finding

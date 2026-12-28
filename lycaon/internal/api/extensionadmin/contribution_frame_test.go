@@ -171,8 +171,19 @@ func TestHostFactLookupBindsTypedState(t *testing.T) {
 		}
 	}
 	noSession := hostFactLookup(frame, nil, wire.CommandInvokeContext{})
-	if noSession("session_exists", "") || noSession("editor_active", "") {
+	if noSession("session_exists", "") || noSession("editor_active", "") || noSession("editor_has_finding", "") {
 		t.Fatal("absent session and target must read false")
+	}
+
+	enablement := &contribution.Condition{Fact: "editor_has_finding"}
+	if got := contribution.EvaluateHostCondition(enablement, lookup); got != contribution.HostTrue {
+		t.Fatalf("editor_has_finding with finding id = %v want HostTrue", got)
+	}
+	withoutFinding := hostFactLookup(frame, sess, wire.CommandInvokeContext{
+		Path: "main.go", StartLine: 3, EndLine: 9,
+	})
+	if got := contribution.EvaluateHostCondition(enablement, withoutFinding); got != contribution.HostFalse {
+		t.Fatalf("editor_has_finding without finding id = %v want HostFalse", got)
 	}
 }
 

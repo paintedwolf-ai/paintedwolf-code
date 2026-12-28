@@ -115,6 +115,12 @@ func TestAuthorityEditorPresetCeilings(t *testing.T) {
 		t.Fatalf("verified finding + matching revision must authorize: %v", err)
 	}
 
+	missingFindingVerified := verified
+	missingFindingVerified.Context.FindingID = ""
+	if err := authority.Authorize(context.Background(), missingFindingVerified); err == nil || !strings.Contains(err.Error(), "finding") {
+		t.Fatalf("verified authority without a finding id must reject for missing finding, got %v", err)
+	}
+
 	stale := verified
 	stale.Context.DocumentRevision = 3
 	if err := authority.Authorize(context.Background(), stale); err == nil {

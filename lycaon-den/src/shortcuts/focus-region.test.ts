@@ -25,6 +25,11 @@ import {
 import { STOCK_FRAME } from "../contributions/stock-frame.generated.ts";
 import { resetContributionStoreForTest } from "../contributions/contribution-store.ts";
 import { FOCUS_REGION_IDS } from "../../shared/shell-vocabulary.generated.ts";
+import {
+  contextNavVisiblePref,
+  DEFAULT_CONTEXT_NAV_VISIBLE,
+  saveContextNavVisible,
+} from "../settings/editor/context-nav-prefs.ts";
 
 const BASE: ShellFactState = {
   ...ALL_SHELL_FACTS,
@@ -140,20 +145,38 @@ describe("go.* availability", () => {
     expect(available("go-context-security", ctxFacts)).toBe(false);
   });
 
-  it("keeps catalog digits stable when sidebar prefs hide an entry", () => {
-    // Visibility prefs are not on CommandContext — only feature availability.
-    const ctxFacts: Partial<ShellFactState> = {
-      contextFeatures: [
-        "files",
-        "search",
-        "security",
-        "artifacts",
-        "blueprints",
-        "extensions",
-      ],
-    };
-    expect(available("go-context-files", ctxFacts)).toBe(true);
-    expect(available("go-context-extensions", ctxFacts)).toBe(true);
+  it("keeps hidden Context entries reachable through leader navigation while feature-off suppresses them", async () => {
+    const originalVisible = [...contextNavVisiblePref()];
+    const reached = vi.fn();
+    const release = registerCommandHandler("go.context.extensions", reached);
+    setDispatcherPlatformForTests("macos");
+    try {
+      await saveContextNavVisible(["search", "files"]);
+      expect(contextNavVisiblePref()).not.toContain("extensions");
+
+      expect(available("go-context-extensions")).toBe(true);
+      const leader = new KeyboardEvent("keydown", { key: ";", metaKey: true });
+      const follow = new KeyboardEvent("keydown", { key: "e" });
+      expect(dispatchKeyboardEvent(leader).handled).toBe(true);
+      expect(dispatchKeyboardEvent(follow).handled).toBe(true);
+      expect(reached).toHaveBeenCalledTimes(1);
+
+      reached.mockClear();
+      expect(
+        available("go-context-extensions", {
+          contextFeatures: ["files", "search"],
+        }),
+      ).toBe(false);
+      expect(dispatchKeyboardEvent(new KeyboardEvent("keydown", { key: ";", metaKey: true })).handled).toBe(true);
+      expect(dispatchKeyboardEvent(new KeyboardEvent("keydown", { key: "e" })).handled).toBe(false);
+      expect(reached).not.toHaveBeenCalled();
+    } finally {
+      release();
+      resetDispatcherForTests();
+      await saveContextNavVisible(
+        originalVisible.length > 0 ? originalVisible : [...DEFAULT_CONTEXT_NAV_VISIBLE],
+      );
+    }
   });
 
   it("requires a mounted chat/composer/files region", () => {

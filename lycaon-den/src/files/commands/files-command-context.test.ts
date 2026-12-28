@@ -8,9 +8,19 @@ import { beginFilesEditorAttach, completeFilesEditorAttach, mountedFilesEditorVi
   notifyFilesEditorViewChanged, resetFilesEditorHostForTests, setFilesEditorPresented,
   softDetachFilesEditor } from "../editor/files-editor-host.ts";
 import { createSourceEditorState } from "../../components/source/editor/codemirror-theme.ts";
+import { clearFilesEditorFindings, setFilesEditorFindings } from "../editor/files-editor-findings.ts";
+import { buildAppMenuSpec } from "../../shortcuts/app-menu-model.ts";
+import { ALL_SHELL_FACTS, seedStockFrame, stockId } from "../../contributions/stock-frame-test.ts";
+import { resetContributionStoreForTest } from "../../contributions/contribution-store.ts";
+import { filesContextMenuItems } from "./project-files-context-menu.ts";
+import type { SecurityFinding } from "../../api/types.ts";
 
 const buffer = { key: "file", kind: "text" as const, rootId: "root", path: "orchard.ts", documentRevision: 7, writable: true };
-afterEach(() => resetFilesEditorHostForTests());
+afterEach(() => {
+  clearFilesEditorFindings(buffer.key);
+  resetFilesEditorHostForTests();
+  resetContributionStoreForTest();
+});
 
 function attach(doc: string) {
   const host = document.createElement("div");
@@ -86,5 +96,61 @@ describe("editor command targets", () => {
     const { view } = attach("orchard");
     view.setState(EditorState.create({ doc: "orchard", extensions: EditorState.readOnly.of(true) }));
     expect(filesCommandContext(buffer, view).facts.editable).toBe(false);
+  });
+
+  it("aligns app Edit Fix this finding eligibility with the editor context menu for overlapping vs non-overlapping findings", () => {
+    const { view } = attach("one\ntwo\nthree");
+    const finding = {
+      id: "finding-1",
+      fingerprints: { primary: "fp-finding-1" },
+      locations: [{ start_line: 2, end_line: 2 }],
+    } as unknown as SecurityFinding;
+    setFilesEditorFindings(buffer.key, [{ line: 2, severity: "high", count: 1, findings: [finding] }]);
+
+    const editFixEnabled = () =>
+      buildAppMenuSpec({ platform: "macos" })
+        .find((section) => section.menu === "edit")
+        ?.groups.flat()
+        .find((item) => item.id === stockId("editor-verb-fix-finding"))?.enabled;
+    const contextMenuHasFix = (hasFinding: boolean) => {
+      const items = filesContextMenuItems(
+        { surface: "editor", hasSelection: true, textEdit: null },
+        {
+          editorCopyAsShown: () => undefined,
+          editorCopyPath: () => undefined,
+          editorCopyRelativePath: () => undefined,
+          editorAddSelectionToChat: () => undefined,
+          editorSymbol: null,
+          editorSelectionVerb: () => undefined,
+          editorEmphasizeScope: () => undefined,
+          editorSecret: null,
+          editorHasFinding: hasFinding,
+          addSelectionShortcutHint: "",
+        },
+      ) ?? [];
+      return items.some(
+        (item) =>
+          item.testId === "files-ctx-editor-fix-finding" ||
+          (item.submenu?.some((child) => child.testId === "files-ctx-editor-fix-finding") ?? false),
+      );
+    };
+
+    // Selection on line 1 (outside the line-2 finding): both app Edit and context menu disallow Fix this finding.
+    view.dispatch({ selection: { anchor: 0, head: 3 } });
+    const outside = filesCommandContext(buffer, view);
+    expect(outside.facts.findingId).toBeNull();
+    expect(outside.context).not.toHaveProperty("finding_id");
+    seedStockFrame({ ...ALL_SHELL_FACTS, filesStageActive: true, editor: outside.facts });
+    expect(editFixEnabled()).toBe(false);
+    expect(contextMenuHasFix(outside.facts.findingId !== null)).toBe(false);
+
+    // Selection on line 2 (overlapping the finding): both app Edit and context menu enable Fix this finding.
+    view.dispatch({ selection: { anchor: 4, head: 7 } });
+    const inside = filesCommandContext(buffer, view);
+    expect(inside.facts.findingId).toBe("fp-finding-1");
+    expect(inside.context.finding_id).toBe("fp-finding-1");
+    seedStockFrame({ ...ALL_SHELL_FACTS, filesStageActive: true, editor: inside.facts });
+    expect(editFixEnabled()).toBe(true);
+    expect(contextMenuHasFix(inside.facts.findingId !== null)).toBe(true);
   });
 });
