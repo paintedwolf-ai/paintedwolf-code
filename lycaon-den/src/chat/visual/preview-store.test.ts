@@ -207,6 +207,64 @@ describe("preview-store", () => {
     await vi.waitFor(() => expect(watchPreviewB).toHaveBeenCalledTimes(2));
   });
 
+  it("evicts session watches without disturbing other sessions and blocks late completion on re-entry", async () => {
+    resetLivePreviewStoreForTests();
+    const pending: Array<{
+      sid: string;
+      req: { watching: boolean; page_id: string };
+      resolve: () => void;
+    }> = [];
+    const watchPreview = vi.fn(
+      (sid: string, req: { watching: boolean; page_id: string }) =>
+        new Promise<{ watching: boolean; page_id: string }>((resolve) => {
+          pending.push({ sid, req, resolve: () => resolve(req) });
+        }),
+    );
+    const client = { watchPreview };
+
+    const releaseEvicted = acquirePreviewWatch(client, "sess-evict", "page-1");
+    const releaseKept = acquirePreviewWatch(client, "sess-keep", "page-1");
+    expect(pending).toHaveLength(2);
+    const evictedPending = pending[0]!;
+    const keptPending = pending[1]!;
+
+    // Evict sess-evict while its initial watch request is still pending.
+    forgetLivePreviewSession("sess-evict");
+
+    // Re-enter sess-evict immediately while the evicted request is still pending;
+    // it must start a fresh watch rather than being blocked by the evicted state.
+    const releaseReentered = acquirePreviewWatch(client, "sess-evict", "page-1");
+    expect(pending).toHaveLength(3);
+    const reenteredPending = pending[2]!;
+    expect(reenteredPending.req).toEqual({ watching: true, page_id: "page-1" });
+
+    // Late completion of the evicted request and stale release callback must not
+    // restore evicted state or emit a spurious stop for the re-entered hold.
+    evictedPending.resolve();
+    releaseEvicted();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(watchPreview).toHaveBeenCalledTimes(3);
+
+    // Finish the re-entered watch and release it cleanly.
+    reenteredPending.resolve();
+    await Promise.resolve();
+    releaseReentered();
+    await vi.waitFor(() => expect(watchPreview).toHaveBeenCalledTimes(4));
+    expect(pending[3]!.sid).toBe("sess-evict");
+    expect(pending[3]!.req).toEqual({ watching: false, page_id: "page-1" });
+    pending[3]!.resolve();
+
+    // Unrelated session sess-keep remained intact across eviction.
+    keptPending.resolve();
+    await Promise.resolve();
+    releaseKept();
+    await vi.waitFor(() => expect(watchPreview).toHaveBeenCalledTimes(5));
+    expect(pending[4]!.sid).toBe("sess-keep");
+    expect(pending[4]!.req).toEqual({ watching: false, page_id: "page-1" });
+    pending[4]!.resolve();
+  });
+
   it("bounds finished invocations per session while keeping every live page", () => {
     resetLivePreviewStoreForTests();
     let seq = 0;

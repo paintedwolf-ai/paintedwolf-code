@@ -65,8 +65,11 @@ function evictSession(sessionId: string): void {
   for (const key of pageSeq.keys()) {
     if (key.startsWith(prefix)) pageSeq.delete(key);
   }
-  for (const key of watchHolds.keys()) {
-    if (key.startsWith(prefix)) watchHolds.delete(key);
+  for (const map of activeWatchMaps) {
+    for (const key of map.keys()) {
+      if (key.startsWith(prefix)) map.delete(key);
+    }
+    if (map.size === 0) activeWatchMaps.delete(map);
   }
   refreshTokens.delete(sessionId);
 }
@@ -322,6 +325,7 @@ type WatchSyncState = {
 };
 
 let watchStateByClient = new WeakMap<PreviewWatchClient, Map<string, WatchSyncState>>();
+const activeWatchMaps = new Set<Map<string, WatchSyncState>>();
 
 function watchMapForClient(client: PreviewWatchClient): Map<string, WatchSyncState> {
   let map = watchStateByClient.get(client);
@@ -330,6 +334,11 @@ function watchMapForClient(client: PreviewWatchClient): Map<string, WatchSyncSta
     watchStateByClient.set(client, map);
   }
   return map;
+}
+
+function deleteWatchKey(map: Map<string, WatchSyncState>, key: string): void {
+  map.delete(key);
+  if (map.size === 0) activeWatchMaps.delete(map);
 }
 
 function reconcilePreviewWatch(
@@ -343,7 +352,7 @@ function reconcilePreviewWatch(
   if (!state || state.inFlight) return;
   const desired = state.holds.size > 0;
   if (state.synced === desired) {
-    if (!desired) map.delete(key);
+    if (!desired) deleteWatchKey(map, key);
     return;
   }
   state.inFlight = true;
@@ -366,7 +375,7 @@ function reconcilePreviewWatch(
         if (state.version !== attemptVersion) {
           reconcilePreviewWatch(client, map, key, sid, pid);
         } else if (state.holds.size === 0) {
-          map.delete(key);
+          deleteWatchKey(map, key);
         }
       },
     );
@@ -387,6 +396,7 @@ export function acquirePreviewWatch(
   if (!state) {
     state = { holds: new Set(), inFlight: false, synced: undefined, version: 0 };
     map.set(key, state);
+    activeWatchMaps.add(map);
   }
   const token = Symbol("preview-watch");
   state.holds.add(token);
@@ -414,6 +424,7 @@ export function resetLivePreviewStoreForTests(): void {
   pageSeq.clear();
   listeners.clear();
   watchStateByClient = new WeakMap();
+  activeWatchMaps.clear();
   refreshTokens.clear();
   revision = 0;
 }
