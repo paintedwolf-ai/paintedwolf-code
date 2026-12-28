@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import type {
   CompletionReportVerificationSummary,
@@ -741,6 +742,90 @@ describe("VerificationSummaryBlock", () => {
       expect(ensureVisible).toHaveBeenCalledWith(target, expect.objectContaining({ align: "start" }));
     } finally {
       release();
+    }
+  });
+
+  it("suppresses stale reveal warning on session switch or unmount and handles controller rejection", async () => {
+    const summary: CompletionReportVerificationSummary = {
+      attempts: [
+        {
+          check_ref: "call-deferred",
+          tool_call_id: "call-deferred",
+          display_name: "go test ./internal/deferred",
+          run_disposition: "observation",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          source_match: "current",
+          coverage: "undeclared",
+        },
+      ],
+      omitted_count: 0,
+    };
+
+    // 1. Session switch before deferred reveal settles suppresses stale warning.
+    let finishReveal!: (ok: boolean) => void;
+    const controllerA = createTranscriptViewportController({ sessionId: () => "sess-switch-a" });
+    const releaseA = registerTranscriptViewport(controllerA);
+    vi.spyOn(controllerA, "revealAnchor").mockImplementation(
+      () => new Promise<boolean>((resolve) => { finishReveal = resolve; }),
+    );
+    const publishSwitch = vi.fn();
+    const [sessionId, setSessionId] = createSignal("sess-switch-a");
+    try {
+      const view = render(() => (
+        <NoticeReporterProvider reporter={{ reportError: vi.fn(), publish: publishSwitch }}>
+          <div class="den-chat-stream" data-session-id={sessionId()}>
+            <VerificationSummaryBlock
+              summary={summary}
+              sessionId={sessionId()}
+              revealSessionId={sessionId()}
+            />
+          </div>
+        </NoticeReporterProvider>
+      ));
+      controllerA.attachStream(view.container.querySelector<HTMLElement>(".den-chat-stream")!);
+      fireEvent.click(screen.getByRole("button", { name: "Show go test ./internal/deferred in chat" }));
+      setSessionId("sess-switch-b");
+      finishReveal(false);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(publishSwitch).not.toHaveBeenCalled();
+      view.unmount();
+    } finally {
+      releaseA();
+    }
+
+    // 2. Controller rejection surfaces warning using captured display name when still current.
+    const controllerB = createTranscriptViewportController({ sessionId: () => "sess-reject" });
+    const releaseB = registerTranscriptViewport(controllerB);
+    vi.spyOn(controllerB, "revealAnchor").mockRejectedValue(new Error("viewport unavailable"));
+    const publishReject = vi.fn();
+    try {
+      const view = render(() => (
+        <NoticeReporterProvider reporter={{ reportError: vi.fn(), publish: publishReject }}>
+          <div class="den-chat-stream" data-session-id="sess-reject">
+            <VerificationSummaryBlock
+              summary={summary}
+              sessionId="sess-reject"
+              revealSessionId="sess-reject"
+            />
+          </div>
+        </NoticeReporterProvider>
+      ));
+      controllerB.attachStream(view.container.querySelector<HTMLElement>(".den-chat-stream")!);
+      fireEvent.click(screen.getByRole("button", { name: "Show go test ./internal/deferred in chat" }));
+      await waitFor(() =>
+        expect(publishReject).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: "warning",
+            title: "Could not locate verification call",
+          }),
+        ),
+      );
+      view.unmount();
+    } finally {
+      releaseB();
     }
   });
 });

@@ -152,3 +152,37 @@ func TestBuildVerificationSummarySettlementSessionOwnership(t *testing.T) {
 		t.Fatalf("parent settlement = %+v, want preserved CheckRef and ToolCallID call-parent", att)
 	}
 }
+
+func TestBuildVerificationSummaryLegacyNoSessionInputPreservesToolCallID(t *testing.T) {
+	base := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
+	summary := BuildVerificationSummary(SummaryInput{
+		CurrentRevision:   "rev-1",
+		CurrentRootDigest: "root-1",
+		IntentBoundary:    base,
+		CurrentTurnID:     "turn-1",
+		Records: []evidence.Record{{
+			GateType:    string(evidence.GateTypeVerify),
+			RunID:       "sess-legacy",
+			Slot:        VerifySlot,
+			GateVerdict: string(evidence.GateVerdictPassed),
+			RecordedAt:  base.Add(time.Second).Format(time.RFC3339Nano),
+			Artifacts: map[string]any{
+				"check_id":           "call-legacy-direct",
+				"is_check":           true,
+				"producer":           ProducerCommand,
+				"command":            "go test ./...",
+				"exit_code":          0,
+				"cwd":                ".",
+				"source_revision":    "rev-1",
+				"source_root_digest": "root-1",
+				"user_intent_id":     "turn-1",
+			},
+		}},
+	})
+	if summary == nil || len(summary.Attempts) != 1 {
+		t.Fatalf("expected 1 attempt, got %+v", summary)
+	}
+	if summary.Attempts[0].CheckRef != "call-legacy-direct" || summary.Attempts[0].ToolCallID != "call-legacy-direct" {
+		t.Fatalf("legacy no-session input attempt = %+v", summary.Attempts[0])
+	}
+}
