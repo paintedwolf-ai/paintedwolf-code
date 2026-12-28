@@ -92,7 +92,7 @@ WHERE canonical_path = sqlc.arg(canonical_path) AND required_roots_json = '[]'
 ORDER BY id;
 
 -- name: ListFullPassesForWorkflowRun :many
-SELECT DISTINCT pass.id, pass.canonical_path, pass.scanners_json, pass.trigger, pass.requested_at, pass.started_at, pass.required_roots_json, pass.start_order
+SELECT pass.id, pass.canonical_path, pass.scanners_json, pass.trigger, pass.requested_at, pass.started_at, pass.required_roots_json, pass.start_order
 FROM security_full_passes AS pass
 JOIN full_pass_workflow_bindings AS binding ON binding.pass_id = pass.id
 WHERE binding.workflow_run_id = sqlc.arg(workflow_run_id)
@@ -101,7 +101,7 @@ ORDER BY pass.requested_at DESC, pass.rowid DESC;
 -- name: ListFullPassesForWorkflowEntry :many
 SELECT pass.id, pass.canonical_path, pass.scanners_json, pass.trigger, pass.requested_at, pass.started_at, pass.required_roots_json, pass.start_order
 FROM security_full_passes AS pass
-JOIN full_pass_workflow_bindings AS binding ON binding.pass_id = pass.id
+JOIN full_pass_workflow_entry_bindings AS binding ON binding.pass_id = pass.id
 WHERE binding.workflow_run_id = sqlc.arg(workflow_run_id)
   AND binding.workflow_entry_id = sqlc.arg(workflow_entry_id)
 ORDER BY pass.requested_at DESC, pass.rowid DESC;
@@ -124,7 +124,12 @@ VALUES (sqlc.arg(pass_id), sqlc.arg(session_id), sqlc.arg(created_at))
 ON CONFLICT (pass_id, session_id) DO NOTHING;
 
 -- name: BindFullPassWorkflowRun :exec
-INSERT INTO full_pass_workflow_bindings (pass_id, workflow_run_id, workflow_entry_id, created_at)
+INSERT INTO full_pass_workflow_bindings (pass_id, workflow_run_id, created_at)
+VALUES (sqlc.arg(pass_id), sqlc.arg(workflow_run_id), sqlc.arg(created_at))
+ON CONFLICT (pass_id, workflow_run_id) DO NOTHING;
+
+-- name: BindFullPassWorkflowEntry :exec
+INSERT INTO full_pass_workflow_entry_bindings (pass_id, workflow_run_id, workflow_entry_id, created_at)
 VALUES (sqlc.arg(pass_id), sqlc.arg(workflow_run_id), sqlc.arg(workflow_entry_id), sqlc.arg(created_at))
 ON CONFLICT (pass_id, workflow_run_id, workflow_entry_id) DO NOTHING;
 
@@ -134,7 +139,7 @@ WHERE pass_id = sqlc.arg(pass_id)
 ORDER BY session_id;
 
 -- name: ListFullPassWorkflowRuns :many
-SELECT DISTINCT workflow_run_id FROM full_pass_workflow_bindings
+SELECT workflow_run_id FROM full_pass_workflow_bindings
 WHERE pass_id = sqlc.arg(pass_id)
 ORDER BY workflow_run_id;
 

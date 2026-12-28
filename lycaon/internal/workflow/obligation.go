@@ -193,16 +193,27 @@ func ObligationsFromVars(vars map[string]any) map[string]any {
 	return raw
 }
 
-// TriggerOnEnter ensures phase obligation work is started once per committed
-// entry and refreshes summary vars. Safe to call from both post-commit phase
-// entry and reconciliation/startup recovery. A failed summary-var write after
-// work has already started is logged without failing the phase start.
+// TriggerOnEnter starts phase obligation work and refreshes summary vars.
+// A failed write for a still-current obligation failure is surfaced so
+// reconciliation can recover it; a failed summary-var write after work has
+// already started is logged without failing the phase start.
 func (m *Obligations) TriggerOnEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, def workflowdef.PhaseDef) error {
+	return m.runOnEnter(ctx, run, entryID, projectDir, def, false)
+}
+
+// EnsureOnEnter ensures phase obligation work is started once per committed
+// entry during reconciliation/recovery, skipping kinds whose ledger status is
+// already non-empty or whose enqueue failure is already stamped for this entry.
+func (m *Obligations) EnsureOnEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, def workflowdef.PhaseDef) error {
+	return m.runOnEnter(ctx, run, entryID, projectDir, def, true)
+}
+
+func (m *Obligations) runOnEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, def workflowdef.PhaseDef, skipStarted bool) error {
 	if m == nil || run == nil || !def.HasOnEnterObligations() {
 		return nil
 	}
 	var currentVars map[string]any
-	if m.Runs != nil {
+	if skipStarted && m.Runs != nil {
 		if v, err := m.Runs.GetScaffoldVars(ctx, run.ID); err == nil {
 			currentVars = v
 		}
@@ -215,11 +226,13 @@ func (m *Obligations) TriggerOnEnter(ctx context.Context, run *api.WorkflowRun, 
 				"run_id", run.ID, "phase", def.ID, "kind", ob.Kind)
 			continue
 		}
-		if status, statusErr := kind.Status(ctx, run.ID, def.ID); statusErr == nil && status.Status != api.ObligationStatusEmpty {
-			continue
-		}
-		if conditions.ObligationFailedInVars(currentVars, ob.Kind) {
-			continue
+		if skipStarted {
+			if status, statusErr := kind.Status(ctx, run.ID, def.ID); statusErr == nil && status.Status != api.ObligationStatusEmpty {
+				continue
+			}
+			if conditions.ObligationFailedInVars(currentVars, ob.Kind) {
+				continue
+			}
 		}
 		if err := kind.OnPhaseEnter(ctx, run, entryID, projectDir, ob.Params); err != nil {
 			if stampErr := m.stampObligationFailed(ctx, run, entryID, def.ID, ob.Kind, err); stampErr != nil {

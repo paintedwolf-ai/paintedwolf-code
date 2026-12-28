@@ -742,14 +742,14 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 				}
 				return true, nil, 0, nil
 			}
-			if def.HasOnEnterObligations() && m.Entries != nil && m.Entries.Obligations != nil {
+			if !opts.activatingInitial && def.HasOnEnterObligations() && m.Entries != nil && m.Entries.Obligations != nil {
 				projectDir := ""
 				if m.Sessions != nil {
 					if sess, sErr := m.Sessions.Get(hostCtx, run.SessionID); sErr == nil && sess != nil {
 						projectDir = sess.WorkspacePath
 					}
 				}
-				if err := m.Entries.Obligations.TriggerOnEnter(hostCtx, run, entryID, projectDir, def); err != nil {
+				if err := m.Entries.Obligations.EnsureOnEnter(hostCtx, run, entryID, projectDir, def); err != nil {
 					return false, nil, 0, err
 				}
 			}

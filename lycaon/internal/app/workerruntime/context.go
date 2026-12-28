@@ -80,7 +80,7 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 			return err
 		})
 	}
-	deps.Workflows.Manager.Admission.CaptureTurnForContinuation = deps.Sessions.Manager.Runner.Execution.CaptureForContinuation
+	deps.Workflows.Manager.Starts.CaptureTurnForContinuation = deps.Sessions.Manager.Runner.Execution.CaptureForContinuation
 	deps.Workflows.Manager.Approvals.CaptureTurnForContinuation = deps.Sessions.Manager.Runner.Execution.CaptureForContinuation
 	deps.Workflows.Manager.Feedback.OnFeedbackPending = r.OnWorkflowFeedbackPending
 	deps.Workflows.Manager.Asks.OnToolAskOpened = r.OnWorkflowToolAskOpened
