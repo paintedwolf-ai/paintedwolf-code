@@ -21,7 +21,7 @@ func (l *PromptObservations) ObservePrompt(ctx context.Context, sessionID string
 			if entryID <= 0 {
 				entryID = frame.WorkflowRevision
 			}
-			if l.AcknowledgePhaseEntry != nil && frame.RunContext.RunID != "" && frame.WorkflowEntryID > 0 && frame.RunContext.CurrentPhase != "" {
+			if l.AcknowledgePhaseEntry != nil && frame.RunContext.RunID != "" && frame.WorkflowEntryID > 0 {
 				if err := l.AcknowledgePhaseEntry(context.WithoutCancel(ctx), frame.RunContext.RunID, frame.WorkflowEntryID, frame.RunContext.CurrentPhase); err != nil {
 					slog.WarnContext(ctx, "acknowledge workflow phase entry wake",
 						"component", loopLogComponent,
