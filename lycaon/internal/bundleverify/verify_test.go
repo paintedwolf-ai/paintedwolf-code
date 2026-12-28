@@ -844,10 +844,8 @@ func TestGitengineWeightMeasurementOutcomes(t *testing.T) {
 		mustWriteFile(t, filepath.Join(root, "a-early"), []byte("early"))
 		writeSparse(t, filepath.Join(root, "z-payload"), gitengineMaxBytes+1024)
 
-		origWalk := gitengineWalkDir
-		t.Cleanup(func() { gitengineWalkDir = origWalk })
 		injectedErr := errors.New("transient metadata failure")
-		gitengineWalkDir = func(walkRoot string, fn fs.WalkDirFunc) error {
+		faultWalk := func(walkRoot string, fn fs.WalkDirFunc) error {
 			return filepath.WalkDir(walkRoot, func(path string, d fs.DirEntry, err error) error {
 				if err == nil && filepath.Base(path) == "a-early" {
 					return fn(path, d, injectedErr)
@@ -856,9 +854,9 @@ func TestGitengineWeightMeasurementOutcomes(t *testing.T) {
 			})
 		}
 
-		_, err := Verify(t.Context(), Options{AppPath: app, RequireSigned: false, Runner: signedOK()})
+		_, err := verify(t.Context(), Options{AppPath: app, RequireSigned: false, Runner: signedOK()}, faultWalk)
 		if !errors.Is(err, injectedErr) {
-			t.Fatalf("Verify error = %v, want wrapped %v", err, injectedErr)
+			t.Fatalf("verify error = %v, want wrapped %v", err, injectedErr)
 		}
 	})
 

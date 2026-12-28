@@ -60,6 +60,10 @@ type Options struct {
 
 // Verify runs the configured bundle audit.
 func Verify(ctx context.Context, opts Options) (Report, error) {
+	return verify(ctx, opts, filepath.WalkDir)
+}
+
+func verify(ctx context.Context, opts Options, walkDir func(string, fs.WalkDirFunc) error) (Report, error) {
 	if opts.AppPath == "" {
 		return Report{}, errors.New("bundleverify: AppPath is required")
 	}
@@ -82,7 +86,7 @@ func Verify(ctx context.Context, opts Options) (Report, error) {
 
 	var findings []Finding
 	findings = append(findings, checkLayout(opts.AppPath)...)
-	gitengineFindings, err := checkGitengineWeight(opts.AppPath)
+	gitengineFindings, err := checkGitengineWeight(opts.AppPath, walkDir)
 	if err != nil {
 		return Report{}, err
 	}
@@ -189,9 +193,7 @@ func checkLayout(appPath string) []Finding {
 	return findings
 }
 
-var gitengineWalkDir func(string, fs.WalkDirFunc) error
-
-func checkGitengineWeight(appPath string) ([]Finding, error) {
+func checkGitengineWeight(appPath string, walkDir func(string, fs.WalkDirFunc) error) ([]Finding, error) {
 	root := filepath.Join(appPath, engineGitRelPath)
 	info, err := os.Stat(root)
 	if err != nil {
@@ -228,10 +230,6 @@ func checkGitengineWeight(appPath string) ([]Finding, error) {
 	}
 
 	var total int64
-	walkDir := gitengineWalkDir
-	if walkDir == nil {
-		walkDir = filepath.WalkDir
-	}
 	if err := walkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
 			return walkErr
