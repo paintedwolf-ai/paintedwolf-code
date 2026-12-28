@@ -1477,6 +1477,7 @@ tasks:
     dir: '{{.GO_DIR}}'
     sources:
       - config/packs/painted-wolf/platform/tools/tool-presentation.yaml
+      - config/packs/painted-wolf/platform/tools/native-tools.yaml
       - config/packs/painted-wolf/platform/tools/schemas/*.yaml
       - config/packs/painted-wolf/platform/tools/operation-schemas/*.yaml
       - ../schemas/agent-public-retirements.json

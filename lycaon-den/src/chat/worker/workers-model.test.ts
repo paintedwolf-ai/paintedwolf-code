@@ -510,6 +510,78 @@ describe("workers-model", () => {
       .toBeNull();
   });
 
+  it("keeps the initial task or legacy alias when a later instruct_worker dispatches a new job on the same child", () => {
+    const makeResult = (opts: {
+      id: string;
+      tool: string;
+      workerId: string;
+      childSessionId: string;
+      args: Record<string, unknown>;
+    }) => ({
+      id: opts.id,
+      role: "tool" as const,
+      origin: "tool" as const,
+      authority: "none" as const,
+      trust_tier: "untrusted" as const,
+      content: JSON.stringify({ job_id: opts.workerId, status: "enqueued" }),
+      tool_result: {
+        content: JSON.stringify({ job_id: opts.workerId, status: "enqueued" }),
+        dispatch: {
+          worker_id: opts.workerId,
+          child_session_id: opts.childSessionId,
+          agent_type: "implementer",
+        },
+        tool: opts.tool,
+        tool_call_id: `tc-${opts.id}`,
+        assistant_message_id: `a-${opts.id}`,
+        tool_args: opts.args,
+      },
+      created_at: "t",
+    });
+
+    for (const initialTool of ["task", "delegate_dispatch"] as const) {
+      const messages = [
+        makeResult({
+          id: `${initialTool}-1`,
+          tool: initialTool,
+          workerId: "job-initial",
+          childSessionId: "child-shared",
+          args: {
+            name: "builder",
+            agent_type: "implementer",
+            brief: { goal: "Initial task", done_when: ["Done."] },
+            files: ["src/initial.ts"],
+            scope: { mode: "write", paths: ["src/initial.ts"] },
+          },
+        }),
+        makeResult({
+          id: `${initialTool}-instruct-2`,
+          tool: "instruct_worker",
+          workerId: "job-followup",
+          childSessionId: "child-shared",
+          args: {
+            worker: "builder",
+            instructions: "Follow up on the same child session",
+          },
+        }),
+      ];
+
+      const followupWorker = {
+        ...worker("job-followup", "running"),
+        child_session_id: "child-shared",
+      };
+      // Lookup for the later job_id must fall back via child_session_id to the initial task,
+      // not match the later instruct_worker via exact worker_id.
+      expect(taskDispatchCallForWorker(messages, followupWorker.id, followupWorker)?.tool).toBe(initialTool);
+      expect(workerDispatchParamRows(followupWorker, messages)).toEqual([
+        { label: "Name", value: "builder" },
+        { label: "Agent", value: "implementer" },
+        { label: "Scope", value: "write · focus: src/initial.ts" },
+        { label: "Files", value: "src/initial.ts" },
+      ]);
+    }
+  });
+
   it("keeps the worker history address across event-first and transcript-first delivery", () => {
     const scope = { kind: "session", project_id: "proj-1", session_id: "sess-1" } as const;
     const event = { label: "implementer", worker_id: "job-1", status: "running", worker_record_id: "rec-1" } as const;

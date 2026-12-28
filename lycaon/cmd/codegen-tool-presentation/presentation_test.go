@@ -557,3 +557,24 @@ func TestLoadToolRetirements_RejectsDuplicateKeysAndAllowsSharedSuccessor(t *tes
 		t.Fatalf("expected 2 entries sharing successor, got %d", len(got))
 	}
 }
+
+func TestValidateWorkerDispatchTools_RejectsInvalidAndDuplicateNames(t *testing.T) {
+	cfg, _, _ := loadBundled(t)
+	got, err := cfg.ValidateWorkerDispatchTools([]string{"task"})
+	if err != nil || len(got) != 1 || got[0] != "task" {
+		t.Fatalf("ValidateWorkerDispatchTools([task]) = (%v, %v), want ([task], nil)", got, err)
+	}
+	for name, raw := range map[string][]string{
+		"empty":      nil,
+		"blank":      {" "},
+		"whitespace": {" task "},
+		"duplicate":  {"task", "task"},
+		"unknown":    {"no_such_tool"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := cfg.ValidateWorkerDispatchTools(raw); err == nil {
+				t.Fatalf("ValidateWorkerDispatchTools(%v) unexpectedly succeeded", raw)
+			}
+		})
+	}
+}
