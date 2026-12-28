@@ -84,6 +84,14 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	}
 	stderr := &syncWriter{w: f.io.streams.Error}
 	frames := make([]*frame, len(stages))
+	stageInputs := make([]*sharedInput, len(stages))
+	defer func() {
+		for _, in := range stageInputs {
+			if in != nil {
+				_ = in.closeScope()
+			}
+		}
+	}()
 	releases := make([]func(), 0, len(stages))
 	defer func() {
 		for i := len(releases) - 1; i >= 0; i-- {
@@ -102,7 +110,10 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		g.io.streams = f.io.streams
 		g.io.setWriter(2, stderr)
 		if i > 0 {
-			g.io.setReader(0, pipes[i-1].ConsumerEnd())
+			pipe := pipes[i-1]
+			in := newSharedInput(pipe.ConsumerEnd(), pipe.CloseConsumer)
+			stageInputs[i] = in
+			g.io.setStdin(in)
 		}
 		if i < len(pipes) {
 			g.producerPipe = pipes[i]
@@ -126,8 +137,8 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 			if i < len(pipes) {
 				_ = pipes[i].CloseProducer(results[i].incomplete())
 			}
-			if i > 0 {
-				_ = frames[i].io.streams.Input.Close()
+			if stageInputs[i] != nil {
+				_ = stageInputs[i].closeScope()
 			}
 		}(i)
 	}

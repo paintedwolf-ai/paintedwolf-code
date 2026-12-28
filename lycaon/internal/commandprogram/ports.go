@@ -84,15 +84,15 @@ func (p *ProcessSubstitution) OpenWriter() (ProcessSubstitutionWriter, bool) {
 // or the typed null endpoints). Closing Input is a deliberate consumer stop,
 // never producer failure. Display previews are a separate projection.
 type Streams struct {
-	Input   io.ReadCloser
+	Input   io.Reader
 	Output  io.Writer
 	Error   io.Writer
-	readers [10]io.ReadCloser
+	readers [10]io.Reader
 	writers [10]io.Writer
 }
 
 // Reader returns the input stream bound to descriptor fd (0..9).
-func (s Streams) Reader(fd int) io.ReadCloser {
+func (s Streams) Reader(fd int) io.Reader {
 	if fd < 0 || fd >= len(s.readers) {
 		return NullInput()
 	}
@@ -106,7 +106,7 @@ func (s Streams) Reader(fd int) io.ReadCloser {
 }
 
 // SetReader binds descriptor fd (0..9) to r.
-func (s *Streams) SetReader(fd int, r io.ReadCloser) {
+func (s *Streams) SetReader(fd int, r io.Reader) {
 	if fd < 0 || fd >= len(s.readers) {
 		return
 	}
