@@ -192,7 +192,7 @@ export function SearchReplacePreview(props: Props) {
                     {(row) => (
                       <li data-testid="search-replace-skipped-row" data-root-id={row.root_id}>
                         <Show when={hasMultipleSummaryRoots(summary) && row.root_id}>
-                          <span class="den-search-replace__root" data-testid="search-replace-skipped-root">
+                          <span data-testid="search-replace-skipped-root">
                             {rootLabel(row.root_id)}
                           </span>{" "}
                         </Show>
@@ -326,10 +326,7 @@ export function SearchReplacePreview(props: Props) {
                           }
                         />
                         <Show when={hasMultiplePreviewRoots() && file.rootId}>
-                          <span
-                            class="den-search-replace__root"
-                            data-testid="search-replace-file-root"
-                          >
+                          <span data-testid="search-replace-file-root">
                             {rootLabel(file.rootId)}
                           </span>
                         </Show>
