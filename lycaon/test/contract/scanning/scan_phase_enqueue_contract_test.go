@@ -1,11 +1,14 @@
 package contract
 
 import (
+	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/cadence"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	"github.com/lycaon/lycaon/internal/scan/registry"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -21,8 +24,9 @@ func TestPhaseEnterSecurityRequestsBundledEngines(t *testing.T) {
 	ctx := t.Context()
 	root := contractcheck.RepoRoot(t)
 	lycaonRoot := filepath.Join(root, "lycaon")
-	reg, err := registry.New(ctx, registry.Options{ModuleRoot: lycaonRoot})
+	baseReg, err := registry.New(ctx, registry.Options{ModuleRoot: lycaonRoot})
 	contractcheck.FailErr(t, "registry.New failed", err)
+	reg := bundledIdentityRegistry{Impl: baseReg}
 
 	sqlDB := testdbfixture.Open(t, "phase-enter-bundled.db")
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run-ingest", "session-ingest", testdbseed.DefaultProjectID)
@@ -100,4 +104,29 @@ func scanHasCategory(have []wire.ScanCategory, want wire.ScanCategory) bool {
 		}
 	}
 	return false
+}
+
+// bundledIdentityRegistry supplies a deterministic engine byte identity for
+// bundled scanners when the test binary was built without a staged artifact.
+type bundledIdentityRegistry struct {
+	*registry.Impl
+}
+
+func (r bundledIdentityRegistry) ListForProject(ctx context.Context, projectDir string, categories ...wire.ScanCategory) []scan.ScannerMeta {
+	metas := r.Impl.ListForProject(ctx, projectDir, categories...)
+	for i := range metas {
+		c := &metas[i].Contract
+		if c.Driver == scancatalog.DriverBundled && c.EngineSHA256 == "" {
+			c.EngineSHA256 = strings.Repeat("a", 64)
+		}
+		if c.Scope == scancatalog.ScopeSourceHostFloor {
+			if c.RulesSHA256 == "" {
+				c.RulesSHA256 = strings.Repeat("b", 64)
+			}
+			if c.ExclusionsSHA256 == "" {
+				c.ExclusionsSHA256 = strings.Repeat("c", 64)
+			}
+		}
+	}
+	return metas
 }
