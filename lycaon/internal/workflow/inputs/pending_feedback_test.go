@@ -82,6 +82,7 @@ func TestPendingFeedbackProjectsDeclaredDecisionOptionsAndCardinality(t *testing
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID: "pick-multi", ActivityLabel: "Picking options",
+				Next: "pick-single",
 				OnEnter: workflowdef.PhaseOnEnter{
 					RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
 						Prompt:       "Select targets",
