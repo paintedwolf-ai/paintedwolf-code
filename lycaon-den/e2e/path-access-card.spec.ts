@@ -260,15 +260,21 @@ webE2e.describe("path access card layout and render matrix", () => {
         [{ path: DEPTH_40, access: "write", folder: false }],
         `> ${DEPTH_40}`,
       );
+      const chosenRung = async (card: ReturnType<typeof page.locator>) =>
+        card.getByTestId("approval-path-ladder-0").locator("button[aria-pressed='true']").getAttribute("data-rung");
       await expectChosenInView(h40_380.card, "depth40-380px mount/resize");
+      const initialRung = Number(await chosenRung(h40_380.card));
       for (let i = 0; i < 15; i++) {
         await h40_380.card.getByTestId("approval-path-wider-0").click();
       }
       await expectChosenInView(h40_380.card, "depth40-380px after Wider");
+      const widenedRung = Number(await chosenRung(h40_380.card));
+      expect(widenedRung).toBeGreaterThan(initialRung);
       for (let i = 0; i < 15; i++) {
         await h40_380.card.getByTestId("approval-path-narrower-0").click();
       }
       await expectChosenInView(h40_380.card, "depth40-380px after Narrower");
+      expect(Number(await chosenRung(h40_380.card))).toBe(initialRung);
 
       const h2_1280 = await injectAndMeasure(
         "depth2-1280px",

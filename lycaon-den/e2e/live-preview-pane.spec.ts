@@ -37,8 +37,7 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
   await page.setViewportSize({ width: 1280, height: 550 });
 
   const project = await apiFindHarnessProject(request);
-  const { apiUrl, token } = apiConfig();
-  const auth = { Authorization: `Bearer ${token}` };
+  const { apiUrl } = apiConfig();
 
   await activateProject(page, project.id);
   const sessionId = await openNewChatSession(page);
@@ -90,6 +89,17 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
     await tool.locator(":scope > .den-transcript-disclosure-header").click();
   }
 
+  const watchCalls: Array<{ watching: boolean; page_id: string; status: number }> = [];
+  const watchPath = `/v1/sessions/${encodeURIComponent(sessionId)}/previews/watch`;
+  page.on("response", (response) => {
+    if (response.request().method() !== "POST") return;
+    if (new URL(response.url()).pathname !== watchPath) return;
+    const body = response.request().postDataJSON() as { watching?: boolean; page_id?: string } | null;
+    if (body && typeof body.watching === "boolean" && typeof body.page_id === "string") {
+      watchCalls.push({ watching: body.watching, page_id: body.page_id, status: response.status() });
+    }
+  });
+
   for (const event of [
     {
       op: "attach",
@@ -133,6 +143,26 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
     "data-status",
     /live|busy/,
   );
+  // Observe actual page-initiated watch acquisition (not direct API injection).
+  await expect.poll(() => watchCalls.length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  expect(watchCalls[0]).toMatchObject({ watching: true, page_id: "page-test" });
+  expect(watchCalls[0]!.status).toBeGreaterThanOrEqual(200);
+  expect(watchCalls[0]!.status).toBeLessThan(300);
+
+  // Frame replacement while watching must not trigger a duplicate watch acquire.
+  await emitPreview(request, {
+    op: "frame",
+    session_id: sessionId,
+    page_id: "page-test",
+    assistant_message_id: assistantMessageId,
+    tool_call_id: toolCallId,
+    seq: 4,
+    mime: "image/jpeg",
+    jpeg_b64:
+      "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAGcP//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAQUCf//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQMBAT8Bf//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQIBAT8Bf//Z",
+  });
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  expect(watchCalls.filter((c) => c.watching)).toHaveLength(1);
 
   // Driving state is busy while the driver controls the page, then returns to live.
   await emitPreview(request, {
@@ -141,7 +171,7 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
       page_id: "page-test",
       assistant_message_id: assistantMessageId,
       tool_call_id: toolCallId,
-      seq: 4,
+      seq: 5,
       idle: false,
   });
   await expect(page.getByTestId("live-preview-status")).toHaveAttribute(
@@ -154,7 +184,7 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
       page_id: "page-test",
       assistant_message_id: assistantMessageId,
       tool_call_id: toolCallId,
-      seq: 5,
+      seq: 6,
       idle: true,
   });
   await expect(page.getByTestId("live-preview-status")).toHaveAttribute(
@@ -168,7 +198,7 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
       page_id: "page-test",
       assistant_message_id: assistantMessageId,
       tool_call_id: toolCallId,
-      seq: 6,
+      seq: 7,
   });
 
   // The source session remains in place as ended. Its final visual must not
@@ -181,15 +211,13 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
   await expect(page.getByTestId("live-preview-stage").locator("img")).toBeVisible({
     timeout: 15_000,
   });
+  // Detach must release the page's watch with a balanced watching=false request.
+  await expect.poll(() => watchCalls.filter((c) => !c.watching).length, { timeout: 15_000 }).toBe(1);
+  const release = watchCalls.find((c) => !c.watching)!;
+  expect(release.page_id).toBe("page-test");
+  expect(release.status).toBeGreaterThanOrEqual(200);
+  expect(release.status).toBeLessThan(300);
 
-  const watch = await request.post(
-    `${apiUrl}/v1/sessions/${sessionId}/previews/watch`,
-    {
-      headers: { ...auth, "Content-Type": "application/json" },
-      data: { watching: false, page_id: "page-test" },
-    },
-  );
-  expect(watch.ok(), await watch.text()).toBeTruthy();
   // Unauthenticated watch must fail (security: same bearer channel).
   const denied = await request.post(
     `${apiUrl}/v1/sessions/${sessionId}/previews/watch`,

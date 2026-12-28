@@ -349,9 +349,9 @@ webE2e("v1.0.2 users complete the current walkthrough once and keep their settin
   await apiEnsureDefaultModel(request);
   const policyBefore = await apiJson(request, "GET", "/v1/settings/model-policy");
   const providerIds = (await apiListProviders(request)).map(p => p.id);
-  let mutations = 0;
+  const mutationMethods: string[] = [];
   await page.route("**/v1/providers/nativegen/local-model**", async route => {
-    if (route.request().method() !== "GET") mutations++;
+    if (route.request().method() !== "GET") mutationMethods.push(route.request().method());
     await route.continue();
   });
   await serveCatalog(page, true);
@@ -368,12 +368,18 @@ webE2e("v1.0.2 users complete the current walkthrough once and keep their settin
   await page.reload();
   await expect(page.getByTestId("home-view")).toBeVisible({timeout: 60_000});
   await expect(page.getByTestId("onboarding-gate")).toHaveCount(0);
-  expect(mutations).toBe(1);
+  expect(mutationMethods).toEqual(["DELETE"]);
   expect(await apiJson(request, "GET", "/v1/settings/model-policy")).toEqual(policyBefore);
   expect((await apiListProviders(request)).map(p => p.id)).toEqual(providerIds);
 });
 
-webE2e("Escape defers a pre-1.1 model choice without persisting a host decision", async ({page}) => {
+webE2e("Escape defers a pre-1.1 model choice without persisting a host decision", async ({page, request}) => {
+  const hostNativeBefore = (await apiListProviders(request)).find(p => p.id === "nativegen");
+  const mutations: string[] = [];
+  await page.route("**/v1/providers/nativegen/local-model**", async route => {
+    if (route.request().method() !== "GET") mutations.push(route.request().method());
+    await route.continue();
+  });
   await serveCatalog(page, true);
   await seedAppState(page, {onboarding: {firstRunSetupCompleted: true}});
   await page.goto("/");
@@ -381,7 +387,11 @@ webE2e("Escape defers a pre-1.1 model choice without persisting a host decision"
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("home-view")).toBeVisible();
   expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), ONBOARDING_STATE_KEY)).toEqual({completedSetupRevision:2});
+  expect(mutations).toEqual([]);
+  const hostNativeAfterEscape = (await apiListProviders(request)).find(p => p.id === "nativegen");
+  expect(hostNativeAfterEscape?.local_runtime).toEqual(hostNativeBefore?.local_runtime);
   await page.reload();
   await expect(page.getByTestId("onboarding-local-model")).toBeVisible({timeout: 60_000});
   await expect(page.getByTestId("onboarding-progress")).toHaveText("1 / 1");
+  expect(mutations).toEqual([]);
 });

@@ -35,8 +35,10 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
   const unreadable = outsideFixture(request);
   const file = "notes.txt";
   const changedPath = path.join(observed, file);
-  const newContents = "Updated by a confined command.\n";
-  writeFileSync(path.join(root, file), newContents);
+  const projectContents = "Project copy contents.\n";
+  const outsideMarker = "Outside-only suffix.";
+  const newContents = `${projectContents}${outsideMarker}\n`;
+  writeFileSync(path.join(root, file), projectContents);
   writeFileSync(changedPath, "Original contents.\n");
   writeFileSync(path.join(unreadable, "other.txt"), "Coverage fixture.\n");
   const { apiUrl, token } = apiConfig();
@@ -63,11 +65,12 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
       ],
     }));
     const copy = await driver.invoke("command", {
-      command: `external -- cp ${file} ${quotePath(changedPath)}`,
+      command: `external -- sh -c 'cp ${file} ${quotePath(changedPath)} && printf "%s\\n" "${outsideMarker}" >> ${quotePath(changedPath)}'`,
       capability_request: { write_root: observed },
     });
     await settleOutsideCommand(request, sessionId, copy);
     expect(readFileSync(changedPath, "utf8")).toBe(newContents);
+    expect(readFileSync(path.join(root, file), "utf8")).toBe(projectContents);
 
     const chmod = await driver.invoke("command", {
       command: `external -- chmod 000 ${quotePath(unreadable)}`,
@@ -101,6 +104,7 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
     expect(response.ok(), await response.text()).toBeTruthy();
     const review = await response.json() as SourceWalkResponse;
     const recorded = review.files.find((entry) => entry.path === changedPath.slice(1));
+    expect(recorded?.root_id).toBeTruthy();
     expect(recorded?.effects).toContainEqual(expect.objectContaining({
       command_id: expect.any(String), cause: "command_window", tool_call_id: copy,
     }));
@@ -110,7 +114,8 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
 
     await page.getByTestId("project-files-entry").click();
     await openChatReview(page, project.id);
-    await expect(page.getByTestId("changes-row-file").filter({ hasText: file })).toBeVisible();
+    const reviewRow = page.getByTestId("changes-row-file").filter({ hasText: file });
+    await expect(reviewRow).toHaveCount(1);
     await expect(page.getByTestId("review-command-coverage").filter({ hasText: unreadable })).toBeVisible();
 
     await page.getByTestId("files-pane-files").click();
@@ -118,11 +123,23 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
     const location = page.getByRole("button", { name: new RegExp(`^(Expand|Collapse) ${path.basename(observed)}$`) });
     const locationId = await location.getAttribute("data-root");
     expect(locationId).toBeTruthy();
+    expect(locationId).toBe(recorded?.root_id);
     if (await location.getAttribute("aria-expanded") !== "true") await location.click();
     const row = page.locator(`[data-testid="files-tree-file"][data-root="${locationId}"]`).filter({ hasText: file });
     await expect(row.getByTestId("files-tree-scope-mark")).toHaveAttribute("data-kind", "changed");
+    const openOutsideDoc = page.waitForResponse((res) =>
+      res.request().method() === "POST" &&
+      new URL(res.url()).pathname === `/v1/projects/${project.id}/editor-documents`,
+    );
     await row.click();
-    await expect(page.getByTestId("files-editor-host").filter({ visible: true })).toContainText(newContents.trim());
+    const openedRes = await openOutsideDoc;
+    expect(openedRes.ok()).toBe(true);
+    const openedBody = openedRes.request().postDataJSON() as { root_id?: string; path?: string; file_id?: string };
+    expect(openedBody.root_id).toBe(locationId);
+    expect(openedBody.path).toBe(changedPath.slice(1));
+    await expect(page.getByTestId("files-editor-host").filter({ visible: true })).toContainText(outsideMarker);
+    // Project homonymous file remains untouched with its own distinct contents.
+    expect(readFileSync(path.join(root, file), "utf8")).toBe(projectContents);
   } finally {
     await request.post(`${apiUrl}/harness/llm/auto`, { headers, data: { enabled: true } });
     chmodSync(unreadable, 0o700);
