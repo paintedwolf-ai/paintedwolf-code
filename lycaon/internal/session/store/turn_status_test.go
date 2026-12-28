@@ -80,21 +80,25 @@ func TestLatestTurnHeadStateAndContinuationHandoff(t *testing.T) {
 		t.Fatalf("cleared head = %+v, want interrupted without handoff", cleared)
 	}
 
-	// Resuming a turn (reuse) clears continuation_handoff back to false.
-	exec2, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
+	// RecoverTurns and ResumeTurn never retain continuation_handoff=true.
+	exec2, err := st.Turns.BeginTurn(ctx, TurnStart{
+		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser,
+		SubmissionIDs: []string{"sub-resume-1"}, InputJSON: "{}",
+	})
 	testutil.FailErr(t, "begin second turn", err)
-	testutil.FailErr(t, "settle second interrupted with handoff", st.Turns.SettleTurnWithHandoff(ctx, exec2.Turn.ID, exec2.Attempt.ID, TurnStatusInterrupted, true, "", "", "paused"))
-	resumed, err := st.Turns.BeginTurn(ctx, TurnStart{ID: exec2.Turn.ID, SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
-	testutil.FailErr(t, "resume turn", err)
-	if resumed.Turn.ContinuationHandoff {
-		t.Fatalf("resumed turn retained continuation_handoff=true")
-	}
-	// RecoverTurns never sets continuation_handoff=true.
 	_, err = st.Turns.RecoverTurns(ctx)
 	testutil.FailErr(t, "RecoverTurns", err)
 	recovered, err := st.Turns.LatestTurnHeadState(ctx, sess.ID)
 	testutil.FailErr(t, "read recovered head state", err)
-	if recovered.ContinuationHandoff {
-		t.Fatalf("recovered turn has continuation_handoff=true")
+	if recovered.Status != TurnStatusRecovering || recovered.ContinuationHandoff {
+		t.Fatalf("recovered head = %+v, want recovering without handoff", recovered)
+	}
+	resumed, err := st.Turns.BeginTurn(ctx, TurnStart{
+		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser,
+		SubmissionIDs: []string{"sub-resume-1"}, InputJSON: "{}",
+	})
+	testutil.FailErr(t, "resume turn", err)
+	if resumed.Turn.ID != exec2.Turn.ID || resumed.Turn.ContinuationHandoff {
+		t.Fatalf("resumed turn = %+v, want id=%s with continuation_handoff=false", resumed.Turn, exec2.Turn.ID)
 	}
 }
