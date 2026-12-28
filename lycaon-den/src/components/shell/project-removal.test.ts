@@ -284,7 +284,11 @@ it("re-prompts review when live workers genuinely change during review", async (
   };
   const f = setup();
   f.client.assessProjectRemoval.mockResolvedValue({
+    project_id: "p",
     assessment_token: "tok",
+    extension_revision: "1",
+    complete: true,
+    checks: [],
     extensions: [],
     background_processes: [procA],
   });
