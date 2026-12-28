@@ -663,6 +663,13 @@ describe("attachment-free workflow answer and approval redirect preservation", (
         checkpoints,
       );
 
+    const attemptBlockedSend = async (text: string) => {
+      typeDraft(composer(), text);
+      pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+      await Promise.resolve();
+      flush();
+    };
+
     // 1. Tool approval redirect blocked with staged pasted large text + file.
     const toolCp: PendingCheckpoint = {
       checkpointId: "cp-tool-1",
@@ -674,7 +681,7 @@ describe("attachment-free workflow answer and approval redirect preservation", (
     };
     setPending([toolCp]);
     replacePendingAttachmentsForSession(SESSION, [stagedFile, stagedPastedText]);
-    await sendDraft(composer(), "use a different command");
+    await attemptBlockedSend("use a different command");
 
     expect(resolveCheckpoint).not.toHaveBeenCalled();
     expect(composerDraftForSession(SESSION)).toBe("use a different command");
@@ -703,7 +710,7 @@ describe("attachment-free workflow answer and approval redirect preservation", (
     };
     setPending([contentCp]);
     replacePendingAttachmentsForSession(SESSION, [stagedPastedText]);
-    await sendDraft(composer(), "revise the diff");
+    await attemptBlockedSend("revise the diff");
 
     expect(resolveCheckpoint).toHaveBeenCalledTimes(1);
     expect(composerDraftForSession(SESSION)).toBe("revise the diff");
@@ -724,7 +731,7 @@ describe("attachment-free workflow answer and approval redirect preservation", (
     });
     await waitFor(() => expect(screen.getByTestId("ask-user-dock")).toBeTruthy());
     replacePendingAttachmentsForSession(SESSION, [stagedFile]);
-    await sendDraft(composer(), "focus on parser");
+    await attemptBlockedSend("focus on parser");
 
     expect(resolveWorkflowFeedback).not.toHaveBeenCalled();
     expect(composerDraftForSession(SESSION)).toBe("focus on parser");
