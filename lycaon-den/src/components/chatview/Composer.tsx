@@ -32,10 +32,8 @@ import {
   composerAttachmentCapabilities,
   rejectMessageForCode,
 } from "../../chat/composer/composer-attachments.ts";
-import { pendingAttachmentsForSession } from "../../chat/composer/composer-attachment-store.ts";
 import {
   acquireComposerDocumentLease,
-  consumeComposerDocument,
   removeComposerDocumentAttachment,
   stageComposerMutation,
   updateComposerDocumentDraft,
@@ -83,6 +81,13 @@ import { fitDraftHeight, useComposerDraftSizing } from "./useComposerDraftSizing
 
 let nextSlashListboxId = 0;
 
+type ComposerSendConsumption = "all" | "text-only" | "none";
+
+export type ComposerSendResult =
+  | boolean
+  | void
+  | { consumed: ComposerSendConsumption; clearSecrets?: boolean };
+
 export type ComposerSendPayload = {
   recoveryContinuationId?: string;
   recovery?: import("../../api/types.ts").PromptRecovery;
@@ -115,8 +120,8 @@ type Props = {
   pauseHint?: string | null;
   /** Host-reported image support for the active model. */
   visionSupport?: CoordinatorVisionSupport;
-  /** False keeps the draft after submission. */
-  onSend: (payload: ComposerSendPayload) => boolean | void | Promise<boolean | void>;
+  /** False or `{ consumed: "none" }` keeps the draft; `{ consumed: "text-only" }` preserves staged attachments. */
+  onSend: (payload: ComposerSendPayload) => ComposerSendResult | Promise<ComposerSendResult>;
   /** A local prompt already has its pending transcript row. */
   pendingTranscriptSend?: boolean;
   streaming?: boolean;
@@ -367,10 +372,17 @@ export function Composer(props: Props) {
     text().trim().length > 0 ||
     sendableAttachments().length > 0 ||
     Boolean(props.askAnswerReady);
-  const hasSendableDraft = () =>
-    hasDraftContent() || Boolean(props.emptySubmitEnabled);
   const submitHeld = () => sendBlocked() || hasRejectChips() || hasPastedTextUploads();
-  const canSubmit = () => !submitHeld() && hasSendableDraft();
+  /** Shared submit guard used by both the send button and keyboard submit (`composer.send`). */
+  const isSubmitBlockedFor = (draftText: string, pendingCount: number, targetKey = destinationKey()) => {
+    pendingSubmissionVersion();
+    return (
+      (decisionSend() && (pendingSubmissions.get(targetKey) ?? 0) > 0) ||
+      sendBlocked() ||
+      hasPastedTextUploads() ||
+      (!draftText.trim() && pendingCount === 0 && !props.askAnswerReady && !props.emptySubmitEnabled)
+    );
+  };
   // An armed empty submit does not displace Stop.
   const showStopAsPrimary = () =>
     liveDesired() &&
@@ -414,19 +426,11 @@ export function Composer(props: Props) {
   const submit = async () => {
     const submittedDestination = destination();
     const submittedKey = destinationKey(submittedDestination);
-    if (decisionSend() && (pendingSubmissions.get(submittedKey) ?? 0) > 0) {
-      return;
-    }
     const submittedDraft = inputRef?.value ?? text();
     if (inFlightDrafts.get(submittedKey)?.has(submittedDraft)) return;
     const value = submittedDraft.trim();
     const pending = sendableAttachments();
-    const submittedAttachmentIDs = attachments().map((attachment) => attachment.id).join("\0");
-    // A ready ask selection sends on its own; the message field may stay empty.
-    if (
-      (!value && pending.length === 0 && !props.askAnswerReady && !props.emptySubmitEnabled) ||
-      sendBlocked()
-    ) {
+    if (isSubmitBlockedFor(submittedDraft, pending.length, submittedKey)) {
       return;
     }
     if (hasRejectChips()) {
@@ -451,12 +455,8 @@ export function Composer(props: Props) {
     clearRevealHighlight();
     const { attachments: attachParts, references, secrets } =
       promptPartsFromPendingAttachments(pending);
-    // Release only the submitted draft and attachments.
-    let eagerCleared = false;
-    const eagerClear = () => {
-      if (eagerCleared) return;
-      eagerCleared = true;
-      recordSentPrompt(submittedDestination.sessionId, value);
+    // Release only the submitted draft and attachments owned by this attempt.
+    const clearSubmittedDraft = () => {
       if (
         composerDraftForSession(submittedDestination.sessionId) === submittedDraft
       ) {
@@ -467,9 +467,22 @@ export function Composer(props: Props) {
           clearDraft();
         }
       }
-      for (const attachment of pending) {
+    };
+    const clearSubmittedAttachments = (onlySecrets: boolean) => {
+      const owned = onlySecrets
+        ? pending.filter((attachment) => attachment.kind === "secret")
+        : pending;
+      for (const attachment of owned) {
         void removeComposerDocumentAttachment(submittedDestination, attachment.id);
       }
+    };
+    let eagerCleared = false;
+    const eagerClear = () => {
+      if (eagerCleared) return;
+      eagerCleared = true;
+      recordSentPrompt(submittedDestination.sessionId, value);
+      clearSubmittedDraft();
+      clearSubmittedAttachments(false);
       setComposerError(submittedDestination, null);
     };
     // Restore a failed send only when no newer input exists.
@@ -494,43 +507,40 @@ export function Composer(props: Props) {
     inFlight.add(submittedDraft);
     inFlightDrafts.set(submittedKey, inFlight);
     try {
-      const keepDraft =
-        (await props.onSend({
-          text: value,
-          attachments: attachParts.length > 0 ? attachParts : undefined,
-          references: references.length > 0 ? references : undefined,
-          secrets: secrets.length > 0 ? secrets : undefined,
-          onPendingSend: eagerClear,
-          attachmentLabels:
-            pending.length > 0 ? pending.map((a) => a.name) : undefined,
-        })) === false;
-      if (keepDraft) {
+      const rawResult = await props.onSend({
+        text: value,
+        attachments: attachParts.length > 0 ? attachParts : undefined,
+        references: references.length > 0 ? references : undefined,
+        secrets: secrets.length > 0 ? secrets : undefined,
+        onPendingSend: eagerClear,
+        attachmentLabels:
+          pending.length > 0 ? pending.map((a) => a.name) : undefined,
+      });
+      const consumption: ComposerSendConsumption =
+        rawResult === false
+          ? "none"
+          : typeof rawResult === "object" && rawResult !== null
+            ? rawResult.consumed
+            : "all";
+      const clearSecrets =
+        typeof rawResult === "object" && rawResult !== null
+          ? Boolean(rawResult.clearSecrets)
+          : false;
+      if (consumption === "none") {
         restoreDraft();
         return;
       }
       if (eagerCleared) return;
 
-      // Non-prompt sends clear after resolution.
+      // Non-prompt sends clear only the submitted parts owned by this attempt.
       recordSentPrompt(submittedDestination.sessionId, value);
-      const draftUnchanged =
-        composerDraftForSession(submittedDestination.sessionId) === submittedDraft;
-      const attachmentsUnchanged =
-        pendingAttachmentsForSession(submittedDestination.sessionId)
-          .map((attachment) => attachment.id)
-          .join("\0") === submittedAttachmentIDs;
-      if (!draftUnchanged || !attachmentsUnchanged) return;
-
-      if (props.sessionId === submittedDestination.sessionId) replaceText("");
-      void consumeComposerDocument(submittedDestination).catch((error) => {
-        setComposerError(
-          submittedDestination,
-          error instanceof Error
-            ? error.message
-            : "Message sent, but its staged composer state could not be cleared.",
-        );
-      });
+      clearSubmittedDraft();
+      if (consumption === "all") {
+        clearSubmittedAttachments(false);
+      } else if (clearSecrets) {
+        clearSubmittedAttachments(true);
+      }
       setComposerError(submittedDestination, null);
-      if (props.sessionId === submittedDestination.sessionId) clearDraft();
     } catch {
       restoreDraft();
       setComposerError(submittedDestination, "Message could not be sent. Try again.");
@@ -831,7 +841,7 @@ export function Composer(props: Props) {
                     class={["den-composer-send den-quiet-icon-btn", { "den-composer-send--armed": sendArmedByAsk() }]}
                     data-armed={sendArmedByAsk() ? "" : undefined}
                     data-testid="composer-send"
-                    disabled={(decisionSend() && submitPending()) || !canSubmit()}
+                    disabled={isSubmitBlockedFor(text(), sendableAttachments().length) || hasRejectChips()}
                     onClick={() => void submit()}
                     aria-label={
                       props.askPending

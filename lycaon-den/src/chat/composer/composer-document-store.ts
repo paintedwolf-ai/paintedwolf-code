@@ -345,7 +345,8 @@ export async function removeComposerDocumentAttachment(
   const current = sharedComposerDocument(destination);
   if (!current) await ensureComposerDocument(destination);
   try {
-    mirror(await removeSharedComposerAttachment(destination, attachmentId));
+    // Preserve local text until its debounced publish.
+    mirror(await removeSharedComposerAttachment(destination, attachmentId), true);
     await flushAppState();
   } catch {
     await ensureComposerDocument(destination);
