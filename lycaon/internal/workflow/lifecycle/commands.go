@@ -365,7 +365,9 @@ func (m *Commands) cancelTree(ctx context.Context, target *api.WorkflowRun, reas
 	if err != nil {
 		return nil, err
 	}
+	unlock := m.Vars.LockOnce(target.ID)
 	runs, err := m.Trees.CancelActiveTree(ctx, target, reason, posture, teardowns)
+	unlock()
 	if err != nil {
 		return nil, err
 	}

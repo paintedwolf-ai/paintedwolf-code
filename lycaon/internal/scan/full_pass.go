@@ -1024,24 +1024,29 @@ func (staleWorkflowAdmissionError) StaleObligationAdmission() bool { return true
 // on the expected phase, entry, and effective obligation identity.
 var ErrWorkflowAdmissionStale error = staleWorkflowAdmissionError{}
 
-type workflowAdmissionCheckKey struct{}
+type workflowAdmissionGuardKey struct{}
 
-// WithWorkflowAdmissionCheck attaches a short admission-time liveness predicate
-// to ctx so workflow-scoped RequestFull calls reject stale runs before durable
-// pass creation, widening, or owed-series writes.
-func WithWorkflowAdmissionCheck(ctx context.Context, check func(context.Context) (bool, error)) context.Context {
-	if check == nil {
+// WorkflowAdmissionGuard serializes workflow run-state verification with the
+// short durable admission critical section in cadence.Service.RequestFull.
+// Returning (false, nil) rejects admission as stale without invoking admit.
+type WorkflowAdmissionGuard func(ctx context.Context, admit func(context.Context) error) (bool, error)
+
+// WithWorkflowAdmissionGuard attaches a short admission-time guard to ctx so
+// workflow-scoped RequestFull calls verify live phase, physical entry, and
+// effective obligation identity while serialized against run-state mutations.
+func WithWorkflowAdmissionGuard(ctx context.Context, guard WorkflowAdmissionGuard) context.Context {
+	if guard == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, workflowAdmissionCheckKey{}, check)
+	return context.WithValue(ctx, workflowAdmissionGuardKey{}, guard)
 }
 
-func workflowAdmissionCheckFromContext(ctx context.Context) func(context.Context) (bool, error) {
+func workflowAdmissionGuardFromContext(ctx context.Context) WorkflowAdmissionGuard {
 	if ctx == nil {
 		return nil
 	}
-	check, _ := ctx.Value(workflowAdmissionCheckKey{}).(func(context.Context) (bool, error))
-	return check
+	guard, _ := ctx.Value(workflowAdmissionGuardKey{}).(WorkflowAdmissionGuard)
+	return guard
 }
 
 type FullScanContext struct {
@@ -1051,9 +1056,10 @@ type FullScanContext struct {
 	ProjectID           string
 	Categories          []api.ScanCategory
 	AdditionalRootPaths []string
-	// AllowAdmission, when set, is evaluated under the cadence admission mutex
-	// before any durable pass creation, widening, or series owed-work writes.
-	AllowAdmission func(context.Context) (bool, error)
+	// GuardAdmission, when set, wraps the short durable admission critical
+	// section in RequestFull (acquiring the run-state lock outside the cadence
+	// mutex and releasing both before preemption or dispatch).
+	GuardAdmission WorkflowAdmissionGuard
 }
 
 type FullScanRequester interface {

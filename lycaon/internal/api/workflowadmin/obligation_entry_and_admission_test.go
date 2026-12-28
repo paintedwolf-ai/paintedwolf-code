@@ -23,29 +23,50 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-type gatedScanObligation struct {
-	workflow.ObligationKind
-	mu       sync.Mutex
-	armed    bool
-	observed chan struct{}
-	release  chan struct{}
+type gatedFullRequester struct {
+	next            scan.FullScanRequester
+	mu              sync.Mutex
+	armedBefore     bool
+	beforeObserved  chan struct{}
+	beforeRelease   chan struct{}
+	armedInside     bool
+	insideObserved  chan struct{}
+	insideRelease   chan struct{}
+	sawGuardOnEnter bool
 }
 
-func (g *gatedScanObligation) Status(ctx context.Context, workflowRunID, phase string) (wire.WorkflowRunObligation, error) {
-	st, err := g.ObligationKind.Status(ctx, workflowRunID, phase)
-	if err == nil && st.Status == wire.ObligationStatusEmpty {
-		g.mu.Lock()
-		armed := g.armed
-		if armed {
-			g.armed = false
-		}
-		g.mu.Unlock()
-		if armed {
-			close(g.observed)
-			<-g.release
+func (g *gatedFullRequester) RequestFull(ctx context.Context, projectDir string, scannerIDs []string, trigger wire.ScanTrigger, bind scan.FullScanContext) (scan.FullPass, error) {
+	g.mu.Lock()
+	if bind.GuardAdmission != nil {
+		g.sawGuardOnEnter = true
+	}
+	armedBefore := g.armedBefore
+	if armedBefore {
+		g.armedBefore = false
+	}
+	armedInside := g.armedInside
+	if armedInside {
+		g.armedInside = false
+	}
+	beforeObserved, beforeRelease := g.beforeObserved, g.beforeRelease
+	insideObserved, insideRelease := g.insideObserved, g.insideRelease
+	g.mu.Unlock()
+
+	if armedBefore {
+		close(beforeObserved)
+		<-beforeRelease
+	}
+	if armedInside && bind.GuardAdmission != nil {
+		orig := bind.GuardAdmission
+		bind.GuardAdmission = func(admitCtx context.Context, admit func(context.Context) error) (bool, error) {
+			return orig(admitCtx, func(innerCtx context.Context) error {
+				close(insideObserved)
+				<-insideRelease
+				return admit(innerCtx)
+			})
 		}
 	}
-	return st, err
+	return g.next.RequestFull(ctx, projectDir, scannerIDs, trigger, bind)
 }
 
 func registerObligationTestManifest(wfMgr *workflow.RunManager, manifest workflowdef.Manifest) {
@@ -232,7 +253,7 @@ func TestObligationEntryIdentityAndNoOpPendingReconcile(t *testing.T) {
 }
 
 func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffects(t *testing.T) {
-	setup := func(t *testing.T, flowID string) (*routesFixture, *scan.SQLStore, *scancadence.Service, *gatedScanObligation, *wire.WorkflowRun, workflowdef.PhaseDef, *[]string) {
+	setup := func(t *testing.T, flowID string) (*routesFixture, *scan.SQLStore, *scancadence.Service, *gatedFullRequester, *wire.WorkflowRun, workflowdef.PhaseDef, *[]string) {
 		t.Helper()
 		f := newRoutesFixture(t, nil)
 		ctx := t.Context()
@@ -258,11 +279,18 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 			preemptMu.Unlock()
 		}
 
+		gatedFull := &gatedFullRequester{
+			next:           cadenceSvc,
+			beforeObserved: make(chan struct{}),
+			beforeRelease:  make(chan struct{}),
+			insideObserved: make(chan struct{}),
+			insideRelease:  make(chan struct{}),
+		}
 		realOb := &scan.WorkflowObligation{
 			Triggers: triggers,
 			Reads:    scanStore.Reads,
 			Passes:   scanStore.FullPasses,
-			Full:     cadenceSvc,
+			Full:     gatedFull,
 			Runs:     wfMgr.Store.Runs.Get,
 			Params:   wfMgr.Obligations.ObligationParams,
 			EntryID:  wfMgr.Obligations.EntryID,
@@ -270,12 +298,9 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 				return []string{projectDir}, nil
 			},
 		}
-		gated := &gatedScanObligation{
-			ObligationKind: realOb,
-			observed:       make(chan struct{}),
-			release:        make(chan struct{}),
-		}
-		wfMgr.Obligations.Register(gated)
+		// Register production WorkflowObligation directly so Obligations.runOnEnter
+		// wires WithWorkflowAdmissionGuard into WorkflowObligation.OnPhaseEnter.
+		wfMgr.Obligations.Register(realOb)
 
 		condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
 		testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
@@ -311,7 +336,7 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 		manifest, err := wfMgr.Resolver.ForRun(ctx, run)
 		testutil.FailErr(t, "Resolver.ForRun", err)
 		def, _ := manifest.PhaseByID("verify")
-		return f, scanStore, cadenceSvc, gated, run, def, &preempted
+		return f, scanStore, cadenceSvc, gatedFull, run, def, &preempted
 	}
 
 	t.Run("cancel_first_leaves_no_pass_owed_work_binding_or_preemption", func(t *testing.T) {
@@ -330,7 +355,7 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 		testutil.FailErr(t, "commit entry2", wfMgr.Store.State.UpdateVars(ctx, run, f.workDir, vars2))
 
 		gated.mu.Lock()
-		gated.armed = true
+		gated.armedBefore = true
 		gated.mu.Unlock()
 
 		done := make(chan error, 1)
@@ -338,15 +363,22 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 			done <- wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, f.workDir, def)
 		}()
 		select {
-		case <-gated.observed:
+		case <-gated.beforeObserved:
 		case err := <-done:
 			t.Fatalf("EnsureOnEnter returned early: %v", err)
 		}
 
 		_, err = wfMgr.Controls.Cancel(ctx, run.ID, "")
 		testutil.FailErr(t, "Cancel", err)
-		close(gated.release)
+		close(gated.beforeRelease)
 		testutil.FailErr(t, "EnsureOnEnter after cancel", <-done)
+
+		gated.mu.Lock()
+		sawGuard := gated.sawGuardOnEnter
+		gated.mu.Unlock()
+		if !sawGuard {
+			t.Fatalf("production WorkflowObligation.OnPhaseEnter did not forward GuardAdmission")
+		}
 
 		passes, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entry2)
 		testutil.FailErr(t, "FullPassesForWorkflowEntry", err)
@@ -383,7 +415,7 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 		testutil.FailErr(t, "commit entry2", wfMgr.Store.State.UpdateVars(ctx, run, f.workDir, vars2))
 
 		gated.mu.Lock()
-		gated.armed = true
+		gated.armedBefore = true
 		gated.mu.Unlock()
 
 		done := make(chan error, 1)
@@ -391,7 +423,7 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 			done <- wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, f.workDir, def)
 		}()
 		select {
-		case <-gated.observed:
+		case <-gated.beforeObserved:
 		case err := <-done:
 			t.Fatalf("EnsureOnEnter returned early: %v", err)
 		}
@@ -405,13 +437,129 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 		})
 		testutil.FailErr(t, "commit entry3", wfMgr.Store.State.UpdateVars(ctx, runCur, f.workDir, vars3))
 
-		close(gated.release)
+		close(gated.beforeRelease)
 		testutil.FailErr(t, "EnsureOnEnter stale entry2", <-done)
 
 		passes2, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entry2)
 		testutil.FailErr(t, "passes2", err)
 		if len(passes2) != 0 {
 			t.Fatalf("same-name reentry-first admitted %d passes for stale entry %d, want 0", len(passes2), entry2)
+		}
+	})
+
+	t.Run("reused_effective_obligation_rejects_stale_physical_entry_and_admits_current", func(t *testing.T) {
+		f, scanStore, _, gated, run, def, _ := setup(t, "reused-effective-flow")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		run, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload run", err)
+		vars1, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		entry2 := run.Revision + 1
+		vars2 := runstate.StampPhaseWake(vars1, runstate.PhaseWakeRecord{
+			EntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit entry2", wfMgr.Store.State.UpdateVars(ctx, run, f.workDir, vars2))
+
+		gated.mu.Lock()
+		gated.armedBefore = true
+		gated.mu.Unlock()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, f.workDir, def)
+		}()
+		select {
+		case <-gated.beforeObserved:
+		case err := <-done:
+			t.Fatalf("EnsureOnEnter returned early: %v", err)
+		}
+
+		// Commit a newer physical entry (entry3) that reuses effective ObligationEntryID = entry2.
+		runCur, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload runCur", err)
+		entry3 := runCur.Revision + 1
+		vars3 := runstate.StampPhaseWake(vars2, runstate.PhaseWakeRecord{
+			EntryID: entry3, ObligationEntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit entry3 reusing effective entry2", wfMgr.Store.State.UpdateVars(ctx, runCur, f.workDir, vars3))
+
+		// Release stale physical entry2: must be rejected even though effective ID is still entry2.
+		close(gated.beforeRelease)
+		testutil.FailErr(t, "EnsureOnEnter stale physical entry2", <-done)
+
+		passes2, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entry2)
+		testutil.FailErr(t, "passes2 after stale physical entry", err)
+		if len(passes2) != 0 {
+			t.Fatalf("stale physical entry %d admitted %d passes despite reused effective entry %d, want 0", entry2, len(passes2), entry2)
+		}
+
+		// Now current physical entry3 (reusing effective entry2) must admit cleanly.
+		testutil.FailErr(t, "EnsureOnEnter current physical entry3", wfMgr.Obligations.EnsureOnEnter(ctx, runCur, entry3, f.workDir, def))
+		passes2, err = scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entry2)
+		testutil.FailErr(t, "passes2 after current physical entry3", err)
+		if len(passes2) != 1 {
+			t.Fatalf("current physical entry %d reusing effective entry %d admitted %d passes, want 1", entry3, entry2, len(passes2))
+		}
+	})
+
+	t.Run("cancel_serializes_with_guarded_admission_boundary", func(t *testing.T) {
+		f, scanStore, _, gated, run, def, _ := setup(t, "guarded-boundary-flow")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		run, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload run", err)
+		vars1, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		entry2 := run.Revision + 1
+		vars2 := runstate.StampPhaseWake(vars1, runstate.PhaseWakeRecord{
+			EntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit entry2", wfMgr.Store.State.UpdateVars(ctx, run, f.workDir, vars2))
+
+		gated.mu.Lock()
+		gated.armedInside = true
+		gated.mu.Unlock()
+
+		admitDone := make(chan error, 1)
+		go func() {
+			admitDone <- wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, f.workDir, def)
+		}()
+		select {
+		case <-gated.insideObserved:
+		case err := <-admitDone:
+			t.Fatalf("EnsureOnEnter returned before entering admission guard: %v", err)
+		}
+
+		// Start Cancel while GuardAdmission holds the per-run lock inside RequestFull.
+		cancelDone := make(chan error, 1)
+		go func() {
+			_, cErr := wfMgr.Controls.Cancel(ctx, run.ID, "")
+			cancelDone <- cErr
+		}()
+
+		// Cancel cannot complete before GuardAdmission releases the per-run lock.
+		select {
+		case err := <-cancelDone:
+			t.Fatalf("Cancel completed while GuardAdmission still held per-run lock (err=%v)", err)
+		default:
+		}
+
+		close(gated.insideRelease)
+		testutil.FailErr(t, "EnsureOnEnter", <-admitDone)
+		testutil.FailErr(t, "Cancel", <-cancelDone)
+
+		finalRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload final run", err)
+		if finalRun.Status != wire.WorkflowRunStatusCanceled {
+			t.Fatalf("final run status = %s, want canceled", finalRun.Status)
+		}
+		passes2, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entry2)
+		testutil.FailErr(t, "passes2", err)
+		if len(passes2) != 1 {
+			t.Fatalf("admission-first serialized pass count = %d, want 1", len(passes2))
 		}
 	})
 

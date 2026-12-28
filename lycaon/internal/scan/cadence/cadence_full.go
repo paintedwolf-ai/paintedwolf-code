@@ -46,37 +46,46 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 		}
 	}
 	admission := fullPassAdmission{c: c}
-	c.mu.Lock()
-	if bind.AllowAdmission != nil {
-		allowed, allowErr := bind.AllowAdmission(ctx)
-		if allowErr != nil {
-			c.mu.Unlock()
-			return scanbase.FullPass{}, allowErr
+	var passID string
+	var existingPass *scanbase.FullPass
+	admit := func(admitCtx context.Context) error {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if workflowRunID := strings.TrimSpace(bind.WorkflowRunID); workflowRunID != "" && bind.WorkflowEntryID > 0 {
+			existing, getErr := c.fullPasses.FullPassesForWorkflowEntry(admitCtx, workflowRunID, bind.WorkflowEntryID)
+			if getErr != nil {
+				return getErr
+			}
+			if len(existing) > 0 {
+				p := existing[0]
+				existingPass = &p
+				return nil
+			}
+		}
+		id, admitErr := admission.admitLocked(admitCtx, canonical, allPaths, scannerIDs, trigger, bind)
+		if admitErr != nil {
+			return admitErr
+		}
+		// Bound before dispatch can start the pass, so its scans carry the binding.
+		if bindErr := c.fullPasses.BindFullPassRequester(admitCtx, id, bind); bindErr != nil {
+			return bindErr
+		}
+		passID = id
+		return nil
+	}
+	if bind.GuardAdmission != nil {
+		allowed, guardErr := bind.GuardAdmission(ctx, admit)
+		if guardErr != nil {
+			return scanbase.FullPass{}, guardErr
 		}
 		if !allowed {
-			c.mu.Unlock()
 			return scanbase.FullPass{}, scanbase.ErrWorkflowAdmissionStale
 		}
-	}
-	if workflowRunID := strings.TrimSpace(bind.WorkflowRunID); workflowRunID != "" && bind.WorkflowEntryID > 0 {
-		existing, err := c.fullPasses.FullPassesForWorkflowEntry(ctx, workflowRunID, bind.WorkflowEntryID)
-		if err != nil {
-			c.mu.Unlock()
-			return scanbase.FullPass{}, err
-		}
-		if len(existing) > 0 {
-			c.mu.Unlock()
-			return existing[0], nil
-		}
-	}
-	passID, err := admission.admitLocked(ctx, canonical, allPaths, scannerIDs, trigger, bind)
-	if err == nil {
-		// Bound before dispatch can start the pass, so its scans carry the binding.
-		err = c.fullPasses.BindFullPassRequester(ctx, passID, bind)
-	}
-	c.mu.Unlock()
-	if err != nil {
+	} else if err := admit(ctx); err != nil {
 		return scanbase.FullPass{}, err
+	}
+	if existingPass != nil {
+		return *existingPass, nil
 	}
 	for _, cp := range allPaths {
 		admission.preemptPathScans(ctx, cp, passID)

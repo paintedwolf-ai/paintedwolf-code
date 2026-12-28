@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -301,6 +302,32 @@ func (m *Obligations) entryCurrent(ctx context.Context, runID, phaseID string, e
 	return true, nil
 }
 
+// GuardAdmission serializes the run-liveness and entry-identity check with the
+// caller's short durable admission callback using the per-run vars mutex.
+// Lock order: per-run vars mutex outside any downstream admission mutex, and
+// both released before preemption, dispatch, or waits.
+func (m *Obligations) GuardAdmission(ctx context.Context, runID, phaseID string, physicalEntryID, obligationEntryID int64, admit func(context.Context) error) (bool, error) {
+	if m == nil || m.Runs == nil {
+		if admit == nil {
+			return true, nil
+		}
+		return true, admit(ctx)
+	}
+	runID = strings.TrimSpace(runID)
+	if m.Vars != nil && runID != "" {
+		unlock := m.Vars.LockOnce(runID)
+		defer unlock()
+	}
+	current, err := m.entryCurrent(ctx, runID, phaseID, physicalEntryID, obligationEntryID)
+	if err != nil || !current {
+		return false, err
+	}
+	if admit == nil {
+		return true, nil
+	}
+	return true, admit(ctx)
+}
+
 func (m *Obligations) runOnEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, def workflowdef.PhaseDef, skipStarted bool) error {
 	if m == nil || run == nil || !def.HasOnEnterObligations() {
 		return nil
@@ -345,7 +372,10 @@ func (m *Obligations) runOnEnter(ctx context.Context, run *api.WorkflowRun, entr
 		} else if !current {
 			return nil
 		}
-		if err := kind.OnPhaseEnter(ctx, run, obligationEntryID, projectDir, ob.Params); err != nil {
+		enterCtx := scan.WithWorkflowAdmissionGuard(ctx, func(admitCtx context.Context, admit func(context.Context) error) (bool, error) {
+			return m.GuardAdmission(admitCtx, run.ID, def.ID, entryID, obligationEntryID, admit)
+		})
+		if err := kind.OnPhaseEnter(enterCtx, run, obligationEntryID, projectDir, ob.Params); err != nil {
 			if isStaleObligationAdmission(err) {
 				return nil
 			}
