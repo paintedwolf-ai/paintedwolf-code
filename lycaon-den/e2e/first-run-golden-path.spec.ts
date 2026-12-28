@@ -27,12 +27,21 @@ webE2e.describe("first-run golden path", () => {
   webE2e("attach a project, send one turn, and see a result", async ({ page }) => {
     await bootstrapChatSession(page);
 
-    await sendChatPrompt(page, "List one file in the repo root");
+    const prompt = "List one file in the repo root";
+    await sendChatPrompt(page, prompt);
 
-    // A real turn, not just an echoed user row: the assistant span appears.
+    // A real turn, not just an echoed user row: the assistant span and non-empty reply appear.
     await expect(page.getByTestId("den-chat-span-implement")).toHaveCount(1, {
       timeout: 120_000,
     });
+    const assistant = page.getByTestId("transcript-article-assistant").last();
+    await expect(assistant).toBeVisible({ timeout: 60_000 });
+    await expect
+      .poll(async () => ((await assistant.textContent()) ?? "").trim(), { timeout: 60_000 })
+      .not.toBe("");
+    const assistantText = ((await assistant.textContent()) ?? "").trim();
+    expect(assistantText).not.toBe(prompt);
+    await expect(page.getByTestId("thinking-indicator")).toHaveCount(0, { timeout: 60_000 });
   });
 
   webE2e("readiness is clean or explained, never silent", async ({ page, request }) => {
