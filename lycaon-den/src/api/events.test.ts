@@ -1159,3 +1159,124 @@ describe("close teardown and backoff wakes", () => {
     }
   });
 });
+
+describe("post-boundary replay recovery", () => {
+  const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "stream-token" };
+
+  it("runs a fresh post-boundary recovery after an in-flight fallback before advancing afterCursor, and handles repeated boundaries", async () => {
+    vi.useFakeTimers();
+    try {
+      const reasons: string[] = [];
+      const seenCursors: string[] = [];
+      let resolveFallback!: () => void;
+      let resolvePostBoundary!: () => void;
+      let connectCount = 0;
+
+      const sub = subscribeEvents(connection, "proj-1", {}, {
+        fallbackRefetchMs: 1_000,
+        onReconcile: (reason) => {
+          reasons.push(reason);
+          if (reasons.length === 1) {
+            return new Promise<void>((resolve) => { resolveFallback = resolve; });
+          }
+          if (reasons.length === 2) {
+            return new Promise<void>((resolve) => { resolvePostBoundary = resolve; });
+          }
+          return Promise.resolve();
+        },
+        connect: async function* (_conn, _pid, signal, after) {
+          connectCount += 1;
+          seenCursors.push(after ?? "");
+          if (connectCount === 1) throw new Error("initial drop");
+          if (connectCount === 2) {
+            throw new LycaonApiError("expired-1", 409, "event_replay_unavailable", {
+              details: { event_cursor: "c-boundary-1" },
+            });
+          }
+          if (connectCount === 3) {
+            throw new LycaonApiError("expired-2", 409, "event_replay_unavailable", {
+              details: { event_cursor: "c-boundary-2" },
+            });
+          }
+          yield { comment: "connected" };
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+      });
+
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      // T0=1000ms: fallback starts and stays in flight.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(reasons).toEqual(["disconnected"]);
+
+      // T1=2000ms: Connect 2 receives 409 (c-boundary-1) while fallback is in flight.
+      await vi.advanceTimersByTimeAsync(1_000);
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      expect(connectCount).toBe(2);
+
+      // Resolving T0 fallback must start a fresh post-boundary recovery, NOT advance cursor yet.
+      resolveFallback();
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      expect(reasons).toEqual(["disconnected", "replay_unavailable"]);
+      expect(connectCount).toBe(2);
+
+      // Resolving post-boundary recovery advances to c-boundary-1, then repeated boundary c-boundary-2 runs another recovery.
+      resolvePostBoundary();
+      for (let i = 0; i < 12; i++) await Promise.resolve();
+      expect(reasons).toEqual(["disconnected", "replay_unavailable", "replay_unavailable"]);
+      expect(seenCursors).toEqual(["", "", "c-boundary-1", "c-boundary-2"]);
+
+      await sub.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores stale replay-boundary recovery completion after restart or close", async () => {
+    vi.useFakeTimers();
+    try {
+      const reasons: string[] = [];
+      const seenCursors: string[] = [];
+      let resolveRecovery!: () => void;
+      let connectCount = 0;
+
+      const sub = subscribeEvents(connection, "proj-1", {}, {
+        fallbackRefetchMs: 120_000,
+        onReconcile: (reason) => {
+          reasons.push(reason);
+          return new Promise<void>((resolve) => { resolveRecovery = resolve; });
+        },
+        connect: async function* (_conn, _pid, signal, after) {
+          connectCount += 1;
+          seenCursors.push(after ?? "");
+          if (connectCount === 1) {
+            throw new LycaonApiError("expired", 409, "event_replay_unavailable", {
+              details: { event_cursor: "c-stale-boundary" },
+            });
+          }
+          yield { comment: "connected" };
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+      });
+
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      expect(reasons).toEqual(["replay_unavailable"]);
+
+      // Restart with an authoritative cursor while the older boundary recovery is still pending.
+      sub.resumeAfter("c-authoritative");
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      resolveRecovery();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+
+      expect(seenCursors).toEqual(["", "c-authoritative"]);
+      await sub.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

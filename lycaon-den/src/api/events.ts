@@ -380,13 +380,37 @@ export function subscribeEvents(
     }
   };
 
-  const reconcile = (reason: EventReconcileReason): Promise<void> => {
+  const runReconcile = (reason: EventReconcileReason): Promise<void> => {
     if (!options.onReconcile) return Promise.resolve();
-    if (reconciliation) return reconciliation;
-    reconciliation = Promise.resolve(options.onReconcile(reason)).finally(() => {
-      reconciliation = undefined;
+    const task = Promise.resolve(options.onReconcile(reason)).finally(() => {
+      if (reconciliation === task) reconciliation = undefined;
     });
-    return reconciliation;
+    reconciliation = task;
+    return task;
+  };
+
+  const reconcile = async (
+    reason: EventReconcileReason,
+    guard?: { version: number; signal: AbortSignal },
+  ): Promise<void> => {
+    if (!options.onReconcile) return;
+    const stale = () =>
+      closed || (guard !== undefined && (guard.version !== runVersion || guard.signal.aborted));
+    if (reason === "disconnected") {
+      if (reconciliation) {
+        await reconciliation;
+        return;
+      }
+      await runReconcile(reason);
+      return;
+    }
+    // Replay boundaries require a fresh recovery taken strictly after the 409.
+    while (reconciliation) {
+      await reconciliation.catch(() => undefined);
+      if (stale()) return;
+    }
+    if (stale()) return;
+    await runReconcile(reason);
   };
 
   const stopFallback = () => {
@@ -565,7 +589,7 @@ export function subscribeEvents(
         const boundary = replayBoundary(err);
         if (boundary !== undefined && options.onReconcile) {
           try {
-            await reconcile("replay_unavailable");
+            await reconcile("replay_unavailable", { version, signal });
             if (closed || version !== runVersion || signal.aborted) return;
             deliveryQueue.cancel();
             sessionRevisions.clear();
