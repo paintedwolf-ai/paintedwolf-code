@@ -3,7 +3,6 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { build } from "vite";
@@ -40,8 +39,8 @@ describe("CodeMirror Emacs patch", () => {
           minify: true,
           lib: {
             entry: emacsEntry,
-            formats: ["es"],
-            fileName: () => "emacs-bundle.mjs",
+            formats: ["cjs"],
+            fileName: () => "emacs-bundle.cjs",
           },
           rollupOptions: {
             external: ["@codemirror/state", "@codemirror/view", "@codemirror/commands"],
@@ -49,8 +48,8 @@ describe("CodeMirror Emacs patch", () => {
         },
       });
 
-      const bundleUrl = `${pathToFileURL(join(outDir, "emacs-bundle.mjs")).href}?t=${Date.now()}`;
-      const bundled = (await import(bundleUrl)) as {
+      const bundlePath = join(outDir, "emacs-bundle.cjs");
+      const bundled = denRequire(bundlePath) as {
         EmacsHandler: new (view: EditorView) => {
           $emacsMark: unknown;
           setEmacsMark(pos: number | null): void;

@@ -49,16 +49,18 @@ type BufferIdentitySnapshot = {
   path: string;
   worktreeId: string | undefined;
   branchId: string | undefined;
+  workspaceId: string | undefined;
 };
 
 function snapshotBufferIdentity(
-  buffer: Pick<FileBuffer, "rootId" | "path"> & Partial<Pick<FileBuffer, "worktreeId" | "branchId">>,
+  buffer: Pick<FileBuffer, "rootId" | "path"> & Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "workspaceId">>,
 ): BufferIdentitySnapshot {
   return {
     rootId: buffer.rootId,
     path: buffer.path,
     worktreeId: buffer.worktreeId,
     branchId: buffer.branchId,
+    workspaceId: buffer.workspaceId,
   };
 }
 
@@ -73,7 +75,8 @@ function matchesBufferIdentity(
     current.rootId === expected.rootId &&
     current.path === expected.path &&
     current.worktreeId === expected.worktreeId &&
-    current.branchId === expected.branchId
+    current.branchId === expected.branchId &&
+    current.workspaceId === expected.workspaceId
   );
 }
 
