@@ -620,6 +620,7 @@ relations:
       - { field: toolapi.ScanPackPerScan.warning_summary, drop: derived }
       - { field: toolapi.ScanPackPerScan.progress, drop: derived }
       - { field: toolapi.ScanPackPerScan.delta, drop: derived }
+      - { field: toolapi.ScanPackPerScan.details_unavailable, drop: derived }
       - { field: toolapi.ScanPackPerScan.guidance_preview, drop: prose }
   scan_totals_for_pass:
     database: root
@@ -641,6 +642,7 @@ relations:
       - { field: toolapi.ScanPackToolResult.guidance_preview, drop: prose }
       - { field: toolapi.ScanPackToolResult.findings_stored, drop: derived }
       - { field: toolapi.ScanPackToolResult.findings, drop: related }
+      - { field: toolapi.ScanPackToolResult.details_unavailable, drop: derived }
       - { field: toolapi.ScanPackToolResult.message, drop: prose }
       - { field: toolapi.ScanPackToolResult.wait_timed_out, drop: paging }
   scan_comparison:
