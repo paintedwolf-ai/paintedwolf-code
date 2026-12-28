@@ -146,7 +146,7 @@ webE2e("orders chats from the menu beside the heading, on every project", async 
   await activateProject(page, projectB.id);
   await expect(page.getByTestId("focused-session-list-sort")).toHaveText(/Title/);
   await expect.poll(() => groupTitles(page, "chats"), { timeout: 30_000 })
-    .toEqual(["apricot", "middle", "Zebra"]);
+    .toEqual([UNTITLED, "apricot", "middle", "Zebra"]);
 
   // Switching back to project A and reloading preserves Title sort as well.
   await activateProject(page, projectA.id);

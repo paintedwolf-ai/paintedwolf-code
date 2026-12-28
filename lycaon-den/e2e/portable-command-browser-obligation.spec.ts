@@ -138,7 +138,7 @@ webE2e("capture_page retains verified UI artifact provenance after build command
     // Validate actual retained artifact bytes and hash digest from the host artifact store.
     const { apiUrl, token } = apiConfig();
     const artifactRes = await request.get(
-      `${apiUrl}/v1/projects/${project.id}/artifacts/${artifactId}`,
+      `${apiUrl}/v1/sessions/${sessionId}/artifacts/${artifactId}`,
       { headers: { Authorization: `Bearer ${token}` } },
     );
     expect(artifactRes.ok(), `artifact bytes fetch returned ${artifactRes.status()}`).toBe(true);
