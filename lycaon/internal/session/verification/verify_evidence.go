@@ -251,6 +251,20 @@ func (e SourceGateEvaluation) HasSourceBlocker() bool {
 	return e.Required && !e.Passed && (e.CurrentFailed || e.ExecutionUnavailable)
 }
 
+// OnlySourceVerifyOpenLeaves reports whether every open workflow gate leaf is
+// the source verification leaf ("evidence_passed:verify").
+func OnlySourceVerifyOpenLeaves(leaves []string) bool {
+	if len(leaves) == 0 {
+		return false
+	}
+	for _, leaf := range leaves {
+		if strings.TrimSpace(leaf) != "evidence_passed:verify" {
+			return false
+		}
+	}
+	return true
+}
+
 // EvaluateSourceGate computes the single host source-verification evaluation
 // for phase guard, evidence guard, and final report eligibility. Read failures
 // return an error so callers keep verification state unknown.

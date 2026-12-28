@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -65,7 +66,7 @@ func (m *Service) openGatesWithSourceBlocker(ctx context.Context, sess *api.Sess
 	if !state.Gated || len(state.OpenLeaves) == 0 || !workersIdle {
 		return nil, false
 	}
-	if allowBlockedVerifyLeaf && onlyBlockedSourceVerifyLeaf(state.OpenLeaves) {
+	if allowBlockedVerifyLeaf && sessionverification.OnlySourceVerifyOpenLeaves(state.OpenLeaves) {
 		return nil, false
 	}
 	root := sessiontree.RootID(ctx, m.store, sess.ID)
@@ -202,24 +203,12 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 	}
 	if err := m.workflows.Policy.AssertSessionCompletion(ctx, sess.ID); err != nil {
 		var incomplete *workflowfacts.IncompleteCloseoutError
-		if allowBlockedVerifyLeaf && errors.As(err, &incomplete) && onlyBlockedSourceVerifyLeaf(incomplete.State.OpenLeaves) {
+		if allowBlockedVerifyLeaf && errors.As(err, &incomplete) && sessionverification.OnlySourceVerifyOpenLeaves(incomplete.State.OpenLeaves) {
 			return nil
 		}
 		return err
 	}
 	return nil
-}
-
-func onlyBlockedSourceVerifyLeaf(leaves []string) bool {
-	if len(leaves) == 0 {
-		return false
-	}
-	for _, leaf := range leaves {
-		if strings.TrimSpace(leaf) != "evidence_passed:verify" {
-			return false
-		}
-	}
-	return true
 }
 
 // openResults drops pending jobs whose result the coordinator shelved: keeping
