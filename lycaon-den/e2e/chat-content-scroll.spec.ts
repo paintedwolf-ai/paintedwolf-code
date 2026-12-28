@@ -61,12 +61,14 @@ modelIndependentWebE2e("tool content opens a Files reader with bounded scrolling
   });
   await scroller.hover();
   await page.mouse.wheel(0, 100000);
+  await expect.poll(endGap).toBeGreaterThanOrEqual(-0.5);
   await expect.poll(endGap).toBeLessThan(2.5);
   for (const width of ["Narrow", "Wide"]) {
     await page.getByRole("button", { name: width, exact: true }).click();
     await scroller.hover();
     await page.mouse.wheel(0, 100000);
     await expect(reader).toContainText("Line 19999:");
+    await expect.poll(endGap).toBeGreaterThanOrEqual(-0.5);
     await expect.poll(endGap).toBeLessThan(2.5);
   }
   expect(await reader.locator(".cm-line").count()).toBeLessThan(100);

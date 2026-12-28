@@ -63,6 +63,10 @@ webE2e("den:harness — detections catalog, scope, toggle, and import lifecycle"
     listed.packs.find((p) => p.id === "terraform-cli")?.equivalent_binaries,
   ).toEqual(expect.arrayContaining(["tofu", "terragrunt", "tf"]));
 
+  const initialAwsEnabled = listed.packs.find((p) => p.id === "aws-cli")?.enabled ?? true;
+  const customPackId = `harness-scratch-${crypto.randomUUID().slice(0, 8)}`;
+
+  try {
   // Persist toggle via API before opening UI.
   const off = await request.patch(`${apiUrl}/v1/detection-packs/aws-cli`, {
     headers: { ...auth, "Content-Type": "application/json" },
@@ -179,7 +183,7 @@ webE2e("den:harness — detections catalog, scope, toggle, and import lifecycle"
   fs.mkdirSync(path.join(scratch, "rules"));
   fs.writeFileSync(
     path.join(scratch, "pack.yaml"),
-    "id: harness-scratch\nlabel: Harness scratch\ndescription: e2e pack\n",
+    `id: ${customPackId}\nlabel: Harness scratch\ndescription: e2e pack\n`,
   );
   fs.writeFileSync(
     path.join(scratch, "rules", "one.yml"),
@@ -215,16 +219,23 @@ detection:
   await openDetectionsTab(page);
   await expect
     .poll(() => packIdsOnPage(page), { timeout: 30_000 })
-    .toEqual(expect.arrayContaining(["detection-pack-harness-scratch"]));
+    .toEqual(expect.arrayContaining([`detection-pack-${customPackId}`]));
   await expect(page.getByTestId("detection-pack-aws-cli-remove")).toHaveCount(0);
   await expect(
-    page.getByTestId("detection-pack-harness-scratch-remove"),
+    page.getByTestId(`detection-pack-${customPackId}-remove`),
   ).toBeVisible();
 
   const del = await request.delete(
-    `${apiUrl}/v1/detection-packs/harness-scratch`,
+    `${apiUrl}/v1/detection-packs/${customPackId}`,
     { headers: auth },
   );
   expect(del.status()).toBe(204);
+  } finally {
+    await request.delete(`${apiUrl}/v1/detection-packs/${customPackId}`, { headers: auth }).catch(() => undefined);
+    await request.patch(`${apiUrl}/v1/detection-packs/aws-cli`, {
+      headers: { ...auth, "Content-Type": "application/json" },
+      data: { enabled: initialAwsEnabled },
+    }).catch(() => undefined);
+  }
 
 });

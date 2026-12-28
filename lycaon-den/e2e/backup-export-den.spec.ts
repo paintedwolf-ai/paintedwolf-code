@@ -3,11 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import {
   apiConfig,
+  apiJson,
   bootstrapChatSession,
   liveChatStage,
+  openNewChatSession,
+  openSessionRow,
   sendChatPrompt,
   settledChatSessionId,
   waitHarnessConnected,
@@ -34,24 +37,6 @@ function readPendingRestore(dir: string): PendingRestore {
   return marker;
 }
 
-async function downloadBackup(
-  request: APIRequestContext,
-): Promise<Buffer> {
-  const { apiUrl, token } = apiConfig();
-  const res = await request.get(`${apiUrl}/v1/backup`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  expect(res.ok(), await res.text()).toBeTruthy();
-  const disposition = res.headers()["content-disposition"] ?? "";
-  const match = /filename="([^"]+)"/.exec(disposition);
-  expect(match?.[1]).toMatch(/\.zip$/);
-  const bytes = Buffer.from(await res.body());
-  expect(bytes.subarray(0, 2).toString("utf8")).toBe("PK");
-  expect(bytes.includes(Buffer.from("manifest.json"))).toBeTruthy();
-  expect(bytes.includes(Buffer.from("store.db"))).toBeTruthy();
-  return bytes;
-}
-
 async function openDataPanel(page: Page) {
   await page
     .getByTestId("shell-nav-dock")
@@ -71,7 +56,9 @@ webE2e.describe("backup export den", () => {
     "Data tab explains secret exclusion and stages restore with recovery copy",
     async ({ page, request }) => {
       webE2e.setTimeout(360_000);
-      await bootstrapChatSession(page, request);
+      const project = await bootstrapChatSession(page, request);
+      const preBackupSessionId = await settledChatSessionId(page);
+      expect(preBackupSessionId).toBeTruthy();
       await openDataPanel(page);
 
       await expect(page.getByTestId("data-backup-secrets-note")).toContainText(
@@ -83,7 +70,32 @@ webE2e.describe("backup export den", () => {
       await expect(page.getByTestId("data-backup-now")).toBeVisible();
       await expect(page.getByTestId("data-restore")).toBeVisible();
 
-      const bytes = await downloadBackup(request!);
+      const [backupDownload] = await Promise.all([
+        page.waitForEvent("download"),
+        page.getByTestId("data-backup-now").click(),
+      ]);
+      expect(backupDownload.suggestedFilename()).toMatch(/\.zip$/);
+      const backupPath = await backupDownload.path();
+      expect(backupPath).toBeTruthy();
+      const bytes = fs.readFileSync(backupPath!);
+      expect(bytes.subarray(0, 2).toString("utf8")).toBe("PK");
+      expect(bytes.includes(Buffer.from("manifest.json"))).toBeTruthy();
+      expect(bytes.includes(Buffer.from("store.db"))).toBeTruthy();
+
+      const { apiUrl, token } = apiConfig();
+      const authHeaders = { Authorization: `Bearer ${token}` };
+      const intervening = await apiJson<{ id: string }>(
+        request!,
+        "POST",
+        "/v1/sessions",
+        { project_id: project.id, title: "post-backup-intervening" },
+      );
+      const beforeRestoreCheck = await request!.get(
+        `${apiUrl}/v1/sessions/${intervening.id}`,
+        { headers: authHeaders },
+      );
+      expect(beforeRestoreCheck.status()).toBe(200);
+
       const [chooser] = await Promise.all([
         page.waitForEvent("filechooser"),
         page.getByTestId("data-restore").click(),
@@ -121,9 +133,8 @@ webE2e.describe("backup export den", () => {
         await expect(page.getByTestId("data-restore-staged")).toContainText(
           path.basename(pending.recovery_dir),
         );
-        const { apiUrl, token } = apiConfig();
         const blocked = await request!.get(`${apiUrl}/v1/projects`, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: authHeaders,
         });
         expect(blocked.status()).toBe(409);
         expect(await blocked.json()).toMatchObject({ code: "backup_restore_pending" });
@@ -135,11 +146,20 @@ webE2e.describe("backup export den", () => {
       expect(fs.existsSync(staged.recovery_copy_path)).toBe(true);
       await page.reload();
       await waitHarnessConnected(page);
-      const { apiUrl, token } = apiConfig();
       const projects = await request!.get(`${apiUrl}/v1/projects`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: authHeaders,
       });
       expect(projects.ok(), await projects.text()).toBeTruthy();
+      const restoredSession = await request!.get(
+        `${apiUrl}/v1/sessions/${preBackupSessionId}`,
+        { headers: authHeaders },
+      );
+      expect(restoredSession.status()).toBe(200);
+      const revertedIntervening = await request!.get(
+        `${apiUrl}/v1/sessions/${intervening.id}`,
+        { headers: authHeaders },
+      );
+      expect(revertedIntervening.status()).toBe(404);
     },
   );
 
@@ -148,17 +168,28 @@ webE2e.describe("backup export den", () => {
     request,
   }) => {
     await bootstrapChatSession(page, request);
-    await sendChatPrompt(page, "hello backup export");
+    const firstMarker = "hello backup export first session";
+    const secondMarker = "distinct second session export marker";
+    await sendChatPrompt(page, firstMarker);
     await expect(liveChatStage(page).getByTestId("chat-composer")).toBeEnabled({
       timeout: 90_000,
     });
-    const sessionId = await settledChatSessionId(page);
-    expect(sessionId).toBeTruthy();
+    const firstSessionId = await settledChatSessionId(page);
+    expect(firstSessionId).toBeTruthy();
+
+    const secondSessionId = await openNewChatSession(page);
+    expect(secondSessionId).not.toBe(firstSessionId);
+    await sendChatPrompt(page, secondMarker);
+    await expect(liveChatStage(page).getByTestId("chat-composer")).toBeEnabled({
+      timeout: 90_000,
+    });
+
+    await openSessionRow(page, firstSessionId);
 
     const { apiUrl, token } = apiConfig();
     for (const format of ["md", "json"] as const) {
       const res = await request!.get(
-        `${apiUrl}/v1/sessions/${sessionId}/export?format=${format}`,
+        `${apiUrl}/v1/sessions/${firstSessionId}/export?format=${format}`,
         { headers: { Authorization: `Bearer ${token}` } },
       );
       expect(res.ok(), await res.text()).toBeTruthy();
@@ -167,18 +198,38 @@ webE2e.describe("backup export den", () => {
       const match = /filename="([^"]+)"/.exec(disposition);
       expect(match?.[1]).toMatch(new RegExp(`\\.${format === "md" ? "md" : "json"}$`));
       const body = await res.text();
-      if (format === "md") {
-        expect(body.length).toBeGreaterThan(0);
-      } else {
+      expect(body).toContain(firstMarker);
+      expect(body).not.toContain(secondMarker);
+      if (format === "json") {
         const pageJson = JSON.parse(body) as { messages?: unknown[] };
         expect(Array.isArray(pageJson.messages)).toBeTruthy();
       }
     }
 
     await page.getByTestId("session-export-menu-trigger").click();
-    const downloadPromise = page.waitForEvent("download");
-    await page.getByTestId("session-export-md").click();
-    const download = await downloadPromise;
-    expect(download.suggestedFilename()).toMatch(/\.md$/);
+    const [mdDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("session-export-md").click(),
+    ]);
+    expect(mdDownload.suggestedFilename()).toMatch(/\.md$/);
+    const mdPath = await mdDownload.path();
+    expect(mdPath).toBeTruthy();
+    const mdContent = fs.readFileSync(mdPath!, "utf8");
+    expect(mdContent).toContain(firstMarker);
+    expect(mdContent).not.toContain(secondMarker);
+
+    await page.getByTestId("session-export-menu-trigger").click();
+    const [jsonDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("session-export-json").click(),
+    ]);
+    expect(jsonDownload.suggestedFilename()).toMatch(/\.json$/);
+    const jsonPath = await jsonDownload.path();
+    expect(jsonPath).toBeTruthy();
+    const jsonRaw = fs.readFileSync(jsonPath!, "utf8");
+    expect(jsonRaw).toContain(firstMarker);
+    expect(jsonRaw).not.toContain(secondMarker);
+    const jsonParsed = JSON.parse(jsonRaw) as { messages?: unknown[] };
+    expect(Array.isArray(jsonParsed.messages)).toBeTruthy();
   });
 });

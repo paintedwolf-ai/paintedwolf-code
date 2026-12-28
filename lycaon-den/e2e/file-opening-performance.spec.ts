@@ -26,8 +26,10 @@ modelIndependentWebE2e("a restored project joins its selected file without hydra
   await expect(editor).toContainText("file-19.ts");
   await expect(editor).toBeEditable();
   await expect.poll(() => joins.includes("file-18.ts")).toBe(true);
-  expect(joins[0]).toBe("file-19.ts");
-  expect(new Set(joins)).toEqual(new Set(["file-19.ts", "file-18.ts"]));
+  await page.evaluate(() => new Promise<void>(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 150))),
+  ));
+  expect(joins).toEqual(["file-19.ts", "file-18.ts"]);
   await expect(page.getByTestId("files-tab")).toHaveCount(20);
   await testInfo.attach("restored-document-joins", { body: JSON.stringify(joins), contentType: "application/json" });
 });

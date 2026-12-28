@@ -7,6 +7,18 @@ import {
 } from "./helpers.ts";
 import type { SettingsPricing } from "../src/api/types.ts";
 
+async function getPricingSettings(
+  request: Parameters<typeof bootstrapChatSession>[1],
+): Promise<SettingsPricing> {
+  const req = request!;
+  const { apiUrl, token } = apiConfig();
+  const res = await req.get(`${apiUrl}/v1/settings/pricing`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(res.ok(), await res.text()).toBeTruthy();
+  return (await res.json()) as SettingsPricing;
+}
+
 async function updatePricingSettings(
   request: Parameters<typeof bootstrapChatSession>[1],
   body: SettingsPricing,
@@ -96,29 +108,36 @@ webE2e.describe("cost tracking ui", () => {
     request,
   }) => {
     await bootstrapChatSession(page, request);
-    await updatePricingSettings(request, {
-      cost_tracking_enabled: false,
-      sources: [
-        { id: "models-dev", enabled: false },
-        { id: "litellm", enabled: false },
-        { id: "ai-pricing-fyi", enabled: false },
-      ],
-    });
-    await page.reload();
-    await expect(liveChatStage(page).getByTestId("chat-composer")).toBeVisible({
-      timeout: 90_000,
-    });
+    const originalPricing = await getPricingSettings(request);
+    try {
+      await updatePricingSettings(request, {
+        cost_tracking_enabled: false,
+        sources: [
+          { id: "models-dev", enabled: false },
+          { id: "litellm", enabled: false },
+          { id: "ai-pricing-fyi", enabled: false },
+        ],
+      });
+      const persisted = await getPricingSettings(request);
+      expect(persisted.cost_tracking_enabled).toBe(false);
+      await page.reload();
+      await expect(liveChatStage(page).getByTestId("chat-composer")).toBeVisible({
+        timeout: 90_000,
+      });
 
-    // The chip row itself stays (model/posture); only the cost chip is gated.
-    await expect(page.getByTestId("composer-status-chips")).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(page.getByTestId("status-chip-cost")).toHaveCount(0);
-    await page.getByTestId("project-cost-entry").click();
-    await expect(page.getByTestId("project-cost-view")).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(page.getByTestId("project-cost-tracking-off")).toBeVisible();
-    await expect(page.getByTestId("project-cost-guardrails")).toBeVisible();
+      // The chip row itself stays (model/posture); only the cost chip is gated.
+      await expect(page.getByTestId("composer-status-chips")).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.getByTestId("status-chip-cost")).toHaveCount(0);
+      await page.getByTestId("project-cost-entry").click();
+      await expect(page.getByTestId("project-cost-view")).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.getByTestId("project-cost-tracking-off")).toBeVisible();
+      await expect(page.getByTestId("project-cost-guardrails")).toBeVisible();
+    } finally {
+      await updatePricingSettings(request, originalPricing);
+    }
   });
 });

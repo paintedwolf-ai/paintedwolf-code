@@ -215,6 +215,17 @@ webE2e.describe("macOS accessibility", () => {
     await approve.press("Enter");
     const resolved = await resolveWait;
     expect(resolved.ok()).toBeTruthy();
+    const resolvePayload = resolved.request().postDataJSON() as {
+      action?: string;
+      decision?: string;
+      option_id?: string;
+    };
+    expect(resolvePayload.action ?? resolvePayload.decision).toBe("approve");
+    const injectedId = (injectBody as { checkpoint_id?: string; id?: string }).checkpoint_id
+      ?? (injectBody as { id?: string }).id;
+    if (injectedId) {
+      expect(resolved.url()).toContain(injectedId);
+    }
 
     await expect(card).toHaveCount(0, { timeout: 30_000 });
 
