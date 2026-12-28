@@ -16,6 +16,7 @@ import {
   setBriefingClockForTests,
 } from "../../briefing/briefing-live.ts";
 import { workerEvidenceSectionId } from "../../chat/worker/worker-evidence-model.ts";
+import { ChatDestinationScope } from "../../chat/composer/chat-destination-scope.tsx";
 import { createAppStore } from "../../store/app-state.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import {
@@ -107,13 +108,15 @@ function liveWorker(job: WorkerHistoryRound, fields: Partial<WorkerTask> = {}): 
 function renderDrawer(worker: WorkerTask, response: WorkerHistoryResponse) {
   setLycaonClientForTest({ getWorkerHistory: vi.fn().mockResolvedValue(response) } as never);
   return render(() => (
-    <WorkerTranscript
-      workerId={worker.id}
-      workers={[worker]}
-      appStore={createAppStore()}
-      projectDir="/repo"
-      rootRefs={[{ id: "root-1", path: "/repo", is_primary: true }]}
-    />
+    <ChatDestinationScope destination={{ projectId: "proj-other", sessionId: "other-active-chat" }}>
+      <WorkerTranscript
+        workerId={worker.id}
+        workers={[worker]}
+        appStore={createAppStore()}
+        projectDir="/repo"
+        rootRefs={[{ id: "root-1", path: "/repo", is_primary: true }]}
+      />
+    </ChatDestinationScope>
   ));
 }
 
@@ -189,9 +192,14 @@ describe("History round entry actions", () => {
 
     const landedEntry = roundEntry(landed.worker_id);
     fireEvent.click(within(landedEntry).getByTestId("worker-changed-path-add-to-chat"));
+    expect(addToChatSpy).toHaveBeenCalledTimes(1);
     expect(addToChatSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "path-file", projectId: "proj-1", rootId: "root-1", path: "src/config.ts" }),
+      { kind: "path-file", projectId: "proj-1", rootId: "root-1", path: "src/config.ts", name: "config.ts" },
       { destination: { projectId: "proj-1", sessionId: "sess-1" } },
+    );
+    expect(addToChatSpy).not.toHaveBeenCalledWith(
+      expect.anything(),
+      { destination: { projectId: "proj-other", sessionId: "other-active-chat" } },
     );
     fireEvent.click(within(landedEntry).getByTestId("worker-changed-path-open-merged"));
     await waitFor(() => {

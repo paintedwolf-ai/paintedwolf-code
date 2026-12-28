@@ -556,7 +556,22 @@ describe("WorkerTranscript", () => {
       globalThis.ResizeObserver = originalResizeObserver;
     });
 
-    const listSessionMessages = vi.fn().mockResolvedValue({ messages: [], watermark: 0 });
+    const olderRow = {
+      id: "m-10",
+      ord: 10,
+      role: "assistant" as const,
+      origin: "model" as const,
+      authority: "none" as const,
+      trust_tier: "trusted" as const,
+      content: "Older paged worker message",
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const listSessionMessages = vi.fn().mockResolvedValue({
+      messages: [olderRow],
+      watermark: 20,
+      turn_clocks: {},
+      turn_loads: {},
+    });
     setLycaonClientForTest({ listSessionMessages } as never);
     onTestFinished(() => setLycaonClientForTest(null));
 
@@ -624,12 +639,22 @@ describe("WorkerTranscript", () => {
     await waitFor(() => expect(pane.style.getPropertyValue("--worker-reading-h")).toBe("400px"));
 
     const activityBody = viewport.querySelector<HTMLElement>('[data-section="activity"] .den-worker-transcript-section-body');
-    if (activityBody) {
-      activityBody.getBoundingClientRect = () =>
-        ({ top: 10, bottom: 300, left: 0, right: 400, width: 400, height: 290, x: 0, y: 10, toJSON: () => ({}) }) as DOMRect;
-    }
+    expect(activityBody).not.toBeNull();
+    activityBody!.getBoundingClientRect = () =>
+      ({ top: -10, bottom: 300, left: 0, right: 400, width: 400, height: 310, x: 0, y: -10, toJSON: () => ({}) }) as DOMRect;
+    // Isolate paging fetch from any initial load and verify the older cursor & applied row.
+    listSessionMessages.mockClear();
     flushScrollportFrameForTests(viewport);
-    await waitFor(() => expect(listSessionMessages).toHaveBeenCalledWith("child-1", expect.anything()));
+    await waitFor(() =>
+      expect(listSessionMessages).toHaveBeenCalledWith(
+        "child-1",
+        expect.objectContaining({ beforeMessageId: "m-20" }),
+      ),
+    );
+    await waitFor(() =>
+      expect(appStore.state.workerTranscripts["child-1"]?.rows.map((m) => m.id)).toEqual(["m-10", "m-20"]),
+    );
+    expect(await within(activityBody!).findByText("Older paged worker message")).toBeTruthy();
 
     viewport.scrollTop = 240;
     flush(() => setSelected("job-2"));
