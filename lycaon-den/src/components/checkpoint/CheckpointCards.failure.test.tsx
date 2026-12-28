@@ -39,16 +39,18 @@ it("submits an applied file change as that checkpoint's decision", async () => {
   expect(resolveCheckpoint.mock.calls[0]?.[2]).toMatchObject({ kind: "content_apply", decision: "approve" });
 });
 
-it("removes the path's review rule before applying when review is skipped for good", async () => {
+it("removes the exact path review rule when review is skipped permanently", async () => {
   const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
   const updateReviewSettings = vi.fn().mockResolvedValue({});
   const getReviewSettings = vi.fn().mockResolvedValue({ review_paths: [{ path: "notes.txt" }, { path: "other.txt" }] });
   mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, updateReviewSettings, getReviewSettings }));
-  fireEvent.click(screen.getByTestId("content-apply-skip-face"));
+  const skipFace = await screen.findByTestId("content-apply-skip-face");
+  fireEvent.click(skipFace);
   flush();
   fireEvent.click(screen.getByTestId("approval-grant-menu").querySelector('[data-offer-id="always"]')!);
   flush();
-  await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledOnce());
+  await waitFor(() => expect(updateReviewSettings).toHaveBeenCalledOnce());
+  expect(resolveCheckpoint).toHaveBeenCalledOnce();
   expect(updateReviewSettings).toHaveBeenCalledWith({ review_paths: [{ path: "other.txt" }] }, "project");
   expect(resolveCheckpoint.mock.calls[0]?.[2]).toMatchObject({ kind: "content_apply", decision: "approve" });
 });
