@@ -50,7 +50,7 @@ func TestGitRestoreCommandEnforcesDistinctTargetBound(t *testing.T) {
 		return h, paths, headSHA
 	}
 
-	assertRejected := func(t *testing.T, h *harness, paths []string, headSHA string, res execOutcome, reviewed int, wantRequested int, stageDirty bool) {
+	assertRejected := func(t *testing.T, h *harness, paths []string, headSHA string, res run, reviewed int, wantRequested int, stageDirty bool) {
 		t.Helper()
 		rej := toolrejection.AsToolReject(res.err)
 		if rej == nil {
