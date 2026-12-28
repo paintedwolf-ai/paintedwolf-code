@@ -4,6 +4,9 @@ import { cleanup, render, screen } from "@solidjs/testing-library";
 import type { ContextMenuItem } from "../../components/ContextMenu.tsx";
 
 let tauri = true;
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async () => undefined),
+}));
 vi.mock("../runtime.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../runtime.ts")>()),
   tauriPlatform: () => "linux" as const,
@@ -37,6 +40,7 @@ const {
   saveShortcutOverride,
   shortcutOverrides,
 } = await import("../../settings/system/shortcut-prefs.ts");
+const { resetAppStateSnapshotForTests } = await import("../../store/app-state-snapshot.ts");
 const { setWindowFullscreenForTests, setWindowMaximizedForTests } = await import("../windows/window-maximized.ts");
 const { AppMenuButton } = await import("../../components/shell/AppMenuButton.tsx");
 const { EditorState } = await import("@codemirror/state");
@@ -69,6 +73,7 @@ afterEach(() => {
   cleanup();
   document.body.replaceChildren();
   resetShortcutPrefsForTests();
+  resetAppStateSnapshotForTests();
   resetDispatcherForTests();
   resetContributionStoreForTest();
   setShortcutPlatformForTests(null);
@@ -105,16 +110,16 @@ describe("inWindowAppMenuItems", () => {
     expect(displayedFor()).toBe("Ctrl+/");
     expect(effectiveAll()).toContain("Ctrl+/");
 
-    const saved = await saveShortcutOverride(bindingId, "Mod+Alt+/");
+    const saved = await saveShortcutOverride(bindingId, "Mod+J");
     expect(saved).toEqual({ ok: true });
-    expect(displayedFor()).toBe("Ctrl+Alt+/");
-    expect(effectiveAll()).toContain("Ctrl+Alt+/");
+    expect(displayedFor()).toBe("Ctrl+J");
+    expect(effectiveAll()).toContain("Ctrl+J");
     expect(effectiveAll()).not.toContain("Ctrl+/");
 
     await clearShortcutOverride(bindingId);
     expect(displayedFor()).toBe("Ctrl+/");
     expect(effectiveAll()).toContain("Ctrl+/");
-    expect(effectiveAll()).not.toContain("Ctrl+Alt+/");
+    expect(effectiveAll()).not.toContain("Ctrl+J");
   });
 
   it("runs a chosen command through the menu activation gate", () => {

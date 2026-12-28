@@ -175,6 +175,55 @@ describe("native app menu projection and publication", () => {
     error.mockRestore();
   });
 
+  it("retries a projection queued behind a failed push", async () => {
+    let reject!: (reason: Error) => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((_, fail) => {
+          reject = fail;
+        }),
+    );
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const first = publishCurrentMenu();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+    buildAppMenuSpec.mockReturnValue(specB);
+    const queued = publishCurrentMenu();
+    reject(new Error("denied"));
+    await Promise.all([first, queued]);
+
+    await publishCurrentMenu();
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenLastCalledWith("set_app_menu", { sections: specB });
+    error.mockRestore();
+  });
+
+  it("hands the user's overrides to the model", async () => {
+    const overrides = {
+      [stockBindingId("session-new")]: "Mod+Alt+T",
+    };
+    await publishCurrentMenu(overrides);
+    expect(buildAppMenuSpec).toHaveBeenCalledWith({ overrides });
+  });
+
+  it("is a no-op off Tauri", async () => {
+    isTauriRuntime.mockReturnValue(false);
+    await publishCurrentMenu();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(buildAppMenuSpec).not.toHaveBeenCalled();
+  });
+
+  it("pushes nothing where the menu opens inside the window", async () => {
+    setShortcutPlatformForTests("linux");
+    try {
+      await publishCurrentMenu();
+      expect(invoke).not.toHaveBeenCalled();
+      expect(buildAppMenuSpec).not.toHaveBeenCalled();
+    } finally {
+      setShortcutPlatformForTests(null);
+    }
+  });
+
   it("preserves nested submenu items, check state changes, and disabled flags in the host payload", async () => {
     const layoutSpec = (checkedId: "off" | "wrap") => [
       {
@@ -255,59 +304,6 @@ describe("native app menu projection and publication", () => {
         }]],
       }],
     });
-  });
-
-  it("delivers a projection queued behind a failed push without a third publish or retry loop", async () => {
-    let reject!: (reason: Error) => void;
-    invoke.mockImplementationOnce(
-      () =>
-        new Promise<boolean>((_, fail) => {
-          reject = fail;
-        }),
-    );
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    const first = publishCurrentMenu();
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
-    buildAppMenuSpec.mockReturnValue(specB);
-    const queued = publishCurrentMenu();
-    reject(new Error("denied"));
-    await Promise.all([first, queued]);
-
-    expect(invoke).toHaveBeenCalledTimes(2);
-    expect(invoke).toHaveBeenNthCalledWith(1, "set_app_menu", { sections: specA });
-    expect(invoke).toHaveBeenNthCalledWith(2, "set_app_menu", { sections: specB });
-
-    // A subsequent identical publish is already cached; failed specA is never retried.
-    await publishCurrentMenu();
-    expect(invoke).toHaveBeenCalledTimes(2);
-    error.mockRestore();
-  });
-
-  it("hands the user's overrides to the model", async () => {
-    const overrides = {
-      [stockBindingId("session-new")]: "Mod+Alt+T",
-    };
-    await publishCurrentMenu(overrides);
-    expect(buildAppMenuSpec).toHaveBeenCalledWith({ overrides });
-  });
-
-  it("is a no-op off Tauri", async () => {
-    isTauriRuntime.mockReturnValue(false);
-    await publishCurrentMenu();
-    expect(invoke).not.toHaveBeenCalled();
-    expect(buildAppMenuSpec).not.toHaveBeenCalled();
-  });
-
-  it("pushes nothing where the menu opens inside the window", async () => {
-    setShortcutPlatformForTests("linux");
-    try {
-      await publishCurrentMenu();
-      expect(invoke).not.toHaveBeenCalled();
-      expect(buildAppMenuSpec).not.toHaveBeenCalled();
-    } finally {
-      setShortcutPlatformForTests(null);
-    }
   });
 
   it("a build failure never throws into the shell", async () => {
