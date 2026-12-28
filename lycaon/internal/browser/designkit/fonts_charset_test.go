@@ -40,10 +40,9 @@ func parseWOFF2Tables(data []byte) (*woff2Tables, error) {
 	offset := 48
 
 	type tableEntry struct {
-		tagIdx          byte
-		customTag       string
-		origLength      uint32
-		transformLength uint32
+		tagIdx       byte
+		customTag    string
+		streamLength uint32
 	}
 
 	readBase128 := func() (uint32, error) {
@@ -82,18 +81,20 @@ func parseWOFF2Tables(data []byte) (*woff2Tables, error) {
 		if err != nil {
 			return nil, err
 		}
-		transformLen := origLen
-		if (flags&0xc0) != 0xc0 && (tagIdx == 10 || tagIdx == 11) {
-			transformLen, err = readBase128()
+		streamLen := origLen
+		transformVersion := (flags >> 6) & 0x03
+		hasTransformLen := (tagIdx == 10 || tagIdx == 11) && transformVersion != 3 ||
+			(tagIdx != 10 && tagIdx != 11) && transformVersion != 0
+		if hasTransformLen {
+			streamLen, err = readBase128()
 			if err != nil {
 				return nil, err
 			}
 		}
 		tables[i] = tableEntry{
-			tagIdx:          tagIdx,
-			customTag:       customTag,
-			origLength:      origLen,
-			transformLength: transformLen,
+			tagIdx:       tagIdx,
+			customTag:    customTag,
+			streamLength: streamLen,
 		}
 	}
 
@@ -111,10 +112,7 @@ func parseWOFF2Tables(data []byte) (*woff2Tables, error) {
 	var streamOffset uint32
 	var cmapData, nameData []byte
 	for _, t := range tables {
-		size := t.origLength
-		if t.transformLength > 0 {
-			size = t.transformLength
-		}
+		size := t.streamLength
 		end := int(streamOffset) + int(size)
 		if end <= len(decompressed) && int(streamOffset) <= end {
 			slice := decompressed[streamOffset:end]
