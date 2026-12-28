@@ -804,6 +804,17 @@ func renderGroupsTS(enums []EnumDef) ([]byte, bool) {
 		fmt.Fprintf(&b, "export function is%s(value: string | undefined): value is %s {\n", e.Name, e.Name)
 		fmt.Fprintf(&b, "  return value !== undefined && Object.hasOwn(%s_GROUPS, value);\n}\n", constant)
 		for _, group := range groups {
+			members, _ := e.groupValues(group)
+			b.WriteString("\n/**\n")
+			for _, line := range wrapComment(group+": "+strings.TrimSpace(e.Groups[group]), 76) {
+				b.WriteString(" * " + line + "\n")
+			}
+			b.WriteString(" */\n")
+			fmt.Fprintf(&b, "export const %s_%s_VALUES = [\n", constant, strings.ToUpper(group))
+			for _, value := range members {
+				fmt.Fprintf(&b, "  %q,\n", value.ID)
+			}
+			fmt.Fprintf(&b, "] as const satisfies readonly %s[];\n", e.Name)
 			b.WriteString("\n/**\n")
 			for _, line := range wrapComment(group+": "+strings.TrimSpace(e.Groups[group]), 76) {
 				b.WriteString(" * " + line + "\n")

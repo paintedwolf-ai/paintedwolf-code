@@ -30750,21 +30750,8 @@ components:
           type: string
           format: uuid
         status:
-          type: string
-          enum:
-            - pending
-            - queued
-            - running
-            - waiting_for_owner
-            - completed
-            - failed
-            - fenced
-            - canceled
-            - skipped_overlap
-            - skipped_unchanged
-            - skipped_daily_cap
-            - skipped_busy
-            - missed
+          x-go-type: string
+          $ref: '#/components/schemas/WatchRunStatus'
         scheduled_at:
           type: string
           format: date-time
@@ -49163,6 +49150,23 @@ components:
         - disabled
         - completed
         - deleted
+    WatchRunStatus:
+      type: string
+      description: The lifecycle of one standing watch run.
+      enum:
+        - pending
+        - queued
+        - running
+        - waiting_for_owner
+        - completed
+        - failed
+        - fenced
+        - canceled
+        - skipped_overlap
+        - skipped_unchanged
+        - skipped_daily_cap
+        - skipped_busy
+        - missed
     StandingWatchUpdateState:
       type: string
       description: State a standing watch update may request.

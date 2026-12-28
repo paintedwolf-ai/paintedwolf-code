@@ -11849,8 +11849,7 @@ export interface components {
             watch_name: string;
             /** Format: uuid */
             project_id: string;
-            /** @enum {string} */
-            status: "pending" | "queued" | "running" | "waiting_for_owner" | "completed" | "failed" | "fenced" | "canceled" | "skipped_overlap" | "skipped_unchanged" | "skipped_daily_cap" | "skipped_busy" | "missed";
+            status: components["schemas"]["WatchRunStatus"];
             /** Format: date-time */
             scheduled_at: string;
             /** Format: uuid */
@@ -19694,6 +19693,11 @@ export interface components {
          * @enum {string}
          */
         WatchRunWatchState: "enabled" | "paused" | "disabled" | "completed" | "deleted";
+        /**
+         * @description The lifecycle of one standing watch run.
+         * @enum {string}
+         */
+        WatchRunStatus: "pending" | "queued" | "running" | "waiting_for_owner" | "completed" | "failed" | "fenced" | "canceled" | "skipped_overlap" | "skipped_unchanged" | "skipped_daily_cap" | "skipped_busy" | "missed";
         /**
          * @description State a standing watch update may request.
          * @enum {string}
@@ -36217,6 +36221,7 @@ export type SourceViewSearchPage = components["schemas"]["SourceViewSearchPage"]
 export type SourcePresentationCreate = components["schemas"]["SourcePresentationCreate"];
 export type SourcePresentation = components["schemas"]["SourcePresentation"];
 export type WatchRunWatchState = components["schemas"]["WatchRunWatchState"];
+export type WatchRunStatus = components["schemas"]["WatchRunStatus"];
 export type StandingWatchUpdateState = components["schemas"]["StandingWatchUpdateState"];
 export type EventScopeKind = components["schemas"]["EventScopeKind"];
 export type EventScope = components["schemas"]["EventScope"];

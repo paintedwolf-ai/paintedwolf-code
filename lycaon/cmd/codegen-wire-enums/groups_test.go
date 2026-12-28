@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -75,5 +76,31 @@ func TestRenderVocabCatalogJSONEmitsValuesAndGroups(t *testing.T) {
 	pe := got.Vocabularies["PlainEnum"]
 	if !slices.Equal(pe.Values, []string{"alpha", "beta"}) || len(pe.Groups) != 0 {
 		t.Fatalf("PlainEnum = %+v", pe)
+	}
+}
+
+func TestRenderGroupsTSEmitsOrderedGroupValueTuples(t *testing.T) {
+	enums := []EnumDef{
+		{
+			Name:      "WatchRunStatus",
+			GoPackage: "lycaon/internal/watch",
+			OpenAPI:   true,
+			Groups:    map[string]string{"unsettled": "Unsettled runs in ascending priority."},
+			Values: []EnumValue{
+				{ID: "pending", Groups: []string{"unsettled"}},
+				{ID: "queued", Groups: []string{"unsettled"}},
+				{ID: "running", Groups: []string{"unsettled"}},
+				{ID: "waiting_for_owner", Groups: []string{"unsettled"}},
+				{ID: "completed"},
+			},
+		},
+	}
+	raw, ok := renderGroupsTS(enums)
+	if !ok {
+		t.Fatal("renderGroupsTS returned ok=false")
+	}
+	want := "export const WATCH_RUN_STATUS_UNSETTLED_VALUES = [\n  \"pending\",\n  \"queued\",\n  \"running\",\n  \"waiting_for_owner\",\n] as const satisfies readonly WatchRunStatus[];"
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("renderGroupsTS missing ordered tuple %q in:\n%s", want, string(raw))
 	}
 }

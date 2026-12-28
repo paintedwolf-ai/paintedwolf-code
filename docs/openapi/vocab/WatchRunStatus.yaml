@@ -4,6 +4,7 @@
 name: WatchRunStatus
 go_package: lycaon/internal/watch
 go_const_prefix: Run
+openapi: true
 description: The lifecycle of one standing watch run.
 groups:
   unsettled: The run has not ended, so settling it records its outcome.

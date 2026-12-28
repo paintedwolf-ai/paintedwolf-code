@@ -122,9 +122,11 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 		for _, doc := range byPkg[dir] {
 			typeName := doc.goTypeName()
 			wantGroups := map[string][]string{}
+			wantOrderedGroups := map[string][]string{}
 			for g := range doc.Groups {
 				pg := toPascal(g)
 				wantGroups[pg] = nil
+				wantOrderedGroups[pg] = nil
 				wantGoFuncs[pkgPath][typeName+".Is"+pg] = true
 				wantGoFuncs[pkgPath][typeName+pg+"Values"] = true
 			}
@@ -132,6 +134,7 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 				for _, g := range v.Groups {
 					pg := toPascal(g)
 					wantGroups[pg] = append(wantGroups[pg], v.ID)
+					wantOrderedGroups[pg] = append(wantOrderedGroups[pg], v.ID)
 				}
 			}
 			for pg, list := range wantGroups {
@@ -151,7 +154,7 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 					r.Diff(fmt.Sprintf("%s.Is%s() Go vs YAML", doc.Name, pg), wantGroups[pg], got)
 				}
 				if got, ok := gotSlices[pg]; ok {
-					r.Diff(fmt.Sprintf("%s%sValues() Go vs YAML", doc.Name, pg), wantGroups[pg], got)
+					checkOrderedGroup(r, fmt.Sprintf("%s%sValues() Go vs YAML", doc.Name, pg), wantOrderedGroups[pg], got)
 				}
 			}
 		}
@@ -207,6 +210,7 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 	defer tree.Release()
 
 	denTables := map[string]map[string][]string{} // SCREAMING_NAME -> member -> sorted groups
+	denValueArrays := map[string][]string{}       // SCREAMING_NAME_GROUP -> ordered values
 	denPreds := map[string]bool{}                 // exported function names
 
 	var walk func(*gotreesitter.Node)
@@ -224,6 +228,10 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 					if tbl, ok := parseDenGroupTable(valNode, lang, src); ok {
 						denTables[strings.TrimSuffix(constName, "_GROUPS")] = tbl
 					}
+				} else if strings.HasSuffix(constName, "_VALUES") {
+					if vals, ok := parseDenStringArray(valNode, lang, src); ok {
+						denValueArrays[strings.TrimSuffix(constName, "_VALUES")] = vals
+					}
 				}
 			}
 		case "function_declaration":
@@ -237,6 +245,7 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 	}
 	walk(tree.RootNode())
 	r.Expect(len(denTables), "Den vocab-groups.generated.ts group tables")
+	r.Expect(len(denValueArrays), "Den vocab-groups.generated.ts ordered group value arrays")
 	r.Expect(len(denPreds), "Den vocab-groups.generated.ts exported predicates")
 
 	wantByConst := map[string]groupedVocabDecl{}
@@ -249,6 +258,7 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 	r.Expect(len(wantByConst), "wire-exposed grouped vocabularies for Den")
 	r.Diff("Den vocab-groups.generated.ts tables vs YAML", sortedMapKeys(wantByConst), sortedMapKeys(denTables))
 
+	wantValueArrayKeys := make([]string, 0)
 	for _, constKey := range sortedMapKeys(wantByConst) {
 		doc := wantByConst[constKey]
 		gotTable, ok := denTables[constKey]
@@ -256,15 +266,29 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 			continue
 		}
 		wantMembers := make(map[string][]string, len(doc.Values))
+		wantOrderedByGroup := make(map[string][]string, len(doc.Groups))
+		for g := range doc.Groups {
+			wantOrderedByGroup[g] = nil
+		}
 		for _, v := range doc.Values {
 			gs := append([]string(nil), v.Groups...)
 			slices.Sort(gs)
 			wantMembers[v.ID] = gs
+			for _, g := range v.Groups {
+				wantOrderedByGroup[g] = append(wantOrderedByGroup[g], v.ID)
+			}
 		}
 		r.Diff(doc.Name+" Den table members vs YAML", sortedMapKeys(wantMembers), sortedMapKeys(gotTable))
 		for _, member := range sortedMapKeys(wantMembers) {
 			if gotGroups, exists := gotTable[member]; exists {
 				r.Diff(fmt.Sprintf("%s[%s] Den groups vs YAML", doc.Name, member), wantMembers[member], gotGroups)
+			}
+		}
+		for _, g := range sortedMapKeys(doc.Groups) {
+			arrayKey := constKey + "_" + strings.ToUpper(g)
+			wantValueArrayKeys = append(wantValueArrayKeys, arrayKey)
+			if gotVals, exists := denValueArrays[arrayKey]; exists {
+				checkOrderedGroup(r, fmt.Sprintf("%s_%s_VALUES Den vs YAML", constKey, strings.ToUpper(g)), wantOrderedByGroup[g], gotVals)
 			}
 		}
 		wantPreds := make([]string, 0, len(doc.Groups))
@@ -280,8 +304,74 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 		}
 		r.Diff(doc.Name+" Den group predicates vs YAML", wantPreds, gotPreds)
 	}
+	slices.Sort(wantValueArrayKeys)
+	r.Diff("Den vocab-groups.generated.ts ordered group value arrays vs YAML", wantValueArrayKeys, sortedMapKeys(denValueArrays))
 
 	verifyGroupedVocabDenConsumers(r, declared, denPreds)
+}
+
+func parseDenStringArray(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) ([]string, bool) {
+	arr := findFirstNode(node, lang, "array")
+	if arr == nil {
+		return nil, false
+	}
+	var out []string
+	for i := 0; i < arr.NamedChildCount(); i++ {
+		elt := arr.NamedChild(i)
+		if elt.Type(lang) == "string" {
+			out = append(out, strings.Trim(elt.Text(src), `"'`))
+		}
+	}
+	return out, len(out) > 0
+}
+
+// checkOrderedGroup compares two ordered member lists and reports missing,
+// extra, duplicate, and order-drift mismatches distinctly.
+func checkOrderedGroup(r *invariants.Run, label string, want, got []string) {
+	if msg := orderedGroupDrift(label, want, got); msg != "" {
+		r.Report("%s", msg)
+	}
+}
+
+func orderedGroupDrift(label string, want, got []string) string {
+	if slices.Equal(want, got) {
+		return ""
+	}
+	wantCounts := map[string]int{}
+	for _, v := range want {
+		wantCounts[v]++
+	}
+	gotCounts := map[string]int{}
+	for _, v := range got {
+		gotCounts[v]++
+	}
+	var missing, extra, duplicates []string
+	for _, v := range sortedMapKeys(wantCounts) {
+		if gotCounts[v] == 0 {
+			missing = append(missing, v)
+		}
+	}
+	for _, v := range sortedMapKeys(gotCounts) {
+		if wantCounts[v] == 0 {
+			extra = append(extra, v)
+		} else if gotCounts[v] > wantCounts[v] {
+			duplicates = append(duplicates, v)
+		}
+	}
+	if len(missing) > 0 || len(extra) > 0 || len(duplicates) > 0 {
+		var parts []string
+		if len(missing) > 0 {
+			parts = append(parts, fmt.Sprintf("missing=%v", missing))
+		}
+		if len(extra) > 0 {
+			parts = append(parts, fmt.Sprintf("extra=%v", extra))
+		}
+		if len(duplicates) > 0 {
+			parts = append(parts, fmt.Sprintf("duplicate=%v", duplicates))
+		}
+		return fmt.Sprintf("%s: membership drift (%s); want=%v got=%v", label, strings.Join(parts, ", "), want, got)
+	}
+	return fmt.Sprintf("%s: order drift; want=%v got=%v", label, want, got)
 }
 
 func parseDenGroupTable(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (map[string][]string, bool) {
@@ -383,7 +473,6 @@ func returnSliceConstValues(body *ast.BlockStmt, constVals map[string]string) (s
 				vals = append(vals, v)
 			}
 		}
-		slices.Sort(vals)
 		return typeName, vals, true
 	}
 	return "", nil, false

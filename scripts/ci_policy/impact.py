@@ -34,7 +34,7 @@ PROSE = {"AGENTS.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "README.md", "REP
          "lycaon/AGENTS.md", "lycaon-den/AGENTS.md"}
 # What the Den suite builds from: its tree, the wire contract it generates types from, the host
 # configuration its tests read, the changelog it embeds, and its runtime pins.
-FRONTEND_INPUTS = ("lycaon-den/", "docs/openapi/", "lycaon/config/")
+FRONTEND_INPUTS = ("lycaon-den/", "docs/openapi/", "lycaon/config/", "schemas/fixtures/")
 FRONTEND_FILES = {"CHANGELOG.md", ".bun-version", ".node-version"}
 # Den's own suites outside its source: the browser journeys and their fixtures.
 DEN_TESTS = "lycaon-den/e2e/"
