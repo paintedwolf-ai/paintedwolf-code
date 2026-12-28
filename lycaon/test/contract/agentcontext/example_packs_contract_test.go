@@ -34,7 +34,7 @@ var exampleUnits = map[string][]string{
 		"tools/profiles/example_docs_only",
 	},
 	"tool-voice": {
-		"tools/schemas/wc",
+		"tools/operation-schemas/wc",
 	},
 	"team-flow": {
 		"workflows/example-triage",
