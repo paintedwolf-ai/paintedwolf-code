@@ -146,11 +146,17 @@ func (idx *AdmittedRuleIndex) BindFixture(fx ConformanceFixture) (ConformanceFix
 	}
 	docs := make([]json.RawMessage, 0, len(refs))
 	rules := make([]*Rule, 0, len(refs))
+	seenRules := make(map[*Rule]bool, len(refs))
 	for _, ref := range refs {
 		rule, err := idx.resolve(ref)
 		if err != nil {
 			return ConformanceFixture{}, nil, fmt.Errorf("fixture %s: %w", fixtureName(fx), err)
 		}
+		if seenRules[rule] {
+			resolvedRef := RuleRef{Namespace: strings.TrimSpace(rule.Namespace), ID: strings.TrimSpace(rule.ID)}
+			return ConformanceFixture{}, nil, fmt.Errorf("fixture %s: duplicate resolved rule %q", fixtureName(fx), resolvedRef.String())
+		}
+		seenRules[rule] = true
 		raw, err := rule.RawJSON()
 		if err != nil {
 			return ConformanceFixture{}, nil, fmt.Errorf("fixture %s: %w", fixtureName(fx), err)

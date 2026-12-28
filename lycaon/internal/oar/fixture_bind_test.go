@@ -114,11 +114,30 @@ func TestBindFixtureToRules_IdentityOrderAndDiagnostics(t *testing.T) {
 		t.Fatalf("expected missing admitted rule error, got %v", err)
 	}
 
-	// Ambiguous bare ID across namespaces fails, while namespace-qualified ref succeeds.
+	// Duplicate resolved reference (bare + qualified to the same rule) fails.
+	dupResolvedFx := ConformanceFixture{
+		ID:   "dup-resolved",
+		Rule: json.RawMessage(`[{"id":"RULE_A"},{"id":"RULE_A","namespace":"ns.one"}]`),
+	}
+	if _, _, err := abIdx.BindFixture(dupResolvedFx); err == nil || !strings.Contains(err.Error(), "duplicate resolved rule") {
+		t.Fatalf("expected duplicate resolved rule error, got %v", err)
+	}
+
+	// Distinct namespaces with the same bare ID preserve declared order.
 	sharedIdx, err := NewAdmittedRuleIndex([]*Rule{sharedOne, sharedTwo})
 	if err != nil {
 		t.Fatalf("NewAdmittedRuleIndex(shared): %v", err)
 	}
+	bothNSFx := ConformanceFixture{
+		ID:   "both-namespaces",
+		Rule: json.RawMessage(`[{"id":"SHARED","namespace":"ns.two"},{"id":"SHARED","namespace":"ns.one"}]`),
+	}
+	if _, gotRules, err := sharedIdx.BindFixture(bothNSFx); err != nil ||
+		len(gotRules) != 2 || gotRules[0].Namespace != "ns.two" || gotRules[1].Namespace != "ns.one" {
+		t.Fatalf("distinct namespace multi-rule failed: rules=%+v err=%v", gotRules, err)
+	}
+
+	// Ambiguous bare ID across namespaces fails, while namespace-qualified ref succeeds.
 	ambigFx := ConformanceFixture{ID: "ambig", Rule: json.RawMessage(`{"id":"SHARED"}`)}
 	if _, _, err := sharedIdx.BindFixture(ambigFx); err == nil || !strings.Contains(err.Error(), "ambiguous rule identity") {
 		t.Fatalf("expected ambiguous rule identity error, got %v", err)
@@ -206,5 +225,84 @@ func TestCheckRuleFiles_PartialSelectionScopingAndStandaloneCorpus(t *testing.T)
 	}
 	if len(standaloneGot) != 1 || !standaloneGot[0].OK() || standaloneGot[0].Scenarios != 1 {
 		t.Fatalf("standalone fixture results = %+v, want 1 passing fixture", standaloneGot)
+	}
+}
+
+func TestCheckRuleFiles_CoalescedMultiFileAndSpanningAutoFixture(t *testing.T) {
+	ruleB := strings.ReplaceAll(authorCheckRule, "AUTHOR_CHECK_RULE", "SECOND_CHECK_RULE")
+	ruleC := strings.ReplaceAll(authorCheckRule, "AUTHOR_CHECK_RULE", "THIRD_CHECK_RULE")
+	fxA := `{
+  "id": "fires-a",
+  "rule": { "id": "AUTHOR_CHECK_RULE" },
+  "input": { "anchor": "tool.pre_invoke", "facts": { "tool": "write", "paintedwolf.session_posture": "spec" }, "host_facts": { "paintedwolf.session_posture": "string" } },
+  "expected": { "decision": "block", "code": "AUTHOR_CHECK_RULE" }
+}`
+	fxB := strings.ReplaceAll(fxA, "AUTHOR_CHECK_RULE", "SECOND_CHECK_RULE")
+	fxB = strings.Replace(fxB, "fires-a", "fires-b", 1)
+	fxC := strings.ReplaceAll(fxA, "AUTHOR_CHECK_RULE", "THIRD_CHECK_RULE")
+	fxC = strings.Replace(fxC, "fires-a", "fires-c", 1)
+
+	policyDir := authorCheckPaths(t, authorCheckRule, map[string]string{
+		"fires_a.json": fxA,
+		"fires_b.json": fxB,
+		"fires_c.json": fxC,
+	})
+	if err := os.WriteFile(filepath.Join(policyDir, "SECOND_CHECK_RULE.yaml"), []byte(ruleB), 0o600); err != nil {
+		t.Fatalf("write SECOND_CHECK_RULE.yaml: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(policyDir, "THIRD_CHECK_RULE.yaml"), []byte(ruleC), 0o600); err != nil {
+		t.Fatalf("write THIRD_CHECK_RULE.yaml: %v", err)
+	}
+
+	// Selecting A.yaml and B.yaml in the same dir coalesces into one directory
+	// load, passes both A and B once, and skips C's auto fixture.
+	pathA := filepath.Join(policyDir, "AUTHOR_CHECK_RULE.yaml")
+	pathB := filepath.Join(policyDir, "SECOND_CHECK_RULE.yaml")
+	gotAB, err := CheckRuleFiles(context.Background(), []string{pathA, pathB}, authorCheckOpts(t))
+	if err != nil {
+		t.Fatalf("CheckRuleFiles(A, B): %v", err)
+	}
+	if len(gotAB) != 2 || !gotAB[0].OK() || !gotAB[1].OK() {
+		t.Fatalf("coalesced A+B results = %+v, want 2 passing rules", gotAB)
+	}
+
+	// Passing both a file and its containing directory lets whole-directory win.
+	gotWhole, err := CheckRuleFiles(context.Background(), []string{pathA, policyDir}, authorCheckOpts(t))
+	if err != nil {
+		t.Fatalf("CheckRuleFiles(A + dir): %v", err)
+	}
+	if len(gotWhole) != 3 {
+		t.Fatalf("whole-directory coalescing results = %d, want 3: %+v", len(gotWhole), gotWhole)
+	}
+	for _, r := range gotWhole {
+		if !r.OK() {
+			t.Fatalf("whole-directory rule %s failed: %+v", r.RuleID, r)
+		}
+	}
+
+	// Auto-discovered multi-rule fixture spanning selected A and unselected C
+	// must fail explicitly rather than silently passing.
+	spanningAC := `{
+  "id": "spans-a-and-c",
+  "rule": [{ "id": "AUTHOR_CHECK_RULE" }, { "id": "THIRD_CHECK_RULE" }],
+  "input": { "anchor": "tool.pre_invoke", "facts": { "tool": "write", "paintedwolf.session_posture": "spec" }, "host_facts": { "paintedwolf.session_posture": "string" } },
+  "expected": { "decision": "block", "code": "AUTHOR_CHECK_RULE" }
+}`
+	spanPath := filepath.Join(filepath.Dir(policyDir), "conformance", "spans_ac.json")
+	if err := os.WriteFile(spanPath, []byte(spanningAC), 0o600); err != nil {
+		t.Fatalf("write spanning fixture: %v", err)
+	}
+	gotSpan, err := CheckRuleFiles(context.Background(), []string{pathA}, authorCheckOpts(t))
+	if err != nil {
+		t.Fatalf("CheckRuleFiles(A with spanning fixture): %v", err)
+	}
+	sawSpanFailure := false
+	for _, r := range gotSpan {
+		if r.Code == RuleCheckScenarioMismatch && strings.Contains(r.Detail, "THIRD_CHECK_RULE") {
+			sawSpanFailure = true
+		}
+	}
+	if !sawSpanFailure {
+		t.Fatalf("expected explicit failure for spanning auto fixture [A, C], got %+v", gotSpan)
 	}
 }
