@@ -81,7 +81,10 @@ describe("the turn's changed files", () => {
       page([fileFixture("a.go", [5])], "opaque-A"),
     ];
     let at = 0;
-    const list = vi.fn(async () => pages[at++ % pages.length]!);
+    const list = vi.fn(async () => {
+      if (at >= 200) throw new Error("unbounded cursor cycle");
+      return pages[at++ % pages.length]!;
+    });
     const client = stubClient({ listProjectSourceWalk: list });
     await expect(loadTurnDiffs(client, "p1", TARGET, true)).rejects.toThrow(/completely/);
     expect(list).toHaveBeenCalledTimes(3);
@@ -89,7 +92,10 @@ describe("the turn's changed files", () => {
 
   it("bounds endless distinct cursors yielding no new files and marks truncated", async () => {
     let n = 0;
-    const list = vi.fn(async () => page([fileFixture("a.go", [1000 - n])], `opaque-${++n}`));
+    const list = vi.fn(async () => {
+      if (n >= 200) throw new Error("unbounded distinct cursors");
+      return page([fileFixture("a.go", [1000 - n])], `opaque-${++n}`);
+    });
     const client = stubClient({ listProjectSourceWalk: list });
     const diffs = await loadTurnDiffs(client, "p1", TARGET, true);
     expect(diffs.truncated).toBe(true);

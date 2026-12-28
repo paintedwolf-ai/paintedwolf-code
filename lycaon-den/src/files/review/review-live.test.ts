@@ -67,7 +67,7 @@ describe("projectLiveRows", () => {
     expect([...rows.values()].map((row) => row.path)).toEqual(["write.ts"]);
   });
 
-  it("keeps the strongest state per file and every call and job behind it", () => {
+  it("keeps per-session/turn rows in projectLiveRows and aggregates strongest state in shared scope", () => {
     const rows = projectLiveRows(sessions(
       chat("s1", {
         worker_drafts: [{ worker_id: "j1", state: "ready", root_id: "r1", path: "a.ts", extent: "whole_file", ranges: [] }],
@@ -78,10 +78,17 @@ describe("projectLiveRows", () => {
           root_id: "r1", path: "a.ts", extent: "range", ranges: [] }],
       }),
     ));
-    expect(rows.get(reviewRowKey("r1", "a.ts"))).toEqual({
+    expect(rows.size).toBe(2);
+    const shared = liveRowsInScope([...rows.values()], {
+      scope: { kind: "commit" },
+      subject: null,
+      turn: null,
+      comparisonOff: false,
+    });
+    expect(shared).toEqual([{
       rootId: "r1", path: "a.ts", state: "waiting", chatId: "s2", chatTitle: "Chat s2", turn: 7,
       toolCallIds: ["c2"], jobIds: ["j1"],
-    });
+    }]);
   });
 
   it("names worker draft states the way Review reads them", () => {
