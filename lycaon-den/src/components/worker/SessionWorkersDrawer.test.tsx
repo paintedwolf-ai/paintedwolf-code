@@ -84,22 +84,56 @@ describe("worker drawer hydration lifetime", () => {
     view.unmount();
   });
 
-  it.each([false, true])("retires pending hydration when removed (open=%s)", async (open) => {
+  it.each([false, true])("retires pending hydration when removed and populates when mounted (open=%s)", async (open) => {
     vi.useFakeTimers();
-    let release!: (value: { messages: []; watermark: number }) => void;
-    const listSessionMessages = vi.fn(() => new Promise<{ messages: []; watermark: number }>((resolve) => {
-      release = resolve;
+    const nonemptyPage = {
+      messages: [
+        {
+          id: "m-1",
+          ord: 1,
+          role: "assistant" as const,
+          origin: "model" as const,
+          authority: "none" as const,
+          trust_tier: "trusted" as const,
+          content: "Hydrated worker output",
+          created_at: "2026-01-01T00:00:01Z",
+        },
+      ],
+      watermark: 1,
+    };
+
+    // Unmounted negative control: late nonempty response must not install into the store.
+    let releaseDisposed!: (value: typeof nonemptyPage) => void;
+    const disposedFetch = vi.fn(() => new Promise<typeof nonemptyPage>((resolve) => {
+      releaseDisposed = resolve;
     }));
-    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ listSessionMessages }));
-    const view = mountDrawer(open);
-    const apply = vi.spyOn(view.appStore.actions, "applyWorkerTranscriptRows");
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ listSessionMessages: disposedFetch }));
+    const disposedView = mountDrawer(open);
+    const installDisposed = vi.spyOn(disposedView.appStore.actions, "installWorkerTranscriptTail");
     await vi.advanceTimersByTimeAsync(250);
-    expect(listSessionMessages).toHaveBeenCalledOnce();
-    view.unmount();
-    release({ messages: [], watermark: 0 });
+    expect(disposedFetch).toHaveBeenCalledOnce();
+    disposedView.unmount();
+    releaseDisposed(nonemptyPage);
     await vi.advanceTimersByTimeAsync(5000);
-    expect(listSessionMessages).toHaveBeenCalledOnce();
-    expect(apply).not.toHaveBeenCalled();
-    expect(view.unownedReads).toEqual([]);
+    expect(disposedFetch).toHaveBeenCalledOnce();
+    expect(installDisposed).not.toHaveBeenCalled();
+    expect(disposedView.appStore.state.workerTranscripts["child"]).toBeUndefined();
+    expect(disposedView.unownedReads).toEqual([]);
+
+    // Mounted positive control: the same nonempty response populates the real cache.
+    let releaseMounted!: (value: typeof nonemptyPage) => void;
+    const mountedFetch = vi.fn(() => new Promise<typeof nonemptyPage>((resolve) => {
+      releaseMounted = resolve;
+    }));
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ listSessionMessages: mountedFetch }));
+    const mountedView = mountDrawer(open);
+    const installMounted = vi.spyOn(mountedView.appStore.actions, "installWorkerTranscriptTail");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(mountedFetch).toHaveBeenCalledOnce();
+    releaseMounted(nonemptyPage);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(installMounted).toHaveBeenCalledOnce();
+    expect(mountedView.appStore.state.workerTranscripts["child"]?.window.tail.map((m) => m.id)).toEqual(["m-1"]);
+    mountedView.unmount();
   });
 });

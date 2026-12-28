@@ -86,7 +86,9 @@ export function watchWorkerTranscriptLoadMore(opts: {
       .then((changed) => {
         if (!changed) stalled = key;
       })
-      .catch(() => undefined)
+      .catch(() => {
+        stalled = key;
+      })
       .finally(() => {
         inFlight = false;
         if (stopped) return;
@@ -96,9 +98,10 @@ export function watchWorkerTranscriptLoadMore(opts: {
       });
   };
 
-  const stopScroll = observeScrollportOffset(opts.viewport, () =>
-    scheduleScrollportFrame(opts.viewport, "observe", check),
-  );
+  const stopScroll = observeScrollportOffset(opts.viewport, () => {
+    stalled = undefined;
+    scheduleScrollportFrame(opts.viewport, "observe", check);
+  });
   return {
     check,
     stop: () => {

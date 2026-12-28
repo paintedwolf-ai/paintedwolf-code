@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal, flush } from "solid-js";
+import { Show, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { WorkerHistoryResponse, WorkerTask } from "../../api/types.ts";
 import {
@@ -151,13 +151,18 @@ describe("WorkerHistorySection", () => {
 
     fireEvent.click(screen.getByTestId("worker-history-load-more"));
     await waitFor(() =>
-      expect(getWorkerHistory).toHaveBeenNthCalledWith(2, "proj-1", {
-        sessionId: "sess-1",
-        worker: "rec-1",
-        before: 2,
-        beforeRound: 2,
-        limit: 20,
-      }),
+      expect(getWorkerHistory).toHaveBeenNthCalledWith(
+        2,
+        "proj-1",
+        {
+          sessionId: "sess-1",
+          worker: "rec-1",
+          before: 2,
+          beforeRound: 2,
+          limit: 20,
+        },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
     );
     await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(3));
     const seqOrder = screen
@@ -301,5 +306,417 @@ describe("WorkerHistorySection", () => {
     await waitFor(() => expect(onFocusHandled).toHaveBeenCalled());
     expect(reveal).toHaveBeenCalledWith(700 - (62 + 32));
     expect(target.classList.contains("den-worker-history-item--highlight")).toBe(true);
+  });
+
+  it("recovers from earlier-page rejection without unhandled rejections and retries with the same cursors", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    onTestFinished(() => {
+      process.off("unhandledRejection", onUnhandled);
+    });
+
+    let rejectFirstEarlier!: (reason?: unknown) => void;
+    const getWorkerHistory = vi
+      .fn()
+      .mockResolvedValueOnce({
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "delivered",
+        before: 12,
+        before_round: 2,
+        messages: [
+          {
+            seq: 12,
+            sender_role: "coordinator",
+            round_ordinal: 2,
+            body: "Round 2 instruction.",
+            delivered: true,
+            created_at: "2026-11-15T01:04:00Z",
+          },
+        ],
+        rounds: [
+          {
+            ordinal: 2,
+            worker_id: "job-2",
+            status: "complete",
+            created_at: "2026-11-15T01:05:00Z",
+          },
+        ],
+      } satisfies WorkerHistoryResponse)
+      .mockImplementationOnce(
+        () =>
+          new Promise<WorkerHistoryResponse>((_resolve, reject) => {
+            rejectFirstEarlier = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "delivered",
+        messages: [
+          {
+            seq: 11,
+            sender_role: "coordinator",
+            round_ordinal: 1,
+            body: "Round 1 instruction.",
+            delivered: true,
+            created_at: "2026-11-15T01:00:00Z",
+          },
+        ],
+        rounds: [
+          {
+            ordinal: 1,
+            worker_id: "job-1",
+            status: "complete",
+            created_at: "2026-11-15T01:01:00Z",
+          },
+        ],
+      } satisfies WorkerHistoryResponse);
+
+    setLycaonClientForTest({ getWorkerHistory } as never);
+    render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+
+    const btn = (await screen.findByRole("button", { name: /load earlier/i })) as HTMLButtonElement;
+    expect(screen.getByText("Round 2 instruction.")).toBeTruthy();
+
+    flush(() => fireEvent.click(btn));
+    expect(btn.disabled).toBe(true);
+    expect(getWorkerHistory).toHaveBeenNthCalledWith(
+      2,
+      "proj-1",
+      expect.objectContaining({ before: 12, beforeRound: 2 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    rejectFirstEarlier(new Error("earlier-page-failed"));
+    await waitFor(() => expect(btn.disabled).toBe(false));
+    await Promise.resolve();
+    expect(unhandled).toEqual([]);
+    // Existing rows remain visible and cursors are preserved for retry.
+    expect(screen.getByText("Round 2 instruction.")).toBeTruthy();
+
+    flush(() => fireEvent.click(btn));
+    expect(await screen.findByText("Round 1 instruction.")).toBeTruthy();
+    expect(getWorkerHistory).toHaveBeenNthCalledWith(
+      3,
+      "proj-1",
+      expect.objectContaining({ before: 12, beforeRound: 2 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it("ignores a late earlier-page response from worker A after keyed switch to worker B even if transport ignores abort", async () => {
+    const workerB: WorkerTask = {
+      ...activeWorker,
+      id: "job-b2",
+      worker_record_id: "rec-b",
+      worker_name: "reviewer-beta",
+      label: "reviewer-beta",
+    };
+
+    let resolveLateA!: (value: WorkerHistoryResponse) => void;
+    let signalA: AbortSignal | undefined;
+    const getWorkerHistory = vi.fn(
+      (_pid: string, opts: { worker?: string; before?: number }, reqOpts?: { signal?: AbortSignal }) => {
+        if (opts.worker === "rec-a" || opts.worker === "rec-1") {
+          if (opts.before === 10) {
+            signalA = reqOpts?.signal;
+            // Transport intentionally ignores reqOpts.signal and resolves late after switch.
+            return new Promise<WorkerHistoryResponse>((resolve) => {
+              resolveLateA = resolve;
+            });
+          }
+          return Promise.resolve({
+            worker_id: "rec-1",
+            name: "reviewer-alpha",
+            agent_type: "reviewer",
+            state: "delivered",
+            before: 10,
+            before_round: 2,
+            messages: [],
+            rounds: [{ ordinal: 2, worker_id: "job-2", status: "complete", created_at: "2026-11-15T01:05:00Z" }],
+          } satisfies WorkerHistoryResponse);
+        }
+        return Promise.resolve({
+          worker_id: "rec-b",
+          name: "reviewer-beta",
+          agent_type: "reviewer",
+          state: "delivered",
+          before: 4,
+          before_round: 1,
+          messages: [],
+          rounds: [{ ordinal: 2, worker_id: "job-b2", status: "complete", created_at: "2026-11-15T01:06:00Z" }],
+        } satisfies WorkerHistoryResponse);
+      },
+    );
+
+    setLycaonClientForTest({ getWorkerHistory } as never);
+    const [current, setCurrent] = createSignal<WorkerTask>(activeWorker);
+    const [parentRounds, setParentRounds] = createSignal<readonly { worker_id: string }[]>([]);
+
+    render(() => (
+      <Show when={current()} keyed>
+        {(w) => (
+          <WorkerHistorySection
+            worker={() => w}
+            onSelect={vi.fn()}
+            onRoundsChange={(rows) => setParentRounds(rows)}
+          />
+        )}
+      </Show>
+    ));
+
+    const loadEarlierA = await screen.findByRole("button", { name: /load earlier/i });
+    flush(() => fireEvent.click(loadEarlierA));
+    expect(signalA).toBeDefined();
+    expect(signalA?.aborted).toBe(false);
+
+    // Keyed switch A -> B while A's earlier page is still in flight.
+    flush(() => setCurrent(workerB));
+    await waitFor(() => expect(parentRounds().map((r) => r.worker_id)).toEqual(["job-b2"]));
+    expect(signalA?.aborted).toBe(true);
+
+    // Resolve A's deferred page last: parent rounds must stay on B's rounds.
+    resolveLateA({
+      worker_id: "rec-1",
+      name: "reviewer-alpha",
+      agent_type: "reviewer",
+      state: "delivered",
+      messages: [],
+      rounds: [{ ordinal: 1, worker_id: "job-1", status: "complete", created_at: "2026-11-15T01:01:00Z" }],
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(parentRounds().map((r) => r.worker_id)).toEqual(["job-b2"]);
+  });
+
+  it("handles 0 and exact page-boundary (20/20) histories without offering Load earlier", async () => {
+    const makeMessages = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        seq: i + 1,
+        sender_role: "coordinator" as const,
+        round_ordinal: 1,
+        body: `Message ${i + 1}`,
+        delivered: true,
+        created_at: "2026-11-15T01:00:00Z",
+      }));
+    const makeRounds = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        ordinal: i + 1,
+        worker_id: `job-${i + 1}`,
+        status: "complete" as const,
+        created_at: "2026-11-15T01:00:00Z",
+      }));
+
+    // Empty (0/0) history: no Load earlier button.
+    const emptyFetch = vi.fn().mockResolvedValue({
+      worker_id: "rec-1",
+      name: "reviewer-alpha",
+      agent_type: "reviewer",
+      state: "delivered",
+      messages: [],
+      rounds: [],
+    } satisfies WorkerHistoryResponse);
+    setLycaonClientForTest({ getWorkerHistory: emptyFetch } as never);
+    const { unmount } = render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+    await waitFor(() => expect(emptyFetch).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+    unmount();
+
+    // Exact 20-message / 20-round boundary: no older cursors returned, no Load earlier button.
+    const exactFetch = vi.fn().mockResolvedValue({
+      worker_id: "rec-1",
+      name: "reviewer-alpha",
+      agent_type: "reviewer",
+      state: "delivered",
+      messages: makeMessages(20),
+      rounds: makeRounds(20),
+    } satisfies WorkerHistoryResponse);
+    setLycaonClientForTest({ getWorkerHistory: exactFetch } as never);
+    render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(20));
+    expect(screen.getAllByTestId("worker-history-round")).toHaveLength(20);
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+  });
+
+  it("terminates after longest stream in both asymmetric directions (21/41 and 41/21) without reintroducing newly arrived rows or resurrecting exhausted cursors on refresh", async () => {
+    const makeMsg = (seq: number) => ({
+      seq,
+      sender_role: "coordinator" as const,
+      round_ordinal: 1,
+      body: `Msg #${seq}`,
+      delivered: true,
+      created_at: "2026-11-15T01:00:00Z",
+    });
+    const makeRound = (ordinal: number) => ({
+      ordinal,
+      worker_id: `job-${ordinal}`,
+      status: "complete" as const,
+      created_at: "2026-11-15T01:00:00Z",
+    });
+
+    const createNewestFirstHost = (initialMsgs: number, initialRounds: number) => {
+      const allMsgs = Array.from({ length: initialMsgs }, (_, i) => makeMsg(i + 1));
+      const allRounds = Array.from({ length: initialRounds }, (_, i) => makeRound(i + 1));
+      const calls: Array<{ before?: number; beforeRound?: number }> = [];
+      const getWorkerHistory = vi.fn(
+        async (_pid: string, opts: { before?: number; beforeRound?: number; limit?: number }) => {
+          calls.push({ before: opts.before, beforeRound: opts.beforeRound });
+          const limit = opts.limit ?? 20;
+          const eligibleMsgs = opts.before ? allMsgs.filter((m) => m.seq < opts.before!) : allMsgs;
+          const msgSlice = eligibleMsgs.slice(-limit);
+          const nextBefore = eligibleMsgs.length > limit ? msgSlice[0]!.seq : undefined;
+
+          const eligibleRounds = opts.beforeRound
+            ? allRounds.filter((r) => r.ordinal < opts.beforeRound!)
+            : allRounds;
+          const roundSlice = eligibleRounds.slice(-limit);
+          const nextBeforeRound = eligibleRounds.length > limit ? roundSlice[0]!.ordinal : undefined;
+
+          return {
+            worker_id: "rec-1",
+            name: "reviewer-alpha",
+            agent_type: "reviewer",
+            state: "delivered",
+            before: nextBefore,
+            before_round: nextBeforeRound,
+            messages: msgSlice,
+            rounds: roundSlice,
+          } satisfies WorkerHistoryResponse;
+        },
+      );
+      return { allMsgs, allRounds, calls, getWorkerHistory };
+    };
+
+    // Direction A: 21 messages (2 pages) & 41 rounds (3 pages).
+    const hostA = createNewestFirstHost(21, 41);
+    setLycaonClientForTest({ getWorkerHistory: hostA.getWorkerHistory } as never);
+    const [workerA, setWorkerA] = createSignal<WorkerTask>(activeWorker);
+    const { unmount: unmountA } = render(() => <WorkerHistorySection worker={workerA} onSelect={vi.fn()} />);
+
+    const btnA = await screen.findByRole("button", { name: /load earlier/i });
+    expect(screen.getAllByTestId("worker-history-message")).toHaveLength(20);
+    expect(screen.getAllByTestId("worker-history-round")).toHaveLength(20);
+
+    // Click 1: messages exhaust (21/21), rounds advance to page 2 (40/41).
+    flush(() => fireEvent.click(btnA));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(21));
+    expect(screen.getAllByTestId("worker-history-round")).toHaveLength(40);
+
+    // Simulate a newly arrived message on the host before Click 2; because messages
+    // are exhausted, omitting `before` causes the host to return newest messages
+    // including seq=99, which loadEarlier must discard.
+    hostA.allMsgs.push(makeMsg(99));
+
+    // Click 2: rounds finish (41/41); button must disappear after 3 total calls (not 6).
+    flush(() => fireEvent.click(btnA));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(41));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull());
+    expect(hostA.calls).toEqual([
+      { before: undefined, beforeRound: undefined },
+      { before: 2, beforeRound: 22 },
+      { before: undefined, beforeRound: 2 },
+    ]);
+    expect(screen.queryByText("Msg #99")).toBeNull();
+
+    // Ordinary same-target refresh preserves real newest updates (Msg #99) while
+    // keeping exhausted cursors exhausted (no Load earlier resurrection).
+    flush(() => setWorkerA({ ...activeWorker, round: (activeWorker.round ?? 1) + 1 }));
+    await waitFor(() => expect(screen.getByText("Msg #99")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+    unmountA();
+
+    // Direction B (reverse): 41 messages (3 pages) & 21 rounds (2 pages).
+    const hostB = createNewestFirstHost(41, 21);
+    setLycaonClientForTest({ getWorkerHistory: hostB.getWorkerHistory } as never);
+    render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+
+    const btnB = await screen.findByRole("button", { name: /load earlier/i });
+    flush(() => fireEvent.click(btnB));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(21));
+    expect(screen.getAllByTestId("worker-history-message")).toHaveLength(40);
+
+    // Newly arrived round on host must not be reintroduced by older-messages page.
+    hostB.allRounds.push(makeRound(99));
+
+    flush(() => fireEvent.click(btnB));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(41));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull());
+    expect(hostB.calls).toEqual([
+      { before: undefined, beforeRound: undefined },
+      { before: 22, beforeRound: 2 },
+      { before: 2, beforeRound: undefined },
+    ]);
+    expect(screen.getAllByTestId("worker-history-round")).toHaveLength(21);
+  });
+
+  it("resets exhaustion and cursors when the same worker ID is viewed across session or project changes", async () => {
+    const getWorkerHistory = vi.fn(async (pid: string, opts: { sessionId: string; before?: number }) => {
+      if (pid === "proj-1" && opts.sessionId === "sess-1") {
+        // First context is immediately exhausted (no cursors).
+        return {
+          worker_id: "rec-1",
+          name: "reviewer-alpha",
+          agent_type: "reviewer",
+          state: "delivered",
+          messages: [
+            {
+              seq: 1,
+              sender_role: "coordinator",
+              round_ordinal: 1,
+              body: "Session 1 message.",
+              delivered: true,
+              created_at: "2026-11-15T01:00:00Z",
+            },
+          ],
+          rounds: [{ ordinal: 1, worker_id: "job-1", status: "complete", created_at: "2026-11-15T01:00:00Z" }],
+        } satisfies WorkerHistoryResponse;
+      }
+      // Second context (same worker_record_id, different session/project) has earlier pages.
+      return {
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "delivered",
+        before: opts.before ? undefined : 10,
+        messages: [
+          {
+            seq: opts.before ? 9 : 10,
+            sender_role: "coordinator",
+            round_ordinal: 1,
+            body: opts.before ? "Session 2 older message." : "Session 2 newest message.",
+            delivered: true,
+            created_at: "2026-11-15T01:00:00Z",
+          },
+        ],
+        rounds: [{ ordinal: 1, worker_id: "job-1", status: "complete", created_at: "2026-11-15T01:00:00Z" }],
+      } satisfies WorkerHistoryResponse;
+    });
+
+    setLycaonClientForTest({ getWorkerHistory } as never);
+    const [current, setCurrent] = createSignal<WorkerTask>(activeWorker);
+    render(() => <WorkerHistorySection worker={current} onSelect={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getByText("Session 1 message.")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+
+    // Switch session + project while keeping the exact same worker_record_id / id.
+    flush(() =>
+      setCurrent({
+        ...activeWorker,
+        project_id: "proj-2",
+        parent_session_id: "sess-2",
+      }),
+    );
+
+    const btn = await screen.findByRole("button", { name: /load earlier/i });
+    expect(screen.getByText("Session 2 newest message.")).toBeTruthy();
+    flush(() => fireEvent.click(btn));
+    expect(await screen.findByText("Session 2 older message.")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull());
   });
 });
