@@ -94,17 +94,7 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 		if !descriptors.opened.Load() && !descriptors.prevented && err == nil {
 			_, err = (&evaluatorOperation{frame: &inner, statement: s, fields: Fields{{Value: ":", Span: s.Span}}}).invoke(ctx)
 		}
-		if inputErr := descriptors.closeEndpoints(); inputErr != nil {
-			inner.publish.mark(false)
-			if err == nil {
-				err = inputErr
-			}
-			_ = inner.state.control.Record(inner.parent.Identity.ExecutionID, toolcontract.ProducerResult{
-				Status:          1,
-				Terminal:        toolcontract.ProducerFailed,
-				EffectCertainty: toolcontract.EffectNone,
-			}, true, false)
-		}
+		err = closeStatementDescriptors(&inner, descriptors, err)
 	}
 	if procErr := inner.procSubst.finish(ctx, &inner, err); procErr != nil && err == nil {
 		err = procErr
@@ -132,6 +122,23 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 		return signal{}, f.state.control.Exit(f.state.control.Status())
 	}
 	return sig, err
+}
+
+func closeStatementDescriptors(inner *frame, descriptors *descriptorScope, err error) error {
+	inputErr := descriptors.closeEndpoints()
+	if inputErr == nil {
+		return err
+	}
+	inner.publish.mark(false)
+	if err == nil {
+		err = inputErr
+	}
+	_ = inner.state.control.Record(inner.parent.Identity.ExecutionID, toolcontract.ProducerResult{
+		Status:          1,
+		Terminal:        toolcontract.ProducerFailed,
+		EffectCertainty: toolcontract.EffectNone,
+	}, true, false)
+	return err
 }
 
 // exitsOnError applies set -e after a statement: a nonzero status outside an

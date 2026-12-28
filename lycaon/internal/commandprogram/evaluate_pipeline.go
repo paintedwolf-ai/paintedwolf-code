@@ -137,21 +137,26 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 			if i < len(pipes) {
 				_ = pipes[i].CloseProducer(results[i].incomplete())
 			}
-			if stageInputs[i] != nil {
-				if inputErr := stageInputs[i].sourceErr(); inputErr != nil {
-					results[i].err = errors.Join(results[i].err, inputErr)
-					results[i].result.PublicationEligible = false
-					if results[i].result.Status == 0 {
-						results[i].result.Status = 1
-						results[i].result.Terminal = toolcontract.ProducerFailed
-					}
-				}
-				_ = stageInputs[i].closeScope()
-			}
+			closePipelineStageInput(stageInputs[i], &results[i])
 		}(i)
 	}
 	wg.Wait()
 	return f.settlePipeline(ctx, run, pipes, results)
+}
+
+func closePipelineStageInput(input *sharedInput, result *stageResult) {
+	if input == nil {
+		return
+	}
+	if inputErr := input.sourceErr(); inputErr != nil {
+		result.err = errors.Join(result.err, inputErr)
+		result.result.PublicationEligible = false
+		if result.result.Status == 0 {
+			result.result.Status = 1
+			result.result.Terminal = toolcontract.ProducerFailed
+		}
+	}
+	_ = input.closeScope()
 }
 
 func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*BytePipe, results []stageResult) error {
