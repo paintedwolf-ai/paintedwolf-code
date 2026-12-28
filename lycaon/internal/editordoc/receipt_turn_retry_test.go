@@ -104,17 +104,14 @@ func TestReplicaAndSnapshotRetriesAcrossServerDerivedTurns(t *testing.T) {
 			}
 		}
 
-		// No duplicate history rows.
-		changes, err := f.service.Changes(t.Context(), f.project.ID, d.ID, 10, 0)
-		testutil.FailErr(t, "list changes", err)
-		count := 0
-		for _, ch := range changes {
-			if ch.OperationID == op {
-				count++
-			}
-		}
-		if count != 1 {
-			t.Fatalf("expected exactly 1 change entry for %s, got %d", op, count)
+		// No duplicate history rows in editor_document_changes or editor_replica_updates.
+		var changeCount, updateCount int
+		testutil.FailErr(t, "count document changes", f.store.db.QueryRowContext(t.Context(),
+			`SELECT COUNT(*) FROM editor_document_changes WHERE document_id=? AND operation_id=?`, d.ID, op).Scan(&changeCount))
+		testutil.FailErr(t, "count replica updates", f.store.db.QueryRowContext(t.Context(),
+			`SELECT COUNT(*) FROM editor_replica_updates WHERE document_id=? AND operation_id=?`, d.ID, op).Scan(&updateCount))
+		if changeCount != 1 || updateCount != 1 {
+			t.Fatalf("expected exactly 1 change and 1 update for %s, got change=%d update=%d", op, changeCount, updateCount)
 		}
 
 		// Changed payload fails closed.
