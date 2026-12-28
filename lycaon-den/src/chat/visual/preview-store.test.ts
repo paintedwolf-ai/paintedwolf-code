@@ -207,62 +207,98 @@ describe("preview-store", () => {
     await vi.waitFor(() => expect(watchPreviewB).toHaveBeenCalledTimes(2));
   });
 
-  it("evicts session watches without disturbing other sessions and blocks late completion on re-entry", async () => {
+  it("drains host watch state on retirement across delayed true, delayed false + re-entry, and cache trimming without disturbing other sessions", async () => {
     resetLivePreviewStoreForTests();
+    const hostWatching = new Map<string, boolean>();
+    const inflightByKey = new Map<string, number>();
+    let maxConcurrentPerKey = 0;
     const pending: Array<{
       sid: string;
       req: { watching: boolean; page_id: string };
-      resolve: () => void;
+      deliver: () => void;
     }> = [];
     const watchPreview = vi.fn(
-      (sid: string, req: { watching: boolean; page_id: string }) =>
-        new Promise<{ watching: boolean; page_id: string }>((resolve) => {
-          pending.push({ sid, req, resolve: () => resolve(req) });
-        }),
+      (sid: string, req: { watching: boolean; page_id: string }) => {
+        const key = `${sid}\u0000${req.page_id}`;
+        const active = (inflightByKey.get(key) ?? 0) + 1;
+        inflightByKey.set(key, active);
+        maxConcurrentPerKey = Math.max(maxConcurrentPerKey, active);
+        return new Promise<{ watching: boolean; page_id: string }>((resolve) => {
+          pending.push({
+            sid,
+            req,
+            deliver: () => {
+              hostWatching.set(key, req.watching);
+              inflightByKey.set(key, (inflightByKey.get(key) ?? 1) - 1);
+              resolve(req);
+            },
+          });
+        });
+      },
     );
     const client = { watchPreview };
 
-    const releaseEvicted = acquirePreviewWatch(client, "sess-evict", "page-1");
+    // Keep an unrelated session watching throughout all scenarios.
     const releaseKept = acquirePreviewWatch(client, "sess-keep", "page-1");
-    expect(pending).toHaveLength(2);
-    const evictedPending = pending[0]!;
-    const keptPending = pending[1]!;
+    pending.shift()!.deliver();
+    await Promise.resolve();
+    expect(hostWatching.get("sess-keep\u0000page-1")).toBe(true);
 
-    // Evict sess-evict while its initial watch request is still pending.
-    forgetLivePreviewSession("sess-evict");
-
-    // Re-enter sess-evict immediately while the evicted request is still pending;
-    // it must start a fresh watch rather than being blocked by the evicted state.
-    const releaseReentered = acquirePreviewWatch(client, "sess-evict", "page-1");
-    expect(pending).toHaveLength(3);
-    const reenteredPending = pending[2]!;
-    expect(reenteredPending.req).toEqual({ watching: true, page_id: "page-1" });
-
-    // Late completion of the evicted request and stale release callback must not
-    // restore evicted state or emit a spurious stop for the re-entered hold.
-    evictedPending.resolve();
+    // Scenario 1: delayed true -> retire -> no re-entry.
+    // Host watch must be drained back to false after delayed true lands.
+    const releaseEvicted = acquirePreviewWatch(client, "sess-evict-1", "page-1");
+    expect(pending).toHaveLength(1);
+    forgetLivePreviewSession("sess-evict-1");
+    // Deliver delayed watching=true; reconciler must immediately follow with watching=false.
+    pending.shift()!.deliver();
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0]!.sid).toBe("sess-evict-1");
+    expect(pending[0]!.req).toEqual({ watching: false, page_id: "page-1" });
+    pending.shift()!.deliver();
+    await Promise.resolve();
     releaseEvicted();
     await Promise.resolve();
-    await Promise.resolve();
-    expect(watchPreview).toHaveBeenCalledTimes(3);
+    expect(hostWatching.get("sess-evict-1\u0000page-1")).toBe(false);
 
-    // Finish the re-entered watch and release it cleanly.
-    reenteredPending.resolve();
+    // Scenario 2: delayed false -> retire -> immediate re-entry.
+    // Must not overlap new watching=true with in-flight watching=false; final host state = true.
+    const release2 = acquirePreviewWatch(client, "sess-evict-2", "page-1");
+    pending.shift()!.deliver();
     await Promise.resolve();
+    release2();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.req).toEqual({ watching: false, page_id: "page-1" });
+    forgetLivePreviewSession("sess-evict-2");
+    const releaseReentered = acquirePreviewWatch(client, "sess-evict-2", "page-1");
+    // No overlapping request while delayed false is still pending.
+    expect(pending).toHaveLength(1);
+    pending.shift()!.deliver();
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0]!.sid).toBe("sess-evict-2");
+    expect(pending[0]!.req).toEqual({ watching: true, page_id: "page-1" });
+    pending.shift()!.deliver();
+    await Promise.resolve();
+    expect(hostWatching.get("sess-evict-2\u0000page-1")).toBe(true);
+
+    // Scenario 3: cache-pressure trimming (trimSessions) evicts old snapshots
+    // without tearing down an active session's host watch.
+    let seq = 0;
+    applyPreviewEvent(event({ session_id: "sess-keep", op: "frame", seq: ++seq, jpeg_b64: "kept" }));
+    for (let i = 0; i < 70; i++) {
+      applyPreviewEvent(event({ session_id: `trim-${i}`, op: "frame", seq: ++seq, jpeg_b64: `f-${i}` }));
+    }
+    await Promise.resolve();
+    expect(hostWatching.get("sess-keep\u0000page-1")).toBe(true);
+
+    // Cleanly release remaining holds and assert strict per-key single-flight.
     releaseReentered();
-    await vi.waitFor(() => expect(watchPreview).toHaveBeenCalledTimes(4));
-    expect(pending[3]!.sid).toBe("sess-evict");
-    expect(pending[3]!.req).toEqual({ watching: false, page_id: "page-1" });
-    pending[3]!.resolve();
-
-    // Unrelated session sess-keep remained intact across eviction.
-    keptPending.resolve();
-    await Promise.resolve();
     releaseKept();
-    await vi.waitFor(() => expect(watchPreview).toHaveBeenCalledTimes(5));
-    expect(pending[4]!.sid).toBe("sess-keep");
-    expect(pending[4]!.req).toEqual({ watching: false, page_id: "page-1" });
-    pending[4]!.resolve();
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    while (pending.length > 0) pending.shift()!.deliver();
+    await Promise.resolve();
+    expect(hostWatching.get("sess-evict-2\u0000page-1")).toBe(false);
+    expect(hostWatching.get("sess-keep\u0000page-1")).toBe(false);
+    expect(maxConcurrentPerKey).toBe(1);
   });
 
   it("bounds finished invocations per session while keeping every live page", () => {

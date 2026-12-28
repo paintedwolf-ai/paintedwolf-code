@@ -50,7 +50,7 @@ function touchSession(sessionId: string): void {
   bySession.set(sessionId, map);
 }
 
-function evictSession(sessionId: string): void {
+function evictSession(sessionId: string, retireWatches = false): void {
   bySession.delete(sessionId);
   for (const [presentationId, map] of bySession) {
     for (const [key, snapshot] of map) {
@@ -65,11 +65,18 @@ function evictSession(sessionId: string): void {
   for (const key of pageSeq.keys()) {
     if (key.startsWith(prefix)) pageSeq.delete(key);
   }
-  for (const map of activeWatchMaps) {
-    for (const key of map.keys()) {
-      if (key.startsWith(prefix)) map.delete(key);
+  if (retireWatches) {
+    // Only actual session retirement drains host watches; cache-pressure
+    // trimming in trimSessions() drops snapshots without killing active watches.
+    for (const [map, client] of [...activeWatchMaps]) {
+      for (const [key, state] of [...map]) {
+        if (!key.startsWith(prefix)) continue;
+        state.holds.clear();
+        state.version += 1;
+        const pid = key.slice(prefix.length);
+        reconcilePreviewWatch(client, map, key, sessionId, pid);
+      }
     }
-    if (map.size === 0) activeWatchMaps.delete(map);
   }
   refreshTokens.delete(sessionId);
 }
@@ -325,7 +332,7 @@ type WatchSyncState = {
 };
 
 let watchStateByClient = new WeakMap<PreviewWatchClient, Map<string, WatchSyncState>>();
-const activeWatchMaps = new Set<Map<string, WatchSyncState>>();
+const activeWatchMaps = new Map<Map<string, WatchSyncState>, PreviewWatchClient>();
 
 function watchMapForClient(client: PreviewWatchClient): Map<string, WatchSyncState> {
   let map = watchStateByClient.get(client);
@@ -351,7 +358,7 @@ function reconcilePreviewWatch(
   const state = map.get(key);
   if (!state || state.inFlight) return;
   const desired = state.holds.size > 0;
-  if (state.synced === desired) {
+  if (state.synced === desired || (!desired && state.synced === undefined)) {
     if (!desired) deleteWatchKey(map, key);
     return;
   }
@@ -396,7 +403,7 @@ export function acquirePreviewWatch(
   if (!state) {
     state = { holds: new Set(), inFlight: false, synced: undefined, version: 0 };
     map.set(key, state);
-    activeWatchMaps.add(map);
+    activeWatchMaps.set(map, client);
   }
   const token = Symbol("preview-watch");
   state.holds.add(token);
@@ -410,11 +417,11 @@ export function acquirePreviewWatch(
   };
 }
 
-/** Forget projections associated with a retired session. */
+/** Forget projections and drain active watches associated with a retired session. */
 export function forgetLivePreviewSession(sessionId: string): void {
   const sid = sessionId.trim();
   if (!sid) return;
-  evictSession(sid);
+  evictSession(sid, true);
   notify();
 }
 
