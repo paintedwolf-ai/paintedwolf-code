@@ -14,9 +14,9 @@ import {
 } from "./composer-attachment-store.ts";
 import {
   acquireComposerDocumentLease,
+  captureSubmittedComposerOrigin,
   consumeComposerDocument,
   ensureComposerDocument,
-  prepareSubmittedComposerOrigin,
   resetComposerDocumentStoreForTests,
   startComposerDocumentMirror,
   updateComposerDocumentDraft,
@@ -160,7 +160,7 @@ function installNativeBridge() {
         const doc = docs.get(keyOf(projectId, sessionId));
         if (!doc) throw new Error("shared composer document was not resolved");
         if (expectedRevision !== undefined && doc.revision !== expectedRevision) {
-          throw new Error(CLEAR_CONFLICT_MSG);
+          return { cleared: false, document: structuredClone(doc) };
         }
         doc.attachments = [];
         if (clearDraft) doc.draft = "";
@@ -169,7 +169,7 @@ function installNativeBridge() {
           throw new Error("lost ipc response");
         }
         emit(doc);
-        return structuredClone(doc);
+        return { cleared: true, document: structuredClone(doc) };
       }
       case "read_app_state":
         return {};
@@ -245,7 +245,8 @@ describe("revision-guarded shared composer consume", () => {
     // Debounced edit has not published yet when prepareSubmittedComposerOrigin runs.
     updateComposerDocumentDraft(TARGET, "pending approval direction");
 
-    const origin = await prepareSubmittedComposerOrigin(TARGET);
+    const origin = captureSubmittedComposerOrigin(TARGET);
+    await origin.ready;
     expect(origin.draft).toBe("pending approval direction");
     expect(origin.revision).toBe(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.revision);
     expect(bridge.getDoc(TARGET.projectId, TARGET.sessionId)?.draft).toBe("pending approval direction");
@@ -268,7 +269,8 @@ describe("revision-guarded shared composer consume", () => {
     await ensureComposerDocument(TARGET);
     await acquireComposerDocumentLease(TARGET);
     updateComposerDocumentDraft(TARGET, "approved direction");
-    const origin = await prepareSubmittedComposerOrigin(TARGET);
+    const origin = captureSubmittedComposerOrigin(TARGET);
+    await origin.ready;
 
     let releaseFlush!: () => void;
     harness.holdDraftFlush = new Promise<void>((resolve) => {
@@ -317,7 +319,8 @@ describe("revision-guarded shared composer consume", () => {
     await ensureComposerDocument(TARGET);
     await acquireComposerDocumentLease(TARGET);
     updateComposerDocumentDraft(TARGET, "same text");
-    const origin = await prepareSubmittedComposerOrigin(TARGET);
+    const origin = captureSubmittedComposerOrigin(TARGET);
+    await origin.ready;
 
     // Peer publishes the exact same text at a higher revision.
     const sameContentPeer = bridge.peerPublish(
@@ -344,7 +347,8 @@ describe("revision-guarded shared composer consume", () => {
     await ensureComposerDocument(TARGET);
     await acquireComposerDocumentLease(TARGET);
     updateComposerDocumentDraft(TARGET, "first send");
-    const origin = await prepareSubmittedComposerOrigin(TARGET);
+    const origin = captureSubmittedComposerOrigin(TARGET);
+    await origin.ready;
 
     // Lost response: server actually cleared & bumped rev, then response dropped.
     harness.lostResponseOnce = true;
@@ -363,7 +367,8 @@ describe("revision-guarded shared composer consume", () => {
     await ensureComposerDocument(TARGET);
     await acquireComposerDocumentLease(TARGET);
     updateComposerDocumentDraft(TARGET, "retryable clear");
-    const origin = await prepareSubmittedComposerOrigin(TARGET);
+    const origin = captureSubmittedComposerOrigin(TARGET);
+    await origin.ready;
 
     harness.failClearOnce = true;
     const cleared = await consumeComposerDocument(TARGET, origin);
@@ -378,12 +383,14 @@ describe("revision-guarded shared composer consume", () => {
     await ensureComposerDocument(TARGET);
     await acquireComposerDocumentLease(TARGET);
     updateComposerDocumentDraft(TARGET, "browser draft");
-    const origin = await prepareSubmittedComposerOrigin(TARGET);
+    const origin = captureSubmittedComposerOrigin(TARGET);
+    await origin.ready;
 
     // Advance browser document revision.
     updateComposerDocumentDraft(TARGET, "browser newer draft");
-    const newer = await prepareSubmittedComposerOrigin(TARGET);
-    expect(newer.revision).toBeGreaterThan(origin.revision);
+    const newer = captureSubmittedComposerOrigin(TARGET);
+    await newer.ready;
+    expect(newer.revision!).toBeGreaterThan(origin.revision!);
 
     // Stale expectedRevision throws conflict without mutating or bumping revision.
     await expect(
@@ -394,7 +401,7 @@ describe("revision-guarded shared composer consume", () => {
 
     // Matching expectedRevision clears cleanly.
     const cleared = await clearSharedComposerDocument(TARGET, true, newer.revision);
-    expect(cleared.revision).toBeGreaterThan(newer.revision);
+    expect(cleared.revision).toBeGreaterThan(newer.revision!);
     expect(cleared.draft).toBe("");
   });
 
@@ -423,8 +430,9 @@ describe("revision-guarded shared composer consume", () => {
       />
     ));
 
-    const input = getByTestId("composer-input") as HTMLTextAreaElement;
+    const input = getByTestId("chat-composer") as HTMLTextAreaElement;
     fireEvent.input(input, { target: { value: "approve this plan" } });
+    await waitFor(() => expect((getByTestId("composer-send") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(getByTestId("composer-send"));
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
@@ -462,9 +470,10 @@ describe("revision-guarded shared composer consume", () => {
         onSend={onSend2}
       />
     ));
-    const input2 = second.getAllByTestId("composer-input").at(-1) as HTMLTextAreaElement;
+    const input2 = second.getAllByTestId("chat-composer").at(-1) as HTMLTextAreaElement;
     const send2 = second.getAllByTestId("composer-send").at(-1) as HTMLButtonElement;
     fireEvent.input(input2, { target: { value: "send once only" } });
+    await waitFor(() => expect(send2.disabled).toBe(false));
     fireEvent.click(send2);
 
     await waitFor(() => expect(onSend2).toHaveBeenCalledTimes(1));

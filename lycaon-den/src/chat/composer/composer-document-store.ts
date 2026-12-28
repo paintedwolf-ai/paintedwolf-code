@@ -48,9 +48,10 @@ let stopMirror: (() => void) | undefined;
 
 type SubmittedComposerOrigin = {
   destination: ChatDestination;
-  revision: number;
+  revision: number | undefined;
   draft: string;
   attachmentIds: readonly string[];
+  ready: Promise<void>;
 };
 
 function key(destination: ChatDestination): string {
@@ -272,15 +273,16 @@ export function updateComposerDocumentDraft(
 async function publishPendingDraft(
   destination: ChatDestination,
   draft: string,
-): Promise<void> {
+): Promise<SharedComposerDocument | undefined> {
   const documentKey = key(destination);
-  const task = (async () => {
+  const task = (async (): Promise<SharedComposerDocument | undefined> => {
     await editorClaims.get(documentKey)?.catch(() => undefined);
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      if (pendingDrafts.get(documentKey) !== draft) return;
+      if (pendingDrafts.get(documentKey) !== draft) return undefined;
       try {
-        mirror(await publishSharedComposerDraft(destination, draft));
-        return;
+        const published = await publishSharedComposerDraft(destination, draft);
+        mirror(published);
+        return published;
       } catch {
         const latest = sharedComposerDocument(destination);
         if (latest?.leaseClientId !== windowViewId()) break;
@@ -293,48 +295,75 @@ async function publishPendingDraft(
         if (latest) mirror(latest);
       }
     }
+    return undefined;
   })();
-  draftPublishes.set(documentKey, task);
+  const settled = task.then(() => undefined);
+  draftPublishes.set(documentKey, settled);
   try {
-    await task;
+    return await task;
   } finally {
-    if (draftPublishes.get(documentKey) === task) {
+    if (draftPublishes.get(documentKey) === settled) {
       draftPublishes.delete(documentKey);
     }
   }
 }
 
 /**
- * Settles any in-flight or debounced local draft/attachment work for this
- * destination and captures an immutable origin snapshot before send.
+ * Synchronously captures the immutable submitted origin before send while
+ * immediately flushing any pending debounced draft so its resulting revision
+ * is reflected even if the flush completes during send.
  */
-export async function prepareSubmittedComposerOrigin(
+export function captureSubmittedComposerOrigin(
   destination: ChatDestination,
-): Promise<SubmittedComposerOrigin> {
+): SubmittedComposerOrigin {
   const documentKey = key(destination);
-  await editorClaims.get(documentKey)?.catch(() => undefined);
-  await attachmentWrites.get(documentKey)?.catch(() => undefined);
-  await draftPublishes.get(documentKey)?.catch(() => undefined);
-  const pending = pendingDrafts.get(documentKey);
-  if (pending !== undefined) {
-    clearTimeout(draftPublishTimers.get(documentKey));
-    draftPublishTimers.delete(documentKey);
-    await publishPendingDraft(destination, pending);
-  }
-  const current =
-    sharedComposerDocument(destination) ??
-    (await ensureComposerDocument(destination));
-  return {
+  const origin: SubmittedComposerOrigin = {
     destination: {
       projectId: destination.projectId,
       sessionId: destination.sessionId,
     },
-    revision: current.revision,
+    revision: sharedComposerDocument(destination)?.revision,
     draft: composerDraftForSession(destination.sessionId),
     attachmentIds: pendingAttachmentsForSession(destination.sessionId).map(
       (attachment) => attachment.id,
     ),
+    ready: Promise.resolve(),
   };
+
+  const pending = pendingDrafts.get(documentKey);
+  if (pending !== undefined) {
+    clearTimeout(draftPublishTimers.get(documentKey));
+    draftPublishTimers.delete(documentKey);
+  }
+  const priorClaim = editorClaims.get(documentKey);
+  const priorAttachments = attachmentWrites.get(documentKey);
+  const priorPublish = draftPublishes.get(documentKey);
+
+  origin.ready = (async () => {
+    await priorClaim?.catch(() => undefined);
+    await priorAttachments?.catch(() => undefined);
+    await priorPublish?.catch(() => undefined);
+    if (pending !== undefined && pendingDrafts.get(documentKey) === pending) {
+      const published = await publishPendingDraft(destination, pending);
+      if (published) {
+        origin.revision = published.revision;
+        return;
+      }
+    }
+    if (origin.revision === undefined) {
+      const resolved =
+        sharedComposerDocument(destination) ??
+        (await ensureComposerDocument(destination));
+      origin.revision = resolved.revision;
+    } else if (priorPublish || priorClaim || priorAttachments) {
+      const latest = sharedComposerDocument(destination);
+      if (latest && latest.draft === origin.draft) {
+        origin.revision = latest.revision;
+      }
+    }
+  })();
+
+  return origin;
 }
 
 function cancelPendingDraft(destination: ChatDestination): void {
@@ -476,6 +505,9 @@ export async function consumeComposerDocument(
     return true;
   }
 
+  await expected.ready;
+  const expectedRevision = expected.revision;
+  if (expectedRevision === undefined) return false;
   if (!matchesSubmittedOrigin(destination, expected)) return false;
   await flushComposerDraftsToDisk();
   if (!matchesSubmittedOrigin(destination, expected)) return false;
@@ -485,7 +517,7 @@ export async function consumeComposerDocument(
       sharedComposerDocument(destination) ??
       (await ensureComposerDocument(destination));
     if (
-      current.revision !== expected.revision ||
+      current.revision !== expectedRevision ||
       !matchesSubmittedOrigin(destination, expected)
     ) {
       return false;
@@ -494,7 +526,7 @@ export async function consumeComposerDocument(
       const cleared = await clearSharedComposerDocument(
         destination,
         true,
-        expected.revision,
+        expectedRevision,
       );
       cancelPendingDraft(destination);
       clearPendingAttachments(destination.sessionId);
@@ -514,7 +546,7 @@ export async function consumeComposerDocument(
       }
       const refreshed = await ensureComposerDocument(destination);
       // Never retarget a retry to a refreshed newer revision (lost-response or peer edit).
-      if (refreshed.revision !== expected.revision) {
+      if (refreshed.revision !== expectedRevision) {
         return false;
       }
     }

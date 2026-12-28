@@ -27,12 +27,15 @@ type ComposerDocumentSeed = ChatDestination & {
   attachments: ComposerPendingAttachment[];
 };
 
-const SHARED_COMPOSER_CLEAR_CONFLICT =
-  "shared composer document changed before this clear was applied";
+class SharedComposerClearConflictError extends Error {
+  constructor() {
+    super("shared composer document changed before this clear was applied");
+    this.name = "SharedComposerClearConflictError";
+  }
+}
 
 export function isSharedComposerClearConflict(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error ?? "");
-  return message.includes(SHARED_COMPOSER_CLEAR_CONFLICT);
+  return error instanceof SharedComposerClearConflictError;
 }
 
 const [documents, setDocuments] = createSignal<
@@ -327,7 +330,7 @@ export async function clearSharedComposerDocument(
   }
   if (!isTauriRuntime()) {
     if (expectedRevision !== undefined && current.revision !== expectedRevision) {
-      throw new Error(SHARED_COMPOSER_CLEAR_CONFLICT);
+      throw new SharedComposerClearConflictError();
     }
     return note({
       ...current,
@@ -336,15 +339,18 @@ export async function clearSharedComposerDocument(
       revision: bumpLocalRevision(current.revision),
     });
   }
-  const cleared = await invoke<SharedComposerDocument>(
-    "clear_shared_composer_document",
-    {
-      ...destination,
-      clearDraft,
-      ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-    },
-  );
-  return note(cleared);
+  const outcome = await invoke<{
+    cleared: boolean;
+    document: SharedComposerDocument;
+  }>("clear_shared_composer_document", {
+    ...destination,
+    clearDraft,
+    ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+  });
+  if (!outcome.cleared) {
+    throw new SharedComposerClearConflictError();
+  }
+  return note(outcome.document);
 }
 
 export function subscribeSharedComposerDocuments(

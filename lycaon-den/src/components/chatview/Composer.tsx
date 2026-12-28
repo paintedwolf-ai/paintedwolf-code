@@ -35,8 +35,8 @@ import {
 import { pendingAttachmentsForSession } from "../../chat/composer/composer-attachment-store.ts";
 import {
   acquireComposerDocumentLease,
+  captureSubmittedComposerOrigin,
   consumeComposerDocument,
-  prepareSubmittedComposerOrigin,
   removeComposerDocumentAttachment,
   stageComposerMutation,
   updateComposerDocumentDraft,
@@ -495,7 +495,7 @@ export function Composer(props: Props) {
     inFlight.add(submittedDraft);
     inFlightDrafts.set(submittedKey, inFlight);
     try {
-      const submittedOrigin = await prepareSubmittedComposerOrigin(
+      const submittedOrigin = captureSubmittedComposerOrigin(
         submittedDestination,
       );
       const keepDraft =

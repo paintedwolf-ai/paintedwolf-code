@@ -808,6 +808,11 @@ fn merge_attachments_distinguishes_restored_wire_path_from_fresh_literal_at_path
 
 #[test]
 fn clear_document_guards_expected_revision_under_lock_and_across_recreation() {
+    let blob_attachment = |id: &str, blob: &str| {
+        attachment(serde_json::json!({
+            "id": id, "name": "note.txt", "kind": "text", "blobId": blob,
+        }))
+    };
     let mut documents = HashMap::new();
     let mut initial_seed = seed("session-clear-guard");
     initial_seed.draft = "approved direction".into();
@@ -835,15 +840,16 @@ fn clear_document_guards_expected_revision_under_lock_and_across_recreation() {
     assert!(peer_rev > submitted_rev);
 
     // Stale expected_revision is refused without mutating draft, attachments, lease, or revision.
-    let err = clear_document_in_map(
+    let conflict = clear_document_in_map(
         &mut documents,
         "project-1",
         "session-clear-guard",
         true,
         Some(submitted_rev),
     )
-    .unwrap_err();
-    assert_eq!(err, SHARED_COMPOSER_CLEAR_CONFLICT);
+    .unwrap();
+    assert!(!conflict.cleared);
+    assert_eq!(conflict.document.revision, peer_rev);
     let after_conflict = documents.get(&key).unwrap();
     assert_eq!(after_conflict.revision, peer_rev);
     assert_eq!(after_conflict.draft, "peer follow-up draft");
@@ -859,15 +865,15 @@ fn clear_document_guards_expected_revision_under_lock_and_across_recreation() {
         doc.revision = next_revision();
         doc.revision
     };
-    let same_err = clear_document_in_map(
+    let same_conflict = clear_document_in_map(
         &mut documents,
         "project-1",
         "session-clear-guard",
         true,
         Some(submitted_rev),
     )
-    .unwrap_err();
-    assert_eq!(same_err, SHARED_COMPOSER_CLEAR_CONFLICT);
+    .unwrap();
+    assert!(!same_conflict.cleared);
     assert_eq!(documents.get(&key).unwrap().revision, same_content_rev);
 
     // Matching expected_revision clears draft & attachments and advances revision.
@@ -879,25 +885,26 @@ fn clear_document_guards_expected_revision_under_lock_and_across_recreation() {
         Some(same_content_rev),
     )
     .unwrap();
-    assert!(cleared.revision > same_content_rev);
-    assert!(cleared.draft.is_empty());
-    assert!(cleared.attachments.is_empty());
+    assert!(cleared.cleared);
+    assert!(cleared.document.revision > same_content_rev);
+    assert!(cleared.document.draft.is_empty());
+    assert!(cleared.document.attachments.is_empty());
 
     // Document removal + recreation gets a strictly higher unique revision so prior revisions cannot match.
     documents.remove(&key);
     let mut recreated_seed = seed("session-clear-guard");
     recreated_seed.draft = "recreated draft".into();
     let recreated = resolve_document_in_map(&mut documents, recreated_seed).unwrap();
-    assert!(recreated.revision > cleared.revision);
-    let stale_recreate_err = clear_document_in_map(
+    assert!(recreated.revision > cleared.document.revision);
+    let stale_recreate = clear_document_in_map(
         &mut documents,
         "project-1",
         "session-clear-guard",
         true,
         Some(initial.revision),
     )
-    .unwrap_err();
-    assert_eq!(stale_recreate_err, SHARED_COMPOSER_CLEAR_CONFLICT);
+    .unwrap();
+    assert!(!stale_recreate.cleared);
     assert_eq!(documents.get(&key).unwrap().draft, "recreated draft");
 
     // Unconditional clear (expected_revision: None) clears cleanly.
@@ -909,7 +916,8 @@ fn clear_document_guards_expected_revision_under_lock_and_across_recreation() {
         None,
     )
     .unwrap();
-    assert!(forced.revision > recreated.revision);
-    assert!(forced.draft.is_empty());
-    assert!(forced.attachments.is_empty());
+    assert!(forced.cleared);
+    assert!(forced.document.revision > recreated.revision);
+    assert!(forced.document.draft.is_empty());
+    assert!(forced.document.attachments.is_empty());
 }

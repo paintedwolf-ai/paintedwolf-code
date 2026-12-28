@@ -13,8 +13,6 @@ const MAX_ATTACHMENTS: usize = 128;
 // Bounds draft IPC allocation above the prompt policy limit.
 const MAX_DRAFT_TRANSPORT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ATTACHMENTS_JSON_BYTES: usize = 64 * 1024 * 1024;
-pub(crate) const SHARED_COMPOSER_CLEAR_CONFLICT: &str =
-    "shared composer document changed before this clear was applied";
 
 // Monotonic across document creation, mutations, and recreation so a stale
 // expected_revision can never match a recreated document for the same key.
@@ -22,6 +20,13 @@ static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
 
 fn next_revision() -> u64 {
     NEXT_REVISION.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearComposerDocumentOutcome {
+    pub cleared: bool,
+    pub document: SharedComposerDocument,
 }
 
 #[derive(Clone, Deserialize)]
@@ -652,14 +657,17 @@ fn clear_document_in_map(
     session_id: &str,
     clear_draft: bool,
     expected_revision: Option<u64>,
-) -> Result<SharedComposerDocument, String> {
+) -> Result<ClearComposerDocumentOutcome, String> {
     let key = document_key(project_id, session_id)?;
     let Some(document) = documents.get_mut(&key) else {
         return Err("shared composer document was not resolved".into());
     };
     if let Some(expected) = expected_revision {
         if document.revision != expected {
-            return Err(SHARED_COMPOSER_CLEAR_CONFLICT.into());
+            return Ok(ClearComposerDocumentOutcome {
+                cleared: false,
+                document: document.clone(),
+            });
         }
     }
     document.attachments.clear();
@@ -667,7 +675,10 @@ fn clear_document_in_map(
         document.draft.clear();
     }
     document.revision = next_revision();
-    Ok(document.clone())
+    Ok(ClearComposerDocumentOutcome {
+        cleared: true,
+        document: document.clone(),
+    })
 }
 
 #[tauri::command(rename = "clear_shared_composer_document")]
@@ -677,8 +688,8 @@ pub fn clear_shared_composer_document(
     session_id: String,
     clear_draft: bool,
     expected_revision: Option<u64>,
-) -> Result<SharedComposerDocument, String> {
-    let document = {
+) -> Result<ClearComposerDocumentOutcome, String> {
+    let outcome = {
         let mut documents = DOCUMENTS
             .lock()
             .map_err(|_| "shared composer document lock poisoned".to_string())?;
@@ -690,8 +701,10 @@ pub fn clear_shared_composer_document(
             expected_revision,
         )?
     };
-    emit_document(&app, &document);
-    Ok(document)
+    if outcome.cleared {
+        emit_document(&app, &outcome.document);
+    }
+    Ok(outcome)
 }
 
 #[cfg(test)]
