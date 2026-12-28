@@ -720,6 +720,12 @@ type FullPassSessionBindings struct {
 }
 
 type FullPassWorkflowBindings struct {
+	PassID        string `json:"pass_id"`
+	WorkflowRunID string `json:"workflow_run_id"`
+	CreatedAt     string `json:"created_at"`
+}
+
+type FullPassWorkflowEntryBindings struct {
 	PassID          string `json:"pass_id"`
 	WorkflowRunID   string `json:"workflow_run_id"`
 	WorkflowEntryID int64  `json:"workflow_entry_id"`
