@@ -36,7 +36,7 @@ type missingSnapshotRequester struct {
 	pass scanbase.FullPass
 }
 
-func (r missingSnapshotRequester) RequestFull(context.Context, string, []api.ScanCategory, scanbase.FullScanContext) (scanbase.FullPass, error) {
+func (r missingSnapshotRequester) RequestFull(context.Context, string, []string, api.ScanTrigger, scanbase.FullScanContext) (scanbase.FullPass, error) {
 	return r.pass, nil
 }
 
