@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/taskgroup"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -24,6 +25,7 @@ type sessionRoutes struct {
 	router     http.Handler
 	store      *sessionstore.Repositories
 	submission *Submission
+	events     events.Hub
 	sessionID  string
 }
 
@@ -51,7 +53,7 @@ func newSessionRoutes(t *testing.T) sessionRoutes {
 	r.Get("/v1/sessions/{id}/queue", queue.HandleGetQueue)
 	r.Patch("/v1/sessions/{id}/queue", queue.HandleUpdateSessionQueue)
 	r.Post("/v1/sessions/{id}/prompts", submission.HandlePrompt)
-	return sessionRoutes{router: r, store: deps.Store, submission: submission, sessionID: sess.ID}
+	return sessionRoutes{router: r, store: deps.Store, submission: submission, events: deps.Events, sessionID: sess.ID}
 }
 
 func (s sessionRoutes) serve(t *testing.T, method, target, body string) *httptest.ResponseRecorder {
