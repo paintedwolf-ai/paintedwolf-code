@@ -693,3 +693,78 @@ func TestGoPackageMembershipExcludesTestFilesFromProductionAndImports(t *testing
 		}
 	})
 }
+
+func TestGoMalformedSiblingTestVsProductionIsolation(t *testing.T) {
+	const malformedBytes = "package pkg\nfunc F( {\n"
+
+	baseWorkspace := func(malformedPath string) workspace {
+		return workspace{
+			"pkg/prod.go":      "package pkg\nfunc F() int { return 1 }\nfunc ProdCaller() int { return F() }\n",
+			"pkg/prod_test.go": "package pkg\nfunc TestCaller() int { return F() }\n",
+			malformedPath:      malformedBytes,
+			"use/main.go":      "package use\nimport \"pkg\"\nfunc ExtCaller() int { return pkg.F() }\n",
+		}
+	}
+
+	t.Run("malformed_test_sibling_isolates_production_and_external_callers", func(t *testing.T) {
+		c := managed(t, baseWorkspace("pkg/broken_test.go"))
+
+		// Production caller resolves same-package call with no missing diagnostics.
+		if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='pkg/prod.go'"); got != "pkg.ProdCaller|pkg.F\n" {
+			t.Errorf("production calls = %q, want pkg.ProdCaller|pkg.F", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM diagnostics WHERE path='pkg/prod.go' AND relation='calls'"); got != "0\n" {
+			t.Errorf("production call diagnostics = %q, want 0", got)
+		}
+
+		// External caller resolves import and call with no missing diagnostics.
+		if got := anyStatus(t, c, "SELECT COALESCE(target_path, ''), resolution FROM imports WHERE path='use/main.go'"); got != "pkg/prod.go|resolved\n" {
+			t.Errorf("external imports = %q, want pkg/prod.go|resolved", got)
+		}
+		if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='use/main.go'"); got != "use.ExtCaller|pkg.F\n" {
+			t.Errorf("external calls = %q, want use.ExtCaller|pkg.F", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM diagnostics WHERE path='use/main.go' AND relation IN ('imports', 'calls')"); got != "0\n" {
+			t.Errorf("external diagnostics = %q, want 0", got)
+		}
+
+		// Same-package test caller is withheld and records an incomplete_package diagnostic.
+		if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='pkg/prod_test.go'"); got != "" {
+			t.Errorf("same-package test calls = %q, want empty", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM diagnostics WHERE path='pkg/prod_test.go' AND relation='calls' AND reason='incomplete_package'"); got != "1\n" {
+			t.Errorf("same-package test incomplete_package diagnostics = %q, want 1", got)
+		}
+	})
+
+	t.Run("identical_malformed_bytes_in_production_sibling_blocks_all_callers", func(t *testing.T) {
+		c := managed(t, baseWorkspace("pkg/broken.go"))
+
+		// Production caller is withheld and records an incomplete_package diagnostic.
+		if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='pkg/prod.go'"); got != "" {
+			t.Errorf("production calls = %q, want empty", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM diagnostics WHERE path='pkg/prod.go' AND relation='calls' AND reason='incomplete_package'"); got != "1\n" {
+			t.Errorf("production incomplete_package diagnostics = %q, want 1", got)
+		}
+
+		// External caller import is ambiguous, call is withheld, and ambiguous_import diagnostic is recorded.
+		if got := anyStatus(t, c, "SELECT COALESCE(target_path, ''), resolution FROM imports WHERE path='use/main.go'"); got != "|ambiguous\n" {
+			t.Errorf("external imports = %q, want |ambiguous", got)
+		}
+		if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='use/main.go'"); got != "" {
+			t.Errorf("external calls = %q, want empty", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM diagnostics WHERE path='use/main.go' AND relation='imports' AND reason='ambiguous_import'"); got != "1\n" {
+			t.Errorf("external ambiguous_import diagnostics = %q, want 1", got)
+		}
+
+		// Same-package test caller is also withheld with an incomplete_package diagnostic.
+		if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='pkg/prod_test.go'"); got != "" {
+			t.Errorf("same-package test calls = %q, want empty", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM diagnostics WHERE path='pkg/prod_test.go' AND relation='calls' AND reason='incomplete_package'"); got != "1\n" {
+			t.Errorf("same-package test incomplete_package diagnostics = %q, want 1", got)
+		}
+	})
+}
