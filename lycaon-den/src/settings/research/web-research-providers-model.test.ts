@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   WEB_RESEARCH_CATALOG,
   WEB_RESEARCH_PROVIDER_IDS,
+  catalogEntry,
 } from "../web-research-catalog.generated.ts";
 import {
   DIRECT_PROVIDER_ID,
