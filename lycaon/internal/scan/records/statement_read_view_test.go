@@ -240,6 +240,10 @@ func TestStatementReadViewSkipsUnrelatedHistoryDetail(t *testing.T) {
 	cNew := seedRunningPassForViewTest(t, ctx, sqlStore, projectID, rootID, rootPath, "pass-new", "scan-new", 2, t0.Add(time.Minute))
 	_, err = sqlStore.Runs.FinalizeCompleteJSON(ctx, cNew, resultJSON, findings, nil, api.ScanCoverageComplete)
 	testutil.FailErr(t, "finalize new", err)
+	testutil.FailErr(t, "record proof new", sqlStore.FullPasses.RecordPassRootProof(ctx, scanbase.PassRootProof{
+		PassID: "pass-new", RootID: rootID, Incarnation: "inc-1", Audience: scanbase.PassCompletionAudience,
+		Complete: true, ProofDigest: "d-new",
+	}))
 
 	spy := &countingPassStore{FullPassStore: sqlStore.FullPasses}
 	prov := &scanrecords.Provider{Coordinator: coord, Passes: spy}
@@ -314,6 +318,10 @@ func TestScanStatusUnknownCountsNeverFallBackToRawSummary(t *testing.T) {
 	claimed := seedRunningPassForViewTest(t, ctx, sqlStore, projectID, rootID, rootPath, "pass-pruned", "scan-pruned", 1, t0)
 	_, err = sqlStore.Runs.FinalizeCompleteJSON(ctx, claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
 	testutil.FailErr(t, "finalize pruned", err)
+	testutil.FailErr(t, "record proof pruned", sqlStore.FullPasses.RecordPassRootProof(ctx, scanbase.PassRootProof{
+		PassID: "pass-pruned", RootID: rootID, Incarnation: "inc-1", Audience: scanbase.PassCompletionAudience,
+		Complete: true, ProofDigest: "d-pruned",
+	}))
 	_, err = store.ExecContext(ctx, `UPDATE code_scans SET result_json = NULL, ingest_json = NULL, guidance_json = NULL WHERE id = 'scan-pruned'`)
 	testutil.FailErr(t, "clear scan detail columns", err)
 	_, err = store.ExecContext(ctx, `DELETE FROM scan_finding_sets WHERE scan_id = 'scan-pruned'`)
