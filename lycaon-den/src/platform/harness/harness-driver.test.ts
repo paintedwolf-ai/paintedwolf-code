@@ -68,6 +68,7 @@ describe("harness prompt admission", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     appStore = createAppStore();
+    appStore.actions.setCurrentSession(idleSession);
     resetSessionSnapshotReads(appStore);
     bindAppConnection(connectionServicesFixture());
     client = makeClient();

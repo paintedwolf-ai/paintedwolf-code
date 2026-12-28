@@ -24,7 +24,22 @@ describe("harness sendPrompt mounted Composer click correlation", () => {
   });
 
   it("captures sendChatPrompt synchronously through a mounted Composer click without an async gap", async () => {
+    const idle = {
+      mode: "agent" as const,
+      started: true,
+      root_session_id: "sess-1",
+      id: "sess-1",
+      owner_person_id: "00000000-0000-4000-8000-000000000002",
+      project_id: "proj-1",
+      workspace_path: "/tmp/p",
+      posture: "build" as const,
+      status: "idle" as const,
+      created_at: "t",
+      activity_at: "t",
+      updated_at: "t",
+    };
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(idle);
     resetSessionSnapshotReads(appStore);
     bindAppConnection(connectionServicesFixture());
     const client = stubClient({
@@ -46,20 +61,7 @@ describe("harness sendPrompt mounted Composer click correlation", () => {
         message_id: "real-click-msg",
         session_revision: 3,
       }),
-      getSession: vi.fn().mockResolvedValue({
-        mode: "agent" as const,
-        started: true,
-        root_session_id: "sess-1",
-        id: "sess-1",
-        owner_person_id: "00000000-0000-4000-8000-000000000002",
-        project_id: "proj-1",
-        workspace_path: "/tmp/p",
-        posture: "build" as const,
-        status: "idle" as const,
-        created_at: "t",
-        activity_at: "t",
-        updated_at: "t",
-      }),
+      getSession: vi.fn().mockResolvedValue(idle),
       getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
       listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [] }),
       listWorkflows: vi.fn().mockResolvedValue([]),

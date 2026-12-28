@@ -366,7 +366,7 @@ export type PromptSubmissionOutcome =
   | { kind: "accepted"; sessionId: string; operationId: string; messageId: string }
   | { kind: "rejected"; sessionId: string; operationId: string; reason: string };
 
-export type CapturedPromptSubmission = {
+type CapturedPromptSubmission = {
   sessionId: string;
   operationId: string;
   outcome: Promise<PromptSubmissionOutcome>;
