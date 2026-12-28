@@ -22,10 +22,12 @@ export function StageBackChip(props: { back: StageBack }) {
           draggedDuringPress = true;
         });
       }}
-      onClick={() => {
+      onClick={(e) => {
         if (draggedDuringPress) {
           draggedDuringPress = false;
-          return;
+          if (e.detail !== 0) {
+            return;
+          }
         }
         props.back.onBack();
       }}

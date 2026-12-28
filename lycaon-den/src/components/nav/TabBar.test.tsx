@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEffect, createSignal, flush, getOwner } from "solid-js";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { TabBar } from "./TabBar.tsx";
@@ -9,22 +9,37 @@ import {
 } from "../../first-time-tips/first-time-tips-service.ts";
 import { resetFirstTimeTipsPrefsForTests } from "../../settings/system/first-time-tips-prefs.ts";
 
+const startDragging = vi.fn().mockResolvedValue(undefined);
+
 vi.mock("../../platform/runtime.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../platform/runtime.ts")>()),
   usesCustomWindowChrome: () => true,
 }));
 vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({ startDragging: vi.fn().mockResolvedValue(undefined) }),
+  getCurrentWindow: () => ({ startDragging }),
 }));
 
-function dragRail(rail: HTMLElement, dy: number) {
+function dragRail(rail: HTMLElement, dy: number, options?: { cancel?: boolean }) {
   rail.dispatchEvent(
     new MouseEvent("pointerdown", { button: 0, clientX: 80, clientY: 10, bubbles: true }),
   );
+  if (options?.cancel) {
+    window.dispatchEvent(new MouseEvent("pointercancel"));
+  }
   if (dy !== 0) {
     window.dispatchEvent(new MouseEvent("pointermove", { clientX: 80, clientY: 10 + dy }));
   }
   window.dispatchEvent(new MouseEvent("pointerup", {}));
+}
+
+function pointerClick(element: HTMLElement) {
+  fireEvent.click(element, { detail: 1 });
+  flush();
+}
+
+function keyboardActivate(element: HTMLElement) {
+  fireEvent.click(element, { detail: 0 });
+  flush();
 }
 
 function stubResizeObserver() {
@@ -84,7 +99,13 @@ const tabs = [
   },
 ];
 
+beforeEach(() => {
+  startDragging.mockReset();
+  startDragging.mockResolvedValue(undefined);
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   resetFirstTimeTipRequestsForTests();
@@ -483,22 +504,86 @@ describe("TabBar", () => {
     expect(chip.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("a drag on the rail moves the window without selecting the tab", () => {
+  it("a drag on the rail moves the window without selecting the tab", async () => {
     const onOpenChange = vi.fn();
     render(() => <TabBar tabs={tabs} open={null} onOpenChange={onOpenChange} />);
     const chip = screen.getByTestId("tab-progress");
-    dragRail(chip.parentElement as HTMLElement, 30);
-    click(chip);
+    dragRail(chip, 30);
+    pointerClick(chip);
+    await vi.waitFor(() => {
+      expect(startDragging).toHaveBeenCalledTimes(1);
+    });
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
-  it("a tap on a chip (no drag) still selects it under custom chrome", () => {
+  it("a tap or sub-threshold movement on a chip selects it without starting a drag", async () => {
     const onOpenChange = vi.fn();
     render(() => <TabBar tabs={tabs} open={null} onOpenChange={onOpenChange} />);
     const chip = screen.getByTestId("tab-git");
-    dragRail(chip.parentElement as HTMLElement, 0);
-    click(chip);
+    dragRail(chip, 5);
+    pointerClick(chip);
+    await Promise.resolve();
+    expect(startDragging).not.toHaveBeenCalled();
     expect(onOpenChange).toHaveBeenCalledWith("git");
+  });
+
+  it("a drag with no trailing click does not swallow keyboard activation or selecting another tab", async () => {
+    const onOpenChange = vi.fn();
+    render(() => <TabBar tabs={tabs} open={null} onOpenChange={onOpenChange} />);
+    const progressChip = screen.getByTestId("tab-progress");
+    const gitChip = screen.getByTestId("tab-git");
+
+    // Drag on progress with no trailing click, then keyboard-activate progress.
+    dragRail(progressChip, 30);
+    await vi.waitFor(() => {
+      expect(startDragging).toHaveBeenCalledTimes(1);
+    });
+    keyboardActivate(progressChip);
+    expect(onOpenChange).toHaveBeenCalledWith("progress");
+
+    // Drag on progress with no trailing click, then click another tab (git).
+    onOpenChange.mockClear();
+    dragRail(progressChip, 30);
+    await vi.waitFor(() => {
+      expect(startDragging).toHaveBeenCalledTimes(2);
+    });
+    pointerClick(gitChip);
+    expect(onOpenChange).toHaveBeenCalledWith("git");
+  });
+
+  it("pointercancel before movement aborts the drag listener and preserves click activation", async () => {
+    const onOpenChange = vi.fn();
+    render(() => <TabBar tabs={tabs} open={null} onOpenChange={onOpenChange} />);
+    const chip = screen.getByTestId("tab-git");
+    dragRail(chip, 30, { cancel: true });
+    pointerClick(chip);
+    await Promise.resolve();
+    expect(startDragging).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith("git");
+  });
+
+  it("handles rejected native startDragging without an unhandled rejection", async () => {
+    const debugSpy = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      startDragging.mockRejectedValueOnce(new Error("native drag unavailable"));
+      const onOpenChange = vi.fn();
+      render(() => <TabBar tabs={tabs} open={null} onOpenChange={onOpenChange} />);
+      const chip = screen.getByTestId("tab-progress");
+      dragRail(chip, 30);
+      await vi.waitFor(() => {
+        expect(debugSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(unhandled).toEqual([]);
+      keyboardActivate(chip);
+      expect(onOpenChange).toHaveBeenCalledWith("progress");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 
   it("mousedown on a chip does not steal focus from another element", () => {

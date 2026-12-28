@@ -11,9 +11,11 @@ export function dragWindowOnMove(e: PointerEvent, onDrag: () => void) {
     }
     onDrag();
     teardown();
-    void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
-      getCurrentWindow().startDragging(),
-    );
+    void import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) => getCurrentWindow().startDragging())
+      .catch((error: unknown) => {
+        console.debug("[window-chrome] window drag start failed", error);
+      });
   };
   const teardown = () => {
     window.removeEventListener("pointermove", onMove);

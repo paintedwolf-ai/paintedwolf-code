@@ -109,18 +109,29 @@ export function TabBar(props: TabBarProps) {
   const testId = (name: string) => (inStage() ? `stage-${name}` : name);
   const panelId = `tabs-panel-${createUniqueId()}`;
 
-  // A window drag consumes its trailing chip click.
+  // A window drag consumes only its associated trailing pointer click.
   let draggedDuringPress = false;
+  let draggedTabId: TabId | null = null;
   const onRailPointerDown = (e: PointerEvent) => {
     draggedDuringPress = false;
+    const chip = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+      "[data-tab-id]",
+    );
+    const pressedTab = (chip?.dataset.tabId as TabId | undefined) ?? null;
+    draggedTabId = null;
     dragWindowOnMove(e, () => {
       draggedDuringPress = true;
+      draggedTabId = pressedTab;
     });
   };
-  const onChipClick = (tab: TabSpec) => {
+  const onChipClick = (tab: TabSpec, e: MouseEvent) => {
     if (draggedDuringPress) {
+      const associatedTab = draggedTabId;
       draggedDuringPress = false;
-      return;
+      draggedTabId = null;
+      if (e.detail !== 0 && (associatedTab === null || associatedTab === tab.id)) {
+        return;
+      }
     }
     setOpen(nextOpen(open(), tab.id));
   };
@@ -502,11 +513,12 @@ export function TabBar(props: TabBarProps) {
                           tab()?.icon && !inStage() ? ".tabs__chip-label" : undefined
                         }
                         data-testid={testId(`tab-${id}`)}
+                        data-tab-id={id}
                         data-first-time-tip-anchor={firstTimeTip()}
                         onMouseDown={keepEditorFocus}
-                        onClick={() => {
+                        onClick={(e) => {
                           const spec = tab();
-                          if (spec) onChipClick(spec);
+                          if (spec) onChipClick(spec, e);
                         }}
                       >
                         <Show when={tab()?.active === true}>
