@@ -131,6 +131,7 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 	cases := []struct {
 		name       string
 		resp       hitl.CheckpointResponse
+		wantCode   policycode.Code
 		wantSource string
 	}{
 		{
@@ -139,6 +140,7 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 				Status: api.CheckpointStatusRejected,
 				Result: &hitl.DecisionResult{Approved: false},
 			},
+			wantCode:   policycode.SandboxDirectIpDenied,
 			wantSource: authzledger.AuthorizationSourceHuman,
 		},
 		{
@@ -146,6 +148,7 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 			resp: hitl.CheckpointResponse{
 				Status: api.CheckpointStatusExpired,
 			},
+			wantCode:   policycode.SandboxApprovalUnavailable,
 			wantSource: authzledger.AuthorizationSourceExpiry,
 		},
 		{
@@ -154,6 +157,7 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 				Status:     api.CheckpointStatusCanceled,
 				ResolvedBy: "user",
 			},
+			wantCode:   policycode.SandboxApprovalUnavailable,
 			wantSource: authzledger.AuthorizationSourceUserStop,
 		},
 		{
@@ -162,6 +166,7 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 				Status:     api.CheckpointStatusCanceled,
 				ResolvedBy: authzledger.ResolvedByHostStop,
 			},
+			wantCode:   policycode.SandboxApprovalUnavailable,
 			wantSource: authzledger.AuthorizationSourceHostStop,
 		},
 	}
@@ -209,8 +214,8 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 			if !errors.As(err, &reject) {
 				t.Fatalf("err = %v, want *toolrejection.ToolReject", err)
 			}
-			if reject.Code != policycode.SandboxDirectIpDenied {
-				t.Fatalf("reject.Code = %q (data=%v), want %q", reject.Code, reject.Data, policycode.SandboxDirectIpDenied)
+			if reject.Code != tc.wantCode {
+				t.Fatalf("reject.Code = %q (data=%v), want %q", reject.Code, reject.Data, tc.wantCode)
 			}
 			if len(events) != 1 {
 				t.Fatalf("len(events) = %d, want 1 (%+v)", len(events), events)
