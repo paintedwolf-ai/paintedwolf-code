@@ -476,8 +476,8 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 		Tool:         api.ToolDescriptor{DriverID: "scanner"},
 		Locations:    []api.SecurityFindingLocation{{URI: "go.mod", StartLine: 5}},
 		Properties: &api.SecurityFindingProperties{
-			Lycaon: &api.LycaonFindingMetadata{
-				Advisory: &api.SecurityAdvisory{OSVID: "GHSA-overlap-1"},
+			Lycaon: &api.SecurityFindingLycaonProperties{
+				Advisory: &api.AdvisoryRef{OSVID: "GHSA-overlap-1"},
 			},
 		},
 	}
