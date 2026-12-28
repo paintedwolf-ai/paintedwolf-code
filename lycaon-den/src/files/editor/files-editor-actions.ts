@@ -61,8 +61,14 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
   let activeOriginEpoch = 0;
   const formatOrigin = (pid: string, key: FileBufferKey | undefined): string | undefined =>
     key ? `${pid}\0${key}` : undefined;
-  let lastSeenOrigin: string | undefined = formatOrigin(projectId(), activeBuffer()?.key);
+  let lastSeenOrigin: string | undefined;
+  let hasSeenOrigin = false;
   const noteActiveOrigin = (origin: string | undefined): string | undefined => {
+    if (!hasSeenOrigin) {
+      hasSeenOrigin = true;
+      lastSeenOrigin = origin;
+      return origin;
+    }
     if (origin !== lastSeenOrigin) {
       lastSeenOrigin = origin;
       activeOriginEpoch++;
