@@ -14246,6 +14246,11 @@ export interface components {
             revision_conflict?: components["schemas"]["CommandRevisionConflict"];
             transport?: components["schemas"]["CommandExecutionTransport"];
         };
+        /**
+         * @description Whether a command program came to a statement, including one it was then refused.
+         * @enum {string}
+         */
+        InvocationProgramNodeState: "not_started" | "reached";
         CommandProgramNode: {
             /** @description Host syntax node identity within its program. */
             id: string;
@@ -14257,8 +14262,7 @@ export interface components {
             end_byte: number;
             line: number;
             column: number;
-            /** @enum {string} */
-            state: "not_started" | "reached";
+            state: components["schemas"]["InvocationProgramNodeState"];
         };
         CommandProgramReceiptPage: {
             program: components["schemas"]["CommandProgramReceipt"];
@@ -35737,6 +35741,7 @@ export type CommandRevisionConflict = components["schemas"]["CommandRevisionConf
 export type CommandExecutionTransportAttempt = components["schemas"]["CommandExecutionTransportAttempt"];
 export type CommandExecutionTransport = components["schemas"]["CommandExecutionTransport"];
 export type CommandExecutionReceipt = components["schemas"]["CommandExecutionReceipt"];
+export type InvocationProgramNodeState = components["schemas"]["InvocationProgramNodeState"];
 export type CommandProgramNode = components["schemas"]["CommandProgramNode"];
 export type CommandProgramReceiptPage = components["schemas"]["CommandProgramReceiptPage"];
 export type CommandReceiptRow = components["schemas"]["CommandReceiptRow"];
