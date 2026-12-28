@@ -41,11 +41,25 @@ webE2e.describe("add to a new chat in split view", () => {
       await expect(attachment).toContainText("example.ts");
 
       const newSession = await settledChatSessionId(page);
+      expect(newSession).toBeTruthy();
+      expect(newSession).not.toBe(previousSession);
       const posted = page.waitForRequest((request) =>
         request.method() === "POST" && new URL(request.url()).pathname === `/v1/sessions/${newSession}/prompts`,
       );
       await stage.getByTestId("composer-send").click();
-      expect((await posted).postDataJSON()).toMatchObject({ mode: "ask" });
+      const body = (await posted).postDataJSON() as {
+        mode?: string;
+        references?: Array<{ kind?: string; path?: string; start_line?: number; end_line?: number }>;
+      };
+      expect(body.mode).toBe("ask");
+      expect(body.references).toEqual([
+        expect.objectContaining({
+          kind: "path-file",
+          path: "example.ts",
+          start_line: 1,
+          end_line: 1,
+        }),
+      ]);
     });
   }
 });

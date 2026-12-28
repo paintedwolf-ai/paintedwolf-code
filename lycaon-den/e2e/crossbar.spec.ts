@@ -115,6 +115,13 @@ webE2e.describe("Crossbar", () => {
     test.setTimeout(120_000);
     await bootstrapChatSession(page);
 
+    // Open settings first so selecting the project proves navigation actually leaves settings.
+    await page
+      .getByTestId("shell-nav-dock")
+      .getByRole("button", { name: "Settings" })
+      .click();
+    await expect(page.getByTestId("settings-view")).toBeVisible({ timeout: 15_000 });
+
     await openCrossbar(page);
     // Idle home leads with the most recent chat (jump-back-in row).
     const chat = page.getByTestId("crossbar-goto").first();
@@ -129,6 +136,7 @@ webE2e.describe("Crossbar", () => {
     await expect(project).toBeVisible();
     await project.click();
     await expect(page.getByTestId("crossbar")).toHaveCount(0);
+    await expect(page.getByTestId("settings-view")).toBeHidden({ timeout: 15_000 });
     await expect(page.getByTestId("shell")).toBeVisible();
   });
 
@@ -148,8 +156,12 @@ webE2e.describe("Crossbar", () => {
 
     await fileRow.first().click();
     await expect(page.getByTestId("crossbar")).toHaveCount(0);
-    // Opens the file, not the depth stage.
+    // Opens the actual file in the Files view, not the depth stage.
     await expect(page.getByTestId("global-search-view")).toHaveCount(0);
+    await expect(page.getByTestId("project-files-view")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("files-pane-presentation")).toHaveAttribute("data-pending", "false", { timeout: 15_000 });
+    await expect(page.getByTestId("files-editor-crumb")).toContainText("go.mod");
+    await expect(page.getByTestId("files-editor-host")).toContainText("module ");
   });
 
   webE2e("Find everywhere opens the evidence search mode", async ({ page }) => {

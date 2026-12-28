@@ -159,9 +159,32 @@ webE2e.describe("citation source opens in-app", () => {
       await expect(page.getByTestId("project-files-view")).toBeVisible({
         timeout: 15_000,
       });
+      await expect(page.getByTestId("files-pane-presentation")).toHaveAttribute(
+        "data-pending",
+        "false",
+        { timeout: 15_000 },
+      );
+      await expect(page.getByTestId("files-editor-crumb")).toContainText("main.go");
       await expect(page.getByTestId("files-editor-host")).toContainText(
         "func main()",
       );
+      // Verify the editor actually selected the full cited line range (9-13), not only line 9.
+      await expect.poll(async () => {
+        return page.getByTestId("files-editor-host").locator(".cm-content").evaluate((el) => {
+          type CmState = {
+            doc: { lineAt(pos: number): { number: number } };
+            selection: { main: { from: number; to: number; empty: boolean } };
+          };
+          const view = (el as unknown as { cmView?: { view?: { state?: CmState } } }).cmView?.view;
+          if (!view?.state) return null;
+          const { from, to, empty } = view.state.selection.main;
+          return {
+            startLine: view.state.doc.lineAt(from).number,
+            endLine: view.state.doc.lineAt(to).number,
+            empty,
+          };
+        });
+      }, { timeout: 15_000 }).toEqual({ startLine: 9, endLine: 13, empty: false });
     },
   );
 });
