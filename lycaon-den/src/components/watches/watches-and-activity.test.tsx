@@ -14,6 +14,7 @@ import type {
 } from "../../api/types.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import { ChatTabChromeProvider } from "../../chat/composer/chat-tab-chrome.tsx";
+import { ChatTopChromeStack } from "../nav/ChatTopChromeStack.tsx";
 import { projectScope, noticeScopeKey } from "../../notices/notice-scope.ts";
 import { createNoticeStore } from "../../notices/notice-store.ts";
 import {
@@ -1396,6 +1397,103 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     flush();
     await waitFor(() => {
       expect(liveCancelWatch).toHaveBeenCalledWith(SESS_ID, "watch-prop-dismiss");
+    });
+  });
+
+  it("mounts real proposal slot in ChatTopChromeStack and requires full review when prompt content is omitted or truncated", async () => {
+    const keepWatch = vi.fn(async () => ({
+      standing_watch: makeStandingWatch(),
+      receipt: { handle: "watch-short", state: "terminal" as const, terminal_outcome: "kept" as const },
+    }));
+    const multiline = makeAgentWatch({
+      handle: "watch-multi",
+      standing_draft: { name: "Multi", prompt: "Summarize build\nAlso trigger release notes" },
+    });
+    const truncated = makeAgentWatch({
+      handle: "watch-long",
+      standing_draft: { name: "Long", prompt: "A".repeat(110) },
+    });
+    const short = makeAgentWatch({
+      handle: "watch-short",
+      standing_draft: { name: "Short", prompt: "Summarize build" },
+    });
+    const client = stubClient({
+      keepWatch,
+      listWatches: async () => ({ watches: [multiline, truncated, short] }),
+      getProjectWatchSnapshot: async () => ({ watches: [] }),
+    });
+    await refreshSessionWatches(client, SESS_ID);
+
+    const opened = vi.fn();
+    const unregister = registerOpenRunningStageSink(opened);
+    render(() => {
+      const proposalSlot = createWatchProposalSlot({
+        sessionId: () => SESS_ID,
+        projectId: () => PROJ_ID,
+        client: () => client,
+        announceLive: () => false,
+      });
+      return (
+        <ChatTopChromeStack
+          session={{ present: () => false, children: () => null }}
+          spend={{ present: () => false, children: () => null }}
+          notifications={{ present: () => false, children: () => null }}
+          proposal={proposalSlot}
+          verify={{ present: () => false, children: () => null }}
+        />
+      );
+    });
+
+    expect(screen.getByTestId("watch-proposal-prompt-watch-multi").textContent).toBe("Summarize build…");
+    expect(screen.queryByTestId("watch-proposal-keep-watch-multi")).toBeNull();
+    expect(screen.queryByTestId("watch-proposal-keep-watch-long")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("watch-proposal-review-watch-multi"));
+    expect(opened).toHaveBeenCalledWith(expect.objectContaining({
+      prefillFromWatch: expect.objectContaining({ handle: "watch-multi", reviewChanges: true }),
+    }));
+    expect(keepWatch).not.toHaveBeenCalled();
+
+    // Positive control: short single-line prompt still permits direct Keep.
+    fireEvent.click(screen.getByTestId("watch-proposal-keep-watch-short"));
+    await waitFor(() => expect(keepWatch).toHaveBeenCalledOnce());
+    unregister();
+  });
+
+  it("skips host update on unchanged edit save while warning and submitting on real edits", async () => {
+    const existing = makeStandingWatch({ state: "enabled", revision: 5, name: "Hourly check" });
+    const updated = makeStandingWatch({ ...existing, revision: 6, name: "Hourly check v2" });
+    const updateStandingWatch = vi.fn().mockResolvedValue(updated);
+    const client = stubClient({
+      updateStandingWatch,
+      listWorkflows: async () => ["default"],
+      getProject: async () => ({ id: PROJ_ID, roots: [{ id: "app", label: "App", path: "/app" }] }),
+    });
+    upsertStandingWatchInStore(existing);
+
+    const saved = vi.fn();
+    const seed = seedFromExistingStandingWatch(existing);
+    render(() => (
+      <StandingWatchEditor projectId={PROJ_ID} seed={seed} existingWatch={existing}
+        client={() => client} canSave onSaved={saved} onCancel={vi.fn()} onDiscard={vi.fn()} onReload={vi.fn()} />
+    ));
+
+    expect(screen.getByTestId("standing-watch-edit-cancel-hint")).toBeTruthy();
+
+    // Unchanged save must not issue a host write or bump revision.
+    fireEvent.submit(screen.getByTestId("standing-watch-editor"));
+    await waitFor(() => expect(saved).toHaveBeenCalledWith(existing));
+    expect(updateStandingWatch).not.toHaveBeenCalled();
+
+    // Real edit submits the actual patch.
+    fireEvent.input(screen.getByTestId("standing-watch-name-input"), { target: { value: "Hourly check v2" } });
+    flush();
+    fireEvent.submit(screen.getByTestId("standing-watch-editor"));
+    await waitFor(() => expect(saved).toHaveBeenCalledWith(updated));
+    expect(updateStandingWatch).toHaveBeenCalledOnce();
+    expect(updateStandingWatch).toHaveBeenCalledWith(PROJ_ID, existing.watch_id, {
+      revision: 5,
+      name: "Hourly check v2",
     });
   });
 });
