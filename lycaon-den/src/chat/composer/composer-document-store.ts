@@ -35,14 +35,19 @@ import { windowViewId } from "../../platform/windows/window-subject.ts";
 import { composerAttachmentCapabilities, isByteAttachment } from "./composer-attachments.ts";
 import { INLINE_TEXT_TOO_LARGE_MESSAGE, inlineTextWithinLimit } from "./large-text-paste.ts";
 
-type StageResult = { ok: true } | { ok: false; reason: string };
+type StageResult = { ok: true; draftPrefillApplied?: boolean } | { ok: false; reason: string };
 
 const DRAFT_PUBLISH_DEBOUNCE_MS = 120;
 const draftPublishTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingDrafts = new Map<string, string>();
+const pendingPrefillOwners = new Map<string, symbol>();
 const editorClaims = new Map<string, Promise<SharedComposerDocument>>();
 const attachmentWrites = new Map<string, Promise<StageResult>>();
 let stopMirror: (() => void) | undefined;
+
+function invalidatePrefillOwner(sessionId: string): void {
+  pendingPrefillOwners.delete(sessionId);
+}
 
 function key(destination: ChatDestination): string {
   return `${destination.projectId}\0${destination.sessionId}`;
@@ -188,7 +193,10 @@ async function applyComposerMutation(
   const result = addPendingAttachments(sessionId, attachments);
   if (!result.ok) return result;
   if (result.additions.length === 0 && !draftPrefill) return { ok: true };
-  if (!previousDraft.trim() && draftPrefill) {
+  const wantsPrefill = Boolean(draftPrefill && !previousDraft.trim());
+  const prefillOwner = wantsPrefill ? Symbol("prefill") : undefined;
+  if (wantsPrefill && draftPrefill && prefillOwner) {
+    pendingPrefillOwners.set(sessionId, prefillOwner);
     setComposerDraft(sessionId, draftPrefill);
   }
 
@@ -202,16 +210,29 @@ async function applyComposerMutation(
       result.additions,
       draftPrefill,
     );
-    // Preserve local text until its debounced publish.
-    mirror(document, true);
+    const stillOwnsPrefill = prefillOwner !== undefined && pendingPrefillOwners.get(sessionId) === prefillOwner;
+    if (prefillOwner && !stillOwnsPrefill) {
+      // A newer user edit took ownership while staging was in flight; never overwrite it.
+      replacePendingAttachmentsForSession(document.sessionId, document.attachments);
+    } else {
+      // Preserve local text until its debounced publish.
+      mirror(document, true);
+    }
     await flushAppState();
-    return { ok: true };
+    if (!draftPrefill) return { ok: true };
+    const draftPrefillApplied = stillOwnsPrefill && document.draft === draftPrefill;
+    return { ok: true, draftPrefillApplied };
   } catch {
     replacePendingAttachmentsForSession(sessionId, previousAttachments);
-    if (composerDraftForSession(sessionId) !== previousDraft) {
+    const stillOwnsPrefill = prefillOwner !== undefined && pendingPrefillOwners.get(sessionId) === prefillOwner;
+    if (stillOwnsPrefill && composerDraftForSession(sessionId) !== previousDraft) {
       setComposerDraft(sessionId, previousDraft);
     }
     return { ok: false, reason: "Could not stage content in that chat." };
+  } finally {
+    if (prefillOwner && pendingPrefillOwners.get(sessionId) === prefillOwner) {
+      pendingPrefillOwners.delete(sessionId);
+    }
   }
 }
 
@@ -246,6 +267,7 @@ export function updateComposerDocumentDraft(
   draft: string,
 ): boolean {
   if (!inlineTextWithinLimit(draft, composerAttachmentCapabilities())) return false;
+  invalidatePrefillOwner(destination.sessionId);
   setComposerDraft(destination.sessionId, draft);
   const documentKey = key(destination);
   pendingDrafts.set(documentKey, draft);
@@ -319,6 +341,7 @@ export async function replaceComposerDocumentDraft(
     throw new Error(INLINE_TEXT_TOO_LARGE_MESSAGE);
   }
   cancelPendingDraft(destination);
+  invalidatePrefillOwner(destination.sessionId);
   pendingDrafts.set(key(destination), draft);
   setComposerDraft(destination.sessionId, draft);
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -372,6 +395,7 @@ export async function consumeComposerDocument(
   cancelPendingDraft(destination);
   clearPendingAttachments(destination.sessionId);
   clearComposerDraft(destination.sessionId);
+  invalidatePrefillOwner(destination.sessionId);
   await flushComposerDraftsToDisk();
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!sharedComposerDocument(destination)) {
@@ -394,6 +418,7 @@ export function resetComposerDocumentStoreForTests(): void {
   for (const timer of draftPublishTimers.values()) clearTimeout(timer);
   draftPublishTimers.clear();
   pendingDrafts.clear();
+  pendingPrefillOwners.clear();
   attachmentWrites.clear();
   editorClaims.clear();
   stopMirror?.();

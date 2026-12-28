@@ -171,7 +171,7 @@ describe("shared composer mutation boundary", () => {
       "Explain this.",
     );
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ ok: true, draftPrefillApplied: true });
     expect(pendingAttachmentsForSession("session-2")).toHaveLength(1);
     expect(composerDraftForSession("session-2")).toBe("Explain this.");
   });
@@ -265,5 +265,32 @@ describe("shared composer mutation boundary", () => {
     await vi.runAllTimersAsync();
 
     expect(composerDraftForSession("session-2")).toBe("");
+  });
+
+  it("reports draftPrefillApplied false when the composer already has a draft", async () => {
+    const destination = { projectId: "project-1", sessionId: "session-occupied" };
+    await ensureComposerDocument(destination);
+    await acquireComposerDocumentLease(destination);
+    updateComposerDocumentDraft(destination, "Existing user draft");
+
+    const result = await stageComposerMutation(destination, [], "Proposed prefill");
+    expect(result).toEqual({ ok: true, draftPrefillApplied: false });
+    expect(composerDraftForSession(destination.sessionId)).toBe("Existing user draft");
+  });
+
+  it("reports draftPrefillApplied false and preserves newer input when a prefill resolves late", async () => {
+    const destination = { projectId: "project-1", sessionId: "session-late-prefill" };
+    let resolveMutation!: () => void;
+    sharedComposerBehavior.nextMutation = new Promise<void>((resolve) => { resolveMutation = resolve; });
+
+    const pending = stageComposerMutation(destination, [], "Stale prefill");
+    await Promise.resolve();
+
+    updateComposerDocumentDraft(destination, "Newer user draft");
+    resolveMutation();
+
+    const result = await pending;
+    expect(result).toEqual({ ok: true, draftPrefillApplied: false });
+    expect(composerDraftForSession(destination.sessionId)).toBe("Newer user draft");
   });
 });
