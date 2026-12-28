@@ -14,6 +14,7 @@ import (
 )
 
 type outcomeCheckpointStub struct {
+	hitl.CheckpointManager
 	suppressed   bool
 	pollResponse *hitl.CheckpointResponse
 	requested    int
@@ -33,28 +34,8 @@ func (s *outcomeCheckpointStub) PollCheckpoint(_ context.Context, checkpointID s
 	return &resp, nil
 }
 
-func (s *outcomeCheckpointStub) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
-	return nil, nil
-}
-
-func (s *outcomeCheckpointStub) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
-	return nil, nil
-}
-
-func (s *outcomeCheckpointStub) ListPendingForParent(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
-	return nil, nil
-}
-
-func (s *outcomeCheckpointStub) SessionApprovalDenied(context.Context, string) (bool, error) {
-	return false, nil
-}
-
 func (s *outcomeCheckpointStub) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
 	return s.suppressed, nil
-}
-
-func (s *outcomeCheckpointStub) ClearPendingToolApprovalAIRationale(context.Context, string) error {
-	return nil
 }
 
 func TestRaiseToolApprovalReviewSuppressedReturnsRejected(t *testing.T) {
