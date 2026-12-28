@@ -36,6 +36,7 @@ var enumRules = []invariants.Invariant{
 	{Name: "redaction-sources-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
 	{Name: "secret-screen-surfaces-match-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.Decl(redactionSourceIn, "ScreenSurface"), invariants.Decl("pkg/api", "ApprovalSecretSurface")}, Check: secretScreenSurfacesMatchTheWire},
 	{Name: "retry-reasons-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(retryReasonsIn, "RetryReason"), invariants.Decl("pkg/api", "LLMRetryReason")}, Check: retryReasonsMatchTheWire},
+	{Name: "worker-state-reasons-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Reason"), invariants.Decl("pkg/api", "WorkerStateReason")}, Check: workerStateReasonsMatchTheWire},
 	{Name: "scanner-slots-match-go", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath), invariants.Decl("internal/scan/catalog", "SlotCategories")}, Check: scannerSlotsMatchGo},
 	{Name: "wait-triggers-agree", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
 	{Name: "verdict-coverage-matches-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml"), invariants.File(toolSchemasDir + "/complete_leg.yaml")}, Check: verdictCoverageMatchesTheWire},
@@ -131,6 +132,23 @@ func retryReasonsMatchTheWire(r *invariants.Run) {
 	}
 	r.Diff("providerretry.RetryReason vs api.LLMRetryReason",
 		values(retryReasonsIn, "RetryReason"), values("pkg/api", "LLMRetryReason"))
+}
+
+// Worker roster and history projections cast internal workerstate.Reason onto
+// api.WorkerStateReason; every non-empty domain reason must match the wire enum
+// (which string-enums-match-openapi-and-types pins to OpenAPI and types.ts).
+func workerStateReasonsMatchTheWire(r *invariants.Run) {
+	var domain []string
+	for _, value := range stringConsts(r, "internal/workerstate", "Reason") {
+		if value != "" {
+			domain = append(domain, value)
+		}
+	}
+	var wire []string
+	for _, value := range stringConsts(r, "pkg/api", "WorkerStateReason") {
+		wire = append(wire, value)
+	}
+	r.Diff("workerstate.Reason vs api.WorkerStateReason", domain, wire)
 }
 
 type secretSurfaceViolationKind int

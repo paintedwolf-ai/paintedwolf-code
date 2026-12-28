@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -164,6 +165,83 @@ func TestGetWorkerHistoryValidatesQueryAndScope(t *testing.T) {
 				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.code, rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestGetWorkerHistoryProjectsParkedAndDistinctWireReasons(t *testing.T) {
+	ctx := t.Context()
+	env := newWorkerHistoryTestEnv(t)
+	coord := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
+
+	parentSess, err := env.store.Sessions.Get(ctx, env.sessionID)
+	testutil.FailErr(t, "get parent session", err)
+	controlChild, err := env.store.Sessions.CreateChild(ctx, parentSess, wire.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create control child session", err)
+
+	seedWorker := func(name, childID string, status wire.WorkerStatus) {
+		t.Helper()
+		created, cErr := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "op-create-" + name}, workerrecords.WorkerSpec{
+			Name:           name,
+			AgentType:      "implementer",
+			ScopeMode:      "write",
+			Charter:        wire.WorkerTaskCharter{Goal: "goal " + name},
+			ChildSessionID: childID,
+		})
+		testutil.FailErr(t, "create worker "+name, cErr)
+		jobID := uuid.NewString()
+		_, eErr := env.queue.Enqueue(ctx, wire.WorkerTask{
+			ID:              jobID,
+			ProjectID:       env.projectID,
+			ParentSessionID: env.sessionID,
+			ChildSessionID:  childID,
+			AgentType:       "implementer",
+			Status:          status,
+			ExecutionTarget: wire.ExecutionTargetLocal,
+			Prompt:          "work " + name,
+			Brief:           "goal " + name,
+		})
+		testutil.FailErr(t, "enqueue "+name, eErr)
+		_, aErr := env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-" + name}, created.WorkerID, workerrecords.RoundSpec{
+			JobID:           jobID,
+			ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "admit "+name, aErr)
+	}
+
+	seedWorker("parked-worker", env.childID, wire.WorkerStatusWaiting)
+	seedWorker("queued-worker", controlChild.ID, wire.WorkerStatusPending)
+
+	recParked, histParked := env.getHistory(t, url.Values{
+		"project_id": {env.projectID},
+		"session_id": {env.sessionID},
+		"worker":     {"parked-worker"},
+	})
+	if recParked.Code != http.StatusOK {
+		t.Fatalf("parked history status = %d: %s", recParked.Code, recParked.Body.String())
+	}
+	if histParked.State != wire.WorkerStateWorking ||
+		histParked.Reason != wire.WorkerStateReasonParked ||
+		string(histParked.Reason) != string(workerstate.ReasonParked) {
+		t.Fatalf("parked history state=%q reason=%q, want state=%q reason=%q",
+			histParked.State, histParked.Reason, wire.WorkerStateWorking, wire.WorkerStateReasonParked)
+	}
+
+	recQueued, histQueued := env.getHistory(t, url.Values{
+		"project_id": {env.projectID},
+		"session_id": {env.sessionID},
+		"worker":     {"queued-worker"},
+	})
+	if recQueued.Code != http.StatusOK {
+		t.Fatalf("queued history status = %d: %s", recQueued.Code, recQueued.Body.String())
+	}
+	if histQueued.State != wire.WorkerStateWorking ||
+		histQueued.Reason != wire.WorkerStateReasonQueued ||
+		string(histQueued.Reason) != string(workerstate.ReasonQueued) {
+		t.Fatalf("queued history state=%q reason=%q, want state=%q reason=%q",
+			histQueued.State, histQueued.Reason, wire.WorkerStateWorking, wire.WorkerStateReasonQueued)
+	}
+	if histParked.Reason == histQueued.Reason {
+		t.Fatalf("control reason must be distinct from parked reason: both %q", histParked.Reason)
 	}
 }
 
