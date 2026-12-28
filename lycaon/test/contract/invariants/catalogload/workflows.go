@@ -97,7 +97,7 @@ var workflows = []invariants.Invariant{{
 		for key, m := range all {
 			for _, rel := range m.Rules {
 				if strings.TrimSpace(rel) != "" && !configPathExists(r, rel) {
-					r.ReportInput(set.site(r, key), "%s: rules path %s does not exist", key, rel)
+					r.ReportInput(set.site(r, key), invariants.ID{Call: "check", Finding: "violation", Key: set.site(r, key).Key}, "%s: rules path %s does not exist", key, rel)
 				}
 			}
 		}
@@ -116,7 +116,7 @@ var workflows = []invariants.Invariant{{
 			r.Must(err)
 			for _, rel := range spec.Rules {
 				if !configPathExists(r, rel) {
-					r.ReportInput(snib.InputSite{File: "lycaon/" + rel, Key: string(posture)}, "posture %s: rules path %s does not exist", posture, rel)
+					r.ReportInput(snib.InputSite{File: "lycaon/" + rel, Key: string(posture)}, invariants.ID{Call: "check", Finding: "violation", Key: string(posture)}, "posture %s: rules path %s does not exist", posture, rel)
 				}
 			}
 		}

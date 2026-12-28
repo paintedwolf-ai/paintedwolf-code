@@ -38,8 +38,7 @@ var portablePython = []invariants.Invariant{
 			invariants.Func("internal/pythonruntime", "NativeEngineRuntime.buildPreopens"),
 			invariants.Func("internal/pythonruntime", "newHostDirSysFS"),
 		},
-		Exempt: []invariants.Exemption{{
-			Key:    "internal/pythonruntime/native_wasi_host_fs.go:newHostDirSysFS",
+		Exempt: []invariants.Exemption{{Call: "check", Finding: "violation", Key: "internal/pythonruntime/native_wasi_host_fs.go:newHostDirSysFS",
 			Reason: "The host directory constructor normalizes the root before creating the private adapter.",
 		}},
 		Check: checkPortablePythonWorkspaceMounts,
@@ -198,7 +197,7 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[inv
 	// 1. Direct-tool Python dispatch entry.
 	execTool := invariants.Identity{Pkg: ppPkg, Recv: "Service", Name: "ExecuteTool"}
 	if _, ok := bodies[execTool]; !ok {
-		r.ReportAt(r.TypedPackage("internal/portablepython").Syntax()[0].Package, "Service.ExecuteTool", "missing required guest HTTP traversal root %s.(*Service).ExecuteTool", ppPkg)
+		r.ReportAt(r.TypedPackage("internal/portablepython").Syntax()[0].Package, invariants.ID{Call: "check", Finding: "violation", Key: "Service.ExecuteTool"}, "missing required guest HTTP traversal root %s.(*Service).ExecuteTool", ppPkg)
 	} else {
 		addRoot(execTool)
 	}
@@ -209,7 +208,7 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[inv
 	bridgeBody, hasBridgeCtor := bodies[bridgeCtor]
 	bridgeType := namedTypeFromResult(bridgeBody.fn)
 	if !hasBridgeCtor || bridgeType == nil {
-		r.ReportAt(r.TypedPackage("internal/portablepython").Syntax()[0].Package, "NewGuestHTTPBridgeFS", "missing required HTTP bridge constructor %s.NewGuestHTTPBridgeFS", ppPkg)
+		r.ReportAt(r.TypedPackage("internal/portablepython").Syntax()[0].Package, invariants.ID{Call: "check", Finding: "violation", Key: "NewGuestHTTPBridgeFS"}, "missing required HTTP bridge constructor %s.NewGuestHTTPBridgeFS", ppPkg)
 	} else {
 		var openFileFn invariants.Identity
 		for _, m := range collectTypeMethods(bridgeType, bodies) {
@@ -219,7 +218,7 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[inv
 			}
 		}
 		if openFileFn == (invariants.Identity{}) {
-			r.ReportAt(bridgeType.Obj().Pos(), bridgeType.Obj().Name()+".OpenFile", "registered HTTP bridge %s missing OpenFile method", bridgeType.Obj().Name())
+			r.ReportAt(bridgeType.Obj().Pos(), invariants.ID{Call: "check", Finding: "violation", Key: bridgeType.Obj().Name() + ".OpenFile"}, "registered HTTP bridge %s missing OpenFile method", bridgeType.Obj().Name())
 		} else {
 			fileTypes := collectReturnedNamedTypes(bodies[openFileFn])
 			hasRead, hasSeek := false, false
@@ -235,7 +234,7 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[inv
 				}
 			}
 			if !hasRead || !hasSeek {
-				r.ReportAt(bodies[openFileFn].decl.Pos(), bridgeType.Obj().Name()+".OpenFile", "registered HTTP bridge file returned by %s.OpenFile missing required Read/Seek methods (read=%v seek=%v)", bridgeType.Obj().Name(), hasRead, hasSeek)
+				r.ReportAt(bodies[openFileFn].decl.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: bridgeType.Obj().Name() + ".OpenFile"}, "registered HTTP bridge file returned by %s.OpenFile missing required Read/Seek methods (read=%v seek=%v)", bridgeType.Obj().Name(), hasRead, hasSeek)
 			}
 		}
 	}
@@ -244,12 +243,12 @@ func discoverGuestHTTPRoots(r *invariants.Run, modulePath string, bodies map[inv
 	handleJSON := invariants.Identity{Pkg: admPkg, Recv: "GuestHTTPAdapter", Name: "HandleJSON"}
 	readChunk := invariants.Identity{Pkg: admPkg, Recv: "GuestHTTPAdapter", Name: "ReadStreamChunk"}
 	if _, ok := bodies[handleJSON]; !ok {
-		r.ReportAt(r.TypedPackage("internal/pythonhttp").Syntax()[0].Package, "GuestHTTPAdapter.HandleJSON", "missing required guest HTTP adapter root %s.(*GuestHTTPAdapter).HandleJSON", admPkg)
+		r.ReportAt(r.TypedPackage("internal/pythonhttp").Syntax()[0].Package, invariants.ID{Call: "check", Finding: "violation", Key: "GuestHTTPAdapter.HandleJSON"}, "missing required guest HTTP adapter root %s.(*GuestHTTPAdapter).HandleJSON", admPkg)
 	} else {
 		addRoot(handleJSON)
 	}
 	if _, ok := bodies[readChunk]; !ok {
-		r.ReportAt(r.TypedPackage("internal/pythonhttp").Syntax()[0].Package, "GuestHTTPAdapter.ReadStreamChunk", "missing required guest HTTP adapter root %s.(*GuestHTTPAdapter).ReadStreamChunk", admPkg)
+		r.ReportAt(r.TypedPackage("internal/pythonhttp").Syntax()[0].Package, invariants.ID{Call: "check", Finding: "violation", Key: "GuestHTTPAdapter.ReadStreamChunk"}, "missing required guest HTTP adapter root %s.(*GuestHTTPAdapter).ReadStreamChunk", admPkg)
 	} else {
 		addRoot(readChunk)
 	}
@@ -283,7 +282,7 @@ func checkPortablePythonGuestHTTP(r *invariants.Run) {
 				if !res.IsResolved() {
 					// Check calls through function-typed variables/fields resolving to net/http or net.
 					if reason := checkIndirectRawHTTPCall(body.pkg, node); reason != "" {
-						r.ReportAt(node.Pos(), body.file.Site(node.Pos()), "%s: %s", body.fn.FullName(), reason)
+						r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: body.file.Site(node.Pos())}, "%s: %s", body.fn.FullName(), reason)
 					}
 					return true
 				}
@@ -293,7 +292,7 @@ func checkPortablePythonGuestHTTP(r *invariants.Run) {
 					return true
 				}
 				if reason := rawGuestHTTPBypassReason(callee); reason != "" {
-					r.ReportAt(node.Pos(), body.file.Site(node.Pos()), "%s: %s", body.fn.FullName(), reason)
+					r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: body.file.Site(node.Pos())}, "%s: %s", body.fn.FullName(), reason)
 					return true
 				}
 				if _, hasBody := bodies[callee]; hasBody && !visited[callee] {
@@ -303,7 +302,7 @@ func checkPortablePythonGuestHTTP(r *invariants.Run) {
 			case *ast.SelectorExpr:
 				if res := r.ResolveSelector(body.file, node); res.IsResolved() && res.Object.Recv == "" &&
 					res.Object.Pkg == "net/http" && (res.Object.Name == "DefaultClient" || res.Object.Name == "DefaultTransport") {
-					r.ReportAt(node.Pos(), body.file.Site(node.Pos()), "%s: references net/http.%s bypassing httpaction.Perform", body.fn.FullName(), res.Object.Name)
+					r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: body.file.Site(node.Pos())}, "%s: references net/http.%s bypassing httpaction.Perform", body.fn.FullName(), res.Object.Name)
 				}
 			}
 			return true
@@ -581,11 +580,11 @@ func checkMountCall(
 		}
 		guestPath, ok := resolveConstantGuestPath(pkg, call.Args[1])
 		if !ok || !trustedRawMountRoles[guestPath] {
-			r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s: wazero.%s mounts non-trusted guest path (only /usr/local/lib, /packages, /tmp may use raw host mounts; workspace must use WorkspaceSysFS)", funcNameOrAnon(curFn), callee.Name)
+			r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s: wazero.%s mounts non-trusted guest path (only /usr/local/lib, /packages, /tmp may use raw host mounts; workspace must use WorkspaceSysFS)", funcNameOrAnon(curFn), callee.Name)
 			return
 		}
 		if callee.Name == "WithDirMount" && guestPath != "/tmp" {
-			r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s: wazero.WithDirMount on %q must be read-only (only /tmp scratch is writable)", funcNameOrAnon(curFn), guestPath)
+			r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s: wazero.WithDirMount on %q must be read-only (only /tmp scratch is writable)", funcNameOrAnon(curFn), guestPath)
 		}
 		return
 	}
@@ -599,7 +598,7 @@ func checkMountCall(
 		if exprIsRawHostDir(r, modulePath, pkg, f, call.Args[0], producers, rawVars) {
 			guestPath, ok := resolveConstantGuestPath(pkg, call.Args[1])
 			if !ok || !trustedRawMountRoles[guestPath] {
-				r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s: WithSysFSMount binds raw hostDirSysFS to non-trusted guest path (workspace must use WorkspaceSysFS)", funcNameOrAnon(curFn))
+				r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s: WithSysFSMount binds raw hostDirSysFS to non-trusted guest path (workspace must use WorkspaceSysFS)", funcNameOrAnon(curFn))
 			}
 		}
 		return
@@ -613,7 +612,7 @@ func checkMountCall(
 		// Checked at binding sites (nativePreopen / WithSysFSMount) via producers + rawVars;
 		// also disallow calling newHostDirSysFS from portablepython directly.
 		if strings.HasSuffix(pkg.Path, "/internal/portablepython") {
-			r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s: portablepython must not construct raw hostDirSysFS directly", funcNameOrAnon(curFn))
+			r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s: portablepython must not construct raw hostDirSysFS directly", funcNameOrAnon(curFn))
 		}
 	}
 }
@@ -633,7 +632,7 @@ func checkPreopenComposite(
 		return
 	}
 	if isRawHostDirType(modulePath, tv.Type) {
-		r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "%s: constructs hostDirSysFS literal directly outside newHostDirSysFS", funcNameOrAnon(curFn))
+		r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "%s: constructs hostDirSysFS literal directly outside newHostDirSysFS", funcNameOrAnon(curFn))
 		return
 	}
 	if !isNativePreopenType(modulePath, tv.Type) {
@@ -664,7 +663,7 @@ func checkPreopenComposite(
 	}
 	guestPath, ok := resolveConstantGuestPath(pkg, guestPathExpr)
 	if !ok || !trustedRawMountRoles[guestPath] {
-		r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "%s: nativePreopen binds raw hostDirSysFS to non-trusted guest path (workspace must use WorkspaceSysFS)", funcNameOrAnon(curFn))
+		r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "%s: nativePreopen binds raw hostDirSysFS to non-trusted guest path (workspace must use WorkspaceSysFS)", funcNameOrAnon(curFn))
 	}
 }
 

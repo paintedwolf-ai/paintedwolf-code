@@ -14,8 +14,7 @@ func backgroundTerminationReasonsMatch(r *invariants.Run) {
 	for name, value := range host {
 		reasons = append(reasons, snib.GoItem(value, r.Declaration("internal/bgprocess", name).Pos))
 	}
-	r.Agree(
-		snib.Side{Name: "wire termination reasons", Items: wireSchemas(r).Child(r, "BackgroundProcessTerminationReason", "enum").Items(r)},
+	r.ExactCoverage("agree_1", snib.Side{Name: "wire termination reasons", Items: wireSchemas(r).Child(r, "BackgroundProcessTerminationReason", "enum").Items(r)},
 		snib.Side{Name: "background process termination reasons", Items: reasons},
 	)
 }

@@ -47,7 +47,7 @@ func TestWireEnumInputs(t *testing.T) {
 			input:   spec,
 			valid:   preamble + "    BackgroundProcessTerminationReason: {type: string, enum: [done]}\n",
 			invalid: preamble + "    BackgroundProcessTerminationReason: {type: string, enum: [done, lost]}\n",
-			sites:   []invariants.Finding{{File: spec, Line: 5, Key: "lost"}},
+			sites:   []invariants.Finding{{Call: "agree_1", Name: "only_in_declared", File: spec, Line: 5, Key: "lost"}},
 		},
 		{
 			name: "string-enums-match-openapi-and-types",
@@ -58,7 +58,7 @@ func TestWireEnumInputs(t *testing.T) {
 			input:   types,
 			valid:   "interface Types {\n        Color: \"red\";\n}\n",
 			invalid: "interface Types {\n        Color: \"red\" | \"blue\";\n}\n",
-			sites:   []invariants.Finding{{File: types, Line: 2, Key: "blue"}},
+			sites:   []invariants.Finding{{Call: "enum_ts_color", Name: "only_in_registered", File: types, Line: 2, Key: "blue"}},
 		},
 		{
 			name: "redaction-sources-match-the-wire",
@@ -68,7 +68,7 @@ func TestWireEnumInputs(t *testing.T) {
 			input:   "lycaon/internal/secretmatch/redact.go",
 			valid:   "package secretmatch\ntype RedactionSource string\nconst Rule RedactionSource = \"rule\"\n",
 			invalid: "package secretmatch\ntype RedactionSource string\nconst Rule RedactionSource = \"unknown\"\n",
-			sites:   []invariants.Finding{{File: "internal/secretmatch/redact.go", Line: 3, Key: "Rule"}},
+			sites:   []invariants.Finding{{File: "lycaon/internal/secretmatch/redact.go", Line: 3, Column: 7, Key: "Rule"}},
 		},
 		{
 			name: "scanner-slots-match-go", input: slots,
@@ -76,8 +76,8 @@ func TestWireEnumInputs(t *testing.T) {
 			valid:   categories.String() + "  - {id: all}\n",
 			invalid: strings.Replace(categories.String(), ", groups: [slot]", "", 1),
 			sites: []invariants.Finding{
+				{Call: "agree_4", Name: "only_in_registered", File: "lycaon/internal/scan/catalog/slots.go", Line: 2, Column: 6, Key: scancatalog.SlotCategories()[0]},
 				{File: slots, Line: 3, Key: scancatalog.SlotCategories()[0]},
-				{File: "internal/scan/catalog/slots.go", Line: 2, Key: scancatalog.SlotCategories()[0]},
 			},
 		},
 		{
@@ -88,14 +88,14 @@ func TestWireEnumInputs(t *testing.T) {
 			},
 			valid:   preamble + "    ApprovalSecretSurface: {enum: [" + strings.Join(wired, ", ") + "]}\n",
 			invalid: preamble + "    ApprovalSecretSurface: {enum: [" + strings.Join(wired[:last], ", ") + "]}\n",
-			sites:   []invariants.Finding{{File: "internal/secretmatch/screen.go", Line: last + 3, Key: wired[last]}},
+			sites:   []invariants.Finding{{File: "lycaon/internal/secretmatch/screen.go", Line: last + 3, Column: 7, Key: wired[last]}},
 		},
 		{
 			name: "retry-reasons-match-the-wire", input: "lycaon/internal/llm/providerretry/reason.go",
 			files:   map[string]string{"lycaon/pkg/api/retry.go": "package api\ntype LLMRetryReason string\nconst Busy LLMRetryReason = \"busy\"\n"},
 			valid:   "package providerretry\ntype RetryReason string\nconst Busy RetryReason = \"busy\"\n",
 			invalid: "package providerretry\ntype RetryReason string\nconst Busy RetryReason = \"busy\"\nconst Lost RetryReason = \"lost\"\n",
-			sites:   []invariants.Finding{{File: "internal/llm/providerretry/reason.go", Line: 4, Key: "lost"}},
+			sites:   []invariants.Finding{{Call: "agree_3", Name: "only_in_declared", File: "lycaon/internal/llm/providerretry/reason.go", Line: 4, Column: 7, Key: "lost"}},
 		},
 		{
 			name: "grouped-vocabularies-match-generated-go-and-den", input: groups,
@@ -113,7 +113,7 @@ func TaskStateTerminalValues() []TaskState { return []TaskState{TaskStateDone} }
 			},
 			valid:   groupsHeader + "const TASK_STATE_GROUPS = {\n  open: [],\n  done: [\"terminal\"],\n};\n",
 			invalid: groupsHeader + "const TASK_STATE_GROUPS = {\n  open: [\"terminal\"],\n  done: [\"terminal\"],\n};\n",
-			sites:   []invariants.Finding{{File: groups, Line: 3, Key: "terminal"}},
+			sites:   []invariants.Finding{{Call: "den_member_groups_taskstate_open", Name: "only_in_registered", File: groups, Line: 3, Key: "terminal"}},
 		},
 		{
 			name: "wait-triggers-agree",
@@ -124,7 +124,7 @@ func TaskStateTerminalValues() []TaskState { return []TaskState{TaskStateDone} }
 			input:   labels,
 			valid:   "wait_conditions:\n  - {kind: wake}\n",
 			invalid: "wait_conditions:\n  - {kind: wake}\n  - {kind: lost}\n",
-			sites:   []invariants.Finding{{File: labels, Line: 3, Key: "lost"}},
+			sites:   []invariants.Finding{{Call: "agree_6", Name: "only_in_registered", File: labels, Line: 3, Key: "lost"}},
 		},
 		{
 			name: "verdict-coverage-matches-the-wire",
@@ -137,7 +137,7 @@ func TaskStateTerminalValues() []TaskState { return []TaskState{TaskStateDone} }
 			input:   schema + "submit_verdict.yaml",
 			valid:   assessment("$defs", "[done]"),
 			invalid: assessment("$defs", "[done, lost]"),
-			sites:   []invariants.Finding{{File: schema + "submit_verdict.yaml", Line: 15, Key: "lost"}},
+			sites:   []invariants.Finding{{Call: "tool_coverage_dispositions_submit_verdict", Name: "only_in_registered", File: schema + "submit_verdict.yaml", Line: 15, Key: "lost"}},
 		},
 	})
 }
