@@ -2,6 +2,8 @@ package specsync
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,18 +14,22 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflow/verdictcall"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
-	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 func loadCoverageTestFixtures(t *testing.T) (*toolschema.Config, map[string]any) {
 	t.Helper()
-	corpus := invariants.Open(t)
-	cfg, err := toolschema.LoadSchemaDir(corpus.Path(toolSchemasDir))
+	root := contractcheck.RepoRoot(t)
+	cfg, err := toolschema.LoadSchemaDir(filepath.Join(root, toolSchemasDir))
 	if err != nil {
 		t.Fatalf("load tool schemas: %v", err)
 	}
-	parsed, err := wirespec.ParseSpec(corpus.Bytes(openAPIPath))
+	rawOpenAPI, err := os.ReadFile(filepath.Join(root, openAPIPath))
+	if err != nil {
+		t.Fatalf("read OpenAPI: %v", err)
+	}
+	parsed, err := wirespec.ParseSpec(rawOpenAPI)
 	if err != nil {
 		t.Fatalf("parse OpenAPI: %v", err)
 	}
