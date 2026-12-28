@@ -21,6 +21,7 @@ import {
   applySharedComposerMutation,
   acquireSharedComposerDocumentLease,
   clearSharedComposerDocument,
+  isSharedComposerClearConflict,
   publishSharedComposerDraft,
   protectSharedComposerSelection,
   removeSharedComposerAttachment,
@@ -40,9 +41,17 @@ type StageResult = { ok: true } | { ok: false; reason: string };
 const DRAFT_PUBLISH_DEBOUNCE_MS = 120;
 const draftPublishTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingDrafts = new Map<string, string>();
+const draftPublishes = new Map<string, Promise<void>>();
 const editorClaims = new Map<string, Promise<SharedComposerDocument>>();
 const attachmentWrites = new Map<string, Promise<StageResult>>();
 let stopMirror: (() => void) | undefined;
+
+type SubmittedComposerOrigin = {
+  destination: ChatDestination;
+  revision: number;
+  draft: string;
+  attachmentIds: readonly string[];
+};
 
 function key(destination: ChatDestination): string {
   return `${destination.projectId}\0${destination.sessionId}`;
@@ -265,24 +274,67 @@ async function publishPendingDraft(
   draft: string,
 ): Promise<void> {
   const documentKey = key(destination);
-  await editorClaims.get(documentKey)?.catch(() => undefined);
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    if (pendingDrafts.get(documentKey) !== draft) return;
-    try {
-      mirror(await publishSharedComposerDraft(destination, draft));
-      return;
-    } catch {
+  const task = (async () => {
+    await editorClaims.get(documentKey)?.catch(() => undefined);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (pendingDrafts.get(documentKey) !== draft) return;
+      try {
+        mirror(await publishSharedComposerDraft(destination, draft));
+        return;
+      } catch {
+        const latest = sharedComposerDocument(destination);
+        if (latest?.leaseClientId !== windowViewId()) break;
+      }
+    }
+    if (pendingDrafts.get(documentKey) === draft) {
       const latest = sharedComposerDocument(destination);
-      if (latest?.leaseClientId !== windowViewId()) break;
+      if (latest?.leaseClientId !== windowViewId()) {
+        pendingDrafts.delete(documentKey);
+        if (latest) mirror(latest);
+      }
+    }
+  })();
+  draftPublishes.set(documentKey, task);
+  try {
+    await task;
+  } finally {
+    if (draftPublishes.get(documentKey) === task) {
+      draftPublishes.delete(documentKey);
     }
   }
-  if (pendingDrafts.get(documentKey) === draft) {
-    const latest = sharedComposerDocument(destination);
-    if (latest?.leaseClientId !== windowViewId()) {
-      pendingDrafts.delete(documentKey);
-      if (latest) mirror(latest);
-    }
+}
+
+/**
+ * Settles any in-flight or debounced local draft/attachment work for this
+ * destination and captures an immutable origin snapshot before send.
+ */
+export async function prepareSubmittedComposerOrigin(
+  destination: ChatDestination,
+): Promise<SubmittedComposerOrigin> {
+  const documentKey = key(destination);
+  await editorClaims.get(documentKey)?.catch(() => undefined);
+  await attachmentWrites.get(documentKey)?.catch(() => undefined);
+  await draftPublishes.get(documentKey)?.catch(() => undefined);
+  const pending = pendingDrafts.get(documentKey);
+  if (pending !== undefined) {
+    clearTimeout(draftPublishTimers.get(documentKey));
+    draftPublishTimers.delete(documentKey);
+    await publishPendingDraft(destination, pending);
   }
+  const current =
+    sharedComposerDocument(destination) ??
+    (await ensureComposerDocument(destination));
+  return {
+    destination: {
+      projectId: destination.projectId,
+      sessionId: destination.sessionId,
+    },
+    revision: current.revision,
+    draft: composerDraftForSession(destination.sessionId),
+    attachmentIds: pendingAttachmentsForSession(destination.sessionId).map(
+      (attachment) => attachment.id,
+    ),
+  };
 }
 
 function cancelPendingDraft(destination: ChatDestination): void {
@@ -366,34 +418,115 @@ export async function clearComposerDocumentAttachments(
   }
 }
 
+function matchesSubmittedOrigin(
+  destination: ChatDestination,
+  expected: SubmittedComposerOrigin,
+): boolean {
+  if (
+    expected.destination.projectId !== destination.projectId ||
+    expected.destination.sessionId !== destination.sessionId
+  ) {
+    return false;
+  }
+  if (composerDraftForSession(destination.sessionId) !== expected.draft) {
+    return false;
+  }
+  const currentAttachmentIds = pendingAttachmentsForSession(
+    destination.sessionId,
+  ).map((attachment) => attachment.id);
+  if (currentAttachmentIds.length !== expected.attachmentIds.length) {
+    return false;
+  }
+  for (let i = 0; i < currentAttachmentIds.length; i += 1) {
+    if (currentAttachmentIds[i] !== expected.attachmentIds[i]) return false;
+  }
+  const currentDoc = sharedComposerDocument(destination);
+  if (currentDoc && currentDoc.revision !== expected.revision) {
+    return false;
+  }
+  return true;
+}
+
 export async function consumeComposerDocument(
   destination: ChatDestination,
-): Promise<void> {
-  cancelPendingDraft(destination);
-  clearPendingAttachments(destination.sessionId);
-  clearComposerDraft(destination.sessionId);
+  expected?: SubmittedComposerOrigin,
+): Promise<boolean> {
+  if (!expected) {
+    cancelPendingDraft(destination);
+    clearPendingAttachments(destination.sessionId);
+    clearComposerDraft(destination.sessionId);
+    await flushComposerDraftsToDisk();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (!sharedComposerDocument(destination)) {
+        await ensureComposerDocument(destination);
+      }
+      try {
+        mirror(await clearSharedComposerDocument(destination, true));
+        await flushAppState();
+        return true;
+      } catch {
+        if (attempt === 1) {
+          throw new Error(
+            "Message sent, but its staged composer state could not be cleared.",
+          );
+        }
+        await ensureComposerDocument(destination);
+      }
+    }
+    return true;
+  }
+
+  if (!matchesSubmittedOrigin(destination, expected)) return false;
   await flushComposerDraftsToDisk();
+  if (!matchesSubmittedOrigin(destination, expected)) return false;
+
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    if (!sharedComposerDocument(destination)) {
-      await ensureComposerDocument(destination);
+    const current =
+      sharedComposerDocument(destination) ??
+      (await ensureComposerDocument(destination));
+    if (
+      current.revision !== expected.revision ||
+      !matchesSubmittedOrigin(destination, expected)
+    ) {
+      return false;
     }
     try {
-      mirror(await clearSharedComposerDocument(destination, true));
+      const cleared = await clearSharedComposerDocument(
+        destination,
+        true,
+        expected.revision,
+      );
+      cancelPendingDraft(destination);
+      clearPendingAttachments(destination.sessionId);
+      clearComposerDraft(destination.sessionId);
+      mirror(cleared);
+      await flushComposerDraftsToDisk();
       await flushAppState();
-      return;
-    } catch {
-      if (attempt === 1) {
-        throw new Error("Message sent, but its staged composer state could not be cleared.");
+      return true;
+    } catch (error) {
+      if (isSharedComposerClearConflict(error)) {
+        return false;
       }
-      await ensureComposerDocument(destination);
+      if (attempt === 1) {
+        throw new Error(
+          "Message sent, but its staged composer state could not be cleared.",
+        );
+      }
+      const refreshed = await ensureComposerDocument(destination);
+      // Never retarget a retry to a refreshed newer revision (lost-response or peer edit).
+      if (refreshed.revision !== expected.revision) {
+        return false;
+      }
     }
   }
+  return false;
 }
 
 export function resetComposerDocumentStoreForTests(): void {
   for (const timer of draftPublishTimers.values()) clearTimeout(timer);
   draftPublishTimers.clear();
   pendingDrafts.clear();
+  draftPublishes.clear();
   attachmentWrites.clear();
   editorClaims.clear();
   stopMirror?.();

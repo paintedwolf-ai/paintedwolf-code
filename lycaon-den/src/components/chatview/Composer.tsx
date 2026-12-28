@@ -36,6 +36,7 @@ import { pendingAttachmentsForSession } from "../../chat/composer/composer-attac
 import {
   acquireComposerDocumentLease,
   consumeComposerDocument,
+  prepareSubmittedComposerOrigin,
   removeComposerDocumentAttachment,
   stageComposerMutation,
   updateComposerDocumentDraft,
@@ -494,6 +495,9 @@ export function Composer(props: Props) {
     inFlight.add(submittedDraft);
     inFlightDrafts.set(submittedKey, inFlight);
     try {
+      const submittedOrigin = await prepareSubmittedComposerOrigin(
+        submittedDestination,
+      );
       const keepDraft =
         (await props.onSend({
           text: value,
@@ -510,7 +514,7 @@ export function Composer(props: Props) {
       }
       if (eagerCleared) return;
 
-      // Non-prompt sends clear after resolution.
+      // Non-prompt sends clear after resolution only if the submitted revision is still current.
       recordSentPrompt(submittedDestination.sessionId, value);
       const draftUnchanged =
         composerDraftForSession(submittedDestination.sessionId) === submittedDraft;
@@ -520,17 +524,26 @@ export function Composer(props: Props) {
           .join("\0") === submittedAttachmentIDs;
       if (!draftUnchanged || !attachmentsUnchanged) return;
 
-      if (props.sessionId === submittedDestination.sessionId) replaceText("");
-      void consumeComposerDocument(submittedDestination).catch((error) => {
-        setComposerError(
-          submittedDestination,
-          error instanceof Error
-            ? error.message
-            : "Message sent, but its staged composer state could not be cleared.",
-        );
-      });
-      setComposerError(submittedDestination, null);
-      if (props.sessionId === submittedDestination.sessionId) clearDraft();
+      void consumeComposerDocument(submittedDestination, submittedOrigin)
+        .then((cleared) => {
+          if (!cleared) return;
+          setComposerError(submittedDestination, null);
+          if (
+            props.sessionId === submittedDestination.sessionId &&
+            composerDraftForSession(submittedDestination.sessionId) === ""
+          ) {
+            replaceText("");
+            clearDraft();
+          }
+        })
+        .catch((error) => {
+          setComposerError(
+            submittedDestination,
+            error instanceof Error
+              ? error.message
+              : "Message sent, but its staged composer state could not be cleared.",
+          );
+        });
     } catch {
       restoreDraft();
       setComposerError(submittedDestination, "Message could not be sent. Try again.");

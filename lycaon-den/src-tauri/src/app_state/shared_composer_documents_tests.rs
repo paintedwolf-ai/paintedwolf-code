@@ -805,3 +805,111 @@ fn merge_attachments_distinguishes_restored_wire_path_from_fresh_literal_at_path
         .collect::<Vec<_>>();
     assert_eq!(ids, vec!["restored-secondary", "fresh-literal"]);
 }
+
+#[test]
+fn clear_document_guards_expected_revision_under_lock_and_across_recreation() {
+    let mut documents = HashMap::new();
+    let mut initial_seed = seed("session-clear-guard");
+    initial_seed.draft = "approved direction".into();
+    let initial = resolve_document_in_map(&mut documents, initial_seed).unwrap();
+    let with_att = apply_mutation_in_map(
+        &mut documents,
+        seed("session-clear-guard"),
+        vec![blob_attachment("att-submitted", "a")],
+        None,
+    )
+    .unwrap();
+    let submitted_rev = with_att.revision;
+    assert!(submitted_rev > initial.revision);
+
+    // Peer publishes a newer revision with a new draft and attachment.
+    let key = document_key("project-1", "session-clear-guard").unwrap();
+    let peer_rev = {
+        let doc = documents.get_mut(&key).unwrap();
+        doc.lease_client_id = Some("peer-window-b".into());
+        doc.draft = "peer follow-up draft".into();
+        doc.attachments = vec![blob_attachment("att-peer", "b")];
+        doc.revision = next_revision();
+        doc.revision
+    };
+    assert!(peer_rev > submitted_rev);
+
+    // Stale expected_revision is refused without mutating draft, attachments, lease, or revision.
+    let err = clear_document_in_map(
+        &mut documents,
+        "project-1",
+        "session-clear-guard",
+        true,
+        Some(submitted_rev),
+    )
+    .unwrap_err();
+    assert_eq!(err, SHARED_COMPOSER_CLEAR_CONFLICT);
+    let after_conflict = documents.get(&key).unwrap();
+    assert_eq!(after_conflict.revision, peer_rev);
+    assert_eq!(after_conflict.draft, "peer follow-up draft");
+    assert_eq!(after_conflict.lease_client_id.as_deref(), Some("peer-window-b"));
+    assert_eq!(after_conflict.attachments.len(), 1);
+    assert_eq!(after_conflict.attachments[0].id, "att-peer");
+
+    // Same-content later revision is still rejected when expected_revision is stale.
+    let same_content_rev = {
+        let doc = documents.get_mut(&key).unwrap();
+        doc.draft = "approved direction".into();
+        doc.attachments = vec![blob_attachment("att-submitted", "a")];
+        doc.revision = next_revision();
+        doc.revision
+    };
+    let same_err = clear_document_in_map(
+        &mut documents,
+        "project-1",
+        "session-clear-guard",
+        true,
+        Some(submitted_rev),
+    )
+    .unwrap_err();
+    assert_eq!(same_err, SHARED_COMPOSER_CLEAR_CONFLICT);
+    assert_eq!(documents.get(&key).unwrap().revision, same_content_rev);
+
+    // Matching expected_revision clears draft & attachments and advances revision.
+    let cleared = clear_document_in_map(
+        &mut documents,
+        "project-1",
+        "session-clear-guard",
+        true,
+        Some(same_content_rev),
+    )
+    .unwrap();
+    assert!(cleared.revision > same_content_rev);
+    assert!(cleared.draft.is_empty());
+    assert!(cleared.attachments.is_empty());
+
+    // Document removal + recreation gets a strictly higher unique revision so prior revisions cannot match.
+    documents.remove(&key);
+    let mut recreated_seed = seed("session-clear-guard");
+    recreated_seed.draft = "recreated draft".into();
+    let recreated = resolve_document_in_map(&mut documents, recreated_seed).unwrap();
+    assert!(recreated.revision > cleared.revision);
+    let stale_recreate_err = clear_document_in_map(
+        &mut documents,
+        "project-1",
+        "session-clear-guard",
+        true,
+        Some(initial.revision),
+    )
+    .unwrap_err();
+    assert_eq!(stale_recreate_err, SHARED_COMPOSER_CLEAR_CONFLICT);
+    assert_eq!(documents.get(&key).unwrap().draft, "recreated draft");
+
+    // Unconditional clear (expected_revision: None) clears cleanly.
+    let forced = clear_document_in_map(
+        &mut documents,
+        "project-1",
+        "session-clear-guard",
+        true,
+        None,
+    )
+    .unwrap();
+    assert!(forced.revision > recreated.revision);
+    assert!(forced.draft.is_empty());
+    assert!(forced.attachments.is_empty());
+}

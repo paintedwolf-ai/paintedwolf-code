@@ -27,6 +27,14 @@ type ComposerDocumentSeed = ChatDestination & {
   attachments: ComposerPendingAttachment[];
 };
 
+const SHARED_COMPOSER_CLEAR_CONFLICT =
+  "shared composer document changed before this clear was applied";
+
+export function isSharedComposerClearConflict(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return message.includes(SHARED_COMPOSER_CLEAR_CONFLICT);
+}
+
 const [documents, setDocuments] = createSignal<
   Record<string, SharedComposerDocument>
 >({});
@@ -35,6 +43,12 @@ const localPreviewUrls = new Map<string, string>();
 let listening = false;
 let stopHostListening: (() => void) | undefined;
 let hostListenGeneration = 0;
+let nextLocalRevision = 1;
+
+function bumpLocalRevision(current?: number): number {
+  nextLocalRevision = Math.max(nextLocalRevision, current ?? 0) + 1;
+  return nextLocalRevision;
+}
 
 function key(destination: ChatDestination): string {
   return `${destination.projectId}\0${destination.sessionId}`;
@@ -126,7 +140,7 @@ function localDocument(seed: ComposerDocumentSeed): SharedComposerDocument {
   return (
     untrack(documents)[key(seed)] ?? {
       ...restoreSeed(seed),
-      revision: 1,
+      revision: bumpLocalRevision(),
     }
   );
 }
@@ -174,7 +188,7 @@ export async function publishSharedComposerDraft(
     throw new Error("Shared composer document was not resolved.");
   }
   if (!isTauriRuntime()) {
-    return note({ ...current, draft, revision: current.revision + 1 });
+    return note({ ...current, draft, revision: bumpLocalRevision(current.revision) });
   }
   try {
     return note(
@@ -216,7 +230,7 @@ export async function applySharedComposerMutation(
       attachments: merged,
       draft:
         current.draft.trim() || !draftPrefill ? current.draft : draftPrefill,
-      revision: current.revision + 1,
+      revision: bumpLocalRevision(current.revision),
     });
   }
   for (const attachment of attachments) {
@@ -262,7 +276,7 @@ export async function protectSharedComposerSelection(
       attachments: current.attachments.some((item) => item.id === attachment.id)
         ? current.attachments
         : [...current.attachments, attachment],
-      revision: current.revision + 1,
+      revision: bumpLocalRevision(current.revision),
     });
   }
   return note(
@@ -291,7 +305,7 @@ export async function removeSharedComposerAttachment(
       attachments: current.attachments.filter(
         (attachment) => attachment.id !== attachmentId,
       ),
-      revision: current.revision + 1,
+      revision: bumpLocalRevision(current.revision),
     });
   }
   return note(
@@ -305,29 +319,32 @@ export async function removeSharedComposerAttachment(
 export async function clearSharedComposerDocument(
   destination: ChatDestination,
   clearDraft: boolean,
+  expectedRevision?: number,
 ): Promise<SharedComposerDocument> {
-  const prefix = `${key(destination)}\0`;
-  for (const localKey of localPreviewUrls.keys()) {
-    if (localKey.startsWith(prefix)) localPreviewUrls.delete(localKey);
-  }
   const current = sharedComposerDocument(destination);
   if (!current) {
     throw new Error("Shared composer document was not resolved.");
   }
   if (!isTauriRuntime()) {
+    if (expectedRevision !== undefined && current.revision !== expectedRevision) {
+      throw new Error(SHARED_COMPOSER_CLEAR_CONFLICT);
+    }
     return note({
       ...current,
       attachments: [],
       draft: clearDraft ? "" : current.draft,
-      revision: current.revision + 1,
+      revision: bumpLocalRevision(current.revision),
     });
   }
-  return note(
-    await invoke<SharedComposerDocument>("clear_shared_composer_document", {
+  const cleared = await invoke<SharedComposerDocument>(
+    "clear_shared_composer_document",
+    {
       ...destination,
       clearDraft,
-    }),
+      ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+    },
   );
+  return note(cleared);
 }
 
 export function subscribeSharedComposerDocuments(
