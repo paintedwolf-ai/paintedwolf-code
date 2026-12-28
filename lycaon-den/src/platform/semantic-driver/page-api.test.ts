@@ -109,7 +109,8 @@ describe("semantic driver XHR idle tracking", () => {
     expect(() => unopened.send()).toThrow("InvalidStateError");
     expect(window.__lycaonPending).toBe(1);
 
-    // 3. Duplicate send during an outstanding request throws InvalidStateError while original stays pending and finishes with 200.
+    // 3. Duplicate send during an active request throws InvalidStateError while
+    // original stays pending and finishes with 200.
     const xhr = new XMLHttpRequest() as unknown as FakeXMLHttpRequest;
     xhr.open("GET", "/api/first");
     expect(window.__lycaonPending).toBe(1);
@@ -191,7 +192,8 @@ describe("semantic driver XHR idle tracking", () => {
     chained.open("GET", "/api/chained-1");
     chained.send();
     expect(window.__lycaonPending).toBe(1);
-    // finish(200) fires load (which starts chained-2) and then trailing loadend while chained-2 is in-flight (readyState=1).
+    // finish(200) fires load (starting chained-2), then trailing loadend while
+    // chained-2 is still in-flight (readyState=1).
     chained.finish(200);
     expect(window.__lycaonPending).toBe(1);
     chained.finish(204);
