@@ -239,6 +239,9 @@ func TestFullPassWorkflowEntryConcurrentAdmissionDeduplicatesAndReentryStartsFre
 	finishBusyScan(t, cadence, store, busy)
 	for {
 		claimed, err := store.Runs.ClaimNext(t.Context())
+		if errors.Is(err, scanbase.ErrNoPendingScans) {
+			break
+		}
 		testutil.FailErr(t, "claim pass 1 scan", err)
 		if claimed == nil {
 			break
