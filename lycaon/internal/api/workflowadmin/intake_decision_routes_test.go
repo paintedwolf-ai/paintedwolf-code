@@ -356,7 +356,7 @@ func TestIntakeDecisionRoutingAndCommentPreservation(t *testing.T) {
 			t.Fatalf("phase_b status=%d run=%+v body=%s", rec2.Code, runDone, rec2.Body.String())
 		}
 		cards := feedbackCards(t, h, sessID, run.ID)
-		if len(cards) != 1 || cards[0].WorkflowFeedback.Answer != "large — phase-b note" {
+		if len(cards) != 2 || cards[0].WorkflowFeedback.Answer != "" || cards[1].WorkflowFeedback.Answer != "large — phase-b note" {
 			t.Fatalf("phase_b cards=%+v", cards)
 		}
 	})
