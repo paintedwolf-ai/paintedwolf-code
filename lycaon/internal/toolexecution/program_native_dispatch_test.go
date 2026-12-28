@@ -551,7 +551,7 @@ func TestNativeCapabilityDenialSurvivesProducerStop(t *testing.T) {
 			effect.PrepareReviewed = func(context.Context, map[string]any, tools.ToolContext) (PreparedNativeEffect, error) {
 				return PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, actual tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					raise := egressRaise{cmd: tools.CommandEgressIdentity(actual, "command", "cat input")}
-					executor.Network.settleEgressDecision(ctx, raise, false, &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected})
+					executor.Network.settleEgressDecision(ctx, raise, false, &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected})
 					return producer, failure
 				}}, nil
 			}
