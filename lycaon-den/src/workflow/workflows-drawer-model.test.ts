@@ -168,12 +168,13 @@ describe("workflows-drawer-model", () => {
     });
     expect(catalogEntryForWorkflow(catalog, "options", "3.0.0", "quick")).toBeUndefined();
     expect(catalogEntryForWorkflow(catalog, "options", "2.0.0", "other")).toBeUndefined();
-    expect(catalogEntryForWorkflow(catalog, "options", "2.0.0")).toMatchObject({
+    const baseEntry = catalogEntryForWorkflow(catalog, "options", "2.0.0");
+    expect(baseEntry).toMatchObject({
       id: "options",
       version: "2.0.0",
       name: "Options v2",
-      start_preset_id: undefined,
     });
+    expect(baseEntry?.start_preset_id).toBeUndefined();
   });
 
   it("builds human run header with step progress", () => {
