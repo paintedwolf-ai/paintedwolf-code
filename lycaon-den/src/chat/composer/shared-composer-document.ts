@@ -60,6 +60,10 @@ function recordRetiredFloor(docKey: string, revision: number): void {
   }
 }
 
+export function sharedComposerWriteEpoch(destination: ChatDestination): number {
+  return docWriteEpochs.get(key(destination)) ?? 0;
+}
+
 function writeEpoch(docKey: string): number {
   return docWriteEpochs.get(docKey) ?? 0;
 }
@@ -312,11 +316,13 @@ export async function applySharedComposerMutation(
   seed: ComposerDocumentSeed,
   attachments: ComposerPendingAttachment[],
   draftPrefill?: string,
+  expectedWriteEpoch?: number,
 ): Promise<SharedComposerDocument> {
   const docKey = key(seed);
-  const epoch = writeEpoch(docKey);
+  const epoch = expectedWriteEpoch ?? writeEpoch(docKey);
   if (!isTauriRuntime()) {
     const current = localDocument(seed);
+    if (isStaleWrite(docKey, epoch)) return current;
     const merged = [...current.attachments];
     for (const attachment of attachments) {
       if (!merged.some((existing) => sameComposerAttachment(existing, attachment))) {
