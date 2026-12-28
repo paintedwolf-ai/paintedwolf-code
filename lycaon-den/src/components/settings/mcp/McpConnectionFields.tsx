@@ -1,4 +1,4 @@
-import { Index, Show, type Accessor } from "solid-js";
+import { For, Show, type Accessor } from "solid-js";
 import type { McpCredentialWire } from "../../../api/types.ts";
 import { MCP_SETTINGS_COPY, mcpHttpUrlFieldMessage } from "../../../settings/mcp/mcp-settings-copy.ts";
 import { classifyMcpHttpUrl } from "../../../settings/mcp/mcp-http-url.ts";
@@ -154,15 +154,15 @@ export function McpConnectionFields(props: ConnectionFieldsProps) {
         </DenField>
         <DenField label={MCP_SETTINGS_COPY.fieldArgs}>
           <div class="flex flex-col gap-1.5" data-testid="mcp-editor-args">
-            <Index each={props.draft().args}>
-              {(arg, index) => (
+            <For each={props.draft().args.map((_, index) => index)}>
+              {(index) => (
                 <div class="flex items-center gap-1.5" data-testid={`mcp-editor-arg-row-${index}`}>
                   <DenInput
                     id={index === 0 ? "mcp-editor-args" : `mcp-editor-arg-${index}`}
                     data-testid={`mcp-editor-arg-${index}`}
                     aria-label={`Argument ${index + 1}`}
                     autocomplete="off"
-                    value={arg()}
+                    value={props.draft().args[index] ?? ""}
                     onInput={(e) => {
                       const next = e.currentTarget.value;
                       props.setDraft((d) => ({
@@ -188,7 +188,7 @@ export function McpConnectionFields(props: ConnectionFieldsProps) {
                   </DenButton>
                 </div>
               )}
-            </Index>
+            </For>
             <div>
               <DenButton
                 variant="ghost"

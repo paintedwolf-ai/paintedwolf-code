@@ -1286,7 +1286,7 @@ describe("McpSettingsPanel", () => {
       <McpSettingsPanel client={client as never} projectId="proj-1" alwaysProjectScope />
     ));
     await screen.findByTestId("mcp-provider-prov-a");
-    const overrideToggle = screen.getByTestId("project-settings-override-toggle") as HTMLInputElement;
+    const overrideToggle = screen.getByTestId("project-override-toggle") as HTMLInputElement;
     fireEvent.click(overrideToggle);
     flush();
 
@@ -1312,7 +1312,7 @@ describe("McpSettingsPanel", () => {
       <McpSettingsPanel client={client2 as never} projectId="proj-1" alwaysProjectScope />
     ));
     await screen.findByTestId("mcp-provider-prov-a");
-    const toggle2 = screen.getByTestId("project-settings-override-toggle") as HTMLInputElement;
+    const toggle2 = screen.getByTestId("project-override-toggle") as HTMLInputElement;
     fireEvent.click(toggle2);
     flush();
 
