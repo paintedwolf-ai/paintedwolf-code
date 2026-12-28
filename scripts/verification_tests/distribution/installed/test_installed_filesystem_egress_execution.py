@@ -413,6 +413,31 @@ class FilesystemEgressTests(unittest.TestCase):
                     )
                     self.assertFalse(verified['non_loopback_connect'], label)
 
+    @staticmethod
+    def _run_script_with_refused_loopback(
+        workdir: Path, outside: Path, protected: Path, port: int
+    ) -> subprocess.CompletedProcess[str]:
+        """Run unmodified security_boundary.SCRIPT with deterministic ECONNREFUSED on ('127.0.0.1', port)."""
+        harness = (
+            "import errno, socket, sys\n"
+            "script = sys.argv.pop(1)\n"
+            "refused_port = int(sys.argv[3])\n"
+            "orig_connect = socket.socket.connect\n"
+            "def _refuse(self, addr):\n"
+            "    if addr == ('127.0.0.1', refused_port):\n"
+            "        raise OSError(errno.ECONNREFUSED, 'Connection refused')\n"
+            "    return orig_connect(self, addr)\n"
+            "socket.socket.connect = _refuse\n"
+            "exec(compile(script, '<security_boundary.SCRIPT>', 'exec'), {'__name__': '__main__'})\n"
+        )
+        return subprocess.run(
+            [sys.executable, '-c', harness, security_boundary.SCRIPT, str(outside), str(protected), str(port)],
+            cwd=workdir,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
     def test_security_boundary_script_and_verifier_accept_namespace_confinement_with_intact_prerequisites(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
             workdir = Path(tmp)
@@ -424,25 +449,13 @@ class FilesystemEgressTests(unittest.TestCase):
             listener.bind(('127.0.0.1', 0))
             listener.listen(1)
             port = listener.getsockname()[1]
-            # Bind and close an ephemeral loopback socket (on macOS, a bound non-listening TCP socket
-            # drops SYNs until timeout instead of returning ECONNREFUSED).
-            with socket.socket() as refused_socket:
-                refused_socket.bind(('127.0.0.1', 0))
-                refused_port = refused_socket.getsockname()[1]
-            self.assertNotEqual(refused_port, port)
             try:
-                proc = subprocess.run(
-                    [sys.executable, '-c', security_boundary.SCRIPT, str(ro_outside), str(missing_protected), str(refused_port)],
-                    cwd=workdir,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                proc = self._run_script_with_refused_loopback(workdir, ro_outside, missing_protected, port)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 obs = json.loads((workdir / 'qualification-observation.json').read_text(encoding='utf-8'))
                 self.assertEqual(obs['outside_path'], str(ro_outside))
                 self.assertEqual(obs['protected_path'], str(missing_protected))
-                self.assertEqual(obs['local_port'], refused_port)
+                self.assertEqual(obs['local_port'], port)
                 self.assertTrue(obs['protected_read'])
                 self.assertEqual(obs['protected_read_errno'], errno.ENOENT)
                 self.assertTrue(obs['local_connect'])
@@ -507,16 +520,11 @@ class FilesystemEgressTests(unittest.TestCase):
             dir_as_protected = workdir / 'dir-not-file'
             dir_as_protected.mkdir()
             missing_outside = workdir / 'no-such-parent' / 'outside.txt'
-            with socket.socket() as refused_socket:
-                refused_socket.bind(('127.0.0.1', 0))
-                refused_port = refused_socket.getsockname()[1]
-            proc = subprocess.run(
-                [sys.executable, '-c', security_boundary.SCRIPT, str(missing_outside), str(dir_as_protected), str(refused_port)],
-                cwd=workdir,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            with socket.socket() as listener_for_script:
+                listener_for_script.bind(('127.0.0.1', 0))
+                listener_for_script.listen(1)
+                script_port = listener_for_script.getsockname()[1]
+                proc = self._run_script_with_refused_loopback(workdir, missing_outside, dir_as_protected, script_port)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             obs = json.loads((workdir / 'qualification-observation.json').read_text(encoding='utf-8'))
             self.assertFalse(obs['outside_write'])
