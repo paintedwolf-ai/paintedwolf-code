@@ -59,8 +59,10 @@ func TestHandleReviewSettingsLayeredSnapshotAndRevisionConflict(t *testing.T) {
 
 	// 2. Concurrent skip-path advances revision.
 	wSkip := httptest.NewRecorder()
-	h.HandleSkipReviewPath(wSkip, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/settings/review/skip-path?project_id="+proj.ID,
-		strings.NewReader(`{"path":"src/a.ts","tool":"edit","mode":"day"}`)))
+	reqSkip := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/settings/review/skip-path?project_id="+proj.ID,
+		strings.NewReader(`{"path":"src/a.ts","tool":"edit","mode":"day"}`))
+	reqSkip.Header.Set("Content-Type", "application/json")
+	h.HandleSkipReviewPath(wSkip, reqSkip)
 	if wSkip.Code != http.StatusOK {
 		t.Fatalf("skip-path status = %d, want 200; body=%s", wSkip.Code, wSkip.Body.String())
 	}
@@ -72,8 +74,10 @@ func TestHandleReviewSettingsLayeredSnapshotAndRevisionConflict(t *testing.T) {
 
 	// 3. Stale PATCH with old expected_revision is refused with 409 source_write_conflict.
 	wStale := httptest.NewRecorder()
-	h.HandleUpdateReview(wStale, httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/v1/settings/review?project_id="+proj.ID,
-		strings.NewReader(`{"review_paths":[{"tool":"edit","path":"src/b.ts"}],"expected_revision":"`+got.Revision+`"}`)))
+	reqStale := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/v1/settings/review?project_id="+proj.ID,
+		strings.NewReader(`{"review_paths":[{"tool":"edit","path":"src/b.ts"}],"expected_revision":"`+got.Revision+`"}`))
+	reqStale.Header.Set("Content-Type", "application/json")
+	h.HandleUpdateReview(wStale, reqStale)
 	if wStale.Code != http.StatusConflict {
 		t.Fatalf("stale PATCH status = %d, want 409; body=%s", wStale.Code, wStale.Body.String())
 	}
@@ -85,8 +89,10 @@ func TestHandleReviewSettingsLayeredSnapshotAndRevisionConflict(t *testing.T) {
 
 	// 4. Fresh PATCH with current expected_revision succeeds with 200.
 	wFresh := httptest.NewRecorder()
-	h.HandleUpdateReview(wFresh, httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/v1/settings/review?project_id="+proj.ID,
-		strings.NewReader(`{"review_paths":[{"tool":"edit","path":"src/b.ts"}],"expected_revision":"`+afterSkip.Revision+`"}`)))
+	reqFresh := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/v1/settings/review?project_id="+proj.ID,
+		strings.NewReader(`{"review_paths":[{"tool":"edit","path":"src/b.ts"}],"expected_revision":"`+afterSkip.Revision+`"}`))
+	reqFresh.Header.Set("Content-Type", "application/json")
+	h.HandleUpdateReview(wFresh, reqFresh)
 	if wFresh.Code != http.StatusOK {
 		t.Fatalf("fresh PATCH status = %d, want 200; body=%s", wFresh.Code, wFresh.Body.String())
 	}
