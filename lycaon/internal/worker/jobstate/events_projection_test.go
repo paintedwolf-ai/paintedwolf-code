@@ -21,8 +21,8 @@ func TestEnqueueJobEventTxProjectsPublicResultThroughOutboxAndPreservesDurableSe
 	ctx := t.Context()
 	store := testdbfixture.Open(t, "store.db")
 	const (
-		projectID        = "proj-event-public"
-		sessionID        = "sess-event-public"
+		projectID        = "11111111-1111-4111-8111-111111111111"
+		sessionID        = "22222222-2222-4222-8222-222222222222"
 		jobID            = "job-event-public"
 		sourceRevision   = "synthetic-rev-0001"
 		sourceRootDigest = "synthetic-digest-0002"
