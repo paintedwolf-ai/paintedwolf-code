@@ -230,6 +230,12 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(self.lines("lycaon-den/src/api/mocks/fixture.test.ts", TYPESCRIPT), flagged_lines(TYPESCRIPT))
         self.assertEqual(self.findings("lycaon-den/e2e/types.d.ts", TYPESCRIPT), [])
         # Den ESLint-covered test paths delegate sleeps/deadlines while retaining race/ordering checks.
+        retained = sorted(
+            number
+            for number, line in enumerate(TYPESCRIPT.splitlines(), 1)
+            if "// flagged: clock assertion" in line or "// flagged: race" in line
+        )
+        self.assertEqual(retained, [7, 8, 29])
         for covered in (
             "lycaon-den/shared/__tests__/clock.ts",
             "lycaon-den/shared/clock.spec.integration.ts",
@@ -240,7 +246,7 @@ class CheckTests(unittest.TestCase):
             "lycaon-den/e2e/helpers.ts",
         ):
             self.assertTrue(check.covered_by_den_eslint(pathlib.Path(covered)), covered)
-            self.assertEqual(self.lines(covered, TYPESCRIPT), [98, 99, 120])
+            self.assertEqual(self.lines(covered, TYPESCRIPT), retained)
 
     def test_rust_timing_dependences_are_reported_in_test_code_only(self):
         self.assertEqual(self.lines("src/fixture.rs", RUST), flagged_lines(RUST))
