@@ -239,12 +239,19 @@ def stages_of(targets):
             for stage in (expand([target]) if target in declared else [{"kind": "task", "name": target}])]
 
 
-def provisioned(lane, profile=GATE):
+def provisioned(lane, profile=GATE, packages=None):
     """The setup inputs a lane needs in a profile, derived from the targets and Go packages it runs.
     A target's provision may apply only to some of its arguments, such as one leg of a script."""
     invocations = profile_invocations(lane, profile)
-    lane_args = lane.get("arguments", [])
-    scope = resolve_target_scope([(invocation[0], lane_args or invocation[2:]) for invocation in invocations])
+    lane_args = list(lane.get("arguments", []))
+    go_recipes = catalog()["go"]
+    resolved = []
+    for invocation in invocations:
+        args = list(lane_args or invocation[2:])
+        if packages and invocation[0] in go_recipes:
+            args = [*args, *packages]
+        resolved.append((invocation[0], args))
+    scope = resolve_target_scope(resolved)
     provisions = catalog()["provisions"]
     result = {name: needs_declared_input(provisions[name], scope) for name in inputs()}
     free = provisions.get(ENGINE_FREE, {"targets": {}})["targets"]
@@ -308,21 +315,27 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
             continue
         count = lane.get("shards", 1)
         shares = [[]] * count
+        affected_packages = None
+        if lane.get("phases") == "affected-packages" and scope is not None:
+            from ci_policy.impact import go_scope
+            affected_packages = go_scope(scope) or None
         if lane.get("phases") == "changed-packages" and scope is not None:
             from ci_policy.impact import changed_packages
             shares = hosted_schedule.selection_shards(lane, changed_packages({"paths": scope.get("paths", [])}), timings,
                                       max_parallel(profile))
             count = len(shares)
-        needs = provisioned(lane, profile)
+        base_needs = provisioned(lane, profile, packages=affected_packages)
         if lane.get("phases") == "admission":
             # The early checks a change selects run in this lane, so they need what their targets declare.
             for run in admission_runs(lane, scope, resolve=False):
                 early = provisioned({"targets": run[:1], "arguments": run[2:] if run[1:2] == ["--"] else run[1:]},
                                     profile)
-                needs = {name: used or name != "runtime_engines" and early[name] for name, used in needs.items()}
-        ci_input_profile = "verification" if needs.pop("python_suites", False) else "go-tests"
+                base_needs = {name: used or name != "runtime_engines" and early[name] for name, used in base_needs.items()}
         for index in range(1, count + 1):
-            result.append({"lane": name, "packages": shares[index - 1],
+            shard_packages = shares[index - 1]
+            needs = dict(provisioned(lane, profile, packages=shard_packages) if shard_packages else base_needs)
+            ci_input_profile = "verification" if needs.pop("python_suites", False) else "go-tests"
+            result.append({"lane": name, "packages": shard_packages,
                            "timing_row": row_key(name, f"{index}/{count}" if count > 1 else ""),
                            "shard": f"{index}/{count}" if count > 1 else "",
                            "minutes": lane["minutes"], "step_minutes": lane["minutes"] + 1, "job_minutes": lane["minutes"] + 30,
