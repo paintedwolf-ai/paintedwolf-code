@@ -284,7 +284,7 @@ it("forwards reviewed fallback processes into force confirmation when assessment
   f.client.createProjectRemoval
     .mockResolvedValueOnce({
       ...result,
-      project_state: "present",
+      project_state: "retained",
       failure_code: "root_busy",
       documents: 0,
       sessions: 0,
