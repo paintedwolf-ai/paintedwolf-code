@@ -285,9 +285,12 @@ def _commit_and_push_with_retry(repo, remote, branch, apply_fn):
             message = apply_fn(wt, tip)
             if message is None:
                 return None
-            _git(wt, "config", "user.name", "Painted Wolf CI")
-            _git(wt, "config", "user.email", "ci@paintedwolf.local")
-            _git(wt, "commit", "-m", message)
+            _git(
+                wt,
+                "-c", "user.name=Painted Wolf CI",
+                "-c", "user.email=ci@paintedwolf.local",
+                "commit", "-m", message,
+            )
             new_commit = _git(wt, "rev-parse", "HEAD").stdout.strip()
             push = _git(wt, "push", remote, f"HEAD:refs/heads/{branch}", check=False)
             if push.returncode == 0:
