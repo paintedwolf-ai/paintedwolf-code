@@ -483,7 +483,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
 
       let approvedContent: string | null;
       if (hadDirtyBuffer) {
-        approvedContent = savedContent ?? deliberateDraftContent;
+        approvedContent = deliberateDraftContent ?? savedContent;
         // If newer content replaced the buffer after save before continuation, refuse to approve it unseen.
         const currentBase = readBufferBaseContent(clickedProjectId, clickedBufferKey);
         if (approvedContent == null || (currentBase != null && currentBase !== approvedContent)) {

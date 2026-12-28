@@ -1038,7 +1038,11 @@ describe("blueprint approval review binding", () => {
   it("prevents switched scope from saving another project buffer and never retries failed modal saves into approval", async () => {
     const saveGate = deferred<boolean>();
     const saveCalls: string[] = [];
-    const docHost2 = new DocumentFixture(PLAN_A, { path: BLUEPRINT_PATH, base_sha256: sha256(PLAN_A) });
+    const docHost2 = new DocumentFixture(PLAN_A, {
+      id: "document-2",
+      path: BLUEPRINT_PATH,
+      base_sha256: sha256(PLAN_A),
+    });
 
     const host = new SyntheticBlueprintHost();
     const baseClient = host.client();
