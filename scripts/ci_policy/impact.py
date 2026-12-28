@@ -33,8 +33,8 @@ TOOLING_EXCEPTIONS = {".github/workflows/ci.yml", ".github/workflows/verificatio
 PROSE = {"AGENTS.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "README.md", "REPORTING.md", "SECURITY.md",
          "lycaon/AGENTS.md", "lycaon-den/AGENTS.md"}
 # What the Den suite builds from: its tree, the wire contract it generates types from, the host
-# configuration its tests read, the changelog it embeds, and its runtime pins.
-FRONTEND_INPUTS = ("lycaon-den/", "docs/openapi/", "lycaon/config/")
+# configuration and shared fixtures its tests read, the changelog it embeds, and its runtime pins.
+FRONTEND_INPUTS = ("lycaon-den/", "docs/openapi/", "lycaon/config/", "schemas/fixtures/")
 FRONTEND_FILES = {"CHANGELOG.md", ".bun-version", ".node-version"}
 # Den's own suites outside its source: the browser journeys and their fixtures.
 DEN_TESTS = "lycaon-den/e2e/"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -182,19 +183,61 @@ def current(key: str, directory: Path) -> dict | None:
     return decode_storage(output.read_bytes())
 
 
+class ImmutableObjectConflict(subprocess.CalledProcessError):
+    """Structured immutable-object byte conflict reported by our R2 writers (EX_DATAERR + JSON record)."""
+
+    def __init__(self, key: str, returncode: int, cmd, output=None, stderr=None):
+        super().__init__(returncode, cmd, output=output, stderr=stderr)
+        self.key = key
+
+
+def _parse_immutable_conflict_key(stderr: bytes | str | None) -> str | None:
+    if isinstance(stderr, bytes):
+        text = stderr.decode("utf-8", errors="replace")
+    elif isinstance(stderr, str):
+        text = stderr
+    else:
+        return None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("{"):
+            continue
+        try:
+            doc = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(doc, dict) and doc.get("code") == "immutable_object_conflict" and isinstance(doc.get("key"), str):
+            return doc["key"]
+    return None
+
+
+def _run_immutable_put(key: str, cmd: list[str]):
+    try:
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as exc:
+        conflict_key = _parse_immutable_conflict_key(exc.stderr)
+        if exc.returncode == getattr(os, "EX_DATAERR", 65) and conflict_key == key:
+            raise ImmutableObjectConflict(key, exc.returncode, exc.cmd, output=exc.output, stderr=exc.stderr) from exc
+        raise
+
+
 def put(key: str, source: Path, mutable=False):
     if os.environ.get("RELEASE_R2_TRANSPORT") == "s3":
-        subprocess.run(["python3", str(ROOT / "scripts/release_storage/s3.py"),
-                        "put" if mutable else "immutable", key, str(source), "--content-type", "text/plain",
-                        "--cache-control", "no-cache, no-store, must-revalidate" if mutable
-                        else "public, max-age=31536000, immutable"], check=True)
+        cmd = ["python3", str(ROOT / "scripts/release_storage/s3.py"),
+               "put" if mutable else "immutable", key, str(source), "--content-type", "text/plain",
+               "--cache-control", "no-cache, no-store, must-revalidate" if mutable
+               else "public, max-age=31536000, immutable"]
+        if mutable:
+            subprocess.run(cmd, check=True)
+        else:
+            _run_immutable_put(key, cmd)
         return
     if mutable:
         subprocess.run(["bunx", "wrangler@4.115.0", "r2", "object", "put", os.environ["R2_BUCKET"] + "/" + key,
                         "--file", str(source), "--content-type", "text/plain",
                         "--cache-control", "no-cache, no-store, must-revalidate", "--remote"], check=True)
     else:
-        subprocess.run(["bash", str(ROOT / "scripts/release-r2-immutable-put.sh"), "--key", key,
-                        "--file", str(source)], check=True)
+        _run_immutable_put(key, ["bash", str(ROOT / "scripts/release-r2-immutable-put.sh"), "--key", key,
+                                 "--file", str(source)])
 
 
