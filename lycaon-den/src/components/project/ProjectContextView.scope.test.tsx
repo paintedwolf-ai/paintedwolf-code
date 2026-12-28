@@ -19,9 +19,9 @@ import type {
   ModelPolicy,
   ModelPolicyPatch,
   ProviderMeta,
-  ReviewSettings,
-  ReviewSettingsUpdate,
+  ReviewSettingsResponse,
   Session,
+  UpdateReviewSettingsRequest,
 } from "../../api/types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ProjectContextSection } from "../../settings/settings-nav-model.ts";
@@ -115,7 +115,7 @@ function makeHarness() {
     },
   };
 
-  const storedReviews: Record<string, ReviewSettings> = {
+  const storedReviews: Record<string, ReviewSettingsResponse> = {
     global: {
       scope: "global",
       review_paths: [{ path: "global-only/**", tool: "" }],
@@ -136,7 +136,7 @@ function makeHarness() {
   const policyGetTargets: Array<string | undefined> = [];
   const policyPatchTargets: Array<{ projectId: string | undefined; patch: ModelPolicyPatch }> = [];
   const reviewGetTargets: Array<string | undefined> = [];
-  const reviewPatchTargets: Array<{ projectId: string | undefined; update: ReviewSettingsUpdate }> = [];
+  const reviewPatchTargets: Array<{ projectId: string | undefined; update: UpdateReviewSettingsRequest }> = [];
 
   const client = stubClient({
     listProviders: vi.fn(async () => ({ providers: catalog })),
@@ -144,12 +144,12 @@ function makeHarness() {
     getModelPolicySettings: vi.fn(async (projectId?: string) => {
       policyGetTargets.push(projectId);
       const key = projectId ?? "global";
-      return structuredClone(storedPolicies[key]);
+      return structuredClone(storedPolicies[key]!);
     }),
     updateModelPolicySettings: vi.fn(async (patch: ModelPolicyPatch, projectId?: string) => {
       policyPatchTargets.push({ projectId, patch });
       const key = projectId ?? "global";
-      const current = storedPolicies[key];
+      const current = storedPolicies[key]!;
       const next: ModelPolicy = {
         ...current,
         coordinator: patch.coordinator === undefined ? current.coordinator : patch.coordinator ?? undefined,
@@ -162,13 +162,14 @@ function makeHarness() {
     getReviewSettings: vi.fn(async (projectId?: string) => {
       reviewGetTargets.push(projectId);
       const key = projectId ?? "global";
-      return structuredClone(storedReviews[key]);
+      return structuredClone(storedReviews[key]!);
     }),
-    updateReviewSettings: vi.fn(async (update: ReviewSettingsUpdate, projectId?: string) => {
+    updateReviewSettings: vi.fn(async (update: UpdateReviewSettingsRequest, projectId?: string) => {
       reviewPatchTargets.push({ projectId, update });
       const key = projectId ?? "global";
-      const next: ReviewSettings = {
-        ...storedReviews[key],
+      const current = storedReviews[key]!;
+      const next: ReviewSettingsResponse = {
+        ...current,
         review_paths: update.review_paths,
       };
       storedReviews[key] = next;
@@ -314,10 +315,11 @@ describe("project-config settings scope resolution", () => {
     const openedStages: string[] = [];
     registerSinks(h, openedStages);
 
-    openSourceLocation({
+    await openSourceLocation({
       projectId: "proj-b",
-      rootId: h.projB.roots[0].id,
+      rootId: h.projB.roots[0]!.id,
       path: "README.md",
+      intent: "permanent",
     });
 
     expect(openedStages).toContain("files");
@@ -340,9 +342,9 @@ describe("project-config settings scope resolution", () => {
     await waitFor(() => {
       expect(h.policyPatchTargets).toHaveLength(1);
     });
-    expect(h.policyPatchTargets[0].projectId).toBe("proj-b");
-    expect(h.storedPolicies["proj-b"].coordinator?.model).toBe("gpt-4o");
-    expect(h.storedPolicies["proj-a"].coordinator?.model).toBe("gpt-4o-mini");
+    expect(h.policyPatchTargets[0]!.projectId).toBe("proj-b");
+    expect(h.storedPolicies["proj-b"]!.coordinator?.model).toBe("gpt-4o");
+    expect(h.storedPolicies["proj-a"]!.coordinator?.model).toBe("gpt-4o-mini");
   });
 
   it("targets project B for Edit review load and write after cross-project open-source from session A", async () => {
@@ -353,10 +355,11 @@ describe("project-config settings scope resolution", () => {
     const openedStages: string[] = [];
     registerSinks(h, openedStages);
 
-    openSourceLocation({
+    await openSourceLocation({
       projectId: "proj-b",
-      rootId: h.projB.roots[0].id,
+      rootId: h.projB.roots[0]!.id,
       path: "README.md",
+      intent: "permanent",
     });
 
     expect(h.shell.state.activeProjectId).toBe("proj-b");
@@ -373,9 +376,9 @@ describe("project-config settings scope resolution", () => {
     await waitFor(() => {
       expect(h.reviewPatchTargets).toHaveLength(1);
     });
-    expect(h.reviewPatchTargets[0].projectId).toBe("proj-b");
-    expect(h.storedReviews["proj-b"].review_paths[0]?.path).toBe("b-edited/**");
-    expect(h.storedReviews["proj-a"].review_paths[0]?.path).toBe("a-only/**");
+    expect(h.reviewPatchTargets[0]!.projectId).toBe("proj-b");
+    expect(h.storedReviews["proj-b"]!.review_paths[0]?.path).toBe("b-edited/**");
+    expect(h.storedReviews["proj-a"]!.review_paths[0]?.path).toBe("a-only/**");
   });
 
   it("targets project B after a sidebar switch clears session A", async () => {
@@ -402,9 +405,9 @@ describe("project-config settings scope resolution", () => {
     await waitFor(() => {
       expect(h.policyPatchTargets).toHaveLength(1);
     });
-    expect(h.policyPatchTargets[0].projectId).toBe("proj-b");
-    expect(h.storedPolicies["proj-b"].coordinator?.model).toBe("gpt-4o");
-    expect(h.storedPolicies["proj-a"].coordinator?.model).toBe("gpt-4o-mini");
+    expect(h.policyPatchTargets[0]!.projectId).toBe("proj-b");
+    expect(h.storedPolicies["proj-b"]!.coordinator?.model).toBe("gpt-4o");
+    expect(h.storedPolicies["proj-a"]!.coordinator?.model).toBe("gpt-4o-mini");
   });
 
   it("targets project A for same-project configuration without affecting project B", async () => {
@@ -428,9 +431,9 @@ describe("project-config settings scope resolution", () => {
     await waitFor(() => {
       expect(h.policyPatchTargets).toHaveLength(1);
     });
-    expect(h.policyPatchTargets[0].projectId).toBe("proj-a");
-    expect(h.storedPolicies["proj-a"].coordinator?.model).toBe("gpt-4o");
-    expect(h.storedPolicies["proj-b"].coordinator?.model).toBe("llama3.1");
+    expect(h.policyPatchTargets[0]!.projectId).toBe("proj-a");
+    expect(h.storedPolicies["proj-a"]!.coordinator?.model).toBe("gpt-4o");
+    expect(h.storedPolicies["proj-b"]!.coordinator?.model).toBe("llama3.1");
   });
 
   it("preserves explicit global scope without leaking a registered project id", async () => {
@@ -462,10 +465,10 @@ describe("project-config settings scope resolution", () => {
     await waitFor(() => {
       expect(h.reviewPatchTargets).toHaveLength(1);
     });
-    expect(h.reviewPatchTargets[0].projectId).toBeUndefined();
-    expect(h.storedReviews.global.review_paths[0]?.path).toBe("global-updated/**");
-    expect(h.storedReviews["proj-a"].review_paths[0]?.path).toBe("a-only/**");
-    expect(h.storedReviews["proj-b"].review_paths[0]?.path).toBe("b-only/**");
+    expect(h.reviewPatchTargets[0]!.projectId).toBeUndefined();
+    expect(h.storedReviews.global!.review_paths[0]?.path).toBe("global-updated/**");
+    expect(h.storedReviews["proj-a"]!.review_paths[0]?.path).toBe("a-only/**");
+    expect(h.storedReviews["proj-b"]!.review_paths[0]?.path).toBe("b-only/**");
   });
 
   it("refuses to fall back to another project when project-config references an unknown id", async () => {
@@ -487,7 +490,7 @@ describe("project-config settings scope resolution", () => {
     expect(view.queryByTestId("edit-review-path-0")).toBeNull();
     expect(h.reviewGetTargets).toEqual([]);
     expect(h.reviewPatchTargets).toEqual([]);
-    expect(h.storedReviews["proj-a"].review_paths[0]?.path).toBe("a-only/**");
-    expect(h.storedReviews["proj-b"].review_paths[0]?.path).toBe("b-only/**");
+    expect(h.storedReviews["proj-a"]!.review_paths[0]?.path).toBe("a-only/**");
+    expect(h.storedReviews["proj-b"]!.review_paths[0]?.path).toBe("b-only/**");
   });
 });

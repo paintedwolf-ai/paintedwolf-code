@@ -194,7 +194,7 @@ export function ModelsEditor(props: Props) {
       <Show when={inheritedPolicy()}><ShowLatest when={props.settingsStore.state.modelPolicy}>{(policySnap) => <ThinkingOverridesPanel
         policy={policySnap()}
         inherited={inheritedPolicy()}
-        scopeKey={props.projectDir}
+        scopeKey={props.projectId}
         providers={providers()}
         project
         saving={autoSave.saving() || busyOverride()}

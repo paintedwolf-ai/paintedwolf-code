@@ -358,13 +358,15 @@ export function WorkspaceStage(props: Props) {
   if (key.startsWith("project-config:")) {
     const projectId = key.slice("project-config:".length);
     if (!projectId) return null;
-    const configProject = props.projects.byId(projectId);
-    const configProjectDir =
-      props.shell.state.activeProjectId === projectId
-        ? settingsProjectDir()
-        : configProject?.roots.find((r) => r.is_primary)?.path ||
-          configProject?.roots[0]?.path ||
-          undefined;
+    const configProjectDir = () => {
+      if (props.shell.state.activeProjectId === projectId) return settingsProjectDir();
+      const configProject = props.projects.byId(projectId);
+      return (
+        configProject?.roots.find((r) => r.is_primary)?.path ||
+        configProject?.roots[0]?.path ||
+        undefined
+      );
+    };
     return (
       <ProjectContextView
         back={backFor("context", "context-back")}
@@ -372,7 +374,7 @@ export function WorkspaceStage(props: Props) {
         onSectionChange={selectContextSection}
         projectId={projectId}
         sessionId={activeChat()?.projectId === projectId ? activeChat()?.sessionId : undefined}
-        projectDir={configProjectDir}
+        projectDir={configProjectDir()}
         appStore={props.appStore}
         settingsStore={props.settingsStore}
         projects={props.projects}
