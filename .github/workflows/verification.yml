@@ -213,6 +213,7 @@ jobs:
           PROFILE: ${{ inputs.profile }}
           PW_FUZZ_FINDINGS_DIR: ${{ matrix.fuzz_findings && format('{0}/fuzz-findings', runner.temp) || '' }}
           PW_FUZZ_SOURCE_SHA: ${{ inputs.source-sha || github.sha }}
+          PW_INVARIANT_EVIDENCE_DIR: ${{ runner.temp }}/invariant-evidence
           PYTHONPATH: scripts
         run: |
           if [[ "$OFFLINE" == true ]]; then
@@ -227,6 +228,28 @@ jobs:
         with:
           name: fuzz-findings
           path: ${{ runner.temp }}/fuzz-findings
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Reconcile invariant evidence
+        if: always()
+        run: |
+          if compgen -G "${RUNNER_TEMP}/invariant-evidence/*.json" > /dev/null; then
+            python3 scripts/invariant_evidence.py reconcile \
+              --evidence-dir "${RUNNER_TEMP}/invariant-evidence" \
+              --output-json "${RUNNER_TEMP}/invariant-evidence-report/invariant-evidence.json" \
+              --output-md "${RUNNER_TEMP}/invariant-evidence-report/invariant-evidence.md" \
+              --revision "${{ inputs.source-sha || github.sha }}" \
+              --selection "${{ matrix.lane }}${{ matrix.shard != '' && format(' ({0})', matrix.shard) || '' }}" \
+              --step-summary
+          fi
+
+      - name: Upload invariant evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: invariant-evidence-${{ inputs.profile }}-${{ matrix.lane }}${{ matrix.shard != '' && format('-{0}', strategy.job-index) || '' }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/invariant-evidence-report
           if-no-files-found: ignore
           retention-days: 14
 

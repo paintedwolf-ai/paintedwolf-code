@@ -11,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
 )
 
+var suiteEvidence *invariants.EvidenceRecorder
+
 func TestMain(m *testing.M) {
 	// Production readers consult the process's active catalog. The invariants judge
 	// the stock catalog, so it is active before any rule runs.
@@ -20,7 +22,12 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	extpacks.SetActive(stock.Catalog)
+	suiteEvidence = invariants.NewEvidenceRecorder("invariants", "github.com/lycaon/lycaon/test/contract/invariants", families...)
 	code := m.Run()
+	if err := suiteEvidence.WriteIfEnabled(code, false); err != nil {
+		println("invariants: write evidence:", err.Error())
+		code = 1
+	}
 	if corpus, err := invariants.Shared(); err == nil {
 		if stats := corpus.Stats(); stats.GoParses > 1 || stats.TypeChecks > 1 {
 			println("invariants: the Go corpus loaded more than once:", stats.GoParses, "parses,", stats.TypeChecks, "type-checks")
@@ -53,7 +60,9 @@ func TestInvariants(t *testing.T) {
 				}
 				seen[rule.Name] = true
 				t.Run(rule.Name, func(t *testing.T) {
-					if res := invariants.Evaluate(corpus, rule); res.Failed() {
+					res := invariants.Evaluate(corpus, rule)
+					suiteEvidence.RecordResult(family.Name, rule.Name, res)
+					if res.Failed() {
 						t.Error(res.String())
 					}
 				})
