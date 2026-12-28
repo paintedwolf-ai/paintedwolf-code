@@ -2587,6 +2587,8 @@
         "./internal/portablepython",
         "./internal/pythonruntime",
         "./internal/toolhost",
+        "./test/contract/database",
+        "./test/contract/invariants/promptrender",
         "./test/contract/portablepython",
         "./test/wiring/commands"
       ],
