@@ -109,7 +109,11 @@ describe("inline edit and rename ownership and cancellation", () => {
       revision: 3,
       published_revision: 3,
     });
-    const invokeTracked = vi.fn<LycaonClient["invokeSessionCommand"]>(async () => ({ status: "ok", message_id: "msg-tracked" }));
+    const invokeTracked = vi.fn<LycaonClient["invokeSessionCommand"]>(async () => ({
+      status: "completed",
+      frame_revision: "1",
+      message_id: "msg-tracked",
+    }));
     const clientTracked = stubClient({
       invokeSessionCommand: invokeTracked,
       listSessionMessages: vi.fn()
@@ -161,7 +165,11 @@ describe("inline edit and rename ownership and cancellation", () => {
     expect(onHunkReview).toHaveBeenCalledOnce();
 
     // 2. Untracked / disk-backed flow (no collaborative document revision) remains supported
-    const invokeUntracked = vi.fn<LycaonClient["invokeSessionCommand"]>(async () => ({ status: "ok", message_id: "msg-disk" }));
+    const invokeUntracked = vi.fn<LycaonClient["invokeSessionCommand"]>(async () => ({
+      status: "completed",
+      frame_revision: "1",
+      message_id: "msg-disk",
+    }));
     const clientUntracked = stubClient({
       invokeSessionCommand: invokeUntracked,
       listSessionMessages: vi.fn()
