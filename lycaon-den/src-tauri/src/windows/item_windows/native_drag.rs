@@ -60,8 +60,16 @@ struct TransferSettled {
     outcome: &'static str,
 }
 
+fn lock_transfers(transfers: &Mutex<Transfers>) -> std::sync::MutexGuard<'_, Transfers> {
+    transfers.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn transfers() -> std::sync::MutexGuard<'static, Transfers> {
-    TRANSFERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock_transfers(&TRANSFERS)
+}
+
+fn lock_torn_off(torn_off: &Mutex<HashMap<String, String>>) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
+    torn_off.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn active() -> std::sync::MutexGuard<'static, Option<ActiveDrag>> {
@@ -98,12 +106,43 @@ fn tab_event(phase: &str, token: &str, view: &ItemWindowView, x: f64, y: f64, tr
     }
 }
 
+fn deliver_carried_tear_off_with<FPromote, FClose, FNotify>(
+    transfers: &Mutex<Transfers>,
+    torn_off: &Mutex<HashMap<String, String>>,
+    token: &str,
+    view: &ItemWindowView,
+    promote: FPromote,
+    close: FClose,
+    mut notify: FNotify,
+) -> bool
+where
+    FPromote: FnOnce(&str, &ItemWindowView) -> Result<(), String>,
+    FClose: FnOnce(&str),
+    FNotify: FnMut(Notice),
+{
+    let carried = lock_torn_off(torn_off).remove(token);
+    let Some(label) = carried else {
+        return false;
+    };
+    let promoted = promote(&label, view);
+    if let Err(err) = &promoted {
+        eprintln!("Could not keep the torn-off file window: {err}");
+        close(&label);
+    }
+    let notice = lock_transfers(transfers).torn_off(token, promoted.is_ok());
+    if let Some(notice) = notice {
+        notify(notice);
+    }
+    true
+}
+
 fn deliver(app: &AppHandle, token: &str, delivery: Delivery) {
     match delivery {
         Delivery::Drop { recipient, x, y, view } => {
             let event = tab_event("drop", token, &view, x, y, true);
             if app.emit_to(recipient.as_str(), FILE_TAB_DRAG_EVENT, event).is_err() {
-                if let Ok(notice) = transfers().give_back(token, &recipient) {
+                let notice = transfers().give_back(token, &recipient);
+                if let Ok(notice) = notice {
                     notify(app, notice);
                 }
             }
@@ -111,19 +150,20 @@ fn deliver(app: &AppHandle, token: &str, delivery: Delivery) {
         Delivery::TearOff { view } => {
             let app = app.clone();
             let token = token.to_string();
-            let carried = TORN_OFF.lock().ok().and_then(|mut torn| torn.remove(&token));
-            if let Some(label) = carried {
-                let promoted = app
-                    .get_webview_window(&label)
-                    .ok_or_else(|| "the torn-off window closed".to_string())
-                    .and_then(|window| promote_pending_drag(&app, &window, &view));
-                if let Err(err) = &promoted {
-                    eprintln!("Could not keep the torn-off file window: {err}");
-                    close_pending_drag(&app, &label);
-                }
-                if let Some(notice) = transfers().torn_off(&token, promoted.is_ok()) {
-                    notify(&app, notice);
-                }
+            let handled = deliver_carried_tear_off_with(
+                &TRANSFERS,
+                &TORN_OFF,
+                &token,
+                &view,
+                |label, view| {
+                    app.get_webview_window(label)
+                        .ok_or_else(|| "the torn-off window closed".to_string())
+                        .and_then(|window| promote_pending_drag(&app, &window, view))
+                },
+                |label| close_pending_drag(&app, label),
+                |notice| notify(&app, notice),
+            );
+            if handled {
                 return;
             }
             // Window creation re-enters the event loop; leave the GTK callback first.
@@ -210,7 +250,8 @@ pub fn ipc_begin_native_file_tab_drag(
             {
                 toplevel_drag::finish();
                 end_active(&started);
-                if let Some(notice) = transfers().cancel(&started) {
+                let notice = transfers().cancel(&started);
+                if let Some(notice) = notice {
                     notify(&source, notice);
                 }
             } else if toplevel_drag::active() {
@@ -273,49 +314,89 @@ fn attach_window(app: &AppHandle, token: &str, label: &str) {
     }
 }
 
-/// The drag ended while carrying `window`.
-fn settle_live(app: &AppHandle, token: &str, window: &str, outcome: LiveOutcome) {
+fn settle_live_with<FHasPending, FClose, FDeliver, FNotify>(
+    transfers: &Mutex<Transfers>,
+    torn_off: &Mutex<HashMap<String, String>>,
+    token: &str,
+    window: &str,
+    outcome: LiveOutcome,
+    has_pending: FHasPending,
+    mut close: FClose,
+    deliver: FDeliver,
+    mut notify: FNotify,
+) where
+    FHasPending: FnOnce(&str) -> bool,
+    FClose: FnMut(&str),
+    FDeliver: FnOnce(&str, Delivery),
+    FNotify: FnMut(Notice),
+{
     match outcome {
-        LiveOutcome::Delivered => close_pending_drag(app, window),
+        LiveOutcome::Delivered => close(window),
         LiveOutcome::Reverted => {
-            close_pending_drag(app, window);
-            if let Some(notice) = transfers().cancel(token) {
-                notify(app, notice);
+            close(window);
+            let notice = lock_transfers(transfers).cancel(token);
+            if let Some(notice) = notice {
+                notify(notice);
             }
         }
         LiveOutcome::TornOff => {
-            if pending_view(window).is_none() {
-                if let Some(notice) = transfers().cancel(token) {
-                    notify(app, notice);
+            if !has_pending(window) {
+                let notice = lock_transfers(transfers).cancel(token);
+                if let Some(notice) = notice {
+                    notify(notice);
                 }
                 return;
             }
-            if let Ok(mut torn) = TORN_OFF.lock() {
-                torn.insert(token.to_string(), window.to_string());
-            }
-            match transfers().tear_off(token) {
-                Ok(Some(delivery)) => deliver(app, token, delivery),
+            lock_torn_off(torn_off).insert(token.to_string(), window.to_string());
+            let tear_off = lock_transfers(transfers).tear_off(token);
+            match tear_off {
+                Ok(Some(delivery)) => deliver(token, delivery),
                 Ok(None) => {}
                 Err(refusal) => {
                     eprintln!("{}", refused(refusal));
-                    if let Ok(mut torn) = TORN_OFF.lock() {
-                        torn.remove(token);
-                    }
-                    close_pending_drag(app, window);
+                    lock_torn_off(torn_off).remove(token);
+                    close(window);
                 }
             }
         }
     }
 }
 
+/// The drag ended while carrying `window`.
+fn settle_live(app: &AppHandle, token: &str, window: &str, outcome: LiveOutcome) {
+    settle_live_with(
+        &TRANSFERS,
+        &TORN_OFF,
+        token,
+        window,
+        outcome,
+        |label| pending_view(label).is_some(),
+        |label| close_pending_drag(app, label),
+        |token, delivery| deliver(app, token, delivery),
+        |notice| notify(app, notice),
+    );
+}
+
+fn ready_transfer_with<FDeliver>(
+    transfers: &Mutex<Transfers>,
+    token: &str,
+    caller: &str,
+    deliver: FDeliver,
+) -> Result<(), String>
+where
+    FDeliver: FnOnce(&str, Delivery),
+{
+    let delivery = lock_transfers(transfers).ready(token, caller).map_err(refused)?;
+    if let Some(delivery) = delivery {
+        deliver(token, delivery);
+    }
+    Ok(())
+}
+
 /// The initiator published the tab's latest draft.
 #[tauri::command(rename = "ready_file_tab_transfer")]
 pub fn ipc_ready_file_tab_transfer(app: AppHandle, window: WebviewWindow, token: String) -> Result<(), String> {
-    let delivery = transfers().ready(&token, window.label()).map_err(refused)?;
-    if let Some(delivery) = delivery {
-        deliver(&app, &token, delivery);
-    }
-    Ok(())
+    ready_transfer_with(&TRANSFERS, &token, window.label(), |token, delivery| deliver(&app, token, delivery))
 }
 
 /// The initiator could not publish the draft; the tab stays.
@@ -417,7 +498,8 @@ fn accept_drop(app: &AppHandle, label: &str, token: &str, x: f64, y: f64) -> boo
             drag.received = true;
         }
         let view = transfers().view_of(token);
-        if let Some(notice) = transfers().cancel(token) {
+        let notice = transfers().cancel(token);
+        if let Some(notice) = notice {
             notify(app, notice);
         }
         if let Some(view) = view {
@@ -493,8 +575,11 @@ fn source_failed(app: &AppHandle, label: &str, protocol: Protocol, result: gtk::
         if let Ok(Some(delivery)) = delivery {
             deliver(app, &token, delivery);
         }
-    } else if let Some(notice) = transfers().cancel(&token) {
-        notify(app, notice);
+    } else {
+        let notice = transfers().cancel(&token);
+        if let Some(notice) = notice {
+            notify(app, notice);
+        }
     }
 }
 
@@ -578,7 +663,8 @@ fn connect_source(widget: &gtk::Widget, app: &AppHandle, label: &str) {
                 return;
             };
             if let Some(hovered) = &drag.hovered {
-                if let Some(view) = transfers().view_of(&token) {
+                let view = transfers().view_of(&token);
+                if let Some(view) = view {
                     let _ = app.emit_to(hovered.as_str(), FILE_TAB_DRAG_EVENT, tab_event("leave", &token, &view, 0.0, 0.0, true));
                 }
             }
@@ -587,7 +673,8 @@ fn connect_source(widget: &gtk::Widget, app: &AppHandle, label: &str) {
                 return;
             }
             // A drag that ended without a drop or failure keeps its tab.
-            if let Some(notice) = transfers().cancel(&token) {
+            let notice = transfers().cancel(&token);
+            if let Some(notice) = notice {
                 notify(&app, notice);
             }
         });
@@ -677,5 +764,349 @@ mod tests {
                 assert!(!tears_off(protocol, result), "{protocol:?} {result:?}");
             }
         }
+    }
+
+    fn sample_file_view(name: &str) -> super::ItemWindowView {
+        super::ItemWindowView {
+            label: String::new(),
+            title: name.into(),
+            view_number: 2,
+            kind: "file".into(),
+            project_id: "proj-1".into(),
+            session_id: None,
+            root_id: Some("root-1".into()),
+            path: Some(name.into()),
+            stage_id: None,
+        }
+    }
+
+    fn run_bounded<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let value = work();
+            let _ = tx.send(value);
+        });
+        let value = rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("native drag settlement must complete without deadlocking");
+        handle.join().expect("settlement worker thread must exit cleanly");
+        value
+    }
+
+    #[test]
+    fn settle_live_ready_first_and_tear_off_first_complete_unlocked_with_single_notice() {
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+        use super::{
+            deliver_carried_tear_off_with, ready_transfer_with, settle_live_with, Delivery, LiveOutcome, Notice,
+            Settled, Transfers,
+        };
+
+        for (ready_first, promote_ok) in [(true, true), (true, false), (false, true), (false, false)] {
+            run_bounded(move || {
+                let transfers = Mutex::new(Transfers::default());
+                let torn_off = Mutex::new(HashMap::new());
+                let token = format!("tok-{ready_first}-{promote_ok}");
+                transfers
+                    .lock()
+                    .unwrap()
+                    .begin(token.clone(), "main", sample_file_view("tab.rs"))
+                    .unwrap();
+
+                let notices: RefCell<Vec<Notice>> = RefCell::new(Vec::new());
+                let closed: RefCell<Vec<String>> = RefCell::new(Vec::new());
+                let promote_calls: RefCell<usize> = RefCell::new(0);
+
+                let deliver_cb = |tok: &str, delivery: Delivery| match delivery {
+                    Delivery::TearOff { view } => {
+                        let handled = deliver_carried_tear_off_with(
+                            &transfers,
+                            &torn_off,
+                            tok,
+                            &view,
+                            |label, _| {
+                                assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during promote");
+                                assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked during promote");
+                                assert_eq!(label, "carried-win");
+                                *promote_calls.borrow_mut() += 1;
+                                if promote_ok {
+                                    Ok(())
+                                } else {
+                                    Err("promotion failed".into())
+                                }
+                            },
+                            |label| {
+                                assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during close");
+                                assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked during close");
+                                closed.borrow_mut().push(label.to_string());
+                            },
+                            |notice| {
+                                assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during notify");
+                                assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked during notify");
+                                notices.borrow_mut().push(notice);
+                            },
+                        );
+                        assert!(handled, "carried tear-off window must be handled synchronously");
+                    }
+                    Delivery::Drop { .. } => panic!("unexpected drop delivery"),
+                };
+
+                if ready_first {
+                    ready_transfer_with(&transfers, &token, "main", deliver_cb).unwrap();
+                    assert!(notices.borrow().is_empty(), "ready before tear-off must not settle yet");
+                    settle_live_with(
+                        &transfers,
+                        &torn_off,
+                        &token,
+                        "carried-win",
+                        LiveOutcome::TornOff,
+                        |_| true,
+                        |label| closed.borrow_mut().push(label.to_string()),
+                        deliver_cb,
+                        |notice| notices.borrow_mut().push(notice),
+                    );
+                } else {
+                    settle_live_with(
+                        &transfers,
+                        &torn_off,
+                        &token,
+                        "carried-win",
+                        LiveOutcome::TornOff,
+                        |_| true,
+                        |label| closed.borrow_mut().push(label.to_string()),
+                        deliver_cb,
+                        |notice| notices.borrow_mut().push(notice),
+                    );
+                    assert!(notices.borrow().is_empty(), "tear-off before ready must wait for draft");
+                    ready_transfer_with(&transfers, &token, "main", deliver_cb).unwrap();
+                }
+
+                assert_eq!(*promote_calls.borrow(), 1);
+                let expected_settled = if promote_ok { Settled::Committed } else { Settled::Cancelled };
+                let got_notices = notices.borrow();
+                assert_eq!(got_notices.len(), 1, "must emit exactly one settlement notice");
+                assert_eq!(got_notices[0].initiator, "main");
+                assert_eq!(got_notices[0].token, token);
+                assert_eq!(got_notices[0].settled, expected_settled);
+                if promote_ok {
+                    assert!(closed.borrow().is_empty(), "successful promotion must keep carried window");
+                } else {
+                    assert_eq!(&*closed.borrow(), &["carried-win".to_string()]);
+                }
+                assert!(torn_off.lock().unwrap().is_empty(), "TORN_OFF entry must be consumed");
+                assert!(transfers.lock().unwrap().cancel(&token).is_none(), "settled token cannot cancel again");
+                assert!(transfers.lock().unwrap().torn_off(&token, true).is_none(), "settled token cannot re-settle");
+            });
+        }
+    }
+
+    #[test]
+    fn interleaving_cancel_abandon_and_window_close_during_unlocked_promote_produces_no_duplicate_notice() {
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+        use super::{
+            deliver_carried_tear_off_with, ready_transfer_with, settle_live_with, Delivery, LiveOutcome, Notice,
+            Settled, Transfers,
+        };
+
+        // 1. cancel() during promote is a no-op once stage is TearingOff; promote still settles once.
+        run_bounded(|| {
+            let transfers = Mutex::new(Transfers::default());
+            let torn_off = Mutex::new(HashMap::new());
+            let token = "tok-interleave-cancel";
+            transfers
+                .lock()
+                .unwrap()
+                .begin(token.into(), "main", sample_file_view("a.rs"))
+                .unwrap();
+            let notices: RefCell<Vec<Notice>> = RefCell::new(Vec::new());
+            ready_transfer_with(&transfers, token, "main", |_, _| panic!("unexpected early deliver")).unwrap();
+            settle_live_with(
+                &transfers,
+                &torn_off,
+                token,
+                "carried-1",
+                LiveOutcome::TornOff,
+                |_| true,
+                |_| panic!("unexpected close"),
+                |tok, delivery| {
+                    let Delivery::TearOff { view } = delivery else {
+                        panic!("expected tear-off");
+                    };
+                    deliver_carried_tear_off_with(
+                        &transfers,
+                        &torn_off,
+                        tok,
+                        &view,
+                        |_, _| {
+                            assert!(transfers.lock().unwrap().cancel(tok).is_none());
+                            Ok(())
+                        },
+                        |_| panic!("unexpected close"),
+                        |notice| notices.borrow_mut().push(notice),
+                    );
+                },
+                |notice| notices.borrow_mut().push(notice),
+            );
+            let got = notices.borrow();
+            assert_eq!(got.len(), 1);
+            assert_eq!(got[0].settled, Settled::Committed);
+        });
+
+        // 2. abandon() during unlocked promote settles once as Cancelled; post-promote torn_off is a no-op.
+        run_bounded(|| {
+            let transfers = Mutex::new(Transfers::default());
+            let torn_off = Mutex::new(HashMap::new());
+            let token = "tok-interleave-abandon";
+            transfers
+                .lock()
+                .unwrap()
+                .begin(token.into(), "main", sample_file_view("b.rs"))
+                .unwrap();
+            let notices: RefCell<Vec<Notice>> = RefCell::new(Vec::new());
+            ready_transfer_with(&transfers, token, "main", |_, _| panic!("unexpected early deliver")).unwrap();
+            settle_live_with(
+                &transfers,
+                &torn_off,
+                token,
+                "carried-2",
+                LiveOutcome::TornOff,
+                |_| true,
+                |_| panic!("unexpected close"),
+                |tok, delivery| {
+                    let Delivery::TearOff { view } = delivery else {
+                        panic!("expected tear-off");
+                    };
+                    deliver_carried_tear_off_with(
+                        &transfers,
+                        &torn_off,
+                        tok,
+                        &view,
+                        |_, _| {
+                            let abandoned = transfers.lock().unwrap().abandon(tok, "main").unwrap();
+                            notices.borrow_mut().push(abandoned);
+                            Ok(())
+                        },
+                        |_| panic!("unexpected close"),
+                        |notice| notices.borrow_mut().push(notice),
+                    );
+                },
+                |notice| notices.borrow_mut().push(notice),
+            );
+            let got = notices.borrow();
+            assert_eq!(got.len(), 1, "abandon during promote must not combine with torn_off for two notices");
+            assert_eq!(got[0].settled, Settled::Cancelled);
+        });
+
+        // 3. window_destroyed(initiator) during unlocked promote removes token; post-promote torn_off emits nothing.
+        run_bounded(|| {
+            let transfers = Mutex::new(Transfers::default());
+            let torn_off = Mutex::new(HashMap::new());
+            let token = "tok-interleave-close";
+            transfers
+                .lock()
+                .unwrap()
+                .begin(token.into(), "main", sample_file_view("c.rs"))
+                .unwrap();
+            let notices: RefCell<Vec<Notice>> = RefCell::new(Vec::new());
+            ready_transfer_with(&transfers, token, "main", |_, _| panic!("unexpected early deliver")).unwrap();
+            settle_live_with(
+                &transfers,
+                &torn_off,
+                token,
+                "carried-3",
+                LiveOutcome::TornOff,
+                |_| true,
+                |_| panic!("unexpected close"),
+                |tok, delivery| {
+                    let Delivery::TearOff { view } = delivery else {
+                        panic!("expected tear-off");
+                    };
+                    deliver_carried_tear_off_with(
+                        &transfers,
+                        &torn_off,
+                        tok,
+                        &view,
+                        |_, _| {
+                            let destroyed = transfers.lock().unwrap().window_destroyed("main");
+                            assert!(destroyed.is_empty(), "destroyed initiator receives no notice");
+                            Ok(())
+                        },
+                        |_| panic!("unexpected close"),
+                        |notice| notices.borrow_mut().push(notice),
+                    );
+                },
+                |notice| notices.borrow_mut().push(notice),
+            );
+            assert!(notices.borrow().is_empty(), "destroyed initiator must not be notified after promote");
+            assert!(torn_off.lock().unwrap().is_empty());
+        });
+
+        // 4. settle_live(TornOff) after prior abandon refuses cleanly, clears TORN_OFF, and closes with lock released.
+        run_bounded(|| {
+            let transfers = Mutex::new(Transfers::default());
+            let torn_off = Mutex::new(HashMap::new());
+            let token = "tok-refused-tear-off";
+            transfers
+                .lock()
+                .unwrap()
+                .begin(token.into(), "main", sample_file_view("d.rs"))
+                .unwrap();
+            let _ = transfers.lock().unwrap().abandon(token, "main").unwrap();
+            let closed: RefCell<Vec<String>> = RefCell::new(Vec::new());
+            settle_live_with(
+                &transfers,
+                &torn_off,
+                token,
+                "carried-4",
+                LiveOutcome::TornOff,
+                |_| true,
+                |label| {
+                    assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked on refusal close");
+                    assert!(torn_off.try_lock().is_ok(), "TORN_OFF must be unlocked on refusal close");
+                    closed.borrow_mut().push(label.to_string());
+                },
+                |_, _| panic!("refused tear-off must not deliver"),
+                |_| panic!("refused tear-off must not notify"),
+            );
+            assert_eq!(&*closed.borrow(), &["carried-4".to_string()]);
+            assert!(torn_off.lock().unwrap().is_empty());
+        });
+
+        // 5. settle_live(Reverted) releases TRANSFERS before notify.
+        run_bounded(|| {
+            let transfers = Mutex::new(Transfers::default());
+            let torn_off = Mutex::new(HashMap::new());
+            let token = "tok-reverted";
+            transfers
+                .lock()
+                .unwrap()
+                .begin(token.into(), "main", sample_file_view("e.rs"))
+                .unwrap();
+            let notices: RefCell<Vec<Notice>> = RefCell::new(Vec::new());
+            let closed: RefCell<Vec<String>> = RefCell::new(Vec::new());
+            settle_live_with(
+                &transfers,
+                &torn_off,
+                token,
+                "carried-5",
+                LiveOutcome::Reverted,
+                |_| true,
+                |label| {
+                    assert!(transfers.try_lock().is_ok());
+                    closed.borrow_mut().push(label.to_string());
+                },
+                |_, _| panic!("reverted must not deliver"),
+                |notice| {
+                    assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked during reverted notify");
+                    notices.borrow_mut().push(notice);
+                },
+            );
+            assert_eq!(&*closed.borrow(), &["carried-5".to_string()]);
+            assert_eq!(notices.borrow().len(), 1);
+            assert_eq!(notices.borrow()[0].settled, Settled::Cancelled);
+        });
     }
 }
