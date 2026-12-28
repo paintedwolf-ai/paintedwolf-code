@@ -5,7 +5,7 @@ import {
   pendingFromEvent,
   type PendingCheckpoint,
 } from "./checkpoint-model.ts";
-import { CHECKPOINT_STATUS } from "../../api/vocab.generated.ts";
+import { isCheckpointStatusOpen } from "../../api/vocab-groups.generated.ts";
 
 export function childSessionIdsForParent(
   workers: readonly WorkerTask[],
@@ -59,7 +59,7 @@ export async function loadPendingCheckpointsForSessionView(
   const seen = new Set<string>();
   for (const row of rows) {
     const cp = pendingFromEvent(row);
-    if (cp.status !== CHECKPOINT_STATUS.PENDING || seen.has(cp.checkpointId)) continue;
+    if (!isCheckpointStatusOpen(cp.status) || seen.has(cp.checkpointId)) continue;
     seen.add(cp.checkpointId);
     out.push(cp);
   }

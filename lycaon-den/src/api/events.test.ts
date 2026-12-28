@@ -23,7 +23,9 @@ import { createAppStore } from "../store/app-state.ts";
 import { createNoticeStore, registerNoticePublisher } from "../notices/notice-store.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import { invalidateApprovalGrantsCache, isApprovalGrantsCacheLoaded, loadApprovalGrantsCache } from "../settings/security/approval-grants-cache.ts";
-import type { EventEnvelope } from "./types.ts";
+import type { EventPayloadMap } from "./event-payloads.generated.ts";
+import type { EventEnvelope, EventTopic } from "./types.ts";
+import type { AppStore } from "../store/app-state-model.ts";
 import { LycaonApiError } from "./http.ts";
 
 function eventEnvelope(value: Record<string, unknown>): string {
@@ -850,12 +852,13 @@ describe("subscribeEvents", () => {
 });
 
 describe("subscribeEvents topic dispatch", () => {
-  async function driveTopic(
-    topic: string,
-    data: Record<string, unknown>,
+  async function driveTopic<K extends EventTopic>(
+    topic: K,
+    data: EventPayloadMap[K],
+    opts?: { appStore?: AppStore },
   ): Promise<string[][]> {
     const invalidations: string[][] = [];
-    const appStore = createAppStore();
+    const appStore = opts?.appStore ?? createAppStore();
     async function* mockConnect() {
       yield { comment: "connected" };
       yield {
@@ -863,7 +866,7 @@ describe("subscribeEvents topic dispatch", () => {
           v: 1,
           topic,
           published_at: "2025-01-01T00:00:00Z",
-		  scope: { kind: "project", project_id: "proj-1" },
+          scope: { kind: "project", project_id: "proj-1" },
           data,
         }),
       };
@@ -890,23 +893,42 @@ describe("subscribeEvents topic dispatch", () => {
     const client = stubClient({ listApprovalGrants });
     await loadApprovalGrantsCache(client);
     expect(isApprovalGrantsCacheLoaded()).toBe(true);
-    await driveTopic("checkpoint", {
-      checkpoint_id: "approval-2", session_id: "s1", kind: "tool_approval",
-      status: "approved", issued_at: "2026-09-19T00:00:00Z",
+    const appStore = createAppStore();
+    appStore.actions.mergeCheckpoint({
+      id: "approval-2",
+      session_id: "s1",
+      kind: "tool_approval",
+      status: "pending",
+      issued_at: "2026-09-19T00:00:00Z",
     });
+    expect(appStore.state.pendingCheckpoints.map((p) => p.checkpointId)).toEqual(["approval-2"]);
+    const revBefore = appStore.state.approvalsRevision;
+    await driveTopic(
+      "checkpoint",
+      {
+        id: "approval-2",
+        session_id: "s1",
+        kind: "tool_approval",
+        status: "approved",
+        issued_at: "2026-09-19T00:00:00Z",
+      },
+      { appStore },
+    );
     expect(isApprovalGrantsCacheLoaded()).toBe(false);
+    expect(appStore.state.pendingCheckpoints).toEqual([]);
+    expect(appStore.state.approvalsRevision).toBe(revBefore + 1);
     await loadApprovalGrantsCache(client);
     expect(listApprovalGrants).toHaveBeenCalledTimes(2);
     invalidateApprovalGrantsCache();
   });
 
   it("workflow event fires workflows + session invalidation", async () => {
-    const got = await driveTopic("workflow", { session_id: "s1" });
+    const got = await driveTopic("workflow", { workflow_id: "wf-1" });
     expect(got[0]).toEqual(["workflows", "session"]);
   });
 
   it("grounding event fires session invalidation", async () => {
-    const got = await driveTopic("grounding", { session_id: "s1" });
+    const got = await driveTopic("grounding", { session_id: "s1", code: "GROUNDING_CHECK" });
     expect(got[0]).toEqual(["session"]);
   });
 
@@ -932,13 +954,28 @@ describe("subscribeEvents topic dispatch", () => {
   });
 
   it("cost event fires only cost invalidation", async () => {
-    const got = await driveTopic("cost", { task_id: "t1" });
+    const zeroTokens = { prompt: 0, completion: 0 };
+    const zeroBreakdown = { estimated_nano_usd: 0, token_totals: zeroTokens };
+    const got = await driveTopic("cost", {
+      scope: "session",
+      session_id: "s1",
+      estimated_nano_usd: 0,
+      token_totals: zeroTokens,
+      coordinator: zeroBreakdown,
+      workers: zeroBreakdown,
+      summarizer: zeroBreakdown,
+    });
     expect(got[0]).toEqual(["cost"]);
   });
 
-  it.each(["providers", "model_policy"])("%s event fires its own invalidation", async (topic) => {
-    const got = await driveTopic(topic, {});
-    expect(got[0]).toEqual([topic]);
+  it("providers event fires its own invalidation", async () => {
+    const got = await driveTopic("providers", { provider_id: "p1", action: "updated" });
+    expect(got[0]).toEqual(["providers"]);
+  });
+
+  it("model_policy event fires its own invalidation", async () => {
+    const got = await driveTopic("model_policy", { scope: "project", action: "updated" });
+    expect(got[0]).toEqual(["model_policy"]);
   });
 
   it("settings event dispatches per facet with its area", async () => {
@@ -985,8 +1022,8 @@ describe("subscribeEvents topic dispatch", () => {
     try {
       const held = () => [...notices.index().values()].flat()
         .filter((notice) => notice.scope.kind === "session" && notice.scope.sessionId === "s1");
-      const session = { id: "s1", project_id: "proj-1", action: "updated", status: "idle" };
-      const hostError = { code: "TURN_FAILED", title: "t", message: "m" };
+      const session = { id: "s1", project_id: "proj-1", action: "updated" as const, status: "idle" as const };
+      const hostError = { code: "provider_empty_completion" as const, title: "t", message: "m" };
 
       await driveTopic("session", { ...session, idle_disposition: "turn_error", host_error: hostError });
       expect(held()).toHaveLength(1);
@@ -1003,6 +1040,7 @@ describe("subscribeEvents topic dispatch", () => {
   it("worker event fires no invalidation (cache gate)", async () => {
     const got = await driveTopic("worker", {
       worker_id: "t1",
+      label: "implementer",
       status: "running",
       parent_session_id: "s1",
     });
@@ -1011,6 +1049,8 @@ describe("subscribeEvents topic dispatch", () => {
 
   it("board event fires no invalidation (SSE coalescer applies snapshot)", async () => {
     const got = await driveTopic("board", {
+      project_id: "proj-1",
+      detail_level: "compact",
       snapshot: {
         summary: "No workers.",
         repo: { languages: [], file_count: 0, generated_at: "t" },
@@ -1020,7 +1060,7 @@ describe("subscribeEvents topic dispatch", () => {
         board: "",
         board_chars: 0,
         truncated: false,
-        now: "t",
+        generated_at: "t",
         now_line: "Now: t",
       },
     });

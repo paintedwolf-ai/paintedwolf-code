@@ -228,8 +228,7 @@ describe("action completeness invariant", () => {
       );
       expect(checkpoints, status).toHaveLength(1);
       expect(checkpoints[0]!.key).toBe("checkpoint:chk-1");
-      const toolRows = msgs.filter((m) => m.role === "tool");
-      expect(toolRows[0]!.tool_result?.checkpoint_decision?.status).toBe(status);
+      expect(checkpoints[0]!.meta.status, status).toBe(status);
     }
   });
 });
