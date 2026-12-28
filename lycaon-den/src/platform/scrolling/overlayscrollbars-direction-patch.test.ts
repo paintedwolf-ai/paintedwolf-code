@@ -7,31 +7,10 @@ import {
   verticalScrollbarChromeFor,
 } from "./themed-scrollbars.ts";
 
-function installBoundedRaf() {
-  let nextId = 1;
-  const callbacks = new Map<number, FrameRequestCallback>();
-  vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-    const id = nextId++;
-    callbacks.set(id, cb);
-    return id;
+function waitNextAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => resolve());
   });
-  vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-    callbacks.delete(id);
-  });
-  return {
-    drain(maxFrames = 16): number {
-      let ran = 0;
-      for (let frame = 0; frame < maxFrames && callbacks.size > 0; frame++) {
-        const batch = [...callbacks.entries()];
-        callbacks.clear();
-        for (const [, cb] of batch) {
-          ran++;
-          cb(performance.now());
-        }
-      }
-      return ran;
-    },
-  };
 }
 
 function attachVerticalGeometry(
@@ -86,20 +65,16 @@ describe("OverlayScrollbars direction and deferred measure patch", () => {
   });
 
   it("observes native scroll on the viewport without eagerly moving the handle, while explicit update moves and reverses it", async () => {
-    const raf = installBoundedRaf();
-    // overlayscrollbars captures window.requestAnimationFrame at module evaluation time.
-    vi.resetModules();
-    const { OverlayScrollbars: IsolatedOverlayScrollbars } = await import("overlayscrollbars");
     const host = document.body.appendChild(document.createElement("div"));
     const content = host.appendChild(document.createElement("div"));
     content.textContent = "scrollable";
     const onScroll = vi.fn();
 
-    const scrollbars = IsolatedOverlayScrollbars(
+    const scrollbars = OverlayScrollbars(
       host,
       {
         overflow: { x: "hidden", y: "scroll" },
-        scrollbars: { autoHide: "scroll" },
+        scrollbars: { autoHide: "scroll", autoHideDelay: 0 },
       },
       { scroll: onScroll },
     );
@@ -131,23 +106,24 @@ describe("OverlayScrollbars direction and deferred measure patch", () => {
       Object.defineProperty(scrollbarVertical.handle, "offsetHeight", { configurable: true, value: 40 });
 
       scrollbars.update(true);
-      raf.drain();
+      await waitNextAnimationFrame();
       expect(scrollbars.state().overflowAmount.y).toBe(800);
       expect(scrollbarVertical.scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0");
+      expect(scrollbarVertical.scrollbar.classList.contains("os-scrollbar-auto-hide-hidden")).toBe(true);
 
-      // Dispatch a native scroll on the real viewport and drain bounded rAFs.
-      // The library's scroll listener fires (onScroll + autoHide visibility),
+      // Dispatch a native scroll on the real viewport and wait one animation frame.
+      // The library's scroll listener fires (onScroll) and its rAF callback runs
+      // manageScrollbarsAutoHideInstantInteraction (clearing auto-hide-hidden),
       // yet does NOT read scrollTop/scrollHeight or advance --os-scroll-percent.
       scrollTopReads = 0;
       scrollHeightReads = 0;
       onScroll.mockClear();
       currentScrollTop = 400;
       viewport.dispatchEvent(new Event("scroll"));
-      const framesRan = raf.drain();
+      await waitNextAnimationFrame();
 
       expect(onScroll).toHaveBeenCalledTimes(1);
-      expect(framesRan).toBeGreaterThan(0);
-      expect(scrollbarVertical.scrollbar.classList.contains("os-scrollbar-visible")).toBe(true);
+      expect(scrollbarVertical.scrollbar.classList.contains("os-scrollbar-auto-hide-hidden")).toBe(false);
       expect(scrollTopReads).toBe(0);
       expect(scrollHeightReads).toBe(0);
       expect(scrollbarVertical.scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0");
@@ -167,8 +143,7 @@ describe("OverlayScrollbars direction and deferred measure patch", () => {
     }
   });
 
-  it("defers vertical handle displacement and reversal to the host scheduler in themed viewport integration", () => {
-    const raf = installBoundedRaf();
+  it("defers vertical handle displacement and reversal to the host scheduler in themed viewport integration", async () => {
     const host = document.body.appendChild(document.createElement("div"));
     const viewport = host.appendChild(document.createElement("div"));
     const content = viewport.appendChild(document.createElement("div"));
@@ -193,20 +168,20 @@ describe("OverlayScrollbars direction and deferred measure patch", () => {
       const scrollbar = vertical!.scrollbar;
       expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0");
 
-      // Forward scroll: library rAF flush leaves handle at 0 until host scheduler runs.
+      // Forward scroll: library rAF leaves handle at 0 until host scheduler runs.
       currentScrollTop = 400;
       viewport.dispatchEvent(new Event("scroll"));
-      raf.drain();
+      await waitNextAnimationFrame();
       expect(scheduled).toHaveLength(1);
       expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0");
 
       scheduled.shift()!();
       expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0.5");
 
-      // Reversal: library rAF flush leaves handle at 0.5 until host scheduler runs.
+      // Reversal: library rAF leaves handle at 0.5 until host scheduler runs.
       currentScrollTop = 100;
       viewport.dispatchEvent(new Event("scroll"));
-      raf.drain();
+      await waitNextAnimationFrame();
       expect(scheduled).toHaveLength(1);
       expect(scrollbar.style.getPropertyValue("--os-scroll-percent")).toBe("0.5");
 
