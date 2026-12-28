@@ -74,26 +74,91 @@ async function captureDeviceSpendSettings(
     apiJson<SettingsLimitsResponse>(request, "GET", "/v1/settings/limits"),
     apiJson<SettingsPricingResponse>(request, "GET", "/v1/settings/pricing"),
   ]);
+  const expectedLimits = {
+    session_spend_ceiling_nano_usd: limits.session_spend_ceiling_nano_usd ?? null,
+    spend_ceiling_enabled: limits.spend_ceiling_enabled ?? false,
+  };
+  const expectedEnabledSources = pricing.sources
+    .filter((s) => s.enabled)
+    .map((s) => s.id)
+    .sort();
   return async () => {
     const { apiUrl, token } = apiConfig();
     const headers = {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     };
-    await request.patch(`${apiUrl}/v1/settings/limits`, {
-      headers,
-      data: {
-        session_spend_ceiling_nano_usd: limits.session_spend_ceiling_nano_usd ?? null,
-        spend_ceiling_enabled: limits.spend_ceiling_enabled ?? false,
-      },
-    }).catch(() => undefined);
-    await request.patch(`${apiUrl}/v1/settings/pricing`, {
-      headers,
-      data: {
-        cost_tracking_enabled: pricing.cost_tracking_enabled,
-        sources: pricing.sources.map((s) => ({ id: s.id, enabled: s.enabled })),
-      },
-    }).catch(() => undefined);
+    const errors: string[] = [];
+
+    // Attempt both device restores independently so one failure never skips the other.
+    try {
+      const limitsRes = await request.patch(`${apiUrl}/v1/settings/limits`, {
+        headers,
+        data: expectedLimits,
+      });
+      if (!limitsRes.ok()) {
+        errors.push(`restore limits failed: HTTP ${limitsRes.status()} ${await limitsRes.text()}`);
+      }
+    } catch (err) {
+      errors.push(`restore limits threw: ${String(err)}`);
+    }
+
+    try {
+      const pricingRes = await request.patch(`${apiUrl}/v1/settings/pricing`, {
+        headers,
+        data: {
+          cost_tracking_enabled: pricing.cost_tracking_enabled,
+          sources: pricing.sources.map((s) => ({ id: s.id, enabled: s.enabled })),
+        },
+      });
+      if (!pricingRes.ok()) {
+        errors.push(`restore pricing failed: HTTP ${pricingRes.status()} ${await pricingRes.text()}`);
+      }
+    } catch (err) {
+      errors.push(`restore pricing threw: ${String(err)}`);
+    }
+
+    // Verify restored device settings by independent reread so silent cleanup failure fails the test.
+    try {
+      const [afterLimits, afterPricing] = await Promise.all([
+        apiJson<SettingsLimitsResponse>(request, "GET", "/v1/settings/limits"),
+        apiJson<SettingsPricingResponse>(request, "GET", "/v1/settings/pricing"),
+      ]);
+      if ((afterLimits.spend_ceiling_enabled ?? false) !== expectedLimits.spend_ceiling_enabled) {
+        errors.push(
+          `limits.spend_ceiling_enabled mismatch: got ${String(afterLimits.spend_ceiling_enabled)}, ` +
+          `want ${String(expectedLimits.spend_ceiling_enabled)}`,
+        );
+      }
+      if ((afterLimits.session_spend_ceiling_nano_usd ?? null) !== expectedLimits.session_spend_ceiling_nano_usd) {
+        errors.push(
+          `limits.session_spend_ceiling_nano_usd mismatch: got ${String(afterLimits.session_spend_ceiling_nano_usd)}, ` +
+          `want ${String(expectedLimits.session_spend_ceiling_nano_usd)}`,
+        );
+      }
+      if (afterPricing.cost_tracking_enabled !== pricing.cost_tracking_enabled) {
+        errors.push(
+          `pricing.cost_tracking_enabled mismatch: got ${String(afterPricing.cost_tracking_enabled)}, ` +
+          `want ${String(pricing.cost_tracking_enabled)}`,
+        );
+      }
+      const actualEnabledSources = afterPricing.sources
+        .filter((s) => s.enabled)
+        .map((s) => s.id)
+        .sort();
+      if (JSON.stringify(actualEnabledSources) !== JSON.stringify(expectedEnabledSources)) {
+        errors.push(
+          `pricing.sources mismatch: got ${JSON.stringify(actualEnabledSources)}, ` +
+          `want ${JSON.stringify(expectedEnabledSources)}`,
+        );
+      }
+    } catch (err) {
+      errors.push(`restore verification reread threw: ${String(err)}`);
+    }
+
+    if (errors.length > 0) {
+      throw new Error(`Device spend settings restore failed:\n- ${errors.join("\n- ")}`);
+    }
   };
 }
 
