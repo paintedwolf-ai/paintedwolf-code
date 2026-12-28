@@ -981,11 +981,13 @@ describe("AskUserDock", () => {
     ));
 
     const input = getByLabelText("Registry token") as HTMLInputElement;
-    const submitBtn = assertNamedControl(screen.getByTestId("workflow-secret-submit"), "button");
     fireEvent.input(input, { target: { value: "tok-123" } });
+    flush();
+    const submitBtn = assertNamedControl(screen.getByTestId("workflow-secret-submit"), "button");
     fireEvent.click(submitBtn);
     await vi.waitFor(() => expect(resolveWorkflowSecret).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() => expect(onResolved).not.toHaveBeenCalled());
+    await vi.waitFor(() => expect((submitBtn as HTMLButtonElement).disabled).toBe(false));
+    expect(onResolved).not.toHaveBeenCalled();
     expect(input.value).toBe("tok-123");
 
     fireEvent.click(submitBtn);
