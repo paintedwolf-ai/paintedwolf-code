@@ -53,6 +53,40 @@ func TestOmittedBoundaryCoalescingCountsOnceAndClearsOnRevert(t *testing.T) {
 	}
 }
 
+func TestOmittedBridgedOverflowCapturesFullEndpointsAndClearsOnRevert(t *testing.T) {
+	bigA := strings.Repeat("a", api.MaxFileEditBytes/2)
+	bigD := strings.Repeat("d", api.MaxFileEditBytes-len(bigA)+1)
+
+	var tracker fileedit.Omitted
+	var tracked []api.FileEditSnapshot
+	omitted := 0
+
+	// Non-overflowing bridge (A->B, C->D, then B->C) coalesces to one held edit.
+	tracked, omitted = tracker.Record(tracked, omitted, write("small.txt", "A", "B"))
+	tracked, omitted = tracker.Record(tracked, omitted, write("small.txt", "C", "D"))
+	tracked, omitted = tracker.Record(tracked, omitted, write("small.txt", "B", "C"))
+	if len(tracked) != 1 || omitted != 0 || tracked[0].Before == nil || *tracked[0].Before != "A" || tracked[0].After != "D" {
+		t.Fatalf("small bridge: held=%+v omitted=%d, want single A->D and omitted=0", tracked, omitted)
+	}
+
+	// Overflowing bridge (bigA->b, c->bigD, then b->c) evicts both endpoints,
+	// counts omitted once, and tracks {first: bigA, last: bigD} so reverting
+	// bigD->bigA clears the omission count.
+	var overTracker fileedit.Omitted
+	var over []api.FileEditSnapshot
+	overOmitted := 0
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", bigA, "b"))
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", "c", bigD))
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", "b", "c"))
+	if len(over) != 0 || overOmitted != 1 {
+		t.Fatalf("bridged overflow: held=%d omitted=%d, want 0 and 1", len(over), overOmitted)
+	}
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", bigD, bigA))
+	if len(over) != 0 || overOmitted != 0 {
+		t.Fatalf("revert after bridged overflow: held=%d omitted=%d, want 0 and 0", len(over), overOmitted)
+	}
+}
+
 // I5 property: over generated sequences of snapshots (including repeated
 // coalescing edits to the same path, reverts to original text, and deletions),
 // after every step total held bytes <= MaxFileEditBytes, held count <= MaxFileEdits,
