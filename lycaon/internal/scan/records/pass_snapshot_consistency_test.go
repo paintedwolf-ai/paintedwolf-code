@@ -33,6 +33,8 @@ type readSnapshotHookHandle struct {
 	calls       atomic.Int64
 }
 
+func (h *readSnapshotHookHandle) UnwrapHandle() db.Handle { return h.ReadHandle }
+
 func (h *readSnapshotHookHandle) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
 	tx, err := h.ReadHandle.BeginReadTx(ctx)
 	if err != nil {

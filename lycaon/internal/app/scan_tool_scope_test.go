@@ -27,9 +27,11 @@ import (
 
 type stubToolScannerRegistry struct{}
 
-func (stubToolScannerRegistry) List(...api.ScanCategory) []scancatalog.Scanner { return nil }
-func (stubToolScannerRegistry) Get(string) (scancatalog.Scanner, bool) {
-	return scancatalog.Scanner{}, false
+func (stubToolScannerRegistry) Register(scanbase.CodeScanner) error             { return nil }
+func (stubToolScannerRegistry) Get(string) (scanbase.CodeScanner, error)        { return nil, nil }
+func (stubToolScannerRegistry) List(...api.ScanCategory) []scanbase.ScannerMeta { return nil }
+func (stubToolScannerRegistry) RunBest(context.Context, []api.ScanCategory, scanbase.ScanRequest) (*scanoutput.Result, error) {
+	return nil, nil
 }
 
 type stubToolFullRequester struct{}
@@ -106,14 +108,14 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 	canonB := scanRootPath(dirB)
 	canonForeign := scanRootPath(dirForeign)
 
-	projects := projecttest.NewInMemory()
-	proj, err := projects.Create(ctx, dirA, "main-proj")
+	projects := project.NewSQLRegistry(store)
+	proj, err := projecttest.CreateWithRoot(ctx, projects, dirA)
 	testutil.FailErr(t, "create main project", err)
 	rootA := proj.Roots[0]
 	rootB, err := projects.AttachRoot(ctx, proj.ID, dirB, "folder-b")
 	testutil.FailErr(t, "attach folder-b", err)
 
-	foreignProj, err := projects.Create(ctx, dirForeign, "foreign-proj")
+	foreignProj, err := projecttest.CreateWithRoot(ctx, projects, dirForeign)
 	testutil.FailErr(t, "create foreign project", err)
 	rootForeign := foreignProj.Roots[0]
 
@@ -176,9 +178,13 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 	}))
 	testutil.FailErr(t, "bind scan-foreign", sqlStore.FullPasses.BindFullPassScan(ctx, "pass-foreign", "scan-foreign"))
 
-	boundary := sandbox.NewBoundary(nil, nil)
+	profiles := []sandbox.ToolProfile{
+		{ID: "unlimited", Tools: map[string]bool{"read": true}},
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
+	boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
 	roots := scanRoots{projects: projects, host: &toolhost.Runtime{Boundary: boundary}}
-	reg := tools.NewRegistry()
+	reg := tools.NewDefaultRegistry()
 	views := scantoolapi.ResultViews{
 		Reads:        sqlStore.Reads,
 		FullPasses:   sqlStore.FullPasses,
@@ -187,22 +193,16 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 	testutil.FailErr(t, "register scan tools", scantoolapi.RegisterScanTools(reg, coord, views, stubToolScannerRegistry{}, stubToolFullRequester{}, nil, nil, nil))
 
 	tctx := tools.ToolContext{
-		Identity: tools.IdentityContext{ProjectID: proj.ID, SessionID: "sess-a"},
-		Source: tools.SourceContext{
-			ProjectDir:   dirA,
-			ActiveRootID: rootA.ID,
-			Roots:        []projectroot.RootRef{{ID: rootA.ID, Label: "main", Path: dirA}},
+		Identity: tools.InvocationIdentity{ProjectID: proj.ID, SessionID: "sess-a", Agent: "unlimited"},
+		Source: tools.InvocationSource{
+			Roots: []projectroot.RootRef{{ID: rootA.ID, Label: "main", Path: dirA, IsPrimary: true}},
 		},
-		Effects: tools.EffectsContext{Out: &tools.CallEffects{}},
+		Effects: tools.InvocationEffects{Out: &tools.CallEffects{}},
 	}
 	return scopedToolFixture{
 		store: store, sqlStore: sqlStore, proj: proj, canonA: canonA, t0: t0,
 		callTool: func(name string, args map[string]any) (string, error) {
-			h, ok := reg.Get(name)
-			if !ok {
-				t.Fatalf("tool %s not registered", name)
-			}
-			return h(ctx, args, tctx)
+			return reg.Run(ctx, name, args, tctx)
 		},
 	}
 }

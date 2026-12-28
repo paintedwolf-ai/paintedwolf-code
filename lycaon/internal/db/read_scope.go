@@ -8,19 +8,24 @@ import (
 
 type readScopeKeyType struct{}
 
-type storeUnwrapper interface {
-	unwrapStore() *Store
+// HandleUnwrapper may be implemented by Handle wrappers (such as test hooks)
+// so ReadScope shares one pinned transaction with the underlying Handle.
+type HandleUnwrapper interface {
+	UnwrapHandle() Handle
 }
 
-func (s *Store) unwrapStore() *Store { return s }
-
 func readScopeKey(h Handle) any {
-	if u, ok := h.(storeUnwrapper); ok {
-		if st := u.unwrapStore(); st != nil {
-			return st
+	for {
+		u, ok := h.(HandleUnwrapper)
+		if !ok {
+			return h
 		}
+		inner := u.UnwrapHandle()
+		if inner == nil || inner == h {
+			return h
+		}
+		h = inner
 	}
-	return h
 }
 
 // ReadScope pins at most one read-only SQLite snapshot transaction per Handle
