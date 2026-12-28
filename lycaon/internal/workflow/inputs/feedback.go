@@ -217,7 +217,10 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	if err != nil {
 		return nil, err
 	}
-	stamped, err := m.Vars.Stamp(ctx, runID, func(_ context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	stamped, err := m.Vars.Stamp(ctx, runID, func(stampCtx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		if err := runstate.VerifyExpectedRevision(stampCtx, run); err != nil {
+			return nil, false, err
+		}
 		if run.CurrentPhase != phaseID {
 			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, phaseID)
 		}
@@ -366,9 +369,16 @@ func (m *Feedback) resolveIntakeDecision(ctx context.Context, answererID, sessio
 	if len(cleaned) != 1 {
 		return nil, fmt.Errorf("%w: intake key %q expects exactly one choice", runstate.ErrDecisionChoiceInvalid, intakeKey)
 	}
+	expectedPhase := run.CurrentPhase
 	var card *api.Message
-	stamped, err := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	stamped, err := m.Vars.Stamp(ctx, run.ID, func(stampCtx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		card = nil
+		if err := runstate.VerifyExpectedRevision(stampCtx, run); err != nil {
+			return nil, false, err
+		}
+		if run.CurrentPhase != expectedPhase {
+			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, intakeKey)
+		}
 		cur, ok := manifest.PhaseByID(run.CurrentPhase)
 		if !ok || !runstate.IntakeContainsKey(cur, intakeKey) {
 			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, intakeKey)

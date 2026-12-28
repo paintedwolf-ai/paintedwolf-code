@@ -315,4 +315,35 @@ func TestIntakeDecisionRoutingAndCommentPreservation(t *testing.T) {
 			t.Fatalf("free-text cards=%+v", cards)
 		}
 	})
+
+	t.Run("two intake phases sharing a key reject stale phase-A revision after advancing to phase-B", func(t *testing.T) {
+		h, _, run := setup(t, def.Manifest{
+			ID: "two-intake-phases-same-key", Version: "1.0.0",
+			PhaseDefs: []def.PhaseDef{
+				{
+					ID: "phase_a", Intake: []string{"change_size"},
+					CompleteWhen: "gates_satisfied", Gates: []string{"user_decision_received:change_size"},
+					AdvanceWhenGateMet: wire.AdvanceWhenGateMetAuto, Next: "phase_b",
+				},
+				{
+					ID: "phase_b", Intake: []string{"change_size"},
+					CompleteWhen: "gates_satisfied", Gates: []string{"user_decision_received:change_size"},
+					AdvanceWhenGateMet: wire.AdvanceWhenGateMetAuto, Next: "done",
+				},
+				{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
+			},
+		})
+		revA := run.Revision
+		rec1, runB := postDecision(t, h, run.ID, "change_size", wire.ResolveWorkflowDecisionRequest{
+			Choices: []string{"small"}, Comment: "phase-a note", ExpectedRevision: revA,
+		})
+		if rec1.Code != http.StatusOK || runB == nil {
+			t.Fatalf("phase_a status=%d body=%s", rec1.Code, rec1.Body.String())
+		}
+		// Replaying phase_a's revision after advancing must fail with revision conflict.
+		staleRec, _ := postDecision(t, h, run.ID, "change_size", wire.ResolveWorkflowDecisionRequest{
+			Choices: []string{"large"}, ExpectedRevision: revA,
+		})
+		wantError(t, staleRec, wire.ApiErrorCodeWorkflowRevisionConflict)
+	})
 }
