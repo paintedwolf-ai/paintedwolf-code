@@ -71,14 +71,14 @@ func (m *Obligations) ObligationParams(ctx context.Context, workflowRunID, phase
 // EntryID returns the committed phase-entry identity for workflowRunID when the
 // run is in phaseID, or 0 for legacy rows without a phase_wake record.
 func (m *Obligations) EntryID(ctx context.Context, workflowRunID, phaseID string) (int64, error) {
-	if m == nil || m.Runs == nil || m.Vars == nil {
+	if m == nil || m.Runs == nil {
 		return 0, nil
 	}
 	run, err := m.Runs.Get(ctx, strings.TrimSpace(workflowRunID))
 	if err != nil || run == nil {
 		return 0, err
 	}
-	vars, err := m.Vars.GetScaffoldVars(ctx, run.ID)
+	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -202,8 +202,8 @@ func (m *Obligations) TriggerOnEnter(ctx context.Context, run *api.WorkflowRun, 
 		return nil
 	}
 	var currentVars map[string]any
-	if m.Vars != nil {
-		if v, err := m.Vars.GetScaffoldVars(ctx, run.ID); err == nil {
+	if m.Runs != nil {
+		if v, err := m.Runs.GetScaffoldVars(ctx, run.ID); err == nil {
 			currentVars = v
 		}
 	}

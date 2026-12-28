@@ -403,9 +403,9 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 		})
 	}
 	for _, incomplete := range []*anchor.PhaseEntryPrompt{
-		{RunID: "run-1", PhaseID: "", Revision: 3},
-		{RunID: "run-1", PhaseID: "hunt", Revision: 0},
-		{RunID: "", PhaseID: "hunt", Revision: 3},
+		{RunID: "run-1", PhaseID: "", EntryID: 3},
+		{RunID: "run-1", PhaseID: "hunt", EntryID: 0},
+		{RunID: "", PhaseID: "hunt", EntryID: 3},
 	} {
 		fn := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
 			ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) {
