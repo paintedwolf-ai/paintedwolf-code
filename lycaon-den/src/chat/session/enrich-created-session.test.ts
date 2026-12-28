@@ -133,34 +133,39 @@ function createRecentsSpy() {
   return { recents, registered };
 }
 
-async function openLiveEventHarness(appStore: ReturnType<typeof createAppStore>) {
-  const encoder = new TextEncoder();
-  let controller!: ReadableStreamDefaultController<Uint8Array>;
-  const opened = deferred<void>();
-  let connectCount = 0;
+function makeClient(overrides: Parameters<typeof stubClient>[0] = {}) {
+  return stubClient({
+    getActiveWorkflowRun: vi.fn(async () => ({ run: null })),
+    ...overrides,
+  });
+}
 
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => {
-      connectCount++;
-      const stream = new ReadableStream<Uint8Array>({
-        start(c) {
-          controller = c;
-          opened.resolve();
-        },
+async function openLiveEventHarness(appStore: ReturnType<typeof createAppStore>) {
+  const queue: { comment?: string; data?: string }[] = [];
+  let wake: (() => void) | null = null;
+  let closed = false;
+  const opened = deferred<void>();
+
+  async function* stream() {
+    yield { comment: "connected" };
+    while (!closed) {
+      while (queue.length > 0) {
+        yield queue.shift()!;
+      }
+      await new Promise<void>((resolve) => {
+        wake = resolve;
       });
-      return new Response(stream, {
-        status: 200,
-        headers: { "Content-Type": "text/event-stream" },
-      });
-    }),
-  );
+      wake = null;
+    }
+  }
 
   const sub = subscribeEvents(
     { baseUrl: "http://127.0.0.1:8787", apiToken: "test-token" },
     PROJECT_ID,
     {},
     {
+      connect: () => stream(),
+      onOpen: () => opened.resolve(),
       storeActions: appStore.actions,
       appStore,
     },
@@ -168,24 +173,33 @@ async function openLiveEventHarness(appStore: ReturnType<typeof createAppStore>)
   await opened.promise;
 
   let nextId = 1;
-  const push = async (envelope: EventEnvelope) => {
+  const push = async (
+    topic: EventEnvelope["topic"],
+    data: Record<string, unknown>,
+    entityRevision?: number,
+  ) => {
     const id = nextId++;
-    controller.enqueue(
-      encoder.encode(`id: ${id}\ndata: ${JSON.stringify(envelope)}\n\n`),
-    );
-    for (let i = 0; i < 6; i++) await Promise.resolve();
+    const envelope = {
+      v: 1,
+      event_id: `ev-${id}`,
+      cursor: `cur-${id}`,
+      topic,
+      published_at: "2026-12-13T05:00:00Z",
+      scope: { kind: "session", project_id: PROJECT_ID, session_id: SESSION_ID },
+      ...(entityRevision !== undefined ? { entity_revision: entityRevision } : {}),
+      data,
+    };
+    queue.push({ data: JSON.stringify(envelope) });
+    wake?.();
+    await Promise.resolve();
   };
 
   return {
     push,
-    connectCount: () => connectCount,
     close: () => {
+      closed = true;
+      wake?.();
       void sub.close();
-      try {
-        controller.close();
-      } catch {
-        /* Stream already closed. */
-      }
     },
   };
 }
@@ -205,7 +219,7 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
 
     const sse = await openLiveEventHarness(appStore);
     const bootstrapGate = deferred<SessionBootstrap>();
-    const client = stubClient({
+    const client = makeClient({
       getSessionBootstrap: vi.fn(() => bootstrapGate.promise),
     });
     const { recents, registered } = createRecentsSpy();
@@ -220,11 +234,10 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
         recents,
       );
 
-      // Deliver real SSE session + LLM_CALL events while bootstrap is in flight.
-      await sse.push({
-        topic: EVENT_TOPIC.SESSION,
-        entity_revision: 5,
-        data: {
+      // Deliver real SSE session + LLM events while bootstrap is in flight.
+      await sse.push(
+        EVENT_TOPIC.SESSION,
+        {
           ...makeSession(SESSION_ID, {
             status: SESSION_STATUS.BUSY,
             prompt_pending: true,
@@ -233,13 +246,17 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
           }),
           action: "updated",
         },
-      } as EventEnvelope);
-      await sse.push({
-        topic: EVENT_TOPIC.LLM,
-        data: makeLlmCall(SESSION_ID, { call_id: "call-live", seq: 4, status: "active" }),
-      } as EventEnvelope);
+        5,
+      );
+      await sse.push(
+        EVENT_TOPIC.LLM,
+        makeLlmCall(SESSION_ID, { call_id: "call-live", seq: 4, status: "active" }),
+      );
 
-      expect(appStore.state.currentSession?.status).toBe(SESSION_STATUS.BUSY);
+      await vi.waitFor(() => {
+        expect(appStore.state.currentSession?.status).toBe(SESSION_STATUS.BUSY);
+        expect(appStore.state.sessionActivity[SESSION_ID]?.llmTurn?.callId).toBe("call-live");
+      });
       expect(isChatActivityLive(appStore, SESSION_ID)).toBe(true);
 
       // Resolve delayed stale idle bootstrap carrying older title, UI, and lower LLM seq.
@@ -283,7 +300,7 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
 
     const sse = await openLiveEventHarness(appStore);
     const bootstrapGate = deferred<SessionBootstrap>();
-    const client = stubClient({
+    const client = makeClient({
       getSessionBootstrap: vi.fn(() => bootstrapGate.promise),
     });
     const { recents, registered } = createRecentsSpy();
@@ -298,10 +315,9 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
         recents,
       );
 
-      await sse.push({
-        topic: EVENT_TOPIC.SESSION,
-        entity_revision: 8,
-        data: {
+      await sse.push(
+        EVENT_TOPIC.SESSION,
+        {
           ...makeSession(SESSION_ID, {
             status: SESSION_STATUS.IDLE,
             prompt_pending: false,
@@ -309,9 +325,12 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
           }),
           action: "updated",
         },
-      } as EventEnvelope);
+        8,
+      );
 
-      expect(appStore.state.currentSession?.status).toBe(SESSION_STATUS.IDLE);
+      await vi.waitFor(() => {
+        expect(appStore.state.currentSession?.status).toBe(SESSION_STATUS.IDLE);
+      });
       expect(isChatActivityLive(appStore, SESSION_ID)).toBe(false);
 
       bootstrapGate.resolve(
@@ -343,7 +362,7 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
     bindCreatedSession(store1, makeSession(SESSION_ID, { status: SESSION_STATUS.PREPARING }));
     await enrichCreatedSession(
       store1,
-      stubClient({
+      makeClient({
         getSessionBootstrap: vi.fn(async () =>
           makeBootstrap(makeSession(SESSION_ID, { status: SESSION_STATUS.IDLE, title: "Ready" })),
         ),
@@ -360,7 +379,7 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
     bindCreatedSession(store2, makeSession(SESSION_ID, { status: SESSION_STATUS.BUSY, prompt_pending: true }));
     await enrichCreatedSession(
       store2,
-      stubClient({
+      makeClient({
         getSessionBootstrap: vi.fn(async () =>
           makeBootstrap(makeSession(SESSION_ID, { status: SESSION_STATUS.IDLE, prompt_pending: false })),
         ),
@@ -378,7 +397,7 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
     bindCreatedSession(store3, makeSession(SESSION_ID, { status: SESSION_STATUS.IDLE, title: "Keep idle" }));
     await enrichCreatedSession(
       store3,
-      stubClient({
+      makeClient({
         getSessionBootstrap: vi.fn(async () =>
           makeBootstrap(makeSession(SESSION_ID, { status: SESSION_STATUS.PREPARING })),
         ),
@@ -395,7 +414,7 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
     bindCreatedSession(appStore, makeSession(SESSION_ID, { status: SESSION_STATUS.PREPARING }));
 
     const bootstrapGate = deferred<SessionBootstrap>();
-    const client = stubClient({
+    const client = makeClient({
       getSessionBootstrap: vi.fn(() => bootstrapGate.promise),
       getSession: vi.fn(async () => {
         throw new Error("transient refresh failure");
@@ -435,7 +454,7 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
     const epochBefore = appStore.state.sessionViewEpoch;
 
     const bootstrapGate = deferred<SessionBootstrap>();
-    const client = stubClient({
+    const client = makeClient({
       getSessionBootstrap: vi.fn(() => bootstrapGate.promise),
     });
     const { recents, registered } = createRecentsSpy();
@@ -491,7 +510,7 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
     await expect(
       enrichCreatedSession(
         appStore,
-        stubClient({
+        makeClient({
           getSessionBootstrap: vi.fn(async () => {
             throw new Error("bootstrap network error");
           }),
@@ -504,7 +523,7 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
 
     await refreshSessionSnapshot(
       appStore,
-      stubClient({
+      makeClient({
         getSession: vi.fn(async () =>
           makeSession(SESSION_ID, { status: SESSION_STATUS.IDLE, title: "After reject" }),
         ),
@@ -537,7 +556,7 @@ describe("enrichCreatedSession causal snapshot ordering", () => {
     let applyAllowed = true;
     const enriching = enrichCreatedSession(
       appStore,
-      stubClient({
+      makeClient({
         getSessionBootstrap: vi.fn(async () =>
           makeBootstrap(makeSession(SESSION_ID, { status: SESSION_STATUS.IDLE }), {
             messages: [largeMessage],
