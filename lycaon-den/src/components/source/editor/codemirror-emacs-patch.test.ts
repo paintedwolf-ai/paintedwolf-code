@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,6 +11,7 @@ import { describe, expect, it } from "vitest";
 
 const denRoot = join(import.meta.dirname, "..", "..", "..", "..");
 const patchPath = "patches/@replit+codemirror-emacs@6.1.0-registration-side-effects.patch";
+const denRequire = createRequire(join(denRoot, "package.json"));
 
 describe("CodeMirror Emacs patch", () => {
   it("declares the patched dependency entry for the bundled Emacs keymap", () => {
@@ -21,13 +23,8 @@ describe("CodeMirror Emacs patch", () => {
 
   it("retains Emacs keybindings and commands through a minified production bundle", async () => {
     const workDir = mkdtempSync(join(tmpdir(), "den-emacs-bundle-"));
-    const entryFile = join(workDir, "entry.js");
     const outDir = join(workDir, "dist");
-    writeFileSync(
-      entryFile,
-      'export { EmacsHandler } from "@replit/codemirror-emacs";\n',
-      "utf8",
-    );
+    const emacsEntry = denRequire.resolve("@replit/codemirror-emacs");
 
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -42,7 +39,7 @@ describe("CodeMirror Emacs patch", () => {
           emptyOutDir: true,
           minify: true,
           lib: {
-            entry: entryFile,
+            entry: emacsEntry,
             formats: ["es"],
             fileName: () => "emacs-bundle.mjs",
           },

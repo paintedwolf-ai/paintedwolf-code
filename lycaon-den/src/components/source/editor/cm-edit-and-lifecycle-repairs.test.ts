@@ -15,7 +15,7 @@ import { effectiveIndent } from "../../../files/editor/files-editor-display.ts";
 import { loadFormatSettingsForBuffer, refreshOpenFormatSettings } from "./format-settings-load.ts";
 import { resetFormatConfigNamesForTests } from "./format-settings.ts";
 import { applyFilesBufferLoad } from "../../../files/documents/project-files-buffer-io.ts";
-import { openFilesBuffer, resetProjectFilesForTests } from "../../../files/documents/project-files-buffer-lifecycle.ts";
+import { closeFilesBuffer, openFilesBuffer, resetProjectFilesForTests } from "../../../files/documents/project-files-buffer-lifecycle.ts";
 import { projectFilesState } from "../../../files/documents/files-buffer-state.ts";
 import { stubClient } from "../../../test/client-fixture.ts";
 import type { FormatSettings, SourceFormatSettings } from "../../../api/types.ts";
@@ -447,15 +447,27 @@ describe("CodeMirror lifecycle and language lookup", () => {
     expect(projectFilesState(projectId).byKey[key1]?.editorConfig?.indentSize).toBe(8);
     expect(projectFilesState(projectId).byKey[key2]?.editorConfig?.indentSize).toBe(2);
 
-    // Replacement at the same key (e.g. workspace/worktree change) blocks an in-flight load from writing stale settings.
+    // Replacement at the same key (close + reopen on a different worktree) blocks an in-flight load from writing stale settings.
     const buf1 = projectFilesState(projectId).byKey[key1]!;
     const inFlight = loadFormatSettingsForBuffer({ client, projectId, key: key1, buffer: buf1 });
     await vi.waitFor(() => expect(pending.length).toBe(3));
-    const currentState = projectFilesState(projectId);
-    currentState.byKey[key1] = { ...buf1, worktreeId: "wt-replacement" };
+    await closeFilesBuffer(projectId, key1);
+    const reopenedKey = openFilesBuffer(projectId, {
+      rootId,
+      rootLabel: "repo",
+      path: "src/first.ts",
+      worktreeId: "wt-replacement",
+      intent: "permanent",
+    });
+    expect(reopenedKey).toBe(key1);
+    applyFilesBufferLoad(projectId, key1, {
+      file_id: "", version_id: "", workspace_id: "workspace-2", workspace_kind: "project", path: "src/first.ts",
+      content: "export const v = 2;\n", sha256: "src/first.ts#wt2", encoding: "utf-8", writable: true,
+      over_limit: false, binary: false, size_bytes: 20,
+    });
     pending[2]!.resolve(mkResp("src/first.ts", 6));
     await inFlight;
-    expect(projectFilesState(projectId).byKey[key1]?.editorConfig?.indentSize).toBe(8);
+    expect(projectFilesState(projectId).byKey[key1]?.editorConfig).toBeUndefined();
   });
 
   it("guards BASENAMES and DETECTED_LANGUAGE_TO_LABEL against inherited Object.prototype names", () => {
