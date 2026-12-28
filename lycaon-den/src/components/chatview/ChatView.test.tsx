@@ -649,15 +649,21 @@ describe("attachment-free workflow answer and approval redirect preservation", (
   };
 
   it("blocks tool_approval, content_apply, and pending ask sends with staged files or pasted text before API calls and allows send after removal", async () => {
-    const resolveApproval = vi.fn().mockResolvedValue({});
-    const resolveContentApply = vi.fn().mockResolvedValue({});
+    const resolveCheckpoint = vi.fn(async () => undefined);
     const resolveWorkflowFeedback = vi.fn().mockResolvedValue({});
     const onSend = vi.fn().mockResolvedValue(undefined);
 
     const { appStore, composer, setWorkflows, unmount } = mountChat({
-      client: { resolveApproval, resolveContentApply, resolveWorkflowFeedback },
+      client: { resolveCheckpoint, resolveWorkflowFeedback },
       onSend,
     });
+    const setPending = (checkpoints: PendingCheckpoint[]) =>
+      appStore.actions.setPendingCheckpoints(
+        SESSION,
+        appStore.state.sessionViewEpoch,
+        appStore.state.checkpointEventEpoch,
+        checkpoints,
+      );
 
     // 1. Tool approval redirect blocked with staged pasted large text + file.
     const toolCp: PendingCheckpoint = {
@@ -666,13 +672,13 @@ describe("attachment-free workflow answer and approval redirect preservation", (
       kind: "tool_approval",
       status: "pending",
       issuedAt: "2026-01-01T00:00:00Z",
-      tool_approval: toolApprovalFixture({ id: "cp-tool-1" }).tool_approval,
+      tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
     };
-    appStore.actions.setPendingCheckpoints([toolCp]);
+    setPending([toolCp]);
     replacePendingAttachmentsForSession(SESSION, [stagedFile, stagedPastedText]);
     await sendDraft(composer(), "use a different command");
 
-    expect(resolveApproval).not.toHaveBeenCalled();
+    expect(resolveCheckpoint).not.toHaveBeenCalled();
     expect(composerDraftForSession(SESSION)).toBe("use a different command");
     expect(pendingAttachmentsForSession(SESSION).map((a) => a.id)).toEqual([
       "att-file-1",
@@ -682,8 +688,8 @@ describe("attachment-free workflow answer and approval redirect preservation", (
     // Removing staged attachments lets the approval guidance submit cleanly.
     clearPendingAttachments(SESSION);
     await sendDraft(composer(), "use a different command");
-    await waitFor(() => expect(resolveApproval).toHaveBeenCalledTimes(1));
-    appStore.actions.setPendingCheckpoints([]);
+    await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledTimes(1));
+    setPending([]);
 
     // 2. Content-apply approval redirect blocked with staged pasted large text.
     const contentCp: PendingCheckpoint = {
@@ -697,18 +703,18 @@ describe("attachment-free workflow answer and approval redirect preservation", (
         target_path: "src/app.ts",
       } as unknown as PendingCheckpoint["content_apply"],
     };
-    appStore.actions.setPendingCheckpoints([contentCp]);
+    setPending([contentCp]);
     replacePendingAttachmentsForSession(SESSION, [stagedPastedText]);
     await sendDraft(composer(), "revise the diff");
 
-    expect(resolveContentApply).not.toHaveBeenCalled();
+    expect(resolveCheckpoint).toHaveBeenCalledTimes(1);
     expect(composerDraftForSession(SESSION)).toBe("revise the diff");
     expect(pendingAttachmentsForSession(SESSION).map((a) => a.id)).toEqual(["att-paste-1"]);
 
     clearPendingAttachments(SESSION);
     await sendDraft(composer(), "revise the diff");
-    await waitFor(() => expect(resolveContentApply).toHaveBeenCalledTimes(1));
-    appStore.actions.setPendingCheckpoints([]);
+    await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledTimes(2));
+    setPending([]);
 
     // 3. Pending workflow ask blocked with staged file, then succeeds after removal.
     setWorkflows({
