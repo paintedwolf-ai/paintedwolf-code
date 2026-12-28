@@ -54,20 +54,24 @@ func emitDoorAnchors() []invariants.Anchor {
 	return anchors
 }
 
-// hasDirectCall reports whether body directly calls target outside nested
-// function literals (matching snib/arch.RequireCalls direct-call semantics
-// without requiring multi-context Layout.Unexamined configuration).
+// hasDirectCall reports whether body calls target directly or inside a callback
+// function literal passed to a call expression (such as store.Tx(ctx, func...)).
+// Uninvoked nested function literals (e.g. _ = func() { ... }) are ignored.
+// Note: snib/arch.RequireCalls cannot be used directly here because it rejects
+// both store.Tx callback literals and unexamined platform files under the
+// current single-context invariants.Layout.
 func hasDirectCall(r *invariants.Run, file *invariants.GoFile, body *ast.BlockStmt, target invariants.Identity) bool {
 	if body == nil {
 		return false
 	}
+	callbackLits := map[*ast.FuncLit]bool{}
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		if found {
 			return false
 		}
-		if _, ok := n.(*ast.FuncLit); ok {
-			return false
+		if fl, ok := n.(*ast.FuncLit); ok {
+			return callbackLits[fl]
 		}
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
@@ -76,6 +80,14 @@ func hasDirectCall(r *invariants.Run, file *invariants.GoFile, body *ast.BlockSt
 		if res := r.ResolveCall(file, call); res.IsResolved() && res.Object == target {
 			found = true
 			return false
+		}
+		if fl, ok := ast.Unparen(call.Fun).(*ast.FuncLit); ok {
+			callbackLits[fl] = true
+		}
+		for _, arg := range call.Args {
+			if fl, ok := ast.Unparen(arg).(*ast.FuncLit); ok {
+				callbackLits[fl] = true
+			}
 		}
 		return true
 	})
