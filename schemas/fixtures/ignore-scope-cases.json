@@ -1,0 +1,94 @@
+{
+  "scopeCases": [
+    {
+      "name": "ordinary literal route offers both path and directory",
+      "paths": ["pages/user/index.ts"],
+      "expectPathScope": "pages/user/index.ts",
+      "expectDirectoryScope": "pages/user/**",
+      "selectedPath": "pages/user/index.ts",
+      "adjacentPaths": ["pages/u/index.ts", "pages/user-other/index.ts"]
+    },
+    {
+      "name": "bracketed route directory withholds both path and directory scopes",
+      "paths": ["pages/[id]/index.ts"],
+      "expectPathScope": null,
+      "expectDirectoryScope": null,
+      "selectedPath": "pages/[id]/index.ts",
+      "adjacentPaths": ["pages/i/index.ts", "pages/d/index.ts"]
+    },
+    {
+      "name": "bracketed basename only withholds path scope while preserving safe directory scope",
+      "paths": ["pages/user/[id].ts"],
+      "expectPathScope": null,
+      "expectDirectoryScope": "pages/user/**",
+      "selectedPath": "pages/user/[id].ts",
+      "adjacentPaths": ["pages/u/other.ts"]
+    },
+    {
+      "name": "trailing whitespace in basename withholds path scope while preserving safe directory scope",
+      "paths": ["src/file.ts "],
+      "expectPathScope": null,
+      "expectDirectoryScope": "src/**",
+      "selectedPath": "src/file.ts ",
+      "adjacentPaths": ["other/file.ts"]
+    },
+    {
+      "name": "distinct trimmed and untrimmed paths are never merged into a shared path scope",
+      "paths": ["src/file.ts", "src/file.ts "],
+      "expectPathScope": null,
+      "expectDirectoryScope": "src/**",
+      "selectedPath": "src/file.ts",
+      "adjacentPaths": ["other/file.ts"]
+    }
+  ],
+  "explicitGlobCases": [
+    {
+      "pattern": "pages/*.ts",
+      "matches": ["pages/a.ts"],
+      "nonMatches": ["pages/sub/a.ts"]
+    }
+  ],
+  "previewCases": [
+    {
+      "name": "simple reason with expiry maps expires_on to expires",
+      "entry": {
+        "path": "test/**",
+        "reason": "fixture material",
+        "expires_on": "2026-12-09"
+      },
+      "expectedYamlFields": {
+        "path": "test/**",
+        "reason": "fixture material",
+        "expires": "2026-12-09"
+      }
+    },
+    {
+      "name": "punctuated reason with colon and hash round-trips losslessly",
+      "entry": {
+        "fingerprint": "fp-bracket",
+        "scanner": "opengrep-sast",
+        "reason": "fixture: reviewed #1",
+        "expires_on": "2026-12-31"
+      },
+      "expectedYamlFields": {
+        "fingerprint": "fp-bracket",
+        "scanner": "opengrep-sast",
+        "reason": "fixture: reviewed #1",
+        "expires": "2026-12-31"
+      }
+    },
+    {
+      "name": "advisory entry with justification and multiline reason round-trips losslessly",
+      "entry": {
+        "advisory": "CVE-2026-21102",
+        "reason": "line one: checked\nline two: #verified",
+        "justification": "vulnerable_code_not_in_execute_path"
+      },
+      "expectedYamlFields": {
+        "advisory": "CVE-2026-21102",
+        "reason": "line one: checked\nline two: #verified",
+        "justification": "vulnerable_code_not_in_execute_path"
+      }
+    }
+  ]
+}
