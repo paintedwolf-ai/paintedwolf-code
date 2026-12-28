@@ -39,7 +39,7 @@ test("file reveals paint continuous large-tree frames from the dropdown, tabs, a
   info.setTimeout(90_000);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   let delayed = false;
-  // eslint-disable-next-line den/no-unscoped-real-time-in-tests -- injected latency: frames arrive while the reveal is painting
+  // eslint-disable-next-line den/no-unscoped-real-time-in-tests -- inject paint latency
   await installLargeTreeFrames(page, async () => { if (delayed) await new Promise(resolve => setTimeout(resolve, 35)); });
   await openProjectFilesFixture(page, request, {
     prefix: "tree-reveal", name: "Tree reveal",
