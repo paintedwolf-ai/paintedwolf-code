@@ -239,20 +239,28 @@ func TestRecordFileEditBridgesBothEndsAndPreservesAmbiguity(t *testing.T) {
 		t.Fatalf("bridge at MaxFileEdits: held=%v len=%d, want true and %d", held, len(atCap), api.MaxFileEdits-1)
 	}
 
-	// Bridging that crosses MaxFileEditBytes evicts both endpoints and reports not held.
-	bigA := strings.Repeat("a", api.MaxFileEditBytes/2)
-	bigD := strings.Repeat("d", api.MaxFileEditBytes-len(bigA)+1)
+	// Bridging drops intermediate text bytes so freed budget can hold later edits,
+	// while a subsequent extension that crosses MaxFileEditBytes evicts the entry.
+	bigMid := strings.Repeat("m", api.MaxFileEditBytes/2-16)
 	var over []api.FileEditSnapshot
-	over, held = api.RecordFileEdit(over, write("big.txt", bigA, "b"))
+	over, held = api.RecordFileEdit(over, write("big.txt", "A", bigMid))
 	if !held {
-		t.Fatal("first big endpoint not held")
+		t.Fatal("first big-middle endpoint not held")
 	}
-	over, held = api.RecordFileEdit(over, write("big.txt", "c", bigD))
+	over, held = api.RecordFileEdit(over, write("big.txt", bigMid+"2", "D"))
 	if !held {
-		t.Fatal("second big endpoint not held")
+		t.Fatal("second big-middle endpoint not held")
 	}
-	over, held = api.RecordFileEdit(over, write("big.txt", "b", "c"))
+	beforeBridgeBytes := heldFileEditBytes(over)
+	over, held = api.RecordFileEdit(over, write("big.txt", bigMid, bigMid+"2"))
+	if !held || len(over) != 1 || heldFileEditBytes(over) >= beforeBridgeBytes {
+		t.Fatalf("bridge byte reduction: held=%v len=%d bytes=%d (before=%d)",
+			held, len(over), heldFileEditBytes(over), beforeBridgeBytes)
+	}
+	tooBig := strings.Repeat("z", api.MaxFileEditBytes)
+	over, held = api.RecordFileEdit(over, write("big.txt", "D", tooBig))
 	if held || len(over) != 0 || heldFileEditBytes(over) != 0 {
-		t.Fatalf("bridged byte overflow: held=%v len=%d bytes=%d, want false, 0, 0", held, len(over), heldFileEditBytes(over))
+		t.Fatalf("post-bridge byte overflow: held=%v len=%d bytes=%d, want false, 0, 0",
+			held, len(over), heldFileEditBytes(over))
 	}
 }

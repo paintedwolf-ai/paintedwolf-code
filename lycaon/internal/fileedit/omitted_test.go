@@ -54,9 +54,6 @@ func TestOmittedBoundaryCoalescingCountsOnceAndClearsOnRevert(t *testing.T) {
 }
 
 func TestOmittedBridgedOverflowCapturesFullEndpointsAndClearsOnRevert(t *testing.T) {
-	bigA := strings.Repeat("a", api.MaxFileEditBytes/2)
-	bigD := strings.Repeat("d", api.MaxFileEditBytes-len(bigA)+1)
-
 	var tracker fileedit.Omitted
 	var tracked []api.FileEditSnapshot
 	omitted := 0
@@ -69,21 +66,26 @@ func TestOmittedBridgedOverflowCapturesFullEndpointsAndClearsOnRevert(t *testing
 		t.Fatalf("small bridge: held=%+v omitted=%d, want single A->D and omitted=0", tracked, omitted)
 	}
 
-	// Overflowing bridge (bigA->b, c->bigD, then b->c) evicts both endpoints,
-	// counts omitted once, and tracks {first: bigA, last: bigD} so reverting
-	// bigD->bigA clears the omission count.
+	// After bridging (A->B, C->D, B->C into A->D), a later overflowing
+	// extension (D->tooBig) evicts the bridged entry, counts omitted once, and
+	// tracks {first: A, last: tooBig} so reverting tooBig->A clears omission.
+	tooBig := strings.Repeat("z", api.MaxFileEditBytes)
 	var overTracker fileedit.Omitted
 	var over []api.FileEditSnapshot
 	overOmitted := 0
-	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", bigA, "b"))
-	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", "c", bigD))
-	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", "b", "c"))
-	if len(over) != 0 || overOmitted != 1 {
-		t.Fatalf("bridged overflow: held=%d omitted=%d, want 0 and 1", len(over), overOmitted)
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", "A", "B"))
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", "C", "D"))
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", "B", "C"))
+	if len(over) != 1 || overOmitted != 0 {
+		t.Fatalf("bridged pre-overflow: held=%d omitted=%d, want 1 and 0", len(over), overOmitted)
 	}
-	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", bigD, bigA))
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", "D", tooBig))
+	if len(over) != 0 || overOmitted != 1 {
+		t.Fatalf("post-bridge overflow: held=%d omitted=%d, want 0 and 1", len(over), overOmitted)
+	}
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", tooBig, "A"))
 	if len(over) != 0 || overOmitted != 0 {
-		t.Fatalf("revert after bridged overflow: held=%d omitted=%d, want 0 and 0", len(over), overOmitted)
+		t.Fatalf("revert after post-bridge overflow: held=%d omitted=%d, want 0 and 0", len(over), overOmitted)
 	}
 }
 
