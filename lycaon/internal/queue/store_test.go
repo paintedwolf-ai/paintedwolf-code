@@ -163,7 +163,7 @@ func TestMoveFront(t *testing.T) {
 	appendQueueItem(s, "sess", "", "b")
 	appendQueueItem(s, "sess", "", "c")
 	d := s.Snapshot("sess")
-	got, err := s.MoveFront("sess", d.Revision, []string{d.QueueItems[2].ID})
+	got, err := s.MoveFront("sess", d.Revision, []string{d.QueueItems[2].ID}, nil)
 	if err != nil {
 		testutil.FailErr(t, "move front", err)
 	}
