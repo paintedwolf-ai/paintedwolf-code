@@ -24,7 +24,7 @@ export function resolveProjectSettingsScopeById(
   return { scope: "project", projectId: project.id };
 }
 
-export function resolveProjectSettingsScope(
+function resolveProjectSettingsScope(
   projectDir: string | undefined,
   projects: readonly Project[],
 ): ResolvedSettingsScope {

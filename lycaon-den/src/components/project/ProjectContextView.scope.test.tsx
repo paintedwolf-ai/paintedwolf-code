@@ -26,7 +26,7 @@ import type {
 import type { LycaonClient } from "../../api/client.ts";
 import type { ProjectContextSection } from "../../settings/settings-nav-model.ts";
 
-const clientRef = vi.hoisted(() => ({ current: null as unknown as LycaonClient }));
+const clientRef = vi.hoisted(() => ({ current: null as LycaonClient | null }));
 
 vi.mock("../../platform/connection/app-connection.ts", () => ({
   connectAppBackend: vi.fn(),

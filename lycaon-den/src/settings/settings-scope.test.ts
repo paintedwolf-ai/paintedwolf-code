@@ -3,7 +3,6 @@ import { wireProject } from "../api/mocks/project-fixture.ts";
 import {
   resolveEditorSettingsScope,
   resolveGlobalSettingsScope,
-  resolveProjectSettingsScope,
   resolveProjectSettingsScopeById,
 } from "./settings-scope.ts";
 
@@ -46,19 +45,19 @@ describe("settings scope", () => {
     ).toThrow();
   });
 
-  it("resolves project settings by registry path", () => {
+  it("resolves project settings by registry path when projectId is omitted", () => {
     const projects = [wireProject("/tmp/project", "project-1")];
-    expect(resolveProjectSettingsScope("/tmp/project/", projects)).toEqual({
+    expect(resolveEditorSettingsScope(true, "/tmp/project/", projects)).toEqual({
       scope: "project",
       projectId: "project-1",
     });
   });
 
   it("rejects missing project context", () => {
-    expect(() => resolveProjectSettingsScope(undefined, [])).toThrow();
+    expect(() => resolveEditorSettingsScope(true, undefined, [])).toThrow();
   });
 
   it("rejects unregistered project paths", () => {
-    expect(() => resolveProjectSettingsScope("/tmp/missing", [])).toThrow();
+    expect(() => resolveEditorSettingsScope(true, "/tmp/missing", [])).toThrow();
   });
 });
