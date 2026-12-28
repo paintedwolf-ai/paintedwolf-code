@@ -63,7 +63,7 @@ func (t ledgerTransfer) sql(from, to string) (string, error) {
 		incoming[i] = "incoming." + col
 		join[i] = "incoming." + col + " = current." + col
 	}
-	// #nosec G202 -- Schema names are validated against the closed allowlist and table/column names are derived from ledgerLayout.
+	// #nosec G202 -- Schema names are allowlisted; table and column names derive from ledgerLayout.
 	return "INSERT OR REPLACE INTO " + to + "." + t.name + " (" + strings.Join(t.columns, ", ") + ")" +
 		" SELECT " + strings.Join(incoming, ", ") +
 		" FROM " + from + "." + t.name + " AS incoming" +
