@@ -32,7 +32,8 @@ function mountCards(cards: PendingCheckpoint[], client: LycaonClient) {
 
 it("submits an applied file change as that checkpoint's decision", async () => {
   const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
-  mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint }));
+  const getReviewSettings = vi.fn().mockResolvedValue({ review_paths: [] });
+  mountCards([contentCheckpoint()], stubClient({ resolveCheckpoint, getReviewSettings }));
   fireEvent.click(screen.getByTestId("content-apply-approve"));
   await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledOnce());
   expect(resolveCheckpoint.mock.calls[0]?.[1]).toBe("content-checkpoint-1");

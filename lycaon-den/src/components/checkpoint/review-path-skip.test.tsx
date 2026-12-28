@@ -1,6 +1,6 @@
 import { createRoot, flush } from "solid-js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { LycaonApiError } from "../../api/http.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ContentReviewRule } from "../../api/types.ts";
@@ -16,6 +16,10 @@ import { canSafelySkipReviewPath, planReviewPathSkip } from "./review-path-skip.
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+afterEach(() => {
+  cleanup();
 });
 
 function mountCards(cards: PendingCheckpoint[], client: LycaonClient, reportError = vi.fn()) {

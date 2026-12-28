@@ -76,7 +76,7 @@ function ruleIsActive(rule: ContentReviewRule, nowMs: number): boolean {
   const until = rule.disabled_until_at?.trim();
   if (!until) return true;
   const parsed = Date.parse(until);
-  return Number.isNaN(parsed) || parsed > nowMs;
+  return Number.isNaN(parsed) || parsed <= nowMs;
 }
 
 function ruleIsExactPathFor(rule: ContentReviewRule, tool: string, normalizedTarget: string): boolean {

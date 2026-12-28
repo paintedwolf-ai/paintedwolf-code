@@ -165,15 +165,18 @@ export function CheckpointCards(props: Props) {
       setSkipEligibleId(null);
       if (!target || !target.pid || !target.path) return;
       let active = true;
-      onCleanup(() => { active = false; });
-      void untrack(() => props.client, false)
-        .getReviewSettings(target.pid)
-        .then((cfg) => {
-          if (active && canSafelySkipReviewPath(cfg.review_paths, target.tool, target.path)) {
-            setSkipEligibleId(target.id);
-          }
-        })
-        .catch(() => {});
+      try {
+        void Promise.resolve(untrack(() => props.client, false).getReviewSettings(target.pid))
+          .then((cfg) => {
+            if (active && canSafelySkipReviewPath(cfg.review_paths, target.tool, target.path)) {
+              setSkipEligibleId(target.id);
+            }
+          })
+          .catch(() => {});
+      } catch {
+        // Fail closed when review settings cannot be queried.
+      }
+      return () => { active = false; };
     },
   );
 

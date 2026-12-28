@@ -25,10 +25,11 @@ function normalizeContentSelection(
     return { decision: "approve" };
   }
   if (selection.decision === "approve_partial") {
-    const allowed = new Set(hunks.map((h) => h.id));
-    const chosen = (selection.approvedHunks ?? []).filter((id) => allowed.has(id));
+    const chosen = (selection.approvedHunks ?? []).filter((id) => id.trim() !== "");
     if (chosen.length === 0) return null;
-    if (chosen.length === hunks.length) return { decision: "approve" };
+    if (chosen.length === hunks.length && hunks.every((h) => chosen.includes(h.id))) {
+      return { decision: "approve" };
+    }
     return { decision: "approve_partial", approvedHunks: chosen };
   }
   if (selection.approvedHunks !== undefined && selection.approvedHunks.length === 0) {
