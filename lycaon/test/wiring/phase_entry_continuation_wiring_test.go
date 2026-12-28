@@ -258,6 +258,11 @@ func testSurveyStartDuringLiveTurnDeliversPlanOnce(t *testing.T) {
 	kind := &stubObligationKind{name: "survey_scan"}
 	kind.status.Store(api.ObligationStatusPending)
 	h.Workflows.Manager.Obligations.Register(kind)
+	condDeps := conditionstest.Dependencies()
+	condDeps.ObligationResolvers = map[string]conditions.ObligationStatusReader{"survey_scan": kind}
+	condReg, err := conditions.NewDefaultRegistry(condDeps)
+	testutil.FailErr(t, "conditions registry", err)
+	h.Workflows.Manager.SetConditionRegistry(condReg)
 
 	h.RegisterManifest(workflowdef.Manifest{
 		ID: "survey-handoff-flow", Version: "1.0.0", Name: "Survey Handoff Flow",
