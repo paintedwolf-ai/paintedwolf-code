@@ -15,7 +15,7 @@ func TestRootDependentsDigestCanonicalAndSensitiveToEveryCategory(t *testing.T) 
 			{OverlayID: "ov-1", JobID: "job-1", SessionID: "sess-1"},
 		},
 		Sessions: []RootDependentSession{
-			{SessionID: "sess-1", Status: api.SessionStatusRunning},
+			{SessionID: "sess-1", Status: api.SessionStatusBusy},
 		},
 		Documents: []RootDependentDocument{
 			{DocumentID: "doc-1", Path: "src/main.go"},
@@ -67,7 +67,7 @@ func TestRootDependentsDigestCanonicalAndSensitiveToEveryCategory(t *testing.T) 
 		{
 			name: "session identity replaced",
 			mutate: func(d *RootDependents) {
-				d.Sessions = []RootDependentSession{{SessionID: "sess-2", Status: api.SessionStatusRunning}}
+				d.Sessions = []RootDependentSession{{SessionID: "sess-2", Status: api.SessionStatusBusy}}
 			},
 		},
 		{
