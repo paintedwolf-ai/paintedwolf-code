@@ -397,7 +397,7 @@ func testStaleEntryBookkeepingAfterSingleTransition(t *testing.T) {
 		t.Fatalf("finalRun revision = %d, want %d (R+1)", finalRun.Revision, midRev+1)
 	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-	h.Sessions.Manager.Coordinator.Guidance.Kicks().ClearPending(sess.ID)
+	h.Sessions.Manager.Runner.Coordinator.Kicks().ClearPending(sess.ID)
 
 	// Release stale mid (R): StampEvidence must NOT adopt R+1, must NOT queue
 	// obsolete guidance, and must NOT emit a second wake.
@@ -408,7 +408,7 @@ func testStaleEntryBookkeepingAfterSingleTransition(t *testing.T) {
 	if got := observedMidRCRev.Load(); got != midRev {
 		t.Fatalf("stale mid RunContext.Revision = %d, want %d (must not adopt R+1=%d)", got, midRev, finalRun.Revision)
 	}
-	if kickID, ok := h.Sessions.Manager.Coordinator.Guidance.Kicks().PeekPendingKickID(sess.ID); ok {
+	if kickID, ok := h.Sessions.Manager.Runner.Coordinator.Kicks().PeekPendingKickID(sess.ID); ok {
 		t.Fatalf("stale mid queued obsolete guidance kick %q", kickID)
 	}
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
@@ -495,7 +495,7 @@ func testStaleEntryBookkeepingAfterSamePhaseReentry(t *testing.T) {
 		t.Fatalf("reentered revision = %d, want %d (R+1)", reentered.Revision, firstRev+1)
 	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
-	h.Sessions.Manager.Coordinator.Guidance.Kicks().ClearPending(sess.ID)
+	h.Sessions.Manager.Runner.Coordinator.Kicks().ClearPending(sess.ID)
 
 	// Release stale first entry (R): must NOT adopt R+1, must NOT queue
 	// duplicate guidance, and must NOT emit a duplicate wake.
@@ -506,7 +506,7 @@ func testStaleEntryBookkeepingAfterSamePhaseReentry(t *testing.T) {
 	if len(enterRevs) != 2 || enterRevs[0] != reentered.Revision || enterRevs[1] != firstRev {
 		t.Fatalf("review PhaseEnterHook revisions = %v, want [%d %d]", enterRevs, reentered.Revision, firstRev)
 	}
-	if kickID, ok := h.Sessions.Manager.Coordinator.Guidance.Kicks().PeekPendingKickID(sess.ID); ok {
+	if kickID, ok := h.Sessions.Manager.Runner.Coordinator.Kicks().PeekPendingKickID(sess.ID); ok {
 		t.Fatalf("stale review entry queued duplicate guidance kick %q", kickID)
 	}
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
