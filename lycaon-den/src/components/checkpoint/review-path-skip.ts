@@ -3,7 +3,7 @@ import type { ContentReviewRule } from "../../api/types.ts";
 const GLOB_METACHARS = /[*?[]/;
 
 /** Normalizes a repo-relative path to slash form matching host pathglob.NormalizeRel. */
-export function normalizeReviewPath(value: string): string {
+function normalizeReviewPath(value: string): string {
   const cleaned = value.trim().replaceAll("\\", "/").replace(/^\.\//, "").replace(/^\/+|\/+$/g, "");
   if (!cleaned || cleaned === "." || cleaned === ".." || cleaned.startsWith("../")) {
     return "";
@@ -73,7 +73,7 @@ function ruleAppliesToTool(rule: ContentReviewRule, tool: string): boolean {
 }
 
 function ruleIsActive(rule: ContentReviewRule, nowMs: number): boolean {
-  const until = rule.disabled_until?.trim();
+  const until = rule.disabled_until_at?.trim();
   if (!until) return true;
   const parsed = Date.parse(until);
   return Number.isNaN(parsed) || parsed > nowMs;
@@ -108,7 +108,7 @@ function ruleCoversPathBroadly(rule: ContentReviewRule, tool: string, normalized
   return normalizedTarget.startsWith(normalizedPattern + "/");
 }
 
-export type ReviewPathSkipPlan =
+type ReviewPathSkipPlan =
   | { safe: true; reviewPaths: ContentReviewRule[] }
   | { safe: false; reason: "invalid_path" | "metacharacter_path" | "broad_rule_active" | "no_exact_rule" };
 
@@ -159,7 +159,7 @@ export function planReviewPathSkip(
     safe: true,
     reviewPaths: current.map((rule) =>
       ruleIsExactPathFor(rule, normalizedTool, targetPath)
-        ? { ...rule, disabled_until: disabledUntil }
+        ? { ...rule, disabled_until_at: disabledUntil }
         : rule,
     ),
   };

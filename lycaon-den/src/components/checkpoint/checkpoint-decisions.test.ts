@@ -131,7 +131,7 @@ describe("checkpoint decisions", () => {
     if (mode === "day") {
       expect(rules).toHaveLength(4);
       expect(rules?.[0]?.path).toBe("notes.txt");
-      expect(rules?.[0]?.disabled_until).toEqual(expect.any(String));
+      expect(rules?.[0]?.disabled_until_at).toEqual(expect.any(String));
       expect(rules?.[1]).toEqual({ path: "other.txt" });
       expect(rules?.[2]).toEqual({ tool: "other", path: "**" });
       expect(rules?.[3]).toEqual({ path: "/elsewhere/**" });

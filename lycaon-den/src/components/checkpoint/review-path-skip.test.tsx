@@ -108,7 +108,7 @@ describe("planReviewPathSkip", () => {
     expect(temp.safe).toBe(true);
     if (temp.safe) {
       expect(temp.reviewPaths).toEqual([
-        { path: "notes.txt", disabled_until: "2026-12-29T12:00:00.000Z" },
+        { path: "notes.txt", disabled_until_at: "2026-12-29T12:00:00.000Z" },
         { path: "other.txt" },
         { tool: "edit", path: "**" },
         { tool: "edit", path: "notes.txt" },
@@ -131,7 +131,7 @@ describe("planReviewPathSkip", () => {
   it("ignores already-paused broad rules when an exact rule exists", () => {
     const rules: ContentReviewRule[] = [
       { path: "notes.txt" },
-      { path: "**", disabled_until: "2026-12-29T00:00:00.000Z" },
+      { path: "**", disabled_until_at: "2026-12-29T00:00:00.000Z" },
     ];
     expect(canSafelySkipReviewPath(rules, "write", "notes.txt", fixedNow)).toBe(true);
   });
