@@ -170,7 +170,7 @@ function makeHarness() {
       const current = storedReviews[key]!;
       const next: ReviewSettingsResponse = {
         ...current,
-        review_paths: update.review_paths,
+        review_paths: update.review_paths ?? current.review_paths,
       };
       storedReviews[key] = next;
       return structuredClone(next);
