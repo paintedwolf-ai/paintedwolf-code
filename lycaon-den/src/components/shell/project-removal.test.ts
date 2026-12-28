@@ -255,7 +255,7 @@ it("does not loop indefinitely when assessment fails with unchanged live workers
   f.review.mockResolvedValue([]);
   await f.remove("p", { confirmed: true });
   expect(f.review).toHaveBeenCalledTimes(3);
-  expect(f.review).toHaveBeenNthCalledWith(2, null, "p", []);
+  expect(f.review).toHaveBeenNthCalledWith(2, null, "p");
   expect(f.review).toHaveBeenNthCalledWith(3, null, "p", [proc]);
   expect(f.client.createProjectRemoval).toHaveBeenCalledTimes(1);
   expect(f.client.createProjectRemoval).toHaveBeenCalledWith(
