@@ -324,7 +324,15 @@ func TestBoundedAttachWorkAndZeroIdleReadsOnUnfinishedLine(t *testing.T) {
 	dir := t.TempDir()
 	llmPath := filepath.Join(dir, "llm-requests.jsonl")
 
-	// Write one huge unfinished line (no trailing newline) exceeding the small 128-byte limit.
+	// Write an earlier completed record that must NOT be replayed when the later
+	// oversized unfinished line finishes after attachment.
+	older := LLMRecord{
+		SessionID: "s0", AgentType: "coordinator", Iteration: 1,
+		Messages: []LLMMessage{{ID: "m-older", Role: "assistant", Content: rawStr(t, "earlier completed record")}},
+	}
+	writeJSONLLine(t, llmPath, older, false)
+
+	// Append one huge unfinished line (no trailing newline) exceeding the small 128-byte limit.
 	rec := LLMRecord{
 		SessionID: "s1", AgentType: "coordinator", Iteration: 1,
 		Messages: []LLMMessage{{
@@ -337,15 +345,19 @@ func TestBoundedAttachWorkAndZeroIdleReadsOnUnfinishedLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	// Replace NULs with 'x' so the JSON payload is printable and > 900 bytes, without a newline.
 	for i := range raw {
 		if raw[i] == 0 {
 			raw[i] = 'x'
 		}
 	}
-	if err := os.WriteFile(llmPath, raw, 0o600); err != nil {
+	f, err := os.OpenFile(llmPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatalf("open unfinished: %v", err)
+	}
+	if _, err := f.Write(raw); err != nil {
 		t.Fatalf("write unfinished: %v", err)
 	}
+	_ = f.Close()
 
 	const limit int64 = 128
 	tailer, primed, complete, err := NewPrimedTailer[LLMRecord](llmPath, limit)
@@ -371,42 +383,34 @@ func TestBoundedAttachWorkAndZeroIdleReadsOnUnfinishedLine(t *testing.T) {
 		t.Fatalf("idle polls re-read %d bytes on unchanged unfinished line; want 0", tailer.bytesRead-readsAfterAttach)
 	}
 
-	// Now test completion of a partial trailing record within the bounded limit.
-	shortPath := filepath.Join(dir, "short.jsonl")
-	shortRec := LLMRecord{
-		SessionID: "s1", AgentType: "coordinator", Iteration: 1,
-		Messages: []LLMMessage{{ID: "m-partial", Role: "assistant", Content: rawStr(t, "split-record")}},
+	// Complete the SAME oversized line alongside a subsequent valid record.
+	nextRec := LLMRecord{
+		SessionID: "s1", AgentType: "coordinator", Iteration: 2,
+		Messages: []LLMMessage{{ID: "m-next", Role: "assistant", Content: rawStr(t, "following valid record")}},
 	}
-	shortRaw, err := json.Marshal(shortRec)
+	nextRaw, err := json.Marshal(nextRec)
 	if err != nil {
-		t.Fatalf("marshal short: %v", err)
+		t.Fatalf("marshal next: %v", err)
 	}
-	half := len(shortRaw) / 2
-	if err := os.WriteFile(shortPath, shortRaw[:half], 0o600); err != nil {
-		t.Fatalf("write half: %v", err)
-	}
-	shortTailer, _, shortComplete, err := NewPrimedTailer[LLMRecord](shortPath, 512)
-	if err != nil || !shortComplete {
-		t.Fatalf("short attach: complete=%v err=%v", shortComplete, err)
-	}
-	readsBeforeIdle := shortTailer.bytesRead
-	if recs, _, err := shortTailer.PollWithStatus(); err != nil || len(recs) != 0 {
-		t.Fatalf("idle short poll: %v %v", recs, err)
-	}
-	if shortTailer.bytesRead != readsBeforeIdle {
-		t.Fatalf("idle short poll read %d bytes; want 0", shortTailer.bytesRead-readsBeforeIdle)
-	}
-	f, err := os.OpenFile(shortPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err = os.OpenFile(llmPath, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		t.Fatalf("open short: %v", err)
+		t.Fatalf("open complete: %v", err)
 	}
-	if _, err := f.Write(append(shortRaw[half:], '\n')); err != nil {
-		t.Fatalf("append short: %v", err)
+	if _, err := f.Write(append([]byte{'\n'}, append(nextRaw, '\n')...)); err != nil {
+		t.Fatalf("write complete: %v", err)
 	}
 	_ = f.Close()
-	recs, _, err := shortTailer.PollWithStatus()
-	if err != nil || len(recs) != 1 || recs[0].Messages[0].ID != "m-partial" {
-		t.Fatalf("expected completed partial record m-partial, got %+v err=%v", recs, err)
+
+	recs, rotated, err := tailer.PollWithStatus()
+	if err != nil || rotated {
+		t.Fatalf("poll after completing oversized line: rotated=%v err=%v", rotated, err)
+	}
+	if len(recs) != 2 || recs[0].Messages[0].ID != "m-big" || recs[1].Messages[0].ID != "m-next" {
+		t.Fatalf("expected [m-big, m-next] without replaying m-older, got %+v", recs)
+	}
+	// Subsequent poll must not replay either record.
+	if again, _, err := tailer.PollWithStatus(); err != nil || len(again) != 0 {
+		t.Fatalf("expected 0 records on repeat poll, got %d err=%v", len(again), err)
 	}
 }
 

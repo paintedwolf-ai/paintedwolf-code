@@ -17,11 +17,12 @@ const DefaultPrimeBytes int64 = 4 << 20
 // re-read whole once more bytes arrive rather than being decoded truncated or
 // re-read on idle polls.
 type Tailer[T any] struct {
-	path      string
-	offset    int64
-	lastSize  int64
-	fileInfo  os.FileInfo
-	bytesRead int64
+	path                string
+	offset              int64
+	lastSize            int64
+	fileInfo            os.FileInfo
+	unfinishedMidRecord bool
+	bytesRead           int64
 }
 
 // NewTailer starts a tailer at the last complete newline boundary within
@@ -97,8 +98,11 @@ func newBoundedTailer[T any](path string, maxBytes int64, decodePrimed bool) (*T
 
 	lastNL := bytes.LastIndexByte(window, '\n')
 	if lastNL < 0 {
-		// Unfinished line with no newline in the bounded window.
+		// Unfinished line with no newline in the bounded window. Defer backward
+		// line-start discovery until a newline actually arrives if windowStart
+		// landed mid-record, keeping attach work bounded and idle polls zero-read.
 		t.offset = windowStart
+		t.unfinishedMidRecord = !precededByNL
 		return t, nil, completeScan, nil
 	}
 	t.offset = windowStart + int64(lastNL) + 1
@@ -205,11 +209,13 @@ func (t *Tailer[T]) PollWithStatus() ([]T, bool, error) {
 		rotated = true
 		t.offset = 0
 		t.lastSize = 0
+		t.unfinishedMidRecord = false
 		t.fileInfo = info
 	} else if info.Size() < t.offset || info.Size() < t.lastSize {
 		rotated = true
 		t.offset = 0 // file was truncated in place
 		t.lastSize = 0
+		t.unfinishedMidRecord = false
 		t.fileInfo = info
 	} else if t.fileInfo == nil {
 		t.fileInfo = info
@@ -219,7 +225,6 @@ func (t *Tailer[T]) PollWithStatus() ([]T, bool, error) {
 	if info.Size() == t.offset || (!rotated && info.Size() == t.lastSize) {
 		return nil, rotated, nil
 	}
-	t.lastSize = info.Size()
 
 	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
 		return nil, rotated, err
@@ -232,11 +237,57 @@ func (t *Tailer[T]) PollWithStatus() ([]T, bool, error) {
 	// Only consume through the last newline; keep any partial tail for next poll.
 	lastNL := bytes.LastIndexByte(chunk, '\n')
 	if lastNL < 0 {
+		// Advance lastSize only after Seek/ReadAll succeeded so failures remain retryable.
+		t.lastSize = info.Size()
 		return nil, rotated, nil
 	}
+	completeEnd := t.offset + int64(lastNL) + 1
 	complete := chunk[:lastNL+1]
-	t.offset += int64(len(complete))
+	if t.unfinishedMidRecord {
+		// A newline finally completed the oversized record that started before the
+		// attach window. Locate its exact start without replaying earlier records.
+		lineStart, err := t.findPrecedingLineStart(f, t.offset)
+		if err != nil {
+			return nil, rotated, err
+		}
+		prefixLen := t.offset - lineStart
+		if prefixLen > 0 {
+			prefix := make([]byte, prefixLen)
+			n, err := io.ReadFull(io.NewSectionReader(f, lineStart, prefixLen), prefix)
+			t.bytesRead += int64(n)
+			if err != nil {
+				return nil, rotated, err
+			}
+			complete = append(prefix, complete...)
+		}
+		t.unfinishedMidRecord = false
+	}
+	t.lastSize = info.Size()
+	t.offset = completeEnd
 	return decodeJSONLLines[T](complete), rotated, nil
+}
+
+func (t *Tailer[T]) findPrecedingLineStart(f *os.File, beforeOffset int64) (int64, error) {
+	const chunkSize int64 = 4096
+	end := beforeOffset
+	buf := make([]byte, chunkSize)
+	for end > 0 {
+		start := end - chunkSize
+		if start < 0 {
+			start = 0
+		}
+		n := int(end - start)
+		readN, err := f.ReadAt(buf[:n], start)
+		t.bytesRead += int64(readN)
+		if err != nil && err != io.EOF {
+			return 0, err
+		}
+		if idx := bytes.LastIndexByte(buf[:readN], '\n'); idx >= 0 {
+			return start + int64(idx) + 1, nil
+		}
+		end = start
+	}
+	return 0, nil
 }
 
 func decodeJSONLLines[T any](complete []byte) []T {
