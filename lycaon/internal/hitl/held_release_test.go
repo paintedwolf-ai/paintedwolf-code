@@ -409,7 +409,7 @@ func requestCombinedPathAndHeldCheckpoint(t *testing.T, f *heldFixture) (string,
 
 func TestCombinedPathAndHeldReleaseRequiresPathRungsWithPresence(t *testing.T) {
 	f := newHeldFixture(t)
-	checkpointID, approveOptionID := requestCombinedPathAndHeldCheckpoint(t, f)
+	checkpointID, approveOptionID := requestCombinedPathAndHeldCheckpoint(t, &f)
 
 	// Missing path_rungs fails closed even with a valid presence proof, leaving
 	// the checkpoint pending and the chat locked before retry.
