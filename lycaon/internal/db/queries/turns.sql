@@ -233,14 +233,14 @@ WHERE status = 'running';
 
 -- name: RecoverRunningTurns :exec
 UPDATE turns
-SET status = CASE WHEN origin IN (
+SET status = CASE WHEN continuation_handoff >= 0 AND origin IN (
     -- codegen:TurnOrigin.resumable:start
     'user', 'worker'
     -- codegen:TurnOrigin.resumable:end
 ) THEN 'recovering' ELSE 'interrupted' END,
     continuation_handoff = 0,
     revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN origin IN (
+    completed_at = CASE WHEN continuation_handoff >= 0 AND origin IN (
         -- codegen:TurnOrigin.resumable:start
         'user', 'worker'
         -- codegen:TurnOrigin.resumable:end
