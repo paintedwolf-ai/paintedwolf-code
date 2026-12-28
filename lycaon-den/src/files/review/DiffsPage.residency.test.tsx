@@ -140,8 +140,8 @@ describe("diffs page command routing", () => {
     await waitFor(() => expect(listProjectSourceWalk).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(getProjectSourceRevisionReview).toHaveBeenCalledTimes(1));
 
-    // Park both resident pages, invalidate caches as if source moved while parked, then reactivate.
-    setPresence("parked");
+    // Idle both resident pages, invalidate caches as if source moved while idle, then reactivate.
+    setPresence("idle");
     flush();
     invalidateTurnDiffs("p1");
     resetGitDiffsForTests();

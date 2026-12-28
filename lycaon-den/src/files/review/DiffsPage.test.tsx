@@ -706,8 +706,13 @@ describe("the diffs page", () => {
     const viewPath = new Map<string, string>();
     const createSourceView: LycaonClient["createSourceView"] = async (project, request, signal) => {
       const view = await reader.methods.createSourceView(project, request, signal);
-      if (request.kind === "comparison" && request.source.kind === "git_range") {
-        viewPath.set(view.id, request.source.path);
+      if (request.kind === "comparison") {
+        if (request.source.kind === "git_range") {
+          viewPath.set(view.id, request.source.path);
+        } else if (request.source.kind === "retained") {
+          const inherited = viewPath.get(request.source.view_id);
+          if (inherited) viewPath.set(view.id, inherited);
+        }
       }
       return view;
     };
