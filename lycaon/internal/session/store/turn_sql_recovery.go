@@ -223,7 +223,7 @@ func (s *sqlCore) turnFromDB(ctx context.Context, row db.Turns) (Turn, error) {
 	out := Turn{
 		ID: row.ID, SessionID: row.SessionID, ProjectID: row.ProjectID,
 		Origin: TurnOrigin(row.Origin), InputJSON: opened, Status: TurnStatus(row.Status),
-		ContinuationHandoff: row.ContinuationHandoff != 0,
+		ContinuationHandoff: row.ContinuationHandoff > 0,
 		Revision:            row.Revision, ActiveAttemptID: row.ActiveAttemptID.String,
 		FinalOutputID: row.FinalOutputID.String, ResultJSON: row.ResultJson.String, Error: row.Error,
 	}

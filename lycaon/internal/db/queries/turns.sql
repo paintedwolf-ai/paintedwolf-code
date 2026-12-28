@@ -155,7 +155,9 @@ WHERE id = sqlc.arg(id) AND turn_id = sqlc.arg(turn_id) AND status = 'running';
 -- name: FinishTurnHead :execrows
 UPDATE turns
 SET status = sqlc.arg(status),
-    continuation_handoff = CASE WHEN sqlc.arg(status) = 'interrupted' AND sqlc.arg(continuation_handoff) != 0 THEN 1 ELSE 0 END,
+    continuation_handoff = CASE
+        WHEN sqlc.arg(status) = 'interrupted' AND sqlc.arg(continuation_handoff) != 0 AND continuation_handoff >= 0
+        THEN 1 ELSE 0 END,
     revision = revision + 1,
     final_output_id = NULLIF(sqlc.arg(final_output_id), ''),
     result_json = NULLIF(sqlc.arg(result_json), ''), error = sqlc.arg(error),
@@ -278,9 +280,9 @@ WHERE head.session_id = ?;
 
 -- name: ClearSessionHeadContinuationHandoff :exec
 UPDATE turns
-SET continuation_handoff = 0
+SET continuation_handoff = CASE WHEN status = 'running' THEN -1 ELSE 0 END
 WHERE id = (SELECT head.turn_id FROM session_turn_heads head WHERE head.session_id = ?)
-  AND continuation_handoff != 0;
+  AND (continuation_handoff != 0 OR status = 'running');
 
 -- name: GetLatestCompletedTurnOutcome :one
 SELECT turn.completed_at, turn.result_json FROM session_turn_heads head

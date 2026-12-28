@@ -1540,7 +1540,7 @@ CREATE TABLE IF NOT EXISTS turns (
     -- finish. Recovery and resume fence the head without moving it, so an
     -- abandoned turn clock stops where the work stopped.
     progressed_at TEXT NOT NULL,
-    continuation_handoff INTEGER NOT NULL DEFAULT 0 CHECK (continuation_handoff IN (0, 1))
+    continuation_handoff INTEGER NOT NULL DEFAULT 0 CHECK (continuation_handoff IN (-1, 0, 1))
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_turns_session_created

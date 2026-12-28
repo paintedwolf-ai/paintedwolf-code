@@ -20,7 +20,7 @@ func (t *sqlTurns) LatestTurnHeadState(ctx context.Context, sessionID string) (T
 	}
 	return TurnHeadState{
 		Status:              TurnStatus(row.Status),
-		ContinuationHandoff: row.ContinuationHandoff != 0,
+		ContinuationHandoff: row.ContinuationHandoff > 0,
 	}, nil
 }
 
