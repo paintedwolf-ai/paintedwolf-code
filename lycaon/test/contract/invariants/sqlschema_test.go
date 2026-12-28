@@ -125,10 +125,81 @@ func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 			}),
 			want: invariantstest.Violates,
 		},
+		"lowercase in list rejected": {
+			files: base(map[string]string{
+				"lycaon/internal/db/queries/lower.sql": "SELECT * FROM roots WHERE kind in ('attached', 'draft');\n",
+			}),
+			want: invariantstest.Violates,
+		},
+		"empty sentinel only list preserved": {
+			files: base(map[string]string{
+				"lycaon/internal/db/queries/empty.sql": "SELECT * FROM roots WHERE kind IN ('');\n",
+			}),
+			want: invariantstest.Passes,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), tc.want, 1)
 		})
 	}
+}
+
+func TestSQLSchemaEnumColumnsCatchExtraBeforeMarkerMalformedAndPreserveAliases(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, sqlschema.Family, "enum-columns-match-go")
+	const goPkg = `package sample
+type RootKind string
+type RootKindAlias = RootKind
+const (
+	RootKindUnset    RootKind      = ""
+	RootKindAttached RootKind      = "attached"
+	RootKindDraft    RootKindAlias = "draft"
+	RootKindOutside  RootKind      = "outside"
+)
+`
+	eval := func(schema string) invariants.Result {
+		return invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			invariants.SchemaPath:          schema,
+			"lycaon/internal/sample/go.go": goPkg,
+		}), rule)
+	}
+
+	// Clean: wrapped across lines, inline comment, alias constant, empty sentinel ignored.
+	clean := `CREATE TABLE project_roots (
+    kind TEXT NOT NULL CHECK (kind IN (
+        -- values:internal/sample.RootKind
+        '',
+        'attached',
+        -- keep draft explicit
+        'draft', 'outside'
+    ))
+) STRICT;
+`
+	invariantstest.Expect(t, eval(clean), invariantstest.Passes, 0)
+
+	// Extra allowed literal before the values marker must be caught.
+	extraBefore := `CREATE TABLE project_roots (
+    kind TEXT NOT NULL CHECK (kind IN (
+        'legacy',
+        -- values:internal/sample.RootKind
+        'attached', 'draft', 'outside'
+    ))
+) STRICT;
+`
+	invariantstest.Expect(t, eval(extraBefore), invariantstest.Violates, 1)
+
+	// Malformed marker among valid markers must be caught instead of silently skipped.
+	malformedAmongValid := `CREATE TABLE project_roots (
+    kind TEXT NOT NULL CHECK (kind IN (
+        -- values:internal/sample.RootKind
+        'attached', 'draft', 'outside'
+    )),
+    other TEXT NOT NULL CHECK (other IN (
+        -- values:internal/sample
+        'attached', 'draft', 'outside'
+    ))
+) STRICT;
+`
+	invariantstest.Expect(t, eval(malformedAmongValid), invariantstest.Violates, 1)
 }

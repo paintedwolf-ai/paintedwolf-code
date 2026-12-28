@@ -14,39 +14,219 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-// valuesSource marks a schema value list whose vocabulary is a Go string type:
+// valuesHeader parses a schema value-list marker comment body after "--":
 //
 //	-- values:<module-relative dir>.<Type>
-//	'a', 'b'
 //
 // Lists of vocabularies with a YAML definition sit between -- codegen:
 // markers instead, and codegen-wire-enums writes them.
-var valuesSource = regexp.MustCompile(`--\s*values:(\S+)\.(\w+)[ \t]*\n\s*((?:'[^']*'\s*,\s*)*'[^']*')`)
+var (
+	valuesAny    = regexp.MustCompile(`^\s*values:(.*)$`)
+	valuesHeader = regexp.MustCompile(`^\s*values:([A-Za-z0-9_./-]+)\.(\w+)\s*$`)
+)
+
+type schemaValueMark struct {
+	dir       string
+	typeName  string
+	raw       string
+	malformed bool
+	literals  []string
+	openIdx   int
+	closeIdx  int
+}
 
 // Each schema value list marked with a Go vocabulary admits exactly the
 // constants that type declares.
 func enumColumnsMatchGo(r *invariants.Run) {
 	text := r.Text(invariants.SchemaPath)
-	marks := valuesSource.FindAllStringSubmatch(text, -1)
+	marks := scanSchemaValueMarks(text)
 	if len(marks) == 0 {
 		r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s marks no value list with its Go vocabulary", invariants.SchemaPath)
+		return
 	}
 	for i, m := range marks {
-		dir, name := m[1], m[2]
-		var listed []invariants.Item
-		for _, literal := range strings.Split(m[3], ",") {
-			listed = append(listed, invariants.InputItem(invariants.InputSite{File: invariants.SchemaPath, Key: strings.Trim(strings.TrimSpace(literal), "'")}))
+		if m.malformed {
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s has malformed values marker %q", invariants.SchemaPath, strings.TrimSpace(m.raw))
+			continue
 		}
-		declItems := stringConstantItems(r, dir, name)
+		var listed []invariants.Item
+		for _, literal := range m.literals {
+			if literal == "" {
+				continue
+			}
+			listed = append(listed, invariants.InputItem(invariants.InputSite{File: invariants.SchemaPath, Key: literal}))
+		}
+		declItems := stringConstantItems(r, m.dir, m.typeName)
 		if len(declItems) == 0 {
-			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "values:%s.%s names no string type with constants", dir, name)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "values:%s.%s names no string type with constants", m.dir, m.typeName)
 			continue
 		}
 		r.ExactCoverage("values_"+strconv.Itoa(i),
-			invariants.Side{Name: "Go " + dir + "." + name, Items: declItems},
-			invariants.Side{Name: "schema.sql values:" + dir + "." + name, Items: listed},
+			invariants.Side{Name: "Go " + m.dir + "." + m.typeName, Items: declItems},
+			invariants.Side{Name: "schema.sql values:" + m.dir + "." + m.typeName, Items: listed},
 		)
 	}
+}
+
+// scanSchemaValueMarks finds every SQL line comment starting with "values:"
+// outside quoted literals and block comments, and extracts the full enclosing
+// parenthesized value list for each valid marker.
+func scanSchemaValueMarks(sql string) []schemaValueMark {
+	var marks []schemaValueMark
+	var parens []int
+	for i := 0; i < len(sql); {
+		switch sql[i] {
+		case '\'', '"':
+			i = skipSQLQuoted(sql, i)
+		case '/':
+			if i+1 < len(sql) && sql[i+1] == '*' {
+				i = skipSQLBlockComment(sql, i)
+				continue
+			}
+			i++
+		case '(':
+			parens = append(parens, i)
+			i++
+		case ')':
+			if len(parens) > 0 {
+				parens = parens[:len(parens)-1]
+			}
+			i++
+		case '-':
+			if i+1 < len(sql) && sql[i+1] == '-' {
+				end := i + 2
+				for end < len(sql) && sql[end] != '\n' {
+					end++
+				}
+				body := sql[i+2 : end]
+				if valuesAny.MatchString(body) {
+					marks = append(marks, parseSchemaValueMark(sql, body, parens))
+				}
+				i = end
+				continue
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return marks
+}
+
+func parseSchemaValueMark(sql, body string, parens []int) schemaValueMark {
+	hdr := valuesHeader.FindStringSubmatch(body)
+	if hdr == nil || len(parens) == 0 {
+		return schemaValueMark{raw: body, malformed: true}
+	}
+	openIdx := parens[len(parens)-1]
+	closeIdx, literals, ok := extractParenStringList(sql, openIdx)
+	if !ok || len(literals) == 0 {
+		return schemaValueMark{raw: body, malformed: true}
+	}
+	return schemaValueMark{
+		dir:      hdr[1],
+		typeName: hdr[2],
+		raw:      body,
+		literals: literals,
+		openIdx:  openIdx,
+		closeIdx: closeIdx,
+	}
+}
+
+func extractParenStringList(sql string, openIdx int) (closeIdx int, literals []string, ok bool) {
+	depth := 0
+	for i := openIdx; i < len(sql); {
+		switch sql[i] {
+		case '(':
+			depth++
+			if depth > 1 {
+				return 0, nil, false
+			}
+			i++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i, literals, true
+			}
+			i++
+		case '\'':
+			val, next, closed := readSQLSingleQuoted(sql, i)
+			if !closed {
+				return 0, nil, false
+			}
+			literals = append(literals, val)
+			i = next
+		case '"':
+			return 0, nil, false
+		case '/':
+			if i+1 < len(sql) && sql[i+1] == '*' {
+				i = skipSQLBlockComment(sql, i)
+				continue
+			}
+			return 0, nil, false
+		case '-':
+			if i+1 < len(sql) && sql[i+1] == '-' {
+				i += 2
+				for i < len(sql) && sql[i] != '\n' {
+					i++
+				}
+				continue
+			}
+			return 0, nil, false
+		case ',', ' ', '\t', '\r', '\n':
+			i++
+		default:
+			return 0, nil, false
+		}
+	}
+	return 0, nil, false
+}
+
+func skipSQLQuoted(sql string, start int) int {
+	quote := sql[start]
+	i := start + 1
+	for i < len(sql) {
+		if sql[i] == quote {
+			i++
+			if i < len(sql) && sql[i] == quote {
+				i++
+				continue
+			}
+			break
+		}
+		i++
+	}
+	return i
+}
+
+func readSQLSingleQuoted(sql string, start int) (string, int, bool) {
+	var b strings.Builder
+	i := start + 1
+	for i < len(sql) {
+		if sql[i] == '\'' {
+			i++
+			if i < len(sql) && sql[i] == '\'' {
+				b.WriteByte('\'')
+				i++
+				continue
+			}
+			return b.String(), i, true
+		}
+		b.WriteByte(sql[i])
+		i++
+	}
+	return "", i, false
+}
+
+func skipSQLBlockComment(sql string, start int) int {
+	i := start + 2
+	for i < len(sql) {
+		if sql[i] == '*' && i+1 < len(sql) && sql[i+1] == '/' {
+			return i + 2
+		}
+		i++
+	}
+	return i
 }
 
 // stringConstantItems returns located GoItems for the non-empty values of the
@@ -58,12 +238,13 @@ func stringConstantItems(r *invariants.Run, dir, name string) []invariants.Item 
 	if !ok {
 		return nil
 	}
+	target := types.Unalias(named.Type())
 	seen := map[string]bool{}
 	var out []invariants.Item
 	scope := pkg.Types.Scope()
 	for _, ident := range scope.Names() {
 		c, ok := scope.Lookup(ident).(*types.Const)
-		if !ok || !types.Identical(c.Type(), named.Type()) || c.Val().Kind() != constant.String {
+		if !ok || !types.Identical(types.Unalias(c.Type()), target) || c.Val().Kind() != constant.String {
 			continue
 		}
 		if value := constant.StringVal(c.Val()); value != "" && !seen[value] {
@@ -76,8 +257,7 @@ func stringConstantItems(r *invariants.Run, dir, name string) []invariants.Item 
 
 var (
 	codegenRegion = regexp.MustCompile(`(?s)--\s*codegen:(\S+):start[^\n]*\n.*?--\s*codegen:(\S+):end`)
-	markedList    = regexp.MustCompile(`--\s*values:\S+[ \t]*\n\s*(?:'[^']*'\s*,\s*)*'[^']*'`)
-	columnList    = regexp.MustCompile(`([A-Za-z_][\w.]*)\s+(?:NOT\s+)?IN\s*\(\s*((?:'[^']*'\s*,\s*)*'[^']*')\s*\)`)
+	columnList    = regexp.MustCompile(`([A-Za-z_][\w.]*)\s+(?i:(?:NOT\s+)?IN)\s*\(\s*((?:'[^']*'\s*,\s*)*'[^']*')\s*\)`)
 	vocabularyID  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
@@ -113,7 +293,7 @@ func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 func reportLiteralLists(r *invariants.Run, source, sql string, allowMarked bool) {
 	text := codegenRegion.ReplaceAllString(sql, "")
 	if allowMarked {
-		text = markedList.ReplaceAllString(text, "")
+		text = stripMarkedParenLists(text)
 	}
 	text = stripSQLLineComments(text)
 	for _, m := range columnList.FindAllStringSubmatch(text, -1) {
@@ -127,6 +307,25 @@ func reportLiteralLists(r *invariants.Run, source, sql string, allowMarked bool)
 			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s compares %s with a literal list (%s); declare it in a vocabulary and render it in a codegen region", source, m[1], strings.Join(declared, ", "))
 		}
 	}
+}
+
+func stripMarkedParenLists(sql string) string {
+	marks := scanSchemaValueMarks(sql)
+	if len(marks) == 0 {
+		return sql
+	}
+	var out strings.Builder
+	out.Grow(len(sql))
+	cursor := 0
+	for _, m := range marks {
+		if m.malformed || m.openIdx < cursor {
+			continue
+		}
+		out.WriteString(sql[cursor : m.openIdx+1])
+		cursor = m.closeIdx
+	}
+	out.WriteString(sql[cursor:])
+	return out.String()
 }
 
 // stripSQLLineComments removes SQL -- line comments outside single-quoted
