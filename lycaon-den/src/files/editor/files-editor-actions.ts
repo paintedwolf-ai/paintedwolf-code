@@ -14,7 +14,7 @@ import { type FilesContextMenuActions } from "../commands/project-files-context-
 import type { HunkReviewTarget } from "../../components/source/inline-edit/HunkReviewPanel.tsx";
 import type { FileBufferKey } from "../components/project-files-model.ts";
 import { EditorView } from "@codemirror/view";
-import { createSignal } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 import {
   runSelectionVerbAction,
   type EditorActionContext,
@@ -54,6 +54,20 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     copyAbsolutePathRef, copyRelativePathRef, runGoToDefinition } = options;
   const [ignoreSecretTarget, setIgnoreSecretTarget] = createSignal<IgnoreSecretTarget | null>(null);
   let editorActionAbort: AbortController | null = null;
+  let activeBufferEpoch = 0;
+  let lastSeenActiveKey: FileBufferKey | undefined = activeBuffer()?.key;
+  const noteActiveBufferKey = (key: FileBufferKey | undefined): FileBufferKey | undefined => {
+    if (key !== lastSeenActiveKey) {
+      lastSeenActiveKey = key;
+      activeBufferEpoch++;
+    }
+    return key;
+  };
+  const syncActiveBufferEpoch = (): FileBufferKey | undefined =>
+    noteActiveBufferKey(activeBuffer()?.key);
+  createEffect(() => activeBuffer()?.key, (key) => {
+    noteActiveBufferKey(key);
+  });
   const handoffSelectionToChat = (capturedView?: EditorView) => {
     const buf = activeBuffer();
     if (!buf || isComposedBufferKind(buf.kind)) return;
@@ -221,25 +235,56 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
 
   const editorContextActions = (capturedSymbolTarget: EditorSymbolTarget, capturedEditorView?: EditorView,
     capturedPosition?: number | null): Pick<FilesContextMenuActions,
-    "editorCopyAsShown" | "editorCopyPath" | "editorCopyRelativePath" | "editorAddSelectionToChat" | "editorSymbol" | "editorSelectionVerb" | "renameShortcutHint" | "goToDefinitionShortcutHint" | "editorEmphasizeScope" | "editorSecret" | "editorHasFinding" | "addSelectionShortcutHint"> => ({
-    editorCopyAsShown: prettyCopyAction(capturedEditorView?.state, "selection"),
+    "editorCopyAsShown" | "editorCopyPath" | "editorCopyRelativePath" | "editorAddSelectionToChat" | "editorSymbol" | "editorSelectionVerb" | "renameShortcutHint" | "goToDefinitionShortcutHint" | "editorEmphasizeScope" | "editorSecret" | "editorHasFinding" | "addSelectionShortcutHint"> => {
+    const originBufferKey = syncActiveBufferEpoch();
+    const originEpoch = activeBufferEpoch;
+    const originView = capturedEditorView ?? (originBufferKey ? getFilesEditorView(projectId(), originBufferKey) : undefined);
+    const originRegistered = Boolean(originBufferKey && originView && getFilesEditorView(projectId(), originBufferKey) === originView);
+    const originConnected = originView?.dom?.isConnected === true;
+    const isOriginLive = (): boolean => {
+      const currentKey = syncActiveBufferEpoch();
+      if (!originBufferKey || currentKey !== originBufferKey || activeBufferEpoch !== originEpoch) {
+        return false;
+      }
+      if (originView) {
+        if ((originView as unknown as { destroyed?: boolean }).destroyed) return false;
+        const liveView = getFilesEditorView(projectId(), originBufferKey);
+        if (originRegistered && liveView !== originView) return false;
+        if (!originRegistered && liveView && liveView !== originView) return false;
+        if (originConnected && !originView.dom.isConnected) return false;
+      }
+      return true;
+    };
+    const rawCopyAsShown = prettyCopyAction(capturedEditorView?.state, "selection");
+    return {
+    editorCopyAsShown: rawCopyAsShown
+      ? () => {
+          if (!isOriginLive()) return Promise.resolve();
+          return rawCopyAsShown();
+        }
+      : undefined,
     editorCopyPath: () => {
+      if (!isOriginLive()) return;
       const buf = activeBuffer();
       if (!buf) return;
       const version = versionForBuffer(buf);
       copyAbsolutePathRef(version?.rootId ?? buf.rootId, version?.path ?? buf.path);
     },
     editorCopyRelativePath: () => {
+      if (!isOriginLive()) return;
       const buf = activeBuffer();
       if (!buf) return;
       const version = versionForBuffer(buf);
       copyRelativePathRef(version?.rootId ?? buf.rootId, version?.path ?? buf.path);
     },
-    editorAddSelectionToChat: () =>
-      void handoffSelectionToChat(capturedEditorView),
+    editorAddSelectionToChat: () => {
+      if (!isOriginLive()) return;
+      void handoffSelectionToChat(capturedEditorView);
+    },
     editorSymbol: {
       target: capturedSymbolTarget,
       rename: () => {
+        if (!isOriginLive()) return;
         if (capturedSymbolTarget.kind !== "symbol") return;
         const ctx = buildEditorActionContext();
         if (ctx) {
@@ -250,18 +295,24 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
         }
       },
       goToDefinition: () => {
+        if (!isOriginLive()) return;
         if (capturedSymbolTarget.kind !== "symbol") return;
         void runGoToDefinition(capturedSymbolTarget.from);
       },
     },
-    editorSelectionVerb: (verb) => void runEditorVerb(verb),
+    editorSelectionVerb: (verb) => {
+      if (!isOriginLive()) return;
+      void runEditorVerb(verb);
+    },
     renameShortcutHint: bindingForHandler("editor.renameSymbol"),
     goToDefinitionShortcutHint: bindingForHandler("files.goToDefinition"),
     editorEmphasizeScope: () => {
+      if (!isOriginLive()) return;
       void (async () => {
         const ctx = buildEditorActionContext();
         if (!ctx) return;
         const scope = await resolveScopeForView(ctx);
+        if (!isOriginLive()) return;
         emphasizeScopePreview(ctx.view, scope.startLine, scope.endLine);
       })();
     },
@@ -277,7 +328,10 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
       const span = range?.span ?? null;
       const selectionEligible = !view.state.selection.main.empty;
       // The menu acts on the range captured at the click, not on the caret it left behind.
-      const markSelection = () => openMarkSecretDialog(capturedPosition);
+      const markSelection = () => {
+        if (!isOriginLive()) return;
+        openMarkSecretDialog(capturedPosition);
+      };
       return {
         span: span
           ? {
@@ -294,25 +348,38 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
           ? { trackSpan: markSelection }
           : {}),
         ...(!historical && span?.state === SECRET_SPAN_STATE.DETECTED
-          ? { ignoreSpan: () => ignoreSecretSpanAction(capturedPosition) }
+          ? {
+              ignoreSpan: () => {
+                if (!isOriginLive()) return;
+                ignoreSecretSpanAction(capturedPosition);
+              },
+            }
           : {}),
         ...(span && span.reference
           ? {
               copyReference: () => {
+                if (!isOriginLive()) return;
                 void copyTextToClipboard(span.reference);
               },
             }
           : {}),
         ...(span
-          ? { selectSiblings: () => selectSiblingSpans(view, span) }
+          ? {
+              selectSiblings: () => {
+                if (!isOriginLive()) return;
+                selectSiblingSpans(view, span);
+              },
+            }
           : {}),
         ...(span && statusChipNavigationAvailable()
           ? {
-              openInSecrets: () =>
+              openInSecrets: () => {
+                if (!isOriginLive()) return;
                 navigateFromStatusChip({
                   kind: "project-configuration",
                   section: "secrets",
-                }),
+                });
+              },
             }
           : {}),
       };
@@ -328,7 +395,8 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
       );
     })(),
     addSelectionShortcutHint: bindingForHandler("files.addSelectionToChat"),
-  });
+  };
+  };
   const abortEditorAction = () => editorActionAbort?.abort();
   return {
     hunkReview,

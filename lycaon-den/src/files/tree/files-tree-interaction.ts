@@ -66,6 +66,11 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     anchor: ContextMenuAnchor;
     items: ContextMenuItem[];
   } | null>(null);
+  let observedActiveBufferKey = false;
+  createEffect(() => scope.activeBuffer()?.key, () => {
+    if (observedActiveBufferKey) setCtxMenu(null);
+    observedActiveBufferKey = true;
+  });
   const { selectedEntry, setSelectedEntry, selectedProjectRoot, selectedFolder } = createFilesSelection(scope);
   const [renaming, setRenaming] = createSignal<{
     rootId: string;

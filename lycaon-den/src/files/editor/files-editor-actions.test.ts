@@ -1,0 +1,181 @@
+// @vitest-environment jsdom
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { createRoot, createSignal, flush } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { filesControllerFixture } from "../../test/files-controller-fixture.ts";
+import { createFilesEditorActions } from "./files-editor-actions.ts";
+import {
+  completeFilesEditorAttach,
+  destroyFilesEditor,
+  resetFilesEditorHostForTests,
+} from "./files-editor-host.ts";
+import type { FileBuffer, ProjectFilesState } from "../documents/files-buffer-state.ts";
+import { resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
+
+const disposers: Array<() => void> = [];
+
+afterEach(() => {
+  disposers.splice(0).forEach((dispose) => dispose());
+  resetFilesEditorHostForTests();
+  resetProjectFilesForTests();
+  vi.clearAllMocks();
+});
+
+function makeBuffer(key: string, path: string): FileBuffer {
+  return {
+    key,
+    kind: "text",
+    rootId: "root",
+    rootLabel: "Root",
+    path,
+    name: path.split("/").pop() ?? path,
+    content: "const target = 1;\n",
+    draft: "const target = 1;\n",
+    dirty: false,
+    preview: false,
+    pinned: false,
+    loading: false,
+    error: null,
+    baseSha256: "sha",
+    documentId: `doc-${key}`,
+  } as unknown as FileBuffer;
+}
+
+function setupActionsFixture() {
+  const f = filesControllerFixture("proj-editor-actions");
+  const bufA = makeBuffer("root:src/a.ts", "src/a.ts");
+  const bufB = makeBuffer("root:src/b.ts", "src/b.ts");
+  const [active, setActive] = createSignal<FileBuffer | null>(bufA);
+  const copyAbsolutePathRef = vi.fn();
+  const copyRelativePathRef = vi.fn();
+  const runGoToDefinition = vi.fn();
+
+  const hostA = document.createElement("div");
+  document.body.appendChild(hostA);
+  const viewA = new EditorView({
+    parent: hostA,
+    state: EditorState.create({ doc: "const alpha = 1;\n", selection: { anchor: 6, head: 11 } }),
+  });
+  completeFilesEditorAttach({
+    projectId: f.projectId,
+    key: bufA.key,
+    path: bufA.path,
+    view: viewA,
+    handlers: {},
+    host: hostA,
+  });
+  disposers.push(() => {
+    viewA.destroy();
+    hostA.remove();
+  });
+
+  const actions = createRoot((dispose) => {
+    disposers.push(dispose);
+    return createFilesEditorActions({
+      projectId: () => f.projectId,
+      sessionId: () => "session-1",
+      client: () => f.client,
+      activeBuffer: active,
+      state: () =>
+        ({
+          activeKey: active()?.key ?? null,
+          byKey: { [bufA.key]: bufA, [bufB.key]: bufB },
+          order: [bufA.key, bufB.key],
+        }) as unknown as ProjectFilesState,
+      filesRoots: f.scope.filesRoots,
+      versionForBuffer: () => null,
+      editorPaneEl: () => hostA,
+      ensureCleanDiskForEditorAction: async () => "proceed",
+      setSaveError: vi.fn(),
+      copyAbsolutePathRef,
+      copyRelativePathRef,
+      runGoToDefinition,
+    });
+  });
+
+  const symbolTarget = {
+    kind: "symbol" as const,
+    symbol: "alpha",
+    from: 6,
+    to: 11,
+    source: "pointer" as const,
+  };
+
+  return {
+    projectId: f.projectId,
+    bufA,
+    bufB,
+    viewA,
+    setActive,
+    actions,
+    symbolTarget,
+    copyAbsolutePathRef,
+    copyRelativePathRef,
+    runGoToDefinition,
+  };
+}
+
+describe("editor context menu origin ownership", () => {
+  it("executes captured menu callbacks normally while the origin buffer and editor remain live", () => {
+    const f = setupActionsFixture();
+    const menuActions = f.actions.editorContextActions(f.symbolTarget, f.viewA, 6);
+
+    menuActions.editorCopyPath?.();
+    menuActions.editorCopyRelativePath?.();
+    menuActions.editorSymbol?.goToDefinition();
+
+    expect(f.copyAbsolutePathRef).toHaveBeenCalledExactlyOnceWith("root", "src/a.ts");
+    expect(f.copyRelativePathRef).toHaveBeenCalledExactlyOnceWith("root", "src/a.ts");
+    expect(f.runGoToDefinition).toHaveBeenCalledExactlyOnceWith(6);
+  });
+
+  it("drops stale menu callbacks after switching to another active buffer", () => {
+    const f = setupActionsFixture();
+    const menuActions = f.actions.editorContextActions(f.symbolTarget, f.viewA, 6);
+
+    f.setActive(f.bufB);
+    flush();
+
+    menuActions.editorCopyPath?.();
+    menuActions.editorCopyRelativePath?.();
+    menuActions.editorSymbol?.goToDefinition();
+
+    expect(f.copyAbsolutePathRef).not.toHaveBeenCalled();
+    expect(f.copyRelativePathRef).not.toHaveBeenCalled();
+    expect(f.runGoToDefinition).not.toHaveBeenCalled();
+  });
+
+  it("drops stale menu callbacks when the origin buffer key is revisited after an intervening switch", () => {
+    const f = setupActionsFixture();
+    const menuActions = f.actions.editorContextActions(f.symbolTarget, f.viewA, 6);
+
+    f.setActive(f.bufB);
+    flush();
+    f.setActive(f.bufA);
+    flush();
+
+    menuActions.editorCopyPath?.();
+    menuActions.editorCopyRelativePath?.();
+    menuActions.editorSymbol?.goToDefinition();
+
+    expect(f.copyAbsolutePathRef).not.toHaveBeenCalled();
+    expect(f.copyRelativePathRef).not.toHaveBeenCalled();
+    expect(f.runGoToDefinition).not.toHaveBeenCalled();
+  });
+
+  it("drops stale menu callbacks after the captured editor is disposed", () => {
+    const f = setupActionsFixture();
+    const menuActions = f.actions.editorContextActions(f.symbolTarget, f.viewA, 6);
+
+    destroyFilesEditor(f.projectId, f.bufA.key);
+
+    menuActions.editorCopyPath?.();
+    menuActions.editorCopyRelativePath?.();
+    menuActions.editorSymbol?.goToDefinition();
+
+    expect(f.copyAbsolutePathRef).not.toHaveBeenCalled();
+    expect(f.copyRelativePathRef).not.toHaveBeenCalled();
+    expect(f.runGoToDefinition).not.toHaveBeenCalled();
+  });
+});
