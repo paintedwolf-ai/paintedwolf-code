@@ -621,7 +621,7 @@ func controlPlaneDenyResult() *hitl.ApprovalResult { return &hitl.ApprovalResult
 	})
 	twoRes := invariants.Evaluate(invariantstest.Fixture(t, twoInPermitted), rule)
 	invariantstest.Expect(t, twoRes, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, twoRes.Violations, "lycaon/internal/settings/rule_gate.go", 7, 30, invariants.ID{Call: "check", Finding: "violation", Key: "internal/settings/rule_gate.go:deniedByRules"})
+	invariantstest.ExpectSite(t, twoRes.Violations, "lycaon/internal/settings/rule_gate.go", 7, 30, invariants.ID{Call: "check", Finding: "multiple_denies", Key: "internal/settings/rule_gate.go:deniedByRules"})
 
 	// Nearby legal cases: const-false writes, non-deny literals, reads, and harmless same-named structs pass.
 	legal := invariantstest.With(base, map[string]string{
