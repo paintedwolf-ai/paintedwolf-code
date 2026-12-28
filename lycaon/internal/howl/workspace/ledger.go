@@ -26,12 +26,12 @@ func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	var existing int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema WHERE name NOT LIKE 'sqlite_%'").Scan(&existing); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema").Scan(&existing); err != nil {
 		return nil, err
 	}
 	if existing == 0 {
 		for _, table := range ledgerLayout {
-			if _, err := tx.ExecContext(ctx, table.createSQL()); err != nil {
+			if _, err := tx.ExecContext(ctx, table.ddl); err != nil {
 				return nil, err
 			}
 		}
