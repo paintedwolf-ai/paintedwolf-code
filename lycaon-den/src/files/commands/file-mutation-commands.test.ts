@@ -294,3 +294,114 @@ it("retries the exact failed operation and keeps the host explanation until then
   expect(f.confirmChange).toHaveBeenCalledOnce();
   expect(f.mutations.trashConfirm()).toBeNull();
 });
+
+it.each([
+  ["success", (resolve: (ok: boolean) => void) => resolve(true)],
+  ["false", (resolve: (ok: boolean) => void) => resolve(false)],
+  ["rejection", (_resolve: (ok: boolean) => void, reject: (err: Error) => void) => reject(new Error("late save error"))],
+] as const)("ignores stale editor-action save %s after supersession and prevents promise leaks", async (_label, finishFirst) => {
+  const first = dirtyFile("drafts/first.md");
+  const second = dirtyFile("drafts/second.md");
+  let resolveFirst!: (ok: boolean) => void;
+  let rejectFirst!: (err: Error) => void;
+  const performSave = vi.fn((key: string) => {
+    if (key === first) {
+      return new Promise<boolean>((resolve, reject) => {
+        resolveFirst = resolve;
+        rejectFirst = reject;
+      });
+    }
+    return Promise.resolve(true);
+  });
+
+  const confirmations = createRoot((dispose) => {
+    onTestFinished(dispose);
+    return createFileConfirmations({
+      projectId: () => project,
+      state: () => projectFilesState(project),
+      closeBuffer: (key, options) => closeFilesBuffer(project, key, options),
+      closeBuffers: (keys, options) => closeFilesBuffers(project, keys, options),
+      reloadBuffer: vi.fn(),
+      discardBuffer: vi.fn(),
+      performSave,
+      saveable: () => true,
+      setSaveError: vi.fn(),
+    });
+  });
+
+  const actionA = confirmations.ensureCleanDiskForEditorAction(first);
+  flush();
+  confirmations.onConfirmSave();
+
+  // Superseding with action B immediately cancels action A (no leaked promise).
+  const actionB = confirmations.ensureCleanDiskForEditorAction(second);
+  await expect(actionA).resolves.toBe("cancel");
+
+  let settledB: string | null = null;
+  void actionB.then((result) => { settledB = result; });
+
+  // Stale completion of action A's save must neither authorize nor cancel action B.
+  finishFirst(resolveFirst, rejectFirst);
+  await Promise.resolve();
+  await Promise.resolve();
+  flush();
+  expect(settledB).toBeNull();
+  expect(confirmations.confirm()).toEqual({ intent: "editor-action", key: second });
+
+  // Completing action B proceeds cleanly.
+  confirmations.onConfirmSave();
+  await expect(actionB).resolves.toBe("proceed");
+});
+
+it("does not close a buffer or clear a replacement dialog on stale close or bulk-close save completion", async () => {
+  const first = dirtyFile("drafts/first.md");
+  const second = dirtyFile("drafts/second.md");
+  let resolveCloseSave!: (ok: boolean) => void;
+  let resolveBulkSave!: (ok: boolean) => void;
+  let saveStep = 0;
+  const performSave = vi.fn(() => {
+    saveStep++;
+    if (saveStep === 1) return new Promise<boolean>((resolve) => { resolveCloseSave = resolve; });
+    return new Promise<boolean>((resolve) => { resolveBulkSave = resolve; });
+  });
+  const closeBuffer = vi.fn(() => true);
+  const closeBuffers = vi.fn(() => true);
+
+  const confirmations = createRoot((dispose) => {
+    onTestFinished(dispose);
+    return createFileConfirmations({
+      projectId: () => project,
+      state: () => projectFilesState(project),
+      closeBuffer,
+      closeBuffers,
+      reloadBuffer: vi.fn(),
+      discardBuffer: vi.fn(),
+      performSave,
+      saveable: () => true,
+      setSaveError: vi.fn(),
+    });
+  });
+
+  // Single-tab close save cancelled and replaced by another close prompt.
+  confirmations.requestCloseTab(first);
+  confirmations.onConfirmSave();
+  confirmations.onConfirmCancel();
+  confirmations.requestCloseTab(second);
+  resolveCloseSave(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(closeBuffer).not.toHaveBeenCalled();
+  expect(confirmations.confirm()).toEqual({ intent: "close", key: second });
+
+  // Bulk-close save cancelled before completion must not close buffers or clear a replacement prompt.
+  confirmations.setBulkClose({ keys: [first, second], dirtyKeys: [first] });
+  confirmations.setConfirm({ intent: "bulk-close", fileNames: ["first.md"] });
+  confirmations.onConfirmSave();
+  confirmations.onConfirmCancel();
+  confirmations.requestCloseTab(second);
+  resolveBulkSave(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(closeBuffers).not.toHaveBeenCalled();
+  expect(confirmations.confirm()).toEqual({ intent: "close", key: second });
+});
