@@ -24,7 +24,7 @@ func (c *failedListCoordinator) List(context.Context, []string, int) ([]wire.Cod
 func TestScanListPropagatesCoordinatorFailureWithoutInventingEmptyInventory(t *testing.T) {
 	failure := errors.New("inventory unavailable")
 	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}}
-	result, err := runScanList(t.Context(), nil, tc, &failedListCoordinator{failure: failure})
+	result, err := (ResultViews{}).runScanList(t.Context(), nil, tc, &failedListCoordinator{failure: failure})
 	if result != "" || !errors.Is(err, failure) {
 		t.Fatalf("inventory result=%q err=%v", result, err)
 	}
@@ -32,7 +32,7 @@ func TestScanListPropagatesCoordinatorFailureWithoutInventingEmptyInventory(t *t
 
 func TestScanListRefusesCallerSuppliedWorkspaceBeforeQueryingInventory(t *testing.T) {
 	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}}
-	result, err := runScanList(t.Context(), map[string]any{"project_dir": t.TempDir()}, tc, nil)
+	result, err := (ResultViews{}).runScanList(t.Context(), map[string]any{"project_dir": t.TempDir()}, tc, nil)
 	var reject *toolrejection.ToolReject
 	if result != "" || !errors.As(err, &reject) || reject.Code != policycode.ScanProjectDirHost {
 		t.Fatalf("workspace substitution result=%q err=%v", result, err)
