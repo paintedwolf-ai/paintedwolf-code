@@ -73,10 +73,7 @@ describe("contribution frame ownership, cache shape, and fact guards", () => {
       createShellContributions({
         shell,
         appStore,
-        activeChat: () =>
-          shell.state.activeProjectId && shell.state.activeSessionId
-            ? { projectId: shell.state.activeProjectId, sessionId: shell.state.activeSessionId }
-            : null,
+        activeChat: () => shell.state.foreground,
         readyChat: () => null,
         nav,
         windowNavCollapsed: () => false,
@@ -129,7 +126,7 @@ describe("contribution frame ownership, cache shape, and fact guards", () => {
         sessionId: "sess-A",
       });
       await vi.waitFor(() => expect(resolveDelayed).toBeDefined());
-      shell.commitStageScope({ projectId: null, sessionId: null });
+      shell.clearToHome();
       resolveDelayed!({
         frame_revision: "rev-prefill",
         status: "ok",
