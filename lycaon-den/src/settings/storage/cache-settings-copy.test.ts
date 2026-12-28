@@ -2,9 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   CACHE_SETTINGS_COPY,
   cacheBucketCopy,
-  cacheClearAllConfirm,
-  cacheClearBucketConfirm,
-  cacheClearConfirmTitle,
   cacheClearDecision,
   cachePresenceLabel,
 } from "./cache-settings-copy.ts";
@@ -23,7 +20,6 @@ describe("cache-settings-copy", () => {
     expect(decision.permanentBucketIds).toEqual(["future_bucket"]);
     expect(decision.rebuildableBucketIds).toEqual([]);
     expect(decision.message).toContain(CACHE_SETTINGS_COPY.durableKeepNote);
-    expect(cacheClearBucketConfirm("future_bucket")).toBe(decision.message);
   });
 
   it("distinguishes rebuildable buckets from non-recoverable session scratch and debug logs", () => {
@@ -58,8 +54,6 @@ describe("cache-settings-copy", () => {
     expect(rebuildable.rebuildableBucketIds).toEqual(["web_index", "fetch_cache"]);
     expect(rebuildable.message).toContain(cacheBucketCopy("web_index").label);
     expect(rebuildable.message).toContain(cacheBucketCopy("fetch_cache").label);
-    expect(cacheClearConfirmTitle(["web_index", "fetch_cache"])).toBe(rebuildable.title);
-    expect(cacheClearAllConfirm(["web_index", "fetch_cache"])).toBe(rebuildable.message);
 
     const mixedWithLogs = cacheClearDecision(["web_index", "session_scratch", "debug_logs"]);
     expect(mixedWithLogs.recovery).toBe("mixed");

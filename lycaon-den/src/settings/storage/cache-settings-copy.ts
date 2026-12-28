@@ -24,10 +24,10 @@ export const CACHE_SETTINGS_COPY = {
   durableKeepNote: "Chats, keys, and projects are kept.",
 } as const;
 
-export type BucketRecovery = "rebuildable" | "non_recoverable";
-export type CacheClearRecovery = "rebuildable" | "non_recoverable" | "mixed";
+type BucketRecovery = "rebuildable" | "non_recoverable";
+type CacheClearRecovery = "rebuildable" | "non_recoverable" | "mixed";
 
-export type CacheClearDecision = {
+type CacheClearDecision = {
   title: string;
   message: string;
   recovery: CacheClearRecovery;
@@ -207,18 +207,6 @@ export function cacheClearDecision(bucketIds: readonly string[]): CacheClearDeci
     permanentBucketIds,
     rebuildableBucketIds,
   };
-}
-
-export function cacheClearConfirmTitle(bucketIds: readonly string[]): string {
-  return cacheClearDecision(bucketIds).title;
-}
-
-export function cacheClearBucketConfirm(id: string): string {
-  return cacheClearDecision([id]).message;
-}
-
-export function cacheClearAllConfirm(bucketIds: readonly string[]): string {
-  return cacheClearDecision(bucketIds).message;
 }
 
 export function cachePresenceLabel(
