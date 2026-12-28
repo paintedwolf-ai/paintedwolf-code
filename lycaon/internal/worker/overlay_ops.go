@@ -120,7 +120,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 				return promotePlans{}, nil, api.WorkerMergeResult{}, assessErr
 			}
 			work.review = nil
-			out, rejErr := s.reopenStaleLiveReview(ctx, work, in.Detail, fresh)
+			out, rejErr := reopenStaleLiveReview(ctx, s, work, in.Detail, fresh)
 			return promotePlans{}, nil, out, rejErr
 		}
 		return promotePlans{}, nil, out, err
@@ -168,7 +168,7 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 				return promotePlans{}, nil, api.WorkerMergeResult{}, assessErr
 			}
 			work.review = nil
-			out, rejErr := s.reopenStaleLiveReview(ctx, work, in.Detail, fresh)
+			out, rejErr := reopenStaleLiveReview(ctx, s, work, in.Detail, fresh)
 			return promotePlans{}, nil, out, rejErr
 		}
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
@@ -284,7 +284,7 @@ func filterUnchosenAssessment(a *PromoteAssessment, chosen map[string]api.Worker
 
 // refusePromoteConflicts reports an assessment whose conflicts stop the promotion.
 func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteWork, detail string, assessment PromoteAssessment, scope promoteScope) (api.WorkerMergeResult, error) {
-	out, err := s.recordPendingReviewAssessment(ctx, work, detail, assessment, scope)
+	out, err := recordPendingReviewAssessment(ctx, s, work, detail, assessment, scope)
 	if err != nil {
 		return out, err
 	}
@@ -294,8 +294,8 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 // reopenStaleLiveReview refreshes the stored review after a concurrent target or worker change.
 // When the fresh assessment still has conflicts it rejects with them; when it is now clean it
 // returns the fresh pending review with ErrStalePreviewTargetChanged instead of a zero-conflict rejection.
-func (s *MergeService) reopenStaleLiveReview(ctx context.Context, work promoteWork, detail string, fresh PromoteAssessment) (api.WorkerMergeResult, error) {
-	out, err := s.recordPendingReviewAssessment(ctx, work, detail, fresh, wholeResult)
+func reopenStaleLiveReview(ctx context.Context, s *MergeService, work promoteWork, detail string, fresh PromoteAssessment) (api.WorkerMergeResult, error) {
+	out, err := recordPendingReviewAssessment(ctx, s, work, detail, fresh, wholeResult)
 	if err != nil {
 		return out, err
 	}
@@ -306,7 +306,7 @@ func (s *MergeService) reopenStaleLiveReview(ctx context.Context, work promoteWo
 	return out, checkpoint.ErrStalePreviewTargetChanged
 }
 
-func (s *MergeService) recordPendingReviewAssessment(ctx context.Context, work promoteWork, detail string, assessment PromoteAssessment, scope promoteScope) (api.WorkerMergeResult, error) {
+func recordPendingReviewAssessment(ctx context.Context, s *MergeService, work promoteWork, detail string, assessment PromoteAssessment, scope promoteScope) (api.WorkerMergeResult, error) {
 	out := api.WorkerMergeResult{
 		JobID:          work.overlayID,
 		Mode:           "merge",
