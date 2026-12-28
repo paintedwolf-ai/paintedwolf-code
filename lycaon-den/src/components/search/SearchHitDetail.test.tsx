@@ -384,6 +384,8 @@ describe("SearchHitDetail", () => {
 
     const detail = screen.getByTestId("search-hit-detail");
     expect(detail.getAttribute("data-root-id")).toBeNull();
+    expect(detail.getAttribute("data-den-source-path")).toBeNull();
+    expect(detail.getAttribute("data-den-source-line")).toBeNull();
     expect(detail.getAttribute("draggable")).not.toBe("true");
     expect(screen.queryByTestId("search-result-add-to-chat")).toBeNull();
 

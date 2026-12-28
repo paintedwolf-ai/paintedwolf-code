@@ -9,7 +9,7 @@ export function openSearchHit(
   navigate: (hit: SearchHit) => void,
 ): void {
   const display = searchHitDisplay(hit);
-  if (display.openLabel === "Open in chat" && hit.session_id?.trim()) {
+  if (display.openIntent === "chat" && hit.session_id?.trim()) {
     navigate(hit);
     return;
   }

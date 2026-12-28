@@ -100,18 +100,24 @@ export function SearchHitDetail(props: Props) {
     const hit = props.hit;
     const pathInfo = openableFile();
     const refs = props.rootRefs ?? [];
-    const rootId = pathInfo
-      ? resolveSearchHitPath(pathInfo.path, hit.root_id, refs)?.rootId
-      : undefined;
+    const explicitRootId = hit.root_id?.trim() || undefined;
+    const resolvedPath = pathInfo
+      ? resolveSearchHitPath(pathInfo.path, explicitRootId, refs)
+      : null;
+    const invalidExplicitRoot = Boolean(explicitRootId && !resolvedPath);
     return {
       "data-project-id": projectId() || undefined,
       "data-session-id": hit.session_id?.trim() || undefined,
       "data-source-ref": hit.source_ref?.trim() || undefined,
       "data-hit-kind": (hit.hit_kind ?? "").trim() || undefined,
-      "data-den-source-path": pathInfo?.path?.trim() || undefined,
+      "data-den-source-path": invalidExplicitRoot
+        ? undefined
+        : pathInfo?.path?.trim() || undefined,
       "data-den-source-line":
-        pathInfo?.line != null ? String(pathInfo.line) : undefined,
-      "data-root-id": rootId,
+        !invalidExplicitRoot && pathInfo?.line != null
+          ? String(pathInfo.line)
+          : undefined,
+      "data-root-id": resolvedPath?.rootId,
     };
   };
 
@@ -180,7 +186,7 @@ export function SearchHitDetail(props: Props) {
         >
           {display().openLabel}
         </button>
-        <Show when={openableFile() && display().openLabel !== "Open"}>
+        <Show when={openableFile() && display().openIntent === "chat"}>
           <button
             type="button"
             class="den-search-backlink"
