@@ -231,7 +231,7 @@ func TestRestartBeforeRetryRecoversRefusedEndAsUnknownAndPreservesCommitted(t *t
 
 	// Committed run must remain intact across restart and recovery.
 	gotCommitted := readTerminal(t, database, "committed")
-	if gotCommitted.outcome != string(processruns.OutcomeCompleted) ||
+	if gotCommitted.outcome != string(processruns.OutcomeSucceeded) ||
 		gotCommitted.subState != string(processruns.SubStateExited) ||
 		gotCommitted.exitCode.Int64 != 0 ||
 		gotCommitted.endedAt != timelayout.Format(committedEnd.At) {
