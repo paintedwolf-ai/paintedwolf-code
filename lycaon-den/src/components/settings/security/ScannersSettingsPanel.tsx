@@ -135,14 +135,16 @@ export function ScannersSettingsPanel(props: Props) {
         projectId ? client.listProjectScanners(projectId) : client.listScanners(),
         client.listScannerCatalog(),
       ]);
-      const pending = unresolvedCreated.get(client);
-      if (pending) {
-        for (const [id, createdSeq] of pending) {
-          if (createdSeq <= fetchSeq) pending.delete(id);
-        }
-      }
-      return { product, catalog, known: known.scanners };
+      return { product, catalog, known: known.scanners, client, fetchSeq };
     },
+  });
+  createEffect(() => scannerQuery.value(), (accepted) => {
+    if (!accepted) return;
+    const pending = unresolvedCreated.get(accepted.client);
+    if (!pending) return;
+    for (const [id, createdSeq] of pending) {
+      if (createdSeq <= accepted.fetchSeq) pending.delete(id);
+    }
   });
   const product = () => scannerQuery.value()?.product;
   const catalog = () => scannerQuery.value()?.catalog;
@@ -322,8 +324,8 @@ export function ScannersSettingsPanel(props: Props) {
       } else {
         await client.replaceScannerSlot(slot, candidate.id);
       }
-      clearUnresolved(client, candidate.id);
       if (!isCurrent()) return;
+      clearUnresolved(client, candidate.id);
       setPickerSlot(undefined);
       await reload().catch(() => undefined);
     } catch (err) {
