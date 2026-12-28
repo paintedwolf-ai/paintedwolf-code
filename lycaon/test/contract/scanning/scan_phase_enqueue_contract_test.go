@@ -70,6 +70,21 @@ func TestPhaseEnterSecurityRequestsBundledEngines(t *testing.T) {
 	if pass.CanonicalPath != canonicalDir || pass.Trigger != wire.ScanTriggerPhaseEnter {
 		t.Fatalf("recorded pass = (path=%q trigger=%q), want (path=%q trigger=%q)", pass.CanonicalPath, pass.Trigger, canonicalDir, wire.ScanTriggerPhaseEnter)
 	}
+	sessionIDs, err := store.FullPasses.SessionIDsForPass(ctx, pass.ID)
+	contractcheck.FailErr(t, "SessionIDsForPass", err)
+	if len(sessionIDs) != 1 || sessionIDs[0] != run.SessionID {
+		t.Fatalf("pass session audience = %v, want [%q]", sessionIDs, run.SessionID)
+	}
+	otherEntryPasses, err := store.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, 2)
+	contractcheck.FailErr(t, "FullPassesForWorkflowEntry(other entry)", err)
+	if len(otherEntryPasses) != 0 {
+		t.Fatalf("unrelated entry passes = %d, want 0", len(otherEntryPasses))
+	}
+	otherRunPasses, err := store.FullPasses.FullPassesForWorkflowEntry(ctx, "run-other", 1)
+	contractcheck.FailErr(t, "FullPassesForWorkflowEntry(other run)", err)
+	if len(otherRunPasses) != 0 {
+		t.Fatalf("unrelated run passes = %d, want 0", len(otherRunPasses))
+	}
 	scannerIDs := pass.ScannerIDs()
 	if len(scannerIDs) != 3 {
 		t.Fatalf("selected scanners = %v, want three bundled engines", scannerIDs)

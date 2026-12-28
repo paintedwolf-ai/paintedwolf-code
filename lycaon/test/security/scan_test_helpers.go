@@ -159,16 +159,19 @@ func SecurityToolContext(sessionID, dir, agent string) tools.ToolContext {
 
 // ProjectToolContext returns a ToolContext bound to the registered project and
 // attached root for projectDir, creating the project if it is not yet attached.
+// It fails if multiple registered projects share projectDir; callers with
+// shared roots must use ProjectToolContextForProject with an explicit projectID.
 func ProjectToolContext(t *testing.T, h *wiring.Harness, projectDir, sessionID, agent string) tools.ToolContext {
 	t.Helper()
 	wantCanon, err := scan.CanonicalPath(projectDir)
 	testutil.FailErr(t, "canonical project dir", err)
 
-	var (
+	type matchedProject struct {
 		projectID string
-		roots     []projectroot.RootRef
 		activeID  string
-	)
+		roots     []projectroot.RootRef
+	}
+	var matches []matchedProject
 	if h.Server != nil && h.Server.Admin.Scan.Projects != nil {
 		projects, err := h.Server.Admin.Scan.Projects.List(t.Context())
 		testutil.FailErr(t, "list projects", err)
@@ -179,8 +182,7 @@ func ProjectToolContext(t *testing.T, h *wiring.Harness, projectDir, sessionID, 
 				}
 				canon, cErr := scan.CanonicalPath(r.Path)
 				if cErr == nil && canon == wantCanon {
-					projectID = p.ID
-					activeID = r.ID
+					var roots []projectroot.RootRef
 					for _, pr := range p.Roots {
 						if pr.ID == "" || pr.Kind == "outside" {
 							continue
@@ -189,15 +191,29 @@ func ProjectToolContext(t *testing.T, h *wiring.Harness, projectDir, sessionID, 
 							ID: pr.ID, Label: pr.Label, Path: pr.Path, IsPrimary: pr.IsPrimary,
 						})
 					}
+					matches = append(matches, matchedProject{
+						projectID: p.ID,
+						activeID:  r.ID,
+						roots:     roots,
+					})
 					break
 				}
 			}
-			if projectID != "" {
-				break
-			}
 		}
 	}
-	if projectID == "" {
+	if len(matches) > 1 {
+		t.Fatalf("ProjectToolContext: %d registered projects share root %s; use ProjectToolContextForProject with an explicit projectID", len(matches), projectDir)
+	}
+	var (
+		projectID string
+		roots     []projectroot.RootRef
+		activeID  string
+	)
+	if len(matches) == 1 {
+		projectID = matches[0].projectID
+		activeID = matches[0].activeID
+		roots = matches[0].roots
+	} else {
 		proj := CreateProjectHTTP(t, h.Server, projectDir)
 		projectID = proj.ID
 		for _, r := range proj.Roots {
@@ -226,6 +242,60 @@ func ProjectToolContext(t *testing.T, h *wiring.Harness, projectDir, sessionID, 
 			ActiveRootID: activeID,
 		},
 	}
+}
+
+// ProjectToolContextForProject returns a ToolContext bound to the explicitly
+// requested projectID and its attached root matching projectDir.
+func ProjectToolContextForProject(t *testing.T, h *wiring.Harness, projectID, projectDir, sessionID, agent string) tools.ToolContext {
+	t.Helper()
+	if projectID == "" {
+		t.Fatal("ProjectToolContextForProject requires a non-empty projectID")
+	}
+	if h.Server == nil || h.Server.Admin.Scan.Projects == nil {
+		t.Fatal("ProjectToolContextForProject requires a harness with Projects store")
+	}
+	wantCanon, err := scan.CanonicalPath(projectDir)
+	testutil.FailErr(t, "canonical project dir", err)
+
+	projects, err := h.Server.Admin.Scan.Projects.List(t.Context())
+	testutil.FailErr(t, "list projects", err)
+	for _, p := range projects {
+		if p.ID != projectID {
+			continue
+		}
+		var (
+			roots    []projectroot.RootRef
+			activeID string
+		)
+		for _, r := range p.Roots {
+			if r.ID == "" || r.Kind == "outside" {
+				continue
+			}
+			roots = append(roots, projectroot.RootRef{
+				ID: r.ID, Label: r.Label, Path: r.Path, IsPrimary: r.IsPrimary,
+			})
+			canon, cErr := scan.CanonicalPath(r.Path)
+			if cErr == nil && canon == wantCanon {
+				activeID = r.ID
+			}
+		}
+		if activeID == "" {
+			t.Fatalf("project %s has no attached non-outside root matching %s", projectID, projectDir)
+		}
+		return tools.ToolContext{
+			Identity: tools.InvocationIdentity{
+				ProjectID: p.ID,
+				SessionID: sessionID,
+				Agent:     agent,
+			},
+			Source: tools.InvocationSource{
+				Roots:        roots,
+				ActiveRootID: activeID,
+			},
+		}
+	}
+	t.Fatalf("registered project %s not found", projectID)
+	return tools.ToolContext{}
 }
 
 // projectScan is a scan together with the project that addresses it.

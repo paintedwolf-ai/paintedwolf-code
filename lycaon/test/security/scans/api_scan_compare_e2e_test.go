@@ -72,7 +72,7 @@ func TestAPIScanCompareVerifyFixE2E(t *testing.T) {
 	raw, err := h.ToolRegistry.Run(context.Background(), "scan_compare", map[string]any{
 		"old_scan_id": oldID,
 		"new_scan_id": newID,
-	}, security.ProjectToolContext(t, h, projectDir, "", "implement"))
+	}, security.ProjectToolContextForProject(t, h, project.ID, projectDir, "", "implement"))
 	testutil.FailErr(t, "scan_compare tool", err)
 
 	var resp scan.Comparison
