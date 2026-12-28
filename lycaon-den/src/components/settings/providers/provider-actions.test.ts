@@ -198,7 +198,7 @@ describe("provider actions", () => {
     expect(replaceProviderCredential).not.toHaveBeenCalled();
     expect(formState.error).toBe("create refused");
 
-    // 2. Committed create + credential failure: catalog refreshes, credential error shown and remaining step is "credential".
+    // 2. Committed create + credential failure: refreshes catalog and sets "credential" step.
     await actions.addProvider();
     expect(createProvider).toHaveBeenCalledTimes(2);
     expect(replaceProviderCredential).toHaveBeenCalledTimes(1);
@@ -206,7 +206,7 @@ describe("provider actions", () => {
     expect(actions.pendingAddStep()).toBe("credential");
     expect(formState.error).toBe("credential store unavailable");
 
-    // 3. Retry after credential failure: skips createProvider, runs credential save, fails on reload with remaining step "reload".
+    // 3. Retry after credential failure: skips createProvider, saves credential, fails reload.
     await actions.addProvider();
     expect(createProvider).toHaveBeenCalledTimes(2);
     expect(replaceProviderCredential).toHaveBeenCalledTimes(2);
@@ -221,7 +221,7 @@ describe("provider actions", () => {
     expect(listProviders).toHaveBeenCalledTimes(2);
     expect(formState.error).toBeTruthy();
 
-    // 5. Restoring unchanged input (or clearing) and retrying finishes reload cleanly without re-creating or re-writing credential.
+    // 5. Restoring unchanged input finishes reload without re-creating or re-writing credential.
     formState = { ...formState, apiKey: "synthetic-key-1" };
     await actions.addProvider();
     expect(createProvider).toHaveBeenCalledTimes(2);
@@ -300,7 +300,7 @@ describe("provider actions", () => {
     expect(clientA.replaceProviderCredential).toHaveBeenCalledTimes(1);
     expect(formState.error).toBeTruthy();
 
-    // Switching to client B invalidates client A's pendingAdd: client B must NOT receive a credential write without its own create.
+    // Switching to client B invalidates client A's pendingAdd so client B must create first.
     activeClient = clientB;
     formState = { ...formState, models: "dep-a" };
     await actions.addProvider();
