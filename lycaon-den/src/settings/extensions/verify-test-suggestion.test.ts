@@ -1,6 +1,7 @@
 import { stubClient } from "../../test/client-fixture.ts";
 import { createRoot, createSignal } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { LycaonClient } from "../../api/client.ts";
 import type { VerifySettingsResponse } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createVerifyTestSuggestion } from "./verify-test-suggestion.ts";
@@ -172,7 +173,7 @@ describe("createVerifyTestSuggestion", () => {
     });
 
     await createRoot(async (dispose) => {
-      const [activeClient, setActiveClient] = createSignal(oldClient);
+      const [activeClient, setActiveClient] = createSignal<LycaonClient>(oldClient);
       const suggestion = createVerifyTestSuggestion({
         client: activeClient,
         appStore: createAppStore(),
