@@ -297,17 +297,13 @@ func TestInstalledPackOverrideStaysOffWithoutOwn(t *testing.T) {
 // selected via own, then reaches LoadEffectiveRegistrySchemas while remaining
 // distinct from top-level LoadEffectiveToolSchemas.
 func TestToolVoiceOperationSchemaConflictAndResolution(t *testing.T) {
-	_ = BuildForTest(t,
-		WithoutCoordinatorLoop(),
-		WithInstalledPack(examplePackDir(t, "tool-voice")),
-	)
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 	ctx := context.Background()
 	const unitID = "tools/operation-schemas/wc"
 
-	cat := extpacks.Active()
-	if cat == nil {
-		t.Fatal("app.Build installed no effective catalog")
-	}
+	extstatetest.InstallPack(t, extstatetest.DeviceScope(), "path:"+examplePackDir(t, "tool-voice"), "", "")
+	cat, err := extpacks.ApplyCatalog(ctx, nil, nil)
+	testutil.FailErr(t, "ApplyCatalog before own", err)
 	if cat.HasLoaded(unitID) {
 		t.Fatalf("%s has two providers (stock + example/tool-voice) and no own — it must not load", unitID)
 	}
