@@ -221,7 +221,15 @@ webE2e("file truth: ordinary source is never promoted to binary", async ({ page,
     await expect(host).toBeVisible({ timeout: 15_000 });
     const expected = expectedContent[name];
     if (expected === "") {
-      await expect(host.locator(".cm-content")).toHaveText("", { timeout: 15_000 });
+      await expect(host.locator(".cm-content")).toHaveAttribute("aria-placeholder", "Empty file", { timeout: 15_000 });
+      await expect.poll(() => host.locator(".cm-content").evaluate((el) => {
+        const node = el as unknown as {
+          cmTile?: { root?: { view?: { state?: { doc?: { length?: number } } } } };
+          cmView?: { view?: { state?: { doc?: { length?: number } } } };
+        };
+        const view = node.cmTile?.root?.view ?? node.cmView?.view;
+        return view?.state?.doc?.length ?? -1;
+      })).toBe(0);
     } else if (expected !== undefined) {
       await expect(host.locator(".cm-content")).toContainText(expected, { timeout: 15_000 });
     }
