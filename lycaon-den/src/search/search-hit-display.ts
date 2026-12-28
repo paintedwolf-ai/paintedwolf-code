@@ -13,6 +13,7 @@ export type SearchHitDisplay = {
   context?: string;
   preview?: { format: SearchHitPreviewFormat; text: string };
   kindLabel: string;
+  openIntent: "chat" | "open";
   openLabel: string;
   pivotPath?: string;
   openPath?: { path: string; line?: number };
@@ -55,17 +56,21 @@ function kindDisplayLabel(hit: SearchHit): string {
   return raw ? formatSentenceCase(raw) : "Hit";
 }
 
-function openLabelFor(hit: SearchHit): string {
+function openIntentFor(hit: SearchHit): "chat" | "open" {
   const kind = normalizeSearchHitKind(hit.hit_kind);
   const target = kind ? SEARCH_HIT_KIND_META[kind].openTarget : "chat_if_session";
   switch (target) {
     case "chat":
-      return "Open in chat";
+      return "chat";
     case "chat_if_session":
-      return hit.session_id ? "Open in chat" : "Open";
+      return hit.session_id?.trim() ? "chat" : "open";
     case "open":
-      return "Open";
+      return "open";
   }
+}
+
+function openLabelFor(intent: "chat" | "open"): string {
+  return intent === "chat" ? "Open in chat" : "Open";
 }
 
 function previewFromText(
@@ -118,7 +123,8 @@ export function searchHitDisplay(hit: SearchHit): SearchHitDisplay {
     context: hit.context?.trim() || undefined,
     preview: previewForHit(hit),
     kindLabel: kindDisplayLabel(hit),
-    openLabel: openLabelFor(hit),
+    openIntent: openIntentFor(hit),
+    openLabel: openLabelFor(openIntentFor(hit)),
     pivotPath: path,
     openPath: path ? { path, line } : undefined,
     openUrl: hit.url?.trim() || undefined,
