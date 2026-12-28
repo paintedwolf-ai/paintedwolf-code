@@ -71,9 +71,26 @@ it("routes editor, history, and surface actions to their owning controller", () 
     ["files.markSecret", f.options.editorActions.openMarkSecretDialog], ["files.revertFileChanges", f.options.restoration.runFileRevert],
     ["files.rejectHunk", f.options.restoration.runEditorHunkReject], ["files.toggleLineEndings", f.options.documents.toggleLineEndings],
   ] as const;
-  for (const [id, fn] of calls) { expect(invokeCommand(id)).toBe("ran"); expect(fn).toHaveBeenCalled(); }
+  for (const [id, fn] of calls) {
+    fn.mockClear();
+    expect(invokeCommand(id)).toBe("ran");
+    expect(fn).toHaveBeenCalledOnce();
+  }
+  // Re-verify ordered direction and forwarded arguments for multi-command handlers.
+  f.options.versions.stepVersion.mockClear();
+  expect(invokeCommand("files.previousVersion")).toBe("ran");
+  expect(invokeCommand("files.nextVersion")).toBe("ran");
+  expect(f.options.versions.stepVersion.mock.calls.map(([, dir]) => dir)).toEqual([-1, 1]);
+  f.options.runSourceHistory.mockClear();
+  expect(invokeCommand("files.undoLifecycle")).toBe("ran");
+  expect(invokeCommand("files.redoLifecycle")).toBe("ran");
   expect(f.options.runSourceHistory.mock.calls).toEqual([["undo"], ["redo"]]);
-  expect(f.options.restoration.runFileRevert).toHaveBeenCalledWith("root", "file.ts");
+  f.options.documents.performSave.mockClear();
+  expect(invokeCommand("files.save")).toBe("ran");
+  expect(f.options.documents.performSave).toHaveBeenCalledExactlyOnceWith(f.key);
+  f.options.restoration.runFileRevert.mockClear();
+  expect(invokeCommand("files.revertFileChanges")).toBe("ran");
+  expect(f.options.restoration.runFileRevert).toHaveBeenCalledExactlyOnceWith("root", "file.ts");
   invokeCommand("files.showSecretScreen"); expect(f.options.scope.setSaveError).toHaveBeenCalledWith("Secret report");
   invokeCommand("editor.goToLine"); expect(f.options.readerHandles.get(f.key)!.gotoLine).toHaveBeenCalledOnce();
   invokeCommand("files.openVersionHistory"); expect(f.clicked).toHaveBeenCalledOnce();
@@ -106,8 +123,12 @@ it("saves dirty tabs before close and delegates an empty close to the window", a
 });
 
 it("updates editor preferences through command handlers", () => {
-  fixture(); invokeCommand("editor.toggleLineNumbers"); invokeCommand("editor.toggleTabFocus");
-  expect(saveEditorLineNumbers).toHaveBeenCalledOnce(); expect(saveEditorTabMovesFocus).toHaveBeenCalledOnce();
+  fixture();
+  resetEditorPrefsForTests({ lineNumbers: true, tabMovesFocus: false });
+  expect(invokeCommand("editor.toggleLineNumbers")).toBe("ran");
+  expect(invokeCommand("editor.toggleTabFocus")).toBe("ran");
+  expect(saveEditorLineNumbers).toHaveBeenCalledExactlyOnceWith(false);
+  expect(saveEditorTabMovesFocus).toHaveBeenCalledExactlyOnceWith(true);
 });
 
 it("moves between Off, Wrap and Pretty, and leaves Pretty for the stored Wrap choice", () => {

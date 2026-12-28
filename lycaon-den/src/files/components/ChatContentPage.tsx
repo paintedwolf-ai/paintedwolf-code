@@ -18,7 +18,7 @@ import { createReadonlyTextEditor } from "../../components/source/reader/readonl
 import { ReadonlyFilesDocument } from "../editor/ReadonlyFilesDocument.tsx";
 import { editorPrettyPref } from "../../settings/editor/editor-prefs.ts";
 import type { PrettyConfig } from "../../components/source/pretty/pretty-rescan.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { writeClipboardText } from "../../utils/clipboard.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
 import { resolveEditorIdentity } from "../documents/editor-identity.ts";
 import { indentChipLabel } from "../../components/source/editor/indent-detect.ts";
@@ -152,7 +152,7 @@ export function ChatContentPage(props: { projectId: string; document: ChatConten
       return;
     }
     void (content ? content.copyAll(copyAbort.signal) : Promise.resolve(inlineEditor()?.state.doc.toString() ?? ""))
-      .then(copyTextToClipboard).catch(reportCopyError);
+      .then(writeClipboardText).catch(reportCopyError);
   };
   createEffect(() => props.onHandle, (report) => {
     report?.({ gotoLine });

@@ -65,7 +65,13 @@ export function createFilesTreeDrag(options: TreeDragOptions) {
     label: string;
   } | null>(null);
   let hoverExpandTimer: ReturnType<typeof setTimeout> | undefined;
+  let activeCleanup: (() => void) | undefined;
+  let activePointerId: number | undefined;
   const cancelDrag = () => {
+    const cleanup = activeCleanup;
+    activeCleanup = undefined;
+    activePointerId = undefined;
+    cleanup?.();
     if (hoverExpandTimer) clearTimeout(hoverExpandTimer);
     hoverExpandTimer = undefined;
     setDragSource(null);
@@ -117,7 +123,7 @@ export function createFilesTreeDrag(options: TreeDragOptions) {
     isDir: boolean,
     e: PointerEvent,
   ) => {
-    if (e.button !== 0 || !callbacks.onMovePath) return;
+    if (e.button !== 0 || !callbacks.onMovePath || activePointerId !== undefined) return;
     if (
       e.target instanceof HTMLElement &&
       e.target.closest(
@@ -126,10 +132,13 @@ export function createFilesTreeDrag(options: TreeDragOptions) {
     ) {
       return;
     }
+    const pointerId = e.pointerId;
+    activePointerId = pointerId;
     const startX = e.clientX;
     const startY = e.clientY;
     let dragging = false;
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       if (!dragging) {
         if (
           Math.abs(ev.clientX - startX) < DRAG_THRESHOLD_PX &&
@@ -164,14 +173,22 @@ export function createFilesTreeDrag(options: TreeDragOptions) {
         }
       }
     };
-    const finish = (commit: boolean, event?: PointerEvent) => {
+    const detach = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", onKey, true);
-      if (!dragging) return;
+    };
+    const finish = (commit: boolean, event?: PointerEvent) => {
+      if (event && event.pointerId !== pointerId) return;
+      if (!dragging) {
+        activeCleanup = undefined;
+        activePointerId = undefined;
+        detach();
+        return;
+      }
       const src = dragSource();
-      const target = dropTarget();
+      const target = commit && event ? dropTargetFromPoint(event.clientX, event.clientY) : null;
       const assessment = assessDrop(src, target);
       const claimedByChat =
         src && event
@@ -196,13 +213,14 @@ export function createFilesTreeDrag(options: TreeDragOptions) {
         .finally(() => setMovePending(null));
     };
     const up = (event: PointerEvent) => finish(true, event);
-    const cancel = () => finish(false);
+    const cancel = (event: PointerEvent) => finish(false, event);
     const onKey = (ke: KeyboardEvent) => {
       if (ke.key === "Escape" && dragging) {
         ke.stopPropagation();
         finish(false);
       }
     };
+    activeCleanup = detach;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);

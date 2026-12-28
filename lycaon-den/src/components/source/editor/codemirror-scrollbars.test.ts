@@ -98,14 +98,19 @@ describe("source editor scrollbars", () => {
     }
   });
 
-  it("does not request a scrollbar update for selection-only transactions", () => {
+  it("does not request a scrollbar update for selection-only transactions after attach, but updates on doc changes", async () => {
     const view = new EditorView({
       state: createSourceEditorState({ surface: "files", doc: "one\ntwo\n", editable: true }),
     });
     try {
+      await waitFor(() => expect(attach).toHaveBeenCalledOnce());
       updateScrollbar.mockClear();
       view.dispatch({ selection: { anchor: 1 } });
+      await new Promise((resolve) => requestAnimationFrame(resolve));
       expect(updateScrollbar).not.toHaveBeenCalled();
+
+      view.dispatch({ changes: { from: 0, insert: "zero\n" } });
+      await waitFor(() => expect(updateScrollbar).toHaveBeenCalled());
     } finally {
       view.destroy();
     }

@@ -111,6 +111,21 @@ it("opens selected files and builds tab menus from current buffer identities", (
   expect(f.interaction.ctxMenu()).toBeNull();
 });
 
+it("dismisses an open context menu when the active buffer changes", () => {
+  const f = fixture();
+  f.interaction.openFile({ rootId: "root", rootLabel: "Root", path: "src/a.ts" }, "permanent");
+  const keyA = f.state().activeKey!;
+  flush();
+  f.interaction.openTabContextMenu(keyA, { x: 12, y: 20 });
+  flush();
+  expect(f.interaction.ctxMenu()?.items.length).toBeGreaterThan(0);
+
+  // Switching to a different buffer dismisses the open menu.
+  f.interaction.openFile({ rootId: "root", rootLabel: "Root", path: "src/b.ts" }, "permanent");
+  flush();
+  expect(f.interaction.ctxMenu()).toBeNull();
+});
+
 it("opens live rows through their location and retained deletions by their history address", async () => {
   const f = fixture();
   const rootId = "outside";

@@ -101,7 +101,8 @@ const FACT_BINDERS: Record<
 };
 
 function shellFactLookup(state: ShellFactState): FactLookup {
-  return (fact, operand) => FACT_BINDERS[fact]?.(state, operand) ?? false;
+  return (fact, operand) =>
+    Object.hasOwn(FACT_BINDERS, fact) ? (FACT_BINDERS[fact]?.(state, operand) ?? false) : false;
 }
 
 /** Live fact state, republished on every shell store change. */
