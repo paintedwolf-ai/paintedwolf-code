@@ -355,11 +355,22 @@ class ReceiptSinkTests(unittest.TestCase):
                 )
             self.assertFalse((root / "missing-schema.json").exists())
 
-            # 2. Browser-driven desktop-stack receipts must be rejected from the native sink.
+            # 2. Browser-driven desktop-stack receipts must be rejected from the native sink
+            #    whether markers appear together or individually (including padded strings).
             browser_cases = [
                 {
                     "schema": "wea-desktop-browser-den-v1",
                     "tier": "desktop-browser",
+                    "passed": True,
+                },
+                {
+                    "schema": " wea-desktop-browser-den-v1 ",
+                    "tier": "native-den-tauri-app",
+                    "passed": True,
+                },
+                {
+                    "schema": "wea-native-den-linux-tauri-v1",
+                    "tier": " desktop-browser ",
                     "passed": True,
                 },
                 {
@@ -380,6 +391,37 @@ class ReceiptSinkTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     receipt_sink.emit_native_receipt(out_path, payload)
                 self.assertFalse(out_path.exists())
+
+            # 3. Caller-supplied defaults are projected onto disk, return value, and stdout.
+            defaulted_path = root / "defaulted.json"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                defaulted = receipt_sink.emit_native_receipt(
+                    defaulted_path,
+                    {"passed": True},
+                    default_schema="wea-native-den-linux-tauri-v1",
+                    default_tier="native-den-tauri-app",
+                    emit_stdout=True,
+                )
+            self.assertEqual(defaulted["schema"], "wea-native-den-linux-tauri-v1")
+            self.assertEqual(defaulted["tier"], "native-den-tauri-app")
+            self.assertEqual(json.loads(defaulted_path.read_text(encoding="utf-8")), defaulted)
+            self.assertEqual(json.loads(buf.getvalue()), defaulted)
+
+            # 4. Expected schema/tier rejects crossed native modes without writing output.
+            crossed_path = root / "crossed.json"
+            with self.assertRaises(ValueError):
+                receipt_sink.emit_native_receipt(
+                    crossed_path,
+                    {
+                        "schema": "wea-native-den-linux-tauri-v1",
+                        "tier": "native-den-tauri-app",
+                        "passed": True,
+                    },
+                    expected_schema="wea-native-den-macos-wkwebview-v1",
+                    expected_tier="native-den-wkwebview",
+                )
+            self.assertFalse(crossed_path.exists())
 
 
 if __name__ == "__main__":
