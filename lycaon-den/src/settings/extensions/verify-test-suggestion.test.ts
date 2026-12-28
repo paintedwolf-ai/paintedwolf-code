@@ -3,7 +3,7 @@ import { createRoot, createSignal } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import type { VerifySettingsResponse } from "../../api/types.ts";
-import { selectProjectNotices } from "../../notices/notice-select.ts";
+import { noticeScopeKey, projectScope } from "../../notices/notice-scope.ts";
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createVerifyTestSuggestion } from "./verify-test-suggestion.ts";
@@ -316,7 +316,7 @@ describe("createVerifyTestSuggestion", () => {
 
         // Current-intent failure surfaces one notice in project "a".
         await expect(suggestion.accept()).rejects.toThrow("permission denied");
-        const projectANotices = selectProjectNotices(noticeStore.index(), "a");
+        const projectANotices = noticeStore.index().get(noticeScopeKey(projectScope("a"))) ?? [];
         expect(projectANotices).toHaveLength(1);
         expect(projectANotices[0]?.code).toBe("verify_test_suggestion_failed");
         expect(projectANotices[0]?.message).toContain("permission denied");
@@ -329,8 +329,8 @@ describe("createVerifyTestSuggestion", () => {
         rejectStale(new Error("stale failure"));
         await expect(pendingStale).rejects.toThrow("stale failure");
 
-        expect(selectProjectNotices(noticeStore.index(), "b")).toHaveLength(0);
-        expect(selectProjectNotices(noticeStore.index(), "a")).toHaveLength(1);
+        expect(noticeStore.index().get(noticeScopeKey(projectScope("b"))) ?? []).toHaveLength(0);
+        expect(noticeStore.index().get(noticeScopeKey(projectScope("a"))) ?? []).toHaveLength(1);
         dispose();
       });
     } finally {

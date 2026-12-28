@@ -2,7 +2,7 @@ import { stubClient } from "../test/client-fixture.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { VerifySettingsResponse } from "../api/types.ts";
-import { selectProjectNotices } from "../notices/notice-select.ts";
+import { noticeScopeKey, projectScope } from "../notices/notice-scope.ts";
 import { createNoticeStore, registerNoticePublisher } from "../notices/notice-store.ts";
 import { createAppStore } from "../store/app-state.ts";
 import { createVerifyTestSuggestion } from "../settings/extensions/verify-test-suggestion.ts";
@@ -139,7 +139,7 @@ describe("VerifyTestNudge", () => {
         expect((screen.getByTestId("system-nudge-primary") as HTMLButtonElement).disabled).toBe(false),
       );
       expect(screen.getByTestId("verify-test-nudge")).toBeTruthy();
-      expect(selectProjectNotices(noticeStore.index(), "proj-1")[0]?.message).toContain("dismiss failed");
+      expect((noticeStore.index().get(noticeScopeKey(projectScope("proj-1"))) ?? [])[0]?.message).toContain("dismiss failed");
 
       fireEvent.click(screen.getByTestId("system-nudge-primary"));
       await waitFor(() => expect(updateVerifySettings).toHaveBeenCalledTimes(1));
@@ -147,7 +147,7 @@ describe("VerifyTestNudge", () => {
         expect((screen.getByTestId("system-nudge-primary") as HTMLButtonElement).disabled).toBe(false),
       );
       expect(screen.getByTestId("verify-test-nudge")).toBeTruthy();
-      const noticesAfterAcceptFail = selectProjectNotices(noticeStore.index(), "proj-1");
+      const noticesAfterAcceptFail = noticeStore.index().get(noticeScopeKey(projectScope("proj-1"))) ?? [];
       expect(noticesAfterAcceptFail).toHaveLength(1);
       expect(noticesAfterAcceptFail[0]?.message).toContain("accept failed");
 
