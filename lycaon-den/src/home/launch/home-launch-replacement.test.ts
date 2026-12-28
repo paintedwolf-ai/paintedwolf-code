@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { createRoot } from "solid-js";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -91,7 +90,7 @@ function installNativeHomeOutboxMock(options?: { failNextCommit?: boolean }) {
       case "read_home_outbox_blob": {
         const { itemId } = args as { itemId: string };
         const bytes = blobs.get(itemId);
-        if (!bytes) throw { code: "missing", message: "missing" };
+        if (!bytes) throw Object.assign(new Error("missing"), { code: "missing" });
         return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
       }
       case "sweep_home_outbox": {
@@ -131,7 +130,7 @@ function makeFailedLaunch(launchId: string, itemId: string): LaunchRecord {
     compositionId: "comp-1",
     compositionRevision: 1,
     text: "Fix workspace setup",
-    mode: "act",
+    mode: "agent",
     chips: [
       {
         kind: "bytes",
@@ -146,10 +145,14 @@ function makeFailedLaunch(launchId: string, itemId: string): LaunchRecord {
     promptOperationId: launchId,
     hostState: {
       launch_id: launchId,
+      phase: "failed",
       revision: 2,
-      status: "failed",
-      failure: "workspace_create_failed",
-    } as LaunchRecord["hostState"],
+      first_prompt: { operation_id: launchId, admitted: false },
+      failure: {
+        code: "project_create_failed",
+        resumable: false,
+      },
+    },
   };
 }
 
@@ -366,7 +369,7 @@ describe("atomic home launch replacement and intake sweep safety", () => {
     let composition!: ReturnType<typeof createHomeComposition>;
     createRoot((end) => {
       dispose = end;
-      composition = createHomeComposition({ mode: () => "act" });
+      composition = createHomeComposition({ mode: () => "agent" });
     });
 
     try {
@@ -399,6 +402,7 @@ describe("atomic home launch replacement and intake sweep safety", () => {
 
       // Clearing attachments and flushing afterPaint drops reachability so sweep reclaims with zero leak.
       composition.clearAttachments();
+      await flushMicrotasks();
       flushPaintCallbacks();
       await launchStore.writeChain;
       await flushMicrotasks();
