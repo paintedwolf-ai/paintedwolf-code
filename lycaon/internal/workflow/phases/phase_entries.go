@@ -10,6 +10,7 @@ import (
 
 type PhaseObligations interface {
 	TriggerOnEnter(context.Context, *api.WorkflowRun, int64, string, workflowdef.PhaseDef) error
+	EnsureOnEnter(context.Context, *api.WorkflowRun, int64, string, workflowdef.PhaseDef) error
 }
 type PhaseExplanations interface {
 	Append(context.Context, *api.WorkflowRun, workflowdef.PhaseDef)

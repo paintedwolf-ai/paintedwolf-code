@@ -47,7 +47,7 @@ func descriptorOpeningOrder() []invariants.Invariant {
 		{"sourcecatalog", "structuralScanDirectoryCache.remember", "descriptors.TryAcquire", "sourcecatalog.duplicateStructuralScanDirectoryFile"},
 		{"repochange", "admitFSEventStream", "descriptors.TryAcquire", "repochange.startFSEventStreamPaths"},
 		{"repochange", "fsnotifyMux.subscribe", "descriptors.TryAcquire", "repochange.newBackendStream"},
-		{"session/store", "sqlTurns.SettleTurn", "session/store.acquireTurnStorage", "session/store.finishTurnSQL"},
+		{"session/store", "sqlTurns.SettleTurnWithHandoff", "session/store.acquireTurnStorage", "session/store.finishTurnSQL"},
 		{"session/store", "publishModelOutput", "session/store.acquireTurnStorage", "session/store.publish"},
 		{"db", "boundedConnector.Connect", "descriptors.TryAcquire", "database/sql/driver.Connect"},
 		{"exec", "StartPTY", "exec.pipelineLease", "exec.newRunGuard"},

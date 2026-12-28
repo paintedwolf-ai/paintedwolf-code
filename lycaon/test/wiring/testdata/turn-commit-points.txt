@@ -21,6 +21,7 @@ event_outbox:delete #18
 event_outbox:delete #19
 event_outbox:delete #2
 event_outbox:delete #20
+event_outbox:delete #21
 event_outbox:delete #3
 event_outbox:delete #4
 event_outbox:delete #5
@@ -48,6 +49,7 @@ event_outbox:insert history_storage_clock:update workflow_commands:insert workfl
 event_outbox:insert history_storage_clock:update workflow_runs:update #1
 event_outbox:insert history_storage_clock:update workflow_runs:update #2
 event_outbox:insert history_storage_clock:update workflow_runs:update #3
+event_outbox:insert history_storage_clock:update workflow_runs:update #4
 history_storage_clock:update llm_calls:insert llm_cost_totals:insert #1
 history_storage_clock:update llm_calls:insert llm_cost_totals:insert #2
 history_storage_clock:update llm_calls:update llm_cost_totals:delete llm_cost_totals:insert llm_cost_totals:update #1

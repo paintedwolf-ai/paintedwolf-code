@@ -24,15 +24,6 @@ func (t *sqlTurns) LatestTurnHeadState(ctx context.Context, sessionID string) (T
 	}, nil
 }
 
-// LatestTurnStatus reads the session turn head, including a resumed execution.
-func (t *sqlTurns) LatestTurnStatus(ctx context.Context, sessionID string) (TurnStatus, error) {
-	state, err := t.LatestTurnHeadState(ctx, sessionID)
-	if err != nil {
-		return "", err
-	}
-	return state.Status, nil
-}
-
 // ClearContinuationHandoff revokes any continuation handoff on the session's
 // current turn head so a subsequent person stop survives restarts.
 func (t *sqlTurns) ClearContinuationHandoff(ctx context.Context, sessionID string) error {

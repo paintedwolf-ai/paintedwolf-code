@@ -164,7 +164,7 @@ func TestQueuedWakeRetainsDecisionAndBatchIdentity(t *testing.T) {
 func TestWorkflowObservationDoesNotConsumeAnotherRun(t *testing.T) {
 	f := newQueuedWaitFixture(t)
 	observe := f.loop.Observations.ObservePrompt(t.Context(), "session")
-	pending := pendingLoopWake{wake: anchor.PhaseAdvanced, seq: f.loop.Nudges.nudgeSeq.Add(1), runID: "run", revision: 5}
+	pending := pendingLoopWake{wake: anchor.PhaseAdvanced, seq: f.loop.Nudges.nudgeSeq.Add(1), runID: "run", entryID: 5}
 	observe(inject.CoordinatorTurnFrame{WorkflowRevision: 100, RunContext: api.CoordinatorRunContext{RunID: "another-run"}})
 	if f.loop.Observations.wakeConsumed(t.Context(), "session", pending) {
 		t.Fatal("a different workflow run consumed the wake")
@@ -173,7 +173,7 @@ func TestWorkflowObservationDoesNotConsumeAnotherRun(t *testing.T) {
 
 func TestWorkflowObservationRequiresTheEventRevisionEvenWhenQueuedBeforeCapture(t *testing.T) {
 	f := newQueuedWaitFixture(t)
-	pending := pendingLoopWake{wake: anchor.PhaseAdvanced, seq: f.loop.Nudges.nudgeSeq.Add(1), runID: "run", revision: 5}
+	pending := pendingLoopWake{wake: anchor.PhaseAdvanced, seq: f.loop.Nudges.nudgeSeq.Add(1), runID: "run", entryID: 5}
 	f.loop.Observations.ObservePrompt(t.Context(), "session")(inject.CoordinatorTurnFrame{WorkflowRevision: 4, RunContext: api.CoordinatorRunContext{RunID: "run"}})
 	if f.loop.Observations.wakeConsumed(t.Context(), "session", pending) {
 		t.Fatal("sequence order substituted for the required workflow revision")
@@ -184,7 +184,7 @@ func TestObservedWakeStillDeliversUnconsumedGuidance(t *testing.T) {
 	f := newQueuedWaitFixture(t)
 	f.deps.HasQueuedKick = func(string, string) bool { return true }
 	f.loop.SetDeps(f.deps)
-	pending := pendingLoopWake{wake: anchor.PhaseAdvanced, inform: anchor.PhaseAdvanced, informHandled: true, seq: f.loop.Nudges.nudgeSeq.Add(1), runID: "run", revision: 5}
+	pending := pendingLoopWake{wake: anchor.PhaseAdvanced, inform: anchor.PhaseAdvanced, informHandled: true, seq: f.loop.Nudges.nudgeSeq.Add(1), runID: "run", entryID: 5}
 	f.loop.Observations.ObservePrompt(t.Context(), "session")(inject.CoordinatorTurnFrame{WorkflowRevision: 5, RunContext: api.CoordinatorRunContext{RunID: "run"}})
 	if f.loop.Observations.wakeConsumed(t.Context(), "session", pending) {
 		t.Fatal("queued guidance was discarded with observed board facts")

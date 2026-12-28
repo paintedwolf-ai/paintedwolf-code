@@ -24,7 +24,7 @@ func TestDescriptorAdmissionOrder(t *testing.T) {
 		{"sourcecatalog", "structuralScanDirectoryCache.remember", "descriptors.TryAcquire", "duplicateStructuralScanDirectoryFile", ""},
 		{"repochange", "admitFSEventStream", "descriptors.TryAcquire", "startFSEventStreamPaths", ""},
 		{"repochange", "fsnotifyMux.subscribe", "descriptors.TryAcquire", "newBackendStream", ""},
-		{"session/store", "sqlTurns.SettleTurn", "acquireTurnStorage", "finishTurnSQL", ""},
+		{"session/store", "sqlTurns.SettleTurnWithHandoff", "acquireTurnStorage", "finishTurnSQL", ""},
 		{"session/store", "publishModelOutput", "acquireTurnStorage", "publish", ""},
 		{"db", "boundedConnector.Connect", "descriptors.TryAcquire", "connector.Connect(nil)", ""},
 		{"exec", "StartPTY", "pipelineLease", "newRunGuard", ""},
