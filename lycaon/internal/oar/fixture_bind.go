@@ -79,13 +79,17 @@ func ValidateUniqueFixtureIDs(fixtures []ConformanceFixture) error {
 	return nil
 }
 
-type admittedRuleIndex struct {
+// AdmittedRuleIndex indexes admitted YAML rules by qualified and bare identity
+// so conformance fixtures bind directly to the admitted rule set.
+type AdmittedRuleIndex struct {
 	byQualified map[RuleRef]*Rule
 	byBareID    map[string][]*Rule
 }
 
-func indexAdmittedRules(admitted []*Rule) (*admittedRuleIndex, error) {
-	idx := &admittedRuleIndex{
+// NewAdmittedRuleIndex builds an identity index over admitted rules, rejecting
+// empty or duplicate qualified identities.
+func NewAdmittedRuleIndex(admitted []*Rule) (*AdmittedRuleIndex, error) {
+	idx := &AdmittedRuleIndex{
 		byQualified: make(map[RuleRef]*Rule, len(admitted)),
 		byBareID:    make(map[string][]*Rule, len(admitted)),
 	}
@@ -109,7 +113,7 @@ func indexAdmittedRules(admitted []*Rule) (*admittedRuleIndex, error) {
 	return idx, nil
 }
 
-func (idx *admittedRuleIndex) resolve(ref RuleRef) (*Rule, error) {
+func (idx *AdmittedRuleIndex) resolve(ref RuleRef) (*Rule, error) {
 	if ref.Namespace != "" {
 		r, ok := idx.byQualified[ref]
 		if !ok {
@@ -133,18 +137,9 @@ func (idx *admittedRuleIndex) resolve(ref RuleRef) (*Rule, error) {
 	}
 }
 
-// BindFixtureToRules replaces fx.Rule with the admitted YAML rule document(s)
-// matching the fixture's referenced rule identities in declared order.
-// Returns the bound fixture and the resolved admitted rules in declared order.
-func BindFixtureToRules(fx ConformanceFixture, admitted []*Rule) (ConformanceFixture, []*Rule, error) {
-	idx, err := indexAdmittedRules(admitted)
-	if err != nil {
-		return ConformanceFixture{}, nil, err
-	}
-	return bindFixtureWithIndex(fx, idx)
-}
-
-func bindFixtureWithIndex(fx ConformanceFixture, idx *admittedRuleIndex) (ConformanceFixture, []*Rule, error) {
+// BindFixture replaces fx.Rule with the admitted YAML rule document(s) matching
+// the fixture's referenced rule identities in declared order.
+func (idx *AdmittedRuleIndex) BindFixture(fx ConformanceFixture) (ConformanceFixture, []*Rule, error) {
 	refs, err := FixtureRuleRefs(fx)
 	if err != nil {
 		return ConformanceFixture{}, nil, err

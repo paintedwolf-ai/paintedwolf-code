@@ -81,13 +81,17 @@ func TestBindFixtureToRules_IdentityOrderAndDiagnostics(t *testing.T) {
 	}
 
 	// Declared multi-rule order is preserved using minimal identity-only refs.
+	abIdx, err := NewAdmittedRuleIndex([]*Rule{ruleA, ruleB})
+	if err != nil {
+		t.Fatalf("NewAdmittedRuleIndex(A, B): %v", err)
+	}
 	multiFx := ConformanceFixture{
 		ID:   "multi-order",
 		Rule: json.RawMessage(`[{"id":"RULE_B"},{"id":"RULE_A"}]`),
 	}
-	bound, resolved, err := BindFixtureToRules(multiFx, []*Rule{ruleA, ruleB})
+	bound, resolved, err := abIdx.BindFixture(multiFx)
 	if err != nil {
-		t.Fatalf("BindFixtureToRules(multi-order): %v", err)
+		t.Fatalf("BindFixture(multi-order): %v", err)
 	}
 	if len(resolved) != 2 || resolved[0].ID != "RULE_B" || resolved[1].ID != "RULE_A" {
 		t.Fatalf("resolved order = %+v, want [RULE_B RULE_A]", resolved)
@@ -101,30 +105,38 @@ func TestBindFixtureToRules_IdentityOrderAndDiagnostics(t *testing.T) {
 	}
 
 	// Missing admitted rule fails explicitly.
+	aIdx, err := NewAdmittedRuleIndex([]*Rule{ruleA})
+	if err != nil {
+		t.Fatalf("NewAdmittedRuleIndex(A): %v", err)
+	}
 	missingFx := ConformanceFixture{ID: "missing", Rule: json.RawMessage(`{"id":"NO_SUCH_RULE"}`)}
-	if _, _, err := BindFixtureToRules(missingFx, []*Rule{ruleA}); err == nil || !strings.Contains(err.Error(), "missing admitted rule") {
+	if _, _, err := aIdx.BindFixture(missingFx); err == nil || !strings.Contains(err.Error(), "missing admitted rule") {
 		t.Fatalf("expected missing admitted rule error, got %v", err)
 	}
 
 	// Ambiguous bare ID across namespaces fails, while namespace-qualified ref succeeds.
+	sharedIdx, err := NewAdmittedRuleIndex([]*Rule{sharedOne, sharedTwo})
+	if err != nil {
+		t.Fatalf("NewAdmittedRuleIndex(shared): %v", err)
+	}
 	ambigFx := ConformanceFixture{ID: "ambig", Rule: json.RawMessage(`{"id":"SHARED"}`)}
-	if _, _, err := BindFixtureToRules(ambigFx, []*Rule{sharedOne, sharedTwo}); err == nil || !strings.Contains(err.Error(), "ambiguous rule identity") {
+	if _, _, err := sharedIdx.BindFixture(ambigFx); err == nil || !strings.Contains(err.Error(), "ambiguous rule identity") {
 		t.Fatalf("expected ambiguous rule identity error, got %v", err)
 	}
 	qualFx := ConformanceFixture{ID: "qualified", Rule: json.RawMessage(`{"id":"SHARED","namespace":"ns.two"}`)}
-	if _, gotRules, err := BindFixtureToRules(qualFx, []*Rule{sharedOne, sharedTwo}); err != nil || len(gotRules) != 1 || gotRules[0].Namespace != "ns.two" {
+	if _, gotRules, err := sharedIdx.BindFixture(qualFx); err != nil || len(gotRules) != 1 || gotRules[0].Namespace != "ns.two" {
 		t.Fatalf("qualified ref failed: rules=%+v err=%v", gotRules, err)
 	}
 
 	// Duplicate admitted rule identity fails explicitly.
 	dupAdmitted := &Rule{ID: "RULE_A", Namespace: "ns.one", raw: map[string]any{"id": "RULE_A"}}
-	if _, _, err := BindFixtureToRules(ConformanceFixture{ID: "dup", Rule: json.RawMessage(`{"id":"RULE_A"}`)}, []*Rule{ruleA, dupAdmitted}); err == nil || !strings.Contains(err.Error(), "duplicate admitted rule identity") {
+	if _, err := NewAdmittedRuleIndex([]*Rule{ruleA, dupAdmitted}); err == nil || !strings.Contains(err.Error(), "duplicate admitted rule identity") {
 		t.Fatalf("expected duplicate admitted rule identity error, got %v", err)
 	}
 
 	// Orphan fixture (empty rule id) fails explicitly.
 	orphanFx := ConformanceFixture{ID: "orphan", Rule: json.RawMessage(`{}`)}
-	if _, _, err := BindFixtureToRules(orphanFx, []*Rule{ruleA}); err == nil || !strings.Contains(err.Error(), "orphan") {
+	if _, _, err := aIdx.BindFixture(orphanFx); err == nil || !strings.Contains(err.Error(), "orphan") {
 		t.Fatalf("expected orphan fixture error, got %v", err)
 	}
 

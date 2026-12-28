@@ -122,13 +122,17 @@ func runPortablePackFixtures(ctx context.Context, dir string, rules []*Rule) (ma
 	if err := ValidateUniqueFixtureIDs(fixtures); err != nil {
 		return nil, 0, err
 	}
+	idx, err := NewAdmittedRuleIndex(rules)
+	if err != nil {
+		return nil, 0, err
+	}
 	runner, err := NewConformanceRunner("")
 	if err != nil {
 		return nil, 0, err
 	}
 	failed := map[string]string{}
 	for _, fx := range fixtures {
-		bound, _, err := BindFixtureToRules(fx, rules)
+		bound, _, err := idx.BindFixture(fx)
 		if err != nil {
 			failed[fixtureName(fx)] = err.Error()
 			continue

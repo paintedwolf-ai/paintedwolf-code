@@ -170,21 +170,21 @@ func CheckRuleFiles(ctx context.Context, paths []string, opts RuleCheckOptions) 
 	for _, item := range admitted {
 		admittedRules = append(admittedRules, item.rule)
 	}
-	idx, err := indexAdmittedRules(admittedRules)
+	idx, err := NewAdmittedRuleIndex(admittedRules)
 	if err != nil {
 		return nil, err
 	}
-	var corpusIdx *admittedRuleIndex
+	var corpusIdx *AdmittedRuleIndex
 	if len(unselected) > 0 {
 		allRules := make([]*Rule, 0, len(admittedRules)+len(unselected))
 		allRules = append(allRules, admittedRules...)
 		allRules = append(allRules, unselected...)
-		corpusIdx, _ = indexAdmittedRules(allRules)
+		corpusIdx, _ = NewAdmittedRuleIndex(allRules)
 	}
 
 	fixturesByRule := map[*Rule][]ConformanceFixture{}
 	for _, entry := range fixtures {
-		bound, rules, bindErr := bindFixtureWithIndex(entry.fx, idx)
+		bound, rules, bindErr := idx.BindFixture(entry.fx)
 		if bindErr != nil {
 			if !entry.explicit && corpusIdx != nil && fixtureTargetsUnselectedSibling(entry.fx, idx, corpusIdx) {
 				continue
@@ -257,7 +257,7 @@ type fixtureEntry struct {
 	fx       ConformanceFixture
 }
 
-func fixtureTargetsUnselectedSibling(fx ConformanceFixture, admitted, corpus *admittedRuleIndex) bool {
+func fixtureTargetsUnselectedSibling(fx ConformanceFixture, admitted, corpus *AdmittedRuleIndex) bool {
 	refs, err := FixtureRuleRefs(fx)
 	if err != nil {
 		return false

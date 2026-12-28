@@ -107,9 +107,10 @@ func TestTutorialPackRuleLoadsAndConforms(t *testing.T) {
 		t.Fatalf("tutorial conformance fixtures = %d want 2 (one firing, one not)", len(fixtures))
 	}
 	contractcheck.FailErr(t, "unique fixture ids", oar.ValidateUniqueFixtureIDs(fixtures))
-	admitted := rs.All()
+	idx, err := oar.NewAdmittedRuleIndex(rs.All())
+	contractcheck.FailErr(t, "index admitted rules", err)
 	for _, fx := range fixtures {
-		bound, _, err := oar.BindFixtureToRules(fx, admitted)
+		bound, _, err := idx.BindFixture(fx)
 		contractcheck.FailErr(t, "bind fixture "+fx.ID, err)
 		if err := cr.RunFixture(context.Background(), bound); err != nil {
 			t.Errorf("%s: %v", fx.ID, err)
@@ -145,11 +146,12 @@ func TestTutorialPackConformanceDetectsYAMLRuleMutation(t *testing.T) {
 	contractcheck.FailErr(t, "conformance runner", err)
 	fixtures, err := oar.LoadFixturesDir(filepath.Join(tmpPack, "conformance"))
 	contractcheck.FailErr(t, "load fixtures", err)
-	admitted := rs.All()
+	idx, err := oar.NewAdmittedRuleIndex(rs.All())
+	contractcheck.FailErr(t, "index mutated rules", err)
 
 	failed := map[string]error{}
 	for _, fx := range fixtures {
-		bound, _, err := oar.BindFixtureToRules(fx, admitted)
+		bound, _, err := idx.BindFixture(fx)
 		contractcheck.FailErr(t, "bind fixture "+fx.ID, err)
 		if err := cr.RunFixture(context.Background(), bound); err != nil {
 			failed[fx.ID] = err
