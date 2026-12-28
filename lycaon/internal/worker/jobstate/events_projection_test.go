@@ -44,7 +44,7 @@ func TestEnqueueJobEventTxProjectsPublicResultThroughOutboxAndPreservesDurableSe
 			MutationTools:    []string{"edit_file"},
 			SurveyTools:      []string{"read_file"},
 			ReceiptCount:     2,
-			DiffStat:         []api.WorkerDiffStat{{Path: "pkg/sample.go", Added: 4, Removed: 1}},
+			DiffStat:         []api.WorkerDiffStat{{Path: "pkg/sample.go", Insertions: 4, Deletions: 1}},
 		},
 	}
 	resultJSON, err := json.Marshal(durableResult)
@@ -105,7 +105,7 @@ func TestEnqueueJobEventTxProjectsPublicResultThroughOutboxAndPreservesDurableSe
 		!slices.Equal(cr.MutationTools, []string{"edit_file"}) ||
 		!slices.Equal(cr.SurveyTools, []string{"read_file"}) ||
 		cr.ReceiptCount != 2 ||
-		len(cr.DiffStat) != 1 || cr.DiffStat[0].Added != 4 || cr.DiffStat[0].Removed != 1 {
+		len(cr.DiffStat) != 1 || cr.DiffStat[0].Insertions != 4 || cr.DiffStat[0].Deletions != 1 {
 		t.Fatalf("decoded ordinary report data altered: %+v / %+v", decoded.Result, cr)
 	}
 
