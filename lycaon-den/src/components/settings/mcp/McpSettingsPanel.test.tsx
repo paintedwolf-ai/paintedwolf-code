@@ -1144,7 +1144,7 @@ describe("McpSettingsPanel", () => {
     cmdInput.value = "mcp-server-v2";
     fireEvent.input(cmdInput);
     flush();
-    fireEvent.click(screen.getByTestId("mcp-editor-save"));
+    fireEvent.click(screen.getByTestId("mcp-save-connection-local-stdio"));
     flush();
 
     await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(1));
@@ -1167,7 +1167,7 @@ describe("McpSettingsPanel", () => {
     fireEvent.input(arg1Input);
     flush();
 
-    fireEvent.click(screen.getByTestId("mcp-editor-save"));
+    fireEvent.click(screen.getByTestId("mcp-save-connection-local-stdio"));
     flush();
 
     await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(2));
@@ -1216,7 +1216,7 @@ describe("McpSettingsPanel", () => {
     urlInputA.value = "https://a-v1.example/mcp";
     fireEvent.input(urlInputA);
     flush();
-    fireEvent.click(screen.getByTestId("mcp-editor-save"));
+    fireEvent.click(screen.getByTestId("mcp-save-connection-prov-a"));
     flush();
     await waitFor(() => expect(updateMcpProvider).toHaveBeenCalledTimes(1));
 
@@ -1291,8 +1291,8 @@ describe("McpSettingsPanel", () => {
     flush();
 
     await waitFor(() => expect(listMcpProviders).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(overrideToggle.disabled).toBe(false));
     expect(screen.getByTestId("mcp-load-error")).toBeTruthy();
-    expect(overrideToggle.disabled).toBe(false);
     unmount();
 
     // Case 2: Partial failure where reconciliation reload ALSO fails.
