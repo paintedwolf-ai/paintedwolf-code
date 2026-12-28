@@ -29743,14 +29743,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Scanner catalog entries with project overrides cleared */
-            200: {
+            /** @description Project scanner overrides cleared */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["ScannerListResponse"];
-                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
