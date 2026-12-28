@@ -234,3 +234,62 @@ func TestApplySearchReplacementBusyPathRoutesToSourceErrorAndRecovers(t *testing
 		t.Fatalf("recovered files not replaced: a=%q b=%q", afterA, afterB)
 	}
 }
+
+func TestApplySearchReplacementZeroBasedIndicesAcrossDistinctRoots(t *testing.T) {
+	f := newSearchFixture(t)
+	firstBody := "package shared\n\nconst a = \"old\"\nconst b = \"old\"\nconst c = \"old\"\n"
+	secondBody := "package shared\n\nconst other = \"old\"\n"
+	p := f.addProject(t, "MultiRoot", "root-one", map[string]string{
+		"shared.go": firstBody,
+	})
+	secondDir := t.TempDir()
+	testutil.FailErr(t, "write second root shared.go", os.WriteFile(filepath.Join(secondDir, "shared.go"), []byte(secondBody), 0o644))
+	secondRoot, err := f.registry.AddRoot(t.Context(), p.ID, secondDir)
+	testutil.FailErr(t, "add second root", err)
+
+	preview := f.preview(t, wire.SearchReplacePreviewRequest{
+		Query: "old", Replacement: "updated", OriginProjectID: p.ID,
+	})
+	byRoot := map[string]wire.SearchReplaceFilePreview{}
+	for _, file := range preview.Files {
+		if file.Path == "shared.go" {
+			byRoot[file.RootID] = file
+		}
+	}
+	firstFile, ok1 := byRoot[p.Roots[0].ID]
+	secondFile, ok2 := byRoot[secondRoot.ID]
+	if !ok1 || !ok2 || len(firstFile.Hunks) != 3 || len(secondFile.Hunks) != 1 {
+		t.Fatalf("multi-root preview = %+v", preview.Files)
+	}
+
+	// Select only zero-based hunk index 2 in root-one (skipping 0 and 1), and pass a stale SHA for root-two.
+	req := wire.SearchReplaceApplyRequest{
+		OperationID: uuid.NewString(), Query: "old", Replacement: "updated", OriginProjectID: p.ID,
+		Files: []wire.SearchReplaceApplyFile{
+			{RootID: firstFile.RootID, Path: firstFile.Path, SHA256: firstFile.SHA256, Hunks: []int{2}},
+			{RootID: secondFile.RootID, Path: secondFile.Path, SHA256: strings.Repeat("f", 64), Hunks: []int{0}},
+		},
+	}
+	resp := decodeOK[wire.SearchReplaceApplyResponse](t, f.post(t, "/v1/search/replace/apply", jsonBody(t, req)))
+	if len(resp.Files) != 2 {
+		t.Fatalf("apply response = %+v", resp)
+	}
+	if !resp.Files[0].Applied || resp.Files[0].Skipped || resp.Files[0].Matches != 1 || resp.Files[0].RootID != firstFile.RootID {
+		t.Fatalf("root-one outcome = %+v", resp.Files[0])
+	}
+	if resp.Files[1].Applied || !resp.Files[1].Skipped || resp.Files[1].Reason != "source_write_conflict" || resp.Files[1].RootID != secondFile.RootID {
+		t.Fatalf("root-two outcome = %+v", resp.Files[1])
+	}
+
+	gotFirst, err := os.ReadFile(filepath.Join(p.Roots[0].Path, "shared.go"))
+	testutil.FailErr(t, "read root-one shared.go", err)
+	wantFirst := "package shared\n\nconst a = \"old\"\nconst b = \"old\"\nconst c = \"updated\"\n"
+	if string(gotFirst) != wantFirst {
+		t.Fatalf("root-one shared.go =\n%q\nwant:\n%q", string(gotFirst), wantFirst)
+	}
+	gotSecond, err := os.ReadFile(filepath.Join(secondDir, "shared.go"))
+	testutil.FailErr(t, "read root-two shared.go", err)
+	if string(gotSecond) != secondBody {
+		t.Fatalf("root-two shared.go mutated despite skip: %q", string(gotSecond))
+	}
+}

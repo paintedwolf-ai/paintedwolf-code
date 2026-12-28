@@ -130,6 +130,18 @@ export function GlobalSearchView(props: Props) {
   observePreviewChanges();
 
 
+  const rootLabels = createMemo<Record<string, string>>(() => {
+    const labels: Record<string, string> = {};
+    for (const project of props.projects) {
+      for (const root of project.roots ?? []) {
+        const trimmed = root.path.replace(/[\\/]+$/, "");
+        const base = trimmed.split(/[\\/]/).pop();
+        labels[root.id] = base || root.id;
+      }
+    }
+    return labels;
+  });
+
   const applyReplace = async () => {
     const sel = replaceSelection();
     if (!sel || replacePreview()?.state !== SEARCH_REPLACE_PREVIEW_STATE.READY) return;
@@ -275,6 +287,7 @@ export function GlobalSearchView(props: Props) {
             <SearchReplacePreview
               preview={replacePreview()}
               selection={replaceSelection()}
+              rootLabels={rootLabels()}
               onSelectionChange={setReplaceSelection}
               applying={replaceApplying()}
               previewCurrent={previewCurrent()}
