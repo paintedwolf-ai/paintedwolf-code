@@ -324,9 +324,11 @@ func TestCombinedPathAndHeldReleaseRequiresPathRungsWithPresence(t *testing.T) {
 			Category: hitl.ApprovalGrantCategorySecret,
 			Pattern:  secretmatch.FingerprintDigest(fingerprints),
 		},
-		Witness: hitl.SecretReleaseWitness(heldRecipients),
-		Title:   hitl.TitleAllowForThisChat, Coverage: "protected value for this chat", GrantedAt: time.Now().UTC(),
-		ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a secret value or recipient changes",
+		Witness:            hitl.SecretReleaseWitness(heldRecipients),
+		SecretRecipients:   heldRecipients,
+		SecretFingerprints: []string{"fp-deploy-key"},
+		Title:              hitl.TitleAllowForThisChat, Coverage: "protected value for this chat", GrantedAt: time.Now().UTC(),
+		ExpiresWhen:        hitl.ExpiresWhenChatDeleted, ReaskWhen: "a secret value or recipient changes",
 	}
 	baseToolGrant := hitl.ApprovalGrant{
 		ID: "grant_tool_chat", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: f.sessionID, ProjectID: testdbseed.DefaultProjectID,
