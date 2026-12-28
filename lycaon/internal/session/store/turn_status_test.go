@@ -141,8 +141,10 @@ func TestLatestTurnHeadStateAndContinuationHandoff(t *testing.T) {
 			recover: func(ctx context.Context, _ string) ([]Turn, error) { return st.Turns.RecoverTurns(ctx) },
 		},
 		{
-			name:    "session_recover_turns",
-			recover: func(ctx context.Context, sessionID string) ([]Turn, error) { return st.Turns.RecoverTurnsForSession(ctx, sessionID) },
+			name: "session_recover_turns",
+			recover: func(ctx context.Context, sessionID string) ([]Turn, error) {
+				return st.Turns.RecoverTurnsForSession(ctx, sessionID)
+			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
