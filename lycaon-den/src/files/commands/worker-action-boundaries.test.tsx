@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal, flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import type { ProjectRoot, SourceTreeFrame, SourceTreeRow, SourceTreeView } from "../../api/types.ts";
@@ -73,65 +73,64 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
 
     let dispose!: () => void;
     const [activeKey, setActiveKey] = createSignal(key);
+    const scope = {
+      projectId: () => "p1",
+      client: () => client,
+      sourceSessionId: () => "chat-1",
+      state: () => projectFilesState("p1"),
+      activeBuffer: () => projectFilesState("p1").byKey[activeKey()] ?? null,
+      aimedKey: activeKey,
+      versionForBuffer: () => null,
+      setSaveError: vi.fn(),
+      refreshScopeMarks: vi.fn(async () => undefined),
+    };
     let docCommands!: ReturnType<typeof createFileDocumentCommands>;
-    createRoot((d) => {
-      dispose = d;
-      const scope = {
-        projectId: () => "p1",
-        client: () => client,
-        sourceSessionId: () => "chat-1",
-        state: () => projectFilesState("p1"),
-        activeBuffer: () => projectFilesState("p1").byKey[activeKey()] ?? null,
-        aimedKey: activeKey,
-        versionForBuffer: () => null,
-        setSaveError: vi.fn(),
-        refreshScopeMarks: vi.fn(async () => undefined),
-      };
+    function Probe() {
       docCommands = createFileDocumentCommands(scope);
-      return (
-        <ResidentPresenceProvider presence="active">
-          {(() => {
-            bindFilesCommands({
-              scope,
-              appStore,
-              tree: () => undefined,
-              createTargetDir: () => null,
-              showFilesTree: vi.fn(),
-              toggleFilesTree: vi.fn(),
-              treeReveal: { unavailable: () => "unavailable" },
-              revealInTree: vi.fn(),
-              editorPaneEl: () => undefined,
-              readerHandles: new Map(),
-              tabs: {
-                moveTab: vi.fn(),
-                cycleTab: vi.fn(),
-                restoreJumpEntry: vi.fn(),
-                openFilesList: vi.fn(),
-                reopenClosedTab: vi.fn(),
-              },
-              requestCloseTab: vi.fn(),
-              documents: { performSave, toggleLineEndings: vi.fn() },
-              versions: { returnToCurrent: vi.fn(), stepVersion: vi.fn() },
-              restoration: {
-                runSelectedVersionRestore: vi.fn(async () => undefined),
-                runFileRevert,
-                runEditorHunkReject,
-              },
-              editorActions: {
-                handoffSelectionToChat,
-                secretScreenReport: () => "",
-                openMarkSecretDialog,
-                buildEditorActionContext,
-                abortEditorAction: vi.fn(),
-              },
-              runSourceHistory: vi.fn(async () => undefined),
-              runGoToDefinition: vi.fn(async () => undefined),
-            });
-            return null;
-          })()}
-        </ResidentPresenceProvider>
-      );
-    });
+      bindFilesCommands({
+        scope,
+        appStore,
+        tree: () => undefined,
+        createTargetDir: () => null,
+        showFilesTree: vi.fn(),
+        toggleFilesTree: vi.fn(),
+        treeReveal: { unavailable: () => "unavailable" },
+        revealInTree: vi.fn(),
+        editorPaneEl: () => undefined,
+        readerHandles: new Map(),
+        tabs: {
+          moveTab: vi.fn(),
+          cycleTab: vi.fn(),
+          restoreJumpEntry: vi.fn(),
+          openFilesList: vi.fn(),
+          reopenClosedTab: vi.fn(),
+        },
+        requestCloseTab: vi.fn(),
+        documents: { performSave, toggleLineEndings: vi.fn() },
+        versions: { returnToCurrent: vi.fn(), stepVersion: vi.fn() },
+        restoration: {
+          runSelectedVersionRestore: vi.fn(async () => undefined),
+          runFileRevert,
+          runEditorHunkReject,
+        },
+        editorActions: {
+          handoffSelectionToChat,
+          secretScreenReport: () => "",
+          openMarkSecretDialog,
+          buildEditorActionContext,
+          abortEditorAction: vi.fn(),
+        },
+        runSourceHistory: vi.fn(async () => undefined),
+        runGoToDefinition: vi.fn(async () => undefined),
+      });
+      return null;
+    }
+    const { unmount } = render(() => (
+      <ResidentPresenceProvider presence="active">
+        <Probe />
+      </ResidentPresenceProvider>
+    ));
+    dispose = unmount;
 
     flush();
 
