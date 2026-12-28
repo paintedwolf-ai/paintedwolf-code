@@ -46,6 +46,7 @@ func TestHandleSkipReviewPathHTTPContract(t *testing.T) {
 	// 1. Valid day skip returns 200 and pauses only src/a.ts.
 	reqDay := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/settings/review/skip-path?project_id="+proj.ID,
 		strings.NewReader(`{"path":"src/a.ts","tool":"edit","mode":"day"}`))
+	reqDay.Header.Set("Content-Type", "application/json")
 	wDay := httptest.NewRecorder()
 	h.HandleSkipReviewPath(wDay, reqDay)
 	if wDay.Code != http.StatusOK {
@@ -60,6 +61,7 @@ func TestHandleSkipReviewPathHTTPContract(t *testing.T) {
 	// 2. Broad-covered path returns 400 invalid_request without mutating rules.
 	reqBroad := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/settings/review/skip-path?project_id="+proj.ID,
 		strings.NewReader(`{"path":"protected/x.ts","tool":"edit","mode":"always"}`))
+	reqBroad.Header.Set("Content-Type", "application/json")
 	wBroad := httptest.NewRecorder()
 	h.HandleSkipReviewPath(wBroad, reqBroad)
 	if wBroad.Code != http.StatusBadRequest {
@@ -69,6 +71,7 @@ func TestHandleSkipReviewPathHTTPContract(t *testing.T) {
 	// 3. Malformed JSON returns 400.
 	reqBad := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/settings/review/skip-path?project_id="+proj.ID,
 		strings.NewReader(`{bad`))
+	reqBad.Header.Set("Content-Type", "application/json")
 	wBad := httptest.NewRecorder()
 	h.HandleSkipReviewPath(wBad, reqBad)
 	if wBad.Code != http.StatusBadRequest {
@@ -78,6 +81,7 @@ func TestHandleSkipReviewPathHTTPContract(t *testing.T) {
 	// 4. Valid always skip removes src/a.ts and preserves src/b.ts and protected/**.
 	reqAlways := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/settings/review/skip-path?project_id="+proj.ID,
 		strings.NewReader(`{"path":"src/a.ts","tool":"edit","mode":"always"}`))
+	reqAlways.Header.Set("Content-Type", "application/json")
 	wAlways := httptest.NewRecorder()
 	h.HandleSkipReviewPath(wAlways, reqAlways)
 	if wAlways.Code != http.StatusOK {
