@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -93,12 +94,50 @@ func TestPublisherPublishLLMStampsSessionID(t *testing.T) {
 func TestPublisherPublishCost(t *testing.T) {
 	pub, hub, ch, unsub := testPublisher(t)
 	defer unsub()
-	pub.PublishCost(context.Background(), "84a676a3-ccd2-5967-97ed-fd384c0b9003", "sess-1", api.CostEvent{
-		EstimatedNanoUsd: 10_000_000,
-		Coordinator:      api.CostBreakdown{EstimatedNanoUsd: 10_000_000},
-		Workers:          api.CostBreakdown{},
-	})
-	expectTopicAfterFlush(t, hub, ch, api.EventTopicCost)
+	summary := api.CostSummary{
+		Scope:            api.CostScopeSession,
+		SessionID:        "sess-1",
+		EstimatedNanoUsd: 600_000_000,
+		TokenTotals:      api.TokenTotals{Input: 1000, Output: 250, CacheRead: 10_000},
+		Coordinator: api.CostBreakdown{
+			EstimatedNanoUsd: 400_000_000,
+			TokenTotals:      api.TokenTotals{Input: 600, Output: 150},
+		},
+		Workers: api.CostBreakdown{
+			EstimatedNanoUsd: 100_000_000,
+			TaskCount:        2,
+			TokenTotals:      api.TokenTotals{Input: 300, Output: 75},
+		},
+		Summarizer: api.CostBreakdown{
+			EstimatedNanoUsd: 20_000_000,
+			TokenTotals:      api.TokenTotals{Input: 100, Output: 25},
+		},
+		CacheRefresh: &api.CostBreakdown{
+			EstimatedNanoUsd: 80_000_000,
+			TokenTotals:      api.TokenTotals{CacheRead: 10_000},
+		},
+	}
+	pub.PublishCost(context.Background(), "84a676a3-ccd2-5967-97ed-fd384c0b9003", "sess-1", cost.CostEventFromSummary(summary))
+	env := expectTopicAfterFlush(t, hub, ch, api.EventTopicCost)
+	raw, err := json.Marshal(env.Data)
+	testutil.FailErr(t, "marshal published cost event data", err)
+	var got api.CostEvent
+	testutil.FailErr(t, "unmarshal published cost event", json.Unmarshal(raw, &got))
+	if got.Scope != api.CostScopeSession || got.SessionID != "sess-1" || got.EstimatedNanoUsd != 600_000_000 {
+		t.Fatalf("published cost header = %+v", got)
+	}
+	if got.Coordinator.EstimatedNanoUsd != 400_000_000 || got.Coordinator.TokenTotals.Input != 600 {
+		t.Fatalf("published coordinator = %+v", got.Coordinator)
+	}
+	if got.Workers.EstimatedNanoUsd != 100_000_000 || got.Workers.TaskCount != 2 || got.Workers.TokenTotals.Input != 300 {
+		t.Fatalf("published workers = %+v", got.Workers)
+	}
+	if got.Summarizer.EstimatedNanoUsd != 20_000_000 || got.Summarizer.TokenTotals.Input != 100 {
+		t.Fatalf("published summarizer = %+v", got.Summarizer)
+	}
+	if got.CacheRefresh == nil || got.CacheRefresh.EstimatedNanoUsd != 80_000_000 || got.CacheRefresh.TokenTotals.CacheRead != 10_000 {
+		t.Fatalf("published cache_refresh = %+v", got.CacheRefresh)
+	}
 }
 
 func TestPublisherPublishWorkflow(t *testing.T) {
