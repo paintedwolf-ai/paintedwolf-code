@@ -13,7 +13,7 @@ var Layout = snib.Layout{
 	ModuleSubdir:        "lycaon",
 	GoRoots:             []string{"internal", "cmd", "pkg", "config", "test"},
 	SourceRoots:         []string{"internal", "cmd", "pkg"},
-	FixturePlaceholders: []string{"cmd", "pkg", "config", "test"},
+	FixturePlaceholders: []string{"internal", "cmd", "pkg", "config", "test"},
 }
 
 // Source names the module's product source directories.

@@ -627,6 +627,8 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "envelope-only-tools-use-safecmd")
 	base := map[string]string{
 		"lycaon/internal/tools/safecmd/safecmd.go":         "package safecmd\n",
+		"lycaon/internal/tools/projectpaths/paths.go":      "package projectpaths\n\nfunc ResolveRead() {}\n",
+		"lycaon/internal/confine/confine.go":               "package confine\n\nfunc DefaultConfinement() {}\n",
 		"lycaon/internal/tools/native/toolkit/toolkit.go":  "package toolkit\n\nfunc PathEscapeReject() {}\n",
 		"lycaon/internal/tools/native/survey/find.go":      "package survey\n",
 		"lycaon/internal/tools/native/survey/find_walk.go": "package survey\n",
@@ -649,6 +651,15 @@ func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {
 	base := map[string]string{
 		"lycaon/internal/extpacks/extpacks.go": "package extpacks\n\n" +
 			"func PrepareInstall() {}\n" +
+			"func PrepareInstallMeta() {}\n" +
+			"func PrepareRemoval() {}\n" +
+			"func PrepareUpdate() {}\n" +
+			"func PrepareReload() {}\n" +
+			"func PrepareLockDesired() {}\n" +
+			"func ApplyMutationToState() {}\n" +
+			"func PrepareMetaMemberMutation() {}\n" +
+			"func EncodeDesired() {}\n" +
+			"func EncodeLock() {}\n" +
 			"func AcquireIntentLocks() {}\n" +
 			"type EffectiveCatalog struct{}\n" +
 			"func (*EffectiveCatalog) WithOmitted() *EffectiveCatalog { return nil }\n",

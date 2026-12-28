@@ -55,16 +55,20 @@ const Duplicate = Configured
 	}
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 0)
-	for _, want := range []string{`missing future`, `duplicates Configured with value "configured"`, `unexpected none`} {
+	for _, want := range []invariants.ID{
+		{Call: "discovery_strategies", Finding: "only_in_declared", Key: "future"},
+		{Call: "discovery_strategies", Finding: "duplicate_in_declared", Key: "configured"},
+		{Call: "discovery_strategies", Finding: "only_in_registered", Key: "none"},
+	} {
 		found := false
 		for _, v := range result.Violations {
-			if strings.Contains(v.Message, want) {
+			if v.ID() == want {
 				found = true
 				break
 			}
 		}
 		if !found {
-			t.Errorf("missing violation matching %q in %+v", want, result.Violations)
+			t.Errorf("missing violation with ID %s in %+v", want, result.Violations)
 		}
 	}
 }

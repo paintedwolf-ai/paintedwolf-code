@@ -85,8 +85,7 @@ var noticeClosure = []invariants.Invariant{{
 	Claim:   "User notice host error closure.",
 	Anchors: []invariants.Anchor{invariants.Named("internal/api", "promptHostErrorCode")},
 	Check: func(r *invariants.Run) {
-		srcFile := "lycaon/" + r.Declaration("internal/api", "promptHostErrorCode").File.Rel
-		surfaceClosure(r, "host_error", srcFile, errorCodeInventory(r).hostErrors, usernotice.HostErrorCodes(notices(r)), func(string) bool { return false })
+		surfaceClosure(r, "host_error", "lycaon/internal/api/promptadmin/prompt_async.go", errorCodeInventory(r).hostErrors, usernotice.HostErrorCodes(notices(r)), func(string) bool { return false })
 	},
 }, {
 	Name:    "user-notice-worker-failure-closure",

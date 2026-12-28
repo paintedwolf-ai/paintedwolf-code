@@ -139,7 +139,7 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 			for _, v := range doc.Values {
 				for _, g := range v.Groups {
 					pg := toPascal(g)
-					wantGroups[pg] = append(wantGroups[pg], v.ID)
+					wantGroups[pg] = append(wantGroups[pg], vocabMemberKey(v.ID))
 				}
 			}
 			for pg, list := range wantGroups {
@@ -412,7 +412,7 @@ func switchCaseConstValues(body *ast.BlockStmt, constVals map[string]string) ([]
 		found = true
 		for _, expr := range cc.List {
 			if v, ok := resolveConstOrLit(expr, constVals); ok {
-				vals = append(vals, invariants.GoItem(v, expr.Pos()))
+				vals = append(vals, invariants.GoItem(vocabMemberKey(v), expr.Pos()))
 			}
 		}
 		return true
@@ -441,12 +441,19 @@ func returnSliceConstValues(body *ast.BlockStmt, constVals map[string]string) (s
 		vals := make([]invariants.Item, 0, len(lit.Elts))
 		for _, elt := range lit.Elts {
 			if v, ok := resolveConstOrLit(elt, constVals); ok {
-				vals = append(vals, invariants.GoItem(v, elt.Pos()))
+				vals = append(vals, invariants.GoItem(vocabMemberKey(v), elt.Pos()))
 			}
 		}
 		return typeName, vals, true
 	}
 	return "", nil, false
+}
+
+func vocabMemberKey(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "<empty>"
+	}
+	return v
 }
 
 func resolveConstOrLit(expr ast.Expr, constVals map[string]string) (string, bool) {

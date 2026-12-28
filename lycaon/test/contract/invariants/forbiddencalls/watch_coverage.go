@@ -5,6 +5,8 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"path"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -220,6 +222,9 @@ func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochang
 					return true
 				}
 				// Only graph members can delegate a coverage check.
+				if impPath, imported := fileImportPath(f, id.Name); !imported || !packages[impPath] {
+					return true
+				}
 				if obj, ok := r.Qualified(f, fun); ok && packages[obj.Pkg] {
 					if !(obj.Pkg == repochangePkg && out.classifyRepochangeCall(obj.Name)) {
 						out.calls = append(out.calls, epochCall{name: obj.Name, pkgPath: obj.Pkg})
@@ -230,6 +235,25 @@ func inspectFallbackEpochFunc(r *invariants.Run, f *invariants.GoFile, repochang
 		return true
 	})
 	return out
+}
+
+func fileImportPath(f *invariants.GoFile, alias string) (string, bool) {
+	for _, imp := range f.Syntax().Imports {
+		impPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		if imp.Name != nil {
+			if imp.Name.Name == alias {
+				return impPath, true
+			}
+			continue
+		}
+		if path.Base(impPath) == alias {
+			return impPath, true
+		}
+	}
+	return "", false
 }
 
 // coverageConsultingFuncs propagates watch-coverage consultation only along

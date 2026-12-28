@@ -47,21 +47,23 @@ var repositoryFiles = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/gitexec/env.go:firstReadableFile", Reason: "probes system CA bundle files, not repository files"},
 		{Call: "check", Finding: "violation", Key: "internal/gitexec/hostconfig.go:fileFingerprint", Reason: "hashes the user's host Git configuration, not a repository file"},
-		{Call: "check", Finding: "violation", Key: "internal/gitrepo/repository_file.go:Open", Reason: "the safe repository-file reader itself"},
+		{Call: "check", Finding: "violation", Key: "internal/gitrepo/repository_file.go:File.Open", Reason: "the safe repository-file reader itself"},
 		{Call: "check", Finding: "violation", Key: "internal/gitrepo/repository_file.go:OpenFileIn", Reason: "the safe repository-file reader itself"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/repo_state.go:readDurableRepoRecord", Reason: "the host's own record of a view"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/store.go:decodeAndValidatePersistedLeaseFile", Reason: "the retained store's own lease record"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/store_gc.go:syncStoreDirectory", Reason: "a folder of the retained store, opened to sync it"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/store_stock.go:scanStoreDiskState", Reason: "objects of the retained store, which only the host writes"},
-		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/worker_objects.go:requireLooseNames", Reason: "an index the host's own Git wrote into the host's own folder"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/worker_objects.go:(*checkRepo).requireLooseNames", Reason: "an index the host's own Git wrote into the host's own folder"},
 		{Call: "check", Finding: "violation", Key: "internal/repochange/credential_consumer.go:openAnchoredDir", Reason: "opens a directory handle with DirectoryOpenFlags"},
 		{Call: "check", Finding: "violation", Key: "internal/repochange/watcher.go:watchMountPoint", Reason: "opens a mount root directory with DirectoryOpenFlags"},
-		{Call: "check", Finding: "violation", Key: "internal/repochange/watcher_adopt.go:adoptCreatedTreeInternal", Reason: "opens a watched directory with DirectoryOpenFlags"},
+		{Call: "check", Finding: "violation", Key: "internal/repochange/watcher_adopt.go:(*worktreeWatcher).adoptCreatedTreeInternal", Reason: "opens a watched directory with DirectoryOpenFlags"},
 	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, repositoryReaders, func(f *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {
-			if slices.Contains(plainOpens, name) && !opensNoFileContent(info, name, call) && !r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ident.Pos())}) {
-				r.ReportAt(ident.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ident.Pos())}, "%s: read a repository's file through gitrepo.File, gitrepo.ReadFileIn or gitrepo.OpenFileIn", name)
+			site := f.Site(ident.Pos())
+			id := invariants.ID{Call: "check", Finding: "violation", Key: site}
+			if slices.Contains(plainOpens, name) && !opensNoFileContent(info, name, call) && !r.Exempt(id) {
+				r.ReportAt(ident.Pos(), id, "%s: read a repository's file through gitrepo.File, gitrepo.ReadFileIn or gitrepo.OpenFileIn", name)
 			}
 		})
 	},
@@ -83,10 +85,10 @@ var repositoryFiles = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/init_capture.go:copyMetadataTree", Reason: "a repository the host is creating, before a worker has it"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/init_capture.go:setupPrivateLinkedWorktreeMetadata", Reason: "a repository the host is creating, before a worker has it"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/init_repo.go:initializePrivateRepo", Reason: "a repository the host is creating, before a worker has it"},
-		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/lower_provider.go:Lstat", Reason: "a mounted view's repository, whose folder a worker reaches only through the mount"},
-		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/lower_provider.go:ReadDir", Reason: "a mounted view's repository, whose folder a worker reaches only through the mount"},
-		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/lower_provider.go:OpenRead", Reason: "a mounted view's repository, whose folder a worker reaches only through the mount"},
-		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/lower_provider.go:Readlink", Reason: "a mounted view's repository, whose folder a worker reaches only through the mount"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/lower_provider.go:(*gitAwareLowerProvider).Lstat", Reason: "a mounted view's repository, whose folder a worker reaches only through the mount"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/lower_provider.go:(*gitAwareLowerProvider).ReadDir", Reason: "a mounted view's repository, whose folder a worker reaches only through the mount"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/lower_provider.go:(*gitAwareLowerProvider).OpenRead", Reason: "a mounted view's repository, whose folder a worker reaches only through the mount"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/lower_provider.go:(*gitAwareLowerProvider).Readlink", Reason: "a mounted view's repository, whose folder a worker reaches only through the mount"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/root_io.go:readBoundedRegularFromDir", Reason: "the person's own project and seeds the host prepared"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/store_import.go:importStorePacksFromRoot", Reason: "the retained store, which only the host writes"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/worker_objects.go:checkedWorkerObjects", Reason: "the host's own copies in the host's own folder"},
@@ -101,8 +103,10 @@ var repositoryFiles = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, workerRepositoryReaders, func(f *invariants.GoFile, _ *ast.CallExpr, ident *ast.Ident, name string, _ *types.Info) {
-			if name == "os.OpenRoot" && !r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ident.Pos())}) {
-				r.ReportAt(ident.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(ident.Pos())}, "open a worker's repository through openPrivateRepo or openViewRepo")
+			site := f.Site(ident.Pos())
+			id := invariants.ID{Call: "check", Finding: "violation", Key: site}
+			if name == "os.OpenRoot" && !r.Exempt(id) {
+				r.ReportAt(ident.Pos(), id, "open a worker's repository through openPrivateRepo or openViewRepo")
 			}
 		})
 	},

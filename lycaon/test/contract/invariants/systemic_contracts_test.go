@@ -526,7 +526,7 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 	directRes := invariants.Evaluate(invariantstest.Fixture(t, directFiles), typedCeilingRule)
 	invariantstest.Expect(t, directRes, invariantstest.Violates, 1)
 	if got := normalizeFindings("typed", typedCeilingRule, directRes); !slices.Equal(got, []normalizedFinding{
-		{ruleID: "typed/typed-template-execute-ceiling", location: "internal/target/direct.go:7"},
+		{ruleID: "typed/typed-template-execute-ceiling", location: "lycaon/internal/target/direct.go:7"},
 	}) {
 		t.Fatalf("direct findings = %+v", got)
 	}
@@ -544,7 +544,7 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 	chainRes := invariants.Evaluate(invariantstest.Fixture(t, chainFiles), typedCeilingRule)
 	invariantstest.Expect(t, chainRes, invariantstest.Violates, 1)
 	if got := normalizeFindings("typed", typedCeilingRule, chainRes); !slices.Equal(got, []normalizedFinding{
-		{ruleID: "typed/typed-template-execute-ceiling", location: "internal/target/call.go:7"},
+		{ruleID: "typed/typed-template-execute-ceiling", location: "lycaon/internal/target/call.go:7"},
 	}) {
 		t.Fatalf("multi-package chain findings = %+v", got)
 	}

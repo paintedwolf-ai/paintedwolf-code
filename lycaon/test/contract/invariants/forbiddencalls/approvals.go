@@ -17,7 +17,7 @@ var approvals = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/hitl/approval_plan.go", Reason: "plan construction"},
 		{Call: "check", Finding: "violation", Key: "internal/hitl/checkpoint_wire.go", Reason: "checkpoint wire projection"},
-		{Call: "check", Finding: "violation", Key: "internal/hitl/approval_offers.go:refaceAfterFilter", Reason: "refacing after the option filter"},
+		{Call: "check", Finding: "violation", Key: "internal/hitl/approval_offers.go:(*ApprovalPlan).refaceAfterFilter", Reason: "refacing after the option filter"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
