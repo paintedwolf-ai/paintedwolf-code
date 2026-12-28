@@ -193,104 +193,16 @@ class PacmanRehearsalContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid pacman generation"):
             pacman_rehearsal.rejected(lambda: None)
 
-        def fake_ephemeral(path: Path):
-            path.mkdir(parents=True, exist_ok=True)
-            cat = path / "keys.json"
-            cat.write_text(json.dumps({"signing_generation": 1, "generations": [{"generation": 1}]}))
-            return cat
-
-        def fake_makepkg(_cmd, cwd=None, **_kwargs):
-            ver = Path(cwd).name
-            (Path(cwd) / f"{PACKAGE}-{ver}-1-x86_64.pkg.tar.zst").write_bytes(ver.encode())
-
-        def fake_assemble(manifest_doc, _src, dest, *_a):
-            dest.mkdir(parents=True, exist_ok=True)
-            pkg_file = manifest_doc["packages"][0]["file"]
-            (dest / pkg_file).write_bytes(manifest_doc["version"].encode())
-            (dest / "painted-wolf-code-preview.db.sig").write_bytes(b"sig")
-            return {**manifest_doc, "repository": "painted-wolf-code-preview",
-                    "objects": [{"path": pkg_file}], "signer": str(_a[1])}
-
-        def fake_admit(rec, dest, cat, rehearsal=False):
-            pkg_path = dest / rec["packages"][0]["file"]
-            if (not rehearsal or rec.get("channel") == "stable" or str(cat) != rec["signer"]
-                    or not pkg_path.is_file() or pkg_path.read_bytes() != rec["version"].encode()):
-                raise ValueError("refused")
-
-        state = {
-            "active": None,
-            "r2_active": None,
-            "withdrawn": False,
-            "r2_withdrawn": False,
-            "tampered_key": None,
-        }
-
-        def fake_publish(rec, _dest, origin, _url, cat, prev, _reh, op="publish"):
-            if prev != state["active"] or (op == "publish" and (state["withdrawn"] or "rotation" in str(cat))):
-                raise ValueError("publish refused")
-            if op == "withdraw":
-                state["withdrawn"] = True
-            ch = origin / "channels/pacman/preview/x86_64"
-            ch.mkdir(parents=True, exist_ok=True)
-            (ch / "painted-wolf-code-preview.db.sig").write_bytes(b"sig")
-            state["active"] = "gen-" + rec["version"] + "-" + op
-            return {"generation": state["active"], "version": rec["version"]}
-
-        def fake_publish_r2(rec, _dest, cat, _pref, _orig, prev, _reh, op="publish", phase="all"):
-            if state["tampered_key"] is not None:
-                raise ImmutableObjectConflict(
-                    state["tampered_key"],
-                    getattr(os, "EX_DATAERR", 65),
-                    ["s3.py", "immutable", state["tampered_key"]],
-                    stderr=b"immutable R2 object already exists with different bytes\n",
-                )
-            if phase == "stage":
-                return {"generation": "staged-" + rec["version"]}
-            if prev != state["r2_active"] or (op == "publish" and state["r2_withdrawn"]):
-                raise ValueError("r2 refused")
-            if op == "withdraw":
-                state["r2_withdrawn"] = True
-            state["r2_active"] = "r2-" + rec["version"] + "-" + op
-            return {"generation": state["r2_active"]}
-
-        refused_once: set[str] = set()
-
-        def fake_install(pkg_path, root, *_a):
-            if any(k in root.name for k in ("mismatched", "wrong-successor")) and root.name not in refused_once:
-                refused_once.add(root.name)
-                raise PacmanCommandFailure(1, ["sudo", "-n", "pacman", "-Syu"], root=root)
-            if root.name in ("mismatched-root", "r2-mismatched-root"):
-                ver = "0.0.1"
-            else:
-                ver = "0.0.3" if ("0.0.3" in pkg_path.name) else ("0.0.2" if "0.0.2" in pkg_path.name else "0.0.1")
-            val = root / "usr/share" / PACKAGE / "value"
-            val.parent.mkdir(parents=True, exist_ok=True)
-            val.write_text(ver + "\n")
-
-        with ExitStack() as stack:
-            stack.enter_context(patch.dict(os.environ, {}, clear=False))
-            stack.enter_context(patch.object(pacman_rehearsal.platform, "machine", return_value="x86_64"))
-            stack.enter_context(patch.object(pacman_rehearsal, "ephemeral", side_effect=fake_ephemeral))
-            stack.enter_context(patch.object(pacman_rehearsal.subprocess, "run", side_effect=fake_makepkg))
-            stack.enter_context(patch.object(pacman_rehearsal, "assemble", side_effect=fake_assemble))
-            stack.enter_context(patch.object(pacman_rehearsal, "admit", side_effect=fake_admit))
-            stack.enter_context(patch.object(pacman_rehearsal, "publish", side_effect=fake_publish))
-            stack.enter_context(patch.object(pacman_rehearsal, "publish_r2", side_effect=fake_publish_r2))
-            stack.enter_context(patch.object(pacman_rehearsal, "install", side_effect=fake_install))
-            stack.enter_context(patch.object(pacman_rehearsal, "warm_absence"))
-            stack.enter_context(patch.object(pacman_rehearsal, "put"))
-            stack.enter_context(patch.object(pacman_rehearsal, "public_bytes"))
-            stack.enter_context(patch.object(pacman_rehearsal, "tamper_fixture_object", side_effect=lambda key, *_a: state.__setitem__("tampered_key", key)))
-            stack.enter_context(patch.object(pacman_rehearsal, "delete_fixture_object", side_effect=lambda *_a: state.__setitem__("tampered_key", None)))
-            cleaned = stack.enter_context(patch.object(pacman_rehearsal, "cleanup_rehearsal_prefix", return_value=0))
-            result = pacman_rehearsal.rehearse(self.work / "run", "https://r2.example.invalid")
+        ok_work = self.work / "run"
+        ok_work.mkdir()
+        result, cleaned = self._run_rehearsal_scenario(ok_work, return_cleanup_mock=True)
         cleaned.assert_called_once_with(result["storage_prefix"])
         self.assertTrue(result["isolated_r2_published"])
         # Successful control: the installed-effect observer detects a genuinely installed root.
         with self.assertRaises(ValueError):
-            pacman_rehearsal._assert_no_installed_effect(self.work / "run" / "native-root", PACKAGE)
+            pacman_rehearsal._assert_no_installed_effect(ok_work / "native-root", PACKAGE)
         with self.assertRaises(ValueError):
-            pacman_rehearsal._assert_no_installed_effect(self.work / "run" / "r2-root", PACKAGE)
+            pacman_rehearsal._assert_no_installed_effect(ok_work / "r2-root", PACKAGE)
         receipt_out = self.work / "rehearsal-receipt.json"
         with patch.object(sys, "argv", ["pacman_rehearsal", "r2", "--receipt", str(receipt_out)]), \
              patch.object(pacman_rehearsal, "rehearsal_environment", return_value="https://r2.example.invalid"), \
@@ -516,12 +428,30 @@ class PacmanRehearsalContractTests(unittest.TestCase):
                     self.assertNotIsInstance(ctx.exception, ImmutableObjectConflict)
 
     def _run_rehearsal_scenario(self, work: Path, *, fault_site: str | None = None, fault_kind: str = "exit_127",
-                                observed_child_keys: list[str | None] | None = None):
+                                observed_child_keys: list[str | None] | None = None,
+                                return_cleanup_mock: bool = False):
+        # Distinct fingerprints per generated trust catalog (key, wrong, rotation).
+        fingerprints = {"key": "1" * 40, "wrong": "9" * 40, "rotation": "2" * 40}
+
+        def catalog_fingerprint(cat: Path) -> str:
+            doc = json.loads(cat.read_text(encoding="utf-8"))
+            return doc["generations"][0]["fingerprint"]
+
         def fake_ephemeral(path: Path):
             path.mkdir(parents=True, exist_ok=True)
+            fp = fingerprints.get(path.name, "5" * 40)
             cat = path / "keys.json"
-            cat.write_text(json.dumps({"signing_generation": 1, "generations": [{"generation": 1}]}))
+            cat.write_text(json.dumps({
+                "signing_generation": 1,
+                "generations": [{"generation": 1, "fingerprint": fp}],
+            }))
+            (path / "pub.asc").write_text(f"pub:{fp}\n")
             return cat
+
+        def fake_selection(cat: Path, _rehearsal: bool = False):
+            doc = json.loads(cat.read_text(encoding="utf-8"))
+            row = doc["generations"][0]
+            return row, cat.parent / "pub.asc"
 
         def fake_makepkg(_cmd, cwd=None, **_kwargs):
             if observed_child_keys is not None:
@@ -529,37 +459,67 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             ver = Path(cwd).name
             (Path(cwd) / f"{PACKAGE}-{ver}-1-x86_64.pkg.tar.zst").write_bytes(ver.encode())
 
-        def fake_assemble(manifest_doc, _src, dest, *_a):
+        def fake_assemble(manifest_doc, _src, dest, _channel, cat, *_a):
             dest.mkdir(parents=True, exist_ok=True)
+            fp = catalog_fingerprint(cat)
+            ver = manifest_doc["version"]
             pkg_file = manifest_doc["packages"][0]["file"]
-            (dest / pkg_file).write_bytes(manifest_doc["version"].encode())
-            (dest / "painted-wolf-code-preview.db.sig").write_bytes(b"sig")
+            (dest / pkg_file).write_bytes(ver.encode())
+            db_payload = json.dumps({"version": ver, "signer": fp}, sort_keys=True).encode("utf-8")
+            sig_payload = f"sig:{ver}:{fp}".encode("utf-8")
+            (dest / "painted-wolf-code-preview.db").write_bytes(db_payload)
+            (dest / "painted-wolf-code-preview.db.sig").write_bytes(sig_payload)
             return {**manifest_doc, "repository": "painted-wolf-code-preview",
-                    "objects": [{"path": pkg_file}], "signer": str(_a[1])}
+                    "objects": [{"path": pkg_file}], "signer": fp}
 
         def fake_admit(rec, dest, cat, rehearsal=False):
             pkg_path = dest / rec["packages"][0]["file"]
-            if (not rehearsal or rec.get("channel") == "stable" or str(cat) != rec["signer"]
+            if (not rehearsal or rec.get("channel") == "stable" or catalog_fingerprint(cat) != rec["signer"]
                     or not pkg_path.is_file() or pkg_path.read_bytes() != rec["version"].encode()):
                 raise ValueError("refused")
 
-        state = {"active": None, "r2_active": None, "withdrawn": False, "r2_withdrawn": False, "tampered_key": None}
+        state: dict = {
+            "active": None,
+            "active_signer": None,
+            "r2_active": None,
+            "withdrawn": False,
+            "r2_withdrawn": False,
+            "tampered_key": None,
+            "r2_objects": {},
+            "gpg_trust": {},
+        }
 
-        def fake_publish(rec, _dest, origin, _url, cat, prev, _reh, op="publish"):
-            if prev != state["active"] or (op == "publish" and (state["withdrawn"] or "rotation" in str(cat))):
+        def fake_gpg_run(cmd, home, data=None):
+            if "--import-ownertrust" in cmd and data:
+                fp = data.decode("utf-8").split(":", 1)[0].strip()
+                state["gpg_trust"][str(home)] = fp
+
+        def fake_publish(rec, dest, origin, _url, cat, prev, _reh, op="publish"):
+            fp = catalog_fingerprint(cat)
+            if prev != state["active"] or (op == "publish" and (state["withdrawn"] or (state["active_signer"] and fp != state["active_signer"]))):
                 raise ValueError("publish refused")
             if op == "withdraw":
                 state["withdrawn"] = True
             ch = origin / "channels/pacman/preview/x86_64"
             ch.mkdir(parents=True, exist_ok=True)
-            (ch / "painted-wolf-code-preview.db.sig").write_bytes(b"sig")
+            (ch / "painted-wolf-code-preview.db").write_bytes((dest / "painted-wolf-code-preview.db").read_bytes())
+            (ch / "painted-wolf-code-preview.db.sig").write_bytes((dest / "painted-wolf-code-preview.db.sig").read_bytes())
             state["active"] = "gen-" + rec["version"] + "-" + op
+            state["active_signer"] = fp
             return {"generation": state["active"], "version": rec["version"]}
 
-        def fake_publish_r2(rec, _dest, cat, _pref, _orig, prev, _reh, op="publish", phase="all"):
+        def fake_put(key: str, source: Path, _mutable: bool = False):
+            state["r2_objects"][key] = source.read_bytes()
+
+        def fake_public_bytes(url: str, expected: Path, _mutable: bool = False):
+            key = url.split("https://r2.example.invalid/", 1)[1]
+            if state["r2_objects"].get(key) != expected.read_bytes():
+                raise ValueError(f"public R2 bytes mismatch for {key}")
+
+        def fake_publish_r2(rec, dest, cat, pref, _orig, prev, _reh, op="publish", phase="all"):
             if state["tampered_key"] is not None:
-                # Exercise the real r2_objects._run_immutable_put boundary adapter!
                 tkey = state["tampered_key"]
+
                 def _adapter_run(cmd, **_kw):
                     if fault_site == "r2-tampered":
                         if fault_kind == "exit_127":
@@ -573,6 +533,7 @@ class PacmanRehearsalContractTests(unittest.TestCase):
                             raise subprocess.CalledProcessError(getattr(os, "EX_DATAERR", 65), cmd, stderr=bad)
                     good = json.dumps({"code": "immutable_object_conflict", "key": tkey}).encode()
                     raise subprocess.CalledProcessError(getattr(os, "EX_DATAERR", 65), cmd, stderr=good)
+
                 with patch.object(r2_objects.subprocess, "run", side_effect=_adapter_run):
                     r2_objects._run_immutable_put(tkey, ["python3", "s3.py", "immutable", tkey])
             if phase == "stage":
@@ -581,55 +542,70 @@ class PacmanRehearsalContractTests(unittest.TestCase):
                 raise ValueError("r2 refused")
             if op == "withdraw":
                 state["r2_withdrawn"] = True
+            channel_prefix = f"{pref}/channels/pacman/preview/x86_64"
+            state["r2_objects"][f"{channel_prefix}/painted-wolf-code-preview.db"] = (dest / "painted-wolf-code-preview.db").read_bytes()
+            state["r2_objects"][f"{channel_prefix}/painted-wolf-code-preview.db.sig"] = (dest / "painted-wolf-code-preview.db.sig").read_bytes()
             state["r2_active"] = "r2-" + rec["version"] + "-" + op
             return {"generation": state["r2_active"]}
 
-        # Exercise the REAL repository_remote.install() boundary adapter alongside fake makepkg.
-        refused_roots_seen: set[str] = set()
+        def read_channel_pair(config_path: Path) -> tuple[dict, bytes]:
+            server = None
+            for line in config_path.read_text(encoding="utf-8").splitlines():
+                if line.startswith("Server = "):
+                    server = line.split("Server = ", 1)[1].strip()
+                    break
+            if server is None:
+                raise ValueError("pacman.conf missing Server")
+            if server.startswith("file://"):
+                ch_dir = Path(server[len("file://"):])
+                db_doc = json.loads((ch_dir / "painted-wolf-code-preview.db").read_text(encoding="utf-8"))
+                sig_bytes = (ch_dir / "painted-wolf-code-preview.db.sig").read_bytes()
+                return db_doc, sig_bytes
+            prefix = server.split("https://r2.example.invalid/", 1)[1]
+            db_doc = json.loads(state["r2_objects"][f"{prefix}/painted-wolf-code-preview.db"].decode("utf-8"))
+            sig_bytes = state["r2_objects"][f"{prefix}/painted-wolf-code-preview.db.sig"]
+            return db_doc, sig_bytes
 
+        # Outcomes are driven strictly by paired (db, db.sig, trusted_fp) inputs and recovery,
+        # never by root directory names or attempt-order counters.
         def fake_subprocess_run(cmd, cwd=None, **_kw):
             if cmd and cmd[0] == "makepkg":
                 return fake_makepkg(cmd, cwd=cwd, **_kw)
             if "pacman" in cmd:
                 root = Path(cmd[cmd.index("--root") + 1])
+                config_path = Path(cmd[cmd.index("--config") + 1])
+                gpgdir = cmd[cmd.index("--gpgdir") + 1]
                 logfile = Path(cmd[cmd.index("--logfile") + 1])
-                if root.name in ("mismatched-root", "wrong-successor-root", "r2-mismatched-root"):
-                    first_attempt = root.name not in refused_roots_seen
-                    if first_attempt:
-                        refused_roots_seen.add(root.name)
-                        if fault_site == root.name:
-                            if fault_kind == "exit_127":
-                                raise subprocess.CalledProcessError(127, cmd, stderr=b"")
-                            if fault_kind == "sudo_exit_1_no_log":
-                                raise subprocess.CalledProcessError(1, cmd, stderr=b"sudo: a password is required\n")
-                            if fault_kind == "installed_payload":
-                                logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
-                                val = root / "usr/share" / PACKAGE / "value"
-                                val.parent.mkdir(parents=True, exist_ok=True)
-                                val.write_text("leaked\n")
-                                raise subprocess.CalledProcessError(1, cmd, stderr=b"")
-                            if fault_kind == "installed_local_db":
-                                logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
-                                (root / "db/local" / f"{PACKAGE}-0.0.2-1").mkdir(parents=True, exist_ok=True)
-                                raise subprocess.CalledProcessError(1, cmd, stderr=b"")
-                        logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
-                        raise subprocess.CalledProcessError(1, cmd, stderr=b"")
-                    # Second attempt on the same isolated root is the matched positive control
-                    # immediately after restoring only the valid signature / switching only to the rotated catalog.
-                    if fault_site == root.name and fault_kind == "persistent_unrelated_exit_1":
-                        with logfile.open("a", encoding="utf-8") as stream:
-                            stream.write("[PACMAN] Running 'pacman -Syu' (persistent unrelated failure)\n")
-                        raise subprocess.CalledProcessError(1, cmd, stderr=b"")
-                # Positive install control: write version marker corresponding to active state.
-                if root.name in ("mismatched-root", "r2-mismatched-root"):
-                    ver = "0.0.1"
-                elif root.name == "wrong-successor-root":
-                    ver = "0.0.3"
-                else:
-                    active_gen = state["r2_active"] if root.name == "r2-root" else state["active"]
-                    ver = "0.0.3" if (active_gen and "0.0.3" in active_gen) else ("0.0.2" if (active_gen and "0.0.2" in active_gen) else "0.0.1")
+                trusted_fp = state["gpg_trust"].get(gpgdir)
+                db_doc, sig_bytes = read_channel_pair(config_path)
+                expected_sig = f"sig:{db_doc['version']}:{db_doc['signer']}".encode("utf-8")
+                signature_valid = sig_bytes == expected_sig
+                key_trusted = trusted_fp == db_doc["signer"]
+                if not signature_valid or not key_trusted:
+                    if fault_site == root.name:
+                        if fault_kind == "exit_127":
+                            raise subprocess.CalledProcessError(127, cmd, stderr=b"")
+                        if fault_kind == "sudo_exit_1_no_log":
+                            raise subprocess.CalledProcessError(1, cmd, stderr=b"sudo: a password is required\n")
+                        if fault_kind == "installed_payload":
+                            logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
+                            val = root / "usr/share" / PACKAGE / "value"
+                            val.parent.mkdir(parents=True, exist_ok=True)
+                            val.write_text("leaked\n")
+                            raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+                        if fault_kind == "installed_local_db":
+                            logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
+                            (root / "db/local" / f"{PACKAGE}-0.0.2-1").mkdir(parents=True, exist_ok=True)
+                            raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+                    logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
+                    raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+                if fault_site == root.name and fault_kind == "persistent_unrelated_exit_1":
+                    with logfile.open("a", encoding="utf-8") as stream:
+                        stream.write("[PACMAN] Running 'pacman -Syu' (persistent unrelated failure)\n")
+                    raise subprocess.CalledProcessError(1, cmd, stderr=b"")
                 val = root / "usr/share" / PACKAGE / "value"
                 val.parent.mkdir(parents=True, exist_ok=True)
+                ver = db_doc["version"]
                 if not val.exists() or val.read_text().strip() < ver:
                     val.write_text(ver + "\n")
                 return subprocess.CompletedProcess(cmd, 0)
@@ -647,18 +623,19 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             stack.enter_context(patch.object(pacman_rehearsal, "admit", side_effect=fake_admit))
             stack.enter_context(patch.object(pacman_rehearsal, "publish", side_effect=fake_publish))
             stack.enter_context(patch.object(pacman_rehearsal, "publish_r2", side_effect=fake_publish_r2))
-            stack.enter_context(patch.object(pacman_installation, "selection", return_value=({"fingerprint": "F" * 40}, work / "pub.asc")))
+            stack.enter_context(patch.object(pacman_installation, "selection", side_effect=fake_selection))
             stack.enter_context(patch.object(pacman_installation, "keyring", side_effect=lambda *_a: fake_keyring(work)))
-            stack.enter_context(patch.object(pacman_installation, "run"))
+            stack.enter_context(patch.object(pacman_installation, "run", side_effect=fake_gpg_run))
             stack.enter_context(patch.object(subprocess, "run", side_effect=fake_subprocess_run))
             stack.enter_context(patch.object(pacman_installation.subprocess, "check_output", return_value=PACKAGE + "\n"))
             stack.enter_context(patch.object(pacman_rehearsal, "warm_absence"))
-            stack.enter_context(patch.object(pacman_rehearsal, "put"))
-            stack.enter_context(patch.object(pacman_rehearsal, "public_bytes"))
+            stack.enter_context(patch.object(pacman_rehearsal, "put", side_effect=fake_put))
+            stack.enter_context(patch.object(pacman_rehearsal, "public_bytes", side_effect=fake_public_bytes))
             stack.enter_context(patch.object(pacman_rehearsal, "tamper_fixture_object", side_effect=lambda key, *_a: state.__setitem__("tampered_key", key)))
             stack.enter_context(patch.object(pacman_rehearsal, "delete_fixture_object", side_effect=lambda *_a: state.__setitem__("tampered_key", None)))
-            stack.enter_context(patch.object(pacman_rehearsal, "cleanup_rehearsal_prefix", return_value=0))
-            return pacman_rehearsal.rehearse(work, "https://r2.example.invalid")
+            cleaned = stack.enter_context(patch.object(pacman_rehearsal, "cleanup_rehearsal_prefix", return_value=0))
+            result = pacman_rehearsal.rehearse(work, "https://r2.example.invalid")
+            return (result, cleaned) if return_cleanup_mock else result
 
     def test_pacman_rehearsal_rejects_unrelated_failures_and_installed_effects_at_all_four_sites(self):
         with patch.dict(os.environ, {}, clear=False):
@@ -738,6 +715,101 @@ class PacmanRehearsalContractTests(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     self._run_rehearsal_scenario(w4, fault_site="r2-tampered", fault_kind="exit_127")
             self.assertEqual(os.environ.get("LINUX_PACKAGE_SIGNING_KEY"), sentinel)
+
+    def test_child_to_host_error_classification_allowed_outcomes_and_unexpected_controls(self):
+        pkg = self.work / "pkg.pkg.tar.zst"
+        pkg.write_bytes(b"pkg")
+
+        def run_install_with_root(root: Path, run_side_effect):
+            with patch.object(pacman_installation, "selection", return_value=({"fingerprint": "F" * 40}, self.work / "pub.asc")), \
+                 patch.object(pacman_installation, "keyring", side_effect=lambda *_a: fake_keyring(self.work)), \
+                 patch.object(pacman_installation, "run"), \
+                 patch.object(pacman_installation.subprocess, "run", side_effect=run_side_effect), \
+                 patch.object(pacman_installation.subprocess, "check_output", return_value=PACKAGE + "\n"):
+                pacman_installation.install(pkg, root, self.work / "cat", PACKAGE, self.work / "repo")
+
+        # 1. Pre-existing non-empty pacman.log with NO new bytes on exit 1 -> unexpected control.
+        stale_root = self.work / "stale-log-no-growth"
+        stale_root.mkdir()
+        (stale_root / "pacman.log").write_text("[PACMAN] prior run\n")
+
+        def stale_no_growth(cmd, **_kw):
+            if "pacman" in cmd:
+                raise subprocess.CalledProcessError(1, cmd, stderr=b"sudo: pre-start denial\n")
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with self.assertRaises(subprocess.CalledProcessError) as ctx:
+            run_install_with_root(stale_root, stale_no_growth)
+        self.assertNotIsInstance(ctx.exception, PacmanCommandFailure)
+
+        # 2. Pre-existing non-empty pacman.log WITH new bytes appended on exit 1 -> allowed PacmanCommandFailure bound to root.
+        grow_root = self.work / "stale-log-with-growth"
+        grow_root.mkdir()
+        (grow_root / "pacman.log").write_text("[PACMAN] prior run\n")
+
+        def append_on_exit_1(cmd, **_kw):
+            if "pacman" in cmd:
+                logfile = Path(cmd[cmd.index("--logfile") + 1])
+                with logfile.open("a", encoding="utf-8") as handle:
+                    handle.write("[PACMAN] Running 'pacman -Syu'\n")
+                raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with self.assertRaises(PacmanCommandFailure) as ctx:
+            run_install_with_root(grow_root, append_on_exit_1)
+        self.assertEqual(ctx.exception.root, grow_root)
+
+        # 3. Non-1 exit codes (e.g. exit 2, exit 143) even with log growth -> unexpected control (plain CalledProcessError).
+        for code in (2, 143):
+            with self.subTest(exit_code=code):
+                code_root = self.work / f"non1-exit-{code}"
+                code_root.mkdir()
+
+                def non1_with_log(cmd, _code=code, **_kw):
+                    if "pacman" in cmd:
+                        Path(cmd[cmd.index("--logfile") + 1]).write_text("[PACMAN] Running 'pacman -Syu'\n")
+                        raise subprocess.CalledProcessError(_code, cmd, stderr=b"")
+                    return subprocess.CompletedProcess(cmd, 0)
+
+                with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                    run_install_with_root(code_root, non1_with_log)
+                self.assertNotIsInstance(ctx.exception, PacmanCommandFailure)
+
+        # 4. rejected() allows ValueError/OSError/KeyError and propagates unexpected controls (RuntimeError/TypeError).
+        for allowed in (ValueError("v"), OSError("o"), KeyError("k")):
+            with self.subTest(allowed=type(allowed).__name__):
+                pacman_rehearsal.rejected(lambda exc=allowed: (_ for _ in ()).throw(exc))
+        for unexpected in (RuntimeError("r"), TypeError("t")):
+            with self.subTest(unexpected=type(unexpected).__name__):
+                with self.assertRaises(type(unexpected)):
+                    pacman_rehearsal.rejected(lambda exc=unexpected: (_ for _ in ()).throw(exc))
+
+        # 5. r2_objects._run_immutable_put classification: multi-line JSON at exit 65 vs unexpected controls.
+        key = "release-system-tests/classification/pkg.pkg.tar.zst"
+        noisy_valid = b"warning: transient retry\n" + json.dumps({"code": "immutable_object_conflict", "key": key}).encode() + b"\n"
+        with patch.object(
+            r2_objects.subprocess,
+            "run",
+            side_effect=subprocess.CalledProcessError(getattr(os, "EX_DATAERR", 65), ["s3.py"], stderr=noisy_valid),
+        ):
+            with self.assertRaises(ImmutableObjectConflict) as ctx:
+                r2_objects._run_immutable_put(key, ["s3.py"])
+        self.assertEqual(ctx.exception.key, key)
+
+        for label, rc, stderr in (
+            ("malformed_json_65", getattr(os, "EX_DATAERR", 65), b"{not-json\n"),
+            ("wrong_code_65", getattr(os, "EX_DATAERR", 65), json.dumps({"code": "other_error", "key": key}).encode()),
+            ("non_dict_json_65", getattr(os, "EX_DATAERR", 65), b'["immutable_object_conflict"]\n'),
+            ("valid_json_exit_1", 1, json.dumps({"code": "immutable_object_conflict", "key": key}).encode()),
+        ):
+            with self.subTest(r2_case=label), patch.object(
+                r2_objects.subprocess,
+                "run",
+                side_effect=subprocess.CalledProcessError(rc, ["s3.py"], stderr=stderr),
+            ):
+                with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                    r2_objects._run_immutable_put(key, ["s3.py"])
+                self.assertNotIsInstance(ctx.exception, ImmutableObjectConflict)
 
 
 if __name__ == "__main__":
