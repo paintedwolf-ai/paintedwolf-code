@@ -532,3 +532,28 @@ func TestWaitPresentationCoversExactlyTheSchemaInPriorityOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadToolRetirements_RejectsDuplicateKeysAndAllowsSharedSuccessor(t *testing.T) {
+	dir := t.TempDir()
+	dupPath := filepath.Join(dir, "dup.json")
+	dupBody := `{"vocabularies":{"tools":{"delegate_dispatch":["read"],"\u0064elegate_dispatch":["task"]}}}`
+	if err := os.WriteFile(dupPath, []byte(dupBody), 0o600); err != nil {
+		t.Fatalf("write dup retirements: %v", err)
+	}
+	if _, err := loadToolRetirements(dupPath); err == nil || !strings.Contains(err.Error(), "delegate_dispatch") {
+		t.Fatalf("expected duplicate key error, got %v", err)
+	}
+
+	okPath := filepath.Join(dir, "ok.json")
+	okBody := `{"vocabularies":{"tools":{"delegate_status":["pack_board"],"handoff_health":["pack_board"]}}}`
+	if err := os.WriteFile(okPath, []byte(okBody), 0o600); err != nil {
+		t.Fatalf("write valid retirements: %v", err)
+	}
+	got, err := loadToolRetirements(okPath)
+	if err != nil {
+		t.Fatalf("loadToolRetirements unexpected error: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 entries sharing successor, got %d", len(got))
+	}
+}
