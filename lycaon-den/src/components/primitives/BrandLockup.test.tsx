@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BrandLockup } from "./BrandLockup.tsx";
 import { STOCK_FRAME } from "../../contributions/stock-frame.generated.ts";
-import { adjustedThemeTokens } from "../../contributions/theme-adjustments.ts";
+import { adjustedTokens } from "../../contributions/theme-adjustments.ts";
 import {
   applyTheme,
   clearTheme,
@@ -88,7 +88,7 @@ describe("BrandLockup mounted surface and visibility", () => {
 
     // Configuration 1: Daylight with a dark system accent override.
     const darkAccent = { accent: "#1e3a5f", increaseContrast: false };
-    const daylightAdjusted = adjustedThemeTokens(daylight.tokens, darkAccent);
+    const daylightAdjusted = adjustedTokens(daylight.tokens, darkAccent);
     applyTheme({ ...daylight, logomark: "shown" }, document.documentElement, darkAccent);
 
     const expectedDaylightMark = daylightAdjusted["brand-glyph-mark"]!;
@@ -100,7 +100,9 @@ describe("BrandLockup mounted surface and visibility", () => {
     for (const bar of bars) {
       const barColor = effectiveFill(bar);
       expect(barColor).toBe(expectedDaylightMark);
-      expect(contrastRatio(parseHexColor(barColor)!, parseHexColor(plateColor1)!)).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(parseHexColor(barColor)!, parseHexColor(plateColor1)!, parseHexColor(plateColor1)!),
+      ).toBeGreaterThanOrEqual(3);
     }
 
     // Configuration 2: Stock Midnight without system accent override (falls back to accent-signal).
@@ -111,7 +113,9 @@ describe("BrandLockup mounted surface and visibility", () => {
     for (const bar of bars) {
       const barColor = effectiveFill(bar);
       expect(barColor).toBe(midnight.tokens["accent-signal"]);
-      expect(contrastRatio(parseHexColor(barColor)!, parseHexColor(plateColor2)!)).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(parseHexColor(barColor)!, parseHexColor(plateColor2)!, parseHexColor(plateColor2)!),
+      ).toBeGreaterThanOrEqual(3);
     }
 
     // Visibility toggle preserves layout (visibility: hidden, never display: none).
