@@ -8,12 +8,60 @@ export type SpendCeilingUpdate = {
   limits: SettingsLimitsResponse;
 };
 
-/** Raises the guardrail that constrains the session. */
+export type CommittedGlobalSpendCeiling = {
+  projectId: string;
+  limits: SettingsLimitsResponse;
+  targetNanoUsd: number;
+};
+
+export type RaiseSpendCeilingOptions = {
+  /** Reconcile a previously committed global raise for this project without compounding. */
+  committedGlobal?: CommittedGlobalSpendCeiling;
+  /** Called immediately after the global raise commits, before project reconciliation. */
+  onGlobalCommitted?: (committed: CommittedGlobalSpendCeiling) => void;
+};
+
+async function reconcileProjectSpendCeiling(
+  client: LycaonClient,
+  projectId: string,
+  spentUsd: number,
+  globalLimits: SettingsLimitsResponse,
+): Promise<void> {
+  // An explicit project ceiling can remain exhausted after the device limit rises.
+  const effective = await client.getLimitsSettings(projectId);
+  const effectiveCeiling = (effective.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+  const globalLimitUsd = (globalLimits.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+  if (effective.spend_ceiling_enabled && effectiveCeiling > 0 && effectiveCeiling <= spentUsd) {
+    await client.updateLimitsSettings(
+      {
+        spend_ceiling_enabled: true,
+        session_spend_ceiling_nano_usd: Math.round(Math.min(
+          raisedSpendCeilingUsd(effectiveCeiling, spentUsd),
+          globalLimitUsd,
+        ) * NANO_PER_USD),
+      },
+      projectId,
+    );
+  }
+}
+
+/** Raises the guardrail that constrains the session, or reconciles a committed global raise. */
 export async function raiseEffectiveSpendCeiling(
   client: LycaonClient,
   projectId: string,
   spentUsd: number,
+  options?: RaiseSpendCeilingOptions,
 ): Promise<SpendCeilingUpdate> {
+  const committed = options?.committedGlobal;
+  if (
+    committed &&
+    committed.projectId === projectId &&
+    committed.targetNanoUsd > Math.round(spentUsd * NANO_PER_USD)
+  ) {
+    await reconcileProjectSpendCeiling(client, projectId, spentUsd, committed.limits);
+    return { scope: "global", limits: committed.limits };
+  }
+
   const global = await client.getLimitsSettings();
   const project = await client.getLimitsSettings(projectId);
   const globalCeiling = (global.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
@@ -42,27 +90,14 @@ export async function raiseEffectiveSpendCeiling(
   }
 
   const current = (global.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+  const targetNanoUsd = Math.round(raisedSpendCeilingUsd(current, spentUsd) * NANO_PER_USD);
   const limits = await client.updateLimitsSettings(
     {
       spend_ceiling_enabled: true,
-      session_spend_ceiling_nano_usd: Math.round(raisedSpendCeilingUsd(current, spentUsd) * NANO_PER_USD),
+      session_spend_ceiling_nano_usd: targetNanoUsd,
     },
   );
-  // An explicit project ceiling can remain exhausted after the device limit rises.
-  const effective = await client.getLimitsSettings(projectId);
-  const effectiveCeiling = (effective.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
-  const globalLimitUsd = (limits.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
-  if (effective.spend_ceiling_enabled && effectiveCeiling > 0 && effectiveCeiling <= spentUsd) {
-    await client.updateLimitsSettings(
-      {
-        spend_ceiling_enabled: true,
-        session_spend_ceiling_nano_usd: Math.round(Math.min(
-          raisedSpendCeilingUsd(effectiveCeiling, spentUsd),
-          globalLimitUsd,
-        ) * NANO_PER_USD),
-      },
-      projectId,
-    );
-  }
+  options?.onGlobalCommitted?.({ projectId, limits, targetNanoUsd });
+  await reconcileProjectSpendCeiling(client, projectId, spentUsd, limits);
   return { scope: "global", limits };
 }

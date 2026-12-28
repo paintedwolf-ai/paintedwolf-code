@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SettingsLimitsResponse } from "../../api/types.ts";
 import { NANO_PER_USD } from "../../cost/nano-usd.ts";
-import { raiseEffectiveSpendCeiling } from "./spend-ceiling-actions.ts";
+import {
+  raiseEffectiveSpendCeiling,
+  type CommittedGlobalSpendCeiling,
+} from "./spend-ceiling-actions.ts";
 
 function limits(ceiling: number): SettingsLimitsResponse {
   return {
@@ -64,5 +67,101 @@ describe("raiseEffectiveSpendCeiling", () => {
       { spend_ceiling_enabled: true, session_spend_ceiling_nano_usd: 10 * NANO_PER_USD },
       "project-1",
     );
+  });
+
+  it("raises a fresh global ceiling even when globalCeiling > spentUsd (under-cap proactive raise)", async () => {
+    let global = limits(5);
+    const writes: Array<{ scope: "global" | "project"; usd: number }> = [];
+    const getLimitsSettings = vi.fn(async (projectId?: string) =>
+      projectId ? { ...global, scope: "project" as const } : global,
+    );
+    const updateLimitsSettings = vi.fn(async (body: { session_spend_ceiling_nano_usd: number }, projectId?: string) => {
+      const usd = body.session_spend_ceiling_nano_usd / NANO_PER_USD;
+      writes.push({ scope: projectId ? "project" : "global", usd });
+      if (!projectId) global = { ...global, ...body };
+      return projectId ? { ...global, scope: "project" as const } : global;
+    });
+
+    const update = await raiseEffectiveSpendCeiling(
+      { getLimitsSettings, updateLimitsSettings } as never,
+      "project-1",
+      4.25,
+    );
+
+    expect(update.scope).toBe("global");
+    expect(writes).toEqual([{ scope: "global", usd: 10 }]);
+  });
+
+  it("reconciles a committed global raise without compounding, and rejects mismatched project scope", async () => {
+    let global = limits(5);
+    let projectOverlay: number | null = 5;
+    let failFirstPostWriteProjectRead = true;
+    let failNextProjectRead = false;
+    const writes: Array<{ scope: "global" | "project"; projectId?: string; usd: number }> = [];
+    const effective = () => ({
+      ...global,
+      scope: "project" as const,
+      session_spend_ceiling_nano_usd: Math.min(
+        global.session_spend_ceiling_nano_usd ?? 0,
+        projectOverlay != null ? projectOverlay * NANO_PER_USD : Infinity,
+      ),
+    });
+    const getLimitsSettings = vi.fn(async (projectId?: string) => {
+      if (projectId && failNextProjectRead) {
+        failNextProjectRead = false;
+        throw new Error("transient project reread failure");
+      }
+      return projectId ? effective() : global;
+    });
+    const updateLimitsSettings = vi.fn(async (body: { session_spend_ceiling_nano_usd: number }, projectId?: string) => {
+      const usd = body.session_spend_ceiling_nano_usd / NANO_PER_USD;
+      writes.push({ scope: projectId ? "project" : "global", projectId, usd });
+      if (!projectId) {
+        global = { ...global, ...body };
+        if (failFirstPostWriteProjectRead) {
+          failFirstPostWriteProjectRead = false;
+          failNextProjectRead = true;
+        }
+      } else {
+        projectOverlay = usd < (global.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD ? usd : null;
+      }
+      return projectId ? effective() : global;
+    });
+
+    let committed: CommittedGlobalSpendCeiling | undefined;
+    await expect(
+      raiseEffectiveSpendCeiling({ getLimitsSettings, updateLimitsSettings } as never, "project-1", 5, {
+        onGlobalCommitted: (phase) => { committed = phase; },
+      }),
+    ).rejects.toThrow("transient project reread failure");
+
+    expect(committed).toBeDefined();
+    expect(committed?.projectId).toBe("project-1");
+    expect(committed?.targetNanoUsd).toBe(10 * NANO_PER_USD);
+    expect(writes).toEqual([{ scope: "global", projectId: undefined, usd: 10 }]);
+
+    // Retry for the same project reconciles the exhausted project overlay without a second global raise.
+    const reconciled = await raiseEffectiveSpendCeiling(
+      { getLimitsSettings, updateLimitsSettings } as never,
+      "project-1",
+      5,
+      { committedGlobal: committed },
+    );
+    expect(reconciled.scope).toBe("global");
+    expect((global.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD).toBe(10);
+    expect(writes).toEqual([
+      { scope: "global", projectId: undefined, usd: 10 },
+      { scope: "project", projectId: "project-1", usd: 10 },
+    ]);
+
+    // A different project scope must NOT reuse project-1's committed phase.
+    failNextProjectRead = false;
+    await raiseEffectiveSpendCeiling(
+      { getLimitsSettings, updateLimitsSettings } as never,
+      "project-2",
+      10,
+      { committedGlobal: committed },
+    );
+    expect((global.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD).toBe(20);
   });
 });

@@ -10,7 +10,11 @@ import {
   spendCeilingReadout,
 } from "../settings/budgets/spend-ceiling-readout.ts";
 import { NANO_PER_USD } from "../cost/nano-usd.ts";
-import { raiseEffectiveSpendCeiling, type SpendCeilingUpdate } from "../settings/budgets/spend-ceiling-actions.ts";
+import {
+  raiseEffectiveSpendCeiling,
+  type CommittedGlobalSpendCeiling,
+  type SpendCeilingUpdate,
+} from "../settings/budgets/spend-ceiling-actions.ts";
 import { SystemNudge } from "./SystemNudge.tsx";
 import { COST_ESTIMATE_COVERAGE } from "../api/vocab.generated.ts";
 
@@ -72,10 +76,18 @@ export function spendCeilingApproachingVisible(args: {
   return !isDismissed(args.sessionId, ceilingUsd);
 }
 
+type ApproachingCommittedPhase = {
+  sessionId: string;
+  projectId: string;
+  sourceCeilingNanoUsd: number;
+  committed: CommittedGlobalSpendCeiling;
+};
+
 /** Shows the warning before the ceiling is reached. */
 export function SpendCeilingApproachingNudge(props: Props) {
   const [busy, setBusy] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
+  const [committedPhase, setCommittedPhase] = createSignal<ApproachingCommittedPhase>();
 
   const visible = createMemo(() =>
     spendCeilingApproachingVisible({
@@ -101,13 +113,30 @@ export function SpendCeilingApproachingNudge(props: Props) {
   const raiseCeiling = async () => {
     const limits = props.limits;
     if (!limits || busy()) return;
+    const sessionId = props.sessionId;
+    const projectId = props.projectId;
+    const sourceCeilingNanoUsd = limits.session_spend_ceiling_nano_usd ?? 0;
     setBusy(true);
     setFailed(false);
     try {
       const spent = (props.summary?.estimated_nano_usd ?? 0) / NANO_PER_USD;
-      const current = (limits.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
-      const updated = await raiseEffectiveSpendCeiling(props.client, props.projectId, spent);
-      dismissFor(props.sessionId, current);
+      const current = sourceCeilingNanoUsd / NANO_PER_USD;
+      const pending = committedPhase();
+      const matchingCommitted =
+        pending &&
+        pending.sessionId === sessionId &&
+        pending.projectId === projectId &&
+        pending.sourceCeilingNanoUsd === sourceCeilingNanoUsd
+          ? pending.committed
+          : undefined;
+      const updated = await raiseEffectiveSpendCeiling(props.client, projectId, spent, {
+        committedGlobal: matchingCommitted,
+        onGlobalCommitted: (committed) => {
+          setCommittedPhase({ sessionId, projectId, sourceCeilingNanoUsd, committed });
+        },
+      });
+      setCommittedPhase(undefined);
+      dismissFor(sessionId, current);
       props.onLimitsUpdated?.(updated);
     } catch {
       setFailed(true);
