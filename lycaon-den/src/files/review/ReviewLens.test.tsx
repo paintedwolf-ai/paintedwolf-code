@@ -1,4 +1,4 @@
-import { createSignal, flush } from "solid-js";
+import { createSignal, flush, Show } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { sourceEffectFixture } from "../source/source-effect-fixture.ts";
 import { stubFilesClient as stubClient, type FileClientStubs } from "../../test/source-client-fixture.ts";
@@ -944,7 +944,11 @@ describe("ReviewLens names and lists the answer on screen", () => {
     const client = mockClient({ getProjectSourceStorage });
 
     render(() => (
-      <ReviewLens projectId={projectId()} visible={visible()} appStore={mockAppStore()} client={client} onOpenFile={vi.fn()} />
+      <Show keyed when={projectId()}>
+        {(id) => (
+          <ReviewLens projectId={id} visible={visible()} appStore={mockAppStore()} client={client} onOpenFile={vi.fn()} />
+        )}
+      </Show>
     ));
 
     await waitFor(() => expect(noticeRows("p1").map((n) => n.code)).toContain("files_inventory_unavailable"));

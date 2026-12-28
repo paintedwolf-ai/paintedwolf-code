@@ -548,9 +548,7 @@ export function liveRowsInScope<Row extends ReviewLiveRow>(
     case "new":
     case "commit":
     case "pin":
-      filtered = view.subject?.sessionScoped && view.subject.sessionId
-        ? rows.filter((row) => row.chatId === view.subject?.sessionId)
-        : rows;
+      filtered = rows;
       break;
   }
   return aggregateLiveRows(filtered);

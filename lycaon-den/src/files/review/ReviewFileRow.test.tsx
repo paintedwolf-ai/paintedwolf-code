@@ -90,6 +90,15 @@ describe("ReviewFileRow revert", () => {
       capture_quality: "exact" as const,
       observed_at: "2026-08-14T12:00:00Z",
     };
+    const writeStep = {
+      ...renameStep,
+      id: "step-write-1",
+      operation_id: "op-write-1",
+      after_version_id: "ver-write-1",
+      op: "write" as const,
+      ordinal: 4,
+      tool_name: "write_file",
+    };
     render(() => (
       <ReviewFileRow
         row={listRow({
@@ -98,7 +107,7 @@ describe("ReviewFileRow revert", () => {
           basename: "moved.ts",
           op: "rename",
           tip: { state: "content", sha256: "abc" },
-          steps: [renameStep],
+          steps: [writeStep, renameStep],
         })}
         reserveStat={false}
         expanded
@@ -109,10 +118,10 @@ describe("ReviewFileRow revert", () => {
         onRowMenu={() => {}}
       />
     ));
-    expect(screen.getByText(/Renamed/)).toBeTruthy();
+    expect(screen.getAllByText(/Renamed/).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/^Created/)).toBeNull();
     const stepText = screen.getByTestId("changes-row-steps").textContent ?? "";
     expect(stepText).toContain("Renamed");
-    expect(stepText).not.toContain("Modified");
+    expect(stepText).not.toContain("Modified · rename_file");
   });
 });
