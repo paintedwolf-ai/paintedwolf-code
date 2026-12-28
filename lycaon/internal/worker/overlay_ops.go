@@ -288,7 +288,8 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 	if err != nil {
 		return out, err
 	}
-	return out, s.rejectConflict(ctx, work.overlayID, assessment, &out)
+	err = s.rejectConflict(ctx, work.overlayID, assessment, &out)
+	return out, err
 }
 
 // reopenStaleLiveReview refreshes the stored review after a concurrent target or worker change.
@@ -300,7 +301,8 @@ func reopenStaleLiveReview(ctx context.Context, s *MergeService, work promoteWor
 		return out, err
 	}
 	if len(fresh.Conflicts) > 0 {
-		return out, s.rejectConflict(ctx, work.overlayID, fresh, &out)
+		err = s.rejectConflict(ctx, work.overlayID, fresh, &out)
+		return out, err
 	}
 	out.Status = api.WorkerMergeStatusPending
 	return out, checkpoint.ErrStalePreviewTargetChanged
