@@ -93,6 +93,9 @@ type watchStartup struct {
 	ready          chan struct{}
 	openingPending bool
 	openingReady   chan struct{}
+	opened         Epoch
+	// openingDelivered closes once every observer has the resync at opened.
+	openingDelivered <-chan struct{}
 }
 
 func (s *watchStartup) begin() {
@@ -116,21 +119,27 @@ func (s *watchStartup) finish() chan struct{} {
 	return ch
 }
 
-func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) {
+func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) bool {
 	if w == nil {
-		return
+		return false
 	}
 	w.mu.Lock()
 	ready := w.startup.openingReady
 	closed := w.closed
 	w.mu.Unlock()
-	if closed || ready == nil {
-		return
+	if closed {
+		return false
+	}
+	if ready == nil {
+		return true
 	}
 	select {
 	case <-ready:
+		return true
 	case <-w.done:
+		return false
 	case <-ctx.Done():
+		return false
 	}
 }
 
