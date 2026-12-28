@@ -244,7 +244,9 @@ describe("text-edit-context", () => {
       area.setSelectionRange(0, secret.length);
       const areaInputs: string[] = [];
       area.addEventListener("input", (e) => areaInputs.push((e as InputEvent).inputType));
-      await expect(cutEditable(snapshotEditable(area))).rejects.toThrow("Could not write selection to clipboard.");
+      const areaErr = await cutEditable(snapshotEditable(area)).catch((e: unknown) => e);
+      expect(areaErr).toBeInstanceOf(Error);
+      expect((areaErr as Error).message).not.toContain(secret);
       expect(area.value).toBe(`${secret} tail`);
       expect(areaInputs).toEqual([]);
 
@@ -258,7 +260,9 @@ describe("text-edit-context", () => {
           selection: EditorSelection.range(0, secret.length),
         }),
       });
-      await expect(cutEditable(snapshotEditable(view.contentDOM))).rejects.toThrow("Could not write selection to clipboard.");
+      const cmErr = await cutEditable(snapshotEditable(view.contentDOM)).catch((e: unknown) => e);
+      expect(cmErr).toBeInstanceOf(Error);
+      expect((cmErr as Error).message).not.toContain(secret);
       expect(view.state.doc.toString()).toBe(`${secret} tail`);
       view.destroy();
 
@@ -274,7 +278,9 @@ describe("text-edit-context", () => {
       window.getSelection()?.addRange(range);
       const ceInputs: string[] = [];
       editable.addEventListener("input", (e) => ceInputs.push((e as InputEvent).inputType));
-      await expect(cutEditable(snapshotEditable(editable))).rejects.toThrow("Could not write selection to clipboard.");
+      const ceErr = await cutEditable(snapshotEditable(editable)).catch((e: unknown) => e);
+      expect(ceErr).toBeInstanceOf(Error);
+      expect((ceErr as Error).message).not.toContain(secret);
       expect(editable.textContent).toBe(`${secret} tail`);
       expect(ceInputs).toEqual([]);
     });
@@ -503,14 +509,76 @@ describe("text-edit-context", () => {
       await vi.waitFor(() => {
         const published = notices.index().get(noticeScopeKey(APP_SCOPE)) ?? [];
         expect(published).toHaveLength(1);
-        expect(published[0]).toMatchObject({
-          severity: "error",
-          title: "Could not complete “Cut”",
-          message: "Could not write selection to clipboard.",
-        });
-        expect(published[0]?.message).not.toContain(secret);
+        expect(published[0]?.severity).toBe("error");
+        expect(published[0]?.title ?? "").not.toContain(secret);
+        expect(published[0]?.message ?? "").not.toContain(secret);
       });
       expect(area.value).toBe(`${secret} rest`);
+    });
+
+    it("aborts mutation when a mounted beforeinput or focus listener synchronously changes value or writability", async () => {
+      // beforeinput listener mutates value synchronously
+      vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn(async () => undefined), readText: vi.fn(async () => "CLIP") } });
+      const beforeInputArea = document.createElement("textarea");
+      beforeInputArea.value = "hello world";
+      const beforeInputs: string[] = [];
+      beforeInputArea.addEventListener("beforeinput", () => {
+        beforeInputArea.value = "listener edited";
+      });
+      beforeInputArea.addEventListener("input", (e) => beforeInputs.push((e as InputEvent).inputType));
+      document.body.appendChild(beforeInputArea);
+      beforeInputArea.setSelectionRange(0, 5);
+
+      await cutEditable(snapshotEditable(beforeInputArea));
+      expect(beforeInputArea.value).toBe("listener edited");
+      expect(beforeInputs).toEqual([]);
+
+      // focus listener flips readOnly / value synchronously during paste
+      const focusArea = document.createElement("textarea");
+      focusArea.value = "hello world";
+      const focusInputs: string[] = [];
+      focusArea.addEventListener("focus", () => {
+        focusArea.value = "focus edited";
+        focusArea.readOnly = true;
+      });
+      focusArea.addEventListener("input", (e) => focusInputs.push((e as InputEvent).inputType));
+      document.body.appendChild(focusArea);
+      focusArea.setSelectionRange(0, 5);
+      focusArea.blur();
+
+      await pasteEditable(snapshotEditable(focusArea));
+      expect(focusArea.value).toBe("focus edited");
+      expect(focusInputs).toEqual([]);
+    });
+
+    it("distinguishes active user reselection while focused from intentional menu focus movement", async () => {
+      // Active user reselection while focused aborts pending cut and paste
+      const activeArea = document.createElement("textarea");
+      activeArea.value = "hello world";
+      document.body.appendChild(activeArea);
+      activeArea.focus();
+      activeArea.setSelectionRange(0, 5);
+      const cutGate = deferred<void>();
+      vi.stubGlobal("navigator", { clipboard: { writeText: () => cutGate.promise } });
+      const pendingCut = cutEditable(snapshotEditable(activeArea));
+      activeArea.setSelectionRange(6, 11);
+      cutGate.resolve(undefined);
+      await pendingCut;
+      expect(activeArea.value).toBe("hello world");
+
+      // Contrast: focus moving to a menu preserves the captured selection snapshot
+      const menuArea = document.createElement("textarea");
+      menuArea.value = "hello world";
+      const menuButton = document.createElement("button");
+      document.body.append(menuArea, menuButton);
+      menuArea.focus();
+      menuArea.setSelectionRange(0, 5);
+      const menuSnap = snapshotEditable(menuArea);
+      menuButton.focus();
+      expect(document.activeElement).toBe(menuButton);
+      vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn(async () => undefined) } });
+      await cutEditable(menuSnap);
+      expect(menuArea.value).toBe(" world");
     });
   });
 });

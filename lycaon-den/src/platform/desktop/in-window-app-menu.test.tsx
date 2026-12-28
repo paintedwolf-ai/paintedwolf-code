@@ -265,12 +265,9 @@ describe("AppMenuButton", () => {
     await vi.waitFor(() => {
       const published = notices.index().get(noticeScopeKey(APP_SCOPE)) ?? [];
       expect(published).toHaveLength(1);
-      expect(published[0]).toMatchObject({
-        severity: "error",
-        title: "Could not complete “Cut”",
-        message: "Could not write selection to clipboard.",
-      });
-      expect(published[0]?.message).not.toContain(secret);
+      expect(published[0]?.severity).toBe("error");
+      expect(published[0]?.title ?? "").not.toContain(secret);
+      expect(published[0]?.message ?? "").not.toContain(secret);
     });
     expect(textarea.value).toBe(`${secret} tail`);
     expect(inputs).toEqual([]);

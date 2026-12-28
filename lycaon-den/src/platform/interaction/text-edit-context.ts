@@ -259,11 +259,23 @@ function replaceInputSelection(
   insert: string,
   inputType: string,
 ): void {
+  const expectedValue = el.value;
   const data = insert.length > 0 ? insert : null;
   if (!dispatchBeforeInput(el, data, inputType)) return;
+  if (!el.isConnected || isReadOnly(el) || el.value !== expectedValue) return;
+  el.focus();
+  if (
+    !el.isConnected ||
+    isReadOnly(el) ||
+    el.value !== expectedValue ||
+    start < 0 ||
+    end < start ||
+    end > el.value.length
+  ) {
+    return;
+  }
   const next = el.value.slice(0, start) + insert + el.value.slice(end);
   const caret = start + insert.length;
-  el.focus();
   el.value = next;
   try {
     el.setSelectionRange(caret, caret);
@@ -341,6 +353,7 @@ function resolveWritableTarget(
   snap: EditableSnapshot,
   opts: {
     requireSelection: boolean;
+    checkActiveSelection?: boolean;
     expectedValue?: string;
     expectedDoc?: CmText;
     expectedDocText?: string;
@@ -354,6 +367,13 @@ function resolveWritableTarget(
     if (snap.el.value !== expectedValue) return null;
     if (snap.start < 0 || snap.end < snap.start || snap.end > snap.el.value.length) return null;
     if (opts.requireSelection && snap.end <= snap.start) return null;
+    if (
+      opts.checkActiveSelection &&
+      document.activeElement === snap.el &&
+      (snap.el.selectionStart !== snap.start || snap.el.selectionEnd !== snap.end)
+    ) {
+      return null;
+    }
     return { kind: "input", el: snap.el, expectedValue };
   }
 
@@ -365,6 +385,10 @@ function resolveWritableTarget(
     if (!liveView.state.doc.eq(expectedDoc)) return null;
     if (snap.start < 0 || snap.end < snap.start || snap.end > liveView.state.doc.length) return null;
     if (opts.requireSelection && snap.end <= snap.start) return null;
+    if (opts.checkActiveSelection && liveView.hasFocus) {
+      const main = liveView.state.selection.main;
+      if (main.from !== snap.start || main.to !== snap.end) return null;
+    }
     return { kind: "codemirror", el: snap.el, view: liveView, expectedDoc };
   }
 
@@ -401,6 +425,7 @@ export async function cutEditable(snap: EditableSnapshot): Promise<void> {
 
   const post = resolveWritableTarget(snap, {
     requireSelection: true,
+    checkActiveSelection: true,
     expectedValue: pre.kind === "input" ? pre.expectedValue : undefined,
     expectedDoc: pre.kind === "codemirror" ? pre.expectedDoc : undefined,
     expectedDocText: pre.kind === "contenteditable" ? pre.expectedDocText : undefined,
@@ -443,6 +468,7 @@ export async function pasteEditable(snap: EditableSnapshot): Promise<void> {
 
   const post = resolveWritableTarget(snap, {
     requireSelection: false,
+    checkActiveSelection: true,
     expectedValue: pre.kind === "input" ? pre.expectedValue : undefined,
     expectedDoc: pre.kind === "codemirror" ? pre.expectedDoc : undefined,
     expectedDocText: pre.kind === "contenteditable" ? pre.expectedDocText : undefined,
