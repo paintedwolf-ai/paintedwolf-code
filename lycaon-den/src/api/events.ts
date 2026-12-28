@@ -354,6 +354,8 @@ export function subscribeEvents(
   let reconciliation: Promise<void> | undefined;
   let streamConnected = false;
   let hasOpened = false;
+  let applyFailurePending = false;
+  let applyRecoveryOpenPending = false;
   let resolveReady!: () => void;
   const ready = new Promise<void>((resolve) => {
     resolveReady = resolve;
@@ -511,6 +513,18 @@ export function subscribeEvents(
   const deliveryQueue: EventDeliveryQueue = createEventDeliveryQueue(applyEnvelope, {
     onApplied: (envelopes) => {
       for (const envelope of envelopes) markDelivered(envelope.event_id);
+      if (applyFailurePending && !closed) {
+        applyFailurePending = false;
+        const notifyOpen = applyRecoveryOpenPending;
+        applyRecoveryOpenPending = false;
+        streamConnected = true;
+        hasOpened = true;
+        settleReady();
+        stopFallback();
+        attempt = 0;
+        options.storeActions?.setSidecarStatus("connected");
+        if (notifyOpen) options.onOpen?.("reconnect");
+      }
     },
     onCheckpoint: (cursor) => { afterCursor = cursor; },
     onApplyError: (err) => reopenAfterFailedApply(err),
@@ -562,13 +576,24 @@ export function subscribeEvents(
             if (msg.comment === "connected") {
               if (reconciliation) await reconciliation.catch(() => undefined);
               if (closed || version !== runVersion || signal.aborted) return;
-              streamConnected = true;
-              hasOpened = true;
-              settleReady();
-              stopFallback();
-              attempt = 0;
-              options.storeActions?.setSidecarStatus("connected");
-              options.onOpen?.(openReason);
+              if (applyFailurePending) {
+                // Keep backoff, status, and fallback active until replay makes progress;
+                // allow one reconnect open on attempt 1 so reconnect-dependent repairs do not deadlock.
+                if (attempt <= 1) {
+                  applyRecoveryOpenPending = false;
+                  options.onOpen?.(openReason);
+                } else {
+                  applyRecoveryOpenPending = true;
+                }
+              } else {
+                streamConnected = true;
+                hasOpened = true;
+                settleReady();
+                stopFallback();
+                attempt = 0;
+                options.storeActions?.setSidecarStatus("connected");
+                options.onOpen?.(openReason);
+              }
             }
             continue;
           }
@@ -598,6 +623,8 @@ export function subscribeEvents(
             seenEventIds.clear();
             seenEventOrder.length = 0;
             afterCursor = boundary;
+            applyFailurePending = false;
+            applyRecoveryOpenPending = false;
             attempt = 0;
             openReason = "reconnect";
             continue;
@@ -628,6 +655,7 @@ export function subscribeEvents(
     if (closed) return;
     deliveryQueue.cancel();
     streamConnected = false;
+    applyFailurePending = true;
     armFallback();
     options.onError?.(err);
     const version = (runVersion += 1);
@@ -649,6 +677,8 @@ export function subscribeEvents(
     deliveryQueue.flush();
     if (beforeFlush !== runVersion) return;
     afterCursor = cursor;
+    applyFailurePending = false;
+    applyRecoveryOpenPending = false;
     attempt = 0;
     runVersion += 1;
     wakeAllDelays();

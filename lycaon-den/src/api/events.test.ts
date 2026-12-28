@@ -1280,3 +1280,229 @@ describe("post-boundary replay recovery", () => {
     }
   });
 });
+
+describe("bounded apply-failure recovery", () => {
+  const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "stream-token" };
+
+  const activityData = (eventId: string, cursor: string, activeTurns: number) =>
+    eventEnvelope({
+      v: 1,
+      event_id: eventId,
+      cursor,
+      published_at: "2026-12-28T00:00:00Z",
+      topic: "activity",
+      scope: { kind: "project", project_id: "proj-1" },
+      data: { project_id: "proj-1", active_turns: activeTurns },
+    });
+
+  it("backs off exponentially, reaches disconnected, fires fallback, and preserves prefix across recurring apply failures", async () => {
+    vi.useFakeTimers();
+    try {
+      const appStore = createAppStore();
+      const reconnects: Array<{ attempt: number; delay: number }> = [];
+      const openReasons: string[] = [];
+      const reconcileReasons: string[] = [];
+      const seenCursors: string[] = [];
+      const applied: number[] = [];
+
+      const sub = subscribeEvents(connection, "proj-1", {
+        activity: (ev) => {
+          const turns = (ev as unknown as { active_turns: number }).active_turns;
+          if (turns === 2) throw new Error("persistent apply error");
+          applied.push(turns);
+        },
+      }, {
+        appStore,
+        storeActions: appStore.actions,
+        fallbackRefetchMs: 10_000,
+        onReconnectAttempt: (attempt, delay) => reconnects.push({ attempt, delay }),
+        onOpen: (reason) => openReasons.push(reason),
+        onReconcile: async (reason) => { reconcileReasons.push(reason); },
+        connect: async function* (_conn, _pid, signal, after) {
+          seenCursors.push(after ?? "");
+          yield { comment: "connected" };
+          if (!after) yield { data: activityData("ev-1", "c-1", 1) };
+          yield { data: activityData("ev-2", "c-2", 2) };
+          yield { data: activityData("ev-3", "c-3", 3) };
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+      });
+
+      // Advance across 5 exponential backoff cycles (2s + 4s + 8s + 16s + 32s = 62s).
+      await vi.advanceTimersByTimeAsync(65_000);
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+
+      // Prefix preserved: E1 applied once, E2 never skipped, E3 never applied.
+      expect(applied).toEqual([1]);
+      expect(seenCursors[0]).toBe("");
+      expect(seenCursors.slice(1).every((c) => c === "c-1")).toBe(true);
+
+      // Exponential backoff progresses instead of resetting to attempt 1.
+      expect(reconnects.slice(0, 5)).toEqual([
+        { attempt: 1, delay: 2_000 },
+        { attempt: 2, delay: 4_000 },
+        { attempt: 3, delay: 8_000 },
+        { attempt: 4, delay: 16_000 },
+        { attempt: 5, delay: 32_000 },
+      ]);
+      expect(appStore.state.sidecarStatus).toBe("disconnected");
+      // Initial open + single attempt-1 reconnect open (no storm on attempts 2..5).
+      expect(openReasons).toEqual(["initial", "reconnect"]);
+      // Fallback reconciliation ran instead of being starved.
+      expect(reconcileReasons.filter((r) => r === "disconnected").length).toBeGreaterThanOrEqual(1);
+
+      await sub.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("recovers from transient apply failure that depends on onOpen(reconnect) without deadlocking or skipping", async () => {
+    vi.useFakeTimers();
+    try {
+      const appStore = createAppStore();
+      const applied: number[] = [];
+      let repaired = false;
+
+      const sub = subscribeEvents(connection, "proj-1", {
+        activity: (ev) => {
+          const turns = (ev as unknown as { active_turns: number }).active_turns;
+          if (turns === 2 && !repaired) throw new Error("needs reconnect repair");
+          applied.push(turns);
+        },
+      }, {
+        appStore,
+        storeActions: appStore.actions,
+        onOpen: (reason) => {
+          if (reason === "reconnect") repaired = true;
+        },
+        connect: async function* (_conn, _pid, signal, after) {
+          yield { comment: "connected" };
+          if (!after) yield { data: activityData("ev-1", "c-1", 1) };
+          if (!after || after === "c-1") {
+            yield { data: activityData("ev-2", "c-2", 2) };
+            yield { data: activityData("ev-3", "c-3", 3) };
+          }
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+      });
+
+      await vi.advanceTimersByTimeAsync(2_100);
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+
+      expect(repaired).toBe(true);
+      expect(applied).toEqual([1, 2, 3]);
+      expect(appStore.state.sidecarStatus).toBe("connected");
+      await sub.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("restores liveness after recurring apply failures when replay_unavailable authoritatively replaces the cursor", async () => {
+    vi.useFakeTimers();
+    try {
+      const appStore = createAppStore();
+      const reconcileReasons: string[] = [];
+      let connectCount = 0;
+
+      const sub = subscribeEvents(connection, "proj-1", {
+        activity: (ev) => {
+          const turns = (ev as unknown as { active_turns: number }).active_turns;
+          if (turns === 2) throw new Error("persistent apply error");
+        },
+      }, {
+        appStore,
+        storeActions: appStore.actions,
+        fallbackRefetchMs: 120_000,
+        onReconcile: async (reason) => { reconcileReasons.push(reason); },
+        connect: async function* (_conn, _pid, signal, after) {
+          connectCount += 1;
+          if (connectCount <= 4) {
+            yield { comment: "connected" };
+            yield { data: activityData("ev-2", "c-2", 2) };
+            await new Promise<void>((resolve) => {
+              if (signal.aborted) resolve();
+              else signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+            return;
+          }
+          if (connectCount === 5) {
+            throw new LycaonApiError("expired", 409, "event_replay_unavailable", {
+              details: { event_cursor: "c-replaced" },
+            });
+          }
+          expect(after).toBe("c-replaced");
+          yield { comment: "connected" };
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+      });
+
+      // Attempts 1..4 fail (2+4+8+16 = 30s) -> disconnected; attempt 5 gets 409 -> authoritative replacement -> connected.
+      await vi.advanceTimersByTimeAsync(31_000);
+      for (let i = 0; i < 12; i++) await Promise.resolve();
+
+      expect(reconcileReasons).toContain("replay_unavailable");
+      expect(appStore.state.sidecarStatus).toBe("connected");
+      await sub.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves healthy idle connections past fallback interval and starts cleanly at attempt 1 on later EOF", async () => {
+    vi.useFakeTimers();
+    try {
+      const appStore = createAppStore();
+      const reconnects: Array<{ attempt: number; delay: number }> = [];
+      const reconcileReasons: string[] = [];
+      let dropFirst!: () => void;
+      let connectCount = 0;
+
+      const sub = subscribeEvents(connection, "proj-1", {}, {
+        appStore,
+        storeActions: appStore.actions,
+        onReconnectAttempt: (attempt, delay) => reconnects.push({ attempt, delay }),
+        onReconcile: async (reason) => { reconcileReasons.push(reason); },
+        connect: async function* (_conn, _pid, signal) {
+          connectCount += 1;
+          yield { comment: "connected" };
+          if (connectCount === 1) {
+            await new Promise<void>((resolve) => { dropFirst = resolve; });
+            return;
+          }
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+      });
+
+      await sub.ready;
+      await vi.advanceTimersByTimeAsync(200_000);
+      expect(appStore.state.sidecarStatus).toBe("connected");
+      expect(reconnects).toEqual([]);
+      expect(reconcileReasons).toEqual([]);
+
+      dropFirst();
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      expect(reconnects).toEqual([{ attempt: 1, delay: 2_000 }]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      expect(appStore.state.sidecarStatus).toBe("connected");
+
+      await sub.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
