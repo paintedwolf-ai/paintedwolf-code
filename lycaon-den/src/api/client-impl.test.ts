@@ -148,19 +148,27 @@ describe("detachProjectRoot", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("sends the explicit force query only for confirmed removal", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ id: "p1", roots: [] }));
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ id: "p1", roots: [] }));
     vi.stubGlobal("fetch", fetchMock);
     const client = createLycaonClient({
       baseUrl: "http://127.0.0.1:8787",
       apiToken: "token",
     });
 
+    await client.detachProjectRoot("p1", "r1");
+    await client.detachProjectRoot("p1", "r1", { force: false });
     await client.detachProjectRoot("p1", "r1", { force: true });
 
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "http://127.0.0.1:8787/v1/projects/p1/roots/r1?force=true",
-    );
-    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "DELETE" });
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [
+        url,
+        (init as RequestInit | undefined)?.method,
+      ]),
+    ).toEqual([
+      ["http://127.0.0.1:8787/v1/projects/p1/roots/r1", "DELETE"],
+      ["http://127.0.0.1:8787/v1/projects/p1/roots/r1?force=false", "DELETE"],
+      ["http://127.0.0.1:8787/v1/projects/p1/roots/r1?force=true", "DELETE"],
+    ]);
   });
 });
 
