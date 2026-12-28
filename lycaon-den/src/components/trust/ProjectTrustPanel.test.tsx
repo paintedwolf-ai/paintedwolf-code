@@ -1,9 +1,9 @@
-import { resetProjectTrustForTests } from "../../settings/security/project-trust.ts";
+import { projectTrustView, resetProjectTrustForTests } from "../../settings/security/project-trust.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ProjectTrust } from "../../api/types.ts";
+import type { ProjectTrust, TrustFileChange } from "../../api/types.ts";
 import {
   registerOpenSourceProjectLookup,
   registerOpenSourceSink,
@@ -91,21 +91,64 @@ afterEach(() => {
 });
 
 describe("ProjectTrustPanel", () => {
-  it("retains the opening comparison when a source refresh arrives during capture", async () => {
+  it("retains the opening comparison when a source refresh arrives during capture and accepts a later revision", async () => {
     vi.useFakeTimers();
+    const initialChange: TrustFileChange = {
+      id: "chg-a",
+      root_id: "root-1",
+      root_label: "Workspace",
+      path: "AGENTS.md",
+      surface_ids: ["agents_md"],
+      kind: "modified",
+      before: "v1",
+      after: "v2",
+    };
+    const laterChange: TrustFileChange = {
+      id: "chg-b",
+      root_id: "root-1",
+      root_label: "Workspace",
+      path: ".paintedwolf/extensions.yaml",
+      surface_ids: ["extension_suggestions"],
+      kind: "added",
+      before: "",
+      after: "ext: 1",
+    };
+    const capturedReview: ProjectTrust = {
+      ...suggestionTrust(),
+      review: { id: "review-a", project_id: "project-1", changes: [initialChange] },
+    };
+    const refreshedRetainingReview: ProjectTrust = {
+      ...instructionsTrust(true),
+      review: { id: "review-a", project_id: "project-1", changes: [initialChange] },
+    };
+    const laterRevision: ProjectTrust = {
+      ...instructionsTrust(false),
+      unread_count: 2,
+      review: { id: "review-b", project_id: "project-1", changes: [initialChange, laterChange] },
+    };
     let finishOpening!: (review: ProjectTrust) => void;
     const openProjectTrustReview = vi.fn(() => new Promise<ProjectTrust>(resolve => { finishOpening = resolve; }));
-    const getProjectTrust = vi.fn(async () => instructionsTrust(false));
+    const getProjectTrust = vi.fn<() => Promise<ProjectTrust>>()
+      .mockResolvedValueOnce(refreshedRetainingReview)
+      .mockResolvedValueOnce(laterRevision);
     render(() => <ProjectTrustPanel client={stubClient({ openProjectTrustReview, getProjectTrust })}
       projectId="project-1" projectRoots={[]} />);
     invalidateSourceQueries({ projectId: "project-1" });
     await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
     expect(getProjectTrust).not.toHaveBeenCalled();
-    finishOpening(suggestionTrust());
+    finishOpening(capturedReview);
     await vi.advanceTimersByTimeAsync(0);
-    expect(screen.getByTestId("project-trust-open-review")).toBeTruthy();
+    expect(screen.getByTestId("project-trust-open-review").textContent).toContain("1 file change");
+    expect(projectTrustView("project-1").value?.review.id).toBe("review-a");
+    expect(projectTrustView("project-1").value?.review.changes).toEqual([initialChange]);
     expect(getProjectTrust).toHaveBeenCalledExactlyOnceWith("project-1");
     expect(openProjectTrustReview).toHaveBeenCalledTimes(1);
+
+    invalidateSourceQueries({ projectId: "project-1" });
+    await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
+    expect(projectTrustView("project-1").value?.review.id).toBe("review-b");
+    expect(projectTrustView("project-1").value?.review.changes).toEqual([initialChange, laterChange]);
+    expect(screen.getByTestId("project-trust-open-review").textContent).toContain("2 file changes");
   });
 
   it("reloads retained views on return and reads source changes without marking them seen", async () => {
@@ -320,5 +363,41 @@ describe("ProjectTrustPanel", () => {
 
     expect(screen.queryByTestId("project-trust-steering-row-agents_md")).toBeNull();
     expect(screen.getByTestId("project-trust-suggestions")).toBeTruthy();
+  });
+
+  it("disables sibling surface switches while a save is pending and surfaces save failures", async () => {
+    const combined: ProjectTrust = {
+      project_id: "project-1",
+      unread_count: 0,
+      review: { id: "review-combined", project_id: "project-1", changes: [] },
+      surfaces: [...instructionsTrust().surfaces, ...suggestionTrust().surfaces],
+    };
+    let rejectSave!: (error: Error) => void;
+    const updateProjectTrust = vi.fn(() => new Promise<ProjectTrust>((_resolve, reject) => {
+      rejectSave = reject;
+    }));
+    const client = stubClient({
+      openProjectTrustReview: vi.fn(async () => combined),
+      updateProjectTrust,
+    });
+
+    render(() => <ProjectTrustPanel client={client} projectId="project-1" projectRoots={[]} />);
+    const toggleA = (await screen.findByTestId("project-trust-steering-toggle-agents_md")) as HTMLInputElement;
+    const toggleB = (await screen.findByTestId("project-trust-suggestions-toggle-extension_suggestions")) as HTMLInputElement;
+
+    fireEvent.click(toggleA);
+    flush();
+    expect(toggleA.disabled).toBe(true);
+    expect(toggleB.disabled).toBe(true);
+
+    // Clicking disabled sibling does not start a second concurrent request.
+    fireEvent.click(toggleB);
+    flush();
+    expect(updateProjectTrust).toHaveBeenCalledTimes(1);
+
+    rejectSave(new Error("save rejected"));
+    await waitFor(() => expect(screen.getByTestId("project-trust-error").textContent).toBe("save rejected"));
+    expect((screen.getByTestId("project-trust-steering-toggle-agents_md") as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByTestId("project-trust-suggestions-toggle-extension_suggestions") as HTMLInputElement).disabled).toBe(false);
   });
 });
