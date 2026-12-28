@@ -63,25 +63,45 @@ describe("WindowControls", () => {
     expect(screen.getByTestId("window-controls-right").querySelector("[data-testid='window-close']")).not.toBeNull();
   });
 
-  it("drives the window through its native operations", () => {
+  it("drives each window operation independently without cross-dispatch", async () => {
     render(() => <WindowControls side="right" chrome="drawn" owner narrow />);
+
     fireEvent.click(screen.getByTestId("window-minimize"));
+    await vi.waitFor(() => expect(minimize).toHaveBeenCalledTimes(1));
+    expect(toggleMaximize).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+
     fireEvent.click(screen.getByTestId("window-maximize"));
+    await vi.waitFor(() => expect(toggleMaximize).toHaveBeenCalledTimes(1));
+    expect(minimize).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+
     fireEvent.click(screen.getByTestId("window-close"));
-    return vi.waitFor(() => {
-      expect(minimize).toHaveBeenCalledTimes(1);
-      expect(toggleMaximize).toHaveBeenCalledTimes(1);
-      expect(close).toHaveBeenCalledTimes(1);
-    });
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    expect(minimize).toHaveBeenCalledTimes(1);
+    expect(toggleMaximize).toHaveBeenCalledTimes(1);
   });
 
-  it("labels the maximize control Restore while the window is maximized", () => {
+  it("updates accessible name and dispatches only toggleMaximize across maximize and restore", async () => {
     render(() => <WindowControls side="right" chrome="drawn" owner narrow />);
     const control = screen.getByTestId("window-maximize");
     expect(control.getAttribute("aria-label")).toBe("Maximize window");
+    expect(control.hasAttribute("data-maximized")).toBe(false);
+
     setWindowMaximizedForTests(true);
     flush();
+    expect(control.getAttribute("aria-label")).toBe("Restore window");
     expect(control.hasAttribute("data-maximized")).toBe(true);
+
+    fireEvent.click(control);
+    await vi.waitFor(() => expect(toggleMaximize).toHaveBeenCalledTimes(1));
+    expect(minimize).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+
+    setWindowMaximizedForTests(false);
+    flush();
+    expect(control.getAttribute("aria-label")).toBe("Maximize window");
+    expect(control.hasAttribute("data-maximized")).toBe(false);
   });
 
   it("marks the cluster the narrow band swaps in or out", () => {
