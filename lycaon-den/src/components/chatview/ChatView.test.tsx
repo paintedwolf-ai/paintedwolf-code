@@ -22,10 +22,12 @@ import { noticeActions, resetNoticeActionSinksForTest } from "../../notices/noti
 import { applyTurnOutcome, resetTurnOutcomesForTests } from "../../chat/recovery/turn-outcome.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import {
-  clearPendingAttachments,
   pendingAttachmentsForSession,
-  replacePendingAttachmentsForSession,
 } from "../../chat/composer/composer-attachment-store.ts";
+import {
+  removeComposerDocumentAttachment,
+  stageComposerMutation,
+} from "../../chat/composer/composer-document-store.ts";
 import { composerDraftForSession } from "../../chat/composer/composer-drafts.ts";
 import type { Message, PendingFeedback, Session, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
 
@@ -663,6 +665,13 @@ describe("attachment-free workflow answer and approval redirect preservation", (
         checkpoints,
       );
 
+    const destination = { projectId: PROJECT, sessionId: SESSION };
+    const clearStaged = async () => {
+      for (const att of [...pendingAttachmentsForSession(SESSION)]) {
+        await removeComposerDocumentAttachment(destination, att.id);
+      }
+      flush();
+    };
     const attemptBlockedSend = async (text: string) => {
       typeDraft(composer(), text);
       pressComposerKey(composer(), { key: "Enter", code: "Enter" });
@@ -680,7 +689,8 @@ describe("attachment-free workflow answer and approval redirect preservation", (
       tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
     };
     setPending([toolCp]);
-    replacePendingAttachmentsForSession(SESSION, [stagedFile, stagedPastedText]);
+    expect((await stageComposerMutation(destination, [stagedFile, stagedPastedText])).ok).toBe(true);
+    flush();
     await attemptBlockedSend("use a different command");
 
     expect(resolveCheckpoint).not.toHaveBeenCalled();
@@ -691,7 +701,7 @@ describe("attachment-free workflow answer and approval redirect preservation", (
     ]);
 
     // Removing staged attachments lets the approval guidance submit cleanly.
-    clearPendingAttachments(SESSION);
+    await clearStaged();
     await sendDraft(composer(), "use a different command");
     await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledTimes(1));
     setPending([]);
@@ -709,14 +719,15 @@ describe("attachment-free workflow answer and approval redirect preservation", (
       } as unknown as PendingCheckpoint["content_apply"],
     };
     setPending([contentCp]);
-    replacePendingAttachmentsForSession(SESSION, [stagedPastedText]);
+    expect((await stageComposerMutation(destination, [stagedPastedText])).ok).toBe(true);
+    flush();
     await attemptBlockedSend("revise the diff");
 
     expect(resolveCheckpoint).toHaveBeenCalledTimes(1);
     expect(composerDraftForSession(SESSION)).toBe("revise the diff");
     expect(pendingAttachmentsForSession(SESSION).map((a) => a.id)).toEqual(["att-paste-1"]);
 
-    clearPendingAttachments(SESSION);
+    await clearStaged();
     await sendDraft(composer(), "revise the diff");
     await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledTimes(2));
     setPending([]);
@@ -730,20 +741,22 @@ describe("attachment-free workflow answer and approval redirect preservation", (
       }),
     });
     await waitFor(() => expect(screen.getByTestId("ask-user-dock")).toBeTruthy());
-    replacePendingAttachmentsForSession(SESSION, [stagedFile]);
+    expect((await stageComposerMutation(destination, [stagedFile])).ok).toBe(true);
+    flush();
     await attemptBlockedSend("focus on parser");
 
     expect(resolveWorkflowFeedback).not.toHaveBeenCalled();
     expect(composerDraftForSession(SESSION)).toBe("focus on parser");
     expect(pendingAttachmentsForSession(SESSION).map((a) => a.id)).toEqual(["att-file-1"]);
 
-    clearPendingAttachments(SESSION);
+    await clearStaged();
     await sendDraft(composer(), "focus on parser");
     await waitFor(() => expect(resolveWorkflowFeedback).toHaveBeenCalledTimes(1));
     setWorkflows({});
 
     // 4. Normal prompt delivery still sends staged attachments normally.
-    replacePendingAttachmentsForSession(SESSION, [stagedFile, stagedPastedText]);
+    expect((await stageComposerMutation(destination, [stagedFile, stagedPastedText])).ok).toBe(true);
+    flush();
     await sendDraft(composer(), "normal prompt with attachments");
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0]?.[0]?.references?.length).toBe(1);
