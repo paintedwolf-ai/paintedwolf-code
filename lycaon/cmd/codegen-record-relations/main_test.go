@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
@@ -72,48 +73,46 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	vocab, err := vocabulary()
 	testutil.FailErr(t, "vocabulary failed", err)
 
+	baseDDL := schema.Reference()
 	// Confirm the real qualified schema has an intentional main.coverage / records.coverage overlap
-	// and preserves nullable non-marker columns alongside required INTEGER untrusted markers.
-	baseTables, err := readTables(schema.Reference(), catalog)
+	// and closes + renders cleanly before any single-attribute mutation.
+	baseTables, err := readTables(baseDDL, catalog)
 	testutil.FailErr(t, "readTables product DDL", err)
 	if cov, ok := baseTables[recordrelations.Coverage]; !ok || cov.Database != recordrelations.RecordsDatabase {
 		t.Fatalf("expected records.coverage in product DDL, got %+v (ok=%v)", cov, ok)
 	}
+	baseClosed, err := recordrelations.Close(catalog, baseTables, vocab)
+	testutil.FailErr(t, "baseline product DDL Close", err)
+	if _, err := render(baseClosed, baseTables); err != nil {
+		t.Fatalf("baseline product DDL render: %v", err)
+	}
 
-	// Replace records.system_info with invalid column representations via real qualified DDL.
+	replaceOnce := func(t *testing.T, ddl, old, next string) string {
+		t.Helper()
+		if n := strings.Count(ddl, old); n != 1 {
+			t.Fatalf("expected exactly 1 occurrence of %q in product DDL, found %d", old, n)
+		}
+		return strings.Replace(ddl, old, next, 1)
+	}
+
+	// Positive control: relaxing requiredness on non-marker system_info columns remains valid.
+	optionalDDL := replaceOnce(t, baseDDL, "os_version TEXT NOT NULL, cpu_count INTEGER NOT NULL", "os_version TEXT, cpu_count INTEGER")
+	optTables, err := readTables(optionalDDL, catalog)
+	testutil.FailErr(t, "readTables optional non-marker columns", err)
+	optClosed, err := recordrelations.Close(catalog, optTables, vocab)
+	testutil.FailErr(t, "optional non-marker columns Close", err)
+	if _, err := render(optClosed, optTables); err != nil {
+		t.Fatalf("optional non-marker columns render: %v", err)
+	}
+
+	// Single-token negative flips off the proven-passing product DDL:
+	// - records.observations carries the real untrusted INTEGER NOT NULL marker;
+	// - records.system_info carries ordinary TEXT/INTEGER visible columns.
 	cases := map[string]string{
-		"visible BLOB column": schema.Reference() + `
-DROP TABLE records.system_info;
-CREATE TABLE records.system_info (
-	key TEXT NOT NULL,
-	value BLOB NOT NULL
-);`,
-		"visible REAL column": schema.Reference() + `
-DROP TABLE records.system_info;
-CREATE TABLE records.system_info (
-	key TEXT NOT NULL,
-	value REAL NOT NULL
-);`,
-		"nullable untrusted INTEGER marker": schema.Reference() + `
-DROP TABLE records.messages;
-CREATE TABLE records.messages (
-	session_id TEXT NOT NULL,
-	seq INTEGER NOT NULL,
-	role TEXT NOT NULL,
-	content TEXT NOT NULL,
-	created_at TEXT NOT NULL,
-	untrusted INTEGER
-);`,
-		"non-integer untrusted TEXT NOT NULL marker": schema.Reference() + `
-DROP TABLE records.messages;
-CREATE TABLE records.messages (
-	session_id TEXT NOT NULL,
-	seq INTEGER NOT NULL,
-	role TEXT NOT NULL,
-	content TEXT NOT NULL,
-	created_at TEXT NOT NULL,
-	untrusted TEXT NOT NULL
-);`,
+		"nullable untrusted INTEGER marker":         replaceOnce(t, baseDDL, "untrusted INTEGER NOT NULL", "untrusted INTEGER"),
+		"non-integer untrusted TEXT NOT NULL marker": replaceOnce(t, baseDDL, "untrusted INTEGER NOT NULL", "untrusted TEXT NOT NULL"),
+		"visible BLOB column":                       replaceOnce(t, baseDDL, "os_version TEXT NOT NULL", "os_version BLOB NOT NULL"),
+		"visible REAL column":                       replaceOnce(t, baseDDL, "cpu_count INTEGER NOT NULL", "cpu_count REAL NOT NULL"),
 	}
 	for name, ddl := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -125,22 +124,5 @@ CREATE TABLE records.messages (
 				t.Fatalf("%s: expected Close to reject invalid DDL representation", name)
 			}
 		})
-	}
-
-	// Positive control: optional nullable non-marker TEXT/INTEGER columns remain valid through Close and render.
-	optionalDDL := schema.Reference() + `
-DROP TABLE records.system_info;
-CREATE TABLE records.system_info (
-	key TEXT,
-	value INTEGER
-);`
-	optTables, err := readTables(optionalDDL, catalog)
-	testutil.FailErr(t, "readTables optional non-marker columns", err)
-	optClosed, err := recordrelations.Close(catalog, optTables, vocab)
-	if err != nil {
-		t.Fatalf("optional non-marker columns should close: %v", err)
-	}
-	if _, err := render(optClosed, optTables); err != nil {
-		t.Fatalf("optional non-marker columns should render: %v", err)
 	}
 }
