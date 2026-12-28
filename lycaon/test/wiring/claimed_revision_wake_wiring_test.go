@@ -495,6 +495,10 @@ func testStaleEntryBookkeepingAfterSamePhaseReentry(t *testing.T) {
 		t.Fatalf("reentered revision = %d, want %d (R+1)", reentered.Revision, firstRev+1)
 	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	reqCountAfterReentered := countCoordinatorRequests(h.Recording.AllRequests())
+	if reqCountAfterReentered <= reqCountBefore {
+		t.Fatalf("reentered review delivered %d coordinator LLM requests, want >= 1", reqCountAfterReentered-reqCountBefore)
+	}
 	h.Sessions.Manager.Runner.Coordinator.Kicks().ClearPending(sess.ID)
 
 	// Release stale first entry (R): must NOT adopt R+1, must NOT queue
@@ -513,7 +517,7 @@ func testStaleEntryBookkeepingAfterSamePhaseReentry(t *testing.T) {
 	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "review" || wakes[0].PhaseEntryPrompt.Revision != reentered.Revision {
 		t.Fatalf("wakes = %+v, want 1 wake for reentered review revision %d", wakes, reentered.Revision)
 	}
-	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
-		t.Fatalf("delivered coordinator LLM requests = %d, want 1", got)
+	if got := countCoordinatorRequests(h.Recording.AllRequests()); got != reqCountAfterReentered {
+		t.Fatalf("stale review entry triggered %d extra coordinator LLM requests, want 0", got-reqCountAfterReentered)
 	}
 }
