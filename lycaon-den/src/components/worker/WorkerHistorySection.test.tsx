@@ -307,7 +307,9 @@ describe("WorkerHistorySection", () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
-    onTestFinished(() => process.off("unhandledRejection", onUnhandled));
+    onTestFinished(() => {
+      process.off("unhandledRejection", onUnhandled);
+    });
 
     let rejectFirstEarlier!: (reason?: unknown) => void;
     const getWorkerHistory = vi
