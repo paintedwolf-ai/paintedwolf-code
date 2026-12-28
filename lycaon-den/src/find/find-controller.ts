@@ -839,20 +839,16 @@ export function toggleFindReplace(): void {
 /** Replacement is only available for the active, writable editor buffer. */
 export function findSupportsReplacement(): boolean {
   const view = resolveActiveView();
-  return (
-    viewProvider(view) === "codemirror" &&
-    !view?.getEditorView?.()?.state.readOnly
-  );
+  if (viewProvider(view) !== "codemirror") return false;
+  const editor = view?.getEditorView?.();
+  return editor != null && !editor.state.readOnly;
 }
 
 export function replaceCurrentFindMatch(): boolean {
   flushFindQuery();
   const view = resolveActiveView();
-  if (
-    viewProvider(view) !== "codemirror" ||
-    view?.getEditorView?.()?.state.readOnly ||
-    !query()
-  ) return false;
+  const editor = viewProvider(view) === "codemirror" ? view?.getEditorView?.() : null;
+  if (!editor || editor.state.readOnly || !query()) return false;
   const replaced = ensureCmProvider(view!).replaceCurrent(replacement());
   syncCmCount();
   return replaced;
@@ -861,11 +857,8 @@ export function replaceCurrentFindMatch(): boolean {
 export function replaceAllFindMatches(): { replaced: number; capped: boolean } {
   flushFindQuery();
   const view = resolveActiveView();
-  if (
-    viewProvider(view) !== "codemirror" ||
-    view?.getEditorView?.()?.state.readOnly ||
-    !query()
-  ) {
+  const editor = viewProvider(view) === "codemirror" ? view?.getEditorView?.() : null;
+  if (!editor || editor.state.readOnly || !query()) {
     return { replaced: 0, capped: false };
   }
   const result = ensureCmProvider(view!).replaceAll(replacement());
