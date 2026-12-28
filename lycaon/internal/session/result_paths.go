@@ -59,15 +59,10 @@ func capturedResultPaths(ctx context.Context, task *api.WorkerTask) ([]workspace
 	}
 	var out []workspacebaseline.Change
 	err = workspacebaseline.EachOverlayChange(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, roots, func(change workspacebaseline.OverlayChange) error {
-		file := change.Final
-		if file.Deleted {
-			if !change.BaseExists {
-				return fmt.Errorf("deleted overlay entry %q has no baseline", change.Rel)
-			}
-			file = change.Base
+		entry, err := overlayChangeEntry(change)
+		if err != nil {
+			return err
 		}
-		entry := resultChange(change.RootID, change.Rel, change.Final.Deleted, change.BaseExists)
-		entry.FileType = os.FileMode(file.Mode).Type()
 		out = append(out, entry)
 		return nil
 	})
@@ -75,6 +70,19 @@ func capturedResultPaths(ctx context.Context, task *api.WorkerTask) ([]workspace
 		return nil, err
 	}
 	return out, nil
+}
+
+func overlayChangeEntry(change workspacebaseline.OverlayChange) (workspacebaseline.Change, error) {
+	file := change.Final
+	if file.Deleted {
+		if !change.BaseExists {
+			return workspacebaseline.Change{}, fmt.Errorf("deleted overlay entry %q has no baseline", change.Rel)
+		}
+		file = change.Base
+	}
+	entry := resultChange(change.RootID, change.Rel, change.Final.Deleted, change.BaseExists)
+	entry.FileType = os.FileMode(file.Mode).Type()
+	return entry, nil
 }
 
 func resultChange(root, rel string, deleted, existed bool) workspacebaseline.Change {

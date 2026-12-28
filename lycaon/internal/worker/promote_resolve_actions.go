@@ -47,11 +47,18 @@ func preparePromoteResolutions(ctx context.Context, work promoteWork, paths []st
 	var store *checkpoint.Store
 	var entries map[string]checkpoint.ManifestEntry
 	if work.checkpointID != "" {
-		s, manifest, _, err := session.OpenTaskCheckpointStore(ctx, task, work.checkpointID)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", errCheckpointStoreRead, err)
+		var manifest checkpoint.Manifest
+		if work.bound != nil && work.bound.store != nil {
+			store = work.bound.store
+			manifest = work.bound.effectiveManifest()
+		} else {
+			s, m, _, err := session.OpenTaskCheckpointStore(ctx, task, work.checkpointID)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", errCheckpointStoreRead, err)
+			}
+			store = s
+			manifest = m
 		}
-		store = s
 		entries = make(map[string]checkpoint.ManifestEntry, len(manifest.Entries))
 		for _, entry := range manifest.Entries {
 			entries[session.QualifyCheckpointPath(entry.Path, work.roots)] = entry
@@ -63,7 +70,7 @@ func preparePromoteResolutions(ctx context.Context, work promoteWork, paths []st
 		if !ok {
 			return nil, fmt.Errorf("promote resolution missing for %q", path)
 		}
-		plan, mutates, err := preparePromoteResolution(ctx, promote, task, res, store, entries[path], work.shownHashes)
+		plan, mutates, err := preparePromoteResolution(ctx, promote, task, res, store, entries[path], work.shownFiles)
 		if err != nil {
 			return nil, err
 		}
@@ -74,7 +81,14 @@ func preparePromoteResolutions(ctx context.Context, work promoteWork, paths []st
 	return plans, nil
 }
 
-func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, res api.WorkerPromoteResolution, store *checkpoint.Store, entry checkpoint.ManifestEntry, shownHashes map[string]string) (promoteMutation, bool, error) {
+func verifyReviewedLivePath(shownFiles map[string]reviewedFileObservations, path string, project promotePrimarySnapshot, live *liveLanding) error {
+	if shown, hasShown := shownFiles[path]; hasShown && !shown.matches(project, live) {
+		return errHunkConflictReopen
+	}
+	return nil
+}
+
+func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, res api.WorkerPromoteResolution, store *checkpoint.Store, entry checkpoint.ManifestEntry, shownFiles map[string]reviewedFileObservations) (promoteMutation, bool, error) {
 	path := res.Path
 	if path == "" {
 		return promoteMutation{}, false, nil
@@ -138,6 +152,9 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 		if err != nil {
 			return promoteMutation{}, false, err
 		}
+		if err := verifyReviewedLivePath(shownFiles, path, project, plan.live); err != nil {
+			return promoteMutation{}, false, err
+		}
 	}
 	switch action {
 	case api.WorkerPromoteResolutionActionKeepTheirs:
@@ -157,7 +174,7 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 		}
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
 		if len(res.Hunks) > 0 {
-			plan.target, err = resolveHunkBytes(ctx, original, originalExists, path, res.Hunks, shownHashes, store, entry, baseline, plan.live)
+			plan.target, err = resolveHunkBytes(ctx, project, path, res.Hunks, shownFiles, store, entry, baseline, plan.live)
 		} else {
 			plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res)
 		}
@@ -210,18 +227,18 @@ func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res
 
 func resolveHunkBytes(
 	ctx context.Context,
-	original []byte,
-	originalExists bool,
+	project promotePrimarySnapshot,
 	path string,
 	hunks []api.WorkerPromoteHunkResolution,
-	shownHashes map[string]string,
+	shownFiles map[string]reviewedFileObservations,
 	store *checkpoint.Store,
 	entry checkpoint.ManifestEntry,
 	baseline *workspacebaseline.Reader,
 	live *liveLanding,
 ) ([]byte, error) {
-	shownHash, hasShown := shownHashes[path]
-	if hasShown && (!originalExists || shownHash != sha256HexBytes(original)) {
+	original, originalExists := project.content, project.exists
+	shown, hasShown := shownFiles[path]
+	if store != nil && hasShown && !shown.matches(project, live) {
 		return nil, errHunkConflictReopen
 	}
 	if !originalExists {

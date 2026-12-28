@@ -86,7 +86,7 @@ func exerciseScope(t *testing.T, kind string, stop int, outcome string) int {
 		tx, err = BeginTransaction(cfg)
 		testutil.FailErr(t, "begin", err)
 		defer tx.targets.releaseRoots()
-		testutil.FailErr(t, "apply", tx.ApplyChanges(t.Context(), map[string]string{"primary": root}, changes))
+		testutil.FailErr(t, "apply", tx.ApplyChanges(t.Context(), map[string]string{"primary": root}, changes, nil))
 	}
 	if stop > 0 {
 		crashDuring(t, apply)
@@ -198,7 +198,7 @@ func TestFolderRemovalAndChildEdit(t *testing.T) {
 					return nil
 				}})
 				testutil.FailErr(t, "begin", err)
-				err = tx.ApplyChanges(t.Context(), roots, append([]PlannedChange{writeChange("early", "new")}, changes...))
+				err = tx.ApplyChanges(t.Context(), roots, append([]PlannedChange{writeChange("early", "new")}, changes...), nil)
 				if !errors.Is(err, ErrSharedTarget) {
 					t.Fatalf("apply: %v", err)
 				}

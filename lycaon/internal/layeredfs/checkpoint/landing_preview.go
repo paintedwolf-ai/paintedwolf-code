@@ -27,6 +27,7 @@ type landingPreview struct {
 	observed  map[string]TargetObservation
 	warnings  []string
 	planned   []PlannedChange
+	dropped   []layeredfs.QualifiedPath
 	conflicts []PromotionConflict
 	verify    bool
 }
@@ -98,6 +99,10 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 		l.conflicts = append(l.conflicts, sharedTargetConflicts([]SharedTarget{{First: origin.Path, Second: entry.Path}}, l.evaluated)...)
 		return nil
 	case l.kept.left[entry.Path] || (resolved && resolution.Choice == ResolutionKeepTarget):
+		l.dropped = append(l.dropped, entry.Path)
+		if respelled && origin.Path != entry.Path {
+			l.dropped = append(l.dropped, origin.Path)
+		}
 		l.verify = true
 		return nil
 	}

@@ -49,17 +49,20 @@ func (tx *promoteTransaction) apply(ctx context.Context, promote PromoteRoots, t
 	if len(tx.plans) == 0 {
 		return nil
 	}
-	if err := verifyPromoteOriginals(ctx, promote, task, tx.plans); err != nil {
-		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
-	}
 	roots, changes, err := promoteChanges(promote, task, tx.plans)
 	if err != nil {
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
+	verify := func() error {
+		return verifyPromoteOriginals(ctx, promote, task, tx.plans)
+	}
 	if len(changes) == 0 {
+		if err := verify(); err != nil {
+			return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
+		}
 		return nil
 	}
-	return tx.txn.ApplyChanges(ctx, roots, changes)
+	return tx.txn.ApplyChanges(ctx, roots, changes, verify)
 }
 
 // promoteChanges states byte plans as the transaction's target changes.

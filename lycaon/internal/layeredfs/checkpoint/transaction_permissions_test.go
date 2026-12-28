@@ -58,7 +58,7 @@ func exercisePermissions(t *testing.T, mode os.FileMode, edit, action string, st
 		tx, err := BeginTransaction(cfg)
 		if err == nil {
 			defer tx.targets.releaseRoots()
-			err = tx.ApplyChanges(t.Context(), map[string]string{"primary": root}, changes)
+			err = tx.ApplyChanges(t.Context(), map[string]string{"primary": root}, changes, nil)
 		}
 		if stop > 0 {
 			if !errors.Is(err, errSimulatedCrash) {
@@ -148,7 +148,7 @@ func TestRestrictedLandingDivergence(t *testing.T) {
 			testutil.FailErr(t, "begin", err)
 			ch := writeChange("item", "landed")
 			ch.Mode = 0
-			testutil.FailErr(t, "land", txn.ApplyChanges(t.Context(), map[string]string{"primary": root}, []PlannedChange{deleteChange("earlier"), ch}))
+			testutil.FailErr(t, "land", txn.ApplyChanges(t.Context(), map[string]string{"primary": root}, []PlannedChange{deleteChange("earlier"), ch}, nil))
 			txn.targets.releaseRoots()
 			path := filepath.Join(root, "item")
 			testutil.FailErr(t, "open", os.Chmod(path, 0600))
@@ -210,7 +210,7 @@ func TestRestrictedLandingSecondClosureFails(t *testing.T) {
 	for i := range changes {
 		changes[i].Mode = 0
 	}
-	err = txn.ApplyChanges(t.Context(), map[string]string{"primary": root}, changes)
+	err = txn.ApplyChanges(t.Context(), map[string]string{"primary": root}, changes, nil)
 	if !errors.Is(err, errSimulatedCrash) {
 		t.Fatalf("second closure: %v", err)
 	}

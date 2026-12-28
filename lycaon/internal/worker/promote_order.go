@@ -27,7 +27,7 @@ type pendingSiblings struct {
 }
 
 // Missing paths limit advice, never the comparison of the selected result.
-func (s *MergeService) siblingChanges(ctx context.Context, sessionID, jobID string) *pendingSiblings {
+func (s *MergeService) siblingChanges(ctx context.Context, sessionID, jobID string, excluded map[string]bool) *pendingSiblings {
 	pending := &pendingSiblings{byPath: make(map[string][]string), byID: make(map[string]*PromoteResult)}
 	if s == nil || s.Sessions == nil {
 		return pending
@@ -39,7 +39,7 @@ func (s *MergeService) siblingChanges(ctx context.Context, sessionID, jobID stri
 	}
 	for i := range tasks {
 		task := &tasks[i]
-		if task.ID == jobID {
+		if task.ID == jobID || excluded[task.ID] {
 			continue
 		}
 		roots := s.taskRootRefs(ctx, task)
@@ -124,7 +124,7 @@ func computePathPromoteOrder(
 	if !ok || primary.content == sibling.merged {
 		return tierAPathOrder(rel)
 	}
-	after := assessPromotePathWithContent(ctx, sibling.merged, branch.content, rel, baseline, true)
+	after := assessPromotePathWithContent(ctx, sibling.merged, branch.content, rel, baseline)
 	if after.unread {
 		return tierAPathOrder(rel)
 	}
@@ -161,9 +161,10 @@ func enrichAssessmentPromoteOrders(
 	sessionID string,
 	promote *PromoteResult,
 	assessment *PromoteAssessment,
+	excluded map[string]bool,
 ) error {
 	task := promote.task
-	siblings := svc.siblingChanges(ctx, sessionID, task.ID)
+	siblings := svc.siblingChanges(ctx, sessionID, task.ID, excluded)
 	assessment.listUnread = siblings.listUnread
 	if len(siblings.byPath) == 0 {
 		assessment.unreadSiblings = siblings.unread
