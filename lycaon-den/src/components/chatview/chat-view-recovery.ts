@@ -1,5 +1,5 @@
 import type { RewindPreviewResponse } from "../../api/types.ts";
-import { createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import type { MessageRecoveryHandlers } from "../transcript/UserBubble.tsx";
 import {
@@ -67,6 +67,10 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
   const [recoverPreviewRevision, setRecoverPreviewRevision] = createSignal(0);
   const [committedRecovery, setCommittedRecovery] =
     createSignal<RewindRestorationState | null>(null);
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+  });
 
   createEffect(() => {
     recoverPreviewRevision();
@@ -149,6 +153,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
   };
 
   const isOriginalRouteOwned = (destination: { projectId: string; sessionId: string }): boolean =>
+    !disposed &&
     props.projectId === destination.projectId &&
     props.sessionId === destination.sessionId &&
     !chatLive() &&
@@ -159,7 +164,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     target: RecoveryTarget,
   ): Promise<boolean> => {
     const { destination, restoredPrompt, pending } = outcome;
-    if (outcome.userEditedDuringRestore) return false;
+    if (restoredPrompt === null || outcome.userEditedDuringRestore) return false;
     if (!isOriginalRouteOwned(destination)) return false;
 
     const value = restoredPrompt.trim();
@@ -216,18 +221,23 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         updateComposerDocumentDraft(destination, capturedDraft);
       }
       if (pending.length > 0) {
-        const restage = await stageComposerMutation(destination, pending);
-        if (!restage.ok) {
+        let restage: { ok: true } | { ok: false; reason: string };
+        try {
+          restage = await stageComposerMutation(destination, pending);
+        } catch {
+          restage = { ok: false, reason: "Could not stage content in that chat." };
+        }
+        if (!restage.ok && !disposed) {
           const failed: RewindRestorationState = {
             ...outcome,
             staging: { ok: false, reason: restage.reason },
           };
           setCommittedRecovery(failed);
-          setRecoverTarget({ ...target, text: outcome.restoredPrompt });
+          setRecoverTarget({ ...target, text: outcome.restoredPrompt ?? target.text });
           setRecoverError(rewindIncompleteMessage(failed));
         }
       }
-      if (props.sessionId === destination.sessionId) {
+      if (!disposed && props.sessionId === destination.sessionId) {
         setComposerRehydrate((n) => n + 1);
       }
     };
@@ -322,13 +332,14 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
       }
 
       // Post-commit phase: host rewind succeeded; never bounce back to a fresh preview.
+      if (disposed) return;
       if (props.sessionId === destination.sessionId && props.projectId === destination.projectId) {
         setComposerRehydrate((n) => n + 1);
         setComposerRefocus((n) => n + 1);
       }
       if (!isRewindRestorationComplete(outcome)) {
         setCommittedRecovery(outcome);
-        setRecoverTarget({ ...target, text: outcome.restoredPrompt });
+        setRecoverTarget({ ...target, text: outcome.restoredPrompt ?? target.text });
         setRecoverError(rewindIncompleteMessage(outcome));
         return;
       }
@@ -341,7 +352,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         (capabilities.max_turn_bytes <= 0 || pendingBytes > capabilities.max_turn_bytes)
       ) {
         setCommittedRecovery(outcome);
-        setRecoverTarget({ ...target, text: outcome.restoredPrompt });
+        setRecoverTarget({ ...target, text: outcome.restoredPrompt ?? target.text });
         setRecoverError(rejectMessageForCode("attachment_too_large"));
         return;
       }

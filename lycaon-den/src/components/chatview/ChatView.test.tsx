@@ -35,6 +35,7 @@ const runRewind = vi.hoisted(() =>
       response: { restored_prompt: restoredPrompt },
       destination: { projectId: PROJECT, sessionId: SESSION },
       restoredPrompt,
+      fallbackText: restoredPrompt,
       preRewindDraft: "",
       preRewindAttachmentIds: [],
       pending: [],

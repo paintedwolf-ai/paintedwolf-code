@@ -65,15 +65,17 @@ export type RewindRestorationState = {
   response: RewindSessionResponse;
   /** Destination captured when the rewind started. */
   destination: { projectId: string; sessionId: string };
-  /** Prose-only prompt restored from the host (never raw fenced content). */
-  restoredPrompt: string;
+  /** Prose-only prompt restored from the host, or null if projection failed. */
+  restoredPrompt: string | null;
+  /** Fallback text passed by the caller for legacy unstructured responses. */
+  fallbackText: string;
   /** Composer draft observed before host rewind started. */
   preRewindDraft: string;
   /** Attachment IDs observed in the composer before host rewind started. */
   preRewindAttachmentIds: readonly string[];
   /** Rebuilt pending attachments for the composer (stable IDs across retries). */
   pending: ComposerPendingAttachment[];
-  /** Whether attachment metadata has already been parsed at least once. */
+  /** Whether attachment metadata has been successfully parsed at least once. */
   rebuilt: boolean;
   /** Number of attachment chips on the rewound ask that could not be rebuilt. */
   droppedCount: number;
@@ -106,8 +108,10 @@ export function isRewindRestorationComplete(
 ): boolean {
   return (
     state.transcriptRefreshed &&
+    state.restoredPrompt !== null &&
     state.draftRestored &&
     state.attachmentsCleared &&
+    state.rebuilt &&
     state.staging.ok &&
     state.droppedCount === 0
   );
@@ -120,11 +124,17 @@ export function rewindIncompleteMessage(
   if (!state.transcriptRefreshed) {
     return "The rewind completed, but the chat transcript could not be refreshed. Retry to finish restoring.";
   }
+  if (state.restoredPrompt === null) {
+    return "The rewind completed, but the restored prompt could not be read. Retry to finish restoring.";
+  }
   if (!state.draftRestored) {
     return "The rewind completed, but the composer draft could not be restored. Retry to finish restoring.";
   }
   if (!state.attachmentsCleared) {
     return "The rewind completed, but prior attachments could not be cleared. Retry to finish restoring.";
+  }
+  if (!state.rebuilt) {
+    return "The rewind completed, but restored attachments could not be read. Retry to finish restoring.";
   }
   if (!state.staging.ok) {
     return state.staging.reason
@@ -154,16 +164,40 @@ function reuseRestoredIds(
   });
 }
 
+/** Authoritative user prose from a rewind response; never falls back to raw fenced content for structured asks. */
+function projectRestoredPrompt(
+  result: RewindSessionResponse,
+  fallbackText: string,
+): string | null {
+  if (result.restored_prompt !== undefined) return result.restored_prompt;
+  if (
+    (result.restored_content_parts?.length ?? 0) > 0 ||
+    (result.restored_artifact_ids?.length ?? 0) > 0
+  ) {
+    try {
+      return projectUserMessageParts("", result.restored_content_parts).prose;
+    } catch {
+      return null;
+    }
+  }
+  return fallbackText;
+}
+
 /** Finish local transcript and composer restoration for an already-committed rewind. Never throws. */
 export async function completeCommittedRewind(
   deps: RunRewindDeps,
   prior: RewindRestorationState,
 ): Promise<RewindRestorationState> {
-  const { destination, response, restoredPrompt, preRewindDraft, preRewindAttachmentIds } = prior;
+  const { destination, response, fallbackText, preRewindDraft, preRewindAttachmentIds } = prior;
+  let restoredPrompt = prior.restoredPrompt;
   let transcriptRefreshed = prior.transcriptRefreshed;
   let draftRestored = prior.draftRestored;
   let attachmentsCleared = prior.attachmentsCleared;
   let userEditedDuringRestore = prior.userEditedDuringRestore;
+
+  if (restoredPrompt === null) {
+    restoredPrompt = projectRestoredPrompt(response, fallbackText);
+  }
 
   if (!transcriptRefreshed) {
     try {
@@ -182,18 +216,7 @@ export async function completeCommittedRewind(
     }
   }
 
-  // Detect attachments added by the user during rewindSession/listSessionMessages
-  // BEFORE replaceComposerDocumentDraft can hydrate pre-existing persisted chips.
-  const preIds = new Set(preRewindAttachmentIds);
-  const attachmentsAfterList = pendingAttachmentsForSession(destination.sessionId);
-  const userAddedAttachmentsDuringAwait = attachmentsAfterList.some(
-    (item) => !preIds.has(item.id),
-  );
-  if (userAddedAttachmentsDuringAwait) {
-    userEditedDuringRestore = true;
-  }
-
-  if (!draftRestored) {
+  if (!draftRestored && restoredPrompt !== null) {
     const currentDraft = composerDraftForSession(destination.sessionId);
     // Preserve newer text typed while rewind or transcript refresh was in flight.
     if (currentDraft !== preRewindDraft) {
@@ -209,10 +232,19 @@ export async function completeCommittedRewind(
     }
   }
 
+  // Check actual attachment ownership at mutation time (after replaceComposerDocumentDraft
+  // resolves), excluding both pre-rewind chips and chips already restored by this rewind.
   if (!attachmentsCleared) {
     try {
+      const preIds = new Set(preRewindAttachmentIds);
+      const ownedIds = new Set([
+        ...preRewindAttachmentIds,
+        ...prior.pending.map((item) => item.id),
+      ]);
       const current = pendingAttachmentsForSession(destination.sessionId);
-      if (userAddedAttachmentsDuringAwait) {
+      const hasUserAddedAttachments = current.some((item) => !ownedIds.has(item.id));
+      if (hasUserAddedAttachments) {
+        userEditedDuringRestore = true;
         for (const item of current) {
           if (preIds.has(item.id)) {
             await removeComposerDocumentAttachment(destination, item.id);
@@ -254,6 +286,8 @@ export async function completeCommittedRewind(
   let staging: RewindStagingState = prior.staging;
   if (!attachmentsCleared) {
     staging = { ok: false, reason: "Prior attachments could not be cleared." };
+  } else if (!rebuilt) {
+    staging = { ok: false, reason: "Restored attachments could not be read." };
   } else if (pending.length === 0) {
     staging =
       userEditedDuringRestore || hasIntendedAttachmentSet(destination.sessionId, [])
@@ -290,6 +324,7 @@ export async function completeCommittedRewind(
     response,
     destination,
     restoredPrompt,
+    fallbackText,
     preRewindDraft,
     preRewindAttachmentIds,
     pending,
@@ -301,21 +336,6 @@ export async function completeCommittedRewind(
     attachmentsCleared,
     userEditedDuringRestore,
   };
-}
-
-/** Authoritative user prose from a rewind response; never falls back to raw fenced content for structured asks. */
-function authoritativeRestoredPrompt(
-  result: RewindSessionResponse,
-  fallbackText: string,
-): string {
-  if (result.restored_prompt !== undefined) return result.restored_prompt;
-  if (
-    (result.restored_content_parts?.length ?? 0) > 0 ||
-    (result.restored_artifact_ids?.length ?? 0) > 0
-  ) {
-    return projectUserMessageParts("", result.restored_content_parts).prose;
-  }
-  return fallbackText;
 }
 
 /** Rewind on the host, then reload transcript and composer state. */
@@ -352,11 +372,11 @@ export async function runRewind(
     /* Post-commit cleanup failure must never bounce back to pre-commit preview. */
   }
 
-  const restoredPrompt = authoritativeRestoredPrompt(result, target.text);
   return completeCommittedRewind(deps, {
     response: result,
     destination,
-    restoredPrompt,
+    restoredPrompt: projectRestoredPrompt(result, target.text),
+    fallbackText: target.text,
     preRewindDraft,
     preRewindAttachmentIds,
     pending: [],

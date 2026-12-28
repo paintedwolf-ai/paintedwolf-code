@@ -386,7 +386,7 @@ describe("runRewind", () => {
     expect(result.droppedCount).toBe(1);
   });
 
-  it("counts attachment/retrieval parts omitted at projection without penalizing host notices (D)", () => {
+  it("counts attachment/retrieval parts omitted at projection without penalizing host notices", () => {
     const withIncomplete = restorePendingAttachments({
       projectId: "p1",
       sessionId: "s1",
@@ -424,7 +424,7 @@ describe("runRewind", () => {
     expect(withHostNotice.droppedCount).toBe(0);
   });
 
-  it("preserves empty prose when host omits restored_prompt on attachment-only asks (P207)", async () => {
+  it("preserves empty prose when host omits restored_prompt on attachment-only asks", async () => {
     const fence =
       '```attachment filename="notes.txt" mime="text/plain" truncated="false"\n' +
       "SYNTHETIC_ATTACHMENT_PAYLOAD\n```";
@@ -468,6 +468,35 @@ describe("runRewind", () => {
     expect(composerDraftForSession("s1")).not.toContain("SYNTHETIC_ATTACHMENT_PAYLOAD");
     expect(pendingAttachmentsForSession("s1")).toHaveLength(1);
     expect(isRewindRestorationComplete(outcome)).toBe(true);
+  });
+
+  it("treats failed attachment rebuild or prompt projection as incomplete", () => {
+    const failedRebuild = {
+      response: { restored_paths: [], truncated_message_count: 1 },
+      destination: { projectId: "p1", sessionId: "s1" },
+      restoredPrompt: "ok",
+      fallbackText: "ok",
+      preRewindDraft: "",
+      preRewindAttachmentIds: [],
+      pending: [],
+      rebuilt: false,
+      droppedCount: 0,
+      staging: { ok: true as const },
+      transcriptRefreshed: true,
+      draftRestored: true,
+      attachmentsCleared: true,
+      userEditedDuringRestore: false,
+    };
+    expect(isRewindRestorationComplete(failedRebuild)).toBe(false);
+    expect(rewindIncompleteMessage(failedRebuild)).toContain("restored attachments could not be read");
+
+    const failedPrompt = {
+      ...failedRebuild,
+      rebuilt: true,
+      restoredPrompt: null,
+    };
+    expect(isRewindRestorationComplete(failedPrompt)).toBe(false);
+    expect(rewindIncompleteMessage(failedPrompt)).toContain("restored prompt could not be read");
   });
 });
 
