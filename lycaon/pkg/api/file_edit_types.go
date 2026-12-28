@@ -52,13 +52,8 @@ func RecordFileEdit(edits []FileEditSnapshot, edit FileEditSnapshot) ([]FileEdit
 		// Unambiguous bridge (A->B and C->D joined by B->C into A->D).
 		p, s := preds[0], succs[0]
 		keep, drop := min(p, s), max(p, s)
-		merged := FileEditSnapshot{
-			RootID:  edit.RootID,
-			Path:    edit.Path,
-			Before:  edits[p].Before,
-			After:   edits[s].After,
-			Deleted: edits[s].Deleted,
-		}
+		merged := edits[p]
+		merged.After, merged.Deleted = edits[s].After, edits[s].Deleted
 		if fileEditUnchanged(merged) {
 			edits = slices.Delete(edits, drop, drop+1)
 			edits = slices.Delete(edits, keep, keep+1)
@@ -74,13 +69,8 @@ func RecordFileEdit(edits []FileEditSnapshot, edit FileEditSnapshot) ([]FileEdit
 		return slices.Delete(edits, drop, drop+1), true
 	case len(preds) == 1 && len(succs) == 0:
 		p := preds[0]
-		merged := FileEditSnapshot{
-			RootID:  edit.RootID,
-			Path:    edit.Path,
-			Before:  edits[p].Before,
-			After:   edit.After,
-			Deleted: edit.Deleted,
-		}
+		merged := edits[p]
+		merged.After, merged.Deleted = edit.After, edit.Deleted
 		if fileEditUnchanged(merged) {
 			return slices.Delete(edits, p, p+1), true
 		}
@@ -91,13 +81,8 @@ func RecordFileEdit(edits []FileEditSnapshot, edit FileEditSnapshot) ([]FileEdit
 		return edits, true
 	case len(preds) == 0 && len(succs) == 1:
 		s := succs[0]
-		merged := FileEditSnapshot{
-			RootID:  edit.RootID,
-			Path:    edit.Path,
-			Before:  edit.Before,
-			After:   edits[s].After,
-			Deleted: edits[s].Deleted,
-		}
+		merged := edits[s]
+		merged.Before = edit.Before
 		if fileEditUnchanged(merged) {
 			return slices.Delete(edits, s, s+1), true
 		}
