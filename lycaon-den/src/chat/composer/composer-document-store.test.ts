@@ -16,6 +16,7 @@ import {
   ensureComposerDocument,
   flushComposerDocumentsToDisk,
   protectComposerSelection,
+  removeComposerDocumentAttachment,
   resetComposerDocumentStoreForTests,
   stageComposerMutation,
   updateComposerDocumentDraft,
@@ -265,5 +266,66 @@ describe("shared composer mutation boundary", () => {
     await vi.runAllTimersAsync();
 
     expect(composerDraftForSession("session-2")).toBe("");
+  });
+
+  it("reverts only failed mutation additions and preserves newer edits including same-value edits", async () => {
+    const destination = { projectId: "project-1", sessionId: "session-rollback" };
+    const existing = {
+      id: "att-existing",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "root-1",
+      path: "src/a.ts",
+      name: "a.ts",
+    };
+    const added = {
+      id: "att-added",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "root-1",
+      path: "src/b.ts",
+      name: "b.ts",
+    };
+    expect(await stageComposerMutation(destination, [existing])).toEqual({ ok: true });
+
+    let rejectMutation!: (error: Error) => void;
+    sharedComposerBehavior.nextMutation = new Promise((_, reject) => { rejectMutation = reject; });
+    const pending = stageComposerMutation(destination, [added], "Prefilled prompt");
+    await Promise.resolve();
+
+    // User concurrently takes ownership of the draft with the exact same text value, and removes the prior attachment.
+    updateComposerDocumentDraft(destination, "Prefilled prompt");
+    await removeComposerDocumentAttachment(destination, existing.id);
+
+    rejectMutation(new Error("shared write failed"));
+    expect((await pending).ok).toBe(false);
+
+    // Only `added` is reverted; user's removal of `existing` and same-value newer draft edit are preserved.
+    expect(pendingAttachmentsForSession(destination.sessionId)).toEqual([]);
+    expect(composerDraftForSession(destination.sessionId)).toBe("Prefilled prompt");
+  });
+
+  it("does not roll back committed attachments when post-commit persistence fails", async () => {
+    const destination = { projectId: "project-1", sessionId: "session-post-commit" };
+    const added = {
+      id: "att-committed",
+      kind: "path-file" as const,
+      projectId: "project-1",
+      rootId: "root-1",
+      path: "src/c.ts",
+      name: "c.ts",
+    };
+    const setItemSpy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    try {
+      const result = await stageComposerMutation(destination, [added], "Keep committed");
+      expect(result).toEqual({ ok: true });
+      expect(pendingAttachmentsForSession(destination.sessionId)).toEqual([added]);
+      expect(sharedComposerDocument(destination)?.attachments).toEqual([added]);
+      expect(composerDraftForSession(destination.sessionId)).toBe("Keep committed");
+    } finally {
+      setItemSpy.mockRestore();
+    }
   });
 });
