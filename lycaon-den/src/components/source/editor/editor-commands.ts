@@ -22,7 +22,7 @@ function apply(
   dispatch(state.update(spec));
 }
 
-export const EDITOR_EDITING_COMMAND_IDS = [
+export const EDITOR_SELECTION_COMMAND_IDS = [
   "editor.addCursorAbove",
   "editor.addCursorBelow",
   "editor.splitSelectionIntoLines",
@@ -30,6 +30,9 @@ export const EDITOR_EDITING_COMMAND_IDS = [
   "editor.skipAndSelectNextOccurrence",
   "editor.selectAllOccurrences",
   "editor.undoSelection",
+] as const;
+
+export const EDITOR_MUTATION_COMMAND_IDS = [
   "editor.joinLines",
   "editor.sortSelectedLines",
   "editor.duplicateSelection",
@@ -37,7 +40,9 @@ export const EDITOR_EDITING_COMMAND_IDS = [
   "editor.toLowerCase",
 ] as const;
 
-type EditorEditingCommandId = (typeof EDITOR_EDITING_COMMAND_IDS)[number];
+type EditorEditingCommandId =
+  | (typeof EDITOR_SELECTION_COMMAND_IDS)[number]
+  | (typeof EDITOR_MUTATION_COMMAND_IDS)[number];
 
 function goalColumnFor(state: import("@codemirror/state").EditorState): number {
   const main = state.selection.main;
