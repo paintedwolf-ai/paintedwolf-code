@@ -15,13 +15,17 @@ var errUnknownLedgerLayout = corrupt("unrecognized ledger layout, recovery requi
 type ledgerTable struct {
 	name     string
 	ddl      string
-	columns  []string
 	transfer bool
+}
+
+type ledgerTransfer struct {
+	name    string
+	columns []string
 }
 
 // ledgerLayout is the single definition of the saved ledger schema, used for
 // creation, exact catalog recognition on the live SQLite connection, and
-// explicit column transfers between memory and disk.
+// explicit column transfers derived from the created tables.
 var ledgerLayout = []ledgerTable{
 	{
 		name: "activations",
@@ -30,30 +34,26 @@ var ledgerLayout = []ledgerTable{
 	{
 		name:     "namespaces",
 		ddl:      "CREATE TABLE namespaces (scope TEXT PRIMARY KEY, name TEXT NOT NULL)",
-		columns:  []string{"scope", "name"},
 		transfer: true,
 	},
 	{
 		name:     "generations",
 		ddl:      "CREATE TABLE generations (scope TEXT PRIMARY KEY, epoch INTEGER NOT NULL)",
-		columns:  []string{"scope", "epoch"},
 		transfer: true,
 	},
 	{
 		name:     "reservations",
 		ddl:      "CREATE TABLE reservations (scope TEXT NOT NULL, name TEXT COLLATE NOCASE NOT NULL, holder TEXT NOT NULL, PRIMARY KEY(scope, name))",
-		columns:  []string{"scope", "name", "holder"},
 		transfer: true,
 	},
 	{
 		name:     "incarnations",
 		ddl:      "CREATE TABLE incarnations (scope TEXT NOT NULL, holder TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(scope, holder))",
-		columns:  []string{"scope", "holder", "retired"},
 		transfer: true,
 	},
 }
 
-func (t ledgerTable) transferSQL(from, to string) (string, error) {
+func (t ledgerTransfer) sql(from, to string) (string, error) {
 	if !validLedgerSchema(from) || !validLedgerSchema(to) {
 		return "", unreadable("invalid ledger schema")
 	}
@@ -63,7 +63,7 @@ func (t ledgerTable) transferSQL(from, to string) (string, error) {
 		incoming[i] = "incoming." + col
 		join[i] = "incoming." + col + " = current." + col
 	}
-	// #nosec G202 -- Schema names are validated against the closed allowlist and table/column names come from ledgerLayout.
+	// #nosec G202 -- Schema names are validated against the closed allowlist and table/column names are derived from ledgerLayout.
 	return "INSERT OR REPLACE INTO " + to + "." + t.name + " (" + strings.Join(t.columns, ", ") + ")" +
 		" SELECT " + strings.Join(incoming, ", ") +
 		" FROM " + from + "." + t.name + " AS incoming" +
@@ -84,32 +84,91 @@ type ledgerCatalogEntry struct {
 	sql     string
 }
 
+type compiledLedgerLayout struct {
+	catalog   []ledgerCatalogEntry
+	transfers []ledgerTransfer
+}
+
 var (
-	expectedCatalogOnce sync.Once
-	expectedCatalog     []ledgerCatalogEntry
-	expectedCatalogErr  error
+	compiledLedgerOnce sync.Once
+	compiledLedgerData compiledLedgerLayout
+	compiledLedgerErr  error
 )
 
-func expectedLedgerCatalog() ([]ledgerCatalogEntry, error) {
-	expectedCatalogOnce.Do(func() {
-		db, err := memoryDB()
-		if err != nil {
-			expectedCatalogErr = err
-			return
-		}
-		defer func() { _ = db.Close() }()
-		for _, table := range ledgerLayout {
-			if _, err := db.ExecContext(context.Background(), table.ddl); err != nil {
-				expectedCatalogErr = err
-				return
-			}
-		}
-		expectedCatalog, expectedCatalogErr = readLedgerCatalog(context.Background(), db, "main")
+func compiledLedger() (compiledLedgerLayout, error) {
+	compiledLedgerOnce.Do(func() {
+		compiledLedgerData, compiledLedgerErr = buildCompiledLedger()
 	})
-	if expectedCatalogErr != nil {
-		return nil, expectedCatalogErr
+	return compiledLedgerData, compiledLedgerErr
+}
+
+func buildCompiledLedger() (compiledLedgerLayout, error) {
+	db, err := memoryDB()
+	if err != nil {
+		return compiledLedgerLayout{}, err
 	}
-	return expectedCatalog, nil
+	defer func() { _ = db.Close() }()
+	ctx := context.Background()
+	for _, table := range ledgerLayout {
+		if _, err := db.ExecContext(ctx, table.ddl); err != nil {
+			return compiledLedgerLayout{}, err
+		}
+	}
+	catalog, err := readLedgerCatalog(ctx, db, "main")
+	if err != nil {
+		return compiledLedgerLayout{}, err
+	}
+	var transfers []ledgerTransfer
+	for _, table := range ledgerLayout {
+		if !table.transfer {
+			continue
+		}
+		cols, err := readTableColumns(ctx, db, table.name)
+		if err != nil {
+			return compiledLedgerLayout{}, err
+		}
+		transfers = append(transfers, ledgerTransfer{name: table.name, columns: cols})
+	}
+	return compiledLedgerLayout{catalog: catalog, transfers: transfers}, nil
+}
+
+func readTableColumns(ctx context.Context, q sqlQuerier, table string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, "SELECT name FROM pragma_table_info(?) ORDER BY cid", table)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var cols []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		cols = append(cols, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(cols) == 0 {
+		return nil, unreadable("empty ledger table")
+	}
+	return cols, rows.Close()
+}
+
+func expectedLedgerCatalog() ([]ledgerCatalogEntry, error) {
+	layout, err := compiledLedger()
+	if err != nil {
+		return nil, err
+	}
+	return layout.catalog, nil
+}
+
+func ledgerTransfers() ([]ledgerTransfer, error) {
+	layout, err := compiledLedger()
+	if err != nil {
+		return nil, err
+	}
+	return layout.transfers, nil
 }
 
 func validLedgerSchema(schema string) bool {

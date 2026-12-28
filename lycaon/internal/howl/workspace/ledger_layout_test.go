@@ -129,16 +129,7 @@ func TestForeignLedgerRefusedUnchangedForTransfersAndUse(t *testing.T) {
 			}
 			assertUnchanged("RestoreDirectory")
 
-			// 2. OpenLedger on the foreign handle must refuse with Recovery and leave the file untouched.
-			raw := openSaved(t, path)
-			_, err = OpenLedger(ctx, raw)
-			testutil.FailErr(t, "close raw ledger", raw.Close())
-			if shell.Kind(err) != shell.Recovery {
-				t.Fatalf("OpenLedger = %v (kind %q), want Recovery", err, shell.Kind(err))
-			}
-			assertUnchanged("OpenLedger")
-
-			// 3. Directory.Capture (load transfer durable -> main) must refuse with Recovery.
+			// 2. Directory.Capture (load transfer durable -> main) must refuse with Recovery.
 			d := NewDirectory(dir, nil)
 			err = openChat(t, d)
 			testutil.FailErr(t, "close directory after load", d.Close())
@@ -147,7 +138,7 @@ func TestForeignLedgerRefusedUnchangedForTransfersAndUse(t *testing.T) {
 			}
 			assertUnchanged("Directory.Capture")
 
-			// 4. Write transfer (copyNames main -> durable) must refuse with Recovery and zero partial writes.
+			// 3. Write transfer (copyNames main -> durable) must refuse with Recovery and zero partial writes.
 			mem, err := memoryDB()
 			testutil.FailErr(t, "memory db", err)
 			defer func() { _ = mem.Close() }()
@@ -164,7 +155,7 @@ func TestForeignLedgerRefusedUnchangedForTransfersAndUse(t *testing.T) {
 			}
 			assertUnchanged("transfer(main->durable)")
 
-			// 5. Broker activate (ro and rw) must refuse with Recovery and leave the file untouched.
+			// 4. Broker activate (ro and rw) must refuse with Recovery and leave the file untouched.
 			info, err := os.Lstat(dir)
 			testutil.FailErr(t, "stat dir", err)
 			stored, err := os.Lstat(path)

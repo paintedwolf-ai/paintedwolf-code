@@ -25,22 +25,12 @@ func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var existing int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema").Scan(&existing); err != nil {
-		return nil, err
-	}
-	if existing == 0 {
-		for _, table := range ledgerLayout {
-			if _, err := tx.ExecContext(ctx, table.ddl); err != nil {
-				return nil, err
-			}
-		}
-		if err := tx.Commit(); err != nil {
+	for _, table := range ledgerLayout {
+		if _, err := tx.ExecContext(ctx, table.ddl); err != nil {
 			return nil, err
 		}
-		return &Ledger{db: db}, nil
 	}
-	if err := recognizeLedgerLayout(ctx, tx, "main"); err != nil {
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return &Ledger{db: db}, nil
@@ -245,9 +235,6 @@ var validNamespace = regexp.MustCompile("^(?:" + enginepaths.DatabaseVariablePat
 
 // ReadNamespace restores only a verified session reservation before mutation admission.
 func ReadNamespace(ctx context.Context, db *sql.DB, project, session string) (string, error) {
-	if err := recognizeLedgerLayout(ctx, db, "main"); err != nil {
-		return "", err
-	}
 	var name string
 	if err := db.QueryRowContext(ctx, "SELECT name FROM namespaces WHERE scope=?", opaque(project, session)).Scan(&name); err != nil {
 		return "", err

@@ -205,21 +205,19 @@ func (d *Directory) copyNames(ctx context.Context, db *sql.DB, mode, to, from st
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := recognizeLedgerLayout(ctx, tx, "main"); err != nil {
-		return err
-	}
 	if err := recognizeLedgerLayout(ctx, tx, "durable"); err != nil {
 		return err
 	}
-	for _, table := range ledgerLayout {
-		if !table.transfer {
-			continue
-		}
+	transfers, err := ledgerTransfers()
+	if err != nil {
+		return err
+	}
+	for _, table := range transfers {
 		// Compare every column explicitly against the indexed destination and
 		// transfer only new or changed rows. Replacing unchanged rows would
 		// advance SQLite's file-change counter on every write-capable lease,
 		// even one that only runs a SELECT.
-		q, err := table.transferSQL(from, to)
+		q, err := table.sql(from, to)
 		if err != nil {
 			return err
 		}
