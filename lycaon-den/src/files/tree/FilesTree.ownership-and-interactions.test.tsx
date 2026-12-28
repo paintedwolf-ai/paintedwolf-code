@@ -178,8 +178,8 @@ function sharedPathRows(): { rows: SourceTreeRow[]; sections: SourceTreeSection[
     },
   ];
   const sections: SourceTreeSection[] = [
-    { kind: "project", start: 0, end: 4 },
-    { kind: "workers", start: 4, end: 8 },
+    { kind: "project", start: 0 },
+    { kind: "workers", start: 4 },
   ];
   return { rows, sections };
 }
@@ -202,7 +202,7 @@ describe("FilesTree directory ownership", () => {
           roots={ROOTS}
           selectedEntry={null}
           activeFile={null}
-          renaming={{ rootId: "r1", path: "src", isDir: true }}
+          renaming={{ rootId: "r1", path: "src" }}
           onSelectEntry={vi.fn()}
           onOpenFile={vi.fn()}
           createEntry={vi.fn(async () => "x")}
@@ -359,6 +359,7 @@ describe("FilesTree directory ownership", () => {
             {
               displayIndex: 6,
               entry: {
+                key: "ws-1:r1:src",
                 rootId: "r1",
                 rootLabel: "app",
                 path: "src",
@@ -495,7 +496,7 @@ describe("FilesTree pointer, location, keyboard, and editing ownership", () => {
           requestCloseTab: vi.fn(),
           requestCloseFamily: vi.fn(),
           openFilesList: vi.fn(),
-          editorContextActions: vi.fn(() => []),
+          editorContextActions: vi.fn() as never,
           openReviewRowFile: vi.fn(),
           runFileRevert: vi.fn(),
         });
