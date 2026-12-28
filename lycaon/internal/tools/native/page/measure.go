@@ -51,16 +51,7 @@ func MeasureHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgproce
 		}
 		out, err := measurePage(ctx, mp, pages, bg, in, tctx)
 		if err != nil {
-			rej := &browserengine.RejectError{}
-			if errors.As(err, &rej) {
-				data := make(map[string]any, len(rej.Data)+2)
-				for key, value := range rej.Data {
-					data[key] = value
-				}
-				data["capture_held_target"], data["measure_page_id"] = in.ID != "", in.ID
-				return "", &toolrejection.ToolReject{Code: rej.Code, Data: data}
-			}
-			return "", err
+			return "", mapMeasureReject(err, in.ID)
 		}
 		if in.Annotate && len(out.Bytes) > 0 {
 			if tctx.Effects.Out == nil {
@@ -81,6 +72,19 @@ func MeasureHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgproce
 		}
 		return string(payload), nil
 	}
+}
+
+func mapMeasureReject(err error, heldID string) error {
+	rej := &browserengine.RejectError{}
+	if !errors.As(err, &rej) {
+		return err
+	}
+	data := make(map[string]any, len(rej.Data)+2)
+	for key, value := range rej.Data {
+		data[key] = value
+	}
+	data["capture_held_target"], data["measure_page_id"] = heldID != "", heldID
+	return &toolrejection.ToolReject{Code: rej.Code, Data: data}
 }
 
 func measurePage(ctx context.Context, mp *browser.MeasurePool, pages *pagesession.Registry, bg *bgprocess.Registry, in measurePageArgs, tctx tools.ToolContext) (browser.MeasureResult, error) {

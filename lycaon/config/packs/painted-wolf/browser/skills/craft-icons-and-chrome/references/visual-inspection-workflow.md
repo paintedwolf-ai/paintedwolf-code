@@ -29,7 +29,8 @@ Always supply `handle: "<name>"` so the rendered canvas is preserved in session 
 ```json
 {
   "markup": "<div class=\"kit-surface\" style=\"padding:16px; display:inline-flex\">...</div>",
-  "viewport": { "width": 320, "height": 200 },
+  "mime": "text/html",
+  "viewport": { "width": 320, "height": 200, "scale": 2 },
   "theme": "dark",
   "handle": "cmd-palette-chrome"
 }
@@ -39,12 +40,11 @@ Always supply `handle: "<name>"` so the rendered canvas is preserved in session 
 
 ### Step 2: Inspect raster output with `view_image`
 
-Call `view_image` directly on the session handle returned by `render_view`:
+Call `view_image` directly on the session handle returned by `render_view` (handle views return the raster already rendered at `render_view`'s `viewport.scale`; `view_image`'s `scale` parameter applies to SVG file reads):
 
 ```json
 {
-  "handle": "cmd-palette-chrome",
-  "scale": 2.0
+  "handle": "cmd-palette-chrome"
 }
 ```
 
