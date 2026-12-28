@@ -29,7 +29,6 @@ import {
   resetSharedComposerDocumentsForTests,
   retireSharedComposerDocument,
   sharedComposerDocument,
-  sharedComposerWriteEpoch,
   subscribeSharedComposerDocuments,
   type ChatDestination,
   type SharedComposerDocument,
@@ -259,7 +258,6 @@ async function applyComposerMutation(
     prefillOwner !== undefined && pendingPrefillOwners.get(normalizedSessionId) === prefillOwner;
   const documentKey = key(destination);
   const epoch = beginDocOp(documentKey);
-  const sharedEpoch = sharedComposerWriteEpoch(destination);
   const pendingClear = wantsPrefill && pendingDrafts.get(documentKey)?.trim() === "";
 
   try {
@@ -293,7 +291,6 @@ async function applyComposerMutation(
         },
         result.additions,
         prefillArg,
-        sharedEpoch,
       );
     } catch {
       if (retiredSince(documentKey, epoch)) {
