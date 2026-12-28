@@ -72,12 +72,12 @@ it("preserves a competing draft across mounted take, queued persistence, and rel
       text: "Competing draft from another surface",
       mode: "ask",
       chips: [],
-      updatedAt: Date.now() + 10,
+      updatedAt: 1_700_000_000_010,
     };
     await saveComposition(competing);
 
     // Wait past paint and flush all outbox writes; competing draft must survive reload.
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     await flushHomeLaunchWrites();
     const reloaded = await loadHomeLaunches();
     expect(reloaded.composition).toMatchObject({
@@ -124,11 +124,11 @@ it("scopes explicit clears to the active draft identity without wiping a newer c
       text: "Draft saved by another window",
       mode: "agent",
       chips: [],
-      updatedAt: Date.now() + 20,
+      updatedAt: 1_700_000_000_020,
     });
 
     flush(() => composition.setText(""));
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     await flushHomeLaunchWrites();
     expect(outbox.manifest().composition).toMatchObject({
       id: "other-window-draft",

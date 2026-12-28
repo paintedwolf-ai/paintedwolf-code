@@ -766,7 +766,7 @@ describe("home launch persistence", () => {
     // Unrelated connection wakes must not spin-retry a persistent refusal.
     reconnect();
     reconnect();
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    for (let i = 0; i < 10; i++) await Promise.resolve();
     expect(uploadCalls).toBe(1);
     expect(homeLaunches.runtime(id)?.blocker?.code).toBe("send_refused");
 
@@ -888,5 +888,108 @@ describe("home launch persistence", () => {
     expect(host.prompts).toHaveLength(0);
     expect(handoffs).toHaveLength(0);
     expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "stopped" });
+  });
+
+  it("uses the default retry backoff timer and aborts it cleanly on halt", async () => {
+    vi.useFakeTimers();
+    try {
+      configureHomeLaunchDriver({
+        client: () => client,
+        onConnectionChange: (listener) => { reconnect = listener; return () => undefined; },
+        handoff: (launchId, chat, followUp) => handoffs.push({ launchId, sessionId: chat.sessionId, ...(followUp ? { followUp } : {}) }),
+      });
+
+      let sendCalls = 0;
+      const baseSend = client!.sendPrompt;
+      client!.sendPrompt = vi.fn(async (sessionId: string, req: PromptRequest) => {
+        sendCalls++;
+        if (sendCalls === 1) throw new TypeError("transient drop");
+        return baseSend(sessionId, req);
+      });
+
+      const id = launch("Retry via default sleep");
+      driveLaunch(id);
+      for (let i = 0; i < 30; i++) await Promise.resolve();
+      expect(sendCalls).toBe(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      for (let i = 0; i < 30; i++) await Promise.resolve();
+      expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]);
+      expect(sendCalls).toBe(2);
+
+      // Now verify defaultSleep aborts cleanly when halted before the timer fires.
+      let secondSendCalls = 0;
+      client!.sendPrompt = vi.fn(async () => {
+        secondSendCalls++;
+        throw new TypeError("transient drop");
+      });
+      const id2 = launch("Halted during default sleep");
+      driveLaunch(id2);
+      for (let i = 0; i < 30; i++) await Promise.resolve();
+      expect(secondSendCalls).toBe(1);
+      haltLaunch(id2);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(secondSendCalls).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("discards in-flight upload preparation when the client swaps or the launch is halted mid-upload", async () => {
+    let uploadStarted!: () => void;
+    let releaseUpload!: () => void;
+    const uploadStartedPromise = new Promise<void>((resolve) => { uploadStarted = resolve; });
+    const uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
+
+    const baseUpload = client!.uploadAttachment;
+    client!.uploadAttachment = vi.fn(async (projectId: string, file: File) => {
+      uploadStarted();
+      await uploadGate;
+      return baseUpload(projectId, file);
+    });
+
+    const otherClient = stubClient({
+      getHomeStartCapabilities: vi.fn(async () => ({ protocol_version: 1 as const, store_id: "store-2", person_id: "person-2" })),
+      uploadAttachment: vi.fn(),
+      sendPrompt: vi.fn(),
+    });
+
+    const itemId = "item-swap-mid-upload";
+    await stageLaunchBytes(itemId, new Blob(["payload"], { type: "text/plain" }));
+    const chip: LaunchChip = {
+      kind: "bytes", itemId, name: "payload.txt", mime: "text/plain", byteLength: 7, snapshot: "ready",
+    };
+
+    const id = launch("Prompt with upload swap", [chip]);
+    driveLaunch(id);
+    await uploadStartedPromise;
+
+    client = otherClient;
+    releaseUpload();
+
+    await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("different_store"));
+    expect(otherClient.uploadAttachment).not.toHaveBeenCalled();
+    expect(otherClient.sendPrompt).not.toHaveBeenCalled();
+    expect(host.prompts).toHaveLength(0);
+
+    // Also cover halting mid-upload on the same client.
+    let upload2Started!: () => void;
+    let releaseUpload2!: () => void;
+    const upload2StartedPromise = new Promise<void>((resolve) => { upload2Started = resolve; });
+    const upload2Gate = new Promise<void>((resolve) => { releaseUpload2 = resolve; });
+    client = stubClient({
+      uploadAttachment: vi.fn(async (projectId: string, file: File) => {
+        upload2Started();
+        await upload2Gate;
+        return baseUpload(projectId, file);
+      }),
+    });
+    const id2 = launch("Prompt halted mid-upload", [chip]);
+    driveLaunch(id2);
+    await upload2StartedPromise;
+    haltLaunch(id2);
+    releaseUpload2();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(host.prompts).toHaveLength(0);
+    expect(handoffs).toHaveLength(0);
   });
 });
