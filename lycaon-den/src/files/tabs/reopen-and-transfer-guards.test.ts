@@ -32,7 +32,7 @@ import {
   readyFileTabTransfer,
 } from "../../platform/windows/item-windows.ts";
 
-describe("reopen checkout scope and tab transfer ownership guards", () => {
+describe("reopen checkout scope and tab transfer guards", () => {
   beforeEach(() => {
     resetClosedBufferRingForTests();
     resetProjectFilesForTests();
