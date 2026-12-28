@@ -160,3 +160,15 @@ func TestEvaluateSourceGate_CurrentFailureStaleSupersededAndUnavailable(t *testi
 		}
 	})
 }
+
+func TestOnlySourceVerifyOpenLeaves(t *testing.T) {
+	if OnlySourceVerifyOpenLeaves(nil) || OnlySourceVerifyOpenLeaves([]string{}) {
+		t.Fatal("empty open leaves must return false")
+	}
+	if !OnlySourceVerifyOpenLeaves([]string{" evidence_passed:verify "}) {
+		t.Fatal("trimmed source verify leaf must return true")
+	}
+	if OnlySourceVerifyOpenLeaves([]string{"evidence_passed:verify", "verdict"}) {
+		t.Fatal("mixed open leaves must return false")
+	}
+}
