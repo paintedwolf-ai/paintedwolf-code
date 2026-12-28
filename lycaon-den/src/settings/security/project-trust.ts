@@ -53,13 +53,14 @@ export function saveProjectTrust(client: LycaonClient, projectId: string, reques
   begin(projectId);
   const scope = scopeGeneration;
   const queueKey = `${scope}:${projectId}`;
-  const previous = saveQueues.get(queueKey) ?? Promise.resolve();
-  const run = previous.catch(() => {}).then(() => {
+  const previous = saveQueues.get(queueKey);
+  const execute = () => {
     if (scope !== scopeGeneration) {
-      throw new Error("Project trust scope changed before save could run.");
+      return Promise.reject(new Error("Project trust scope changed before save could run."));
     }
     return runScopedMutation(scope, () => client.updateProjectTrust(projectId, request), "Could not save project trust.");
-  });
+  };
+  const run = previous ? previous.then(execute, execute) : execute();
   const tail = run.then(() => {}, () => {});
   saveQueues.set(queueKey, tail);
   void tail.finally(() => {
