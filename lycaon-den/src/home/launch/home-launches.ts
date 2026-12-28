@@ -151,6 +151,125 @@ async function persistSubmission(launchId: string, settle: () => void): Promise<
   return winner;
 }
 
+/**
+ * Replaces an existing launch with a new submission in one atomic manifest
+ * transaction so reused byte-backed chips stay reachable across sweeps.
+ * The old launch remains durable until CAS succeeds, and onCommitted is only
+ * invoked after the replacement manifest commits.
+ */
+export function replaceHomeLaunch(
+  oldLaunchId: string,
+  submission: HomeSubmission,
+  onCommitted: (launchId: string) => void,
+): string {
+  const launchId = crypto.randomUUID();
+  markLaunch(launchId, "submit");
+  const { knownHost } = snapshot(state);
+  const record: LaunchRecord = {
+    launchId,
+    localRevision: 1,
+    createdAt: Date.now(),
+    compositionId: submission.compositionId,
+    compositionRevision: submission.compositionRevision,
+    text: submission.text,
+    mode: submission.mode,
+    chips: submission.chips,
+    intent: "send",
+    ...(knownHost ? { expectedHost: knownHost } : {}),
+    promptOperationId: launchId,
+  };
+  let finishSubmission!: () => void;
+  pendingSubmissions.set(launchId, new Promise<void>((resolve) => { finishSubmission = resolve; }));
+  const settleSubmission = () => {
+    pendingSubmissions.delete(launchId);
+    finishSubmission();
+  };
+  setState((draft) => {
+    delete draft.records[oldLaunchId];
+    delete draft.runtime[oldLaunchId];
+    draft.records[launchId] = record;
+    draft.runtime[launchId] = defaultRuntime();
+    draft.foregroundLaunchId = launchId;
+  });
+  afterPaint(() => {
+    markLaunch(launchId, "first_render");
+    void persistReplacement(oldLaunchId, launchId, settleSubmission).then(
+      (winner) => { if (winner) onCommitted(winner); },
+      () => undefined,
+    );
+  });
+  return launchId;
+}
+
+async function persistReplacement(
+  oldLaunchId: string,
+  launchId: string,
+  settle: () => void,
+): Promise<string | undefined> {
+  if (!snapshot(state.records)[launchId]) { settle(); return undefined; }
+  let winner: string | undefined = launchId;
+  let didCommit = false;
+  await writeManifest((manifest) => {
+    const record = snapshot(state.records)[launchId];
+    if (!record || manifest.forgotten?.includes(launchId)) {
+      winner = undefined;
+      return;
+    }
+    const forgotten = [
+      ...(manifest.forgotten ?? []).filter((id) => id !== oldLaunchId),
+      oldLaunchId,
+    ].slice(-FORGOTTEN_CAP);
+    manifest.forgotten = forgotten;
+    manifest.launches = [
+      ...manifest.launches.filter((other) => other.launchId !== oldLaunchId && other.launchId !== launchId),
+      unwrap(record),
+    ];
+    if (snapshot(state).foregroundLaunchId === launchId || manifest.foregroundLaunchId === oldLaunchId) {
+      manifest.foregroundLaunchId = launchId;
+    }
+  }, launchId, (committed) => {
+    didCommit = committed;
+    if (committed) {
+      removedHere.add(oldLaunchId);
+    }
+    settle();
+  });
+  if (!didCommit || !winner) return undefined;
+  markLaunch(launchId, "local_commit");
+  void outbox().sweep().catch(() => undefined);
+  return winner;
+}
+
+/**
+ * Restores a launch back to Home composition and forgets the old launch in one
+ * atomic manifest transaction so reused byte-backed chips stay reachable across
+ * sweeps.
+ */
+export function restoreLaunchToComposition(
+  launchId: string,
+  composition: CompositionRecord,
+): Promise<void> {
+  setState((draft) => {
+    delete draft.records[launchId];
+    delete draft.runtime[launchId];
+    if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = undefined;
+  });
+  launchStore.compositionToSave = unwrap(composition);
+  return writeManifest((manifest) => {
+    const forgotten = [
+      ...(manifest.forgotten ?? []).filter((id) => id !== launchId),
+      launchId,
+    ].slice(-FORGOTTEN_CAP);
+    manifest.forgotten = forgotten;
+    manifest.launches = manifest.launches.filter((other) => other.launchId !== launchId);
+    if (manifest.foregroundLaunchId === launchId) manifest.foregroundLaunchId = undefined;
+  }, undefined, (committed) => {
+    if (committed) {
+      removedHere.add(launchId);
+    }
+  }).then(() => outbox().sweep());
+}
+
 /** The driver waits for the optimistic submission's outbox decision. */
 export function waitForHomeSubmission(launchId: string): Promise<void> | undefined {
   return pendingSubmissions.get(launchId);
@@ -241,6 +360,8 @@ export function saveComposition(composition: CompositionRecord | null): Promise<
  */
 export async function stageLaunchBytes(itemId: string, bytes: Blob): Promise<void> {
   heldBytes.set(itemId, bytes);
+  // Wait for any queued manifest write naming itemId so cross-window sweeps see it first.
+  await launchStore.writeChain;
   await outbox().putBlob(itemId, bytes);
   for (const record of Object.values(snapshot(state.records))) {
     if (!record.chips.some((chip) => chip.kind === "bytes" && chip.itemId === itemId && chip.snapshot !== "ready")) continue;

@@ -13,7 +13,8 @@ import {
   loadHomeLaunches,
   persistLaunch,
   refreshHomeLaunches,
-  saveComposition,
+  replaceHomeLaunch,
+  restoreLaunchToComposition,
   setForegroundLaunch,
   stageLaunchBytes,
   submitHomeLaunch,
@@ -156,6 +157,9 @@ export function createHomeLaunchController(options: Options) {
   const editOnHome = (launchId: string) => {
     const record = homeLaunches.record(launchId);
     if (!record) return;
+    haltLaunch(launchId);
+    const client = getLycaonClient();
+    if (record.hostState && client) void client.stopHomeStart(launchId).catch(() => undefined);
     const composition: CompositionRecord = {
       id: crypto.randomUUID(),
       revision: 1,
@@ -164,8 +168,8 @@ export function createHomeLaunchController(options: Options) {
       chips: record.chips,
       updatedAt: Date.now(),
     };
-    void saveComposition(composition).catch(() => undefined);
-    discard(launchId);
+    void restoreLaunchToComposition(launchId, composition).catch(() => undefined);
+    options.shell.closeLaunch(launchId);
     setRestoredComposition(composition);
   };
 
@@ -173,12 +177,11 @@ export function createHomeLaunchController(options: Options) {
   const startAgain = (launchId: string) => {
     const record = homeLaunches.record(launchId);
     if (!record) return;
-    discard(launchId);
-    submitRecord(record);
-  };
-
-  const submitRecord = (record: LaunchRecord) => {
-    const next = submitHomeLaunch(
+    haltLaunch(launchId);
+    const client = getLycaonClient();
+    if (record.hostState && client) void client.stopHomeStart(launchId).catch(() => undefined);
+    const next = replaceHomeLaunch(
+      launchId,
       {
         text: record.proposedText ?? record.text,
         mode: record.mode,

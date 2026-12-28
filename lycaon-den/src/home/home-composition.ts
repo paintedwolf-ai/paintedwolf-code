@@ -3,7 +3,7 @@ import type { SessionMode } from "../api/types.ts";
 import { afterPaint } from "../ui/surface-reveal.ts";
 import { launchChipsFromIdea, revokeHomeIdeaAttachment, type HomeIdeaAttachment } from "./idea-attachments.ts";
 import type { CompositionRecord } from "./launch/home-launch-model.ts";
-import { readLaunchBytes, saveComposition } from "./launch/home-launches.ts";
+import { readLaunchBytes, saveComposition, stageLaunchBytes } from "./launch/home-launches.ts";
 
 /** What Enter hands to the launch: the frozen revision of one composition. */
 export type FrozenComposition = {
@@ -23,6 +23,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
   const [revision, setRevision] = createSignal(0);
   const [text, setText] = createSignal("");
   const [attachments, setAttachments] = createSignal<HomeIdeaAttachment[]>([]);
+  const stagedByteIds = new Set<string>();
 
   const record = (): CompositionRecord | null => {
     if (!text() && attachments().length === 0) return null;
@@ -38,6 +39,23 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
 
   createEffect(() => [text(), attachments(), options.mode()], () => {
     setRevision((n) => n + 1);
+    const currentAttachments = untrack(attachments);
+    const pendingFiles = currentAttachments.filter(
+      (item): item is Extract<HomeIdeaAttachment, { kind: "web-file" }> =>
+        item.kind === "web-file" && !stagedByteIds.has(item.id),
+    );
+    if (pendingFiles.length > 0) {
+      for (const item of pendingFiles) stagedByteIds.add(item.id);
+      const snapshotRecord = untrack(record);
+      void saveComposition(snapshotRecord)
+        .then(async () => {
+          for (const item of pendingFiles) {
+            await stageLaunchBytes(item.id, item.file).catch(() => undefined);
+          }
+        })
+        .catch(() => undefined);
+      return;
+    }
     return afterPaint(() => {
       void saveComposition(untrack(record)).catch(() => undefined);
     });
@@ -51,6 +69,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
       text: text(),
       attachments: attachments(),
     };
+    stagedByteIds.clear();
     setId(crypto.randomUUID());
     setText("");
     setAttachments([]);
@@ -65,6 +84,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
     for (const chip of saved.chips) {
       if (chip.kind === "bytes") {
         const bytes = await readLaunchBytes(chip.itemId).catch(() => undefined);
+        if (bytes) stagedByteIds.add(chip.itemId);
         restored.push(bytes
           ? { id: chip.itemId, kind: "web-file", name: chip.name, file: new File([bytes], chip.name, { type: chip.mime }), mime: chip.mime, byteLength: chip.byteLength }
           : { id: chip.itemId, kind: "reject", name: chip.name, reason: "Choose this file again; its copy was not kept." });
@@ -87,6 +107,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
 
   const clearAttachments = () => {
     for (const item of attachments()) revokeHomeIdeaAttachment(item);
+    stagedByteIds.clear();
     setAttachments([]);
   };
 
