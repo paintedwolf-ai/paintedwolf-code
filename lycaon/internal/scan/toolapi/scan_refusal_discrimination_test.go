@@ -174,7 +174,7 @@ func TestScanPackDistinguishesEmptyInventoryIncompatibleEngineInvalidCategoryAnd
 	if incompatRej == nil || incompatRej.Code != policycode.ScanPackNoHostEngine {
 		t.Fatalf("incompatible engine returned %v, want %s", err, policycode.ScanPackNoHostEngine)
 	}
-	if incompatRej.Data["scan_no_engines"] != false || incompatRej.Data["engines"] != "lycaon-sca" || incompatRej.Data["valid_categories"] != "sca" {
+	if incompatRej.Data["scan_no_engines"] != false || incompatRej.Data["engines"] != "lycaon-sca" || incompatRej.Data["valid_categories"] != "all, sca" {
 		t.Fatalf("incompatible engine data = %+v", incompatRej.Data)
 	}
 
@@ -206,7 +206,7 @@ func TestScanPackDistinguishesEmptyInventoryIncompatibleEngineInvalidCategoryAnd
 	}})
 	raw, err := matchingReg.Run(context.Background(), "scan_pack", map[string]any{
 		"categories": []any{string(api.ScanCategorySecret)},
-	}, scanToolContext("sess-1", projectDir, "coordinator"))
+	}, scanToolContext("", projectDir, "coordinator"))
 	testutil.FailErr(t, "matching secret scan_pack", err)
 	var receipt scantoolapi.ScanPackToolResult
 	testutil.FailErr(t, "unmarshal scan_pack receipt", json.Unmarshal([]byte(raw), &receipt))
@@ -271,7 +271,7 @@ func TestScanPackMissingPassSnapshotDistinguishedFromScanSummaryUnknownPass(t *t
 	))
 	raw, err := validToolReg.Run(context.Background(), "scan_pack", map[string]any{
 		"categories": []any{string(api.ScanCategorySecret)},
-	}, scanToolContext("sess-1", projectDir, "coordinator"))
+	}, scanToolContext("", projectDir, "coordinator"))
 	testutil.FailErr(t, "valid scan_pack", err)
 	var receipt scantoolapi.ScanPackToolResult
 	testutil.FailErr(t, "unmarshal valid scan_pack receipt", json.Unmarshal([]byte(raw), &receipt))
@@ -281,7 +281,7 @@ func TestScanPackMissingPassSnapshotDistinguishedFromScanSummaryUnknownPass(t *t
 	// Calling scan_summary on the valid pass_id before completion must NOT return ScanPassNotFound.
 	_, err = validToolReg.Run(context.Background(), "scan_summary", map[string]any{
 		"pass_id": receipt.PassID,
-	}, scanToolContext("sess-1", projectDir, "coordinator"))
+	}, scanToolContext("", projectDir, "coordinator"))
 	if rej := toolrejection.AsToolReject(err); rej != nil && rej.Code == policycode.ScanPassNotFound {
 		t.Fatalf("valid pass_id %s unexpectedly rejected as ScanPassNotFound: %v", receipt.PassID, err)
 	}
