@@ -45,14 +45,20 @@ def object_stat(key):
         result = request("list-objects-v2", *arguments)
         if not isinstance(result, dict):
             raise ValueError("S3 listing has an invalid shape")
-        rows = result.get("Contents", [])
+        if "Contents" not in result and "IsTruncated" not in result and "KeyCount" not in result:
+            raise ValueError("S3 listing has an invalid shape")
+        rows = result["Contents"] if "Contents" in result else []
         if not isinstance(rows, list) or len(rows) > 1000:
             raise ValueError("S3 listing has an invalid shape")
+        if "KeyCount" in result:
+            key_count = result["KeyCount"]
+            if type(key_count) is not int or key_count < 0 or key_count != len(rows):
+                raise ValueError("S3 listing has an invalid shape")
         # A signature can precede its pointer in an R2 prefix listing.
         for row in rows:
-            if not isinstance(row, dict):
+            if not isinstance(row, dict) or not isinstance(row.get("Key"), str) or not row["Key"]:
                 raise ValueError("S3 listing has an invalid shape")
-            if row.get("Key") == key:
+            if row["Key"] == key:
                 if type(row.get("Size")) is not int or row["Size"] < 0 or not isinstance(row.get("ETag"), str):
                     raise ValueError("S3 object identity is incomplete")
                 return {"key": key, "size": row["Size"], "etag": row["ETag"].strip('"')}
@@ -60,6 +66,8 @@ def object_stat(key):
         if type(truncated) is not bool:
             raise ValueError("S3 listing has an invalid pagination state")
         if not truncated:
+            if result.get("NextContinuationToken"):
+                raise ValueError("S3 listing has an invalid pagination state")
             return None
         continuation = result.get("NextContinuationToken")
         if not isinstance(continuation, str) or not continuation or continuation in seen:

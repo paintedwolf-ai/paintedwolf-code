@@ -124,11 +124,12 @@ if [[ -n "${existing_stat}" ]]; then
     echo "error: failed to inspect ETag for existing R2 object ${KEY}" >&2
     exit 1
   }
-  if [[ -z "${existing_etag}" || "${existing_etag}" =~ -[0-9]+$ ]]; then
+  if [[ ! "${existing_etag}" =~ ^[0-9a-fA-F]{32}$ ]]; then
     echo "error: missing or non-MD5 ETag for existing R2 object ${KEY}" >&2
     exit 1
   fi
-  if [[ "${existing_etag}" == "${LOCAL_MD5}" ]]; then
+  existing_etag_lower="$(printf '%s' "${existing_etag}" | tr '[:upper:]' '[:lower:]')"
+  if [[ "${existing_etag_lower}" == "${LOCAL_MD5}" ]]; then
     echo "release-r2-put: ${KEY} already contains identical bytes — ok" >&2
     exit 0
   fi
@@ -146,7 +147,7 @@ for _ in $(seq 1 30); do
     echo "error: failed to verify uploaded R2 object ${KEY}" >&2
     exit 1
   }
-  verify_etag="$(printf '%s' "${verify_stat}" | r2_rest_etag)" || {
+  verify_etag="$(printf '%s' "${verify_stat}" | r2_rest_etag | tr '[:upper:]' '[:lower:]')" || {
     echo "error: failed to inspect ETag for uploaded R2 object ${KEY}" >&2
     exit 1
   }

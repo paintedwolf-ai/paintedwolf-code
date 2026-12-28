@@ -644,10 +644,32 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
         self.assertEqual(len([c for c in calls if c["tool"] == "bunx"]), 1)
         self.assertFalse([c for c in calls if c["tool"] == "aws"])
 
-        # Identical verified: exits 0 without uploading.
-        proc, calls, _ = self._run_immutable_put({"list": present_matching}, key=key, payload=payload)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertFalse([c for c in calls if c["tool"] == "bunx"])
+        # Identical verified (including uppercase hex ETag compared case-insensitively): exits 0 without uploading.
+        for label, etag in (("lowercase_md5", local_md5), ("uppercase_md5", local_md5.upper())):
+            with self.subTest(case=label):
+                present = {"exit": 0, "body": json.dumps({"success": True, "result": [{"key": key, "etag": etag}]})}
+                proc, calls, _ = self._run_immutable_put({"list": present}, key=key, payload=payload)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertFalse([c for c in calls if c["tool"] == "bunx"])
+
+        # Provider-supported empty REST shapes (list, {"objects": []}, {"keys": []}): valid absence uploads.
+        for label, empty_result in (
+            ("empty_list", []),
+            ("empty_objects_dict", {"objects": []}),
+            ("empty_keys_dict", {"keys": []}),
+        ):
+            with self.subTest(case=label):
+                proc, calls, _ = self._run_immutable_put(
+                    {
+                        "list": {"exit": 0, "body": json.dumps({"success": True, "result": empty_result, "result_info": {"is_truncated": False}})},
+                        "post_list": present_matching,
+                        "get": {"status": "200", "body": payload.decode("utf-8")},
+                    },
+                    key=key,
+                    payload=payload,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(len([c for c in calls if c["tool"] == "bunx"]), 1)
 
         # Proven mismatch: exits 65 with structured conflict JSON, zero upload.
         proc, calls, _ = self._run_immutable_put({"list": present_mismatch}, key=key, payload=payload)
@@ -655,12 +677,23 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
         self.assertEqual(json.loads(proc.stderr.strip()), {"code": "immutable_object_conflict", "key": key})
         self.assertFalse([c for c in calls if c["tool"] == "bunx"])
 
-        # Operational / unknown identity failures: exit 1, zero upload, never classified as conflict (65).
+        # Operational / malformed / unknown identity failures: exit 1, zero upload, never classified as conflict (65).
         for label, list_cfg in (
             ("list_failed", {"exit": 22, "body": "", "stderr": "curl: (22) 500\n"}),
+            ("list_string_false_success", {"exit": 0, "body": json.dumps({"success": "false", "result": []})}),
+            ("list_int_success", {"exit": 0, "body": json.dumps({"success": 1, "result": []})}),
+            ("list_missing_result", {"exit": 0, "body": json.dumps({"success": True})}),
+            ("list_null_result", {"exit": 0, "body": json.dumps({"success": True, "result": None})}),
+            ("list_empty_dict_result", {"exit": 0, "body": json.dumps({"success": True, "result": {}})}),
+            ("list_row_missing_key", {"exit": 0, "body": json.dumps({"success": True, "result": [{}]})}),
+            ("list_row_empty_key", {"exit": 0, "body": json.dumps({"success": True, "result": [{"key": ""}]})}),
             ("list_truncated", {"exit": 0, "body": json.dumps({"success": True, "result": [], "result_info": {"is_truncated": True}})}),
+            ("list_nonbool_truncated", {"exit": 0, "body": json.dumps({"success": True, "result": [], "result_info": {"is_truncated": "false"}})}),
+            ("list_ambiguous_cursor", {"exit": 0, "body": json.dumps({"success": True, "result": [], "result_info": {"cursor": "next-page"}})}),
+            ("list_null_result_info", {"exit": 0, "body": json.dumps({"success": True, "result": [], "result_info": None})}),
             ("missing_etag", {"exit": 0, "body": json.dumps({"success": True, "result": [{"key": key}]})}),
             ("multipart_etag", {"exit": 0, "body": json.dumps({"success": True, "result": [{"key": key, "etag": f"{local_md5}-2"}]})}),
+            ("non_hex_etag", {"exit": 0, "body": json.dumps({"success": True, "result": [{"key": key, "etag": "not-a-valid-32-hex-etag"}]})}),
         ):
             with self.subTest(case=label):
                 proc, calls, _ = self._run_immutable_put({"list": list_cfg}, key=key, payload=payload)
@@ -688,6 +721,40 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
                         s3.immutable(key, source, "application/octet-stream", "immutable")
                     self.assertNotIsInstance(ctx.exception, s3.ImmutableConflict)
                     upload.assert_not_called()
+
+        # Provider-supported empty S3 responses establish valid absence; malformed/ambiguous responses fail closed.
+        for label, empty_doc in (
+            ("s3_is_truncated_false_only", {"IsTruncated": False}),
+            ("s3_empty_contents", {"Contents": [], "IsTruncated": False}),
+            ("s3_zero_key_count", {"KeyCount": 0, "IsTruncated": False}),
+        ):
+            with self.subTest(case=label), patch.object(s3, "request", return_value=empty_doc):
+                self.assertIsNone(s3.object_stat(key))
+
+        for label, bad_doc in (
+            ("s3_empty_dict", {}),
+            ("s3_null_contents", {"Contents": None, "IsTruncated": False}),
+            ("s3_row_missing_key", {"Contents": [{}], "IsTruncated": False}),
+            ("s3_row_empty_key", {"Contents": [{"Key": ""}], "IsTruncated": False}),
+            ("s3_nonbool_truncated", {"Contents": [], "IsTruncated": "false"}),
+            ("s3_ambiguous_next_token", {"Contents": [], "IsTruncated": False, "NextContinuationToken": "tok"}),
+            ("s3_mismatched_key_count", {"Contents": [], "IsTruncated": False, "KeyCount": 1}),
+        ):
+            with self.subTest(case=label), patch.object(s3, "request", return_value=bad_doc):
+                with self.assertRaises(ValueError) as ctx:
+                    s3.object_stat(key)
+                self.assertNotIsInstance(ctx.exception, s3.ImmutableConflict)
+
+        # End-to-end via release-r2-immutable-put.sh with RELEASE_R2_TRANSPORT=s3: malformed listing exits 1, zero upload.
+        proc, calls, _ = self._run_immutable_put(
+            {"s3_list": {"exit": 0, "stdout": json.dumps({"Contents": [{}], "IsTruncated": False})}},
+            key=key,
+            payload=payload,
+            transport="s3",
+        )
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertNotIn("immutable_object_conflict", proc.stderr)
+        self.assertFalse([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]])
 
         # End-to-end via release-r2-immutable-put.sh with RELEASE_R2_TRANSPORT=s3: failed head-object exits 1, not 65.
         proc, calls, _ = self._run_immutable_put(
