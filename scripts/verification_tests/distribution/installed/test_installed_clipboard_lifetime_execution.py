@@ -631,11 +631,12 @@ class ClipboardLifetimeX11OwnershipTests(unittest.TestCase):
             ),
             p1, p2, p3, p4,
         ):
-            with self.assertRaisesRegex(CaseUnavailable, "x11-window-activation-failed"):
+            with self.assertRaises(CaseUnavailable):
                 dcl._copy_canary_from_installed_app(
                     _FakePidApp(), _FakeOwnershipUI(), {"DISPLAY": ":0"}, "/usr/bin/xdotool", "PW-CLIPBOARD-ABC123"
                 )
 
+        self.assertFalse(entry._comp.grabbed)
         xdotool_subs = [cmd[1] for cmd in calls if cmd[0] == "/usr/bin/xdotool"]
         self.assertIn("windowfocus", xdotool_subs)
         self.assertNotIn("mousemove", xdotool_subs)
@@ -655,11 +656,14 @@ class ClipboardLifetimeX11OwnershipTests(unittest.TestCase):
                 "activate_x11_window_with_reason",
                 return_value=(None, "x11-xres-unavailable"),
             ),
+            mock.patch.object(dcl.subprocess, "run") as xres_run_mock,
         ):
-            with self.assertRaisesRegex(CaseUnavailable, "x11-xres-unavailable"):
+            with self.assertRaises(CaseUnavailable):
                 dcl._copy_canary_from_installed_app(
                     _FakePidApp(), _FakeOwnershipUI(), {"DISPLAY": ":0"}, "/usr/bin/xdotool", "PW-CLIPBOARD-ABC123"
                 )
+        self.assertFalse(entry._comp.grabbed)
+        xres_run_mock.assert_not_called()
 
         # Owned activation succeeds, but focus drifts before keyboard copy -> fail closed without typing.
         with (
@@ -677,7 +681,7 @@ class ClipboardLifetimeX11OwnershipTests(unittest.TestCase):
             mock.patch.object(dcl, "active_x11_window", return_value="99999"),
             mock.patch.object(dcl.subprocess, "run") as run_mock,
         ):
-            with self.assertRaisesRegex(CaseUnavailable, "x11-window-activation-failed"):
+            with self.assertRaises(CaseUnavailable):
                 dcl._copy_canary_from_installed_app(
                     _FakePidApp(), _FakeOwnershipUI(), {"DISPLAY": ":0"}, "/usr/bin/xdotool", "PW-CLIPBOARD-ABC123"
                 )

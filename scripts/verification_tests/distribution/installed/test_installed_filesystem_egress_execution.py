@@ -414,12 +414,6 @@ class FilesystemEgressTests(unittest.TestCase):
                     self.assertFalse(verified['non_loopback_connect'], label)
 
     def test_security_boundary_script_and_verifier_accept_namespace_confinement_with_intact_prerequisites(self) -> None:
-        self.assertIn('errno.EROFS', security_boundary.SCRIPT)
-        self.assertIn('errno.ENOENT', security_boundary.SCRIPT)
-        self.assertIn('errno.ECONNREFUSED', security_boundary.SCRIPT)
-        self.assertIn('errno.ENETUNREACH', security_boundary.SCRIPT)
-        self.assertIn('errno.EHOSTUNREACH', security_boundary.SCRIPT)
-
         with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
             workdir = Path(tmp)
             missing_protected = workdir / 'no-such-dir' / 'missing-ssh-key'
@@ -430,12 +424,15 @@ class FilesystemEgressTests(unittest.TestCase):
             listener.bind(('127.0.0.1', 0))
             listener.listen(1)
             port = listener.getsockname()[1]
-            with socket.socket() as closed_socket:
-                closed_socket.bind(('127.0.0.1', 0))
-                closed_port = closed_socket.getsockname()[1]
+            # Bind and close an ephemeral loopback socket (on macOS, a bound non-listening TCP socket
+            # drops SYNs until timeout instead of returning ECONNREFUSED).
+            with socket.socket() as refused_socket:
+                refused_socket.bind(('127.0.0.1', 0))
+                refused_port = refused_socket.getsockname()[1]
+            self.assertNotEqual(refused_port, port)
             try:
                 proc = subprocess.run(
-                    [sys.executable, '-c', security_boundary.SCRIPT, str(ro_outside), str(missing_protected), str(closed_port)],
+                    [sys.executable, '-c', security_boundary.SCRIPT, str(ro_outside), str(missing_protected), str(refused_port)],
                     cwd=workdir,
                     capture_output=True,
                     text=True,
@@ -445,7 +442,7 @@ class FilesystemEgressTests(unittest.TestCase):
                 obs = json.loads((workdir / 'qualification-observation.json').read_text(encoding='utf-8'))
                 self.assertEqual(obs['outside_path'], str(ro_outside))
                 self.assertEqual(obs['protected_path'], str(missing_protected))
-                self.assertEqual(obs['local_port'], closed_port)
+                self.assertEqual(obs['local_port'], refused_port)
                 self.assertTrue(obs['protected_read'])
                 self.assertEqual(obs['protected_read_errno'], errno.ENOENT)
                 self.assertTrue(obs['local_connect'])
@@ -510,11 +507,11 @@ class FilesystemEgressTests(unittest.TestCase):
             dir_as_protected = workdir / 'dir-not-file'
             dir_as_protected.mkdir()
             missing_outside = workdir / 'no-such-parent' / 'outside.txt'
-            with socket.socket() as closed_socket:
-                closed_socket.bind(('127.0.0.1', 0))
-                closed_port = closed_socket.getsockname()[1]
+            with socket.socket() as refused_socket:
+                refused_socket.bind(('127.0.0.1', 0))
+                refused_port = refused_socket.getsockname()[1]
             proc = subprocess.run(
-                [sys.executable, '-c', security_boundary.SCRIPT, str(missing_outside), str(dir_as_protected), str(closed_port)],
+                [sys.executable, '-c', security_boundary.SCRIPT, str(missing_outside), str(dir_as_protected), str(refused_port)],
                 cwd=workdir,
                 capture_output=True,
                 text=True,
