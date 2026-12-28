@@ -52,6 +52,7 @@ webE2e.describe("add to a new chat in split view", () => {
         references?: Array<{ kind?: string; path?: string; project_id?: string; root_id?: string }>;
       };
       expect(body.mode).toBe("ask");
+      // Whole-file selection produces a file-level path-file reference (project_id/root_id/path, no line range).
       expect(body.references).toEqual([
         expect.objectContaining({
           kind: "path-file",

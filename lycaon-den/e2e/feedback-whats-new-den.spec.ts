@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { appStateStorageSliceKey } from "../shared/app-state-storage.ts";
 import {
+  apiConfig,
   bootstrapChatSession,
   seedAppState,
   webE2e,
@@ -44,6 +45,7 @@ webE2e.describe("feedback + what's new den", () => {
     "Report a bug saves the bundle and opens GitHub Issues only after explicit action",
     async ({ page }) => {
       const externalRequests: string[] = [];
+      const diagnosticsExportPath = new URL("/v1/diagnostics/export", apiConfig().apiUrl).pathname;
       let failNextBundleOnce = true;
       await page.route("**/*", async (route) => {
         const req = route.request();
@@ -69,8 +71,9 @@ webE2e.describe("feedback + what's new den", () => {
         if (
           failNextBundleOnce &&
           req.method() === "GET" &&
+          isLocal &&
           parsed != null &&
-          parsed.pathname.endsWith("/v1/diagnostics/export")
+          parsed.pathname === diagnosticsExportPath
         ) {
           failNextBundleOnce = false;
           await route.fulfill({

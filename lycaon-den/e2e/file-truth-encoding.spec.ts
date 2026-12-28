@@ -213,6 +213,7 @@ webE2e("file truth: ordinary source is never promoted to binary", async ({ page,
     "unicode.txt": "aaaa",
     "empty.txt": "",
   };
+  const unicodeBody = "a".repeat(8191) + "🐺\n";
   for (const name of ["Cargo.toml", "bitmap-prefix.txt", "unicode.txt", "empty.txt"] as const) {
     await openTreeFile(page, name);
     await expect(page.getByTestId("files-pane-presentation")).toHaveAttribute("data-pending", "false", { timeout: 15_000 });
@@ -232,6 +233,27 @@ webE2e("file truth: ordinary source is never promoted to binary", async ({ page,
       })).toBe(0);
     } else if (expected !== undefined) {
       await expect(host.locator(".cm-content")).toContainText(expected, { timeout: 15_000 });
+    }
+    if (name === "unicode.txt") {
+      // Inspect the full CodeMirror document to verify the UTF-8 character split at byte 8192 decoded intact.
+      await expect.poll(() => host.locator(".cm-content").evaluate((el) => {
+        type CmDoc = { length: number; sliceString(from: number, to?: number): string; toString(): string };
+        const node = el as unknown as {
+          cmTile?: { root?: { view?: { state?: { doc?: CmDoc } } } };
+          cmView?: { view?: { state?: { doc?: CmDoc } } };
+        };
+        const doc = (node.cmTile?.root?.view ?? node.cmView?.view)?.state?.doc;
+        if (!doc) return null;
+        return {
+          length: doc.length,
+          tail: doc.sliceString(Math.max(0, doc.length - 6)),
+          hasReplacement: doc.toString().includes("\uFFFD"),
+        };
+      })).toEqual({
+        length: unicodeBody.length,
+        tail: "aaa🐺\n",
+        hasReplacement: false,
+      });
     }
     await expect(page.getByTestId("files-info-card")).toHaveCount(0);
     await expect(page.getByTestId("files-image-viewer")).toHaveCount(0);
