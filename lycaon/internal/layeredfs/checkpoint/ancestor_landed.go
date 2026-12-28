@@ -15,36 +15,85 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-// ObserveUndoneEntries checks whether each net ancestor entry still stands on target,
-// returning which entries have all of their changed fields back at base. An entry where no
-// field changed (including cancelled-out chain contributions) says nothing. Every observed
-// entry and parent directory listing is returned for preview revalidation.
-func (pr *Promoter) ObserveUndoneEntries(entries []ManifestEntry) (map[layeredfs.QualifiedPath]bool, map[string]TargetObservation, error) {
+// ObserveUndonePathHistory evaluates each path's ordered landed, non-dropped ancestor
+// contributions (oldest to newest) against the live target. If the newest result still stands
+// (including when the chain cancels out), nothing is returned for that path. Otherwise it finds
+// the latest matching earlier base using the changed fields and returns the composed suffix
+// taken back after that state, plus exact target observations for preview revalidation.
+func (pr *Promoter) ObserveUndonePathHistory(histories [][]ManifestEntry) (map[layeredfs.QualifiedPath]ManifestEntry, map[string]TargetObservation, error) {
 	pr.targets.holdRoots()
 	defer pr.targets.releaseRoots()
 	observations := make(map[string]TargetObservation)
-	var undone map[layeredfs.QualifiedPath]bool
-	for _, e := range entries {
-		diff := diffParentEntry(e)
-		if diff.empty() {
+	var undone map[layeredfs.QualifiedPath]ManifestEntry
+	for _, contribs := range histories {
+		if len(contribs) == 0 {
 			continue
 		}
-		if strings.TrimSpace(pr.targets.roots[e.Path.RootID]) == "" {
+		newest := contribs[len(contribs)-1]
+		overall := composeContributionSuffix(contribs)
+		overallDiff := diffParentEntry(overall)
+		if overallDiff.empty() {
+			continue
+		}
+		if strings.TrimSpace(pr.targets.roots[newest.Path.RootID]) == "" {
 			// A folder no longer attached to the project cannot answer and must not block landing.
 			continue
 		}
-		cur, err := pr.targets.observeExactChain(e.Path, observations)
+		cur, err := pr.targets.observeExactChain(newest.Path, observations)
 		if err != nil {
 			return nil, nil, err
 		}
-		if targetMatchesChangedBase(cur, e.Base, diff) {
-			if undone == nil {
-				undone = make(map[layeredfs.QualifiedPath]bool)
+		if targetMatchesChangedBase(cur, finalAsBaseCapture(newest), overallDiff) {
+			continue
+		}
+		for i := len(contribs) - 1; i >= 0; i-- {
+			suffix := composeContributionSuffix(contribs[i:])
+			diff := diffParentEntry(suffix)
+			if diff.empty() {
+				continue
 			}
-			undone[e.Path] = true
+			if targetMatchesChangedBase(cur, suffix.Base, diff) {
+				if undone == nil {
+					undone = make(map[layeredfs.QualifiedPath]ManifestEntry)
+				}
+				undone[newest.Path] = suffix
+				break
+			}
 		}
 	}
 	return undone, observations, nil
+}
+
+func composeContributionSuffix(contribs []ManifestEntry) ManifestEntry {
+	out := contribs[len(contribs)-1]
+	if len(contribs) == 1 {
+		return out
+	}
+	out.Base = contribs[0].Base
+	var dirReplaced bool
+	var candidates []layeredfs.BaseCapture
+	for _, c := range contribs {
+		dirReplaced = dirReplaced || c.DirectoryReplaced
+		candidates = append(candidates, c.CandidateBases...)
+	}
+	out.DirectoryReplaced = dirReplaced || (!out.Deleted && layeredfs.ReplacesDirectory(out.Base.Kind, out.Kind))
+	out.CandidateBases = candidates
+	return out
+}
+
+func finalAsBaseCapture(e ManifestEntry) layeredfs.BaseCapture {
+	if e.Deleted || e.Kind == layeredfs.EntryAbsent {
+		return layeredfs.BaseCapture{Path: e.Path, Kind: layeredfs.EntryAbsent}
+	}
+	return layeredfs.BaseCapture{
+		Path:       e.Path,
+		Kind:       e.Kind,
+		Mode:       e.Final.Mode,
+		Size:       e.Final.Size,
+		SHA256:     e.Final.SHA256,
+		LinkTarget: e.Final.LinkTarget,
+		Xattrs:     e.Final.Xattrs,
+	}
 }
 
 func exactObsKey(qp layeredfs.QualifiedPath) string {

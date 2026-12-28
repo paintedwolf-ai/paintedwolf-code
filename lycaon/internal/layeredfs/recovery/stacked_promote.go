@@ -83,11 +83,11 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 		}
 	}
 
-	type landedPathSummary struct {
-		entry         checkpoint.ManifestEntry
+	type landedPathHistory struct {
+		contribs      []checkpoint.ManifestEntry
 		contributorID string
 	}
-	netLanded := make(map[layeredfs.QualifiedPath]landedPathSummary)
+	landedHistory := make(map[layeredfs.QualifiedPath]*landedPathHistory)
 	for _, m := range chain[:len(chain)-1] {
 		st := ancestorStates[m.CheckpointID]
 		if !st.landed {
@@ -97,39 +97,35 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 			if st.dropped[e.Path] {
 				continue
 			}
-			if prev, exists := netLanded[e.Path]; exists {
-				merged := e
-				merged.Base = prev.entry.Base
-				merged.DirectoryReplaced = prev.entry.DirectoryReplaced || e.DirectoryReplaced ||
-					(!e.Deleted && layeredfs.ReplacesDirectory(prev.entry.Base.Kind, e.Kind))
-				merged.CandidateBases = append(append([]layeredfs.BaseCapture(nil), prev.entry.CandidateBases...), e.CandidateBases...)
-				netLanded[e.Path] = landedPathSummary{entry: merged, contributorID: m.CheckpointID}
-			} else {
-				netLanded[e.Path] = landedPathSummary{entry: e, contributorID: m.CheckpointID}
+			hist, exists := landedHistory[e.Path]
+			if !exists {
+				hist = &landedPathHistory{}
+				landedHistory[e.Path] = hist
 			}
+			hist.contribs = append(hist.contribs, e)
+			hist.contributorID = m.CheckpointID
 		}
 	}
-	netEntries := make([]checkpoint.ManifestEntry, 0, len(netLanded))
-	for _, summary := range netLanded {
-		netEntries = append(netEntries, summary.entry)
+	histories := make([][]checkpoint.ManifestEntry, 0, len(landedHistory))
+	for _, hist := range landedHistory {
+		histories = append(histories, hist.contribs)
 	}
-	slices.SortFunc(netEntries, func(a, b checkpoint.ManifestEntry) int {
-		return strings.Compare(a.Path.RootID+":"+a.Path.Rel, b.Path.RootID+":"+b.Path.Rel)
+	slices.SortFunc(histories, func(a, b []checkpoint.ManifestEntry) int {
+		ap, bp := a[0].Path, b[0].Path
+		return strings.Compare(ap.RootID+":"+ap.Rel, bp.RootID+":"+bp.Rel)
 	})
-	undonePaths, ancestorObservations, err := req.Promoter.ObserveUndoneEntries(netEntries)
+	undoneEntries, ancestorObservations, err := req.Promoter.ObserveUndonePathHistory(histories)
 	if err != nil {
 		return nil, err
 	}
-	undoneEntries := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry, len(undonePaths))
-	for p := range undonePaths {
-		summary := netLanded[p]
-		undoneEntries[p] = summary.entry
-		st := ancestorStates[summary.contributorID]
+	for p := range undoneEntries {
+		hist := landedHistory[p]
+		st := ancestorStates[hist.contributorID]
 		if st.undone == nil {
 			st.undone = make(map[layeredfs.QualifiedPath]bool)
 		}
 		st.undone[p] = true
-		ancestorStates[summary.contributorID] = st
+		ancestorStates[hist.contributorID] = st
 	}
 
 	var landedIDs, unlandedIDs, includedAncestorIDs []string

@@ -41,9 +41,9 @@ func TestAncestorStillLandedComparesOnlyParentChangedFields(t *testing.T) {
 				},
 			}},
 		}
-		undone, _, err := promoter.ObserveUndoneEntries(anc.Entries)
-		testutil.FailErr(t, "observe undone entries", err)
-		if !undone[path] {
+		undone, _, err := promoter.ObserveUndonePathHistory([][]ManifestEntry{anc.Entries})
+		testutil.FailErr(t, "observe undone path history", err)
+		if _, ok := undone[path]; !ok {
 			t.Fatal("expected sealed parent with content back at base and unrelated xattr to count as taken back")
 		}
 	})
@@ -70,9 +70,9 @@ func TestAncestorStillLandedComparesOnlyParentChangedFields(t *testing.T) {
 				},
 			}},
 		}
-		undone, _, err := promoter.ObserveUndoneEntries(anc.Entries)
-		testutil.FailErr(t, "observe undone entries", err)
-		if !undone[path] {
+		undone, _, err := promoter.ObserveUndonePathHistory([][]ManifestEntry{anc.Entries})
+		testutil.FailErr(t, "observe undone path history", err)
+		if _, ok := undone[path]; !ok {
 			t.Fatal("expected parent whose content is back at base to count as taken back even when person changed permissions")
 		}
 	})
@@ -102,9 +102,9 @@ func TestAncestorStillLandedComparesOnlyParentChangedFields(t *testing.T) {
 				},
 			}},
 		}
-		undone, _, err := promoter.ObserveUndoneEntries(anc.Entries)
-		testutil.FailErr(t, "observe undone entries", err)
-		if !undone[path] {
+		undone, _, err := promoter.ObserveUndonePathHistory([][]ManifestEntry{anc.Entries})
+		testutil.FailErr(t, "observe undone path history", err)
+		if _, ok := undone[path]; !ok {
 			t.Fatal("expected parent that changed only one xattr to count as taken back when that xattr matches base despite another xattr")
 		}
 	})
