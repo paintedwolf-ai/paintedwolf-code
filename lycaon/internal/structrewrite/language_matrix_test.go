@@ -2,6 +2,7 @@ package structrewrite
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -217,21 +218,82 @@ var languageShapeMatrix = []languageShapes{
 	}},
 }
 
+func validateLanguageShapeCoverage(matrix []languageShapes, supported []string) error {
+	covered := map[string]int{}
+	for _, lang := range matrix {
+		if lang.lang == "" {
+			return fmt.Errorf("shape matrix contains an empty language key")
+		}
+		if _, dup := covered[lang.lang]; dup {
+			return fmt.Errorf("duplicate shape matrix row for language %q", lang.lang)
+		}
+		if len(lang.patterns) == 0 {
+			return fmt.Errorf("language %q has an empty pattern list", lang.lang)
+		}
+		if strings.TrimSpace(lang.src) == "" {
+			return fmt.Errorf("language %q has empty fixture source", lang.lang)
+		}
+		for i, p := range lang.patterns {
+			if strings.TrimSpace(p.pattern) == "" {
+				return fmt.Errorf("language %q pattern[%d] is empty", lang.lang, i)
+			}
+		}
+		covered[lang.lang] = len(lang.patterns)
+	}
+	var missing []string
+	for _, l := range supported {
+		if covered[l] == 0 {
+			missing = append(missing, l)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		return fmt.Errorf("supported languages with no shape coverage: %v", missing)
+	}
+	for l := range covered {
+		if !contains(supported, l) {
+			return fmt.Errorf("matrix covers %q, which is not in supported languages", l)
+		}
+	}
+	return nil
+}
+
 func TestLanguageShapeMatrix(t *testing.T) {
+	executed := map[string]int{}
 	for _, lang := range languageShapeMatrix {
+		if len(lang.patterns) == 0 {
+			t.Fatalf("language %q has no shape patterns to execute", lang.lang)
+		}
 		for _, p := range lang.patterns {
+			executed[lang.lang]++
 			t.Run(lang.lang+"/"+p.shape, func(t *testing.T) {
 				res := run(t, Request{LangName: lang.lang, Source: []byte(lang.src), Pattern: p.pattern})
 				if len(res.Matches) == 0 {
 					t.Fatalf("pattern %q found nothing in:\n%s", p.pattern, lang.src)
 				}
+				m := res.Matches[0]
+				if m.StartByte < 0 || m.EndByte < m.StartByte || m.EndByte > len(lang.src) {
+					t.Fatalf("pattern %q returned out-of-bounds span [%d:%d] for source len %d",
+						p.pattern, m.StartByte, m.EndByte, len(lang.src))
+				}
+				if gotSpan := lang.src[m.StartByte:m.EndByte]; m.Text != gotSpan {
+					t.Fatalf("pattern %q match text %q != decoded source slice %q", p.pattern, m.Text, gotSpan)
+				}
 				for k, want := range p.bindings {
-					if got := res.Matches[0].Bindings[k]; got != want {
+					if got := m.Bindings[k]; got != want {
 						t.Fatalf("pattern %q binding $%s = %q, want %q (all: %+v)",
-							p.pattern, k, got, want, res.Matches[0].Bindings)
+							p.pattern, k, got, want, m.Bindings)
+					}
+					if want != "" && !strings.Contains(m.Text, want) {
+						t.Fatalf("pattern %q match span %q does not contain bound text %q", p.pattern, m.Text, want)
 					}
 				}
 			})
+		}
+	}
+	for _, l := range supportedLanguages {
+		if executed[l] == 0 {
+			t.Errorf("supported language %q executed 0 shape patterns", l)
 		}
 	}
 }
@@ -240,24 +302,34 @@ func TestLanguageShapeMatrix(t *testing.T) {
 var supportedLanguages = filekind.SupportedLanguages()
 
 func TestEverySupportedLanguageHasShapeCoverage(t *testing.T) {
-	covered := map[string]bool{}
-	for _, lang := range languageShapeMatrix {
-		covered[lang.lang] = true
+	if err := validateLanguageShapeCoverage(languageShapeMatrix, supportedLanguages); err != nil {
+		t.Fatal(err)
 	}
-	var missing []string
-	for _, l := range supportedLanguages {
-		if !covered[l] {
-			missing = append(missing, l)
-		}
+}
+
+func TestShapeCoverageRejectsEmptyPatternList(t *testing.T) {
+	t.Parallel()
+	// Negative control: a retained language row with an empty pattern list must fail
+	// without modifying the production languageShapeMatrix table.
+	mutated := make([]languageShapes, len(languageShapeMatrix))
+	copy(mutated, languageShapeMatrix)
+	mutated[0].patterns = nil
+	if err := validateLanguageShapeCoverage(mutated, supportedLanguages); err == nil {
+		t.Fatal("expected empty pattern list for a supported language to be rejected")
 	}
-	sort.Strings(missing)
-	if len(missing) > 0 {
-		t.Fatalf("supported languages with no shape coverage: %v", missing)
+
+	// Positive control: a legitimate no-binding pattern executes and validates its decoded span.
+	res := run(t, Request{
+		LangName: "go",
+		Source:   []byte("package p\nfunc f() { return }\n"),
+		Pattern:  "return",
+	})
+	if len(res.Matches) == 0 {
+		t.Fatal("expected no-binding pattern to match")
 	}
-	for l := range covered {
-		if !contains(supportedLanguages, l) {
-			t.Errorf("matrix covers %q, which docs/supported-languages.md does not list", l)
-		}
+	m := res.Matches[0]
+	if m.Text != "return" || len(m.Bindings) != 0 {
+		t.Fatalf("no-binding match = (text=%q, bindings=%+v), want text=\"return\" with no bindings", m.Text, m.Bindings)
 	}
 }
 
