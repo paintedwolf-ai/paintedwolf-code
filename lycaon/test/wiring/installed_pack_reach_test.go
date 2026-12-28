@@ -20,7 +20,22 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
+	"gopkg.in/yaml.v3"
 )
+
+var reachInstalledExamplePacks = []string{
+	"house-rules",
+	"docs-writer",
+	"team-flow",
+	"tracker-facts",
+	"credential-recognition",
+	"onboarding-copy",
+	"editor-surface",
+}
+
+// tool-voice intentionally collides with stock tools/operation-schemas/wc and
+// is installed and resolved in TestToolVoiceOperationSchemaConflictAndResolution.
+const collisionExamplePack = "tool-voice"
 
 func examplePackDir(t *testing.T, name string) string {
 	t.Helper()
@@ -28,17 +43,13 @@ func examplePackDir(t *testing.T, name string) string {
 }
 
 func TestInstalledPacksReachEngines(t *testing.T) {
+	packDirs := make([]string, 0, len(reachInstalledExamplePacks))
+	for _, name := range reachInstalledExamplePacks {
+		packDirs = append(packDirs, examplePackDir(t, name))
+	}
 	h := BuildForTest(t,
 		WithoutCoordinatorLoop(),
-		WithInstalledPack(
-			examplePackDir(t, "house-rules"),
-			examplePackDir(t, "docs-writer"),
-			examplePackDir(t, "team-flow"),
-			examplePackDir(t, "tracker-facts"),
-			examplePackDir(t, "credential-recognition"),
-			examplePackDir(t, "onboarding-copy"),
-			examplePackDir(t, "editor-surface"),
-		),
+		WithInstalledPack(packDirs...),
 	)
 	ctx := context.Background()
 	cat := extpacks.Active()
@@ -248,28 +259,29 @@ func TestInstalledPacksReachEngines(t *testing.T) {
 			t.Fatalf("pack-scoped settings = %+v, want its own value", own)
 		}
 	})
-	t.Run("all shipped example packs covered by reach tests", func(t *testing.T) {
+	t.Run("all shipped example packs exercised", func(t *testing.T) {
 		root := filepath.Join(configlayout.FindModuleRoot(), "config", "fixtures", "example-packs")
 		entries, err := os.ReadDir(root)
 		testutil.FailErr(t, "read example-packs dir", err)
-		// tool-voice intentionally collides with stock tools/operation-schemas/wc
-		// and is installed and resolved in TestToolVoiceOperationSchemaConflictAndResolution.
-		covered := map[string]bool{
-			"house-rules":            true,
-			"docs-writer":            true,
-			"team-flow":              true,
-			"tracker-facts":          true,
-			"credential-recognition": true,
-			"onboarding-copy":        true,
-			"editor-surface":         true,
-			"tool-voice":             true,
-		}
+		onDisk := make(map[string]bool)
 		for _, ent := range entries {
-			if !ent.IsDir() {
-				continue
+			if ent.IsDir() {
+				onDisk[ent.Name()] = true
 			}
-			if !covered[ent.Name()] {
-				t.Errorf("example pack %q is not covered by installed_pack_reach_test.go", ent.Name())
+		}
+		exercised := make(map[string]bool, len(reachInstalledExamplePacks)+1)
+		for _, name := range reachInstalledExamplePacks {
+			exercised[name] = true
+		}
+		exercised[collisionExamplePack] = true
+		for name := range onDisk {
+			if !exercised[name] {
+				t.Errorf("shipped example pack %q is not exercised by installed_pack_reach_test.go", name)
+			}
+		}
+		for name := range exercised {
+			if !onDisk[name] {
+				t.Errorf("exercised example pack %q does not exist under %s", name, root)
 			}
 		}
 	})
@@ -301,7 +313,7 @@ func TestToolVoiceOperationSchemaConflictAndResolution(t *testing.T) {
 	ctx := context.Background()
 	const unitID = "tools/operation-schemas/wc"
 
-	extstatetest.InstallPack(t, extstatetest.DeviceScope(), "path:"+examplePackDir(t, "tool-voice"), "", "")
+	extstatetest.InstallPack(t, extstatetest.DeviceScope(), "path:"+examplePackDir(t, collisionExamplePack), "", "")
 	cat, err := extpacks.ApplyCatalog(ctx, nil, nil)
 	testutil.FailErr(t, "ApplyCatalog before own", err)
 	if cat.HasLoaded(unitID) {
@@ -311,7 +323,7 @@ func TestToolVoiceOperationSchemaConflictAndResolution(t *testing.T) {
 		t.Fatalf("expected 2 providers for %s, got %d", unitID, got)
 	}
 
-	packID := "example/tool-voice"
+	packID := "example/" + collisionExamplePack
 	extstatetest.Apply(t, extstatetest.Owner(t), extstatetest.DeviceScope(), extensionstate.SetUnitOwnOp{
 		UnitID: unitID,
 		PackID: &packID,
@@ -325,17 +337,37 @@ func TestToolVoiceOperationSchemaConflictAndResolution(t *testing.T) {
 		t.Fatalf("resolved winner for %s = %+v, want %s", unitID, eff, packID)
 	}
 
+	type rawOpSchema struct {
+		Description   string   `yaml:"description"`
+		PathArguments []string `yaml:"path_arguments"`
+	}
+	decodeSchema := func(path string) rawOpSchema {
+		t.Helper()
+		raw, readErr := os.ReadFile(path)
+		testutil.FailErr(t, "read "+path, readErr)
+		var doc rawOpSchema
+		testutil.FailErr(t, "decode "+path, yaml.Unmarshal(raw, &doc))
+		return doc
+	}
+	exampleSchema := decodeSchema(filepath.Join(examplePackDir(t, collisionExamplePack), "tools", "operation-schemas", "wc.yaml"))
+	stockSchema := decodeSchema(filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "tools", "operation-schemas", "wc.yaml"))
+	if exampleSchema.Description == "" || exampleSchema.Description == stockSchema.Description {
+		t.Fatalf("example wc schema description must be non-empty and differ from stock: example=%q stock=%q",
+			exampleSchema.Description, stockSchema.Description)
+	}
+
 	regSchemas, err := extpacks.LoadEffectiveRegistrySchemas(resolved)
 	testutil.FailErr(t, "LoadEffectiveRegistrySchemas", err)
 	wcEntry, ok := regSchemas.Tools["wc"]
 	if !ok {
 		t.Fatal("resolved registry schemas missing wc operation schema")
 	}
-	if !strings.Contains(wcEntry.Description, "Call this before read on an unfamiliar file") {
-		t.Fatalf("wc operation schema description = %q, want example/tool-voice override", wcEntry.Description)
+	if wcEntry.Description != exampleSchema.Description || wcEntry.Description == stockSchema.Description {
+		t.Fatalf("resolved wc description = %q, want example override %q (not stock %q)",
+			wcEntry.Description, exampleSchema.Description, stockSchema.Description)
 	}
-	if !slices.Equal(wcEntry.PathArguments, []string{"paths"}) {
-		t.Fatalf("wc operation schema path_arguments = %v, want [paths]", wcEntry.PathArguments)
+	if !slices.Equal(wcEntry.PathArguments, exampleSchema.PathArguments) {
+		t.Fatalf("wc operation schema path_arguments = %v, want %v", wcEntry.PathArguments, exampleSchema.PathArguments)
 	}
 
 	toolSchemas, _, err := extpacks.LoadEffectiveToolSchemas(resolved)
