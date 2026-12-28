@@ -69,7 +69,11 @@ export type ProjectRemovalOptions = {
 export function createProjectRemoval(options: {
   client: () => RemovalClient | null;
   confirm: ConfirmDestructivePresenter;
-  review: (assessment: ProjectRemovalAssessment | null, projectId: string) => Promise<string[] | null>;
+  review: (
+    assessment: ProjectRemovalAssessment | null,
+    projectId: string,
+    backgroundProcesses?: readonly RunningCommandSummary[],
+  ) => Promise<string[] | null>;
   prepare: (projectId: string) => Promise<void>;
   retire: (projectId: string) => Promise<void>;
   report: (error: unknown) => void;
@@ -89,7 +93,11 @@ export function createProjectRemoval(options: {
     client: RemovalClient,
     projectId: string,
     opts?: ProjectRemovalOptions,
-  ): Promise<{ request: ProjectRemovalRequest; assessment: ProjectRemovalAssessment | null }> => {
+  ): Promise<{
+    request: ProjectRemovalRequest;
+    assessment: ProjectRemovalAssessment | null;
+    backgroundProcesses: readonly RunningCommandSummary[];
+  }> => {
     let assessment: ProjectRemovalAssessment | null = null;
     try {
       assessment = await client.assessProjectRemoval(projectId);
@@ -105,7 +113,7 @@ export function createProjectRemoval(options: {
       );
       const selected = skipReview
         ? []
-        : await options.review(assessment, projectId);
+        : await options.review(assessment, projectId, reviewedProcesses);
       if (selected === null) throw new RemovalCancelled();
       if (typeof client.listProjectBackgroundProcesses === "function") {
         let liveRunning: ProjectBackgroundProcess[] | null = null;
@@ -134,6 +142,7 @@ export function createProjectRemoval(options: {
           force: false,
         },
         assessment,
+        backgroundProcesses: reviewedProcesses,
       };
     }
   };
@@ -202,17 +211,21 @@ export function createProjectRemoval(options: {
     try {
       let request = pending.get(projectId);
       let reviewedAssessment: ProjectRemovalAssessment | null = null;
+      let reviewedProcesses: readonly RunningCommandSummary[] | undefined;
       if (!request) {
         await options.prepare(projectId);
         const reviewed = await review(client, projectId, opts);
         request = reviewed.request;
         reviewedAssessment = reviewed.assessment;
+        reviewedProcesses = reviewed.backgroundProcesses;
       }
       let result = await settle(client, projectId, request);
       if (result.failure_code === "root_busy") {
         pending.delete(projectId);
         let fallbackBg: readonly RunningCommandSummary[] | undefined =
-          result.background_processes ?? reviewedAssessment?.background_processes;
+          result.background_processes ??
+          reviewedAssessment?.background_processes ??
+          reviewedProcesses;
         for (;;) {
           const force = await options.confirm({
             title: "Delete project",

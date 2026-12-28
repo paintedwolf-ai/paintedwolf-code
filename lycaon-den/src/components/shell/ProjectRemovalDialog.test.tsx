@@ -121,4 +121,39 @@ describe("project removal review",()=>{
     expect(openedRunning).toBe(1);
     await expect(result).resolves.toBeNull();
   });
+
+  it("shows live background processes and Open Running even when extension assessment is unavailable", async () => {
+    let openedRunning = 0;
+    let review!: ReturnType<typeof createProjectRemovalReview>;
+    render(() => {
+      review = createProjectRemovalReview();
+      return <ProjectRemovalDialog review={review} />;
+    });
+    const result = flush(() =>
+      review.show(
+        null,
+        "Alpha",
+        () => {
+          openedRunning += 1;
+        },
+        [
+          {
+            process_id: "bg_fallback",
+            session_id: "s-1",
+            session_title: "Live server",
+            command: "npm run dev",
+            ports: ["3000"],
+          },
+        ],
+      ),
+    );
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(screen.getByRole("status")).toBeTruthy();
+    const section = screen.getByTestId("project-removal-background-processes");
+    expect(section.querySelectorAll("li")).toHaveLength(1);
+    expect(section.textContent).toContain("npm run dev (3000) — Live server");
+    fireEvent.click(screen.getByTestId("project-removal-open-running"));
+    expect(openedRunning).toBe(1);
+    await expect(result).resolves.toBeNull();
+  });
 });

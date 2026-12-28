@@ -251,12 +251,57 @@ it("does not loop indefinitely when assessment fails with unchanged live workers
   expect(f.client.createProjectRemoval).not.toHaveBeenCalled();
   expect(f.retire).not.toHaveBeenCalled();
 
-  // Approving after failed assessment re-prompts once when live worker appears, then proceeds once unchanged
+  // Approving after failed assessment re-prompts once with actual live processes visible, then proceeds once unchanged
   f.review.mockResolvedValue([]);
   await f.remove("p", { confirmed: true });
   expect(f.review).toHaveBeenCalledTimes(3);
+  expect(f.review).toHaveBeenNthCalledWith(2, null, "p", []);
+  expect(f.review).toHaveBeenNthCalledWith(3, null, "p", [proc]);
   expect(f.client.createProjectRemoval).toHaveBeenCalledTimes(1);
+  expect(f.client.createProjectRemoval).toHaveBeenCalledWith(
+    "p",
+    expect.objectContaining({ assessment_token: "", force: false }),
+  );
   expect(f.retire).toHaveBeenCalledTimes(1);
+});
+
+it("forwards reviewed fallback processes into force confirmation when assessment failed and root_busy occurs", async () => {
+  const proc = {
+    process_id: "proc-force",
+    session_id: "s1",
+    session_title: "Dev chat",
+    session_archived: false,
+    working_dir: "/repo",
+    started_at: "2026-01-01T00:00:00Z",
+    command: "npm run dev",
+    running: true,
+    ports: ["3000"],
+  };
+  const f = setup();
+  f.client.assessProjectRemoval.mockRejectedValue(new Error("assess failed"));
+  const listBg = vi.fn(async () => ({ processes: [proc] }));
+  Object.assign(f.client, { listProjectBackgroundProcesses: listBg });
+  f.client.createProjectRemoval
+    .mockResolvedValueOnce({
+      ...result,
+      project_state: "present",
+      failure_code: "root_busy",
+      documents: 0,
+      sessions: 0,
+      workers: 0,
+      overlays: 0,
+    })
+    .mockResolvedValueOnce(result);
+  f.confirm.mockResolvedValueOnce(true);
+
+  await f.remove("p");
+  expect(f.confirm).toHaveBeenCalledTimes(1);
+  expect(f.confirm.mock.calls[0]?.[0]?.message).toContain("npm run dev (3000)");
+  expect(f.client.createProjectRemoval).toHaveBeenCalledTimes(2);
+  expect(f.client.createProjectRemoval.mock.calls[1]?.[1]).toMatchObject({
+    assessment_token: "",
+    force: true,
+  });
 });
 
 it("re-prompts review when live workers genuinely change during review", async () => {
