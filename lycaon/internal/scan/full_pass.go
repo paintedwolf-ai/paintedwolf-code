@@ -539,6 +539,67 @@ func (s *FullPassStore) BindFullPassScan(ctx context.Context, passID, scanID str
 	})
 }
 
+// FullPassReceiptSnapshot holds a full pass together with its hydrated scans
+// (including retained findings, DetailPrunedAt, FindingsMerged, coverage,
+// history, and counts) and per-scan path scopes read inside one SQLite read
+// snapshot.
+type FullPassReceiptSnapshot struct {
+	Pass      FullPass
+	ScanPaths map[string][]string
+}
+
+// FullPassForReceipt reads a full pass, all of its member scan details, and
+// each scan's path scope inside one SQLite read snapshot so receipts never
+// split across concurrent pruning or open follow-up reads.
+func (s *FullPassStore) FullPassForReceipt(ctx context.Context, id string) (*FullPassReceiptSnapshot, error) {
+	if s == nil || s.tx.db == nil {
+		return nil, nil
+	}
+	var snap *FullPassReceiptSnapshot
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		row, err := qtx.GetFullPass(ctx, strings.TrimSpace(id))
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		pass, err := readFullPassWithHydration(ctx, qtx, s.series, row, nil, true)
+		if err != nil {
+			return err
+		}
+		paths := make(map[string][]string, len(pass.Members))
+		for _, m := range pass.Members {
+			if m.Scan == nil || m.Scan.ID == "" {
+				continue
+			}
+			p, err := loadScanPathsWith(ctx, qtx, m.Scan.ID)
+			if err != nil {
+				return err
+			}
+			paths[m.Scan.ID] = p
+		}
+		snap = &FullPassReceiptSnapshot{Pass: pass, ScanPaths: paths}
+		return nil
+	})
+	return snap, err
+}
+
+func loadScanPathsWith(ctx context.Context, qtx *db.Queries, id string) ([]string, error) {
+	pathsJSON, err := qtx.GetScanPathsJSON(ctx, id)
+	if db.IsNoRows(err) || pathsJSON == "" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	if err := json.Unmarshal([]byte(pathsJSON), &paths); err != nil {
+		return nil, err
+	}
+	return paths, nil
+}
+
 // FullPass reads one pass with its members' progress; nil when unknown.
 func (s *FullPassStore) FullPass(ctx context.Context, id string) (*FullPass, error) {
 	var result *FullPass
@@ -815,6 +876,10 @@ func memberPhasesWith(
 }
 
 func readFullPassWith(ctx context.Context, q *db.Queries, seriesStore *SeriesStore, row db.SecurityFullPasses, roots map[string]fullPassRoot) (FullPass, error) {
+	return readFullPassWithHydration(ctx, q, seriesStore, row, roots, false)
+}
+
+func readFullPassWithHydration(ctx context.Context, q *db.Queries, seriesStore *SeriesStore, row db.SecurityFullPasses, roots map[string]fullPassRoot, hydrateFindings bool) (FullPass, error) {
 	var scanners []string
 	if err := json.Unmarshal([]byte(row.ScannersJson), &scanners); err != nil {
 		return FullPass{}, fmt.Errorf("full pass %s scanners: %w", row.ID, err)
@@ -843,7 +908,11 @@ func readFullPassWith(ctx context.Context, q *db.Queries, seriesStore *SeriesSto
 		if _, seen := newest[key]; seen {
 			continue
 		}
-		if err := hydrateScanFacts(ctx, q, scan); err != nil {
+		if hydrateFindings {
+			if _, err := hydrateStoredScan(ctx, q, scan, true); err != nil {
+				return FullPass{}, err
+			}
+		} else if err := hydrateScanFacts(ctx, q, scan); err != nil {
 			return FullPass{}, err
 		}
 		// A reused execution is projected in the pass that requested this read.

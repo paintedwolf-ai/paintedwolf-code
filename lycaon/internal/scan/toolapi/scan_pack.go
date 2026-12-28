@@ -65,6 +65,7 @@ type ReceiptOptions struct {
 	full         bool
 	waitTimedOut bool
 	scope        CallerScope
+	scanPaths    map[string][]string
 }
 
 // ResultViews reads scan and full pass results for tool responses.
@@ -128,11 +129,14 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 				})
 				continue
 			}
-			hydrated, err := v.hydrateTerminalScanFindings(ctx, []*api.CodeScan{member.Scan})
-			if err != nil {
-				return "", err
+			rec := member.Scan
+			if options.scanPaths == nil {
+				hydrated, err := v.hydrateTerminalScanFindings(ctx, []*api.CodeScan{rec})
+				if err != nil {
+					return "", err
+				}
+				rec = hydrated[0]
 			}
-			rec := hydrated[0]
 			if options.scope.Enforced {
 				scopedRec, _, withheld := options.scope.NarrowScan(*rec, folderByPath[normalizeScopePath(canon)])
 				rec = &scopedRec
@@ -193,12 +197,19 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		out.Status = api.CodeScanStatusComplete
 		out.CoverageStatus = scopedCoverage
 		if len(records) > 0 {
-			folders, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
+			folders, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs, options.scanPaths)
 			if err != nil {
 				return "", err
 			}
 			merged := flattenFolderFindings(folders)
 			out.FindingsStored = len(merged)
+			if out.FindingsStored == 0 {
+				for _, rec := range records {
+					if rec != nil && rec.DetailPrunedAt != "" && rec.FindingsStored > 0 {
+						out.FindingsStored += rec.FindingsStored
+					}
+				}
+			}
 			if options.full {
 				out.Findings = merged
 				out.GuidancePreview = previewGuidanceByRoot(folders, 0)

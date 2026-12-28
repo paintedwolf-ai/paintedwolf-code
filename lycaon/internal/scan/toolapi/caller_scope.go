@@ -213,12 +213,8 @@ func (s CallerScope) ScopeFullPass(pass scanbase.FullPass) (scanbase.FullPass, b
 
 	if len(pass.RequiredRoots) > 0 {
 		for _, r := range pass.RequiredRoots {
-			if s.ProjectID != "" && r.ProjectID != "" && r.ProjectID != s.ProjectID {
-				omitted = true
-				continue
-			}
 			f, ok := s.FolderForPath(r.CanonicalPath)
-			if !ok || r.RootID != f.RootID || (f.Incarnation != "" && r.Incarnation != f.Incarnation) {
+			if !ok || !scanbase.RequiredRootMatchesScope(r, s.ProjectID, f.RootID, f.Incarnation) {
 				omitted = true
 				continue
 			}
