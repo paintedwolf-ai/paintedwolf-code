@@ -54,7 +54,7 @@ func TestBootRecoversOwedPhaseDeliveryAndSecondBootIsQuiet(t *testing.T) {
 
 		h.RegisterManifest(phaseDeliveryPromptManifest())
 		run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-			WorkflowID: "phase-delivery-boot", WorkflowVersion: "1.0.0", Request: "go",
+			WorkflowID: "phase-delivery-boot", WorkflowVersion: "1.0.0", Request: "go", OperationID: "op-boot-delivery-1",
 		})
 		testutil.FailErr(t, "StartHuman", err)
 		h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
@@ -112,6 +112,108 @@ func TestBootRecoversOwedPhaseDeliveryAndSecondBootIsQuiet(t *testing.T) {
 		got := countCoordinatorRequests(h.LLM.Requests()) - before
 		if got != 0 {
 			t.Fatalf("boot 2 coordinator requests = %d, want 0 (session %s)", got, sessionID)
+		}
+
+		// Replaying the same start operation or calling ReconcileRun unchanged
+		// after cold boot must also honor the stored consumed receipt (0 wakes).
+		_, err := h.Workflows.Manager.Starts.StartHuman(ctx, sessionID, api.StartWorkflowRunRequest{
+			WorkflowID: "phase-delivery-boot", WorkflowVersion: "1.0.0", Request: "go", OperationID: "op-boot-delivery-1",
+		})
+		testutil.FailErr(t, "replay StartHuman after cold boot", err)
+		_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, runID)
+		testutil.FailErr(t, "unchanged ReconcileRun after cold boot", err)
+		h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+		if after := countCoordinatorRequests(h.LLM.Requests()) - before; after != 0 {
+			t.Fatalf("boot 2 replay/reconcile coordinator requests = %d, want 0", after)
+		}
+	})
+}
+
+func TestBootDeliversAfterHostInterruptionAndFailsClosedOnAckFailure(t *testing.T) {
+	t.Run("boot_delivers_when_host_interruption_authorized_handoff", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Run("seed", func(t *testing.T) {
+			h := BuildForTestAt(t, dir, WithRecordingLLM())
+			limits := &enabledLoopLimits{}
+			limits.enabled.Store(false)
+			h.Sessions.Manager.Limits.SetProvider(limits)
+			ctx := h.OwnerCtx(t, t.Context())
+			sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "boot-host-int"))
+			testutil.FailErr(t, "create session", err)
+			h.RegisterManifest(phaseDeliveryPromptManifest())
+			_, err = h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+				WorkflowID: "phase-delivery-boot", WorkflowVersion: "1.0.0", Request: "go",
+			})
+			testutil.FailErr(t, "StartHuman", err)
+			h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+			exec, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
+				SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+			})
+			testutil.FailErr(t, "begin turn", err)
+			testutil.FailErr(t, "settle host-interrupted turn", h.Store.Turns.SettleTurnWithHandoff(
+				ctx, exec.Turn.ID, exec.Attempt.ID, store.TurnStatusInterrupted, true, "", "{}", "host continuation",
+			))
+		})
+
+		h := BuildForTestAt(t, dir, WithRecordingLLM())
+		limits := &enabledLoopLimits{}
+		limits.enabled.Store(true)
+		h.Sessions.Manager.Limits.SetProvider(limits)
+		ctx := h.OwnerCtx(t, t.Context())
+		h.RegisterManifest(phaseDeliveryPromptManifest())
+
+		before := countCoordinatorRequests(h.LLM.Requests())
+		testutil.FailErr(t, "RecoverOpenRuns after host interruption", h.Workflows.Manager.Children.RecoverOpenRuns(ctx))
+		h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+		if got := countCoordinatorRequests(h.LLM.Requests()) - before; got != 1 {
+			t.Fatalf("boot after host interruption delivered %d coordinator requests, want 1", got)
+		}
+	})
+
+	t.Run("failed_acknowledge_fails_turn_and_blocks_duplicate_across_restart", func(t *testing.T) {
+		dir := t.TempDir()
+		var sessionID string
+		t.Run("boot_1_ack_fails", func(t *testing.T) {
+			h := BuildForTestAt(t, dir, WithRecordingLLM())
+			limits := &enabledLoopLimits{}
+			limits.enabled.Store(true)
+			h.Sessions.Manager.Limits.SetProvider(limits)
+			ctx := h.OwnerCtx(t, t.Context())
+			sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "boot-ack-fail"))
+			testutil.FailErr(t, "create session", err)
+			sessionID = sess.ID
+			h.RegisterManifest(phaseDeliveryPromptManifest())
+
+			h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Observations.AcknowledgePhaseEntry = func(context.Context, string, int64, string) error {
+				return errors.New("injected ack write failure")
+			}
+			_, err = h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+				WorkflowID: "phase-delivery-boot", WorkflowVersion: "1.0.0", Request: "go",
+			})
+			testutil.FailErr(t, "StartHuman", err)
+			h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+			head, err := h.Store.Turns.LatestTurnHeadState(ctx, sessionID)
+			testutil.FailErr(t, "read turn head after ack failure", err)
+			if head.Status != store.TurnStatusFailed || head.ContinuationHandoff {
+				t.Fatalf("turn head after ack failure = %+v, want failed without handoff", head)
+			}
+		})
+
+		// Restart: failed turn head prevents duplicate automatic delivery.
+		h := BuildForTestAt(t, dir, WithRecordingLLM())
+		limits := &enabledLoopLimits{}
+		limits.enabled.Store(true)
+		h.Sessions.Manager.Limits.SetProvider(limits)
+		ctx := h.OwnerCtx(t, t.Context())
+		h.RegisterManifest(phaseDeliveryPromptManifest())
+
+		before := countCoordinatorRequests(h.LLM.Requests())
+		testutil.FailErr(t, "RecoverOpenRuns after ack failure", h.Workflows.Manager.Children.RecoverOpenRuns(ctx))
+		h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+		if got := countCoordinatorRequests(h.LLM.Requests()) - before; got != 0 {
+			t.Fatalf("boot after ack failure delivered %d duplicate requests, want 0", got)
 		}
 	})
 }
@@ -372,7 +474,7 @@ func TestOrphanRecoverySparesOwedDeliveryAndHostObligation(t *testing.T) {
 		testutil.FailErr(t, "create session", err)
 		h.RegisterManifest(phaseDeliveryPromptManifest())
 		run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-			WorkflowID: "phase-delivery-boot", WorkflowVersion: "1.0.0", Request: "go",
+			WorkflowID: "phase-delivery-boot", WorkflowVersion: "1.0.0", Request: "go", OperationID: "op-boot-delivery-1",
 		})
 		testutil.FailErr(t, "StartHuman", err)
 

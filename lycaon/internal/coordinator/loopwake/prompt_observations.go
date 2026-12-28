@@ -10,19 +10,17 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 )
 
-func (l *PromptObservations) ObservePrompt(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame) {
+func (l *PromptObservations) ObservePrompt(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame) error {
 	seq := l.Nudges.nextSequence()
 	turn := actionoutcome.CurrentTurn(ctx)
 	leaseID := actionoutcome.CurrentLeaseID(ctx)
-	return func(frame inject.CoordinatorTurnFrame) {
+	return func(frame inject.CoordinatorTurnFrame) error {
 		obs := observedWorkflow{sequence: seq, turn: turn}
 		if !frame.AnsweringUnderHost {
 			entryID := frame.WorkflowEntryID
 			if entryID <= 0 {
 				entryID = frame.WorkflowRevision
 			}
-			obs.runID = frame.RunContext.RunID
-			obs.entryID = entryID
 			if l.AcknowledgePhaseEntry != nil && frame.RunContext.RunID != "" && frame.WorkflowEntryID > 0 && frame.RunContext.CurrentPhase != "" {
 				if err := l.AcknowledgePhaseEntry(context.WithoutCancel(ctx), frame.RunContext.RunID, frame.WorkflowEntryID, frame.RunContext.CurrentPhase); err != nil {
 					slog.WarnContext(ctx, "acknowledge workflow phase entry wake",
@@ -32,8 +30,11 @@ func (l *PromptObservations) ObservePrompt(ctx context.Context, sessionID string
 						"entry_id", frame.WorkflowEntryID,
 						"phase", frame.RunContext.CurrentPhase,
 						"error", err)
+					return err
 				}
 			}
+			obs.runID = frame.RunContext.RunID
+			obs.entryID = entryID
 		}
 		l.promptWorkflow.Store(sessionID, obs)
 		if l.Deliveries != nil && leaseID != "" {
@@ -46,6 +47,7 @@ func (l *PromptObservations) ObservePrompt(ctx context.Context, sessionID string
 			"run_id", obs.runID,
 			"workflow_entry_id", obs.entryID,
 			"answering_under_host", frame.AnsweringUnderHost)
+		return nil
 	}
 }
 func (l *PromptObservations) wakeConsumed(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
