@@ -358,7 +358,7 @@ function reconcilePreviewWatch(
   const state = map.get(key);
   if (!state || state.inFlight) return;
   const desired = state.holds.size > 0;
-  if (state.synced === desired || (!desired && state.synced === undefined)) {
+  if (state.synced === desired) {
     if (!desired) deleteWatchKey(map, key);
     return;
   }

@@ -301,6 +301,81 @@ describe("preview-store", () => {
     expect(maxConcurrentPerKey).toBe(1);
   });
 
+  it("sends best-effort compensating false when watching=true applied on host but reply was lost, without retrying failed false in a loop", async () => {
+    resetLivePreviewStoreForTests();
+    const hostWatching = new Map<string, boolean>();
+    const pending: Array<{
+      sid: string;
+      req: { watching: boolean; page_id: string };
+      resolve: () => void;
+      rejectAfterApply: (err: Error) => void;
+      rejectWithoutApply: (err: Error) => void;
+    }> = [];
+    const watchPreview = vi.fn(
+      (sid: string, req: { watching: boolean; page_id: string }) =>
+        new Promise<{ watching: boolean; page_id: string }>((resolve, reject) => {
+          const key = `${sid}\u0000${req.page_id}`;
+          pending.push({
+            sid,
+            req,
+            resolve: () => {
+              hostWatching.set(key, req.watching);
+              resolve(req);
+            },
+            rejectAfterApply: (err: Error) => {
+              // Simulate host applying state before response is lost in transit.
+              hostWatching.set(key, req.watching);
+              reject(err);
+            },
+            rejectWithoutApply: (err: Error) => reject(err),
+          });
+        }),
+    );
+    const client = { watchPreview };
+
+    // Case A: release BEFORE lost-reply rejection.
+    const releaseA = acquirePreviewWatch(client, "sess-before", "page-1");
+    expect(pending).toHaveLength(1);
+    releaseA();
+    // Host applied watching=true, then client reply was lost.
+    pending.shift()!.rejectAfterApply(new Error("connection reset"));
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0]!.sid).toBe("sess-before");
+    expect(pending[0]!.req).toEqual({ watching: false, page_id: "page-1" });
+    pending.shift()!.resolve();
+    await Promise.resolve();
+    expect(hostWatching.get("sess-before\u0000page-1")).toBe(false);
+
+    // Case B: retire AFTER lost-reply rejection.
+    acquirePreviewWatch(client, "sess-after", "page-1");
+    expect(pending).toHaveLength(1);
+    pending.shift()!.rejectAfterApply(new Error("connection reset"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(hostWatching.get("sess-after\u0000page-1")).toBe(true);
+    expect(pending).toHaveLength(0);
+    // Retiring (or releasing) after rejection must send compensating watching=false.
+    forgetLivePreviewSession("sess-after");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.sid).toBe("sess-after");
+    expect(pending[0]!.req).toEqual({ watching: false, page_id: "page-1" });
+    pending.shift()!.resolve();
+    await Promise.resolve();
+    expect(hostWatching.get("sess-after\u0000page-1")).toBe(false);
+
+    // Case C: failed compensating false must not retry in an unbounded loop.
+    const releaseC = acquirePreviewWatch(client, "sess-fail-false", "page-1");
+    pending.shift()!.rejectAfterApply(new Error("reply lost"));
+    await Promise.resolve();
+    releaseC();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.req).toEqual({ watching: false, page_id: "page-1" });
+    pending.shift()!.rejectWithoutApply(new Error("host offline"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(pending).toHaveLength(0);
+  });
+
   it("bounds finished invocations per session while keeping every live page", () => {
     resetLivePreviewStoreForTests();
     let seq = 0;
