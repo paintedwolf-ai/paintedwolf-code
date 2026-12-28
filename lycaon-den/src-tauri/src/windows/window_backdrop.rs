@@ -463,6 +463,10 @@ mod tests {
             Color(0xfa, 0xf4, 0xed, 0xff)
         );
         assert_eq!(
+            color_from_memo(&BackdropMemo::default(), Scheme::Light),
+            LIGHT_BACKGROUND
+        );
+        assert_eq!(
             color_from_memo(&BackdropMemo::default(), Scheme::Dark),
             DARK_BACKGROUND
         );
@@ -471,6 +475,36 @@ mod tests {
             mode: AppearanceMode::Light,
             ..BackdropMemo::default()
         }));
+    }
+
+    #[derive(Deserialize)]
+    struct StockBackdropFixture {
+        light: String,
+        dark: String,
+    }
+
+    #[test]
+    fn stock_backgrounds_match_shared_fixture_and_opaque_alpha() {
+        let fixture: StockBackdropFixture = serde_json::from_str(include_str!(
+            "../../../src/platform/windows/stock-window-backdrop.fixture.json"
+        ))
+        .expect("parse stock-window-backdrop.fixture.json");
+
+        let expected_light = parse_hex(&fixture.light).expect("valid light hex");
+        let expected_dark = parse_hex(&fixture.dark).expect("valid dark hex");
+        assert_ne!(expected_light, expected_dark);
+
+        let actual_light = color_from_memo(&BackdropMemo::default(), Scheme::Light);
+        let actual_dark = color_from_memo(&BackdropMemo::default(), Scheme::Dark);
+        assert_eq!(actual_light, expected_light);
+        assert_eq!(actual_dark, expected_dark);
+        assert_eq!(actual_light.3, 0xff, "stock light backdrop must be opaque");
+        assert_eq!(actual_dark.3, 0xff, "stock dark backdrop must be opaque");
+        assert_eq!(
+            parse_hex("#ffffff80"),
+            None,
+            "non-opaque 8-digit hex must be rejected"
+        );
     }
 
     #[test]
