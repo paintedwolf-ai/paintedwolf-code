@@ -456,24 +456,34 @@ export async function replaceComposerDocumentDraft(
   if (!inlineTextWithinLimit(draft, composerAttachmentCapabilities())) {
     throw new Error(INLINE_TEXT_TOO_LARGE_MESSAGE);
   }
+  const documentKey = key(destination);
+  const epoch = beginDocOp(documentKey);
   cancelPendingDraft(destination);
   invalidatePrefillOwner(destination.sessionId);
-  pendingDrafts.set(key(destination), draft);
+  pendingDrafts.set(documentKey, draft);
   setComposerDraft(destination.sessionId, draft);
   invalidatePrefillOwner(destination.sessionId);
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    await acquireComposerDocumentLease(destination);
-    try {
-      mirror(await publishSharedComposerDraft(destination, draft));
-      return;
-    } catch {
-      if (attempt === 1) {
-        pendingDrafts.delete(key(destination));
-        const latest = sharedComposerDocument(destination);
-        if (latest) mirror(latest);
-        throw new Error("Could not update that chat draft.");
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await acquireComposerDocumentLease(destination);
+      if (retiredSince(documentKey, epoch)) return;
+      try {
+        const published = await publishSharedComposerDraft(destination, draft);
+        if (retiredSince(documentKey, epoch)) return;
+        mirror(published);
+        return;
+      } catch {
+        if (retiredSince(documentKey, epoch)) return;
+        if (attempt === 1) {
+          pendingDrafts.delete(documentKey);
+          const latest = sharedComposerDocument(destination);
+          if (latest) mirror(latest);
+          throw new Error("Could not update that chat draft.");
+        }
       }
     }
+  } finally {
+    endDocOp(documentKey);
   }
 }
 
@@ -481,53 +491,85 @@ export async function removeComposerDocumentAttachment(
   destination: ChatDestination,
   attachmentId: string,
 ): Promise<void> {
-  removePendingAttachment(destination.sessionId, attachmentId);
-  const current = sharedComposerDocument(destination);
-  if (!current) await ensureComposerDocument(destination);
+  const documentKey = key(destination);
+  const epoch = beginDocOp(documentKey);
   try {
-    mirror(await removeSharedComposerAttachment(destination, attachmentId));
-    await flushAppState();
-  } catch {
-    await ensureComposerDocument(destination);
+    removePendingAttachment(destination.sessionId, attachmentId);
+    const current = sharedComposerDocument(destination);
+    if (!current) await ensureComposerDocument(destination);
+    if (retiredSince(documentKey, epoch)) return;
+    try {
+      const updated = await removeSharedComposerAttachment(destination, attachmentId);
+      if (retiredSince(documentKey, epoch)) return;
+      mirror(updated);
+      await flushAppState();
+    } catch {
+      if (retiredSince(documentKey, epoch)) return;
+      await ensureComposerDocument(destination);
+    }
+  } finally {
+    endDocOp(documentKey);
   }
 }
 
 export async function clearComposerDocumentAttachments(
   destination: ChatDestination,
 ): Promise<void> {
-  clearPendingAttachments(destination.sessionId);
-  const current = sharedComposerDocument(destination);
-  if (!current) await ensureComposerDocument(destination);
+  const documentKey = key(destination);
+  const epoch = beginDocOp(documentKey);
   try {
-    mirror(await clearSharedComposerDocument(destination, false));
-    await flushAppState();
-  } catch {
-    await ensureComposerDocument(destination);
+    clearPendingAttachments(destination.sessionId);
+    const current = sharedComposerDocument(destination);
+    if (!current) await ensureComposerDocument(destination);
+    if (retiredSince(documentKey, epoch)) return;
+    try {
+      const cleared = await clearSharedComposerDocument(destination, false);
+      if (retiredSince(documentKey, epoch)) return;
+      mirror(cleared);
+      await flushAppState();
+    } catch {
+      if (retiredSince(documentKey, epoch)) return;
+      await ensureComposerDocument(destination);
+    }
+  } finally {
+    endDocOp(documentKey);
   }
 }
 
 export async function consumeComposerDocument(
   destination: ChatDestination,
 ): Promise<void> {
-  cancelPendingDraft(destination);
-  clearPendingAttachments(destination.sessionId);
-  clearComposerDraft(destination.sessionId);
-  invalidatePrefillOwner(destination.sessionId);
-  await flushComposerDraftsToDisk();
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    if (!sharedComposerDocument(destination)) {
-      await ensureComposerDocument(destination);
-    }
-    try {
-      mirror(await clearSharedComposerDocument(destination, true));
-      await flushAppState();
-      return;
-    } catch {
-      if (attempt === 1) {
-        throw new Error("Message sent, but its staged composer state could not be cleared.");
+  const documentKey = key(destination);
+  const epoch = beginDocOp(documentKey);
+  try {
+    cancelPendingDraft(destination);
+    clearPendingAttachments(destination.sessionId);
+    clearComposerDraft(destination.sessionId);
+    invalidatePrefillOwner(destination.sessionId);
+    await flushComposerDraftsToDisk();
+    if (retiredSince(documentKey, epoch)) return;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (!sharedComposerDocument(destination)) {
+        await ensureComposerDocument(destination);
+        if (retiredSince(documentKey, epoch)) return;
       }
-      await ensureComposerDocument(destination);
+      try {
+        const cleared = await clearSharedComposerDocument(destination, true);
+        if (retiredSince(documentKey, epoch)) return;
+        mirror(cleared);
+        await flushAppState();
+        return;
+      } catch {
+        if (retiredSince(documentKey, epoch)) return;
+        if (attempt === 1) {
+          throw new Error("Message sent, but its staged composer state could not be cleared.");
+        }
+        await ensureComposerDocument(destination);
+        if (retiredSince(documentKey, epoch)) return;
+      }
     }
+  } finally {
+    endDocOp(documentKey);
   }
 }
 
