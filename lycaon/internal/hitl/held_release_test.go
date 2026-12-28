@@ -317,13 +317,46 @@ func TestCombinedPathAndHeldReleaseRequiresPathRungsWithPresence(t *testing.T) {
 	)
 	testutil.FailErr(t, "build path plan", err)
 
+	fingerprints := []secretmatch.SecretFingerprint{{
+		RuleID:    secretmatch.ManagedRuleID,
+		ValueHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}}
 	secretGrant := hitl.ApprovalGrant{
 		ID: "grant_secret_chat", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: f.sessionID, ProjectID: testdbseed.DefaultProjectID,
-		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySecret},
-		Title:     hitl.TitleAllowForThisChat, Coverage: "protected value for this chat", GrantedAt: time.Now().UTC(),
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategorySecret,
+			Pattern:  secretmatch.FingerprintDigest(fingerprints),
+		},
+		Witness: hitl.SecretReleaseWitness(heldRecipients),
+		Title:   hitl.TitleAllowForThisChat, Coverage: "protected value for this chat", GrantedAt: time.Now().UTC(),
 		ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a secret value or recipient changes",
 	}
-	combined, err := hitl.ComposeSecretPermission(pathPlan, action, &hitl.SecretPermission{
+	baseNetGrant := hitl.ApprovalGrant{
+		ID: "grant_net_chat", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: f.sessionID, ProjectID: testdbseed.DefaultProjectID,
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryNetwork, Pattern: "api.example.com"},
+		Title:     hitl.TitleAllowForThisChat, Coverage: "api.example.com", GrantedAt: time.Now().UTC(),
+		ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a different host is requested",
+	}
+	netPlan, err := hitl.NewApprovalPlan(
+		action,
+		hitl.ApprovalStagePreSpawn,
+		hitl.ApprovalSubject{
+			Kind:    hitl.ApprovalSubjectNetworkAccess,
+			Title:   "Allow network access",
+			Targets: []hitl.ApprovalTarget{{Kind: api.ApprovalTargetKindHost, Label: "api.example.com"}},
+		},
+		hitl.ApprovalPresentation{Action: "Connect to api.example.com", Impact: "api.example.com", Gate: pathPrimary, Cited: pathCited},
+		pathReasons,
+		[]hitl.ApprovalOption{hitl.GrantOption(hitl.ApprovalGrantOffer{
+			ID: baseNetGrant.ID, Rung: hitl.ApprovalRungChat, Scope: baseNetGrant.Scope, Title: baseNetGrant.Title,
+			Coverage: baseNetGrant.Coverage, ExpiresWhen: baseNetGrant.ExpiresWhen, ReaskWhen: baseNetGrant.ReaskWhen,
+			Grant: baseNetGrant, Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &baseNetGrant}},
+		})},
+		hitl.FaceContext{},
+	)
+	testutil.FailErr(t, "build network plan", err)
+
+	secretPlan, err := hitl.ComposeSecretPermission(netPlan, action, &hitl.SecretPermission{
 		Screen: hitl.SecretScreen{
 			Surface: string(heldRecipients[0].Surface), SurfaceLabel: heldRecipients[0].Surface.Label(),
 			DestinationKind: heldRecipients[0].Kind, CanRedact: heldRecipients[0].Surface.CanRedact(), Managed: true,
@@ -335,7 +368,22 @@ func TestCombinedPathAndHeldReleaseRequiresPathRungsWithPresence(t *testing.T) {
 			Coverage: secretGrant.Coverage, ExpiresWhen: secretGrant.ExpiresWhen, ReaskWhen: secretGrant.ReaskWhen,
 			Grant: secretGrant, Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &secretGrant}},
 		}},
+		Fingerprints: fingerprints,
 	}, hitl.FaceContext{})
+	testutil.FailErr(t, "compose secret permission onto network plan", err)
+
+	combined, _, err := hitl.ComposeCapabilityApprovals(action, []*hitl.PreparedApproval{
+		{Request: hitl.CheckpointRequest{
+			ProjectID: testdbseed.DefaultProjectID, SessionID: f.sessionID,
+			Kind: api.CheckpointKindToolApproval, ProposedAction: &action,
+			ApprovalPlan: pathPlan, Decision: pathDecision,
+		}},
+		{Request: hitl.CheckpointRequest{
+			ProjectID: testdbseed.DefaultProjectID, SessionID: f.sessionID,
+			Kind: api.CheckpointKindToolApproval, ProposedAction: &action,
+			ApprovalPlan: secretPlan, Decision: pathDecision,
+		}},
+	})
 	testutil.FailErr(t, "compose combined approval plan", err)
 	if len(combined.PathSubjects) != 1 || combined.Held == nil {
 		t.Fatalf("combined plan missing path subjects or held release: %+v", combined)
