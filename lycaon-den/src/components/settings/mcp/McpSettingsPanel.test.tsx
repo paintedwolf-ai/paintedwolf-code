@@ -1,4 +1,4 @@
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { assertNamedControl } from "../../../test/controls.ts";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -1326,5 +1326,63 @@ describe("McpSettingsPanel", () => {
     expect(deletePartialFail).toHaveBeenCalledWith("prov-a", "proj-1");
     expect(deletePartialFail).toHaveBeenCalledWith("prov-b", "proj-1");
     expect(screen.getByTestId("mcp-load-error")).toBeTruthy();
+  });
+
+  it("stops remaining project override writes when project changes mid-await", async () => {
+    const provA: McpProvider = {
+      id: "prov-a",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "http",
+      url: "http://127.0.0.1:4101/mcp",
+      source: "override",
+    };
+    const provB: McpProvider = {
+      id: "prov-b",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "http",
+      url: "http://127.0.0.1:4102/mcp",
+      source: "override",
+    };
+    let resolveFirstDelete!: () => void;
+    const firstDelete = new Promise<void>((resolve) => {
+      resolveFirstDelete = resolve;
+    });
+    const deleteMcpProvider = vi.fn().mockReturnValueOnce(firstDelete).mockResolvedValue(undefined);
+    const listMcpProviders = vi.fn(async (pid?: string) =>
+      pid === "proj-1" ? [provA, provB] : [{ ...provB, source: "override" as const }],
+    );
+    const client = mockClient({ listMcpProviders, deleteMcpProvider });
+
+    const [activeProjectId, setActiveProjectId] = createSignal("proj-1");
+    render(() => (
+      <McpSettingsPanel
+        client={client as never}
+        projectId={activeProjectId()}
+        alwaysProjectScope
+      />
+    ));
+    await screen.findByTestId("mcp-provider-prov-a");
+    fireEvent.click(screen.getByTestId("project-override-toggle"));
+    flush();
+
+    await waitFor(() =>
+      expect(deleteMcpProvider).toHaveBeenCalledWith("prov-a", "proj-1"),
+    );
+
+    // Switch project mid-await before prov-a's delete settles.
+    flush(() => setActiveProjectId("proj-2"));
+    resolveFirstDelete();
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+
+    // Remaining write for prov-b must NOT retarget proj-2 (or continue after transition).
+    expect(deleteMcpProvider).toHaveBeenCalledTimes(1);
+    expect(deleteMcpProvider).not.toHaveBeenCalledWith("prov-b", "proj-2");
+    expect(deleteMcpProvider).not.toHaveBeenCalledWith("prov-b", "proj-1");
   });
 });
