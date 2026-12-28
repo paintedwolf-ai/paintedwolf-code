@@ -99,7 +99,7 @@ func checkEmitDoors(r *invariants.Run) {
 		key := item.Key()
 		family, operation, ok := strings.Cut(key, ".")
 		if !ok || family == "" || operation == "" {
-			r.Report(invariants.ID{Call: "check", Finding: "violation", Key: key}, "source-feed door %q must contain a door family and operation", key)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "source-feed door %q must contain a door family and operation", key)
 		}
 	}
 	var registeredItems []invariants.Item
