@@ -193,7 +193,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		return api.WorkerMergeResult{}, err
 	}
 	roots := s.taskRootRefs(ctx, task)
-	entries, err := session.InspectOverlayChangedEntries(ctx, task, roots, checkpointID)
+	entries, bound, err := s.inspectPromotePlan(ctx, task, roots, checkpointID)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -207,7 +207,12 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	out.SuggestedPaths = workercompletion.SuggestedPaths(task)
 	out.FilterFolder = detectPreviewFilterFolder(paths, mergePaths)
 	attachOverlayChangedEntries(&out, entries, mergePaths)
-	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID, nil)
+	var assessment PromoteAssessment
+	if bound != nil {
+		assessment, err = assessBoundCheckpointTask(ctx, s, sessionID, task, mergePaths, bound)
+	} else {
+		assessment, err = s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID, nil)
+	}
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -218,7 +223,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	EnrichOverlayIntent(&out, task)
 	out.Status = api.WorkerMergeStatusPending
 	s.attachSourceEvidence(ctx, task, &out, entries, checkpointID)
-	s.reviews.replace(jobID, assessment.checkpointPreview, assessment.shownProjectHashes())
+	s.reviews.replace(jobID, assessment.checkpointPreview, assessment.shownFiles())
 	s.recordPromoteOutput(ctx, sessionID, jobID, &out, scope)
 	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	return out, nil

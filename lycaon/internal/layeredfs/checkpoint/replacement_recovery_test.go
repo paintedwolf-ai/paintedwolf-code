@@ -130,7 +130,7 @@ func TestReplacementAcrossRecovery(t *testing.T) {
 								return layeredfs.NameFolding{Case: true, Unicode: true}, true
 							}
 						}
-						testutil.FailErr(t, "apply", txn.ApplyChanges(t.Context(), roots, changes))
+						testutil.FailErr(t, "apply", txn.ApplyChanges(t.Context(), roots, changes, nil))
 					}
 					if stop == 0 {
 						ran()
@@ -190,7 +190,7 @@ func TestLandingCannotWriteThroughItsOwnLink(t *testing.T) {
 				}
 				txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "refuse"})
 				testutil.FailErr(t, "begin", err)
-				if err := txn.ApplyChanges(t.Context(), roots, changes); !errors.Is(err, ErrSharedTarget) {
+				if err := txn.ApplyChanges(t.Context(), roots, changes, nil); !errors.Is(err, ErrSharedTarget) {
 					t.Fatalf("apply: %v", err)
 				}
 				if got := projectState(t, root, true); !slices.Equal(got, before) {

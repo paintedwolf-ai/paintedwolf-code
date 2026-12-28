@@ -2,8 +2,6 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"maps"
 	"sync"
 
@@ -12,9 +10,27 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type reviewedFileObservations struct {
+	project   promotePrimarySnapshot
+	hasWorker bool
+	worker    promotePrimarySnapshot
+}
+
+func (o reviewedFileObservations) matches(project promotePrimarySnapshot, live *liveLanding) bool {
+	if !o.project.matches(project) {
+		return false
+	}
+	if o.hasWorker {
+		if live == nil || !o.worker.matches(live.worker) {
+			return false
+		}
+	}
+	return true
+}
+
 type storedPromoteReview struct {
-	preview     *checkpoint.PromotionPreview
-	shownHashes map[string]string
+	preview *checkpoint.PromotionPreview
+	shown   map[string]reviewedFileObservations
 }
 
 type checkpointReviews struct {
@@ -28,16 +44,16 @@ func (r *checkpointReviews) get(jobID string) *checkpoint.PromotionPreview {
 	return r.byJob[jobID].preview
 }
 
-func (r *checkpointReviews) shownHashes(jobID string) map[string]string {
+func (r *checkpointReviews) shownFiles(jobID string) map[string]reviewedFileObservations {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return maps.Clone(r.byJob[jobID].shownHashes)
+	return maps.Clone(r.byJob[jobID].shown)
 }
 
-func (r *checkpointReviews) replace(jobID string, preview *checkpoint.PromotionPreview, shownHashes map[string]string) {
+func (r *checkpointReviews) replace(jobID string, preview *checkpoint.PromotionPreview, shown map[string]reviewedFileObservations) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if preview == nil && len(shownHashes) == 0 {
+	if preview == nil && len(shown) == 0 {
 		delete(r.byJob, jobID)
 		return
 	}
@@ -45,25 +61,25 @@ func (r *checkpointReviews) replace(jobID string, preview *checkpoint.PromotionP
 		r.byJob = make(map[string]storedPromoteReview)
 	}
 	r.byJob[jobID] = storedPromoteReview{
-		preview:     preview,
-		shownHashes: maps.Clone(shownHashes),
+		preview: preview,
+		shown:   maps.Clone(shown),
 	}
 }
 
-func (r *checkpointReviews) mergeShown(jobID string, preview *checkpoint.PromotionPreview, shownHashes map[string]string) {
+func (r *checkpointReviews) mergeShown(jobID string, preview *checkpoint.PromotionPreview, shown map[string]reviewedFileObservations) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	cur := r.byJob[jobID]
 	if preview != nil {
 		cur.preview = preview
 	}
-	if len(shownHashes) > 0 {
-		if cur.shownHashes == nil {
-			cur.shownHashes = make(map[string]string, len(shownHashes))
+	if len(shown) > 0 {
+		if cur.shown == nil {
+			cur.shown = make(map[string]reviewedFileObservations, len(shown))
 		}
-		maps.Copy(cur.shownHashes, shownHashes)
+		maps.Copy(cur.shown, shown)
 	}
-	if cur.preview == nil && len(cur.shownHashes) == 0 {
+	if cur.preview == nil && len(cur.shown) == 0 {
 		delete(r.byJob, jobID)
 		return
 	}
@@ -73,25 +89,30 @@ func (r *checkpointReviews) mergeShown(jobID string, preview *checkpoint.Promoti
 	r.byJob[jobID] = cur
 }
 
-func (a PromoteAssessment) shownProjectHashes() map[string]string {
+func (a PromoteAssessment) shownFiles() map[string]reviewedFileObservations {
 	if len(a.primary) == 0 {
 		return nil
 	}
-	hashes := make(map[string]string, len(a.primary))
+	shown := make(map[string]reviewedFileObservations, len(a.primary))
 	for path, snap := range a.primary {
-		if !snap.unread && snap.exists {
-			hashes[path] = sha256HexBytes(snap.content)
+		if snap.unread {
+			continue
 		}
+		live := a.live[path]
+		if !snap.exists && live == nil {
+			continue
+		}
+		obs := reviewedFileObservations{project: snap}
+		if live != nil {
+			obs.hasWorker = true
+			obs.worker = live.worker
+		}
+		shown[path] = obs
 	}
-	if len(hashes) == 0 {
+	if len(shown) == 0 {
 		return nil
 	}
-	return hashes
-}
-
-func sha256HexBytes(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	return shown
 }
 
 func promotionCheckpointID(ctx context.Context, task *api.WorkerTask, review *checkpoint.PromotionPreview) (string, error) {

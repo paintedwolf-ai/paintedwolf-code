@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
@@ -36,32 +37,38 @@ func (c *Coordinator) LoadLandingReceipt(checkpointID string) (LandingReceipt, b
 	return loadLandingReceipt(c, checkpointID)
 }
 
-// CheckpointLanded reports whether checkpointID has a durable landing receipt or applied promotion
-// record. Either record being unreadable returns an error so nothing lands on uncertain state.
-func (c *Coordinator) CheckpointLanded(checkpointID string) (bool, error) {
+func (c *Coordinator) loadCheckpointLandingOutcome(checkpointID string) (bool, map[layeredfs.QualifiedPath]bool, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return CheckpointLanded(c.cfg.CheckpointStore, c.landingsDir, checkpointID)
-}
-
-// CheckpointLanded checks both the landing receipt and the checkpoint's own applied promotion record.
-func CheckpointLanded(store *checkpoint.Store, landingsDir, checkpointID string) (bool, error) {
-	if store == nil {
-		return false, fmt.Errorf("recovery: checkpoint store is required")
+	if c.cfg.CheckpointStore == nil {
+		return false, nil, false, fmt.Errorf("recovery: checkpoint store is required")
 	}
-	hasReceipt := false
-	if strings.TrimSpace(landingsDir) != "" {
-		var rErr error
-		_, hasReceipt, rErr = loadLandingReceiptFromDir(landingsDir, checkpointID)
-		if rErr != nil {
-			return false, fmt.Errorf("read landing receipt for %s: %w", checkpointID, rErr)
-		}
+	receipt, hasReceipt, rErr := loadLandingReceiptFromDir(c.landingsDir, checkpointID)
+	if rErr != nil {
+		return false, nil, false, fmt.Errorf("read landing receipt for %s: %w", checkpointID, rErr)
 	}
-	promRec, hasProm, pErr := store.LoadPromotionRecord("tx-" + checkpointID)
+	promRec, hasProm, pErr := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + checkpointID)
 	if pErr != nil {
-		return false, fmt.Errorf("read promotion record for %s: %w", checkpointID, pErr)
+		return false, nil, false, fmt.Errorf("read promotion record for %s: %w", checkpointID, pErr)
 	}
-	return hasReceipt || (hasProm && promRec.State == checkpoint.PromotionStateApplied), nil
+	hasPromApplied := hasProm && promRec.State == checkpoint.PromotionStateApplied
+	if !hasReceipt && !hasPromApplied {
+		return false, nil, false, nil
+	}
+	var droppedList []layeredfs.QualifiedPath
+	if hasReceipt && (!hasPromApplied || receipt.IncludesDirectLanding) {
+		droppedList = receipt.DroppedPaths
+	} else {
+		droppedList = promRec.DroppedPaths
+	}
+	if len(droppedList) == 0 {
+		return true, nil, hasPromApplied, nil
+	}
+	dropped := make(map[layeredfs.QualifiedPath]bool, len(droppedList))
+	for _, p := range droppedList {
+		dropped[p] = true
+	}
+	return true, dropped, hasPromApplied, nil
 }
 
 func loadLandingReceipt(c *Coordinator, checkpointID string) (LandingReceipt, bool, error) {

@@ -76,8 +76,7 @@ func ResolveLineRanges(base, target, worker []byte, ranges []LineRangeReplacemen
 		}
 	}
 
-	patchedTarget := buildPatchedTargetLines(tLines, chosen)
-	merged, sections, clean := combineLineEdits(bLines, patchedTarget, wLines, mergedTEdits, filteredW)
+	merged, sections, clean := combineLineEdits(bLines, mergedTEdits, filteredW)
 	return merged, sections, clean, nil
 }
 
@@ -95,18 +94,6 @@ func lineEnding(line string) string {
 		return "\n"
 	}
 	return ""
-}
-
-func buildPatchedTargetLines(tLines []string, chosen []targetRange) []string {
-	var out []string
-	pos := 0
-	for _, c := range chosen {
-		out = append(out, tLines[pos:c.start]...)
-		out = append(out, c.repl...)
-		pos = c.end
-	}
-	out = append(out, tLines[pos:]...)
-	return out
 }
 
 func tEditTouchesRange(ts, te, cs, ce int) bool {

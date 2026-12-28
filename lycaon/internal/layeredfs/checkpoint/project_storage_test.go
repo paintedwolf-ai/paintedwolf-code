@@ -42,7 +42,7 @@ func TestLandingChecksEveryResolvedTargetBeforeWriting(t *testing.T) {
 			testutil.FailErr(t, "prepare output", os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0700))
 			txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "publish"})
 			testutil.FailErr(t, "begin", err)
-			err = txn.ApplyChanges(t.Context(), map[string]string{"primary": root}, []PlannedChange{writeChange("a", "a"), writeChange(rel, "x")})
+			err = txn.ApplyChanges(t.Context(), map[string]string{"primary": root}, []PlannedChange{writeChange("a", "a"), writeChange(rel, "x")}, nil)
 			if name == "ordinary" || name == "draft" {
 				testutil.FailErr(t, "land", err)
 				testutil.FailErr(t, "commit", txn.Commit())
@@ -76,7 +76,7 @@ func TestLandingAroundHostStorage(t *testing.T) {
 			testutil.FailErr(t, "prepare storage", os.MkdirAll(state, 0700))
 			txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "publish"})
 			testutil.FailErr(t, "begin", err)
-			err = txn.ApplyChanges(t.Context(), map[string]string{"primary": root}, []PlannedChange{{Path: inPrimary("outer"), Action: action, Mode: 0750}})
+			err = txn.ApplyChanges(t.Context(), map[string]string{"primary": root}, []PlannedChange{{Path: inPrimary("outer"), Action: action, Mode: 0750}}, nil)
 			if action == ActionMkdir {
 				testutil.FailErr(t, "change mode", err)
 				testutil.FailErr(t, "commit", txn.Commit())

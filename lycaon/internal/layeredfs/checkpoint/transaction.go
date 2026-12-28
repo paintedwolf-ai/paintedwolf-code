@@ -32,6 +32,7 @@ type TransactionStep string
 const (
 	StepPermissionsChanged TransactionStep = "permissions-changed"
 	StepPrepared           TransactionStep = "prepared"
+	StepRecordingTargets   TransactionStep = "recording-targets"
 	StepOriginalRetained   TransactionStep = "original-retained"
 	StepApplying           TransactionStep = "applying"
 	StepTargetMutated      TransactionStep = "target-mutated"
@@ -92,6 +93,7 @@ type transactionJournal struct {
 	GitDirs      map[string]gitDirIdentity `json:"git_dirs,omitempty"`
 	Checkpoint   *journalCheckpoint        `json:"checkpoint,omitempty"`
 	Records      []string                  `json:"records,omitempty"`
+	PriorRecords map[string]string         `json:"prior_records,omitempty"`
 	PendingSlots []string                  `json:"pending_slots,omitempty"`
 	Targets      []targetUndo              `json:"targets,omitempty"`
 	Refs         []refUndo                 `json:"refs,omitempty"`
@@ -241,16 +243,16 @@ func syncDirIfPresent(dir string) error {
 	return nil
 }
 
-// ApplyChanges applies exact changes the caller already decided, under this transaction's undo.
-func (txn *Transaction) ApplyChanges(ctx context.Context, roots map[string]string, changes []PlannedChange) error {
-	err := txn.applyChanges(ctx, roots, changes)
-	if err != nil {
+// ApplyChanges records all target originals, runs verify (when non-nil) before the first write,
+// and applies the caller's exact changes under this transaction's undo.
+func (txn *Transaction) ApplyChanges(ctx context.Context, roots map[string]string, changes []PlannedChange, verify func() error) error {
+	if err := applyTransactionChanges(ctx, txn, roots, changes, verify); err != nil {
 		return errors.Join(err, txn.rollback(context.WithoutCancel(ctx)))
 	}
 	return nil
 }
 
-func (txn *Transaction) applyChanges(ctx context.Context, roots map[string]string, changes []PlannedChange) error {
+func applyTransactionChanges(ctx context.Context, txn *Transaction, roots map[string]string, changes []PlannedChange, verify func() error) error {
 	if txn.closed {
 		return errors.New("checkpoint: promotion transaction is closed")
 	}
@@ -267,11 +269,17 @@ func (txn *Transaction) applyChanges(ctx context.Context, roots map[string]strin
 	if err := txn.addTargets(changes, names); err != nil {
 		return err
 	}
-	return txn.mutateTargets(ctx, changes, nil)
+	return txn.mutateTargets(ctx, changes, verify, nil)
 }
 
-// mutateTargets makes the journal durable as applying, then mutates each target once.
-func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChange, fault func(ApplyFaultStage) error) error {
+// mutateTargets verifies recorded originals against the review before marking the journal applying,
+// then mutates each target once.
+func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChange, verify func() error, fault func(ApplyFaultStage) error) error {
+	if verify != nil {
+		if err := verify(); err != nil {
+			return err
+		}
+	}
 	txn.journal.Phase = transactionPhaseApplying
 	if err := txn.saveJournal(txn.journal); err != nil {
 		return err
@@ -347,13 +355,16 @@ func (target targetUndo) holds(current targetImage) bool {
 }
 
 // JoinRecords names durable files this promotion writes, before they are written, so rollback
-// removes them with the effects they describe.
+// removes new records or restores pre-existing records with the effects they describe.
 func (txn *Transaction) JoinRecords(paths ...string) error {
 	for _, path := range paths {
 		if !filepath.IsAbs(path) {
 			return fmt.Errorf("%w: record path %q", ErrInvalidManifest, path)
 		}
 		if !slices.Contains(txn.journal.Records, path) {
+			if err := backupExistingRecord(txn.dir, &txn.journal, path); err != nil {
+				return err
+			}
 			txn.journal.Records = append(txn.journal.Records, path)
 		}
 	}
@@ -398,14 +409,45 @@ func (txn *Transaction) rollback(ctx context.Context) error {
 		return err
 	}
 	for _, record := range journal.Records {
-		if err := os.Remove(record); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if err := syncDirIfPresent(filepath.Dir(record)); err != nil {
+		if err := restoreOrRemoveRecord(txn.dir, journal.PriorRecords, record); err != nil {
 			return err
 		}
 	}
 	return txn.closeRecord()
+}
+
+func backupExistingRecord(txnDir string, journal *transactionJournal, path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if journal.PriorRecords == nil {
+		journal.PriorRecords = make(map[string]string)
+	}
+	slot := fmt.Sprintf("record-backup-%06d", len(journal.PriorRecords))
+	if err := writeAtomicJSONOrText(txnDir, slot, raw, 0o600); err != nil {
+		return err
+	}
+	journal.PriorRecords[path] = slot
+	return nil
+}
+
+func restoreOrRemoveRecord(txnDir string, prior map[string]string, record string) error {
+	dir := filepath.Dir(record)
+	if slot, existed := prior[record]; existed {
+		raw, err := os.ReadFile(filepath.Join(txnDir, slot))
+		if err != nil {
+			return err
+		}
+		return writeAtomicJSONOrText(dir, filepath.Base(record), raw, 0o600)
+	}
+	if err := os.Remove(record); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncDirIfPresent(dir)
 }
 
 // closeRecord drops the journal first: slots without a journal are inert, while a journal without

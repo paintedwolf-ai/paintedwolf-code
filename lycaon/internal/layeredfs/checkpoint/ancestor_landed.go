@@ -15,32 +15,91 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-// AncestorStillLanded checks whether a recorded ancestor checkpoint still stands on target.
-// An entry whose base and final are equal says nothing. A target that differs from both base and
-// final leaves the ancestor landed. Only an entry proven back at its exact base state undoes the
-// landing. Every observed entry and parent directory listing is returned for preview revalidation.
-func (pr *Promoter) AncestorStillLanded(anc Manifest) (bool, map[string]TargetObservation, error) {
+// UndonePathSuffix names the composed ancestor suffix taken back on target and the index
+// within the path's ordered landed contributions where that suffix begins.
+type UndonePathSuffix struct {
+	Entry    ManifestEntry
+	StartIdx int
+}
+
+// ObserveUndonePathHistory evaluates each path's ordered landed, non-dropped ancestor
+// contributions (oldest to newest) against the live target. If the newest result still stands
+// (including when the chain cancels out), nothing is returned for that path. Otherwise it finds
+// the latest matching earlier base using the changed fields and returns the composed suffix
+// taken back after that state, plus exact target observations for preview revalidation.
+func (pr *Promoter) ObserveUndonePathHistory(histories [][]ManifestEntry) (map[layeredfs.QualifiedPath]UndonePathSuffix, map[string]TargetObservation, error) {
 	pr.targets.holdRoots()
 	defer pr.targets.releaseRoots()
 	observations := make(map[string]TargetObservation)
-	stillLanded := true
-	for _, e := range anc.Entries {
-		if strings.TrimSpace(pr.targets.roots[e.Path.RootID]) == "" {
+	var undone map[layeredfs.QualifiedPath]UndonePathSuffix
+	for _, contribs := range histories {
+		if len(contribs) == 0 {
+			continue
+		}
+		newest := contribs[len(contribs)-1]
+		overall := composeContributionSuffix(contribs)
+		if diffParentEntry(overall).empty() {
+			continue
+		}
+		if strings.TrimSpace(pr.targets.roots[newest.Path.RootID]) == "" {
 			// A folder no longer attached to the project cannot answer and must not block landing.
 			continue
 		}
-		cur, err := pr.targets.observeExactChain(e.Path, observations)
+		cur, err := pr.targets.observeExactChain(newest.Path, observations)
 		if err != nil {
-			return false, nil, err
+			return nil, nil, err
 		}
-		if entryBaseEqualsFinal(e) {
+		if targetMatchesChangedBase(cur, finalAsBaseCapture(newest), unionParentEntryDiffs(contribs)) {
 			continue
 		}
-		if targetMatchesExactBase(cur, e.Base) {
-			stillLanded = false
+		for i := len(contribs) - 1; i >= 0; i-- {
+			suffix := composeContributionSuffix(contribs[i:])
+			diff := diffParentEntry(suffix)
+			if diff.empty() {
+				continue
+			}
+			if targetMatchesChangedBase(cur, suffix.Base, diff) {
+				if undone == nil {
+					undone = make(map[layeredfs.QualifiedPath]UndonePathSuffix)
+				}
+				undone[newest.Path] = UndonePathSuffix{Entry: suffix, StartIdx: i}
+				break
+			}
 		}
 	}
-	return stillLanded, observations, nil
+	return undone, observations, nil
+}
+
+func composeContributionSuffix(contribs []ManifestEntry) ManifestEntry {
+	out := contribs[len(contribs)-1]
+	if len(contribs) == 1 {
+		return out
+	}
+	out.Base = contribs[0].Base
+	var dirReplaced bool
+	var candidates []layeredfs.BaseCapture
+	for _, c := range contribs {
+		dirReplaced = dirReplaced || c.DirectoryReplaced
+		candidates = append(candidates, c.CandidateBases...)
+	}
+	out.DirectoryReplaced = dirReplaced || (!out.Deleted && layeredfs.ReplacesDirectory(out.Base.Kind, out.Kind))
+	out.CandidateBases = candidates
+	return out
+}
+
+func finalAsBaseCapture(e ManifestEntry) layeredfs.BaseCapture {
+	if e.Deleted || e.Kind == layeredfs.EntryAbsent {
+		return layeredfs.BaseCapture{Path: e.Path, Kind: layeredfs.EntryAbsent}
+	}
+	return layeredfs.BaseCapture{
+		Path:       e.Path,
+		Kind:       e.Kind,
+		Mode:       e.Final.Mode,
+		Size:       e.Final.Size,
+		SHA256:     e.Final.SHA256,
+		LinkTarget: e.Final.LinkTarget,
+		Xattrs:     e.Final.Xattrs,
+	}
 }
 
 func exactObsKey(qp layeredfs.QualifiedPath) string {
@@ -254,50 +313,91 @@ func observeHeldLeaf(dir *os.Root, name string, info fs.FileInfo, qpath layeredf
 	return obs, nil
 }
 
-func entryBaseEqualsFinal(e ManifestEntry) bool {
+type parentEntryDiff struct {
+	kindChanged    bool
+	contentChanged bool
+	linkChanged    bool
+	permChanged    bool
+	changedAttrs   []string
+}
+
+func (d parentEntryDiff) empty() bool {
+	return !d.kindChanged && !d.contentChanged && !d.linkChanged && !d.permChanged && len(d.changedAttrs) == 0
+}
+
+func unionParentEntryDiffs(contribs []ManifestEntry) parentEntryDiff {
+	var out parentEntryDiff
+	seenAttr := make(map[string]bool)
+	for _, c := range contribs {
+		d := diffParentEntry(c)
+		out.kindChanged = out.kindChanged || d.kindChanged
+		out.contentChanged = out.contentChanged || d.contentChanged
+		out.linkChanged = out.linkChanged || d.linkChanged
+		out.permChanged = out.permChanged || d.permChanged
+		for _, name := range d.changedAttrs {
+			if !seenAttr[name] {
+				seenAttr[name] = true
+				out.changedAttrs = append(out.changedAttrs, name)
+			}
+		}
+	}
+	return out
+}
+
+func diffParentEntry(e ManifestEntry) parentEntryDiff {
 	finalKind := e.Kind
 	if e.Deleted {
 		finalKind = layeredfs.EntryAbsent
 	}
+	diff := parentEntryDiff{kindChanged: e.Base.Kind != finalKind}
 	if e.Base.Kind != finalKind {
-		return false
+		diff.contentChanged = e.Base.Kind == layeredfs.EntryRegular || finalKind == layeredfs.EntryRegular
+		diff.linkChanged = e.Base.Kind == layeredfs.EntrySymlink || finalKind == layeredfs.EntrySymlink
+		diff.permChanged = ((e.Base.Kind == layeredfs.EntryRegular || e.Base.Kind == layeredfs.EntryDirectory) && e.Base.Mode != 0) ||
+			((finalKind == layeredfs.EntryRegular || finalKind == layeredfs.EntryDirectory) && e.Final.Mode != 0)
+	} else {
+		switch e.Base.Kind {
+		case layeredfs.EntryRegular:
+			diff.contentChanged = e.Base.SHA256 != e.Final.SHA256 || e.Base.Size != e.Final.Size
+			diff.permChanged = e.Base.Mode != 0 && e.Final.Mode != 0 && e.Base.Mode.Perm() != e.Final.Mode.Perm()
+		case layeredfs.EntrySymlink:
+			diff.linkChanged = e.Base.LinkTarget != e.Final.LinkTarget
+		case layeredfs.EntryDirectory:
+			diff.permChanged = e.Base.Mode != 0 && e.Final.Mode != 0 && e.Base.Mode.Perm() != e.Final.Mode.Perm()
+		case layeredfs.EntryAbsent, layeredfs.EntryFIFO, layeredfs.EntrySocket:
+		}
 	}
-	switch finalKind {
-	case layeredfs.EntryAbsent:
-		return true
-	case layeredfs.EntryRegular:
-		if e.Base.SHA256 != e.Final.SHA256 || e.Base.Size != e.Final.Size {
-			return false
+	for name := range e.Base.Xattrs {
+		if !sameAttribute(e.Base.Xattrs, e.Final.Xattrs, name) {
+			diff.changedAttrs = append(diff.changedAttrs, name)
 		}
-		if e.Base.Mode != 0 && e.Final.Mode != 0 && e.Base.Mode.Perm() != e.Final.Mode.Perm() {
-			return false
-		}
-		return sameAttributes(e.Base.Xattrs, e.Final.Xattrs)
-	case layeredfs.EntrySymlink:
-		return e.Base.LinkTarget == e.Final.LinkTarget && sameAttributes(e.Base.Xattrs, e.Final.Xattrs)
-	case layeredfs.EntryDirectory:
-		if e.Base.Mode != 0 && e.Final.Mode != 0 && e.Base.Mode.Perm() != e.Final.Mode.Perm() {
-			return false
-		}
-		return sameAttributes(e.Base.Xattrs, e.Final.Xattrs)
-	default:
-		return false
 	}
+	for name := range e.Final.Xattrs {
+		if _, inBase := e.Base.Xattrs[name]; !inBase {
+			diff.changedAttrs = append(diff.changedAttrs, name)
+		}
+	}
+	return diff
 }
 
-// targetMatchesExactBase compares cur against base using the landing's own comparison on declared BaseCapture fields.
-func targetMatchesExactBase(cur TargetObservation, base layeredfs.BaseCapture) bool {
-	if !targetMatchesBase(cur, base) {
+// targetMatchesChangedBase compares only the fields that the parent changed between base and final.
+func targetMatchesChangedBase(cur TargetObservation, base layeredfs.BaseCapture, diff parentEntryDiff) bool {
+	if cur.Kind != base.Kind {
 		return false
 	}
-	if base.Kind == layeredfs.EntryAbsent {
-		return true
-	}
-	if (base.Kind == layeredfs.EntryRegular || base.Kind == layeredfs.EntryDirectory) && base.Mode != 0 && cur.Mode.Perm() != base.Mode.Perm() {
+	if diff.contentChanged && (cur.SHA256 != base.SHA256 || cur.Size != base.Size) {
 		return false
 	}
-	if !sameAttributes(cur.Xattrs, base.Xattrs) {
+	if diff.linkChanged && cur.LinkTarget != base.LinkTarget {
 		return false
+	}
+	if diff.permChanged && cur.Mode.Perm() != base.Mode.Perm() {
+		return false
+	}
+	for _, name := range diff.changedAttrs {
+		if !sameAttribute(cur.Xattrs, base.Xattrs, name) {
+			return false
+		}
 	}
 	return true
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -192,13 +193,18 @@ type promoteFinishInput struct {
 	childStatuses []MergeStatusUpdate
 	siblings      PromoteAssessment
 	plans         []promoteMutation
+	expectedPaths []string
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
 	roots := s.taskRootRefs(ctx, in.task)
-	fullPaths, err := session.InspectOverlayChanges(ctx, in.task, roots, in.checkpointID)
-	if err != nil {
-		return err
+	fullPaths := in.expectedPaths
+	if in.checkpointID == "" {
+		var err error
+		fullPaths, err = session.InspectOverlayChanges(ctx, in.task, roots, in.checkpointID)
+		if err != nil {
+			return err
+		}
 	}
 	if in.checkpointID == "" && len(in.plans) > 0 {
 		if err := verifyPromoteWorker(ctx, PromoteRootsForTask(in.task, roots), in.task, in.plans); err != nil {
@@ -316,6 +322,42 @@ type boundCheckpointPlan struct {
 	manifest    checkpoint.Manifest
 }
 
+func (b *boundCheckpointPlan) effectiveManifest() checkpoint.Manifest {
+	if b == nil {
+		return checkpoint.Manifest{}
+	}
+	if b.stacked != nil {
+		return b.stacked.EffectiveManifest
+	}
+	return b.manifest
+}
+
+func (b *boundCheckpointPlan) includedAncestorJobIDs() map[string]bool {
+	if b == nil || b.stacked == nil || len(b.stacked.IncludedAncestorIDs) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(b.stacked.IncludedAncestorIDs))
+	for _, id := range b.stacked.IncludedAncestorIDs {
+		out[id] = true
+	}
+	return out
+}
+
+func (s *MergeService) inspectPromotePlan(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]workercompletion.ChangedEntry, *boundCheckpointPlan, error) {
+	if checkpointID != "" {
+		bound, ok, err := s.buildBoundCheckpointPlan(ctx, task, roots, checkpointID, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ok {
+			entries, err := session.InspectManifestChangedEntries(ctx, task, roots, bound.store, bound.effectiveManifest())
+			return entries, bound, err
+		}
+	}
+	entries, err := session.InspectOverlayChangedEntries(ctx, task, roots, checkpointID)
+	return entries, nil, err
+}
+
 func (s *MergeService) buildBoundCheckpointPlan(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, choices map[string]checkpoint.ConflictResolution) (*boundCheckpointPlan, bool, error) {
 	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	if err != nil || !ok {
@@ -357,7 +399,16 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 	if err != nil || !ok {
 		return PromoteAssessment{}, ok, err
 	}
-	store, manifest, cpPreview := bound.store, bound.manifest, bound.preview
+	out, err := assessBoundCheckpointTask(ctx, svc, sessionID, task, mergePaths, bound)
+	return out, true, err
+}
+
+func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID string, task *api.WorkerTask, mergePaths []string, bound *boundCheckpointPlan) (PromoteAssessment, error) {
+	var roots []projectroot.RootRef
+	if svc != nil {
+		roots = svc.taskRootRefs(ctx, task)
+	}
+	store, manifest, cpPreview := bound.store, bound.effectiveManifest(), bound.preview
 
 	wanted := make(map[string]struct{}, len(mergePaths))
 	for _, p := range mergePaths {
@@ -365,7 +416,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 	}
 	promote := PromoteRootsForTask(task, roots)
 	out := PromoteAssessment{
-		checkpointID:      manifest.CheckpointID,
+		checkpointID:      bound.manifest.CheckpointID,
 		checkpointPreview: cpPreview,
 		bound:             bound,
 		primary:           make(map[string]promotePrimarySnapshot, len(mergePaths)),
@@ -405,7 +456,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 			}
 		case checkpoint.ActionNoop, checkpoint.ActionMkdir, checkpoint.ActionReplaceWithDirectory, checkpoint.ActionSymlink:
 		default:
-			return PromoteAssessment{}, false, fmt.Errorf("promote preview: unknown checkpoint action %q for %s", ch.Action, rel)
+			return PromoteAssessment{}, fmt.Errorf("promote preview: unknown checkpoint action %q for %s", ch.Action, rel)
 		}
 	}
 	for _, conf := range cpPreview.Conflicts {
@@ -434,10 +485,10 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 		}
 	}
 	result := &PromoteResult{PromoteRoots: promote, WorkerResult: session.CheckpointResult(task, roots, store, manifest), task: task}
-	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, result, &out); err != nil {
-		return PromoteAssessment{}, true, err
+	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, result, &out, bound.includedAncestorJobIDs()); err != nil {
+		return PromoteAssessment{}, err
 	}
-	return out, true, nil
+	return out, nil
 }
 
 func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {
@@ -553,7 +604,10 @@ func applyTaskCheckpoint(ctx context.Context, tx *promoteTransaction, task *api.
 		return errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	if bound.stacked == nil {
-		return session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, bound.preview, bound.coordinator)
+		return session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, bound.preview)
+	}
+	if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, bound.preview); err != nil {
+		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	targetRoots, _, err := session.TargetRootsForTaskCheckpoint(task, roots, bound.manifest)
 	if err != nil {

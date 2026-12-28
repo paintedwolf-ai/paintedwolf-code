@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ type PromotionJournalRecord struct {
 	RefImportStatus     EffectStatus              `json:"ref_import_status"`
 	ImportedRefs        map[string]string         `json:"imported_refs,omitempty"`
 	AppliedPaths        []layeredfs.QualifiedPath `json:"applied_paths,omitempty"`
+	DroppedPaths        []layeredfs.QualifiedPath `json:"dropped_paths,omitempty"`
 	UpdatedAt           time.Time                 `json:"updated_at"`
 }
 
@@ -71,7 +73,7 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if len(txn.journal.Targets) > 0 {
 		return nil, errAppliedTwice
 	}
-	if req.Preview == nil || len(req.Preview.Conflicts) > 0 {
+	if req.Preview == nil {
 		return nil, ErrUnresolvedConflict
 	}
 	m, err := pr.cfg.Store.LoadManifest(req.Preview.CheckpointID)
@@ -89,8 +91,8 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if found && existing.State == PromotionStateApplied {
 		return &existing, nil
 	}
-	if err := pr.RevalidatePreviewTargets(req.Preview); err != nil {
-		return nil, err
+	if len(req.Preview.Conflicts) > 0 {
+		return nil, ErrUnresolvedConflict
 	}
 	if err := txn.addRoots(pr.cfg.TargetRoots); err != nil {
 		return nil, err
@@ -126,7 +128,10 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if err := txn.JoinRecords(records...); err != nil {
 		return nil, err
 	}
-	if err := txn.mutateTargets(ctx, changes, req.FaultInjector); err != nil {
+	verify := func() error {
+		return verifyRecordedPreview(txn.journal.Targets, txn.respelled, pr, req.Preview)
+	}
+	if err := txn.mutateTargets(ctx, changes, verify, req.FaultInjector); err != nil {
 		return nil, err
 	}
 	if err := txn.reach(StepFilesApplied, ""); err != nil {
@@ -139,7 +144,8 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	}
 	rec := PromotionJournalRecord{
 		TransactionID: txID, CheckpointID: m.CheckpointID, PreviewID: req.Preview.PreviewID, State: PromotionStateApplied,
-		FilePromotionStatus: EffectCompleted, RefImportStatus: refStatus, UpdatedAt: time.Now().UTC(),
+		FilePromotionStatus: EffectCompleted, RefImportStatus: refStatus,
+		DroppedPaths: slices.Clone(req.Preview.DroppedPaths), UpdatedAt: time.Now().UTC(),
 	}
 	for _, change := range req.Preview.PlannedChanges {
 		rec.AppliedPaths = append(rec.AppliedPaths, change.Path)
@@ -154,6 +160,39 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 		return nil, err
 	}
 	return &rec, nil
+}
+
+func verifyRecordedPreview(targets []targetUndo, respelled map[layeredfs.QualifiedPath]bool, pr *Promoter, preview *PromotionPreview) error {
+	for _, target := range targets {
+		if respelled[target.Path] {
+			continue
+		}
+		if obs, ok := preview.TargetObservations[pathKey(target.Path)]; ok && !obs.ExactName {
+			if !sameTargetImageAndObservation(target.Before, obs) {
+				return fmt.Errorf("%w: path %s:%s changed before apply", ErrStalePreviewTargetChanged, obs.Path.RootID, obs.Path.Rel)
+			}
+		}
+	}
+	return pr.RevalidatePreviewTargets(preview)
+}
+
+func sameTargetImageAndObservation(img targetImage, obs TargetObservation) bool {
+	if img.Kind != obs.Kind || !sameAttributes(img.Xattrs, obs.Xattrs) {
+		return false
+	}
+	switch obs.Kind {
+	case layeredfs.EntryAbsent:
+		return true
+	case layeredfs.EntryRegular:
+		return img.SHA256 == obs.SHA256 && img.Size == obs.Size && img.Mode.Perm() == obs.Mode.Perm()
+	case layeredfs.EntrySymlink:
+		return img.LinkTarget == obs.LinkTarget
+	case layeredfs.EntryDirectory:
+		return img.Mode.Perm() == obs.Mode.Perm()
+	case layeredfs.EntryFIFO, layeredfs.EntrySocket:
+		return false
+	}
+	return false
 }
 
 // RevalidatePreviewTargets checks the bound target facts still hold.
