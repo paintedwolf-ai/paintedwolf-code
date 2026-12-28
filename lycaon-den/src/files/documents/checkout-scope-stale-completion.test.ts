@@ -227,7 +227,7 @@ describe("checkout scope and stale completion guards", () => {
     let saveError: string | null = null;
     const lookup = deferred<{ sha256: string; encoding: "utf-8" }>();
     const replaceProjectSource = vi.fn(async () => ({ path: "src/a.ts", size_bytes: 5, sha256: "s2" }));
-    let activeClient = stubClient({
+    let activeClient: ReturnType<typeof stubClient> = stubClient({
       getProjectSource: vi.fn(() => lookup.promise),
       createProjectSourceEntry: vi.fn(),
       replaceProjectSource,
