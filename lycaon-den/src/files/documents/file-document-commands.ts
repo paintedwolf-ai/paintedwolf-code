@@ -264,8 +264,8 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
       const written = targetWorktreeId
         ? await originClient.replaceProjectSource(originProjectId, req, originSessionId, targetWorktreeId)
         : await originClient.replaceProjectSource(originProjectId, req, originSessionId);
-      // Preserve the committed write; avoid stale UI updates if context switched in flight.
-      if (!isOriginContext()) return null;
+      // Preserve the committed write; avoid stale UI updates if context or implicit destination changed in flight.
+      if (!isOriginContext() || !isSameDestination()) return null;
       void refreshScopeMarks();
       const nextKey = openFilesBuffer(originProjectId, {
         rootId: targetRootId,

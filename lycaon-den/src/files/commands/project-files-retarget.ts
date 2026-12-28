@@ -31,8 +31,12 @@ export function retargetOpenFilesUnderPath(
       flushFilesDraftSyncFor(projectId, key);
     }
   }
-  rekeyFilesEditorHostsUnderPath(projectId, rootId, fromPath, toPath, toRootId);
-  rekeySessionFidelityUnderPath(rootId, fromPath, toPath, toRootId);
+  rekeyFilesEditorHostsUnderPath(projectId, rootId, fromPath, toPath, toRootId, scopedWorktree);
+  if (!scopedWorktree) {
+    rekeySessionFidelityUnderPath(rootId, fromPath, toPath, toRootId);
+  }
   retargetFilesBufferStoreUnderPath(projectId, rootId, fromPath, toPath, toRootId, scopedWorktree);
-  retargetProjectJumpHistory(projectId, rootId, fromPath, toPath, toRootId);
+  if (!scopedWorktree) {
+    retargetProjectJumpHistory(projectId, rootId, fromPath, toPath, toRootId);
+  }
 }

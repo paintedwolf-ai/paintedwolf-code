@@ -449,7 +449,7 @@ export function retargetFilesBufferStoreUnderPath(
         updates.push({ oldKey: key, buf: { ...buf, rootId: toRootId, path: nextPath } });
       }
       for (const { oldKey, buf } of updates) {
-        const newKey = fileBufferKey(buf.rootId, buf.path, buf.jobId, buf.fileId ?? undefined);
+        const newKey = fileBufferKey(buf.rootId, buf.path, buf.jobId, buf.fileId ?? undefined, buf.branchId);
         const next: FileBuffer = {
           ...buf,
           key: newKey,

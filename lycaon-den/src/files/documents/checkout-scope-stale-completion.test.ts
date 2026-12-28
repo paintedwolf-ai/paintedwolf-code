@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClient } from "../../test/client-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+import { createFileMutationCommands } from "../commands/file-mutation-commands.ts";
 import { renameSourcePath } from "../commands/project-files-lifecycle.ts";
 import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.ts";
 import { createFileDocumentCommands } from "./file-document-commands.ts";
@@ -335,6 +336,139 @@ describe("checkout scope and stale completion guards", () => {
       .map((b) => `${b.worktreeId ?? "primary"}:${b.path}`)
       .sort();
     expect(afterPrimary).toEqual(["primary:src/renamed-primary.ts", "wt-a:src/renamed-a.ts", "wt-b:src/app.ts"]);
+  });
+
+  it("preserves linked branch key on retarget without overwriting an existing dirty primary destination", () => {
+    const primaryDestKey = openFilesBuffer("p1", {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "src/b.ts",
+      branchId: "",
+      intent: "permanent",
+    });
+    applyFilesBufferLoad("p1", primaryDestKey, loadedSource("src/b.ts", "primary-base"));
+    applyFilesBufferDraft("p1", primaryDestKey, "dirty-primary-draft");
+
+    openFilesBuffer("p1", {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "src/a.ts",
+      worktreeId: "wt-a",
+      branchId: "worktree:wt-a",
+      intent: "permanent",
+    });
+
+    retargetOpenFilesUnderPath("p1", "r1", "src/a.ts", "src/b.ts", "r1", "wt-a");
+
+    const all = Object.values(projectFilesState("p1").byKey);
+    expect(all).toHaveLength(2);
+    const primaryBuf = projectFilesState("p1").byKey[primaryDestKey];
+    expect(primaryBuf).toBeDefined();
+    expect(filesBufferText(primaryBuf!)).toBe("dirty-primary-draft");
+    const linkedBuf = all.find((b) => b.worktreeId === "wt-a");
+    expect(linkedBuf?.path).toBe("src/b.ts");
+    expect(linkedBuf?.key).not.toBe(primaryDestKey);
+  });
+
+  it("carries original root checkout across runMoveSource retries after switching checkout", async () => {
+    openFilesBuffer("p1", {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "src/item.ts",
+      worktreeId: "wt-a",
+      branchId: "worktree:wt-a",
+      intent: "permanent",
+    });
+    openFilesBuffer("p1", {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "src/item.ts",
+      worktreeId: "wt-b",
+      branchId: "worktree:wt-b",
+      intent: "permanent",
+    });
+    setFilesStore("p1", (state) => {
+      state.rootCheckouts.r1 = { path: "/repo-wt-a", worktreeId: "wt-a", branchId: "worktree:wt-a" };
+    });
+
+    const moveClient = stubClient({
+      renameProjectSource: vi.fn(async () => { throw new Error("transient failure"); }),
+      retrySourceOperation: vi.fn(async () => ({ root_id: "r1", path: "dst/item.ts" })),
+    });
+    const mutations = createFileMutationCommands({
+      projectId: () => "p1",
+      client: () => moveClient,
+      sourceSessionId: () => "sess-1",
+      lifecycleHooks: () => ({
+        guardDirtyUnderPath: async () => "proceed",
+        confirmChange: vi.fn(),
+        rootLabelFor: () => "repo",
+      }),
+      directoryEntries: () => [],
+      noteLifecycleChange: vi.fn(),
+      reportHistoryFailure: vi.fn(),
+    });
+
+    mutations.setMoveSource({ rootId: "r1", path: "src/item.ts", isDir: false, name: "item.ts" });
+    await mutations.runMoveSource("dst");
+
+    // Switch live root checkout to wt-b before retrying operation A.
+    setFilesStore("p1", (state) => {
+      state.rootCheckouts.r1 = { path: "/repo-wt-b", worktreeId: "wt-b", branchId: "worktree:wt-b" };
+    });
+    await mutations.runMoveSource("dst");
+
+    const paths = Object.values(projectFilesState("p1").byKey)
+      .map((b) => `${b.worktreeId}:${b.path}`)
+      .sort();
+    expect(paths).toEqual(["wt-a:dst/item.ts", "wt-b:src/item.ts"]);
+  });
+
+  it("skips stale refresh and buffer open when implicit destination checkout changes during replaceProjectSource", async () => {
+    const write = deferred<{ path: string; size_bytes: number; sha256: string }>();
+    const refreshScopeMarks = vi.fn(async () => undefined);
+    const client = stubClient({
+      getProjectSource: vi.fn(async () => ({ sha256: "s1", encoding: "utf-8" })),
+      createProjectSourceEntry: vi.fn(),
+      replaceProjectSource: vi.fn(() => write.promise),
+    });
+
+    const key = openFilesBuffer("proj-a", {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "src/a.ts",
+      worktreeId: "wt-old",
+      branchId: "worktree:wt-old",
+      intent: "permanent",
+    });
+    setFilesStore("proj-a", (state) => {
+      state.rootCheckouts.r1 = { path: "/repo-wt-1", worktreeId: "wt-1", branchId: "worktree:wt-1" };
+    });
+    applyFilesBufferLoad("proj-a", key, loadedSource("src/a.ts", "base"));
+    applyFilesBufferDraft("proj-a", key, "draft-v1");
+
+    const commands = createFileDocumentCommands({
+      projectId: () => "proj-a",
+      client: () => client,
+      sourceSessionId: () => "sess-a",
+      state: () => projectFilesState("proj-a"),
+      versionForBuffer: () => null,
+      refreshScopeMarks,
+      setSaveError: () => undefined,
+    });
+
+    const pending = commands.saveToActiveCheckout(key);
+    await vi.waitFor(() => expect(client.replaceProjectSource).toHaveBeenCalledTimes(1));
+
+    // Implicit destination switches during replace (after lookup already succeeded).
+    setFilesStore("proj-a", (state) => {
+      state.rootCheckouts.r1 = { path: "/repo-wt-2", worktreeId: "wt-2", branchId: "worktree:wt-2" };
+    });
+    write.resolve({ path: "src/a.ts", size_bytes: 8, sha256: "s2" });
+
+    expect(await pending).toBeNull();
+    expect(refreshScopeMarks).not.toHaveBeenCalled();
+    expect(projectFilesState("proj-a").order).toEqual([key]);
   });
 
   it("drops late observeEditorDocument result when same key was closed and reopened", async () => {

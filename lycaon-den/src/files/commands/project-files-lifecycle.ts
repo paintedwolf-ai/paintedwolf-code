@@ -55,16 +55,33 @@ export function nextDuplicatePath(
   }
 }
 
+export type ResolvedRenameCheckout = { known: true; worktreeId?: string } | { known: false };
+
+export function resolveRootRenameCheckout(projectId: string, rootId: string): ResolvedRenameCheckout {
+  const rootCheckout = workspaceRootCheckout(projectId, rootId);
+  if (rootCheckout) {
+    return {
+      known: true,
+      worktreeId: rootCheckout.branchId === "" ? undefined : rootCheckout.worktreeId?.trim() || undefined,
+    };
+  }
+  const picked = activeProjectWorktreeIds(projectId);
+  if (!picked || picked.length === 0) {
+    return { known: true, worktreeId: undefined };
+  }
+  return { known: false };
+}
+
 export async function renameSourcePath(
   client: LifecycleClient,
   projectId: string,
-  args: { rootId: string; from: string; to: string; isDir: boolean; operationId?: string; retry?: boolean; worktreeId?: string },
+  args: { rootId: string; from: string; to: string; isDir: boolean; operationId?: string; retry?: boolean; retryCheckout?: ResolvedRenameCheckout },
   hooks: LifecycleHooks,
   sessionId?: string,
 ): Promise<ProjectSourceLifecycleResponse> {
   const operationId = args.operationId ?? crypto.randomUUID();
   const req = { operation_id: operationId, root_id: args.rootId, from: args.from, to: args.to };
-  const rootCheckout = workspaceRootCheckout(projectId, args.rootId);
+  const initialCheckout = args.retry ? (args.retryCheckout ?? { known: false }) : resolveRootRenameCheckout(projectId, args.rootId);
   let pickedWorktrees: readonly string[] | undefined;
   const res = args.retry
     ? await client.retrySourceOperation(projectId, operationId) as ProjectSourceLifecycleResponse
@@ -74,16 +91,11 @@ export async function renameSourcePath(
         ? client.renameProjectSource(projectId, req, sessionId, wt)
         : client.renameProjectSource(projectId, req, sessionId);
     });
-  const explicitWorktree = args.worktreeId?.trim() || undefined;
-  const resolvedCheckout = explicitWorktree
-    ? { known: true, worktreeId: explicitWorktree }
-    : rootCheckout
-      ? { known: true, worktreeId: rootCheckout.branchId === "" ? undefined : rootCheckout.worktreeId?.trim() || undefined }
-      : pickedWorktrees && pickedWorktrees.length === 1
-        ? { known: true, worktreeId: pickedWorktrees[0]?.trim() || undefined }
-        : !args.retry && (!pickedWorktrees || pickedWorktrees.length === 0)
-          ? { known: true, worktreeId: undefined }
-          : { known: false, worktreeId: undefined };
+  const resolvedCheckout: ResolvedRenameCheckout = args.retry
+    ? initialCheckout
+    : pickedWorktrees && pickedWorktrees.length > 0 && !workspaceRootCheckout(projectId, args.rootId)
+      ? { known: false }
+      : initialCheckout;
   if (resolvedCheckout.known) {
     retargetOpenFilesUnderPath(projectId, args.rootId, args.from, res.path, args.rootId, resolvedCheckout.worktreeId);
   }
