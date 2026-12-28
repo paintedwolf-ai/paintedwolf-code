@@ -1983,8 +1983,7 @@ type CitationGrounding struct {
 	CitedEvidence         []CitationGroundingCitedEvidence  `json:"cited_evidence,omitempty"`
 	EvidenceRecords       []CitationGroundingEvidenceRecord `json:"evidence_records,omitempty"`
 	// How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger.
-	EvidenceRecordCount int                   `json:"evidence_record_count,omitempty"`
-	Verification        *CitationVerification `json:"verification,omitempty"`
+	EvidenceRecordCount int `json:"evidence_record_count,omitempty"`
 }
 
 // CitationGroundingCheck
@@ -2054,7 +2053,7 @@ type CitationGroundingFinding struct {
 	Openable *bool `json:"openable,omitempty"`
 }
 
-// CitationVerification The validation scope the closeout declared. Retained on the grounding audit because the projected prose omits the trailer.
+// CitationVerification The validation scope declared in a structured worker completion report.
 type CitationVerification struct {
 	Method string `json:"method"`
 	Reason string `json:"reason"`

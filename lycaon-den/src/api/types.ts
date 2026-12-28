@@ -9616,7 +9616,6 @@ export interface components {
             evidence_records?: components["schemas"]["CitationGroundingEvidenceRecord"][];
             /** @description How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger. */
             evidence_record_count?: number;
-            verification?: components["schemas"]["CitationVerification"];
         };
         CitationGroundingCheck: {
             id: string;
@@ -13166,7 +13165,7 @@ export interface components {
             revision: string;
             assessments: components["schemas"]["CoverageAssessment"][];
         };
-        /** @description The validation scope the closeout declared. Retained on the grounding audit because the projected prose omits the trailer. */
+        /** @description The validation scope declared in a structured worker completion report. */
         CitationVerification: {
             /** @enum {string} */
             method: "inspection" | "targeted" | "project" | "blocked";

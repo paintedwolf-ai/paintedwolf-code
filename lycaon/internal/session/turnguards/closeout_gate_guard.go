@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -50,6 +51,10 @@ func refuseUnread(err error) (*guidance.Refusal, bool) {
 
 // OpenGates bounds repair attempts independently of completion admission.
 func (m *Service) OpenGates(ctx context.Context, sess *api.Session, workersIdle, invokeAllowed bool) (*guidance.Refusal, bool) {
+	return m.openGatesWithSourceBlocker(ctx, sess, workersIdle, invokeAllowed, false)
+}
+
+func (m *Service) openGatesWithSourceBlocker(ctx context.Context, sess *api.Session, workersIdle, invokeAllowed, allowBlockedVerifyLeaf bool) (*guidance.Refusal, bool) {
 	if m == nil || sess == nil || sess.IsWorkerChild() || m.workflows == nil {
 		return nil, false
 	}
@@ -58,6 +63,9 @@ func (m *Service) OpenGates(ctx context.Context, sess *api.Session, workersIdle,
 		return refuseUnread(err)
 	}
 	if !state.Gated || len(state.OpenLeaves) == 0 || !workersIdle {
+		return nil, false
+	}
+	if allowBlockedVerifyLeaf && onlyBlockedSourceVerifyLeaf(state.OpenLeaves) {
 		return nil, false
 	}
 	root := sessiontree.RootID(ctx, m.store, sess.ID)
@@ -157,7 +165,7 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 	if m == nil || sess == nil || sess.IsWorkerChild() {
 		return nil
 	}
-	decision, implState := m.evaluateFinishEligibility(ctx, sess, nil, "", nil)
+	decision, implState, sourceEval, _ := m.evaluateFinishEligibility(ctx, sess, nil, "", nil)
 	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkerReadUnknown {
 		cause := guidance.ErrCloseoutStopped
 		if decision.Inputs.Unknown != nil {
@@ -182,14 +190,36 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 	if reject, blocked := m.PlanCloseout(ctx, sess, idle, false); blocked {
 		return reject
 	}
-	reject, blocked := m.OpenGates(ctx, sess, idle, false)
+	allowBlockedVerifyLeaf := mode == promptresult.CompletionBarrierBlockedReport &&
+		decision.Status == promptresult.EligibilityStatusBlockedReport &&
+		sourceEval.HasSourceBlocker()
+	reject, blocked := m.openGatesWithSourceBlocker(ctx, sess, idle, false, allowBlockedVerifyLeaf)
 	if blocked {
 		return reject
 	}
 	if !idle || m.workflows == nil {
 		return nil
 	}
-	return m.workflows.Policy.AssertSessionCompletion(ctx, sess.ID)
+	if err := m.workflows.Policy.AssertSessionCompletion(ctx, sess.ID); err != nil {
+		var incomplete *workflowfacts.IncompleteCloseoutError
+		if allowBlockedVerifyLeaf && errors.As(err, &incomplete) && onlyBlockedSourceVerifyLeaf(incomplete.State.OpenLeaves) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+func onlyBlockedSourceVerifyLeaf(leaves []string) bool {
+	if len(leaves) == 0 {
+		return false
+	}
+	for _, leaf := range leaves {
+		if strings.TrimSpace(leaf) != "evidence_passed:verify" {
+			return false
+		}
+	}
+	return true
 }
 
 // openResults drops pending jobs whose result the coordinator shelved: keeping

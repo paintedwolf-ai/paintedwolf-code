@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -135,31 +134,5 @@ func TestBuildCloseoutCitationGrounding_emptyLedgerStillReturnsVacuousCheck(t *t
 	out := guidance.BuildCloseoutCitationGrounding(evidence.CitationRoots{}, spawn.SurfaceImplementSynthesis, report, ev, eval)
 	if out == nil || !out.Traced {
 		t.Fatalf("grounding = %+v want traced vacuous pass", out)
-	}
-}
-
-func TestBuildCloseoutCitationGroundingRetainsTheDeclaredVerification(t *testing.T) {
-	t.Parallel()
-
-	root := t.TempDir()
-	readJSON := `{"path":"src/a.go","content":"1|package a\n","offset":1,"end_line":1}`
-	msgs := []api.Message{
-		{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{Name: "read", ID: "r1", Args: map[string]any{"path": "src/a.go"}}}},
-		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Content: readJSON}},
-	}
-	ev := guidance.CloseoutEvidence{Ledger: ledgertest.BuildFromMessages(root, msgs)}
-	report := guidance.CoordinatorCompletionReport{
-		Synthesis:     "Summary.",
-		CitedEvidence: []guidance.CoordinatorCitedEvidence{{Path: "src/a.go", Line: 1, Excerpt: "package a"}},
-		Verification:  &verification.Assessment{Method: verification.Project, Reason: "The full suite passed."},
-	}
-	out := guidance.BuildCloseoutCitationGrounding(evidence.CitationRoots{ProjectDir: root}, spawn.SurfaceImplementSynthesis, report, ev, guidance.CloseoutGroundingEval{})
-	if out == nil || out.Verification == nil || out.Verification.Method != "project" || out.Verification.Reason != "The full suite passed." {
-		t.Fatalf("declared verification was not retained: %+v", out)
-	}
-	report.Verification = &verification.Assessment{Method: "guessed", Reason: "x"}
-	out = guidance.BuildCloseoutCitationGrounding(evidence.CitationRoots{ProjectDir: root}, spawn.SurfaceImplementSynthesis, report, ev, guidance.CloseoutGroundingEval{})
-	if out == nil || out.Verification != nil {
-		t.Fatalf("an invalid assessment must not be retained: %+v", out)
 	}
 }

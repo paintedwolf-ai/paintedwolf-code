@@ -56,7 +56,7 @@ func TestReadCloseoutReportRefusesRetiredFenceMembers(t *testing.T) {
 	if read.Draft.Document == nil || read.Draft.Document.Headline != "Kept" {
 		t.Fatalf("document = %+v, want the readable member kept", read.Draft.Document)
 	}
-	if len(read.Draft.CitedEvidence) != 0 || len(read.Draft.CitedURLs) != 0 || len(read.Draft.ArtifactIDs) != 0 || read.Draft.Verification != nil {
+	if len(read.Draft.CitedEvidence) != 0 || len(read.Draft.CitedURLs) != 0 || len(read.Draft.ArtifactIDs) != 0 {
 		t.Fatalf("a retired member reached typed state: %+v", read.Draft)
 	}
 	issue, ok := ReportFenceUnreadable(read.Unread)
@@ -101,7 +101,7 @@ func TestReportFenceAdvertisesOnlyDocumentMembers(t *testing.T) {
 			t.Fatalf("allowed keys %q lack %q", allowed, member)
 		}
 	}
-	draft := readFresh("Answer [read#2].\n[verify: targeted - Ran it]\n\n```json\n{\"headline\":\"H\",\"rating\":{\"level\":\"low\",\"why\":\"w\"}}\n```", true).Draft
+	draft := readFresh("Answer [read#2].\n\n```json\n{\"headline\":\"H\",\"rating\":{\"level\":\"low\",\"why\":\"w\"}}\n```", true).Draft
 	echoed := ReportDocumentFence(draft)
 	for _, retired := range retiredFenceMembers {
 		if strings.Contains(echoed, retired) {
@@ -132,7 +132,7 @@ func TestCloseoutPreservesInlineReportShapedExamples(t *testing.T) {
 		content := "Here is an example:\n\n```json\n" + payload + "\n```\n\nUse this shape in your document."
 		for _, reportPhase := range []bool{false, true} {
 			read := readFresh(content, reportPhase)
-			if read.Draft.Synthesis != content || len(read.Unread) != 0 || read.Draft.Verification != nil || read.Draft.Document != nil {
+			if read.Draft.Synthesis != content || len(read.Unread) != 0 || read.Draft.Document != nil {
 				t.Fatalf("example was consumed as metadata: %+v", read)
 			}
 		}

@@ -7,4 +7,4 @@ Write your final answer as Markdown, citing where each claim is made outside bac
 
 A dispatch citation proves the dispatch, not its results.{% if has_workspace_roots and mints.command %} A `command#` handle proves that command ran, its status and what it displayed, not what a path holds.{% endif %}
 
-For changed work, add bare `[verify: targeted - reason]` (or `inspection`, `project`, `blocked`, not in backticks) and cite its receipt separately when printed. Present a visual with bare `[artifact:<uuid>]`. No JSON wrapper; JSON goes in fences, and bare JSON is no answer.
+For changed work, report what was checked and cite its receipt when printed. Present a visual with bare `[artifact:<uuid>]`. No JSON wrapper; JSON goes in fences, and bare JSON is no answer.

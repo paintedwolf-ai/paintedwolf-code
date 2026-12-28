@@ -221,7 +221,7 @@ func TestUnreadableRunOpensNoGuard(t *testing.T) {
 			return guards.BeforeReportPhase(eval.Ctx, sess, draft, surface, true)
 		},
 		"verification": func() (*guidance.Refusal, bool) {
-			return guards.SourceEvidence(eval.Ctx, sess, nil, draft.Verification, surface, true)
+			return guards.SourceEvidence(eval.Ctx, sess, nil, surface, true)
 		},
 		"open gates": func() (*guidance.Refusal, bool) { return guards.OpenGates(eval.Ctx, sess, true, true) },
 	}

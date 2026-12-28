@@ -126,7 +126,7 @@ func TestEvaluateCoordinatorCloseoutGrounding_exemptReplyIsEvidenceOptional(t *t
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "who wins?"}}
 	// No roots at all: the grounding stays non-nil.
 	verdict, err := guard.EvaluateCoordinatorCloseoutGrounding(context.Background(), nil, sess, history,
-		toolcontract.SurfaceImplementInvestigate, markdownDraft("No preference.\n[verify: inspection - Nothing to run]"), evidence.CitationRoots{})
+		toolcontract.SurfaceImplementInvestigate, markdownDraft("No preference."), evidence.CitationRoots{})
 	testutil.FailErr(t, "guard.EvaluateCoordinatorCloseoutGrounding failed", err)
 	if strings.TrimSpace(verdict.Code) != "" {
 		t.Fatalf("code=%q want pass", verdict.Code)
@@ -134,9 +134,6 @@ func TestEvaluateCoordinatorCloseoutGrounding_exemptReplyIsEvidenceOptional(t *t
 	g := verdict.Grounding
 	if g == nil || !g.Traced || !g.EvidenceOptional {
 		t.Fatalf("grounding=%+v want explicit evidence-optional", g)
-	}
-	if g.Verification == nil || g.Verification.Method != "inspection" {
-		t.Fatalf("verification = %+v", g.Verification)
 	}
 	if len(g.CitedEvidence) != 0 || len(g.EvidenceRecords) != 0 {
 		t.Fatalf("an exempt reply names no evidence: %+v", g)

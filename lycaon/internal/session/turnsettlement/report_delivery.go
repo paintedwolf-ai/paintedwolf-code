@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,7 +35,11 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 				if !ok {
 					return false, nil
 				}
-				current := checks.CheckReportEligibility(ctx, sess, history, report.SurfaceID, admitted.TurnTools)
+				checkCtx := ctx
+				if admitted.Reach.Known() && !toolreach.FromContext(checkCtx).Known() {
+					checkCtx = toolreach.WithRequest(checkCtx, admitted.Reach)
+				}
+				current := checks.CheckReportEligibility(checkCtx, sess, history, report.SurfaceID, admitted.TurnTools)
 				if current == nil || current.Status == promptresult.EligibilityStatusUnknown {
 					return false, errors.New("report eligibility unavailable")
 				}
@@ -42,9 +47,12 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 					if err := m.workflows.Policy.AssertSessionCompletion(ctx, sess.ID); err != nil {
 						var incomplete *workflowfacts.IncompleteCloseoutError
 						if errors.As(err, &incomplete) {
-							return false, nil
+							if !(current.AllowsBlockedReport() && onlyBlockedSourceVerifyLeaf(incomplete.State.OpenLeaves)) {
+								return false, nil
+							}
+						} else {
+							return false, err
 						}
-						return false, err
 					}
 				}
 				return current.AllowsBlockedReport() && !admitted.StaleAgainst(current), nil
@@ -84,4 +92,16 @@ func (m *Service) settleReport(ctx context.Context, sess *api.Session, entry *de
 	fresh := m.buildTurnSettlementFacts(ctx, ctx, sess.ID, entry.hostTurn, entry.closeoutID, entry.eligibility)
 	fresh.TurnID = entry.turnID
 	return loop.Waits.OnTurnComplete(ctx, sess.ID, fresh)
+}
+
+func onlyBlockedSourceVerifyLeaf(leaves []string) bool {
+	if len(leaves) == 0 {
+		return false
+	}
+	for _, leaf := range leaves {
+		if leaf != "evidence_passed:verify" {
+			return false
+		}
+	}
+	return true
 }
