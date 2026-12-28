@@ -14,11 +14,10 @@ type RunProjector interface {
 
 // Runs projects committed workflow revisions into the host event stream.
 type Runs struct {
-	Events              *events.Publisher
-	Sessions            Sessions
-	Transactions        runstate.TransactionsRepository
-	Projector           RunProjector
-	OnPhaseAutoAdvanced func(context.Context, string, string, string, string)
+	Events       *events.Publisher
+	Sessions     Sessions
+	Transactions runstate.TransactionsRepository
+	Projector    RunProjector
 }
 
 // publishedRun projects a run for the stream in the enriched shape REST
@@ -95,18 +94,7 @@ func (m *Runs) Publish(ctx context.Context, sess *api.Session, run *api.Workflow
 	m.publishUpdated(ctx, key, run)
 }
 
-func (m *Runs) PublishPhaseAdvanced(ctx context.Context, run *api.WorkflowRun, previousPhase string) {
-	if m == nil || run == nil {
-		return
-	}
-	if m.OnPhaseAutoAdvanced != nil && run.Status == api.WorkflowRunStatusRunning {
-		m.OnPhaseAutoAdvanced(ctx, run.SessionID, run.ID, previousPhase, run.CurrentPhase)
-	}
-	m.PublishPhaseAdvancedEvent(ctx, run, previousPhase)
-}
-
-// PublishPhaseAdvancedEvent publishes the phase-advanced event without invoking
-// any coordinator wake hook.
+// PublishPhaseAdvancedEvent publishes the phase-advanced event.
 func (m *Runs) PublishPhaseAdvancedEvent(ctx context.Context, run *api.WorkflowRun, previousPhase string) {
 	if m == nil || run == nil || m.Events == nil {
 		return

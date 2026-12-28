@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -76,14 +77,13 @@ func (l *Nudges) ResumeWorkflow(ctx context.Context, sessionID string, inform an
 }
 
 // WakeWorkflowPhase wakes the coordinator for a workflow phase at the claimed
-// run revision with its typed envelope and workflow-release semantics.
-func (l *Nudges) WakeWorkflowPhase(ctx context.Context, sessionID, runID string, revision int64, env anchor.Envelope, afterApprovalCancel bool) {
+// committed phase entry with its typed envelope and workflow-release semantics.
+func (l *Nudges) WakeWorkflowPhase(ctx context.Context, sessionID, runID string, entryID int64, env anchor.Envelope) {
 	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{
-		wake:                anchor.PhaseAdvanced,
-		runID:               strings.TrimSpace(runID),
-		revision:            revision,
-		env:                 env,
-		afterApprovalCancel: afterApprovalCancel,
+		wake:     anchor.PhaseAdvanced,
+		runID:    strings.TrimSpace(runID),
+		revision: entryID,
+		env:      env,
 	}, true)
 }
 
@@ -141,8 +141,8 @@ func (l *Nudges) nudgeNow(ctx context.Context, sessionID string, pending pending
 	pending.seq, pending.raisedAt = seq, l.Waits.nowUTC()
 	if wake == anchor.PhaseAdvanced {
 		if pending.runID == "" || pending.revision <= 0 {
-			if run, _, ok := l.Facts.activeRunAndVars(ctx, sessionID); ok && run != nil {
-				pending.runID, pending.revision = run.ID, run.Revision
+			if run, vars, ok := l.Facts.activeRunAndVars(ctx, sessionID); ok && run != nil {
+				pending.runID, pending.revision = run.ID, runstate.PhaseWakeFromVars(vars, run).EntryID
 			}
 		}
 	} else if pending.runID == "" {
@@ -236,7 +236,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	if wake == anchor.WorkerTaskFinished && l.Deliveries.retainBatchCompletion(sessionID, pending) {
 		return
 	}
-	blocked := !pending.afterApprovalCancel && l.Turns.hostTurnBlocked(ctx, sessionID)
+	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
 	// A wake about a running worker is actionable while its job runs.
 	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
 	if !perJobWake {
@@ -492,7 +492,7 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 	if l.Turns.Active(sessionID) {
 		return
 	}
-	if l.Turns.hostTurnBlocked(ctx, sessionID) && !l.HasReadyWorkflowRelease(sessionID) {
+	if l.Turns.hostTurnBlocked(ctx, sessionID) {
 		l.notifyLoopQuiescent(ctx, sessionID)
 		return
 	}
@@ -520,20 +520,6 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 	l.Turns.spawnAsyncTurn(ctx, sessionID, func(ctx context.Context) {
 		l.drainPending(ctx, sessionID, postTurn)
 	})
-}
-
-// HasReadyWorkflowRelease reports whether a post-approval wake sits ready at
-// the head of sessionID's pending queue.
-func (l *Nudges) HasReadyWorkflowRelease(sessionID string) bool {
-	if l == nil {
-		return false
-	}
-	value, ok := l.pendingQueues.Load(sessionID)
-	if !ok {
-		return false
-	}
-	next, ready := value.(*sessionNudgeQueue).peek()
-	return ready && next.afterApprovalCancel
 }
 
 func (l *Nudges) HasPendingLoopWakes(sessionID string) bool {
@@ -566,7 +552,7 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 		}
 	}()
 	for {
-		if l.Turns.hostTurnBlocked(ctx, sessionID) && !l.HasReadyWorkflowRelease(sessionID) {
+		if l.Turns.hostTurnBlocked(ctx, sessionID) {
 			return
 		}
 		if _, ready := l.Deliveries.waitWinner(sessionID); ready {

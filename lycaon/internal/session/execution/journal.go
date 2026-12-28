@@ -89,11 +89,18 @@ func (m *Journal) Finish(
 	ctx = context.WithoutCancel(ctx) // A canceled turn still needs its durable terminal record.
 	status := store.TurnStatusComplete
 	failure := ""
+	continuationHandoff := false
 	if runErr != nil {
 		status = store.TurnStatusFailed
 		failure = runErr.Error()
-		if lifecycle.CancellationSource(runErr) != "" {
+		if source := lifecycle.CancellationSource(runErr); source != "" {
 			status = store.TurnStatusInterrupted
+			userStopped := source == api.TurnCancellationSourceUser ||
+				(m.gate != nil && m.gate.InProgress(ctx, execution.Turn.SessionID)) ||
+				(m.lifetime != nil && m.lifetime.UserStoppedTurn(execution.Turn.SessionID))
+			if lifecycle.IsHostContinuation(runErr) && !userStopped {
+				continuationHandoff = true
+			}
 		}
 	}
 	resultJSON := ""
@@ -104,8 +111,8 @@ func (m *Journal) Finish(
 		}
 		resultJSON = string(raw)
 	}
-	if err := m.store.SettleTurn(
-		ctx, execution.Turn.ID, execution.Attempt.ID, status,
+	if err := m.store.SettleTurnWithHandoff(
+		ctx, execution.Turn.ID, execution.Attempt.ID, status, continuationHandoff,
 		strings.TrimSpace(finalOutputID), resultJSON, failure,
 	); err != nil {
 		return fmt.Errorf("%w: %w", store.ErrSettlementPending, err)

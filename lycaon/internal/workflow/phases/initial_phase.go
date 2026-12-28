@@ -46,12 +46,18 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 		return run, nil
 	}
 	if def, ok := manifest.PhaseByID(run.CurrentPhase); ok && !run.Status.IsTerminal() {
-		m.Entries.Trigger(ctx, run, projectDir, def)
+		entryID := run.Revision
+		if entryID <= 0 {
+			entryID = 1
+		}
+		if err := m.Entries.Trigger(ctx, run, entryID, projectDir, def); err != nil {
+			return nil, err
+		}
 		if m.PhaseEnterHook != nil {
 			if err := m.PhaseEnterHook(ctx, &RunContext{
 				SessionID:       run.SessionID,
 				RunID:           run.ID,
-				Revision:        run.Revision,
+				EntryID:         entryID,
 				WorkflowID:      run.WorkflowID,
 				WorkflowVersion: run.WorkflowVersion,
 				Phase:           run.CurrentPhase,
@@ -75,13 +81,15 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 		run = advanced
 	}
 	// Human starts receive a single initial-phase wake through the shared wake place.
-	if wake && run.Status == api.WorkflowRunStatusRunning {
-		if m.Settlement != nil {
-			if err := m.Settlement.WakePhase(ctx, run); err != nil {
-				return run, err
+	if wake && run.Status == api.WorkflowRunStatusRunning && m.Settlement != nil {
+		entryID := run.Revision
+		if m.Runs != nil {
+			if vars, vErr := m.Runs.GetScaffoldVars(ctx, run.ID); vErr == nil {
+				entryID = runstate.PhaseWakeFromVars(vars, run).EntryID
 			}
-		} else if m.Publication.OnPhaseAutoAdvanced != nil {
-			m.Publication.OnPhaseAutoAdvanced(ctx, run.SessionID, run.ID, "", run.CurrentPhase)
+		}
+		if err := m.Settlement.WakePhase(ctx, run, entryID); err != nil {
+			return run, err
 		}
 	}
 	return run, nil

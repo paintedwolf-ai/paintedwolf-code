@@ -1528,6 +1528,7 @@ CREATE TABLE IF NOT EXISTS turns (
         -- codegen:TurnStatus:end
     )
     ),
+    continuation_handoff INTEGER NOT NULL DEFAULT 0 CHECK (continuation_handoff IN (0, 1)),
     revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
     active_attempt_id TEXT,
     final_output_id TEXT,

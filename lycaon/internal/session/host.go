@@ -178,6 +178,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	turnExecution := execution.NewLifetime(gate)
 	turnStatus := execution.NewStatus(store.Sessions, store.Transcript)
 	turnTurns := execution.NewJournal(store.Turns)
+	turnTurns.SetStopAuthority(turnExecution, gate)
 	namingService := naming.New(store.Sessions, m.Workspace, namers, tracker)
 	turnSubmissionState := submissionstate.New(store.Sessions, store.Transcript, store.Submissions, queueStore)
 	drafts := draftqueue.New(store.Sessions, store.Submissions, queueStore, turnSubmissionState.Publish)

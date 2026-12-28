@@ -50,17 +50,6 @@ func (m *Service) HostTurnWithAdmission(
 	in promptinput.Input,
 	admission *store.SubmissionAdmission,
 ) (*promptresult.Result, error) {
-	return m.hostTurnWithAdmission(ctx, sessionID, origin, in, admission, false)
-}
-
-func (m *Service) hostTurnWithAdmission(
-	ctx context.Context,
-	sessionID string,
-	origin store.PromptSubmissionOrigin,
-	in promptinput.Input,
-	admission *store.SubmissionAdmission,
-	allowHostBlocked bool,
-) (*promptresult.Result, error) {
 	if m == nil || (m.sessionStore == nil || m.submissionStore == nil || m.people == nil) {
 		return nil, fmt.Errorf("prompt manager unavailable")
 	}
@@ -72,7 +61,7 @@ func (m *Service) hostTurnWithAdmission(
 	}
 	ctx, unlockDispatch := m.LockDispatch(ctx, sessionID)
 	defer unlockDispatch()
-	if origin == store.PromptSubmissionOriginLoopWake && !allowHostBlocked && m.hostBlocked(ctx, sessionID) {
+	if origin == store.PromptSubmissionOriginLoopWake && m.hostBlocked(ctx, sessionID) {
 		return nil, nil
 	}
 	operationID := strings.TrimSpace(in.SubmissionID)

@@ -94,7 +94,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 		messages = append(messages, boundary)
 	} else {
 		vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
-			Revision:      run.Revision + 1,
+			EntryID:       run.Revision + 1,
 			Kind:          runstate.PhaseWakeEntry,
 			Phase:         next,
 			PreviousPhase: prevPhase,

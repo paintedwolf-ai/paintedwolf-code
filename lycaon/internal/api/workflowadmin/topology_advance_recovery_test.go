@@ -695,12 +695,13 @@ func runNonPipelineEntryFailureScenario(t *testing.T, failKind string) {
 		}
 	}
 
-	wfMgr.Publication.OnPhaseAutoAdvanced = func(advCtx context.Context, sessionID, _ string, prevPhase, newPhase string) {
-		if prevPhase == newPhase || newPhase != "expand" {
-			return
+	wfMgr.Children.EnsurePhaseWork = func(advCtx context.Context, run *wire.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if !req.NudgeCoordinator || run == nil || run.CurrentPhase != "expand" {
+			return workflow.WakeOutcomeHeld, nil
 		}
 		loop := f.handler.Topology.Sessions.Coordinator.Runtime.CoordinatorLoop()
-		_ = loop.Nudges.Nudge(advCtx, sessionID, anchor.PhaseAdvanced, "", "", anchor.Envelope{})
+		_ = loop.Nudges.Nudge(advCtx, run.SessionID, anchor.PhaseAdvanced, "", "", anchor.Envelope{})
+		return workflow.WakeOutcomeWoken, nil
 	}
 
 	loopDeps := loopwake.LoopDeps{

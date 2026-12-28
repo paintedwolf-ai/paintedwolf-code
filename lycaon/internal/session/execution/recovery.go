@@ -17,6 +17,15 @@ import (
 
 const sessionRecoveryPageSize = 256
 
+// ClearContinuationHandoff revokes any host continuation handoff on sessionID's
+// current turn head so a subsequent person stop survives restarts.
+func (m *Recovery) ClearContinuationHandoff(ctx context.Context, sessionID string) error {
+	if m == nil || m.turnStore == nil {
+		return nil
+	}
+	return m.turnStore.ClearContinuationHandoff(ctx, sessionID)
+}
+
 // RecoverOrphanedTurns idles sessions left busy by process death. Still busy at
 // boot means the engine went away under a live turn, so they settle as
 // interrupted.

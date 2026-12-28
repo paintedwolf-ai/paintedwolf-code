@@ -78,8 +78,11 @@ func TestSlashStartLeavesSessionStatusToTurns(t *testing.T) {
 	mgr, sessionID, _, _ := testWorkflowManager(t)
 	ctx := context.Background()
 	woke := false
-	mgr.Publication.OnPhaseAutoAdvanced = func(context.Context, string, string, string, string) {
-		woke = true
+	mgr.Children.EnsurePhaseWork = func(_ context.Context, _ *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if req.NudgeCoordinator {
+			woke = true
+		}
+		return workflow.WakeOutcomeWoken, nil
 	}
 	before, err := mgr.Policy.Sessions.Get(ctx, sessionID)
 	testutil.FailErr(t, "Sessions.Get before", err)
