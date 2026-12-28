@@ -613,7 +613,7 @@ describe("dispatchKeyboardEvent", () => {
     ).toBe(false);
     radio.disabled = false;
     expect(
-      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: radio, isComposing: true }))
+      dispatchKeyboardEvent({ ...evt({ key: "Enter", code: "Enter", target: radio }), keyCode: 229 })
         .handled,
     ).toBe(false);
     expect(send).not.toHaveBeenCalled();
