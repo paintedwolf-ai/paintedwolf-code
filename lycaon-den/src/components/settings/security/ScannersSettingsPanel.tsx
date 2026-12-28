@@ -119,8 +119,16 @@ export function ScannersSettingsPanel(props: Props) {
     }
     entries.set(id, ++mutationSeq);
   };
-  const hasUnresolved = (client: LycaonClient, id: string) =>
-    unresolvedCreated.get(client)?.has(id) === true;
+  const hasUnresolved = (client: LycaonClient, id: string) => {
+    const createdSeq = unresolvedCreated.get(client)?.get(id);
+    if (createdSeq === undefined) return false;
+    const accepted = scannerQuery.value();
+    if (accepted && accepted.client === client && createdSeq <= accepted.fetchSeq) {
+      unresolvedCreated.get(client)?.delete(id);
+      return false;
+    }
+    return true;
+  };
   const clearUnresolved = (client: LycaonClient, id: string) => {
     unresolvedCreated.get(client)?.delete(id);
   };
@@ -137,14 +145,6 @@ export function ScannersSettingsPanel(props: Props) {
       ]);
       return { product, catalog, known: known.scanners, client, fetchSeq };
     },
-  });
-  createEffect(() => scannerQuery.value(), (accepted) => {
-    if (!accepted) return;
-    const pending = unresolvedCreated.get(accepted.client);
-    if (!pending) return;
-    for (const [id, createdSeq] of pending) {
-      if (createdSeq <= accepted.fetchSeq) pending.delete(id);
-    }
   });
   const product = () => scannerQuery.value()?.product;
   const catalog = () => scannerQuery.value()?.catalog;
