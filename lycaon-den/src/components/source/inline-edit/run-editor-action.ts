@@ -251,8 +251,8 @@ export async function submitInlineEditPanel(
       return;
     }
   }
-  const openId = open.openId;
-  const ownsOpen = () => inlineEditOpenId() === openId && inlineEditOpen()?.openId === openId;
+  const openId = open.openId ?? inlineEditOpenId();
+  const ownsOpen = () => inlineEditOpenId() === openId && inlineEditOpen()?.openId === open.openId;
   if (open.mode.kind === "rename") {
     const symbol = open.mode.symbolName;
     if (!symbol) return;

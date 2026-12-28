@@ -20,7 +20,7 @@ export type InlineEditMode =
 
 export type InlineEditOpenState = {
   /** Monotonic instance identity stamped on every fresh open. */
-  openId: number;
+  openId?: number;
   projectId: string;
   rootId: string;
   path: string;

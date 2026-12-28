@@ -5,6 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../test/document-outbox-fixture.ts";
+import type { LycaonClient } from "../../../api/client.ts";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { DocumentFixture } from "../../../test/document-fixture.ts";
 import {
@@ -108,7 +109,7 @@ describe("inline edit and rename ownership and cancellation", () => {
       revision: 3,
       published_revision: 3,
     });
-    const invokeTracked = vi.fn(async () => ({ status: "ok", message_id: "msg-tracked" }));
+    const invokeTracked = vi.fn<LycaonClient["invokeSessionCommand"]>(async () => ({ status: "ok", message_id: "msg-tracked" }));
     const clientTracked = stubClient({
       invokeSessionCommand: invokeTracked,
       listSessionMessages: vi.fn()
@@ -118,7 +119,6 @@ describe("inline edit and rename ownership and cancellation", () => {
       getProjectSource: vi.fn()
         .mockResolvedValueOnce({ content: "const alpha = 1;\n", sha256: "sha-1", encoding: "utf-8" })
         .mockResolvedValueOnce({ content: "const alpha = 2;\n", sha256: "sha-2", encoding: "utf-8" }),
-      getProjectSourceSymbols: vi.fn(async () => ({ symbols: [] })),
       openEditorDocument: async () => hostA.snapshot(),
       observeEditorDocument: async () => hostA.snapshot(),
       syncEditorDocument: hostA.sync,
@@ -161,7 +161,7 @@ describe("inline edit and rename ownership and cancellation", () => {
     expect(onHunkReview).toHaveBeenCalledOnce();
 
     // 2. Untracked / disk-backed flow (no collaborative document revision) remains supported
-    const invokeUntracked = vi.fn(async () => ({ status: "ok", message_id: "msg-disk" }));
+    const invokeUntracked = vi.fn<LycaonClient["invokeSessionCommand"]>(async () => ({ status: "ok", message_id: "msg-disk" }));
     const clientUntracked = stubClient({
       invokeSessionCommand: invokeUntracked,
       listSessionMessages: vi.fn()
@@ -171,7 +171,6 @@ describe("inline edit and rename ownership and cancellation", () => {
       getProjectSource: vi.fn()
         .mockResolvedValueOnce({ content: "disk v1\n", sha256: "d1", encoding: "utf-8" })
         .mockResolvedValueOnce({ content: "disk v2\n", sha256: "d2", encoding: "utf-8" }),
-      getProjectSourceSymbols: vi.fn(async () => ({ symbols: [] })),
     });
     const onHunkDisk = vi.fn();
     const ctxDisk: EditorActionContext = {
@@ -277,12 +276,11 @@ describe("inline edit and rename ownership and cancellation", () => {
       listSessionMessages: vi.fn(async () => ({ messages: [{ id: "m0", ord: 1, role: "user", parts: [] }] })),
       getSession: vi.fn(async () => ({ id: "sess-1", status: "idle" })),
       previewSearchReplacement: vi.fn(async () => ({ files: [], truncated: false })),
-      getProjectSourceSymbols: vi.fn(async () => ({ symbols: [] })),
-      openEditorDocument: async (_pid, req) => (req.document_id === "doc-a" || req.path === "src/alpha.ts" ? hostA.snapshot() : hostB.snapshot()),
-      observeEditorDocument: async (_pid, docId) => (docId === "doc-a" ? hostA.snapshot() : hostB.snapshot()),
-      syncEditorDocument: async (pid, docId, req) => (docId === "doc-a" ? hostA.sync(pid, docId, req) : hostB.sync(pid, docId, req)),
-      submitEditorDocumentUpdate: async (pid, docId, req) => (docId === "doc-a" ? hostA.submit(pid, docId, req) : hostB.submit(pid, docId, req)),
-      createEditorDocumentSnapshot: async (_pid, docId) => (docId === "doc-a" ? hostA.snapshot() : hostB.snapshot()),
+      openEditorDocument: async (_pid: string, req: { document_id?: string; path?: string }) => (req.document_id === "doc-a" || req.path === "src/alpha.ts" ? hostA.snapshot() : hostB.snapshot()),
+      observeEditorDocument: async (_pid: string, docId: string) => (docId === "doc-a" ? hostA.snapshot() : hostB.snapshot()),
+      syncEditorDocument: async (pid: string, docId: string, req: Parameters<DocumentFixture["sync"]>[2]) => (docId === "doc-a" ? hostA.sync(pid, docId, req) : hostB.sync(pid, docId, req)),
+      submitEditorDocumentUpdate: async (pid: string, docId: string, req: Parameters<DocumentFixture["submit"]>[2]) => (docId === "doc-a" ? hostA.submit(pid, docId, req) : hostB.submit(pid, docId, req)),
+      createEditorDocumentSnapshot: async (_pid: string, docId: string) => (docId === "doc-a" ? hostA.snapshot() : hostB.snapshot()),
       leaveEditorDocument: async () => undefined,
       replaceEditorDocumentRetention: async () => undefined,
       publishEditorDocumentPresence: async () => undefined,
@@ -405,7 +403,6 @@ describe("inline edit and rename ownership and cancellation", () => {
       previewSearchReplacement: vi.fn()
         .mockReturnValueOnce(previewA.promise)
         .mockReturnValueOnce(previewB.promise),
-      getProjectSourceSymbols: vi.fn(async () => ({ symbols: [] })),
     });
 
     const viewA = new EditorView({ state: EditorState.create({ doc: "const target = 1;\n" }) });
@@ -450,7 +447,6 @@ describe("inline edit and rename ownership and cancellation", () => {
       previewSearchReplacement: vi.fn()
         .mockReturnValueOnce(previewErr.promise)
         .mockReturnValueOnce(previewOk.promise),
-      getProjectSourceSymbols: vi.fn(async () => ({ symbols: [] })),
     });
     await beginRenameCard({ ...makeCtx("src/alpha.ts", viewA), client: client2 }, { symbol: "oldSym" });
     await beginRenameCard({ ...makeCtx("src/beta.ts", viewB), client: client2 }, { symbol: "newSym" });
