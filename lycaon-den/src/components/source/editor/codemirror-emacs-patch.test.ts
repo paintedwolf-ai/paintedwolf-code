@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -21,7 +20,9 @@ describe("CodeMirror Emacs patch", () => {
   });
 
   it("retains Emacs keybindings and commands through a minified production bundle", async () => {
-    const workDir = mkdtempSync(join(tmpdir(), "den-emacs-bundle-"));
+    const cacheRoot = join(denRoot, "node_modules", ".cache");
+    mkdirSync(cacheRoot, { recursive: true });
+    const workDir = mkdtempSync(join(cacheRoot, "den-emacs-bundle-"));
     const outDir = join(workDir, "dist");
     const emacsEntry = denRequire.resolve("@replit/codemirror-emacs");
 
