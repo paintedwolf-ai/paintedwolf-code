@@ -20,7 +20,7 @@ function makeSession(id: string, projectId = "proj-1"): Session {
     owner_person_id: "00000000-0000-4000-8000-000000000002",
     project_id: projectId,
     posture: "build",
-    status: "running",
+    status: "busy",
     created_at: "2026-12-28T00:00:00Z",
     activity_at: "2026-12-28T00:00:00Z",
     updated_at: "2026-12-28T00:00:00Z",
