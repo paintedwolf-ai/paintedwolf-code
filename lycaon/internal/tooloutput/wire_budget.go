@@ -15,6 +15,10 @@ import (
 
 // FitWireJSON bounds the model view without changing outcome, identity, or pagination scalars.
 func FitWireJSON(content string, maxBytes int) (string, bool) {
+	return fitWireJSONWithBodyFields(content, maxBytes, wireBodyFields())
+}
+
+func fitWireJSONWithBodyFields(content string, maxBytes int, bodyFields []string) (string, bool) {
 	if maxBytes <= 0 || len(content) <= maxBytes {
 		return content, false
 	}
@@ -36,7 +40,7 @@ func FitWireJSON(content string, maxBytes int) (string, bool) {
 	}
 	for _, textBytes := range []int{1024, 256, 64, 0} {
 		for _, window := range []int{40, 20, 10, 5, 2, 1, 0} {
-			projected := budgetObject(original, window, textBytes, 0)
+			projected := budgetObjectWithBodyFields(original, window, textBytes, 0, bodyFields)
 			projected["wire_compacted"] = true
 			raw, err := literaljson.Marshal(projected)
 			if err != nil {
@@ -55,6 +59,10 @@ func FitWireJSON(content string, maxBytes int) (string, bool) {
 // halving the window at every level below. A deep tree then gives way before
 // the top-level lists that carry a result's outcome.
 func budgetObject(original map[string]any, window, textBytes, depth int) map[string]any {
+	return budgetObjectWithBodyFields(original, window, textBytes, depth, wireBodyFields())
+}
+
+func budgetObjectWithBodyFields(original map[string]any, window, textBytes, depth int, bodyFields []string) map[string]any {
 	out := make(map[string]any, len(original))
 	for key, value := range original {
 		out[key] = value
@@ -78,15 +86,15 @@ func budgetObject(original map[string]any, window, textBytes, depth int) map[str
 			items := make([]any, 0, len(kept))
 			for _, item := range kept {
 				if object, ok := item.(map[string]any); ok {
-					item = budgetObject(object, window, textBytes, depth+1)
+					item = budgetObjectWithBodyFields(object, window, textBytes, depth+1, bodyFields)
 				}
 				items = append(items, item)
 			}
 			out[key] = items
 		case map[string]any:
-			out[key] = budgetObject(v, window, textBytes, depth+1)
+			out[key] = budgetObjectWithBodyFields(v, window, textBytes, depth+1, bodyFields)
 		case string:
-			if isBodyField(key) && len(v) > textBytes {
+			if slices.Contains(bodyFields, key) && len(v) > textBytes {
 				out[key] = runeclamp.CutBytes(v, textBytes)
 				out[key+"_truncated"] = true
 				if _, exists := out[key+"_bytes"]; !exists {
@@ -96,10 +104,6 @@ func budgetObject(original map[string]any, window, textBytes, depth int) map[str
 		}
 	}
 	return out
-}
-
-func isBodyField(key string) bool {
-	return slices.Contains(wireBodyFields(), key)
 }
 
 var wireBodyFields = sync.OnceValue(func() []string {
