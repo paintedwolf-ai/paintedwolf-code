@@ -19,33 +19,18 @@ from scripts.ci_policy.download import package_payload
 
 PACKAGE = "paintedwolf-repository-fixture"
 
-_PACMAN_SIGNATURE_REFUSAL_MARKERS = (
-    "invalid or corrupted database",
-    "invalid or corrupted package",
-    "pgp signature",
-    "unknown trust",
-    "marginal trust",
-    "bad signature",
-    "signature from",
-    "key could not be looked up",
-)
 
+class PacmanCommandFailure(subprocess.CalledProcessError):
+    """External pacman itself started (wrote pacman.log) and exited 1, followed by clean chown.
 
-class PacmanInstallRefusal(subprocess.CalledProcessError):
-    """Pacman itself refused an untrusted or invalid database/package signature."""
+    External pacman does not emit a typed exit code distinguishing signature/key refusal from
+    other exit-1 operational errors. Callers pair this with unchanged target-root state and an
+    adjacent positive install control on the same channel rather than grepping English prose.
+    """
 
-
-def _is_pacman_signature_refusal(exc: subprocess.CalledProcessError) -> bool:
-    if exc.returncode != 1:
-        return False
-    parts = []
-    for raw in (exc.stderr, exc.output):
-        if isinstance(raw, bytes):
-            parts.append(raw.decode("utf-8", errors="replace"))
-        elif isinstance(raw, str):
-            parts.append(raw)
-    diagnostic = "\n".join(parts).lower()
-    return any(marker in diagnostic for marker in _PACMAN_SIGNATURE_REFUSAL_MARKERS)
+    def __init__(self, returncode: int, cmd, *, root: Path, output=None, stderr=None):
+        super().__init__(returncode, cmd, output=output, stderr=stderr)
+        self.root = root
 
 
 def install(package: Path, root: Path, catalog: Path, expected: str, repository: Path | str | None = None):
@@ -69,22 +54,27 @@ def install(package: Path, root: Path, catalog: Path, expected: str, repository:
             action = ["-Syu", "--noconfirm"]
             if not (root / "usr/share" / PACKAGE / "value").exists():
                 action.append(expected)
-        pacman_refusal: PacmanInstallRefusal | None = None
+        logfile = root / "pacman.log"
+        log_size_before = logfile.stat().st_size if logfile.is_file() else -1
+        pacman_failure: PacmanCommandFailure | None = None
         try:
             subprocess.run(["sudo", "-n", "pacman", "--config", str(config), "--root", str(root),
                             "--dbpath", str(root / "db"), "--cachedir", str(root / "cache"),
                             "--hookdir", str(root / "hooks"), "--gpgdir", str(home),
-                            "--logfile", str(root / "pacman.log"), *action],
+                            "--logfile", str(logfile), *action],
                            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except subprocess.CalledProcessError as exc:
-            if _is_pacman_signature_refusal(exc):
-                pacman_refusal = PacmanInstallRefusal(exc.returncode, exc.cmd, output=exc.output, stderr=exc.stderr)
+            log_size_after = logfile.stat().st_size if logfile.is_file() else -1
+            if exc.returncode == 1 and log_size_after > log_size_before:
+                pacman_failure = PacmanCommandFailure(
+                    exc.returncode, exc.cmd, root=root, output=exc.output, stderr=exc.stderr,
+                )
             else:
                 raise
         finally:
             subprocess.run(["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", "--", str(root)], check=True)
-        if pacman_refusal is not None:
-            raise pacman_refusal
+        if pacman_failure is not None:
+            raise pacman_failure
     query = root / "query.conf"
     query.write_text("[options]\nArchitecture = " + platform.machine() + "\n")
     owned = subprocess.check_output(["pacman", "--config", str(query), "--root", str(root), "--dbpath", str(root / "db"),

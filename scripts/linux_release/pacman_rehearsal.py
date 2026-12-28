@@ -13,7 +13,7 @@ import uuid
 
 from .native_package_records import PackageInput, PacmanSelection, RepositoryRehearsal
 from .openpgp import ephemeral
-from .repository_remote import PACKAGE, PacmanInstallRefusal, install
+from .repository_remote import PACKAGE, PacmanCommandFailure, install
 from .pacman_repository import assemble
 from .pacman_validation import admit
 from .pacman_publication import publish
@@ -119,7 +119,9 @@ package() {{
             mismatched_root = work / "mismatched-root"
             try:
                 install(destination / package.name, mismatched_root, catalog, PACKAGE, channel)
-            except PacmanInstallRefusal:
+            except PacmanCommandFailure as exc:
+                if exc.root != mismatched_root:
+                    raise ValueError(f"pacman failure occurred on unexpected root: {exc.root}") from exc
                 _assert_no_installed_effect(mismatched_root, PACKAGE)
             else:
                 raise ValueError("pacman accepted a database/signature mismatch")
@@ -136,7 +138,9 @@ package() {{
             wrong_successor_root = work / "wrong-successor-root"
             try:
                 install(destination / package.name, wrong_successor_root, original_catalog, PACKAGE, channel)
-            except PacmanInstallRefusal:
+            except PacmanCommandFailure as exc:
+                if exc.root != wrong_successor_root:
+                    raise ValueError(f"pacman failure occurred on unexpected root: {exc.root}") from exc
                 _assert_no_installed_effect(wrong_successor_root, PACKAGE)
             else:
                 raise ValueError("pacman accepted an unavailable successor signing key")
@@ -163,7 +167,9 @@ package() {{
                 r2_mismatched_root = work / "r2-mismatched-root"
                 try:
                     install(destination / package.name, r2_mismatched_root, catalog, PACKAGE, remote_channel)
-                except PacmanInstallRefusal:
+                except PacmanCommandFailure as exc:
+                    if exc.root != r2_mismatched_root:
+                        raise ValueError(f"R2 pacman failure occurred on unexpected root: {exc.root}") from exc
                     _assert_no_installed_effect(r2_mismatched_root, PACKAGE)
                 else:
                     raise ValueError("R2 pacman accepted a database/signature mismatch")

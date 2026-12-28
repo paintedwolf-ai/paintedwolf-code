@@ -20,7 +20,8 @@ from scripts.linux_release import (
     repository_remote as pacman_installation,
 )
 from scripts.linux_release.r2_objects import ImmutableObjectConflict
-from scripts.linux_release.repository_remote import PacmanInstallRefusal
+from scripts.linux_release.repository_remote import PacmanCommandFailure
+from scripts.release_storage import s3 as release_s3
 from scripts.linux_release.signing import digest
 from scripts.verification_tests.distribution.pacman_repository_fixtures import (
     PACKAGE,
@@ -254,11 +255,7 @@ class PacmanRehearsalContractTests(unittest.TestCase):
 
         def fake_install(pkg_path, root, *_a):
             if any(k in root.name for k in ("mismatched", "wrong-successor")):
-                raise PacmanInstallRefusal(
-                    1,
-                    ["sudo", "-n", "pacman", "-Syu"],
-                    stderr=b"error: painted-wolf-code-preview: signature from \"Fixture\" is unknown trust\n",
-                )
+                raise PacmanCommandFailure(1, ["sudo", "-n", "pacman", "-Syu"], root=root)
             ver = "0.0.3" if ("0.0.3" in pkg_path.name) else ("0.0.2" if "0.0.2" in pkg_path.name else "0.0.1")
             val = root / "usr/share" / PACKAGE / "value"
             val.parent.mkdir(parents=True, exist_ok=True)
@@ -296,125 +293,162 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             pacman_rehearsal.main()
         self.assertTrue(receipt_out.is_file())
 
-    def test_pacman_install_distinguishes_signature_refusal_from_tooling_and_cleanup_errors(self):
+    def test_pacman_install_boundary_adapter_distinguishes_started_pacman_from_same_exit_and_cleanup_errors(self):
         pkg = self.work / "pkg.pkg.tar.zst"
         pkg.write_bytes(b"pkg")
 
-        def run_install(subprocess_side_effect, *, check_output_side_effect=None, gpg_side_effect=None):
-            root = self.work / f"root-{abs(hash((str(subprocess_side_effect), str(check_output_side_effect), str(gpg_side_effect))))}"
+        def run_install(label: str, subprocess_side_effect, *, check_output_side_effect=None, gpg_side_effect=None):
+            root = self.work / f"root-{label}"
             with patch.object(pacman_installation, "selection", return_value=({"fingerprint": "F" * 40}, self.work / "pub.asc")), \
                  patch.object(pacman_installation, "keyring", side_effect=lambda *_a: fake_keyring(self.work)), \
                  patch.object(pacman_installation, "run", side_effect=gpg_side_effect), \
                  patch.object(pacman_installation.subprocess, "run", side_effect=subprocess_side_effect), \
                  patch.object(pacman_installation.subprocess, "check_output", side_effect=check_output_side_effect or (lambda *_a, **_kw: PACKAGE + "\n")):
                 pacman_installation.install(pkg, root, self.work / "cat", PACKAGE, self.work / "repo")
+            return root
 
-        # 1. Genuine pacman signature refusal + clean chown -> PacmanInstallRefusal.
+        # 1. Pacman starts (writes --logfile), exits 1, and chown succeeds -> PacmanCommandFailure bound to root.
         calls: list[list[str]] = []
 
-        def genuine_refusal(cmd, **_kw):
+        def pacman_started_and_exited_1(cmd, **_kw):
             calls.append(list(cmd))
             if "pacman" in cmd:
-                raise subprocess.CalledProcessError(1, cmd, stderr=b"error: invalid or corrupted database (PGP signature)\n")
+                logfile = Path(cmd[cmd.index("--logfile") + 1])
+                logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
+                raise subprocess.CalledProcessError(1, cmd, stderr=b"")
             return subprocess.CompletedProcess(cmd, 0)
 
-        with self.assertRaises(PacmanInstallRefusal):
-            run_install(genuine_refusal)
+        with self.assertRaises(PacmanCommandFailure) as ctx:
+            run_install("started-exit1", pacman_started_and_exited_1)
+        self.assertEqual(ctx.exception.root, self.work / "root-started-exit1")
         self.assertTrue(any("chown" in c for c in calls))
 
-        # 2. Missing tooling (exit 127) -> plain CalledProcessError, NOT PacmanInstallRefusal.
-        def missing_pacman(cmd, **_kw):
-            if "pacman" in cmd:
-                raise subprocess.CalledProcessError(127, cmd, stderr=b"pacman: command not found\n")
-            return subprocess.CompletedProcess(cmd, 0)
-
-        with self.assertRaises(subprocess.CalledProcessError) as ctx:
-            run_install(missing_pacman)
-        self.assertNotIsInstance(ctx.exception, PacmanInstallRefusal)
-
-        # 3. Unrelated sudo/service failure (exit 1 without signature diagnostic) -> NOT PacmanInstallRefusal.
-        def sudo_denied(cmd, **_kw):
+        # 2. Same-exit (exit 1) sudo failure before pacman starts (no pacman.log growth) -> NOT PacmanCommandFailure.
+        def sudo_denied_exit_1(cmd, **_kw):
             if "pacman" in cmd:
                 raise subprocess.CalledProcessError(1, cmd, stderr=b"sudo: a password is required\n")
             return subprocess.CompletedProcess(cmd, 0)
 
         with self.assertRaises(subprocess.CalledProcessError) as ctx:
-            run_install(sudo_denied)
-        self.assertNotIsInstance(ctx.exception, PacmanInstallRefusal)
+            run_install("sudo-exit1", sudo_denied_exit_1)
+        self.assertNotIsInstance(ctx.exception, PacmanCommandFailure)
 
-        # 4. Cleanup chown failure after pacman succeeds -> visible CalledProcessError, NOT PacmanInstallRefusal.
+        # 3. Missing tooling (exit 127) -> plain CalledProcessError, NOT PacmanCommandFailure.
+        def missing_pacman_127(cmd, **_kw):
+            if "pacman" in cmd:
+                raise subprocess.CalledProcessError(127, cmd, stderr=b"")
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with self.assertRaises(subprocess.CalledProcessError) as ctx:
+            run_install("missing-127", missing_pacman_127)
+        self.assertNotIsInstance(ctx.exception, PacmanCommandFailure)
+
+        # 4. Cleanup chown failure (exit 1) after pacman succeeds -> visible CalledProcessError, NOT PacmanCommandFailure.
         def chown_failed_after_install(cmd, **_kw):
             if "chown" in cmd:
-                raise subprocess.CalledProcessError(1, cmd, stderr=b"chown: operation not permitted\n")
+                raise subprocess.CalledProcessError(1, cmd, stderr=b"")
             return subprocess.CompletedProcess(cmd, 0)
 
         with self.assertRaises(subprocess.CalledProcessError) as ctx:
-            run_install(chown_failed_after_install)
-        self.assertNotIsInstance(ctx.exception, PacmanInstallRefusal)
+            run_install("chown-after-ok", chown_failed_after_install)
+        self.assertNotIsInstance(ctx.exception, PacmanCommandFailure)
 
-        # 5. Cleanup chown failure after pacman refuses -> cleanup error stays visible (NOT PacmanInstallRefusal).
-        def chown_failed_after_refusal(cmd, **_kw):
+        # 5. Cleanup chown failure (exit 1) after pacman started and exited 1 -> cleanup error stays visible!
+        def chown_failed_after_pacman_fail(cmd, **_kw):
             if "pacman" in cmd:
-                raise subprocess.CalledProcessError(1, cmd, stderr=b"error: invalid or corrupted database (PGP signature)\n")
+                logfile = Path(cmd[cmd.index("--logfile") + 1])
+                logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
+                raise subprocess.CalledProcessError(1, cmd, stderr=b"")
             if "chown" in cmd:
-                raise subprocess.CalledProcessError(1, cmd, stderr=b"chown: failed\n")
+                raise subprocess.CalledProcessError(1, cmd, stderr=b"")
             return subprocess.CompletedProcess(cmd, 0)
 
         with self.assertRaises(subprocess.CalledProcessError) as ctx:
-            run_install(chown_failed_after_refusal)
-        self.assertNotIsInstance(ctx.exception, PacmanInstallRefusal)
+            run_install("chown-after-fail", chown_failed_after_pacman_fail)
+        self.assertNotIsInstance(ctx.exception, PacmanCommandFailure)
 
-        # 6. Post-install -Qoq failure -> plain CalledProcessError, NOT PacmanInstallRefusal.
+        # 6. Post-install -Qoq failure (exit 1) -> plain CalledProcessError, NOT PacmanCommandFailure.
         with self.assertRaises(subprocess.CalledProcessError) as ctx:
-            run_install(lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0),
+            run_install("qoq-exit1", lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0),
                         check_output_side_effect=subprocess.CalledProcessError(1, ["pacman", "-Qoq"]))
-        self.assertNotIsInstance(ctx.exception, PacmanInstallRefusal)
+        self.assertNotIsInstance(ctx.exception, PacmanCommandFailure)
 
-        # 7. Pre-install gpg failure -> plain CalledProcessError, NOT PacmanInstallRefusal.
+        # 7. Pre-install gpg failure (exit 1) -> plain CalledProcessError, NOT PacmanCommandFailure.
         with self.assertRaises(subprocess.CalledProcessError) as ctx:
-            run_install(lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0),
-                        gpg_side_effect=subprocess.CalledProcessError(2, ["gpg", "--check-trustdb"]))
-        self.assertNotIsInstance(ctx.exception, PacmanInstallRefusal)
+            run_install("gpg-exit1", lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0),
+                        gpg_side_effect=subprocess.CalledProcessError(1, ["gpg", "--check-trustdb"]))
+        self.assertNotIsInstance(ctx.exception, PacmanCommandFailure)
 
-    def test_r2_put_distinguishes_immutable_conflict_from_tooling_and_service_errors(self):
+    def test_r2_put_and_s3_boundary_adapters_require_structured_conflict_signal(self):
         key = "release-system-tests/pacman-repositories-abc/generations/g1/pkg.pkg.tar.zst"
         payload = self.work / "payload"
         payload.write_bytes(b"pkg")
 
+        # 1. Exercise real s3.main() -> EX_DATAERR + structured JSON stderr -> fed into real r2_objects.put().
+        s3_stderr = StringIO()
+        with patch.object(sys, "argv", ["s3.py", "immutable", key, str(payload)]), \
+             patch.object(release_s3, "immutable", side_effect=release_s3.ImmutableConflict("conflict", key=key)), \
+             patch.object(sys, "stderr", s3_stderr):
+            with self.assertRaises(SystemExit) as exit_ctx:
+                release_s3.main()
+        self.assertEqual(exit_ctx.exception.code, getattr(os, "EX_DATAERR", 65))
+        structured_err = s3_stderr.getvalue().encode("utf-8")
+        self.assertEqual(json.loads(structured_err.decode("utf-8").strip()),
+                         {"code": "immutable_object_conflict", "key": key})
+
         with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}, clear=False):
-            # Genuine EX_DATAERR (65) immutable conflict -> ImmutableObjectConflict bound to key.
             with patch.object(
                 r2_objects.subprocess,
                 "run",
                 side_effect=subprocess.CalledProcessError(
-                    getattr(os, "EX_DATAERR", 65),
+                    exit_ctx.exception.code,
                     ["python3", "s3.py", "immutable", key],
-                    stderr=b"immutable R2 object already exists with different bytes\n",
+                    stderr=structured_err,
                 ),
             ):
                 with self.assertRaises(ImmutableObjectConflict) as ctx:
                     r2_objects.put(key, payload, False)
             self.assertEqual(ctx.exception.key, key)
 
-            # Missing tooling (exit 127) -> plain CalledProcessError, NOT ImmutableObjectConflict.
+            # 2. Same-exit (EX_DATAERR / 65) raw shell propagation WITHOUT structured JSON -> NOT ImmutableObjectConflict.
             with patch.object(
                 r2_objects.subprocess,
                 "run",
-                side_effect=subprocess.CalledProcessError(127, ["python3", "s3.py"], stderr=b"python3: not found\n"),
+                side_effect=subprocess.CalledProcessError(
+                    getattr(os, "EX_DATAERR", 65),
+                    ["bash", "release-r2-immutable-put.sh"],
+                    stderr=b"immutable R2 object already exists with different bytes\n",
+                ),
             ):
                 with self.assertRaises(subprocess.CalledProcessError) as ctx:
                     r2_objects.put(key, payload, False)
             self.assertNotIsInstance(ctx.exception, ImmutableObjectConflict)
 
-            # Generic service/auth failure (exit 1) -> plain CalledProcessError, NOT ImmutableObjectConflict.
+            # 3. Structured JSON at exit 65 for a DIFFERENT key -> NOT ImmutableObjectConflict.
+            wrong_key_err = json.dumps({"code": "immutable_object_conflict", "key": "release-system-tests/other/key"}).encode()
             with patch.object(
                 r2_objects.subprocess,
                 "run",
-                side_effect=subprocess.CalledProcessError(1, ["python3", "s3.py"], stderr=b"S3 head-object failed\n"),
+                side_effect=subprocess.CalledProcessError(
+                    getattr(os, "EX_DATAERR", 65),
+                    ["python3", "s3.py", "immutable", key],
+                    stderr=wrong_key_err,
+                ),
             ):
                 with self.assertRaises(subprocess.CalledProcessError) as ctx:
                     r2_objects.put(key, payload, False)
             self.assertNotIsInstance(ctx.exception, ImmutableObjectConflict)
+
+            # 4. Missing tooling (exit 127) and service error (exit 1) -> plain CalledProcessError.
+            for code in (127, 1):
+                with self.subTest(returncode=code), patch.object(
+                    r2_objects.subprocess,
+                    "run",
+                    side_effect=subprocess.CalledProcessError(code, ["python3", "s3.py"], stderr=b""),
+                ):
+                    with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                        r2_objects.put(key, payload, False)
+                    self.assertNotIsInstance(ctx.exception, ImmutableObjectConflict)
 
     def _run_rehearsal_scenario(self, work: Path, *, fault_site: str | None = None, fault_kind: str = "exit_127",
                                 observed_child_keys: list[str | None] | None = None):
@@ -459,19 +493,23 @@ class PacmanRehearsalContractTests(unittest.TestCase):
 
         def fake_publish_r2(rec, _dest, cat, _pref, _orig, prev, _reh, op="publish", phase="all"):
             if state["tampered_key"] is not None:
-                if fault_site == "r2-tampered":
-                    if fault_kind == "exit_127":
-                        raise subprocess.CalledProcessError(127, ["aws", "s3api"], stderr=b"aws: command not found\n")
-                    if fault_kind == "service_error":
-                        raise subprocess.CalledProcessError(1, ["python3", "s3.py"], stderr=b"S3 upload failed\n")
-                    if fault_kind == "wrong_key_conflict":
-                        raise ImmutableObjectConflict("release-system-tests/other/key", 65, ["s3.py"], stderr=b"already exists with different bytes\n")
-                raise ImmutableObjectConflict(
-                    state["tampered_key"],
-                    getattr(os, "EX_DATAERR", 65),
-                    ["s3.py", "immutable", state["tampered_key"]],
-                    stderr=b"immutable R2 object already exists with different bytes\n",
-                )
+                # Exercise the real r2_objects._run_immutable_put boundary adapter!
+                tkey = state["tampered_key"]
+                def _adapter_run(cmd, **_kw):
+                    if fault_site == "r2-tampered":
+                        if fault_kind == "exit_127":
+                            raise subprocess.CalledProcessError(127, cmd, stderr=b"")
+                        if fault_kind == "service_error":
+                            raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+                        if fault_kind == "shell_exit_65_no_json":
+                            raise subprocess.CalledProcessError(getattr(os, "EX_DATAERR", 65), cmd, stderr=b"plain prose\n")
+                        if fault_kind == "wrong_key_conflict":
+                            bad = json.dumps({"code": "immutable_object_conflict", "key": "release-system-tests/other/key"}).encode()
+                            raise subprocess.CalledProcessError(getattr(os, "EX_DATAERR", 65), cmd, stderr=bad)
+                    good = json.dumps({"code": "immutable_object_conflict", "key": tkey}).encode()
+                    raise subprocess.CalledProcessError(getattr(os, "EX_DATAERR", 65), cmd, stderr=good)
+                with patch.object(r2_objects.subprocess, "run", side_effect=_adapter_run):
+                    r2_objects._run_immutable_put(tkey, ["python3", "s3.py", "immutable", tkey])
             if phase == "stage":
                 return {"generation": "staged-" + rec["version"]}
             if prev != state["r2_active"] or (op == "publish" and state["r2_withdrawn"]):
@@ -481,27 +519,43 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             state["r2_active"] = "r2-" + rec["version"] + "-" + op
             return {"generation": state["r2_active"]}
 
-        def fake_install(pkg_path, root, *_a):
-            if root.name in ("mismatched-root", "wrong-successor-root", "r2-mismatched-root"):
-                if fault_site == root.name:
-                    if fault_kind == "exit_127":
-                        raise subprocess.CalledProcessError(127, ["sudo", "-n", "pacman"], stderr=b"pacman: command not found\n")
-                    if fault_kind == "chown_cleanup":
-                        raise subprocess.CalledProcessError(1, ["sudo", "-n", "chown"], stderr=b"chown: failed\n")
-                    if fault_kind == "installed_payload":
-                        val = root / "usr/share" / PACKAGE / "value"
-                        val.parent.mkdir(parents=True, exist_ok=True)
-                        val.write_text("leaked\n")
-                        raise PacmanInstallRefusal(1, ["sudo", "-n", "pacman"], stderr=b"invalid or corrupted database\n")
-                    if fault_kind == "installed_local_db":
-                        entry = root / "db/local" / f"{PACKAGE}-0.0.2-1"
-                        entry.mkdir(parents=True, exist_ok=True)
-                        raise PacmanInstallRefusal(1, ["sudo", "-n", "pacman"], stderr=b"invalid or corrupted database\n")
-                raise PacmanInstallRefusal(1, ["sudo", "-n", "pacman"], stderr=b"invalid or corrupted database (PGP signature)\n")
-            ver = "0.0.3" if ("0.0.3" in pkg_path.name) else ("0.0.2" if "0.0.2" in pkg_path.name else "0.0.1")
-            val = root / "usr/share" / PACKAGE / "value"
-            val.parent.mkdir(parents=True, exist_ok=True)
-            val.write_text(ver + "\n")
+        # Exercise the REAL repository_remote.install() boundary adapter!
+        def fake_install_subprocess_run(cmd, **_kw):
+            if "pacman" in cmd:
+                root = Path(cmd[cmd.index("--root") + 1])
+                logfile = Path(cmd[cmd.index("--logfile") + 1])
+                if root.name in ("mismatched-root", "wrong-successor-root", "r2-mismatched-root"):
+                    if fault_site == root.name:
+                        if fault_kind == "exit_127":
+                            raise subprocess.CalledProcessError(127, cmd, stderr=b"")
+                        if fault_kind == "sudo_exit_1_no_log":
+                            raise subprocess.CalledProcessError(1, cmd, stderr=b"sudo: a password is required\n")
+                        if fault_kind == "installed_payload":
+                            logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
+                            val = root / "usr/share" / PACKAGE / "value"
+                            val.parent.mkdir(parents=True, exist_ok=True)
+                            val.write_text("leaked\n")
+                            raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+                        if fault_kind == "installed_local_db":
+                            logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
+                            (root / "db/local" / f"{PACKAGE}-0.0.2-1").mkdir(parents=True, exist_ok=True)
+                            raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+                    logfile.write_text("[PACMAN] Running 'pacman -Syu'\n")
+                    raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+                # Positive install control: write version marker corresponding to active state.
+                active_gen = state["r2_active"] if root.name == "r2-root" else state["active"]
+                ver = "0.0.3" if (active_gen and "0.0.3" in active_gen) else ("0.0.2" if (active_gen and "0.0.2" in active_gen) else "0.0.1")
+                val = root / "usr/share" / PACKAGE / "value"
+                val.parent.mkdir(parents=True, exist_ok=True)
+                if not val.exists() or val.read_text().strip() < ver:
+                    val.write_text(ver + "\n")
+                return subprocess.CompletedProcess(cmd, 0)
+            if "chown" in cmd:
+                root = Path(cmd[-1])
+                if fault_site == root.name and fault_kind == "chown_cleanup":
+                    raise subprocess.CalledProcessError(1, cmd, stderr=b"")
+                return subprocess.CompletedProcess(cmd, 0)
+            return subprocess.CompletedProcess(cmd, 0)
 
         with ExitStack() as stack:
             stack.enter_context(patch.object(pacman_rehearsal.platform, "machine", return_value="x86_64"))
@@ -511,7 +565,11 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             stack.enter_context(patch.object(pacman_rehearsal, "admit", side_effect=fake_admit))
             stack.enter_context(patch.object(pacman_rehearsal, "publish", side_effect=fake_publish))
             stack.enter_context(patch.object(pacman_rehearsal, "publish_r2", side_effect=fake_publish_r2))
-            stack.enter_context(patch.object(pacman_rehearsal, "install", side_effect=fake_install))
+            stack.enter_context(patch.object(pacman_installation, "selection", return_value=({"fingerprint": "F" * 40}, work / "pub.asc")))
+            stack.enter_context(patch.object(pacman_installation, "keyring", side_effect=lambda *_a: fake_keyring(work)))
+            stack.enter_context(patch.object(pacman_installation, "run"))
+            stack.enter_context(patch.object(pacman_installation.subprocess, "run", side_effect=fake_install_subprocess_run))
+            stack.enter_context(patch.object(pacman_installation.subprocess, "check_output", return_value=PACKAGE + "\n"))
             stack.enter_context(patch.object(pacman_rehearsal, "warm_absence"))
             stack.enter_context(patch.object(pacman_rehearsal, "put"))
             stack.enter_context(patch.object(pacman_rehearsal, "public_bytes"))
@@ -522,27 +580,43 @@ class PacmanRehearsalContractTests(unittest.TestCase):
 
     def test_pacman_rehearsal_rejects_unrelated_failures_and_installed_effects_at_all_four_sites(self):
         with patch.dict(os.environ, {}, clear=False):
-            # All 3 install-refusal sites must reject missing tooling, cleanup failures, and installed effects.
+            # Positive control through real install + r2_objects boundary adapters succeeds cleanly.
+            ok_work = self.work / "positive-control"
+            ok_work.mkdir()
+            result = self._run_rehearsal_scenario(ok_work)
+            self.assertTrue(result["isolated_r2_published"])
+            with self.assertRaises(ValueError):
+                pacman_rehearsal._assert_no_installed_effect(ok_work / "native-root", PACKAGE)
+            with self.assertRaises(ValueError):
+                pacman_rehearsal._assert_no_installed_effect(ok_work / "r2-root", PACKAGE)
+
+            # All 3 install-refusal sites must reject missing tooling, same-exit sudo failure, cleanup errors, and installed effects.
             for site in ("mismatched-root", "wrong-successor-root", "r2-mismatched-root"):
                 for fault_kind, expected_exc in (
                     ("exit_127", subprocess.CalledProcessError),
+                    ("sudo_exit_1_no_log", subprocess.CalledProcessError),
                     ("chown_cleanup", subprocess.CalledProcessError),
                     ("installed_payload", ValueError),
                     ("installed_local_db", ValueError),
                 ):
                     with self.subTest(site=site, fault_kind=fault_kind):
+                        case_work = self.work / f"{site}-{fault_kind}"
+                        case_work.mkdir()
                         with self.assertRaises(expected_exc):
-                            self._run_rehearsal_scenario(self.work / f"{site}-{fault_kind}", fault_site=site, fault_kind=fault_kind)
+                            self._run_rehearsal_scenario(case_work, fault_site=site, fault_kind=fault_kind)
 
-            # Site 4 (R2 tampered object) must reject missing tooling, service errors, and wrong-key conflicts.
+            # Site 4 (R2 tampered object) must reject missing tooling, service errors, raw shell exit 65, and wrong-key conflicts.
             for fault_kind, expected_exc in (
                 ("exit_127", subprocess.CalledProcessError),
                 ("service_error", subprocess.CalledProcessError),
-                ("wrong_key_conflict", ValueError),
+                ("shell_exit_65_no_json", subprocess.CalledProcessError),
+                ("wrong_key_conflict", subprocess.CalledProcessError),
             ):
                 with self.subTest(site="r2-tampered", fault_kind=fault_kind):
+                    case_work = self.work / f"r2-tampered-{fault_kind}"
+                    case_work.mkdir()
                     with self.assertRaises(expected_exc):
-                        self._run_rehearsal_scenario(self.work / f"r2-tampered-{fault_kind}", fault_site="r2-tampered", fault_kind=fault_kind)
+                        self._run_rehearsal_scenario(case_work, fault_site="r2-tampered", fault_kind=fault_kind)
 
     def test_pacman_rehearsal_removes_signing_key_for_children_and_test_restores_environment(self):
         # 1. Originally absent LINUX_PACKAGE_SIGNING_KEY remains absent after normal and failing runs.
@@ -550,13 +624,17 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             os.environ.pop("LINUX_PACKAGE_SIGNING_KEY", None)
             with patch.dict(os.environ, {}, clear=False):
                 child_keys: list[str | None] = []
-                self._run_rehearsal_scenario(self.work / "env-absent-ok", observed_child_keys=child_keys)
+                w1 = self.work / "env-absent-ok"
+                w1.mkdir()
+                self._run_rehearsal_scenario(w1, observed_child_keys=child_keys)
                 self.assertTrue(child_keys and all(v is None for v in child_keys))
             self.assertNotIn("LINUX_PACKAGE_SIGNING_KEY", os.environ)
 
             with patch.dict(os.environ, {}, clear=False):
+                w2 = self.work / "env-absent-fail"
+                w2.mkdir()
                 with self.assertRaises(subprocess.CalledProcessError):
-                    self._run_rehearsal_scenario(self.work / "env-absent-fail", fault_site="mismatched-root", fault_kind="exit_127")
+                    self._run_rehearsal_scenario(w2, fault_site="mismatched-root", fault_kind="exit_127")
             self.assertNotIn("LINUX_PACKAGE_SIGNING_KEY", os.environ)
 
         # 2. Synthetic-present LINUX_PACKAGE_SIGNING_KEY is stripped before child processes and restored on exit/exception.
@@ -564,13 +642,17 @@ class PacmanRehearsalContractTests(unittest.TestCase):
         with patch.dict(os.environ, {"LINUX_PACKAGE_SIGNING_KEY": sentinel}, clear=False):
             with patch.dict(os.environ, {}, clear=False):
                 child_keys = []
-                self._run_rehearsal_scenario(self.work / "env-present-ok", observed_child_keys=child_keys)
+                w3 = self.work / "env-present-ok"
+                w3.mkdir()
+                self._run_rehearsal_scenario(w3, observed_child_keys=child_keys)
                 self.assertTrue(child_keys and all(v is None for v in child_keys))
             self.assertEqual(os.environ.get("LINUX_PACKAGE_SIGNING_KEY"), sentinel)
 
             with patch.dict(os.environ, {}, clear=False):
+                w4 = self.work / "env-present-fail"
+                w4.mkdir()
                 with self.assertRaises(subprocess.CalledProcessError):
-                    self._run_rehearsal_scenario(self.work / "env-present-fail", fault_site="r2-tampered", fault_kind="exit_127")
+                    self._run_rehearsal_scenario(w4, fault_site="r2-tampered", fault_kind="exit_127")
             self.assertEqual(os.environ.get("LINUX_PACKAGE_SIGNING_KEY"), sentinel)
 
 
