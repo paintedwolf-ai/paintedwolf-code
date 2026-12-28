@@ -58,7 +58,9 @@ describe("semantic driver XHR idle tracking", () => {
     delete window.__lycaonPending;
     delete window.__lycaonMutations;
     delete window.__lycaonDriver;
-    window.XMLHttpRequest = FakeXMLHttpRequest as unknown as typeof XMLHttpRequest;
+    // Fresh subclass per test so installIdleHooks wraps a clean prototype each run.
+    class IsolatedFakeXHR extends FakeXMLHttpRequest {}
+    window.XMLHttpRequest = IsolatedFakeXHR as unknown as typeof XMLHttpRequest;
     window.fetch = (() =>
       new Promise<Response>((resolve) => {
         fetchResolvers.push(resolve);
