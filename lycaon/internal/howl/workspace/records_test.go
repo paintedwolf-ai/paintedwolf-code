@@ -112,7 +112,7 @@ func TestClosedLeaseIsNotLostAccess(t *testing.T) {
 	}
 }
 
-func TestRootNamesKeepTheirOwnersAcrossRenamesAndDetachments(t *testing.T) {
+func TestRootNamesKeepTheirHoldersAcrossRenamesAndDetachments(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "map.db")
 	// Give p1 an existing reservation before another root asks for that name.
 	const prior = "root-preview-1~0123456789abcdef-1"

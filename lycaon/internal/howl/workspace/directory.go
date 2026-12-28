@@ -36,10 +36,15 @@ func openLedger(ctx context.Context, dir string, mode string) (*sql.DB, error) {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", uri)
-	if err == nil {
-		db.SetMaxOpenConns(1)
+	if err != nil {
+		return nil, err
 	}
-	return db, err
+	db.SetMaxOpenConns(1)
+	if err := recognizeLedgerLayout(ctx, db, "main"); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
 }
 
 func ledgerURI(path, mode string) (string, error) {
@@ -200,14 +205,24 @@ func (d *Directory) copyNames(ctx context.Context, db *sql.DB, mode, to, from st
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, table := range []string{"namespaces", "generations", "reservations", "incarnations"} {
-		// Both schema copies are created by OpenLedger. Compare every column
-		// against the indexed destination and transfer only new or changed rows.
-		// Replacing unchanged rows would advance SQLite's file-change counter
-		// on every write-capable lease, even one that only runs a SELECT.
-		src, dst := from+"."+table, to+"."+table
-		// #nosec G202 -- Both schema names and all four table names come from the closed ledger list above.
-		q := "INSERT OR REPLACE INTO " + dst + " SELECT incoming.* FROM " + src + " AS incoming NATURAL LEFT JOIN " + dst + " AS current WHERE current.scope IS NULL"
+	if err := recognizeLedgerLayout(ctx, tx, "main"); err != nil {
+		return err
+	}
+	if err := recognizeLedgerLayout(ctx, tx, "durable"); err != nil {
+		return err
+	}
+	for _, table := range ledgerLayout {
+		if !table.transfer {
+			continue
+		}
+		// Compare every column explicitly against the indexed destination and
+		// transfer only new or changed rows. Replacing unchanged rows would
+		// advance SQLite's file-change counter on every write-capable lease,
+		// even one that only runs a SELECT.
+		q, err := table.transferSQL(from, to)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
 		}

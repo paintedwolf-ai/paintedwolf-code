@@ -12,8 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
-// Charge free pages and retired roots. The private directory has a sole
-// owner. Audit it once on opening a writer, then reconcile actual file sizes
+// Charge free pages and retired roots. The private directory has a single
+// holder. Audit it once on opening a writer, then reconcile actual file sizes
 // at release. Scratch inventory counts all journals and the spelling ledger.
 const SessionBytes int64 = 256 << 20
 
@@ -128,7 +128,7 @@ func (d *Directory) acquire(ctx context.Context, key string) (_ func(), err erro
 			return
 		}
 		// An interrupted or uncertain commit forces a fresh physical inventory
-		// after all active owners settle. Do not infer success from a file length.
+		// after all active writers settle. Do not infer success from a file length.
 		u.files = nil
 	}), nil
 }
