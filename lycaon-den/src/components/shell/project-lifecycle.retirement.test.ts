@@ -81,7 +81,7 @@ it("updates one existing app notice with host progress and withdraws it at settl
 });
 
 describe("workspace root detach running commands", () => {
-  it("lists exact affected background commands (including archived chats) and refreshes if the set changes before force admission", async () => {
+  it("lists exact affected dependents across categories and binds confirmation to the reviewed digest", async () => {
     vi.clearAllMocks();
     const bg1 = {
       process_id: "bg_1",
@@ -105,17 +105,29 @@ describe("workspace root detach running commands", () => {
       ports: [],
       running: true,
     };
-    expect(
-      formatForcedLifecycleMessage({ background_processes: [bg1, bg2] }),
-    ).toContain("• python3 -m http.server 8000 (127.0.0.1:8000) — Idle server chat");
-    expect(
-      formatForcedLifecycleMessage({ background_processes: [bg1, bg2] }),
-    ).toContain("• npm run watch — Archived watcher (archived)");
+    const formatted = formatForcedLifecycleMessage({
+      documents: [{ document_id: "doc-1", path: "src/app.ts" }],
+      sessions: [{ session_id: "sess-1", status: "running" }],
+      workers: [{ job_id: "job-1", session_id: "sess-1", status: "running" }],
+      overlays: [{ overlay_id: "ov-1", job_id: "job-1", session_id: "sess-1" }],
+      background_processes: [bg1, bg2],
+    });
+    expect(formatted).toContain("• src/app.ts");
+    expect(formatted).toContain("• sess-1");
+    expect(formatted).toContain("• job-1");
+    expect(formatted).toContain("• ov-1");
+    expect(formatted).toContain("• python3 -m http.server 8000 (127.0.0.1:8000) — Idle server chat");
+    expect(formatted).toContain("• npm run watch — Archived watcher (archived)");
 
     seams.detachRoot
       .mockRejectedValueOnce(
         new LycaonApiError("Folder is in use", 409, "root_busy", {
-          details: { background_processes: [bg1] },
+          details: { background_processes: [bg1], dependents_digest: "digest-bg1" },
+        }),
+      )
+      .mockRejectedValueOnce(
+        new LycaonApiError("Folder is in use", 409, "root_busy", {
+          details: { background_processes: [bg1, bg2], dependents_digest: "digest-bg1-bg2" },
         }),
       )
       .mockResolvedValueOnce({ id: "project", roots: [] });
@@ -141,16 +153,129 @@ describe("workspace root detach running commands", () => {
     expect(seams.confirm.mock.calls[1]?.[0]?.message).toContain(
       "2 background commands bound to this folder will stop:",
     );
-    expect(seams.detachRoot).toHaveBeenLastCalledWith("project", "root-2", { force: true });
+    expect(seams.detachRoot).toHaveBeenNthCalledWith(1, "project", "root-2");
+    expect(seams.detachRoot).toHaveBeenNthCalledWith(2, "project", "root-2");
+    expect(seams.detachRoot).toHaveBeenNthCalledWith(3, "project", "root-2", {
+      force: true,
+      dependentsDigest: "digest-bg1-bg2",
+    });
 
     // Cancel stops nothing
     seams.detachRoot.mockReset().mockRejectedValueOnce(
       new LycaonApiError("Folder is in use", 409, "root_busy", {
-        details: { background_processes: [bg1] },
+        details: { background_processes: [bg1], dependents_digest: "digest-bg1" },
       }),
     );
     seams.confirm.mockReset().mockResolvedValueOnce(false);
     await lifecycle.detachProjectRoot("project", "root-2");
+    expect(seams.detachRoot).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed without forcing detach when relisting background processes fails", async () => {
+    vi.clearAllMocks();
+    seams.detachRoot.mockRejectedValueOnce(
+      new LycaonApiError("Folder is in use", 409, "root_busy", {
+        details: {
+          background_processes: [{ process_id: "bg_1", handle: "bg_1", command: "npm run dev", root_id: "root-2" }],
+          dependents_digest: "digest-1",
+        },
+      }),
+    );
+    seams.confirm.mockResolvedValueOnce(true);
+    seams.listBg.mockRejectedValueOnce(new Error("host unreachable"));
+
+    const lifecycle = createRoot((dispose) => {
+      onTestFinished(dispose);
+      return createProjectLifecycle({
+        projects: { byId: () => undefined, upsert: vi.fn(), applyPatch: vi.fn() },
+        activeProjectId: () => "project",
+        activeProject: () => null,
+        report: seams.report,
+      });
+    });
+
+    await expect(lifecycle.detachProjectRoot("project", "root-2")).rejects.toThrow("host unreachable");
+    expect(seams.detachRoot).toHaveBeenCalledTimes(1);
+    expect(seams.detachRoot).toHaveBeenCalledWith("project", "root-2");
+  });
+
+  it("requires fresh consent when host admission rejects a stale digest for changed non-process dependents", async () => {
+    vi.clearAllMocks();
+    seams.detachRoot
+      .mockRejectedValueOnce(
+        new LycaonApiError("Folder is in use", 409, "root_busy", {
+          details: {
+            documents: [{ document_id: "doc-1", path: "src/a.ts" }],
+            workers: [{ job_id: "job-1", session_id: "sess-1", status: "running" }],
+            dependents_digest: "digest-initial",
+          },
+        }),
+      )
+      .mockRejectedValueOnce(
+        new LycaonApiError("Folder is in use", 409, "root_busy", {
+          details: {
+            documents: [
+              { document_id: "doc-1", path: "src/a.ts" },
+              { document_id: "doc-2", path: "src/b.ts" },
+            ],
+            sessions: [{ session_id: "sess-2", status: "running" }],
+            workers: [{ job_id: "job-1", session_id: "sess-1", status: "running" }],
+            overlays: [{ overlay_id: "ov-1", job_id: "job-1", session_id: "sess-1" }],
+            dependents_digest: "digest-refreshed",
+          },
+        }),
+      )
+      .mockResolvedValueOnce({ id: "project", roots: [] });
+    seams.listBg.mockResolvedValue({ processes: [] });
+    seams.confirm.mockResolvedValue(true);
+
+    const lifecycle = createRoot((dispose) => {
+      onTestFinished(dispose);
+      return createProjectLifecycle({
+        projects: { byId: () => undefined, upsert: vi.fn(), applyPatch: vi.fn() },
+        activeProjectId: () => "project",
+        activeProject: () => null,
+        report: seams.report,
+      });
+    });
+
+    await lifecycle.detachProjectRoot("project", "root-2");
+    expect(seams.confirm).toHaveBeenCalledTimes(2);
+    expect(seams.confirm.mock.calls[0]?.[0]?.message).toContain("• src/a.ts");
+    expect(seams.confirm.mock.calls[1]?.[0]?.message).toContain("• src/b.ts");
+    expect(seams.confirm.mock.calls[1]?.[0]?.message).toContain("• ov-1");
+    expect(seams.confirm.mock.calls[1]?.[0]?.message).toContain("• sess-2");
+    expect(seams.detachRoot).toHaveBeenNthCalledWith(2, "project", "root-2", {
+      force: true,
+      dependentsDigest: "digest-initial",
+    });
+    expect(seams.detachRoot).toHaveBeenNthCalledWith(3, "project", "root-2", {
+      force: true,
+      dependentsDigest: "digest-refreshed",
+    });
+  });
+
+  it("fails closed without forcing detach when root_busy omits dependents_digest", async () => {
+    vi.clearAllMocks();
+    seams.detachRoot.mockRejectedValueOnce(
+      new LycaonApiError("Folder is in use", 409, "root_busy", {
+        details: { documents: [{ document_id: "doc-1", path: "src/a.ts" }] },
+      }),
+    );
+    seams.listBg.mockResolvedValueOnce({ processes: [] });
+    seams.confirm.mockResolvedValueOnce(true);
+
+    const lifecycle = createRoot((dispose) => {
+      onTestFinished(dispose);
+      return createProjectLifecycle({
+        projects: { byId: () => undefined, upsert: vi.fn(), applyPatch: vi.fn() },
+        activeProjectId: () => "project",
+        activeProject: () => null,
+        report: seams.report,
+      });
+    });
+
+    await expect(lifecycle.detachProjectRoot("project", "root-2")).rejects.toThrow("Folder is in use");
     expect(seams.detachRoot).toHaveBeenCalledTimes(1);
   });
 });

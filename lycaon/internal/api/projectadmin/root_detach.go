@@ -22,6 +22,10 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	expectedDigest, hasDigest, ok := s.Projects.queryDependentsDigest(w, r)
+	if !ok {
+		return
+	}
 	if _, ok := s.Projects.requireProject(w, r, id); !ok {
 		return
 	}
@@ -52,7 +56,7 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	if dependents.HasAny() && !force {
+	if dependents.HasAny() && (!force || (hasDigest && expectedDigest != dependents.Digest())) {
 		s.Projects.writeRootBusy(w, dependents)
 		return
 	}

@@ -161,6 +161,16 @@ describe("detachProjectRoot", () => {
       "http://127.0.0.1:8787/v1/projects/p1/roots/r1?force=true",
     );
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "DELETE" });
+
+    await client.detachProjectRoot("p1", "r1", {
+      force: true,
+      dependentsDigest: "abc123",
+    });
+
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+      "http://127.0.0.1:8787/v1/projects/p1/roots/r1?force=true&dependents_digest=abc123",
+    );
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "DELETE" });
   });
 });
 
