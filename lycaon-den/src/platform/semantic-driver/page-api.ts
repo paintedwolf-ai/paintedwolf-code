@@ -311,22 +311,71 @@ export function installIdleHooks(): void {
         window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
       });
   }) as typeof fetch;
+
+  type XhrActiveRequest = {
+    entry: ReturnType<typeof logRequest>;
+    settled: boolean;
+    onLoadEnd: () => void;
+  };
+  type XhrState = {
+    method: string;
+    url: string;
+    active?: XhrActiveRequest;
+  };
+  const xhrStates = new WeakMap<XMLHttpRequest, XhrState>();
+  const settleXhr = (xhr: XMLHttpRequest, req: XhrActiveRequest, forceFailed: boolean): void => {
+    if (req.settled) return;
+    req.settled = true;
+    xhr.removeEventListener("loadend", req.onLoadEnd);
+    const state = xhrStates.get(xhr);
+    if (state?.active === req) state.active = undefined;
+    window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
+    if (!forceFailed && xhr.status) req.entry.status = xhr.status;
+    else req.entry.failed = true;
+  };
+
   const OrigOpen = window.XMLHttpRequest.prototype.open;
+  const OrigSend = window.XMLHttpRequest.prototype.send;
   window.XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]): void {
-    const entry = logRequest(method, String(url));
-    this.addEventListener("loadend", () => {
-      window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
-      if (this.status) entry.status = this.status;
-      else entry.failed = true;
-    });
-    window.__lycaonPending = (window.__lycaonPending ?? 0) + 1;
-    return (OrigOpen as (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) => void).call(
+    const prior = xhrStates.get(this)?.active;
+    const result = (OrigOpen as (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) => void).call(
       this,
       method,
       url,
       ...rest,
     );
+    if (prior) settleXhr(this, prior, true);
+    xhrStates.set(this, { method: String(method), url: String(url) });
+    return result;
   } as typeof XMLHttpRequest.prototype.open;
+
+  window.XMLHttpRequest.prototype.send = function (
+    this: XMLHttpRequest,
+    body?: Document | XMLHttpRequestBodyInit | null,
+  ): void {
+    let state = xhrStates.get(this);
+    if (!state) {
+      state = { method: "GET", url: "" };
+      xhrStates.set(this, state);
+    }
+    if (state.active) settleXhr(this, state.active, true);
+    const entry = logRequest(state.method, state.url);
+    const req: XhrActiveRequest = {
+      entry,
+      settled: false,
+      onLoadEnd: () => settleXhr(this, req, false),
+    };
+    state.active = req;
+    window.__lycaonPending = (window.__lycaonPending ?? 0) + 1;
+    this.addEventListener("loadend", req.onLoadEnd, { once: true });
+    try {
+      return OrigSend.call(this, body);
+    } catch (err) {
+      settleXhr(this, req, true);
+      throw err;
+    }
+  } as typeof XMLHttpRequest.prototype.send;
+
   const obs = new MutationObserver(() => {
     window.__lycaonMutations = (window.__lycaonMutations ?? 0) + 1;
   });
@@ -457,24 +506,50 @@ export function installLycaonDriver(): LycaonDriverApi {
         return { ok: false, error: "control not enabled", locators: locatorView(opts), state: readCompactState() };
       }
       noteAimedElement(el);
-      const want = opts.value.trim();
-      const option =
-        [...el.options].find((o) => o.value === opts.value) ??
-        [...el.options].find((o) => o.label.trim().toLowerCase() === want.toLowerCase());
-      if (!option) {
+      const isOptionDisabled = (o: HTMLOptionElement): boolean =>
+        o.disabled || Boolean(o.closest("optgroup[disabled]")) || o.matches(":disabled");
+      const allOptions = [...el.options];
+      const want = opts.value.trim().toLowerCase();
+      const byValue = allOptions.filter((o) => o.value === opts.value);
+      const matches = byValue.length > 0 ? byValue : allOptions.filter((o) => o.label.trim().toLowerCase() === want);
+      if (matches.length === 0) {
         return {
           ok: false,
           error: "no matching option",
-          options: [...el.options].slice(0, 20).map((o) => ({ value: o.value, label: o.label })),
+          options: allOptions.slice(0, 20).map((o) => ({ value: o.value, label: o.label, disabled: isOptionDisabled(o) })),
+          locators: locatorView(opts),
+          state: readCompactState(),
+        };
+      }
+      if (matches.length > 1) {
+        return {
+          ok: false,
+          error: "ambiguous option",
+          matches: matches.slice(0, 20).map((o) => ({ value: o.value, label: o.label, disabled: isOptionDisabled(o) })),
+          locators: locatorView(opts),
+          state: readCompactState(),
+        };
+      }
+      const option = matches[0]!;
+      if (isOptionDisabled(option)) {
+        return {
+          ok: false,
+          error: "option not enabled",
+          option: { value: option.value, label: option.label },
           locators: locatorView(opts),
           state: readCompactState(),
         };
       }
       el.focus();
-      el.value = option.value;
+      option.selected = true;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
-      return { ok: true, selected: { value: option.value, label: option.label }, state: readCompactState() };
+      const selected = el.options[el.selectedIndex] ?? option;
+      return {
+        ok: true,
+        selected: { value: selected.value, label: selected.label, index: selected.index },
+        state: readCompactState(),
+      };
     },
 
     beginEffect: () => beginEffect(),
