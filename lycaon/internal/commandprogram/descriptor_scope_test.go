@@ -173,10 +173,26 @@ func (d realExternalCatDispatch) Launch(ctx context.Context, request OperationRe
 	if err := cmd.Run(); err != nil {
 		return Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
 	}
-	return Produced(completed(0), nil)
+	return Produced(toolcontract.ProducerResult{
+		Status:              0,
+		Terminal:            toolcontract.ProducerCompleted,
+		Complete:            true,
+		PublicationEligible: true,
+		EffectCertainty:     toolcontract.EffectAttempted,
+		Evidence: toolcontract.EvidenceRef{
+			Owner:    "external",
+			OwnerRef: "cat",
+			Kind:     "process",
+		},
+	}, nil)
 }
 
 func TestExternalDrainOfFailingRedirectedInputDoesNotPublishOrSucceed(t *testing.T) {
+	wantEvidence := toolcontract.EvidenceRef{
+		Owner:    "external",
+		OwnerRef: "cat",
+		Kind:     "process",
+	}
 	cases := []struct {
 		name   string
 		script string
@@ -208,6 +224,25 @@ func TestExternalDrainOfFailingRedirectedInputDoesNotPublishOrSucceed(t *testing
 			}
 			if out.Status == 0 {
 				t.Fatalf("status = 0, want nonzero failure (out=%+v)", out)
+			}
+			var foundChild bool
+			for _, child := range out.Children {
+				if child.Command != "external" {
+					continue
+				}
+				foundChild = true
+				if child.Result.Status != 0 || child.Result.Terminal != toolcontract.ProducerCompleted {
+					t.Fatalf("child receipt status/terminal = %d/%s, want 0/completed", child.Result.Status, child.Result.Terminal)
+				}
+				if child.Result.EffectCertainty != toolcontract.EffectAttempted {
+					t.Fatalf("child receipt effect certainty = %s, want attempted", child.Result.EffectCertainty)
+				}
+				if child.Result.Evidence != wantEvidence {
+					t.Fatalf("child receipt evidence = %+v, want %+v", child.Result.Evidence, wantEvidence)
+				}
+			}
+			if !foundChild {
+				t.Fatalf("missing external child receipt in %+v", out.Children)
 			}
 			if got := f.publication.published["dest.txt"]; got != "original\n" {
 				t.Fatalf("dest.txt = %q, want unchanged %q", got, "original\n")
