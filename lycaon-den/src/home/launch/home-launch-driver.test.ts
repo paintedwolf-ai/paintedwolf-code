@@ -97,19 +97,6 @@ let host: FakeHost;
 let client: LycaonClient | null;
 let reconnect: () => void;
 const handoffs: { launchId: string; sessionId: string; followUp?: string }[] = [];
-const settledCounts = new Map<string, number>();
-const settledWaiters = new Map<string, (() => void)[]>();
-
-function waitForDriverSettled(launchId: string, expectedCount = (settledCounts.get(launchId) ?? 0) + 1): Promise<void> {
-  if ((settledCounts.get(launchId) ?? 0) >= expectedCount) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const list = settledWaiters.get(launchId) ?? [];
-    list.push(() => {
-      if ((settledCounts.get(launchId) ?? 0) >= expectedCount) resolve();
-    });
-    settledWaiters.set(launchId, list);
-  });
-}
 
 beforeEach(() => {
   resetHomeLaunchesForTest(memoryHomeOutbox());
@@ -117,21 +104,11 @@ beforeEach(() => {
   host = new FakeHost();
   client = host.client();
   handoffs.length = 0;
-  settledCounts.clear();
-  settledWaiters.clear();
   configureLaunchDriver({
     client: () => client,
     onConnectionChange: (listener) => { reconnect = listener; return () => undefined; },
     handoff: (launchId, chat, followUp) => handoffs.push({ launchId, sessionId: chat.sessionId, ...(followUp ? { followUp } : {}) }),
     sleep: async () => undefined,
-    onDriverSettled: (launchId) => {
-      settledCounts.set(launchId, (settledCounts.get(launchId) ?? 0) + 1);
-      const waiters = settledWaiters.get(launchId);
-      if (waiters) {
-        settledWaiters.delete(launchId);
-        for (const notify of waiters) notify();
-      }
-    },
   });
 });
 
@@ -1014,8 +991,7 @@ describe("home launch persistence", () => {
     };
 
     const haltedId = launch("Prompt halted mid-upload", [chip]);
-    const haltedSettled = waitForDriverSettled(haltedId);
-    driveLaunch(haltedId);
+    const haltedSettled = driveLaunch(haltedId);
     await uploadStartedPromise;
     haltLaunch(haltedId);
     releaseUpload();
@@ -1044,8 +1020,7 @@ describe("home launch persistence", () => {
     };
 
     const controlId = launch("Prompt completed mid-upload control", [chip]);
-    const controlSettled = waitForDriverSettled(controlId);
-    driveLaunch(controlId);
+    const controlSettled = driveLaunch(controlId);
     await uploadStartedPromise;
     releaseUpload();
     await controlSettled;

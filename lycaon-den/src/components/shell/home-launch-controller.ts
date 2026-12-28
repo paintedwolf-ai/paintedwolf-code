@@ -94,7 +94,7 @@ export function createHomeLaunchController(options: Options) {
     loaded ??= loadHomeLaunches().then(({ composition, foregroundLaunchId }) => {
       setRestoredComposition(composition);
       for (const record of homeLaunches.pending()) {
-        if (record.intent !== "discard") driveLaunch(record.launchId);
+        if (record.intent !== "discard") void driveLaunch(record.launchId);
       }
       if (
         foregroundLaunchId && homeLaunches.record(foregroundLaunchId) &&
@@ -120,7 +120,7 @@ export function createHomeLaunchController(options: Options) {
         if (winner !== launchId && options.shell.state.launch?.launchId === launchId) {
           options.shell.openLaunch(winner);
         }
-        driveLaunch(winner);
+        void driveLaunch(winner);
       },
     );
     options.showProjects();
@@ -138,7 +138,7 @@ export function createHomeLaunchController(options: Options) {
   const stop = (launchId: string) => {
     updateLaunch(launchId, (record) => ({ ...record, intent: "stop" }));
     haltLaunch(launchId);
-    driveLaunch(launchId);
+    void driveLaunch(launchId);
   };
 
   /** Removes the idea. A chat the host already created keeps its project. */
@@ -186,7 +186,7 @@ export function createHomeLaunchController(options: Options) {
         compositionId: crypto.randomUUID(),
         compositionRevision: 1,
       },
-      (winner) => driveLaunch(winner),
+      (winner) => { void driveLaunch(winner); },
     );
     options.shell.openLaunch(next);
   };
