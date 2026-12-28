@@ -93,7 +93,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       if (opts?.shouldRun && !opts.shouldRun()) return;
       try {
         const revision = matchesActiveSession(sessionId)
-          ? (deps.appStore.state.queueDraft?.revision ?? sessionRevisions.get(sessionId))
+          ? undefined
           : sessionRevisions.get(sessionId);
         const draft = await action(deps.appStore, client, sessionId, revision);
         if (draft) sessionRevisions.set(sessionId, draft.revision);
