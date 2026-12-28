@@ -198,7 +198,7 @@ class ChangedCoverageSnibIntegrationTests(unittest.TestCase):
         ):
             findings, failed, _ = coverage_changes.run_go(scope)
         self.assertTrue(failed)
-        self.assertTrue(any("Snib invariant tests failed" in f.message for f in findings))
+        self.assertTrue(any("Snib invariant tests failed" in f.text for f in findings))
 
     def test_already_passing_package_still_credits_incremental_snib_statements(self):
         pkgs = _sample_packages()
@@ -238,7 +238,7 @@ class ChangedCoverageSnibIntegrationTests(unittest.TestCase):
             findings, failed, measured = coverage_changes.run_go(scope)
         self.assertFalse(failed)
         self.assertIn("+2 Snib-executed statements", measured)
-        self.assertTrue(any("added +2 covered changed statement(s)" in f.message for f in findings))
+        self.assertTrue(any("added +2 covered changed statement(s)" in f.text for f in findings))
         # Snib binary ran exactly once with only the linked target.
         snib_calls = [c for c in calls if c[0] == "changes-go-snib"]
         self.assertEqual(len(snib_calls), 1)
