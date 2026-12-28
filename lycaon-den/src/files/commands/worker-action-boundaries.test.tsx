@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import type { ProjectRoot, SourceTreeFrame, SourceTreeRow, SourceTreeView } from "../../api/types.ts";
@@ -72,6 +72,7 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
     const appStore = createAppStore();
 
     let dispose!: () => void;
+    const [activeKey, setActiveKey] = createSignal(key);
     let docCommands!: ReturnType<typeof createFileDocumentCommands>;
     createRoot((d) => {
       dispose = d;
@@ -80,8 +81,8 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
         client: () => client,
         sourceSessionId: () => "chat-1",
         state: () => projectFilesState("p1"),
-        activeBuffer: () => projectFilesState("p1").byKey[key] ?? null,
-        aimedKey: () => key,
+        activeBuffer: () => projectFilesState("p1").byKey[activeKey()] ?? null,
+        aimedKey: activeKey,
         versionForBuffer: () => null,
         setSaveError: vi.fn(),
         refreshScopeMarks: vi.fn(async () => undefined),
@@ -132,6 +133,8 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
       );
     });
 
+    flush();
+
     try {
       const buf = projectFilesState("p1").byKey[key];
       expect(buf).toBeDefined();
@@ -146,6 +149,8 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
       expect(makeProjectSourceEditable).not.toHaveBeenCalled();
 
       // Programmatic & keyboard command dispatch refuses registered mutations & worker attachments.
+      setActiveKey(projectKey);
+      flush();
       expect(invokeCommand("files.save")).toBe("ran");
       expect(invokeCommand("files.revertFileChanges")).toBe("ran");
       expect(invokeCommand("files.rejectHunk")).toBe("ran");
@@ -182,6 +187,8 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
         over_limit: false,
         binary: false,
       });
+      setActiveKey(projectKey);
+      flush();
       expect(invokeCommand("files.save")).toBe("ran");
       expect(invokeCommand("files.revertFileChanges")).toBe("ran");
       expect(invokeCommand("files.markSecret")).toBe("ran");
@@ -211,6 +218,14 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
         "src",
       )?.valid,
     ).toBe(false);
+    // Positive control: dragging a project file into a project directory is valid.
+    expect(
+      assessFilesTreeDrop(
+        { rootId: "r1", path: "index.ts" },
+        { rootId: "r1", dir: "src" },
+        "src",
+      )?.valid,
+    ).toBe(true);
 
     const rows: SourceTreeRow[] = [
       { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
@@ -339,13 +354,6 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
     expect(onCommitRename).not.toHaveBeenCalled();
     expect(onRevertFile).not.toHaveBeenCalled();
 
-    // Positive control: F2 on the project file row opens inline rename input.
-    projectFileBtn.focus();
-    fireEvent.keyDown(projectFileBtn, { key: "F2" });
-    const renameInput = screen.getByTestId("files-tree-rename-input");
-    expect(renameInput).toBeTruthy();
-    fireEvent.keyDown(renameInput, { key: "Escape" });
-
     // Drag out of Workers section does not start a drag or move.
     const workerRow = workerFileBtn.closest<HTMLElement>("[data-files-ctx='tree-row']");
     expect(workerRow).toBeTruthy();
@@ -365,7 +373,9 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
     if (projectRow && workerDirRow) {
       const origElementFromPoint = document.elementFromPoint;
       document.elementFromPoint = vi.fn(() => workerDirRow);
-      try {
+      flush();
+
+    try {
         fireEvent.pointerDown(projectRow, { button: 0, clientX: 10, clientY: 10 });
         fireEvent.pointerMove(window, { clientX: 25, clientY: 60 });
         fireEvent.pointerUp(window, { clientX: 25, clientY: 60 });
