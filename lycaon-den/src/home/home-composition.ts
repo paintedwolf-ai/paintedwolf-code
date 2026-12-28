@@ -3,7 +3,7 @@ import type { SessionMode } from "../api/types.ts";
 import { afterPaint } from "../ui/surface-reveal.ts";
 import { launchChipsFromIdea, revokeHomeIdeaAttachment, type HomeIdeaAttachment } from "./idea-attachments.ts";
 import type { CompositionRecord } from "./launch/home-launch-model.ts";
-import { readLaunchBytes, saveComposition } from "./launch/home-launches.ts";
+import { discardPendingCompositionSave, readLaunchBytes, saveComposition } from "./launch/home-launches.ts";
 
 /** What Enter hands to the launch: the frozen revision of one composition. */
 export type FrozenComposition = {
@@ -23,6 +23,10 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
   const [revision, setRevision] = createSignal(0);
   const [text, setText] = createSignal("");
   const [attachments, setAttachments] = createSignal<HomeIdeaAttachment[]>([]);
+  /** Tracks which composition id has local content so an explicit clear only scopes to that draft. */
+  let persistedId: string | null = null;
+  let cancelPendingPaint: (() => void) | undefined;
+  let generation = 0;
 
   const record = (): CompositionRecord | null => {
     if (!text() && attachments().length === 0) return null;
@@ -37,10 +41,33 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
   };
 
   createEffect(() => [text(), attachments(), options.mode()], () => {
-    setRevision((n) => n + 1);
-    return afterPaint(() => {
-      void saveComposition(untrack(record)).catch(() => undefined);
+    const currentId = untrack(id);
+    const hasContent = Boolean(untrack(text)) || untrack(attachments).length > 0;
+    if (!hasContent && persistedId !== currentId) {
+      cancelPendingPaint?.();
+      cancelPendingPaint = undefined;
+      return;
+    }
+    const nextRevision = untrack(revision) + 1;
+    setRevision(nextRevision);
+    if (hasContent) persistedId = currentId;
+    const effectGeneration = generation;
+    const cancel = afterPaint(() => {
+      if (cancelPendingPaint === cancel) cancelPendingPaint = undefined;
+      if (generation !== effectGeneration) return;
+      const snapshot = untrack(record);
+      if (snapshot) {
+        void saveComposition(snapshot).catch(() => undefined);
+      } else if (persistedId === currentId) {
+        persistedId = null;
+        void saveComposition(null, { id: currentId, maxRevision: untrack(revision) }).catch(() => undefined);
+      }
     });
+    cancelPendingPaint = cancel;
+    return () => {
+      if (cancelPendingPaint === cancel) cancelPendingPaint = undefined;
+      cancel();
+    };
   }, { defer: true });
 
   /** Freezes the current revision and starts a new, empty composition. */
@@ -51,6 +78,11 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
       text: text(),
       attachments: attachments(),
     };
+    generation++;
+    cancelPendingPaint?.();
+    cancelPendingPaint = undefined;
+    persistedId = null;
+    discardPendingCompositionSave(frozen.compositionId, frozen.compositionRevision);
     setId(crypto.randomUUID());
     setText("");
     setAttachments([]);
@@ -78,6 +110,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
       }
     }
     if (text() || attachments().length > 0) return;
+    persistedId = saved.id;
     setId(saved.id);
     setText(saved.text);
     setAttachments(restored);
