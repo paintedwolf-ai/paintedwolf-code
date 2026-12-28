@@ -98,19 +98,19 @@ func TestPublisherPublishCost(t *testing.T) {
 		Scope:            api.CostScopeSession,
 		SessionID:        "sess-1",
 		EstimatedNanoUsd: 600_000_000,
-		TokenTotals:      api.TokenTotals{Input: 1000, Output: 250, CacheRead: 10_000},
+		TokenTotals:      api.TokenTotals{Prompt: 1000, Completion: 250, CacheRead: 10_000},
 		Coordinator: api.CostBreakdown{
 			EstimatedNanoUsd: 400_000_000,
-			TokenTotals:      api.TokenTotals{Input: 600, Output: 150},
+			TokenTotals:      api.TokenTotals{Prompt: 600, Completion: 150},
 		},
 		Workers: api.CostBreakdown{
 			EstimatedNanoUsd: 100_000_000,
 			TaskCount:        2,
-			TokenTotals:      api.TokenTotals{Input: 300, Output: 75},
+			TokenTotals:      api.TokenTotals{Prompt: 300, Completion: 75},
 		},
 		Summarizer: api.CostBreakdown{
 			EstimatedNanoUsd: 20_000_000,
-			TokenTotals:      api.TokenTotals{Input: 100, Output: 25},
+			TokenTotals:      api.TokenTotals{Prompt: 100, Completion: 25},
 		},
 		CacheRefresh: &api.CostBreakdown{
 			EstimatedNanoUsd: 80_000_000,
@@ -126,13 +126,13 @@ func TestPublisherPublishCost(t *testing.T) {
 	if got.Scope != api.CostScopeSession || got.SessionID != "sess-1" || got.EstimatedNanoUsd != 600_000_000 {
 		t.Fatalf("published cost header = %+v", got)
 	}
-	if got.Coordinator.EstimatedNanoUsd != 400_000_000 || got.Coordinator.TokenTotals.Input != 600 {
+	if got.Coordinator.EstimatedNanoUsd != 400_000_000 || got.Coordinator.TokenTotals.Prompt != 600 {
 		t.Fatalf("published coordinator = %+v", got.Coordinator)
 	}
-	if got.Workers.EstimatedNanoUsd != 100_000_000 || got.Workers.TaskCount != 2 || got.Workers.TokenTotals.Input != 300 {
+	if got.Workers.EstimatedNanoUsd != 100_000_000 || got.Workers.TaskCount != 2 || got.Workers.TokenTotals.Prompt != 300 {
 		t.Fatalf("published workers = %+v", got.Workers)
 	}
-	if got.Summarizer.EstimatedNanoUsd != 20_000_000 || got.Summarizer.TokenTotals.Input != 100 {
+	if got.Summarizer.EstimatedNanoUsd != 20_000_000 || got.Summarizer.TokenTotals.Prompt != 100 {
 		t.Fatalf("published summarizer = %+v", got.Summarizer)
 	}
 	if got.CacheRefresh == nil || got.CacheRefresh.EstimatedNanoUsd != 80_000_000 || got.CacheRefresh.TokenTotals.CacheRead != 10_000 {
