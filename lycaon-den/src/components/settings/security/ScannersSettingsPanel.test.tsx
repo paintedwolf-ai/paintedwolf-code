@@ -577,7 +577,7 @@ describe("ScannersSettingsPanel", () => {
 
     // A subsequent device-level scanner change is reflected when the project reloads.
     deviceSastEnabled = false;
-    const refreshed = await client.listProjectScanners("p1");
+    const refreshed = await listProjectScanners();
     expect(refreshed.scanners.find((s) => s.id === "lycaon-sast")?.enabled).toBe(false);
     expect(refreshed.scanners.every((s) => s.catalog_source !== "project")).toBe(true);
   });
