@@ -56,7 +56,8 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect(page.getByText(NEEDLE).first()).toBeVisible({ timeout: 60_000 });
 
   await liveChatStage(page).getByTestId("chat-stream").click({ timeout: 15_000 });
-  await page.keyboard.press("ControlOrMeta+f");
+  // Non-Tauri browsers default to the macOS shortcut layout (Meta), even on Linux.
+  await page.keyboard.press("Meta+f");
 
   const findInput = page.getByTestId("find-bar-input");
   await expect(findInput).toBeVisible({ timeout: 30_000 });
@@ -75,11 +76,11 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect(dock.getByTestId("find-bar-host-composer")).toBeVisible();
 
   // Forward navigation advances active match from 1 of 2 -> 2 of 2.
-  await page.keyboard.press("ControlOrMeta+g");
+  await page.keyboard.press("Meta+g");
   await expect(findCount).toHaveText(/^2 of 2$/);
 
   // Reverse navigation returns active match from 2 of 2 -> 1 of 2.
-  await page.keyboard.press("Shift+ControlOrMeta+g");
+  await page.keyboard.press("Shift+Meta+g");
   await expect(findCount).toHaveText(/^1 of 2$/);
 
   await page.keyboard.press("Escape");

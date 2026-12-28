@@ -76,7 +76,8 @@ test("file reveals paint continuous large-tree frames from the dropdown, tabs, a
   await expect(page.getByRole("tab", { name: "file-9998.ts", exact: true })).toBeVisible();
   delayed = true;
 
-  await page.keyboard.press("ControlOrMeta+k");
+  // Non-Tauri browsers default to the macOS shortcut layout (Meta), even on Linux.
+  await page.keyboard.press("Meta+k");
   await page.getByTestId("crossbar-input").fill("Show open files");
   await page.getByTestId("crossbar-action-painted-wolf/platform:files-open-files-list").click();
   const dropdown = await sampleReveal(page, "folder-000/file-0.ts", () => page.getByTestId("files-open-list").getByRole("button", { name: "file-0.ts", exact: true }).click());

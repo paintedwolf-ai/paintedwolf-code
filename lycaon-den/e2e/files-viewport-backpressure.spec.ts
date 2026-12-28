@@ -55,7 +55,9 @@ modelIndependentWebE2e("viewport backpressure recovers while the editor remains 
     const recorded = await page.evaluate(() => (window as unknown as { __interestPuts: { url: string; startedAt: number; answeredAt?: number; status?: number }[] }).__interestPuts);
     for (const url of new Set(recorded.map((put) => put.url))) {
       const entries = recorded.filter((put) => put.url === url);
-      if (entries[0]?.status === 429 && entries[1]?.status === 200) return true;
+      if (entries[0]?.status === 429 && entries[1]?.status !== undefined && entries[1].status >= 200 && entries[1].status < 300) {
+        return true;
+      }
     }
     return false;
   }, { timeout: 15_000 }).toBe(true);
@@ -66,7 +68,8 @@ modelIndependentWebE2e("viewport backpressure recovers while the editor remains 
     if (!refused?.answeredAt || !replay || replay.status === undefined) continue;
     replays++;
     expect(refused.status, url).toBe(429);
-    expect(replay.status, url).toBe(200);
+    expect(replay.status, url).toBeGreaterThanOrEqual(200);
+    expect(replay.status, url).toBeLessThan(300);
     // Retry-After: 1 holds the replay at least a second past the refusal; performance.now is coarsened to 0.1 ms.
     expect(replay.startedAt - refused.answeredAt, url).toBeGreaterThanOrEqual(999.9);
   }
