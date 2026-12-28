@@ -645,6 +645,68 @@ describe("project-background-store", () => {
     expect(projectBackgroundFor("proj_1").recentlyEnded[0]?.session_title).toBe("Fresh 11");
   });
 
+  it("does not let a rejected metadata refresh advance commit arbitration and drop a held reconnect reset plus buffered events", async () => {
+    // Hydrated at old-epoch rev 100 with a tracked session.
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 100,
+      processes: [makeProcess({ process_id: "bg_old", session_id: "sess_1", running: true })],
+    });
+
+    let resolveResync!: (res: ProjectBackgroundProcessListResponse) => void;
+    let resolveMetadata!: (res: ProjectBackgroundProcessListResponse) => void;
+    let calls = 0;
+    const client = stubClient({
+      listProjectBackgroundProcesses: vi.fn(
+        () =>
+          new Promise<ProjectBackgroundProcessListResponse>((resolve) => {
+            calls += 1;
+            if (calls === 1) resolveResync = resolve;
+            else resolveMetadata = resolve;
+          }),
+      ),
+    });
+
+    // 1) Reconnect resync starts and is held.
+    const resyncPromise = resyncProjectBackground(client, "proj_1");
+
+    // 2) Later metadata refresh sees restarted host rev 2 and returns first;
+    //    rejected by old floor 100 so it must NOT advance lastCommittedSnapshotSeq.
+    applyProjectBackgroundSessionEvent(
+      { project_id: "proj_1", id: "sess_1", action: "updated", status: "idle", title: "Restarted" },
+      client,
+    );
+    resolveMetadata({
+      revision: 2,
+      processes: [makeProcess({ process_id: "bg_new", session_id: "sess_1", running: true })],
+    });
+    await Promise.resolve();
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe("bg_old");
+
+    // 3) New-epoch live event rev 3 arrives while reconnect resync is still held.
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_new",
+      session_id: "sess_1",
+      action: "ports_changed",
+      revision: 3,
+      running: true,
+      ports: ["127.0.0.1:7777"],
+    });
+
+    // 4) Held authoritative reconnect resync arrives with rev 1: must commit rev 1 AND replay buffered rev 3!
+    resolveResync({
+      revision: 1,
+      processes: [makeProcess({ process_id: "bg_new", session_id: "sess_1", ports: [], running: true })],
+    });
+    await resyncPromise;
+
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(1);
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe("bg_new");
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.ports).toEqual([
+      "127.0.0.1:7777",
+    ]);
+  });
+
   it("retires a local session patch superseded on the host during disconnect on authoritative resync", async () => {
     applyProjectBackgroundSnapshot("proj_1", {
       revision: 4,

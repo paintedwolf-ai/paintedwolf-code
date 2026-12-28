@@ -390,9 +390,9 @@ function applySnapshotInternal(
   projectId: string,
   snapshot: ProjectBackgroundProcessListResponse,
   options: ApplySnapshotOptions = {},
-): void {
+): boolean {
   const id = projectId.trim();
-  if (!id) return;
+  if (!id) return false;
   const s = state(id);
 
   const isEpochReset =
@@ -401,7 +401,7 @@ function applySnapshotInternal(
     snapshot.revision < s.floor;
 
   if (!isEpochReset && s.hydrated && snapshot.revision < s.floor) {
-    return;
+    return false;
   }
 
   if (isEpochReset) {
@@ -488,6 +488,7 @@ function applySnapshotInternal(
   s.loading = false;
   s.error = null;
   publish(id);
+  return true;
 }
 
 /** Merges a snapshot from `GET /v1/projects/{id}/background` with newer live events. */
@@ -589,8 +590,9 @@ async function refreshProjectBackgroundMetadata(
     if (states.get(id) !== s || seq < s.lastCommittedSnapshotSeq) {
       return;
     }
-    s.lastCommittedSnapshotSeq = seq;
-    applySnapshotInternal(id, snapshot, { fetchedAtPatchSeq });
+    if (applySnapshotInternal(id, snapshot, { fetchedAtPatchSeq })) {
+      s.lastCommittedSnapshotSeq = seq;
+    }
   } catch {
     // Keep existing rows when a background metadata refresh fails.
   }
@@ -634,11 +636,14 @@ export async function resyncProjectBackground(
     s.resyncInFlight = false;
     s.resyncBuffer = [];
     s.resyncBufferOverflowed = false;
-    s.lastCommittedSnapshotSeq = seq;
-    applySnapshotInternal(id, snapshot, {
-      allowEpochReset: true,
-      fetchedAtPatchSeq,
-    });
+    if (
+      applySnapshotInternal(id, snapshot, {
+        allowEpochReset: true,
+        fetchedAtPatchSeq,
+      })
+    ) {
+      s.lastCommittedSnapshotSeq = seq;
+    }
     for (const ev of buffered) {
       if (ev.revision > snapshot.revision) {
         applyEventToState(id, s, ev, false);
