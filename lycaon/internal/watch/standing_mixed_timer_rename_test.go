@@ -70,6 +70,7 @@ func TestStandingWatchMetadataRenameWithElapsedInheritedAt(t *testing.T) {
 
 	// Reload from persisted DB and confirm no replay before 14:30, then due at 14:30.
 	h.attachStore(NewStore(h.db, h.clock, ProjectRootAuthority(h.db)))
+	testutil.FailErr(t, "recover restarted store", h.store.Recover(ctx))
 	reloaded, err := h.engine.Get(ctx, h.projectID, w.WatchID)
 	testutil.FailErr(t, "reload watch", err)
 	if reloaded.Name != renamed || !reloaded.IntervalAnchor.Equal(before.IntervalAnchor) {
