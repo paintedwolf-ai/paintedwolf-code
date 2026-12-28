@@ -19,10 +19,14 @@ import (
 )
 
 type stubObligationKind struct {
+	name         string
 	status       atomic.Value
 	onEnterErr   error
 	onEnterCalls atomic.Int32
 }
+
+func (s *stubObligationKind) Kind() string                          { return s.name }
+func (s *stubObligationKind) ValidateParams(_ map[string]any) error { return nil }
 
 func (s *stubObligationKind) OnPhaseEnter(_ context.Context, _ *api.WorkflowRun, _ string, _ map[string]any) error {
 	s.onEnterCalls.Add(1)
@@ -30,7 +34,7 @@ func (s *stubObligationKind) OnPhaseEnter(_ context.Context, _ *api.WorkflowRun,
 }
 
 func (s *stubObligationKind) Status(_ context.Context, _, _ string) (api.WorkflowRunObligation, error) {
-	if v, ok := s.status.Load().(api.ObligationStatus); ok {
+	if v, ok := s.status.Load().(string); ok {
 		return api.WorkflowRunObligation{Status: v}, nil
 	}
 	return api.WorkflowRunObligation{Status: api.ObligationStatusPending}, nil
@@ -227,9 +231,9 @@ func testSurveyStartDuringLiveTurnDeliversPlanOnce(t *testing.T) {
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureSpec}, dir)
 	testutil.FailErr(t, "create session", err)
 
-	kind := &stubObligationKind{}
+	kind := &stubObligationKind{name: "survey_scan"}
 	kind.status.Store(api.ObligationStatusPending)
-	h.Workflows.Manager.Obligations.Kinds["survey_scan"] = kind
+	h.Workflows.Manager.Obligations.Register(kind)
 
 	h.RegisterManifest(workflowdef.Manifest{
 		ID: "survey-handoff-flow", Version: "1.0.0", Name: "Survey Handoff Flow",
@@ -239,7 +243,7 @@ func testSurveyStartDuringLiveTurnDeliversPlanOnce(t *testing.T) {
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID: "ingest", ActivityLabel: "Ingest",
-				OnEnter:      workflowdef.PhaseOnEnter{Obligations: []workflowdef.PhaseObligationDef{{Kind: "survey_scan"}}},
+				OnEnter:      workflowdef.PhaseOnEnter{Obligations: []workflowdef.ObligationDef{{Kind: "survey_scan"}}},
 				CompleteWhen: "gates_satisfied",
 				Gates:        []string{workflowdef.ObligationGateLeaf("survey_scan")},
 				Next:         "plan",
@@ -309,7 +313,7 @@ func testPersonStopBetweenHostCancelAndSettlementWins(t *testing.T) {
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
 
-	gate := lifecycle.NewState(nil)
+	gate := h.Sessions.Manager.Chats.Gate
 	lt := execution.NewLifetime(gate)
 	journal := execution.NewJournal(h.Store.Turns)
 	journal.SetStopAuthority(lt, gate)
@@ -440,9 +444,9 @@ func testInterveningSamePhaseWritePreservesWakeAndObligationFailure(t *testing.T
 	// Part 2: Obligation start failure with write error is surfaced and remains recoverable.
 	obErr := errors.New("scan start failed before row")
 	writeErr := errors.New("transient vars write failed")
-	kind := &stubObligationKind{onEnterErr: obErr}
+	kind := &stubObligationKind{name: "fail_scan", onEnterErr: obErr}
 	kind.status.Store(api.ObligationStatusEmpty)
-	h.Workflows.Manager.Obligations.Kinds["fail_scan"] = kind
+	h.Workflows.Manager.Obligations.Register(kind)
 
 	var failWrites atomic.Bool
 	failWrites.Store(true)
@@ -456,7 +460,7 @@ func testInterveningSamePhaseWritePreservesWakeAndObligationFailure(t *testing.T
 
 	def := workflowdef.PhaseDef{
 		ID:      "mid",
-		OnEnter: workflowdef.PhaseOnEnter{Obligations: []workflowdef.PhaseObligationDef{{Kind: "fail_scan"}}},
+		OnEnter: workflowdef.PhaseOnEnter{Obligations: []workflowdef.ObligationDef{{Kind: "fail_scan"}}},
 	}
 	if err := h.Workflows.Manager.Obligations.TriggerOnEnter(ctx, curMid, committedEntryID, dir, def); !errors.Is(err, writeErr) {
 		t.Fatalf("TriggerOnEnter with write failure = %v, want %v", err, writeErr)

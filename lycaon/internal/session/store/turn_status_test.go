@@ -84,7 +84,7 @@ func TestLatestTurnHeadStateAndContinuationHandoff(t *testing.T) {
 	exec2, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
 	testutil.FailErr(t, "begin second turn", err)
 	testutil.FailErr(t, "settle second interrupted with handoff", st.Turns.SettleTurnWithHandoff(ctx, exec2.Turn.ID, exec2.Attempt.ID, TurnStatusInterrupted, true, "", "", "paused"))
-	resumed, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}", ResumeTurnID: exec2.Turn.ID})
+	resumed, err := st.Turns.BeginTurn(ctx, TurnStart{ID: exec2.Turn.ID, SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
 	testutil.FailErr(t, "resume turn", err)
 	if resumed.Turn.ContinuationHandoff {
 		t.Fatalf("resumed turn retained continuation_handoff=true")
