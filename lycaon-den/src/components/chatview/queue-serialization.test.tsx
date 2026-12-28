@@ -101,7 +101,7 @@ function createStatefulQueueFixture(initial: Record<string, QueueDraft>, opts?: 
         try {
           return Promise.resolve(apply(sessionId, body));
         } catch (err) {
-          return Promise.reject(err);
+          return Promise.reject(err instanceof Error ? err : new Error(String(err)));
         }
       }
       return new Promise<QueueDraft>((resolve, reject) => {
@@ -116,7 +116,7 @@ function createStatefulQueueFixture(initial: Record<string, QueueDraft>, opts?: 
             try {
               resolve(apply(sessionId, body));
             } catch (err) {
-              reject(err);
+              reject(err instanceof Error ? err : new Error(String(err)));
             }
           },
           fail: (err) => reject(err),
