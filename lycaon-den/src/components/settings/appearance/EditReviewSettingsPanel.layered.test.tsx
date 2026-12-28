@@ -186,4 +186,199 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(updateReviewSettings).not.toHaveBeenCalled();
   });
+
+  it("preserves same-scope A->B->A in-flight revert and persists durable final A when B succeeds", async () => {
+    let resolveB!: (resp: ReviewSettingsResponse) => void;
+    const bPending = new Promise<ReviewSettingsResponse>((resolve) => {
+      resolveB = resolve;
+    });
+    const updateReviewSettings = vi
+      .fn()
+      .mockImplementationOnce(() => bPending)
+      .mockImplementationOnce(
+        async (req: { review_paths?: ReviewSettingsResponse["review_paths"]; expected_revision?: string }) => ({
+          scope: "project" as const,
+          review_paths: req.review_paths ?? [],
+          owned_review_paths: req.review_paths ?? [],
+          inherited_review_paths: [],
+          revision: "rev-3",
+          merged_from: ["bundled", "project"],
+        }),
+      );
+    const client = stubClient({ updateReviewSettings });
+    const appStore = createAppStore();
+    const settingsStore = createSettingsStore();
+    settingsStore.actions.setReview({
+      scope: "project",
+      review_paths: [{ tool: "write", path: "src/a.ts" }],
+      owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
+      inherited_review_paths: [],
+      revision: "rev-1",
+      merged_from: ["bundled", "project"],
+    });
+    const projects = mockProjectsStore([
+      { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
+    ] as never);
+
+    render(() => (
+      <EditReviewSettingsPanel
+        client={client}
+        appStore={appStore}
+        settingsStore={settingsStore}
+        projects={projects}
+        projectDir="/repo"
+        alwaysProjectScope
+      />
+    ));
+    flush();
+
+    // Edit A -> B and wait for save B to be in-flight.
+    fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/b.ts" } });
+    flush();
+    await waitFor(() => expect(updateReviewSettings).toHaveBeenCalledTimes(1));
+    expect(updateReviewSettings).toHaveBeenNthCalledWith(
+      1,
+      { review_paths: [{ tool: "write", path: "src/b.ts" }], expected_revision: "rev-1" },
+      "proj-1",
+    );
+
+    // While B is in-flight, revert B -> A.
+    fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/a.ts" } });
+    flush();
+    expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/a.ts");
+
+    // Resolve B with rev-2; editor must keep A and persist final A on top of rev-2.
+    resolveB({
+      scope: "project",
+      review_paths: [{ tool: "write", path: "src/b.ts" }],
+      owned_review_paths: [{ tool: "write", path: "src/b.ts" }],
+      inherited_review_paths: [],
+      revision: "rev-2",
+      merged_from: ["bundled", "project"],
+    });
+
+    await waitFor(() => expect(updateReviewSettings).toHaveBeenCalledTimes(2));
+    expect(updateReviewSettings).toHaveBeenNthCalledWith(
+      2,
+      { review_paths: [{ tool: "write", path: "src/a.ts" }], expected_revision: "rev-2" },
+      "proj-1",
+    );
+    await waitFor(() => expect(settingsStore.state.review?.revision).toBe("rev-3"));
+    expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/a.ts");
+    expect(settingsStore.state.review?.owned_review_paths).toEqual([{ tool: "write", path: "src/a.ts" }]);
+  });
+
+  it("preserves same-scope A->B->A in-flight revert and keeps durable final A when B fails", async () => {
+    let rejectB!: (err: Error) => void;
+    const bPending = new Promise<ReviewSettingsResponse>((_resolve, reject) => {
+      rejectB = reject;
+    });
+    const updateReviewSettings = vi.fn().mockImplementationOnce(() => bPending);
+    const client = stubClient({ updateReviewSettings });
+    const appStore = createAppStore();
+    const settingsStore = createSettingsStore();
+    settingsStore.actions.setReview({
+      scope: "project",
+      review_paths: [{ tool: "write", path: "src/a.ts" }],
+      owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
+      inherited_review_paths: [],
+      revision: "rev-1",
+      merged_from: ["bundled", "project"],
+    });
+    const projects = mockProjectsStore([
+      { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
+    ] as never);
+
+    render(() => (
+      <EditReviewSettingsPanel
+        client={client}
+        appStore={appStore}
+        settingsStore={settingsStore}
+        projects={projects}
+        projectDir="/repo"
+        alwaysProjectScope
+      />
+    ));
+    flush();
+
+    // Edit A -> B and wait for save B to be in-flight.
+    fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/b.ts" } });
+    flush();
+    await waitFor(() => expect(updateReviewSettings).toHaveBeenCalledTimes(1));
+
+    // While B is in-flight, revert B -> A.
+    fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/a.ts" } });
+    flush();
+
+    // Reject B; editor and store must remain durably at A with no extra save.
+    rejectB(new Error("transient write failure"));
+    await waitFor(() => expect(settingsStore.state.error).toContain("transient write failure"));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+    expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/a.ts");
+    expect(settingsStore.state.review?.owned_review_paths).toEqual([{ tool: "write", path: "src/a.ts" }]);
+  });
+
+  it("never displays or persists stale project A rules while awaiting project B review load", async () => {
+    const updateReviewSettings = vi.fn();
+    const client = stubClient({ updateReviewSettings });
+    const appStore = createAppStore();
+    const settingsStore = createSettingsStore();
+    const [scopeDir, setScopeDir] = createSignal<string | undefined>("/repo-a");
+
+    settingsStore.actions.setReview({
+      scope: "project",
+      review_paths: [
+        { tool: "write", path: "global/**" },
+        { tool: "write", path: "src/project-a.ts" },
+      ],
+      owned_review_paths: [{ tool: "write", path: "src/project-a.ts" }],
+      inherited_review_paths: [{ tool: "write", path: "global/**" }],
+      revision: "rev-a",
+      merged_from: ["bundled", "global", "project"],
+    });
+    const projects = mockProjectsStore([
+      { id: "proj-a", roots: [{ id: "root-a", path: "/repo-a", is_primary: true }] },
+      { id: "proj-b", roots: [{ id: "root-b", path: "/repo-b", is_primary: true }] },
+    ] as never);
+
+    render(() => (
+      <EditReviewSettingsPanel
+        client={client}
+        appStore={appStore}
+        settingsStore={settingsStore}
+        projects={projects}
+        projectDir={scopeDir()}
+        alwaysProjectScope
+      />
+    ));
+    flush();
+    expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/project-a.ts");
+
+    // Switch to project B while settingsStore.state.review still holds stale project A review.
+    setScopeDir("/repo-b");
+    flush();
+
+    // Project A's owned and inherited rules must not be displayed while awaiting project B.
+    expect(screen.queryByTestId("edit-review-path-0")).toBeNull();
+    expect(screen.queryByTestId("edit-review-inherited")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 460));
+    expect(updateReviewSettings).not.toHaveBeenCalled();
+
+    // Once project B's authoritative review arrives, it displays cleanly without auto-persisting.
+    settingsStore.actions.setReview({
+      scope: "project",
+      review_paths: [{ tool: "write", path: "src/project-b.ts" }],
+      owned_review_paths: [{ tool: "write", path: "src/project-b.ts" }],
+      inherited_review_paths: [],
+      revision: "rev-b",
+      merged_from: ["bundled", "project"],
+    });
+    flush();
+
+    expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/project-b.ts");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(updateReviewSettings).not.toHaveBeenCalled();
+  });
 });
