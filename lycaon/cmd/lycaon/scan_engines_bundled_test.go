@@ -40,13 +40,14 @@ func TestRunScanEnginesListCheckAndValidate(t *testing.T) {
 	// Deterministic valid catalog: isolated PATH with a real executable for an external engine.
 	validBin := filepath.Join(binDir, "custom-valid-scanner")
 	testutil.FailErr(t, "write valid scanner binary", os.WriteFile(validBin, []byte("#!/bin/sh\nexit 0\n"), 0o700))
-	validOverlay := `version: 1
-scanners:
+	validOverlay := `scanners:
   - id: custom-valid-engine
     driver: external
+    engine: custom-valid-engine
+    scope_kind: source
     enabled: true
     skip_if_binary_missing: false
-    command: ["custom-valid-scanner", "{{target}}"]
+    command: ["custom-valid-scanner", "{{scan_target}}"]
     output_parser: sarif
     categories: ["sast"]
 `
@@ -62,13 +63,14 @@ scanners:
 	}
 
 	// Deterministic broken catalog: required external engine missing from isolated PATH must fail and name the engine.
-	brokenOverlay := `version: 1
-scanners:
+	brokenOverlay := `scanners:
   - id: custom-broken-engine
     driver: external
+    engine: custom-broken-engine
+    scope_kind: source
     enabled: true
     skip_if_binary_missing: false
-    command: ["missing-custom-scanner", "{{target}}"]
+    command: ["missing-custom-scanner", "{{scan_target}}"]
     output_parser: sarif
     categories: ["sast"]
 `
