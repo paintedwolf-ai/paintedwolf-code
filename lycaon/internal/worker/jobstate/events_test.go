@@ -72,16 +72,18 @@ func TestEnqueueJobEventTxCarriesDistinctWorkerRecordIDWhenPresentAndEmptyWhenAb
 
 	insertJob(jobWithRec)
 	testutil.FailErr(t, "insert worker record", q.InsertWorker(ctx, db.InsertWorkerParams{
-		ID:          recordID,
-		ProjectID:   projectID,
-		SessionID:   sessionID,
-		Name:        "reviewer-wire",
-		AgentType:   "reviewer",
-		ScopeMode:   "read",
-		CharterJson: "{}",
-		OperationID: "op-worker-1",
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		ID:           recordID,
+		ProjectID:    projectID,
+		SessionID:    sessionID,
+		Name:         "reviewer-wire",
+		AgentType:    "reviewer",
+		ScopeMode:    "read",
+		CharterJson:  "{}",
+		FilesJson:    "[]",
+		CriteriaJson: "[]",
+		OperationID:  "op-worker-1",
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	}))
 	testutil.FailErr(t, "insert worker round", q.InsertWorkerRound(ctx, db.InsertWorkerRoundParams{
 		WorkerID:        recordID,
