@@ -78,7 +78,8 @@ describe("occurrence scan", () => {
     expect(collectOccurrenceLines(doc, target)).toEqual([
       2, 3, 4, 5, 6, 7, 8, 9,
     ]);
-    expect(collectOccurrenceLines(doc, target, 3)).toEqual([2, 3, 4]);
+    // Hit cap of 3 stops after two hits on line 2 plus one hit on line 3, deduplicated to [2, 3].
+    expect(collectOccurrenceLines(doc, target, 3)).toEqual([2, 3]);
   });
 
   it("stops at the mark cap", () => {

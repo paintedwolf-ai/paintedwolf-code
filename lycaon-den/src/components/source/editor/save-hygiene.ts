@@ -46,8 +46,13 @@ export function saveHygieneChanges(doc: Text, eol: EolKind, props: EditorConfigP
   }
 
   if (props?.insertFinalNewline === true) {
-    // Empty files remain empty when final newlines are enabled.
-    if (doc.length > 0 && doc.sliceString(doc.length - 1) !== "\n") {
+    // Empty files remain empty, and a trailing whitespace-only line already ends
+    // with a newline once trimmed.
+    const lastLine = doc.line(doc.lines);
+    const postTrimLastLine = trim
+      ? lastLine.text.replace(TRAILING_WHITESPACE, "")
+      : lastLine.text;
+    if (doc.length > 0 && postTrimLastLine.length > 0) {
       changes.push({ from: doc.length, insert: "\n" });
     }
   } else if (stripFinalNewline && terminalCutFrom < doc.length) {
