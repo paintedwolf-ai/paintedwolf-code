@@ -6,18 +6,22 @@ import { MoveSourceDialog, type MoveSourceState } from "./MoveSourceDialog.tsx";
 
 const project = "move-dialog-tests";
 const root = "root-1";
-const roots: ProjectRoot[] = [{ id: root, label: "repo", path: "/repo", is_primary: true }];
+const roots: ProjectRoot[] = [{
+  id: root,
+  label: "repo",
+  path: "/repo",
+  is_primary: true,
+  added_at: "2026-09-01T00:00:00Z",
+  kind: "attached",
+}];
 
-function listing(path: string, dirs: string[]): SourceDirListing {
+function listing(dir: string, dirs: string[]): SourceDirListing {
   return {
+    workspace_id: "ws-1",
     root_id: root,
-    path,
-    entries: dirs.map((name) => ({
-      name,
-      path: path === "." ? name : `${path}/${name}`,
-      is_dir: true,
-      size: 0,
-    })),
+    dir,
+    watch_complete: true,
+    entries: dirs.map((name) => ({ name, is_dir: true })),
   };
 }
 
