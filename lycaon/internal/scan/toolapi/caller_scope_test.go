@@ -557,18 +557,21 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 	// 4. Persisted mixed retained + pruned pass queried BOTH by pass_id
 	// (SummarizeFullPass) AND by scan_ids (scanPackReceipt) produces identical
 	// aggregate counts and structured flags under unrestricted and restricted views.
-	_, err = sqlStore.FullPasses.RecordFullPass(ctx, scanbase.FullPass{
-		ID: "pass-mixed-sql", CanonicalPath: canonA, RequestedAt: t0,
+	testutil.FailErr(t, "InsertFullPass mixed", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-mixed-sql", CanonicalPath: canonA, Scanners: []string{"osv", "trivy"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0, StartOrder: 1,
 		RequiredRoots: []scanbase.RequiredRoot{{
 			RootID: "root-m", Incarnation: "inc-1", ProjectID: "proj-m", CanonicalPath: canonA,
 			Scanners: []string{"osv", "trivy"},
 		}},
-		Members: []scanbase.FullPassMember{
-			{CanonicalPath: canonA, ScannerID: "osv", Phase: api.FullPassMemberWaitingForScanner},
-			{CanonicalPath: canonA, ScannerID: "trivy", Phase: api.FullPassMemberWaitingForScanner},
-		},
-	})
-	testutil.FailErr(t, "RecordFullPass mixed", err)
+	}))
+	ts := t0.UTC().Format(time.RFC3339)
+	_, err = rawDB.ExecContext(ctx, `
+		INSERT OR IGNORE INTO security_assessments (
+			id, canonical_path, source_snapshot_id, required_scanners_json, is_complete,
+			target_kind, target_paths_json, deleted_paths_json, trigger, created_at
+		) VALUES ('pass-mixed-sql', ?, 'snap-m', '["osv","trivy"]', 1, 'full', '[]', '[]', 'manual', ?)`, canonA, ts)
+	testutil.FailErr(t, "insert mixed assessment", err)
 	for _, m := range []struct {
 		id, scanner string
 		prune       bool
@@ -577,16 +580,45 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 		{"scan-mixed-trivy", "trivy", true},
 	} {
 		rec := api.CodeScan{
-			ID: m.id, CanonicalPath: canonA, ScannerID: m.scanner, Status: api.CodeScanStatusComplete,
-			CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap-m",
-			StartedAt: t0.Format(time.RFC3339), CompletedAt: t0.Format(time.RFC3339),
-			FindingsCount: 1, FindingsStored: 1, FindingsMerged: 1,
-			Findings: []api.SecurityFinding{sharedFinding},
+			ID: m.id, AssessmentID: "pass-mixed-sql", CanonicalPath: canonA,
+			SourceSnapshotID: "snap-m", ScannerID: m.scanner,
+			Categories: []api.ScanCategory{api.ScanCategoryDependencies},
+			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
+			TargetKind: api.ScanTargetFull,
+			ExecutionManifest: &api.ScanExecutionManifest{
+				SchemaVersion: "v1", ScannerID: m.scanner, Engine: "test", Driver: "test",
+				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+				FingerprintScheme: api.ScanFingerprintScheme,
+			},
+			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
+			CreatedAt: t0,
 		}
-		testutil.FailErr(t, "Save "+m.id, sqlStore.Writes.Save(ctx, rec, []string{"go.mod"}))
-		testutil.FailErr(t, "RecordMemberStarted "+m.id, sqlStore.FullPasses.RecordMemberStarted(ctx, "pass-mixed-sql", canonA, m.scanner, m.id))
+		testutil.FailErr(t, "Insert "+m.id, sqlStore.Runs.Insert(ctx, rec, nil, ""))
+		claimed, err := sqlStore.Runs.ClaimNext(ctx)
+		testutil.FailErr(t, "ClaimNext "+m.id, err)
+		won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{
+			FindingsCount: 1, Findings: []api.SecurityFinding{sharedFinding},
+		})
+		testutil.FailErr(t, "MarkComplete "+m.id, err)
+		if !won {
+			t.Fatalf("MarkComplete lost for %s", m.id)
+		}
+		testutil.FailErr(t, "SaveIngest "+m.id, sqlStore.Findings.SaveIngest(ctx, m.id, evidence.Record{
+			Artifacts: map[string]any{
+				"findings": []api.SecurityFinding{sharedFinding}, "findings_count": 1, "findings_stored": 1, "findings_merged": 1,
+			},
+		}))
+		_, err = rawDB.ExecContext(ctx,
+			`INSERT OR IGNORE INTO assessment_scan_bindings (assessment_id, scan_id, created_at) VALUES ('pass-mixed-sql', ?, ?)`, m.id, ts)
+		testutil.FailErr(t, "bind "+m.id, err)
 		if m.prune {
-			testutil.FailErr(t, "PruneDetail "+m.id, sqlStore.Writes.PruneDetail(ctx, m.id, t0.Add(time.Minute)))
+			_, err = rawDB.ExecContext(ctx, `UPDATE code_scans SET result_json = NULL, ingest_json = NULL, guidance_json = NULL WHERE id = ?`, m.id)
+			testutil.FailErr(t, "clear detail "+m.id, err)
+			_, err = rawDB.ExecContext(ctx, `DELETE FROM scan_finding_sets WHERE scan_id = ?`, m.id)
+			testutil.FailErr(t, "delete finding set "+m.id, err)
+			_, err = rawDB.ExecContext(ctx, `INSERT INTO history_pruned_bodies(class,owner_id,project_id,pruned_at,reason) VALUES('scan_detail',?,'proj-m','2026-04-02T23:05:00Z','retention_policy')`, m.id)
+			testutil.FailErr(t, "record prune "+m.id, err)
 		}
 	}
 
