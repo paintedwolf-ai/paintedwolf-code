@@ -1385,4 +1385,86 @@ describe("McpSettingsPanel", () => {
     expect(deleteMcpProvider).not.toHaveBeenCalledWith("prov-b", "proj-2");
     expect(deleteMcpProvider).not.toHaveBeenCalledWith("prov-b", "proj-1");
   });
+
+  it("invalidates stale project override writes and busy cleanup across A-B-A return with a fresh save", async () => {
+    const provA: McpProvider = {
+      id: "prov-a",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "http",
+      url: "http://127.0.0.1:4101/mcp",
+      source: "override",
+    };
+    const provB: McpProvider = {
+      id: "prov-b",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "http",
+      url: "http://127.0.0.1:4102/mcp",
+      source: "override",
+    };
+    let resolveFirstA!: () => void;
+    const firstA = new Promise<void>((resolve) => {
+      resolveFirstA = resolve;
+    });
+    let resolveSecondA!: () => void;
+    const secondA = new Promise<void>((resolve) => {
+      resolveSecondA = resolve;
+    });
+    const deleteMcpProvider = vi.fn()
+      .mockReturnValueOnce(firstA)
+      .mockReturnValueOnce(secondA)
+      .mockResolvedValue(undefined);
+    const listMcpProviders = vi.fn(async (pid?: string) =>
+      pid === "proj-1" ? [provA, provB] : [{ ...provB, source: "override" as const }],
+    );
+    const client = mockClient({ listMcpProviders, deleteMcpProvider });
+
+    const [activeProjectId, setActiveProjectId] = createSignal("proj-1");
+    render(() => (
+      <McpSettingsPanel
+        client={client as never}
+        projectId={activeProjectId()}
+        alwaysProjectScope
+      />
+    ));
+    await screen.findByTestId("mcp-provider-prov-a");
+
+    // 1. Start first override operation on proj-1.
+    fireEvent.click(screen.getByTestId("project-override-toggle"));
+    flush();
+    await waitFor(() => expect(deleteMcpProvider).toHaveBeenCalledTimes(1));
+
+    // 2. Transition proj-1 -> proj-2 -> proj-1 (A -> B -> A).
+    flush(() => setActiveProjectId("proj-2"));
+    await waitFor(() => expect(listMcpProviders).toHaveBeenCalledWith("proj-2"));
+    flush(() => setActiveProjectId("proj-1"));
+    await screen.findByTestId("mcp-provider-prov-a");
+
+    // 3. Start a fresh override operation on proj-1 while firstA is still pending.
+    const toggle = screen.getByTestId("project-override-toggle") as HTMLInputElement;
+    fireEvent.click(toggle);
+    flush();
+    await waitFor(() => expect(deleteMcpProvider).toHaveBeenCalledTimes(2));
+    expect(toggle.disabled).toBe(true);
+
+    // 4. Stale firstA resolves while secondA is still pending:
+    //    must NOT issue a stale prov-b write or prematurely release busy.
+    resolveFirstA();
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+    expect(deleteMcpProvider).toHaveBeenCalledTimes(2);
+    expect(deleteMcpProvider).not.toHaveBeenCalledWith("prov-b", "proj-1");
+    expect(toggle.disabled).toBe(true);
+
+    // 5. Now secondA resolves and completes prov-b cleanly.
+    resolveSecondA();
+    await waitFor(() =>
+      expect(deleteMcpProvider).toHaveBeenCalledWith("prov-b", "proj-1"),
+    );
+    await waitFor(() => expect(toggle.disabled).toBe(false));
+  });
 });

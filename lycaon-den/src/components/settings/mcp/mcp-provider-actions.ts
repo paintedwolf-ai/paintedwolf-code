@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { McpCheckRow, McpProvider, UpdateMcpProviderRequest } from "../../../api/types.ts";
 import type { AppNotice } from "../../../notices/notice-model.ts";
 import { catalogProviders, providersForScope } from "../../../settings/mcp/mcp-provider-model.ts";
@@ -24,6 +24,7 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
   const [projectOverrideDraft, setProjectOverrideDraft] = createSignal<
     boolean | undefined
   >();
+  let overrideGeneration = 0;
   const projectOverridePersisted = () =>
     providers().some((s) => s.source === APPROVAL_FIELD_SOURCE.OVERRIDE);
 
@@ -40,10 +41,14 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     createEffect(
       () => [currentClient(), projectId()] as const,
       () => {
+        overrideGeneration += 1;
         setProjectOverrideDraft(undefined);
         setBusyOverride(false);
       },
     );
+    onCleanup(() => {
+      overrideGeneration += 1;
+    });
   };
 
   const applyProviderUpdate = async (
@@ -83,10 +88,13 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
 
   const applyProjectOverride = async (enabled: boolean) => {
     if (enabled === projectOverrideEnabled()) return;
+    const generation = ++overrideGeneration;
     const startClient = currentClient();
     const startProjectId = projectId();
     const stillOwned = () =>
-      currentClient() === startClient && projectId() === startProjectId;
+      overrideGeneration === generation &&
+      currentClient() === startClient &&
+      projectId() === startProjectId;
     setProjectOverrideDraft(enabled);
     setBusyOverride(true);
     setOperationError(undefined);
