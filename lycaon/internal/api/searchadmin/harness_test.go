@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -100,9 +101,20 @@ func (f *searchFixture) attachProject(t *testing.T, name, label string, files ma
 
 func settleProject(t *testing.T, p *project.Project) {
 	t.Helper()
-	root := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
-	testutil.FailErr(t, "settle source inventory for "+root.Path,
-		catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, root))
+	for _, r := range p.Roots {
+		settleProjectRoot(t, p.ID, sourcecatalog.Root{ID: r.ID, Path: r.Path})
+	}
+}
+
+// settleProjectRoot replaces host kernel watcher noise with a controlled
+// stream, ensures the watcher closes before temporary directory cleanup, and
+// awaits a settled source inventory.
+func settleProjectRoot(t *testing.T, projectID string, root sourcecatalog.Root) {
+	t.Helper()
+	repochangetest.ControlStream(t, root.Path, repochange.SettleQuiet)
+	t.Cleanup(func() { repochange.CloseRoot(root.Path) })
+	testutil.FailErr(t, "settle source inventory for "+root.ID,
+		catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), projectID, root))
 }
 
 func (f *searchFixture) seedRow(t *testing.T, row search.IndexRow) {

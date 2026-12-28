@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -55,6 +58,66 @@ func TestExportSearchResultsWritesRequestedFormat(t *testing.T) {
 			t.Fatalf("rows = %d, want the two seeded hits", rows)
 		}
 	})
+}
+
+func TestExportSearchResultsReportsTruncatedWhileRootRefreshing(t *testing.T) {
+	f := newSearchFixture(t)
+	p := f.addProject(t, "RefreshingExporter", "refreshing-root", map[string]string{"a.txt": "unrelated\n"})
+	f.seedRow(t, search.IndexRow{ID: "r1", ProjectID: p.ID, Source: search.SourceTool, HitKind: search.HitKindWeb,
+		Snippet: "refresh-export-token one"})
+	body := jsonBody(t, wire.SearchExportRequest{
+		Query: "refresh-export-token", OriginProjectID: p.ID, Format: wire.SearchExportFormatCSV, CaseSensitive: true,
+	})
+
+	settledBefore := f.post(t, "/v1/search/export", body)
+	if settledBefore.Code != 200 || settledBefore.Header().Get("X-Export-Truncated") != "false" {
+		t.Fatalf("settled before refresh: status=%d truncated=%q body=%s",
+			settledBefore.Code, settledBefore.Header().Get("X-Export-Truncated"), settledBefore.Body.String())
+	}
+
+	root := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
+	var releases []func()
+	released := false
+	releaseAll := func() {
+		if released {
+			return
+		}
+		released = true
+		for _, rel := range releases {
+			rel()
+		}
+	}
+	t.Cleanup(releaseAll)
+	for _, lane := range []string{"searchadmin-export-hold-a", "searchadmin-export-hold-b"} {
+		rel, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
+			Lane: lane, Priority: backgroundwork.PriorityInteractive,
+			Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory},
+			Units:     map[backgroundwork.Resource]int{backgroundwork.ResourceDirectory: 4},
+		})
+		testutil.FailErr(t, "hold directory admission "+lane, err)
+		releases = append(releases, rel)
+	}
+
+	sourcecatalog.Process().InvalidateRoot(root.Path)
+	testutil.WaitFor(t, "source root enters refreshing state", func() bool {
+		status, err := sourcecatalog.Process().Trees.IndexStatus(t.Context(), p.ID, root)
+		return err == nil && status.Refreshing
+	})
+
+	refreshing := f.post(t, "/v1/search/export", body)
+	if refreshing.Code != 200 || refreshing.Header().Get("X-Export-Truncated") != "true" {
+		t.Fatalf("while refreshing: status=%d truncated=%q, want 200 and true",
+			refreshing.Code, refreshing.Header().Get("X-Export-Truncated"))
+	}
+
+	releaseAll()
+	testutil.FailErr(t, "settle after refresh", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, root))
+
+	settledAfter := f.post(t, "/v1/search/export", body)
+	if settledAfter.Code != 200 || settledAfter.Header().Get("X-Export-Truncated") != "false" {
+		t.Fatalf("settled after refresh: status=%d truncated=%q, want 200 and false",
+			settledAfter.Code, settledAfter.Header().Get("X-Export-Truncated"))
+	}
 }
 
 func TestExportSearchResultsSARIFForScanFindings(t *testing.T) {
