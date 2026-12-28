@@ -1099,30 +1099,46 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     flush();
     expect(conds().length).toBe(1);
 
-    // Exercise watch actions + disabled standing watch notice and action callback.
+    // Exercise watch actions + simultaneous paused/disabled standing watch notices and target routing.
     const openedTargets: unknown[] = [];
     const unregisterSink = registerOpenRunningStageSink((target) => {
       openedTargets.push(target);
     });
     const noticeStore = createNoticeStore();
+    const pausedFirstSW = makeStandingWatch({
+      watch_id: "00000000-0000-4000-8000-000000000311",
+      name: "Paused Alpha",
+      state: "paused",
+      state_reason: "consecutive_failures",
+      revision: 2,
+    });
+    const pausedSecondSW = makeStandingWatch({
+      watch_id: "00000000-0000-4000-8000-000000000312",
+      name: "Paused Beta",
+      state: "paused",
+      state_reason: "source_unavailable",
+      revision: 2,
+    });
     const disabledSW = makeStandingWatch({
+      watch_id: "00000000-0000-4000-8000-000000000313",
+      name: "Disabled Gamma",
       state: "disabled",
       state_reason: "owner_access_revoked",
       revision: 3,
     });
+    upsertStandingWatchInStore(pausedFirstSW);
+    upsertStandingWatchInStore(pausedSecondSW);
     upsertStandingWatchInStore(disabledSW);
 
     const actionClient = stubClient({
       getProjectWatchSnapshot: vi.fn(async () => ({
-        watches: [
-          {
-            watch_id: disabledSW.watch_id,
-            owner_kind: "person" as const,
-            project_id: PROJ_ID,
-            revision: disabledSW.revision,
-            standing_watch: disabledSW,
-          },
-        ],
+        watches: [pausedFirstSW, pausedSecondSW, disabledSW].map((sw) => ({
+          watch_id: sw.watch_id,
+          owner_kind: "person" as const,
+          project_id: PROJ_ID,
+          revision: sw.revision,
+          standing_watch: sw,
+        })),
         daily_spend_cap_nano_usd: 0,
         has_unpriced_standing_watch: false,
         sequence: 1, runs: [], enabled_standing_total: 0,
@@ -1162,15 +1178,46 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
 
     const scopeKey = noticeScopeKey(projectScope(PROJ_ID));
+    let pausedNotice: ReturnType<typeof noticeStore.index> extends Map<string, infer T>
+      ? T extends Array<infer U>
+        ? U | undefined
+        : never
+      : never;
+    let disabledNotice: typeof pausedNotice;
     await waitFor(() => {
-      const disabledNotice = noticeStore
+      const scoped = noticeStore.index().get(scopeKey);
+      pausedNotice = scoped?.find((n) => n.code === "standing_watch_paused");
+      disabledNotice = scoped?.find((n) => n.code === "standing_watch_disabled");
+      expect(pausedNotice).toBeTruthy();
+      expect(disabledNotice).toBeTruthy();
+    });
+    pausedNotice?.interaction?.actions?.[0]?.run?.();
+    disabledNotice?.interaction?.actions?.[0]?.run?.();
+    expect(openedTargets).toEqual([
+      { projectId: PROJ_ID, watchId: pausedFirstSW.watch_id },
+      { projectId: PROJ_ID, watchId: disabledSW.watch_id },
+    ]);
+
+    // After the first paused watch resolves, the paused notice retargets to the next paused watch.
+    upsertStandingWatchInStore({
+      ...pausedFirstSW,
+      state: "enabled",
+      state_reason: undefined,
+      revision: pausedFirstSW.revision + 1,
+    });
+    let nextPausedNotice: typeof pausedNotice;
+    await waitFor(() => {
+      nextPausedNotice = noticeStore
         .index()
         .get(scopeKey)
-        ?.find((n) => n.code === "standing_watch_disabled");
-      expect(disabledNotice).toBeTruthy();
-      disabledNotice?.interaction?.actions?.[0]?.run?.();
+        ?.find((n) => n.code === "standing_watch_paused");
+      expect(nextPausedNotice?.message).toContain(pausedSecondSW.name);
     });
-    expect(openedTargets.length).toBe(1);
+    nextPausedNotice?.interaction?.actions?.[0]?.run?.();
+    expect(openedTargets[2]).toEqual({
+      projectId: PROJ_ID,
+      watchId: pausedSecondSW.watch_id,
+    });
 
     await setSessionWatchDeliveryAction(actionClient, SESS_ID, "watch-9", "wake");
     await updateProjectStandingWatchAction(
