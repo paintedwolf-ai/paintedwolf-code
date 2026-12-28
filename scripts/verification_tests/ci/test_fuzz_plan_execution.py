@@ -81,8 +81,13 @@ class FuzzPlanTests(unittest.TestCase):
         with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}):
             code, err = self.run_main("run")
         self.assertEqual(code, 0, err)
-        self.assertIn("3s declared over 2 target(s)", err)
-        self.assertIn("| `./tagged` | `FuzzTagged` | 2 | passed |", summary.read_text())
+        self.assertRegex(err, r"fuzz:\s+complete\b.*\b2/2\b.*\b3s declared\b")
+        self.assertIn("| `./plain` | `FuzzPlain` | 1 | passed |", err)
+        self.assertIn("| `./tagged` | `FuzzTagged` | 2 | passed |", err)
+        step_summary = summary.read_text()
+        self.assertRegex(step_summary, r"### Fuzz run\b.*\bcomplete\b.*\b2/2\b")
+        self.assertIn("| `./plain` | `FuzzPlain` | 1 | passed |", step_summary)
+        self.assertIn("| `./tagged` | `FuzzTagged` | 2 | passed |", step_summary)
 
     def test_a_crasher_fails_the_run(self):
         self.package("plain", "Plain", condition='s == "seed"')
