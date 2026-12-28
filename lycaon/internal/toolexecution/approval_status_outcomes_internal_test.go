@@ -171,13 +171,12 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 			resp := tc.resp
 			mgr := &outcomeCheckpointStub{pollResponse: &resp}
 			var events []tools.DirectIPLifecycleEvent
-			caps := &Capabilities{
-				Approvals: &Approvals{checkpointMgr: mgr},
-				Secrets:   &Secrets{},
-				directIPLifecycle: func(ev tools.DirectIPLifecycleEvent) {
-					events = append(events, ev)
-				},
+			executor := NewExecutor(nil, nil, "implement")
+			executor.Approvals.checkpointMgr = mgr
+			executor.Capabilities.directIPLifecycle = func(ev tools.DirectIPLifecycleEvent) {
+				events = append(events, ev)
 			}
+			caps := executor.Capabilities
 			tctx := tools.ToolContext{
 				Identity: tools.InvocationIdentity{
 					SessionID:  "sess-direct-ip",
