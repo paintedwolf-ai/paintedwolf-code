@@ -19,48 +19,32 @@ export async function clearSecretClipboardText(copy: SecretClipboardCopy): Promi
 }
 
 /**
- * The single clear timer for copied secrets. Remasking never clears; a newer
- * copy restarts the timer, and native ownership decides whether ours is still current.
+ * Per-copy expiry timers for copied secrets. Each acknowledged write schedules
+ * one relative timer so wall-clock jumps never extend a lease; remasking never
+ * clears, and native ownership decides whether a copy is still current.
  */
 export function secretClipboardLease(adapter = {
   write: writeSecretClipboardText,
   clear: clearSecretClipboardText,
 }) {
   let latestRequest = 0;
-  const pending = new Map<SecretClipboardCopy, number>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  const armNext = () => {
-    clearTimeout(timer);
-    timer = undefined;
-    if (pending.size === 0) return;
-    let nextDeadline = Infinity;
-    for (const deadline of pending.values()) {
-      if (deadline < nextDeadline) nextDeadline = deadline;
-    }
-    const delay = Math.max(0, nextDeadline - Date.now());
-    timer = setTimeout(() => {
-      const now = Date.now();
-      const due: SecretClipboardCopy[] = [];
-      for (const [copy, deadline] of pending) {
-        if (deadline <= now) {
-          pending.delete(copy);
-          due.push(copy);
-        }
-      }
-      armNext();
-      for (const copy of due) {
-        void adapter.clear(copy).catch(() => {});
-      }
-    }, delay);
-  };
+  const timers = new Set<ReturnType<typeof setTimeout>>();
 
   const write = async (text: string): Promise<boolean> => {
     const request = ++latestRequest;
     const copy = await adapter.write(text);
-    pending.set(copy, Date.now() + SECRET_COPY_LIFETIME_MS);
-    armNext();
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      void adapter.clear(copy).catch(() => {});
+    }, SECRET_COPY_LIFETIME_MS);
+    timers.add(timer);
     return request === latestRequest;
   };
-  return { write };
+
+  const dispose = () => {
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+  };
+
+  return { write, dispose };
 }

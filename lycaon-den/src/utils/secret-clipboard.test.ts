@@ -272,6 +272,47 @@ describe("secret clipboard lease", () => {
     expect(board.clearCalls).toEqual([1]);
     expect(board.currentValue()).toBe("unrelated-user-copy");
   });
+
+  it("expires after elapsed lifetime even when the system clock moves backward during a pending lease", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-18T12:00:00Z"));
+    const board = createDummyNativeClipboard();
+    const adapter = {
+      write: vi.fn(async (value: string) => board.acquire(value)),
+      clear: board.clear,
+    };
+    const lease = secretClipboardLease(adapter);
+
+    expect(await lease.write("private-secret")).toBe(true);
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS / 2);
+
+    // Roll system wall clock backward by 1 hour while the lease is pending.
+    vi.setSystemTime(new Date("2026-10-18T11:00:00Z"));
+
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS / 2 - 1);
+    expect(board.clear).not.toHaveBeenCalled();
+    expect(board.currentValue()).toBe("private-secret");
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(board.clearCalls).toEqual([1]);
+    expect(board.currentValue()).toBeNull();
+  });
+
+  it("cancels pending expiry timers on dispose", async () => {
+    vi.useFakeTimers();
+    const board = createDummyNativeClipboard();
+    const adapter = {
+      write: vi.fn(async (value: string) => board.acquire(value)),
+      clear: board.clear,
+    };
+    const lease = secretClipboardLease(adapter);
+
+    expect(await lease.write("disposed-secret")).toBe(true);
+    lease.dispose();
+
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS * 2);
+    expect(board.clear).not.toHaveBeenCalled();
+  });
 });
 
 describe("secret clipboard commands", () => {
