@@ -9,7 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,13 +36,6 @@ func (r *recordingOutbox) Notify() {}
 func TestEnqueueJobEventTxCarriesDistinctWorkerRecordIDWhenPresentAndEmptyWhenAbsent(t *testing.T) {
 	ctx := t.Context()
 	store := testdbfixture.Open(t, "store.db")
-	now := db.FormatTime(time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC))
-
-	tx, err := store.DB().BeginTx(ctx, nil)
-	testutil.FailErr(t, "begin tx", err)
-	defer func() { _ = tx.Rollback() }()
-
-	q := db.New(tx)
 	const (
 		projectID  = "proj-wire"
 		sessionID  = "sess-parent"
@@ -48,6 +43,15 @@ func TestEnqueueJobEventTxCarriesDistinctWorkerRecordIDWhenPresentAndEmptyWhenAb
 		jobNoRec   = "job-without-record"
 		recordID   = "rec-distinct-001"
 	)
+	testdbseed.InsertProject(t, store, projectID)
+	testdbseed.InsertSession(t, store, sessionID, projectID)
+	now := timelayout.Format(time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC))
+
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin tx", err)
+	defer func() { _ = tx.Rollback() }()
+
+	q := db.New(tx)
 
 	insertJob := func(jobID string) {
 		testutil.FailErr(t, "insert worker job "+jobID, q.InsertWorkerJob(ctx, db.InsertWorkerJobParams{
