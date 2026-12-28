@@ -8,10 +8,10 @@ function escaped(text) {
   return text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 }
 
-function loadDeclaredProviderKinds() {
+export function loadDeclaredProviderKinds(root = repoRoot) {
   const kinds = new Set();
 
-  const providerKindsPath = path.join(repoRoot, "lycaon/config/packs/painted-wolf/platform/host/provider-kinds.yaml");
+  const providerKindsPath = path.join(root, "lycaon/config/packs/painted-wolf/platform/host/provider-kinds.yaml");
   if (existsSync(providerKindsPath)) {
     const doc = parseYAML(readFileSync(providerKindsPath, "utf8"));
     if (doc && typeof doc === "object" && doc.kinds && typeof doc.kinds === "object") {
@@ -22,7 +22,7 @@ function loadDeclaredProviderKinds() {
     }
   }
 
-  const providersPath = path.join(repoRoot, "lycaon/config/packs/painted-wolf/platform/host/providers.yaml");
+  const providersPath = path.join(root, "lycaon/config/packs/painted-wolf/platform/host/providers.yaml");
   if (existsSync(providersPath)) {
     const doc = parseYAML(readFileSync(providersPath, "utf8"));
     if (doc && typeof doc === "object" && Array.isArray(doc.providers)) {
@@ -63,5 +63,27 @@ export default [
       file: "src/settings/providers/cloudflare-endpoint.ts",
       code: `export const isAnthropic = (kind: string) => kind === "anthropic";`,
     },
+    cases: [
+      {
+        file: "src/settings/providers/cloudflare-endpoint.ts",
+        code: `export const isNative = (kind: string) => kind === "nativegen";`,
+        errors: 1,
+      },
+      {
+        file: "src/settings/providers/cloudflare-endpoint.ts",
+        code: "export const tmpl = () => `nativegen`;",
+        errors: 1,
+      },
+      {
+        file: "src/settings/providers/cloudflare-endpoint.ts",
+        code: `export const unknownKind = (kind: string) => kind === "unknown_vendor";`,
+        errors: 0,
+      },
+      {
+        file: "src/test/client-fixture.ts",
+        code: `export const mockKind = () => "anthropic";`,
+        errors: 0,
+      },
+    ],
   },
 ];

@@ -1,9 +1,11 @@
 // Proves the lint invariants can fail: every invariant and local rule is run through the
 // shipped config on source seeded with its violation.
-import { globSync } from "node:fs";
+import { globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { ESLint } from "eslint";
 import invariants from "./invariants/index.js";
+import { loadDeclaredProviderKinds } from "./invariants/provider-boundary.js";
 import { cases as computationCases } from "./rules/no-computation-in-jsx-callback.js";
 import { cases as errorTextCases } from "./rules/no-error-text-branching.js";
 import { cases as statusCases } from "./rules/no-http-error-status-branching.js";
@@ -28,15 +30,33 @@ for (const invariant of invariants) {
   }
 }
 
+function countRuleErrors(result, entry) {
+  return result.messages.filter(
+    (message) =>
+      message.severity === 2 &&
+      message.ruleId === entry.rule &&
+      (!entry.marker || message.message.includes(entry.marker)),
+  ).length;
+}
+
 const cases = [
-  ...invariants.map((invariant) => ({
-    label: invariant.name,
-    rule: "den/invariants",
-    file: invariant.seed.file ?? invariant.files[0],
-    code: invariant.seed.code,
-    marker: `[${invariant.name}]`,
-    some: true,
-  })),
+  ...invariants.flatMap((invariant) => [
+    {
+      label: invariant.name,
+      rule: "den/invariants",
+      file: invariant.seed.file ?? invariant.files[0],
+      code: invariant.seed.code,
+      marker: `[${invariant.name}]`,
+      some: true,
+    },
+    ...(invariant.cases ?? []).map((extra) => ({
+      ...extra,
+      label: invariant.name,
+      rule: "den/invariants",
+      file: extra.file ?? invariant.seed.file ?? invariant.files[0],
+      marker: `[${invariant.name}]`,
+    })),
+  ]),
   ...[
     ["den/no-computation-in-jsx-callback", computationCases],
     ["den/no-error-text-branching", errorTextCases],
@@ -64,13 +84,53 @@ const cases = [
 const eslint = new ESLint({ cwd: denRoot });
 for (const entry of cases) {
   const [result] = await eslint.lintText(entry.code, { filePath: path.join(denRoot, entry.file) });
-  const found = result.messages.filter(
-    (message) => message.ruleId === entry.rule && (!entry.marker || message.message.includes(entry.marker)),
-  ).length;
+  const fatals = result.messages.filter((message) => message.fatal);
+  if (fatals.length > 0) {
+    failures.push(`${entry.label}: fatal parse error in ${entry.file}: ${fatals[0].message}\n    ${entry.code.trim()}`);
+    continue;
+  }
+  const ignored = result.messages.find((message) => message.ruleId === null && /ignored/i.test(message.message));
+  if (ignored) {
+    failures.push(`${entry.label}: input file was ignored (${entry.file}): ${ignored.message}`);
+    continue;
+  }
+  const found = countRuleErrors(result, entry);
   // A seed may trip its rule more than once; a rule case states its exact count.
   if (entry.some ? found === 0 : found !== entry.errors) {
-    failures.push(`${entry.label}: expected ${entry.some ? "a report" : `${entry.errors} report(s)`} in ${entry.file}, found ${found}\n    ${entry.code.trim()}`);
+    failures.push(`${entry.label}: expected ${entry.some ? "an error report" : `${entry.errors} error report(s)`} in ${entry.file}, found ${found}\n    ${entry.code.trim()}`);
   }
+}
+
+// Prove that demoting a rule to warning severity fails error-only canary enforcement.
+const demotedEslint = new ESLint({
+  cwd: denRoot,
+  overrideConfig: [{ rules: { "den/invariants": ["warn", invariants] } }],
+});
+const demotionSample = cases.find((entry) => entry.rule === "den/invariants" && entry.some);
+if (demotionSample) {
+  const [demotedResult] = await demotedEslint.lintText(demotionSample.code, {
+    filePath: path.join(denRoot, demotionSample.file),
+  });
+  const demotedErrors = countRuleErrors(demotedResult, demotionSample);
+  if (demotedErrors !== 0) {
+    failures.push(`severity-demotion-guard: expected 0 error reports when den/invariants is demoted to warn, found ${demotedErrors}`);
+  }
+}
+
+// Prove that both provider YAML catalogs contribute distinct kinds to loadDeclaredProviderKinds.
+const catalogTmp = mkdtempSync(path.join(os.tmpdir(), "den-provider-catalog-"));
+try {
+  const hostDir = path.join(catalogTmp, "lycaon/config/packs/painted-wolf/platform/host");
+  mkdirSync(hostDir, { recursive: true });
+  writeFileSync(path.join(hostDir, "provider-kinds.yaml"), "kinds:\n  shared_kind: {}\n  kinds_only: {}\n");
+  writeFileSync(path.join(hostDir, "providers.yaml"), "providers:\n  - kind: shared_kind\n  - kind: providers_only\n");
+  const loaded = loadDeclaredProviderKinds(catalogTmp);
+  const expected = ["kinds_only", "providers_only", "shared_kind"];
+  if (JSON.stringify(loaded) !== JSON.stringify(expected)) {
+    failures.push(`provider-boundary catalog union: expected ${JSON.stringify(expected)}, got ${JSON.stringify(loaded)}`);
+  }
+} finally {
+  rmSync(catalogTmp, { recursive: true, force: true });
 }
 
 if (failures.length > 0) {
