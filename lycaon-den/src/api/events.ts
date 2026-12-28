@@ -199,18 +199,20 @@ export type EventSubscription = {
 
 function waitReconnectDelay(
   ms: number,
-  registerWake: (wake: () => void) => void,
+  wakes: Set<() => void>,
 ): Promise<void> {
   if (ms <= 0) return Promise.resolve();
   return new Promise((resolve) => {
+    const wake = () => {
+      clearTimeout(timer);
+      wakes.delete(wake);
+      resolve();
+    };
     const timer = setTimeout(() => {
-      registerWake(() => undefined);
+      wakes.delete(wake);
       resolve();
     }, ms);
-    registerWake(() => {
-      clearTimeout(timer);
-      resolve();
-    });
+    wakes.add(wake);
   });
 }
 
@@ -330,7 +332,13 @@ export function subscribeEvents(
   let attempt = 0;
   let afterCursor = "";
   let runVersion = 0;
-  let wakeDelay: (() => void) | undefined;
+  const wakeDelays = new Set<() => void>();
+  const wakeAllDelays = () => {
+    for (const wake of [...wakeDelays]) {
+      wakeDelays.delete(wake);
+      wake();
+    }
+  };
   const boardCoalescer = options.storeActions
     ? createStoreBoardCoalescer(options.storeActions)
     : undefined;
@@ -454,7 +462,7 @@ export function subscribeEvents(
     }
     if (envelope.topic === EVENT_TOPIC.BOARD) {
       const boardEvent = envelope.data;
-      boardCoalescer?.schedule(boardEvent);
+      if (!closed) boardCoalescer?.schedule(boardEvent);
       const handler = handlers.board;
       if (handler) handler(boardEvent, envelope.scope);
     } else {
@@ -500,10 +508,7 @@ export function subscribeEvents(
     );
     const delay = reconnectDelayMs(attempt);
     options.onReconnectAttempt?.(attempt, delay);
-    await waitReconnectDelay(delay, (wake) => {
-      wakeDelay = wake;
-    });
-    wakeDelay = undefined;
+    await waitReconnectDelay(delay, wakeDelays);
   };
 
   const run = async (
@@ -583,12 +588,14 @@ export function subscribeEvents(
     }
   };
 
-  const startRun = (...args: Parameters<typeof run>): Promise<void> => {
-    const stream = run(...args);
+  const trackStream = (stream: Promise<void>): Promise<void> => {
     streams.add(stream);
     void stream.then(() => streams.delete(stream), () => streams.delete(stream));
     return stream;
   };
+
+  const startRun = (...args: Parameters<typeof run>): Promise<void> =>
+    trackStream(run(...args));
 
   /** Reconnect from the last applied envelope to replay the failed update. */
   function reopenAfterFailedApply(
@@ -600,14 +607,15 @@ export function subscribeEvents(
     armFallback();
     options.onError?.(err);
     const version = (runVersion += 1);
+    wakeAllDelays();
     controller.abort();
     controller = new AbortController();
     const { signal } = controller;
-    void (async () => {
+    void trackStream((async () => {
       await backoffBeforeReconnect();
       if (closed || version !== runVersion) return;
-      await startRun(version, signal, "reconnect");
-    })();
+      await run(version, signal, "reconnect");
+    })());
   }
 
   const restart = (cursor: string) => {
@@ -619,6 +627,7 @@ export function subscribeEvents(
     afterCursor = cursor;
     attempt = 0;
     runVersion += 1;
+    wakeAllDelays();
     controller.abort();
     controller = new AbortController();
     streamConnected = false;
@@ -635,16 +644,16 @@ export function subscribeEvents(
     ready,
     wakeReconnect: () => {
       attempt = 0;
-      wakeDelay?.();
+      wakeAllDelays();
     },
     resumeAfter: restart,
     close: () => {
       closed = true;
       settleReady();
       stopFallback();
-      wakeDelay?.();
-      boardCoalescer?.cancel();
+      wakeAllDelays();
       deliveryQueue.flush();
+      boardCoalescer?.cancel();
       controller.abort();
       return Promise.allSettled([...streams]).then(() => undefined);
     },
