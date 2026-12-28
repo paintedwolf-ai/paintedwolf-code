@@ -44,29 +44,55 @@ webE2e.describe("boot", () => {
     const lightRgb = hexToCssRgb(stockFixture.light);
     const darkRgb = hexToCssRgb(stockFixture.dark);
 
-    // Cold-start system light.
+    // 1. Mounted shell under system light.
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/");
     await expectShellReady(page);
     await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe(lightRgb);
 
-    // Cold-start system dark.
+    // 2. Mounted shell under system dark.
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/");
     await expectShellReady(page);
     await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe(darkRgb);
 
-    // Explicit light override while OS prefers dark.
-    await page.evaluate(() => {
-      document.documentElement.setAttribute("data-den-appearance", "light");
-    });
-    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe(lightRgb);
+    // Hold the app bundle so we measure the real pre-bundle index.html bootstrap + inline boot script.
+    await page.route("**/src/index.tsx*", (route) =>
+      route.fulfill({ status: 200, contentType: "application/javascript", body: "" }),
+    );
 
-    // Explicit dark override while OS prefers light.
+    const readBootColors = () =>
+      page.evaluate(() => ({
+        appearance: document.documentElement.getAttribute("data-den-appearance"),
+        html: getComputedStyle(document.documentElement).backgroundColor,
+        body: getComputedStyle(document.body).backgroundColor,
+        fallback: getComputedStyle(document.getElementById("den-boot-fallback")!).backgroundColor,
+      }));
+
+    // 3. Explicit light boot-memo override while OS prefers dark.
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.evaluate(() => {
+      localStorage.setItem("paintedwolf.boot-theme", JSON.stringify({ mode: "light" }));
+    });
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect.poll(readBootColors).toEqual({
+      appearance: "light",
+      html: lightRgb,
+      body: lightRgb,
+      fallback: lightRgb,
+    });
+
+    // 4. Explicit dark boot-memo override while OS prefers light.
     await page.emulateMedia({ colorScheme: "light" });
     await page.evaluate(() => {
-      document.documentElement.setAttribute("data-den-appearance", "dark");
+      localStorage.setItem("paintedwolf.boot-theme", JSON.stringify({ mode: "dark" }));
     });
-    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe(darkRgb);
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect.poll(readBootColors).toEqual({
+      appearance: "dark",
+      html: darkRgb,
+      body: darkRgb,
+      fallback: darkRgb,
+    });
   });
 });
