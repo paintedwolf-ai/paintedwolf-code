@@ -317,10 +317,7 @@ func TestCombinedPathAndHeldReleaseRequiresPathRungsWithPresence(t *testing.T) {
 	)
 	testutil.FailErr(t, "build path plan", err)
 
-	fingerprints := []secretmatch.SecretFingerprint{{
-		RuleID:    secretmatch.ManagedRuleID,
-		ValueHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-	}}
+	fingerprints := []secretmatch.SecretFingerprint{"fp-deploy-key"}
 	secretGrant := hitl.ApprovalGrant{
 		ID: "grant_secret_chat", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: f.sessionID, ProjectID: testdbseed.DefaultProjectID,
 		Predicate: hitl.ApprovalGrantPredicate{
@@ -331,32 +328,32 @@ func TestCombinedPathAndHeldReleaseRequiresPathRungsWithPresence(t *testing.T) {
 		Title:   hitl.TitleAllowForThisChat, Coverage: "protected value for this chat", GrantedAt: time.Now().UTC(),
 		ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a secret value or recipient changes",
 	}
-	baseNetGrant := hitl.ApprovalGrant{
-		ID: "grant_net_chat", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: f.sessionID, ProjectID: testdbseed.DefaultProjectID,
-		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryNetwork, Pattern: "api.example.com"},
-		Title:     hitl.TitleAllowForThisChat, Coverage: "api.example.com", GrantedAt: time.Now().UTC(),
-		ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a different host is requested",
+	baseToolGrant := hitl.ApprovalGrant{
+		ID: "grant_tool_chat", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: f.sessionID, ProjectID: testdbseed.DefaultProjectID,
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryTool, Pattern: "http_request"},
+		Title:     hitl.TitleAllowForThisChat, Coverage: "http_request", GrantedAt: time.Now().UTC(),
+		ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a different tool is requested",
 	}
-	netPlan, err := hitl.NewApprovalPlan(
+	toolPlan, err := hitl.NewApprovalPlan(
 		action,
 		hitl.ApprovalStagePreSpawn,
 		hitl.ApprovalSubject{
-			Kind:    hitl.ApprovalSubjectNetworkAccess,
-			Title:   "Allow network access",
-			Targets: []hitl.ApprovalTarget{{Kind: api.ApprovalTargetKindHost, Label: "api.example.com"}},
+			Kind:    hitl.ApprovalSubjectAction,
+			Title:   "Allow tool action",
+			Targets: []hitl.ApprovalTarget{{Kind: api.ApprovalTargetKindTool, Label: "http_request"}},
 		},
-		hitl.ApprovalPresentation{Action: "Connect to api.example.com", Impact: "api.example.com", Gate: pathPrimary, Cited: pathCited},
+		hitl.ApprovalPresentation{Action: "Run http_request", Impact: "http_request", Gate: pathPrimary, Cited: pathCited},
 		pathReasons,
 		[]hitl.ApprovalOption{hitl.GrantOption(hitl.ApprovalGrantOffer{
-			ID: baseNetGrant.ID, Rung: hitl.ApprovalRungChat, Scope: baseNetGrant.Scope, Title: baseNetGrant.Title,
-			Coverage: baseNetGrant.Coverage, ExpiresWhen: baseNetGrant.ExpiresWhen, ReaskWhen: baseNetGrant.ReaskWhen,
-			Grant: baseNetGrant, Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &baseNetGrant}},
+			ID: baseToolGrant.ID, Rung: hitl.ApprovalRungChat, Scope: baseToolGrant.Scope, Title: baseToolGrant.Title,
+			Coverage: baseToolGrant.Coverage, ExpiresWhen: baseToolGrant.ExpiresWhen, ReaskWhen: baseToolGrant.ReaskWhen,
+			Grant: baseToolGrant, Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &baseToolGrant}},
 		})},
 		hitl.FaceContext{},
 	)
-	testutil.FailErr(t, "build network plan", err)
+	testutil.FailErr(t, "build tool plan", err)
 
-	secretPlan, err := hitl.ComposeSecretPermission(netPlan, action, &hitl.SecretPermission{
+	secretPlan, err := hitl.ComposeSecretPermission(toolPlan, action, &hitl.SecretPermission{
 		Screen: hitl.SecretScreen{
 			Surface: string(heldRecipients[0].Surface), SurfaceLabel: heldRecipients[0].Surface.Label(),
 			DestinationKind: heldRecipients[0].Kind, CanRedact: heldRecipients[0].Surface.CanRedact(), Managed: true,
