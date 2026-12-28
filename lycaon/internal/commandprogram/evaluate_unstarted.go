@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"slices"
 	"sync"
@@ -163,8 +164,10 @@ func (s *StatementStarts) wasHandedOver(place statementPlace) bool {
 // operationStreams are the descriptors of one statement's operation.
 type operationStreams struct {
 	descriptorFrame
-	start     *statementStart
-	statement commandsurface.Statement
+	start       *statementStart
+	statement   commandsurface.Statement
+	prepared    Streams
+	hasPrepared bool
 }
 
 func (f *frame) streamsFor(s commandsurface.Statement) *operationStreams {
@@ -188,7 +191,19 @@ func (o *operationStreams) PrepareStreams(ctx context.Context) (Streams, error) 
 	if err := o.start.begin(ctx); err != nil {
 		return Streams{}, err
 	}
-	return o.descriptorFrame.PrepareStreams(ctx)
+	streams, err := o.descriptorFrame.PrepareStreams(ctx)
+	if err == nil {
+		o.prepared = streams
+		o.hasPrepared = true
+	}
+	return streams, err
+}
+
+func (o *operationStreams) effectiveInput() io.Reader {
+	if o.hasPrepared {
+		return o.prepared.Input
+	}
+	return o.descriptorFrame.streams.Input
 }
 
 // halted reports that err ends this run here. A stream its reader closed ends

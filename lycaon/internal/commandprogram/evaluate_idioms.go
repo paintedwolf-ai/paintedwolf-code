@@ -214,9 +214,6 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 			}
 			_ = pipe.CloseProducer(incomplete)
 		} else {
-			if inputErr := procInput.sourceErr(); inputErr != nil {
-				runErr = errors.Join(runErr, inputErr)
-			}
 			_ = procInput.closeScope()
 		}
 		entry.err = runErr

@@ -177,30 +177,47 @@ func (d realExternalCatDispatch) Launch(ctx context.Context, request OperationRe
 }
 
 func TestExternalDrainOfFailingRedirectedInputDoesNotPublishOrSucceed(t *testing.T) {
-	f := newEvalFixture(t)
-	f.publication.published = map[string]string{"dest.txt": "original\n"}
-	boom := errors.New("disk read failed")
-	in := &failingReadCloser{prefix: strings.NewReader("prefix\n"), err: boom}
-	f.log.bindings.Input = singleInputOpener{name: "failing.txt", in: in}
-	f.ports.Dispatch = realExternalCatDispatch{Dispatch: f.ports.Dispatch}
+	cases := []struct {
+		name   string
+		script string
+	}{
+		{
+			name:   "same statement redirects",
+			script: "external -- cat < failing.txt > dest.txt",
+		},
+		{
+			name:   "inherited input from enclosing group",
+			script: "{ external -- cat > dest.txt; } < failing.txt",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newEvalFixture(t)
+			f.publication.published = map[string]string{"dest.txt": "original\n"}
+			boom := errors.New("disk read failed")
+			in := &failingReadCloser{prefix: strings.NewReader("prefix\n"), err: boom}
+			f.log.bindings.Input = singleInputOpener{name: "failing.txt", in: in}
+			f.ports.Dispatch = realExternalCatDispatch{Dispatch: f.ports.Dispatch}
 
-	out, err := f.run(t, t.Context(), "external -- cat < failing.txt > dest.txt")
-	if in.prefix.Len() != 0 {
-		t.Fatalf("prefix remaining = %d, want 0 (external cat must have drained the prefix)", in.prefix.Len())
-	}
-	if !errors.Is(err, boom) {
-		t.Fatalf("err = %v, want %v (out=%+v)", err, boom, out)
-	}
-	if out.Status == 0 {
-		t.Fatalf("status = 0, want nonzero failure (out=%+v)", out)
-	}
-	if got := f.publication.published["dest.txt"]; got != "original\n" {
-		t.Fatalf("dest.txt = %q, want unchanged %q", got, "original\n")
-	}
-	if !slices.Contains(f.publication.abandoned, "dest.txt") {
-		t.Fatalf("abandoned = %v, want dest.txt", f.publication.abandoned)
-	}
-	if !in.closed {
-		t.Fatal("failing redirected input was not closed")
+			out, err := f.run(t, t.Context(), tc.script)
+			if in.prefix.Len() != 0 {
+				t.Fatalf("prefix remaining = %d, want 0 (external cat must have drained the prefix)", in.prefix.Len())
+			}
+			if !errors.Is(err, boom) {
+				t.Fatalf("err = %v, want %v (out=%+v)", err, boom, out)
+			}
+			if out.Status == 0 {
+				t.Fatalf("status = 0, want nonzero failure (out=%+v)", out)
+			}
+			if got := f.publication.published["dest.txt"]; got != "original\n" {
+				t.Fatalf("dest.txt = %q, want unchanged %q", got, "original\n")
+			}
+			if !slices.Contains(f.publication.abandoned, "dest.txt") {
+				t.Fatalf("abandoned = %v, want dest.txt", f.publication.abandoned)
+			}
+			if !in.closed {
+				t.Fatal("failing redirected input was not closed")
+			}
+		})
 	}
 }
