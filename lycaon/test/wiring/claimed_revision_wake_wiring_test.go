@@ -1352,8 +1352,10 @@ func testPendingRequestSamePhaseAutoReentryDeliversOnce(t *testing.T) {
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID: "work", ActivityLabel: "Work",
-				OnReenter: workflowdef.PhaseOnReenter{ReenterLeg: "same-phase-loop:{session_id}"},
-				Next:      "work",
+				OnReenter:    workflowdef.PhaseOnReenter{ReenterLeg: "same-phase-loop:{session_id}"},
+				CompleteWhen: "gates_satisfied",
+				Gates:        []string{"loop_ready"},
+				Next:         "work",
 			},
 			{ID: "done", ActivityLabel: "Done", Terminal: true},
 		},
@@ -1363,6 +1365,42 @@ func testPendingRequestSamePhaseAutoReentryDeliversOnce(t *testing.T) {
 		WorkflowID: "pending-req-same-phase", WorkflowVersion: "1.0.0",
 	})
 	testutil.FailErr(t, "StartHuman same-phase pending request", err)
+
+	// Satisfy loop_ready on initial phase entry so ReconcileInitial takes one
+	// same-phase auto-advance, then clear it on re-entry so the run settles
+	// after delivering that single re-entry wake.
+	origEnter := h.Workflows.Manager.Phases.PhaseEnterHook
+	origReenter := h.Workflows.Manager.Phases.PhaseReenterHook
+	var reenterEntryID atomic.Int64
+	h.Workflows.Manager.Phases.PhaseEnterHook = func(hCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
+		if origEnter != nil {
+			if err := origEnter(hCtx, rc, def); err != nil {
+				return err
+			}
+		}
+		if rc != nil && rc.RunID == run.ID && rc.Phase == "work" {
+			_, _, err := h.Workflows.Manager.Vars.StampForPhaseEntry(hCtx, rc.RunID, rc.EntryID, "work", func(_ context.Context, _ *api.WorkflowRun, v map[string]any) (map[string]any, bool, error) {
+				return runstate.SetGateSatisfied(v, "loop_ready", true), true, nil
+			})
+			return err
+		}
+		return nil
+	}
+	h.Workflows.Manager.Phases.PhaseReenterHook = func(hCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) {
+		if origReenter != nil {
+			origReenter(hCtx, rc, def)
+		}
+		if rc != nil && rc.RunID == run.ID && rc.Phase == "work" {
+			reenterEntryID.Store(rc.EntryID)
+			_, _, _ = h.Workflows.Manager.Vars.StampForPhaseEntry(hCtx, rc.RunID, rc.EntryID, "work", func(_ context.Context, _ *api.WorkflowRun, v map[string]any) (map[string]any, bool, error) {
+				return runstate.SetGateSatisfied(v, "loop_ready", false), true, nil
+			})
+		}
+	}
+	defer func() {
+		h.Workflows.Manager.Phases.PhaseEnterHook = origEnter
+		h.Workflows.Manager.Phases.PhaseReenterHook = origReenter
+	}()
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	reqCountBefore := countCoordinatorRequests(h.Recording.AllRequests())
@@ -1377,8 +1415,8 @@ func testPendingRequestSamePhaseAutoReentryDeliversOnce(t *testing.T) {
 	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, resolved.ID)
 	testutil.FailErr(t, "read same-phase vars", err)
 	wake, ok := runstate.CommittedPhaseWakeFromVars(vars, resolved)
-	if !ok || wake.Phase != "work" || wake.Kind != runstate.PhaseWakeReenter || wake.EntryID <= 2 || wake.EntryID == resolved.Revision {
-		t.Fatalf("same-phase committed wake = (%+v, %v) at revision %d, want reenter with post-advance EntryID preserved across MarkRequestPhaseActive", wake, ok, resolved.Revision)
+	if !ok || wake.Phase != "work" || wake.Kind != runstate.PhaseWakeReenter || wake.EntryID != reenterEntryID.Load() || wake.EntryID == resolved.Revision {
+		t.Fatalf("same-phase committed wake = (%+v, %v) reenterEntryID=%d revision=%d, want reenter with post-advance EntryID preserved across MarkRequestPhaseActive", wake, ok, reenterEntryID.Load(), resolved.Revision)
 	}
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
 	delivered := 0
