@@ -38,6 +38,8 @@ type LaunchDriverDeps = {
   /** Opens the bound chat once its first turn is admitted. */
   handoff: (launchId: string, chat: { projectId: string; sessionId: string }, followUp?: string) => void;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** Called once a driver finishes (completed, errored, or halted). */
+  onDriverSettled?: (launchId: string) => void;
 };
 
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
@@ -101,6 +103,7 @@ export function driveLaunch(launchId: string): void {
     })
     .finally(() => {
       if (drivers.get(launchId) === driver) drivers.delete(launchId);
+      deps?.onDriverSettled?.(launchId);
     });
 }
 

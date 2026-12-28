@@ -97,6 +97,19 @@ let host: FakeHost;
 let client: LycaonClient | null;
 let reconnect: () => void;
 const handoffs: { launchId: string; sessionId: string; followUp?: string }[] = [];
+const settledCounts = new Map<string, number>();
+const settledWaiters = new Map<string, (() => void)[]>();
+
+function waitForDriverSettled(launchId: string, expectedCount = (settledCounts.get(launchId) ?? 0) + 1): Promise<void> {
+  if ((settledCounts.get(launchId) ?? 0) >= expectedCount) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const list = settledWaiters.get(launchId) ?? [];
+    list.push(() => {
+      if ((settledCounts.get(launchId) ?? 0) >= expectedCount) resolve();
+    });
+    settledWaiters.set(launchId, list);
+  });
+}
 
 beforeEach(() => {
   resetHomeLaunchesForTest(memoryHomeOutbox());
@@ -104,11 +117,21 @@ beforeEach(() => {
   host = new FakeHost();
   client = host.client();
   handoffs.length = 0;
+  settledCounts.clear();
+  settledWaiters.clear();
   configureLaunchDriver({
     client: () => client,
     onConnectionChange: (listener) => { reconnect = listener; return () => undefined; },
     handoff: (launchId, chat, followUp) => handoffs.push({ launchId, sessionId: chat.sessionId, ...(followUp ? { followUp } : {}) }),
     sleep: async () => undefined,
+    onDriverSettled: (launchId) => {
+      settledCounts.set(launchId, (settledCounts.get(launchId) ?? 0) + 1);
+      const waiters = settledWaiters.get(launchId);
+      if (waiters) {
+        settledWaiters.delete(launchId);
+        for (const notify of waiters) notify();
+      }
+    },
   });
 });
 
@@ -971,11 +994,11 @@ describe("home launch persistence", () => {
     expect(host.prompts).toHaveLength(0);
   });
 
-  it("discards in-flight upload preparation when the launch is halted mid-upload", async () => {
+  it("discards in-flight upload preparation when the launch is halted mid-upload and delivers on the unhalted same-client control", async () => {
     let uploadStarted!: () => void;
     let releaseUpload!: () => void;
-    const uploadStartedPromise = new Promise<void>((resolve) => { uploadStarted = resolve; });
-    const uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
+    let uploadStartedPromise = new Promise<void>((resolve) => { uploadStarted = resolve; });
+    let uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
 
     const baseUpload = client!.uploadAttachment;
     client!.uploadAttachment = vi.fn(async (...args: Parameters<LycaonClient["uploadAttachment"]>) => {
@@ -990,13 +1013,27 @@ describe("home launch persistence", () => {
       kind: "bytes", itemId, name: "payload.txt", mime: "text/plain", byteLength: 7, snapshot: "ready",
     };
 
-    const id = launch("Prompt halted mid-upload", [chip]);
-    driveLaunch(id);
+    const haltedId = launch("Prompt halted mid-upload", [chip]);
+    const haltedSettled = waitForDriverSettled(haltedId);
+    driveLaunch(haltedId);
     await uploadStartedPromise;
-    haltLaunch(id);
+    haltLaunch(haltedId);
     releaseUpload();
-    for (let i = 0; i < 10; i++) await Promise.resolve();
+    await haltedSettled;
     expect(host.prompts).toHaveLength(0);
     expect(handoffs).toHaveLength(0);
+
+    // Same-client control without halt settles with the prompt delivered and handed off.
+    uploadStartedPromise = new Promise<void>((resolve) => { uploadStarted = resolve; });
+    uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
+    const controlId = launch("Prompt completed mid-upload control", [chip]);
+    const controlSettled = waitForDriverSettled(controlId);
+    driveLaunch(controlId);
+    await uploadStartedPromise;
+    releaseUpload();
+    await controlSettled;
+    expect(host.prompts).toHaveLength(1);
+    expect(host.prompts[0]?.text).toBe("Prompt completed mid-upload control");
+    expect(handoffs).toEqual([{ launchId: controlId, sessionId: SESSION }]);
   });
 });
