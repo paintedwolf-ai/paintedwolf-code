@@ -437,16 +437,18 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
         return cls._LARGE_SHA256
 
     def _run_immutable_put(self, scenario, *, key="releases/v0.0.1/artifact.bin", payload=b"small-payload",
-                           large=False, transport=""):
+                           large=False, transport="", content_type=None, cache_control=None,
+                           missing_file=False, cli_args=None):
         root = Path(__file__).resolve().parents[3]
         with tempfile.TemporaryDirectory(prefix="r2-immutable-stub-") as directory:
             work = Path(directory)
             source = work / "artifact.bin"
-            if large:
-                with source.open("wb") as handle:
-                    handle.truncate(self._LARGE_BYTES)
-            else:
-                source.write_bytes(payload)
+            if not missing_file:
+                if large:
+                    with source.open("wb") as handle:
+                        handle.truncate(self._LARGE_BYTES)
+                else:
+                    source.write_bytes(payload)
             scenario_path = work / "scenario.json"
             calls_path = work / "calls.jsonl"
             state_path = work / "state.json"
@@ -544,15 +546,24 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
                     "AWS_ACCESS_KEY_ID": "stub-access",
                     "AWS_SECRET_ACCESS_KEY": "stub-secret",
                 })
+            cmd = ["bash", str(root / "scripts/release-r2-immutable-put.sh")]
+            if cli_args is not None:
+                cmd.extend(cli_args)
+            else:
+                cmd.extend(["--key", key, "--file", str(source)])
+                if content_type is not None:
+                    cmd.extend(["--content-type", content_type])
+                if cache_control is not None:
+                    cmd.extend(["--cache-control", cache_control])
             proc = subprocess.run(
-                ["bash", str(root / "scripts/release-r2-immutable-put.sh"), "--key", key, "--file", str(source)],
+                cmd,
                 env=env,
                 capture_output=True,
                 text=True,
                 check=False,
             )
             calls = [json.loads(line) for line in calls_path.read_text(encoding="utf-8").splitlines()] if calls_path.exists() else []
-            return proc, calls
+            return proc, calls, str(source)
 
     def test_large_branch_distinguishes_absence_identical_mismatch_and_operational_errors(self):
         key = "releases/v0.0.1/large-artifact.bin"
@@ -562,7 +573,7 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
         absent_list = {"exit": 0, "body": json.dumps({"success": True, "result": [], "result_info": {"is_truncated": False}})}
 
         # Valid absence: selects aws s3 cp (not bunx wrangler) and verifies metadata.
-        proc, calls = self._run_immutable_put(
+        proc, calls, _ = self._run_immutable_put(
             {"list": absent_list, "post_head": {"exit": 0, "stdout": f"{self._LARGE_BYTES}\t{expected_sha}\n"}},
             key=key,
             large=True,
@@ -574,7 +585,7 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
         self.assertFalse([c for c in calls if c["tool"] == "bunx"])
 
         # Identical verified: exits 0 without uploading.
-        proc, calls = self._run_immutable_put(
+        proc, calls, _ = self._run_immutable_put(
             {"list": present_list, "head": {"exit": 0, "stdout": f"{self._LARGE_BYTES}\t{expected_sha}\n"}},
             key=key,
             large=True,
@@ -588,7 +599,7 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
             ("different_size", f"{self._LARGE_BYTES - 1}\tNone\n"),
         ):
             with self.subTest(case=label):
-                proc, calls = self._run_immutable_put(
+                proc, calls, _ = self._run_immutable_put(
                     {"list": present_list, "head": {"exit": 0, "stdout": head_out}},
                     key=key,
                     large=True,
@@ -608,7 +619,7 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
         )
         for label, scenario in operational_cases:
             with self.subTest(case=label):
-                proc, calls = self._run_immutable_put(scenario, key=key, large=True)
+                proc, calls, _ = self._run_immutable_put(scenario, key=key, large=True)
                 self.assertEqual(proc.returncode, 1, f"{label}: stderr={proc.stderr!r}")
                 self.assertNotIn("immutable_object_conflict", proc.stderr)
                 self.assertFalse([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]])
@@ -624,7 +635,7 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
         present_mismatch = {"exit": 0, "body": json.dumps({"success": True, "result": [{"key": key, "etag": other_md5}]})}
 
         # Valid absence: selects bunx wrangler (not aws) and verifies.
-        proc, calls = self._run_immutable_put(
+        proc, calls, _ = self._run_immutable_put(
             {"list": absent_list, "post_list": present_matching, "get": {"status": "200", "body": payload.decode("utf-8")}},
             key=key,
             payload=payload,
@@ -634,12 +645,12 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
         self.assertFalse([c for c in calls if c["tool"] == "aws"])
 
         # Identical verified: exits 0 without uploading.
-        proc, calls = self._run_immutable_put({"list": present_matching}, key=key, payload=payload)
+        proc, calls, _ = self._run_immutable_put({"list": present_matching}, key=key, payload=payload)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse([c for c in calls if c["tool"] == "bunx"])
 
         # Proven mismatch: exits 65 with structured conflict JSON, zero upload.
-        proc, calls = self._run_immutable_put({"list": present_mismatch}, key=key, payload=payload)
+        proc, calls, _ = self._run_immutable_put({"list": present_mismatch}, key=key, payload=payload)
         self.assertEqual(proc.returncode, getattr(os, "EX_DATAERR", 65), proc.stderr)
         self.assertEqual(json.loads(proc.stderr.strip()), {"code": "immutable_object_conflict", "key": key})
         self.assertFalse([c for c in calls if c["tool"] == "bunx"])
@@ -652,7 +663,7 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
             ("multipart_etag", {"exit": 0, "body": json.dumps({"success": True, "result": [{"key": key, "etag": f"{local_md5}-2"}]})}),
         ):
             with self.subTest(case=label):
-                proc, calls = self._run_immutable_put({"list": list_cfg}, key=key, payload=payload)
+                proc, calls, _ = self._run_immutable_put({"list": list_cfg}, key=key, payload=payload)
                 self.assertEqual(proc.returncode, 1, f"{label}: stderr={proc.stderr!r}")
                 self.assertNotIn("immutable_object_conflict", proc.stderr)
                 self.assertFalse([c for c in calls if c["tool"] == "bunx"])
@@ -679,7 +690,7 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
                     upload.assert_not_called()
 
         # End-to-end via release-r2-immutable-put.sh with RELEASE_R2_TRANSPORT=s3: failed head-object exits 1, not 65.
-        proc, calls = self._run_immutable_put(
+        proc, calls, _ = self._run_immutable_put(
             {
                 "s3_list": {"exit": 0, "stdout": json.dumps({"Contents": [{"Key": key, "Size": len(payload), "ETag": '"multipart-2"'}], "IsTruncated": False})},
                 "head": {"exit": 255, "stdout": "", "stderr": "head-object timeout\n"},
@@ -692,3 +703,96 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
         self.assertNotIn("immutable_object_conflict", proc.stderr)
         self.assertFalse([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]])
         self.assertFalse([c for c in calls if c["tool"] == "bunx"])
+
+    def test_dispatch_operation_key_file_and_header_controls(self):
+        # Missing arguments, missing source file, and unnormalized keys must fail closed before any stub call.
+        proc, calls, _ = self._run_immutable_put({}, cli_args=[])
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(calls, [])
+
+        proc, calls, _ = self._run_immutable_put({}, missing_file=True)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("immutable source not found", proc.stderr)
+        self.assertEqual(calls, [])
+
+        for bad_key in ("/leading/slash", "trailing/slash/", "a/../b", "a//b"):
+            with self.subTest(bad_key=bad_key):
+                proc, calls, _ = self._run_immutable_put({}, key=bad_key)
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn("normalized relative path", proc.stderr)
+                self.assertEqual(calls, [])
+
+        # Small-file default dispatch: exact wrangler operation, bucket/key, file, content-type, cache-control.
+        small_key = "releases/v0.0.1/notes.txt"
+        small_payload = b"release-notes"
+        small_md5 = hashlib.md5(small_payload).hexdigest()
+        absent_rest = {"exit": 0, "body": json.dumps({"success": True, "result": [], "result_info": {"is_truncated": False}})}
+        present_rest = {"exit": 0, "body": json.dumps({"success": True, "result": [{"key": small_key, "etag": small_md5}]})}
+        proc, calls, source_path = self._run_immutable_put(
+            {"list": absent_rest, "post_list": present_rest, "get": {"status": "200", "body": small_payload.decode("utf-8")}},
+            key=small_key,
+            payload=small_payload,
+            content_type="text/plain",
+            cache_control="public, max-age=60",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        wrangler_calls = [c for c in calls if c["tool"] == "bunx"]
+        self.assertEqual(len(wrangler_calls), 1)
+        self.assertEqual(
+            wrangler_calls[0]["args"],
+            ["wrangler@4.115.0", "r2", "object", "put", f"stub-bucket/{small_key}",
+             "--file", source_path, "--content-type", "text/plain",
+             "--cache-control", "public, max-age=60", "--remote"],
+        )
+        self.assertFalse([c for c in calls if c["tool"] == "aws"])
+
+        # Large-file default dispatch: exact aws s3 cp operation, source file, s3://bucket/key, headers, sha256 metadata.
+        large_key = "releases/v0.0.1/large-bundle.tar"
+        large_sha = self._large_zero_sha256()
+        proc, calls, source_path = self._run_immutable_put(
+            {"list": absent_rest, "post_head": {"exit": 0, "stdout": f"{self._LARGE_BYTES}\t{large_sha}\n"}},
+            key=large_key,
+            large=True,
+            content_type="application/x-tar",
+            cache_control="public, max-age=120, immutable",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        cp_calls = [c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]]
+        self.assertEqual(len(cp_calls), 1)
+        self.assertEqual(
+            cp_calls[0]["args"],
+            ["s3", "cp", source_path, f"s3://stub-bucket/{large_key}",
+             "--endpoint-url", "https://stub-account.r2.cloudflarestorage.com",
+             "--content-type", "application/x-tar",
+             "--cache-control", "public, max-age=120, immutable",
+             "--metadata", f"sha256={large_sha}", "--only-show-errors"],
+        )
+        self.assertFalse([c for c in calls if c["tool"] == "bunx"])
+
+        # Explicit S3 transport dispatch: delegates to s3.py immutable with exact key, file, headers, zero curl/bunx.
+        s3_key = "releases/v0.0.1/manifest.json"
+        s3_payload = b'{"ok":true}'
+        s3_sha = hashlib.sha256(s3_payload).hexdigest()
+        proc, calls, source_path = self._run_immutable_put(
+            {
+                "s3_list": {"exit": 0, "stdout": json.dumps({"Contents": [], "IsTruncated": False})},
+                "post_head": {"exit": 0, "stdout": json.dumps({"ContentLength": len(s3_payload), "Metadata": {"sha256": s3_sha}})},
+            },
+            key=s3_key,
+            payload=s3_payload,
+            transport="s3",
+            content_type="application/json",
+            cache_control="no-store",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse([c for c in calls if c["tool"] in ("curl", "bunx")])
+        s3_cp_calls = [c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]]
+        self.assertEqual(len(s3_cp_calls), 1)
+        self.assertEqual(
+            s3_cp_calls[0]["args"],
+            ["s3", "cp", source_path, f"s3://stub-bucket/{s3_key}",
+             "--endpoint-url", "https://stub.example.invalid",
+             "--content-type", "application/json",
+             "--cache-control", "no-store",
+             "--metadata", f"sha256={s3_sha}", "--only-show-errors", "--no-cli-pager"],
+        )
