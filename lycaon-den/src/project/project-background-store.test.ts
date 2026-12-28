@@ -1,21 +1,26 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createLycaonClient } from "../api/client-impl.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import type {
   BackgroundProcessStopResult,
   BackgroundProcessTerminationReason,
+  ProjectBackgroundEvent,
   ProjectBackgroundProcess,
   ProjectBackgroundProcessListResponse,
 } from "../api/types.ts";
+import wireFixture from "./project-background-wire-events.fixture.json";
 import { formatBackgroundTerminationReason } from "./background-termination-reason.ts";
 import {
   applyProjectBackgroundEvent,
   applyProjectBackgroundSessionEvent,
   applyProjectBackgroundSnapshot,
+  onProjectBackgroundEvent,
   patchProjectBackgroundSession,
   projectBackgroundFor,
   resetProjectBackgroundForTests,
   resyncProjectBackground,
   retainProjectBackgroundProject,
+  sessionRunningBackgroundCount,
   stopProjectBackgroundCommand,
 } from "./project-background-store.ts";
 
@@ -61,6 +66,10 @@ describe("formatBackgroundTerminationReason", () => {
 describe("project-background-store", () => {
   beforeEach(() => {
     resetProjectBackgroundForTests();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("reconciles snapshots and live events by revision watermark", () => {
@@ -776,5 +785,385 @@ describe("project-background-store", () => {
     await first;
     await vi.waitFor(() => expect(calls).toBe(2));
     expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+  });
+
+  it("notifies listeners and triggers coalesced hydration on real started wire payload omitting process without refresh loops or duplicate counts", async () => {
+    applyProjectBackgroundSnapshot("proj-1", {
+      revision: 0,
+      processes: [],
+    });
+
+    const received: ProjectBackgroundEvent[] = [];
+    const detach = onProjectBackgroundEvent((ev) => received.push(ev));
+    try {
+      let resolveHydrate!: (res: ProjectBackgroundProcessListResponse) => void;
+      const listFn = vi.fn(
+        () =>
+          new Promise<ProjectBackgroundProcessListResponse>((resolve) => {
+            resolveHydrate = resolve;
+          }),
+      );
+      const client = stubClient({ listProjectBackgroundProcesses: listFn });
+
+      const started = wireFixture.started_omits_process as ProjectBackgroundEvent;
+      applyProjectBackgroundEvent(started, client);
+
+      expect(received).toHaveLength(1);
+      expect(received[0]?.action).toBe("started");
+      expect(sessionRunningBackgroundCount("proj-1", "sess-1", 0)).toBe(1);
+      expect(listFn).toHaveBeenCalledTimes(1);
+
+      // Duplicate delivery of the same revision must not re-notify or re-fetch.
+      applyProjectBackgroundEvent(started, client);
+      expect(received).toHaveLength(1);
+      expect(listFn).toHaveBeenCalledTimes(1);
+
+      // Hydrating snapshot settles the row without duplicating listener notifications.
+      resolveHydrate({
+        revision: 1,
+        processes: [
+          makeProcess({
+            project_id: "proj-1",
+            process_id: started.process_id,
+            session_id: started.session_id,
+            ports: [],
+          }),
+        ],
+      });
+      await vi.waitFor(() => expect(projectBackgroundFor("proj-1").runningCount).toBe(1));
+      expect(received).toHaveLength(1);
+      expect(listFn).toHaveBeenCalledTimes(1);
+    } finally {
+      detach();
+    }
+  });
+
+  it("prevents refresh loops on failed hydration and avoids duplicate listener counts on end-before-hydrate", async () => {
+    applyProjectBackgroundSnapshot("proj-1", { revision: 0, processes: [] });
+    const received: ProjectBackgroundEvent[] = [];
+    const detach = onProjectBackgroundEvent((ev) => received.push(ev));
+    try {
+      const listFn = vi.fn().mockRejectedValue(new Error("transient failure"));
+      const client = stubClient({ listProjectBackgroundProcesses: listFn });
+
+      const started = wireFixture.started_omits_process as ProjectBackgroundEvent;
+      applyProjectBackgroundEvent(started, client);
+      await vi.waitFor(() => expect(projectBackgroundFor("proj-1").error).toBe("transient failure"));
+      expect(listFn).toHaveBeenCalledTimes(1);
+
+      // Process ends before hydration succeeds: count drops to 0, no second refresh loop, no duplicate replay.
+      applyProjectBackgroundEvent(
+        {
+          project_id: "proj-1",
+          process_id: started.process_id,
+          session_id: started.session_id,
+          action: "ended",
+          revision: 2,
+          running: false,
+          exit_code: 0,
+          termination_reason: "exited",
+        },
+        client,
+      );
+      expect(sessionRunningBackgroundCount("proj-1", "sess-1", 0)).toBe(0);
+      expect(received.map((e) => e.action)).toEqual(["started", "ended"]);
+      expect(listFn).toHaveBeenCalledTimes(1);
+    } finally {
+      detach();
+    }
+  });
+
+  it("clears ports when real ports_changed wire payload omits ports but preserves ports on liveness-only omission", () => {
+    const withPort = wireFixture.ports_changed_with_port as ProjectBackgroundEvent;
+    const removed = wireFixture.ports_changed_last_port_removed as ProjectBackgroundEvent;
+
+    applyProjectBackgroundSnapshot("proj-1", {
+      revision: 1,
+      processes: [
+        makeProcess({
+          project_id: "proj-1",
+          process_id: withPort.process_id,
+          session_id: withPort.session_id,
+          ports: [],
+        }),
+      ],
+    });
+
+    applyProjectBackgroundEvent(withPort);
+    expect(projectBackgroundFor("proj-1").runningGroups[0]?.processes[0]?.ports).toEqual([
+      "127.0.0.1:4321",
+    ]);
+
+    // Liveness-only event omitting ports retains existing ports.
+    applyProjectBackgroundEvent({
+      project_id: "proj-1",
+      process_id: withPort.process_id,
+      session_id: withPort.session_id,
+      action: "liveness_changed",
+      revision: 2.5,
+      running: true,
+      liveness: "unknown",
+    });
+    expect(projectBackgroundFor("proj-1").runningGroups[0]?.processes[0]?.ports).toEqual([
+      "127.0.0.1:4321",
+    ]);
+    expect(projectBackgroundFor("proj-1").runningGroups[0]?.processes[0]?.liveness).toBe("unknown");
+
+    // Last-port-removed wire event omits `ports` via Go omitempty -> clears to [].
+    applyProjectBackgroundEvent(removed);
+    expect(projectBackgroundFor("proj-1").runningGroups[0]?.processes[0]?.ports).toEqual([]);
+  });
+
+  it("resets equal-revision state on trusted fresh reconnect without resurrecting pre-restart rows, while preserving same-epoch events on delayed coalesced reads", async () => {
+    // 1) Trusted fresh reconnect after registry restart at equal revision (floor 5, pre-restart rev 6).
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 5,
+      processes: [makeProcess({ process_id: "bg_old", ports: [] })],
+    });
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_old",
+      session_id: "sess_1",
+      action: "ports_changed",
+      revision: 6,
+      running: true,
+      ports: ["127.0.0.1:4000"],
+    });
+
+    const reconnectClient = stubClient({
+      listProjectBackgroundProcesses: vi.fn().mockResolvedValue({
+        revision: 5,
+        processes: [makeProcess({ process_id: "bg_new", ports: ["127.0.0.1:5000"] })],
+      }),
+    });
+    await resyncProjectBackground(reconnectClient, "proj_1", { reconnect: true });
+    expect(
+      projectBackgroundFor("proj_1").runningGroups.flatMap((g) => g.processes.map((p) => p.process_id)),
+    ).toEqual(["bg_new"]);
+
+    // 2) Delayed coalesced GET begun BEFORE resync on the same client must NOT lose an already-applied same-epoch event.
+    resetProjectBackgroundForTests();
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 5,
+      processes: [makeProcess({ process_id: "bg_same", ports: [] })],
+    });
+
+    let resolveShared!: (res: Response) => void;
+    let fetchCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      fetchCalls += 1;
+      return new Promise<Response>((resolve) => {
+        resolveShared = resolve;
+      });
+    });
+    const sharedClient = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "test-token",
+    });
+
+    // Metadata refresh begins BEFORE resync (captures snapshot at rev 5).
+    applyProjectBackgroundSessionEvent(
+      { id: "sess_1", project_id: "proj_1", action: "updated", status: "idle" },
+      sharedClient,
+    );
+    expect(fetchCalls).toBe(1);
+
+    // Newer same-epoch event rev 6 is applied before resync even starts.
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_same",
+      session_id: "sess_1",
+      action: "ports_changed",
+      revision: 6,
+      running: true,
+      ports: ["127.0.0.1:9000"],
+    });
+
+    // Reconnect resync starts while the pre-resync GET is still in flight on the same client.
+    const resync = resyncProjectBackground(sharedClient, "proj_1", { reconnect: true });
+    expect(fetchCalls).toBe(1);
+
+    resolveShared(
+      new Response(
+        JSON.stringify({
+          revision: 5,
+          processes: [makeProcess({ process_id: "bg_same", ports: [] })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await resync;
+
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.ports).toEqual([
+      "127.0.0.1:9000",
+    ]);
+  });
+
+  it("applies authoritative remote title rename and removal over later process updates while keeping post-fetch session patches", async () => {
+    // 1) Authoritative rename wins over stale title on a later process-only event.
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 5,
+      processes: [makeProcess({ process_id: "bg_1", session_title: "Old Title", ports: [] })],
+    });
+    let resolveSnap!: (res: ProjectBackgroundProcessListResponse) => void;
+    const client = stubClient({
+      listProjectBackgroundProcesses: vi.fn(
+        () => new Promise<ProjectBackgroundProcessListResponse>((resolve) => { resolveSnap = resolve; }),
+      ),
+    });
+
+    const r1 = resyncProjectBackground(client, "proj_1");
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_1",
+      session_id: "sess_1",
+      action: "ports_changed",
+      revision: 6,
+      running: true,
+      ports: ["127.0.0.1:8080"],
+    });
+    resolveSnap({
+      revision: 5,
+      processes: [makeProcess({ process_id: "bg_1", session_title: "Authoritative Remote Title", ports: [] })],
+    });
+    await r1;
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.sessionTitle).toBe(
+      "Authoritative Remote Title",
+    );
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.ports).toEqual([
+      "127.0.0.1:8080",
+    ]);
+
+    // 2) Authoritative title removal (undefined) clears stale title on a later process-only event.
+    const r2 = resyncProjectBackground(client, "proj_1");
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_1",
+      session_id: "sess_1",
+      action: "ports_changed",
+      revision: 7,
+      running: true,
+      ports: ["127.0.0.1:8081"],
+    });
+    resolveSnap({
+      revision: 6,
+      processes: [makeProcess({ process_id: "bg_1", session_title: undefined, ports: [] })],
+    });
+    await r2;
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.sessionTitle).toBeUndefined();
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.ports).toEqual([
+      "127.0.0.1:8081",
+    ]);
+
+    // 3) Supplemental positive control: live session patch arriving AFTER metadata fetch begins overrides snapshot title.
+    applyProjectBackgroundSessionEvent(
+      { id: "sess_1", project_id: "proj_1", action: "updated", status: "idle" },
+      client,
+    );
+    patchProjectBackgroundSession("proj_1", "sess_1", { session_title: "Post-Fetch Live Patch" });
+    resolveSnap({
+      revision: 7,
+      processes: [makeProcess({ process_id: "bg_1", session_title: "Older Snapshot Title", ports: ["127.0.0.1:8081"] })],
+    });
+    await vi.waitFor(() =>
+      expect(projectBackgroundFor("proj_1").runningGroups[0]?.sessionTitle).toBe("Post-Fetch Live Patch"),
+    );
+  });
+
+  it("retains buffered events and overflow across overlapping reconnects sharing one in-flight GET and fences replay across client changes", async () => {
+    // 1) Shared in-flight GET on one client preserves event 2 (ports_changed).
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 50,
+      processes: [makeProcess({ process_id: "bg_old" })],
+    });
+
+    let resolveShared!: (res: Response) => void;
+    let fetchCount = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      fetchCount += 1;
+      return new Promise<Response>((resolve) => {
+        resolveShared = resolve;
+      });
+    });
+
+    const client = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "test-token",
+    });
+
+    const r1 = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_new",
+      session_id: "sess_1",
+      action: "ports_changed",
+      revision: 2,
+      running: true,
+      ports: ["127.0.0.1:4321"],
+    });
+    const r2 = resyncProjectBackground(client, "proj_1", { reconnect: true });
+    expect(fetchCount).toBe(1);
+
+    resolveShared(
+      new Response(
+        JSON.stringify({
+          revision: 1,
+          processes: [makeProcess({ process_id: "bg_new", ports: [] })],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await Promise.all([r1, r2]);
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.ports).toEqual([
+      "127.0.0.1:4321",
+    ]);
+
+    // 2) Client/epoch change fences replay so old-client buffered events do not replay onto new-client snapshot.
+    resetProjectBackgroundForTests();
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 50,
+      processes: [makeProcess({ process_id: "bg_old" })],
+    });
+
+    let resolveFirst!: (res: ProjectBackgroundProcessListResponse) => void;
+    let resolveSecond!: (res: ProjectBackgroundProcessListResponse) => void;
+    const oldClient = stubClient({
+      listProjectBackgroundProcesses: vi.fn(
+        () => new Promise<ProjectBackgroundProcessListResponse>((resolve) => { resolveFirst = resolve; }),
+      ),
+    });
+    const newClient = stubClient({
+      listProjectBackgroundProcesses: vi.fn(
+        () => new Promise<ProjectBackgroundProcessListResponse>((resolve) => { resolveSecond = resolve; }),
+      ),
+    });
+
+    const oldResync = resyncProjectBackground(oldClient, "proj_1", { reconnect: true });
+    // Old-client event rev 2 arrives before client switch.
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_epoch_a",
+      session_id: "sess_1",
+      action: "ports_changed",
+      revision: 2,
+      running: true,
+      ports: ["127.0.0.1:9999"],
+    });
+
+    // New client starts a fresh reconnect -> fences oldClient's buffered event.
+    const newResync = resyncProjectBackground(newClient, "proj_1", { reconnect: true });
+    resolveFirst({
+      revision: 1,
+      processes: [makeProcess({ process_id: "bg_epoch_a", ports: [] })],
+    });
+    resolveSecond({
+      revision: 1,
+      processes: [makeProcess({ process_id: "bg_epoch_a", ports: ["127.0.0.1:1111"] })],
+    });
+    await Promise.all([oldResync, newResync]);
+
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.ports).toEqual([
+      "127.0.0.1:1111",
+    ]);
   });
 });

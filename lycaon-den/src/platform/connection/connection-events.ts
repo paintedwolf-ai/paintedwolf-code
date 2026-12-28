@@ -1,6 +1,7 @@
 import { resyncSourceViews } from "../../ui/paged-view/source-view-session.ts";
 import { resyncAgentPresence, retainAgentPresenceProject } from "../../files/components/agent-presence-store.ts";
 import {
+  applyProjectBackgroundEvent,
   applyProjectBackgroundSessionEvent,
   resyncProjectBackground,
   retainProjectBackgroundProject,
@@ -155,11 +156,15 @@ export function createConnectionEvents(ports: EventPorts) {
     retainAgentPresenceProject(projectId);
     retainProjectBackgroundProject(projectId);
     retainProjectWatchesProject(projectId);
-    const resyncPresence = () => {
+    const resyncPresence = (reconnect = false) => {
       const client = ports.host.client;
       if (client) {
         void resyncAgentPresence(client, projectId).catch(() => undefined);
-        void resyncProjectBackground(client, projectId).catch(() => undefined);
+        void resyncProjectBackground(
+          client,
+          projectId,
+          reconnect ? { reconnect: true } : undefined,
+        ).catch(() => undefined);
         void refreshProjectWatches(client, projectId).catch(() => undefined);
       }
     };
@@ -169,7 +174,7 @@ export function createConnectionEvents(ports: EventPorts) {
       requestSourceProjectionResync(projectId);
       resyncSourceViews(projectId);
       sourceResyncedBeforeOpen = true;
-      resyncPresence();
+      resyncPresence(true);
       const client = ports.host.client;
       if (!client) return;
       const generation = ports.host.generation;
@@ -235,6 +240,9 @@ export function createConnectionEvents(ports: EventPorts) {
         });
       },
       ...connectionSourceEvents,
+      project_background: (ev) => {
+        applyProjectBackgroundEvent(ev, ports.host.client);
+      },
       ...connectionSessionEvents(
         appStore,
         ports.host.getClient,
@@ -260,7 +268,7 @@ export function createConnectionEvents(ports: EventPorts) {
         if (reason === "resume") return;
         requestArtifactResync(projectId);
         // Presence is held in host memory, so a fresh stream may follow a host restart.
-        resyncPresence();
+        resyncPresence(reason === "reconnect");
         appStore.actions.setSidecarStatus("connected");
         requestFileBriefingResync();
         requestBriefingResync();
