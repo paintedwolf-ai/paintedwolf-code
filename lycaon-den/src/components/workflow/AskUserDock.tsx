@@ -38,6 +38,9 @@ type Props = {
   entryKey?: string;
   registerSubmit?: (fn: AskUserDockSubmitFn | undefined) => void;
   onAnswerReadyChange?: (ready: boolean) => void;
+  onChoiceEnterTargetChange?: (
+    acceptsTarget: ((target: EventTarget | null) => boolean) | null,
+  ) => void;
   minimized?: boolean;
   onMinimizedChange?: (next: boolean) => void;
   onResolved?: () => void;
@@ -108,6 +111,7 @@ export function AskUserDock(props: Props) {
   let submittingNow = false;
   let secretDraft = "";
   let disposed = false;
+  let dockEl: HTMLDivElement | undefined;
   const [singleChoice, publishSingleChoice] = createSignal<string | null>(pickedSingle);
   const [compareChoice, publishCompareChoice] = createSignal<string | null>(pickedCompare);
   const [multi, publishMulti] = createSignal<ReadonlySet<string>>(pickedMulti);
@@ -342,7 +346,43 @@ export function AskUserDock(props: Props) {
     () => ({ ready: answerReady(), notify: props.onAnswerReadyChange }),
     ({ ready, notify }) => { notify?.(ready); },
   );
-  onCleanup(() => untrack(() => props.onAnswerReadyChange?.(false), false));
+
+  // Only choice phases arm Enter-from-choice; secret phases keep explicit submission.
+  const choiceEnterReady = createMemo(
+    () => !isSecret() && !isText() && answerReady(),
+  );
+  createEffect(
+    () => ({
+      ready: choiceEnterReady(),
+      notify: props.onChoiceEnterTargetChange,
+      runId: props.runId,
+      runRevision: props.runRevision,
+      phaseId: props.meta.phase_id,
+    }),
+    ({ ready, notify, runId, runRevision, phaseId }) => {
+      if (!notify) return;
+      if (!ready || !runId || !phaseId) {
+        notify(null);
+        return;
+      }
+      const el = dockEl;
+      notify((target) => {
+        if (disposed || submittingNow || !el || !el.isConnected) return false;
+        if (
+          props.runId !== runId ||
+          props.runRevision !== runRevision ||
+          props.meta.phase_id !== phaseId
+        ) {
+          return false;
+        }
+        return target instanceof Node && el.contains(target);
+      });
+    },
+  );
+  onCleanup(() => {
+    untrack(() => props.onAnswerReadyChange?.(false), false);
+    untrack(() => props.onChoiceEnterTargetChange?.(null), false);
+  });
 
   const hint = createMemo(() => {
     if (isSecret()) return "The agent receives only a managed reference from the protected field, never its value. A reply in the composer is an ordinary message.";
@@ -367,6 +407,7 @@ export function AskUserDock(props: Props) {
 
   return (
     <div
+      ref={dockEl}
       class="den-ask-user-dock den-dock-collapse"
       data-testid="ask-user-dock"
       data-response-type={responseType()}

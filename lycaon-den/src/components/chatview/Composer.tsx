@@ -134,6 +134,8 @@ type Props = {
   askPending?: boolean;
   /** A staged ask choice arms Send. */
   askAnswerReady?: boolean;
+  /** Identifies choice controls belonging to this composer's active ask dock. */
+  askChoiceEnterTarget?: ((target: EventTarget | null) => boolean) | null;
   /** One pending approval controls Send. */
   approvalRedirect?: boolean;
   activityLabel?: string;
@@ -415,7 +417,10 @@ export function Composer(props: Props) {
     });
   };
   /** A staged choice keeps focus on its control, so it arms Enter for the displayed chat only. */
-  const holdsAskSend = () => presence() === "active" && sendArmedByAsk();
+  const holdsAskSend = () =>
+    presence() === "active" &&
+    sendArmedByAsk() &&
+    Boolean(props.askChoiceEnterTarget);
 
 
   const openExternalContentSearch = () => {
@@ -612,11 +617,10 @@ export function Composer(props: Props) {
 
   // The focus event claims keyboard commands before another event can dispatch.
   let focused = false;
-  let askArmed = false;
   let removeSend: (() => void) | undefined;
   let removeEditingCommands: (() => void) | undefined;
   const syncSendHandler = () => {
-    if (focused || askArmed) {
+    if (focused) {
       removeSend ??= registerCommandHandler("composer.send", () => { void submit(); });
     } else {
       removeSend?.();
@@ -643,11 +647,21 @@ export function Composer(props: Props) {
     }
     setComposerFocused(next, focusClaim);
   };
-  createEffect(holdsAskSend, armed => {
-    askArmed = armed;
-    setAskSendArmed(armed, focusClaim);
-    syncSendHandler();
-  });
+  createEffect(
+    () => ({
+      armed: holdsAskSend(),
+      target: props.askChoiceEnterTarget ?? null,
+    }),
+    ({ armed, target }) => {
+      if (armed && target) {
+        setAskSendArmed(true, focusClaim, target, () => {
+          void submit();
+        });
+      } else {
+        setAskSendArmed(false, focusClaim);
+      }
+    },
+  );
   const detachListener = attachDispatcher();
   onCleanup(() => {
     detachListener();

@@ -72,6 +72,9 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   const [checkpointRefocusPulse, setCheckpointRefocusPulse] = createSignal(0);
   let askDockSubmit: AskUserDockSubmitFn | undefined;
   const [askAnswerReady, setAskAnswerReady] = createSignal(false);
+  const [askChoiceEnterTarget, setAskChoiceEnterTarget] = createSignal<
+    ((target: EventTarget | null) => boolean) | null
+  >(null);
   /** Keeps minimized state across keyed dock mounts. */
   const [askMinimized, setAskMinimized] = createSignal(false);
 
@@ -378,6 +381,9 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                             viewport.resumeFollowing();
                           }}
                           onAnswerReadyChange={setAskAnswerReady}
+                          onChoiceEnterTargetChange={(fn) =>
+                            setAskChoiceEnterTarget(() => fn)
+                          }
                           minimized={askMinimized()}
                           onMinimizedChange={setAskMinimized}
                         />
@@ -439,6 +445,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                 stopping={stopping()}
                 askPending={Boolean(pendingAsk())}
                 askAnswerReady={askAnswerReady()}
+                askChoiceEnterTarget={askChoiceEnterTarget()}
                 approvalRedirect={Boolean(approvalRedirectCheckpoint())}
                 activityLabel={stopping() ? "Stopping…" : composingLabel() ?? thinkingLabel()}
                 turnClock={effectiveTurnClock()}
