@@ -156,7 +156,7 @@ async function scrollThroughActivity(page: Page, viewports: number) {
   }, viewports);
 }
 
-/** Holds the next page at `edge`, then proves the row being read stays put when it lands. */
+/** Holds the next page at `edge`, then proves the page applies and the row being read stays put when it lands. */
 async function expectReadingRowHeldAcross(page: Page, gates: { hold: (edge: "before" | "after") => Promise<PageGate> }, edge: "before" | "after", step: number) {
   let gate = undefined as PageGate | undefined;
   void gates.hold(edge).then((held) => { gate = held; });
@@ -165,10 +165,26 @@ async function expectReadingRowHeldAcross(page: Page, gates: { hold: (edge: "bef
     await scrollThroughActivity(page, step);
     await nextFrame(page);
   }
+  const beforeKeys = await page.getByTestId("worker-activity").locator("[data-worker-item-key]").evaluateAll(
+    (nodes) => nodes.map((node) => node.getAttribute("data-worker-item-key") ?? "").filter(Boolean),
+  );
+  const beforeKeySet = new Set(beforeKeys);
   const before = await readingRow(page);
   const landed = page.waitForResponse((response) => response.url().includes(`/v1/sessions/${CHILD_SESSION_ID}/messages`) && response.url().includes(`${edge}_message_id=`));
   gate.release();
-  await landed;
+  const response = await landed;
+  expect(response.status(), `${edge} page response must succeed`).toBe(200);
+  const payload = (await response.json()) as { messages?: Array<{ id?: string }> };
+  expect((payload.messages ?? []).length, `${edge} page must admit non-empty rows`).toBeGreaterThan(0);
+
+  // Verify newly admitted rows are applied in the DOM before asserting anchor stability.
+  await expect.poll(async () => {
+    const afterKeys = await page.getByTestId("worker-activity").locator("[data-worker-item-key]").evaluateAll(
+      (nodes) => nodes.map((node) => node.getAttribute("data-worker-item-key") ?? "").filter(Boolean),
+    );
+    return afterKeys.some((key) => !beforeKeySet.has(key));
+  }, { timeout: 15_000 }).toBe(true);
+
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const after = await rowTop(page, before.key);
   expect(after, `row ${before.key} stays mounted`).toBeDefined();
