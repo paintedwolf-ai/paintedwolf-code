@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   expect,
@@ -32,8 +32,21 @@ type GitWorktreeView = {
 };
 
 function gitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+  ]) {
+    delete env[key];
+  }
   return {
-    ...process.env,
+    ...env,
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_SYSTEM: "/dev/null",
     GIT_AUTHOR_NAME: "Harness",
@@ -48,6 +61,13 @@ function runGit(cwd: string, ...args: string[]) {
     env: gitEnv(),
     stdio: "pipe",
   });
+}
+
+function runGitOut(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-C", cwd, ...args], {
+    env: gitEnv(),
+    encoding: "utf8",
+  }).trim();
 }
 
 /** Ready views omit path; resolve the linked checkout from git itself. */
@@ -312,6 +332,9 @@ webE2e(
     expect(wt.bound).toBe(true);
     expect(wt.branch).toBeTruthy();
     const wtPath = worktreePathForBranch(root, wt.branch!);
+    // Verify linked checkout is canonical and distinct from primary project root before mutating or removing.
+    expect(existsSync(wtPath)).toBe(true);
+    expect(realpathSync(wtPath)).not.toBe(realpathSync(root));
     expect(existsSync(path.join(wtPath, "draft.txt"))).toBe(false);
     expect(readFileSync(path.join(root, "draft.txt"), "utf8")).toBe(
       "unfinished project work\n",
@@ -366,6 +389,8 @@ webE2e(
     await expect(page.getByTestId("git-worktree-land")).toBeEnabled({
       timeout: 30_000,
     });
+    const baseHeadBeforeConflict = runGitOut(root, "rev-parse", "HEAD");
+    const wtHeadBeforeConflict = runGitOut(wtPath, "rev-parse", "HEAD");
     await page.getByTestId("git-worktree-land").click();
     await page.getByTestId("git-worktree-land-confirm").click();
     await expect(page.getByTestId("git-worktree-result")).toContainText(
@@ -375,7 +400,17 @@ webE2e(
     await expect(page.getByTestId("git-worktree-result")).toContainText(
       "README.md",
     );
+    // Verify both checkouts remain clean, unaborted merge state is absent, and heads/content are intact before removal.
+    expect(runGitOut(root, "rev-parse", "HEAD")).toBe(baseHeadBeforeConflict);
+    expect(runGitOut(wtPath, "rev-parse", "HEAD")).toBe(wtHeadBeforeConflict);
+    expect(runGitOut(root, "status", "--porcelain")).toBe("");
+    expect(runGitOut(wtPath, "status", "--porcelain")).toBe("");
+    expect(existsSync(path.join(root, ".git", "MERGE_HEAD"))).toBe(false);
+    expect(readFileSync(path.join(root, "README.md"), "utf8")).toBe("base\n");
+    expect(readFileSync(path.join(wtPath, "README.md"), "utf8")).toBe("wt\n");
+    expect(readFileSync(path.join(root, "feature.txt"), "utf8")).toBe("from worktree\n");
 
+    expect(realpathSync(wtPath)).not.toBe(realpathSync(root));
     rmSync(wtPath, { recursive: true, force: true });
     await remountGitTab(page);
     await expect(page.getByTestId("git-worktree")).toContainText(
@@ -400,5 +435,6 @@ webE2e(
       .poll(async () => (await fetchWorktree(request, sessionId)).bound, { timeout: 15_000 })
       .toBe(false);
     runGit(root, "show-ref", "--verify", `refs/heads/${wt.branch!}`);
+    expect(runGitOut(root, "rev-parse", `refs/heads/${wt.branch!}`)).toBe(wtHeadBeforeConflict);
   },
 );
