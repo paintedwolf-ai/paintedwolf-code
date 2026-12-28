@@ -77,7 +77,6 @@ function sessionAnswers(projectId: string, sessionId: string, client: LycaonClie
   }
   answers.delete(key);
   answers.set(key, record);
-  trimInactiveAnswers();
   return record;
 }
 
@@ -154,6 +153,7 @@ export function subscribeWalkPreview(
     preview = entry;
     previews.add(entry);
   }
+  trimInactiveAnswers();
   const held = preview;
   const listener = { messageId, notify };
   held.listeners.add(listener);
