@@ -154,47 +154,50 @@ export const selectAllOccurrences: StateCommand = selectSelectionMatches;
 
 export const undoSelection: StateCommand = undoSelectionHistory;
 
-function collapseWs(s: string): string {
-  return s.replace(/\s+/g, " ").trim();
-}
-
 export const joinLines: StateCommand = ({ state, dispatch }) => {
   if (state.readOnly) return false;
   const changes: ChangeSpec[] = [];
   const selections: import("@codemirror/state").SelectionRange[] = [];
   let any = false;
   let docOffset = 0;
+  let lastEndLine = 0;
   for (const range of state.selection.ranges) {
     const startLine = state.doc.lineAt(range.from);
     let endLine = state.doc.lineAt(
       range.empty ? range.head : Math.max(range.from, range.to - 1),
     );
-    if (range.empty) {
-      if (startLine.number >= state.doc.lines) {
-        selections.push(EditorSelection.cursor(range.head + docOffset));
-        continue;
-      }
-      endLine = state.doc.line(startLine.number + 1);
-    } else if (endLine.number === startLine.number) {
+    if (range.empty || endLine.number === startLine.number) {
       if (startLine.number >= state.doc.lines) {
         selections.push(EditorSelection.cursor(range.head + docOffset));
         continue;
       }
       endLine = state.doc.line(startLine.number + 1);
     }
+    if (startLine.number <= lastEndLine) {
+      selections.push(EditorSelection.cursor(Math.max(0, range.head + docOffset)));
+      continue;
+    }
+    lastEndLine = endLine.number;
     const from = startLine.from;
     const to = endLine.to;
-    const parts: string[] = [];
-    for (let n = startLine.number; n <= endLine.number; n++) {
-      parts.push(collapseWs(state.doc.line(n).text));
+    const firstText = state.doc.line(startLine.number).text.replace(/[ \t]+$/u, "");
+    const tailParts: string[] = [];
+    for (let n = startLine.number + 1; n <= endLine.number; n++) {
+      const trimmed = state.doc.line(n).text.trim();
+      if (trimmed.length > 0) tailParts.push(trimmed);
     }
-    const joined = parts.filter((p) => p.length > 0).join(" ");
-    const firstLen = parts[0]?.length ?? 0;
-    const joinAt =
-      from +
-      docOffset +
-      firstLen +
-      (parts.length > 1 && firstLen > 0 ? 1 : 0);
+    let joined: string;
+    let joinAt: number;
+    if (firstText.length > 0 && tailParts.length > 0) {
+      joined = `${firstText} ${tailParts.join(" ")}`;
+      joinAt = from + docOffset + firstText.length + 1;
+    } else if (firstText.length > 0) {
+      joined = firstText;
+      joinAt = from + docOffset + firstText.length;
+    } else {
+      joined = tailParts.join(" ");
+      joinAt = from + docOffset;
+    }
     changes.push({ from, to, insert: joined });
     selections.push(EditorSelection.cursor(joinAt));
     docOffset += joined.length - (to - from);
@@ -203,7 +206,10 @@ export const joinLines: StateCommand = ({ state, dispatch }) => {
   if (!any) return false;
   apply(state, dispatch, {
     changes,
-    selection: EditorSelection.create(selections, selections.length - 1),
+    selection: EditorSelection.create(
+      selections,
+      Math.min(state.selection.mainIndex, selections.length - 1),
+    ),
     userEvent: "input",
   });
   return true;
@@ -296,7 +302,7 @@ function mapCase(upper: boolean): StateCommand {
       if (range.empty) {
         const word = wordAround(state, range.head);
         if (!word) {
-          nextRanges.push(range);
+          nextRanges.push(EditorSelection.cursor(range.head + offset));
           continue;
         }
         from = word.from;
@@ -326,7 +332,10 @@ function mapCase(upper: boolean): StateCommand {
     if (!any) return false;
     apply(state, dispatch, {
       changes,
-      selection: EditorSelection.create(nextRanges, nextRanges.length - 1),
+      selection: EditorSelection.create(
+        nextRanges,
+        Math.min(state.selection.mainIndex, nextRanges.length - 1),
+      ),
       userEvent: "input",
     });
     return true;
