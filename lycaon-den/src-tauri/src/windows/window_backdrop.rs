@@ -463,6 +463,10 @@ mod tests {
             Color(0xfa, 0xf4, 0xed, 0xff)
         );
         assert_eq!(
+            color_from_memo(&BackdropMemo::default(), Scheme::Light),
+            LIGHT_BACKGROUND
+        );
+        assert_eq!(
             color_from_memo(&BackdropMemo::default(), Scheme::Dark),
             DARK_BACKGROUND
         );
@@ -471,6 +475,45 @@ mod tests {
             mode: AppearanceMode::Light,
             ..BackdropMemo::default()
         }));
+    }
+
+    #[test]
+    fn stock_backgrounds_match_generated_theme_tokens() {
+        let tokens_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("src")
+            .join("tokens.generated.css");
+        let css = fs::read_to_string(&tokens_path).expect("read tokens.generated.css");
+        let extract = |scheme: &str| -> Color {
+            let marker = format!(":root[data-den-appearance=\"{scheme}\"]");
+            let start = css
+                .find(&marker)
+                .unwrap_or_else(|| panic!("missing {marker} in tokens.generated.css"));
+            let block_start = css[start..].find('{').expect("opening brace") + start + 1;
+            let block_end = css[block_start..].find('}').expect("closing brace") + block_start;
+            let block = &css[block_start..block_end];
+            for line in block.lines() {
+                if let Some(rest) = line.trim().strip_prefix("--den-background:") {
+                    let hex = rest.trim().trim_end_matches(';').trim();
+                    return parse_hex(hex).unwrap_or_else(|| {
+                        panic!("invalid --den-background hex {hex:?} for {scheme}")
+                    });
+                }
+            }
+            panic!("missing --den-background in {marker}");
+        };
+
+        let expected_light = extract("light");
+        let expected_dark = extract("dark");
+        assert_ne!(expected_light, expected_dark);
+        assert_eq!(
+            color_from_memo(&BackdropMemo::default(), Scheme::Light),
+            expected_light
+        );
+        assert_eq!(
+            color_from_memo(&BackdropMemo::default(), Scheme::Dark),
+            expected_dark
+        );
     }
 
     #[test]
