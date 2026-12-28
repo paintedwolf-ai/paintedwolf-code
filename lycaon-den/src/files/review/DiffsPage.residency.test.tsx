@@ -127,7 +127,7 @@ describe("diffs page command routing", () => {
 
     const [presence, setPresence] = createSignal<ResidentPresence>("active");
     render(() => (
-      <ResidentPresenceProvider presence={presence}>
+      <ResidentPresenceProvider presence={presence()}>
         <div data-testid="turn-resident">
           <DiffsPage projectId="p1" client={turnClient} address={TURN} onWalkTurn={() => {}} />
         </div>
