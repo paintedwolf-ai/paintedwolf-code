@@ -197,43 +197,107 @@ func (s *CatalogStore) DeleteUserScannerRow(ctx context.Context, id string) erro
 }
 
 func validateProjectDir(projectDir string) (string, error) {
-	dir := strings.TrimSpace(projectDir)
-	if dir == "" || !filepath.IsAbs(dir) {
+	if strings.TrimSpace(projectDir) == "" || !filepath.IsAbs(projectDir) {
 		return "", storeErr(RejectInvalidEntry, "project root path must be an absolute path")
 	}
-	return filepath.Clean(dir), nil
+	return projectDir, nil
 }
 
-func validateProjectEnableOnlyOverlayFile(path string) error {
+// loadStrictProjectEnableOnlyOverlay performs a single strict read of a project
+// scanners.yaml file, inspecting raw YAML nodes so zero-valued forbidden keys
+// (such as command: [] or engine: ""), blank ids, missing enabled flags,
+// unrecognized keys, and malformed/multi-document YAML are all refused.
+func loadStrictProjectEnableOnlyOverlay(path string) (*ScannerConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil
+			return &ScannerConfig{}, nil
 		}
-		return fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
-		return nil
+		return &ScannerConfig{}, nil
+	}
+	var doc yaml.Node
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&doc); err != nil {
+		if errors.Is(err, io.EOF) {
+			return &ScannerConfig{}, nil
+		}
+		return nil, storeErr(RejectProjectFieldsForbidden, fmt.Sprintf("project scanners.yaml has invalid or unrecognized contents: %v", err))
+	}
+	var trailing yaml.Node
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, storeErr(RejectProjectFieldsForbidden, "project scanners.yaml may only contain a single enablement document")
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return &ScannerConfig{}, nil
+	}
+	root := doc.Content[0]
+	if root.Kind == yaml.ScalarNode && root.Tag == "!!null" {
+		return &ScannerConfig{}, nil
+	}
+	if root.Kind != yaml.MappingNode {
+		return nil, storeErr(RejectProjectFieldsForbidden, "project scanners.yaml must be a mapping containing only scanners")
+	}
+	sawScanners := false
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		keyNode, valNode := root.Content[i], root.Content[i+1]
+		if keyNode.Kind != yaml.ScalarNode || keyNode.Value != "scanners" {
+			return nil, storeErr(RejectProjectFieldsForbidden, fmt.Sprintf("project scanners.yaml contains unrecognized top-level key %q", keyNode.Value))
+		}
+		if sawScanners {
+			return nil, storeErr(RejectProjectFieldsForbidden, "project scanners.yaml contains duplicate scanners key")
+		}
+		sawScanners = true
+		if valNode.Kind == yaml.ScalarNode && valNode.Tag == "!!null" {
+			continue
+		}
+		if valNode.Kind != yaml.SequenceNode {
+			return nil, storeErr(RejectProjectFieldsForbidden, "project scanners.yaml scanners must be a sequence")
+		}
+		for _, rowNode := range valNode.Content {
+			if rowNode.Kind != yaml.MappingNode {
+				return nil, storeErr(RejectProjectFieldsForbidden, "project scanners.yaml rows must be mappings")
+			}
+			var hasID, hasEnabled bool
+			for j := 0; j+1 < len(rowNode.Content); j += 2 {
+				rk, rv := rowNode.Content[j], rowNode.Content[j+1]
+				if rk.Kind != yaml.ScalarNode {
+					return nil, storeErr(RejectProjectFieldsForbidden, "project scanners.yaml row keys must be strings")
+				}
+				switch rk.Value {
+				case "id":
+					if hasID || rv.Kind != yaml.ScalarNode || rv.Tag != "!!str" || strings.TrimSpace(rv.Value) == "" {
+						return nil, storeErr(RejectProjectFieldsForbidden, "project scanners.yaml row id must be a nonblank string")
+					}
+					hasID = true
+				case "enabled":
+					if hasEnabled || rv.Kind != yaml.ScalarNode || rv.Tag != "!!bool" {
+						return nil, storeErr(RejectProjectFieldsForbidden, "project scanners.yaml row enabled must be a boolean")
+					}
+					hasEnabled = true
+				default:
+					return nil, storeErr(RejectProjectFieldsForbidden, fmt.Sprintf("project scanners.yaml may only set id and enabled (found %q)", rk.Value))
+				}
+			}
+			if !hasID || !hasEnabled {
+				return nil, storeErr(RejectProjectFieldsForbidden, "project scanners.yaml rows must set both id and enabled")
+			}
+		}
 	}
 	var cfg ScannerConfig
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		return storeErr(RejectProjectFieldsForbidden, fmt.Sprintf("project scanners.yaml has invalid or unrecognized contents: %v", err))
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return storeErr(RejectProjectFieldsForbidden, "project scanners.yaml may only contain a single enablement document")
+	strictDec := yaml.NewDecoder(bytes.NewReader(data))
+	strictDec.KnownFields(true)
+	if err := strictDec.Decode(&cfg); err != nil {
+		return nil, storeErr(RejectProjectFieldsForbidden, fmt.Sprintf("project scanners.yaml has invalid or unrecognized contents: %v", err))
 	}
 	for _, row := range cfg.Scanners {
 		if !isEnableOnlyRow(row) {
-			return storeErr(RejectProjectFieldsForbidden, "project scanners.yaml may only set id and enabled")
+			return nil, storeErr(RejectProjectFieldsForbidden, "project scanners.yaml may only set id and enabled")
 		}
 	}
-	return nil
+	return &cfg, nil
 }
 
 // SetProjectScannerEnabled writes project enable-only overlay for a known scanner id.
@@ -256,10 +320,7 @@ func (s *CatalogStore) SetProjectScannerEnabled(ctx context.Context, projectDir,
 		if !known {
 			return fmt.Errorf("%w: %q", ErrScannerNotFound, id)
 		}
-		if err := validateProjectEnableOnlyOverlayFile(path); err != nil {
-			return err
-		}
-		cfg, err := LoadUserScannerOverlay(path)
+		cfg, err := loadStrictProjectEnableOnlyOverlay(path)
 		if err != nil {
 			return err
 		}
@@ -292,7 +353,7 @@ func (s *CatalogStore) ClearProjectScannerOverrides(ctx context.Context, project
 	}
 	path := ProjectScannersPath(dir)
 	return s.update(ctx, path, false, func() error {
-		if err := validateProjectEnableOnlyOverlayFile(path); err != nil {
+		if _, err := loadStrictProjectEnableOnlyOverlay(path); err != nil {
 			return err
 		}
 		if err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(path)}); err != nil && !errors.Is(err, os.ErrNotExist) {

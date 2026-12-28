@@ -312,6 +312,22 @@ func TestScannersProjectResetRefusesInvalidOrUnrecognizedOverlay(t *testing.T) {
 			content: "scanners:\n  - id: lycaon-sast\n    command: [evil]\n",
 		},
 		{
+			name:    "zero-valued forbidden command slice",
+			content: "scanners:\n  - id: lycaon-sast\n    enabled: false\n    command: []\n",
+		},
+		{
+			name:    "zero-valued forbidden engine string",
+			content: "scanners:\n  - id: lycaon-sast\n    enabled: false\n    engine: \"\"\n",
+		},
+		{
+			name:    "blank scanner id",
+			content: "scanners:\n  - id: \"   \"\n    enabled: false\n",
+		},
+		{
+			name:    "missing enabled flag",
+			content: "scanners:\n  - id: lycaon-sast\n",
+		},
+		{
 			name:    "unrecognized top-level key",
 			content: "scanners:\n  - id: lycaon-sast\n    enabled: false\nextra_policy: true\n",
 		},
@@ -389,5 +405,53 @@ func TestScannersProjectResetDoesNotActOnCWDForMissingOrInvalidProjectRoot(t *te
 	testutil.FailErr(t, "read cwd overlay", err)
 	if string(after) != cwdSentinel {
 		t.Fatalf("cwd overlay altered: got %q want %q", string(after), cwdSentinel)
+	}
+}
+
+func TestScannersProjectStorePreservesTrailingSpaceRootWithoutRetargetingSibling(t *testing.T) {
+	t.Setenv("LYCAON_TEST", "1")
+	home := t.TempDir()
+	t.Setenv(configdir.EnvConfigDir, home)
+	srv := contractfixture.NewTestServer(t, contractfixture.WithScannerCatalog, contractfixture.WithTrustSurfaces(t))
+
+	listRec := httptest.NewRecorder()
+	srv.ServeHTTP(listRec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/scanners", nil))
+	var deviceList wire.ScannerListResponse
+	testutil.FailErr(t, "decode device list", json.Unmarshal(listRec.Body.Bytes(), &deviceList))
+	if len(deviceList.Scanners) == 0 {
+		t.Fatal("expected host scanners")
+	}
+	hostID := deviceList.Scanners[0].ID
+
+	parent := t.TempDir()
+	siblingDir := filepath.Join(parent, "proj")
+	spacedDir := siblingDir + " "
+	for _, d := range []string{siblingDir, spacedDir} {
+		testutil.FailErr(t, "mkdir project dir", os.MkdirAll(filepath.Join(d, settingsoverlay.DirName()), 0o700))
+	}
+	siblingOverlayPath := filepath.Join(siblingDir, settingsoverlay.DirName(), "scanners.yaml")
+	siblingSentinel := "scanners:\n  - id: " + hostID + "\n    enabled: false\n"
+	testutil.FailErr(t, "write sibling overlay", os.WriteFile(siblingOverlayPath, []byte(siblingSentinel), 0o600))
+
+	store := scancatalog.NewCatalogStore("", home, nil)
+	if err := store.SetProjectScannerEnabled(t.Context(), spacedDir, hostID, false); err != nil {
+		t.Fatalf("SetProjectScannerEnabled(spacedDir) err = %v", err)
+	}
+	spacedOverlayPath := filepath.Join(spacedDir, settingsoverlay.DirName(), "scanners.yaml")
+	if _, err := os.Stat(spacedOverlayPath); err != nil {
+		t.Fatalf("expected spacedDir overlay written, stat err = %v", err)
+	}
+
+	if err := store.ClearProjectScannerOverrides(t.Context(), spacedDir); err != nil {
+		t.Fatalf("ClearProjectScannerOverrides(spacedDir) err = %v", err)
+	}
+	if _, err := os.Stat(spacedOverlayPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected spacedDir overlay removed, stat err = %v", err)
+	}
+
+	afterSibling, err := os.ReadFile(siblingOverlayPath)
+	testutil.FailErr(t, "read sibling overlay", err)
+	if string(afterSibling) != siblingSentinel {
+		t.Fatalf("sibling overlay altered when targeting trailing-space root: got %q want %q", string(afterSibling), siblingSentinel)
 	}
 }
