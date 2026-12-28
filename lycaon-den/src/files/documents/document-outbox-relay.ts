@@ -99,7 +99,8 @@ export async function relayDocumentOutbox(projectId: string | undefined, client:
     } catch (error) {
       if (relinquished()) return;
       if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
-        // Atomically retire only the exact records observed before this failure; storage failures fall through to retry backoff.
+        // Atomically retire only the exact records observed before this
+        // failure; storage errors fall through to retry backoff.
         try {
           const remaining = observedRecords.length > 0
             ? await outbox.retireUnchanged(item.documentId, observedRecords)
