@@ -81,15 +81,19 @@ func testShippedPlanApprovedDuringLiveTurn(t *testing.T) {
 	_, err = h.Workflows.Blueprints.Update(ctx, sess.ProjectID, run.BlueprintPath, &content, nil)
 	testutil.FailErr(t, "write plan blueprint", err)
 
-	// Advance shipped plan to approve phase with gates satisfied.
+	// Advance shipped plan from research -> expand -> approve with gates satisfied.
 	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "read plan vars", err)
-	for _, gate := range []string{"research_complete", "plan_draft_ready", "plan_reviewed", "plan_stub_valid"} {
+	for _, gate := range []string{"research_satisfied", "plan_stub_valid"} {
 		vars = runstate.SetGateSatisfied(vars, gate, true)
 	}
 	testutil.FailErr(t, "seed plan gates", h.Workflows.Manager.Store.State.UpdateVars(ctx, run, dir, vars))
-	run, err = h.Workflows.Manager.Phases.TryAutoAdvanceThroughCommittedGates(ctx, run.ID, 6)
-	testutil.FailErr(t, "advance shipped plan to approve", err)
+	run, err = h.Workflows.Manager.Phases.Advance(ctx, run.ID, "research complete")
+	testutil.FailErr(t, "advance shipped plan from research", err)
+	if run.CurrentPhase != "approve" {
+		run, err = h.Workflows.Manager.Phases.TryAutoAdvanceThroughCommittedGates(ctx, run.ID, 6)
+		testutil.FailErr(t, "advance shipped plan to approve", err)
+	}
 	if run.CurrentPhase != "approve" {
 		t.Fatalf("shipped plan phase = %q, want approve", run.CurrentPhase)
 	}

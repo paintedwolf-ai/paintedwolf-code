@@ -264,13 +264,13 @@ func (r *Runtime) EnsureWorkflowPhaseActive(ctx context.Context, run *wire.Workf
 			return workflow.WakeOutcomeError, err
 		}
 	}
-	if !req.NudgeCoordinator {
-		return workflow.WakeOutcomeHeld, nil
-	}
 	starting := wake.Kind == runstate.PhaseWakeEntry && strings.TrimSpace(wake.PreviousPhase) == ""
 	outcome, err := r.parkWorkflowObligation(ctx, active.SessionID, starting)
 	if err != nil || outcome == workflow.WakeOutcomeHeld {
 		return outcome, err
+	}
+	if !req.NudgeCoordinator {
+		return workflow.WakeOutcomeHeld, nil
 	}
 	switch wake.Kind {
 	case runstate.PhaseWakeEntry:

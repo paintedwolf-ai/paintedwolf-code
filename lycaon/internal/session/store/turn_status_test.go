@@ -81,6 +81,11 @@ func TestLatestTurnHeadStateAndContinuationHandoff(t *testing.T) {
 	}
 
 	// RecoverTurns and ResumeTurn never retain continuation_handoff=true.
+	_, _, err = st.Submissions.PutPromptSubmission(ctx, PromptSubmission{
+		ID: "sub-resume-1", SessionID: sess.ID, ProjectID: sess.ProjectID,
+		InputDigest: "digest-resume-1", InputJSON: `{}`, Origin: PromptSubmissionOriginUser, SubmittedBy: sess.OwnerPersonID,
+	})
+	testutil.FailErr(t, "put submission", err)
 	exec2, err := st.Turns.BeginTurn(ctx, TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser,
 		SubmissionIDs: []string{"sub-resume-1"}, InputJSON: "{}",
