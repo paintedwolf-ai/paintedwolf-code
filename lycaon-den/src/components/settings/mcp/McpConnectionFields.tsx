@@ -1,8 +1,9 @@
-import { Show, type Accessor } from "solid-js";
+import { Index, Show, type Accessor } from "solid-js";
 import type { McpCredentialWire } from "../../../api/types.ts";
 import { MCP_SETTINGS_COPY, mcpHttpUrlFieldMessage } from "../../../settings/mcp/mcp-settings-copy.ts";
 import { classifyMcpHttpUrl } from "../../../settings/mcp/mcp-http-url.ts";
 import { BrowseSegmented } from "../../browse/BrowseSegmented.tsx";
+import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenField } from "../../primitives/DenField.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
 import { DenSelect } from "../../primitives/DenSelect.tsx";
@@ -152,15 +153,59 @@ export function McpConnectionFields(props: ConnectionFieldsProps) {
           />
         </DenField>
         <DenField label={MCP_SETTINGS_COPY.fieldArgs}>
-          <DenInput
-            id="mcp-editor-args"
-            data-testid="mcp-editor-args"
-            autocomplete="off"
-            value={props.draft().args}
-            onInput={(e) =>
-              props.setDraft((d) => ({ ...d, args: e.currentTarget.value }))
-            }
-          />
+          <div class="flex flex-col gap-1.5" data-testid="mcp-editor-args">
+            <Index each={props.draft().args}>
+              {(arg, index) => (
+                <div class="flex items-center gap-1.5" data-testid={`mcp-editor-arg-row-${index}`}>
+                  <DenInput
+                    id={index === 0 ? "mcp-editor-args" : `mcp-editor-arg-${index}`}
+                    data-testid={`mcp-editor-arg-${index}`}
+                    aria-label={`Argument ${index + 1}`}
+                    autocomplete="off"
+                    value={arg()}
+                    onInput={(e) => {
+                      const next = e.currentTarget.value;
+                      props.setDraft((d) => ({
+                        ...d,
+                        args: d.args.map((item, i) => (i === index ? next : item)),
+                      }));
+                    }}
+                  />
+                  <DenButton
+                    variant="ghost"
+                    compact
+                    type="button"
+                    data-testid={`mcp-editor-arg-remove-${index}`}
+                    aria-label={`Remove argument ${index + 1}`}
+                    onClick={() =>
+                      props.setDraft((d) => ({
+                        ...d,
+                        args: d.args.filter((_, i) => i !== index),
+                      }))
+                    }
+                  >
+                    Remove
+                  </DenButton>
+                </div>
+              )}
+            </Index>
+            <div>
+              <DenButton
+                variant="ghost"
+                compact
+                type="button"
+                data-testid="mcp-editor-arg-add"
+                onClick={() =>
+                  props.setDraft((d) => ({
+                    ...d,
+                    args: [...d.args, ""],
+                  }))
+                }
+              >
+                Add argument
+              </DenButton>
+            </div>
+          </div>
         </DenField>
         <DenField label={MCP_SETTINGS_COPY.fieldEnv}>
           <textarea

@@ -77,6 +77,7 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     setProjectOverrideDraft(enabled);
     setBusyOverride(true);
     setOperationError(undefined);
+    let mutated = false;
     try {
       const list = providersForScope(catalogProviders(providers()), true);
       if (!enabled) {
@@ -85,6 +86,7 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
             provider.id,
             projectId(),
           );
+          mutated = true;
         }
       } else {
         for (const provider of list) {
@@ -94,12 +96,20 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
             { enabled: provider.enabled },
             projectId(),
           );
+          mutated = true;
         }
       }
       await reloadProviders();
     } catch (err) {
       setOperationError(catchNotice(err));
       setProjectOverrideDraft(undefined);
+      if (mutated) {
+        try {
+          await reloadProviders();
+        } catch {
+          // Keep the primary override mutation error visible if reconciliation reload also fails.
+        }
+      }
     } finally {
       setBusyOverride(false);
     }
