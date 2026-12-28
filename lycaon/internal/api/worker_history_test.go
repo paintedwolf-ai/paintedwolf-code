@@ -178,7 +178,7 @@ func TestGetWorkerHistoryProjectsParkedAndDistinctWireReasons(t *testing.T) {
 	controlChild, err := env.store.Sessions.CreateChild(ctx, parentSess, wire.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create control child session", err)
 
-	seedWorker := func(name, childID string, status wire.WorkerStatus) {
+	seedWorker := func(name, childID string, status wire.WorkerStatus) string {
 		t.Helper()
 		created, cErr := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "op-create-" + name}, workerrecords.WorkerSpec{
 			Name:           name,
@@ -206,15 +206,16 @@ func TestGetWorkerHistoryProjectsParkedAndDistinctWireReasons(t *testing.T) {
 			ExecutionTarget: "local",
 		})
 		testutil.FailErr(t, "admit "+name, aErr)
+		return created.WorkerID
 	}
 
-	seedWorker("parked-worker", env.childID, wire.WorkerStatusWaiting)
-	seedWorker("queued-worker", controlChild.ID, wire.WorkerStatusPending)
+	parkedWorkerID := seedWorker("parked-worker", env.childID, wire.WorkerStatusWaiting)
+	queuedWorkerID := seedWorker("queued-worker", controlChild.ID, wire.WorkerStatusPending)
 
 	recParked, histParked := env.getHistory(t, url.Values{
 		"project_id": {env.projectID},
 		"session_id": {env.sessionID},
-		"worker":     {"parked-worker"},
+		"worker":     {parkedWorkerID},
 	})
 	if recParked.Code != http.StatusOK {
 		t.Fatalf("parked history status = %d: %s", recParked.Code, recParked.Body.String())
@@ -229,7 +230,7 @@ func TestGetWorkerHistoryProjectsParkedAndDistinctWireReasons(t *testing.T) {
 	recQueued, histQueued := env.getHistory(t, url.Values{
 		"project_id": {env.projectID},
 		"session_id": {env.sessionID},
-		"worker":     {"queued-worker"},
+		"worker":     {queuedWorkerID},
 	})
 	if recQueued.Code != http.StatusOK {
 		t.Fatalf("queued history status = %d: %s", recQueued.Code, recQueued.Body.String())
