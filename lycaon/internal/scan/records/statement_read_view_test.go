@@ -232,16 +232,17 @@ func TestStatementReadViewSkipsUnrelatedHistoryDetail(t *testing.T) {
 	_, err = sqlStore.Runs.FinalizeCompleteJSON(ctx, cOld, resultJSON, findings, nil, api.ScanCoverageComplete)
 	testutil.FailErr(t, "finalize old", err)
 
-	// Corrupt the unrelated historical scan's result_json so any decode attempt
-	// on unrelated passes fails loudly.
-	_, err = store.ExecContext(ctx, `UPDATE code_scans SET result_json = '{not-json' WHERE id = 'scan-old'`)
-	testutil.FailErr(t, "corrupt old result_json", err)
+	// Put a valid JSON scalar in the unrelated historical scan's result_json
+	// (passes SQLite json_valid CHECK, but fails object decode if hydrated).
+	_, err = store.ExecContext(ctx, `UPDATE code_scans SET result_json = '"not-an-object"' WHERE id = 'scan-old'`)
+	testutil.FailErr(t, "set incompatible old result_json", err)
 
 	cNew := seedRunningPassForViewTest(t, ctx, sqlStore, projectID, rootID, rootPath, "pass-new", "scan-new", 2, t0.Add(time.Minute))
 	_, err = sqlStore.Runs.FinalizeCompleteJSON(ctx, cNew, resultJSON, findings, nil, api.ScanCoverageComplete)
 	testutil.FailErr(t, "finalize new", err)
 
-	prov := &scanrecords.Provider{Coordinator: coord, Passes: sqlStore.FullPasses}
+	spy := &countingPassStore{FullPassStore: sqlStore.FullPasses}
+	prov := &scanrecords.Provider{Coordinator: coord, Passes: spy}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scanrecords.RootScope{
 		ProjectID: projectID, RootID: rootID, RootIncarnation: "inc-1",
@@ -257,6 +258,27 @@ func TestStatementReadViewSkipsUnrelatedHistoryDetail(t *testing.T) {
 	testutil.FailErr(t, "scan_totals_for_pass on pass-new", err)
 	if totOut != "complete|1" {
 		t.Fatalf("scan_totals_for_pass = %q, want complete|1", totOut)
+	}
+	if spy.passDetailCalls.Load() != 1 {
+		t.Fatalf("scan_totals_for_pass hydrated %d passes, want 1", spy.passDetailCalls.Load())
+	}
+
+	// Verify PassesForScope itself keeps unrelated passes scalar-only (no
+	// Result JSON decode and no finding hydration).
+	view, err := sqlStore.FullPasses.OpenReadView(ctx)
+	testutil.FailErr(t, "open read view", err)
+	defer view.Close()
+	scoped, err := view.PassesForScope(ctx, projectID, rootID, "inc-1", rootPath)
+	testutil.FailErr(t, "PassesForScope", err)
+	for _, item := range scoped {
+		if item.FindingsHydrated {
+			t.Fatalf("PassesForScope hydrated pass %s unexpectedly", item.Pass.PassID)
+		}
+		for _, sc := range item.Scans {
+			if sc.Result != nil || len(sc.Findings) > 0 {
+				t.Fatalf("PassesForScope decoded detail on scan %s unexpectedly", sc.ID)
+			}
+		}
 	}
 
 	statusOut, _, err := recordtest.Query(ctx, readers, true,
