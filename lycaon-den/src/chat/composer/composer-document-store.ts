@@ -41,16 +41,13 @@ type StageResult = { ok: true } | { ok: false; reason: string };
 const DRAFT_PUBLISH_DEBOUNCE_MS = 120;
 const draftPublishTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingDrafts = new Map<string, string>();
-const draftVersions = new Map<string, number>();
+const pendingPrefillOwners = new Map<string, symbol>();
 const editorClaims = new Map<string, Promise<SharedComposerDocument>>();
 const attachmentWrites = new Map<string, Promise<StageResult>>();
 let stopMirror: (() => void) | undefined;
 
-function bumpDraftVersion(sessionId: string): number {
-  const id = sessionId.trim();
-  const next = (draftVersions.get(id) ?? 0) + 1;
-  draftVersions.set(id, next);
-  return next;
+function invalidatePrefillOwner(sessionId: string): void {
+  pendingPrefillOwners.delete(sessionId.trim());
 }
 
 function key(destination: ChatDestination): string {
@@ -77,12 +74,15 @@ function mirror(
     pendingDrafts.delete(documentKey);
   }
   replaceComposerDraftFromShared(document.sessionId, document.draft);
-  bumpDraftVersion(document.sessionId);
+  invalidatePrefillOwner(document.sessionId);
 }
 
 function cancelPendingDraftsForSessions(sessionIds: readonly string[]): void {
   if (sessionIds.length === 0) return;
   const evicted = new Set(sessionIds);
+  for (const sessionId of evicted) {
+    pendingPrefillOwners.delete(sessionId);
+  }
   for (const documentKey of [...pendingDrafts.keys()]) {
     const separator = documentKey.indexOf("\0");
     const sessionId = documentKey.slice(separator + 1);
@@ -218,10 +218,12 @@ async function applyComposerMutation(
   const result = addPendingAttachments(sessionId, attachments);
   if (!result.ok) return result;
   if (result.additions.length === 0 && !draftPrefill) return { ok: true };
-  let prefillVersion: number | undefined;
+  let prefillOwner: symbol | undefined;
+  const normalizedSessionId = sessionId.trim();
   if (!previousDraft.trim() && draftPrefill) {
     setComposerDraft(sessionId, draftPrefill);
-    prefillVersion = bumpDraftVersion(sessionId);
+    prefillOwner = Symbol("prefill");
+    pendingPrefillOwners.set(normalizedSessionId, prefillOwner);
   }
 
   let document: SharedComposerDocument;
@@ -240,14 +242,18 @@ async function applyComposerMutation(
       removePendingAttachment(sessionId, addition.id);
     }
     if (
-      prefillVersion !== undefined &&
-      draftVersions.get(sessionId.trim()) === prefillVersion &&
+      prefillOwner !== undefined &&
+      pendingPrefillOwners.get(normalizedSessionId) === prefillOwner &&
       composerDraftForSession(sessionId) === draftPrefill
     ) {
+      pendingPrefillOwners.delete(normalizedSessionId);
       setComposerDraft(sessionId, previousDraft);
-      bumpDraftVersion(sessionId);
     }
     return { ok: false, reason: "Could not stage content in that chat." };
+  } finally {
+    if (prefillOwner !== undefined && pendingPrefillOwners.get(normalizedSessionId) === prefillOwner) {
+      pendingPrefillOwners.delete(normalizedSessionId);
+    }
   }
   // Preserve local text until its debounced publish; persistence failure after commit does not roll back.
   mirror(document, true);
@@ -291,7 +297,7 @@ export function updateComposerDocumentDraft(
 ): boolean {
   if (!inlineTextWithinLimit(draft, composerAttachmentCapabilities())) return false;
   setComposerDraft(destination.sessionId, draft);
-  bumpDraftVersion(destination.sessionId);
+  invalidatePrefillOwner(destination.sessionId);
   const documentKey = key(destination);
   pendingDrafts.set(documentKey, draft);
   clearTimeout(draftPublishTimers.get(documentKey));
@@ -366,7 +372,7 @@ export async function replaceComposerDocumentDraft(
   cancelPendingDraft(destination);
   pendingDrafts.set(key(destination), draft);
   setComposerDraft(destination.sessionId, draft);
-  bumpDraftVersion(destination.sessionId);
+  invalidatePrefillOwner(destination.sessionId);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     await acquireComposerDocumentLease(destination);
     try {
@@ -418,7 +424,7 @@ export async function consumeComposerDocument(
   cancelPendingDraft(destination);
   clearPendingAttachments(destination.sessionId);
   clearComposerDraft(destination.sessionId);
-  bumpDraftVersion(destination.sessionId);
+  invalidatePrefillOwner(destination.sessionId);
   await flushComposerDraftsToDisk();
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!sharedComposerDocument(destination)) {
@@ -437,11 +443,15 @@ export async function consumeComposerDocument(
   }
 }
 
+export function pendingPrefillOwnerCountForTests(): number {
+  return pendingPrefillOwners.size;
+}
+
 export function resetComposerDocumentStoreForTests(): void {
   for (const timer of draftPublishTimers.values()) clearTimeout(timer);
   draftPublishTimers.clear();
   pendingDrafts.clear();
-  draftVersions.clear();
+  pendingPrefillOwners.clear();
   attachmentWrites.clear();
   editorClaims.clear();
   stopMirror?.();
