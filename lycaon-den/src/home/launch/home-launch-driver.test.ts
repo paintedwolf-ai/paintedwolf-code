@@ -702,7 +702,7 @@ describe("home launch persistence", () => {
     applyHostState(id, {
       ...host.view(id),
       phase: "failed",
-      failure: { code: "sandbox_init", resumable: true },
+      failure: { code: "session_create_failed", resumable: true },
     });
 
     let stopStarted!: () => void;
@@ -720,7 +720,7 @@ describe("home launch persistence", () => {
     await vi.waitFor(() =>
       expect(homeLaunches.runtime(id)?.blocker).toEqual({
         code: "host_failed",
-        failure: "sandbox_init",
+        failure: "session_create_failed",
         resumable: true,
       }),
     );
@@ -746,14 +746,14 @@ describe("home launch persistence", () => {
       ...host.view(id),
       phase: "failed",
       revision: 2,
-      failure: { code: "sandbox_init", resumable: true },
+      failure: { code: "session_create_failed", resumable: true },
     });
 
     driveLaunch(id);
     await vi.waitFor(() =>
       expect(homeLaunches.runtime(id)?.blocker).toEqual({
         code: "host_failed",
-        failure: "sandbox_init",
+        failure: "session_create_failed",
         resumable: true,
       }),
     );
@@ -819,20 +819,21 @@ describe("home launch persistence", () => {
     const uploadGate = new Promise<void>((resolve) => { releaseUpload = resolve; });
 
     const baseUpload = client!.uploadAttachment;
-    client!.uploadAttachment = vi.fn(async (projectId: string, filename: string, mime: string) => {
+    client!.uploadAttachment = vi.fn(async (...args: Parameters<typeof baseUpload>) => {
       uploadStarted();
       await uploadGate;
-      return baseUpload(projectId, filename, mime);
+      return baseUpload(...args);
     });
 
     const itemId = "item-abort-upload";
-    await stageLaunchBytes(itemId, new Uint8Array([1, 2, 3, 4]));
+    await stageLaunchBytes(itemId, new Blob(["text"], { type: "text/plain" }));
     const chip: LaunchChip = {
       itemId,
       kind: "bytes",
       name: "note.txt",
       mime: "text/plain",
-      bytes: 4,
+      byteLength: 4,
+      snapshot: "ready",
     };
     const id = launch("Abort mid attachment upload", [chip]);
     driveLaunch(id);
