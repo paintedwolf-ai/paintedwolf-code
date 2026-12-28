@@ -121,7 +121,7 @@ describe("project chats rows", () => {
     ];
     listProjectSessions.mockResolvedValue({ sessions: rows, total: 2 });
     listProjectBackgroundProcesses.mockRejectedValue(new Error("background query unavailable"));
-    const onDeleteSession = vi.fn(async () => true);
+    const onDeleteSession = vi.fn(async (_row: SessionSummary) => true);
     const [projectId, setProjectId] = createSignal("proj-a");
 
     const { unmount } = render(() => (
@@ -164,7 +164,7 @@ describe("project chats rows", () => {
     expect(onDeleteSession).not.toHaveBeenCalled();
 
     // Fresh delete on s-context without project switch deletes only s-context (never s-selected).
-    fireEvent.click(screen.getByTestId("chat-list-menu-s-context"));
+    fireEvent.click(await screen.findByTestId("chat-list-menu-s-context"));
     flush();
     fireEvent.click(await screen.findByTestId("chat-list-menu-delete"));
     await waitFor(() => screen.getByTestId("confirm-destructive-dialog"));

@@ -6,7 +6,6 @@ import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import {
   For,
   Show,
-  createComputed,
   createEffect,
   createMemo,
   createSignal,
@@ -223,8 +222,7 @@ export function ProjectChatsView(props: Props) {
   };
 
   let projectSwitchGen = 0;
-  createComputed(() => {
-    void props.projectId;
+  createEffect(() => props.projectId, () => {
     projectSwitchGen += 1;
   });
 

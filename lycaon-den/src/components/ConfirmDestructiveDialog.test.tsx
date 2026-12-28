@@ -319,7 +319,9 @@ describe("ConfirmDestructiveHost", () => {
     // First Retry still fails -> stays uncertain, never deletes.
     fireEvent.click(screen.getByTestId("confirm-destructive-retry"));
     await waitFor(() => expect(calls).toBe(2));
-    expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete anyway");
+    await waitFor(() =>
+      expect(screen.getByTestId("confirm-destructive-ok").textContent).toBe("Delete anyway"),
+    );
 
     // Second Retry succeeds -> refreshes to exact running command warning.
     fireEvent.click(screen.getByTestId("confirm-destructive-retry"));
