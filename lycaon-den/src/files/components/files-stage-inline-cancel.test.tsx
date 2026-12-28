@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createSignal, flush } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
@@ -86,22 +86,25 @@ function mountHarness(client: ReturnType<typeof stubClient>) {
 
   const [currentSessionId, setCurrentSessionId] = createSignal("session-A");
   const setSaveError = vi.fn();
-  const editorActions = createFilesEditorActions({
-    projectId: () => "proj-1",
-    client: () => client,
-    sessionId: currentSessionId,
-    activeBuffer: () => bufA,
-    state: () => ({ byKey: { [bufA.key]: bufA }, activeKey: bufA.key } as never),
-    filesRoots: () =>
-      [{ id: "root-1", label: "root", path: "/repo", primary: true } as never],
-    versionForBuffer: () => null,
-    editorPaneEl: () => paneHost,
-    ensureCleanDiskForEditorAction: async () => "proceed",
-    setSaveError,
-    copyAbsolutePathRef: vi.fn(),
-    copyRelativePathRef: vi.fn(),
-    runGoToDefinition: vi.fn(),
-  });
+  const { editorActions, dispose: disposeEditorActions } = createRoot((dispose) => ({
+    editorActions: createFilesEditorActions({
+      projectId: () => "proj-1",
+      client: () => client,
+      sessionId: currentSessionId,
+      activeBuffer: () => bufA,
+      state: () => ({ byKey: { [bufA.key]: bufA }, activeKey: bufA.key } as never),
+      filesRoots: () =>
+        [{ id: "root-1", label: "root", path: "/repo", primary: true } as never],
+      versionForBuffer: () => null,
+      editorPaneEl: () => paneHost,
+      ensureCleanDiskForEditorAction: async () => "proceed",
+      setSaveError,
+      copyAbsolutePathRef: vi.fn(),
+      copyRelativePathRef: vi.fn(),
+      runGoToDefinition: vi.fn(),
+    }),
+    dispose,
+  }));
 
   const appStore = {
     get state() {
@@ -156,6 +159,7 @@ function mountHarness(client: ReturnType<typeof stubClient>) {
     editorActions,
     setCurrentSessionId,
     teardown: () => {
+      disposeEditorActions();
       rendered.unmount();
       paneHost.remove();
       viewA.destroy();
