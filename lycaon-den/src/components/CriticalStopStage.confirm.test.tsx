@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { findByTestId, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { ConfirmDestructiveHost } from "./ConfirmDestructiveDialog.tsx";
 import { createAppStore } from "../store/app-state.ts";
-import { APP_SCOPE, createNoticeStore } from "../notices/notice-store.ts";
+import { APP_SCOPE } from "../notices/notice-scope.ts";
+import { createNoticeStore } from "../notices/notice-store.ts";
 
 const mocks = vi.hoisted(() => ({
-  connectAppBackend: vi.fn(async () => undefined),
+  connectAppBackend: vi.fn(async (_store?: unknown, _opts?: { reportFailure?: boolean }) => undefined),
   resetCredentialVault: vi.fn(async () => undefined),
   restartAppBackend: vi.fn(async () => undefined),
   quitDesktopForRestart: vi.fn(async () => undefined),
@@ -14,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../platform/connection/app-connection.ts", () => ({
-  connectAppBackend: (...args: unknown[]) => mocks.connectAppBackend(...args),
+  connectAppBackend: (store?: unknown, opts?: { reportFailure?: boolean }) => mocks.connectAppBackend(store, opts),
   getLycaonClient: () => null,
   incompatibleHost: () => null,
   lastSeenHealth: () => null,

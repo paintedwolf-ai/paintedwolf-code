@@ -187,7 +187,10 @@ describe("EngineStartupStage", () => {
     updateStartupPending = true;
     const stop = sharedUpdates.mount();
     try {
-      await waitFor(() => expect(sharedUpdates.state()?.startup_pending).toBe(true));
+      await Promise.resolve();
+      await Promise.resolve();
+      flush();
+      expect(sharedUpdates.state()?.startup_pending).toBe(true);
       render(() => <EngineStartupStage />);
       await vi.advanceTimersByTimeAsync(30_000);
       flush();
@@ -196,15 +199,17 @@ describe("EngineStartupStage", () => {
 
       saveStartupDiagnosticsBundle.mockResolvedValueOnce({ kind: "saved", path: "/tmp/update-diag.zip" });
       fireEvent.click(saveBtn);
-      await waitFor(() =>
-        expect(screen.getByTestId("engine-startup-status").textContent).toContain("/tmp/update-diag.zip"),
-      );
+      await Promise.resolve();
+      await Promise.resolve();
+      flush();
+      expect(screen.getByTestId("engine-startup-status").textContent).toContain("/tmp/update-diag.zip");
 
       saveStartupDiagnosticsBundle.mockResolvedValueOnce({ kind: "failed", detail: "disk full" });
       fireEvent.click(saveBtn);
-      await waitFor(() =>
-        expect(screen.getByTestId("engine-startup-status").textContent).toContain("disk full"),
-      );
+      await Promise.resolve();
+      await Promise.resolve();
+      flush();
+      expect(screen.getByTestId("engine-startup-status").textContent).toContain("disk full");
 
       // Start a delayed export, then transition out of startup_pending before it resolves.
       let resolveDelayed!: (value: { kind: "failed"; detail: string }) => void;

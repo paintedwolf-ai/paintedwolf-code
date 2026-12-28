@@ -25,7 +25,7 @@ export function EngineStartupStage(): JSX.Element {
   let startupPhaseGeneration = 0;
   // The native update decision defers itself after 30 seconds; the view says so and offers diagnostics.
   const [updateElapsed, setUpdateElapsed] = createSignal(0);
-  createEffect(() => nativeUpdateState.state()?.startup_pending, (pending) => {
+  createEffect(() => Boolean(nativeUpdateState.state()?.startup_pending), (pending) => {
     startupPhaseGeneration += 1;
     setStatus(undefined);
     if (!pending) {
