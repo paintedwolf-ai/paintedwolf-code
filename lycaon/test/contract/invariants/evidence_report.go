@@ -35,9 +35,8 @@ type SuiteEvidence struct {
 
 // FamilyEvidence records one registered invariant family's rules and outcomes.
 type FamilyEvidence struct {
-	Name       string         `json:"name"`
-	NeedsTypes bool           `json:"needs_types"`
-	Rules      []RuleEvidence `json:"rules"`
+	Name  string         `json:"name"`
+	Rules []RuleEvidence `json:"rules"`
 }
 
 // RuleEvidence records one registered rule's evaluation counts and exemption keys.
@@ -82,9 +81,8 @@ func NewEvidenceRecorder(suite, pkg string, families ...Family) *EvidenceRecorde
 	}
 	for _, fam := range families {
 		fe := FamilyEvidence{
-			Name:       fam.Name,
-			NeedsTypes: fam.NeedsTypes,
-			Rules:      make([]RuleEvidence, 0, len(fam.Invariants)),
+			Name:  fam.Name,
+			Rules: make([]RuleEvidence, 0, len(fam.Invariants)),
 		}
 		for _, rule := range fam.Invariants {
 			keys := make([]string, 0, len(rule.Exempt))
