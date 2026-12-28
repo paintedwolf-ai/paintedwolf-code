@@ -302,14 +302,53 @@ func normalizeFontName(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
 }
 
+// evidencedFamilyAliases lists the exact variable-font default-instance or
+// optical-size family names present in the bundled WOFF2 name tables (ID 16/1).
+// Arbitrary suffix words are intentionally rejected so unrelated faces sharing
+// a prefix (e.g., "Inter Unrelated") cannot pass as a catalog family.
+var evidencedFamilyAliases = map[string]map[string]bool{
+	"dm sans":       {"dm sans 9pt": true},
+	"inter":         {"inter variable": true},
+	"source sans 3": {"source sans 3 extralight": true},
+	"space grotesk": {"space grotesk light": true},
+}
+
 func decodedNameMatchesFamily(decoded, catalogFamily string) bool {
 	normDecoded := normalizeFontName(decoded)
 	normCatalog := normalizeFontName(catalogFamily)
 	if normDecoded == normCatalog {
 		return true
 	}
-	// Respect variable/weight suffix aliases (e.g., "Inter Variable", "JetBrains Mono Regular").
-	return strings.HasPrefix(normDecoded, normCatalog+" ")
+	return evidencedFamilyAliases[normCatalog][normDecoded]
+}
+
+// authoritativeFamilyNames returns OpenType typographic family (ID 16) when
+// present, otherwise font family (ID 1), and only falls back to full display
+// name (ID 4) when neither family record exists.
+func authoritativeFamilyNames(nameTable map[uint16][]string) []string {
+	if len(nameTable[16]) > 0 {
+		return nameTable[16]
+	}
+	if len(nameTable[1]) > 0 {
+		return nameTable[1]
+	}
+	return nameTable[4]
+}
+
+// matchDecodedFaceToFamily verifies that every authoritative family record
+// matches catalogFamily (returning its normalized canonical name), so a display
+// name (ID 4) can never mask a contradicting family record (ID 16 / ID 1).
+func matchDecodedFaceToFamily(nameTable map[uint16][]string, catalogFamily string) (string, error) {
+	auth := authoritativeFamilyNames(nameTable)
+	if len(auth) == 0 {
+		return "", fmt.Errorf("no decodable OpenType name records")
+	}
+	for _, name := range auth {
+		if !decodedNameMatchesFamily(name, catalogFamily) {
+			return "", fmt.Errorf("authoritative OpenType family %q does not match published family %q", name, catalogFamily)
+		}
+	}
+	return normalizeFontName(auth[0]), nil
 }
 
 // TestBundledFontFacesMatchCatalogFamilies decodes internal OpenType name records
@@ -328,25 +367,9 @@ func TestBundledFontFacesMatchCatalogFamilies(t *testing.T) {
 		tables, err := parseWOFF2Tables(data)
 		testutil.FailErr(t, "parse WOFF2 tables for "+f.File, err)
 
-		var candidates []string
-		for _, id := range []uint16{16, 1, 4} {
-			candidates = append(candidates, tables.name[id]...)
-		}
-		if len(candidates) == 0 {
-			t.Fatalf("%s (%s): no decodable OpenType name records", f.Family, f.File)
-		}
-
-		matched := false
-		matchedName := ""
-		for _, cand := range candidates {
-			if decodedNameMatchesFamily(cand, f.Family) {
-				matched = true
-				matchedName = normalizeFontName(cand)
-				break
-			}
-		}
-		if !matched {
-			t.Fatalf("%s (%s): decoded OpenType names %q do not match published family %q", f.Family, f.File, candidates, f.Family)
+		matchedName, err := matchDecodedFaceToFamily(tables.name, f.Family)
+		if err != nil {
+			t.Fatalf("%s (%s): %v", f.Family, f.File, err)
 		}
 
 		if prev, dup := seenDecoded[matchedName]; dup {
@@ -354,18 +377,76 @@ func TestBundledFontFacesMatchCatalogFamilies(t *testing.T) {
 		}
 		seenDecoded[matchedName] = f.Family
 
-		// Ensure this asset's decoded family name does not match any other catalog family.
+		// Ensure this asset's authoritative family name does not match any other catalog family.
 		for _, other := range catalogFonts {
 			if other == f.Family {
 				continue
 			}
-			for _, cand := range candidates {
-				if decodedNameMatchesFamily(cand, other) {
-					t.Errorf("%s (%s): decoded name %q unexpectedly matches other catalog family %q", f.Family, f.File, cand, other)
-				}
+			if _, otherErr := matchDecodedFaceToFamily(tables.name, other); otherErr == nil {
+				t.Errorf("%s (%s): authoritative OpenType family %q unexpectedly matches other catalog family %q", f.Family, f.File, matchedName, other)
 			}
 		}
 	}
+}
+
+func TestDecodedFaceNameMatchingControls(t *testing.T) {
+	t.Run("rejects same-prefix decoys absent from catalog", func(t *testing.T) {
+		for _, tc := range []struct {
+			decoded string
+			catalog string
+		}{
+			{"Inter Unrelated", "Inter"},
+			{"Inter Display", "Inter"},
+			{"DM Sans Display", "DM Sans"},
+			{"Space Grotesk Mono", "Space Grotesk"},
+			{"Source Sans 3 Condensed", "Source Sans 3"},
+		} {
+			if decodedNameMatchesFamily(tc.decoded, tc.catalog) {
+				t.Errorf("expected same-prefix decoy %q to be rejected for %q", tc.decoded, tc.catalog)
+			}
+			if _, err := matchDecodedFaceToFamily(map[uint16][]string{1: {tc.decoded}}, tc.catalog); err == nil {
+				t.Errorf("expected matchDecodedFaceToFamily to reject decoy %q for %q", tc.decoded, tc.catalog)
+			}
+		}
+	})
+
+	t.Run("rejects contradictory authoritative family even when display name matches", func(t *testing.T) {
+		// Typographic family (ID 16) contradicts full display name (ID 4).
+		if _, err := matchDecodedFaceToFamily(map[uint16][]string{
+			16: {"Unrelated Family"},
+			1:  {"Inter"},
+			4:  {"Inter"},
+		}, "Inter"); err == nil {
+			t.Fatalf("expected contradicting ID 16 to be rejected despite matching ID 1/4")
+		}
+		// Font family (ID 1) contradicts full display name (ID 4).
+		if _, err := matchDecodedFaceToFamily(map[uint16][]string{
+			1: {"Other Sans"},
+			4: {"Inter"},
+		}, "Inter"); err == nil {
+			t.Fatalf("expected contradicting ID 1 to be rejected despite matching ID 4")
+		}
+	})
+
+	t.Run("accepts evidenced aliases for their own family only", func(t *testing.T) {
+		for _, tc := range []struct {
+			alias   string
+			catalog string
+			other   string
+		}{
+			{"Inter Variable", "Inter", "DM Sans"},
+			{"DM Sans 9pt", "DM Sans", "Inter"},
+			{"Source Sans 3 ExtraLight", "Source Sans 3", "Source Serif 4"},
+			{"Space Grotesk Light", "Space Grotesk", "Fraunces"},
+		} {
+			if _, err := matchDecodedFaceToFamily(map[uint16][]string{1: {tc.alias}, 4: {tc.alias}}, tc.catalog); err != nil {
+				t.Errorf("expected evidenced alias %q to match %q: %v", tc.alias, tc.catalog, err)
+			}
+			if _, err := matchDecodedFaceToFamily(map[uint16][]string{1: {tc.alias}}, tc.other); err == nil {
+				t.Errorf("expected alias %q to be rejected for unrelated family %q", tc.alias, tc.other)
+			}
+		}
+	})
 }
 
 func buildCmapTable(subtables ...[]byte) []byte {
