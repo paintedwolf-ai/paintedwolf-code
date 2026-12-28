@@ -499,28 +499,40 @@ mod tests {
     fn resolve_generated_scheme_background(css: &str, scheme: &str) -> Option<Color> {
         let cleaned = strip_css_comments(css);
         let marker = format!(":root[data-den-appearance=\"{scheme}\"]");
+        let bytes = cleaned.as_bytes();
         let mut resolved = None;
-        let mut rest = cleaned.as_str();
-        while let Some(open) = rest.find('{') {
-            let selector = rest[..open].trim();
-            let after_open = &rest[open + 1..];
-            let Some(close) = after_open.find('}') else {
-                break;
-            };
-            let block = &after_open[..close];
-            if selector
-                .split(',')
-                .any(|part| part.trim() == marker)
-            {
-                for decl in block.split(';') {
-                    if let Some((prop, val)) = decl.split_once(':') {
-                        if prop.trim() == "--den-background" {
-                            resolved = parse_hex(val.trim());
+        let mut i = 0;
+        let mut stmt_start = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'{' {
+                let header = cleaned[stmt_start..i].trim();
+                let body_start = i + 1;
+                let mut depth = 1usize;
+                i += 1;
+                while i < bytes.len() && depth > 0 {
+                    match bytes[i] {
+                        b'{' => depth += 1,
+                        b'}' => depth -= 1,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                let body_end = i.saturating_sub(1);
+                if !header.starts_with('@')
+                    && header.split(',').any(|part| part.trim() == marker)
+                {
+                    for decl in cleaned[body_start..body_end].split(';') {
+                        if let Some((prop, val)) = decl.split_once(':') {
+                            if prop.trim() == "--den-background" {
+                                resolved = parse_hex(val.trim());
+                            }
                         }
                     }
                 }
+                stmt_start = i;
+            } else {
+                i += 1;
             }
-            rest = &after_open[close + 1..];
         }
         resolved
     }
