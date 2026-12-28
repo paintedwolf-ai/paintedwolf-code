@@ -133,7 +133,14 @@ export function closedEntryFromBuffer(args: {
   workspaceKey?: string;
   viewState?: DenEditorViewStateEntry | null;
 }): DenClosedBufferEntry | null {
-  if (args.source || isWorkerFileBuffer(args) || args.worktreeId?.trim()) return null;
+  if (
+    args.source ||
+    isWorkerFileBuffer(args) ||
+    args.worktreeId?.trim() ||
+    args.branchId?.trim().startsWith("worktree:")
+  ) {
+    return null;
+  }
   return {
     key: args.key,
     rootId: args.rootId,

@@ -30,7 +30,12 @@ export function createJumpHistory(): JumpHistory {
 }
 
 function sameEntry(a: JumpEntry, b: JumpEntry): boolean {
-  return a.bufferKey === b.bufferKey && a.line === b.line;
+  return (
+    a.bufferKey === b.bufferKey &&
+    a.line === b.line &&
+    (a.worktreeId ?? "") === (b.worktreeId ?? "") &&
+    (a.branchId ?? "") === (b.branchId ?? "")
+  );
 }
 
 /** Push a location and coalesce rapid moves within one buffer. */
