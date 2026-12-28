@@ -59,7 +59,7 @@ func withDeterministicFollowPolls(t *testing.T, steps ...func()) {
 
 func TestFollowHTTPPreservesBoundarySplitLineAndHonorsFiltersAndJSON(t *testing.T) {
 	dir := t.TempDir()
-	httpPath := filepath.Join(dir, "http.jsonl")
+	httpPath := filepath.Join(dir, "http-requests.jsonl")
 
 	// Start with: 1 complete excluded 200, 1 complete selected 500, and 1 incomplete trailing 502 split across startup.
 	appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:00Z","method":"GET","path":"/ok-init","status":200,"duration_ms":5}`+"\n")
@@ -104,7 +104,7 @@ func TestFollowSSELLMAndDenPerfHonorFiltersAndJSON(t *testing.T) {
 	dir := t.TempDir()
 
 	// 1. SSE: mixed selected/excluded topics across initial and appended rows.
-	ssePath := filepath.Join(dir, "sse.jsonl")
+	ssePath := filepath.Join(dir, "sse-events.jsonl")
 	appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:00Z","topic":"other","session_id":"s1"}`+"\n")
 	appendLine(t, ssePath, `{"ts":"2026-12-28T10:00:01Z","topic":"settings","session_id":"s1"}`+"\n")
 	withDeterministicFollowPolls(t, func() {
@@ -121,7 +121,7 @@ func TestFollowSSELLMAndDenPerfHonorFiltersAndJSON(t *testing.T) {
 	}
 
 	// 2. LLM: mixed agent filter across initial and appended rows.
-	llmPath := filepath.Join(dir, "llm.jsonl")
+	llmPath := filepath.Join(dir, "llm-requests.jsonl")
 	appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:00Z","session_id":"s1","agent_type":"worker","model":"m1"}`+"\n")
 	appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:01Z","session_id":"s1","agent_type":"coordinator","model":"m1"}`+"\n")
 	withDeterministicFollowPolls(t, func() {
