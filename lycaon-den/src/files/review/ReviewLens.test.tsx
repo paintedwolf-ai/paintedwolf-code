@@ -903,4 +903,58 @@ describe("ReviewLens names and lists the answer on screen", () => {
     await waitFor(() => expect(listProjectSourceWalk).toHaveBeenCalledTimes(2));
     expect(screen.getByText("stable.ts").closest("[data-path]")).toBe(before);
   });
+
+  it("selects last row on ArrowUp and first row on ArrowDown when no row is selected", async () => {
+    const onOpenFile = vi.fn();
+    const listProjectSourceWalk = vi.fn(async () => page([
+      walkFile("first.ts", [walkEffect("e1", "first.ts", 3)]),
+      walkFile("middle.ts", [walkEffect("e2", "middle.ts", 2)]),
+      walkFile("last.ts", [walkEffect("e3", "last.ts", 1)]),
+    ]));
+    render(() => (
+      <ReviewLens projectId="p1" appStore={mockAppStore()} client={mockClient({ listProjectSourceWalk })} onOpenFile={onOpenFile} />
+    ));
+    await screen.findByText("last.ts");
+    const list = screen.getByTestId("review-lens-list");
+
+    fireEvent.keyDown(list, { key: "ArrowUp" });
+    expect(onOpenFile).toHaveBeenLastCalledWith("last.ts", "r1", true);
+
+    cleanup();
+    onOpenFile.mockClear();
+    render(() => (
+      <ReviewLens projectId="p1" appStore={mockAppStore()} client={mockClient({ listProjectSourceWalk })} onOpenFile={onOpenFile} />
+    ));
+    await screen.findByText("first.ts");
+    fireEvent.keyDown(screen.getByTestId("review-lens-list"), { key: "ArrowDown" });
+    expect(onOpenFile).toHaveBeenLastCalledWith("first.ts", "r1", true);
+  });
+
+  it("surfaces rejected storage fetch as files_inventory_unavailable and clears on successful retry without leaking across projects", async () => {
+    const getProjectSourceStorage = vi.fn()
+      .mockRejectedValueOnce(new Error("storage 503"))
+      .mockResolvedValueOnce({
+        inventory: { status: "ready", complete: true, roots_generation: 3, indexed_files: 5 },
+        storage: { lanes: [{ lane: "source_blobs", scope: "device", used_bytes: 0 }] },
+      });
+    const [visible, setVisible] = createSignal(true);
+    const [projectId, setProjectId] = createSignal("p1");
+    const client = mockClient({ getProjectSourceStorage });
+
+    render(() => (
+      <ReviewLens projectId={projectId()} visible={visible()} appStore={mockAppStore()} client={client} onOpenFile={vi.fn()} />
+    ));
+
+    await waitFor(() => expect(noticeRows().map((n) => n.code)).toContain("files_inventory_unavailable"));
+
+    // Switching projects clears the error without leaking p1's failure onto p2.
+    setProjectId("p2");
+    await waitFor(() => expect(noticeRows("p2").map((n) => n.code)).not.toContain("files_inventory_unavailable"));
+
+    // Re-showing p1 succeeds and clears files_inventory_unavailable.
+    setVisible(false);
+    setProjectId("p1");
+    setVisible(true);
+    await waitFor(() => expect(noticeRows("p1").map((n) => n.code)).not.toContain("files_inventory_unavailable"));
+  });
 });

@@ -73,4 +73,27 @@ describe("the turn's changed files", () => {
     const client = stubClient({ listProjectSourceWalk: list });
     await expect(loadTurnDiffs(client, "p1", TARGET, true)).rejects.toThrow(/completely/);
   });
+
+  it("refuses a multi-page cursor cycle rather than looping indefinitely", async () => {
+    const pages = [
+      page([fileFixture("a.go", [9])], "opaque-A"),
+      page([fileFixture("b.go", [7])], "opaque-B"),
+      page([fileFixture("a.go", [5])], "opaque-A"),
+    ];
+    let at = 0;
+    const list = vi.fn(async () => pages[at++ % pages.length]!);
+    const client = stubClient({ listProjectSourceWalk: list });
+    await expect(loadTurnDiffs(client, "p1", TARGET, true)).rejects.toThrow(/completely/);
+    expect(list).toHaveBeenCalledTimes(3);
+  });
+
+  it("bounds endless distinct cursors yielding no new files and marks truncated", async () => {
+    let n = 0;
+    const list = vi.fn(async () => page([fileFixture("a.go", [1000 - n])], `opaque-${++n}`));
+    const client = stubClient({ listProjectSourceWalk: list });
+    const diffs = await loadTurnDiffs(client, "p1", TARGET, true);
+    expect(diffs.truncated).toBe(true);
+    expect(diffs.files.map((f) => f.path)).toEqual(["a.go"]);
+    expect(list.mock.calls.length).toBeLessThanOrEqual(50);
+  });
 });

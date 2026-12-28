@@ -10,7 +10,7 @@ import {
   reviewLiveSnapshot,
   syncReviewPresence,
 } from "./review-live.ts";
-import { reviewRowKey } from "./review-model.ts";
+import { liveRowsInScope, reviewRowKey } from "./review-model.ts";
 import { resetFilesStagePaneForTests } from "./review-pane.ts";
 import { resetScopeResolutionForTests, resolveScope } from "../tree/scope-resolution.ts";
 
@@ -194,5 +194,77 @@ describe("review live rows", () => {
     expect(reviewLiveSnapshot(PROJECT).stats.get(reviewRowKey("r1", "a.ts"))).toEqual({ added: 3, removed: 1 });
     noteReviewLanding(PROJECT, landing("a.ts"));
     expect(reviewLiveSnapshot(PROJECT).stats.has(reviewRowKey("r1", "a.ts"))).toBe(false);
+  });
+
+  it("keeps concurrent same-path owners separate across sessions, lands only the matching owner, and aggregates in shared scope", () => {
+    syncReviewPresence(PROJECT, sessions(
+      chat("s1", {
+        turn: 2,
+        intents: [{ id: "i1", tool_call_id: "c1", tool: "edit", operation: "edit", state: "awaiting_approval",
+          root_id: "r1", path: "shared.ts", extent: "range", ranges: [] }],
+      }),
+      chat("s2", {
+        turn: 4,
+        activities: [{ tool_call_id: "c2", tool: "write", root_id: "r1", path: "shared.ts", kind: "editing" }],
+      }),
+    ));
+
+    const snapshot = reviewLiveSnapshot(PROJECT).rows;
+    // Session-scoped s2 sees its own live row even though s1 has a higher-rank waiting state on shared.ts.
+    const s2Rows = liveRowsInScope(snapshot, {
+      scope: { kind: "session" },
+      subject: { sessionId: "s2", title: "Chat s2", sessionScoped: true },
+      turn: null,
+      comparisonOff: false,
+    });
+    expect(s2Rows).toHaveLength(1);
+    expect(s2Rows[0]).toMatchObject({ path: "shared.ts", chatId: "s2", state: "editing" });
+
+    // Worktree-scoped commit view for s2 filters out s1's isolated live row.
+    const worktreeCommitRows = liveRowsInScope(snapshot, {
+      scope: { kind: "commit" },
+      subject: { sessionId: "s2", title: "Chat s2", sessionScoped: true },
+      turn: null,
+      comparisonOff: false,
+    });
+    expect(worktreeCommitRows).toHaveLength(1);
+    expect(worktreeCommitRows[0]).toMatchObject({ path: "shared.ts", chatId: "s2", state: "editing" });
+
+    // Shared-checkout commit view (sessionScoped: false) still aggregates into one strongest row.
+    const sharedCommitRows = liveRowsInScope(snapshot, {
+      scope: { kind: "commit" },
+      subject: { sessionId: "s2", title: "Chat s2", sessionScoped: false },
+      turn: null,
+      comparisonOff: false,
+    });
+    expect(sharedCommitRows).toHaveLength(1);
+    expect(sharedCommitRows[0]).toMatchObject({ path: "shared.ts", chatId: "s1", state: "waiting" });
+
+    // Landing s2's c2 transitions ONLY s2 to landing; s1 remains waiting.
+    noteReviewLanding(PROJECT, landing("shared.ts", { session_id: "s2", tool_call_id: "c2" }));
+    syncReviewPresence(PROJECT, sessions(
+      chat("s1", {
+        turn: 2,
+        intents: [{ id: "i1", tool_call_id: "c1", tool: "edit", operation: "edit", state: "awaiting_approval",
+          root_id: "r1", path: "shared.ts", extent: "range", ranges: [] }],
+      }),
+    ));
+    const afterLanding = reviewLiveSnapshot(PROJECT).rows;
+    const s1After = liveRowsInScope(afterLanding, {
+      scope: { kind: "session" },
+      subject: { sessionId: "s1", title: "Chat s1", sessionScoped: true },
+      turn: null,
+      comparisonOff: false,
+    });
+    const s2After = liveRowsInScope(afterLanding, {
+      scope: { kind: "session" },
+      subject: { sessionId: "s2", title: "Chat s2", sessionScoped: true },
+      turn: null,
+      comparisonOff: false,
+    });
+    expect(s1After).toHaveLength(1);
+    expect(s1After[0]!.state).toBe("waiting");
+    expect(s2After).toHaveLength(1);
+    expect(s2After[0]!.state).toBe("landing");
   });
 });
