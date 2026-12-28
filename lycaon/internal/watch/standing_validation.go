@@ -124,7 +124,7 @@ func normalizeStandingInputWithOptions(ctx context.Context, e *StandingEngine, i
 		if in.Gate.Kind != "git_ref" && in.Gate.Kind != "file_change" {
 			return preparedStandingInput{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.kind", Message: "gate must be git_ref or file_change"}
 		}
-		gc, gErr := validateStandingCondition("gate", *in.Gate, auth, tz, loc, now)
+		gc, gErr := validateStandingCondition("gate", *in.Gate, auth, tz, loc, now, false)
 		if gErr != nil {
 			return preparedStandingInput{}, gErr
 		}
