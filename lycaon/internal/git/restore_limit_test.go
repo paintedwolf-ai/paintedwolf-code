@@ -241,4 +241,124 @@ func TestRestoreTargetLimitEnforcedBeforeReviewAndMutation(t *testing.T) {
 			t.Fatalf("literal pathspec expanded unexpectedly: %v", reviewed)
 		}
 	})
+
+	t.Run("mixed directory with index-only staged addition preserves deletion review and counts toward bound", func(t *testing.T) {
+		t.Parallel()
+		// 1) Refusal leaves index-only addition and tracked bytes intact.
+		dirRefuse, _, _ := seedRestoreLimitRepo(t, 2, "mix", true)
+		addedRel := "mix/added.txt"
+		testutil.FailErr(t, "write staged addition", os.WriteFile(filepath.Join(dirRefuse, filepath.FromSlash(addedRel)), []byte("new-file\n"), 0o644))
+		gittest.Run(t, dirRefuse, "add", "--", addedRel)
+		declined := errors.New("declined by reviewer")
+		var sawAdditionWorktree, sawAdditionIndex bool
+		err := NewManager().Restore(t.Context(), dirRefuse, GitRestoreOpts{
+			Paths:    []string{"mix"},
+			Staged:   true,
+			Worktree: true,
+			Review: func(_ context.Context, files []RestoreFile) error {
+				for _, f := range files {
+					if f.Path == addedRel && f.Before.Exists && !f.After.Exists {
+						if f.IndexOnly {
+							sawAdditionIndex = true
+						} else {
+							sawAdditionWorktree = true
+						}
+					}
+				}
+				return declined
+			},
+		})
+		if !errors.Is(err, declined) {
+			t.Fatalf("expected declined review error, received %v", err)
+		}
+		if !sawAdditionWorktree || !sawAdditionIndex {
+			t.Fatalf("review did not observe staged addition deletion (worktree=%v index=%v)", sawAdditionWorktree, sawAdditionIndex)
+		}
+		rawAdded, readErr := os.ReadFile(filepath.Join(dirRefuse, filepath.FromSlash(addedRel)))
+		testutil.FailErr(t, "read staged addition after refusal", readErr)
+		if string(rawAdded) != "new-file\n" {
+			t.Fatalf("staged addition mutated on refusal: %q", string(rawAdded))
+		}
+		if staged := gittest.Run(t, dirRefuse, "diff", "--cached", "--name-only"); !strings.Contains(staged, addedRel) {
+			t.Fatalf("staged addition lost from index on refusal: %s", staged)
+		}
+
+		// 2) Acceptance removes the staged addition from index and restores source-present files.
+		dirAccept, pathsAccept, _ := seedRestoreLimitRepo(t, 2, "mix", true)
+		testutil.FailErr(t, "write staged addition", os.WriteFile(filepath.Join(dirAccept, filepath.FromSlash(addedRel)), []byte("new-file\n"), 0o644))
+		gittest.Run(t, dirAccept, "add", "--", addedRel)
+		var reviewedAccept int
+		err = NewManager().Restore(t.Context(), dirAccept, GitRestoreOpts{
+			Paths:    []string{"mix"},
+			Staged:   true,
+			Worktree: true,
+			Review: func(_ context.Context, files []RestoreFile) error {
+				reviewedAccept += len(files)
+				return nil
+			},
+		})
+		testutil.FailErr(t, "restore mixed directory with staged addition", err)
+		if reviewedAccept != 6 {
+			t.Fatalf("expected 6 review entries (3 distinct targets x staged+worktree), received %d", reviewedAccept)
+		}
+		if staged := strings.TrimSpace(gittest.Run(t, dirAccept, "diff", "--cached", "--name-only")); staged != "" {
+			t.Fatalf("staged entries remained after mixed restore: %s", staged)
+		}
+		for i, rel := range pathsAccept {
+			raw, readErr := os.ReadFile(filepath.Join(dirAccept, filepath.FromSlash(rel)))
+			testutil.FailErr(t, "read restored tracked file", readErr)
+			if string(raw) != fmt.Sprintf("base-%02d\n", i+1) {
+				t.Fatalf("tracked file %s not restored: %q", rel, string(raw))
+			}
+		}
+
+		// 3) An extra index-only addition tips 20 source-present targets to 21 before review.
+		dirTip, _, _ := seedRestoreLimitRepo(t, DefaultGitRestoreMaxPaths, "mix", true)
+		testutil.FailErr(t, "write 21st staged addition", os.WriteFile(filepath.Join(dirTip, filepath.FromSlash(addedRel)), []byte("tip-over\n"), 0o644))
+		gittest.Run(t, dirTip, "add", "--", addedRel)
+		var tipReviews int
+		err = NewManager().Restore(t.Context(), dirTip, GitRestoreOpts{
+			Paths:    []string{"mix"},
+			Staged:   true,
+			Worktree: true,
+			Review: func(_ context.Context, _ []RestoreFile) error {
+				tipReviews++
+				return nil
+			},
+		})
+		var limitErr *RestorePathLimitError
+		if !errors.As(err, &limitErr) || limitErr.Count != DefaultGitRestoreMaxPaths+1 || limitErr.Max != DefaultGitRestoreMaxPaths {
+			t.Fatalf("expected 21-target limit error when staged addition tips bound, received %v", err)
+		}
+		if tipReviews != 0 {
+			t.Fatalf("review ran %d times when staged addition tipped bound", tipReviews)
+		}
+	})
+
+	t.Run("unchecked restore executes frozen explicit source and preserves default index semantics", func(t *testing.T) {
+		t.Parallel()
+		dir, _, _ := seedRestoreLimitRepo(t, 1, "", true)
+		// Default (no Source, no Staged) restores worktree from index (which holds dirty-01).
+		testutil.FailErr(t, "overwrite worktree after staging", os.WriteFile(filepath.Join(dir, "f01.txt"), []byte("worktree-only\n"), 0o644))
+		testutil.FailErr(t, "restore from index without review", NewManager().Restore(t.Context(), dir, GitRestoreOpts{
+			Paths: []string{"f01.txt"},
+		}))
+		raw, readErr := os.ReadFile(filepath.Join(dir, "f01.txt"))
+		testutil.FailErr(t, "read index-restored file", readErr)
+		if string(raw) != "dirty-01\n" {
+			t.Fatalf("default unchecked restore did not use index content: %q", string(raw))
+		}
+		// Explicit Source: HEAD restores from frozen HEAD tree without review.
+		testutil.FailErr(t, "restore from explicit HEAD without review", NewManager().Restore(t.Context(), dir, GitRestoreOpts{
+			Paths:    []string{"f01.txt"},
+			Source:   "HEAD",
+			Staged:   true,
+			Worktree: true,
+		}))
+		raw, readErr = os.ReadFile(filepath.Join(dir, "f01.txt"))
+		testutil.FailErr(t, "read HEAD-restored file", readErr)
+		if string(raw) != "base-01\n" {
+			t.Fatalf("explicit HEAD unchecked restore did not restore committed content: %q", string(raw))
+		}
+	})
 }

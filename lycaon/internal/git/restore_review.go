@@ -131,47 +131,53 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 	return r, nil
 }
 
-func checkRestoreTargetLimit(ctx context.Context, dir, source string, paths []string) error {
+func checkRestoreTargetLimit(ctx context.Context, dir, source string, paths []string) (string, error) {
 	indexTree, err := restoreGit(ctx, dir, hermeticOpts(0), "write-tree")
 	if err != nil {
-		return err
+		return "", err
 	}
 	indexSHA := strings.TrimSpace(string(indexTree))
-	if source == "" {
-		source = indexSHA
+	explicitSource := source != ""
+	resolvedSource := source
+	if resolvedSource == "" {
+		resolvedSource = indexSHA
 	}
-	frozen, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--verify", "--end-of-options", source+"^{tree}")
+	frozen, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--verify", "--end-of-options", resolvedSource+"^{tree}")
 	if err != nil {
-		return err
+		return "", err
 	}
+	frozenSHA := strings.TrimSpace(string(frozen))
 	scratch, err := gitexec.MakeScratch(ctx, "restore-limit-*")
 	if err != nil {
-		return err
+		return "", err
 	}
-	r := &restoreReview{source: strings.TrimSpace(string(frozen)), indexTree: indexSHA, scratch: scratch}
+	r := &restoreReview{source: frozenSHA, indexTree: indexSHA, scratch: scratch}
 	defer r.close()
-	_, _, ordered, err := r.resolveTargets(ctx, dir, paths)
+	_, _, ordered, _, err := r.resolveTargets(ctx, dir, paths)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if len(ordered) > DefaultGitRestoreMaxPaths {
-		return &RestorePathLimitError{Count: len(ordered), Max: DefaultGitRestoreMaxPaths}
+		return "", &RestorePathLimitError{Count: len(ordered), Max: DefaultGitRestoreMaxPaths}
 	}
-	return nil
+	if explicitSource {
+		return frozenSHA, nil
+	}
+	return "", nil
 }
 
-func (r *restoreReview) resolveTargets(ctx context.Context, dir string, paths []string) (top, prefix string, ordered []string, err error) {
+func (r *restoreReview) resolveTargets(ctx context.Context, dir string, paths []string) (top, prefix string, ordered, sourcePaths []string, err error) {
 	top, ok, _ := probeToplevel(ctx, dir)
 	if !ok {
-		return "", "", nil, fmt.Errorf("restore repository root is unavailable")
+		return "", "", nil, nil, fmt.Errorf("restore repository root is unavailable")
 	}
 	canonicalDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", nil, nil, err
 	}
 	prefix, err = filepath.Rel(top, canonicalDir)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", nil, nil, err
 	}
 	selected := make([]string, 0, len(paths))
 	for _, path := range paths {
@@ -179,13 +185,13 @@ func (r *restoreReview) resolveTargets(ctx context.Context, dir string, paths []
 	}
 	beforePaths, err := r.listTreePaths(ctx, top, "before", r.indexTree, selected)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", nil, nil, err
 	}
 	afterPaths := beforePaths
 	if r.source != r.indexTree {
 		afterPaths, err = r.listTreePaths(ctx, top, "after", r.source, selected)
 		if err != nil {
-			return "", "", nil, err
+			return "", "", nil, nil, err
 		}
 	}
 	all := make(map[string]bool, len(beforePaths)+len(afterPaths))
@@ -200,11 +206,11 @@ func (r *restoreReview) resolveTargets(ctx context.Context, dir string, paths []
 		ordered = append(ordered, path)
 	}
 	sort.Strings(ordered)
-	return top, prefix, ordered, nil
+	return top, prefix, ordered, afterPaths, nil
 }
 
 func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, worktree bool, paths []string) error {
-	top, prefix, ordered, err := r.resolveTargets(ctx, dir, paths)
+	top, prefix, ordered, sourcePaths, err := r.resolveTargets(ctx, dir, paths)
 	if err != nil {
 		return err
 	}
@@ -217,7 +223,7 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 		if r.source == r.indexTree {
 			label = "before"
 		}
-		afterDir, err = r.checkoutTreePaths(ctx, top, label, ordered)
+		afterDir, err = r.checkoutTreePaths(ctx, top, label, sourcePaths)
 		if err != nil {
 			return err
 		}
