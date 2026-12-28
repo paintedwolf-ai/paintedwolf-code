@@ -575,6 +575,33 @@ func controlPlaneDenyResult() *hitl.ApprovalResult { return &hitl.ApprovalResult
 	// Explicitly permitted constructors pass.
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
 
+	// Alias of gate.Verdict declaring an extra constant violates; a distinct defined type does not.
+	verdictAlias := invariantstest.With(base, map[string]string{
+		"lycaon/internal/gate/verdict.go": `package gate
+type Verdict string
+type verdictAlias = Verdict
+const (
+	Ask    Verdict      = "ask"
+	Silent Verdict      = "silent"
+	Hidden verdictAlias = "deny"
+)
+`,
+	})
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, verdictAlias), rule), invariantstest.Violates, 1)
+
+	distinctDefined := invariantstest.With(base, map[string]string{
+		"lycaon/internal/gate/verdict.go": `package gate
+type Verdict string
+type OtherVerdict string
+const (
+	Ask    Verdict      = "ask"
+	Silent Verdict      = "silent"
+	Other  OtherVerdict = "other"
+)
+`,
+	})
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, distinctDefined), rule), invariantstest.Passes, 0)
+
 	// Two writes in the same permitted function fail.
 	twoInPermitted := invariantstest.With(base, map[string]string{
 		"lycaon/internal/settings/rule_gate.go": `package settings

@@ -129,10 +129,15 @@ var isolation = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		gate := r.TypedPackage("internal/gate").Types
+		verdictObj := gate.Scope().Lookup("Verdict")
+		var verdictType types.Type
+		if verdictObj != nil {
+			verdictType = verdictObj.Type()
+		}
 		var verdicts []invariants.Item
 		for _, name := range gate.Scope().Names() {
 			if c, ok := gate.Scope().Lookup(name).(*types.Const); ok {
-				if named, ok := c.Type().(*types.Named); ok && named.Obj().Name() == "Verdict" && named.Obj().Pkg() == gate {
+				if verdictType != nil && types.Identical(c.Type(), verdictType) {
 					verdicts = append(verdicts, invariants.GoItem(name, c.Pos()))
 				}
 			}
