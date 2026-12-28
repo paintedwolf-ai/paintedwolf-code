@@ -1789,10 +1789,8 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 	testutil.FailErr(t, "create session", err)
 
 	// Register a pending host obligation so the initial phase parks on start.
-	pendingOb := &stubObligationKind{
-		kind:   "scan",
-		status: api.WorkflowRunObligation{Kind: "scan", Status: api.ObligationStatusPending},
-	}
+	pendingOb := &stubObligationKind{name: "scan"}
+	pendingOb.status.Store(api.ObligationStatusPending)
 	h.Workflows.Manager.Obligations.Register(pendingOb)
 	h.RegisterManifest(workflowdef.Manifest{
 		ID:       "host-hold-start",
@@ -1818,21 +1816,18 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 	})
 
 	// Attach a preceding turn before StartHuman: start must cancel ONLY this turn.
-	t1Ctx, t1Release := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
-	defer t1Release()
+	t1Ctx := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
 
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID: "host-hold-start", WorkflowVersion: "1.0.0", Request: "go",
 	})
 	testutil.FailErr(t, "StartHuman", err)
-	if !errors.Is(context.Cause(t1Ctx), execution.ErrHostContinuation) {
+	if !errors.Is(context.Cause(t1Ctx), lifecycle.ErrHostContinuation) {
 		t.Fatalf("preceding turn cause = %v, want ErrHostContinuation", context.Cause(t1Ctx))
 	}
-	t1Release()
 
 	// Attach a new turn (human answer under host hold) and reconcile: must NOT be canceled.
-	t2Ctx, t2Release := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
-	defer t2Release()
+	t2Ctx := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
 	_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, run.ID)
 	testutil.FailErr(t, "ReconcileRun during host hold", err)
 	if t2Ctx.Err() != nil {
@@ -2003,10 +1998,8 @@ func TestOrphanRecoverySparesOwedDeliveryAndHostObligation(t *testing.T) {
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "orphan-ob"))
 		testutil.FailErr(t, "create session", err)
 
-		pendingOb := &stubObligationKind{
-			kind:   "scan",
-			status: api.WorkflowRunObligation{Kind: "scan", Status: api.ObligationStatusPending},
-		}
+		pendingOb := &stubObligationKind{name: "scan"}
+		pendingOb.status.Store(api.ObligationStatusPending)
 		h.Workflows.Manager.Obligations.Register(pendingOb)
 		h.RegisterManifest(workflowdef.Manifest{
 			ID:       "orphan-ob-flow",
@@ -2045,7 +2038,7 @@ func TestOrphanRecoverySparesOwedDeliveryAndHostObligation(t *testing.T) {
 		}
 
 		// Once the host obligation is no longer held and WakeOwed is false, the abandoned run is interrupted.
-		pendingOb.status.Status = api.ObligationStatusComplete
+		pendingOb.status.Store(api.ObligationStatusComplete)
 		testutil.FailErr(t, "ReconcileOrphanedRuns abandoned", h.Workflows.Manager.Recovery.ReconcileOrphanedRuns(ctx, sess.ID))
 		abandoned, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
 		testutil.FailErr(t, "get abandoned run", err)
