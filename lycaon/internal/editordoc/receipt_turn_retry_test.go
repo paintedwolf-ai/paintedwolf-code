@@ -5,12 +5,33 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+func assertPersistedAffiliation(t *testing.T, f externalFixture, documentID, operationID, wantSession string, wantTurn int) {
+	t.Helper()
+	var count int
+	testutil.FailErr(t, "count contribution rows", f.store.db.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM source_text_contributions WHERE document_id=? AND operation_id=?`,
+		documentID, operationID).Scan(&count))
+	if count != 1 {
+		t.Fatalf("expected 1 source_text_contributions row for %s, got %d", operationID, count)
+	}
+	var sessionID string
+	var turn int
+	testutil.FailErr(t, "read persisted affiliation", f.store.db.QueryRowContext(t.Context(),
+		`SELECT COALESCE(session_id,''), COALESCE(turn,0) FROM source_text_contributions WHERE document_id=? AND operation_id=?`,
+		documentID, operationID).Scan(&sessionID, &turn))
+	if sessionID != wantSession || turn != wantTurn {
+		t.Fatalf("persisted affiliation for %s = (%q, %d), want (%q, %d)", operationID, sessionID, turn, wantSession, wantTurn)
+	}
+}
 
 func TestReplicaAndSnapshotRetriesAcrossServerDerivedTurns(t *testing.T) {
 	t.Run("SubmitReplica replays across busy-to-idle and busy-to-busy turns while preserving attribution and rejecting mutations", func(t *testing.T) {
@@ -38,11 +59,12 @@ func TestReplicaAndSnapshotRetriesAcrossServerDerivedTurns(t *testing.T) {
 		nextBusyRetry := sub
 		nextBusyRetry.Turn = 2
 		replayedBusy, err := f.service.SubmitReplica(t.Context(), f.project.ID, d.ID, nextBusyRetry)
-		testutil.FailErr(t, "busy-to-different-busy retry", err)
+		testutil.FailErr(t, "next-busy replay diverged", err)
 		if replayedBusy.AcceptedRevision != first.AcceptedRevision || replayedBusy.Document.Revision != first.Document.Revision {
 			t.Fatalf("next-busy replay diverged: got (%d,%d), want (%d,%d)",
 				replayedBusy.AcceptedRevision, replayedBusy.Document.Revision, first.AcceptedRevision, first.Document.Revision)
 		}
+		assertPersistedAffiliation(t, f, d.ID, sub.OperationID, "sess-1", 1)
 
 		// Changed payload fails closed.
 		changedPayload := sub
@@ -113,6 +135,7 @@ func TestReplicaAndSnapshotRetriesAcrossServerDerivedTurns(t *testing.T) {
 		if changeCount != 1 || updateCount != 1 {
 			t.Fatalf("expected exactly 1 change and 1 update for %s, got change=%d update=%d", op, changeCount, updateCount)
 		}
+		assertPersistedAffiliation(t, f, d.ID, op, "sess-1", 1)
 
 		// Changed payload fails closed.
 		badContent := req
@@ -172,6 +195,7 @@ func TestReplicaAndSnapshotRetriesAcrossServerDerivedTurns(t *testing.T) {
 				t.Fatalf("revert retry turn=%d diverged: rev=%d draft=%q", retryTurn, replayed.Revision, replayed.Draft)
 			}
 		}
+		assertPersistedAffiliation(t, f, d.ID, revertOp, "sess-1", 1)
 
 		// Changed target operation fails closed.
 		badTarget := req
@@ -199,6 +223,115 @@ func TestReplicaAndSnapshotRetriesAcrossServerDerivedTurns(t *testing.T) {
 		crossTurnLegacy.Turn = 0
 		if _, err := f.service.Revert(t.Context(), f.project.ID, d.ID, crossTurnLegacy); !errors.Is(err, ErrOperationConflict) {
 			t.Fatalf("cross-turn legacy retry = %v, want ErrOperationConflict", err)
+		}
+	})
+
+	t.Run("Discard replays across turns while preserving attribution and rejecting identity conflicts", func(t *testing.T) {
+		f := newExternalFixture(t, map[string]string{"d.txt": "base\n"})
+		d := f.open(t, "d.txt")
+		d, err := f.service.ReplaceSnapshot(t.Context(), d.ID, f.project.ID, SnapshotReplacement{
+			DocumentCommand: DocumentCommand{
+				ClientID:         "win-1",
+				OperationID:      uuid.NewString(),
+				ExpectedRevision: d.Revision,
+			},
+			Content: "dirty\n",
+			EOL:     "lf",
+		})
+		testutil.FailErr(t, "seed dirty draft", err)
+
+		discardOp := uuid.NewString()
+		req := DocumentCommand{
+			SessionID:        "sess-1",
+			Turn:             1,
+			ClientID:         "win-1",
+			OperationID:      discardOp,
+			ExpectedRevision: d.Revision,
+		}
+		first, err := f.service.Discard(t.Context(), d.ID, f.project.ID, req)
+		testutil.FailErr(t, "initial Discard", err)
+
+		for _, retryTurn := range []int{0, 2} {
+			retry := req
+			retry.Turn = retryTurn
+			replayed, err := f.service.Discard(t.Context(), d.ID, f.project.ID, retry)
+			testutil.FailErr(t, "Discard retry across turns", err)
+			if replayed.Revision != first.Revision || replayed.Draft != first.Draft {
+				t.Fatalf("discard retry turn=%d diverged: rev=%d draft=%q", retryTurn, replayed.Revision, replayed.Draft)
+			}
+		}
+		assertPersistedAffiliation(t, f, d.ID, discardOp, "sess-1", 1)
+
+		changes, err := f.service.Changes(t.Context(), f.project.ID, d.ID, 0, 10)
+		testutil.FailErr(t, "list revertible changes after discard", err)
+		if len(changes) != 1 || changes[0].OperationID != discardOp || changes[0].SessionID != "sess-1" || changes[0].Turn != 1 {
+			t.Fatalf("unexpected discard change attribution: %+v", changes)
+		}
+
+		badSession := req
+		badSession.Turn = 0
+		badSession.SessionID = "sess-other"
+		if _, err := f.service.Discard(t.Context(), d.ID, f.project.ID, badSession); !errors.Is(err, ErrOperationConflict) {
+			t.Fatalf("discard changed session = %v, want ErrOperationConflict", err)
+		}
+
+		badClient := req
+		badClient.Turn = 0
+		badClient.ClientID = "win-other"
+		if _, err := f.service.Discard(t.Context(), d.ID, f.project.ID, badClient); !errors.Is(err, ErrOperationConflict) {
+			t.Fatalf("discard changed client = %v, want ErrOperationConflict", err)
+		}
+
+		if _, err := f.service.Discard(t.Context(), d.ID, "other-project", req); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("discard wrong project = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("Reload replays across turns while preserving attribution and rejecting identity conflicts", func(t *testing.T) {
+		f := newExternalFixture(t, map[string]string{"e.txt": "base\n"})
+		d := f.open(t, "e.txt")
+		testutil.FailErr(t, "update file on disk", os.WriteFile(filepath.Join(f.root, "e.txt"), []byte("reloaded\n"), 0o644))
+
+		reloadOp := uuid.NewString()
+		req := DocumentCommand{
+			SessionID:        "sess-1",
+			Turn:             1,
+			ClientID:         "win-1",
+			OperationID:      reloadOp,
+			ExpectedRevision: d.Revision,
+		}
+		first, err := f.service.Reload(t.Context(), f.project, d.ID, req)
+		testutil.FailErr(t, "initial Reload", err)
+
+		for _, retryTurn := range []int{0, 2} {
+			retry := req
+			retry.Turn = retryTurn
+			replayed, err := f.service.Reload(t.Context(), f.project, d.ID, retry)
+			testutil.FailErr(t, "Reload retry across turns", err)
+			if replayed.Revision != first.Revision || replayed.Draft != first.Draft {
+				t.Fatalf("reload retry turn=%d diverged: rev=%d draft=%q", retryTurn, replayed.Revision, replayed.Draft)
+			}
+		}
+		assertPersistedAffiliation(t, f, d.ID, reloadOp, "sess-1", 1)
+
+		badSession := req
+		badSession.Turn = 0
+		badSession.SessionID = "sess-other"
+		if _, err := f.service.Reload(t.Context(), f.project, d.ID, badSession); !errors.Is(err, ErrOperationConflict) {
+			t.Fatalf("reload changed session = %v, want ErrOperationConflict", err)
+		}
+
+		badClient := req
+		badClient.Turn = 0
+		badClient.ClientID = "win-other"
+		if _, err := f.service.Reload(t.Context(), f.project, d.ID, badClient); !errors.Is(err, ErrOperationConflict) {
+			t.Fatalf("reload changed client = %v, want ErrOperationConflict", err)
+		}
+
+		otherProject := *f.project
+		otherProject.ID = "other-project"
+		if _, err := f.service.Reload(t.Context(), &otherProject, d.ID, req); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("reload wrong project = %v, want ErrNotFound", err)
 		}
 	})
 }

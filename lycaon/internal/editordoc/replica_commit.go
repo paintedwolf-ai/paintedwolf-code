@@ -152,7 +152,7 @@ func (c replicaCommitter) SubmitReplica(ctx context.Context, projectID, document
 	}
 	receipt, err := s.store.replicaReceipt(ctx, d.ID, in.OperationID)
 	if err == nil {
-		if receipt.InputDigest != inputDigest && (legacyDigest == "" || receipt.InputDigest != legacyDigest) {
+		if !matchesReceiptDigest(receipt.InputDigest, inputDigest, legacyDigest) {
 			return nil, ErrOperationConflict
 		}
 		head, err := s.store.replicaHead(ctx, d.ID)
