@@ -21,6 +21,8 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
+pub(crate) use coordination::acquire_preparation_in;
+#[cfg(target_os = "macos")]
 pub use coordination::{
     acquire_gate, acquire_lease, acquire_preparation, downgrade, exchange_coordinated,
     try_activation, InstallationLease,

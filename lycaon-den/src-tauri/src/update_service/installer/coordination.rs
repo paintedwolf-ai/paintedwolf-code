@@ -66,8 +66,11 @@ pub fn acquire_lease(
 }
 pub fn acquire_preparation() -> Result<InstallationLease, UpdateError> {
     let dir = super::super::persistence::update_dir()?;
+    acquire_preparation_in(&dir)
+}
+pub(crate) fn acquire_preparation_in(dir: &Path) -> Result<InstallationLease, UpdateError> {
     lock(
-        super::super::record_lock::open(&dir, "preparation.lock")?,
+        super::super::record_lock::open(dir, "preparation.lock")?,
         true,
         true,
     )

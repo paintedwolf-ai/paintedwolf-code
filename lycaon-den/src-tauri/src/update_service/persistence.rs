@@ -217,6 +217,8 @@ pub fn update_dir() -> Result<PathBuf, UpdateError> {
     Ok(preferences_dir()?.join("installations").join(id))
 }
 
+const PREFERENCES_LOCK_FILE: &str = "preferences.lock";
+
 pub fn write_preferences(dir: &Path, preferences: &Preferences) -> Result<(), UpdateError> {
     write_json_atomic(
         dir,
@@ -226,11 +228,82 @@ pub fn write_preferences(dir: &Path, preferences: &Preferences) -> Result<(), Up
         Failure::PreferencesUnavailable,
     )
 }
+
+/// Reads durable device preferences without creating a file.
+/// Returns `Ok(None)` only when neither current nor legacy preferences exist (legitimate first use).
+pub fn read_durable_preferences(dir: &Path) -> Result<Option<Preferences>, UpdateError> {
+    let path = dir.join("preferences.json");
+    let preferences = match fs::read(&path) {
+        Ok(raw) => serde_json::from_slice::<Preferences>(&raw)
+            .map_err(|e| UpdateError::new(Failure::PreferencesUnavailable, e))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let legacy = dir
+                .parent()
+                .ok_or(Failure::StateUnavailable)?
+                .join("update-preferences.json");
+            match fs::read(&legacy) {
+                Ok(raw) => {
+                    let old: LegacyPreferences = serde_json::from_slice(&raw)
+                        .map_err(|e| UpdateError::new(Failure::PreferencesUnavailable, e))?;
+                    Preferences {
+                        format_version: 2,
+                        automatic_updates_enabled: old.checks_enabled,
+                        channel: old.channel,
+                        rollout_bucket: old.rollout_bucket,
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(UpdateError::new(Failure::PreferencesUnavailable, e)),
+            }
+        }
+        Err(e) => return Err(UpdateError::new(Failure::PreferencesUnavailable, e)),
+    };
+    validate_preferences(&preferences)?;
+    Ok(Some(preferences))
+}
+
+/// Authoritative check for automatic update application against durable preferences.
+/// Fails closed when present preferences are unreadable or malformed, while preserving first use.
+pub fn automatic_updates_allowed_in(dir: &Path, in_memory_enabled: bool) -> bool {
+    match read_durable_preferences(dir) {
+        Ok(Some(preferences)) => preferences.automatic_updates_enabled,
+        Ok(None) => in_memory_enabled,
+        Err(_) => false,
+    }
+}
+
+pub fn automatic_updates_allowed(in_memory_enabled: bool) -> bool {
+    preferences_dir()
+        .ok()
+        .is_some_and(|dir| automatic_updates_allowed_in(&dir, in_memory_enabled))
+}
+
+/// Applies a partial preference update under the cross-process lock without losing concurrent edits.
+pub async fn update_preferences_in(
+    dir: &Path,
+    fallback: &Preferences,
+    enabled: Option<bool>,
+    channel: Option<UpdateChannel>,
+) -> Result<Preferences, UpdateError> {
+    let _lock = super::record_lock::acquire_async(dir, PREFERENCES_LOCK_FILE).await?;
+    let mut preferences = read_durable_preferences(dir)?.unwrap_or_else(|| fallback.clone());
+    if let Some(value) = enabled {
+        preferences.automatic_updates_enabled = value;
+    }
+    if let Some(value) = channel {
+        preferences.channel = value;
+    }
+    validate_preferences(&preferences)?;
+    write_preferences(dir, &preferences)?;
+    Ok(preferences)
+}
+
 pub fn load_preferences(
     dir: &Path,
     channel: UpdateChannel,
     bucket: u8,
 ) -> Result<Preferences, UpdateError> {
+    let _lock = super::record_lock::acquire(dir, PREFERENCES_LOCK_FILE)?;
     let path = dir.join("preferences.json");
     let preferences = match fs::read(&path) {
         Ok(raw) => serde_json::from_slice::<Preferences>(&raw)
@@ -323,6 +396,62 @@ mod tests {
         fs::write(root.join("preferences.json"), bytes).unwrap();
         assert!(load_preferences(&root, UpdateChannel::Stable, 0).is_err());
         assert_eq!(fs::read(root.join("preferences.json")).unwrap(), bytes);
+    }
+    #[tokio::test]
+    async fn concurrent_partial_preference_updates_preserve_both_fields_without_loss() {
+        let root = TempDir::new("update-preferences-concurrent");
+        let initial = Preferences {
+            format_version: 2,
+            automatic_updates_enabled: true,
+            channel: UpdateChannel::Stable,
+            rollout_bucket: 37,
+        };
+        write_preferences(&root, &initial).unwrap();
+        let dir_a = root.to_path_buf();
+        let dir_b = root.to_path_buf();
+        let stale_a = initial.clone();
+        let stale_b = initial.clone();
+        let (res_a, res_b) = tokio::join!(
+            update_preferences_in(&dir_a, &stale_a, Some(false), None),
+            update_preferences_in(&dir_b, &stale_b, None, Some(UpdateChannel::Preview)),
+        );
+        res_a.unwrap();
+        res_b.unwrap();
+        let final_prefs = read_durable_preferences(&root).unwrap().unwrap();
+        assert!(!final_prefs.automatic_updates_enabled);
+        assert_eq!(final_prefs.channel, UpdateChannel::Preview);
+        assert_eq!(final_prefs.rollout_bucket, 37);
+    }
+    #[tokio::test]
+    async fn automatic_updates_allowed_fails_closed_on_malformed_or_unreadable_and_preserves_first_use() {
+        let root = TempDir::new("update-preferences-durable-check");
+        let dir = root.join("updates");
+        fs::create_dir_all(&dir).unwrap();
+        // Legitimate first use: no preferences file exists yet.
+        assert!(automatic_updates_allowed_in(&dir, true));
+        assert!(!automatic_updates_allowed_in(&dir, false));
+
+        // Durable disable overrides stale in-memory enabled state.
+        let disabled = Preferences {
+            format_version: 2,
+            automatic_updates_enabled: false,
+            channel: UpdateChannel::Stable,
+            rollout_bucket: 12,
+        };
+        write_preferences(&dir, &disabled).unwrap();
+        assert!(!automatic_updates_allowed_in(&dir, true));
+
+        // Malformed present preferences fail closed and are not overwritten by partial updates.
+        let malformed = b"{not-valid-json";
+        fs::write(dir.join("preferences.json"), malformed).unwrap();
+        assert!(!automatic_updates_allowed_in(&dir, true));
+        assert!(update_preferences_in(&dir, &disabled, Some(true), None).await.is_err());
+        assert_eq!(fs::read(dir.join("preferences.json")).unwrap(), malformed);
+
+        // Unreadable preferences path (directory in place of file) also fails closed.
+        fs::remove_file(dir.join("preferences.json")).unwrap();
+        fs::create_dir(dir.join("preferences.json")).unwrap();
+        assert!(!automatic_updates_allowed_in(&dir, true));
     }
 }
 
