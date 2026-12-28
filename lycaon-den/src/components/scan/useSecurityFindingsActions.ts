@@ -76,13 +76,12 @@ export function useSecurityFindingsActions(options: UseSecurityFindingsActionsOp
     if (error instanceof LycaonApiError) {
       const reason =
         typeof error.details?.reason === "string" ? error.details.reason.trim() : "";
-      const message = error.message.trim();
       const base =
-        reason && (!message || message === "Invalid request")
+        error.code === "invalid_request" && reason
           ? reason
-          : message || reason;
+          : error.message.trim() || reason;
       const suggestion = error.suggestedAction?.trim() ?? "";
-      if (base && suggestion && !base.includes(suggestion)) {
+      if (base && suggestion) {
         return `${base} ${suggestion}`;
       }
       if (base) return base;
