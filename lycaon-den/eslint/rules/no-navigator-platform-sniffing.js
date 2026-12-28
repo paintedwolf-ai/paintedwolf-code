@@ -1,4 +1,5 @@
 import path from "node:path";
+import { staticPropertyName } from "./ast.js";
 import { isScannedDenFile } from "./vocab-type-discovery.js";
 
 const DEN_SRC_ROOT = path.resolve(import.meta.dirname, "../../src");
@@ -26,11 +27,6 @@ function isDomNavigatorType(program, type, seen = new Set()) {
   return baseTypes.some((base) => isDomNavigatorType(program, base, seen));
 }
 
-function staticPropertyName(node, computed) {
-  if (!computed && node.type === "Identifier") return node.name;
-  if (computed && node.type === "Literal" && typeof node.value === "string") return node.value;
-  return undefined;
-}
 
 export default {
   meta: {
@@ -108,6 +104,26 @@ export const cases = [
   {
     file: "src/platform/runtime.ts",
     code: `export const shadow = () => { const navigator = { userAgent: "x", platform: "y" }; return navigator.userAgent + navigator.platform; };`,
+    errors: 0,
+  },
+  {
+    file: "src/platform/runtime.ts",
+    code: `export const quotedDestructure = () => { const { "platform": p } = navigator; return p; };`,
+    errors: 1,
+  },
+  {
+    file: "src/platform/runtime.ts",
+    code: `export const quotedAssign = () => { let ua = ""; ({ "userAgent": ua } = navigator); return ua; };`,
+    errors: 1,
+  },
+  {
+    file: "src/platform/runtime.ts",
+    code: `export const bracketRead = () => navigator["platform"];`,
+    errors: 1,
+  },
+  {
+    file: "src/platform/runtime.ts",
+    code: `export const localQuoted = () => { const obj = { platform: "linux" }; const { "platform": p } = obj; return p; };`,
     errors: 0,
   },
   {

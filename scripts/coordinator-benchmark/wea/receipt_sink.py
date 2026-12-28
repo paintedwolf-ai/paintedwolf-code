@@ -231,36 +231,70 @@ PUBLIC_NATIVE_RECEIPT_KEYS: tuple[str, ...] = (
 def canary_failure_receipt(
     receipt: Mapping[str, Any],
     *,
-    default_schema: str,
-    default_tier: str,
+    default_schema: str | None = None,
+    default_tier: str | None = None,
 ) -> dict[str, Any]:
     """Build the blocked fallback receipt used when a canary leaks into output."""
+    schema = receipt.get("schema") or default_schema
+    tier = receipt.get("tier") or default_tier
+    if not isinstance(schema, str) or not schema.strip() or not isinstance(tier, str) or not tier.strip():
+        raise ValueError("canary failure receipt requires explicit schema and tier")
     return {
-        "schema": receipt.get("schema", default_schema),
-        "tier": receipt.get("tier", default_tier),
+        "schema": schema,
+        "tier": tier,
         "status": "blocked",
         "blocked_reason": "canary_in_receipt",
         "passed": False,
     }
 
 
+def _validate_native_receipt_identity(
+    receipt: Mapping[str, Any],
+    *,
+    default_schema: str | None,
+    default_tier: str | None,
+) -> tuple[str, str]:
+    """Require explicit native schema/tier and reject browser-driven receipts."""
+    schema = receipt.get("schema") or default_schema
+    tier = receipt.get("tier") or default_tier
+    if not isinstance(schema, str) or not schema.strip() or not isinstance(tier, str) or not tier.strip():
+        raise ValueError(
+            "emit_native_receipt requires explicit schema and tier; refusing to default to a native schema"
+        )
+    if (
+        schema.startswith("wea-desktop-browser-")
+        or tier == "desktop-browser"
+        or receipt.get("is_tauri_runtime") is False
+        or (isinstance(receipt.get("browser_name"), str) and bool(receipt.get("browser_name").strip()))
+    ):
+        raise ValueError(
+            f"browser-driven receipt ({schema!r}, tier={tier!r}) cannot be emitted as native desktop proof"
+        )
+    return schema, tier
+
+
 def emit_native_receipt(
     path: pathlib.Path,
     receipt: Mapping[str, Any],
     *,
-    default_schema: str = "wea-native-den-linux-v1",
-    default_tier: str = "native-den-linux",
+    default_schema: str | None = None,
+    default_tier: str | None = None,
     allowlist: Iterable[str] = PUBLIC_NATIVE_RECEIPT_KEYS,
     forbidden_values: Iterable[str] = (),
     emit_stdout: bool = False,
 ) -> dict[str, Any]:
     """Serialize, screen, persist, and optionally emit an allowlisted native desktop receipt."""
+    schema, tier = _validate_native_receipt_identity(
+        receipt,
+        default_schema=default_schema,
+        default_tier=default_tier,
+    )
     checked = serialize_and_screen(
         receipt,
         failure_receipt=canary_failure_receipt(
             receipt,
-            default_schema=default_schema,
-            default_tier=default_tier,
+            default_schema=schema,
+            default_tier=tier,
         ),
         allowlist=allowlist,
         forbidden_values=forbidden_values,

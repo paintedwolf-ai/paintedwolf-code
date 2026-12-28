@@ -1,6 +1,6 @@
 const TSX = "src/**/*.tsx";
 const typedInput = (types) =>
-  `JSXOpeningElement[name.name='input']:has(JSXAttribute[name.name='type'][value.value=/^(${types})$/])`;
+  `JSXOpeningElement[name.name='input']:has(JSXAttribute[name.name='type']:matches([value.value=/^(${types})$/], [value.type='JSXExpressionContainer'][value.expression.type='Literal'][value.expression.value=/^(${types})$/]))`;
 
 /** Den draws its own controls; no browser-native chrome is visible. */
 export default [
@@ -18,6 +18,10 @@ export default [
     ignores: ["src/components/primitives/DenCheckbox.tsx", "src/components/primitives/DenRadio.tsx"],
     syntax: [typedInput("checkbox|radio")],
     seed: { file: "src/components/tool/ToolPartCard.tsx", code: `export const Tick = () => <input type="checkbox" />;` },
+    cases: [
+      { file: "src/components/tool/ToolPartCard.tsx", code: `export const Tick = () => <input type={"checkbox"} />;`, errors: 1 },
+      { file: "src/components/primitives/DenCheckbox.tsx", code: `export const Tick = () => <input type={"checkbox"} />;`, errors: 0 },
+    ],
   },
   {
     name: "number-input-is-a-primitive",
@@ -31,8 +35,17 @@ export default [
     name: "file-input-stays-hidden",
     message: "A file input is hidden and opened from a Den control.",
     files: [TSX],
-    syntax: [`${typedInput("file")}:not(:has(JSXAttribute[name.name='hidden']))`],
+    syntax: [
+      `${typedInput("file")}:not(:has(JSXAttribute[name.name='hidden']))`,
+      `${typedInput("file")}:has(JSXAttribute[name.name='hidden'][value.type='JSXExpressionContainer'][value.expression.type='Literal'][value.expression.value=false])`,
+    ],
     seed: { file: "src/components/tool/ToolPartCard.tsx", code: `export const Upload = () => <input type="file" />;` },
+    cases: [
+      { file: "src/components/tool/ToolPartCard.tsx", code: `export const Upload = () => <input type="file" hidden={false} />;`, errors: 1 },
+      { file: "src/components/tool/ToolPartCard.tsx", code: `export const Upload = () => <input type={"file"} />;`, errors: 1 },
+      { file: "src/components/tool/ToolPartCard.tsx", code: `export const Upload = () => <input type="file" hidden />;`, errors: 0 },
+      { file: "src/components/tool/ToolPartCard.tsx", code: `export const Upload = () => <input type="file" hidden={true} />;`, errors: 0 },
+    ],
   },
   {
     name: "disclosure-summaries-carry-a-themed-marker",
