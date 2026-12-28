@@ -522,7 +522,6 @@ describe("source-events", () => {
         git_changed: false,
         changes: [],
       });
-      await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
       resolveFirst();
       await Promise.resolve();
       await Promise.resolve();

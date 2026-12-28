@@ -37,6 +37,7 @@ import {
 } from "../../platform/navigation/open-source.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import { sourceReaderAccess } from "../../api/source-reader.ts";
 import { stubFilesClient } from "../../test/source-client-fixture.ts";
 import { sourceReaderFixture } from "../../test/source-reader-fixture.ts";
 import {
@@ -444,7 +445,8 @@ describe("worktree and revision open targets", () => {
       expect(openedStagedBefore.version.availability).toBe("available");
       expect(openedStagedBefore.version.source.kind).toBe("reader");
       if (openedStagedBefore.version.source.kind === "reader") {
-        expect(openedStagedBefore.version.source.snapshot.content).toBe("old historical v1\n");
+        expect(await sourceReaderAccess(client, PROJECT_ID, openedStagedBefore.version.source.reader).content("before"))
+          .toBe("old historical v1\n");
       }
     }
 
@@ -454,7 +456,8 @@ describe("worktree and revision open targets", () => {
       expect(openedStaged.version.availability).toBe("available");
       expect(openedStaged.version.source.kind).toBe("reader");
       if (openedStaged.version.source.kind === "reader") {
-        expect(openedStaged.version.source.snapshot.content).toBe("new historical v2\n");
+        expect(await sourceReaderAccess(client, PROJECT_ID, openedStaged.version.source.reader).content("after"))
+          .toBe("new historical v2\n");
       }
     }
 

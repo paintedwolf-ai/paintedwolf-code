@@ -1,5 +1,6 @@
 import { stubFilesClient as stubClient } from "../../test/source-client-fixture.ts";
 import type { SourceComparisonTarget } from "../../api/http-capabilities/source-history.ts";
+import { sourceReaderAccess } from "../../api/source-reader.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadSourceComparison,
@@ -51,9 +52,13 @@ describe("source comparison cache", () => {
     const second = loadSourceComparison(client, "project", target, "session");
 
     expect(second).not.toBe(first);
-    expect(await first).toMatchObject({ before: expect.objectContaining({ availability: comparison.before.availability, content: "" }), after: expect.objectContaining({ availability: comparison.after.availability, content: "new" }) });
-    expect(await second).toMatchObject({ after: expect.objectContaining({ availability: updated.after.availability, content: "updated" }) });
-    expect(await loadSourceComparison(client, "project", target, "session")).toMatchObject({ after: expect.objectContaining({ availability: updated.after.availability, content: "updated" }) });
+    const firstSnap = await first;
+    const secondSnap = await second;
+    const thirdSnap = await loadSourceComparison(client, "project", target, "session");
+    expect(firstSnap).toMatchObject({ before: expect.objectContaining({ availability: comparison.before.availability }), after: expect.objectContaining({ availability: comparison.after.availability }) });
+    expect(await sourceReaderAccess(client, "project", firstSnap.reference!).content("after")).toBe("new");
+    expect(await sourceReaderAccess(client, "project", secondSnap.reference!).content("after")).toBe("updated");
+    expect(await sourceReaderAccess(client, "project", thirdSnap.reference!).content("after")).toBe("updated");
     expect(readComparison).toHaveBeenCalledTimes(3);
     expect(readComparison).toHaveBeenLastCalledWith("project", target, { sessionId: "session" });
   });
@@ -119,8 +124,9 @@ describe("source comparison cache", () => {
     });
 
     await loadSourceComparison(first, "project", { effectId: "effect" });
-    expect(await loadSourceComparison(second, "project", { effectId: "effect" }))
-      .toMatchObject({ after: expect.objectContaining({ availability: secondComparison.after.availability, content: "other" }) });
+    const secondSnap = await loadSourceComparison(second, "project", { effectId: "effect" });
+    expect(secondSnap).toMatchObject({ after: expect.objectContaining({ availability: secondComparison.after.availability }) });
+    expect(await sourceReaderAccess(second, "project", secondSnap.reference!).content("after")).toBe("other");
     expect(second.readComparison).toHaveBeenCalledOnce();
   });
 
@@ -136,17 +142,23 @@ describe("source comparison cache", () => {
       .mockResolvedValueOnce(blobV2);
     const client = stubClient({ readComparison });
 
-    const t1 = { fileId: "f1", turnId: "t1", markUserEdits: false };
-    const t2 = { fileId: "f1", turnId: "t1", markUserEdits: true };
-    expect((await loadSourceComparison(client, "project", t1)).after?.content).toBe("turn-plain");
-    expect((await loadSourceComparison(client, "project", t1)).after?.content).toBe("turn-plain");
-    expect((await loadSourceComparison(client, "project", t2)).after?.content).toBe("turn-marked");
+    const t1: SourceComparisonTarget = { fileId: "f1", sessionId: "s1", turn: 1, markUserEdits: false };
+    const t2: SourceComparisonTarget = { fileId: "f1", sessionId: "s1", turn: 1, markUserEdits: true };
+    const t1a = await loadSourceComparison(client, "project", t1);
+    const t1b = await loadSourceComparison(client, "project", t1);
+    const t2a = await loadSourceComparison(client, "project", t2);
+    expect(await sourceReaderAccess(client, "project", t1a.reference!).content("after")).toBe("turn-plain");
+    expect(await sourceReaderAccess(client, "project", t1b.reference!).content("after")).toBe("turn-plain");
+    expect(await sourceReaderAccess(client, "project", t2a.reference!).content("after")).toBe("turn-marked");
 
-    const b1 = { blobOid: "oid-1", beforeBlobOid: "oid-0", rootId: "r1", displayPath: "src/a.ts" };
-    const b2 = { blobOid: "oid-2", beforeBlobOid: "oid-1", rootId: "r1", displayPath: "src/a.ts" };
-    expect((await loadSourceComparison(client, "project", b1)).after?.content).toBe("blob-v1");
-    expect((await loadSourceComparison(client, "project", b1)).after?.content).toBe("blob-v1");
-    expect((await loadSourceComparison(client, "project", b2)).after?.content).toBe("blob-v2");
+    const b1: SourceComparisonTarget = { blobOid: "oid-1", beforeBlobOid: "oid-0", rootId: "r1", displayPath: "src/a.ts" };
+    const b2: SourceComparisonTarget = { blobOid: "oid-2", beforeBlobOid: "oid-1", rootId: "r1", displayPath: "src/a.ts" };
+    const b1a = await loadSourceComparison(client, "project", b1);
+    const b1b = await loadSourceComparison(client, "project", b1);
+    const b2a = await loadSourceComparison(client, "project", b2);
+    expect(await sourceReaderAccess(client, "project", b1a.reference!).content("after")).toBe("blob-v1");
+    expect(await sourceReaderAccess(client, "project", b1b.reference!).content("after")).toBe("blob-v1");
+    expect(await sourceReaderAccess(client, "project", b2a.reference!).content("after")).toBe("blob-v2");
     expect(readComparison).toHaveBeenCalledTimes(4);
   });
 

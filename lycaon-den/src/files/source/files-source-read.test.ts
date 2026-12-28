@@ -128,7 +128,7 @@ describe("file acquisition", () => {
     const reconstructed = new Y.Doc();
     Y.applyUpdate(reconstructed, decodeUpdate(result.retained!.checkpoint!.state));
     Y.applyUpdate(reconstructed, decodeUpdate(result.document!.crdt_update));
-    expect(reconstructed.getText("content").toString()).toBe("host typed preserved text");
+    expect(reconstructed.getText("text").toString()).toBe("host typed preserved text");
     reconstructed.destroy();
   });
   it("opens in full when its preserved checkpoint still holds unacknowledged work", async () => {
@@ -163,8 +163,11 @@ describe("file acquisition", () => {
       const opened = await opening;
       expect(opened.offline).toBe(true);
       expect(opened.source.writable).toBe(true);
-      expect(opened.source.content).toBe("preserved");
       expect(opened.retained?.checkpoint?.documentId).toBe(fixture.wire.id);
+      const offlineDoc = new Y.Doc();
+      Y.applyUpdate(offlineDoc, decodeUpdate(opened.retained!.checkpoint!.state));
+      expect(offlineDoc.getText("text").toString()).toBe("preserved");
+      offlineDoc.destroy();
       opened.reservation?.release();
     }
     expect(openEditorDocument).toHaveBeenCalledOnce();

@@ -22,8 +22,8 @@ describe("file destination targets", () => {
   });
   it("does not reinterpret worker files or missing roots as primary checkout files", () => {
     expect(fileOpenTarget({ ...file, rootId: "missing" }, roots)?.unavailable).toBeTruthy();
-    expect(fileOpenTarget({ ...file, jobId: "job-1" }, roots)?.unavailable).toBeTruthy();
-    expect(fileOpenTarget({ ...file, workspaceKey: "ws-1" }, roots)?.unavailable).toBeTruthy();
+    expect(fileOpenTarget({ ...file, jobId: "job-1" }, roots)).toBeNull();
+    expect(fileOpenTarget({ ...file, workspaceKey: "ws-1" }, roots)).toBeNull();
   });
   it("disables absent files and omits composed documents with no disk target", () => {
     expect(fileOpenTarget({ ...file, kind: "walk" }, roots)).toBeNull();
