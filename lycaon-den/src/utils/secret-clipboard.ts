@@ -26,15 +26,28 @@ export function secretClipboardLease(adapter = {
   write: writeSecretClipboardText,
   clear: clearSecretClipboardText,
 }) {
-  let generation = 0;
+  let latestRequest = 0;
+  let ownedCopy: SecretClipboardCopy | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const write = async (text: string): Promise<boolean> => {
-    const request = ++generation;
-    const copy = await adapter.write(text);
-    if (request !== generation) return false;
+
+  const scheduleExpiry = (copy: SecretClipboardCopy) => {
+    if (ownedCopy !== undefined && copy <= ownedCopy) return;
+    ownedCopy = copy;
     clearTimeout(timer);
-    timer = setTimeout(() => void adapter.clear(copy).catch(() => {}), SECRET_COPY_LIFETIME_MS);
-    return true;
+    timer = setTimeout(() => {
+      if (ownedCopy === copy) {
+        ownedCopy = undefined;
+        timer = undefined;
+      }
+      void adapter.clear(copy).catch(() => {});
+    }, SECRET_COPY_LIFETIME_MS);
+  };
+
+  const write = async (text: string): Promise<boolean> => {
+    const request = ++latestRequest;
+    const copy = await adapter.write(text);
+    scheduleExpiry(copy);
+    return request === latestRequest;
   };
   return { write };
 }
