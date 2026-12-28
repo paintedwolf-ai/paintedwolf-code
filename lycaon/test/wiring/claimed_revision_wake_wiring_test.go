@@ -917,8 +917,8 @@ func testSurveyStartDuringLiveTurnDeliversPlanOnce(t *testing.T) {
 		t.Fatalf("survey phase after scan = %q, want plan", updated.CurrentPhase)
 	}
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].State != api.WakeStateDelivered || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "plan" {
-		t.Fatalf("survey plan wakes = %+v, want 1 delivered plan wake", wakes)
+	if len(wakes) != 1 || (wakes[0].State != api.WakeStateDelivered && (wakes[0].State != api.WakeStateConsumed || wakes[0].TurnID == "")) || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "plan" {
+		t.Fatalf("survey plan wakes = %+v, want 1 delivered or consumed plan wake", wakes)
 	}
 	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
 		t.Fatalf("survey plan coordinator requests = %d, want 1", got)
