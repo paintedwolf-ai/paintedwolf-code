@@ -63,6 +63,7 @@ func TestCoverageToolSchemaMatchesWireAndRejectsDecoderIncompatibleDrift(t *test
 	schemaChild(schemaChild(driftedRevision, "coverage_review"), "revision")["type"] = "integer"
 	revArgs := map[string]any{
 		"leg_status": "complete",
+		"brief":      "Reviewed coverage scope",
 		"coverage_review": map[string]any{
 			"revision": 42,
 			"assessments": []any{
@@ -100,6 +101,7 @@ func TestCoverageToolSchemaMatchesWireAndRejectsDecoderIncompatibleDrift(t *test
 	schemaChild(schemaChild(assessment, "obligations"), "items")["type"] = "integer"
 	oblArgs := map[string]any{
 		"leg_status": "complete",
+		"brief":      "Reviewed coverage scope",
 		"coverage_review": map[string]any{
 			"revision": "rev-1",
 			"assessments": []any{
@@ -140,6 +142,7 @@ func TestCoverageToolSchemaMissingOptionalAndNarrowingControls(t *testing.T) {
 	// Missing optional control: omitting obligations passes both tool schema and decoders.
 	validNoObligations := map[string]any{
 		"leg_status": "complete",
+		"brief":      "Reviewed coverage scope",
 		"coverage_review": map[string]any{
 			"revision": "rev-1",
 			"assessments": []any{
