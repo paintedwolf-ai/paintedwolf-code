@@ -2,7 +2,11 @@ import { assertNamedControl } from "../../test/controls.ts";
 import {
   setupFilesEditorTests,
   copyTextToClipboard,
+  writeClipboardText,
 } from "./files-editor-test-harness.ts";
+import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
+import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
+import { sourceReaderFixture } from "../../test/source-reader-fixture.ts";
 
 import "../../test/document-outbox-fixture.ts";
 
@@ -188,10 +192,88 @@ describe("FilesEditor", () => {
 
     fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
     fireEvent.click(await screen.findByTestId("files-editor-copy-contents"));
-    flush();
-    expect(copyTextToClipboard).toHaveBeenCalledWith(
-      "line1\nline2\nline3 target\nline4\n",
-    );
+    await waitFor(() => {
+      expect(writeClipboardText).toHaveBeenCalledWith(
+        "line1\nline2\nline3 target\nline4\n",
+      );
+    });
+  });
+
+  it("reports toolbar copy-contents failure while a historical reader is pending and copies once painted", async () => {
+    const store = createNoticeStore();
+    registerNoticePublisher(store);
+    try {
+      const host = sourceReaderFixture();
+      let releaseSummary!: () => void;
+      const summaryGate = new Promise<void>((resolve) => { releaseSummary = resolve; });
+      const buf = loadedBuffer({ content: "current-body\n" });
+      const version = {
+        version_id: "ver-1",
+        sha256: "ver-sha-1",
+        availability: "available" as const,
+        size_bytes: 14,
+        recorded_at: "2026-01-01T00:00:00Z",
+      };
+      const baseMethods = host.methods;
+      const client = stubClient({
+        ...baseMethods,
+        prepareSourceComparison: vi.fn(async (projectId, body) => {
+          const ref = host.prepare("historical-v1\n", "historical-v1\n", buf.path);
+          return baseMethods.prepareSourceComparison
+            ? { ...ref, project_id: projectId, body_path: body.path }
+            : ref;
+        }),
+        getSourceComparisonSummary: vi.fn(async (projectId, ref) => {
+          await summaryGate;
+          return baseMethods.getSourceComparisonSummary(projectId, ref);
+        }),
+      });
+
+      render(() => (
+        <FilesEditor
+          {...editorProps(buf)}
+          client={client}
+          version={version}
+        />
+      ));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("source-reader")).toBeTruthy();
+      });
+
+      // Toolbar copy-contents is reachable while the mounted historical reader is pending.
+      fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
+      fireEvent.click(await screen.findByTestId("files-editor-copy-contents"));
+      await waitFor(() => {
+        const rows = selectProjectNoticeGroups(store.index()).find((g) => g.projectId === PROJECT)?.notices ?? [];
+        expect(rows).toMatchObject([{ code: "files_copy_contents_failed" }]);
+      });
+      expect(writeClipboardText).not.toHaveBeenCalled();
+      expect(screen.getByTestId("files-editor-copy").getAttribute("aria-label")).not.toContain("Copied");
+
+      // Once painted, toolbar copy-contents writes the displayed historical text.
+      releaseSummary();
+      await waitFor(() => {
+        expect(screen.getByTestId("source-reader").textContent).toContain("historical-v1");
+      });
+
+      fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
+      fireEvent.click(await screen.findByTestId("files-editor-copy-contents"));
+      await waitFor(() => {
+        expect(writeClipboardText).toHaveBeenCalledWith("historical-v1\n");
+      });
+
+      // Clipboard write rejection reports a notice and does not claim copied.
+      writeClipboardText.mockRejectedValueOnce(new Error("clipboard denied"));
+      fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
+      fireEvent.click(await screen.findByTestId("files-editor-copy-contents"));
+      await waitFor(() => {
+        const rows = selectProjectNoticeGroups(store.index()).find((g) => g.projectId === PROJECT)?.notices ?? [];
+        expect(rows.some((n) => n.code === "files_copy_contents_failed" && n.message === "clipboard denied")).toBe(true);
+      });
+    } finally {
+      registerNoticePublisher(null);
+    }
   });
 
   it("exposes find and go to line as command bar disclosures and copy path as a plain button", async () => {

@@ -12,7 +12,8 @@ import { openEditorFind, openEditorGotoLine, openEditorReplace } from "../../com
 import { openFind } from "../../find/find-controller.ts";
 import { findBarDisclosure, gotoLineBarDisclosure } from "../../find/command-bar-disclosure.ts";
 import { invokeCommand } from "../../shortcuts/dispatcher.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
+import { copyTextToClipboard, writeClipboardText } from "../../utils/clipboard.ts";
 import { absolutePathForBuffer } from "../components/project-files-model.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
@@ -92,8 +93,15 @@ export function LineLayoutControl() {
     }} />;
 }
 
+const FILES_COPY_CONTENTS_FAILURE = {
+  code: "files_copy_contents_failed",
+  title: "Couldn’t copy file contents",
+  suggestedAction: "Wait for the file to load or try copying again.",
+};
+
 /** The toolbar's find, go-to and copy menus, their buttons' command bar disclosures, and path copy. */
 export function createEditorToolbarMenus(options: {
+  projectId?: () => string;
   setToolbarMenu: (menu: { kind: FilesEditorToolbarMenuKind; anchor: ContextMenuAnchor }) => void;
   roots: () => readonly ProjectRoot[];
   buffer: () => FileBuffer;
@@ -138,17 +146,25 @@ export function createEditorToolbarMenus(options: {
     void copyTextToClipboard(options.buffer().name);
     flashCopied();
   };
+  const reportCopyFailure = (cause: unknown) => {
+    const projectId = options.projectId?.();
+    if (projectId) reportSurfaceFailure(FILES_COPY_CONTENTS_FAILURE, cause, projectId);
+  };
   const onCopyContents = () => {
     const reader = options.activeReaderHandle();
     if (reader) {
-      void reader.content().then(text => { void copyTextToClipboard(text); flashCopied(); });
+      void reader.content()
+        .then(text => writeClipboardText(text))
+        .then(() => flashCopied())
+        .catch(reportCopyFailure);
       return;
     }
     const text =
       options.activeEditorView()?.state.doc.toString() ??
       filesBufferText(options.buffer());
-    void copyTextToClipboard(text);
-    flashCopied();
+    void writeClipboardText(text)
+      .then(() => flashCopied())
+      .catch(reportCopyFailure);
   };
   const copyMenuItems = (): ContextMenuItem[] => {
     const buffer = options.buffer();
