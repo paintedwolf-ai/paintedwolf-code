@@ -19,7 +19,7 @@ import { downloadExport } from "../../platform/files/save-file.ts";
 import { fixFindingsWithAgent } from "./fix-findings-with-agent.ts";
 import { addFindingsToChat, type FindingChatContext } from "./add-findings-to-chat.ts";
 import type { FindingLedgerModel } from "./create-finding-ledger.ts";
-import { CODE_SCAN_STATUS } from "../../api/vocab.generated.ts";
+import { API_ERROR_CODE, CODE_SCAN_STATUS } from "../../api/vocab.generated.ts";
 
 export type UseSecurityFindingsActionsOptions = {
   client: () => LycaonClient | undefined;
@@ -77,7 +77,7 @@ export function useSecurityFindingsActions(options: UseSecurityFindingsActionsOp
       const reason =
         typeof error.details?.reason === "string" ? error.details.reason.trim() : "";
       const base =
-        error.code === "invalid_request" && reason
+        error.code === API_ERROR_CODE.INVALID_REQUEST && reason
           ? reason
           : error.message.trim() || reason;
       const suggestion = error.suggestedAction?.trim() ?? "";
