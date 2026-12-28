@@ -1,6 +1,7 @@
 package designkit
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -174,4 +175,137 @@ func TestFontProvenancePermitsRedistribution(t *testing.T) {
 			t.Fatalf("font %q licence %q is not OFL", family, entry.License)
 		}
 	}
+}
+
+func TestParseProvenanceValidationControls(t *testing.T) {
+	readOK := func(path string) ([]byte, error) {
+		return []byte("license text for " + path), nil
+	}
+	validDoc := `kit_version: 1
+origin: http://lycaon.designkit/
+icons:
+  license: ISC
+  license_file: licenses/Lucide-ISC.txt
+fonts:
+  - family: Inter
+    file: fonts/Inter.woff2
+    license: OFL-1.1
+    license_file: licenses/OFL-inter.txt
+    copyright: Copyright Inter
+`
+	t.Run("valid provenance document succeeds", func(t *testing.T) {
+		byFamily, rows, err := parseProvenance([]byte(validDoc), readOK)
+		testutil.FailErr(t, "valid provenance should parse", err)
+		if len(rows) != 1 || byFamily["Inter"].File != "fonts/Inter.woff2" {
+			t.Fatalf("unexpected parsed result: rows=%d map=%#v", len(rows), byFamily)
+		}
+	})
+
+	for _, tc := range []struct {
+		name     string
+		yaml     string
+		readFile func(string) ([]byte, error)
+		wantErr  string
+	}{
+		{
+			name:     "malformed yaml",
+			yaml:     "kit_version: [unclosed",
+			readFile: readOK,
+			wantErr:  "parse provenance.yaml",
+		},
+		{
+			name: "unsupported kit_version",
+			yaml: `kit_version: 2
+origin: http://lycaon.designkit/
+icons:
+  license: ISC
+  license_file: licenses/Lucide-ISC.txt
+fonts: []
+`,
+			readFile: readOK,
+			wantErr:  "unsupported",
+		},
+		{
+			name: "blank origin",
+			yaml: `kit_version: 1
+origin: "   "
+icons:
+  license: ISC
+  license_file: licenses/Lucide-ISC.txt
+fonts: []
+`,
+			readFile: readOK,
+			wantErr:  "origin is required",
+		},
+		{
+			name: "incomplete icon provenance",
+			yaml: `kit_version: 1
+origin: http://lycaon.designkit/
+icons:
+  license: ISC
+  license_file: ""
+fonts: []
+`,
+			readFile: readOK,
+			wantErr:  "icon provenance is incomplete",
+		},
+		{
+			name: "unreadable icon license file",
+			yaml: validDoc,
+			readFile: func(path string) ([]byte, error) {
+				return nil, errors.New("missing " + path)
+			},
+			wantErr: "read icon license",
+		},
+		{
+			name: "empty font family row",
+			yaml: `kit_version: 1
+origin: http://lycaon.designkit/
+icons:
+  license: ISC
+  license_file: licenses/Lucide-ISC.txt
+fonts:
+  - family: "   "
+    file: fonts/Inter.woff2
+`,
+			readFile: readOK,
+			wantErr:  "empty font family",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := parseProvenance([]byte(tc.yaml), tc.readFile); err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+			} else if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestLoadProvenanceFromControls(t *testing.T) {
+	t.Run("read failure surfaces read provenance error", func(t *testing.T) {
+		_, err := loadProvenanceFrom(func(path string) ([]byte, error) {
+			return nil, errors.New("io failure: " + path)
+		})
+		if err == nil || !strings.Contains(err.Error(), "read provenance.yaml") {
+			t.Fatalf("expected read provenance.yaml error, got %v", err)
+		}
+	})
+
+	t.Run("parse failure propagates validation error", func(t *testing.T) {
+		_, err := loadProvenanceFrom(func(path string) ([]byte, error) {
+			return []byte("kit_version: 99\n"), nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "unsupported") {
+			t.Fatalf("expected unsupported kit_version error, got %v", err)
+		}
+	})
+
+	t.Run("embedded provenance loads cleanly", func(t *testing.T) {
+		byFamily, err := loadProvenanceFrom(readEmbedded)
+		testutil.FailErr(t, "loadProvenanceFrom(readEmbedded) failed", err)
+		if len(byFamily) != len(GetCatalog().Fonts) {
+			t.Fatalf("got %d provenance entries, want %d", len(byFamily), len(GetCatalog().Fonts))
+		}
+	})
 }
