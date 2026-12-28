@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { EditorWindow } from "../../platform/windows/editor-windows.ts";
 import {
   createOverlayScopeFocusTrap,
@@ -37,7 +37,7 @@ export function PeerViewSwitcher(
   const rows = () => props.views;
 
   const close = () => {
-    if (!open()) return;
+    if (!untrack(open)) return;
     setOpen(false);
     setSelectedId(null);
     setClosingIds(new Set<string>());
@@ -103,18 +103,17 @@ export function PeerViewSwitcher(
   });
 
   createEffect(
-    () => [open(), rows()] as const,
-    ([visible, list]) => {
+    () => [open(), rows(), activeIndex(), selectedId()] as const,
+    ([visible, list, idx, currentId]) => {
       if (!visible) return;
       if (list.length === 0) {
         close();
         return;
       }
-      const idx = activeIndex();
       const resolved = idx >= 0 ? list[idx] : undefined;
       if (resolved) {
         lastKnownIndex = idx;
-        if (selectedId() !== resolved.clientId) setSelectedId(resolved.clientId);
+        if (currentId !== resolved.clientId) setSelectedId(resolved.clientId);
       }
     },
   );
