@@ -69,8 +69,16 @@ let filesStageActive = false;
 let composerFocus = createClaimable<true>();
 /** Tracking handle for surfaces that publish composer focus as a fact. */
 const [composerFocusVersion, bumpComposerFocus] = createSignal(0);
-/** Lets the selected ask control submit with Enter. */
-let askSendArm = createClaimable<true>();
+/** Predicate identifying an eligible choice control owned by one active ask dock. */
+export type AskSendTargetMatcher = (target: EventTarget | null) => boolean;
+
+type AskSendClaim = {
+  acceptsTarget: AskSendTargetMatcher;
+  invoke?: () => void;
+};
+
+/** Active ask-submit claims keyed by owning composer instance. */
+const askSendClaims = new Map<object, AskSendClaim>();
 /** Active modal command boundaries. */
 const shortcutBoundaryClaims = new Set<object>();
 let captureActive = false;
@@ -211,10 +219,20 @@ export function isComposerFocused(): boolean {
   return composerFocus.get() !== null;
 }
 
-/** Updates the ask-submit claim for one composer instance. */
-export function setAskSendArmed(armed: boolean, claimToken: object): void {
-  if (armed) askSendArm.claim(true, claimToken);
-  else askSendArm.release(claimToken);
+/** Updates the ask-submit claim for one composer instance, scoped to its owned choice controls. */
+export function setAskSendArmed(
+  armed: boolean,
+  claimToken: object,
+  acceptsTarget?: AskSendTargetMatcher,
+  invoke?: () => void,
+): void {
+  if (armed && acceptsTarget) {
+    // Re-insert so the most recently armed owner is checked first.
+    askSendClaims.delete(claimToken);
+    askSendClaims.set(claimToken, { acceptsTarget, invoke });
+  } else {
+    askSendClaims.delete(claimToken);
+  }
 }
 
 /** Overrides live scope state in tests. */
@@ -248,7 +266,7 @@ export function resetDispatcherForTests(): void {
   filesStageActive = false;
   // Test resets replace claimable state.
   composerFocus = createClaimable();
-  askSendArm = createClaimable();
+  askSendClaims.clear();
   shortcutBoundaryClaims.clear();
   captureActive = false;
   contextProvider = null;
@@ -260,6 +278,16 @@ export function resetDispatcherForTests(): void {
 function isAskChoiceControl(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLInputElement) || target.disabled) return false;
   return target.type === "radio" || target.type === "checkbox";
+}
+
+function matchingAskSendClaim(target: EventTarget | null): AskSendClaim | null {
+  if (!isAskChoiceControl(target)) return null;
+  const entries = Array.from(askSendClaims.values());
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const claim = entries[i]!;
+    if (claim.acceptsTarget(target)) return claim;
+  }
+  return null;
 }
 
 function activePlatform(): TauriPlatform {
@@ -551,8 +579,9 @@ export function dispatchKeyboardEvent(
 
   let matched = matchBinding(chord, ctx, keymap);
   let commandId = matched?.commandId ?? null;
-  // Armed choice controls share the composer send command.
-  if (!commandId && askSendArm.get() && !ctx.overlayActive) {
+  let askClaim: AskSendClaim | null = null;
+  // Armed choice controls share the composer send binding only for their owning dock.
+  if (!commandId && askSendClaims.size > 0 && !ctx.overlayActive) {
     const sendBound = bestAllowed(
       commandsForChord(keymap, chord).filter(
         (binding) =>
@@ -561,9 +590,12 @@ export function dispatchKeyboardEvent(
       ),
       { ...ctx, composerFocused: true },
     );
-    if (sendBound && isAskChoiceControl(event.target ?? null)) {
-      matched = sendBound;
-      commandId = sendBound.commandId;
+    if (sendBound) {
+      askClaim = matchingAskSendClaim(event.target ?? null);
+      if (askClaim) {
+        matched = sendBound;
+        commandId = sendBound.commandId;
+      }
     }
   }
   if (!commandId) return { commandId: null, chord, handled: false };
@@ -579,6 +611,10 @@ export function dispatchKeyboardEvent(
     return { commandId: null, chord, handled: false };
   }
 
+  if (askClaim?.invoke) {
+    askClaim.invoke();
+    return { commandId, chord, handled: true };
+  }
   return { commandId, chord, handled: runBinding(matched) };
 }
 

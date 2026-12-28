@@ -33,8 +33,8 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
   }
 
   /** The host answered that a chat is gone: retire it and leave its conversation. */
-  function handleSessionGone(scope: SessionScope): void {
-    ports.retire()?.session(scope);
+  function handleSessionGone(scope: SessionScope, options?: { confirmedDeletion?: boolean }): void {
+    ports.retire()?.session(scope, options);
     ports.shell()?.evictConversation(scope.projectId, scope.sessionId);
   }
 

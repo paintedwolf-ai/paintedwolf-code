@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, Show, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import type { ChatVault } from "../../api/types.ts";
 import { applyChatVault, chatVault } from "../../chat/vault/chat-vault-store.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
@@ -43,10 +44,32 @@ export function createComposerVaultUnlock(options: Options) {
     required: false,
     load: ({ client, sessionId }) => client.getChatVault(sessionId),
   });
-  createEffect(query.value, value => {
-    if (value) untrack(() => applyChatVault(value), false);
-  });
   const state = () => chatVault(options.sessionId());
+  // Live chat_vault updates supersede any in-flight read for the same session
+  // through the query's existing publish/abort invalidation path.
+  let observedSession: string | undefined;
+  let observedVault: ChatVault | undefined;
+  createEffect(
+    () => ({ sessionId: options.sessionId(), vault: state() }),
+    ({ sessionId, vault }) => {
+      if (observedSession !== sessionId) {
+        observedSession = sessionId;
+        observedVault = vault;
+        return;
+      }
+      if (vault === observedVault) return;
+      observedVault = vault;
+      if (!vault || vault.chat_session_id !== sessionId) return;
+      if (untrack(query.value) !== vault) {
+        query.publish(vault);
+      }
+    },
+  );
+  createEffect(query.value, value => {
+    if (value && value.chat_session_id === untrack(options.sessionId)) {
+      untrack(() => applyChatVault(value), false);
+    }
+  });
   // The engine announces an idle or ceiling end within its sweep; reading
   // at the deadline keeps the chip from outliving the unlock.
   createEffect(() => {
