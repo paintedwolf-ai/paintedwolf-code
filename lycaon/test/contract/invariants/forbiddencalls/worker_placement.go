@@ -9,8 +9,8 @@ import (
 const placementDir = "internal/workerplacement"
 
 var workerPlacement = []invariants.Invariant{{
-	Name:  "worker-placement-ownership",
-	Claim: "Only the owners of worker placement may change its registry, open its folders or remove their contents.",
+	Name:  "worker-placement-boundaries",
+	Claim: "Only the declared worker placement entry points may change its registry, open its folders or remove their contents.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(placementDir, "reserve"),
 		invariants.Func(placementDir, "forget"),

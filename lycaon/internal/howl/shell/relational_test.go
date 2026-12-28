@@ -24,7 +24,7 @@ type queryLedger struct {
 	rows  int64
 }
 type querySource struct {
-	owner *queryLedger
+	ledger *queryLedger
 	root  string
 }
 
@@ -37,7 +37,7 @@ func (h *queryLedger) Open(ctx context.Context, path string, ro bool) (*Lease, e
 	return l, err
 }
 func (q querySource) Load(ctx context.Context, names []string) (relation.Snapshot, error) {
-	h := q.owner
+	h := q.ledger
 	h.loads = append(h.loads, q.root+"."+strings.Join(names, "+"))
 	tables := map[string][][]any{}
 	for _, name := range names {

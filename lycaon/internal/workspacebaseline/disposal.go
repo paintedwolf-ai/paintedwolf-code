@@ -132,7 +132,7 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 }
 
 // ReleasedDigest reads the same physical files after the database has let
-// go of the last owner. Only a digest from a completed check may match it.
+// go of the last holder. Only a digest from a completed check may match it.
 func ReleasedDigest(ctx context.Context, branch string, repositories map[string]string) (digest string, empty bool, err error) {
 	digest, err = folderDigest(ctx, nil, branch, repositories, nil)
 	return digest, err == nil && digest == fmt.Sprintf("%x", sha256.Sum256(nil)), err

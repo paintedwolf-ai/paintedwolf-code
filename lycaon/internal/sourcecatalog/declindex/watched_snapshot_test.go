@@ -372,9 +372,9 @@ func TestCoverageHoldsForItsBoundaryOnly(t *testing.T) {
 	}
 }
 
-// Owner-local catalog ids and revisions can coincide on independent processes,
-// so one owner's proof says nothing to another that opens the same database.
-func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
+// Process-local catalog ids and revisions can coincide on independent processes,
+// so one manager's proof says nothing to another that opens the same database.
+func TestDeclarationProofRequiresLiveManager(t *testing.T) {
 	ctx := t.Context()
 	dir, root := t.TempDir(), t.TempDir()
 	host := Host{DirPath: func() (string, error) { return dir, nil }}
@@ -384,10 +384,10 @@ func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	testutil.FailErr(t, "write source", os.WriteFile(file, []byte("DECL function Name\n"), 0o600))
 	idx := &countedCatalog{stubCleanIndex: stubCleanIndex{instance: 1, revision: 1, files: []DiscoveredFile{{Path: "a.go"}}}}
 	q := Query{ProjectID: "p", RootID: "r", RootPath: root, Prefix: "Name", Extractor: &testVersionedExtractor{version: "one", suffix: "One"}, OpenCleanIndex: func(context.Context) (CleanIndex, bool) { return idx, true }}
-	check := func(owner *Manager, name string, discoveries int) {
+	check := func(mgr *Manager, name string, discoveries int) {
 		t.Helper()
 		before := idx.discoveries
-		result, e := owner.Enumerate(ctx, "k", q)
+		result, e := mgr.Enumerate(ctx, "k", q)
 		testutil.FailErr(t, "query shared database", e)
 		if result.Incomplete || len(result.Rows) != 1 || result.Rows[0].Name != name || idx.discoveries-before != discoveries {
 			t.Fatalf("query %s discoveries=%d result=%+v", name, idx.discoveries-before, result)
@@ -405,13 +405,13 @@ func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	// Evict both handles before replacing the database with an exact
 	// byte copy. Even identical revision numbers cannot certify a new file.
 	second.Clear(ctx)
-	owner, err := first.StoreFor(ctx, "k", "p", "r", root)
-	testutil.FailErr(t, "first owner", err)
-	owner.drainAndCloseDB()
-	saved, err := os.ReadFile(owner.File())
+	store, err := first.StoreFor(ctx, "k", "p", "r", root)
+	testutil.FailErr(t, "first store", err)
+	store.drainAndCloseDB()
+	saved, err := os.ReadFile(store.File())
 	testutil.FailErr(t, "capture old db", err)
-	testutil.FailErr(t, "retain previous inode", os.Rename(owner.File(), owner.File()+".old"))
-	testutil.FailErr(t, "replace database", os.WriteFile(owner.File(), saved, 0o600))
+	testutil.FailErr(t, "retain previous inode", os.Rename(store.File(), store.File()+".old"))
+	testutil.FailErr(t, "replace database", os.WriteFile(store.File(), saved, 0o600))
 	check(first, "NameOne", 1)
 	first.Clear(ctx)
 	check(first, "NameOne", 1)
@@ -440,7 +440,7 @@ func TestDeclarationLegacyStoreRecovery(t *testing.T) {
 		db, err := openDB(ctx, store.File())
 		testutil.FailErr(t, "open existing database", err)
 		_, err = db.ExecContext(ctx, change)
-		testutil.FailErr(t, "simulate replaced or legacy owner", err)
+		testutil.FailErr(t, "simulate replaced or legacy store", err)
 		testutil.FailErr(t, "close", db.Close())
 		verified, err := mgr.Enumerate(ctx, "k", q)
 		testutil.FailErr(t, "reopen and verify", err)

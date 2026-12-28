@@ -230,7 +230,7 @@ func TestUnboundJobStartsFromCurrentSource(t *testing.T) {
 				BEGIN SELECT RAISE(ABORT, 'refuse binding'); END`)
 			testutil.FailErr(t, "block job binding", err)
 			if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id); err == nil {
-				t.Fatal("branch accepted without recording its owner")
+				t.Fatal("branch accepted without recording its holder")
 			}
 			_, err = f.db.ExecContext(t.Context(), "DROP TRIGGER reject_binding")
 			testutil.FailErr(t, "permit binding", err)

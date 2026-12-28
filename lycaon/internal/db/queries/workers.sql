@@ -106,23 +106,23 @@ WHERE job_id = sqlc.arg(job_id) AND EXISTS (
 
 -- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_owners, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL;
 
 -- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_owners, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?;
 
 -- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_owners, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief
 FROM worker_rounds WHERE job_id = ?;
 
 -- name: ReadWorkerRoundByJob :one
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.job_id = ?;
@@ -130,7 +130,7 @@ WHERE r.job_id = ?;
 -- name: ListWorkerRounds :many
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.worker_id = ? ORDER BY r.ordinal;
@@ -491,7 +491,7 @@ SELECT CAST(COALESCE((SELECT latest.job_id FROM worker_rounds origin
 -- name: ListWorkerRoundsBefore :many
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
        COALESCE(r.result_id, '') AS result_id
 FROM worker_round_changes r
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
@@ -500,7 +500,7 @@ ORDER BY r.ordinal DESC LIMIT sqlc.arg(page_limit);
 -- name: GetLatestSettledWorkerResultRound :one
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_holders, r.brief,
        CAST(COALESCE(r.result_id, '') AS TEXT) AS result_id,
        CAST(COALESCE(r.change_state, '') AS TEXT) AS change_state,
        CAST(COALESCE(r.accounted_at, '') AS TEXT) AS accounted_at
@@ -510,7 +510,7 @@ ORDER BY r.ordinal DESC LIMIT 1;
 
 -- name: GetLatestSettledChangedWorkerRoundBefore :one
 SELECT r.changed, r.file_result,
-       r.ordinal, r.job_id, r.checkpoint_id, r.legacy_folder_owners,
+       r.ordinal, r.job_id, r.checkpoint_id, r.legacy_folder_holders,
        CAST(COALESCE(r.result_id, '') AS TEXT) AS result_id,
        CAST(COALESCE(r.settled_at, '') AS TEXT) AS settled_at,
        CAST(COALESCE(r.change_state, '') AS TEXT) AS change_state

@@ -280,18 +280,18 @@ func restartAtEachWrite(t *testing.T, volume *testvolume.Volume) {
 	if volume != nil {
 		steps = append(steps, "mirror-dir", "mirror")
 	}
-	for _, owner := range []string{"lane", "job"} {
-		if owner == "job" {
+	for _, holder := range []string{"lane", "job"} {
+		if holder == "job" {
 			steps = append(steps, "replaced")
 		}
 		for _, step := range steps {
-			t.Run(owner+"/"+step, func(t *testing.T) {
+			t.Run(holder+"/"+step, func(t *testing.T) {
 				project := t.TempDir()
 				if volume != nil {
-					project = volume.Dir(t, owner+"-"+step)
+					project = volume.Dir(t, holder+"-"+step)
 				}
 				f := restartFixture(t, project)
-				id, claim := restartClaim(t, f, owner)
+				id, claim := restartClaim(t, f, holder)
 				root := seedPreparation(t, f, id, step, volume != nil)
 				if step == "replaced" {
 					testutil.FailErr(t, "move preparation", os.Rename(root, root+".original"))
@@ -300,7 +300,7 @@ func restartAtEachWrite(t *testing.T, volume *testvolume.Volume) {
 				}
 				f.boot()
 				recovered, err := claim(false)
-				if owner == "job" && (step == "checkpoint" || step == "changed" || step == "replaced") {
+				if holder == "job" && (step == "checkpoint" || step == "changed" || step == "replaced") {
 					if !errors.Is(err, workspace.ErrBranchRetained) {
 						t.Fatalf("%s accepted: %v", step, err)
 					}
@@ -313,7 +313,7 @@ func restartAtEachWrite(t *testing.T, volume *testvolume.Volume) {
 					return
 				}
 				testutil.FailErr(t, "reclaim without sweep", err)
-				if owner == "lane" {
+				if holder == "lane" {
 					if recovered == root || (enginepaths.WorkerPlacementFolderOf(recovered) != "") != (volume != nil) {
 						t.Fatalf("expected a fresh lane on the project disk, got %s after %s", recovered, root)
 					}

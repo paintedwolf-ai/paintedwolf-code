@@ -50,7 +50,7 @@ func removingBacking(backing string) (os.FileInfo, error) {
 // FinishWithdrawal completes the last unlink after the journal dropped
 // the address. Neither a live directory nor any remaining content is ours.
 func (p *WorkingProof) FinishWithdrawal(initial, rebuilt string) error {
-	if p.owner == nil || p.backing != "" {
+	if p.coordinator == nil || p.backing != "" {
 		return ErrUnresolvedSettlement
 	}
 	var pending string
@@ -78,17 +78,17 @@ func (p *WorkingProof) FinishWithdrawal(initial, rebuilt string) error {
 // MoveToRemoving moves the storage alongside a previously moved tree.
 // Neither can be cleared until both are out of their live locations.
 func (p *WorkingProof) MoveToRemoving() error {
-	if p.owner == nil {
+	if p.coordinator == nil {
 		return ErrUnresolvedSettlement
 	}
-	if err := injectFault(p.owner, PhaseRelease, "before_storage_move"); err != nil {
+	if err := injectFault(p.coordinator, PhaseRelease, "before_storage_move"); err != nil {
 		return err
 	}
 	if p.backing == "" {
 		return nil
 	}
 	if !p.removing {
-		j, err := p.owner.LoadWorkerJournal(p.worker)
+		j, err := p.coordinator.LoadWorkerJournal(p.worker)
 		if err != nil {
 			return err
 		}
@@ -114,7 +114,7 @@ func (p *WorkingProof) MoveToRemoving() error {
 		return errors.Join(ErrUnresolvedSettlement, err)
 	}
 	p.removing = true
-	return injectFault(p.owner, PhaseRelease, "after_storage_move")
+	return injectFault(p.coordinator, PhaseRelease, "after_storage_move")
 }
 
 func (p *WorkingProof) retireBacking() error {

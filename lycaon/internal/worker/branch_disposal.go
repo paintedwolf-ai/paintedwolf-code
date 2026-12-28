@@ -85,7 +85,7 @@ func cleanRound(row db.WorkerJobs, review bool) (bool, error) {
 		len(r.DiffStat) == 0 && (r.Changed == nil || r.Changed.Empty()), nil
 }
 
-// Only the final owner needs the disk. The transaction rechecks whether
+// Only the final holder needs the disk. The transaction rechecks whether
 // another reference remains before committing either kind of release.
 func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceManager, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow) (bool, error) {
 	refs, err := workerrecords.BranchReferences(ctx, s.queries)
@@ -99,7 +99,7 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 		}
 	}
 	if holders == 0 {
-		return false, fmt.Errorf("worker folder %s has no owner", ref.Folder)
+		return false, fmt.Errorf("worker folder %s has no holder", ref.Folder)
 	}
 	var task *api.WorkerTask
 	if row.ID != "" {
@@ -198,7 +198,7 @@ func (s *SQLStore) releaseVerifiedBranch(ctx context.Context, row db.WorkerJobs,
 		var err error
 		last, err = workerrecords.ReleaseBranchReference(ctx, q, ref, id)
 		if err == nil && last != sole {
-			return fmt.Errorf("worker %s folder owners changed during release", id)
+			return fmt.Errorf("worker %s folder holders changed during release", id)
 		}
 		return err
 	}
@@ -231,7 +231,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) (int, error
 			if errors.As(err, &runtime) {
 				blocked = append(blocked, err)
 			}
-			workerWorkspaceLog.Warn("keeping worker folder", "owner", id, "error", err)
+			workerWorkspaceLog.Warn("keeping worker folder", "holder", id, "error", err)
 		}
 	}
 	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)

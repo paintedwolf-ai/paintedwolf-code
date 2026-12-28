@@ -12,9 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-type owner struct{ held int64 }
+type testBudget struct{ held int64 }
 
-func (o *owner) Reserve(ctx context.Context, root string, n int64) (func(), error) {
+func (o *testBudget) Reserve(ctx context.Context, root string, n int64) (func(), error) {
 	if n <= 0 || o.held+n > 256<<20 {
 		return nil, errors.New("budget")
 	}

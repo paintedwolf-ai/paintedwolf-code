@@ -177,7 +177,7 @@ type Binding struct {
 	Adapter     adapter.Adapter
 	Preparation Preparation
 	// ReleaseReference commits a bound job's release after its runtime
-	// has settled. Only the last owner can remove the folder.
+	// has settled. Only the last holder can remove the folder.
 	ReleaseReference func(*recovery.WorkingProof) (bool, error)
 }
 

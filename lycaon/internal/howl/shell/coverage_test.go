@@ -29,12 +29,12 @@ func callLedger(t *testing.T, kind string) *testHost {
 		complete = 1
 		omitted = int64(0)
 	case "unknown_result_use":
-		h.facts["calls"] = [][]any{{"run", "one.f", "a.py", int64(4), nil, "site", "owner", "a", int64(1), "unknown", "python"}}
+		h.facts["calls"] = [][]any{{"run", "one.f", "a.py", int64(4), nil, "site", "caller", "a", int64(1), "unknown", "python"}}
 	case "unresolved_target", "ambiguous_target":
 		if kind == "unresolved_target" {
 			bounded = 0
 		}
-		h.facts["unresolved_calls"] = [][]any{{"site", "owner", "f", "a.py", int64(4), int64(1), kind, bounded}}
+		h.facts["unresolved_calls"] = [][]any{{"site", "caller", "f", "a.py", int64(4), int64(1), kind, bounded}}
 		h.facts["call_candidates"] = [][]any{{"site", "b", "lexical"}, {"site", "c", "lexical"}}
 	default:
 		t.Fatalf("unknown fixture %s", kind)
@@ -73,7 +73,7 @@ func TestStatementCoverage(t *testing.T) {
 		{"unknown-target", unbounded, count + unrelated, "0\n", unbounded},
 		{"alias", bounded, "SELECT count(*) FROM main.calls AS x WHERE x.callee='one.f'", "0\n", ""},
 		{"qualified-duplicates", bounded, count + " WHERE callee='two.f'", "0\n", bounded},
-		{"different-owner", unbounded, count + " WHERE caller_id='other'", "0\n", ""},
+		{"different-caller", unbounded, count + " WHERE caller_id='other'", "0\n", ""},
 		{"constant", bounded, filter + " WHERE 'callee'='callee'", "", bounded},
 		{"or", bounded, count + unrelated + " OR 0", "0\n", bounded},
 		{"limit", bounded, count + " LIMIT 0", "", bounded},

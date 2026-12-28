@@ -68,7 +68,7 @@ func (a *analysis) namespaces() {
 		}
 		for i := 1; i < len(d.unit.nodes); i++ {
 			b, ok := d.definitions[i]
-			if !ok || b.kind != "class" || d.owner[i] != 0 {
+			if !ok || b.kind != "class" || d.enclosing[i] != 0 {
 				continue
 			}
 			switch d.unit.file.Lang {

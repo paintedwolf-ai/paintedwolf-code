@@ -338,7 +338,7 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 func databaseAnalysis(parent context.Context, parser *sourceparse.Parser, frame *workspace.Frame) func(context.Context, graph.Identity) (context.Context, error) {
 	type cohort struct {
 		id    graph.Identity
-		owner context.Context
+		scope context.Context
 	}
 	var mu sync.Mutex
 	roots := make(map[string]cohort)
@@ -353,14 +353,14 @@ func databaseAnalysis(parent context.Context, parser *sourceparse.Parser, frame 
 		if !visible || id.SnapshotID == "" || id.Visibility == "" || version != parser.Version() {
 			return nil, graph.ErrRevoked
 		}
-		if current.owner == nil {
+		if current.scope == nil {
 			current = cohort{id, parser.FreshScope(parent)}
 			roots[id.RootID] = current
 		}
 		if current.id != id {
 			return nil, graph.ErrRevoked
 		}
-		return repomap.AttachAnalysisScope(child, current.owner, version)
+		return repomap.AttachAnalysisScope(child, current.scope, version)
 	}
 }
 

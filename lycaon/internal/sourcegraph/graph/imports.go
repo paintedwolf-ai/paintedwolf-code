@@ -212,7 +212,7 @@ func (d *document) bindWithPaths(i int, module string, paths []string, relativeB
 		matched = nil
 		complete = false
 	}
-	key := symbol{d.owner[i], alias}
+	key := symbol{d.enclosing[i], alias}
 	table := d.imports
 	if d.unit.nodes[i].Kind == "export_specifier" {
 		if d.reexports == nil {
@@ -247,7 +247,7 @@ func (d *document) mask(i int, name string) {
 	if name == "" {
 		return
 	}
-	key := symbol{d.owner[i], name}
+	key := symbol{d.enclosing[i], name}
 	d.masks[key] = append(d.masks[key], i)
 }
 

@@ -221,8 +221,8 @@ func checkRun(ctx context.Context, q *db.Queries, sessionID, runID string) error
 	if runID == "" {
 		return nil
 	}
-	owner, err := q.GetWorkflowRunSessionID(ctx, runID)
-	if db.IsNoRows(err) || (err == nil && owner != sessionID) {
+	runSessionID, err := q.GetWorkflowRunSessionID(ctx, runID)
+	if db.IsNoRows(err) || (err == nil && runSessionID != sessionID) {
 		return ErrBindingInvalid
 	}
 	if err != nil {

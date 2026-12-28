@@ -19,7 +19,7 @@ type TreeFacts struct {
 }
 
 // AnalyzeTree borrows a live, exclusively held tree for the duration of the
-// call. Its owner must release it. Errors never return partial facts.
+// call. Its caller must release it. Errors never return partial facts.
 func AnalyzeTree(ctx context.Context, entry grammars.LangEntry, tree *gotreesitter.Tree) (facts TreeFacts, err error) {
 	size := 0
 	defer func() {

@@ -102,9 +102,9 @@ func TestFollowedPathsAnnounceEveryChange(t *testing.T) {
 	}
 }
 
-// Another file under a followed name is followed after the next Arm, even when
+// Another file under a followed name is followed after the next Follow, even when
 // the old file lives on under another name.
-func TestArmFollowsWhateverHasTheNameNow(t *testing.T) {
+func TestFollowFollowsWhateverHasTheNameNow(t *testing.T) {
 	root := t.TempDir()
 	path, next := filepath.Join(root, "file"), filepath.Join(root, "next")
 	testutil.FailErr(t, "write file", os.WriteFile(path, []byte("one"), 0o600))

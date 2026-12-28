@@ -51,7 +51,7 @@ func TestDatabaseSessionAndHostLifetime(t *testing.T) {
 			t.Fatalf("pending release authorized clear: %v", err)
 		}
 		if views.get("parent", "chat", dir, nil) != nil {
-			t.Fatal("pending release replaced owner")
+			t.Fatal("pending release replaced session")
 		}
 		return nil
 	}))
@@ -69,7 +69,7 @@ func TestDatabaseSessionAndHostLifetime(t *testing.T) {
 	if original == replacement || entry.Key == key || entry.Name == "Draft.db" {
 		t.Fatalf("retargeted retired name: %+v", entry)
 	}
-	// Record each opened owner, not a sampled process-wide goroutine count.
+	// Record each opened view, not a sampled process-wide goroutine count.
 	dirs := []*workspace.Directory{replacement}
 	for i := range 24 {
 		id := fmt.Sprintf("other%d", i)
@@ -137,8 +137,8 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 		worker.Mode, worker.RootSessionID = source.root.Mode, source.root.ID
 		source.authority = store.RootAuthority{RootSessionID: source.root.ID, Mode: source.root.Mode}
 		got, err := service.databaseAssignment(t.Context(), &worker)
-		if err != nil || got.owner != source.root.ID || got.mode != source.root.Mode {
-			t.Fatalf("lost verified owner %+v", got)
+		if err != nil || got.session != source.root.ID || got.mode != source.root.Mode {
+			t.Fatalf("lost verified session %+v", got)
 		}
 		return got
 	}

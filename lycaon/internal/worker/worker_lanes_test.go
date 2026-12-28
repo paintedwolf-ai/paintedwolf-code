@@ -488,12 +488,12 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 		testutil.FailErr(t, "restore access", os.Remove(parent))
 		testutil.FailErr(t, "return folder", os.Rename(parent+".away", parent))
 	} else {
-		testutil.FailErr(t, "release owners", err)
+		testutil.FailErr(t, "release holders", err)
 	}
 	for _, task := range []*api.WorkerTask{r1, r2} {
 		var held bool
 		err := sqlDB.QueryRowContext(ctx, "SELECT workspace_relpath IS NOT NULL FROM worker_jobs WHERE id = ?", task.ID).Scan(&held)
-		testutil.FailErr(t, "read ownership", err)
+		testutil.FailErr(t, "read references", err)
 		want := task == r1 && (mode == "failed-first" || mode == "unreadable" || mode == "missing" || mode == "null" || mode == "duplicate") || task == r2 && mode == "failed-last"
 		if held != want {
 			t.Errorf("%s held=%v want %v", task.ID, held, want)

@@ -65,7 +65,7 @@ func edges(rows [][]any, from, to string) bool {
 	return false
 }
 
-func TestLexicalAliasesAndDirectResultOwnership(t *testing.T) {
+func TestLexicalAliasesAndDirectResultBinding(t *testing.T) {
 	files := workspace{
 		"helpers.py": "def f(x):\n    return x\n",
 		"other.py":   "def f(x):\n    return x\n",

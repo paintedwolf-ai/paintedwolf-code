@@ -344,8 +344,8 @@ func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpo
 }
 
 // Only a missing publication permits looking in the store the host now owns.
-func locatePublication(meta JobMeta, owner, id string) (*checkpoint.Store, checkpoint.Manifest, error) {
-	for _, dir := range []string{meta.CheckpointStoreDir, owner} {
+func locatePublication(meta JobMeta, defaultDir, id string) (*checkpoint.Store, checkpoint.Manifest, error) {
+	for _, dir := range []string{meta.CheckpointStoreDir, defaultDir} {
 		if dir == "" {
 			continue
 		}
@@ -365,7 +365,7 @@ func locatePublication(meta JobMeta, owner, id string) (*checkpoint.Store, check
 		if !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
 			return nil, checkpoint.Manifest{}, err
 		}
-		if dir == owner {
+		if dir == defaultDir {
 			break
 		}
 	}
@@ -374,11 +374,11 @@ func locatePublication(meta JobMeta, owner, id string) (*checkpoint.Store, check
 
 // OpenPublication looks up the selected round, which may predate this folder's latest result.
 func (meta JobMeta) OpenPublication(stateRoot, id string) (*checkpoint.Store, checkpoint.Manifest, error) {
-	var owner string
+	var defaultDir string
 	if stateRoot != "" {
-		owner = filepath.Join(enginepaths.WorkerRecoveryRootUnder(stateRoot), "checkpoints")
+		defaultDir = filepath.Join(enginepaths.WorkerRecoveryRootUnder(stateRoot), "checkpoints")
 	}
-	return locatePublication(meta, owner, id)
+	return locatePublication(meta, defaultDir, id)
 }
 
 // ReadBranchCheckpoint reads the folder's publication pointer. The caller

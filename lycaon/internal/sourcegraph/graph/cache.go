@@ -33,7 +33,7 @@ type entry struct {
 }
 type work struct {
 	done      chan struct{}
-	ownerDone <-chan struct{}
+	callerDone <-chan struct{}
 	cancel    context.CancelFunc
 	users     int
 	item      *entry
@@ -108,7 +108,7 @@ func (e *entry) drop() {
 func (c *Cache) get(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, error) {
 	id := v.Identity()
 	item, err := c.acquire(ctx, k, p, v, transient)
-	if !errors.Is(err, errOwnerCanceled) {
+	if !errors.Is(err, errCallerCanceled) {
 		return item, err
 	}
 	// The initiating reader's analysis scope ended while a different
@@ -124,7 +124,7 @@ func (c *Cache) get(ctx context.Context, k key, p Parser, v View, transient rela
 		return nil, err
 	}
 	item, err = c.acquire(ctx, k, p, v, transient)
-	if errors.Is(err, errOwnerCanceled) {
+	if errors.Is(err, errCallerCanceled) {
 		return nil, errParse
 	}
 	return item, err
@@ -237,7 +237,7 @@ func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient rel
 	joined := w != nil
 	if w == nil {
 		shared, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		w = &work{ownerDone: ctx.Done(), done: make(chan struct{}), cancel: cancel}
+		w = &work{callerDone: ctx.Done(), done: make(chan struct{}), cancel: cancel}
 		c.pending[k] = w
 		c.stats.Misses++
 		go c.run(context.WithValue(shared, projectionKey{}, a), k, w, p, append([]byte(nil), data...), done)
@@ -253,7 +253,7 @@ func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient rel
 func (c *Cache) wait(ctx context.Context, k key, w *work, joined bool) (*entry, error) {
 	select {
 	case <-w.done:
-		if errors.Is(w.err, errOwnerCanceled) {
+		if errors.Is(w.err, errCallerCanceled) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -291,8 +291,8 @@ func (c *Cache) run(ctx context.Context, k key, w *work, p Parser, data []byte, 
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		select {
-		case <-w.ownerDone:
-			err = errOwnerCanceled
+		case <-w.callerDone:
+			err = errCallerCanceled
 		default:
 			err = errParse
 		}
@@ -336,7 +336,7 @@ func (c *Cache) Revoke(root string) {
 }
 
 // Close prevents new admissions, cancels pending parses and drops cache
-// ownership. Live readers retain their own charges until they release.
+// leases. Live readers retain their own charges until they release.
 func (c *Cache) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -363,7 +363,7 @@ func (c *Cache) discard(root string) {
 	}
 }
 
-var errOwnerCanceled = errors.New("source parse owner canceled")
+var errCallerCanceled = errors.New("source parse caller canceled")
 var errParse = errors.New("source parse unavailable")
 
 func parseUnit(ctx context.Context, k key, p Parser, data []byte) (*unit, error) {

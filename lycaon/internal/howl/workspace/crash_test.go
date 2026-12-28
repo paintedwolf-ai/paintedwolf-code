@@ -73,7 +73,7 @@ func chatRegistry(generation int64) *registry {
 
 func runOn(t *testing.T, f *workspace.Frame, e workspace.Entry, write bool, operation, text string) (string, error) {
 	t.Helper()
-	in, err := operand(t, f, e, new(owner), write)
+	in, err := operand(t, f, e, new(testBudget), write)
 	if err != nil {
 		return "", err
 	}

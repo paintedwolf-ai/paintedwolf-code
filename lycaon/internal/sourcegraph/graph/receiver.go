@@ -166,12 +166,12 @@ func (d *document) dynamicReceiver(i, r int) bool {
 		return false
 	}
 	name := d.unit.name(n)
-	for owner := d.owner[i]; ; owner = d.owner[owner] {
+	for enclosing := d.enclosing[i]; ; enclosing = d.enclosing[enclosing] {
 		// As in lookup, an enclosing Python class is not a closure.
-		if d.unit.file.Lang == "python" && owner != d.owner[i] && d.definitions[owner].kind == "class" {
+		if d.unit.file.Lang == "python" && enclosing != d.enclosing[i] && d.definitions[enclosing].kind == "class" {
 			continue
 		}
-		k := symbol{owner, name}
+		k := symbol{enclosing, name}
 		if d.pyWrites[k] || d.shadowed(k, i) {
 			return true
 		}
@@ -186,7 +186,7 @@ func (d *document) dynamicReceiver(i, r int) bool {
 			}
 			return false
 		}
-		if owner == 0 {
+		if enclosing == 0 {
 			return false
 		}
 	}

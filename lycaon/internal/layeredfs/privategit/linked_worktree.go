@@ -44,7 +44,7 @@ func OpenLinkedCommon(dotGit string, git *os.Root) (*os.Root, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnauthorizedGitTarget, err)
 	}
-	if err := checkWorktreeOwner(common, git); err != nil {
+	if err := checkWorktreeBacklink(common, git); err != nil {
 		_ = common.Close()
 		return nil, fmt.Errorf("%w: %w", ErrUnauthorizedGitTarget, err)
 	}
@@ -83,7 +83,7 @@ func ResolveMarker(gitDir string, raw []byte) (string, error) {
 	return filepath.Clean(val), nil
 }
 
-func checkWorktreeOwner(common, git *os.Root) error {
+func checkWorktreeBacklink(common, git *os.Root) error {
 	admin := filepath.Clean(git.Name())
 	worktrees, err := openFolderIn(common, "worktrees")
 	if err != nil {

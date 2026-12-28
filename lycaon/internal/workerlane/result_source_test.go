@@ -33,7 +33,7 @@ func TestReviewAndStackingSources(t *testing.T) {
 			case "sealed":
 				f.settleRound(t, "job-1", "result-1", "cp-job-1")
 			default:
-				exec("UPDATE worker_rounds SET settled_at=created_at, legacy_folder_owners=1 WHERE job_id='job-1'")
+				exec("UPDATE worker_rounds SET settled_at=created_at, legacy_folder_holders=1 WHERE job_id='job-1'")
 				if name != "unknown" {
 					exec("UPDATE worker_jobs SET merge_status='pending' WHERE id='job-1'")
 				}

@@ -46,7 +46,7 @@ Before any live schema transformation, the application holds the installation le
 
 Each release records an immutable upgrade corpus whose semantic content must survive upgrade, a second startup and restore elsewhere; the unreleased revision's one editable fixture is `upgrade-corpus/candidate/`. A released table or column is dropped only through a registered rebuild that a released fixture exercises. Commands: [dev tasks](dev-tasks.md).
 
-Files outside SQL (archive manifests, recovery manifests, worker manifests, committed overlays and device files) have their own format versions and decoder owners. A change to one ships its own versioned decoder and staged conversion with a released fixture; an unsupported version is refused unchanged.
+Files outside SQL (archive manifests, recovery manifests, worker manifests, committed overlays and device files) have their own format versions and decoders. A change to one ships its own versioned decoder and staged conversion with a released fixture; an unsupported version is refused unchanged.
 
 Confirmed damage offers recovery actions; capacity, permission and I/O failures offer retry, never discarding or restoring intact history. Recovery mechanics: [SQL persistence](sql-persistence.md).
 
@@ -163,7 +163,7 @@ An unknown format, incompatible entry, or unknown `approval_posture` stops start
 
 Search, declaration, web and source-observation indexes, model and pricing feeds, downloaded extension bodies, browser cache, scan scratch, rebuildable worker branch trees and unclaimed staging can be cleared and rebuilt. Debug logs can be cleared. Clearing [worker branches](coordination.md) preserves published copies. Recovery manifests are source history. Retained attachments, artifacts, tool-result spills and source history are not scratch. Session scratch includes saved chat databases. Nothing rebuilds this data, and clearing it skips chats with work in flight. The local-data API defines the bucket inventory.
 
-Each cache still needs a lifecycle owner, a size and retention policy, a clear operation and an explainable unavailable state.
+Each cache still needs a declared lifecycle, a size and retention policy, a clear operation and an explainable unavailable state.
 
 ## Backup & restore
 

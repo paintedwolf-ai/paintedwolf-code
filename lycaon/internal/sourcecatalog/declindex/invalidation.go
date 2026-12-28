@@ -167,8 +167,8 @@ func (s *Store) settleAbsentPaths(present map[string]struct{}, unsettled []Decla
 	}
 }
 
-// A catalog instance or watch generation is meaningful only to the owner
-// of the live reader. A persisted declaration revision alone is not proof.
+// A catalog instance or watch generation is meaningful only to the process
+// holding the live reader. A persisted declaration revision alone is not proof.
 type coverageProof struct {
 	boundary           string
 	watch              WatchProof

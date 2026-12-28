@@ -86,10 +86,10 @@ CREATE TABLE worker_rounds (
     -- Null is unknown. An empty ID means the prepared base itself.
     start_checkpoint_id TEXT,
     -- Capture sole use at upgrade, before a second job can release its reference.
-    legacy_folder_owners INTEGER CHECK (legacy_folder_owners >= 0),
+    legacy_folder_holders INTEGER CHECK (legacy_folder_holders >= 0),
     PRIMARY KEY (worker_id, ordinal),
-    CHECK (settled_at IS NOT NULL OR (checkpoint_id IS NULL AND legacy_folder_owners IS NULL)),
-    CHECK (settled_at IS NULL OR (checkpoint_id IS NULL) != (legacy_folder_owners IS NULL)),
+    CHECK (settled_at IS NOT NULL OR (checkpoint_id IS NULL AND legacy_folder_holders IS NULL)),
+    CHECK (settled_at IS NULL OR (checkpoint_id IS NULL) != (legacy_folder_holders IS NULL)),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),
     CHECK (instruction_first_seq IS NULL OR (instruction_first_seq > 0 AND instruction_last_seq >= instruction_first_seq))
 ) STRICT, WITHOUT ROWID;
@@ -257,5 +257,5 @@ CREATE INDEX idx_worker_operations_session ON worker_operations(session_id);
 CREATE TRIGGER worker_operations_immutable BEFORE UPDATE ON worker_operations
 BEGIN SELECT RAISE(ABORT, 'operation receipts are immutable'); END;
 
--- Group legacy folder owners during the backfill.
+-- Group legacy folder holders during the backfill.
 CREATE INDEX worker_upgrade_folders ON worker_jobs(workspace_relpath);

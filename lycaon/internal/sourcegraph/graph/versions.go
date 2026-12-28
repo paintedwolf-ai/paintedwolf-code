@@ -23,7 +23,7 @@ type choice struct {
 func (pass *flowPass) versionChoice(i int) (choice, bool) {
 	d := pass.doc
 	var branch choice
-	for prev, p := i, d.unit.nodes[i].Parent; p > 0 && p != d.owner[i]; prev, p = p, d.unit.nodes[p].Parent {
+	for prev, p := i, d.unit.nodes[i].Parent; p > 0 && p != d.enclosing[i]; prev, p = p, d.unit.nodes[p].Parent {
 		switch d.unit.nodes[p].Kind {
 		case "if_statement", "if_expression":
 			if branch.arm != 0 || d.unit.file.Lang != "python" {
@@ -51,16 +51,16 @@ func (pass *flowPass) versionChoice(i int) (choice, bool) {
 // consumes older versions even when no single writer dominates the read.
 func (pass *flowPass) reaches(i int, name string) {
 	d := pass.doc
-	possible := pass.ambiguousFlow[d.owner[i]]
+	possible := pass.ambiguousFlow[d.enclosing[i]]
 	use, _ := pass.versionChoice(i)
-	for owner := d.owner[i]; ; owner = d.owner[owner] {
-		writes := d.masks[symbol{owner, name}]
+	for enclosing := d.enclosing[i]; ; enclosing = d.enclosing[enclosing] {
+		writes := d.masks[symbol{enclosing, name}]
 		end, defining := slices.BinarySearch(writes, i)
 		if defining {
 			return
 		}
-		capture := owner != d.owner[i]
-		possible = possible || pass.ambiguousFlow[owner]
+		capture := enclosing != d.enclosing[i]
+		possible = possible || pass.ambiguousFlow[enclosing]
 		if capture {
 			// A closure may run after later assignments in its defining
 			// scope. Source order alone cannot pick one captured version.
@@ -117,7 +117,7 @@ func (pass *flowPass) reaches(i int, name string) {
 			}
 			return
 		}
-		if owner == 0 {
+		if enclosing == 0 {
 			break
 		}
 	}
@@ -126,7 +126,7 @@ func (pass *flowPass) reaches(i int, name string) {
 // Python comprehensions introduce an implicit scope. Loop-carried values,
 // non-local writes and early exits need a control-flow proof beyond direct
 // if/else joins. Emit one witness per unsupported construct and prohibit
-// unconditional version claims for reads in the affected owner.
+// unconditional version claims for reads in the affected enclosing scope.
 func (pass *flowPass) versionLimits() {
 	d := pass.doc
 	pass.ambiguousFlow = map[int]bool{}
@@ -152,7 +152,7 @@ func (pass *flowPass) versionLimits() {
 			}
 		}
 		if reason != "" {
-			pass.ambiguousFlow[d.owner[i]] = true
+			pass.ambiguousFlow[d.enclosing[i]] = true
 			d.gap(i, "edges", reason)
 		}
 	}

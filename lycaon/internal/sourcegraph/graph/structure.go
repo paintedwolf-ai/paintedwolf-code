@@ -59,7 +59,7 @@ func (d *document) link(i int, to *document, target int, name string) {
 		d.gap(i, "refs", "unresolved_reference")
 		d.gap(i, "edges", "unresolved_reference")
 	}
-	d.analysis.emit("refs", d.ids[i], name, dest, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), resolution)
+	d.analysis.emit("refs", d.ids[i], name, dest, d.ids[d.enclosing[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), resolution)
 }
 
 func linkStages(d *document) {

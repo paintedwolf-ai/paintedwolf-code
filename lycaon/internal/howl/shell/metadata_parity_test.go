@@ -63,9 +63,9 @@ func TestMetadataParity(t *testing.T) {
 
 		var master strings.Builder
 		for scan.Next() {
-			var kind, name, owner string
+			var kind, name, table string
 			var declaration sql.NullString
-			if err := scan.Scan(&kind, &name, &owner, &declaration); err != nil {
+			if err := scan.Scan(&kind, &name, &table, &declaration); err != nil {
 				testutil.FailErr(t, "scan", err)
 			}
 			actual := declaration.String
@@ -74,7 +74,7 @@ func TestMetadataParity(t *testing.T) {
 			if kind == "index" {
 				pragma := "PRAGMA " + dbName + ".index_info(" + quote(name) + ")"
 				info := stockRows(t, c, pragma)
-				if dbName == "main" && owner != "custom" {
+				if dbName == "main" && table != "custom" {
 					logicalIndexes++
 					if !strings.HasPrefix(name, "sqlite_") && managed(pragma) != "" {
 						t.Errorf("materialized planner index %s", name)
@@ -108,7 +108,7 @@ func TestMetadataParity(t *testing.T) {
 				virtuals++
 				actual = physical
 			}
-			fmt.Fprintf(&master, "%s|%s|%s|%s\n", kind, name, owner, actual)
+			fmt.Fprintf(&master, "%s|%s|%s|%s\n", kind, name, table, actual)
 		}
 
 		if err := scan.Err(); err != nil {
