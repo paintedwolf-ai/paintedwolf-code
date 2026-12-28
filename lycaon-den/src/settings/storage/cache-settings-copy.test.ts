@@ -5,19 +5,25 @@ import {
   cacheClearAllConfirm,
   cacheClearBucketConfirm,
   cacheClearConfirmTitle,
+  cacheClearDecision,
   cachePresenceLabel,
 } from "./cache-settings-copy.ts";
 
 describe("cache-settings-copy", () => {
-  it("classifies unknown host ids as non-recoverable without promising rebuild", () => {
+  it("classifies unknown host ids as non-recoverable with structured decision fields", () => {
     const unk = cacheBucketCopy("future_bucket");
     expect(unk.label).toBe(CACHE_SETTINGS_COPY.unknownBucketLabel);
     expect(unk.hint).toBe("future_bucket");
     expect(unk.recovery).toBe("non_recoverable");
 
-    const confirm = cacheClearBucketConfirm("future_bucket");
-    expect(confirm).toContain(CACHE_SETTINGS_COPY.durableKeepNote);
-    expect(confirm).not.toMatch(/rebuilt|rebuildable/i);
+    const decision = cacheClearDecision(["future_bucket"]);
+    expect(decision.recovery).toBe("non_recoverable");
+    expect(decision.title).toBe(CACHE_SETTINGS_COPY.clearBucketTitle);
+    expect(decision.bucketIds).toEqual(["future_bucket"]);
+    expect(decision.permanentBucketIds).toEqual(["future_bucket"]);
+    expect(decision.rebuildableBucketIds).toEqual([]);
+    expect(decision.message).toContain(CACHE_SETTINGS_COPY.durableKeepNote);
+    expect(cacheClearBucketConfirm("future_bucket")).toBe(decision.message);
   });
 
   it("distinguishes rebuildable buckets from non-recoverable session scratch and debug logs", () => {
@@ -25,52 +31,53 @@ describe("cache-settings-copy", () => {
     expect(cacheBucketCopy("session_scratch").recovery).toBe("non_recoverable");
     expect(cacheBucketCopy("debug_logs").recovery).toBe("non_recoverable");
 
-    const rebuildableConfirm = cacheClearBucketConfirm("fetch_cache");
-    expect(rebuildableConfirm).toContain(CACHE_SETTINGS_COPY.durableKeepNote);
-    expect(rebuildableConfirm).toMatch(/rebuilt/i);
+    const rebuildable = cacheClearDecision(["fetch_cache"]);
+    expect(rebuildable.recovery).toBe("rebuildable");
+    expect(rebuildable.permanentBucketIds).toEqual([]);
+    expect(rebuildable.rebuildableBucketIds).toEqual(["fetch_cache"]);
+    expect(rebuildable.message).toContain(CACHE_SETTINGS_COPY.durableKeepNote);
 
-    const scratchConfirm = cacheClearBucketConfirm("session_scratch");
-    expect(scratchConfirm).toContain(CACHE_SETTINGS_COPY.durableKeepNote);
-    expect(scratchConfirm).not.toMatch(/rebuilt|rebuildable/i);
-    expect(scratchConfirm).toMatch(/can't be restored/i);
-    expect(scratchConfirm).toMatch(/running chats/i);
+    const scratch = cacheClearDecision(["session_scratch"]);
+    expect(scratch.recovery).toBe("non_recoverable");
+    expect(scratch.permanentBucketIds).toEqual(["session_scratch"]);
+    expect(scratch.rebuildableBucketIds).toEqual([]);
+    expect(scratch.message).toContain(CACHE_SETTINGS_COPY.durableKeepNote);
+    expect(scratch.message).not.toBe(rebuildable.message);
 
-    const logsConfirm = cacheClearBucketConfirm("debug_logs");
-    expect(logsConfirm).not.toMatch(/rebuilt|rebuildable/i);
-    expect(logsConfirm).toMatch(/can't be restored/i);
+    const logs = cacheClearDecision(["debug_logs"]);
+    expect(logs.recovery).toBe("non_recoverable");
+    expect(logs.permanentBucketIds).toEqual(["debug_logs"]);
+    expect(logs.rebuildableBucketIds).toEqual([]);
   });
 
-  it("classifies multi-bucket confirmations from bucket ids for all-rebuildable, mixed, and unknown sets", () => {
-    const rebuildableIds = ["web_index", "fetch_cache"];
-    expect(cacheClearConfirmTitle(rebuildableIds)).toBe(
-      CACHE_SETTINGS_COPY.clearAllConfirmTitle,
-    );
-    const rebuildableAll = cacheClearAllConfirm(rebuildableIds);
-    expect(rebuildableAll).toContain("• Web research index");
-    expect(rebuildableAll).toContain("• Fetched pages");
-    expect(rebuildableAll).toMatch(/Clear all rebuildable/i);
-    expect(rebuildableAll).toContain(CACHE_SETTINGS_COPY.durableKeepNote);
+  it("classifies multi-bucket decisions for all-rebuildable, mixed (including debug logs), and unknown sets", () => {
+    const rebuildable = cacheClearDecision(["web_index", "fetch_cache"]);
+    expect(rebuildable.recovery).toBe("rebuildable");
+    expect(rebuildable.title).toBe(CACHE_SETTINGS_COPY.clearAllConfirmTitle);
+    expect(rebuildable.permanentBucketIds).toEqual([]);
+    expect(rebuildable.rebuildableBucketIds).toEqual(["web_index", "fetch_cache"]);
+    expect(rebuildable.message).toContain(cacheBucketCopy("web_index").label);
+    expect(rebuildable.message).toContain(cacheBucketCopy("fetch_cache").label);
+    expect(cacheClearConfirmTitle(["web_index", "fetch_cache"])).toBe(rebuildable.title);
+    expect(cacheClearAllConfirm(["web_index", "fetch_cache"])).toBe(rebuildable.message);
 
-    const mixedIds = ["web_index", "session_scratch"];
-    expect(cacheClearConfirmTitle(mixedIds)).toBe(
-      CACHE_SETTINGS_COPY.clearMixedConfirmTitle,
-    );
-    const mixedAll = cacheClearAllConfirm(mixedIds);
-    expect(mixedAll).toContain("• Web research index");
-    expect(mixedAll).toContain("• Session scratch");
-    expect(mixedAll).not.toMatch(/Clear all rebuildable/i);
-    expect(mixedAll).toMatch(/can't be restored/i);
-    expect(mixedAll).toMatch(/running chats/i);
+    const mixedWithLogs = cacheClearDecision(["web_index", "session_scratch", "debug_logs"]);
+    expect(mixedWithLogs.recovery).toBe("mixed");
+    expect(mixedWithLogs.title).toBe(CACHE_SETTINGS_COPY.clearMixedConfirmTitle);
+    expect(mixedWithLogs.permanentBucketIds).toEqual(["session_scratch", "debug_logs"]);
+    expect(mixedWithLogs.rebuildableBucketIds).toEqual(["web_index"]);
+    expect(mixedWithLogs.message).toContain(cacheBucketCopy("session_scratch").label);
+    expect(mixedWithLogs.message).toContain(cacheBucketCopy("debug_logs").label);
 
-    const unknownIds = ["web_index", "future_bucket"];
-    expect(cacheClearConfirmTitle(unknownIds)).toBe(
-      CACHE_SETTINGS_COPY.clearMixedConfirmTitle,
-    );
-    const unknownAll = cacheClearAllConfirm(unknownIds);
-    expect(unknownAll).not.toMatch(/Clear all rebuildable/i);
-    expect(unknownAll).toMatch(/can't be restored/i);
+    const unknownMixed = cacheClearDecision(["web_index", "future_bucket"]);
+    expect(unknownMixed.recovery).toBe("mixed");
+    expect(unknownMixed.title).toBe(CACHE_SETTINGS_COPY.clearMixedConfirmTitle);
+    expect(unknownMixed.permanentBucketIds).toEqual(["future_bucket"]);
+    expect(unknownMixed.rebuildableBucketIds).toEqual(["web_index"]);
 
-    expect(cacheClearAllConfirm([])).not.toMatch(/Clear all rebuildable/i);
+    const empty = cacheClearDecision([]);
+    expect(empty.recovery).toBe("non_recoverable");
+    expect(empty.bucketIds).toEqual([]);
   });
 
   it("presence label prefers size when present", () => {

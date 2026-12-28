@@ -24,7 +24,17 @@ export const CACHE_SETTINGS_COPY = {
   durableKeepNote: "Chats, keys, and projects are kept.",
 } as const;
 
-type BucketRecovery = "rebuildable" | "non_recoverable";
+export type BucketRecovery = "rebuildable" | "non_recoverable";
+export type CacheClearRecovery = "rebuildable" | "non_recoverable" | "mixed";
+
+export type CacheClearDecision = {
+  title: string;
+  message: string;
+  recovery: CacheClearRecovery;
+  bucketIds: readonly string[];
+  permanentBucketIds: readonly string[];
+  rebuildableBucketIds: readonly string[];
+};
 
 type BucketCopy = {
   label: string;
@@ -126,46 +136,89 @@ export function cacheBucketCopy(id: string): BucketCopy {
   };
 }
 
-export function cacheClearConfirmTitle(bucketIds: readonly string[]): string {
-  if (bucketIds.length <= 1) {
-    return CACHE_SETTINGS_COPY.clearBucketTitle;
+export function cacheClearDecision(bucketIds: readonly string[]): CacheClearDecision {
+  const permanentBucketIds: string[] = [];
+  const rebuildableBucketIds: string[] = [];
+  for (const id of bucketIds) {
+    if (cacheBucketCopy(id).recovery === "rebuildable") {
+      rebuildableBucketIds.push(id);
+    } else {
+      permanentBucketIds.push(id);
+    }
   }
-  const allRebuildable = bucketIds.every(
-    (id) => cacheBucketCopy(id).recovery === "rebuildable",
-  );
-  return allRebuildable
-    ? CACHE_SETTINGS_COPY.clearAllConfirmTitle
-    : CACHE_SETTINGS_COPY.clearMixedConfirmTitle;
-}
+  const recovery: CacheClearRecovery =
+    bucketIds.length > 0 && permanentBucketIds.length === 0
+      ? "rebuildable"
+      : rebuildableBucketIds.length === 0
+        ? "non_recoverable"
+        : "mixed";
 
-export function cacheClearBucketConfirm(id: string): string {
-  const { label, recovery } = cacheBucketCopy(id);
-  if (recovery === "rebuildable") {
-    return `Clear “${label}”? ${CACHE_SETTINGS_COPY.durableKeepNote} It can be rebuilt later.`;
+  if (bucketIds.length === 1) {
+    const id = bucketIds[0]!;
+    const { label } = cacheBucketCopy(id);
+    let message: string;
+    if (recovery === "rebuildable") {
+      message = `Clear “${label}”? ${CACHE_SETTINGS_COPY.durableKeepNote} It can be rebuilt later.`;
+    } else if (id === "session_scratch") {
+      message = `Clear “${label}”? ${CACHE_SETTINGS_COPY.durableKeepNote} Running chats' files are kept; cleared files can't be restored.`;
+    } else {
+      message = `Clear “${label}”? ${CACHE_SETTINGS_COPY.durableKeepNote} Cleared files can't be restored.`;
+    }
+    return {
+      title: CACHE_SETTINGS_COPY.clearBucketTitle,
+      message,
+      recovery,
+      bucketIds: [...bucketIds],
+      permanentBucketIds,
+      rebuildableBucketIds,
+    };
   }
-  if (id === "session_scratch") {
-    return `Clear “${label}”? ${CACHE_SETTINGS_COPY.durableKeepNote} Running chats' files are kept; cleared files can't be restored.`;
-  }
-  return `Clear “${label}”? ${CACHE_SETTINGS_COPY.durableKeepNote} Cleared files can't be restored.`;
-}
 
-export function cacheClearAllConfirm(bucketIds: readonly string[]): string {
   const labels = bucketIds.map((id) => cacheBucketCopy(id).label);
   const list =
     labels.length === 0
       ? "all listed buckets"
       : labels.map((l) => `• ${l}`).join("\n");
-  const allRebuildable =
-    bucketIds.length > 0 &&
-    bucketIds.every((id) => cacheBucketCopy(id).recovery === "rebuildable");
-  if (allRebuildable) {
-    return `Clear all rebuildable cache and scratch?\n\n${list}\n\n${CACHE_SETTINGS_COPY.durableKeepNote}`;
+  if (recovery === "rebuildable") {
+    return {
+      title: CACHE_SETTINGS_COPY.clearAllConfirmTitle,
+      message: `Clear all rebuildable cache and scratch?\n\n${list}\n\n${CACHE_SETTINGS_COPY.durableKeepNote}`,
+      recovery,
+      bucketIds: [...bucketIds],
+      permanentBucketIds,
+      rebuildableBucketIds,
+    };
   }
-  const includesSessionScratch = bucketIds.includes("session_scratch");
-  const recoveryNote = includesSessionScratch
-    ? "Running chats' files are kept; cleared session scratch and non-rebuildable files can't be restored."
+  const permanentLabels = permanentBucketIds
+    .map((id) => cacheBucketCopy(id).label)
+    .join(", ");
+  const includesSessionScratch = permanentBucketIds.includes("session_scratch");
+  const activeNote = includesSessionScratch
+    ? " Running chats' files are kept."
+    : "";
+  const permanentNote = permanentLabels
+    ? `Cannot be restored once cleared: ${permanentLabels}.`
     : "Cleared non-rebuildable files can't be restored.";
-  return `Clear selected local cache and scratch?\n\n${list}\n\n${CACHE_SETTINGS_COPY.durableKeepNote} ${recoveryNote}`;
+  return {
+    title: CACHE_SETTINGS_COPY.clearMixedConfirmTitle,
+    message: `Clear selected local cache and scratch?\n\n${list}\n\n${CACHE_SETTINGS_COPY.durableKeepNote}${activeNote} ${permanentNote}`,
+    recovery,
+    bucketIds: [...bucketIds],
+    permanentBucketIds,
+    rebuildableBucketIds,
+  };
+}
+
+export function cacheClearConfirmTitle(bucketIds: readonly string[]): string {
+  return cacheClearDecision(bucketIds).title;
+}
+
+export function cacheClearBucketConfirm(id: string): string {
+  return cacheClearDecision([id]).message;
+}
+
+export function cacheClearAllConfirm(bucketIds: readonly string[]): string {
+  return cacheClearDecision(bucketIds).message;
 }
 
 export function cachePresenceLabel(

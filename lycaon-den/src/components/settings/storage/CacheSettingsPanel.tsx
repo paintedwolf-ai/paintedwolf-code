@@ -7,9 +7,7 @@ import { confirmDestructive } from "../../../platform/interaction/confirm-dialog
 import {
   CACHE_SETTINGS_COPY,
   cacheBucketCopy,
-  cacheClearAllConfirm,
-  cacheClearBucketConfirm,
-  cacheClearConfirmTitle,
+  cacheClearDecision,
   cachePresenceLabel,
 } from "../../../settings/storage/cache-settings-copy.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
@@ -48,13 +46,12 @@ export function CacheSettingsPanel(props: Props) {
   const clearTargets = async (
     bucketIds: LocalDataBucketStatus["id"][],
     okLabel: string,
-    confirmMsg: string,
   ) => {
     const c = props.client;
     const targetCount = bucketIds.length;
     if (!c || targetCount === 0) return;
-    const title = cacheClearConfirmTitle(bucketIds);
-    if (!(await confirmClear(title, confirmMsg, okLabel))) return;
+    const decision = cacheClearDecision(bucketIds);
+    if (!(await confirmClear(decision.title, decision.message, okLabel))) return;
 
     const busyKey = targetCount > 1 ? "__all__" : (bucketIds[0] ?? "__all__");
     setBusyId(busyKey);
@@ -83,20 +80,12 @@ export function CacheSettingsPanel(props: Props) {
 
   const onClearBucket = (bucket: LocalDataBucketStatus) => {
     const copy = cacheBucketCopy(bucket.id);
-    void clearTargets(
-      [bucket.id],
-      copy.clearLabel,
-      cacheClearBucketConfirm(bucket.id),
-    );
+    void clearTargets([bucket.id], copy.clearLabel);
   };
 
   const onClearAll = () => {
     const bucketIds = (status()?.buckets ?? []).map((bucket) => bucket.id);
-    void clearTargets(
-      bucketIds,
-      CACHE_SETTINGS_COPY.clearAll,
-      cacheClearAllConfirm(bucketIds),
-    );
+    void clearTargets(bucketIds, CACHE_SETTINGS_COPY.clearAll);
   };
 
   const anyPresent = () => (status()?.buckets ?? []).some((bucket) => bucket.present);
