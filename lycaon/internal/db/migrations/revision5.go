@@ -40,21 +40,7 @@ func Revision5() Step {
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
 		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
 		PromotionRecoveryState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
-		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), FullPassWorkflowEntry())
-}
-
-// FullPassWorkflowEntry adds workflow_entry_id to full_pass_workflow_bindings
-// so full scan admission and status bind to a specific committed phase entry.
-func FullPassWorkflowEntry() Part {
-	return Part{
-		Source:        fullPassWorkflowEntrySQL,
-		RebuildTables: true,
-		Writes:        func(context.Context, DBTX, uint64) (uint64, error) { return 1 << 20, nil },
-		Apply: func(ctx context.Context, tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, string(fullPassWorkflowEntrySQL))
-			return err
-		},
-	}
+		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0))
 }
 
 func composeStep(step Step, parts ...Part) Step {

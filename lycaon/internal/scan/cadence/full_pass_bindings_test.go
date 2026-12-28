@@ -235,14 +235,12 @@ func TestFullPassWorkflowEntryConcurrentAdmissionDeduplicatesAndReentryStartsFre
 	}
 
 	// Finish the first pass, then re-enter the phase with entry 3: a new pass is started.
-	scantest.CompleteScan(t, store, busy)
-	cadence.OnScanTerminal(t.Context(), busy)
+	finishBusyScan(t, cadence, store, busy)
 	entry1Loaded, err := store.FullPasses.FullPass(t.Context(), passes[0].ID)
 	testutil.FailErr(t, "reload pass 1", err)
 	for _, member := range entry1Loaded.Members {
 		if member.Scan != nil {
-			scantest.CompleteScan(t, store, *member.Scan)
-			cadence.OnScanTerminal(t.Context(), *member.Scan)
+			finishBusyScan(t, cadence, store, *member.Scan)
 		}
 	}
 

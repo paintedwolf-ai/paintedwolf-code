@@ -73,6 +73,14 @@ func (m *Recovery) ReconcileOrphanedRuns(ctx context.Context, sessionID string) 
 		if waiting {
 			continue
 		}
+		if !cut.IsZero() && !runs[i].CreatedAt.Before(cut) {
+			continue
+		}
+		if delivered, err := m.Reports.RecoverReportDelivery(ctx, &runs[i]); err != nil {
+			return err
+		} else if delivered {
+			continue
+		}
 		if m.Settlement != nil {
 			owed, err := m.Settlement.EntryOwesWork(ctx, &runs[i])
 			if err != nil {
@@ -83,14 +91,6 @@ func (m *Recovery) ReconcileOrphanedRuns(ctx context.Context, sessionID string) 
 			if owed {
 				continue
 			}
-		}
-		if !cut.IsZero() && !runs[i].CreatedAt.Before(cut) {
-			continue
-		}
-		if delivered, err := m.Reports.RecoverReportDelivery(ctx, &runs[i]); err != nil {
-			return err
-		} else if delivered {
-			continue
 		}
 		if err := m.interruptRun(ctx, &runs[i]); err != nil {
 			return err

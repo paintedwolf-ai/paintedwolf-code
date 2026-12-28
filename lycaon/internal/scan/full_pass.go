@@ -482,9 +482,16 @@ func (s *FullPassStore) BindFullPassRequester(ctx context.Context, passID string
 		}
 		if workflowRunID != "" {
 			if err := qtx.BindFullPassWorkflowRun(ctx, db.BindFullPassWorkflowRunParams{
-				PassID: passID, WorkflowRunID: workflowRunID, WorkflowEntryID: bind.WorkflowEntryID, CreatedAt: timelayout.Format(now),
+				PassID: passID, WorkflowRunID: workflowRunID, CreatedAt: timelayout.Format(now),
 			}); err != nil {
 				return err
+			}
+			if bind.WorkflowEntryID > 0 {
+				if err := qtx.BindFullPassWorkflowEntry(ctx, db.BindFullPassWorkflowEntryParams{
+					PassID: passID, WorkflowRunID: workflowRunID, WorkflowEntryID: bind.WorkflowEntryID, CreatedAt: timelayout.Format(now),
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		scans, err := qtx.ListFullPassScans(ctx, passID)
