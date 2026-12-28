@@ -185,6 +185,84 @@ describe("bounded apply-failure recovery", () => {
     await sub.close();
   });
 
+  it("does not mark a dead stream healthy when a delayed apply completes after EOF during recovery", async () => {
+    vi.useFakeTimers();
+    const appStore = createAppStore();
+    const applied: number[] = [];
+    const seenCursors: string[] = [];
+    const reconcileReasons: string[] = [];
+    let e2Throws = true;
+    let connectCount = 0;
+
+    const sub = subscribeEvents(connection, "proj-1", {
+      activity: (ev) => {
+        const turns = (ev as unknown as { active_turns: number }).active_turns;
+        if (turns === 2 && e2Throws) {
+          e2Throws = false;
+          throw new Error("transient apply failure");
+        }
+        applied.push(turns);
+      },
+    }, {
+      appStore,
+      storeActions: appStore.actions,
+      fallbackRefetchMs: 1_500,
+      onReconcile: async (reason) => { reconcileReasons.push(reason); },
+      connect: async function* (_conn, _pid, signal, after) {
+        connectCount += 1;
+        seenCursors.push(after ?? "");
+        yield { comment: "connected" };
+        if (connectCount === 1) {
+          yield { data: activityData("ev-1", "c-1", 1) };
+          yield { data: activityData("ev-2", "c-2", 2) };
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          return;
+        }
+        if (connectCount === 2) {
+          // Deliver E2 (which will now succeed on delayed drain) and immediately hit EOF before paint!
+          yield { data: activityData("ev-2", "c-2", 2) };
+          return;
+        }
+        await new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          else signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    });
+
+    // Stream 1: E1 applies ("c-1"), E2 throws -> 2000ms backoff.
+    await vi.advanceTimersByTimeAsync(50);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(applied).toEqual([1]);
+
+    // Advance 2000ms -> Stream 2 connects, enqueues E2, and immediately hits EOF (arms 4000ms backoff + 1500ms fallback).
+    await vi.advanceTimersByTimeAsync(2_000);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    // Advance 50ms -> delayed deliveryQueue drains E2 (succeeds, advancing prefix to "c-2"),
+    // while Stream 2 is ALREADY dead (EOF)! Status MUST stay "reconnecting" (NOT "connected") and fallback stays armed!
+    await vi.advanceTimersByTimeAsync(50);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(applied).toEqual([1, 2]);
+    expect(appStore.state.sidecarStatus).toBe("reconnecting");
+
+    // Advance 1500ms (still inside 4000ms backoff) -> fallback fires because dead stream was NOT marked healthy.
+    await vi.advanceTimersByTimeAsync(1_500);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(reconcileReasons).toEqual(["disconnected"]);
+
+    // Advance remaining backoff -> Stream 3 connects from preserved prefix "c-2" and becomes "connected".
+    await vi.advanceTimersByTimeAsync(3_000);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(seenCursors).toEqual(["", "c-1", "c-2"]);
+    expect(appStore.state.sidecarStatus).toBe("connected");
+
+    await sub.close();
+  });
+
   it("preserves healthy idle connections past fallback interval and starts cleanly at attempt 1 on later EOF", async () => {
     vi.useFakeTimers();
     const appStore = createAppStore();

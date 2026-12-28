@@ -119,4 +119,60 @@ describe("post-boundary replay recovery", () => {
     expect(seenCursors).toEqual(["", "c-authoritative"]);
     await sub.close();
   });
+
+  it.each(["close", "restart"] as const)(
+    "guards replay-boundary recovery rejection after %s before onError or backoff and schedules no new timer",
+    async (action) => {
+      vi.useFakeTimers();
+      let rejectRecovery!: (err: Error) => void;
+      const errors: unknown[] = [];
+      const reconnects: Array<{ attempt: number; delay: number }> = [];
+      let connectCount = 0;
+
+      const sub = subscribeEvents(connection, "proj-1", {}, {
+        fallbackRefetchMs: 120_000,
+        onError: (err) => errors.push(err),
+        onReconnectAttempt: (attempt, delay) => reconnects.push({ attempt, delay }),
+        onReconcile: () => new Promise<void>((_resolve, reject) => { rejectRecovery = reject; }),
+        connect: async function* (_conn, _pid, signal) {
+          connectCount += 1;
+          if (connectCount === 1) {
+            throw new LycaonApiError("expired", 409, "event_replay_unavailable", {
+              details: { event_cursor: "c-expired-boundary" },
+            });
+          }
+          yield { comment: "connected" };
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        },
+      });
+
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      expect(connectCount).toBe(1);
+
+      let closing: Promise<void> | undefined;
+      if (action === "close") {
+        closing = sub.close();
+      } else {
+        sub.resumeAfter("c-newer");
+      }
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+
+      // Reject the superseded 409 recovery AFTER close/restart.
+      rejectRecovery(new Error("stale recovery rejection"));
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+
+      expect(errors).toEqual([]);
+      expect(reconnects).toEqual([]);
+      if (action === "close") {
+        // close() settles promptly without waiting on any newly registered backoff timer.
+        expect(vi.getTimerCount()).toBe(0);
+        await closing;
+      } else {
+        await sub.close();
+      }
+    },
+  );
 });

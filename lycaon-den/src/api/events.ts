@@ -353,6 +353,7 @@ export function subscribeEvents(
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   let reconciliation: Promise<void> | undefined;
   let streamConnected = false;
+  let handshakeLive = false;
   let hasOpened = false;
   let applyFailurePending = false;
   let applyRecoveryOpenAttempted = false;
@@ -434,7 +435,7 @@ export function subscribeEvents(
       try {
         await reconcile("disconnected");
       } catch (err) {
-        options.onError?.(err);
+        if (!closed) options.onError?.(err);
       }
       armFallback();
     };
@@ -519,13 +520,15 @@ export function subscribeEvents(
         applyRecoveryOpenAttempted = false;
         const notifyOpen = applyRecoveryOpenPending;
         applyRecoveryOpenPending = false;
-        streamConnected = true;
-        hasOpened = true;
-        settleReady();
-        stopFallback();
-        attempt = 0;
-        options.storeActions?.setSidecarStatus("connected");
-        if (notifyOpen) options.onOpen?.("reconnect");
+        if (handshakeLive) {
+          streamConnected = true;
+          hasOpened = true;
+          settleReady();
+          stopFallback();
+          attempt = 0;
+          options.storeActions?.setSidecarStatus("connected");
+          if (notifyOpen) options.onOpen?.("reconnect");
+        }
       }
     },
     onCheckpoint: (cursor) => { afterCursor = cursor; },
@@ -578,6 +581,7 @@ export function subscribeEvents(
             if (msg.comment === "connected") {
               if (reconciliation) await reconciliation.catch(() => undefined);
               if (closed || version !== runVersion || signal.aborted) return;
+              handshakeLive = true;
               if (applyFailurePending) {
                 // Keep backoff, status, and fallback active until replay makes progress;
                 // allow one reconnect open per apply-failure cycle regardless of prior
@@ -617,6 +621,7 @@ export function subscribeEvents(
         throw new Error("SSE stream ended");
       } catch (caught) {
         if (closed || version !== runVersion || signal.aborted) return;
+        handshakeLive = false;
         streamConnected = false;
         armFallback();
         let err = caught;
@@ -639,9 +644,11 @@ export function subscribeEvents(
             openReason = "reconnect";
             continue;
           } catch (recoveryErr) {
+            if (closed || version !== runVersion || signal.aborted) return;
             err = recoveryErr;
           }
         }
+        if (closed || version !== runVersion || signal.aborted) return;
         options.onError?.(err);
         openReason = "reconnect";
         await backoffBeforeReconnect();
@@ -664,6 +671,7 @@ export function subscribeEvents(
   ): void {
     if (closed) return;
     deliveryQueue.cancel();
+    handshakeLive = false;
     streamConnected = false;
     if (!applyFailurePending) {
       applyFailurePending = true;
@@ -698,6 +706,7 @@ export function subscribeEvents(
     wakeAllDelays();
     controller.abort();
     controller = new AbortController();
+    handshakeLive = false;
     streamConnected = false;
     armFallback();
     // Bootstrap can replace the stream before its first connected comment.
