@@ -9,6 +9,12 @@ import type {
   WorkerTask,
 } from "../../api/types.ts";
 import { allWorkerStatuses, allWorkerSummaryStatuses } from "../../api/enum-registries.ts";
+import {
+  BRIEFING_DEBOUNCE_MS,
+  resetBriefingLiveForTests,
+  setBriefingClient,
+  setBriefingClockForTests,
+} from "../../briefing/briefing-live.ts";
 import { workerEvidenceSectionId } from "../../chat/worker/worker-evidence-model.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
@@ -112,6 +118,7 @@ const roundEntry = (jobId: string) =>
 describe("History round entry actions", () => {
   afterEach(() => {
     setLycaonClientForTest(null);
+    resetBriefingLiveForTests();
     resetOpenSourceForTests();
     copyMock.mockClear();
     addToChatSpy.mockClear();
@@ -179,7 +186,7 @@ describe("History round entry actions", () => {
     fireEvent.click(within(landedEntry).getByTestId("worker-changed-path-add-to-chat"));
     expect(addToChatSpy).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "path-file", projectId: "proj-1", rootId: "root-1", path: "src/config.ts" }),
-      expect.anything(),
+      { destination: { projectId: "proj-1", sessionId: "sess-1" } },
     );
     fireEvent.click(within(landedEntry).getByTestId("worker-changed-path-open-merged"));
     await waitFor(() => {
@@ -187,14 +194,73 @@ describe("History round entry actions", () => {
     });
   });
 
-  it("offers the reviewed checkpoint on a reviewer's round entry", async () => {
-    const reviewed = "00000000-0000-4000-8000-0000000000a1";
-    const job = round(1, { review_of: reviewed });
-    renderDrawer(liveWorker(job, { agent_type: "reviewer", review_of: reviewed }), history([job], "reviewer"));
-    const toggle = await waitFor(() => within(roundEntry(job.worker_id)).getByTestId("worker-open-reviewed-checkpoint"));
+  it("offers the reviewed checkpoint per round with distinct live vs historical job IDs and settles in one mount", async () => {
+    let time = 0;
+    const timers = new Map<number, { at: number; run: () => void }>();
+    let nextTimer = 1;
+    setBriefingClockForTests({
+      now: () => time,
+      setTimeout: (run, delay) => {
+        const id = nextTimer++;
+        timers.set(id, { at: time + delay, run });
+        return id as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimeout: (id) => {
+        timers.delete(id as unknown as number);
+      },
+    });
+    let resolveBriefing!: (value: { status: "ready"; content: string; generated_at: string; stale: boolean }) => void;
+    const requestBriefing = vi.fn(
+      () =>
+        new Promise<{ status: "ready"; content: string; generated_at: string; stale: boolean }>((resolve) => {
+          resolveBriefing = resolve;
+        }),
+    );
+    setBriefingClient({ requestBriefing } as never);
+
+    const oldReviewed = "00000000-0000-4000-8000-0000000000a1";
+    const liveReviewed = "00000000-0000-4000-8000-0000000000a3";
+    const historicalWithReview = round(1, { review_of: oldReviewed });
+    const historicalWithoutReview = round(2);
+    const liveJob = round(3, { review_of: liveReviewed });
+
+    renderDrawer(
+      liveWorker(liveJob, { agent_type: "reviewer", review_of: liveReviewed }),
+      history([historicalWithReview, historicalWithoutReview, liveJob], "reviewer"),
+    );
+
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(3));
+    // Historical round without its own review_of must not inherit the live job's review_of.
+    expect(within(roundEntry(historicalWithoutReview.worker_id)).queryByTestId("worker-open-reviewed-checkpoint")).toBeNull();
+
+    const oldEntry = roundEntry(historicalWithReview.worker_id);
+    const toggle = within(oldEntry).getByTestId("worker-open-reviewed-checkpoint");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain(oldReviewed);
+
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
+    time += BRIEFING_DEBOUNCE_MS;
+    for (const [id, timer] of [...timers]) {
+      if (timer.at <= time) {
+        timers.delete(id);
+        timer.run();
+      }
+    }
+    await waitFor(() =>
+      expect(requestBriefing).toHaveBeenCalledWith("proj-1", {
+        profile_id: "worker_result",
+        target_ref: { result_handle: oldReviewed },
+        trigger: "automatic",
+      }),
+    );
+    resolveBriefing({
+      status: "ready",
+      content: "Historical reviewed checkpoint summary.",
+      generated_at: "2026-12-01T00:05:00Z",
+      stale: false,
+    });
+    expect(await within(oldEntry).findByText(/Historical reviewed checkpoint summary\./)).toBeTruthy();
   });
 });
 

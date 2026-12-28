@@ -12,6 +12,11 @@ import { startElapsableClock, stopElapsableClock } from "../../test/elapse.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { CHAT_ATTACHMENT_DRAG_TYPE } from "../../chat/composer/chat-attachment-drag.ts";
 import { DEN_SCROLLPORT_VIEWPORT_CLASS } from "../../platform/scrolling/scrollport-frame-dom.ts";
+import { flushScrollportFrameForTests } from "../../platform/scrolling/scrollport-frame.ts";
+import {
+  bindScrollportMotion,
+  unbindScrollportMotion,
+} from "../../platform/scrolling/scrollport-motion.ts";
 
 vi.mock("../../platform/navigation/open-files-surface.ts", () => ({ openFilesSurface: vi.fn() }));
 
@@ -524,20 +529,73 @@ describe("WorkerTranscript", () => {
     expect(pane()?.isConnected).toBe(true);
   });
 
-  it("attaches worker paging to the scrollport viewport even before scrollport motion binds", () => {
+  it("measures viewport reading height, resets scrollport motion on worker change, and attaches paging", async () => {
+    const listSessionMessages = vi.fn().mockResolvedValue({ messages: [], watermark: 0 });
+    setLycaonClientForTest({ listSessionMessages } as never);
+    onTestFinished(() => setLycaonClientForTest(null));
+
     const appStore = createAppStore();
-    const { container } = render(() => (
-      <div class={DEN_SCROLLPORT_VIEWPORT_CLASS} style={{ height: "400px" }}>
+    appStore.actions.installWorkerTranscriptTail("child-1", {
+      messages: [
+        {
+          id: "m-20",
+          ord: 20,
+          role: "assistant",
+          origin: "model",
+          authority: "none",
+          trust_tier: "trusted",
+          content: "Tail message",
+          created_at: "2026-01-01T00:00:01Z",
+        },
+      ],
+      hasMoreBefore: true,
+      hasMoreAfter: false,
+    });
+
+    const viewport = document.createElement("div");
+    viewport.className = DEN_SCROLLPORT_VIEWPORT_CLASS;
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1200 });
+    Object.defineProperty(viewport, "scrollTop", { configurable: true, value: 240, writable: true });
+    viewport.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 400, left: 0, right: 400, width: 400, height: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    document.body.appendChild(viewport);
+    bindScrollportMotion(viewport, viewport, viewport);
+    onTestFinished(() => {
+      unbindScrollportMotion(viewport);
+      viewport.remove();
+    });
+
+    const [selected, setSelected] = createSignal("job-1");
+    const workers = [completeWorker("job-1"), completeWorker("job-2")];
+    const view = render(
+      () => (
         <WorkerTranscript
-          workerId="job-1"
-          workers={[completeWorker()]}
+          workerId={selected()}
+          workers={workers}
           appStore={appStore}
           projectDir="/tmp/p"
         />
-      </div>
-    ));
-    const pane = container.querySelector<HTMLDivElement>(".den-worker-transcript-pane");
+      ),
+      { container: viewport },
+    );
+    onTestFinished(view.unmount);
+
+    const pane = viewport.querySelector<HTMLDivElement>(".den-worker-transcript-pane")!;
     expect(pane).toBeTruthy();
-    expect(pane?.style.getPropertyValue("--worker-reading-h")).toBeDefined();
+
+    await waitFor(() => expect(pane.style.getPropertyValue("--worker-reading-h")).toBe("400px"));
+
+    const activityBody = viewport.querySelector<HTMLElement>('[data-section="activity"] .den-worker-transcript-section-body');
+    if (activityBody) {
+      activityBody.getBoundingClientRect = () =>
+        ({ top: 10, bottom: 300, left: 0, right: 400, width: 400, height: 290, x: 0, y: 10, toJSON: () => ({}) }) as DOMRect;
+    }
+    flushScrollportFrameForTests(viewport);
+    await waitFor(() => expect(listSessionMessages).toHaveBeenCalledWith("child-1", expect.anything()));
+
+    viewport.scrollTop = 240;
+    flush(() => setSelected("job-2"));
+    await waitFor(() => expect(viewport.scrollTop).toBe(0));
   });
 });

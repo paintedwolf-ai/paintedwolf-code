@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { createSignal, flush } from "solid-js";
+import { Show, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { WorkerHistoryResponse, WorkerTask } from "../../api/types.ts";
 import {
@@ -301,5 +301,189 @@ describe("WorkerHistorySection", () => {
     await waitFor(() => expect(onFocusHandled).toHaveBeenCalled());
     expect(reveal).toHaveBeenCalledWith(700 - (62 + 32));
     expect(target.classList.contains("den-worker-history-item--highlight")).toBe(true);
+  });
+
+  it("recovers from earlier-page rejection without unhandled rejections and retries with the same cursors", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    onTestFinished(() => process.off("unhandledRejection", onUnhandled));
+
+    let rejectFirstEarlier!: (reason?: unknown) => void;
+    const getWorkerHistory = vi
+      .fn()
+      .mockResolvedValueOnce({
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "delivered",
+        before: 12,
+        before_round: 2,
+        messages: [
+          {
+            seq: 12,
+            sender_role: "coordinator",
+            round_ordinal: 2,
+            body: "Round 2 instruction.",
+            delivered: true,
+            created_at: "2026-11-15T01:04:00Z",
+          },
+        ],
+        rounds: [
+          {
+            ordinal: 2,
+            worker_id: "job-2",
+            status: "complete",
+            created_at: "2026-11-15T01:05:00Z",
+          },
+        ],
+      } satisfies WorkerHistoryResponse)
+      .mockImplementationOnce(
+        () =>
+          new Promise<WorkerHistoryResponse>((_resolve, reject) => {
+            rejectFirstEarlier = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "delivered",
+        messages: [
+          {
+            seq: 11,
+            sender_role: "coordinator",
+            round_ordinal: 1,
+            body: "Round 1 instruction.",
+            delivered: true,
+            created_at: "2026-11-15T01:00:00Z",
+          },
+        ],
+        rounds: [
+          {
+            ordinal: 1,
+            worker_id: "job-1",
+            status: "complete",
+            created_at: "2026-11-15T01:01:00Z",
+          },
+        ],
+      } satisfies WorkerHistoryResponse);
+
+    setLycaonClientForTest({ getWorkerHistory } as never);
+    render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+
+    const btn = (await screen.findByRole("button", { name: /load earlier/i })) as HTMLButtonElement;
+    expect(screen.getByText("Round 2 instruction.")).toBeTruthy();
+
+    flush(() => fireEvent.click(btn));
+    expect(btn.disabled).toBe(true);
+    expect(getWorkerHistory).toHaveBeenNthCalledWith(
+      2,
+      "proj-1",
+      expect.objectContaining({ before: 12, beforeRound: 2 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    rejectFirstEarlier(new Error("earlier-page-failed"));
+    await waitFor(() => expect(btn.disabled).toBe(false));
+    await Promise.resolve();
+    expect(unhandled).toEqual([]);
+    // Existing rows remain visible and cursors are preserved for retry.
+    expect(screen.getByText("Round 2 instruction.")).toBeTruthy();
+
+    flush(() => fireEvent.click(btn));
+    expect(await screen.findByText("Round 1 instruction.")).toBeTruthy();
+    expect(getWorkerHistory).toHaveBeenNthCalledWith(
+      3,
+      "proj-1",
+      expect.objectContaining({ before: 12, beforeRound: 2 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it("ignores a late earlier-page response from worker A after keyed switch to worker B even if transport ignores abort", async () => {
+    const workerB: WorkerTask = {
+      ...activeWorker,
+      id: "job-b2",
+      worker_record_id: "rec-b",
+      worker_name: "reviewer-beta",
+      label: "reviewer-beta",
+    };
+
+    let resolveLateA!: (value: WorkerHistoryResponse) => void;
+    let signalA: AbortSignal | undefined;
+    const getWorkerHistory = vi.fn(
+      (_pid: string, opts: { worker?: string; before?: number }, reqOpts?: { signal?: AbortSignal }) => {
+        if (opts.worker === "rec-a" || opts.worker === "rec-1") {
+          if (opts.before === 10) {
+            signalA = reqOpts?.signal;
+            // Transport intentionally ignores reqOpts.signal and resolves late after switch.
+            return new Promise<WorkerHistoryResponse>((resolve) => {
+              resolveLateA = resolve;
+            });
+          }
+          return Promise.resolve({
+            worker_id: "rec-1",
+            name: "reviewer-alpha",
+            agent_type: "reviewer",
+            state: "delivered",
+            before: 10,
+            before_round: 2,
+            messages: [],
+            rounds: [{ ordinal: 2, worker_id: "job-2", status: "complete", created_at: "2026-11-15T01:05:00Z" }],
+          } satisfies WorkerHistoryResponse);
+        }
+        return Promise.resolve({
+          worker_id: "rec-b",
+          name: "reviewer-beta",
+          agent_type: "reviewer",
+          state: "delivered",
+          before: 4,
+          before_round: 1,
+          messages: [],
+          rounds: [{ ordinal: 2, worker_id: "job-b2", status: "complete", created_at: "2026-11-15T01:06:00Z" }],
+        } satisfies WorkerHistoryResponse);
+      },
+    );
+
+    setLycaonClientForTest({ getWorkerHistory } as never);
+    const [current, setCurrent] = createSignal<WorkerTask>(activeWorker);
+    const [parentRounds, setParentRounds] = createSignal<readonly { worker_id: string }[]>([]);
+
+    render(() => (
+      <Show when={current()} keyed>
+        {(w) => (
+          <WorkerHistorySection
+            worker={() => w}
+            onSelect={vi.fn()}
+            onRoundsChange={(rows) => setParentRounds(rows)}
+          />
+        )}
+      </Show>
+    ));
+
+    const loadEarlierA = await screen.findByRole("button", { name: /load earlier/i });
+    flush(() => fireEvent.click(loadEarlierA));
+    expect(signalA).toBeDefined();
+    expect(signalA?.aborted).toBe(false);
+
+    // Keyed switch A -> B while A's earlier page is still in flight.
+    flush(() => setCurrent(workerB));
+    await waitFor(() => expect(parentRounds().map((r) => r.worker_id)).toEqual(["job-b2"]));
+    expect(signalA?.aborted).toBe(true);
+
+    // Resolve A's deferred page last: parent rounds must stay on B's rounds.
+    resolveLateA({
+      worker_id: "rec-1",
+      name: "reviewer-alpha",
+      agent_type: "reviewer",
+      state: "delivered",
+      messages: [],
+      rounds: [{ ordinal: 1, worker_id: "job-1", status: "complete", created_at: "2026-11-15T01:01:00Z" }],
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(parentRounds().map((r) => r.worker_id)).toEqual(["job-b2"]);
   });
 });

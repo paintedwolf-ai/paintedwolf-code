@@ -59,7 +59,15 @@ export function WorkerHistorySection(props: {
   const [highlightedKey, setHighlightedKey] = createSignal<string | null>(null);
   let sectionBodyEl: HTMLElement | undefined;
   let highlightTimer: number | undefined;
-  onCleanup(() => window.clearTimeout(highlightTimer));
+  let earlierController: AbortController | null = null;
+  const abortEarlier = () => {
+    earlierController?.abort();
+    earlierController = null;
+  };
+  onCleanup(() => {
+    window.clearTimeout(highlightTimer);
+    abortEarlier();
+  });
 
   const projectId = () => props.worker().project_id?.trim() || "";
   const sessionId = () => props.worker().parent_session_id?.trim() || "";
@@ -96,6 +104,8 @@ export function WorkerHistorySection(props: {
     const switchedWorker = `${pid}|${sid}|${target}` !== previousTarget;
     previousTarget = `${pid}|${sid}|${target}`;
     if (switchedWorker) {
+      abortEarlier();
+      setLoadingEarlier(false);
       setRounds([]);
       props.onRoundsChange?.([]);
       props.onBriefChange?.(undefined);
@@ -152,15 +162,22 @@ export function WorkerHistorySection(props: {
     const target = workerTarget();
     const client = getLycaonClient();
     if (!pid || !sid || !target || !client || loadingEarlier() || !hasMoreEarlier()) return;
+    const controller = new AbortController();
+    earlierController = controller;
     setLoadingEarlier(true);
     try {
-      const page = await client.getWorkerHistory(pid, {
-        sessionId: sid,
-        worker: target,
-        before: (before() ?? 0) > 0 ? before() : undefined,
-        beforeRound: (beforeRound() ?? 0) > 0 ? beforeRound() : undefined,
-        limit: WORKER_HISTORY_PAGE_LIMIT,
-      });
+      const page = await client.getWorkerHistory(
+        pid,
+        {
+          sessionId: sid,
+          worker: target,
+          before: (before() ?? 0) > 0 ? before() : undefined,
+          beforeRound: (beforeRound() ?? 0) > 0 ? beforeRound() : undefined,
+          limit: WORKER_HISTORY_PAGE_LIMIT,
+        },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
       setRounds((prev) => {
         const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
         props.onRoundsChange?.(next);
@@ -169,8 +186,15 @@ export function WorkerHistorySection(props: {
       setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
       setBefore(page.before);
       setBeforeRound(page.before_round);
+    } catch {
+      // Keep previously loaded rows and cursors visible so the user can retry.
     } finally {
-      setLoadingEarlier(false);
+      if (earlierController === controller) {
+        earlierController = null;
+      }
+      if (!controller.signal.aborted) {
+        setLoadingEarlier(false);
+      }
     }
   };
 
