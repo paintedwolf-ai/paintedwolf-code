@@ -16,6 +16,7 @@ import {
   flushComposerDraftsToDisk,
   replaceComposerDraftFromShared,
   setComposerDraft,
+  subscribeComposerDraftEvictions,
 } from "./composer-drafts.ts";
 import {
   applySharedComposerMutation,
@@ -79,6 +80,21 @@ function mirror(
   bumpDraftVersion(document.sessionId);
 }
 
+function cancelPendingDraftsForSessions(sessionIds: readonly string[]): void {
+  if (sessionIds.length === 0) return;
+  const evicted = new Set(sessionIds);
+  for (const documentKey of [...pendingDrafts.keys()]) {
+    const separator = documentKey.indexOf("\0");
+    const sessionId = documentKey.slice(separator + 1);
+    if (!evicted.has(sessionId)) continue;
+    clearTimeout(draftPublishTimers.get(documentKey));
+    draftPublishTimers.delete(documentKey);
+    pendingDrafts.delete(documentKey);
+  }
+}
+
+subscribeComposerDraftEvictions(cancelPendingDraftsForSessions);
+
 export function startComposerDocumentMirror(): () => void {
   stopMirror?.();
   const unsubscribe = subscribeSharedComposerDocuments(mirror);
@@ -87,7 +103,12 @@ export function startComposerDocumentMirror(): () => void {
     if (stopped) return;
     stopped = true;
     unsubscribe();
-    if (stopMirror === stop) stopMirror = undefined;
+    if (stopMirror === stop) {
+      stopMirror = undefined;
+      for (const timer of draftPublishTimers.values()) clearTimeout(timer);
+      draftPublishTimers.clear();
+      pendingDrafts.clear();
+    }
   };
   stopMirror = stop;
   return stop;

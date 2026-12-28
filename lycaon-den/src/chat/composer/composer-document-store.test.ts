@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { COMPOSER_DRAFTS_SESSION_CAP } from "../../../shared/app-state-types.ts";
 import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +20,7 @@ import {
   removeComposerDocumentAttachment,
   resetComposerDocumentStoreForTests,
   stageComposerMutation,
+  startComposerDocumentMirror,
   updateComposerDocumentDraft,
 } from "./composer-document-store.ts";
 
@@ -327,5 +329,46 @@ describe("shared composer mutation boundary", () => {
     } finally {
       setItemSpy.mockRestore();
     }
+  });
+
+  it("cancels evicted pending writes beyond the draft cap and reads back retained shared state", async () => {
+    vi.useFakeTimers();
+    const first = { projectId: "project-1", sessionId: "sess-0" };
+    await ensureComposerDocument(first);
+    await acquireComposerDocumentLease(first);
+    updateComposerDocumentDraft(first, "retained published");
+    await vi.runAllTimersAsync();
+    expect(sharedComposerDocument(first)?.draft).toBe("retained published");
+
+    // Queue an unacknowledged edit on sess-0, then edit COMPOSER_DRAFTS_SESSION_CAP newer sessions before debounce fires.
+    updateComposerDocumentDraft(first, "pending evicted");
+    for (let i = 1; i <= COMPOSER_DRAFTS_SESSION_CAP; i += 1) {
+      const dest = { projectId: "project-1", sessionId: `sess-${i}` };
+      updateComposerDocumentDraft(dest, `draft-${i}`);
+    }
+
+    // sess-0 was evicted from the bounded local cache; advancing timers must NOT publish the evicted pending write.
+    expect(composerDraftForSession(first.sessionId)).toBe("");
+    await vi.runAllTimersAsync();
+    expect(sharedComposerDocument(first)?.draft).toBe("retained published");
+    expect(composerDraftForSession("sess-1")).toBe("draft-1");
+
+    // Returning to sess-0 reads back its retained published shared draft into the bounded cache.
+    await ensureComposerDocument(first);
+    expect(composerDraftForSession(first.sessionId)).toBe("retained published");
+    expect(composerDraftForSession("sess-1")).toBe("");
+  });
+
+  it("cancels pending debounced writes on mirror disposal", async () => {
+    vi.useFakeTimers();
+    const stop = startComposerDocumentMirror();
+    const destination = { projectId: "project-1", sessionId: "session-dispose" };
+    await ensureComposerDocument(destination);
+    await acquireComposerDocumentLease(destination);
+    updateComposerDocumentDraft(destination, "unsent before dispose");
+
+    stop();
+    await vi.runAllTimersAsync();
+    expect(sharedComposerDocument(destination)?.draft).toBe("");
   });
 });
