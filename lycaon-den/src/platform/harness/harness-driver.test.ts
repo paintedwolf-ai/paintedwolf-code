@@ -31,9 +31,21 @@ const idleSession = {
   updated_at: "t",
 };
 
+function messagePage(
+  messages: Array<{ id: string; role: "user"; content: string; seq: number }>,
+  watermark: number,
+) {
+  return {
+    messages: messages as never[],
+    watermark,
+    turn_clocks: {},
+    turn_loads: {},
+  };
+}
+
 function makeClient(overrides: ClientStubs = {}) {
   return stubClient({
-    listSessionMessages: vi.fn().mockResolvedValue({ messages: [], watermark: 0 }),
+    listSessionMessages: vi.fn().mockResolvedValue(messagePage([], 0)),
     sendPrompt: vi.fn().mockResolvedValue({
       status: "queued" as const,
       operation_id: "op-1",
@@ -55,8 +67,8 @@ describe("harness prompt admission", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    resetSessionSnapshotReads();
     appStore = createAppStore();
+    resetSessionSnapshotReads(appStore);
     bindAppConnection(connectionServicesFixture());
     client = makeClient();
     setLycaonClientForTest(client);
@@ -91,7 +103,7 @@ describe("harness prompt admission", () => {
         sessionId,
         "proj-1",
         "/tmp/p",
-        emptyProjects(),
+        emptyProjects,
         input.value,
       ).catch(() => undefined);
     });
@@ -112,14 +124,16 @@ describe("harness prompt admission", () => {
     const submit = vi.fn();
     wireSendButton(button, submit);
     vi.mocked(client.listSessionMessages)
-      .mockResolvedValueOnce({ messages: [], watermark: 0 })
-      .mockResolvedValue({
-        messages: [
-          { id: "competitor-msg", role: "user", content: "hello", seq: 1 } as never,
-          { id: "message-1", role: "user", content: "hello", seq: 2 } as never,
-        ],
-        watermark: 2,
-      });
+      .mockResolvedValueOnce(messagePage([], 0))
+      .mockResolvedValue(
+        messagePage(
+          [
+            { id: "competitor-msg", role: "user", content: "hello", seq: 1 },
+            { id: "message-1", role: "user", content: "hello", seq: 2 },
+          ],
+          2,
+        ),
+      );
 
     const result = window.__harness!.sendPrompt("hello");
     button.disabled = false;
@@ -134,11 +148,10 @@ describe("harness prompt admission", () => {
     wireSendButton(button);
     vi.mocked(client.sendPrompt).mockRejectedValueOnce(new Error("prompt refused"));
     vi.mocked(client.listSessionMessages)
-      .mockResolvedValueOnce({ messages: [], watermark: 5 })
-      .mockResolvedValue({
-        messages: [{ id: "competitor-msg", role: "user", content: "hello", seq: 6 } as never],
-        watermark: 6,
-      });
+      .mockResolvedValueOnce(messagePage([], 5))
+      .mockResolvedValue(
+        messagePage([{ id: "competitor-msg", role: "user", content: "hello", seq: 6 }], 6),
+      );
 
     const result = window.__harness!.sendPrompt("hello");
     await vi.advanceTimersByTimeAsync(500);
@@ -162,7 +175,7 @@ describe("harness prompt admission", () => {
       );
     });
 
-    let resolveBaseline: (v: { messages: []; watermark: number }) => void = () => {};
+    let resolveBaseline: (v: ReturnType<typeof messagePage>) => void = () => {};
     vi.mocked(client.listSessionMessages).mockImplementationOnce(
       () => new Promise((resolve) => { resolveBaseline = resolve; }),
     );
@@ -170,7 +183,7 @@ describe("harness prompt admission", () => {
     const pending = window.__harness!.sendPrompt("hello");
     await vi.advanceTimersByTimeAsync(100);
     document.querySelector('[data-testid="chat-stream"]')!.setAttribute("data-session-id", "session-2");
-    resolveBaseline({ messages: [], watermark: 0 });
+    resolveBaseline(messagePage([], 0));
     expect(await pending).toMatchObject({ ok: false });
     expect(clicks).toEqual([]);
   });
@@ -185,7 +198,7 @@ describe("harness prompt admission", () => {
           "session-1",
           "proj-1",
           "/tmp/p",
-          emptyProjects(),
+          emptyProjects,
           "nested",
         );
       });
@@ -203,7 +216,7 @@ describe("harness prompt admission", () => {
       "session-1",
       "proj-1",
       "/tmp/p",
-      emptyProjects(),
+      emptyProjects,
       "normal",
     );
     await vi.advanceTimersByTimeAsync(100);

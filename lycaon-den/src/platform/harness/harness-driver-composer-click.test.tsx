@@ -24,19 +24,21 @@ describe("harness sendPrompt mounted Composer click correlation", () => {
   });
 
   it("captures sendChatPrompt synchronously through a mounted Composer click without an async gap", async () => {
-    resetSessionSnapshotReads();
     const appStore = createAppStore();
+    resetSessionSnapshotReads(appStore);
     bindAppConnection(connectionServicesFixture());
     const client = stubClient({
       listSessionMessages: vi
         .fn()
-        .mockResolvedValueOnce({ messages: [], watermark: 0 })
+        .mockResolvedValueOnce({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })
         .mockResolvedValue({
           messages: [
             { id: "other-msg", role: "user", content: "real click prompt", seq: 1 } as never,
             { id: "real-click-msg", role: "user", content: "real click prompt", seq: 2 } as never,
           ],
           watermark: 2,
+          turn_clocks: {},
+          turn_loads: {},
         }),
       sendPrompt: vi.fn().mockResolvedValue({
         status: "queued" as const,
@@ -69,7 +71,7 @@ describe("harness sendPrompt mounted Composer click correlation", () => {
     const actions = createShellChatActions({
       appStore,
       recents: stalledRecents(),
-      projects: { state: { projects: emptyProjects() } } as never,
+      projects: { state: { projects: emptyProjects } } as never,
       readyChat: () => activeChat,
       activeChat: () => activeChat,
       projectDirForChat: () => "/tmp/p",

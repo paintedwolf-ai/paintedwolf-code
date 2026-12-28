@@ -442,6 +442,7 @@ export function installHarnessDriver(): void {
       ) {
         return { ok: false, error: "prompt submission identity mismatch", state: readState() };
       }
+      const acceptedMessageId = settled.messageId;
       while (Date.now() < deadline) {
         if (readState().sessionId !== sessionId) {
           return { ok: false, error: "session changed during prompt submission", state: readState() };
@@ -451,7 +452,7 @@ export function installHarnessDriver(): void {
           ...(lastMessageId ? { afterMessageId: lastMessageId } : { from: "oldest" as const }),
         });
         const admitted = page.messages.find(
-          (message) => message.role === MESSAGE_ROLE.USER && message.id === settled.messageId,
+          (message) => message.role === MESSAGE_ROLE.USER && message.id === acceptedMessageId,
         );
         if (admitted) {
           return { ok: true, sent: text, messageId: admitted.id, state: readState() };
