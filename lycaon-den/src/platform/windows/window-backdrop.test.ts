@@ -5,7 +5,12 @@ import { fileURLToPath } from "node:url";
 import { parse as parseCss, type AtRule, type ChildNode, type Declaration, type Rule } from "postcss";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { BOOT_THEME_STORAGE_KEY } from "../../contributions/boot-theme-cache.ts";
+import type { ContributionTheme } from "../../api/types.ts";
+import {
+  BOOT_THEME_STORAGE_KEY,
+  clearBootPaletteForTests,
+  rememberBootPalette,
+} from "../../contributions/boot-theme-cache.ts";
 
 const invoke = vi.fn(async () => undefined);
 
@@ -260,19 +265,32 @@ describe("backdrop hex", () => {
     expect(explicitDark.bodyBackdrop).toBe(canonical.dark);
     expect(explicitDark.fallbackBackdrop).toBe(canonical.dark);
 
-    // 5. Explicit custom memo background overrides stock fallback via injected --den-background.
-    const customDark = runIndexBootstrap({
-      store: {
-        [BOOT_THEME_STORAGE_KEY]: JSON.stringify({
-          mode: "dark",
-          dark: { background: "#0b0b10" },
-        }),
-      },
-      prefersDark: false,
-    });
-    expect(customDark.htmlBackdrop).toBe("#0b0b10");
-    expect(customDark.bodyBackdrop).toBe("#0b0b10");
-    expect(customDark.fallbackBackdrop).toBe("#0b0b10");
+    // 5. Explicit custom memo background (written by real rememberBootPalette) overrides stock fallback.
+    try {
+      const customTheme: ContributionTheme = {
+        id: "acme/kit:nightshade",
+        name: "Nightshade",
+        appearance: "dark",
+        tokens: { background: "#0b0b10", text: "#e4e2df" },
+        syntax: {},
+        icon_stroke: { weight: 1, cap: "round", join: "round" },
+        window_colors: { main: "#a85830", anchors: ["#a85830", "#779933"], hue_spread: 24, chroma_min: 0.04, chroma_max: 0.16 },
+        agent_colors: { main: "#6e7689", lightness_step: 0.1, chroma: 0.025 },
+        logomark: "shown",
+      };
+      rememberBootPalette("dark", { light: null, dark: customTheme });
+      const rawMemo = localStorage.getItem(BOOT_THEME_STORAGE_KEY);
+      expect(rawMemo).toBeTruthy();
+      const customDark = runIndexBootstrap({
+        store: { [BOOT_THEME_STORAGE_KEY]: rawMemo! },
+        prefersDark: false,
+      });
+      expect(customDark.htmlBackdrop).toBe("#0b0b10");
+      expect(customDark.bodyBackdrop).toBe("#0b0b10");
+      expect(customDark.fallbackBackdrop).toBe("#0b0b10");
+    } finally {
+      clearBootPaletteForTests();
+    }
   });
 
   it("detects a later conflicting CSS override rather than passing on an earlier rule", () => {
