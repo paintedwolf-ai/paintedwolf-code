@@ -137,12 +137,12 @@ describe("semantic driver XHR idle tracking", () => {
 
     const effect = await driver.endEffect({ id: Number(started.id) });
     expect(effect.requests).toEqual([
-      { method: "GET", url: "/api/concurrent", status: 204 },
-      { method: "GET", url: "/api/first", status: 200 },
-      { method: "POST", url: "/api/second", status: 201 },
-      { method: "GET", url: "/api/in-flight", failed: true },
-      { method: "GET", url: "/api/after-reopen", failed: true },
-      { method: "DELETE", url: "/api/aborted", failed: true },
+      { seq: 1, method: "GET", url: "/api/concurrent", status: 204 },
+      { seq: 2, method: "GET", url: "/api/first", status: 200 },
+      { seq: 3, method: "POST", url: "/api/second", status: 201 },
+      { seq: 4, method: "GET", url: "/api/in-flight", failed: true },
+      { seq: 5, method: "GET", url: "/api/after-reopen", failed: true },
+      { seq: 6, method: "DELETE", url: "/api/aborted", failed: true },
     ]);
   });
 });
