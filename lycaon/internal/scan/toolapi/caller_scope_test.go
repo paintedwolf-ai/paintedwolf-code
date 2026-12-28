@@ -560,10 +560,41 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 	if _, err := views.fullPassReceiptFromSnapshot(ctx, missingPass, ReceiptOptions{scope: unrestrictedScope}, nil); err == nil {
 		t.Fatal("fullPassReceiptFromSnapshot succeeded for disappeared pass, want ScanPassNotFound")
 	}
+}
 
-	// 4. Persisted mixed retained + pruned pass queried BOTH by pass_id
-	// (SummarizeFullPass) AND by scan_ids (scanPackReceipt) produces identical
-	// aggregate counts and structured flags under unrestricted and restricted views.
+// TestScanSummaryPassIDAndScanIDsParityOnMixedPrunedPass proves that querying
+// the same persisted mixed retained + pruned pass by pass_id (SummarizeFullPass)
+// and by scan_ids (scanPackReceipt) yields identical aggregate counts and
+// structured flags under both unrestricted and restricted views.
+func TestScanSummaryPassIDAndScanIDsParityOnMixedPrunedPass(t *testing.T) {
+	ctx := t.Context()
+	rawDB := testdbfixture.Open(t, "receipt-mixed-parity.db")
+	sqlStore := scanbase.NewSQLStore(rawDB)
+	dirA := t.TempDir()
+	canonA, err := scanbase.CanonicalPath(dirA)
+	testutil.FailErr(t, "canonical dirA", err)
+	t0 := time.Date(2026, 4, 2, 23, 0, 0, 0, time.UTC)
+
+	sharedFinding := api.SecurityFinding{
+		RuleID: "r.adv", Level: api.FindingLevelHigh, Message: "shared advisory",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-adv"},
+		Tool:         api.ToolDescriptor{DriverID: "scanner"},
+		Locations:    []api.SecurityFindingLocation{{URI: "go.mod", StartLine: 5}},
+		Properties: &api.SecurityFindingProperties{
+			Lycaon: &api.SecurityFindingLycaonProperties{
+				Advisory: &api.AdvisoryRef{OSVID: "GHSA-overlap-1"},
+			},
+		},
+	}
+	unrestrictedScope := CallerScope{
+		Enforced: true, ProjectID: "proj-m",
+		Folders: []AuthorizedFolder{{
+			RootID: "root-m", Incarnation: "inc-1", CanonicalPath: canonA,
+			Inventory: scanfindings.InventoryScope{RootPath: canonA},
+		}},
+	}
+	views := ResultViews{Reads: sqlStore.Reads, FullPasses: sqlStore.FullPasses}
+
 	testutil.FailErr(t, "InsertFullPass mixed", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
 		ID: "pass-mixed-sql", CanonicalPath: canonA, Scanners: []string{"osv", "trivy"},
 		Trigger: api.ScanTriggerManual, RequestedAt: t0, StartOrder: 1,
