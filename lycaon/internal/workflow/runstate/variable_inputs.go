@@ -193,6 +193,7 @@ func SetFeedbackPending(vars map[string]any, phaseID, prompt string) map[string]
 		"pending":      true,
 		"requested_at": time.Now().UTC().Format(time.RFC3339Nano),
 	}
+	delete(vars, "feedback_announced:"+phaseID)
 	return vars
 }
 

@@ -155,7 +155,7 @@ func (m *Feedback) resolveIntakeFeedback(ctx context.Context, answererID, sessio
 			return nil, false, runstate.ErrFeedbackNotPending
 		}
 		key = intakeKey
-		vars, err := runstate.ApplyIntakeResponse(vars, def, phaseID, response)
+		vars, err := runstate.ApplyIntakeResponse(vars, def, phaseID, response, "")
 		if err != nil {
 			return nil, false, err
 		}
@@ -200,12 +200,13 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	if err != nil {
 		return nil, err
 	}
+	// Declared intake cards use the intake key as PhaseID and take precedence
+	// over phase definitions sharing the same name while that intake is active.
+	if cur, ok := manifest.PhaseByID(run.CurrentPhase); ok && runstate.IntakeContainsKey(cur, phaseID) {
+		return m.resolveIntakeDecision(ctx, answerer.ID, sessionID, run, manifest, phaseID, choices, comment)
+	}
 	def, ok := manifest.PhaseByID(phaseID)
 	if !ok {
-		// Declared intake cards use the intake key as PhaseID.
-		if cur, ok2 := manifest.PhaseByID(run.CurrentPhase); ok2 && runstate.IntakeContainsKey(cur, phaseID) {
-			return m.resolveIntakeDecision(ctx, answerer.ID, sessionID, run, cur, phaseID, choices)
-		}
 		return m.resolveSyntheticToolDecision(ctx, answerer.ID, sessionID, runID, phaseID, choices, comment)
 	}
 	fb := def.OnEnter.RequestUserFeedback
@@ -216,7 +217,13 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	if err != nil {
 		return nil, err
 	}
-	stamped, err := m.Vars.Stamp(ctx, runID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	stamped, err := m.Vars.Stamp(ctx, runID, func(_ context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		if run.CurrentPhase != phaseID {
+			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, phaseID)
+		}
+		if cur, ok := manifest.PhaseByID(run.CurrentPhase); ok && runstate.IntakeContainsKey(cur, phaseID) {
+			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, phaseID)
+		}
 		if !runstate.DecisionPending(vars, phaseID) {
 			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, phaseID)
 		}
@@ -349,7 +356,7 @@ func (m *Feedback) NotifyResolved(ctx context.Context, sessionID, runID, phaseID
 		m.Publication.PublishSession(ctx, run)
 	}
 }
-func (m *Feedback) resolveIntakeDecision(ctx context.Context, answererID, sessionID string, run *api.WorkflowRun, def workflowdef.PhaseDef, intakeKey string, choices []string) (*api.WorkflowRun, error) {
+func (m *Feedback) resolveIntakeDecision(ctx context.Context, answererID, sessionID string, run *api.WorkflowRun, manifest workflowdef.Manifest, intakeKey string, choices []string, comment string) (*api.WorkflowRun, error) {
 	cleaned := make([]string, 0, len(choices))
 	for _, c := range choices {
 		if c = strings.TrimSpace(c); c != "" {
@@ -362,14 +369,18 @@ func (m *Feedback) resolveIntakeDecision(ctx context.Context, answererID, sessio
 	var card *api.Message
 	stamped, err := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		card = nil
+		cur, ok := manifest.PhaseByID(run.CurrentPhase)
+		if !ok || !runstate.IntakeContainsKey(cur, intakeKey) {
+			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, intakeKey)
+		}
 		if !runstate.DecisionPending(vars, intakeKey) {
 			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, intakeKey)
 		}
-		pending, ok := runstate.PendingIntakeKey(def, vars)
+		pending, ok := runstate.PendingIntakeKey(cur, vars)
 		if !ok || pending != intakeKey {
 			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, intakeKey)
 		}
-		vars, err := runstate.ApplyIntakeResponse(vars, def, run.CurrentPhase, cleaned[0])
+		vars, err := runstate.ApplyIntakeResponse(vars, cur, run.CurrentPhase, cleaned[0], comment)
 		if err != nil {
 			return nil, false, err
 		}
@@ -383,7 +394,7 @@ func (m *Feedback) resolveIntakeDecision(ctx context.Context, answererID, sessio
 		return nil, runstate.ErrNotFound
 	}
 	m.Cards.AppendAnnouncement(ctx, sessionID, card)
-	answer := cleaned[0]
+	answer := runstate.ComposeChoiceAnswer(cleaned, comment)
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, stamped.ID, intakeKey, answer, answererID)
 	return m.advanceAfterFeedback(ctx, stamped, intakeKey, answer)
 }

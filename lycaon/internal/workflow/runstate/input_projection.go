@@ -19,7 +19,11 @@ func StampFeedbackAnnouncement(run *api.WorkflowRun, phaseID string, fb *workflo
 	if run == nil || fb == nil {
 		return vars, nil
 	}
-	return BuildFeedbackAnnouncement(run, phaseID, fb, vars, AnnouncementMessageID(run.ID, phaseID))
+	msgKey := phaseID
+	if cur := strings.TrimSpace(run.CurrentPhase); cur != "" && cur != phaseID {
+		msgKey = cur + ":" + phaseID
+	}
+	return BuildFeedbackAnnouncement(run, phaseID, fb, vars, AnnouncementMessageID(run.ID, msgKey))
 }
 
 func PendingInputSince(vars map[string]any) (time.Time, bool) {
