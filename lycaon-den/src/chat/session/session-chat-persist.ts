@@ -10,6 +10,7 @@ import type {
   WorkflowRun,
   WorkflowSummary,
 } from "../../api/types.ts";
+import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 import type { PendingCheckpoint } from "../checkpoint/checkpoint-model.ts";
 import { isRecord } from "../../utils/type-guards.ts";
 import { lastSeenStoreRevision } from "../../platform/connection/health.ts";
@@ -59,7 +60,7 @@ function parseSession(value: unknown): Session | null {
   return value as unknown as Session;
 }
 
-const VALID_MESSAGE_ROLES = new Set(["user", "assistant", "tool", "system"]);
+const VALID_MESSAGE_ROLES = new Set<string>(Object.values(MESSAGE_ROLE));
 
 function isPersistedMessageRow(value: unknown): value is Message {
   if (!isRecord(value)) return false;
