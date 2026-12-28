@@ -325,14 +325,8 @@ func TestCombinedPathAndHeldReleaseRequiresPathRungsWithPresence(t *testing.T) {
 	testutil.FailErr(t, "build held plan", err)
 
 	combined, _, err := hitl.ComposeCapabilityApprovals(action, []*hitl.PreparedApproval{
-		{
-			Request:  hitl.CheckpointRequest{SessionID: f.sessionID, Kind: api.CheckpointKindToolApproval, ProposedAction: &action, ApprovalPlan: pathPlan},
-			Decision: pathDecision,
-		},
-		{
-			Request:  hitl.CheckpointRequest{SessionID: f.sessionID, Kind: api.CheckpointKindToolApproval, ProposedAction: &action, ApprovalPlan: heldPlan},
-			Decision: &gate.Decision{Primary: api.GateSecretExposure, Posture: gate.PostureBalanced},
-		},
+		{Request: hitl.CheckpointRequest{SessionID: f.sessionID, Kind: api.CheckpointKindToolApproval, ProposedAction: &action, ApprovalPlan: pathPlan}},
+		{Request: hitl.CheckpointRequest{SessionID: f.sessionID, Kind: api.CheckpointKindToolApproval, ProposedAction: &action, ApprovalPlan: heldPlan}},
 	})
 	testutil.FailErr(t, "compose combined approval plan", err)
 	if len(combined.PathSubjects) != 1 || combined.Held == nil {
@@ -347,7 +341,7 @@ func TestCombinedPathAndHeldReleaseRequiresPathRungsWithPresence(t *testing.T) {
 
 	var approveOptionID string
 	for _, opt := range combined.Options {
-		if opt.DecisionAction == api.ApprovalOptionApprove {
+		if opt.DecisionAction == hitl.ApprovalOptionApprove {
 			approveOptionID = opt.ID
 			break
 		}
