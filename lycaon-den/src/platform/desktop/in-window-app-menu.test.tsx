@@ -25,10 +25,18 @@ vi.mock("../windows/current-window.ts", () => ({
 
 const { appMenuOpenRequests, inWindowAppMenuItems, requestAppMenuOpen } = await import("./in-window-app-menu.ts");
 const { attachAppMenuCommands, resetAppMenuForTests } = await import("./app-menu.ts");
-const { seedStockFrame, stockId } = await import("../../contributions/stock-frame-test.ts");
+const { seedStockFrame, stockBindingId, stockId } = await import("../../contributions/stock-frame-test.ts");
 const { resetContributionStoreForTest } = await import("../../contributions/contribution-store.ts");
 const { setShortcutPlatformForTests } = await import("../../shortcuts/platform.ts");
 const { registerCommandHandler, resetDispatcherForTests } = await import("../../shortcuts/dispatcher.ts");
+const { displayBinding } = await import("../../shortcuts/chord.ts");
+const { liveResolvedKeymap } = await import("../../contributions/frame-keymap.ts");
+const {
+  clearShortcutOverride,
+  resetShortcutPrefsForTests,
+  saveShortcutOverride,
+  shortcutOverrides,
+} = await import("../../settings/system/shortcut-prefs.ts");
 const { setWindowFullscreenForTests, setWindowMaximizedForTests } = await import("../windows/window-maximized.ts");
 const { AppMenuButton } = await import("../../components/shell/AppMenuButton.tsx");
 const { EditorState } = await import("@codemirror/state");
@@ -60,6 +68,7 @@ afterEach(() => {
   tauri = true;
   cleanup();
   document.body.replaceChildren();
+  resetShortcutPrefsForTests();
   resetDispatcherForTests();
   resetContributionStoreForTest();
   setShortcutPlatformForTests(null);
@@ -79,6 +88,31 @@ describe("inWindowAppMenuItems", () => {
     const shortcuts = help.submenu.find((item) => item.testId === `app-menu-item-${stockId("help-shortcuts")}`);
     // The one chord with an accelerator spelling, as the native bar shows it.
     expect(shortcuts?.shortcut).toBe("Ctrl+/");
+  });
+
+  it("reflects Linux shortcut overrides and reset in displayed chords matching the effective keymap", async () => {
+    const bindingId = stockBindingId("help-shortcuts");
+    const commandId = stockId("help-shortcuts");
+    const displayedFor = () =>
+      section(inWindowAppMenuItems(), "Help").submenu.find(
+        (item) => item.testId === `app-menu-item-${commandId}`,
+      )?.shortcut;
+    const effectiveFor = () => {
+      const resolved = liveResolvedKeymap("linux", shortcutOverrides()).byCommand.get(commandId)?.[0];
+      return resolved ? displayBinding(resolved, "linux") : undefined;
+    };
+
+    expect(displayedFor()).toBe("Ctrl+/");
+    expect(displayedFor()).toBe(effectiveFor());
+
+    const saved = await saveShortcutOverride(bindingId, "Mod+Alt+/");
+    expect(saved).toEqual({ ok: true });
+    expect(displayedFor()).toBe("Ctrl+Alt+/");
+    expect(displayedFor()).toBe(effectiveFor());
+
+    await clearShortcutOverride(bindingId);
+    expect(displayedFor()).toBe("Ctrl+/");
+    expect(displayedFor()).toBe(effectiveFor());
   });
 
   it("runs a chosen command through the menu activation gate", () => {

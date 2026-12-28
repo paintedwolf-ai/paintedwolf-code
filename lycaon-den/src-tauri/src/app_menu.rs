@@ -315,14 +315,27 @@ mod tests {
     fn a_pull_out_reads_its_items_from_the_spec() {
         let section: MenuSectionSpec = serde_json::from_str(
             r#"{"menu":"view","title":"View","groups":[[{"id":"submenu:view:2:Line layout","title":"Line layout",
-            "accelerator":null,"enabled":true,"submenu":[{"id":"off","title":"Off","accelerator":null,"enabled":true,"checked":true}]}]]}"#,
+            "accelerator":null,"enabled":true,"submenu":[
+                {"id":"off","title":"Off","accelerator":"CmdOrCtrl+1","enabled":true,"checked":false},
+                {"id":"wrap","title":"Wrap","accelerator":null,"enabled":true,"checked":true},
+                {"id":"pretty","title":"Pretty","accelerator":null,"enabled":false}
+            ]}]]}"#,
         )
         .expect("spec");
         let pull_out = &section.groups[0][0];
         let items = pull_out.submenu.as_ref().expect("pull-out items");
+        assert_eq!(items.len(), 3);
         assert_eq!(items[0].title, "Off");
-        assert_eq!(items[0].checked, Some(true));
+        assert_eq!(items[0].accelerator.as_deref(), Some("CmdOrCtrl+1"));
+        assert!(items[0].enabled);
+        assert_eq!(items[0].checked, Some(false));
         assert!(items[0].submenu.is_none());
+        assert_eq!(items[1].title, "Wrap");
+        assert!(items[1].enabled);
+        assert_eq!(items[1].checked, Some(true));
+        assert_eq!(items[2].title, "Pretty");
+        assert!(!items[2].enabled);
+        assert_eq!(items[2].checked, None);
     }
 
     #[test]
