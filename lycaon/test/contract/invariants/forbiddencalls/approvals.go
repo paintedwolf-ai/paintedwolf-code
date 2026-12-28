@@ -169,7 +169,7 @@ var isolation = []invariants.Invariant{{
 			}
 			for site, n := range minted {
 				if n > 1 {
-					r.Report(invariants.ID{Call: "check", Finding: "violation", Key: site}, "%s mints %d hard denies, want one", site, n)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s mints %d hard denies, want one", site, n)
 				}
 			}
 		}
