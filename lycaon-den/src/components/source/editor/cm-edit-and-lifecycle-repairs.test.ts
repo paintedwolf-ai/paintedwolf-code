@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { Compartment, EditorSelection, EditorState, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { history, indentUnit, undo } from "@codemirror/language";
+import { history, undo } from "@codemirror/commands";
+import { indentUnit } from "@codemirror/language";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { joinLines, toLowerCase, toUpperCase } from "./editor-commands.ts";
 import { convertIndentationCommand } from "./indent-convert.ts";
