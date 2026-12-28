@@ -112,14 +112,20 @@ func (s *Store) QueryContext(ctx context.Context, query string, args ...any) (*s
 }
 
 // QueryRowContext runs on the read-only pool, reusing any active ReadScope
-// snapshot pinned to ctx.
+// snapshot pinned to ctx. A snapshot pin failure is propagated through the
+// returned Row rather than falling through to an independent reader query.
 func (s *Store) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	if s == nil || s.reader == nil {
 		panic("query durable store: nil reader")
 	}
 	if scope := readScopeFrom(ctx); scope != nil {
 		tx, owned, err := scope.pin(ctx, s)
-		if err == nil && tx != nil && !owned {
+		if err != nil {
+			failedCtx, cancel := context.WithCancelCause(ctx)
+			cancel(err)
+			return s.reader.QueryRowContext(failedCtx, query, args...)
+		}
+		if tx != nil && !owned {
 			return tx.QueryRowContext(ctx, query, args...)
 		}
 		if owned && tx != nil {

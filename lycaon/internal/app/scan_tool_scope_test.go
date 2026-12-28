@@ -315,3 +315,125 @@ func TestScanToolsEnforceSharedCallerScope(t *testing.T) {
 		t.Fatalf("unrestricted pruned scan lost stored totals: count=%d stored=%d", prunedRec.FindingsCount, prunedRec.FindingsStored)
 	}
 }
+
+// TestScanToolsRejectChangedRootIncarnationAloneAndAlongsideVisibleMember
+// proves that ScopeFullPass uses the same (project, root, incarnation) identity
+// rule as SQL: after a root at the same path changes incarnation, an old pass
+// over that root is rejected when alone and omitted with a gap (and no old scan
+// IDs or counts) when alongside a currently visible member.
+func TestScanToolsRejectChangedRootIncarnationAloneAndAlongsideVisibleMember(t *testing.T) {
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "scan-tool-incarnation.db")
+	sqlStore := scanbase.NewSQLStore(store)
+	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
+
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	canonA := scanRootPath(dirA)
+	canonB := scanRootPath(dirB)
+
+	projects := project.NewSQLRegistry(store)
+	proj, err := projecttest.CreateWithRoot(ctx, projects, dirA)
+	testutil.FailErr(t, "create project", err)
+	rootA := proj.Roots[0]
+	rootBChange, err := projects.AttachRoot(ctx, proj.ID, project.AttachRootParams{Path: dirB, Label: "folder-b"})
+	testutil.FailErr(t, "attach folder-b", err)
+	rootB := *rootBChange.Added
+	t0 := time.Date(2026, 4, 2, 20, 0, 0, 0, time.UTC)
+
+	seedScopedToolScan(t, ctx, sqlStore, "scan-a-live", "assess-a-live", canonA, "opengrep",
+		[]api.SecurityFinding{{
+			RuleID: "r.live", Level: api.FindingLevelHigh, Message: "live finding",
+			Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-live"},
+			Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+			Locations:    []api.SecurityFindingLocation{{URI: "pkg/live.go", StartLine: 1}},
+		}}, nil, t0)
+	seedScopedToolScan(t, ctx, sqlStore, "scan-b-stale", "assess-b-stale", canonB, "opengrep",
+		[]api.SecurityFinding{{
+			RuleID: "r.stale", Level: api.FindingLevelHigh, Message: "stale incarnation finding",
+			Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-stale"},
+			Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+			Locations:    []api.SecurityFindingLocation{{URI: "pkg/stale.go", StartLine: 1}},
+		}}, nil, t0.Add(time.Second))
+
+	bindScan := func(passID, canonPath, scanID string) {
+		t.Helper()
+		ts := t0.UTC().Format(time.RFC3339)
+		_, err := store.ExecContext(ctx, `
+			INSERT OR IGNORE INTO security_assessments (
+				id, canonical_path, source_snapshot_id, required_scanners_json, is_complete,
+				target_kind, target_paths_json, deleted_paths_json, trigger, created_at
+			) VALUES (?, ?, 'snap-test', '["opengrep"]', 1, 'full', '[]', '[]', 'manual', ?)`,
+			passID, canonPath, ts)
+		testutil.FailErr(t, "insert assessment "+passID, err)
+		_, err = store.ExecContext(ctx,
+			`INSERT OR IGNORE INTO assessment_scan_bindings (assessment_id, scan_id, created_at) VALUES (?, ?, ?)`,
+			passID, scanID, ts)
+		testutil.FailErr(t, "bind "+scanID+" to "+passID, err)
+	}
+
+	staleInc := rootB.Incarnation() + "-old"
+	// Pass 1: stale incarnation at folder B alone.
+	testutil.FailErr(t, "insert pass-stale-alone", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-stale-alone", CanonicalPath: canonB, Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0, StartOrder: 1,
+		RequiredRoots: []scanbase.RequiredRoot{
+			{RootID: rootB.ID, Incarnation: staleInc, ProjectID: proj.ID, CanonicalPath: canonB, Scanners: []string{"opengrep"}},
+		},
+	}))
+	bindScan("pass-stale-alone", canonB, "scan-b-stale")
+
+	// Pass 2: live folder A alongside stale incarnation at folder B.
+	testutil.FailErr(t, "insert pass-mixed-inc", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-mixed-inc", CanonicalPath: canonA, Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0.Add(time.Minute), StartOrder: 2,
+		RequiredRoots: []scanbase.RequiredRoot{
+			{RootID: rootA.ID, Incarnation: rootA.Incarnation(), ProjectID: proj.ID, CanonicalPath: canonA, Scanners: []string{"opengrep"}},
+			{RootID: rootB.ID, Incarnation: staleInc, ProjectID: proj.ID, CanonicalPath: canonB, Scanners: []string{"opengrep"}},
+		},
+	}))
+	bindScan("pass-mixed-inc", canonA, "scan-a-live")
+	bindScan("pass-mixed-inc", canonB, "scan-b-stale")
+
+	profiles := []sandbox.ToolProfile{{ID: "unlimited", Tools: map[string]bool{"read": true}}}
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
+	boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
+	roots := scanRoots{projects: projects, host: &toolhost.Runtime{Boundary: boundary}}
+	reg := tools.NewDefaultRegistry()
+	views := scantoolapi.ResultViews{Reads: sqlStore.Reads, FullPasses: sqlStore.FullPasses, ResolveScope: roots.toolScope}
+	testutil.FailErr(t, "register scan tools", scantoolapi.RegisterScanTools(reg, coord, views, stubToolScannerRegistry{}, stubToolFullRequester{}, nil, nil, nil))
+
+	// Both folder A and folder B (current incarnation) are mounted.
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: proj.ID, SessionID: "sess-inc", Agent: "unlimited"},
+		Source: tools.InvocationSource{
+			Roots: []projectroot.RootRef{
+				{ID: rootA.ID, Label: "main", Path: dirA, IsPrimary: true},
+				{ID: rootB.ID, Label: "folder-b", Path: dirB},
+			},
+		},
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
+
+	// (a) Changed root alone must be rejected as not found.
+	if _, err := reg.Run(ctx, "scan_summary", map[string]any{"pass_id": "pass-stale-alone"}, tctx); err == nil {
+		t.Fatal("scan_summary(pass-stale-alone) succeeded, want rejection for stale root incarnation")
+	}
+
+	// (b) Changed root alongside a visible member keeps only folder A, omits
+	// scan-b-stale ID/counts/findings, and reports withheld/partial.
+	mixedRaw, err := reg.Run(ctx, "scan_summary", map[string]any{"pass_id": "pass-mixed-inc", "view": "full"}, tctx)
+	testutil.FailErr(t, "scan_summary pass-mixed-inc", err)
+	if strings.Contains(mixedRaw, "scan-b-stale") || strings.Contains(mixedRaw, "pkg/stale.go") {
+		t.Fatalf("pass-mixed-inc leaked stale incarnation member: %s", mixedRaw)
+	}
+	var receipt scantoolapi.ScanPackToolResult
+	testutil.FailErr(t, "unmarshal mixed receipt", json.Unmarshal([]byte(mixedRaw), &receipt))
+	if len(receipt.ScanIDs) != 1 || receipt.ScanIDs[0] != "scan-a-live" {
+		t.Fatalf("pass-mixed-inc scan_ids = %v, want [scan-a-live]", receipt.ScanIDs)
+	}
+	if receipt.FindingsCount != 1 || !receipt.Withheld || receipt.CoverageStatus == api.ScanCoverageComplete {
+		t.Fatalf("pass-mixed-inc scope mismatch: count=%d withheld=%v cov=%q",
+			receipt.FindingsCount, receipt.Withheld, receipt.CoverageStatus)
+	}
+}

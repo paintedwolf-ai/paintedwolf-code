@@ -198,46 +198,52 @@ func narrowGuidance(guidance []api.ScanGuidanceSummary, visibleFindings []api.Se
 }
 
 // ScopeFullPass narrows a full pass to only roots and members visible to this
-// invocation. omitted is true when any root or member lies outside the scope.
+// invocation using the same project, root, and incarnation identity rule as SQL
+// (including legacy passes with no frozen roots). omitted is true when any root
+// or member lies outside the scope.
 func (s CallerScope) ScopeFullPass(pass scanbase.FullPass) (scanbase.FullPass, bool, map[string]AuthorizedFolder) {
 	if !s.Enforced {
 		return pass, false, nil
-	}
-	if s.ProjectID != "" {
-		for _, r := range pass.RequiredRoots {
-			if r.ProjectID != "" && r.ProjectID != s.ProjectID {
-				return scanbase.FullPass{ID: pass.ID}, true, nil
-			}
-		}
-	}
-	folderByPath := make(map[string]AuthorizedFolder, len(s.Folders))
-	for _, f := range s.Folders {
-		folderByPath[normalizeScopePath(f.CanonicalPath)] = f
 	}
 	scoped := pass
 	scoped.RequiredRoots = nil
 	scoped.Members = nil
 	omitted := false
-	for _, r := range pass.RequiredRoots {
-		f, ok := folderByPath[normalizeScopePath(r.CanonicalPath)]
-		if !ok || (f.RootID != "" && r.RootID != "" && f.RootID != r.RootID) {
-			omitted = true
-			continue
+	acceptedByPath := make(map[string]AuthorizedFolder, len(s.Folders))
+
+	if len(pass.RequiredRoots) > 0 {
+		for _, r := range pass.RequiredRoots {
+			if s.ProjectID != "" && r.ProjectID != "" && r.ProjectID != s.ProjectID {
+				omitted = true
+				continue
+			}
+			f, ok := s.FolderForPath(r.CanonicalPath)
+			if !ok || r.RootID != f.RootID || (f.Incarnation != "" && r.Incarnation != f.Incarnation) {
+				omitted = true
+				continue
+			}
+			scoped.RequiredRoots = append(scoped.RequiredRoots, r)
+			acceptedByPath[normalizeScopePath(r.CanonicalPath)] = f
 		}
-		scoped.RequiredRoots = append(scoped.RequiredRoots, r)
+	} else {
+		// Legacy pass with no frozen required roots: match by folder path.
+		for _, f := range s.Folders {
+			acceptedByPath[normalizeScopePath(f.CanonicalPath)] = f
+		}
 	}
+
 	for _, m := range pass.Members {
 		canon := m.CanonicalPath
 		if canon == "" {
 			canon = pass.CanonicalPath
 		}
-		if _, ok := folderByPath[normalizeScopePath(canon)]; !ok {
+		if _, ok := acceptedByPath[normalizeScopePath(canon)]; !ok {
 			omitted = true
 			continue
 		}
 		scoped.Members = append(scoped.Members, m)
 	}
-	return scoped, omitted, folderByPath
+	return scoped, omitted, acceptedByPath
 }
 
 func queryScopedScan(scoped api.CodeScan, req scanbase.QueryRequest) (*api.ScanQueryResponse, error) {
