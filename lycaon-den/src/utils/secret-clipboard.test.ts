@@ -30,14 +30,14 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function createDummyNativeClipboard() {
-  let nextReceipt = 0;
+function createDummyNativeClipboard(initialReceipt = 0) {
+  let nextReceipt = initialReceipt;
   let owner: { receipt: number; value: string } | null = null;
   let externalValue: string | null = null;
   const clearCalls: number[] = [];
   return {
-    acquire(value: string): number {
-      const receipt = ++nextReceipt;
+    acquire(value: string, explicitReceipt?: number): number {
+      const receipt = explicitReceipt ?? ++nextReceipt;
       owner = { receipt, value };
       externalValue = null;
       return receipt;
@@ -69,30 +69,50 @@ describe("secret clipboard lease", () => {
     expect(adapter.clear.mock.calls).toEqual([[9]]);
   });
 
-  it("restarts the timer for a second copy and clears only that copy", async () => {
+  it("restarts the deadline for a second copy without clearing the newer copy when the earlier deadline elapses", async () => {
     vi.useFakeTimers();
-    const adapter = { write: vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(2), clear: vi.fn(async () => {}) };
+    const board = createDummyNativeClipboard();
+    const adapter = {
+      write: vi.fn(async (value: string) => board.acquire(value)),
+      clear: board.clear,
+    };
     const lease = secretClipboardLease(adapter);
     await lease.write("first");
     await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS / 2);
     await lease.write("second");
-    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS - 1);
-    expect(adapter.clear).not.toHaveBeenCalled();
+    // At first's deadline, conditional clear(1) cannot clear second's owned content.
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS / 2);
+    expect(board.currentValue()).toBe("second");
+    // Second stays available until its exact deadline.
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS / 2 - 1);
+    expect(board.currentValue()).toBe("second");
     await vi.advanceTimersByTimeAsync(1);
-    expect(adapter.clear.mock.calls).toEqual([[2]]);
+    expect(board.currentValue()).toBeNull();
+    expect(board.clearCalls).toEqual([1, 2]);
   });
 
-  it("ignores a late completion from an earlier copy", async () => {
+  it("ignores UI credit for a late earlier copy while preserving the newer copy until its own expiry", async () => {
     vi.useFakeTimers();
+    const board = createDummyNativeClipboard();
     const first = deferred<number>();
-    const adapter = { write: vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(2), clear: vi.fn(async () => {}) };
+    const adapter = {
+      write: vi.fn().mockReturnValueOnce(first.promise).mockImplementationOnce(async (value: string) => board.acquire(value, 2)),
+      clear: board.clear,
+    };
     const lease = secretClipboardLease(adapter);
     const old = lease.write("first");
     expect(await lease.write("second")).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
     first.resolve(1);
     expect(await old).toBe(false);
-    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS);
-    expect(adapter.clear.mock.calls).toEqual([[2]]);
+    expect(board.currentValue()).toBe("second");
+    // At second's exact deadline (55_000ms later), second clears; first's later conditional clear(1) is a no-op.
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS - 5_001);
+    expect(board.currentValue()).toBe("second");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(board.currentValue()).toBeNull();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(board.clearCalls).toEqual([2, 1]);
   });
 
   it("keeps the earlier timer when a later write fails", async () => {
@@ -167,7 +187,7 @@ describe("secret clipboard lease", () => {
     expect(board.currentValue()).toBeNull();
   });
 
-  it("expires the actual newest native receipt when acknowledgements arrive in reversed native ownership order", async () => {
+  it("expires both receipts at their exact deadlines when acknowledgements arrive reversed, without clearing newer native owner", async () => {
     vi.useFakeTimers();
     const board = createDummyNativeClipboard();
     const first = deferred<number>();
@@ -182,21 +202,56 @@ describe("secret clipboard lease", () => {
     const secondWrite = lease.write("dummy-b");
 
     // Native side commits B first (receipt 1), then A second (receipt 2).
-    const receiptB = board.acquire("dummy-b");
+    const receiptB = board.acquire("dummy-b", 1);
     second.resolve(receiptB);
     expect(await secondWrite).toBe(true);
 
     await vi.advanceTimersByTimeAsync(5_000);
-    const receiptA = board.acquire("dummy-a");
+    const receiptA = board.acquire("dummy-a", 2);
     first.resolve(receiptA);
-    // UI credit stays false for the superseded JS request, while expiry tracks the actual native owner (receipt 2).
+    // UI credit stays false for the superseded JS request, while A owns the native clipboard.
     expect(await firstWrite).toBe(false);
     expect(board.currentValue()).toBe("dummy-a");
 
-    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS - 1);
-    expect(board.clear).not.toHaveBeenCalled();
+    // At B's deadline (55_000ms later), conditional clear(1) fires but native equality preserves A.
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS - 5_000);
+    expect(board.clearCalls).toEqual([receiptB]);
+    expect(board.currentValue()).toBe("dummy-a");
+
+    // At A's exact deadline (5_000ms later), conditional clear(2) clears A.
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(board.currentValue()).toBe("dummy-a");
     await vi.advanceTimersByTimeAsync(1);
-    expect(board.clearCalls).toEqual([receiptA]);
+    expect(board.clearCalls).toEqual([receiptB, receiptA]);
+    expect(board.currentValue()).toBeNull();
+  });
+
+  it("treats native receipts as opaque across decreasing rollover values (0xffffffff -> 1)", async () => {
+    vi.useFakeTimers();
+    const board = createDummyNativeClipboard();
+    const adapter = {
+      write: vi.fn()
+        .mockImplementationOnce(async (value: string) => board.acquire(value, 0xffffffff))
+        .mockImplementationOnce(async (value: string) => board.acquire(value, 1)),
+      clear: board.clear,
+    };
+    const lease = secretClipboardLease(adapter);
+
+    expect(await lease.write("before-wrap")).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await lease.write("after-wrap")).toBe(true);
+    expect(board.currentValue()).toBe("after-wrap");
+
+    // At first receipt's deadline (50_000ms later), conditional clear(0xffffffff) must NOT clear receipt 1.
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS - 10_000);
+    expect(board.clearCalls).toEqual([0xffffffff]);
+    expect(board.currentValue()).toBe("after-wrap");
+
+    // At rolled-over receipt 1's exact deadline (10_000ms later), clear(1) clears it.
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(board.currentValue()).toBe("after-wrap");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(board.clearCalls).toEqual([0xffffffff, 1]);
     expect(board.currentValue()).toBeNull();
   });
 

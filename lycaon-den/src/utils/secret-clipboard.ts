@@ -27,26 +27,39 @@ export function secretClipboardLease(adapter = {
   clear: clearSecretClipboardText,
 }) {
   let latestRequest = 0;
-  let ownedCopy: SecretClipboardCopy | undefined;
+  const pending = new Map<SecretClipboardCopy, number>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const scheduleExpiry = (copy: SecretClipboardCopy) => {
-    if (ownedCopy !== undefined && copy <= ownedCopy) return;
-    ownedCopy = copy;
+  const armNext = () => {
     clearTimeout(timer);
+    timer = undefined;
+    if (pending.size === 0) return;
+    let nextDeadline = Infinity;
+    for (const deadline of pending.values()) {
+      if (deadline < nextDeadline) nextDeadline = deadline;
+    }
+    const delay = Math.max(0, nextDeadline - Date.now());
     timer = setTimeout(() => {
-      if (ownedCopy === copy) {
-        ownedCopy = undefined;
-        timer = undefined;
+      const now = Date.now();
+      const due: SecretClipboardCopy[] = [];
+      for (const [copy, deadline] of pending) {
+        if (deadline <= now) {
+          pending.delete(copy);
+          due.push(copy);
+        }
       }
-      void adapter.clear(copy).catch(() => {});
-    }, SECRET_COPY_LIFETIME_MS);
+      armNext();
+      for (const copy of due) {
+        void adapter.clear(copy).catch(() => {});
+      }
+    }, delay);
   };
 
   const write = async (text: string): Promise<boolean> => {
     const request = ++latestRequest;
     const copy = await adapter.write(text);
-    scheduleExpiry(copy);
+    pending.set(copy, Date.now() + SECRET_COPY_LIFETIME_MS);
+    armNext();
     return request === latestRequest;
   };
   return { write };
