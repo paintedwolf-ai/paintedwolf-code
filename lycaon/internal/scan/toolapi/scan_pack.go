@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,10 +34,11 @@ type ScanPackPerScan struct {
 	CoverageStatus        api.ScanCoverageStatus   `json:"coverage_status,omitempty"`
 	// Progress is how far a chunked pass has come; Delta is what a
 	// path-scoped scan introduced and fixed against its base.
-	Progress *api.ScanProgress         `json:"progress,omitempty"`
-	Delta    *api.ScanDelta            `json:"delta,omitempty"`
-	Error    string                    `json:"error,omitempty"`
-	Guidance []api.ScanGuidanceSummary `json:"guidance_preview,omitempty"`
+	Progress           *api.ScanProgress         `json:"progress,omitempty"`
+	Delta              *api.ScanDelta            `json:"delta,omitempty"`
+	DetailsUnavailable bool                      `json:"details_unavailable,omitempty"`
+	Error              string                    `json:"error,omitempty"`
+	Guidance           []api.ScanGuidanceSummary `json:"guidance_preview,omitempty"`
 }
 
 type ScanPackUncoveredRoot struct {
@@ -56,9 +58,10 @@ type ScanPackToolResult struct {
 	GuidancePreview []ScanPackGuidance      `json:"guidance_preview,omitempty"`
 	FindingsStored  int                     `json:"findings_stored,omitempty"`
 	Findings        []ScanPackFinding       `json:"findings,omitempty"`
-	Withheld        bool                    `json:"withheld,omitempty"`
-	Message         string                  `json:"message,omitempty"`
-	WaitTimedOut    bool                    `json:"wait_timed_out,omitempty"`
+	Withheld           bool                    `json:"withheld,omitempty"`
+	DetailsUnavailable bool                    `json:"details_unavailable,omitempty"`
+	Message            string                  `json:"message,omitempty"`
+	WaitTimedOut       bool                    `json:"wait_timed_out,omitempty"`
 }
 
 type ReceiptOptions struct {
@@ -99,12 +102,13 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		PerScan: make([]ScanPackPerScan, 0, len(scopedPass.Members)),
 	}
 	var (
-		missing       []string
-		records       []*api.CodeScan
-		anyFailed     bool
-		anyWithheld   = omitted
-		errMsg        string
-		totalFindings int
+		missing               []string
+		records               []*api.CodeScan
+		anyFailed             bool
+		anyWithheld           = omitted
+		anyDetailsUnavailable bool
+		errMsg                string
+		totalFindings         int
 	)
 	for _, member := range scopedPass.Members {
 		canon := member.CanonicalPath
@@ -137,14 +141,19 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 				}
 				rec = hydrated[0]
 			}
+			var counts scanfindings.ScanCounts
 			if options.scope.Enforced {
-				scopedRec, _, withheld := options.scope.NarrowScan(*rec, folderByPath[normalizeScopePath(canon)])
+				var withheld bool
+				scopedRec, scopedCounts, withheld := options.scope.NarrowScan(*rec, folderByPath[normalizeScopePath(canon)])
 				rec = &scopedRec
+				counts = scopedCounts
 				anyWithheld = anyWithheld || withheld
 			}
+			unavailable := scanDetailsUnavailable(rec, counts)
+			anyDetailsUnavailable = anyDetailsUnavailable || unavailable
 			out.ScanIDs = append(out.ScanIDs, rec.ID)
 			records = append(records, rec)
-			row, failed, recErr, err := perScanRowFromScan(rec, rootID, options.full)
+			row, failed, recErr, err := perScanRowFromScan(rec, rootID, options.full, unavailable)
 			if err != nil {
 				return "", err
 			}
@@ -160,6 +169,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 	}
 	out.FindingsCount = totalFindings
 	out.Withheld = anyWithheld
+	out.DetailsUnavailable = anyDetailsUnavailable
 	if !scopedPass.Finished() {
 		out.Status = api.CodeScanStatusPending
 		if options.waitTimedOut {
@@ -196,51 +206,64 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 	default:
 		out.Status = api.CodeScanStatusComplete
 		out.CoverageStatus = scopedCoverage
-		if len(records) > 0 {
-			storeForPaths := v.Reads
-			if options.scanPaths != nil {
-				storeForPaths = nil
-			}
-			folders, err := aggregateScanPackByRoot(ctx, storeForPaths, records, rootIDs, options.scanPaths)
-			if err != nil {
-				return "", err
-			}
-			merged := flattenFolderFindings(folders)
-			if canDeriveMergedTotal(records) {
-				out.FindingsStored = len(merged)
-			}
-			if options.full {
-				out.Findings = merged
-				out.GuidancePreview = previewGuidanceByRoot(folders, 0)
-			} else {
-				out.GuidancePreview = previewGuidanceByRoot(folders, 12)
-			}
+		storeForPaths := v.Reads
+		if options.scanPaths != nil {
+			storeForPaths = nil
 		}
-		out.Message = finishedPassCompleteMessage(out, len(out.ScanIDs), canDeriveMergedTotal(records))
+		if err := populateScanPackAggregate(ctx, storeForPaths, records, rootIDs, options, &out); err != nil {
+			return "", err
+		}
+		out.Message = finishedPackCompleteMessage(out, out.CoverageStatus != api.ScanCoverageComplete, len(out.ScanIDs))
 	}
 	return encodeScanPackResult(out)
 }
 
-func canDeriveMergedTotal(records []*api.CodeScan) bool {
-	for _, rec := range records {
-		if rec == nil {
-			continue
-		}
-		if rec.DetailPrunedAt != "" && (rec.FindingsCount > 0 || rec.FindingsStored > 0) {
-			return false
-		}
-		if len(rec.Findings) == 0 && rec.FindingsStored > 0 {
-			return false
-		}
+func scanDetailsUnavailable(rec *api.CodeScan, counts scanfindings.ScanCounts) bool {
+	if counts.Unchecked {
+		return true
 	}
-	return true
+	if rec == nil {
+		return false
+	}
+	if rec.DetailPrunedAt != "" && (rec.FindingsCount > 0 || rec.FindingsStored > 0) {
+		return true
+	}
+	return len(rec.Findings) == 0 && rec.FindingsStored > 0
 }
 
-func finishedPassCompleteMessage(out ScanPackToolResult, engineCount int, mergedKnown bool) string {
-	if out.Withheld {
-		return "scan finished with partial visibility; some work or findings are outside this scope"
+func populateScanPackAggregate(
+	ctx context.Context,
+	storeForPaths *scanbase.ReadStore,
+	records []*api.CodeScan,
+	rootIDs map[string]string,
+	options ReceiptOptions,
+	out *ScanPackToolResult,
+) error {
+	if len(records) == 0 {
+		return nil
 	}
-	if out.CoverageStatus != api.ScanCoverageComplete {
+	folders, err := aggregateScanPackByRoot(ctx, storeForPaths, records, rootIDs, options.scanPaths)
+	if err != nil {
+		return err
+	}
+	merged := flattenFolderFindings(folders)
+	if !out.DetailsUnavailable {
+		out.FindingsStored = len(merged)
+	}
+	if options.full {
+		out.Findings = merged
+		out.GuidancePreview = previewGuidanceByRoot(folders, 0)
+	} else {
+		out.GuidancePreview = previewGuidanceByRoot(folders, 12)
+	}
+	return nil
+}
+
+func finishedPackCompleteMessage(out ScanPackToolResult, incompleteCoverage bool, engineCount int) string {
+	if out.Withheld || out.DetailsUnavailable {
+		return ""
+	}
+	if incompleteCoverage {
 		if len(out.UncoveredRoots) > 0 {
 			return fmt.Sprintf("scan finished with incomplete coverage (%s): %s; review per_scan and uncovered_roots", out.CoverageStatus, formatUncoveredRoots(out.UncoveredRoots))
 		}
@@ -248,9 +271,6 @@ func finishedPassCompleteMessage(out ScanPackToolResult, engineCount int, merged
 	}
 	if out.FindingsCount == 0 {
 		return "scan complete with zero findings"
-	}
-	if !mergedKnown {
-		return fmt.Sprintf("scan complete with %d raw finding(s) across %d engine(s); merged total unavailable because scan details were pruned", out.FindingsCount, engineCount)
 	}
 	return fmt.Sprintf("scan complete with %d raw finding(s) and %d package-aware merged finding(s) across %d engine(s); pass scan_ids to scan_query", out.FindingsCount, out.FindingsStored, engineCount)
 }
@@ -338,7 +358,7 @@ func (v ResultViews) waitForFullPass(ctx context.Context, passID string) (scanba
 	}
 }
 
-func perScanRowFromScan(rec *api.CodeScan, rootID string, full bool) (ScanPackPerScan, bool, string, error) {
+func perScanRowFromScan(rec *api.CodeScan, rootID string, full, detailsUnavailable bool) (ScanPackPerScan, bool, string, error) {
 	row := ScanPackPerScan{
 		ScanID:                rec.ID,
 		RootID:                rootID,
@@ -350,6 +370,7 @@ func perScanRowFromScan(rec *api.CodeScan, rootID string, full bool) (ScanPackPe
 		ScanScope:             rec.ScanScope,
 		SupportedQueryFilters: rec.SupportedQueryFilters,
 		CoverageStatus:        rec.CoverageStatus,
+		DetailsUnavailable:    detailsUnavailable,
 		Error:                 rec.Error,
 	}
 	warnings := rec.Warnings
@@ -383,13 +404,16 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		return ScanPackToolResult{}, fmt.Errorf("no scan ids")
 	}
 	loaded := make([]*api.CodeScan, len(scanIDs))
+	loadedUnavailable := make([]bool, len(scanIDs))
 	var records []*api.CodeScan
 	anyWithheld := false
+	anyDetailsUnavailable := false
 	for i, id := range scanIDs {
 		rec, err := v.Reads.Get(ctx, id)
 		if err != nil {
 			return ScanPackToolResult{}, err
 		}
+		var counts scanfindings.ScanCounts
 		if options.scope.Enforced {
 			folder, allowed, err := options.scope.AuthorizeScan(ctx, v.FullPasses, rec)
 			if err != nil {
@@ -398,10 +422,14 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 			if !allowed {
 				return ScanPackToolResult{}, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
 			}
-			scoped, _, withheld := options.scope.NarrowScan(*rec, folder)
+			scoped, scopedCounts, withheld := options.scope.NarrowScan(*rec, folder)
 			rec = &scoped
+			counts = scopedCounts
 			anyWithheld = anyWithheld || withheld
 		}
+		unavailable := scanDetailsUnavailable(rec, counts)
+		loadedUnavailable[i] = unavailable
+		anyDetailsUnavailable = anyDetailsUnavailable || unavailable
 		loaded[i] = rec
 		if rec != nil {
 			records = append(records, rec)
@@ -425,7 +453,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 			perScan = append(perScan, ScanPackPerScan{ScanID: id, Status: api.CodeScanStatusPending})
 			continue
 		}
-		row, failed, recErr, err := perScanRowFromScan(rec, rootIDForPath(rootIDs, rec.CanonicalPath), options.full)
+		row, failed, recErr, err := perScanRowFromScan(rec, rootIDForPath(rootIDs, rec.CanonicalPath), options.full, loadedUnavailable[i])
 		if err != nil {
 			return ScanPackToolResult{}, err
 		}
@@ -442,24 +470,16 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		perScan = append(perScan, row)
 	}
 	out := ScanPackToolResult{
-		ScanIDs:       scanIDs,
-		PerScan:       perScan,
-		FindingsCount: totalFindings,
-		Withheld:      anyWithheld,
-		Error:         errMsg,
+		ScanIDs:            scanIDs,
+		PerScan:            perScan,
+		FindingsCount:      totalFindings,
+		Withheld:           anyWithheld,
+		DetailsUnavailable: anyDetailsUnavailable,
+		Error:              errMsg,
 	}
 	if !anyRunning && !anyFailed && len(records) == len(scanIDs) {
-		folders, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
-		if err != nil {
+		if err := populateScanPackAggregate(ctx, v.Reads, records, rootIDs, options, &out); err != nil {
 			return ScanPackToolResult{}, err
-		}
-		merged := flattenFolderFindings(folders)
-		out.FindingsStored = len(merged)
-		if options.full {
-			out.Findings = merged
-			out.GuidancePreview = previewGuidanceByRoot(folders, 0)
-		} else {
-			out.GuidancePreview = previewGuidanceByRoot(folders, 12)
 		}
 	}
 	switch {
@@ -474,18 +494,9 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 	case anyFailed:
 		out.Status = api.CodeScanStatusFailed
 		out.Message = "one or more scanners failed; read per_scan error fields or GET /v1/projects/{id}/scans/{scan_id}?view=full"
-	case anyWithheld:
-		out.Status = api.CodeScanStatusComplete
-		out.Message = "scan finished with partial visibility; some work or findings are outside this scope"
-	case packHasIncompleteCoverage(perScan):
-		out.Status = api.CodeScanStatusComplete
-		out.Message = "scan finished with incomplete coverage; review per_scan coverage_status and warning_summary, and use scan_summary with view=full for diagnostic locations"
-	case totalFindings == 0:
-		out.Status = api.CodeScanStatusComplete
-		out.Message = "scan complete with zero findings"
 	default:
 		out.Status = api.CodeScanStatusComplete
-		out.Message = fmt.Sprintf("scan complete with %d raw finding(s) and %d package-aware merged finding(s) across %d engine(s); pass scan_ids to scan_query", totalFindings, out.FindingsStored, len(scanIDs))
+		out.Message = finishedPackCompleteMessage(out, packHasIncompleteCoverage(perScan), len(scanIDs))
 	}
 	return out, nil
 }
