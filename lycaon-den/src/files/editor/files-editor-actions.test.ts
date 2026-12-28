@@ -4,6 +4,31 @@ import { EditorView } from "@codemirror/view";
 import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { filesControllerFixture } from "../../test/files-controller-fixture.ts";
+
+const mockAddEditorSelectionToChat = vi.hoisted(() => vi.fn(async () => true));
+const mockBeginRenameCard = vi.hoisted(() => vi.fn(async () => {}));
+const mockRunSelectionVerbAction = vi.hoisted(() => vi.fn(async () => {}));
+const mockResolveScopeForView = vi.hoisted(() => vi.fn(async () => ({ startLine: 1, endLine: 1 })));
+const mockEmphasizeScopePreview = vi.hoisted(() => vi.fn());
+
+vi.mock("./files-selection-to-chat.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./files-selection-to-chat.ts")>();
+  return { ...actual, addEditorSelectionToChat: mockAddEditorSelectionToChat };
+});
+vi.mock("../../components/source/inline-edit/run-editor-action.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../components/source/inline-edit/run-editor-action.ts")>();
+  return {
+    ...actual,
+    beginRenameCard: mockBeginRenameCard,
+    runSelectionVerbAction: mockRunSelectionVerbAction,
+    resolveScopeForView: mockResolveScopeForView,
+  };
+});
+vi.mock("../../components/source/editor/codemirror-theme.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../components/source/editor/codemirror-theme.ts")>();
+  return { ...actual, emphasizeScopePreview: mockEmphasizeScopePreview };
+});
+
 import { createFilesEditorActions } from "./files-editor-actions.ts";
 import {
   completeFilesEditorAttach,
@@ -218,42 +243,80 @@ describe("editor context menu origin lifetime", () => {
     expect(f.runGoToDefinition).not.toHaveBeenCalled();
   });
 
-  it("drops stale secondary and secret menu callbacks after buffer switch or DOM disconnect", async () => {
+  it("executes secondary and secret menu callbacks when live and suppresses their effects after buffer switch or DOM disconnect", async () => {
     const f = setupActionsFixture();
     const menuActions = f.actions.editorContextActions(f.symbolTarget, f.viewA, 6);
 
-    // Live markSelection opens the dialog; stale invocation after switching buffers does not.
+    expect(menuActions.editorAddSelectionToChat).toBeTypeOf("function");
+    expect(menuActions.editorSymbol?.rename).toBeTypeOf("function");
+    expect(menuActions.editorSelectionVerb).toBeTypeOf("function");
+    expect(menuActions.editorEmphasizeScope).toBeTypeOf("function");
     expect(menuActions.editorSecret?.markSelection).toBeTypeOf("function");
 
+    // 1. Live invocations trigger each callback's own observable effect.
+    menuActions.editorAddSelectionToChat!();
+    menuActions.editorSymbol!.rename();
+    menuActions.editorSelectionVerb!("explain");
+    menuActions.editorEmphasizeScope!();
+    menuActions.editorSecret!.markSelection!();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(mockAddEditorSelectionToChat).toHaveBeenCalledTimes(1);
+    expect(mockBeginRenameCard).toHaveBeenCalledTimes(1);
+    expect(mockRunSelectionVerbAction).toHaveBeenCalledTimes(1);
+    expect(mockResolveScopeForView).toHaveBeenCalledTimes(1);
+    expect(mockEmphasizeScopePreview).toHaveBeenCalledTimes(1);
+    expect(f.actions.markSecretTarget()).toMatchObject({ path: "src/a.ts", line: 1 });
+
+    // 2. After switching to another buffer, every stale callback suppresses its own effect.
+    vi.clearAllMocks();
+    f.actions.setMarkSecretTarget(null);
     f.setActive(f.bufB);
     flush();
 
-    menuActions.editorAddSelectionToChat?.();
-    menuActions.editorSymbol?.rename();
-    menuActions.editorSelectionVerb?.("explain");
-    menuActions.editorEmphasizeScope?.();
-    menuActions.editorSecret?.markSelection?.();
+    menuActions.editorAddSelectionToChat!();
+    menuActions.editorSymbol!.rename();
+    menuActions.editorSelectionVerb!("explain");
+    menuActions.editorEmphasizeScope!();
+    menuActions.editorSecret!.markSelection!();
+    await Promise.resolve();
     await Promise.resolve();
 
-    expect(f.copyAbsolutePathRef).not.toHaveBeenCalled();
-    expect(f.runGoToDefinition).not.toHaveBeenCalled();
+    expect(mockAddEditorSelectionToChat).not.toHaveBeenCalled();
+    expect(mockBeginRenameCard).not.toHaveBeenCalled();
+    expect(mockRunSelectionVerbAction).not.toHaveBeenCalled();
+    expect(mockResolveScopeForView).not.toHaveBeenCalled();
+    expect(mockEmphasizeScopePreview).not.toHaveBeenCalled();
+    expect(f.actions.markSecretTarget()).toBeNull();
 
-    // Disconnecting the origin editor's DOM node invalidates captured callbacks even without a buffer switch.
+    // 3. Actually disconnecting the origin editor's DOM node suppresses every captured callback.
+    vi.clearAllMocks();
     const f2 = setupActionsFixture();
     const menuActions2 = f2.actions.editorContextActions(f2.symbolTarget, f2.viewA, 6);
-    f2.viewA!.dom.parentElement?.remove();
+    expect(f2.viewA!.dom.isConnected).toBe(true);
+    f2.viewA!.dom.parentElement!.remove();
+    expect(f2.viewA!.dom.isConnected).toBe(false);
 
-    menuActions2.editorCopyPath?.();
-    menuActions2.editorCopyRelativePath?.();
-    menuActions2.editorAddSelectionToChat?.();
-    menuActions2.editorSymbol?.rename();
-    menuActions2.editorSymbol?.goToDefinition();
-    menuActions2.editorSelectionVerb?.("explain");
-    menuActions2.editorEmphasizeScope?.();
-    menuActions2.editorSecret?.markSelection?.();
+    menuActions2.editorCopyPath!();
+    menuActions2.editorCopyRelativePath!();
+    menuActions2.editorSymbol!.goToDefinition();
+    menuActions2.editorAddSelectionToChat!();
+    menuActions2.editorSymbol!.rename();
+    menuActions2.editorSelectionVerb!("explain");
+    menuActions2.editorEmphasizeScope!();
+    menuActions2.editorSecret!.markSelection!();
+    await Promise.resolve();
+    await Promise.resolve();
 
     expect(f2.copyAbsolutePathRef).not.toHaveBeenCalled();
     expect(f2.copyRelativePathRef).not.toHaveBeenCalled();
     expect(f2.runGoToDefinition).not.toHaveBeenCalled();
+    expect(mockAddEditorSelectionToChat).not.toHaveBeenCalled();
+    expect(mockBeginRenameCard).not.toHaveBeenCalled();
+    expect(mockRunSelectionVerbAction).not.toHaveBeenCalled();
+    expect(mockResolveScopeForView).not.toHaveBeenCalled();
+    expect(mockEmphasizeScopePreview).not.toHaveBeenCalled();
+    expect(f2.actions.markSecretTarget()).toBeNull();
   });
 });
