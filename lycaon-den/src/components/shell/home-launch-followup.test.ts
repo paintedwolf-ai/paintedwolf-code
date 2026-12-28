@@ -43,6 +43,7 @@ vi.mock("../../platform/connection/app-connection.ts", () => ({
 const sharedBehavior = vi.hoisted(() => ({
   failNextMutation: false,
   mutationGate: undefined as Promise<void> | undefined,
+  onMutationEnter: undefined as (() => void) | undefined,
 }));
 
 vi.mock("../../chat/composer/shared-composer-document.ts", async (importOriginal) => {
@@ -52,6 +53,11 @@ vi.mock("../../chat/composer/shared-composer-document.ts", async (importOriginal
     applySharedComposerMutation: async (
       ...args: Parameters<typeof actual.applySharedComposerMutation>
     ) => {
+      if (sharedBehavior.onMutationEnter) {
+        const notify = sharedBehavior.onMutationEnter;
+        sharedBehavior.onMutationEnter = undefined;
+        notify();
+      }
       if (sharedBehavior.mutationGate) {
         const wait = sharedBehavior.mutationGate;
         sharedBehavior.mutationGate = undefined;
@@ -116,6 +122,7 @@ describe("home launch durable follow-up handoff", () => {
     vi.clearAllMocks();
     sharedBehavior.failNextMutation = false;
     sharedBehavior.mutationGate = undefined;
+    sharedBehavior.onMutationEnter = undefined;
     resetAppStateSnapshotForTests();
     resetComposerAttachmentsForTests();
     resetComposerDraftsForTests();
@@ -270,9 +277,10 @@ describe("home launch durable follow-up handoff", () => {
 
     // Subcase A: older stage succeeds late after edit() changed proposedText under the same launchId.
     let releaseOlderSuccess!: () => void;
+    const enteredA = new Promise<void>((resolve) => { sharedBehavior.onMutationEnter = resolve; });
     sharedBehavior.mutationGate = new Promise<void>((resolve) => { releaseOlderSuccess = resolve; });
     first.handoff(id, chat, "Older follow-up");
-    await Promise.resolve();
+    await enteredA;
 
     vi.mocked(wakeLaunch).mockClear();
     vi.mocked(driveLaunch).mockClear();
@@ -285,13 +293,14 @@ describe("home launch durable follow-up handoff", () => {
     // Newer outbox content must NOT be forgotten by the older late success!
     expect(homeLaunches.record(id)?.proposedText).toBe("Edited replacement");
 
-    // Subcase B: older stage rejects late after edit() replaced proposedText again.
+    // Subcase B: older stage ("Edited replacement") enters shared mutation, then edit() replaces it before rejection.
     updateComposerDocumentDraft(chat, "");
     let releaseOlderFailure!: () => void;
+    const enteredB = new Promise<void>((resolve) => { sharedBehavior.onMutationEnter = resolve; });
     sharedBehavior.mutationGate = new Promise<void>((resolve) => { releaseOlderFailure = resolve; });
     sharedBehavior.failNextMutation = true;
     first.controller.retry(id);
-    await Promise.resolve();
+    await enteredB;
 
     first.controller.edit(id, "Surviving replacement");
     releaseOlderFailure();
