@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { runFixtureGit } from "./fixtures/git-fixture.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, type APIRequestContext } from "@playwright/test";
@@ -107,7 +107,7 @@ webE2e("a process the agent launches reads the person's unsaved text", async ({ 
     prefix: "editor-launch", name: "Editor agent launch",
     seed: (root) => {
       writeFileSync(path.join(root, "shared.txt"), "First line\nLast line\n");
-      const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", ...args], { cwd: root });
+      const git = (...args: string[]) => runFixtureGit(root, args);
       git("init", "--quiet");
       git("add", "shared.txt");
       git("commit", "--quiet", "--message", "Seed");
