@@ -71,7 +71,7 @@ type Approvals interface {
 
 type Phases interface {
 	InitializeVars(context.Context, *api.Session, *api.WorkflowRun, workflowdef.Manifest, map[string]any) (map[string]any, error)
-	ActivateInitial(context.Context, *api.WorkflowRun, workflowdef.Manifest, string, bool) (*api.WorkflowRun, error)
+	ActivateInitial(context.Context, *api.WorkflowRun, workflowdef.Manifest, string, bool, func()) (*api.WorkflowRun, error)
 	TryAutoAdvance(context.Context, string) (*api.WorkflowRun, error)
 }
 
@@ -94,6 +94,7 @@ type AskCancellation interface {
 
 type Settlement interface {
 	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
+	EntryOwesWork(context.Context, *api.WorkflowRun) (bool, error)
 }
 
 type Ambient interface {

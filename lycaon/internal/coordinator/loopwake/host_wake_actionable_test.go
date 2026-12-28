@@ -342,7 +342,7 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 		SessionID: "sess",
 		Wake:      anchor.PhaseAdvanced,
 		Env: anchor.Envelope{
-			AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", Revision: 3},
+			AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", EntryID: 3},
 			Vars:        map[string]any{"advance_held": true, "advance_held_phase": "hunt"},
 		},
 	}
@@ -403,9 +403,9 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 		})
 	}
 	for _, incomplete := range []*anchor.PhaseEntryPrompt{
-		{RunID: "run-1", PhaseID: "", Revision: 3},
-		{RunID: "run-1", PhaseID: "hunt", Revision: 0},
-		{RunID: "", PhaseID: "hunt", Revision: 3},
+		{RunID: "run-1", PhaseID: "", EntryID: 3},
+		{RunID: "run-1", PhaseID: "hunt", EntryID: 0},
+		{RunID: "", PhaseID: "hunt", EntryID: 3},
 	} {
 		fn := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
 			ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) {
@@ -492,7 +492,7 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 	})
 
 	_ = loop.Nudges.Nudge(t.Context(), "sess-1", anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
-		AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", Revision: 3},
+		AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", EntryID: 3},
 		Vars:        map[string]any{"advance_held": true, "advance_held_phase": "hunt"},
 	})
 

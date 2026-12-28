@@ -486,6 +486,13 @@ func (s *FullPassStore) BindFullPassRequester(ctx context.Context, passID string
 			}); err != nil {
 				return err
 			}
+			if bind.WorkflowEntryID > 0 {
+				if err := qtx.BindFullPassWorkflowEntry(ctx, db.BindFullPassWorkflowEntryParams{
+					PassID: passID, WorkflowRunID: workflowRunID, WorkflowEntryID: bind.WorkflowEntryID, CreatedAt: timelayout.Format(now),
+				}); err != nil {
+					return err
+				}
+			}
 		}
 		scans, err := qtx.ListFullPassScans(ctx, passID)
 		if err != nil {
@@ -673,6 +680,32 @@ func (s *FullPassStore) FullPassesForWorkflowRun(ctx context.Context, workflowRu
 	var out []FullPass
 	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
 		rows, err := qtx.ListFullPassesForWorkflowRun(ctx, workflowRunID)
+		if err != nil {
+			return err
+		}
+		out, err = s.fullPasses(ctx, qtx, rows)
+		return err
+	})
+	return out, err
+}
+
+// FullPassesForWorkflowEntry returns the passes bound to one committed phase
+// entry of a workflow run, newest first. When entryID <= 0 it falls back to
+// run-scoped lookup for legacy rows recorded before entry-scoped bindings.
+func (s *FullPassStore) FullPassesForWorkflowEntry(ctx context.Context, workflowRunID string, entryID int64) ([]FullPass, error) {
+	workflowRunID = strings.TrimSpace(workflowRunID)
+	if workflowRunID == "" {
+		return nil, nil
+	}
+	if entryID <= 0 {
+		return s.FullPassesForWorkflowRun(ctx, workflowRunID)
+	}
+	var out []FullPass
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		rows, err := qtx.ListFullPassesForWorkflowEntry(ctx, db.ListFullPassesForWorkflowEntryParams{
+			WorkflowRunID:   workflowRunID,
+			WorkflowEntryID: entryID,
+		})
 		if err != nil {
 			return err
 		}
@@ -984,6 +1017,7 @@ var ErrNoScannerAvailable = errors.New("no selected scanner is available for thi
 type FullScanContext struct {
 	SessionID           string
 	WorkflowRunID       string
+	WorkflowEntryID     int64
 	ProjectID           string
 	Categories          []api.ScanCategory
 	AdditionalRootPaths []string

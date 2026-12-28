@@ -151,16 +151,21 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			if strings.TrimSpace(prevPhase) == strings.TrimSpace(next) && prevPhase != "" {
 				wakeKind = runstate.PhaseWakeReenter
 			}
+			wakeOwed := true
+			if def, found := manifest.PhaseByID(next); found && NeedsPhaseEnterChildInvoke(def, vars) {
+				wakeOwed = false
+			}
 			committedEntryID = run.Revision + 1
 			vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
 				EntryID:       committedEntryID,
 				Kind:          wakeKind,
 				Phase:         next,
 				PreviousPhase: prevPhase,
+				WakeOwed:      wakeOwed,
 			})
 		}
 		if err := m.Journal.CommitMessages(ctx, run, command.Kind, command.Payload, vars, messages, posture, workerMutation, nil); err != nil {
-			return &before, 0, err
+			return &before, runstate.PhaseWakeFromVars(evaluation.vars, &before).EntryID, err
 		}
 		if releaseVars != nil {
 			releaseVars()
@@ -175,7 +180,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		}
 		entered, err := m.finishPhaseEntry(followUpCtx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, auto, false, opts)
 		if err != nil {
-			return &before, 0, err
+			return &before, committedEntryID, err
 		}
 		return entered, committedEntryID, nil
 	}
@@ -377,6 +382,12 @@ func (m *Service) TryAutoAdvance(ctx context.Context, runID string) (*api.Workfl
 	return run, err
 }
 
+// TryAutoAdvanceWithEntry commits Advance when all complete_when leaves for the
+// current phase are satisfied and returns the run's committed phase entry ID.
+func (m *Service) TryAutoAdvanceWithEntry(ctx context.Context, runID string) (*api.WorkflowRun, int64, error) {
+	return m.TryAutoAdvanceWithOptions(ctx, runID, AdvanceOptions{})
+}
+
 // TryAutoAdvanceWithOptions commits Advance with explicit single-call options
 // and returns the committed phase entry ID when an advance occurred.
 func (m *Service) TryAutoAdvanceWithOptions(ctx context.Context, runID string, opts AdvanceOptions) (*api.WorkflowRun, int64, error) {
@@ -448,6 +459,7 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string, opts Adva
 			return run, 0, nil
 		}
 	}
+	currentEntryID := runstate.PhaseWakeFromVars(evaluation.vars, run).EntryID
 	check, refused := evaluation.Refusal()
 	if refused && check.Kind != CheckEntry {
 		if check.Reason == ReasonGateUnmet && !opts.InReconcile && m.Settlement != nil {
@@ -455,23 +467,23 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string, opts Adva
 				NeedsPhaseEnterChildInvoke(def, evaluation.vars) {
 				unlockVars()
 				reconciled, recErr := m.Settlement.ReconcileRun(ctx, run.ID)
-				return reconciled, 0, recErr
+				return reconciled, currentEntryID, recErr
 			}
 		}
 		held, holdErr := m.holdAutoAdvance(ctx, run, check)
-		return held, 0, holdErr
+		return held, currentEntryID, holdErr
 	}
 	if def, ok := evaluation.manifest.PhaseForRun(run, run.CurrentPhase); ok {
 		if workflowdef.EffectiveAdvancePolicy(evaluation.manifest, def) == api.AdvanceWhenGateMetCoordinator {
 			if !conditions.DotPathTruthy(evaluation.vars, "phase_skipped."+run.CurrentPhase) &&
 				!boundTopologyStagesComplete(def, evaluation.vars) {
-				return run, 0, nil
+				return run, currentEntryID, nil
 			}
 		}
 	}
 	if refused {
 		held, holdErr := m.holdAutoAdvance(ctx, run, check)
-		return held, 0, holdErr
+		return held, currentEntryID, holdErr
 	}
 	return m.takeAdvance(ctx, run, evaluation, true, unlockVars, opts)
 }

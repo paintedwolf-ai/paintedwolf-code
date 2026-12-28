@@ -20,16 +20,6 @@ func (t *sqlTurns) FinishTurn(ctx context.Context, turnID, attemptID string, sta
 	return turn, nil
 }
 
-// SettleTurn records a terminal outcome without opening protected prompt content.
-func (t *sqlTurns) SettleTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) error {
-	lease, err := acquireTurnStorage(ctx)
-	if err != nil {
-		return err
-	}
-	defer lease.Release()
-	return finishTurnSQL(ctx, t.core, turnID, attemptID, status, false, finalOutputID, resultJSON, failure, nil)
-}
-
 // SettleTurnWithHandoff records a terminal outcome and, for host-interrupted
 // turns, whether the host paused the turn for automatic continuation.
 func (t *sqlTurns) SettleTurnWithHandoff(ctx context.Context, turnID, attemptID string, status TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string) error {

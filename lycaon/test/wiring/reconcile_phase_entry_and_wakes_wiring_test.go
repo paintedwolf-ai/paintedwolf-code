@@ -982,7 +982,7 @@ func testReplayWakeFireTransition(t *testing.T) {
 	testutil.FailErr(t, "repeat FireTransition", err)
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.RunID != run.ID || wakes[0].PhaseEntryPrompt.PhaseID != "review" || wakes[0].PhaseEntryPrompt.Revision != replayed.Revision {
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.RunID != run.ID || wakes[0].PhaseEntryPrompt.PhaseID != "review" || wakes[0].PhaseEntryPrompt.EntryID != replayed.Revision {
 		t.Fatalf("replay FireTransition wakes = %+v, want 1 entry wake with PhaseEntryPrompt for review rev %d", wakes, replayed.Revision)
 	}
 
@@ -1036,7 +1036,7 @@ func testReplayWakeAdvance(t *testing.T) {
 	testutil.FailErr(t, "repeat Advance", err)
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "next_phase" || wakes[0].PhaseEntryPrompt.Revision != replayed.Revision {
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "next_phase" || wakes[0].PhaseEntryPrompt.EntryID != replayed.Revision {
 		t.Fatalf("replay Advance wakes = %+v, want 1 entry wake with PhaseEntryPrompt for next_phase", wakes)
 	}
 	_, err = h.Workflows.Manager.Phases.Advance(cmdCtx, run.ID)
@@ -1138,7 +1138,7 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 	release()
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "execute" || wakes[0].PhaseEntryPrompt.Revision != approved.Revision {
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "execute" || wakes[0].PhaseEntryPrompt.EntryID != approved.Revision {
 		t.Fatalf("replay ApprovePlan wakes = %+v, want 1 entry wake with PhaseEntryPrompt for execute", wakes)
 	}
 

@@ -35,7 +35,7 @@ type AdvanceOptions struct {
 
 type PhaseSettlement interface {
 	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
-	ReconcileInitial(context.Context, string) (*api.WorkflowRun, int64, error)
+	ReconcileInitial(context.Context, string, func()) (*api.WorkflowRun, int64, error)
 	WakePhase(context.Context, *api.WorkflowRun, int64) error
 }
 

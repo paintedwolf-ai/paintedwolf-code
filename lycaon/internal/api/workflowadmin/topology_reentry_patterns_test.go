@@ -136,8 +136,8 @@ func (h *hookRecordTopology) RecordTopologyStages(ctx context.Context, runID str
 	return h.inner.RecordTopologyStages(ctx, runID, outputs, workerIDs, designForkCriterion)
 }
 
-func (h *hookRecordTopology) TryAutoAdvance(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
-	return h.inner.TryAutoAdvance(ctx, runID)
+func (h *hookRecordTopology) TryAutoAdvanceWithEntry(ctx context.Context, runID string) (*wire.WorkflowRun, int64, error) {
+	return h.inner.TryAutoAdvanceWithEntry(ctx, runID)
 }
 
 func TestAllFourTopologyPatternsSurvivePhaseReentry(t *testing.T) {
