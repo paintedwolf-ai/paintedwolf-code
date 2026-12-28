@@ -3,7 +3,13 @@ import type { SessionMode } from "../api/types.ts";
 import { afterPaint } from "../ui/surface-reveal.ts";
 import { launchChipsFromIdea, revokeHomeIdeaAttachment, type HomeIdeaAttachment } from "./idea-attachments.ts";
 import type { CompositionRecord } from "./launch/home-launch-model.ts";
-import { discardPendingCompositionSave, readLaunchBytes, saveComposition } from "./launch/home-launches.ts";
+import {
+  discardPendingCompositionSave,
+  readLaunchBytes,
+  saveComposition,
+  stageLaunchBytes,
+  sweepHomeOutbox,
+} from "./launch/home-launches.ts";
 
 /** What Enter hands to the launch: the frozen revision of one composition. */
 export type FrozenComposition = {
@@ -27,6 +33,10 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
   let persistedId: string | null = null;
   let cancelPendingPaint: (() => void) | undefined;
   let generation = 0;
+  const stagedByteIds = new Set<string>();
+  const inFlightByteIds = new Set<string>();
+  const transferredByteIds = new Set<string>();
+  let skipNextEmptySave = false;
 
   const record = (): CompositionRecord | null => {
     if (!text() && attachments().length === 0) return null;
@@ -42,7 +52,15 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
 
   createEffect(() => [text(), attachments(), options.mode()], () => {
     const currentId = untrack(id);
-    const hasContent = Boolean(untrack(text)) || untrack(attachments).length > 0;
+    const currentAttachments = untrack(attachments);
+    const hasContent = Boolean(untrack(text)) || currentAttachments.length > 0;
+    if (skipNextEmptySave && !hasContent) {
+      skipNextEmptySave = false;
+      cancelPendingPaint?.();
+      cancelPendingPaint = undefined;
+      return;
+    }
+    skipNextEmptySave = false;
     if (!hasContent && persistedId !== currentId) {
       cancelPendingPaint?.();
       cancelPendingPaint = undefined;
@@ -51,6 +69,51 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
     const nextRevision = untrack(revision) + 1;
     setRevision(nextRevision);
     if (hasContent) persistedId = currentId;
+    const pendingFiles = currentAttachments.filter(
+      (item): item is Extract<HomeIdeaAttachment, { kind: "web-file" }> =>
+        item.kind === "web-file" &&
+        !stagedByteIds.has(item.id) &&
+        !inFlightByteIds.has(item.id),
+    );
+    if (pendingFiles.length > 0) {
+      cancelPendingPaint?.();
+      cancelPendingPaint = undefined;
+      for (const item of pendingFiles) inFlightByteIds.add(item.id);
+      const snapshotRecord = untrack(record);
+      void saveComposition(snapshotRecord)
+        .then(async () => {
+          for (const item of pendingFiles) {
+            const stillAttached = untrack(attachments).some((current) => current.id === item.id);
+            const transferred = transferredByteIds.has(item.id);
+            if (!stillAttached && !transferred) {
+              inFlightByteIds.delete(item.id);
+              continue;
+            }
+            try {
+              await stageLaunchBytes(item.id, item.file);
+              const attachedAfterPut = untrack(attachments).some((current) => current.id === item.id);
+              const transferredAfterPut = transferredByteIds.has(item.id);
+              if (attachedAfterPut) {
+                stagedByteIds.add(item.id);
+              } else if (transferredAfterPut) {
+                transferredByteIds.delete(item.id);
+              } else {
+                // Attachment was genuinely removed while putBlob was in flight; reclaim unreferenced bytes.
+                void saveComposition(untrack(record))
+                  .then(() => sweepHomeOutbox())
+                  .catch(() => undefined);
+              }
+            } finally {
+              inFlightByteIds.delete(item.id);
+            }
+          }
+        })
+        .catch(() => {
+          // Leave failed IDs out of stagedByteIds so subsequent edits retry cleanly.
+          for (const item of pendingFiles) inFlightByteIds.delete(item.id);
+        });
+      return;
+    }
     const effectGeneration = generation;
     const cancel = afterPaint(() => {
       if (cancelPendingPaint === cancel) cancelPendingPaint = undefined;
@@ -72,17 +135,24 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
 
   /** Freezes the current revision and starts a new, empty composition. */
   const take = (): FrozenComposition => {
+    const currentAttachments = attachments();
     const frozen: FrozenComposition = {
       compositionId: id(),
       compositionRevision: revision(),
       text: text(),
-      attachments: attachments(),
+      attachments: currentAttachments,
     };
     generation++;
     cancelPendingPaint?.();
     cancelPendingPaint = undefined;
     persistedId = null;
     discardPendingCompositionSave(frozen.compositionId, frozen.compositionRevision);
+    for (const item of currentAttachments) {
+      if (item.kind === "web-file") transferredByteIds.add(item.id);
+    }
+    stagedByteIds.clear();
+    inFlightByteIds.clear();
+    skipNextEmptySave = true;
     setId(crypto.randomUUID());
     setText("");
     setAttachments([]);
@@ -97,6 +167,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
     for (const chip of saved.chips) {
       if (chip.kind === "bytes") {
         const bytes = await readLaunchBytes(chip.itemId).catch(() => undefined);
+        if (bytes) stagedByteIds.add(chip.itemId);
         restored.push(bytes
           ? { id: chip.itemId, kind: "web-file", name: chip.name, file: new File([bytes], chip.name, { type: chip.mime }), mime: chip.mime, byteLength: chip.byteLength }
           : { id: chip.itemId, kind: "reject", name: chip.name, reason: "Choose this file again; its copy was not kept." });
@@ -120,6 +191,8 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
 
   const clearAttachments = () => {
     for (const item of attachments()) revokeHomeIdeaAttachment(item);
+    stagedByteIds.clear();
+    inFlightByteIds.clear();
     setAttachments([]);
   };
 

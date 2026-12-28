@@ -14,7 +14,8 @@ import {
   loadHomeLaunches,
   persistLaunch,
   refreshHomeLaunches,
-  saveComposition,
+  replaceHomeLaunch,
+  restoreLaunchToComposition,
   setForegroundLaunch,
   setLaunchRuntime,
   stageLaunchBytes,
@@ -185,6 +186,9 @@ export function createHomeLaunchController(options: Options) {
 
   /** Turns the Home buffer into a foreground chat in one reactive update. */
   const submit = (draft: FrozenComposition & { mode: SessionMode }): string => {
+    const byteFiles = draft.attachments.filter(
+      (item): item is Extract<typeof item, { kind: "web-file" }> => item.kind === "web-file",
+    );
     const launchId = submitHomeLaunch(
       {
         text: draft.text,
@@ -196,6 +200,17 @@ export function createHomeLaunchController(options: Options) {
       (winner) => {
         if (winner !== launchId && options.shell.state.launch?.launchId === launchId) {
           options.shell.openLaunch(winner);
+        }
+        const pendingFiles = byteFiles.filter((item) =>
+          homeLaunches
+            .record(winner)
+            ?.chips.some((chip) => chip.kind === "bytes" && chip.itemId === item.id && chip.snapshot !== "ready"),
+        );
+        if (pendingFiles.length > 0) {
+          void Promise.all(
+            pendingFiles.map((item) => stageLaunchBytes(item.id, item.file).catch(() => undefined)),
+          ).then(() => driveLaunch(winner));
+          return;
         }
         driveLaunch(winner);
       },
@@ -233,6 +248,9 @@ export function createHomeLaunchController(options: Options) {
   const editOnHome = (launchId: string) => {
     const record = homeLaunches.record(launchId);
     if (!record) return;
+    haltLaunch(launchId);
+    const client = getLycaonClient();
+    if (record.hostState && client) void client.stopHomeStart(launchId).catch(() => undefined);
     const composition: CompositionRecord = {
       id: crypto.randomUUID(),
       revision: 1,
@@ -241,21 +259,25 @@ export function createHomeLaunchController(options: Options) {
       chips: record.chips,
       updatedAt: Date.now(),
     };
-    void saveComposition(composition).catch(() => undefined);
-    discard(launchId);
-    setRestoredComposition(composition);
+    void restoreLaunchToComposition(launchId, composition).then(
+      (restored) => {
+        if (!restored) return;
+        options.shell.closeLaunch(launchId);
+        setRestoredComposition(composition);
+      },
+      () => undefined,
+    );
   };
 
   /** Sends the same idea as a new launch, leaving the old one behind. */
   const startAgain = (launchId: string) => {
     const record = homeLaunches.record(launchId);
     if (!record) return;
-    discard(launchId);
-    submitRecord(record);
-  };
-
-  const submitRecord = (record: LaunchRecord) => {
-    const next = submitHomeLaunch(
+    haltLaunch(launchId);
+    const client = getLycaonClient();
+    if (record.hostState && client) void client.stopHomeStart(launchId).catch(() => undefined);
+    const next = replaceHomeLaunch(
+      launchId,
       {
         text: record.proposedText ?? record.text,
         mode: record.mode,
