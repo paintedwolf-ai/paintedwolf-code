@@ -250,15 +250,33 @@ ORDER BY created_at, id
 LIMIT 256
 `
 
-func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID string) ([]Turns, error) {
+type ListRecoveringTurnsForSessionRow struct {
+	ID              string         `json:"id"`
+	SessionID       string         `json:"session_id"`
+	ProjectID       string         `json:"project_id"`
+	Origin          string         `json:"origin"`
+	InputJson       string         `json:"input_json"`
+	Status          string         `json:"status"`
+	Revision        int64          `json:"revision"`
+	ActiveAttemptID sql.NullString `json:"active_attempt_id"`
+	FinalOutputID   sql.NullString `json:"final_output_id"`
+	ResultJson      sql.NullString `json:"result_json"`
+	Error           string         `json:"error"`
+	CreatedAt       string         `json:"created_at"`
+	UpdatedAt       string         `json:"updated_at"`
+	CompletedAt     sql.NullString `json:"completed_at"`
+	ProgressedAt    string         `json:"progressed_at"`
+}
+
+func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID string) ([]ListRecoveringTurnsForSessionRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRecoveringTurnsForSession, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Turns
+	var items []ListRecoveringTurnsForSessionRow
 	for rows.Next() {
-		var i Turns
+		var i ListRecoveringTurnsForSessionRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.SessionID,

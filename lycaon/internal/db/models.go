@@ -2449,21 +2449,22 @@ type TurnSubmissions struct {
 }
 
 type Turns struct {
-	ID              string         `json:"id"`
-	SessionID       string         `json:"session_id"`
-	ProjectID       string         `json:"project_id"`
-	Origin          string         `json:"origin"`
-	InputJson       string         `json:"input_json"`
-	Status          string         `json:"status"`
-	Revision        int64          `json:"revision"`
-	ActiveAttemptID sql.NullString `json:"active_attempt_id"`
-	FinalOutputID   sql.NullString `json:"final_output_id"`
-	ResultJson      sql.NullString `json:"result_json"`
-	Error           string         `json:"error"`
-	CreatedAt       string         `json:"created_at"`
-	UpdatedAt       string         `json:"updated_at"`
-	CompletedAt     sql.NullString `json:"completed_at"`
-	ProgressedAt    string         `json:"progressed_at"`
+	ID                  string         `json:"id"`
+	SessionID           string         `json:"session_id"`
+	ProjectID           string         `json:"project_id"`
+	Origin              string         `json:"origin"`
+	InputJson           string         `json:"input_json"`
+	Status              string         `json:"status"`
+	ContinuationHandoff int64          `json:"continuation_handoff"`
+	Revision            int64          `json:"revision"`
+	ActiveAttemptID     sql.NullString `json:"active_attempt_id"`
+	FinalOutputID       sql.NullString `json:"final_output_id"`
+	ResultJson          sql.NullString `json:"result_json"`
+	Error               string         `json:"error"`
+	CreatedAt           string         `json:"created_at"`
+	UpdatedAt           string         `json:"updated_at"`
+	CompletedAt         sql.NullString `json:"completed_at"`
+	ProgressedAt        string         `json:"progressed_at"`
 }
 
 type VaultUnlocks struct {
