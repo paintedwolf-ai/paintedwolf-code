@@ -1788,9 +1788,14 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 	testutil.FailErr(t, "create session", err)
 
 	// Register a pending host obligation so the initial phase parks on start.
-	pendingOb := &stubObligationKind{name: "scan"}
+	pendingOb := &stubObligationKind{name: "survey_scan"}
 	pendingOb.status.Store(api.ObligationStatusPending)
 	h.Workflows.Manager.Obligations.Register(pendingOb)
+	condDeps := conditionstest.Dependencies()
+	condDeps.ObligationResolvers = map[string]conditions.ObligationStatusReader{"survey_scan": pendingOb}
+	condReg, err := conditions.NewDefaultRegistry(condDeps)
+	testutil.FailErr(t, "conditions registry", err)
+	h.Workflows.Manager.SetConditionRegistry(condReg)
 	h.RegisterManifest(workflowdef.Manifest{
 		ID:       "host-hold-start",
 		Version:  "1.0.0",
@@ -1803,10 +1808,10 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 				ID:            "ingest",
 				ActivityLabel: "Ingest",
 				CompleteWhen:  "gates_satisfied",
-				Gates:         []string{workflowdef.ObligationGateLeaf("scan")},
+				Gates:         []string{workflowdef.ObligationGateLeaf("survey_scan")},
 				OnEnter: workflowdef.PhaseOnEnter{
 					PromptCoordinator: true,
-					Obligations:       []workflowdef.ObligationDef{{Kind: "scan", Params: map[string]any{"categories": []any{"security"}}}},
+					Obligations:       []workflowdef.ObligationDef{{Kind: "survey_scan"}},
 				},
 				Next: "done",
 			},
@@ -1997,9 +2002,14 @@ func TestOrphanRecoverySparesOwedDeliveryAndHostObligation(t *testing.T) {
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "orphan-ob"))
 		testutil.FailErr(t, "create session", err)
 
-		pendingOb := &stubObligationKind{name: "scan"}
+		pendingOb := &stubObligationKind{name: "survey_scan"}
 		pendingOb.status.Store(api.ObligationStatusPending)
 		h.Workflows.Manager.Obligations.Register(pendingOb)
+		condDeps := conditionstest.Dependencies()
+		condDeps.ObligationResolvers = map[string]conditions.ObligationStatusReader{"survey_scan": pendingOb}
+		condReg, err := conditions.NewDefaultRegistry(condDeps)
+		testutil.FailErr(t, "conditions registry", err)
+		h.Workflows.Manager.SetConditionRegistry(condReg)
 		h.RegisterManifest(workflowdef.Manifest{
 			ID:       "orphan-ob-flow",
 			Version:  "1.0.0",
@@ -2012,9 +2022,9 @@ func TestOrphanRecoverySparesOwedDeliveryAndHostObligation(t *testing.T) {
 					ID:            "ingest",
 					ActivityLabel: "Ingest",
 					CompleteWhen:  "gates_satisfied",
-					Gates:         []string{workflowdef.ObligationGateLeaf("scan")},
+					Gates:         []string{workflowdef.ObligationGateLeaf("survey_scan")},
 					OnEnter: workflowdef.PhaseOnEnter{
-						Obligations: []workflowdef.ObligationDef{{Kind: "scan", Params: map[string]any{"categories": []any{"security"}}}},
+						Obligations: []workflowdef.ObligationDef{{Kind: "survey_scan"}},
 					},
 					Next: "done",
 				},
