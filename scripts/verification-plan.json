@@ -2229,6 +2229,7 @@
       "generators": ["./cmd/codegen-tool-presentation"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/*",
+        "lycaon/internal/nativemanifest/*",
         "schemas/agent-public-retirements.json",
         "lycaon-den/src/chat/tool/tool-presentation.generated.ts",
         "lycaon/internal/toolpresentation/visibility.generated.go"
