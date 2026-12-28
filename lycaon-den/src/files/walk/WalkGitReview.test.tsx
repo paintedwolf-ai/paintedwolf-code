@@ -26,8 +26,9 @@ afterEach(() => {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 function reviewRow(path: string) {
@@ -204,5 +205,154 @@ describe("Git walk review", () => {
     pending.resolve(gitReview());
     await Promise.resolve();
     expect(screen.queryByTestId("walk-git-review")).toBeNull();
+  });
+
+  it("keeps the presented parent selector and paging basis consistent when switching merge parent fails", async () => {
+    const parent1 = "a".repeat(40);
+    const parent2 = "e".repeat(40);
+    const page1 = gitReview([gitReviewFile("a.ts")], {
+      before_commit: parent1,
+      files_total: 2,
+      next_cursor: "p1-cursor",
+    });
+    page1.commit.parents = [parent1, parent2];
+    const page2 = gitReview([gitReviewFile("b.ts")], {
+      before_commit: parent1,
+      files_total: 2,
+    });
+    page2.commit.parents = [parent1, parent2];
+    const parent2Review = gitReview([gitReviewFile("merge-only.ts")], {
+      before_commit: parent2,
+      files_total: 1,
+    });
+    parent2Review.commit.parents = [parent1, parent2];
+
+    let failParent2 = true;
+    const list = vi.fn<LycaonClient["getProjectSourceGitReview"]>(async (_project, _change, opts) => {
+      if (opts?.parent === 2) {
+        if (failParent2) throw new Error("Parent 2 unavailable");
+        return parent2Review;
+      }
+      if (opts?.cursor === "p1-cursor") return page2;
+      return page1;
+    });
+
+    render(() => <WalkGitReview projectId="p1" step={gitReviewStep()} client={stubClient({ getProjectSourceGitReview: list })} onOpenGitFile={vi.fn()} onOpenFile={vi.fn()} />);
+    await waitFor(() => reviewRow("a.ts"));
+    expect(assertNamedControl(screen.getByTestId("git-review-parent-select"), "button").textContent).toContain("1 · aaaaaaaaaaaa");
+
+    fireEvent.click(assertNamedControl(screen.getByTestId("git-review-parent-select"), "button"));
+    fireEvent.click(await screen.findByTestId("git-review-parent-select-option-2"));
+    await waitFor(() => expect(noticeRows()).toMatchObject([{ code: "files_git_review_unavailable", message: "Parent 2 unavailable" }]));
+
+    expect(screen.getByTestId("git-review-basis").textContent).toContain("aaaaaaaaaaaa");
+    expect(assertNamedControl(screen.getByTestId("git-review-parent-select"), "button").textContent).toContain("1 · aaaaaaaaaaaa");
+
+    fireEvent.click(assertNamedControl(screen.getByTestId("git-review-load-more"), "button"));
+    await waitFor(() => reviewRow("b.ts"));
+    expect(list.mock.calls[2]![2]).toEqual(expect.objectContaining({ cursor: "p1-cursor" }));
+    expect(list.mock.calls[2]![2]?.parent).not.toBe(2);
+    expect(screen.getAllByTestId("git-review-file").map((el) => el.getAttribute("data-path"))).toEqual(["a.ts", "b.ts"]);
+    expect(screen.getByTestId("git-review-basis").textContent).toContain("aaaaaaaaaaaa");
+
+    failParent2 = false;
+    fireEvent.click(assertNamedControl(screen.getByTestId("git-review-parent-select"), "button"));
+    fireEvent.click(await screen.findByTestId("git-review-parent-select-option-2"));
+    await waitFor(() => reviewRow("merge-only.ts"));
+    expect(screen.getByTestId("git-review-basis").textContent).toContain("eeeeeeeeeeee");
+    expect(assertNamedControl(screen.getByTestId("git-review-parent-select"), "button").textContent).toContain("2 · eeeeeeeeeeee");
+  });
+
+  it("drops held file opens across session change, step change, and disposal, while reporting active open failures", async () => {
+    const settleMicrotasks = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+
+    // Session change cancels held resolution and held rejection.
+    {
+      const pendingResolve = deferred<SourceComparison>();
+      const pendingReject = deferred<SourceComparison>();
+      const open = vi.fn();
+      const compare = vi.fn()
+        .mockImplementationOnce(() => pendingResolve.promise)
+        .mockImplementationOnce(() => pendingReject.promise);
+      const host = sourceReaderFixture(compare);
+      const [sessionId, setSessionId] = createSignal("s1");
+      const view = render(() => <WalkGitReview projectId="p1" sessionId={sessionId()} step={gitReviewStep()}
+        client={stubClient({ getProjectSourceGitReview: async () => gitReview(), ...host.methods })}
+        onOpenGitFile={open} onOpenFile={vi.fn()} />);
+
+      fireEvent.click(await waitFor(() => reviewRow("src/app.ts")));
+      await waitFor(() => expect(compare).toHaveBeenCalledTimes(1));
+      setSessionId("s2");
+      pendingResolve.resolve(gitReviewComparison());
+      await settleMicrotasks();
+      expect(open).not.toHaveBeenCalled();
+      expect(noticeRows()).toEqual([]);
+
+      fireEvent.click(await waitFor(() => reviewRow("src/app.ts")));
+      await waitFor(() => expect(compare).toHaveBeenCalledTimes(2));
+      setSessionId("s3");
+      pendingReject.reject(new Error("Stale session error"));
+      await settleMicrotasks();
+      expect(open).not.toHaveBeenCalled();
+      expect(noticeRows()).toEqual([]);
+      view.unmount();
+    }
+
+    // Step change cancels held open before settlement.
+    {
+      const pending = deferred<SourceComparison>();
+      const open = vi.fn();
+      const compare = vi.fn(() => pending.promise);
+      const host = sourceReaderFixture(compare);
+      const step1 = gitReviewStep();
+      const step2 = gitReviewStep();
+      step2.change = { ...step2.change, id: "commit-change-2" };
+      const [step, setStep] = createSignal(step1);
+      const view = render(() => <WalkGitReview projectId="p1" step={step()}
+        client={stubClient({ getProjectSourceGitReview: async () => gitReview(), ...host.methods })}
+        onOpenGitFile={open} onOpenFile={vi.fn()} />);
+
+      fireEvent.click(await waitFor(() => reviewRow("src/app.ts")));
+      await waitFor(() => expect(compare).toHaveBeenCalledOnce());
+      setStep(step2);
+      pending.resolve(gitReviewComparison());
+      await settleMicrotasks();
+      expect(open).not.toHaveBeenCalled();
+      expect(noticeRows()).toEqual([]);
+      view.unmount();
+    }
+
+    // Disposal cancels held failure without emitting late notice, while uncancelled failure reports notice and clears busy state.
+    {
+      const pendingActive = deferred<SourceComparison>();
+      const pendingDisposed = deferred<SourceComparison>();
+      const open = vi.fn();
+      const compare = vi.fn()
+        .mockImplementationOnce(() => pendingActive.promise)
+        .mockImplementationOnce(() => pendingDisposed.promise);
+      const host = sourceReaderFixture(compare);
+      const view = render(() => <WalkGitReview projectId="p1" step={gitReviewStep()}
+        client={stubClient({ getProjectSourceGitReview: async () => gitReview(), ...host.methods })}
+        onOpenGitFile={open} onOpenFile={vi.fn()} />);
+
+      fireEvent.click(await waitFor(() => reviewRow("src/app.ts")));
+      await waitFor(() => expect(compare).toHaveBeenCalledTimes(1));
+      pendingActive.reject(new Error("Snapshot unavailable"));
+      await waitFor(() => expect(noticeRows()).toMatchObject([{ code: "files_git_review_file_failed", message: "Snapshot unavailable" }]));
+      expect(open).not.toHaveBeenCalled();
+
+      // Retry after settled failure starts a new request, then unmount cancels it before rejection.
+      fireEvent.click(reviewRow("src/app.ts"));
+      await waitFor(() => expect(compare).toHaveBeenCalledTimes(2));
+      view.unmount();
+      pendingDisposed.reject(new Error("After unmount"));
+      await settleMicrotasks();
+      expect(noticeRows()).toHaveLength(1);
+      expect(open).not.toHaveBeenCalled();
+    }
   });
 });
