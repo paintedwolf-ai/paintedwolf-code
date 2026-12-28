@@ -1,7 +1,7 @@
 import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { LycaonApiError } from "../../../api/client.ts";
+import { LycaonApiError } from "../../../api/http.ts";
 import { ScannersSettingsPanel } from "./ScannersSettingsPanel.tsx";
 import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../../settings/security/project-settings-overlay-copy.ts";
 import { SCANNERS_SETTINGS_COPY } from "../../../settings/extensions/scanners-settings-copy.ts";
@@ -621,7 +621,7 @@ describe("ScannersSettingsPanel", () => {
       createScanner: vi.fn().mockResolvedValue({}),
       replaceScannerSlot: vi
         .fn()
-        .mockRejectedValueOnce(new LycaonApiError("slot update failed", 500, "slot_failed"))
+        .mockRejectedValueOnce(new LycaonApiError("slot update failed", 500, "internal_error"))
         .mockResolvedValueOnce({}),
     });
     const deviceView = render(() => <ScannersSettingsPanel client={deviceClient as never} />);
@@ -657,7 +657,7 @@ describe("ScannersSettingsPanel", () => {
       createScanner: vi.fn().mockResolvedValue({}),
       updateProjectScanner: vi
         .fn()
-        .mockRejectedValueOnce(new LycaonApiError("project slot failed", 500, "slot_failed"))
+        .mockRejectedValueOnce(new LycaonApiError("project slot failed", 500, "internal_error"))
         .mockResolvedValueOnce({}),
     });
     const projView = render(() => (
