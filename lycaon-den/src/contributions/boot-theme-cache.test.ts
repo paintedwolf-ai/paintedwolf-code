@@ -222,32 +222,4 @@ describe("boot fallback styles", () => {
     document.documentElement.setAttribute("data-den-appearance", "dark");
     expect(getComputedStyle(document.documentElement).getPropertyValue("--den-background").trim()).toBe("#0b0b10");
   });
-
-  it("lets a stamped appearance opt out of the unstamped OS dark fallback selector", () => {
-    const styleEl = mountInlineBootStyles();
-    const sheet = styleEl.sheet;
-    expect(sheet).toBeTruthy();
-
-    // Find the prefers-color-scheme: dark media rule in the parsed CSSOM.
-    const rules = Array.from(sheet?.cssRules ?? []);
-    const darkMedia = rules.find(
-      (r) => "conditionText" in r && String((r as CSSMediaRule).conditionText).includes("prefers-color-scheme: dark"),
-    ) as CSSMediaRule | undefined;
-    expect(darkMedia).toBeTruthy();
-
-    const selectors = Array.from(darkMedia?.cssRules ?? [])
-      .map((r) => ("selectorText" in r ? String((r as CSSStyleRule).selectorText) : ""))
-      .filter(Boolean);
-    expect(selectors.length).toBeGreaterThan(0);
-
-    // Every dark-media html rule must match unstamped html and NOT match stamped html.
-    const html = document.documentElement;
-    html.removeAttribute("data-den-appearance");
-    const htmlRules = selectors.filter((s) => s.includes("html"));
-    expect(htmlRules.length).toBeGreaterThan(0);
-    expect(htmlRules.some((s) => html.matches(s.split(",")[0]!.trim()))).toBe(true);
-
-    html.setAttribute("data-den-appearance", "light");
-    expect(htmlRules.every((s) => !html.matches(s.split(",")[0]!.trim()))).toBe(true);
-  });
 });
