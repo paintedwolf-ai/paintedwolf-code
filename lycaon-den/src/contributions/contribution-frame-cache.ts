@@ -36,10 +36,28 @@ function hasThemePaint(value: unknown): boolean {
     && hasWindowColors(value.window_colors) && hasAgentColors(value.agent_colors);
 }
 
-/** Checks paint data before startup consumers read it. */
+function hasKeybindingShape(value: unknown): boolean {
+  return isRecord(value)
+    && typeof value.id === "string"
+    && typeof value.command === "string"
+    && typeof value.scope === "string"
+    && isRecord(value.bindings)
+    && Object.values(value.bindings).every((chord) => typeof chord === "string");
+}
+
+function hasBindingDefaultShape(value: unknown): boolean {
+  return isRecord(value)
+    && typeof value.platform === "string"
+    && typeof value.chord === "string"
+    && (value.active === undefined || value.active === null || typeof value.active === "string");
+}
+
+/** Checks paint and keybinding data before startup consumers read it. */
 export function hasContributionFrameShape(value: unknown): value is ContributionFrameResponse {
   return isRecord(value) && typeof value.frame_revision === "string" && COLLECTIONS.every(key => Array.isArray(value[key]))
-    && Array.isArray(value.themes) && value.themes.every(hasThemePaint);
+    && Array.isArray(value.themes) && value.themes.every(hasThemePaint)
+    && Array.isArray(value.keybindings) && value.keybindings.every(hasKeybindingShape)
+    && Array.isArray(value.binding_defaults) && value.binding_defaults.every(hasBindingDefaultShape);
 }
 
 export function readContributionFrameCache(): ContributionFrameResponse | null {

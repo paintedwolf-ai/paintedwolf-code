@@ -4,6 +4,7 @@ import { createEffect, createRoot, flush } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import {
   contributionFrame,
+  contributionFrameHydrating,
   contributionFrameReady,
   contributionFrameState,
   initContributionStore,
@@ -42,6 +43,7 @@ function clientWith(
 }
 
 afterEach(() => {
+  setContributionRetrySleepForTest((ms) => new Promise((r) => setTimeout(r, ms)));
   resetContributionStoreForTest();
 });
 
@@ -72,6 +74,7 @@ describe("contribution store", () => {
   });
 
   it("keeps the previous complete frame across a failed hydrate", async () => {
+    setContributionRetrySleepForTest(() => Promise.resolve());
     let fail = false;
     const client = clientWith(() =>
       fail ? Promise.reject(new Error("down")) : Promise.resolve(emptyFrame("r1")),
@@ -80,9 +83,14 @@ describe("contribution store", () => {
     await vi.waitFor(() => expect(contributionFrame()?.frame_revision).toBe("r1"));
 
     fail = true;
-    void invalidateContributionFrame();
+    const first = invalidateContributionFrame();
     expect(contributionFrame()?.frame_revision).toBe("r1");
-    await invalidateContributionFrame();
+    await first;
+    // Settle any queued rerun cleanly before teardown so no stale retry leaks across tests.
+    while (contributionFrameHydrating()) {
+      await ensureContributionFrame();
+    }
+    expect(contributionFrameHydrating()).toBe(false);
     expect(contributionFrame()?.frame_revision).toBe("r1");
   });
 
@@ -126,9 +134,13 @@ describe("contribution store", () => {
 
   it("does not retrigger ready when the same frame refreshes", async () => {
     let calls = 0;
+    let releaseRefresh: (() => void) | undefined;
     const client = clientWith(() => {
       calls += 1;
-      return Promise.resolve(emptyFrame("r-same"));
+      if (calls === 1) return Promise.resolve(emptyFrame("r-same"));
+      return new Promise((resolve) => {
+        releaseRefresh = () => resolve(emptyFrame("r-same"));
+      });
     });
     initContributionStore(() => client);
     await vi.waitFor(() => expect(contributionFrame()?.frame_revision).toBe("r-same"));
@@ -141,8 +153,12 @@ describe("contribution store", () => {
     flush();
     expect(ready).toEqual([true]);
 
-    void invalidateContributionFrame();
+    const refreshing = invalidateContributionFrame();
     await vi.waitFor(() => expect(calls).toBe(2));
+    releaseRefresh?.();
+    await refreshing;
+    flush();
+    expect(contributionFrameHydrating()).toBe(false);
     expect(ready).toEqual([true]);
     dispose();
   });
