@@ -202,6 +202,7 @@ describe("parseAppState layout", () => {
           label: id,
           kind: "draft",
           is_primary: true,
+          added_at: "2025-01-01T00:00:00Z",
         },
       ],
       outside_root_id: "0e5f1c2a-6b7d-4e8f-9a0b-1c2d3e4f5a6b",
