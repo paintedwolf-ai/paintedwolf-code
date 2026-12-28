@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createSignal, flush } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
@@ -313,21 +313,24 @@ describe("inline edit and rename ownership and cancellation", () => {
     completeFilesEditorAttach({ projectId: "proj-1", key: bufB.key, path: bufB.path, view: viewB, handlers: {}, host: paneHost });
 
     const [activeBuf, setActiveBuf] = createSignal<FileBuffer | null>(bufA);
-    const editorActions = createFilesEditorActions({
-      projectId: () => "proj-1",
-      client: () => client,
-      sessionId: () => "sess-1",
-      activeBuffer: activeBuf,
-      state: () => ({ byKey: { [bufA.key]: bufA, [bufB.key]: bufB }, activeKey: activeBuf()?.key ?? null } as never),
-      filesRoots: () => [{ id: "root-1", label: "root", path: "/repo", primary: true } as never],
-      versionForBuffer: () => null,
-      editorPaneEl: () => paneHost,
-      ensureCleanDiskForEditorAction: async () => "proceed",
-      setSaveError: vi.fn(),
-      copyAbsolutePathRef: vi.fn(),
-      copyRelativePathRef: vi.fn(),
-      runGoToDefinition: vi.fn(),
-    });
+    const { editorActions, dispose: disposeEditorActions } = createRoot((dispose) => ({
+      editorActions: createFilesEditorActions({
+        projectId: () => "proj-1",
+        client: () => client,
+        sessionId: () => "sess-1",
+        activeBuffer: activeBuf,
+        state: () => ({ byKey: { [bufA.key]: bufA, [bufB.key]: bufB }, activeKey: activeBuf()?.key ?? null } as never),
+        filesRoots: () => [{ id: "root-1", label: "root", path: "/repo", primary: true } as never],
+        versionForBuffer: () => null,
+        editorPaneEl: () => paneHost,
+        ensureCleanDiskForEditorAction: async () => "proceed",
+        setSaveError: vi.fn(),
+        copyAbsolutePathRef: vi.fn(),
+        copyRelativePathRef: vi.fn(),
+        runGoToDefinition: vi.fn(),
+      }),
+      dispose,
+    }));
 
     const rendered = render(() => (
       <FilesStageDialogs
@@ -400,6 +403,7 @@ describe("inline edit and rename ownership and cancellation", () => {
     await submitInlineEditPanel(editorActions.buildEditorActionContext()!, "edit against stale rev");
     expect(invokeSessionCommand).not.toHaveBeenCalled();
 
+    disposeEditorActions();
     rendered.unmount();
     paneHost.remove();
     viewA.destroy();
