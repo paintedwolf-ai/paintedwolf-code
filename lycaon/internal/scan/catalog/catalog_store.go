@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -195,13 +196,57 @@ func (s *CatalogStore) DeleteUserScannerRow(ctx context.Context, id string) erro
 	})
 }
 
+func validateProjectDir(projectDir string) (string, error) {
+	dir := strings.TrimSpace(projectDir)
+	if dir == "" || !filepath.IsAbs(dir) {
+		return "", storeErr(RejectInvalidEntry, "project root path must be an absolute path")
+	}
+	return filepath.Clean(dir), nil
+}
+
+func validateProjectEnableOnlyOverlayFile(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil
+	}
+	var cfg ScannerConfig
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return storeErr(RejectProjectFieldsForbidden, fmt.Sprintf("project scanners.yaml has invalid or unrecognized contents: %v", err))
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return storeErr(RejectProjectFieldsForbidden, "project scanners.yaml may only contain a single enablement document")
+	}
+	for _, row := range cfg.Scanners {
+		if !isEnableOnlyRow(row) {
+			return storeErr(RejectProjectFieldsForbidden, "project scanners.yaml may only set id and enabled")
+		}
+	}
+	return nil
+}
+
 // SetProjectScannerEnabled writes project enable-only overlay for a known scanner id.
 func (s *CatalogStore) SetProjectScannerEnabled(ctx context.Context, projectDir, id string, enabled bool) error {
+	dir, err := validateProjectDir(projectDir)
+	if err != nil {
+		return err
+	}
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return storeErr(RejectInvalidEntry, "scanner id required")
 	}
-	path := ProjectScannersPath(projectDir)
+	path := ProjectScannersPath(dir)
 	return s.update(ctx, path, false, func() error {
 		merged, _, err := LoadMergedScannerCatalog(s.moduleRoot, "", s.homeDir)
 		if err != nil {
@@ -211,14 +256,12 @@ func (s *CatalogStore) SetProjectScannerEnabled(ctx context.Context, projectDir,
 		if !known {
 			return fmt.Errorf("%w: %q", ErrScannerNotFound, id)
 		}
+		if err := validateProjectEnableOnlyOverlayFile(path); err != nil {
+			return err
+		}
 		cfg, err := LoadUserScannerOverlay(path)
 		if err != nil {
 			return err
-		}
-		for _, row := range cfg.Scanners {
-			if !isEnableOnlyRow(row) {
-				return storeErr(RejectProjectFieldsForbidden, "project scanners.yaml may only set id and enabled")
-			}
 		}
 		if enabled {
 			slot := PrimaryCategory(chosen.Categories)
@@ -237,12 +280,21 @@ func (s *CatalogStore) SetProjectScannerEnabled(ctx context.Context, projectDir,
 	})
 }
 
-// ClearProjectScannerOverrides atomically removes the project scanners.yaml overlay
-// so the project inherits device scanner enablement. Unrelated files in the project
-// overlay directory and device overlays are untouched.
+// ClearProjectScannerOverrides atomically removes an enablement-only project
+// scanners.yaml overlay so the project inherits device scanner enablement.
+// Refuses empty/relative project roots and refuses to discard invalid,
+// unrecognized, or non-enablement overlay contents. Unrelated files in the
+// project overlay directory and device overlays are untouched.
 func (s *CatalogStore) ClearProjectScannerOverrides(ctx context.Context, projectDir string) error {
-	path := ProjectScannersPath(projectDir)
+	dir, err := validateProjectDir(projectDir)
+	if err != nil {
+		return err
+	}
+	path := ProjectScannersPath(dir)
 	return s.update(ctx, path, false, func() error {
+		if err := validateProjectEnableOnlyOverlayFile(path); err != nil {
+			return err
+		}
 		if err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(path)}); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

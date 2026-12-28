@@ -297,3 +297,97 @@ func TestScannersProjectResetFollowsDeviceChanges(t *testing.T) {
 		t.Fatalf("second reset status = %d body=%s", secondResetRec.Code, secondResetRec.Body.String())
 	}
 }
+
+func TestScannersProjectResetRefusesInvalidOrUnrecognizedOverlay(t *testing.T) {
+	t.Setenv("LYCAON_TEST", "1")
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	srv := contractfixture.NewTestServer(t, contractfixture.WithScannerCatalog, contractfixture.WithTrustSurfaces(t))
+
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{
+			name:    "forbidden scanner command field",
+			content: "scanners:\n  - id: lycaon-sast\n    command: [evil]\n",
+		},
+		{
+			name:    "unrecognized top-level key",
+			content: "scanners:\n  - id: lycaon-sast\n    enabled: false\nextra_policy: true\n",
+		},
+		{
+			name:    "unrecognized row field",
+			content: "scanners:\n  - id: lycaon-sast\n    enabled: false\n    unknown_flag: true\n",
+		},
+		{
+			name:    "malformed yaml",
+			content: "scanners: [\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			projectDir := t.TempDir()
+			overlayDir := filepath.Join(projectDir, settingsoverlay.DirName())
+			testutil.FailErr(t, "mkdir overlay", os.MkdirAll(overlayDir, 0o700))
+			overlayPath := filepath.Join(overlayDir, "scanners.yaml")
+			testutil.FailErr(t, "write overlay", os.WriteFile(overlayPath, []byte(tc.content), 0o600))
+
+			p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, projectDir)
+			testutil.FailErr(t, "CreateWithRoot", err)
+
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/scanners", nil))
+			if rec.Code == http.StatusNoContent || rec.Code < 400 || rec.Code >= 500 {
+				t.Fatalf("reset status = %d want 4xx refusal body=%s", rec.Code, rec.Body.String())
+			}
+
+			after, err := os.ReadFile(overlayPath)
+			testutil.FailErr(t, "read preserved overlay", err)
+			if string(after) != tc.content {
+				t.Fatalf("overlay altered on refusal: got %q want %q", string(after), tc.content)
+			}
+		})
+	}
+}
+
+func TestScannersProjectResetDoesNotActOnCWDForMissingOrInvalidProjectRoot(t *testing.T) {
+	t.Setenv("LYCAON_TEST", "1")
+	home := t.TempDir()
+	t.Setenv(configdir.EnvConfigDir, home)
+	srv := contractfixture.NewTestServer(t, contractfixture.WithScannerCatalog, contractfixture.WithTrustSurfaces(t))
+
+	cwdDir := t.TempDir()
+	t.Chdir(cwdDir)
+	cwdOverlayDir := filepath.Join(cwdDir, settingsoverlay.DirName())
+	testutil.FailErr(t, "mkdir cwd overlay", os.MkdirAll(cwdOverlayDir, 0o700))
+	cwdOverlayPath := filepath.Join(cwdOverlayDir, "scanners.yaml")
+	cwdSentinel := "scanners:\n  - id: lycaon-sast\n    enabled: false\n"
+	testutil.FailErr(t, "write cwd overlay", os.WriteFile(cwdOverlayPath, []byte(cwdSentinel), 0o600))
+
+	// Missing project ID returns 404 and leaves cwd untouched.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/missing-project-id/scanners", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing project reset status = %d want 404 body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Direct store calls with empty or relative project root refuse without touching cwd.
+	store := scancatalog.NewCatalogStore("", home, nil)
+	for _, badRoot := range []string{"", "   ", ".", "relative/project"} {
+		err := store.ClearProjectScannerOverrides(t.Context(), badRoot)
+		if err == nil {
+			t.Fatalf("ClearProjectScannerOverrides(%q) succeeded, want refusal", badRoot)
+		}
+		var storeErr *scancatalog.CatalogStoreError
+		if !errors.As(err, &storeErr) || storeErr.Code != scancatalog.RejectInvalidEntry {
+			t.Fatalf("ClearProjectScannerOverrides(%q) err = %v, want RejectInvalidEntry", badRoot, err)
+		}
+	}
+
+	after, err := os.ReadFile(cwdOverlayPath)
+	testutil.FailErr(t, "read cwd overlay", err)
+	if string(after) != cwdSentinel {
+		t.Fatalf("cwd overlay altered: got %q want %q", string(after), cwdSentinel)
+	}
+}
