@@ -73,6 +73,13 @@ func ClearPhaseWakeOwed(vars map[string]any, run *api.WorkflowRun, entryID int64
 	return StampPhaseWake(vars, rec), true
 }
 
+// HasPhaseWakeVar reports whether vars carries any committed phase_wake record
+// (distinguishing rows written after phase_wake existed from genuine legacy rows).
+func HasPhaseWakeVar(vars map[string]any) bool {
+	raw, ok := vars[phaseWakeVarKey]
+	return ok && raw != nil
+}
+
 // CommittedPhaseWakeFromVars returns the explicitly committed wake record for
 // run's current phase when present in vars, without falling back to run.Revision.
 func CommittedPhaseWakeFromVars(vars map[string]any, run *api.WorkflowRun) (PhaseWakeRecord, bool) {

@@ -69,27 +69,35 @@ func (m *Obligations) ObligationParams(ctx context.Context, workflowRunID, phase
 }
 
 // EntryID returns the committed phase-entry identity for workflowRunID when the
-// run is in phaseID, or 0 for legacy rows without a phase_wake record.
-func (m *Obligations) EntryID(ctx context.Context, workflowRunID, phaseID string) (int64, error) {
+// run is in phaseID. legacy is true only for genuine legacy rows that predate
+// phase_wake; a mismatched phase returns (0, false, nil) so callers never fall
+// through to run-wide legacy results.
+func (m *Obligations) EntryID(ctx context.Context, workflowRunID, phaseID string) (int64, bool, error) {
 	if m == nil || m.Runs == nil {
-		return 0, nil
+		return 0, true, nil
 	}
 	run, err := m.Runs.Get(ctx, strings.TrimSpace(workflowRunID))
-	if err != nil || run == nil {
-		return 0, err
+	if err != nil {
+		return 0, false, err
+	}
+	if run == nil {
+		return 0, false, nil
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
 	if err != nil {
-		return 0, err
+		return 0, false, err
+	}
+	if !runstate.HasPhaseWakeVar(vars) {
+		return 0, true, nil
 	}
 	wake, ok := runstate.CommittedPhaseWakeFromVars(vars, run)
 	if !ok {
-		return 0, nil
+		return 0, false, nil
 	}
 	if phaseID = strings.TrimSpace(phaseID); phaseID != "" && wake.Phase != phaseID {
-		return 0, nil
+		return 0, false, nil
 	}
-	return wake.EntryID, nil
+	return wake.EntryID, false, nil
 }
 
 // RecordObligationTerminal refreshes a gate after ledger work settles.
@@ -214,9 +222,11 @@ func (m *Obligations) runOnEnter(ctx context.Context, run *api.WorkflowRun, entr
 	}
 	var currentVars map[string]any
 	if skipStarted && m.Runs != nil {
-		if v, err := m.Runs.GetScaffoldVars(ctx, run.ID); err == nil {
-			currentVars = v
+		v, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+		if err != nil {
+			return fmt.Errorf("read workflow vars before ensuring obligations: %w", err)
 		}
+		currentVars = v
 	}
 	var firstErr error
 	for _, ob := range def.OnEnter.Obligations {
@@ -227,7 +237,11 @@ func (m *Obligations) runOnEnter(ctx context.Context, run *api.WorkflowRun, entr
 			continue
 		}
 		if skipStarted {
-			if status, statusErr := kind.Status(ctx, run.ID, def.ID); statusErr == nil && status.Status != api.ObligationStatusEmpty {
+			status, statusErr := kind.Status(ctx, run.ID, def.ID)
+			if statusErr != nil {
+				return fmt.Errorf("read %s obligation status before ensuring work: %w", ob.Kind, statusErr)
+			}
+			if status.Status != api.ObligationStatusEmpty {
 				continue
 			}
 			if conditions.ObligationFailedInVars(currentVars, ob.Kind) {

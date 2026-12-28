@@ -493,3 +493,63 @@ func TestSecurityCloseoutCheckerAndSessionGuidance(t *testing.T) {
 		t.Fatalf("watermark did not suppress duplicate guidance: %d", len(again))
 	}
 }
+
+func TestWorkflowObligationEntryStatusUsesSelectedMemberAndIsolatesMismatchedPhase(t *testing.T) {
+	ctx := t.Context()
+	// Superseded predecessor failed, but the selected replacement member succeeded.
+	// Entry-scoped fullStatus must read the single-snapshot selected member rather
+	// than re-querying PassScans (which includes the failed predecessor).
+	failedPredecessor := api.CodeScan{
+		ID: "scan-old-failed", ScannerID: "lycaon-sast", Status: api.CodeScanStatusSuperseded,
+		Error: "superseded",
+	}
+	replacement := api.CodeScan{
+		ID: "scan-new-complete", ScannerID: "lycaon-sast", Status: api.CodeScanStatusComplete,
+		CoverageStatus: api.ScanCoverageComplete, FindingsCount: 2,
+	}
+	pass := FullPass{
+		ID: "pass-entry-3",
+		Members: []FullPassMember{{
+			ScannerID: "lycaon-sast",
+			Phase:     api.FullPassMemberStarted,
+			Scan:      &replacement,
+		}},
+	}
+	ledger := stubWorkflowScanLedger{
+		// PassScans / ListByWorkflowRunID would return BOTH the failed predecessor and the replacement.
+		scans:  []api.CodeScan{replacement, failedPredecessor},
+		passes: []FullPass{pass},
+	}
+
+	ob := &WorkflowObligation{
+		Reads:  ledger,
+		Passes: ledger,
+		Params: func(context.Context, string, string, string) (map[string]any, error) {
+			return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}, nil
+		},
+		EntryID: func(_ context.Context, _, phase string) (int64, bool, error) {
+			if phase == "ingest" {
+				return 3, false, nil
+			}
+			// Mismatched phase: not legacy, no matching entry.
+			return 0, false, nil
+		},
+	}
+
+	got, err := ob.Status(ctx, "run-1", "ingest")
+	testutil.FailErr(t, "entry-scoped status", err)
+	if got.Status != api.ObligationStatusComplete {
+		t.Fatalf("replacement scan status = %+v, want complete", got)
+	}
+	scanIDs, _ := got.Detail["scan_ids"].([]string)
+	if len(scanIDs) != 1 || scanIDs[0] != replacement.ID {
+		t.Fatalf("entry-scoped receipt scan_ids = %v, want only [%s]", scanIDs, replacement.ID)
+	}
+
+	// Mismatched phase must return empty rather than falling through to legacy run-wide results.
+	mismatched, err := ob.Status(ctx, "run-1", "other_phase")
+	testutil.FailErr(t, "mismatched phase status", err)
+	if mismatched.Status != api.ObligationStatusEmpty {
+		t.Fatalf("mismatched phase status = %+v, want empty", mismatched)
+	}
+}

@@ -45,7 +45,7 @@ type WorkflowObligation struct {
 	ProjectRoots    func(ctx context.Context, projectID string) ([]string, error)
 	History         FindingHistoryReader
 	Params          func(ctx context.Context, workflowRunID, phase, kind string) (map[string]any, error)
-	EntryID         func(ctx context.Context, workflowRunID, phase string) (int64, error)
+	EntryID         func(ctx context.Context, workflowRunID, phase string) (int64, bool, error)
 	ReconcileProofs func(ctx context.Context, passID string) error
 }
 
@@ -122,21 +122,26 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 	return err
 }
 
-func (o *WorkflowObligation) entryPasses(ctx context.Context, workflowRunID, phase string) ([]FullPass, int64, error) {
+func (o *WorkflowObligation) entryPasses(ctx context.Context, workflowRunID, phase string) ([]FullPass, int64, bool, error) {
 	workflowRunID = strings.TrimSpace(workflowRunID)
-	var entryID int64
-	if o.EntryID != nil {
-		var err error
-		if entryID, err = o.EntryID(ctx, workflowRunID, strings.TrimSpace(phase)); err != nil {
-			return nil, 0, err
-		}
+	if o.EntryID == nil {
+		passes, err := o.Passes.FullPassesForWorkflowRun(ctx, workflowRunID)
+		return passes, 0, true, err
+	}
+	entryID, legacy, err := o.EntryID(ctx, workflowRunID, strings.TrimSpace(phase))
+	if err != nil {
+		return nil, 0, false, err
 	}
 	if entryID > 0 {
 		passes, err := o.Passes.FullPassesForWorkflowEntry(ctx, workflowRunID, entryID)
-		return passes, entryID, err
+		return passes, entryID, false, err
 	}
-	passes, err := o.Passes.FullPassesForWorkflowRun(ctx, workflowRunID)
-	return passes, 0, err
+	if legacy {
+		passes, err := o.Passes.FullPassesForWorkflowRun(ctx, workflowRunID)
+		return passes, 0, true, err
+	}
+	// Mismatched phase: never fall through to legacy run-wide passes.
+	return nil, 0, false, nil
 }
 
 // ExplainFullPass names the run's full pass for the current committed entry.
@@ -152,7 +157,7 @@ func (o *WorkflowObligation) ExplainFullPass(ctx context.Context, run *api.Workf
 	if !parsed.Full || projectID == "" {
 		return nil, nil
 	}
-	passes, _, err := o.entryPasses(ctx, run.ID, run.CurrentPhase)
+	passes, _, _, err := o.entryPasses(ctx, run.ID, run.CurrentPhase)
 	if err != nil || len(passes) == 0 {
 		return nil, err
 	}
@@ -194,18 +199,22 @@ func (o *WorkflowObligation) Status(ctx context.Context, workflowRunID, phase st
 
 func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, phase, gate string) (api.WorkflowRunObligation, error) {
 	out := api.WorkflowRunObligation{Kind: WorkflowObligationKind}
-	passes, entryID, err := o.entryPasses(ctx, workflowRunID, phase)
+	passes, entryID, legacy, err := o.entryPasses(ctx, workflowRunID, phase)
 	if err != nil {
 		return out, err
 	}
 	var scans []api.CodeScan
-	if entryID > 0 {
-		if len(passes) == 0 {
+	if !legacy {
+		if entryID <= 0 || len(passes) == 0 {
 			out.Status = api.ObligationStatusEmpty
 			return out, nil
 		}
-		if scans, err = o.Passes.PassScans(ctx, passes[0].ID); err != nil {
-			return out, err
+		// Use the single-snapshot selected members from FullPassesForWorkflowEntry
+		// so superseded predecessor scans and cross-snapshot races cannot skew status.
+		for _, member := range passes[0].Members {
+			if member.Scan != nil {
+				scans = append(scans, *member.Scan)
+			}
 		}
 	} else {
 		if scans, err = o.Reads.ListByWorkflowRunID(ctx, strings.TrimSpace(workflowRunID)); err != nil {
@@ -342,7 +351,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, phas
 		out.Error = errMsg
 	default:
 		var unproven *GateProofError
-		switch err := o.verifyPassGateOnCompletion(ctx, workflowRunID, passes, gate); {
+		switch err := o.verifyPassGateOnCompletion(ctx, workflowRunID, passes, gate, !legacy); {
 		case err == nil:
 			out.Status = api.ObligationStatusComplete
 		case errors.As(err, &unproven), errors.Is(err, ErrCorruptPassRoots):
@@ -362,7 +371,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, phas
 // computed per-root expectations before allowing completion. Missing pass
 // records fail closed. Historical rows without frozen required roots remain
 // distinguishable.
-func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, workflowRunID string, passes []FullPass, gate string) error {
+func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, workflowRunID string, passes []FullPass, gate string, useSelectedMembers bool) error {
 	if len(passes) == 0 {
 		return nil
 	}
@@ -440,9 +449,18 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		if unrecorded != nil && settled < len(passRec.RequiredRoots) {
 			return fmt.Errorf("record pass proofs: %w", unrecorded)
 		}
-		passScans, err := o.Passes.PassScans(ctx, passID)
-		if err != nil {
-			return err
+		var passScans []api.CodeScan
+		if useSelectedMembers {
+			for _, member := range fp.Members {
+				if member.Scan != nil {
+					passScans = append(passScans, *member.Scan)
+				}
+			}
+		} else {
+			passScans, err = o.Passes.PassScans(ctx, passID)
+			if err != nil {
+				return err
+			}
 		}
 		scansByRoot := map[string][]api.CodeScan{}
 		for _, sc := range passScans {
@@ -521,7 +539,7 @@ func WorkflowEvidenceDigest(ledger WorkflowRunScanLister) func(ctx context.Conte
 // automatic delta scans cover.
 func (o *WorkflowObligation) runFolders(ctx context.Context, workflowRunID, phase string, run *api.WorkflowRun, full bool) ([]string, error) {
 	if full && o.Passes != nil {
-		passes, _, err := o.entryPasses(ctx, workflowRunID, phase)
+		passes, _, _, err := o.entryPasses(ctx, workflowRunID, phase)
 		if err != nil {
 			return nil, err
 		}

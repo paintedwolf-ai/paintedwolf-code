@@ -455,9 +455,47 @@ func (m *Children) AcknowledgePhaseEntry(ctx context.Context, runID string, entr
 	return err
 }
 
-// EntryOwesWork is the single common decision for whether run's committed
-// phase entry still owes coordinator delivery (not blocked by a person stop or
-// prior failure) or is held by an open host obligation.
+type entryDeliveryDecision struct {
+	wakeOwed bool
+	hostHeld bool
+}
+
+// entryDelivery is the single common decision for whether run's committed
+// phase entry still owes coordinator delivery (and is not turn-blocked) or is
+// held by an open host obligation. Both reconcileRunning and transcript orphan
+// recovery consult this decision.
+func (m *Children) entryDelivery(ctx context.Context, run *api.WorkflowRun, vars map[string]any, allowLegacyWake bool) (entryDeliveryDecision, error) {
+	if m == nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
+		return entryDeliveryDecision{}, nil
+	}
+	var dec entryDeliveryDecision
+	if wake, hasCommitted := runstate.CommittedPhaseWakeFromVars(vars, run); hasCommitted {
+		if wake.WakeOwed {
+			blocked := false
+			if m.HostTurnBlocked != nil {
+				var err error
+				if blocked, err = m.HostTurnBlocked(ctx, run.SessionID); err != nil {
+					return entryDeliveryDecision{}, err
+				}
+			}
+			dec.wakeOwed = !blocked
+		}
+	} else if !runstate.HasPhaseWakeVar(vars) && allowLegacyWake {
+		// Genuine legacy rows predating phase_wake preserve caller wake intent.
+		dec.wakeOwed = true
+	}
+	if m.HostObligationHeld != nil {
+		held, err := m.HostObligationHeld(ctx, run.SessionID)
+		if err != nil {
+			return entryDeliveryDecision{}, err
+		}
+		dec.hostHeld = held
+	}
+	return dec, nil
+}
+
+// EntryOwesWork reports whether run's committed phase entry still owes
+// coordinator delivery or is held by an open host obligation.
 func (m *Children) EntryOwesWork(ctx context.Context, run *api.WorkflowRun) (bool, error) {
 	if m == nil || m.Runs == nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
 		return false, nil
@@ -466,28 +504,11 @@ func (m *Children) EntryOwesWork(ctx context.Context, run *api.WorkflowRun) (boo
 	if err != nil {
 		return false, err
 	}
-	if wake, ok := runstate.CommittedPhaseWakeFromVars(vars, run); ok && wake.WakeOwed {
-		if m.HostTurnBlocked == nil {
-			return true, nil
-		}
-		blocked, err := m.HostTurnBlocked(ctx, run.SessionID)
-		if err != nil {
-			return false, err
-		}
-		if !blocked {
-			return true, nil
-		}
+	dec, err := m.entryDelivery(ctx, run, vars, false)
+	if err != nil {
+		return false, err
 	}
-	if m.HostObligationHeld != nil {
-		held, err := m.HostObligationHeld(ctx, run.SessionID)
-		if err != nil {
-			return false, err
-		}
-		if held {
-			return true, nil
-		}
-	}
-	return false, nil
+	return dec.wakeOwed || dec.hostHeld, nil
 }
 
 // WakePhase wakes the coordinator for run at its committed phase entry at most
@@ -743,19 +764,22 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 				return true, nil, 0, nil
 			}
 			if !opts.activatingInitial && def.HasOnEnterObligations() && m.Entries != nil && m.Entries.Obligations != nil {
-				projectDir := ""
-				if m.Sessions != nil {
-					if sess, sErr := m.Sessions.Get(hostCtx, run.SessionID); sErr == nil && sess != nil {
-						projectDir = sess.WorkspacePath
-					}
+				if m.Sessions == nil {
+					return false, nil, 0, fmt.Errorf("session store unavailable for obligation recovery on run %s", run.ID)
 				}
-				if err := m.Entries.Obligations.EnsureOnEnter(hostCtx, run, entryID, projectDir, def); err != nil {
+				sess, sErr := m.Sessions.Get(hostCtx, run.SessionID)
+				if sErr != nil {
+					return false, nil, 0, fmt.Errorf("read session for obligation recovery on run %s: %w", run.ID, sErr)
+				}
+				if sess == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
+					return false, nil, 0, fmt.Errorf("workspace path unavailable for obligation recovery on run %s", run.ID)
+				}
+				if err := m.Entries.Obligations.EnsureOnEnter(hostCtx, run, entryID, sess.WorkspacePath, def); err != nil {
 					return false, nil, 0, err
 				}
 			}
 		}
 	}
-	wake := runstate.PhaseWakeFromVars(vars, run)
 	if m.Phases != nil {
 		advOpts := workflowphases.AdvanceOptions{
 			InReconcile:        true,
@@ -780,8 +804,10 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 		}
 		if advEntryID > 0 {
 			if advEntryID != entryID {
-				wake.EntryID = advEntryID
-				wake.WakeOwed = true
+				if refreshed, refreshedVars, readErr := m.readParentForChildStart(hostCtx, run.ID); readErr == nil && refreshed != nil {
+					run = refreshed
+					vars = refreshedVars
+				}
 			}
 			entryID = advEntryID
 		}
@@ -793,18 +819,16 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 		}
 	}
 	if m.EnsurePhaseWork != nil && !runstate.IsAmbientRun(run) {
-		shouldWake := mayWake
-		if !shouldWake && !opts.suppressWake && wake.WakeOwed {
-			blocked := false
-			if m.HostTurnBlocked != nil {
-				var bErr error
-				if blocked, bErr = m.HostTurnBlocked(hostCtx, run.SessionID); bErr != nil {
-					return false, nil, 0, bErr
-				}
+		allowNudge := false
+		if !opts.suppressWake {
+			dec, err := m.entryDelivery(hostCtx, run, vars, mayWake)
+			if err != nil {
+				return false, nil, 0, err
 			}
-			shouldWake = !blocked
+			if dec.wakeOwed {
+				allowNudge = m.woken.claim(run.ID, entryID)
+			}
 		}
-		allowNudge := !opts.suppressWake && shouldWake && m.woken.claim(run.ID, entryID)
 		outcome, err := m.EnsurePhaseWork(hostCtx, run, PhaseWorkRequest{
 			EntryID:             entryID,
 			NudgeCoordinator:    allowNudge,
