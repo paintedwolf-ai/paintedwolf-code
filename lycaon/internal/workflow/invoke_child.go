@@ -441,9 +441,9 @@ func (m *Children) ReconcileInitial(ctx context.Context, runID string, cancelPre
 	})
 }
 
-// WakePhase wakes the coordinator for run at its committed phase entry at most
-// once. It records the wake only when the coordinator was woken or held for a
-// known reason; missing or unreadable entry evidence returns an error without
+// WakePhase ensures phase work for run at its committed phase entry and wakes
+// the coordinator at most once when the committed entry delivery decision owes
+// a wake. Missing or unreadable entry evidence returns an error without
 // claiming or dispatching.
 func (m *Children) WakePhase(ctx context.Context, run *api.WorkflowRun, entryID int64) error {
 	if m == nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
@@ -452,25 +452,66 @@ func (m *Children) WakePhase(ctx context.Context, run *api.WorkflowRun, entryID 
 	if entryID <= 0 {
 		return fmt.Errorf("workflow wake missing committed phase entry identity for run %s phase %s", run.ID, run.CurrentPhase)
 	}
-	if !m.woken.claim(run.ID, entryID) {
+	if m.EnsurePhaseWork == nil {
 		return nil
+	}
+	if m.Runs == nil {
+		return fmt.Errorf("workflow run store unavailable for wake on run %s", run.ID)
 	}
 	hostCtx := runstate.FollowUpContext(ctx)
-	if m.EnsurePhaseWork != nil {
-		outcome, err := m.EnsurePhaseWork(hostCtx, run, PhaseWorkRequest{
-			EntryID:          entryID,
-			NudgeCoordinator: true,
-		})
-		if err != nil || outcome == WakeOutcomeError {
-			m.woken.unclaim(run.ID, entryID)
-			if err != nil {
-				return err
-			}
-			return fmt.Errorf("workflow wake failed for run %s phase %s", run.ID, run.CurrentPhase)
-		}
+	current, vars, err := m.readParentForChildStart(hostCtx, run.ID)
+	if err != nil {
+		return err
+	}
+	if current == nil || current.Status != api.WorkflowRunStatusRunning {
 		return nil
 	}
-	m.woken.unclaim(run.ID, entryID)
+	if strings.TrimSpace(run.CurrentPhase) != "" && strings.TrimSpace(current.CurrentPhase) != strings.TrimSpace(run.CurrentPhase) {
+		return nil
+	}
+	if runstate.PhaseWakeFromVars(vars, current).EntryID != entryID {
+		return nil
+	}
+	return m.ensurePhaseWorkForEntry(hostCtx, current, vars, entryID, false, true, false, false, nil)
+}
+
+func (m *Children) ensurePhaseWorkForEntry(
+	hostCtx context.Context,
+	run *api.WorkflowRun,
+	vars map[string]any,
+	entryID int64,
+	suppressWake, allowLegacyWake, activatingInitial, fromReconcile bool,
+	cancelPrecedingTurn func(),
+) error {
+	if m.EnsurePhaseWork == nil {
+		return nil
+	}
+	allowNudge := false
+	if !suppressWake {
+		dec, err := m.entryDelivery(hostCtx, run, vars, allowLegacyWake)
+		if err != nil {
+			return err
+		}
+		if dec.wakeOwed {
+			allowNudge = m.woken.claim(run.ID, entryID)
+		}
+	}
+	outcome, err := m.EnsurePhaseWork(hostCtx, run, PhaseWorkRequest{
+		EntryID:             entryID,
+		NudgeCoordinator:    allowNudge,
+		ActivatingInitial:   activatingInitial,
+		FromReconcile:       fromReconcile,
+		CancelPrecedingTurn: cancelPrecedingTurn,
+	})
+	if err != nil || outcome == WakeOutcomeError {
+		if allowNudge {
+			m.woken.unclaim(run.ID, entryID)
+		}
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("ensure workflow phase work failed for run %s phase %s", run.ID, run.CurrentPhase)
+	}
 	return nil
 }
 
@@ -753,31 +794,11 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 		}
 	}
 	if m.EnsurePhaseWork != nil && !runstate.IsAmbientRun(run) {
-		allowNudge := false
-		if !opts.suppressWake {
-			dec, err := m.entryDelivery(hostCtx, run, vars, mayWake)
-			if err != nil {
-				return false, nil, 0, err
-			}
-			if dec.wakeOwed {
-				allowNudge = m.woken.claim(run.ID, entryID)
-			}
-		}
-		outcome, err := m.EnsurePhaseWork(hostCtx, run, PhaseWorkRequest{
-			EntryID:             entryID,
-			NudgeCoordinator:    allowNudge,
-			ActivatingInitial:   opts.activatingInitial,
-			FromReconcile:       true,
-			CancelPrecedingTurn: opts.cancelPrecedingTurn,
-		})
-		if err != nil || outcome == WakeOutcomeError {
-			if allowNudge {
-				m.woken.unclaim(run.ID, entryID)
-			}
-			if err != nil {
-				return false, nil, 0, err
-			}
-			return false, nil, 0, fmt.Errorf("ensure workflow phase work failed for run %s phase %s", run.ID, run.CurrentPhase)
+		if err := m.ensurePhaseWorkForEntry(
+			hostCtx, run, vars, entryID,
+			opts.suppressWake, mayWake, opts.activatingInitial, true, opts.cancelPrecedingTurn,
+		); err != nil {
+			return false, nil, 0, err
 		}
 	}
 	return false, run, entryID, nil

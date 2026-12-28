@@ -157,6 +157,77 @@ func SecurityToolContext(sessionID, dir, agent string) tools.ToolContext {
 	}
 }
 
+// ProjectToolContext returns a ToolContext bound to the registered project and
+// attached root for projectDir, creating the project if it is not yet attached.
+func ProjectToolContext(t *testing.T, h *wiring.Harness, projectDir, sessionID, agent string) tools.ToolContext {
+	t.Helper()
+	wantCanon, err := scan.CanonicalPath(projectDir)
+	testutil.FailErr(t, "canonical project dir", err)
+
+	var (
+		projectID string
+		roots     []projectroot.RootRef
+		activeID  string
+	)
+	if h.Server != nil && h.Server.Admin.Scan.Projects != nil {
+		projects, err := h.Server.Admin.Scan.Projects.List(t.Context())
+		testutil.FailErr(t, "list projects", err)
+		for _, p := range projects {
+			for _, r := range p.Roots {
+				if r.ID == "" || r.Kind == "outside" {
+					continue
+				}
+				canon, cErr := scan.CanonicalPath(r.Path)
+				if cErr == nil && canon == wantCanon {
+					projectID = p.ID
+					activeID = r.ID
+					for _, pr := range p.Roots {
+						if pr.ID == "" || pr.Kind == "outside" {
+							continue
+						}
+						roots = append(roots, projectroot.RootRef{
+							ID: pr.ID, Label: pr.Label, Path: pr.Path, IsPrimary: pr.IsPrimary,
+						})
+					}
+					break
+				}
+			}
+			if projectID != "" {
+				break
+			}
+		}
+	}
+	if projectID == "" {
+		proj := CreateProjectHTTP(t, h.Server, projectDir)
+		projectID = proj.ID
+		for _, r := range proj.Roots {
+			if r.ID == "" || r.Kind == "outside" {
+				continue
+			}
+			roots = append(roots, projectroot.RootRef{
+				ID: r.ID, Label: r.Label, Path: r.Path, IsPrimary: r.IsPrimary,
+			})
+			if activeID == "" || r.IsPrimary {
+				activeID = r.ID
+			}
+		}
+	}
+	if projectID == "" || activeID == "" {
+		t.Fatalf("could not resolve registered project root for %s", projectDir)
+	}
+	return tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			ProjectID: projectID,
+			SessionID: sessionID,
+			Agent:     agent,
+		},
+		Source: tools.InvocationSource{
+			Roots:        roots,
+			ActiveRootID: activeID,
+		},
+	}
+}
+
 // projectScan is a scan together with the project that addresses it.
 type projectScan struct {
 	ProjectID string
@@ -287,7 +358,7 @@ func WaitScanPackComplete(t *testing.T, h *wiring.Harness, projectDir string, ca
 	if len(categories) > 0 {
 		args["categories"] = categories
 	}
-	raw, err := h.ToolRegistry.Run(ctx, "scan_pack", args, SecurityToolContext("", projectDir, "coordinator"))
+	raw, err := h.ToolRegistry.Run(ctx, "scan_pack", args, ProjectToolContext(t, h, projectDir, "", "coordinator"))
 	testutil.FailErr(t, "wait for scan_pack completion", err)
 	var result scantoolapi.ScanPackToolResult
 	testutil.FailErr(t, "decode scan_pack summary", json.Unmarshal([]byte(raw), &result))

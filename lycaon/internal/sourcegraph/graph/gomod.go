@@ -26,7 +26,7 @@ func goEvidence(ctx context.Context, a *analysis) error {
 		return nil
 	}
 	for _, d := range a.docs {
-		if d.unit.file.Lang != "go" || path.Dir(d.unit.file.Path) != "." || strings.HasSuffix(d.unit.file.Path, "_test.go") {
+		if d.unit.file.Lang != "go" || path.Dir(d.unit.file.Path) != "." || isGoTestFile(d.unit.file.Path) {
 			continue
 		}
 		for i, n := range d.unit.nodes {
