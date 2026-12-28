@@ -21,7 +21,7 @@ type CoordinatorTurnFrame struct {
 	WorkflowEntryID    int64
 	AnsweringUnderHost bool
 	RunContext         api.CoordinatorRunContext
-	Runtime          WorkflowRuntimeSnapshot
+	Runtime            WorkflowRuntimeSnapshot
 	// These fields are the turn's policy snapshot.
 	ManifestRules    []string
 	PlanMilestones   guidance.PlanMilestones

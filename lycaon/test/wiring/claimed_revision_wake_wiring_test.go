@@ -1521,7 +1521,6 @@ func testPendingRequestSamePhaseAutoReentryDeliversOnce(t *testing.T) {
 	}
 }
 
-
 func phaseDeliveryPromptManifest() workflowdef.Manifest {
 	return workflowdef.Manifest{
 		ID:       "phase-delivery-boot",

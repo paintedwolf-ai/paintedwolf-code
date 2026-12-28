@@ -80,10 +80,10 @@ func (l *Nudges) ResumeWorkflow(ctx context.Context, sessionID string, inform an
 // committed phase entry with its typed envelope and workflow-release semantics.
 func (l *Nudges) WakeWorkflowPhase(ctx context.Context, sessionID, runID string, entryID int64, env anchor.Envelope) {
 	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{
-		wake:     anchor.PhaseAdvanced,
-		runID:    strings.TrimSpace(runID),
+		wake:    anchor.PhaseAdvanced,
+		runID:   strings.TrimSpace(runID),
 		entryID: entryID,
-		env:      env,
+		env:     env,
 	}, true)
 }
 

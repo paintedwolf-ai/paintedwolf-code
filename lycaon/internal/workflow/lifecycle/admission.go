@@ -20,20 +20,20 @@ import (
 
 // Admission owns session start serialization and reviewed workflow activation.
 type Admission struct {
-	Runs         RunReader
-	Starts       StartRepository
-	SessionStore Sessions
-	TurnStore    Turns
-	Resolver     *workflowcatalog.Resolver
-	Events       *events.Publisher
-	Barrier      StartBarrier
-	Controls     *Commands
-	Cleanup      *Cleanup
-	Publication  Publication
-	Plans        Plans
-	Approvals    Approvals
-	Phases       Phases
-	Settlement   Settlement
+	Runs                       RunReader
+	Starts                     StartRepository
+	SessionStore               Sessions
+	TurnStore                  Turns
+	Resolver                   *workflowcatalog.Resolver
+	Events                     *events.Publisher
+	Barrier                    StartBarrier
+	Controls                   *Commands
+	Cleanup                    *Cleanup
+	Publication                Publication
+	Plans                      Plans
+	Approvals                  Approvals
+	Phases                     Phases
+	Settlement                 Settlement
 	Requests                   RequestAdmission
 	Feedback                   FeedbackNotifications
 	CaptureTurnForContinuation func(string) func()
