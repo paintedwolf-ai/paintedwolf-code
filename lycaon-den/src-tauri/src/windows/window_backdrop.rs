@@ -477,78 +477,21 @@ mod tests {
         }));
     }
 
-    fn strip_css_comments(css: &str) -> String {
-        let mut out = String::with_capacity(css.len());
-        let bytes = css.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(bytes.len());
-            } else {
-                out.push(bytes[i] as char);
-                i += 1;
-            }
-        }
-        out
-    }
-
-    fn resolve_generated_scheme_background(css: &str, scheme: &str) -> Option<Color> {
-        let cleaned = strip_css_comments(css);
-        let marker = format!(":root[data-den-appearance=\"{scheme}\"]");
-        let bytes = cleaned.as_bytes();
-        let mut resolved = None;
-        let mut i = 0;
-        let mut stmt_start = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'{' {
-                let header = cleaned[stmt_start..i].trim();
-                let body_start = i + 1;
-                let mut depth = 1usize;
-                i += 1;
-                while i < bytes.len() && depth > 0 {
-                    match bytes[i] {
-                        b'{' => depth += 1,
-                        b'}' => depth -= 1,
-                        _ => {}
-                    }
-                    i += 1;
-                }
-                let body_end = i.saturating_sub(1);
-                if !header.starts_with('@')
-                    && header.split(',').any(|part| part.trim() == marker)
-                {
-                    for decl in cleaned[body_start..body_end].split(';') {
-                        if let Some((prop, val)) = decl.split_once(':') {
-                            if prop.trim() == "--den-background" {
-                                resolved = parse_hex(val.trim());
-                            }
-                        }
-                    }
-                }
-                stmt_start = i;
-            } else {
-                i += 1;
-            }
-        }
-        resolved
+    #[derive(Deserialize)]
+    struct StockBackdropFixture {
+        light: String,
+        dark: String,
     }
 
     #[test]
-    fn stock_backgrounds_match_generated_theme_tokens_and_opaque_alpha() {
-        let tokens_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("src")
-            .join("tokens.generated.css");
-        let css = fs::read_to_string(&tokens_path).expect("read tokens.generated.css");
+    fn stock_backgrounds_match_shared_fixture_and_opaque_alpha() {
+        let fixture: StockBackdropFixture = serde_json::from_str(include_str!(
+            "../../../src/platform/windows/stock-window-backdrop.fixture.json"
+        ))
+        .expect("parse stock-window-backdrop.fixture.json");
 
-        let expected_light =
-            resolve_generated_scheme_background(&css, "light").expect("light --den-background");
-        let expected_dark =
-            resolve_generated_scheme_background(&css, "dark").expect("dark --den-background");
+        let expected_light = parse_hex(&fixture.light).expect("valid light hex");
+        let expected_dark = parse_hex(&fixture.dark).expect("valid dark hex");
         assert_ne!(expected_light, expected_dark);
 
         let actual_light = color_from_memo(&BackdropMemo::default(), Scheme::Light);
@@ -557,16 +500,10 @@ mod tests {
         assert_eq!(actual_dark, expected_dark);
         assert_eq!(actual_light.3, 0xff, "stock light backdrop must be opaque");
         assert_eq!(actual_dark.3, 0xff, "stock dark backdrop must be opaque");
-
-        // Conflicting later override and commented declaration controls.
-        let with_comment_and_override = concat!(
-            "/* :root[data-den-appearance=\"dark\"] { --den-background: #000000; } */\n",
-            ":root[data-den-appearance=\"dark\"] { --den-background: #191817; }\n",
-            ":root[data-den-appearance=\"dark\"] { --den-background: #123456; }\n"
-        );
         assert_eq!(
-            resolve_generated_scheme_background(with_comment_and_override, "dark"),
-            Some(Color(0x12, 0x34, 0x56, 0xff))
+            parse_hex("#ffffff80"),
+            None,
+            "non-opaque 8-digit hex must be rejected"
         );
     }
 
