@@ -4,11 +4,12 @@
 
 import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { selectAll as cmSelectAll } from "@codemirror/commands";
-import { EditorSelection } from "@codemirror/state";
+import { EditorSelection, type Text as CmText } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import {
   copyTextToClipboard,
   readClipboardText,
+  writeClipboardText,
 } from "../../utils/clipboard.ts";
 import { tauriPlatform } from "../runtime.ts";
 
@@ -38,6 +39,13 @@ export type EditableSnapshot = {
   /** Cloned range for contenteditable (may be outside the element). */
   range: Range | null;
   readOnly: boolean;
+  /** Surface kind captured at snapshot time so destroyed editors never fall through. */
+  surface?: "input" | "codemirror" | "contenteditable";
+  /** Document text captured at snapshot time for input/textarea and contenteditable. */
+  docText?: string;
+  /** Live CodeMirror view and immutable document captured at snapshot time. */
+  cmView?: EditorView;
+  cmDoc?: CmText;
 };
 
 export type TextEditContext =
@@ -69,16 +77,24 @@ export function findTextEditable(target: EventTarget | null): TextEditableElemen
 
 function isReadOnly(el: TextEditableElement): boolean {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-    return el.readOnly;
+    return el.readOnly || el.disabled;
   }
-  return el.getAttribute("contenteditable") === "false";
+  return el.getAttribute("contenteditable") === "false" || el.contentEditable === "false";
 }
 
 export function snapshotEditable(el: TextEditableElement): EditableSnapshot {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     const start = el.selectionStart ?? 0;
     const end = el.selectionEnd ?? 0;
-    return { el, start, end, range: null, readOnly: isReadOnly(el) };
+    return {
+      el,
+      start,
+      end,
+      range: null,
+      readOnly: isReadOnly(el),
+      surface: "input",
+      docText: el.value,
+    };
   }
   // Editor state survives context-menu focus and synchronous select-all.
   if (el instanceof HTMLElement) {
@@ -91,6 +107,9 @@ export function snapshotEditable(el: TextEditableElement): EditableSnapshot {
         end: main.to,
         range: null,
         readOnly: isReadOnly(el) || view.state.readOnly,
+        surface: "codemirror",
+        cmView: view,
+        cmDoc: view.state.doc,
       };
     }
   }
@@ -108,6 +127,8 @@ export function snapshotEditable(el: TextEditableElement): EditableSnapshot {
     end: 0,
     range,
     readOnly: isReadOnly(el),
+    surface: "contenteditable",
+    docText: el.textContent ?? "",
   };
 }
 
@@ -195,6 +216,11 @@ export function selectedTextFromSnapshot(snap: EditableSnapshot): string {
   if (snap.el instanceof HTMLInputElement || snap.el instanceof HTMLTextAreaElement) {
     return snap.el.value.slice(snap.start, snap.end);
   }
+  if (snap.surface === "codemirror") {
+    const view = EditorView.findFromDOM(snap.el);
+    if (!view || (snap.cmView && view !== snap.cmView)) return "";
+    return view.state.doc.sliceString(snap.start, snap.end);
+  }
   if (snap.end > snap.start && snap.el instanceof HTMLElement) {
     const view = EditorView.findFromDOM(snap.el);
     if (view) {
@@ -252,6 +278,9 @@ function replaceContentEditableSelection(
   range: Range | null,
   insert: string,
 ): void {
+  const data = insert.length > 0 ? insert : null;
+  const beforeInputType = insert.length === 0 ? "deleteByCut" : "insertFromPaste";
+  if (!dispatchBeforeInput(el, data, beforeInputType)) return;
   el.focus();
   const sel = window.getSelection();
   if (!sel) return;
@@ -299,22 +328,94 @@ function replaceCmSelection(
   view.focus();
 }
 
-export async function cutEditable(snap: EditableSnapshot): Promise<void> {
-  if (snap.readOnly || !editableHasSelection(snap)) return;
-  const text = selectedTextFromSnapshot(snap);
-  await copyTextToClipboard(text);
+type ValidatedEditableTarget =
+  | { kind: "input"; el: HTMLInputElement | HTMLTextAreaElement; expectedValue: string }
+  | { kind: "codemirror"; el: HTMLElement; view: EditorView; expectedDoc: CmText }
+  | { kind: "contenteditable"; el: HTMLElement; expectedDocText: string };
+
+/**
+ * Validates that a captured snapshot still points to a connected, writable
+ * editable whose document and selection bounds have not diverged.
+ */
+function resolveWritableTarget(
+  snap: EditableSnapshot,
+  opts: {
+    requireSelection: boolean;
+    expectedValue?: string;
+    expectedDoc?: CmText;
+    expectedDocText?: string;
+  },
+): ValidatedEditableTarget | null {
+  if (snap.readOnly || !snap.el.isConnected || isReadOnly(snap.el)) return null;
+
   if (snap.el instanceof HTMLInputElement || snap.el instanceof HTMLTextAreaElement) {
-    replaceInputSelection(snap.el, snap.start, snap.end, "", "deleteByCut");
+    if (!isTextualInput(snap.el) && !(snap.el instanceof HTMLTextAreaElement)) return null;
+    const expectedValue = opts.expectedValue ?? snap.docText ?? snap.el.value;
+    if (snap.el.value !== expectedValue) return null;
+    if (snap.start < 0 || snap.end < snap.start || snap.end > snap.el.value.length) return null;
+    if (opts.requireSelection && snap.end <= snap.start) return null;
+    return { kind: "input", el: snap.el, expectedValue };
+  }
+
+  const liveView = EditorView.findFromDOM(snap.el);
+  if (snap.surface === "codemirror" || snap.cmView || liveView) {
+    if (!liveView || (snap.cmView && liveView !== snap.cmView)) return null;
+    if (liveView.state.readOnly) return null;
+    const expectedDoc = opts.expectedDoc ?? snap.cmDoc ?? liveView.state.doc;
+    if (!liveView.state.doc.eq(expectedDoc)) return null;
+    if (snap.start < 0 || snap.end < snap.start || snap.end > liveView.state.doc.length) return null;
+    if (opts.requireSelection && snap.end <= snap.start) return null;
+    return { kind: "codemirror", el: snap.el, view: liveView, expectedDoc };
+  }
+
+  const currentDocText = snap.el.textContent ?? "";
+  const expectedDocText = opts.expectedDocText ?? snap.docText ?? currentDocText;
+  if (currentDocText !== expectedDocText) return null;
+  if (snap.range) {
+    if (!snap.el.contains(snap.range.commonAncestorContainer)) return null;
+    if (opts.requireSelection && (snap.range.collapsed || snap.range.toString().length === 0)) return null;
+  } else if (opts.requireSelection) {
+    return null;
+  }
+  return { kind: "contenteditable", el: snap.el, expectedDocText };
+}
+
+export async function cutEditable(snap: EditableSnapshot): Promise<void> {
+  if (!editableHasSelection(snap)) return;
+  const pre = resolveWritableTarget(snap, { requireSelection: true });
+  if (!pre) return;
+
+  const text =
+    pre.kind === "input"
+      ? pre.el.value.slice(snap.start, snap.end)
+      : pre.kind === "codemirror"
+        ? pre.view.state.doc.sliceString(snap.start, snap.end)
+        : (snap.range?.toString() ?? "");
+  if (text.length === 0) return;
+
+  try {
+    await writeClipboardText(text);
+  } catch {
+    throw new Error("Could not write selection to clipboard.");
+  }
+
+  const post = resolveWritableTarget(snap, {
+    requireSelection: true,
+    expectedValue: pre.kind === "input" ? pre.expectedValue : undefined,
+    expectedDoc: pre.kind === "codemirror" ? pre.expectedDoc : undefined,
+    expectedDocText: pre.kind === "contenteditable" ? pre.expectedDocText : undefined,
+  });
+  if (!post || post.kind !== pre.kind) return;
+
+  if (post.kind === "input") {
+    replaceInputSelection(post.el, snap.start, snap.end, "", "deleteByCut");
     return;
   }
-  if (snap.el instanceof HTMLElement) {
-    const view = EditorView.findFromDOM(snap.el);
-    if (view) {
-      replaceCmSelection(view, snap.start, snap.end, "");
-      return;
-    }
+  if (post.kind === "codemirror") {
+    replaceCmSelection(post.view, snap.start, snap.end, "");
+    return;
   }
-  replaceContentEditableSelection(snap.el, snap.range, "");
+  replaceContentEditableSelection(post.el, snap.range, "");
 }
 
 export async function copyEditable(snap: EditableSnapshot): Promise<void> {
@@ -324,7 +425,9 @@ export async function copyEditable(snap: EditableSnapshot): Promise<void> {
 }
 
 export async function pasteEditable(snap: EditableSnapshot): Promise<void> {
-  if (snap.readOnly) return;
+  const pre = resolveWritableTarget(snap, { requireSelection: false });
+  if (!pre) return;
+
   if (tauriPlatform() === TAURI_PLATFORM.MACOS || tauriPlatform() === TAURI_PLATFORM.LINUX) {
     // Native paste reads the clipboard on the person's behalf and fires
     // a real paste event, so images and rich text reach the editor's handler.
@@ -333,41 +436,58 @@ export async function pasteEditable(snap: EditableSnapshot): Promise<void> {
     await invoke("paste_into_focused_view");
     return;
   }
+
   const read = await readClipboardText();
   // A clipboard we could not read has nothing to paste.
   if (!read.readable || read.text.length === 0) return;
+
+  const post = resolveWritableTarget(snap, {
+    requireSelection: false,
+    expectedValue: pre.kind === "input" ? pre.expectedValue : undefined,
+    expectedDoc: pre.kind === "codemirror" ? pre.expectedDoc : undefined,
+    expectedDocText: pre.kind === "contenteditable" ? pre.expectedDocText : undefined,
+  });
+  if (!post || post.kind !== pre.kind) return;
+
   const text = read.text;
-  if (snap.el instanceof HTMLInputElement || snap.el instanceof HTMLTextAreaElement) {
-    replaceInputSelection(snap.el, snap.start, snap.end, text, "insertFromPaste");
+  if (post.kind === "input") {
+    replaceInputSelection(post.el, snap.start, snap.end, text, "insertFromPaste");
     return;
   }
-  if (snap.el instanceof HTMLElement) {
-    const view = EditorView.findFromDOM(snap.el);
-    if (view) {
-      replaceCmSelection(view, snap.start, snap.end, text);
-      return;
-    }
+  if (post.kind === "codemirror") {
+    replaceCmSelection(post.view, snap.start, snap.end, text);
+    return;
   }
-  replaceContentEditableSelection(snap.el, snap.range, text);
+  replaceContentEditableSelection(post.el, snap.range, text);
 }
 
 /** Puts focus and the captured selection back before a system edit action. */
 export function restoreEditableSelection(snap: EditableSnapshot): void {
   const el = snap.el;
+  if (!el.isConnected) return;
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     el.focus();
     el.setSelectionRange(snap.start, snap.end);
     return;
   }
+  if (snap.surface === "codemirror" || snap.cmView) {
+    const view = EditorView.findFromDOM(el);
+    if (!view || (snap.cmView && view !== snap.cmView)) return;
+    if (snap.start < 0 || snap.end < snap.start || snap.end > view.state.doc.length) return;
+    view.dispatch({ selection: EditorSelection.range(snap.start, snap.end) });
+    view.focus();
+    return;
+  }
   const view = EditorView.findFromDOM(el);
   if (view) {
+    if (snap.start < 0 || snap.end < snap.start || snap.end > view.state.doc.length) return;
     view.dispatch({ selection: EditorSelection.range(snap.start, snap.end) });
     view.focus();
     return;
   }
   el.focus();
   const sel = window.getSelection();
-  if (sel && snap.range) {
+  if (sel && snap.range && el.contains(snap.range.commonAncestorContainer)) {
     sel.removeAllRanges();
     sel.addRange(snap.range);
   }
