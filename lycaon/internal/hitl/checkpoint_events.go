@@ -52,7 +52,7 @@ func checkpointDecisionMeta(row StoredCheckpoint, status DecisionStatus) api.Che
 	decision := api.CheckpointDecisionMeta{
 		CheckpointID:   row.ID,
 		Kind:           row.Kind,
-		Status:         api.CheckpointStatus(status),
+		Status:         status,
 		Tool:           decisionTool(row),
 		Subject:        decisionSubject(row),
 		CausingCommand: decisionCausingCommand(row),
@@ -146,15 +146,18 @@ func approvalRecordInput(row StoredCheckpoint, status DecisionStatus) authzledge
 	switch status {
 	case DecisionStatusApproved:
 		rec.Outcome = authzledger.OutcomeAllowed
+	case DecisionStatusExpired:
+		rec.Outcome = authzledger.OutcomeDenied
+		rec.RejectCode = policycode.ApprovalExpired.String()
+	case DecisionStatusCanceled:
+		rec.Outcome = authzledger.OutcomeDenied
+		rec.RejectCode = policycode.ApprovalCanceled.String()
+	case DecisionStatusPending, DecisionStatusRejected:
+		rec.Outcome = authzledger.OutcomeDenied
+		rec.RejectCode = policycode.ApprovalDenied.String()
 	default:
 		rec.Outcome = authzledger.OutcomeDenied
 		rec.RejectCode = policycode.ApprovalDenied.String()
-		if status == DecisionStatusExpired {
-			rec.RejectCode = policycode.ApprovalExpired.String()
-		}
-		if status == DecisionStatusCanceled {
-			rec.RejectCode = policycode.ApprovalCanceled.String()
-		}
 	}
 	return rec
 }

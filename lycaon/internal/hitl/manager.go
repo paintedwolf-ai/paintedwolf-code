@@ -26,14 +26,14 @@ const (
 const DefaultCheckpointTimeout = 24 * time.Hour
 
 // DecisionStatus is the lifecycle state of a HITL decision.
-type DecisionStatus string
+type DecisionStatus = api.CheckpointStatus
 
 const (
-	DecisionStatusPending  DecisionStatus = "pending"
-	DecisionStatusApproved DecisionStatus = "approved"
-	DecisionStatusRejected DecisionStatus = "rejected"
-	DecisionStatusExpired  DecisionStatus = "expired"
-	DecisionStatusCanceled DecisionStatus = "canceled"
+	DecisionStatusPending  = api.CheckpointStatusPending
+	DecisionStatusApproved = api.CheckpointStatusApproved
+	DecisionStatusRejected = api.CheckpointStatusRejected
+	DecisionStatusExpired  = api.CheckpointStatusExpired
+	DecisionStatusCanceled = api.CheckpointStatusCanceled
 )
 
 // ProposedAction describes what the agent wants to do, structured into cohesive host fact domains.

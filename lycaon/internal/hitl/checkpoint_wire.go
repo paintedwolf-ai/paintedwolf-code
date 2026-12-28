@@ -319,7 +319,7 @@ func StoredCheckpointToEvent(row StoredCheckpoint) api.CheckpointEvent {
 		ID:        row.ID,
 		SessionID: row.SessionID,
 		Kind:      row.Kind,
-		Status:    api.CheckpointStatus(row.Status),
+		Status:    row.Status,
 		IssuedAt:  row.CreatedAt,
 	}
 	switch row.Kind {
