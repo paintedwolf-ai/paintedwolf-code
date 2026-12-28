@@ -51,9 +51,9 @@ describe("source comparison cache", () => {
     const second = loadSourceComparison(client, "project", target, "session");
 
     expect(second).not.toBe(first);
-    expect(await first).toMatchObject({ before: expect.objectContaining({ availability: comparison.before.availability }), after: expect.objectContaining({ availability: comparison.after.availability }) });
-    expect(await second).toMatchObject({ after: expect.objectContaining({ availability: updated.after.availability }) });
-    expect(await loadSourceComparison(client, "project", target, "session")).toMatchObject({ after: expect.objectContaining({ availability: updated.after.availability }) });
+    expect(await first).toMatchObject({ before: expect.objectContaining({ availability: comparison.before.availability, content: "" }), after: expect.objectContaining({ availability: comparison.after.availability, content: "new" }) });
+    expect(await second).toMatchObject({ after: expect.objectContaining({ availability: updated.after.availability, content: "updated" }) });
+    expect(await loadSourceComparison(client, "project", target, "session")).toMatchObject({ after: expect.objectContaining({ availability: updated.after.availability, content: "updated" }) });
     expect(readComparison).toHaveBeenCalledTimes(3);
     expect(readComparison).toHaveBeenLastCalledWith("project", target, { sessionId: "session" });
   });
@@ -120,8 +120,34 @@ describe("source comparison cache", () => {
 
     await loadSourceComparison(first, "project", { effectId: "effect" });
     expect(await loadSourceComparison(second, "project", { effectId: "effect" }))
-      .toMatchObject({ after: expect.objectContaining({ availability: secondComparison.after.availability }) });
+      .toMatchObject({ after: expect.objectContaining({ availability: secondComparison.after.availability, content: "other" }) });
     expect(second.readComparison).toHaveBeenCalledOnce();
+  });
+
+  it("caches turn and blobOid selectors distinctly by their identity fields and returns exact bytes", async () => {
+    const turnPlain = { ...comparison, after: { ...comparison.after, content: "turn-plain" } };
+    const turnMarked = { ...comparison, after: { ...comparison.after, content: "turn-marked" } };
+    const blobV1 = { ...comparison, after: { ...comparison.after, content: "blob-v1" } };
+    const blobV2 = { ...comparison, after: { ...comparison.after, content: "blob-v2" } };
+    const readComparison = vi.fn()
+      .mockResolvedValueOnce(turnPlain)
+      .mockResolvedValueOnce(turnMarked)
+      .mockResolvedValueOnce(blobV1)
+      .mockResolvedValueOnce(blobV2);
+    const client = stubClient({ readComparison });
+
+    const t1 = { fileId: "f1", turnId: "t1", markUserEdits: false };
+    const t2 = { fileId: "f1", turnId: "t1", markUserEdits: true };
+    expect((await loadSourceComparison(client, "project", t1)).after?.content).toBe("turn-plain");
+    expect((await loadSourceComparison(client, "project", t1)).after?.content).toBe("turn-plain");
+    expect((await loadSourceComparison(client, "project", t2)).after?.content).toBe("turn-marked");
+
+    const b1 = { blobOid: "oid-1", beforeBlobOid: "oid-0", rootId: "r1", displayPath: "src/a.ts" };
+    const b2 = { blobOid: "oid-2", beforeBlobOid: "oid-1", rootId: "r1", displayPath: "src/a.ts" };
+    expect((await loadSourceComparison(client, "project", b1)).after?.content).toBe("blob-v1");
+    expect((await loadSourceComparison(client, "project", b1)).after?.content).toBe("blob-v1");
+    expect((await loadSourceComparison(client, "project", b2)).after?.content).toBe("blob-v2");
+    expect(readComparison).toHaveBeenCalledTimes(4);
   });
 
   it("bounds pending entries without letting an evicted request delete its replacement", async () => {

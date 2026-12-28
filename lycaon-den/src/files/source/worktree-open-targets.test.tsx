@@ -437,13 +437,34 @@ describe("worktree and revision open targets", () => {
     });
 
     diskFileToday = "export const live = 'MOVED AND REUSED';\n";
-    if (!stagedAfter || !unstagedAfter) throw new Error("expected stagedAfter and unstagedAfter");
+    if (!stagedBefore || !stagedAfter || !unstagedAfter) throw new Error("expected stagedBefore, stagedAfter, and unstagedAfter");
+    const openedStagedBefore = await openVerifiedFileTarget(stagedBefore, { client });
+    expect(openedStagedBefore.status).toBe("opened-historical");
+    if (openedStagedBefore.status === "opened-historical") {
+      expect(openedStagedBefore.version.availability).toBe("available");
+      expect(openedStagedBefore.version.source.kind).toBe("reader");
+      if (openedStagedBefore.version.source.kind === "reader") {
+        expect(openedStagedBefore.version.source.snapshot.content).toBe("old historical v1\n");
+      }
+    }
+
     const openedStaged = await openVerifiedFileTarget(stagedAfter, { client });
     expect(openedStaged.status).toBe("opened-historical");
     if (openedStaged.status === "opened-historical") {
       expect(openedStaged.version.availability).toBe("available");
       expect(openedStaged.version.source.kind).toBe("reader");
+      if (openedStaged.version.source.kind === "reader") {
+        expect(openedStaged.version.source.snapshot.content).toBe("new historical v2\n");
+      }
     }
+
+    expect(seenSelectors).toContainEqual(
+      expect.objectContaining({
+        kind: "blob",
+        blob_oid: "2222222222222222222222222222222222222222",
+        before_blob_oid: "1111111111111111111111111111111111111111",
+      }),
+    );
 
     const openedReusedUnstaged = await openVerifiedFileTarget(unstagedAfter, { client });
     expect(openedReusedUnstaged.status).toBe("opened-historical");
