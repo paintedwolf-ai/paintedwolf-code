@@ -578,7 +578,7 @@ export function Composer(props: Props) {
         const attachmentsUnchanged =
           pendingAttachmentsForSession(submittedDestination.sessionId)
             .map((attachment) => attachment.id)
-            .join("\0") === submittedAttachmentIDs;
+            .join("\0") === submittedOrigin.attachmentIds.join("\0");
         if (draftUnchanged && attachmentsUnchanged) {
           void consumeComposerDocument(submittedDestination, submittedOrigin)
             .then((cleared) => {
