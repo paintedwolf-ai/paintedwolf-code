@@ -92,20 +92,20 @@ func TestAuthorSchemaOpacityMatchesCompilerPlanes(t *testing.T) {
 					Appearance: theme.AppearanceLight,
 					Tokens:     tokens,
 				})
-				var faults theme.Faults
+				var faults *theme.FaultsError
 				if !errors.As(err, &faults) {
-					t.Fatalf("Compile(%s=%q) err = %v, want theme.Faults", plane, translucent, err)
+					t.Fatalf("Compile(%s=%q) err = %v, want *theme.FaultsError", plane, translucent, err)
 				}
 				wantField := "tokens." + plane
 				found := false
-				for _, f := range faults {
+				for _, f := range faults.Faults {
 					if f.Field == wantField {
 						found = true
 						break
 					}
 				}
 				if !found {
-					t.Fatalf("Compile(%s=%q) faults = %v, want field %s", plane, translucent, faults, wantField)
+					t.Fatalf("Compile(%s=%q) faults = %v, want field %s", plane, translucent, faults.Faults, wantField)
 				}
 			}
 		})
