@@ -118,6 +118,37 @@ func NormalizeRel(value string) string {
 	return recordedPath(strings.TrimSpace(value))
 }
 
+// EscapeLiteral returns a portable glob pattern that matches only relPath
+// literally across POSIX and Windows filepath.Match semantics. It uses bracket
+// character classes rather than backslashes because normalizePattern applies
+// filepath.ToSlash and Windows filepath.Match does not treat backslash as an
+// escape. Paths with leading/trailing whitespace, backslashes, or empty
+// segments return ok=false so callers can fail closed rather than widen.
+func EscapeLiteral(relPath string) (string, bool) {
+	if relPath == "" || strings.TrimSpace(relPath) != relPath {
+		return "", false
+	}
+	if strings.ContainsRune(relPath, '\\') ||
+		strings.HasPrefix(relPath, "/") ||
+		strings.HasSuffix(relPath, "/") ||
+		strings.Contains(relPath, "//") {
+		return "", false
+	}
+	var out strings.Builder
+	out.Grow(len(relPath))
+	for i := 0; i < len(relPath); i++ {
+		switch relPath[i] {
+		case '[', '*', '?':
+			out.WriteByte('[')
+			out.WriteByte(relPath[i])
+			out.WriteByte(']')
+		default:
+			out.WriteByte(relPath[i])
+		}
+	}
+	return out.String(), true
+}
+
 func recordedPath(value string) string {
 	value = filepath.ToSlash(value)
 	value = strings.TrimPrefix(value, "./")
