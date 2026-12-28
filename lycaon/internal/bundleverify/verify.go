@@ -3,6 +3,8 @@ package bundleverify
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,7 +82,11 @@ func Verify(ctx context.Context, opts Options) (Report, error) {
 
 	var findings []Finding
 	findings = append(findings, checkLayout(opts.AppPath)...)
-	findings = append(findings, checkGitengineWeight(opts.AppPath)...)
+	gitengineFindings, err := checkGitengineWeight(opts.AppPath)
+	if err != nil {
+		return Report{}, err
+	}
+	findings = append(findings, gitengineFindings...)
 
 	machOs, err := WalkMachO(opts.AppPath)
 	if err != nil {
@@ -183,12 +189,20 @@ func checkLayout(appPath string) []Finding {
 	return findings
 }
 
-func checkGitengineWeight(appPath string) []Finding {
+var gitengineWalkDir = filepath.WalkDir
+
+func checkGitengineWeight(appPath string) ([]Finding, error) {
 	root := filepath.Join(appPath, engineGitRelPath)
 	info, err := os.Stat(root)
-	if err != nil || !info.IsDir() {
-		// Preflight reports an absent Git engine.
-		return nil
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// Preflight reports an absent Git engine.
+			return nil, nil
+		}
+		return nil, fmt.Errorf("bundleverify: stat %s: %w", engineGitRelPath, err)
+	}
+	if !info.IsDir() {
+		return nil, nil
 	}
 
 	var findings []Finding
@@ -214,7 +228,7 @@ func checkGitengineWeight(appPath string) []Finding {
 	}
 
 	var total int64
-	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+	if err := gitengineWalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
 			return walkErr
 		}
@@ -226,7 +240,9 @@ func checkGitengineWeight(appPath string) []Finding {
 			total += st.Size()
 		}
 		return nil
-	})
+	}); err != nil {
+		return nil, fmt.Errorf("bundleverify: measure %s: %w", engineGitRelPath, err)
+	}
 	if total > gitengineMaxBytes {
 		findings = append(findings, Finding{
 			Code:     CodeGitengineBloated,
@@ -239,7 +255,7 @@ func checkGitengineWeight(appPath string) []Finding {
 			},
 		})
 	}
-	return findings
+	return findings, nil
 }
 
 func checkMachOs(appPath string, machOs []MachOFacts) []Finding {
