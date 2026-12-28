@@ -1,10 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createSignal, flush } from "solid-js";
 import { fireEvent, render } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import type { ActionDescriptor } from "../../api/types.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
+import { ToolContentProvider } from "../../chat/tool/tool-content.tsx";
+import { CHAT_ATTACHMENT_DRAG_TYPE } from "../../chat/composer/chat-attachment-drag.ts";
 import { ActionLinks } from "./ActionLinks.tsx";
 
 const openSourceLocation = vi.hoisted(() => vi.fn());
@@ -44,5 +47,88 @@ describe("ActionLinks file opener", () => {
     const { container } = render(() => <ActionLinks action={action} part={part("undeclared_tool", [location])} projectId="p" rootRefs={rootRefs} />);
     clickOpener(container);
     expect(openSourceLocation.mock.calls[0]![0]).toMatchObject({ path: "docs.v2", rootId: "r", entryKind: kind });
+  });
+});
+
+describe("ActionLinks chat attachment drag payload", () => {
+  it("transfers the revealed folded member's toolCallId and tool name instead of staying pinned to the lead part", () => {
+    const member: ToolPartView = {
+      id: "row-member",
+      toolCallId: "call-member-2",
+      assistantMessageId: "a",
+      messageId: "m2",
+      tool: "grep",
+      kind: "generic",
+      status: "completed",
+      args: {},
+      output: "{}",
+    };
+    const lead: ToolPartView = {
+      id: "row-lead",
+      toolCallId: "call-lead",
+      assistantMessageId: "a",
+      messageId: "m1",
+      tool: "read_file",
+      kind: "generic",
+      status: "completed",
+      args: {},
+      output: "{}",
+      foldedMembers: [member],
+    };
+
+    const [revealedCallId, setRevealedCallId] = createSignal<string | undefined>(undefined);
+    const { getByTestId } = render(() => (
+      <ToolContentProvider
+        value={{
+          open: vi.fn(),
+          isActive: () => false,
+          identity: () => undefined,
+          revealedCallId,
+          argsOffset: () => undefined,
+          outputOffset: () => undefined,
+        }}
+      >
+        <ActionLinks
+          action={{ ...action, opener: undefined }}
+          part={lead}
+          projectId="proj-1"
+          sessionId="sess-1"
+        />
+      </ToolContentProvider>
+    ));
+
+    const dragPayload = () => {
+      const store = new Map<string, string>();
+      const dataTransfer = {
+        setData: (type: string, value: string) => store.set(type, value),
+        getData: (type: string) => store.get(type) ?? "",
+        effectAllowed: "none",
+      };
+      const nav = getByTestId("action-links");
+      const event = new Event("dragstart", { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+      nav.dispatchEvent(event);
+      return JSON.parse(store.get(CHAT_ATTACHMENT_DRAG_TYPE) ?? "null") as Record<string, unknown>;
+    };
+
+    expect(dragPayload()).toMatchObject({
+      kind: "search-hit",
+      hitKind: "tool",
+      projectId: "proj-1",
+      sessionId: "sess-1",
+      sourceRef: "call-lead",
+      name: "read_file",
+    });
+
+    flush(() => setRevealedCallId("call-member-2"));
+
+    expect(dragPayload()).toMatchObject({
+      kind: "search-hit",
+      hitKind: "tool",
+      projectId: "proj-1",
+      sessionId: "sess-1",
+      sourceRef: "call-member-2",
+      name: "grep",
+    });
   });
 });
