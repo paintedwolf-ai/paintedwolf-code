@@ -893,7 +893,7 @@ describe("home launch persistence", () => {
   it("uses the default retry backoff timer and aborts it cleanly on halt", async () => {
     vi.useFakeTimers();
     try {
-      configureHomeLaunchDriver({
+      configureLaunchDriver({
         client: () => client,
         onConnectionChange: (listener) => { reconnect = listener; return () => undefined; },
         handoff: (launchId, chat, followUp) => handoffs.push({ launchId, sessionId: chat.sessionId, ...(followUp ? { followUp } : {}) }),
@@ -966,7 +966,7 @@ describe("home launch persistence", () => {
     client = otherClient;
     releaseUpload();
 
-    await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("different_store"));
+    await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("destination_changed"));
     expect(otherClient.uploadAttachment).not.toHaveBeenCalled();
     expect(otherClient.sendPrompt).not.toHaveBeenCalled();
     expect(host.prompts).toHaveLength(0);
