@@ -50,7 +50,7 @@ func CancellationSource(err error) api.TurnCancellationSource {
 	if errors.Is(err, ErrUserStopped) {
 		return api.TurnCancellationSourceUser
 	}
-	if errors.Is(err, ErrStopping) || errors.Is(err, context.Canceled) {
+	if errors.Is(err, ErrStopping) || errors.Is(err, context.Canceled) || errors.Is(err, ErrHostContinuation) {
 		return api.TurnCancellationSourceHost
 	}
 	return ""
