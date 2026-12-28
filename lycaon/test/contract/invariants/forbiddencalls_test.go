@@ -591,7 +591,7 @@ const (
 	})
 	aliasRes := invariants.Evaluate(invariantstest.Fixture(t, verdictAlias), rule)
 	invariantstest.Expect(t, aliasRes, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, aliasRes.Violations, "lycaon/internal/gate/verdict.go", 7, 2, invariants.ID{Call: "gate_verdicts", Finding: "extra", Key: "Hidden"})
+	invariantstest.ExpectSite(t, aliasRes.Violations, "lycaon/internal/gate/verdict.go", 7, 2, invariants.ID{Call: "gate_verdicts", Finding: "only_in_registered", Key: "Hidden"})
 
 	distinctDefined := invariantstest.With(base, map[string]string{
 		"lycaon/internal/gate/verdict.go": `package gate
