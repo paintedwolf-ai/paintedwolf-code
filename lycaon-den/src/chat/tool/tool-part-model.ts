@@ -395,7 +395,7 @@ export function isLoopbackTarget(args?: Record<string, unknown>): boolean {
       host === "[::1]" ||
       host.endsWith(".localhost") ||
       host.endsWith(".local") ||
-      host.startsWith("127.")
+      /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(host)
     );
   } catch {
     // An address that does not parse names no host, so it is not called local.

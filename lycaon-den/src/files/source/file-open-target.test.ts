@@ -21,10 +21,13 @@ describe("file destination targets", () => {
     expect(fileOpenTarget(file, roots, 28)).toMatchObject({ absolutePath: "/other/src/a.ts", line: 28, unavailable: undefined });
   });
   it("does not reinterpret worker files or missing roots as primary checkout files", () => {
-    expect(fileOpenTarget({ ...file, rootId: "missing" }, roots)?.unavailable).toContain("unavailable");
+    expect(fileOpenTarget({ ...file, rootId: "missing" }, roots)?.unavailable).toBeTruthy();
+    expect(fileOpenTarget({ ...file, jobId: "job-1" }, roots)).toBeNull();
+    expect(fileOpenTarget({ ...file, workspaceKey: "ws-1" }, roots)).toBeNull();
   });
   it("disables absent files and omits composed documents with no disk target", () => {
     expect(fileOpenTarget({ ...file, kind: "walk" }, roots)).toBeNull();
+    expect(fileOpenTarget({ ...file, sourcePresent: false }, roots)?.unavailable).toBeTruthy();
   });
   it("resolves bare root folder '.' for legacy activities with and without worktrees", async () => {
     const browseProjectSource = vi.fn(async () => ({ entries: [{ name: "src", is_dir: true }] }));

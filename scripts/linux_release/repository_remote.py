@@ -20,6 +20,20 @@ from scripts.ci_policy.download import package_payload
 PACKAGE = "paintedwolf-repository-fixture"
 
 
+class PacmanCommandFailure(subprocess.CalledProcessError):
+    """External pacman itself wrote non-empty bytes to pacman.log and exited 1, followed by clean chown.
+
+    Residual limitation: external pacman does not emit a typed exit code distinguishing signature/key
+    refusal from post-startup unrelated exit-1 operational errors (e.g. mirror outage after writing
+    pacman.log). Callers pair this with unchanged target-root state and an adjacent positive install
+    control on the same channel rather than grepping English prose.
+    """
+
+    def __init__(self, returncode: int, cmd, *, root: Path, output=None, stderr=None):
+        super().__init__(returncode, cmd, output=output, stderr=stderr)
+        self.root = root
+
+
 def install(package: Path, root: Path, catalog: Path, expected: str, repository: Path | str | None = None):
     root.mkdir(exist_ok=True)
     for name in ["db", "cache", "hooks"]:
@@ -41,14 +55,27 @@ def install(package: Path, root: Path, catalog: Path, expected: str, repository:
             action = ["-Syu", "--noconfirm"]
             if not (root / "usr/share" / PACKAGE / "value").exists():
                 action.append(expected)
+        logfile = root / "pacman.log"
+        log_size_before = logfile.stat().st_size if logfile.is_file() else 0
+        pacman_failure: PacmanCommandFailure | None = None
         try:
             subprocess.run(["sudo", "-n", "pacman", "--config", str(config), "--root", str(root),
                             "--dbpath", str(root / "db"), "--cachedir", str(root / "cache"),
                             "--hookdir", str(root / "hooks"), "--gpgdir", str(home),
-                            "--logfile", str(root / "pacman.log"), *action],
+                            "--logfile", str(logfile), *action],
                            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as exc:
+            log_size_after = logfile.stat().st_size if logfile.is_file() else 0
+            if exc.returncode == 1 and log_size_after > log_size_before:
+                pacman_failure = PacmanCommandFailure(
+                    exc.returncode, exc.cmd, root=root, output=exc.output, stderr=exc.stderr,
+                )
+            else:
+                raise
         finally:
             subprocess.run(["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", "--", str(root)], check=True)
+        if pacman_failure is not None:
+            raise pacman_failure
     query = root / "query.conf"
     query.write_text("[options]\nArchitecture = " + platform.machine() + "\n")
     owned = subprocess.check_output(["pacman", "--config", str(query), "--root", str(root), "--dbpath", str(root / "db"),

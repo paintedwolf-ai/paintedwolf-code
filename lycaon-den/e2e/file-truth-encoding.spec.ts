@@ -117,14 +117,14 @@ webE2e(
         await expect(chip).toHaveText(encoding.chip);
       }
 
-      const edited = `edited ${encoding.id}\n世界 🐺\nA\u030a`;
-      const saved = edited.replaceAll("\n", encoding.eol);
+      // Partial edit replaces only line 1 ("hello"), leaving original Unicode lines intact.
+      const saved = `edited ${encoding.id}${encoding.eol}世界 🐺${encoding.eol}A\u030a`;
       const content = host.locator(".cm-content");
       await expect(content).toBeEditable();
-      await content.click();
-      await page.keyboard.press("ControlOrMeta+A");
-      await page.keyboard.insertText(edited);
+      await host.locator(".cm-line").first().dblclick();
+      await page.keyboard.insertText(`edited ${encoding.id}`);
       await expect(content).toContainText(`edited ${encoding.id}`);
+      await expect(content).toContainText("世界 🐺");
       await page.getByTestId("files-editor-save").click();
       await expect(page.getByTestId("files-editor-save")).toHaveCount(0, {
         timeout: 15_000,
@@ -207,9 +207,54 @@ webE2e("file truth: ordinary source is never promoted to binary", async ({ page,
       writeFileSync(path.join(root, "empty.txt"), "");
     },
   });
-  for (const name of ["Cargo.toml", "bitmap-prefix.txt", "unicode.txt", "empty.txt"]) {
+  const expectedContent: Record<string, string> = {
+    "Cargo.toml": 'name = "hello_registry"',
+    "bitmap-prefix.txt": "BM is ordinary text",
+    "unicode.txt": "aaaa",
+    "empty.txt": "",
+  };
+  const unicodeBody = "a".repeat(8191) + "🐺\n";
+  for (const name of ["Cargo.toml", "bitmap-prefix.txt", "unicode.txt", "empty.txt"] as const) {
     await openTreeFile(page, name);
-    await expect(page.getByTestId("files-editor-host").filter({ visible: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("files-pane-presentation")).toHaveAttribute("data-pending", "false", { timeout: 15_000 });
+    await expect(page.getByTestId("files-editor-crumb").filter({ visible: true })).toContainText(name, { timeout: 15_000 });
+    const host = page.getByTestId("files-editor-host").filter({ visible: true });
+    await expect(host).toBeVisible({ timeout: 15_000 });
+    const expected = expectedContent[name];
+    if (expected === "") {
+      await expect(host.locator(".cm-content")).toHaveAttribute("aria-placeholder", "Empty file", { timeout: 15_000 });
+      await expect.poll(() => host.locator(".cm-content").evaluate((el) => {
+        const node = el as unknown as {
+          cmTile?: { root?: { view?: { state?: { doc?: { length?: number } } } } };
+          cmView?: { view?: { state?: { doc?: { length?: number } } } };
+        };
+        const view = node.cmTile?.root?.view ?? node.cmView?.view;
+        return view?.state?.doc?.length ?? -1;
+      })).toBe(0);
+    } else if (expected !== undefined) {
+      await expect(host.locator(".cm-content")).toContainText(expected, { timeout: 15_000 });
+    }
+    if (name === "unicode.txt") {
+      // Inspect the full CodeMirror document to verify the UTF-8 character split at byte 8192 decoded intact.
+      await expect.poll(() => host.locator(".cm-content").evaluate((el) => {
+        type CmDoc = { length: number; sliceString(from: number, to?: number): string; toString(): string };
+        const node = el as unknown as {
+          cmTile?: { root?: { view?: { state?: { doc?: CmDoc } } } };
+          cmView?: { view?: { state?: { doc?: CmDoc } } };
+        };
+        const doc = (node.cmTile?.root?.view ?? node.cmView?.view)?.state?.doc;
+        if (!doc) return null;
+        return {
+          length: doc.length,
+          tail: doc.sliceString(Math.max(0, doc.length - 6)),
+          hasReplacement: doc.toString().includes("\uFFFD"),
+        };
+      })).toEqual({
+        length: unicodeBody.length,
+        tail: "aaa🐺\n",
+        hasReplacement: false,
+      });
+    }
     await expect(page.getByTestId("files-info-card")).toHaveCount(0);
     await expect(page.getByTestId("files-image-viewer")).toHaveCount(0);
   }
@@ -271,7 +316,8 @@ webE2e("file truth: remembered byte order survives refresh and reopening", async
   await expect(host.locator(".cm-content")).toContainText("changed externally", { timeout: 15_000 });
   await page.getByTestId("files-tab-close").click();
   await expect(host).toHaveCount(0);
-  await page.keyboard.press("ControlOrMeta+Shift+T");
+  const mod = (await page.evaluate(() => "__TAURI_INTERNALS__" in window)) ? "ControlOrMeta" : "Meta";
+  await page.keyboard.press(`${mod}+Shift+T`);
   await expect(host).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("files-editor-encoding-chip").filter({ visible: true })).toHaveText("UTF-16 LE");
   await expect(host.locator(".cm-content")).toContainText("changed externally");

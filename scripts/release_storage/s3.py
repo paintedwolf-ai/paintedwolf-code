@@ -11,7 +11,9 @@ import tempfile
 
 
 class ImmutableConflict(ValueError):
-    pass
+    def __init__(self, message: str, key: str | None = None):
+        super().__init__(message)
+        self.key = key
 
 
 def require_environment():
@@ -117,7 +119,7 @@ def immutable(key, source, content_type, cache_control):
         metadata = head.get("Metadata", {})
         same = metadata.get("sha256") == sha.hexdigest() if "sha256" in metadata else existing["etag"] == md5.hexdigest()
         if head.get("ContentLength") != size or not same:
-            raise ImmutableConflict("immutable R2 object already exists with different bytes")
+            raise ImmutableConflict("immutable R2 object already exists with different bytes", key=key)
         return
     put(key, source, content_type, cache_control)
     head = request("head-object", "--key", key)
@@ -150,7 +152,8 @@ def main():
             (immutable if args.operation == "immutable" else put)(
                 args.key, args.file, args.content_type, args.cache_control)
     except ImmutableConflict as error:
-        parser.exit(os.EX_DATAERR, str(error) + "\n")
+        payload = {"code": "immutable_object_conflict", "key": error.key or args.key}
+        parser.exit(os.EX_DATAERR, json.dumps(payload, sort_keys=True) + "\n")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         message = str(error) if isinstance(error, ValueError) else "S3 object operation failed"
         parser.exit(1, message + "\n")

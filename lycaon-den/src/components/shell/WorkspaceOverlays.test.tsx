@@ -111,7 +111,7 @@ describe("workspace overlays", () => {
     seams.recent.onCommit({ projectId: "other", sessionId: "other-session" } as never);
     expect(routes.navigateFromSearch).toHaveBeenCalledWith({ projectId: "other", sessionId: "other-session" });
     const peer = { nativeLabel: "peer" } as never;
-    seams.peers.onFocus(peer); seams.peers.onClose(peer); seams.peers.onClose({} as never);
+    seams.peers.onFocus(peer); await seams.peers.onClose(peer); await seams.peers.onClose({} as never);
     expect(seams.focus).toHaveBeenCalledWith(peer); expect(seams.close).toHaveBeenCalledExactlyOnceWith("peer");
     expect(document.querySelector('[data-testid="find-bar-host"]')?.getAttribute("style")).toContain("240px");
     expect(seams.diff.request).toMatchObject({ projectId: "project", absolutePath: "/garden/notes.txt", rootId: "root" });

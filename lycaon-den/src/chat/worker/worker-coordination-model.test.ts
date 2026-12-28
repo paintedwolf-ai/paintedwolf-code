@@ -49,29 +49,51 @@ describe("worker-coordination-model", () => {
   });
 
   it("reservationsFor reads the board worker's live round reservations", () => {
+    const parserRow = {
+      name: "parser",
+      agent_type: "implementer",
+      state: "working",
+      latest_job_id: "job-a",
+      reservations: ["pkg/a.go", " "],
+    };
     const board = {
-      workers: [
-        {
-          name: "parser",
-          agent_type: "implementer",
-          state: "working",
-          latest_job_id: "job-a",
-          reservations: ["pkg/a.go", " "],
-        },
-      ],
+      session_id: "sess-1",
+      workers: [parserRow],
     } as unknown as BoardView;
-    const row = (id: string, name?: string): WorkerTask => ({
+    const unscopedBoard = {
+      workers: [parserRow],
+    } as unknown as BoardView;
+    const otherSessionBoard = {
+      session_id: "sess-2",
+      workers: [parserRow],
+    } as unknown as BoardView;
+    const row = (id: string, name?: string, parentSessionId?: string): WorkerTask => ({
       label: "implementer",
       id,
       agent_type: "implementer",
       status: "running",
       created_at: "t",
       worker_name: name,
+      ...(parentSessionId ? { parent_session_id: parentSessionId } : {}),
     });
+
+    // Exact job match resolves live round reservations.
     expect(reservationsFor(board, row("job-a"))).toEqual(["pkg/a.go"]);
-    expect(reservationsFor(board, row("job-old", "parser"))).toEqual(["pkg/a.go"]);
-    expect(reservationsFor(board, row("job-b", "lexer"))).toEqual([]);
-    expect(reservationsFor(undefined, row("job-a"))).toEqual([]);
+    expect(reservationsFor(board, row("job-a", undefined, "sess-1"))).toEqual(["pkg/a.go"]);
+
+    // Historical job falls back by name only when board and worker share a parent session.
+    expect(reservationsFor(board, row("job-old", "parser", "sess-1"))).toEqual(["pkg/a.go"]);
+
+    // Missing or mismatched session scope refuses name fallback.
+    expect(reservationsFor(board, row("job-old", "parser"))).toEqual([]);
+    expect(reservationsFor(unscopedBoard, row("job-old", "parser", "sess-1"))).toEqual([]);
+    expect(reservationsFor(unscopedBoard, row("job-old", "parser"))).toEqual([]);
+    expect(reservationsFor(board, row("job-old", "parser", "sess-2"))).toEqual([]);
+    expect(reservationsFor(otherSessionBoard, row("job-old", "parser", "sess-1"))).toEqual([]);
+
+    // Unrelated worker and absent board controls.
+    expect(reservationsFor(board, row("job-b", "lexer", "sess-1"))).toEqual([]);
+    expect(reservationsFor(undefined, row("job-a", undefined, "sess-1"))).toEqual([]);
   });
 
   it("findingAgentLabel uses the roster label for a known author", () => {
