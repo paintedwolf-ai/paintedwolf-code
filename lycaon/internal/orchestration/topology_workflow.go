@@ -18,7 +18,7 @@ const (
 // stage outputs recorded) instead of marking the run permanently failed.
 type advancePhaseError struct {
 	fromPhase string
-	revision  int64
+	entryID   int64
 	err       error
 }
 
@@ -33,26 +33,24 @@ func IsAdvancePhaseError(err error) bool {
 }
 
 // AdvancePhaseErrorDetails reports whether err came from the host's
-// post-recording advance attempt and returns the phase and revision captured at
-// the attempt.
+// post-recording advance attempt and returns the phase and committed entry
+// captured at the attempt.
 func AdvancePhaseErrorDetails(err error) (string, int64, bool) {
 	var advanceErr *advancePhaseError
 	if !errors.As(err, &advanceErr) {
 		return "", 0, false
 	}
-	return strings.TrimSpace(advanceErr.fromPhase), advanceErr.revision, true
+	return strings.TrimSpace(advanceErr.fromPhase), advanceErr.entryID, true
 }
 
 func (o *OrchestratorImpl) advanceAfterTopologyRecord(ctx context.Context, runID string) error {
-	run, err := o.workflows.Topology.TryAutoAdvance(ctx, runID)
+	run, entryID, err := o.workflows.Topology.TryAutoAdvanceWithEntry(ctx, runID)
 	if err != nil {
 		var fromPhase string
-		var fromRevision int64
 		if run != nil {
 			fromPhase = strings.TrimSpace(run.CurrentPhase)
-			fromRevision = run.Revision
 		}
-		return &advancePhaseError{fromPhase: fromPhase, revision: fromRevision, err: err}
+		return &advancePhaseError{fromPhase: fromPhase, entryID: entryID, err: err}
 	}
 	return nil
 }

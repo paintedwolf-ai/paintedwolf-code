@@ -26,11 +26,13 @@ const (
 // and replay/recovery read to decide entry, reentry, or ordinary resume.
 // EntryID is the run revision at which this phase entry committed and remains
 // stable across unrelated variable writes until the next transition or resume.
+// WakeOwed records whether this committed entry still owes coordinator delivery.
 type PhaseWakeRecord struct {
 	EntryID       int64         `json:"entry_id"`
 	Kind          PhaseWakeKind `json:"kind"`
 	Phase         string        `json:"phase"`
 	PreviousPhase string        `json:"previous_phase,omitempty"`
+	WakeOwed      bool          `json:"wake_owed,omitempty"`
 }
 
 // StampPhaseWake records rec in vars for the transaction that commits rec.EntryID.
@@ -47,8 +49,28 @@ func StampPhaseWake(vars map[string]any, rec PhaseWakeRecord) map[string]any {
 	if prev := strings.TrimSpace(rec.PreviousPhase); prev != "" {
 		entry["previous_phase"] = prev
 	}
+	if rec.WakeOwed {
+		entry["wake_owed"] = true
+	}
 	out[phaseWakeVarKey] = entry
 	return out
+}
+
+// ClearPhaseWakeOwed marks the committed wake for (entryID, phase) as consumed.
+// Returns (vars, false) when the run has moved on or the wake is already cleared.
+func ClearPhaseWakeOwed(vars map[string]any, run *api.WorkflowRun, entryID int64, phase string) (map[string]any, bool) {
+	if run == nil || entryID <= 0 {
+		return vars, false
+	}
+	rec, ok := CommittedPhaseWakeFromVars(vars, run)
+	if !ok || !rec.WakeOwed {
+		return vars, false
+	}
+	if rec.EntryID != entryID || strings.TrimSpace(rec.Phase) != strings.TrimSpace(phase) {
+		return vars, false
+	}
+	rec.WakeOwed = false
+	return StampPhaseWake(vars, rec), true
 }
 
 // CommittedPhaseWakeFromVars returns the explicitly committed wake record for

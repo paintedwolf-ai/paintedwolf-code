@@ -73,6 +73,17 @@ func (m *Recovery) ReconcileOrphanedRuns(ctx context.Context, sessionID string) 
 		if waiting {
 			continue
 		}
+		if m.Settlement != nil {
+			owed, err := m.Settlement.EntryOwesWork(ctx, &runs[i])
+			if err != nil {
+				slog.WarnContext(ctx, "workflow phase delivery state unreadable; leaving run intact rather than interrupting it",
+					"component", "workflow", "run_id", runs[i].ID, "session_id", sessionID, "error", err)
+				continue
+			}
+			if owed {
+				continue
+			}
+		}
 		if !cut.IsZero() && !runs[i].CreatedAt.Before(cut) {
 			continue
 		}

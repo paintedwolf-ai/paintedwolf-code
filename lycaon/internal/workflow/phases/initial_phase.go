@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, projectDir string, wake bool) (*api.WorkflowRun, error) {
+func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, projectDir string, wake bool, cancelPreceding func()) (*api.WorkflowRun, error) {
 	if err := m.checkAskPhase(ctx, run, manifest, run.CurrentPhase, inAskRound(ctx)); err != nil {
 		if runstate.IsAmbientRun(run) && errors.Is(err, runstate.ErrAskWorkflowRequiresAgent) {
 			return run, nil
@@ -97,7 +97,7 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 	var advancedEntryID int64
 	var err error
 	if m.Settlement != nil {
-		advanced, advancedEntryID, err = m.Settlement.ReconcileInitial(ctx, run.ID)
+		advanced, advancedEntryID, err = m.Settlement.ReconcileInitial(ctx, run.ID, cancelPreceding)
 	} else {
 		advanced, err = m.TryAutoAdvanceThroughCommittedGates(ctx, run.ID, len(manifest.Phases))
 	}

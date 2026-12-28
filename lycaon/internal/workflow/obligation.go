@@ -27,8 +27,8 @@ type ObligationKind interface {
 	Kind() string
 	// ValidateParams checks declared parameters.
 	ValidateParams(params map[string]any) error
-	// OnPhaseEnter starts or adopts run-bound work.
-	OnPhaseEnter(ctx context.Context, run *api.WorkflowRun, projectDir string, params map[string]any) error
+	// OnPhaseEnter starts or adopts run-bound work for one committed phase entry.
+	OnPhaseEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, params map[string]any) error
 	// Status reports run-scoped ledger state for the obligation phase declares.
 	Status(ctx context.Context, workflowRunID, phase string) (api.WorkflowRunObligation, error)
 }
@@ -68,6 +68,30 @@ func (m *Obligations) ObligationParams(ctx context.Context, workflowRunID, phase
 	return nil, fmt.Errorf("workflow phase %q has no %q obligation", phase.ID, kind)
 }
 
+// EntryID returns the committed phase-entry identity for workflowRunID when the
+// run is in phaseID, or 0 for legacy rows without a phase_wake record.
+func (m *Obligations) EntryID(ctx context.Context, workflowRunID, phaseID string) (int64, error) {
+	if m == nil || m.Runs == nil || m.Vars == nil {
+		return 0, nil
+	}
+	run, err := m.Runs.Get(ctx, strings.TrimSpace(workflowRunID))
+	if err != nil || run == nil {
+		return 0, err
+	}
+	vars, err := m.Vars.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return 0, err
+	}
+	wake, ok := runstate.CommittedPhaseWakeFromVars(vars, run)
+	if !ok {
+		return 0, nil
+	}
+	if phaseID = strings.TrimSpace(phaseID); phaseID != "" && wake.Phase != phaseID {
+		return 0, nil
+	}
+	return wake.EntryID, nil
+}
+
 // RecordObligationTerminal refreshes a gate after ledger work settles.
 func (m *Obligations) RecordObligationTerminal(ctx context.Context, workflowRunID, kind string) error {
 	if m == nil {
@@ -105,6 +129,9 @@ func (m *Obligations) stampObligationFailed(ctx context.Context, run *api.Workfl
 	summary := map[string]any{
 		"status": api.ObligationStatusFailed,
 		"error":  strings.TrimSpace(cause.Error()),
+	}
+	if entryID > 0 {
+		summary["entry_id"] = entryID
 	}
 	_, _, err := m.Vars.StampForPhaseEntry(ctx, run.ID, entryID, phaseID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		return runstate.SetHostVar(vars, runstate.ObligationsVarKey+"."+kind, summary), true, nil
@@ -166,11 +193,19 @@ func ObligationsFromVars(vars map[string]any) map[string]any {
 	return raw
 }
 
-// TriggerOnEnter starts phase work and records status. A failed write for a
-// still-current obligation failure is surfaced so reconciliation can recover it.
+// TriggerOnEnter ensures phase obligation work is started once per committed
+// entry and refreshes summary vars. Safe to call from both post-commit phase
+// entry and reconciliation/startup recovery. A failed summary-var write after
+// work has already started is logged without failing the phase start.
 func (m *Obligations) TriggerOnEnter(ctx context.Context, run *api.WorkflowRun, entryID int64, projectDir string, def workflowdef.PhaseDef) error {
 	if m == nil || run == nil || !def.HasOnEnterObligations() {
 		return nil
+	}
+	var currentVars map[string]any
+	if m.Vars != nil {
+		if v, err := m.Vars.GetScaffoldVars(ctx, run.ID); err == nil {
+			currentVars = v
+		}
 	}
 	var firstErr error
 	for _, ob := range def.OnEnter.Obligations {
@@ -180,7 +215,13 @@ func (m *Obligations) TriggerOnEnter(ctx context.Context, run *api.WorkflowRun, 
 				"run_id", run.ID, "phase", def.ID, "kind", ob.Kind)
 			continue
 		}
-		if err := kind.OnPhaseEnter(ctx, run, projectDir, ob.Params); err != nil {
+		if status, statusErr := kind.Status(ctx, run.ID, def.ID); statusErr == nil && status.Status != api.ObligationStatusEmpty {
+			continue
+		}
+		if conditions.ObligationFailedInVars(currentVars, ob.Kind) {
+			continue
+		}
+		if err := kind.OnPhaseEnter(ctx, run, entryID, projectDir, ob.Params); err != nil {
 			if stampErr := m.stampObligationFailed(ctx, run, entryID, def.ID, ob.Kind, err); stampErr != nil {
 				slog.WarnContext(ctx, "persist failed workflow phase obligation",
 					"run_id", run.ID, "phase", def.ID, "kind", ob.Kind, "error", stampErr)
@@ -190,8 +231,9 @@ func (m *Obligations) TriggerOnEnter(ctx context.Context, run *api.WorkflowRun, 
 			}
 		}
 	}
-	if err := m.stampObligationVars(ctx, run, entryID, def); err != nil && firstErr == nil {
-		firstErr = err
+	if err := m.stampObligationVars(ctx, run, entryID, def); err != nil {
+		slog.WarnContext(ctx, "refresh workflow phase obligation summary",
+			"run_id", run.ID, "phase", def.ID, "entry_id", entryID, "error", err)
 	}
 	return firstErr
 }

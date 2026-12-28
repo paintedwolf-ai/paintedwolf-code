@@ -169,7 +169,7 @@ func (r *Runtime) OnWorkflowPhaseReenter(ctx context.Context, rc *workflowphases
 	r.deps.Sessions.Manager.Coordinator.Guidance.Emit(ctx, rc.SessionID, id, r.deps.Sessions.Manager.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, ""))
 }
 
-func (r *Runtime) parkWorkflowObligation(ctx context.Context, sessionID string, cancelTurn bool) (workflow.WakeOutcome, error) {
+func (r *Runtime) parkWorkflowObligation(ctx context.Context, sessionID string, cancelTurn func()) (workflow.WakeOutcome, error) {
 	held, err := r.deps.Workflows.Manager.Obligations.HostObligationHeld(ctx, sessionID)
 	if err != nil {
 		recordInactiveRun(ctx, sessionID, err)
@@ -178,8 +178,8 @@ func (r *Runtime) parkWorkflowObligation(ctx context.Context, sessionID string, 
 	if !held {
 		return workflow.WakeOutcomeWoken, nil
 	}
-	if cancelTurn {
-		r.deps.Sessions.Manager.Runner.Execution.CancelForContinuation(sessionID)
+	if cancelTurn != nil {
+		cancelTurn()
 	}
 	if r.deps.Coordinator != nil && r.deps.Coordinator() != nil {
 		r.deps.Coordinator().CoordinatorLoop().Waits.ParkForHostObligation(ctx, sessionID)
@@ -264,8 +264,7 @@ func (r *Runtime) EnsureWorkflowPhaseActive(ctx context.Context, run *wire.Workf
 			return workflow.WakeOutcomeError, err
 		}
 	}
-	starting := wake.Kind == runstate.PhaseWakeEntry && strings.TrimSpace(wake.PreviousPhase) == ""
-	outcome, err := r.parkWorkflowObligation(ctx, active.SessionID, starting)
+	outcome, err := r.parkWorkflowObligation(ctx, active.SessionID, req.CancelPrecedingTurn)
 	if err != nil || outcome == workflow.WakeOutcomeHeld {
 		return outcome, err
 	}
@@ -276,7 +275,7 @@ func (r *Runtime) EnsureWorkflowPhaseActive(ctx context.Context, run *wire.Workf
 	case runstate.PhaseWakeEntry:
 		env := anchor.Envelope{}
 		if def, ok := manifest.PhaseByID(active.CurrentPhase); ok && def.OnEnter.PromptCoordinator {
-			env.PhaseEntryPrompt = &anchor.PhaseEntryPrompt{RunID: active.ID, PhaseID: active.CurrentPhase, Revision: wake.EntryID}
+			env.PhaseEntryPrompt = &anchor.PhaseEntryPrompt{RunID: active.ID, PhaseID: active.CurrentPhase, EntryID: wake.EntryID}
 		}
 		r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.WakeWorkflowPhase(ctx, active.SessionID, active.ID, wake.EntryID, env)
 		return workflow.WakeOutcomeWoken, nil

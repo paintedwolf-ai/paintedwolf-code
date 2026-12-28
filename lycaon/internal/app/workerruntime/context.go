@@ -67,7 +67,10 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Workflows.Manager.Phases.PhaseEnterHook = r.OnWorkflowPhaseEnter
 	deps.Workflows.Manager.Phases.PhaseReenterHook = r.OnWorkflowPhaseReenter
 	deps.Workflows.Manager.Children.EnsurePhaseWork = r.EnsureWorkflowPhaseActive
+	deps.Workflows.Manager.Children.HostTurnBlocked = deps.Sessions.Manager.Runner.Turns.HostTurnBlockedStatus
+	deps.Workflows.Manager.Children.HostObligationHeld = deps.Workflows.Manager.Obligations.HostObligationHeld
 	deps.Workflows.Manager.Children.OnRunCompleted = r.OnWorkflowRunCompleted
+	deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Observations.AcknowledgePhaseEntry = deps.Workflows.Manager.Children.AcknowledgePhaseEntry
 	if r.Queue != nil {
 		r.Queue.SetOnJobHeldByPause(func(ctx context.Context, jobID, runID string) error {
 			_, err := deps.Workflows.Manager.Children.ReconcileRun(ctx, runID)
@@ -77,6 +80,7 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 			return err
 		})
 	}
+	deps.Workflows.Manager.Admission.CaptureTurnForContinuation = deps.Sessions.Manager.Runner.Execution.CaptureForContinuation
 	deps.Workflows.Manager.Approvals.CaptureTurnForContinuation = deps.Sessions.Manager.Runner.Execution.CaptureForContinuation
 	deps.Workflows.Manager.Feedback.OnFeedbackPending = r.OnWorkflowFeedbackPending
 	deps.Workflows.Manager.Asks.OnToolAskOpened = r.OnWorkflowToolAskOpened

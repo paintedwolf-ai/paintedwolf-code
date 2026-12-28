@@ -55,13 +55,13 @@ func (s *spyWorkflowRuns) RecordTopologyStages(ctx context.Context, runID string
 	return nil
 }
 
-func (s *spyWorkflowRuns) TryAutoAdvance(ctx context.Context, runID string) (*api.WorkflowRun, error) {
+func (s *spyWorkflowRuns) TryAutoAdvanceWithEntry(ctx context.Context, runID string) (*api.WorkflowRun, int64, error) {
 	if s.failNextAdvance != nil {
 		err := s.failNextAdvance
 		s.failNextAdvance = nil
-		return nil, err
+		return nil, 0, err
 	}
-	return s.inner.Phases.TryAutoAdvance(ctx, runID)
+	return s.inner.Phases.TryAutoAdvanceWithEntry(ctx, runID)
 }
 
 func (s *spyWorkflowRuns) AssertRunnable(ctx context.Context, runID string) error {

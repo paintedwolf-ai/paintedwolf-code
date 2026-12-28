@@ -17,10 +17,10 @@ func TestLatestTurnStatus(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	check := func(want TurnStatus) {
 		t.Helper()
-		got, err := st.Turns.LatestTurnStatus(ctx, sess.ID)
-		testutil.FailErr(t, "read latest turn status", err)
-		if got != want {
-			t.Fatalf("status=%q want=%q", got, want)
+		got, err := st.Turns.LatestTurnHeadState(ctx, sess.ID)
+		testutil.FailErr(t, "read latest turn head state", err)
+		if got.Status != want {
+			t.Fatalf("status=%q want=%q", got.Status, want)
 		}
 	}
 	check("")
@@ -31,15 +31,15 @@ func TestLatestTurnStatus(t *testing.T) {
 		_, err = st.Turns.FinishTurn(ctx, execution.Turn.ID, execution.Attempt.ID, status, "", "{}", "")
 		testutil.FailErr(t, "finish turn", err)
 		check(status)
-		reopened, err := NewSQL(st.core.db).Turns.LatestTurnStatus(ctx, sess.ID)
+		reopened, err := NewSQL(st.core.db).Turns.LatestTurnHeadState(ctx, sess.ID)
 		testutil.FailErr(t, "read status from reopened store", err)
-		if reopened != status {
-			t.Fatalf("reopened status=%q want=%q", reopened, status)
+		if reopened.Status != status {
+			t.Fatalf("reopened status=%q want=%q", reopened.Status, status)
 		}
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := st.Turns.LatestTurnStatus(canceled, sess.ID); !errors.Is(err, context.Canceled) {
+	if _, err := st.Turns.LatestTurnHeadState(canceled, sess.ID); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled read=%v", err)
 	}
 }

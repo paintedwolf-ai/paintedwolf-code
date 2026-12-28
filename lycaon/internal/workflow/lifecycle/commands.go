@@ -335,6 +335,7 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 		Kind:          runstate.PhaseWakeResume,
 		Phase:         run.CurrentPhase,
 		PreviousPhase: run.CurrentPhase,
+		WakeOwed:      true,
 	})
 	run.Status = api.WorkflowRunStatusRunning
 	run.PauseReason = ""

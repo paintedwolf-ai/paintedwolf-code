@@ -8,11 +8,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PhaseEntryPrompt identifies a workflow run's phase and revision for a phase-scoped wake.
+// PhaseEntryPrompt identifies a workflow run's phase and committed entry for a phase-scoped wake.
 type PhaseEntryPrompt struct {
-	RunID    string
-	PhaseID  string
-	Revision int64
+	RunID   string
+	PhaseID string
+	EntryID int64
 }
 
 // Envelope carries emit-time kick data.
