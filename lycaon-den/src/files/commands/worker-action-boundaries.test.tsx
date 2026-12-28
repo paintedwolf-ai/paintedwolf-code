@@ -182,13 +182,13 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
         over_limit: false,
         binary: false,
       });
-      setActiveKey(projectKey);
+      setActiveKey("file:pf-1");
       flush();
       expect(invokeCommand("files.save")).toBe("ran");
       expect(invokeCommand("files.revertFileChanges")).toBe("ran");
       expect(invokeCommand("files.markSecret")).toBe("ran");
       expect(invokeCommand("files.addSelectionToChat")).toBe("ran");
-      expect(performSave).toHaveBeenCalledExactlyOnceWith(projectKey);
+      expect(performSave).toHaveBeenCalledExactlyOnceWith("file:pf-1");
       expect(runFileRevert).toHaveBeenCalledExactlyOnceWith("r1", "src/project-live.ts");
       expect(openMarkSecretDialog).toHaveBeenCalledOnce();
       expect(handoffSelectionToChat).toHaveBeenCalledOnce();
