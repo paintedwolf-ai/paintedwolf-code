@@ -71,7 +71,7 @@ func (d RootDependents) HasAny() bool {
 // Digest returns a canonical SHA-256 hex digest over the reviewed identities of
 // every dependent category so a forced detach can verify the live dependent set
 // under admission still matches what the caller confirmed.
-func (d RootDependents) Digest() string {
+func (d RootDependents) Digest() (string, error) {
 	canonical := struct {
 		Workers             []string `json:"workers"`
 		Overlays            []string `json:"overlays"`
@@ -92,9 +92,12 @@ func (d RootDependents) Digest() string {
 			return p.SessionID + "\x00" + processID
 		}),
 	}
-	encoded, _ := json.Marshal(canonical)
+	encoded, err := json.Marshal(canonical)
+	if err != nil {
+		return "", fmt.Errorf("marshal root dependents digest: %w", err)
+	}
 	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func uniqueSortedStrings(n int, item func(int) string) []string {
@@ -164,14 +167,17 @@ func (d RootDependents) Details() map[string]any {
 		}
 		backgroundProcesses = append(backgroundProcesses, entry)
 	}
-	return map[string]any{
-		"dependents_digest":    d.Digest(),
+	details := map[string]any{
 		"workers":              workers,
 		"overlays":             overlays,
 		"sessions":             sessions,
 		"documents":            documents,
 		"background_processes": backgroundProcesses,
 	}
+	if digest, err := d.Digest(); err == nil && digest != "" {
+		details["dependents_digest"] = digest
+	}
+	return details
 }
 
 func (d RootDependents) merge(other RootDependents) RootDependents {

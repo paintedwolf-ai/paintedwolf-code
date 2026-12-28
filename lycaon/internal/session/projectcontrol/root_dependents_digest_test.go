@@ -36,12 +36,19 @@ func TestRootDependentsDigestCanonicalAndSensitiveToEveryCategory(t *testing.T) 
 		BackgroundProcesses: append([]RootDependentBackgroundProcess(nil), base.BackgroundProcesses...),
 	}
 
-	baseDigest := base.Digest()
+	baseDigest, err := base.Digest()
+	if err != nil {
+		t.Fatalf("base.Digest() error: %v", err)
+	}
 	if baseDigest == "" {
 		t.Fatal("Digest() must be non-empty")
 	}
-	if got := reordered.Digest(); got != baseDigest {
-		t.Fatalf("duplicate/reordered digest = %q, want %q", got, baseDigest)
+	gotReordered, err := reordered.Digest()
+	if err != nil {
+		t.Fatalf("reordered.Digest() error: %v", err)
+	}
+	if gotReordered != baseDigest {
+		t.Fatalf("duplicate/reordered digest = %q, want %q", gotReordered, baseDigest)
 	}
 	if got := base.Details()["dependents_digest"]; got != baseDigest {
 		t.Fatalf("Details()[dependents_digest] = %v, want %q", got, baseDigest)
@@ -88,7 +95,11 @@ func TestRootDependentsDigestCanonicalAndSensitiveToEveryCategory(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			mutated := base
 			tc.mutate(&mutated)
-			if got := mutated.Digest(); got == baseDigest {
+			got, err := mutated.Digest()
+			if err != nil {
+				t.Fatalf("%s Digest() error: %v", tc.name, err)
+			}
+			if got == baseDigest {
 				t.Fatalf("%s did not change dependents digest (%q)", tc.name, got)
 			}
 		})
