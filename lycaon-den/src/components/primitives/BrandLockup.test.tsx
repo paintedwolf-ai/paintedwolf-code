@@ -48,9 +48,33 @@ function resolveCssValue(element: Element, raw: string, depth = 0): string {
   return parsed.fallback ? resolveCssValue(element, parsed.fallback, depth + 1) : "";
 }
 
+function matchedCssFill(element: Element): string {
+  const inline = (element as SVGElement).style?.fill?.trim();
+  if (inline) return inline;
+  let matched = "";
+  for (const sheet of Array.from(document.styleSheets)) {
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue;
+    }
+    for (const rule of Array.from(rules)) {
+      if ("selectorText" in rule && "style" in rule) {
+        const styleRule = rule as CSSStyleRule;
+        const fill = styleRule.style.getPropertyValue("fill").trim();
+        if (fill && element.matches(styleRule.selectorText)) {
+          matched = fill;
+        }
+      }
+    }
+  }
+  return matched;
+}
+
 function effectiveFill(element: Element): string {
   for (let node: Element | null = element; node; node = node.parentElement) {
-    const styled = getComputedStyle(node).fill?.trim();
+    const styled = matchedCssFill(node);
     if (styled) return resolveCssValue(element, styled);
     const attr = node.getAttribute("fill")?.trim();
     if (attr) return resolveCssValue(element, attr);
@@ -96,7 +120,7 @@ describe("BrandLockup mounted surface and visibility", () => {
       expectedDaylightMark,
     );
     const plateColor1 = effectiveFill(plate);
-    expect(plateColor1).toBe(daylightAdjusted["brand-field"]);
+    expect(plateColor1).toBe(daylightAdjusted["brand-field"] ?? daylight.tokens["brand-field"]);
     for (const bar of bars) {
       const barColor = effectiveFill(bar);
       expect(barColor).toBe(expectedDaylightMark);

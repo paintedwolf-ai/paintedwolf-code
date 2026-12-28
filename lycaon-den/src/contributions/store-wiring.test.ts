@@ -35,6 +35,7 @@ function wiringFrame(): ContributionFrameResponse {
 describe("contribution store wiring", () => {
   beforeEach(() => {
     resetContributionStoreForTest();
+    setContributionRetrySleepForTest(() => Promise.resolve());
     setLycaonClientForTest(null);
   });
 
