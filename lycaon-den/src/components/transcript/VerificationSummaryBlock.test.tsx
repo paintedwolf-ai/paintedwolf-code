@@ -14,6 +14,7 @@ import {
   registerTranscriptViewport,
 } from "../../chat/stream/transcript-viewport.tsx";
 import { pinnedRevealTool } from "../../chat/transcript/presentation/transcript-reveal.ts";
+import { NoticeReporterProvider } from "../../notices/notice-reporter.tsx";
 import { VerificationSummaryBlock } from "./VerificationSummaryBlock.tsx";
 
 function registerTestViewport(sessionId: string) {
@@ -642,5 +643,104 @@ describe("VerificationSummaryBlock", () => {
     render(() => <VerificationSummaryBlock summary={summary} />);
 
     expect(screen.queryByTestId("verification-summary")).toBeNull();
+  });
+
+  it("focuses the real mounted tool target on reveal, warns when missing, and omits Show in chat for check_ref-only attempts", async () => {
+    const summary: CompletionReportVerificationSummary = {
+      attempts: [
+        {
+          check_ref: "call-parent-local",
+          tool_call_id: "call-parent-local",
+          display_name: "go test ./internal/parent",
+          run_disposition: "observation",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          source_match: "current",
+          coverage: "observation",
+        },
+        {
+          check_ref: "call-missing",
+          tool_call_id: "call-missing",
+          display_name: "go test ./internal/missing",
+          run_disposition: "observation",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          source_match: "current",
+          coverage: "observation",
+        },
+        {
+          check_ref: "call-child-ref-only",
+          display_name: "go test ./internal/child",
+          run_disposition: "observation",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          source_match: "current",
+          coverage: "observation",
+        },
+      ],
+      omitted_count: 0,
+    };
+
+    const controller = createTranscriptViewportController({ sessionId: () => "sess-real-focus" });
+    const release = registerTranscriptViewport(controller);
+    let streamEl!: HTMLElement;
+    vi.spyOn(controller, "revealAnchor").mockImplementation(async (anchor) =>
+      Boolean(streamEl.querySelector(`[data-tool-call-id="${anchor.anchorId}"]`)),
+    );
+    const ensureVisible = vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
+    const publish = vi.fn();
+
+    try {
+      const { container } = render(() => (
+        <NoticeReporterProvider reporter={{ reportError: vi.fn(), publish }}>
+          <div class="den-chat-stream" data-session-id="sess-real-focus">
+            <div data-msg-id="m-parent-1">
+              <div data-tool-call-id="call-parent-local" data-testid="real-parent-tool-target">
+                parent tool output
+              </div>
+            </div>
+            <VerificationSummaryBlock
+              summary={summary}
+              sessionId="sess-real-focus"
+              revealSessionId="sess-real-focus"
+            />
+          </div>
+        </NoticeReporterProvider>
+      ));
+      streamEl = container.querySelector<HTMLElement>(".den-chat-stream")!;
+      controller.attachStream(streamEl);
+
+      // check_ref-only attempt stays visible with no Show in chat button.
+      expect(screen.getByText("go test ./internal/child")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Show go test ./internal/child in chat" })).toBeNull();
+
+      // Missing target returns false, keeps focus on button, and publishes warning notice.
+      const missingBtn = screen.getByRole("button", { name: "Show go test ./internal/missing in chat" });
+      missingBtn.focus();
+      fireEvent.click(missingBtn);
+      await waitFor(() =>
+        expect(publish).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: "warning",
+            title: "Could not locate verification call",
+          }),
+        ),
+      );
+      expect(document.activeElement).toBe(missingBtn);
+      expect(ensureVisible).not.toHaveBeenCalled();
+
+      // Mounted parent target receives actual terminal focus and ensureVisible.
+      const liveBtn = screen.getByRole("button", { name: "Show go test ./internal/parent in chat" });
+      fireEvent.click(liveBtn);
+      const target = screen.getByTestId("real-parent-tool-target");
+      await waitFor(() => expect(document.activeElement).toBe(target));
+      expect(target.tabIndex).toBe(-1);
+      expect(ensureVisible).toHaveBeenCalledWith(target, expect.objectContaining({ align: "start" }));
+    } finally {
+      release();
+    }
   });
 });

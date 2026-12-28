@@ -14,6 +14,7 @@ import {
 import { exploreDslField } from "../../search/search-query-model.ts";
 import { revealChicklet } from "../../chat/transcript/presentation/transcript-reveal.ts";
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
+import { useNoticesOptional } from "../../notices/notice-reporter.tsx";
 
 type Props = {
   summary: CompletionReportVerificationSummary;
@@ -227,6 +228,7 @@ function AttemptRow(props: {
   revealSessionId?: string;
   onExplore?: (query: string) => void;
 }) {
+  const notices = useNoticesOptional();
   const attempt = () => props.attempt;
   const tone = () => attemptStatusTone(attempt());
   const statusLabel = () => attemptStatusLabel(attempt());
@@ -295,7 +297,14 @@ function AttemptRow(props: {
                     e.stopPropagation();
                     const stream = e.currentTarget.closest<HTMLElement>(".den-chat-stream");
                     if (!stream) return;
-                    void revealChicklet(stream, target());
+                    void revealChicklet(stream, target()).then((revealed) => {
+                      if (revealed) return;
+                      notices?.publish({
+                        severity: "warning",
+                        title: "Could not locate verification call",
+                        message: `${attempt().display_name} is not available in this chat transcript.`,
+                      });
+                    });
                   }}
                 >
                   Show in chat
