@@ -802,17 +802,18 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 		if err != nil {
 			return false, nil, 0, err
 		}
+		prevEntryID := entryID
 		if advEntryID > 0 {
-			if advEntryID != entryID {
-				if refreshed, refreshedVars, readErr := m.readParentForChildStart(hostCtx, run.ID); readErr == nil && refreshed != nil {
-					run = refreshed
-					vars = refreshedVars
-				}
-			}
 			entryID = advEntryID
 		}
 		if advanced != nil && (advanced.CurrentPhase != run.CurrentPhase || advanced.Status != run.Status) {
 			return true, advanced, entryID, nil
+		}
+		if advEntryID > 0 && advEntryID != prevEntryID {
+			if refreshed, refreshedVars, readErr := m.readParentForChildStart(hostCtx, run.ID); readErr == nil && refreshed != nil {
+				run = refreshed
+				vars = refreshedVars
+			}
 		}
 		if advanced != nil {
 			run = advanced
