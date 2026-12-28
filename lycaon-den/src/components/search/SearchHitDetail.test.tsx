@@ -304,4 +304,157 @@ describe("SearchHitDetail", () => {
     expect(screen.getByTestId("search-hit-detail").getAttribute("draggable"))
       .not.toBe("true");
   });
+
+  it("preserves explicit secondary root across link, preview, drag provenance, and Add to chat", () => {
+    const twoRoots = [
+      { id: "root-a", path: "/proj/primary", isPrimary: true },
+      { id: "root-b", path: "/proj/secondary", isPrimary: false },
+    ];
+    renderDetail(
+      {
+        hit_kind: "code",
+        source: "code",
+        project_id: "proj-a",
+        root_id: "root-b",
+        path: "src/app.ts",
+        line: 12,
+        title: "src/app.ts",
+        snippet: "export const secondary = true;",
+        score: 1,
+      },
+      { rootRefs: twoRoots },
+    );
+
+    const detail = screen.getByTestId("search-hit-detail");
+    expect(detail.getAttribute("data-root-id")).toBe("root-b");
+    expect(detail.getAttribute("draggable")).toBe("true");
+
+    // Primary open uses secondary root.
+    fireEvent.click(screen.getByTestId("search-result-open"));
+    expect(openSourceLocation).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        intent: "transient",
+        projectId: "proj-a",
+        rootId: "root-b",
+        path: "src/app.ts",
+      }),
+    );
+
+    // Detail path link uses secondary root.
+    openSourceLocation.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: /src\/app\.ts/i }));
+    expect(openSourceLocation).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        projectId: "proj-a",
+        rootId: "root-b",
+        path: "src/app.ts",
+      }),
+    );
+
+    // Add to chat stages secondary root.
+    fireEvent.click(screen.getByTestId("search-result-add-to-chat"));
+    expect(addToChat).toHaveBeenLastCalledWith({
+      kind: "path-file",
+      projectId: "proj-a",
+      rootId: "root-b",
+      path: "src/app.ts",
+      name: "app.ts",
+    });
+  });
+
+  it("never falls back to primary when explicit root_id is missing across link, preview, drag, and staging", () => {
+    const twoRoots = [
+      { id: "root-a", path: "/proj/primary", isPrimary: true },
+      { id: "root-b", path: "/proj/secondary", isPrimary: false },
+    ];
+    renderDetail(
+      {
+        hit_kind: "code",
+        source: "code",
+        project_id: "proj-a",
+        root_id: "root-missing",
+        path: "src/app.ts",
+        line: 12,
+        title: "src/app.ts",
+        snippet: "export const missing = true;",
+        score: 1,
+      },
+      { rootRefs: twoRoots },
+    );
+
+    const detail = screen.getByTestId("search-hit-detail");
+    expect(detail.getAttribute("data-root-id")).toBeNull();
+    expect(detail.getAttribute("draggable")).not.toBe("true");
+    expect(screen.queryByTestId("search-result-add-to-chat")).toBeNull();
+
+    // Link click fails closed (does not open primary root-a).
+    fireEvent.click(screen.getByRole("button", { name: /src\/app\.ts/i }));
+    expect(openSourceLocation).not.toHaveBeenCalled();
+  });
+
+  it("navigates to chat first for a path-bearing message hit while retaining secondary Open file", () => {
+    const onNavigate = vi.fn();
+    const twoRoots = [
+      { id: "root-a", path: "/proj/primary", isPrimary: true },
+      { id: "root-b", path: "/proj/secondary", isPrimary: false },
+    ];
+    renderDetail(
+      {
+        hit_kind: "message",
+        source: "message",
+        project_id: "proj-a",
+        session_id: "sess-a",
+        source_ref: "msg-42",
+        root_id: "root-b",
+        path: "src/app.ts",
+        line: 9,
+        title: "Inspect src/app.ts",
+        snippet: "Look at src/app.ts",
+        score: 1,
+      },
+      { onNavigate, rootRefs: twoRoots },
+    );
+
+    const primary = screen.getByTestId("search-result-open");
+    expect(primary.textContent?.trim()).toBe("Open in chat");
+    fireEvent.click(primary);
+    expect(onNavigate).toHaveBeenCalledOnce();
+    expect(openSourceLocation).not.toHaveBeenCalled();
+
+    // Explicit secondary file action still opens the file with its root.
+    fireEvent.click(screen.getByTestId("search-detail-open-file"));
+    expect(openSourceLocation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        intent: "permanent",
+        projectId: "proj-a",
+        rootId: "root-b",
+        path: "src/app.ts",
+        line: 9,
+      }),
+    );
+  });
+
+  it("navigates to chat first for a worker message hit carrying a path", () => {
+    const onNavigate = vi.fn();
+    renderDetail(
+      {
+        hit_kind: "message",
+        source: "message",
+        project_id: "proj-a",
+        parent_session_id: "sess-parent",
+        session_id: "sess-worker",
+        worker_id: "worker-1",
+        source_ref: "msg-worker-7",
+        path: "src/app.ts",
+        title: "Worker note on src/app.ts",
+        snippet: "Updated src/app.ts",
+        score: 1,
+      },
+      { onNavigate },
+    );
+
+    fireEvent.click(screen.getByTestId("search-result-open"));
+    expect(onNavigate).toHaveBeenCalledOnce();
+    expect(openSourceLocation).not.toHaveBeenCalled();
+  });
 });
