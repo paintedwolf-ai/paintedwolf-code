@@ -29,6 +29,39 @@ func TestMatchForAgent(t *testing.T) {
 	}
 }
 
+func TestPlanReviewerPlaybooksMatchReviewPhase(t *testing.T) {
+	m := loadTestPlaybookMatcher(t)
+	fallback, err := m.MatchPlaybook(nil, "plan", "review")
+	testutil.FailErr(t, "MatchPlaybook fallback", err)
+	if len(fallback) == 0 {
+		t.Fatal("expected fallback checklist items")
+	}
+
+	for _, tc := range []struct {
+		agent       string
+		matchPhases []string
+		unmatchedPh string
+	}{
+		{agent: "plan-reviewer", matchPhases: []string{"review", "review_test"}, unmatchedPh: "research"},
+		{agent: "plan-reviewer-alt", matchPhases: []string{"review", "review_test", "debate"}, unmatchedPh: "research"},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			for _, phase := range tc.matchPhases {
+				got, err := m.MatchForAgent(tc.agent, "plan", phase)
+				testutil.FailErr(t, "MatchForAgent "+phase, err)
+				if len(got) <= len(fallback) || !slices.Equal(got[:len(fallback)], fallback) {
+					t.Fatalf("%s in phase %q did not merge review addenda beyond fallback: got=%v fallback=%v", tc.agent, phase, got, fallback)
+				}
+			}
+			other, err := m.MatchForAgent(tc.agent, "plan", tc.unmatchedPh)
+			testutil.FailErr(t, "MatchForAgent "+tc.unmatchedPh, err)
+			if !slices.Equal(other, fallback) {
+				t.Fatalf("%s in phase %q should stay at fallback only: got=%v want=%v", tc.agent, tc.unmatchedPh, other, fallback)
+			}
+		})
+	}
+}
+
 func TestPlaybookPhaseSelectionAndPrecedenceAcrossTopologies(t *testing.T) {
 	m := loadTestPlaybookMatcher(t)
 	match := func(ids []string, topology, phase string) []string {

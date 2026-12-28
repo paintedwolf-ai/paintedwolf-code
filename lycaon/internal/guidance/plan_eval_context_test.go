@@ -79,6 +79,7 @@ func TestComputePlanProgress_Phases(t *testing.T) {
 		{"review depth present phase 5", planWithReviewDepth, researchSkipped, guidance.DispatchSnapshot{}, 5},
 		{"critics satisfied phase 6", planWithReviewDepth, researchSkipped, guidance.DispatchSnapshot{CriticDispatches: 2}, 6},
 		{"critics skipped phase 6", planWithReviewDepth, allSkipped, guidance.DispatchSnapshot{}, 6},
+		{"review skipped without review_depth advances to phase 6", planWithApproach, allSkipped, guidance.DispatchSnapshot{}, 6},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,5 +141,52 @@ func TestComputePlanProgressWithoutDeclarationIsEmpty(t *testing.T) {
 	testutil.FailErr(t, "ComputePlanProgress", err)
 	if progress.ChecklistHash != "" || progress.NextAction != "" {
 		t.Fatalf("undeclared workflow reported plan progress: %+v", progress)
+	}
+}
+
+func TestComputePlanProgress_SkippedReviewVsActiveReview(t *testing.T) {
+	milestones := shippedPlanMilestones(t)
+	researchSkipped := milestones.SkippedPhases(map[string]any{"phase_skipped": map[string]any{"research": true}})
+	allSkipped := milestones.SkippedPhases(map[string]any{"phase_skipped": map[string]any{"research": true, "review": true}})
+
+	// Active review: missing ## Plan review depth halts at phase 4 and requests it.
+	active, err := guidance.ComputePlanProgress(t.Context(), milestones, planWithApproach, researchSkipped, guidance.DispatchSnapshot{})
+	testutil.FailErr(t, "ComputePlanProgress active review", err)
+	if active.PhaseInferred != 4 {
+		t.Fatalf("active review phase = %d want 4\n%s", active.PhaseInferred, active.ProgressChecklist)
+	}
+	if !strings.Contains(active.ProgressChecklist, "[ ] Phase 4 — Review depth") {
+		t.Fatalf("expected unchecked phase 4 under active review:\n%s", active.ProgressChecklist)
+	}
+
+	// Skipped review: advances past both review_depth (4) and critics (5) to handoff (6).
+	skipped, err := guidance.ComputePlanProgress(t.Context(), milestones, planWithApproach, allSkipped, guidance.DispatchSnapshot{})
+	testutil.FailErr(t, "ComputePlanProgress skipped review", err)
+	if skipped.PhaseInferred != 6 {
+		t.Fatalf("skipped review phase = %d want 6\n%s", skipped.PhaseInferred, skipped.ProgressChecklist)
+	}
+	if !strings.Contains(skipped.ProgressChecklist, "[x] Phase 4 — Review depth") ||
+		!strings.Contains(skipped.ProgressChecklist, "[x] Phase 5 — Critics") {
+		t.Fatalf("expected phases 4 and 5 checked when review skipped:\n%s", skipped.ProgressChecklist)
+	}
+	if skipped.NextAction == active.NextAction {
+		t.Fatalf("skipped review next action must advance past review_depth, got %q", skipped.NextAction)
+	}
+}
+
+func TestValidatePlanMilestonesRejectsSkippingRequiredMilestones(t *testing.T) {
+	base := shippedPlanMilestones(t)
+	for _, requiredID := range []string{"infer", "stub", "expand", "handoff"} {
+		t.Run(requiredID, func(t *testing.T) {
+			mutated := slices.Clone(base)
+			for i := range mutated {
+				if mutated[i].ID == requiredID {
+					mutated[i].SkippedBy = "review"
+				}
+			}
+			if err := guidance.ValidatePlanMilestones(mutated); err == nil {
+				t.Fatalf("ValidatePlanMilestones accepted skipped_by on required milestone %q", requiredID)
+			}
+		})
 	}
 }
