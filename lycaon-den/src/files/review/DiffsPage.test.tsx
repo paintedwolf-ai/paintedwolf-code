@@ -621,14 +621,15 @@ describe("the diffs page", () => {
     registerNoticePublisher(store);
 
     let shouldFail = true;
-    const reader = sourceReaderFixture(async () => {
+    const reader = sourceReaderFixture(async () => ({
+      in_range: true, location_changed: false,
+      before: { state: "content", size_bytes: 4, availability: "available", content: "old\n" },
+      after: { state: "content", size_bytes: 4, availability: "available", content: "new\n" },
+    }));
+    const getSourceViewRows: LycaonClient["getSourceViewRows"] = async (...args) => {
       if (shouldFail) throw new Error("transient section failure");
-      return {
-        in_range: true, location_changed: false,
-        before: { state: "content", size_bytes: 4, availability: "available", content: "old\n" },
-        after: { state: "content", size_bytes: 4, availability: "available", content: "new\n" },
-      };
-    });
+      return reader.methods.getSourceViewRows(...args);
+    };
     const gitA: DiffsAddress = {
       kind: "git", rootId: "r1", spec: "a1b2c3d", label: "a1b2c3d First",
       beforeCommit: "b".repeat(40), afterCommit: "a1b2c3d".padEnd(40, "0"),
@@ -655,7 +656,7 @@ describe("the diffs page", () => {
       files: [fileFor(opts?.afterCommit ?? gitA.afterCommit)],
       files_total: 1, insertions: 1, deletions: 1,
     }));
-    const client = stubClient({ ...reader.methods, getProjectSourceRevisionReview });
+    const client = stubClient({ ...reader.methods, getSourceViewRows, getProjectSourceRevisionReview });
 
     const [address, setAddress] = createSignal<DiffsAddress>(gitA);
     render(() => <DiffsPage projectId="p1" client={client} address={address()} />);
