@@ -172,26 +172,40 @@ function isZeroLiteral(node) {
   return Boolean(node && node.type === "Literal" && node.value === 0);
 }
 
+function isPromiseExecutor(fnNode) {
+  return Boolean(
+    fnNode &&
+      FUNCTION_TYPES.has(fnNode.type) &&
+      fnNode.parent &&
+      fnNode.parent.type === "NewExpression" &&
+      fnNode.parent.callee.type === "Identifier" &&
+      fnNode.parent.callee.name === "Promise",
+  );
+}
+
 function isInsideLoopInSameFn(node) {
   let cur = node.parent;
-  while (cur && !FUNCTION_TYPES.has(cur.type)) {
+  while (cur) {
     if (LOOP_TYPES.has(cur.type)) return true;
+    if (FUNCTION_TYPES.has(cur.type) && !isPromiseExecutor(cur)) return false;
     cur = cur.parent;
   }
   return false;
 }
 
-function isInsideToISOString(node) {
+function isClockPinExpression(node) {
   let cur = node.parent;
   while (cur && !FUNCTION_TYPES.has(cur.type) && cur.type !== "ExpressionStatement" && cur.type !== "VariableDeclarator") {
     if (
       cur.type === "CallExpression" &&
       cur.callee.type === "MemberExpression" &&
       !cur.callee.computed &&
-      cur.callee.property.type === "Identifier" &&
-      cur.callee.property.name === "toISOString"
+      cur.callee.property.type === "Identifier"
     ) {
-      return true;
+      const prop = cur.callee.property.name;
+      if (prop === "toISOString" || prop === "setSystemTime" || prop === "mockReturnValue" || prop === "mockReturnValueOnce") {
+        return true;
+      }
     }
     cur = cur.parent;
   }
@@ -308,7 +322,7 @@ export default {
               path[1] === "now" &&
               (path[0] === "Date" || path[0] === "performance") &&
               !isLocalBinding(sourceCode, left, path[0]) &&
-              !isInsideToISOString(cur)
+              !isClockPinExpression(cur)
             ) {
               const covered = path[0] === "Date" ? caps.date : caps.performance;
               if (!covered) {
