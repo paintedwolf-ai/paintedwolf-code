@@ -234,7 +234,7 @@ func TestStatementReadViewSkipsUnrelatedHistoryDetail(t *testing.T) {
 
 	// Corrupt the unrelated historical scan's result_json so any decode attempt
 	// on unrelated passes fails loudly.
-	_, err = store.WriteDB().ExecContext(ctx, `UPDATE security_scans SET result_json = '{not-json' WHERE id = 'scan-old'`)
+	_, err = store.ExecContext(ctx, `UPDATE security_scans SET result_json = '{not-json' WHERE id = 'scan-old'`)
 	testutil.FailErr(t, "corrupt old result_json", err)
 
 	cNew := seedRunningPassForViewTest(t, ctx, sqlStore, projectID, rootID, rootPath, "pass-new", "scan-new", 2, t0.Add(time.Minute))
@@ -292,7 +292,7 @@ func TestScanStatusUnknownCountsNeverFallBackToRawSummary(t *testing.T) {
 	claimed := seedRunningPassForViewTest(t, ctx, sqlStore, projectID, rootID, rootPath, "pass-pruned", "scan-pruned", 1, t0)
 	_, err = sqlStore.Runs.FinalizeCompleteJSON(ctx, claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
 	testutil.FailErr(t, "finalize pruned", err)
-	_, err = store.WriteDB().ExecContext(ctx, `UPDATE security_scans SET result_json = '', detail_pruned_at = '2026-04-02T17:05:00Z' WHERE id = 'scan-pruned'`)
+	_, err = store.ExecContext(ctx, `UPDATE security_scans SET result_json = '', detail_pruned_at = '2026-04-02T17:05:00Z' WHERE id = 'scan-pruned'`)
 	testutil.FailErr(t, "prune detail", err)
 
 	prov := &scanrecords.Provider{Coordinator: coord, Passes: sqlStore.FullPasses}
