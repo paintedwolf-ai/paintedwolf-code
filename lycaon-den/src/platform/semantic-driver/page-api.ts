@@ -313,7 +313,9 @@ export function installIdleHooks(): void {
   }) as typeof fetch;
 
   type XhrActiveRequest = {
-    entry: ReturnType<typeof logRequest>;
+    entry: ReturnType<typeof logRequest> | null;
+    method: string;
+    url: string;
     settled: boolean;
     onLoadEnd: () => void;
   };
@@ -323,6 +325,10 @@ export function installIdleHooks(): void {
     active?: XhrActiveRequest;
   };
   const xhrStates = new WeakMap<XMLHttpRequest, XhrState>();
+  const ensureEntry = (req: XhrActiveRequest): ReturnType<typeof logRequest> => {
+    if (!req.entry) req.entry = logRequest(req.method, req.url);
+    return req.entry;
+  };
   const settleXhr = (xhr: XMLHttpRequest, req: XhrActiveRequest, forceFailed: boolean): void => {
     if (req.settled) return;
     req.settled = true;
@@ -330,48 +336,79 @@ export function installIdleHooks(): void {
     const state = xhrStates.get(xhr);
     if (state?.active === req) state.active = undefined;
     window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
-    if (!forceFailed && xhr.status) req.entry.status = xhr.status;
-    else req.entry.failed = true;
+    const entry = ensureEntry(req);
+    if (!forceFailed && xhr.status) entry.status = xhr.status;
+    else entry.failed = true;
   };
 
   const OrigOpen = window.XMLHttpRequest.prototype.open;
   const OrigSend = window.XMLHttpRequest.prototype.send;
   window.XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]): void {
-    const prior = xhrStates.get(this)?.active;
-    const result = (OrigOpen as (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) => void).call(
-      this,
-      method,
-      url,
-      ...rest,
-    );
-    if (prior) settleXhr(this, prior, true);
-    xhrStates.set(this, { method: String(method), url: String(url) });
-    return result;
+    const priorState = xhrStates.get(this);
+    const prior = priorState?.active;
+    const priorStatus = prior && !prior.settled && this.readyState === 4 ? this.status : 0;
+    const nextState: XhrState = { method: String(method), url: String(url) };
+    // Publish nextState before OrigOpen so synchronous readystatechange->send sees it.
+    xhrStates.set(this, nextState);
+    try {
+      const result = (OrigOpen as (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) => void).call(
+        this,
+        method,
+        url,
+        ...rest,
+      );
+      if (prior && !prior.settled) {
+        if (priorStatus) {
+          prior.settled = true;
+          this.removeEventListener("loadend", prior.onLoadEnd);
+          window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
+          ensureEntry(prior).status = priorStatus;
+        } else {
+          settleXhr(this, prior, true);
+        }
+      }
+      return result;
+    } catch (err) {
+      if (priorState) xhrStates.set(this, priorState);
+      else xhrStates.delete(this);
+      throw err;
+    }
   } as typeof XMLHttpRequest.prototype.open;
 
   window.XMLHttpRequest.prototype.send = function (
     this: XMLHttpRequest,
     body?: Document | XMLHttpRequestBodyInit | null,
   ): void {
-    let state = xhrStates.get(this);
-    if (!state) {
-      state = { method: "GET", url: "" };
-      xhrStates.set(this, state);
+    const state = xhrStates.get(this);
+    // Unopened XHR or duplicate send while in-flight: delegate without mutating tracking or fabricating a record.
+    if (!state || (state.active && !state.active.settled)) {
+      return OrigSend.call(this, body);
     }
-    if (state.active) settleXhr(this, state.active, true);
-    const entry = logRequest(state.method, state.url);
     const req: XhrActiveRequest = {
-      entry,
+      entry: null,
+      method: state.method,
+      url: state.url,
       settled: false,
-      onLoadEnd: () => settleXhr(this, req, false),
+      onLoadEnd: () => {
+        // Ignore a trailing loadend from a prior request when a reused XHR is mid-flight.
+        if (typeof this.readyState === "number" && this.readyState !== 4 && this.readyState !== 0) return;
+        settleXhr(this, req, false);
+      },
     };
     state.active = req;
     window.__lycaonPending = (window.__lycaonPending ?? 0) + 1;
-    this.addEventListener("loadend", req.onLoadEnd, { once: true });
+    this.addEventListener("loadend", req.onLoadEnd);
     try {
-      return OrigSend.call(this, body);
+      const result = OrigSend.call(this, body);
+      ensureEntry(req);
+      return result;
     } catch (err) {
-      settleXhr(this, req, true);
+      if (!req.settled) {
+        req.settled = true;
+        this.removeEventListener("loadend", req.onLoadEnd);
+        if (state.active === req) state.active = undefined;
+        window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
+      }
       throw err;
     }
   } as typeof XMLHttpRequest.prototype.send;
@@ -541,7 +578,13 @@ export function installLycaonDriver(): LycaonDriverApi {
         };
       }
       el.focus();
-      option.selected = true;
+      if (el.multiple) {
+        for (const candidate of allOptions) {
+          candidate.selected = candidate === option;
+        }
+      } else {
+        option.selected = true;
+      }
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
       const selected = el.options[el.selectedIndex] ?? option;

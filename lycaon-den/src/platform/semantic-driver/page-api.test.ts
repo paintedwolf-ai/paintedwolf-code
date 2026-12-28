@@ -5,6 +5,7 @@ import { installLycaonDriver } from "./page-api.ts";
 class FakeXMLHttpRequest extends EventTarget {
   static instances: FakeXMLHttpRequest[] = [];
   static throwOnNextSend: Error | null = null;
+  readyState = 0;
   status = 0;
   method = "";
   url = "";
@@ -20,15 +21,21 @@ class FakeXMLHttpRequest extends EventTarget {
     this.method = String(method);
     this.url = String(url);
     this.inFlight = false;
+    this.status = 0;
+    this.readyState = 1;
+    this.dispatchEvent(new Event("readystatechange"));
   }
 
   send(body?: unknown): void {
-    this.sentBodies.push(body);
+    if (this.readyState !== 1 || this.inFlight) {
+      throw new DOMException("InvalidStateError", "InvalidStateError");
+    }
     if (FakeXMLHttpRequest.throwOnNextSend) {
       const err = FakeXMLHttpRequest.throwOnNextSend;
       FakeXMLHttpRequest.throwOnNextSend = null;
       throw err;
     }
+    this.sentBodies.push(body);
     this.inFlight = true;
   }
 
@@ -36,12 +43,16 @@ class FakeXMLHttpRequest extends EventTarget {
     if (!this.inFlight) return;
     this.inFlight = false;
     this.status = 0;
+    this.readyState = 4;
+    this.dispatchEvent(new Event("abort"));
     this.dispatchEvent(new Event("loadend"));
   }
 
   finish(status: number): void {
     this.inFlight = false;
     this.status = status;
+    this.readyState = 4;
+    this.dispatchEvent(new Event("load"));
     this.dispatchEvent(new Event("loadend"));
   }
 }
@@ -85,7 +96,7 @@ describe("semantic driver XHR idle tracking", () => {
     expect(idle.ok).toBe(true);
   });
 
-  it("tracks reused XHR, failed send, reopen in-flight, abort, and concurrent fetch with independent records", async () => {
+  it("tracks reused XHR, duplicate/failed send, reopen in-flight, abort, and concurrent fetch without fabricating records", async () => {
     const driver = installLycaonDriver();
     const started = driver.beginEffect();
 
@@ -93,44 +104,49 @@ describe("semantic driver XHR idle tracking", () => {
     const fetchPromise = window.fetch("/api/concurrent");
     expect(window.__lycaonPending).toBe(1);
 
-    // 2. XHR reuse: two sequential requests on the same XHR settle once each with independent records.
+    // 2. Unopened send throws InvalidStateError without fabricating a record or changing pending.
+    const unopened = new XMLHttpRequest() as unknown as FakeXMLHttpRequest;
+    expect(() => unopened.send()).toThrow("InvalidStateError");
+    expect(window.__lycaonPending).toBe(1);
+
+    // 3. Duplicate send during an outstanding request throws InvalidStateError while original stays pending and finishes with 200.
     const xhr = new XMLHttpRequest() as unknown as FakeXMLHttpRequest;
     xhr.open("GET", "/api/first");
     expect(window.__lycaonPending).toBe(1);
     xhr.send("body-1");
-    expect(xhr.sentBodies).toEqual(["body-1"]);
+    expect(window.__lycaonPending).toBe(2);
+    expect(() => xhr.send("dup-body")).toThrow("InvalidStateError");
     expect(window.__lycaonPending).toBe(2);
     xhr.finish(200);
     expect(window.__lycaonPending).toBe(1);
 
+    // 4. XHR reuse: second request settles once without double-decrementing concurrent fetch.
     xhr.open("POST", "/api/second");
-    expect(window.__lycaonPending).toBe(1);
     xhr.send("body-2");
     expect(window.__lycaonPending).toBe(2);
     xhr.finish(201);
-    // Must not double-decrement below the still-active fetch.
     expect(window.__lycaonPending).toBe(1);
 
-    // 3. Reopen while in-flight settles the prior request once as failed and keeps the new open unsent.
+    // 5. Reopen while in-flight settles the prior request once as failed and keeps the new open unsent.
     xhr.open("GET", "/api/in-flight");
     xhr.send();
     expect(window.__lycaonPending).toBe(2);
     xhr.open("GET", "/api/after-reopen");
     expect(window.__lycaonPending).toBe(1);
 
-    // 4. Synchronous failed send settles once as failed and rethrows the original error.
+    // 6. Synchronous failed send (request never started) rolls back pending without fabricating a failed record.
     FakeXMLHttpRequest.throwOnNextSend = new Error("send failed");
     expect(() => xhr.send()).toThrow("send failed");
     expect(window.__lycaonPending).toBe(1);
 
-    // 5. Aborted request settles once as failed.
+    // 7. Aborted request settles once as failed.
     xhr.open("DELETE", "/api/aborted");
     xhr.send();
     expect(window.__lycaonPending).toBe(2);
     xhr.abort();
     expect(window.__lycaonPending).toBe(1);
 
-    // 6. Concurrent fetch finishes -> pending returns to 0 and waitIdle resolves.
+    // 8. Concurrent fetch finishes -> pending returns to 0.
     fetchResolvers[0]!({ status: 204 } as Response);
     await fetchPromise;
     expect(window.__lycaonPending).toBe(0);
@@ -141,8 +157,51 @@ describe("semantic driver XHR idle tracking", () => {
       { seq: 2, method: "GET", url: "/api/first", status: 200 },
       { seq: 3, method: "POST", url: "/api/second", status: 201 },
       { seq: 4, method: "GET", url: "/api/in-flight", failed: true },
-      { seq: 5, method: "GET", url: "/api/after-reopen", failed: true },
-      { seq: 6, method: "DELETE", url: "/api/aborted", failed: true },
+      { seq: 5, method: "DELETE", url: "/api/aborted", failed: true },
+    ]);
+  });
+
+  it("handles synchronous send from readystatechange during open and reuse inside load before stale loadend", async () => {
+    const driver = installLycaonDriver();
+    const started = driver.beginEffect();
+
+    // 1. Synchronous send triggered inside readystatechange during open().
+    const autoSend = new XMLHttpRequest() as unknown as FakeXMLHttpRequest;
+    autoSend.addEventListener("readystatechange", () => {
+      if (autoSend.readyState === 1 && !autoSend.inFlight && autoSend.url === "/api/auto-send") {
+        autoSend.send("auto");
+      }
+    });
+    autoSend.open("POST", "/api/auto-send");
+    expect(window.__lycaonPending).toBe(1);
+    autoSend.finish(202);
+    expect(window.__lycaonPending).toBe(0);
+
+    // 2. Reuse inside load callback before request 1's loadend fires:
+    // request 1 keeps its real 200 status and its trailing loadend does not settle request 2.
+    const chained = new XMLHttpRequest() as unknown as FakeXMLHttpRequest;
+    let secondStarted = false;
+    chained.addEventListener("load", () => {
+      if (!secondStarted) {
+        secondStarted = true;
+        chained.open("POST", "/api/chained-2");
+        chained.send("step-2");
+      }
+    });
+    chained.open("GET", "/api/chained-1");
+    chained.send();
+    expect(window.__lycaonPending).toBe(1);
+    // finish(200) fires load (which starts chained-2) and then trailing loadend while chained-2 is in-flight (readyState=1).
+    chained.finish(200);
+    expect(window.__lycaonPending).toBe(1);
+    chained.finish(204);
+    expect(window.__lycaonPending).toBe(0);
+
+    const effect = await driver.endEffect({ id: Number(started.id) });
+    expect(effect.requests).toEqual([
+      { seq: 1, method: "POST", url: "/api/auto-send", status: 202 },
+      { seq: 2, method: "GET", url: "/api/chained-1", status: 200 },
+      { seq: 3, method: "POST", url: "/api/chained-2", status: 204 },
     ]);
   });
 });
@@ -162,9 +221,15 @@ describe("semantic driver select option identity and disabled guards", () => {
         </optgroup>
         <option value="unique">Unique Enabled</option>
       </select>
+      <select data-testid="multi" multiple>
+        <option value="shared" selected>First</option>
+        <option value="shared">Second</option>
+        <option value="other">Other</option>
+      </select>
     `;
-    const select = document.querySelector("select")!;
-    Object.defineProperty(select, "offsetParent", { get: () => document.body });
+    for (const select of document.querySelectorAll("select")) {
+      Object.defineProperty(select, "offsetParent", { get: () => document.body });
+    }
   });
 
   afterEach(() => {
@@ -176,7 +241,7 @@ describe("semantic driver select option identity and disabled guards", () => {
 
   it("selects the actual matched option by identity when values are duplicated with distinct labels", async () => {
     const driver = installLycaonDriver();
-    const select = document.querySelector("select")!;
+    const select = document.querySelector<HTMLSelectElement>('[data-testid="choice"]')!;
     let inputEvents = 0;
     let changeEvents = 0;
     select.addEventListener("input", () => inputEvents++);
@@ -191,9 +256,27 @@ describe("semantic driver select option identity and disabled guards", () => {
     expect(changeEvents).toBe(1);
   });
 
+  it("replaces earlier active selection on multiple select and reports the matched option identity", async () => {
+    const driver = installLycaonDriver();
+    const multi = document.querySelector<HTMLSelectElement>('[data-testid="multi"]')!;
+    let inputEvents = 0;
+    let changeEvents = 0;
+    multi.addEventListener("input", () => inputEvents++);
+    multi.addEventListener("change", () => changeEvents++);
+
+    expect(multi.selectedIndex).toBe(0);
+    const res = await driver.select({ testid: "multi", value: "Second" });
+    expect(res.ok).toBe(true);
+    expect(res.selected).toEqual({ value: "shared", label: "Second", index: 1 });
+    expect([...multi.selectedOptions]).toEqual([multi.options[1]]);
+    expect(multi.selectedIndex).toBe(1);
+    expect(inputEvents).toBe(1);
+    expect(changeEvents).toBe(1);
+  });
+
   it("distinguishes ambiguous and absent options without mutating or dispatching", async () => {
     const driver = installLycaonDriver();
-    const select = document.querySelector("select")!;
+    const select = document.querySelector<HTMLSelectElement>('[data-testid="choice"]')!;
     select.selectedIndex = 4; // Unique Enabled
     let events = 0;
     select.addEventListener("input", () => events++);
@@ -218,7 +301,7 @@ describe("semantic driver select option identity and disabled guards", () => {
 
   it("refuses disabled option and disabled optgroup without mutating or dispatching", async () => {
     const driver = installLycaonDriver();
-    const select = document.querySelector("select")!;
+    const select = document.querySelector<HTMLSelectElement>('[data-testid="choice"]')!;
     select.selectedIndex = 4; // Unique Enabled
     let events = 0;
     select.addEventListener("input", () => events++);
