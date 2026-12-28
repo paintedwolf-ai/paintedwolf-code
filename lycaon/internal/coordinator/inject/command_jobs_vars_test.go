@@ -2,6 +2,7 @@ package inject
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,10 +57,26 @@ func TestCommandJobsFactsFollowEachLedgerState(t *testing.T) {
 					t.Fatalf("row %d = %+v for %+v", i, row, job)
 				}
 				_, hasElapsed := row["elapsed"]
-				count, known := row["refusals"]
-				if job.Exited && (row["exit_code"] != job.ExitCode || hasElapsed || known != (job.Refusals != nil) ||
-					known == row["refusals_unknown"] || known && count != *job.Refusals) {
-					t.Fatalf("exited row %d = %+v", i, row)
+				rawUnknown, hasUnknown := row["refusals_unknown"]
+				unknown, unknownIsBool := rawUnknown.(bool)
+				rawCount, hasCount := row["refusals"]
+				count, countIsInt := rawCount.(int)
+				if job.Exited {
+					if row["exit_code"] != job.ExitCode || hasElapsed {
+						t.Fatalf("exited row %d = %+v", i, row)
+					}
+					if !hasUnknown || !unknownIsBool {
+						t.Fatalf("exited row %d refusals_unknown = %T (%#v), want typed bool", i, rawUnknown, rawUnknown)
+					}
+					if job.Refusals == nil {
+						if !unknown || hasCount {
+							t.Fatalf("unknown refusal row %d = %+v, want refusals_unknown=true and no refusals key", i, row)
+						}
+					} else {
+						if unknown || !hasCount || !countIsInt || count != *job.Refusals {
+							t.Fatalf("known refusal row %d = %+v, want refusals_unknown=false and typed int refusals=%d", i, row, *job.Refusals)
+						}
+					}
 				}
 				if !job.Exited && (row["mode"] != job.Mode || !hasElapsed) {
 					t.Fatalf("running row %d = %+v", i, row)
@@ -74,11 +91,42 @@ func TestCommandJobsFactsFollowEachLedgerState(t *testing.T) {
 				PruneWaitConditions: true,
 				WaitConditions:      []string{"process_done"},
 			})
-			if RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), coordReader, waitSchema, "session", tc.jobs, tc.held, now, "coordinator") == "" {
-				t.Fatal("coordinator ledger did not render")
-			}
-			if RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), workerReader, waitSchema, "session", tc.jobs, tc.held, now, "worker") == "" {
-				t.Fatal("worker ledger did not render")
+			for _, consumer := range []struct {
+				surface string
+				reader  interface{ Valid() bool }
+			}{
+				{"coordinator", coordReader},
+				{"worker", workerReader},
+			} {
+				var rendered string
+				if consumer.surface == "coordinator" {
+					rendered = RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), coordReader, waitSchema, "session", tc.jobs, tc.held, now, "coordinator")
+				} else {
+					rendered = RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), workerReader, waitSchema, "session", tc.jobs, tc.held, now, "worker")
+				}
+				if rendered == "" {
+					t.Fatalf("%s ledger did not render", consumer.surface)
+				}
+				for _, job := range tc.jobs {
+					if !job.Exited {
+						continue
+					}
+					switch {
+					case job.Refusals == nil:
+						if !strings.Contains(rendered, "sandbox_refusals=unknown") {
+							t.Fatalf("%s ledger missing sandbox_refusals=unknown for %s:\n%s", consumer.surface, job.Handle, rendered)
+						}
+					case *job.Refusals == 0:
+						if strings.Contains(rendered, "sandbox_refusals=") {
+							t.Fatalf("%s ledger unexpectedly rendered sandbox_refusals for known-zero %s:\n%s", consumer.surface, job.Handle, rendered)
+						}
+					default:
+						want := "sandbox_refusals=2"
+						if !strings.Contains(rendered, want) {
+							t.Fatalf("%s ledger missing %s for %s:\n%s", consumer.surface, want, job.Handle, rendered)
+						}
+					}
+				}
 			}
 		})
 	}

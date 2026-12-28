@@ -70,3 +70,37 @@ func TestCommandRecoveryOnlyRendersEffectCountsForEffectOperations(t *testing.T)
 		}
 	}
 }
+
+func TestCommandRecoveryUnstartedMoreProjection(t *testing.T) {
+	SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	hints, err := LoadHintConfigStock()
+	testutil.FailErr(t, "load hints", err)
+	for _, tc := range []struct {
+		unstarted int
+		wantMore  int64
+		wantText  string
+		forbid    string
+	}{
+		{unstarted: 1, wantMore: 0, wantText: "Not started: `step-2`.", forbid: " more"},
+		{unstarted: 3, wantMore: 2, wantText: "Not started: `step-2` and 2 more.", forbid: "and 3 more"},
+	} {
+		data := map[string]any{
+			"tool":                      "command",
+			"command_execution":         "observed",
+			"program_executed_children": 1,
+			"program_completed_effects": 0,
+			"program_uncertain_effects": 0,
+			"program_unstarted":         tc.unstarted,
+			"program_unstarted_first":   "step-2",
+		}
+		view := commandRecoveryView(data)
+		if got, ok := view["unstarted_more"].(int64); !ok || got != tc.wantMore {
+			t.Fatalf("unstarted=%d: unstarted_more=%T(%v), want int64(%d)", tc.unstarted, view["unstarted_more"], view["unstarted_more"], tc.wantMore)
+		}
+		rendered, err := RenderUnifiedRejectBlock(t.Context(), "COMMAND_SYNTAX_INVALID", hints.HintCodes["COMMAND_SYNTAX_INVALID"], data)
+		testutil.FailErr(t, "render unstarted", err)
+		if !strings.Contains(rendered, tc.wantText) || strings.Contains(rendered, tc.forbid) {
+			t.Fatalf("unstarted=%d: rendered = %q, want %q without %q", tc.unstarted, rendered, tc.wantText, tc.forbid)
+		}
+	}
+}

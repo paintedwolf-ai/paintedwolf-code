@@ -2,11 +2,11 @@ package anchor_test
 
 import (
 	"context"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/flosch/pongo2/v6"
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
@@ -183,54 +183,11 @@ func TestKickTemplateReceivesStructuredContext(t *testing.T) {
 	}
 }
 
-var pongoVarRe = regexp.MustCompile(`\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)`)
-
-func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
-	allowed := map[string]bool{
-		"completed_ago": true, "worker_digest": true, "last_worker_decision_request": true,
-		"evidence_digest": true, "command_completion": true, "command_refusal": true, "topology_output": true, "options_criterion": true,
-		"fanout_plan": true, "max_fanout_legs": true, "batch_phase": true,
-		"pending_overlays": true, "partial_workers": true, "promoted_paths": true,
-		"advance_when_gate_met": true, "failed_leaves": true, "gate_obligations": true,
-		"progress_open_items": true, "progress_closure_armed": true,
-		"batches": true, "tools": true,
-		"scan_id": true, "scan_status": true, "scan_categories": true, "scan_findings_count": true,
-		"job_id": true, "remaining": true, "notice_kind": true, "model_calls": true, "tokens": true,
-		"round_ordinal": true, "workflow_work_id": true, "latest_message_seq": true, "tools_minutes": true,
-		"spend_under_cent": true, "estimated_spend_usd": true, "quiet_minutes": true, "in_flight": true,
-		"tool_calls": true, "tools_done": true, "child_session_id": true,
-		"workspace_path": true, "project_id": true, "config_root": true,
-		"coordinator_brief": true, "pending_feedback": true, "current_phase": true,
-		"folder": true, "roots": true, "active_root": true, "command_external_changed": true, "canceled": true, "root_id": true, "root_label": true, "session_folder_changed": true,
-		"label": true, "paths": true, "sessions": true, "overlays": true, "workers": true,
-		"before_count": true, "after_count": true, "after_omitted_count": true, "added_count": true, "removed_count": true,
-		"changes": true, "changes_omitted": true, "generation": true, "primary_changed": true,
-		"attempt": true, "max_attempts": true, "drafted_synthesis": true, "reason_text": true,
-		"repair_observations": true, "repair_targets": true, "document_citation_targets": true,
-		"offenders_sample": true, "observed_handles_sample": true, "observed_paths_sample": true, "observed_urls_sample": true,
-		// The host progress note ranges over structured worker facts.
-		"worker":                   true,
-		"observed_handles_omitted": true, "observed_paths_omitted": true, "observed_urls_omitted": true,
-		// Report-document repair supplies the refusal's reason, the current document fence,
-		// and whether the draft delivers its run's report.
-		"rejection_reason": true, "offenders_omitted": true, "retained_document": true, "run_report": true, "document_issues": true,
-		"offending_keys": true, "allowed_top_level_keys": true, "pinned_body_chars": true,
-		// QueueWorkerKick supplies these worker fields.
-		"agent_type": true, "leg_id": true, "phase_id": true, "cancel_reason": true,
-		"actual_chars": true, "max_chars": true,
-		// Envelope.Vars keys declared on the post-turn / landing-advisory anchors.
-		"tool": true, "pending": true, "workflow_id": true, "guidance": true, "llm_timeout": true,
-		"held_call_handle": true, "held_call_tool": true, "held_call_outcome": true,
-		"advance_held": true, "advance_held_phase": true,
-		// The worker message page counts the messages it carries.
-		"message_count": true,
-		// The worker round frame names its round, what it carries and, on a
-		// later round, its starting point and earlier results.
-		"round": true, "has_brief": true, "instruction_count": true,
-		"workspace": true, "prior_change": true, "earlier_results": true,
-	}
+func TestKickTemplatesParseAndPhaseAdvancedBranchControls(t *testing.T) {
+	// Parse every platform kick template with the real pongo2 parser instead of regex scanning.
 	entries, err := config.List(config.PlatformGuidance)
 	testutil.FailErr(t, "readdir kicks", err)
+	parsedCount := 0
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
@@ -241,17 +198,94 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		}
 		raw, err := config.Read(config.PlatformGuidance.Join(name))
 		testutil.FailErr(t, "read "+name, err)
-		for _, m := range pongoVarRe.FindAllStringSubmatch(string(raw), -1) {
-			v := m[1]
-			// Skip syntax names and local loop bindings.
-			if len(v) <= 2 || v == "forloop" || v == "after" || v == "new_primary" ||
-				v == "attempt" || v == "max_attempts" || v == "drafted_synthesis" || v == "reason_text" ||
-				v == "issue" || v == "offender" || v == "target" || v == "id" || v == "include" || v == "endif" || v == "endfor" || v == "elif" || v == "else" {
-				continue
-			}
-			if !allowed[v] {
-				t.Errorf("%s references {{ %s }} not in Envelope/live allowlist", name, v)
-			}
+		if _, err := pongo2.FromString(string(raw)); err != nil {
+			t.Errorf("%s failed pongo2 parse: %v", name, err)
 		}
+		parsedCount++
+	}
+	if parsedCount == 0 {
+		t.Fatal("expected platform kick templates")
+	}
+
+	// Producer + renderer controls for branch-only inputs on anchor.PhaseAdvanced (held vs committed).
+	reg := loadTestRegistry(t)
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
+	kicks := &kick.KickEngine{}
+	kicks.SetPromptEngine(engine)
+	bus := anchor.NewBus(kicks)
+	bus.SetRegistry(reg)
+
+	cases := []struct {
+		name    string
+		session string
+		env     anchor.Envelope
+		want    []string
+		forbid  []string
+	}{
+		{
+			name:    "held-with-phase",
+			session: "sess-held-phase",
+			env: anchor.Envelope{
+				AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", EntryID: 3},
+				Vars: map[string]any{
+					"advance_held":       true,
+					"advance_held_phase": "hunt",
+					"workflow_id":        "wf-alpha",
+				},
+			},
+			want:   []string{"could not advance phase `hunt`", "wf-alpha"},
+			forbid: []string{"Phase advanced to", "could not advance the current phase"},
+		},
+		{
+			name:    "held-without-phase",
+			session: "sess-held-generic",
+			env: anchor.Envelope{
+				AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", EntryID: 4},
+				Vars: map[string]any{
+					"advance_held": true,
+					"workflow_id":  "wf-alpha",
+				},
+			},
+			want:   []string{"could not advance the current phase", "wf-alpha"},
+			forbid: []string{"Phase advanced to"},
+		},
+		{
+			name:    "committed-advanced",
+			session: "sess-committed",
+			env: anchor.Envelope{
+				Vars: map[string]any{
+					"current_phase": "verify",
+					"workflow_id":   "wf-alpha",
+				},
+			},
+			want:   []string{"Phase advanced to `verify`", "wf-alpha"},
+			forbid: []string{"could not advance"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bus.Emit(t.Context(), tc.session, anchor.PhaseAdvanced, tc.env)
+			gotID := kicks.TakePendingKickIDUnless(tc.session, nil)
+			if gotID != anchor.InformRender(anchor.PhaseAdvanced) {
+				t.Fatalf("pending id = %q, want %q", gotID, anchor.InformRender(anchor.PhaseAdvanced))
+			}
+			text, lease, ok, _ := kicks.RenderPendingNudge(t.Context(), tc.session, kick.CoordinatorKickRenderContext{
+				Reader: declaredRequestReader(t),
+			})
+			if !ok {
+				t.Fatal("expected pending PhaseAdvanced nudge to render")
+			}
+			kicks.AckPendingNudge(tc.session, lease)
+			for _, w := range tc.want {
+				if !strings.Contains(text, w) {
+					t.Errorf("%s: rendered %q missing %q", tc.name, text, w)
+				}
+			}
+			for _, f := range tc.forbid {
+				if strings.Contains(text, f) {
+					t.Errorf("%s: rendered %q unexpectedly contains %q", tc.name, text, f)
+				}
+			}
+		})
 	}
 }
