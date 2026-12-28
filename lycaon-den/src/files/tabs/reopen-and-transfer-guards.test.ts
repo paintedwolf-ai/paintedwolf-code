@@ -139,9 +139,9 @@ describe("reopen checkout scope and tab transfer guards", () => {
     });
     expect(primaryKey).not.toBe(wtKey);
 
-    // Real producers push jumps without manually passing worktreeId/branchId.
+    // Real producers push jumps without manually passing worktreeId/branchId, even within the coalesce interval.
     pushProjectJump("p1", { bufferKey: wtKey, rootId: "r1", path: "src/feature.ts", line: 12 }, 1_000);
-    pushProjectJump("p1", { bufferKey: primaryKey, rootId: "r1", path: "src/feature.ts", line: 12 }, 2_000);
+    pushProjectJump("p1", { bufferKey: primaryKey, rootId: "r1", path: "src/feature.ts", line: 12 }, 1_100);
 
     void closeFilesBuffer("p1", wtKey);
     const back = navigateProjectJumpBack("p1");
@@ -151,6 +151,19 @@ describe("reopen checkout scope and tab transfer guards", () => {
     commands.restoreJumpEntry(back!);
     const open = Object.values(projectFilesState("p1").byKey);
     expect(open.some((b) => b.worktreeId === "wt-feature" && b.path === "src/feature.ts")).toBe(true);
+  });
+
+  it("does not coalesce or deduplicate distinct checkout scopes sharing a fileId bufferKey within the coalesce interval", () => {
+    const sharedFileKey = "file:f-shared";
+    pushProjectJump("p1", { bufferKey: sharedFileKey, rootId: "r1", path: "src/feature.ts", worktreeId: "wt-a", branchId: "worktree:wt-a", line: 10 }, 1_000);
+    // Same bufferKey, different checkout scope within JUMP_COALESCE_MS (100ms < 500ms) must NOT coalesce or dedupe.
+    pushProjectJump("p1", { bufferKey: sharedFileKey, rootId: "r1", path: "src/feature.ts", worktreeId: "wt-b", branchId: "worktree:wt-b", line: 10 }, 1_100);
+    // Same bufferKey and same checkout scope within JUMP_COALESCE_MS DOES coalesce at the tip.
+    pushProjectJump("p1", { bufferKey: sharedFileKey, rootId: "r1", path: "src/feature.ts", worktreeId: "wt-b", branchId: "worktree:wt-b", line: 25 }, 1_200);
+
+    const back = navigateProjectJumpBack("p1");
+    expect(back?.worktreeId).toBe("wt-a");
+    expect(back?.line).toBe(10);
   });
 
   it("preserves ordinary primary-checkout reopen", () => {
