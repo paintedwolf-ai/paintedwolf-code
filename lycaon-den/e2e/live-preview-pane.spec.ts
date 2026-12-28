@@ -15,6 +15,13 @@ import {
   webE2e,
 } from "./helpers.ts";
 
+const FRAME_ONE_B64 =
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAGcP//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAQUCf//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQMBAT8Bf//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQIBAT8Bf//Z";
+
+// Valid 1x1 JPEG with a distinct COM marker so the rendered img src visibly changes on seq 4.
+const FRAME_TWO_B64 =
+  "/9j//gAEMjL/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAGcP//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAQUCf//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQMBAT8Bf//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQIBAT8Bf//Z";
+
 async function emitPreview(
   request: APIRequestContext,
   event: Record<string, unknown>,
@@ -34,7 +41,7 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
   test.setTimeout(120_000);
   await page.goto("/");
   await waitHarnessConnected(page);
-  await page.setViewportSize({ width: 1280, height: 550 });
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   const project = await apiFindHarnessProject(request);
   const { apiUrl } = apiConfig();
@@ -88,6 +95,7 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
   if (!await tool.evaluate((element) => element.getAttribute("data-expanded") === "true")) {
     await tool.locator(":scope > .den-transcript-disclosure-header").click();
   }
+  await tool.scrollIntoViewIfNeeded();
 
   const watchCalls: Array<{ watching: boolean; page_id: string; status: number }> = [];
   const watchPath = `/v1/sessions/${encodeURIComponent(sessionId)}/previews/watch`;
@@ -119,8 +127,7 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
       tool_call_id: toolCallId,
       seq: 2,
       mime: "image/jpeg",
-      jpeg_b64:
-        "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAGcP//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAQUCf//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQMBAT8Bf//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQIBAT8Bf//Z",
+      jpeg_b64: FRAME_ONE_B64,
     },
     {
       op: "action",
@@ -149,7 +156,11 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
   expect(watchCalls[0]!.status).toBeGreaterThanOrEqual(200);
   expect(watchCalls[0]!.status).toBeLessThan(300);
 
-  // Frame replacement while watching must not trigger a duplicate watch acquire.
+  const stageImg = page.getByTestId("live-preview-stage").locator("img");
+  await expect(stageImg).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => stageImg.getAttribute("src"), { timeout: 15_000 }).toContain(FRAME_ONE_B64);
+
+  // Frame replacement while watching must reach Den and must not trigger a duplicate watch acquire.
   await emitPreview(request, {
     op: "frame",
     session_id: sessionId,
@@ -158,11 +169,12 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
     tool_call_id: toolCallId,
     seq: 4,
     mime: "image/jpeg",
-    jpeg_b64:
-      "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAGcP//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAQUCf//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQMBAT8Bf//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQIBAT8Bf//Z",
+    jpeg_b64: FRAME_TWO_B64,
   });
-  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-  expect(watchCalls.filter((c) => c.watching)).toHaveLength(1);
+  await expect.poll(() => stageImg.getAttribute("src"), { timeout: 15_000 }).toContain(FRAME_TWO_B64);
+  expect(watchCalls.map((c) => ({ watching: c.watching, page_id: c.page_id }))).toEqual([
+    { watching: true, page_id: "page-test" },
+  ]);
 
   // Driving state is busy while the driver controls the page, then returns to live.
   await emitPreview(request, {
@@ -211,12 +223,17 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
   await expect(page.getByTestId("live-preview-stage").locator("img")).toBeVisible({
     timeout: 15_000,
   });
-  // Detach must release the page's watch with a balanced watching=false request.
-  await expect.poll(() => watchCalls.filter((c) => !c.watching).length, { timeout: 15_000 }).toBe(1);
-  const release = watchCalls.find((c) => !c.watching)!;
-  expect(release.page_id).toBe("page-test");
-  expect(release.status).toBeGreaterThanOrEqual(200);
-  expect(release.status).toBeLessThan(300);
+  // Detach must release the page's watch with an exact [acquire, release] sequence and no duplicate acquire.
+  await expect
+    .poll(() => watchCalls.map((c) => ({ watching: c.watching, page_id: c.page_id })), { timeout: 15_000 })
+    .toEqual([
+      { watching: true, page_id: "page-test" },
+      { watching: false, page_id: "page-test" },
+    ]);
+  for (const call of watchCalls) {
+    expect(call.status).toBeGreaterThanOrEqual(200);
+    expect(call.status).toBeLessThan(300);
+  }
 
   // Unauthenticated watch must fail (security: same bearer channel).
   const denied = await request.post(

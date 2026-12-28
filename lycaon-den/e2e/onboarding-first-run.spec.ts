@@ -375,6 +375,8 @@ webE2e("v1.0.2 users complete the current walkthrough once and keep their settin
 
 webE2e("Escape defers a pre-1.1 model choice without persisting a host decision", async ({page, request}) => {
   const hostNativeBefore = (await apiListProviders(request)).find(p => p.id === "nativegen");
+  expect(hostNativeBefore, "nativegen provider must be present on host before Escape").toBeDefined();
+  expect(hostNativeBefore!.local_runtime, "nativegen local_runtime must be defined before Escape").toBeDefined();
   const mutations: string[] = [];
   await page.route("**/v1/providers/nativegen/local-model**", async route => {
     if (route.request().method() !== "GET") mutations.push(route.request().method());
@@ -389,7 +391,9 @@ webE2e("Escape defers a pre-1.1 model choice without persisting a host decision"
   expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), ONBOARDING_STATE_KEY)).toEqual({completedSetupRevision:2});
   expect(mutations).toEqual([]);
   const hostNativeAfterEscape = (await apiListProviders(request)).find(p => p.id === "nativegen");
-  expect(hostNativeAfterEscape?.local_runtime).toEqual(hostNativeBefore?.local_runtime);
+  expect(hostNativeAfterEscape, "nativegen provider must be present on host after Escape").toBeDefined();
+  expect(hostNativeAfterEscape!.local_runtime, "nativegen local_runtime must be defined after Escape").toBeDefined();
+  expect(hostNativeAfterEscape!.local_runtime).toEqual(hostNativeBefore!.local_runtime);
   await page.reload();
   await expect(page.getByTestId("onboarding-local-model")).toBeVisible({timeout: 60_000});
   await expect(page.getByTestId("onboarding-progress")).toHaveText("1 / 1");

@@ -225,27 +225,23 @@ webE2e.describe("path access card layout and render matrix", () => {
         card: ReturnType<typeof page.locator>,
         context: string,
       ) => {
-        await page.evaluate(
-          () =>
-            new Promise<void>((resolve) =>
-              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-            ),
-        );
         const ladder = card.getByTestId("approval-path-ladder-0");
         const chosen = ladder.locator("button[aria-pressed='true']");
         await expect(chosen, `${context}: chosen segment visible`).toBeVisible();
-        const ladderBox = await ladder.boundingBox();
-        const chosenBox = await chosen.boundingBox();
-        expect(ladderBox, `${context}: ladder box`).not.toBeNull();
-        expect(chosenBox, `${context}: chosen box`).not.toBeNull();
-        expect(
-          chosenBox!.y,
-          `${context}: chosen top (${chosenBox!.y}) >= ladder top (${ladderBox!.y})`,
-        ).toBeGreaterThanOrEqual(ladderBox!.y - 1);
-        expect(
-          chosenBox!.y + chosenBox!.height,
-          `${context}: chosen bottom (${chosenBox!.y + chosenBox!.height}) <= ladder bottom (${ladderBox!.y + ladderBox!.height})`,
-        ).toBeLessThanOrEqual(ladderBox!.y + ladderBox!.height + 1);
+        await expect
+          .poll(
+            async () => {
+              const ladderBox = await ladder.boundingBox();
+              const chosenBox = await chosen.boundingBox();
+              if (!ladderBox || !chosenBox) return false;
+              return (
+                chosenBox.y >= ladderBox.y - 1 &&
+                chosenBox.y + chosenBox.height <= ladderBox.y + ladderBox.height + 1
+              );
+            },
+            { timeout: 5_000, message: `${context}: chosen segment within ladder bounds` },
+          )
+          .toBe(true);
       };
 
       const h2_380 = await injectAndMeasure(
