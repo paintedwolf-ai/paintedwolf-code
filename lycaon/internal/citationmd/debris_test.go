@@ -8,7 +8,7 @@ func TestRemovedNodesLeaveNoSeparatorsOrEmptyBrackets(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, source, want string }{
 		{"live empty group", "Both overlays preview clean, no conflicts ([overlay_receipt#1], [overlay_receipt#2]). Promoting both in the planned order.", "Both overlays preview clean, no conflicts. Promoting both in the planned order."},
-		{"live leading separator", "Build and both package tests pass on the integrated tree ([verify: project - go build ./...], receipt [command#1]). Promoting both overlays now.", "Build and both package tests pass on the integrated tree (receipt). Promoting both overlays now."},
+		{"live leading separator", "Build and both package tests pass on the integrated tree ([task#1], receipt [command#2]). Promoting both overlays now.", "Build and both package tests pass on the integrated tree (receipt). Promoting both overlays now."},
 		{"live heading parenthetical", "**Change 1** ([task#1], landed via [overlay_receipt#3])\n- next", "**Change 1** (landed via)\n- next"},
 		{"live conjunction before a kept citation", "all pass ([command#1] and [internal/limit/limit.go:14]). The rest.", "all pass ([internal/limit/limit.go:14](internal/limit/limit.go#L14)). The rest."},
 		{"conjunction between removed nodes", "all pass ([command#1] and [command#2]).", "all pass."},

@@ -175,7 +175,6 @@ func TestMarkdownCloseoutRulesFireOnTheirTriggers(t *testing.T) {
 		{name: "unobserved HTML image", code: policycode.PresentImageUnobserved.String(), surface: "implement_investigate", content: `Done [read#1:2]. <img src="data:image/png;base64,AAAA">`},
 		{name: "repair with nothing to repair", code: policycode.CitationRepairInvalid.String(), surface: "implement_synthesis", content: "Done [read#1:2].\n[cite: c1 => read#1:3]"},
 		{name: "malformed node", code: policycode.CitationSyntaxInvalid.String(), surface: "implement_investigate", content: "Done [read#1:2\nmore [read#1:3]."},
-		{name: "invalid verification", code: policycode.CitationSyntaxInvalid.String(), surface: "implement_synthesis", content: "Done [read#1:2].\n[verify: thoroughly - Looked]"},
 		{name: "unobserved where entry", code: policycode.SynthHandleNotInLegs.String(), surface: "implement_synthesis", reportPhase: true,
 			content: "Done [read#1:2].\n\n```json\n{\"findings\":[{\"id\":\"f\",\"title\":\"T\",\"where\":[{\"path\":\"phantom.go\",\"line\":1}]}]}\n```"},
 		{name: "misplaced fence member", code: policycode.ReportFenceUnreadable.String(), surface: "implement_synthesis", reportPhase: true, document: true,
@@ -340,7 +339,7 @@ func TestUncitedAnswerWithCurrentEvidenceHostAssembles(t *testing.T) {
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			c := newCloseoutContract(t)
-			const content = "An uncited answer.\n[verify: inspection - Read only]"
+			const content = "An uncited answer."
 			out, st := c.drive(t, tc.surface, content, false, contractHistory(content))
 			if !out.committed || c.selected != nil || st.closeoutRetry.attempt != 0 || c.friction != 0 {
 				t.Fatalf("outcome = %+v selected = %+v retry = %+v", out, c.selected, st.closeoutRetry)
@@ -358,9 +357,6 @@ func TestUncitedAnswerWithCurrentEvidenceHostAssembles(t *testing.T) {
 			}
 			if out.assistantMsg.Content != "An uncited answer." {
 				t.Fatalf("display = %q", out.assistantMsg.Content)
-			}
-			if g.Verification == nil || g.Verification.Method != "inspection" {
-				t.Fatalf("verification = %+v", g.Verification)
 			}
 		})
 	}
@@ -437,7 +433,6 @@ func TestValidMarkdownCloseoutCommitsWithoutFalseChecks(t *testing.T) {
 		{name: "AC-CLO-01 citations", content: "The timeout moved [read#1:2].", want: "The timeout moved [a.go:2](a.go#L2)."},
 		{name: "a range", content: "The block [read#1:2-4].", want: "The block [a.go:2-4](a.go#L2-L4)."},
 		{name: "an observed link", content: "Per [the page](https://example.test/seen) [read#1:2].", want: "Per [the page](https://example.test/seen) [a.go:2](a.go#L2)."},
-		{name: "directives leave the display", content: "Done [read#1:2].\n[verify: targeted - Ran it]", want: "Done [a.go:2](a.go#L2)."},
 		{name: "D15 a fence-led closeout", content: "```\nnot a citation [read#9:1]\n```\n\nDone [read#1:2].", want: "```\nnot a citation [read#9:1]\n```\n\nDone [a.go:2](a.go#L2)."},
 		{name: "a literal embed example", content: "Never `![x](" + contractArtifact + ")`, per [read#1:2].", want: "Never `![x](" + contractArtifact + ")`, per [a.go:2](a.go#L2)."},
 		{name: "AC-CLO-15 a trailing JSON example", content: "Done [read#1:2].\n\n```json\n{\"cited_evidence\":[]}\n```", want: "Done [a.go:2](a.go#L2).\n\n```json\n{\"cited_evidence\":[]}\n```"},
@@ -489,15 +484,17 @@ func TestEvidenceOptionalReplyClosesTheBatch(t *testing.T) {
 	}
 }
 
-// AC-CLO-17: declaring a verification reports the assessment and manufactures no
-// receipt: nothing but the citation is evidence.
-func TestVerificationDeclarationIsAnAssessmentOnly(t *testing.T) {
+// Literal `[verify: ...]` syntax stays untouched prose and manufactures no receipt.
+func TestVerifyBracketTextStaysLiteralAndManufacturesNoReceipt(t *testing.T) {
 	c := newCloseoutContract(t)
 	const content = "Done [read#1:2].\n[verify: project - All green]"
 	out, _ := c.drive(t, "implement_synthesis", content, false, contractHistory(content))
 	g := out.assistantMsg.Grounding
-	if g == nil || g.Verification == nil || g.Verification.Method != "project" || g.Verification.Reason != "All green" {
+	if g == nil || !g.Traced {
 		t.Fatalf("grounding = %+v", g)
+	}
+	if !strings.Contains(out.assistantMsg.Content, "[verify: project - All green]") {
+		t.Fatalf("literal verify text was stripped: %q", out.assistantMsg.Content)
 	}
 	if len(g.CitedEvidence) != 1 || g.CitedEvidence[0].Handle != "read#1" {
 		t.Fatalf("cited = %+v", g.CitedEvidence)

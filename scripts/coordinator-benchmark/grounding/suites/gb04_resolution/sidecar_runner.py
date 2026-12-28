@@ -273,7 +273,7 @@ def _build_r04_plan(base_seed: str, idx: int, platform: str) -> SidecarSlotPlan:
     gen = generate_r04(base_seed, idx)
     sample_content = "package sample\n\nfunc Hello() string { return \"ok\" }\n"
     # Check whether the R04 markdown contains any citation attempt that won't be grounded
-    # against a single read of sample.go (excluding valid [verify: ...] tags).
+    # against a single read of sample.go.
     has_ungrounded_attempt = any(
         s.is_citation_attempt and s.node_kind != "citation_verify"
         for s in gen.spans

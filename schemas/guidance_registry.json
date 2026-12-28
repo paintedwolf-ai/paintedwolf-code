@@ -3003,7 +3003,7 @@
       "summary": "Some source analysis is unavailable ({{ paintedwolf.parse_failure_count }} failure(s)): {{ paintedwolf.parse_paths }}."
     },
     "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT": {
-      "branch_instruction": "If no justified recovery remains, report the limitation now and include `[verify: blocked - reason]` in your answer. This ends the turn without passing or advancing the workflow gate. {{ paintedwolf.cap }} settled attempts is a recovery ceiling, not a quota. Do not repeat unchanged failures.",
+      "branch_instruction": "Once a current check has settled as failed or unverifiable, or no verification execution tool is available, report the limitation directly without repeating unchanged failures. This ends the turn without passing or advancing the workflow gate. {{ paintedwolf.cap }} settled attempts is a recovery ceiling, not a quota.",
       "category": "recoverable",
       "emit": "guard:source_evidence",
       "summary": "An explicit workflow check is unresolved for revision {{ paintedwolf.source_revision }}."
@@ -3956,7 +3956,7 @@
       "summary": "Workflow `{{ paintedwolf.workflow_id }}` phase `{{ paintedwolf.phase }}` is satisfied but still active."
     },
     "WORKFLOW_REPORT_PHASE_REQUIRED_BEFORE_CLOSEOUT": {
-      "branch_instruction": "Complete phase `{{ paintedwolf.phase }}` before claiming completion. If no justified recovery remains, an honest blocked report carrying `[verify: blocked - reason]` can end the turn without passing or advancing the workflow gate.",
+      "branch_instruction": "Complete phase `{{ paintedwolf.phase }}` before claiming completion. Ask the user only when a person's decision is needed. A host-observed verification blocker can be reported directly without passing or advancing the workflow gate.",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "Tried to deliver the workflow's completion report while the durable run is still in phase `{{ paintedwolf.phase }}`."

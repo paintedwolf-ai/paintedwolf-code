@@ -14,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -50,6 +52,10 @@ func refuseUnread(err error) (*guidance.Refusal, bool) {
 
 // OpenGates bounds repair attempts independently of completion admission.
 func (m *Service) OpenGates(ctx context.Context, sess *api.Session, workersIdle, invokeAllowed bool) (*guidance.Refusal, bool) {
+	return m.openGatesWithDisposition(ctx, sess, workersIdle, invokeAllowed, nil)
+}
+
+func (m *Service) openGatesWithDisposition(ctx context.Context, sess *api.Session, workersIdle, invokeAllowed bool, disp *promptresult.EligibilityDisposition) (*guidance.Refusal, bool) {
 	if m == nil || sess == nil || sess.IsWorkerChild() || m.workflows == nil {
 		return nil, false
 	}
@@ -58,6 +64,9 @@ func (m *Service) OpenGates(ctx context.Context, sess *api.Session, workersIdle,
 		return refuseUnread(err)
 	}
 	if !state.Gated || len(state.OpenLeaves) == 0 || !workersIdle {
+		return nil, false
+	}
+	if sessionverification.AllowsBlockedSourceVerifyLeaves(disp, state.OpenLeaves) {
 		return nil, false
 	}
 	root := sessiontree.RootID(ctx, m.store, sess.ID)
@@ -157,7 +166,7 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 	if m == nil || sess == nil || sess.IsWorkerChild() {
 		return nil
 	}
-	decision, implState := m.evaluateFinishEligibility(ctx, sess, nil, "", nil)
+	decision, implState, _, _ := m.evaluateFinishEligibility(ctx, sess, nil, "", nil)
 	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkerReadUnknown {
 		cause := guidance.ErrCloseoutStopped
 		if decision.Inputs.Unknown != nil {
@@ -182,14 +191,25 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 	if reject, blocked := m.PlanCloseout(ctx, sess, idle, false); blocked {
 		return reject
 	}
-	reject, blocked := m.OpenGates(ctx, sess, idle, false)
+	var blockedDisp *promptresult.EligibilityDisposition
+	if mode == promptresult.CompletionBarrierBlockedReport {
+		blockedDisp = decision.Disposition()
+	}
+	reject, blocked := m.openGatesWithDisposition(ctx, sess, idle, false, blockedDisp)
 	if blocked {
 		return reject
 	}
 	if !idle || m.workflows == nil {
 		return nil
 	}
-	return m.workflows.Policy.AssertSessionCompletion(ctx, sess.ID)
+	if err := m.workflows.Policy.AssertSessionCompletion(ctx, sess.ID); err != nil {
+		var incomplete *workflowfacts.IncompleteCloseoutError
+		if errors.As(err, &incomplete) && sessionverification.AllowsBlockedSourceVerifyLeaves(blockedDisp, incomplete.State.OpenLeaves) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // openResults drops pending jobs whose result the coordinator shelved: keeping

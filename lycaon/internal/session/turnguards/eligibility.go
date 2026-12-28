@@ -10,9 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,10 +31,11 @@ func (m *Service) CheckReportEligibility(
 	if m == nil || sess == nil {
 		return nil
 	}
-	decision, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, turnTools)
+	decision, _, _, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, turnTools)
 	disp := decision.Disposition()
 	if disp.AllowsBlockedReport() {
 		disp.TurnTools = slices.Clone(turnTools)
+		disp.Reach = toolreach.FromContext(ctx)
 	}
 	return disp
 }
@@ -43,12 +46,12 @@ func (m *Service) evaluateFinishEligibility(
 	history []api.Message,
 	surfaceID string,
 	turnTools []string,
-) (workeroutcomes.ReportEligibilityDecision, surface.ImplementSessionState) {
+) (workeroutcomes.ReportEligibilityDecision, surface.ImplementSessionState, sessionverification.SourceGateEvaluation, error) {
 	if m == nil || sess == nil {
 		return workeroutcomes.ReportEligibilityDecision{
 			Status:   promptresult.EligibilityStatusExempt,
 			Eligible: true,
-		}, surface.ImplementSessionState{}
+		}, surface.ImplementSessionState{}, sessionverification.SourceGateEvaluation{}, nil
 	}
 
 	var sr workeroutcomes.SessionReading
@@ -118,8 +121,13 @@ func (m *Service) evaluateFinishEligibility(
 		reportPhase, reportPhaseErr = m.workflows.Policy.ReportPhase(ctx, sess.ID)
 	}
 	var blockedVerificationRowIDs map[string]struct{}
+	var sourceEval sessionverification.SourceGateEvaluation
+	var sourceEvalErr error
 	if m.Verification != nil {
 		blockedVerificationRowIDs = m.Verification.CurrentFailedVerificationRowIDs(ctx, sess, snap)
+		if !sess.IsWorkerChild() {
+			sourceEval, sourceEvalErr = m.Verification.EvaluateSourceGate(ctx, sess, history)
+		}
 	}
 
 	hostCycleTurn := surface.HostCycleTurn(history)
@@ -141,9 +149,20 @@ func (m *Service) evaluateFinishEligibility(
 		ReportPhaseActive:         reportPhase.Declared && !reportPhase.Ahead,
 		ReportPhaseReadFailed:     reportPhaseErr != nil,
 		BlockedVerificationRowIDs: blockedVerificationRowIDs,
+		SourceVerifyBlocked:       sourceEval.HasSourceBlocker(),
+		SourceVerifyBlockerKey:    sourceEval.BlockerKey,
+		SourceVerifyReadFailed:    sourceEvalErr != nil,
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)
-	return decision, implState
+	if sourceEvalErr != nil && decision.Inputs.Unknown == nil {
+		decision.Inputs.Unknown = &workeroutcomes.ReadUnknownError{
+			Kind:      workeroutcomes.ReadUnknownReadFailed,
+			ProjectID: sess.ProjectID,
+			SessionID: sess.ID,
+			Err:       sourceEvalErr,
+		}
+	}
+	return decision, implState, sourceEval, sourceEvalErr
 }
 
 func progressVersionInt64(v uint64) (int64, bool) {

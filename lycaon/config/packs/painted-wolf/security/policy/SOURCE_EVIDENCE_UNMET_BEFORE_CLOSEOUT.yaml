@@ -15,7 +15,7 @@ why: A required test gate and permission to report a blocker are separate facts.
 fix: >-
   Run the required check when useful recovery is possible. Both verify and command produce evidence; a different command cannot substitute for a selected verify.test check. Inspect the actual terminal outcome, not a running handle.
 instead: >-
-  If no justified recovery remains, report the limitation now and include `[verify: blocked - reason]` in your answer. This ends the turn without passing or advancing the workflow gate. {{ paintedwolf.cap }} settled attempts is a recovery ceiling, not a quota. Do not repeat unchanged failures.
+  Once a current check has settled as failed or unverifiable, or no verification execution tool is available, report the limitation directly without repeating unchanged failures. This ends the turn without passing or advancing the workflow gate. {{ paintedwolf.cap }} settled attempts is a recovery ceiling, not a quota.
 x-paintedwolf-scenarios:
   - id: default
     vars: {source_revision: revision-3, cap: 3}

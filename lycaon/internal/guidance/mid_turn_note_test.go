@@ -163,7 +163,7 @@ func TestMidTurnNoteMatchesCloseoutPresentation(t *testing.T) {
 		"Results (reported by [command#1, task#2]) refer to [read#3:42].",
 		"Per [spec](https://example.test/spec) and [command#1].",
 		"Use `[command#1]` as syntax [read#3:42].",
-		"Fixed [command#1].\n[verify: targeted - checked]\n",
+		"Fixed [command#1].\n",
 		"Capture ready [page#1] [artifact:" + midTurnArtifact + "].",
 		"[task#1]",
 		"```\n[command#1]\n```\n\nFinished [command#1].",
@@ -346,13 +346,12 @@ func TestIntentWindowWorkerFactsReadOnlyStructuredRows(t *testing.T) {
 func TestMidTurnTextHasSpeech(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]bool{
-		"":                            false,
-		"[read#3]":                    false,
-		"[verify: targeted - ran it]": false,
-		"Working on it.":              true,
-		"`[read#3]`":                  true,
-		"[task#1]":                    false,
-		"[pr#123]":                    true,
+		"":               false,
+		"[read#3]":       false,
+		"Working on it.": true,
+		"`[read#3]`":     true,
+		"[task#1]":       false,
+		"[pr#123]":       true,
 	} {
 		if got := guidance.MidTurnTextHasSpeech(text); got != want {
 			t.Errorf("%q: got %v", text, got)

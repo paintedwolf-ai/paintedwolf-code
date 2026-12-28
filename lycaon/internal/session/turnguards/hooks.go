@@ -115,7 +115,7 @@ func (m *Service) BeforeFinish(
 			return nil
 		})
 	}
-	decision, implState := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, turnTools)
+	decision, implState, sourceEval, sourceEvalErr := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, turnTools)
 	if decision.Status == promptresult.EligibilityStatusSideReply || decision.Status == promptresult.EligibilityStatusExempt {
 		return nil, false
 	}
@@ -139,7 +139,7 @@ func (m *Service) BeforeFinish(
 	trimmedSurface := strings.TrimSpace(surfaceID)
 	if invokeAllowed && decision.BlockReason == workeroutcomes.EligibilityBlockOpenProgress &&
 		trimmedSurface != spawn.SurfaceImplementSynthesis && guard.SurfaceFinishesWithUserProse(trimmedSurface) {
-		if !(decision.Status == promptresult.EligibilityStatusBlockedReport && draft.IsBlockedVerificationReport()) {
+		if decision.Status != promptresult.EligibilityStatusBlockedReport {
 			if reject, block := m.openProgressForDecision(ctx, sess, surfaceID, decision, invokeAllowed); block {
 				return reject, true
 			}
@@ -171,16 +171,17 @@ func (m *Service) BeforeFinish(
 	if reject, block := m.MissingVerdict(ctx, sess, effectiveWorkersIdle, invokeAllowed); block {
 		return reject, true
 	}
-	if reject, block := m.BeforeReportPhase(ctx, sess, draft, surfaceID, invokeAllowed); block {
+	allowsBlocked := decision.Status == promptresult.EligibilityStatusBlockedReport
+	if reject, block := m.beforeReportPhase(ctx, sess, draft, allowsBlocked, surfaceID, invokeAllowed); block {
 		return reject, true
 	}
-	if reject, block := m.SourceEvidence(ctx, sess, history, draft.Verification, surfaceID, invokeAllowed); block {
+	if reject, block := m.sourceEvidenceWithEval(ctx, sess, sourceEval, sourceEvalErr, surfaceID, invokeAllowed); block {
 		return reject, true
 	}
 	if reject, block := m.PlanCloseout(ctx, sess, effectiveWorkersIdle, invokeAllowed); block {
 		return reject, true
 	}
-	if reject, block := m.OpenGates(ctx, sess, effectiveWorkersIdle, invokeAllowed); block {
+	if reject, block := m.openGatesWithDisposition(ctx, sess, effectiveWorkersIdle, invokeAllowed, decision.Disposition()); block {
 		return reject, true
 	}
 	return nil, false
