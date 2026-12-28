@@ -143,6 +143,7 @@ describe("MoveSourceDialog destination coherence", () => {
     fireEvent.click(switchedConfirm);
     expect(onMove).not.toHaveBeenCalled();
 
+    await waitFor(() => expect(browse).toHaveBeenCalledWith(root, "docs"));
     resolveDocs(listing("docs", []));
     await waitFor(() => expect(screen.getByText("Destination: @repo/docs")).toBeTruthy());
     expect((screen.getByTestId("files-move-confirm") as HTMLButtonElement).disabled).toBe(true); // original parent of docs/readme.md
