@@ -5,7 +5,12 @@ import type { AgentWatch, StandingWatch } from "../../api/types.ts";
 import { WATCH_CONDITION_KIND } from "../../api/vocab.generated.ts";
 import { useNow } from "../../time/now.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
-import { formatHostWatchError, formatNanoUsdShort, formatWatchConditionsSummary } from "../../watches/watch-format.ts";
+import {
+  formatHostWatchError,
+  formatNanoUsdShort,
+  formatWatchConditionsSummary,
+  promptPreviewOmitsContent,
+} from "../../watches/watch-format.ts";
 import { lookupStandingWatch } from "../../watches/watch-lookup.ts";
 import { buildEditorSeedFromAgentWatch, type StandingWatchEditorSeed } from "../../watches/watch-schedule-preview.ts";
 import { PrimaryRootContext } from "../shell/shell-scope.ts";
@@ -68,6 +73,7 @@ export function createWatchProposal(
     return seed && targetProblem(seed.targetKind, hasPrimaryRoot());
   };
   const review = () => Boolean(targetIssue() || repair() || stale() || basis()?.state === "disabled" || !intent()?.timeZone ||
+    promptPreviewOmitsContent(intent()?.prompt ?? "") ||
     (intent()?.gate && intent()?.conditions.some(c => c.kind !== WATCH_CONDITION_KIND.TIMER)));
   const failed = () => id && !current() && (lookup.error() || project().error);
   const disabled = () => !backend() || busy() || expired() || (!stale() && (pending() || unavailable()));
