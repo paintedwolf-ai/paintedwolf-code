@@ -16,7 +16,7 @@ cd "${ROOT}/lycaon"
 MIN="$(python3 "$ROOT/scripts/coverage_policy.py" "${COVERAGE_PKG_MIN-$(python3 "$ROOT/scripts/coverage_policy.py" get go.package)}")"
 ENFORCE="${COVERAGE_PKG_ENFORCE:-0}"
 [[ "$ENFORCE" == 0 || "$ENFORCE" == 1 ]] || { echo "COVERAGE_PKG_ENFORCE must be 0 or 1" >&2; exit 2; }
-EXEMPT_FILE="${ROOT}/lycaon/coverage-exempt.txt"
+EXEMPT_FILE="${COVERAGE_EXEMPT_FILE:-${ROOT}/lycaon/coverage-exempt.txt}"
 
 profile="${COVERAGE_PROFILE:-}"
 if [[ -z "${profile}" ]]; then
@@ -28,20 +28,19 @@ if [[ -z "${profile}" ]]; then
 fi
 [[ -s "${profile}" ]] || { echo "coverage-packages: empty profile" >&2; exit 1; }
 
-# Exemptions are import-path suffixes; comments and blanks are ignored.
+# Exemptions are validated exact Go package import paths.
 declare -a exempt=()
 if [[ -f "${EXEMPT_FILE}" ]]; then
+  exempt_raw="$(python3 "$ROOT/scripts/coverage_policy.py" exempt-packages --go-dir "${ROOT}/lycaon" --exempt-file "${EXEMPT_FILE}")"
   while IFS= read -r line; do
-    line="${line%%#*}"
-    line="$(printf '%s' "${line}" | tr -d '[:space:]')"
     [[ -n "${line}" ]] && exempt+=("${line}")
-  done <"${EXEMPT_FILE}"
+  done <<<"${exempt_raw}"
 fi
 
 is_exempt() {
   local pkg="$1" e
   for e in "${exempt[@]+"${exempt[@]}"}"; do
-    [[ "${pkg}" == "${e}" || "${pkg}" == */"${e}" ]] && return 0
+    [[ "${pkg}" == "${e}" ]] && return 0
   done
   return 1
 }
