@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
+import { LycaonApiError } from "../api/http.ts";
 import type { CostSummary, SettingsLimitsResponse } from "../api/types.ts";
 import { createNoticeStore } from "../notices/notice-store.ts";
 import { sessionScope } from "../notices/notice-scope.ts";
@@ -421,20 +422,108 @@ describe("SpendCeilingReachedNudge", () => {
     expect(onLimitsUpdated).not.toHaveBeenCalled();
     expect(onResume).not.toHaveBeenCalled();
 
-    // Case 2: switch back to sess-1/proj-1 during pending updateLimitsSettings -> no stale callbacks or resume.
+    // Case 2: switch back to sess-1/proj-1 during pending updateLimitsSettings with a stateful client
+    // so reconciliation actually completes with exact write count and destination, without stale callbacks.
+    let globalState = limitsDoc();
+    const case2Writes: Array<{ scope: "global" | "project"; projectId?: string; usd: number }> = [];
+    const statefulGetLimits = vi.fn(async (pid?: string) =>
+      pid ? { ...globalState, scope: "project" as const } : { ...globalState },
+    );
+    const statefulUpdateLimits = vi.fn((body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">, pid?: string) => {
+      const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+      case2Writes.push({ scope: pid ? "project" : "global", projectId: pid, usd });
+      if (!pid) {
+        return new Promise<SettingsLimitsResponse>((resolve) => {
+          resolveWrite = (next) => {
+            globalState = { ...globalState, ...next };
+            resolve({ ...globalState });
+          };
+        });
+      }
+      return Promise.resolve({ ...globalState, scope: "project" as const });
+    });
+
+    cleanup();
+    const [sessionId2, setSessionId2] = createSignal("sess-2");
+    const [projectId2, setProjectId2] = createSignal("proj-2");
+    const onResume2 = vi.fn();
+    const onLimitsUpdated2 = vi.fn();
+    render(() => (
+      <SpendCeilingReachedNudge
+        client={{
+          getCostSummary: vi.fn(async () => ({ estimated_nano_usd: 5 * NANO_PER_USD })),
+          getLimitsSettings: statefulGetLimits,
+          updateLimitsSettings: statefulUpdateLimits,
+        } as never}
+        notices={notices}
+        sessionId={sessionId2()}
+        projectId={projectId2()}
+        onResume={onResume2}
+        onLimitsUpdated={onLimitsUpdated2}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
     fireEvent.click(screen.getByTestId("system-nudge-primary"));
-    resolveSummary({ estimated_nano_usd: 5 * NANO_PER_USD });
-    await waitFor(() => expect(updateLimitsSettings).toHaveBeenCalledOnce());
-    setSessionId("sess-1");
-    setProjectId("proj-1");
-    resolveWrite({ ...global, session_spend_ceiling_nano_usd: 10 * NANO_PER_USD });
+    await waitFor(() => expect(case2Writes).toHaveLength(1));
+    setSessionId2("sess-1");
+    setProjectId2("proj-1");
+    resolveWrite({ ...globalState, session_spend_ceiling_nano_usd: 10 * NANO_PER_USD });
+    await waitFor(() => expect(statefulGetLimits).toHaveBeenCalledTimes(3));
     await Promise.resolve();
     await Promise.resolve();
-    expect(onLimitsUpdated).not.toHaveBeenCalled();
-    expect(onResume).not.toHaveBeenCalled();
+    expect(case2Writes).toEqual([{ scope: "global", projectId: undefined, usd: 10 }]);
+    expect(onLimitsUpdated2).not.toHaveBeenCalled();
+    expect(onResume2).not.toHaveBeenCalled();
   });
 
-  it("guards against disposal during pending summary without writing or resuming", async () => {
+  it("guards against disposal during pending summary without reading or writing limits, contrasted with a valid mounted control", async () => {
+    const makeStatefulClient = () => {
+      let global = limitsDoc();
+      const writes: Array<{ scope: "global" | "project"; usd: number }> = [];
+      const getLimitsSettings = vi.fn(async (pid?: string) =>
+        pid ? { ...global, scope: "project" as const } : { ...global },
+      );
+      const updateLimitsSettings = vi.fn(async (body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">, pid?: string) => {
+        const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+        writes.push({ scope: pid ? "project" : "global", usd });
+        if (!pid) global = { ...global, ...body };
+        return pid ? { ...global, scope: "project" as const } : { ...global };
+      });
+      return { getLimitsSettings, updateLimitsSettings, writes };
+    };
+
+    // Valid mounted control proves the stateful client completes end-to-end.
+    const mountedNotices = createNoticeStore();
+    mountedNotices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused." },
+      sessionScope("proj-1", "sess-1"),
+    );
+    const mountedClient = makeStatefulClient();
+    const mountedResume = vi.fn();
+    const mountedUpdated = vi.fn();
+    const mountedView = render(() => (
+      <SpendCeilingReachedNudge
+        client={{
+          getCostSummary: vi.fn(async () => ({ estimated_nano_usd: 5 * NANO_PER_USD })),
+          ...mountedClient,
+        } as never}
+        notices={mountedNotices}
+        sessionId="sess-1"
+        projectId="proj-1"
+        onResume={mountedResume}
+        onLimitsUpdated={mountedUpdated}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(mountedResume).toHaveBeenCalledOnce());
+    expect(mountedClient.getLimitsSettings).toHaveBeenCalled();
+    expect(mountedClient.writes).toEqual([{ scope: "global", usd: 10 }]);
+    expect(mountedUpdated).toHaveBeenCalledOnce();
+    mountedView.unmount();
+
+    // Unmounted during pending summary with the exact same stateful client: zero settings reads or writes.
     const notices = createNoticeStore();
     notices.publish(
       { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused." },
@@ -444,13 +533,13 @@ describe("SpendCeilingReachedNudge", () => {
     const getCostSummary = vi.fn(() => new Promise<Pick<CostSummary, "estimated_nano_usd">>((resolve) => {
       resolveSummary = resolve;
     }));
-    const updateLimitsSettings = vi.fn();
+    const disposedClient = makeStatefulClient();
     const onResume = vi.fn();
     const onLimitsUpdated = vi.fn();
 
     const view = render(() => (
       <SpendCeilingReachedNudge
-        client={{ getCostSummary, getLimitsSettings: vi.fn(), updateLimitsSettings } as never}
+        client={{ getCostSummary, ...disposedClient } as never}
         notices={notices}
         sessionId="sess-1"
         projectId="proj-1"
@@ -465,8 +554,371 @@ describe("SpendCeilingReachedNudge", () => {
     resolveSummary({ estimated_nano_usd: 5 * NANO_PER_USD });
     await Promise.resolve();
     await Promise.resolve();
-    expect(updateLimitsSettings).not.toHaveBeenCalled();
+    expect(disposedClient.getLimitsSettings).not.toHaveBeenCalled();
+    expect(disposedClient.updateLimitsSettings).not.toHaveBeenCalled();
     expect(onLimitsUpdated).not.toHaveBeenCalled();
     expect(onResume).not.toHaveBeenCalled();
+  });
+
+  it("preserves recovery across actual unmount and remount for failed reread, failed resume, and in-flight writes without compounding", async () => {
+    // 1. Committed global $5 -> $10 + failed project reread, then actual unmount & remount: reconciles at $10.
+    const notices = createNoticeStore();
+    notices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused." },
+      sessionScope("proj-1", "sess-1"),
+    );
+    let global = limitsDoc();
+    let failRereadOnce = true;
+    const writes: Array<{ scope: "global" | "project"; usd: number }> = [];
+    const client = {
+      getCostSummary: vi.fn(async () => ({ estimated_nano_usd: 5 * NANO_PER_USD })),
+      getLimitsSettings: vi.fn(async (pid?: string) => {
+        if (pid && failRereadOnce && (global.session_spend_ceiling_nano_usd ?? 0) === 10 * NANO_PER_USD) {
+          failRereadOnce = false;
+          throw new Error("transient project reread 503");
+        }
+        return pid ? { ...global, scope: "project" as const } : { ...global };
+      }),
+      updateLimitsSettings: vi.fn(async (body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">, pid?: string) => {
+        const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+        writes.push({ scope: pid ? "project" : "global", usd });
+        if (!pid) global = { ...global, ...body };
+        return pid ? { ...global, scope: "project" as const } : { ...global };
+      }),
+    };
+    const onResume = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const onLimitsUpdated = vi.fn();
+
+    const mount1 = render(() => (
+      <SpendCeilingReachedNudge
+        client={client as never}
+        notices={notices}
+        sessionId="sess-1"
+        projectId="proj-1"
+        onResume={onResume}
+        onLimitsUpdated={onLimitsUpdated}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await screen.findByRole("alert");
+    expect(writes).toEqual([{ scope: "global", usd: 10 }]);
+
+    // Unmount and remount after failed project reread: retry reconciles without compounding.
+    mount1.unmount();
+    const mount2 = render(() => (
+      <SpendCeilingReachedNudge
+        client={client as never}
+        notices={notices}
+        sessionId="sess-1"
+        projectId="proj-1"
+        onResume={onResume}
+        onLimitsUpdated={onLimitsUpdated}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await screen.findByRole("alert");
+    expect(writes).toEqual([{ scope: "global", usd: 10 }]);
+    expect(onLimitsUpdated).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("system-nudge-primary").textContent).toBe("Resume");
+
+    // Unmount and remount after failed resume: button stays "Resume" and completes without a 2nd global write.
+    mount2.unmount();
+    render(() => (
+      <SpendCeilingReachedNudge
+        client={client as never}
+        notices={notices}
+        sessionId="sess-1"
+        projectId="proj-1"
+        onResume={onResume}
+        onLimitsUpdated={onLimitsUpdated}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+    expect(screen.getByTestId("system-nudge-primary").textContent).toBe("Resume");
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(onResume).toHaveBeenCalledTimes(2));
+    expect(writes).toEqual([{ scope: "global", usd: 10 }]);
+    expect((global.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD).toBe(10);
+
+    // Independent new pause notice after prior notice retired performs a fresh raise ($10 -> $20).
+    notices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Paused again." },
+      sessionScope("proj-1", "sess-1"),
+    );
+    await screen.findByTestId("spend-ceiling-reached-nudge");
+    expect(screen.getByTestId("system-nudge-primary").textContent).toBe("Raise ceiling & resume");
+    onResume.mockResolvedValueOnce(true);
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(onResume).toHaveBeenCalledTimes(3));
+    expect(writes).toEqual([
+      { scope: "global", usd: 10 },
+      { scope: "global", usd: 20 },
+    ]);
+  });
+
+  it("blocks same-notice simultaneous retry across in-flight remount before acknowledgement", async () => {
+    const notices = createNoticeStore();
+    notices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused." },
+      sessionScope("proj-1", "sess-1"),
+    );
+    let global = limitsDoc();
+    let resolveGlobalWrite!: (value: SettingsLimitsResponse) => void;
+    const writes: Array<{ scope: "global" | "project"; usd: number }> = [];
+    const client = {
+      getCostSummary: vi.fn(async () => ({ estimated_nano_usd: 5 * NANO_PER_USD })),
+      getLimitsSettings: vi.fn(async (pid?: string) =>
+        pid ? { ...global, scope: "project" as const } : { ...global },
+      ),
+      updateLimitsSettings: vi.fn((body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">, pid?: string) => {
+        const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+        writes.push({ scope: pid ? "project" : "global", usd });
+        return new Promise<SettingsLimitsResponse>((resolve) => {
+          resolveGlobalWrite = (next) => {
+            global = { ...global, ...next };
+            resolve({ ...global });
+          };
+        });
+      }),
+    };
+    const onResume = vi.fn().mockResolvedValue(true);
+
+    const mount1 = render(() => (
+      <SpendCeilingReachedNudge
+        client={client as never}
+        notices={notices}
+        sessionId="sess-1"
+        projectId="proj-1"
+        onResume={onResume}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(writes).toHaveLength(1));
+
+    // Unmount before acknowledgement and remount while the write is still in flight.
+    mount1.unmount();
+    render(() => (
+      <SpendCeilingReachedNudge
+        client={client as never}
+        notices={notices}
+        sessionId="sess-1"
+        projectId="proj-1"
+        onResume={onResume}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    const primary = screen.getByTestId("system-nudge-primary") as HTMLButtonElement;
+    expect(primary.disabled).toBe(true);
+    fireEvent.click(primary);
+    expect(writes).toHaveLength(1);
+
+    // Once the in-flight write settles, mount2 transitions cleanly to "Resume" without a second write.
+    resolveGlobalWrite({ ...global, session_spend_ceiling_nano_usd: 10 * NANO_PER_USD });
+    await waitFor(() => {
+      const btn = screen.getByTestId("system-nudge-primary") as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+      expect(btn.textContent).toBe("Resume");
+    });
+    expect(onResume).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(onResume).toHaveBeenCalledOnce());
+    expect(writes).toEqual([{ scope: "global", usd: 10 }]);
+  });
+
+  it("isolates recovery across session-only and notice-only changes on the same project and clears retired notices", async () => {
+    const notices = createNoticeStore();
+    notices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused." },
+      sessionScope("proj-1", "sess-1"),
+    );
+    notices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused." },
+      sessionScope("proj-1", "sess-2"),
+    );
+
+    let global = limitsDoc();
+    let failRereadOnce = true;
+    const writes: Array<{ scope: "global" | "project"; usd: number }> = [];
+    const client = {
+      getCostSummary: vi.fn(async () => ({ estimated_nano_usd: 5 * NANO_PER_USD })),
+      getLimitsSettings: vi.fn(async (pid?: string) => {
+        if (pid && failRereadOnce && (global.session_spend_ceiling_nano_usd ?? 0) === 10 * NANO_PER_USD) {
+          failRereadOnce = false;
+          throw new Error("transient project reread 503");
+        }
+        return pid ? { ...global, scope: "project" as const } : { ...global };
+      }),
+      updateLimitsSettings: vi.fn(async (body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">, pid?: string) => {
+        const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+        writes.push({ scope: pid ? "project" : "global", usd });
+        if (!pid) global = { ...global, ...body };
+        return pid ? { ...global, scope: "project" as const } : { ...global };
+      }),
+    };
+    const [sessionId, setSessionId] = createSignal("sess-1");
+    const onResume = vi.fn().mockResolvedValue(true);
+
+    render(() => (
+      <SpendCeilingReachedNudge
+        client={client as never}
+        notices={notices}
+        sessionId={sessionId()}
+        projectId="proj-1"
+        onResume={onResume}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    // Commit $10 on sess-1/proj-1, fail reread.
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await screen.findByRole("alert");
+    expect(writes).toEqual([{ scope: "global", usd: 10 }]);
+
+    // Change ONLY sessionId (same proj-1): fresh raise ($10 -> $20).
+    setSessionId("sess-2");
+    await screen.findByTestId("spend-ceiling-reached-nudge");
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(onResume).toHaveBeenCalledOnce());
+    expect(writes).toEqual([
+      { scope: "global", usd: 10 },
+      { scope: "global", usd: 20 },
+    ]);
+
+    // Change ONLY notice on same sess-2/proj-1: fresh raise ($20 -> $40).
+    notices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Paused again." },
+      sessionScope("proj-1", "sess-2"),
+    );
+    await screen.findByTestId("spend-ceiling-reached-nudge");
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(onResume).toHaveBeenCalledTimes(2));
+    expect(writes).toEqual([
+      { scope: "global", usd: 10 },
+      { scope: "global", usd: 20 },
+      { scope: "global", usd: 40 },
+    ]);
+
+    // Dismiss sess-1's notice (retired) and publish a fresh one: must not reuse stale recovery.
+    setSessionId("sess-1");
+    await screen.findByTestId("spend-ceiling-reached-nudge");
+    fireEvent.click(screen.getByTestId("system-nudge-dismiss"));
+    notices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Fresh stop." },
+      sessionScope("proj-1", "sess-1"),
+    );
+    await screen.findByTestId("spend-ceiling-reached-nudge");
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(onResume).toHaveBeenCalledTimes(3));
+    expect(writes).toEqual([
+      { scope: "global", usd: 10 },
+      { scope: "global", usd: 20 },
+      { scope: "global", usd: 40 },
+      { scope: "global", usd: 80 },
+    ]);
+  });
+
+  it("reconciles lost acknowledgement without compounding and distinguishes definite 422 refusal", async () => {
+    // 1. Lost acknowledgement after global $5 -> $10 commit: retry reconciles at $10 (1 global write).
+    const notices = createNoticeStore();
+    notices.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused." },
+      sessionScope("proj-1", "sess-1"),
+    );
+    let global = limitsDoc();
+    let dropFirstResponse = true;
+    const writes: Array<{ scope: "global" | "project"; usd: number }> = [];
+    const client = {
+      getCostSummary: vi.fn(async () => ({ estimated_nano_usd: 5 * NANO_PER_USD })),
+      getLimitsSettings: vi.fn(async (pid?: string) =>
+        pid ? { ...global, scope: "project" as const } : { ...global },
+      ),
+      updateLimitsSettings: vi.fn(async (body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">, pid?: string) => {
+        const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+        writes.push({ scope: pid ? "project" : "global", usd });
+        if (!pid) {
+          global = { ...global, ...body };
+          if (dropFirstResponse) {
+            dropFirstResponse = false;
+            throw new Error("socket closed after commit");
+          }
+        }
+        return pid ? { ...global, scope: "project" as const } : { ...global };
+      }),
+    };
+    const onResume = vi.fn().mockResolvedValue(true);
+
+    render(() => (
+      <SpendCeilingReachedNudge
+        client={client as never}
+        notices={notices}
+        sessionId="sess-1"
+        projectId="proj-1"
+        onResume={onResume}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(onResume).toHaveBeenCalledOnce());
+    expect(writes).toEqual([{ scope: "global", usd: 10 }]);
+    expect((global.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD).toBe(10);
+
+    // 2. Definite 422 refusal before commit: retry cleanly performs the $5 -> $10 raise.
+    cleanup();
+    const noticesRefusal = createNoticeStore();
+    noticesRefusal.publish(
+      { code: "session_spend_ceiling_reached", title: "Spend ceiling reached", message: "Work is paused." },
+      sessionScope("proj-1", "sess-1"),
+    );
+    let refusalGlobal = limitsDoc();
+    let refuseFirst = true;
+    const refusalWrites: Array<{ usd: number; committed: boolean }> = [];
+    const refusalClient = {
+      getCostSummary: vi.fn(async () => ({ estimated_nano_usd: 5 * NANO_PER_USD })),
+      getLimitsSettings: vi.fn(async (pid?: string) =>
+        pid ? { ...refusalGlobal, scope: "project" as const } : { ...refusalGlobal },
+      ),
+      updateLimitsSettings: vi.fn(async (body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">, pid?: string) => {
+        const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+        if (!pid && refuseFirst) {
+          refuseFirst = false;
+          refusalWrites.push({ usd, committed: false });
+          throw new LycaonApiError("rejected before commit", 422, "invalid_request");
+        }
+        if (!pid) refusalGlobal = { ...refusalGlobal, ...body };
+        refusalWrites.push({ usd, committed: true });
+        return pid ? { ...refusalGlobal, scope: "project" as const } : { ...refusalGlobal };
+      }),
+    };
+    const onResumeRefusal = vi.fn().mockResolvedValue(true);
+
+    render(() => (
+      <SpendCeilingReachedNudge
+        client={refusalClient as never}
+        notices={noticesRefusal}
+        sessionId="sess-1"
+        projectId="proj-1"
+        onResume={onResumeRefusal}
+        onOpenBudgets={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByTestId("system-nudge-primary"));
+    await waitFor(() => expect(onResumeRefusal).toHaveBeenCalledOnce());
+    expect(refusalWrites).toEqual([
+      { usd: 10, committed: false },
+      { usd: 10, committed: true },
+    ]);
   });
 });

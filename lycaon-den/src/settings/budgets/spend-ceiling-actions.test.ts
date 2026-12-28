@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { LycaonApiError } from "../../api/http.ts";
 import type { SettingsLimitsResponse } from "../../api/types.ts";
 import { NANO_PER_USD } from "../../cost/nano-usd.ts";
 import {
@@ -192,5 +193,216 @@ describe("raiseEffectiveSpendCeiling", () => {
     ).rejects.toBeInstanceOf(SpendCeilingReconcileError);
 
     expect(updateLimitsSettings).not.toHaveBeenCalled();
+  });
+
+  it("raises an explicit matching project overlay during a proactive raise while leaving other projects untouched", async () => {
+    let global = limits(5);
+    const projects: Record<string, SettingsLimitsResponse> = {
+      "project-1": { ...limits(5), scope: "project" },
+      "project-2": { ...limits(5), scope: "project" },
+    };
+    const writes: Array<{ scope: "global" | "project"; projectId?: string; usd: number }> = [];
+    const getLimitsSettings = vi.fn(async (projectId?: string) => {
+      if (!projectId) return { ...global };
+      const proj = projects[projectId];
+      if (!proj) return { ...global, scope: "project" as const };
+      const effUsd = Math.min(
+        (global.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD,
+        (proj.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD,
+      );
+      return { ...proj, session_spend_ceiling_nano_usd: effUsd * NANO_PER_USD };
+    });
+    const updateLimitsSettings = vi.fn(async (
+      body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">,
+      projectId?: string,
+    ) => {
+      const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+      writes.push({ scope: projectId ? "project" : "global", projectId, usd });
+      if (!projectId) {
+        global = { ...global, ...body };
+        return { ...global };
+      }
+      const prev = projects[projectId] ?? { ...global, scope: "project" as const };
+      projects[projectId] = { ...prev, ...body, scope: "project" };
+      return { ...projects[projectId] };
+    });
+
+    const result = await raiseEffectiveSpendCeiling(
+      { getLimitsSettings, updateLimitsSettings } as never,
+      "project-1",
+      4.25,
+    );
+
+    expect(result.scope).toBe("global");
+    expect(writes).toEqual([
+      { scope: "global", projectId: undefined, usd: 10 },
+      { scope: "project", projectId: "project-1", usd: 10 },
+    ]);
+    expect((await getLimitsSettings("project-1")).session_spend_ceiling_nano_usd).toBe(10 * NANO_PER_USD);
+    expect((await getLimitsSettings("project-2")).session_spend_ceiling_nano_usd).toBe(5 * NANO_PER_USD);
+  });
+
+  it("caps project reconciliation at the intended target even if global was externally raised higher", async () => {
+    const global = limits(50);
+    const projects: Record<string, SettingsLimitsResponse> = {
+      "project-1": { ...limits(5), scope: "project" },
+      "project-2": { ...limits(5), scope: "project" },
+    };
+    const writes: Array<{ scope: "global" | "project"; projectId?: string; usd: number }> = [];
+    const getLimitsSettings = vi.fn(async (projectId?: string) =>
+      projectId ? { ...(projects[projectId] ?? { ...global, scope: "project" as const }) } : { ...global },
+    );
+    const updateLimitsSettings = vi.fn(async (
+      body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">,
+      projectId?: string,
+    ) => {
+      const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+      writes.push({ scope: projectId ? "project" : "global", projectId, usd });
+      if (projectId) {
+        const prev = projects[projectId] ?? { ...global, scope: "project" as const };
+        projects[projectId] = { ...prev, ...body, scope: "project" };
+        return { ...projects[projectId] };
+      }
+      return { ...global };
+    });
+
+    const committed: CommittedGlobalSpendCeiling = {
+      projectId: "project-1",
+      previousGlobalNanoUsd: 5 * NANO_PER_USD,
+      previousProjectNanoUsd: 5 * NANO_PER_USD,
+      previousProjectEnabled: true,
+      targetNanoUsd: 10 * NANO_PER_USD,
+    };
+
+    await raiseEffectiveSpendCeiling(
+      { getLimitsSettings, updateLimitsSettings } as never,
+      "project-1",
+      5,
+      { committedGlobal: committed },
+    );
+
+    expect(writes).toEqual([{ scope: "project", projectId: "project-1", usd: 10 }]);
+    expect(projects["project-1"]?.session_spend_ceiling_nano_usd).toBe(10 * NANO_PER_USD);
+    expect(projects["project-2"]?.session_spend_ceiling_nano_usd).toBe(5 * NANO_PER_USD);
+  });
+
+  it("preserves an explicitly tightened project limit changed during the global raise", async () => {
+    let global = limits(5);
+    let projectOverlay: SettingsLimitsResponse = { ...limits(5), scope: "project" };
+    const writes: Array<{ scope: "global" | "project"; projectId?: string; usd: number }> = [];
+    const getLimitsSettings = vi.fn(async (projectId?: string) =>
+      projectId ? { ...projectOverlay } : { ...global },
+    );
+    const updateLimitsSettings = vi.fn(async (
+      body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">,
+      projectId?: string,
+    ) => {
+      const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+      writes.push({ scope: projectId ? "project" : "global", projectId, usd });
+      if (!projectId) {
+        global = { ...global, ...body };
+        // Concurrent user explicitly tightens project-1 to $3 during the global write.
+        projectOverlay = { ...limits(3), scope: "project" };
+        return { ...global };
+      }
+      projectOverlay = { ...projectOverlay, ...body, scope: "project" };
+      return { ...projectOverlay };
+    });
+
+    await expect(
+      raiseEffectiveSpendCeiling(
+        { getLimitsSettings, updateLimitsSettings } as never,
+        "project-1",
+        5,
+      ),
+    ).rejects.toBeInstanceOf(SpendCeilingReconcileError);
+
+    expect(writes).toEqual([{ scope: "global", projectId: undefined, usd: 10 }]);
+    expect(projectOverlay.session_spend_ceiling_nano_usd).toBe(3 * NANO_PER_USD);
+  });
+
+  it("distinguishes lost acknowledgement from definite 4xx refusal and manual rollback", async () => {
+    // 1. Lost ack: server commits $10, response drops; onGlobalAttempt fires, onGlobalRejected does not.
+    let global = limits(5);
+    const writes: Array<{ scope: "global" | "project"; usd: number }> = [];
+    let attemptRecord: CommittedGlobalSpendCeiling | undefined;
+    let rejectedCount = 0;
+    const lostAckClient = {
+      getLimitsSettings: vi.fn(async (projectId?: string) =>
+        projectId ? { ...global, scope: "project" as const } : { ...global },
+      ),
+      updateLimitsSettings: vi.fn(async (
+        body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">,
+        projectId?: string,
+      ) => {
+        const usd = (body.session_spend_ceiling_nano_usd ?? 0) / NANO_PER_USD;
+        writes.push({ scope: projectId ? "project" : "global", usd });
+        if (!projectId) {
+          global = { ...global, ...body };
+          throw new Error("connection dropped after server commit");
+        }
+        return { ...global, scope: "project" as const };
+      }),
+    };
+
+    await expect(
+      raiseEffectiveSpendCeiling(lostAckClient as never, "project-1", 5, {
+        onGlobalAttempt: (pending) => {
+          attemptRecord = pending;
+        },
+        onGlobalRejected: () => {
+          rejectedCount++;
+        },
+      }),
+    ).rejects.toThrow("connection dropped");
+    expect(attemptRecord?.targetNanoUsd).toBe(10 * NANO_PER_USD);
+    expect(rejectedCount).toBe(0);
+
+    // Retry reconciles without a second global write.
+    const reconciled = await raiseEffectiveSpendCeiling(lostAckClient as never, "project-1", 5, {
+      committedGlobal: attemptRecord,
+    });
+    expect(reconciled.limits.session_spend_ceiling_nano_usd).toBe(10 * NANO_PER_USD);
+    expect(writes).toEqual([{ scope: "global", usd: 10 }]);
+
+    // 2. Manual rollback to prior $5 after ambiguous error: fails closed without rewriting.
+    global = limits(5);
+    await expect(
+      raiseEffectiveSpendCeiling(lostAckClient as never, "project-1", 5, {
+        committedGlobal: attemptRecord,
+      }),
+    ).rejects.toBeInstanceOf(SpendCeilingReconcileError);
+    expect(writes).toEqual([{ scope: "global", usd: 10 }]);
+
+    // 3. Definite 422 refusal before commit: onGlobalRejected clears pending attempt for retry.
+    let refusalGlobal = limits(5);
+    let refusedOnce = false;
+    let definiteRejects = 0;
+    const refusalClient = {
+      getLimitsSettings: vi.fn(async (projectId?: string) =>
+        projectId ? { ...refusalGlobal, scope: "project" as const } : { ...refusalGlobal },
+      ),
+      updateLimitsSettings: vi.fn(async (
+        body: Pick<SettingsLimitsResponse, "session_spend_ceiling_nano_usd" | "spend_ceiling_enabled">,
+        projectId?: string,
+      ) => {
+        if (!projectId && !refusedOnce) {
+          refusedOnce = true;
+          throw new LycaonApiError("validation rejected", 422, "invalid_request");
+        }
+        if (!projectId) refusalGlobal = { ...refusalGlobal, ...body };
+        return projectId ? { ...refusalGlobal, scope: "project" as const } : { ...refusalGlobal };
+      }),
+    };
+
+    await expect(
+      raiseEffectiveSpendCeiling(refusalClient as never, "project-1", 5, {
+        onGlobalRejected: () => {
+          definiteRejects++;
+        },
+      }),
+    ).rejects.toBeInstanceOf(LycaonApiError);
+    expect(definiteRejects).toBe(1);
+    expect(refusalGlobal.session_spend_ceiling_nano_usd).toBe(5 * NANO_PER_USD);
   });
 });
