@@ -21,7 +21,9 @@ import {
 import {
   applySharedComposerMutation,
   acquireSharedComposerDocumentLease,
+  beginSharedComposerWrite,
   clearSharedComposerDocument,
+  endSharedComposerWrite,
   publishSharedComposerDraft,
   protectSharedComposerSelection,
   removeSharedComposerAttachment,
@@ -258,6 +260,7 @@ async function applyComposerMutation(
     prefillOwner !== undefined && pendingPrefillOwners.get(normalizedSessionId) === prefillOwner;
   const documentKey = key(destination);
   const epoch = beginDocOp(documentKey);
+  const sharedWrite = beginSharedComposerWrite(destination);
   const pendingClear = wantsPrefill && pendingDrafts.get(documentKey)?.trim() === "";
 
   try {
@@ -291,6 +294,7 @@ async function applyComposerMutation(
         },
         result.additions,
         prefillArg,
+        sharedWrite,
       );
     } catch {
       if (retiredSince(documentKey, epoch)) {
@@ -334,6 +338,7 @@ async function applyComposerMutation(
     if (ownsPrefill()) {
       pendingPrefillOwners.delete(normalizedSessionId);
     }
+    endSharedComposerWrite(destination, sharedWrite);
     endDocOp(documentKey);
   }
 }

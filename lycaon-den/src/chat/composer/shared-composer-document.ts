@@ -45,8 +45,22 @@ const listeners = new Set<(document: SharedComposerDocument) => void>();
 const localPreviewUrls = new Map<string, string>();
 const RETIRED_FLOOR_CAP = 256;
 const retiredRevisionFloors = new Map<string, number>();
+export type SharedComposerWriteToken = { readonly invalidated: boolean };
 type ActiveWriteToken = { invalidated: boolean };
 const activeWrites = new Map<string, Set<ActiveWriteToken>>();
+
+export function beginSharedComposerWrite(
+  destination: ChatDestination,
+): SharedComposerWriteToken {
+  return beginActiveWrite(key(destination));
+}
+
+export function endSharedComposerWrite(
+  destination: ChatDestination,
+  token: SharedComposerWriteToken,
+): void {
+  endActiveWrite(key(destination), token as ActiveWriteToken);
+}
 let listening = false;
 let stopHostListening: (() => void) | undefined;
 let hostListenGeneration = 0;
@@ -340,9 +354,12 @@ export async function applySharedComposerMutation(
   seed: ComposerDocumentSeed,
   attachments: ComposerPendingAttachment[],
   draftPrefill?: string,
+  writeToken?: SharedComposerWriteToken,
 ): Promise<SharedComposerDocument> {
+  const docKey = key(seed);
   if (!isTauriRuntime()) {
     const current = localDocument(seed);
+    if (writeToken?.invalidated) return current;
     const merged = [...current.attachments];
     for (const attachment of attachments) {
       if (!merged.some((existing) => sameComposerAttachment(existing, attachment))) {
@@ -357,8 +374,12 @@ export async function applySharedComposerMutation(
       revision: current.revision + 1,
     });
   }
-  const docKey = key(seed);
-  const token = beginActiveWrite(docKey);
+  const ownedToken = writeToken ? undefined : beginActiveWrite(docKey);
+  const token = writeToken ?? ownedToken!;
+  if (token.invalidated) {
+    if (ownedToken) endActiveWrite(docKey, ownedToken);
+    return localDocument(seed);
+  }
   for (const attachment of attachments) {
     const previewUrl = previewUrlOf(attachment);
     if (previewUrl) {
@@ -382,7 +403,7 @@ export async function applySharedComposerMutation(
     }
     throw error;
   } finally {
-    endActiveWrite(docKey, token);
+    if (ownedToken) endActiveWrite(docKey, ownedToken);
   }
 }
 
