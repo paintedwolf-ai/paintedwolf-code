@@ -328,4 +328,264 @@ describe("project-background-store", () => {
     });
     expect(projectBackgroundFor("proj_1").recentlyEnded[0]?.liveness).toBeUndefined();
   });
+
+  it("keeps floor intact and rejects stale events during and after a failed resync", async () => {
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 10,
+      processes: [
+        makeProcess({
+          process_id: "bg_1",
+          running: false,
+          ended_at: "2026-04-20T12:05:00Z",
+          termination_reason: "exited",
+        }),
+      ],
+    });
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+
+    let rejectResync!: (err: Error) => void;
+    const client = stubClient({
+      listProjectBackgroundProcesses: vi.fn(
+        () =>
+          new Promise<ProjectBackgroundProcessListResponse>((_, reject) => {
+            rejectResync = reject;
+          }),
+      ),
+    });
+
+    const pending = resyncProjectBackground(client, "proj_1");
+
+    // Stale event arriving while resync is in flight must not resurrect bg_1.
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_1",
+      session_id: "sess_1",
+      action: "started",
+      revision: 5,
+      running: true,
+      process: makeProcess({ process_id: "bg_1", running: true }),
+    });
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+
+    rejectResync(new Error("503 unavailable"));
+    await pending;
+    expect(projectBackgroundFor("proj_1").error).toBe("503 unavailable");
+
+    // Stale event arriving after resync failure must also be ignored.
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_1",
+      session_id: "sess_1",
+      action: "started",
+      revision: 6,
+      running: true,
+      process: makeProcess({ process_id: "bg_1", running: true }),
+    });
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+    expect(projectBackgroundFor("proj_1").recentlyEnded).toHaveLength(1);
+  });
+
+  it("ignores older snapshots arriving in reverse order directly and via concurrent metadata refreshes", async () => {
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 10,
+      processes: [makeProcess({ process_id: "bg_1", running: false })],
+    });
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 5,
+      processes: [makeProcess({ process_id: "bg_1", running: true })],
+    });
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+
+    resetProjectBackgroundForTests();
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 1,
+      processes: [makeProcess({ process_id: "bg_1", running: true })],
+    });
+
+    let resolveFirst!: (res: ProjectBackgroundProcessListResponse) => void;
+    let resolveSecond!: (res: ProjectBackgroundProcessListResponse) => void;
+    let calls = 0;
+    const client = stubClient({
+      listProjectBackgroundProcesses: vi.fn(
+        () =>
+          new Promise<ProjectBackgroundProcessListResponse>((resolve) => {
+            calls += 1;
+            if (calls === 1) resolveFirst = resolve;
+            else resolveSecond = resolve;
+          }),
+      ),
+    });
+
+    applyProjectBackgroundSessionEvent(
+      { project_id: "proj_1", id: "sess_1", action: "updated", status: "idle", title: "T1" },
+      client,
+    );
+    applyProjectBackgroundSessionEvent(
+      { project_id: "proj_1", id: "sess_1", action: "updated", status: "idle", title: "T2" },
+      client,
+    );
+
+    resolveSecond({
+      revision: 10,
+      processes: [makeProcess({ process_id: "bg_1", running: false, session_title: "T2" })],
+    });
+    await Promise.resolve();
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+
+    resolveFirst({
+      revision: 5,
+      processes: [makeProcess({ process_id: "bg_1", running: true, session_title: "T1" })],
+    });
+    await Promise.resolve();
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+  });
+
+  it("preserves metadata patches and session events arriving before hydration", () => {
+    patchProjectBackgroundSession("proj_1", "sess_1", {
+      session_title: "Renamed before hydration",
+      session_archived: true,
+    });
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 3,
+      processes: [
+        makeProcess({
+          process_id: "bg_1",
+          session_id: "sess_1",
+          session_title: "Stale snapshot title",
+          session_archived: false,
+        }),
+      ],
+    });
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.sessionTitle).toBe(
+      "Renamed before hydration",
+    );
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.sessionArchived).toBe(true);
+
+    resetProjectBackgroundForTests();
+    applyProjectBackgroundSessionEvent({
+      project_id: "proj_1",
+      id: "sess_1",
+      action: "updated",
+      status: "idle",
+      title: "SSE rename before hydration",
+      archived: true,
+    });
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 3,
+      processes: [
+        makeProcess({
+          process_id: "bg_1",
+          session_id: "sess_1",
+          session_title: "Old title",
+          session_archived: false,
+        }),
+      ],
+    });
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.sessionTitle).toBe(
+      "SSE rename before hydration",
+    );
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.sessionArchived).toBe(true);
+  });
+
+  it("merges disjoint partial deltas and preserves full transitions arriving before hydration", async () => {
+    // Two disjoint partial deltas (ports at rev=6, liveness at rev=7) before snapshot rev=5.
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_1",
+      session_id: "sess_1",
+      action: "ports_changed",
+      revision: 6,
+      running: true,
+      ports: ["127.0.0.1:4000"],
+    });
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_1",
+      session_id: "sess_1",
+      action: "liveness_changed",
+      revision: 7,
+      running: true,
+      liveness: "unknown",
+    });
+
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 5,
+      processes: [makeProcess({ process_id: "bg_1", running: true, ports: [], liveness: "active" })],
+    });
+
+    const proc = projectBackgroundFor("proj_1").runningGroups[0]?.processes[0];
+    expect(proc?.ports).toEqual(["127.0.0.1:4000"]);
+    expect(proc?.liveness).toBe("unknown");
+
+    // Pre-hydration full event rev=8 survives initial resync returning older snapshot rev=5.
+    resetProjectBackgroundForTests();
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_new",
+      session_id: "sess_1",
+      action: "started",
+      revision: 8,
+      running: true,
+      process: makeProcess({ process_id: "bg_new", command: "cargo test" }),
+    });
+    const client = stubClient({
+      listProjectBackgroundProcesses: vi.fn().mockResolvedValue({
+        revision: 5,
+        processes: [],
+      }),
+    });
+    await resyncProjectBackground(client, "proj_1");
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(1);
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe("bg_new");
+  });
+
+  it("preserves legitimate reconnect epoch resets and in-flight new-epoch events with lower revisions", async () => {
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 50,
+      processes: [makeProcess({ process_id: "bg_old", running: true })],
+    });
+
+    let resolveResync!: (res: ProjectBackgroundProcessListResponse) => void;
+    const client = stubClient({
+      listProjectBackgroundProcesses: vi.fn(
+        () =>
+          new Promise<ProjectBackgroundProcessListResponse>((resolve) => {
+            resolveResync = resolve;
+          }),
+      ),
+    });
+
+    const resyncPromise = resyncProjectBackground(client, "proj_1");
+
+    // Host restarted in new epoch: SSE event rev=2 arrives while resync is still in flight (old floor=50).
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_new",
+      session_id: "sess_1",
+      action: "ports_changed",
+      revision: 2,
+      running: true,
+      ports: ["127.0.0.1:9000"],
+    });
+    // Must not corrupt old-epoch state before resync resolves.
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe("bg_old");
+
+    resolveResync({
+      revision: 1,
+      processes: [makeProcess({ process_id: "bg_new", command: "vite", ports: [], running: true })],
+    });
+    await resyncPromise;
+
+    // New epoch snapshot rev=1 applied AND in-flight rev=2 ports update preserved!
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(1);
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.process_id).toBe("bg_new");
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.ports).toEqual([
+      "127.0.0.1:9000",
+    ]);
+
+    // Disposal clears buffered state for dropped project.
+    retainProjectBackgroundProject("proj_other");
+    expect(projectBackgroundFor("proj_1").hydrated).toBe(false);
+    expect(projectBackgroundFor("proj_1").runningCount).toBe(0);
+  });
 });
