@@ -356,8 +356,8 @@ it("preserves exact semantic endpoints in restoreSelection across a pending gap"
   const persisted = {
     ranges: [
       {
-        anchor: { section: MAIN_SECTION, row: 0, offset: 2 },
-        head: { section: MAIN_SECTION, row: 25, offset: 4 },
+        anchor: { section: MAIN_SECTION, row: 0, offset: 2, side: "after" as const },
+        head: { section: MAIN_SECTION, row: 25, offset: 4, side: "after" as const },
       },
     ],
     main: 0,
