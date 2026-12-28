@@ -477,42 +477,84 @@ mod tests {
         }));
     }
 
+    fn strip_css_comments(css: &str) -> String {
+        let mut out = String::with_capacity(css.len());
+        let bytes = css.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+            } else {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+        }
+        out
+    }
+
+    fn resolve_generated_scheme_background(css: &str, scheme: &str) -> Option<Color> {
+        let cleaned = strip_css_comments(css);
+        let marker = format!(":root[data-den-appearance=\"{scheme}\"]");
+        let mut resolved = None;
+        let mut rest = cleaned.as_str();
+        while let Some(open) = rest.find('{') {
+            let selector = rest[..open].trim();
+            let after_open = &rest[open + 1..];
+            let Some(close) = after_open.find('}') else {
+                break;
+            };
+            let block = &after_open[..close];
+            if selector
+                .split(',')
+                .any(|part| part.trim() == marker)
+            {
+                for decl in block.split(';') {
+                    if let Some((prop, val)) = decl.split_once(':') {
+                        if prop.trim() == "--den-background" {
+                            resolved = parse_hex(val.trim());
+                        }
+                    }
+                }
+            }
+            rest = &after_open[close + 1..];
+        }
+        resolved
+    }
+
     #[test]
-    fn stock_backgrounds_match_generated_theme_tokens() {
+    fn stock_backgrounds_match_generated_theme_tokens_and_opaque_alpha() {
         let tokens_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("src")
             .join("tokens.generated.css");
         let css = fs::read_to_string(&tokens_path).expect("read tokens.generated.css");
-        let extract = |scheme: &str| -> Color {
-            let marker = format!(":root[data-den-appearance=\"{scheme}\"]");
-            let start = css
-                .find(&marker)
-                .unwrap_or_else(|| panic!("missing {marker} in tokens.generated.css"));
-            let block_start = css[start..].find('{').expect("opening brace") + start + 1;
-            let block_end = css[block_start..].find('}').expect("closing brace") + block_start;
-            let block = &css[block_start..block_end];
-            for line in block.lines() {
-                if let Some(rest) = line.trim().strip_prefix("--den-background:") {
-                    let hex = rest.trim().trim_end_matches(';').trim();
-                    return parse_hex(hex).unwrap_or_else(|| {
-                        panic!("invalid --den-background hex {hex:?} for {scheme}")
-                    });
-                }
-            }
-            panic!("missing --den-background in {marker}");
-        };
 
-        let expected_light = extract("light");
-        let expected_dark = extract("dark");
+        let expected_light =
+            resolve_generated_scheme_background(&css, "light").expect("light --den-background");
+        let expected_dark =
+            resolve_generated_scheme_background(&css, "dark").expect("dark --den-background");
         assert_ne!(expected_light, expected_dark);
-        assert_eq!(
-            color_from_memo(&BackdropMemo::default(), Scheme::Light),
-            expected_light
+
+        let actual_light = color_from_memo(&BackdropMemo::default(), Scheme::Light);
+        let actual_dark = color_from_memo(&BackdropMemo::default(), Scheme::Dark);
+        assert_eq!(actual_light, expected_light);
+        assert_eq!(actual_dark, expected_dark);
+        assert_eq!(actual_light.3, 0xff, "stock light backdrop must be opaque");
+        assert_eq!(actual_dark.3, 0xff, "stock dark backdrop must be opaque");
+
+        // Conflicting later override and commented declaration controls.
+        let with_comment_and_override = concat!(
+            "/* :root[data-den-appearance=\"dark\"] { --den-background: #000000; } */\n",
+            ":root[data-den-appearance=\"dark\"] { --den-background: #191817; }\n",
+            ":root[data-den-appearance=\"dark\"] { --den-background: #123456; }\n"
         );
         assert_eq!(
-            color_from_memo(&BackdropMemo::default(), Scheme::Dark),
-            expected_dark
+            resolve_generated_scheme_background(with_comment_and_override, "dark"),
+            Some(Color(0x12, 0x34, 0x56, 0xff))
         );
     }
 

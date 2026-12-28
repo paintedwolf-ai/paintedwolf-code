@@ -1,7 +1,11 @@
+// @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse as parseCss, type AtRule, type ChildNode, type Declaration, type Rule } from "postcss";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parse as parseYaml } from "yaml";
+import { BOOT_THEME_STORAGE_KEY } from "../../contributions/boot-theme-cache.ts";
 
 const invoke = vi.fn(async () => undefined);
 
@@ -20,69 +24,164 @@ import {
   parseBackdropHex,
   stockBackdrop,
   syncWindowBackdrop,
-  type BackdropRgb,
 } from "./window-backdrop.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(here, "../../../..");
+const stockThemesDir = join(
+  repoRoot,
+  "lycaon/config/packs/painted-wolf/platform/contributions/themes",
+);
 
-/** Parses `--den-background` from a specific generated scheme selector block in `tokens.generated.css`. */
-function extractGeneratedThemeBackground(css: string, scheme: "light" | "dark"): string {
-  const re = new RegExp(
-    `:root\\[data-den-appearance="${scheme}"\\]\\s*\\{[^}]*?--den-background:\\s*(#[0-9a-fA-F]{6})\\s*;`,
-  );
-  const match = re.exec(css);
-  if (!match?.[1]) {
-    throw new Error(`Missing --den-background for ${scheme} in tokens.generated.css`);
-  }
-  return match[1].toLowerCase();
-}
+type StockThemeUnit = {
+  appearance?: unknown;
+  tokens?: { background?: unknown };
+};
 
-/** Parses a Rust `const <NAME>: Color = Color(r, g, b, a);` declaration from non-test source only. */
-function extractNativeStockColor(rustSource: string, constName: string): BackdropRgb {
-  const prodOnly = rustSource.split("#[cfg(test)]")[0] ?? "";
-  const re = new RegExp(
-    `const\\s+${constName}\\s*:\\s*Color\\s*=\\s*Color\\(\\s*(0x[0-9a-fA-F]+|\\d+)\\s*,\\s*(0x[0-9a-fA-F]+|\\d+)\\s*,\\s*(0x[0-9a-fA-F]+|\\d+)\\s*,\\s*(0x[0-9a-fA-F]+|\\d+)\\s*\\)`,
-  );
-  const match = re.exec(prodOnly);
-  if (!match?.[1] || !match[2] || !match[3]) {
-    throw new Error(`Missing production ${constName} Color constant in window_backdrop.rs`);
-  }
+/** Loads canonical stock light/dark backgrounds from the structured YAML theme units. */
+function loadCanonicalStockBackgrounds(): { light: string; dark: string } {
+  const readTheme = (filename: string, expectedAppearance: "light" | "dark"): string => {
+    const parsed = parseYaml(readFileSync(join(stockThemesDir, filename), "utf8")) as StockThemeUnit;
+    if (parsed?.appearance !== expectedAppearance) {
+      throw new Error(`Expected ${filename} appearance to be ${expectedAppearance}`);
+    }
+    const bg = parsed?.tokens?.background;
+    if (typeof bg !== "string" || !parseBackdropHex(bg)) {
+      throw new Error(`Missing valid tokens.background in ${filename}`);
+    }
+    return bg.trim().toLowerCase();
+  };
   return {
-    r: Number(match[1]),
-    g: Number(match[2]),
-    b: Number(match[3]),
+    light: readTheme("daylight.yaml", "light"),
+    dark: readTheme("charcoal.yaml", "dark"),
   };
 }
 
-/** Extracts the `<style>` sheet from `index.html` and verifies each bootstrap selector's background hex. */
-function extractIndexBootstrapBackdrops(indexHtml: string): {
-  lightHtml: string;
-  lightBody: string;
-  lightFallback: string;
-  darkStamped: string;
-  darkMedia: string;
-} {
-  const styleMatch = /<style>([\s\S]*?)<\/style>/.exec(indexHtml);
-  if (!styleMatch?.[1]) throw new Error("Missing <style> block in index.html");
-  const css = styleMatch[1];
+/**
+ * Evaluates stylesheets parsed via PostCSS against a live DOM element in cascade order
+ * (last matching declaration wins) and resolves `var(--den-background, <fallback>)`.
+ */
+function resolveCascadedBackground(
+  stylesheets: readonly string[],
+  element: Element,
+  options: { prefersDark: boolean },
+): string | null {
+  let backgroundValue: string | null = null;
+  let denBackgroundVar: string | null = null;
 
-  const matchOne = (re: RegExp, label: string): string => {
-    const m = re.exec(css);
-    if (!m?.[1]) throw new Error(`Missing bootstrap background rule for ${label} in index.html`);
-    return m[1].toLowerCase();
+  const rootEl = element.ownerDocument.documentElement;
+  const applyRule = (rule: Rule) => {
+    const selectors = rule.selectors ?? [rule.selector];
+    const matchesElement = selectors.some((sel) => safeMatches(element, sel));
+    const matchesRoot = selectors.some((sel) => safeMatches(rootEl, sel));
+    if (!matchesElement && !matchesRoot) return;
+    rule.walkDecls((decl: Declaration) => {
+      const prop = decl.prop.toLowerCase();
+      if (prop === "--den-background" && (matchesElement || matchesRoot)) {
+        denBackgroundVar = decl.value.trim();
+      }
+      if ((prop === "background" || prop === "background-color") && matchesElement) {
+        backgroundValue = decl.value.trim();
+      }
+    });
   };
 
+  const mediaMatches = (atRule: AtRule): boolean => {
+    const params = atRule.params.replace(/\s+/g, " ").trim().toLowerCase();
+    if (params === "(prefers-color-scheme: dark)") return options.prefersDark;
+    if (params === "(prefers-color-scheme: light)") return !options.prefersDark;
+    return false;
+  };
+
+  const walkNodes = (nodes: readonly ChildNode[]) => {
+    for (const node of nodes) {
+      if (node.type === "rule") {
+        applyRule(node);
+      } else if (node.type === "atrule" && node.name.toLowerCase() === "media" && mediaMatches(node)) {
+        walkNodes(node.nodes ?? []);
+      }
+    }
+  };
+
+  for (const css of stylesheets) {
+    const ast = parseCss(css);
+    walkNodes(ast.nodes);
+  }
+
+  if (!backgroundValue) return null;
+  return resolveCssVar(backgroundValue, denBackgroundVar);
+}
+
+function safeMatches(element: Element, selector: string): boolean {
+  try {
+    return element.matches(selector);
+  } catch {
+    return false;
+  }
+}
+
+function resolveCssVar(value: string, denBackground: string | null): string {
+  const trimmed = value.trim();
+  if (!trimmed.startsWith("var(") || !trimmed.endsWith(")")) {
+    return trimmed.toLowerCase();
+  }
+  const inner = trimmed.slice(4, -1).trim();
+  const comma = inner.indexOf(",");
+  const varName = (comma === -1 ? inner : inner.slice(0, comma)).trim();
+  const fallback = comma === -1 ? null : inner.slice(comma + 1).trim();
+  if (varName === "--den-background" && denBackground) {
+    return denBackground.trim().toLowerCase();
+  }
+  return (fallback ?? trimmed).toLowerCase();
+}
+
+/** Parses `index.html` with DOMParser, executes its inline boot script, and returns live DOM + stylesheets. */
+function runIndexBootstrap(options: {
+  store: Record<string, string>;
+  prefersDark: boolean;
+  extraStylesheets?: readonly string[];
+}) {
+  const indexHtml = readFileSync(join(here, "../../../index.html"), "utf8");
+  const doc = new DOMParser().parseFromString(indexHtml, "text/html");
+  const bootScript = [...doc.querySelectorAll("script")]
+    .map((el) => el.textContent ?? "")
+    .find((src) => src.includes(BOOT_THEME_STORAGE_KEY));
+  expect(bootScript, "index.html must include the inline boot theme script").toBeTruthy();
+
+  const fakeWindow = {
+    matchMedia: (query: string) => ({
+      matches: query.includes("dark") && options.prefersDark,
+    }),
+  };
+  const fakeStorage = {
+    getItem: (key: string) => options.store[key] ?? null,
+  };
+  // Production bootstrap runs inline in index.html before the module bundle loads.
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  new Function("window", "document", "localStorage", bootScript!)(
+    fakeWindow,
+    doc,
+    fakeStorage,
+  );
+
+  const stylesheets = [
+    ...[...doc.querySelectorAll("style")].map((el) => el.textContent ?? ""),
+    ...(options.extraStylesheets ?? []),
+  ];
+  const fallbackEl = doc.getElementById("den-boot-fallback");
+  expect(fallbackEl, "index.html must render #den-boot-fallback").not.toBeNull();
+
   return {
-    lightHtml: matchOne(/\bhtml\s*\{[^}]*?\bbackground:\s*var\(--den-background,\s*(#[0-9a-fA-F]{6})\)\s*;/, "html light"),
-    lightBody: matchOne(/\bbody\s*\{[^}]*?\bbackground:\s*var\(--den-background,\s*(#[0-9a-fA-F]{6})\)\s*;/, "body light"),
-    lightFallback: matchOne(/#den-boot-fallback\s*\{[^}]*?\bbackground:\s*var\(--den-background,\s*(#[0-9a-fA-F]{6})\)\s*;/, "#den-boot-fallback light"),
-    darkStamped: matchOne(/html\[data-den-appearance="dark"\][^{]*\{[^}]*?\bbackground:\s*var\(--den-background,\s*(#[0-9a-fA-F]{6})\)\s*;/, "stamped dark"),
-    darkMedia: matchOne(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?html:not\(\[data-den-appearance\]\)[^{]*\{[^}]*?\bbackground:\s*(#[0-9a-fA-F]{6})\s*;/, "media dark"),
+    doc,
+    stylesheets,
+    htmlBackdrop: resolveCascadedBackground(stylesheets, doc.documentElement, options),
+    bodyBackdrop: resolveCascadedBackground(stylesheets, doc.body, options),
+    fallbackBackdrop: resolveCascadedBackground(stylesheets, fallbackEl!, options),
   };
 }
 
 describe("backdrop hex", () => {
-  it("parses theme tokens and rejects junk", () => {
+  it("parses theme tokens and rejects junk or non-opaque alpha", () => {
     expect(parseBackdropHex("#1a1b26")).toEqual({ r: 26, g: 27, b: 38 });
     expect(parseBackdropHex("  #191817  ")).toEqual({ r: 25, g: 24, b: 23 });
     expect(parseBackdropHex("191817")).toBeNull();
@@ -91,40 +190,100 @@ describe("backdrop hex", () => {
     expect(parseBackdropHex("#ffffff80")).toBeNull();
   });
 
-  it("matches independent generated stock theme tokens across runtime TS, index.html bootstrap, and native Rust", () => {
-    const tokensCss = readFileSync(join(here, "../../tokens.generated.css"), "utf8");
-    const indexHtml = readFileSync(join(here, "../../../index.html"), "utf8");
-    const rust = readFileSync(
-      join(here, "../../../src-tauri/src/windows/window_backdrop.rs"),
-      "utf8",
-    );
-
-    const canonicalLightHex = extractGeneratedThemeBackground(tokensCss, "light");
-    const canonicalDarkHex = extractGeneratedThemeBackground(tokensCss, "dark");
-    const canonicalLightRgb = parseBackdropHex(canonicalLightHex)!;
-    const canonicalDarkRgb = parseBackdropHex(canonicalDarkHex)!;
+  it("matches canonical YAML theme units and generated tokens across runtime TS outputs", () => {
+    const canonical = loadCanonicalStockBackgrounds();
+    const canonicalLightRgb = parseBackdropHex(canonical.light)!;
+    const canonicalDarkRgb = parseBackdropHex(canonical.dark)!;
     expect(canonicalLightRgb).not.toEqual(canonicalDarkRgb);
 
-    // 1. TS runtime constants and scheme-resolved fallbacks match independent canonical values (not self-referential).
-    expect(STOCK_LIGHT_BACKDROP_HEX.toLowerCase()).toBe(canonicalLightHex);
-    expect(STOCK_DARK_BACKDROP_HEX.toLowerCase()).toBe(canonicalDarkHex);
+    // Cross-check generated tokens.generated.css via PostCSS AST (no regex).
+    const tokensCss = readFileSync(join(here, "../../tokens.generated.css"), "utf8");
+    const lightDoc = new DOMParser().parseFromString('<html data-den-appearance="light"></html>', "text/html");
+    const darkDoc = new DOMParser().parseFromString('<html data-den-appearance="dark"></html>', "text/html");
+    const generatedLight = resolveCascadedBackground(
+      [tokensCss, "html { background: var(--den-background); }"],
+      lightDoc.documentElement,
+      { prefersDark: false },
+    );
+    const generatedDark = resolveCascadedBackground(
+      [tokensCss, "html { background: var(--den-background); }"],
+      darkDoc.documentElement,
+      { prefersDark: true },
+    );
+    expect(generatedLight).toBe(canonical.light);
+    expect(generatedDark).toBe(canonical.dark);
+
+    // Runtime TS constants and scheme-resolved fallbacks match canonical structured tokens.
+    expect(STOCK_LIGHT_BACKDROP_HEX.toLowerCase()).toBe(canonical.light);
+    expect(STOCK_DARK_BACKDROP_HEX.toLowerCase()).toBe(canonical.dark);
     expect(stockBackdrop("light")).toEqual(canonicalLightRgb);
     expect(stockBackdrop("dark")).toEqual(canonicalDarkRgb);
     expect(backdropForTheme("dark", "#0b0b10")).toEqual({ r: 11, g: 11, b: 16 });
     expect(backdropForTheme("dark")).toEqual(canonicalDarkRgb);
     expect(backdropForTheme("light", "paper")).toEqual(canonicalLightRgb);
+  });
 
-    // 2. Web light/dark bootstrap rules in index.html match canonical light and dark values in every selector.
-    const boot = extractIndexBootstrapBackdrops(indexHtml);
-    expect(boot.lightHtml).toBe(canonicalLightHex);
-    expect(boot.lightBody).toBe(canonicalLightHex);
-    expect(boot.lightFallback).toBe(canonicalLightHex);
-    expect(boot.darkStamped).toBe(canonicalDarkHex);
-    expect(boot.darkMedia).toBe(canonicalDarkHex);
+  it("exercises parsed index.html bootstrap across system dark, system light, and explicit overrides", () => {
+    const canonical = loadCanonicalStockBackgrounds();
 
-    // 3. Native Rust production constants (excluding #[cfg(test)]) match canonical RGBs.
-    expect(extractNativeStockColor(rust, "LIGHT_BACKGROUND")).toEqual(canonicalLightRgb);
-    expect(extractNativeStockColor(rust, "DARK_BACKGROUND")).toEqual(canonicalDarkRgb);
+    // 1. Cold-start system light (no memo, prefers-color-scheme: light).
+    const sysLight = runIndexBootstrap({ store: {}, prefersDark: false });
+    expect(sysLight.doc.documentElement.getAttribute("data-den-appearance")).toBeNull();
+    expect(sysLight.htmlBackdrop).toBe(canonical.light);
+    expect(sysLight.bodyBackdrop).toBe(canonical.light);
+    expect(sysLight.fallbackBackdrop).toBe(canonical.light);
+
+    // 2. Cold-start system dark (no memo, prefers-color-scheme: dark).
+    const sysDark = runIndexBootstrap({ store: {}, prefersDark: true });
+    expect(sysDark.doc.documentElement.getAttribute("data-den-appearance")).toBeNull();
+    expect(sysDark.htmlBackdrop).toBe(canonical.dark);
+    expect(sysDark.bodyBackdrop).toBe(canonical.dark);
+    expect(sysDark.fallbackBackdrop).toBe(canonical.dark);
+
+    // 3. Explicit light override while OS prefers dark.
+    const explicitLight = runIndexBootstrap({
+      store: { [BOOT_THEME_STORAGE_KEY]: JSON.stringify({ mode: "light" }) },
+      prefersDark: true,
+    });
+    expect(explicitLight.doc.documentElement.getAttribute("data-den-appearance")).toBe("light");
+    expect(explicitLight.htmlBackdrop).toBe(canonical.light);
+    expect(explicitLight.bodyBackdrop).toBe(canonical.light);
+    expect(explicitLight.fallbackBackdrop).toBe(canonical.light);
+
+    // 4. Explicit dark override while OS prefers light.
+    const explicitDark = runIndexBootstrap({
+      store: { [BOOT_THEME_STORAGE_KEY]: JSON.stringify({ mode: "dark" }) },
+      prefersDark: false,
+    });
+    expect(explicitDark.doc.documentElement.getAttribute("data-den-appearance")).toBe("dark");
+    expect(explicitDark.htmlBackdrop).toBe(canonical.dark);
+    expect(explicitDark.bodyBackdrop).toBe(canonical.dark);
+    expect(explicitDark.fallbackBackdrop).toBe(canonical.dark);
+
+    // 5. Explicit custom memo background overrides stock fallback via injected --den-background.
+    const customDark = runIndexBootstrap({
+      store: {
+        [BOOT_THEME_STORAGE_KEY]: JSON.stringify({
+          mode: "dark",
+          dark: { background: "#0b0b10" },
+        }),
+      },
+      prefersDark: false,
+    });
+    expect(customDark.htmlBackdrop).toBe("#0b0b10");
+    expect(customDark.bodyBackdrop).toBe("#0b0b10");
+    expect(customDark.fallbackBackdrop).toBe("#0b0b10");
+  });
+
+  it("detects a later conflicting CSS override rather than passing on an earlier rule", () => {
+    const canonical = loadCanonicalStockBackgrounds();
+    const overridden = runIndexBootstrap({
+      store: { [BOOT_THEME_STORAGE_KEY]: JSON.stringify({ mode: "dark" }) },
+      prefersDark: true,
+      extraStylesheets: ['html[data-den-appearance="dark"] { background: #123456; }'],
+    });
+    expect(overridden.htmlBackdrop).toBe("#123456");
+    expect(overridden.htmlBackdrop).not.toBe(canonical.dark);
   });
 });
 
@@ -153,9 +312,9 @@ describe("syncWindowBackdrop", () => {
   });
 
   it("resolves stock light and dark fallbacks independently when palette values are absent or invalid", async () => {
-    const tokensCss = readFileSync(join(here, "../../tokens.generated.css"), "utf8");
-    const canonicalLightRgb = parseBackdropHex(extractGeneratedThemeBackground(tokensCss, "light"))!;
-    const canonicalDarkRgb = parseBackdropHex(extractGeneratedThemeBackground(tokensCss, "dark"))!;
+    const canonical = loadCanonicalStockBackgrounds();
+    const canonicalLightRgb = parseBackdropHex(canonical.light)!;
+    const canonicalDarkRgb = parseBackdropHex(canonical.dark)!;
 
     syncWindowBackdrop("system", "light", { light: "invalid", dark: undefined });
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
