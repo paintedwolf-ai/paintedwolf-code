@@ -322,8 +322,18 @@ func (l *Nudges) NudgeScanFinished(ctx context.Context, sessionID, scanID string
 func (l *Nudges) NudgeProcessFinished(ctx context.Context, sessionID, handle string, env anchor.Envelope) {
 	_ = l.Nudge(ctx, sessionID, anchor.ProcessFinished, anchor.ProcessFinished, handle, env)
 }
-func (l *Nudges) NudgeProcessRefused(ctx context.Context, sessionID, handle string, env anchor.Envelope) {
-	_ = l.Nudge(ctx, sessionID, anchor.ProcessRefused, anchor.ProcessRefused, handle, env)
+
+// NudgeProcessRefused routes a refusal to a matching process wait and returns
+// the wake ticket describing what became of it. It returns nil when the session
+// is neither stopped nor sleeping on a matching wait.
+func (l *Nudges) NudgeProcessRefused(ctx context.Context, sessionID, handle string, env anchor.Envelope) *actionoutcome.Ticket {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	if !l.Waits.isExplicitlyStopped(sessionID) && !l.Waits.SessionSleepingOnRefusal(sessionID, handle) {
+		return nil
+	}
+	return l.Nudge(ctx, sessionID, anchor.ProcessRefused, anchor.ProcessRefused, handle, env)
 }
 func (l *Nudges) NudgeWorkerRoundNotice(ctx context.Context, sessionID, jobID string, env anchor.Envelope) {
 	_ = l.Nudge(ctx, sessionID, anchor.WorkerRoundNotice, anchor.WorkerRoundNotice, jobID, env)

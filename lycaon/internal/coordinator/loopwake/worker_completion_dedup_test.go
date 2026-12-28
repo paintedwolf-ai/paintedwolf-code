@@ -45,6 +45,7 @@ func newGuidanceFixture(t *testing.T) *guidanceFixture {
 	f := &guidanceFixture{queuedWaitFixture: newQueuedWaitFixture(t), registry: registry, reader: declaredRequestReader(t)}
 	f.kicks.SetPromptEngine(&f.capture)
 	bus := anchor.NewBus(&f.kicks)
+	bus.SetSessions(testutil.ChatSession)
 	bus.SetRegistry(registry)
 	f.deps.QueueInform = bus.Emit
 	f.deps.ParentWorkerReading = idleParentReading

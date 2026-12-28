@@ -213,7 +213,7 @@ anchors:
     title: Process finished
     description: Command/verify process or held call reaches terminal while an agent waits on process_done.
     trigger_class: wait_trigger
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars:
@@ -225,7 +225,7 @@ anchors:
     title: Process refused
     description: The kernel refused a running command or verify job an operation no earlier result showed; the job keeps running.
     trigger_class: wait_trigger
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars: {}
@@ -318,7 +318,7 @@ anchors:
     title: Project roots changed
     description: A project root was added, removed, moved, renamed or made primary.
     trigger_class: host_api
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars:
@@ -329,7 +329,7 @@ anchors:
     title: Project approval posture changed
     description: An approval posture change altered whether writes outside the project ask first.
     trigger_class: host_api
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars:
@@ -339,7 +339,7 @@ anchors:
     title: Root detach canceled work
     description: DELETE root?force=true stopped workers, overlays, or busy sessions.
     trigger_class: host_api
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars:
@@ -418,7 +418,7 @@ anchors:
     title: Authorization seal failed
     description: Run-start authorization context could not be recorded; the turn did not start.
     trigger_class: host_api
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars: {}
@@ -489,7 +489,7 @@ anchors:
     title: Outbound secret withheld
     description: Host withheld an outbound request carrying a detected secret; turn continues.
     trigger_class: host_api
-    surface: coordinator
+    surface: agent
     planes: [inform]
     envelope:
       vars:

@@ -3,7 +3,7 @@ id: SANDBOX_READ_PATH_DENIED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.user_guidance]
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.user_guidance, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "SANDBOX_READ_PATH_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
@@ -13,9 +13,13 @@ message: this command cannot read the protected path
 what: '{{ tool }} was not granted read access to {{ paintedwolf.path }}.'
 cause: Read authority is not on this invocation.
 why: Retrying the same read_path request loops on the same refusal.
-fix: '{% if paintedwolf.user_guidance %}User direction: {{ paintedwolf.user_guidance }}. Follow that direction before requesting approval for a corrected action.{% else %}Continue without the content and report what is missing. Wait for new user direction before requesting approval again.{% endif %}'
+fix: '{% if paintedwolf.user_guidance %}User direction: {{ paintedwolf.user_guidance }}. Follow that direction before requesting approval for a corrected action.{% else %}Continue without the content and report what is missing. {% if paintedwolf.worker_leg %}Ask your coordinator for{% else %}Wait for{% endif %} new user direction before requesting approval again.{% endif %}'
 instead: Respect this rejection; fresh user direction permits a new approval request
 x-paintedwolf-scenarios:
   - id: command_read_path_denied
     vars:
       tool: command
+  - id: worker_leg
+    vars:
+      tool: command
+      worker_leg: true

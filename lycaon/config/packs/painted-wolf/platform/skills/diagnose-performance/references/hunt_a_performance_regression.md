@@ -21,7 +21,7 @@
    git bisect start <slow-rev> <fast-rev>
    git bisect run sh -c 'test "$(./bench --median-ms)" -lt 1950'
    ```
-{% else %} This environment cannot check out history, so report the two endpoints, the threshold, and the measurement script for a read leg or the coordinator to run the bisect.{% endif %}
+{% else %} This environment cannot check out history, so report the two endpoints, the threshold, and the measurement script for a bisect in the main tree.{% endif %}
 5. **Check the dependency graph, not just your source.** A lockfile diff can move a dependency several versions and account for the entire regression. This is the common miss, because the commit that changed behavior touches nothing you wrote.
 6. **Verify the fix with the same measurement under the same conditions,** and report both numbers with the run count and spread. "Faster" is not a result; `1.90s → 1.11s, ±0.05 over 10 runs` is.
 

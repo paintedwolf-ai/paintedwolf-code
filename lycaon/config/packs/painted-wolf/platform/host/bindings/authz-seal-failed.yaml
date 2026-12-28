@@ -1,7 +1,5 @@
 # Inform Binding. Anchor catalog is lifecycle SSOT.
 'on': authz.seal_failed
-selector:
-  surface: coordinator
 effect: inform
 render: coordinator-authz-seal-failed
 hint_code: COORDINATOR_APPROVAL_SEAL_FAILED

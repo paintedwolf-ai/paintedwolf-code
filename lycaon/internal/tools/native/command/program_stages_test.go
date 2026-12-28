@@ -71,7 +71,9 @@ func continueAsJob(t *testing.T, registry *bgprocess.Registry, tracker *stageTra
 
 func refusalNotices() (bgprocess.Hooks, chan bgprocess.RefusalNotice) {
 	notices := make(chan bgprocess.RefusalNotice, 8)
-	return bgprocess.Hooks{Refused: func(_ context.Context, notice bgprocess.RefusalNotice) { notices <- notice }}, notices
+	return bgprocess.Hooks{Refused: func(_ context.Context, notice bgprocess.RefusalNotice) {
+		notices <- notice
+	}}, notices
 }
 
 func nextNotice(t *testing.T, notices chan bgprocess.RefusalNotice) bgprocess.RefusalNotice {
@@ -136,8 +138,8 @@ func TestStagesAfterContinuationAttachToTheJob(t *testing.T) {
 	later := &stageLease{}
 	attachProgramStage(ctx, confinedStage(later))
 	later.refuse("/dev/bpf0")
-	if notice := nextNotice(t, notices); notice.Handle != handle || notice.Unshown != 1 {
-		t.Fatalf("later stage notice = %+v", notice)
+	if notice := nextNotice(t, notices); notice.Handle != handle || registry.Output.UnshownRefusals("session", handle) != 1 {
+		t.Fatalf("later stage notice = %+v, unshown=%d", notice, registry.Output.UnshownRefusals("session", handle))
 	}
 }
 

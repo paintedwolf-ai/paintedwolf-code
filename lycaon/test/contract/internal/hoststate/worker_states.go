@@ -39,18 +39,20 @@ const (
 
 // WorkerState captures one worker agent state across posture, branch, roots, and parent mode.
 type WorkerState struct {
-	PythonHost               PythonHost
-	PythonHostClass          PythonHostClass
-	ID                       string
-	AgentID                  string
-	ToolProfile              string
-	ExecMode                 sandbox.ExecMode
-	Posture                  api.SessionPosture
-	BranchView               WorkerBranchView
-	RootCount                int
-	SecondaryRootGit         bool
-	Loading                  WorkerLoadingMode
-	ParentSessionMode        api.SessionMode
+	PythonHost        PythonHost
+	PythonHostClass   PythonHostClass
+	ID                string
+	AgentID           string
+	ToolProfile       string
+	ExecMode          sandbox.ExecMode
+	Posture           api.SessionPosture
+	BranchView        WorkerBranchView
+	RootCount         int
+	SecondaryRootGit  bool
+	Loading           WorkerLoadingMode
+	ParentSessionMode api.SessionMode
+	// EditorTurn marks a turn on ToolProfile in a session without a parent.
+	EditorTurn               bool
 	ParentUpgradedAskToAgent bool
 	WebSearch                bool
 	Vision                   bool

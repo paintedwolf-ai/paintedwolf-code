@@ -57,6 +57,7 @@ func verifyWarmColdSkillSchemaNarrowing(stock *Stock, loaded []skills.Skill, aud
 					Schemas:               stock.Schemas,
 					RootCount:             1,
 					HasGit:                true,
+					WorkerLeg:             profile.ID != prompts.CoordinatorProfileID,
 					WebSearch:             true,
 					CommandExternalHidden: externalHidden,
 				}, prompts.TurnProjection{ProfileID: profile.ID, Offered: offered, Declared: true})

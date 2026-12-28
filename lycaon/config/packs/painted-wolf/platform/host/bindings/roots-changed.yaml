@@ -1,7 +1,5 @@
 # Inform Binding. Anchor catalog is lifecycle SSOT.
 'on': project.roots.changed
-selector:
-  surface: coordinator
 effect: inform
 render: coordinator-roots-changed
 tier: builtin

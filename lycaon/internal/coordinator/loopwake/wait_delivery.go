@@ -1,6 +1,7 @@
 package loopwake
 
 import (
+	"context"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -47,12 +48,15 @@ func waitResumeRetryDelay(attempt uint32) time.Duration {
 	return delay
 }
 
-func processWakeReport(wake anchor.ID, env anchor.Envelope) string {
+func processWakeReport(ctx context.Context, wake anchor.ID, env anchor.Envelope) string {
 	switch wake {
 	case anchor.ProcessFinished:
 		return strings.TrimSpace(env.CommandCompletionDigest)
 	case anchor.ProcessRefused:
-		return strings.TrimSpace(env.CommandRefusalDigest)
+		if env.CommandRefusal != nil {
+			return strings.TrimSpace(env.CommandRefusal(ctx))
+		}
+		return ""
 	default:
 		return ""
 	}
