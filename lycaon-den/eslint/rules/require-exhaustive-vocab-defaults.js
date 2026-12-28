@@ -219,7 +219,38 @@ function analyzeStatement(program, checker, stmt) {
     if (!hasDefault) canContinue = true;
     return { canContinue, hasOrdinaryExit };
   }
+  if (
+    ts.isForStatement(stmt) ||
+    ts.isForInStatement(stmt) ||
+    ts.isForOfStatement(stmt) ||
+    ts.isWhileStatement(stmt) ||
+    ts.isDoStatement(stmt)
+  ) {
+    // Only an ordinary return inside the loop body exits the enclosing default clause;
+    // break/continue inside the loop remain local to the loop and allow continuation.
+    const hasOrdinaryReturn = containsOrdinaryReturn(program, checker, stmt.statement);
+    return { canContinue: true, hasOrdinaryExit: hasOrdinaryReturn };
+  }
   return { canContinue: true, hasOrdinaryExit: false };
+}
+
+function containsOrdinaryReturn(program, checker, root) {
+  let found = false;
+  const visit = (node) => {
+    if (found || ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node)) {
+      const rejects =
+        node.expression !== undefined &&
+        (isNeverReturningCall(checker, node.expression) || isConstructedBuiltinError(program, checker, node.expression));
+      if (!rejects) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(root);
+  return found;
 }
 
 function isNeverReturningCall(checker, expr) {
@@ -297,4 +328,7 @@ export const cases = [
   { code: "function f() { switch (status) { case IDLE: return 1; default: if (debug) return 0; throw new Error('bad'); } }", errors: 1 },
   { code: "switch (status) { case IDLE: break; default: if (debug) break; throw new Error('bad'); }", errors: 1 },
   { code: "function f() { switch (status) { case IDLE: return 1; default: try { throw new Error('bad'); } finally { return 0; } } }", errors: 1 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: for (const x of [0]) { if (debug) return x; } throw new Error('bad'); } }", errors: 1 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: while (debug) { if (debug) return 0; } throw new Error('bad'); } }", errors: 1 },
+  { code: "function f() { switch (status) { case IDLE: return 1; default: for (const x of [0]) { if (x > 0) break; } throw new Error('bad'); } }", errors: 0 },
 ].map((entry) => ({ ...entry, file: "src/api/http.ts", code: DECLARATIONS + entry.code }));

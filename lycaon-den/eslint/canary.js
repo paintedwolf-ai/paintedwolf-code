@@ -112,8 +112,16 @@ if (demotionSample) {
     filePath: path.join(denRoot, demotionSample.file),
   });
   const demotedErrors = countRuleErrors(demotedResult, demotionSample);
-  if (demotedErrors !== 0) {
-    failures.push(`severity-demotion-guard: expected 0 error reports when den/invariants is demoted to warn, found ${demotedErrors}`);
+  const demotedWarnings = demotedResult.messages.filter(
+    (message) =>
+      message.severity === 1 &&
+      message.ruleId === demotionSample.rule &&
+      (!demotionSample.marker || message.message.includes(demotionSample.marker)),
+  ).length;
+  if (demotedErrors !== 0 || demotedWarnings === 0) {
+    failures.push(
+      `severity-demotion-guard: expected 0 errors and >=1 warning when den/invariants is demoted to warn, found ${demotedErrors} error(s) and ${demotedWarnings} warning(s)`,
+    );
   }
 }
 
