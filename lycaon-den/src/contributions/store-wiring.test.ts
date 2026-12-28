@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClient } from "../test/client-fixture.ts";
-import { createConnectionServicesFixture } from "../test/connection-services-fixture.ts";
+import { connectionServicesFixture } from "../test/connection-services-fixture.ts";
 import type { ContributionFrameResponse } from "../api/types.ts";
 import { createNoticeStore } from "../notices/notice-store.ts";
 import { bindAppConnection, setLycaonClientForTest } from "../platform/connection/app-connection.ts";
@@ -50,7 +50,7 @@ describe("contribution store wiring", () => {
     bootstrapContributionStore();
 
     const notices = createNoticeStore();
-    const binding = bindAppConnection(createConnectionServicesFixture({ notices }));
+    const binding = bindAppConnection(connectionServicesFixture({ notices }));
     try {
       setLycaonClientForTest(
         stubClient({

@@ -12,6 +12,7 @@ import {
   STOCK_LIGHT_THEME,
   themePaintKey,
 } from "./theme-application.ts";
+import { THEME_TOKEN_VARS } from "./theme-vocabulary.generated.ts";
 
 function theme(
   id: string,
