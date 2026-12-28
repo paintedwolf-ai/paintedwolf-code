@@ -114,6 +114,55 @@ function chipToPending(
   }
 }
 
+export type RestoredAttachmentsResult = {
+  pending: ComposerPendingAttachment[];
+  /** Number of attachment chips on the rewound ask that could not be rebuilt. */
+  droppedCount: number;
+};
+
+/** Convert restored metadata into pending attachments and report dropped items. */
+export function restorePendingAttachments(args: {
+  projectId: string;
+  sessionId: string;
+  project: Project | undefined;
+  contentParts?: readonly MessageContentPart[] | null;
+  artifactIds?: readonly string[] | null;
+}): RestoredAttachmentsResult {
+  const projectId = args.projectId.trim();
+  const sessionId = args.sessionId.trim();
+  const { chips } = projectUserMessageParts("", args.contentParts);
+  const artifactIds = (args.artifactIds ?? [])
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (!projectId || !sessionId) {
+    return {
+      pending: [],
+      droppedCount: chips.length + artifactIds.length,
+    };
+  }
+  const roots = args.project?.roots ?? [];
+  const out: ComposerPendingAttachment[] = [];
+
+  const sourcedArtifacts = new Set<string>();
+  const sources: ComposerPendingAttachment[] = [];
+  let droppedCount = 0;
+  for (const chip of chips) {
+    const pending = chipToPending(chip, { projectId, roots });
+    if (pending) {
+      sources.push(pending);
+      if (chip.artifactId) sourcedArtifacts.add(chip.artifactId);
+    } else {
+      droppedCount += 1;
+    }
+  }
+  for (const artifactId of artifactIds) {
+    if (sourcedArtifacts.has(artifactId)) continue;
+    out.push({ id: newId(), kind: "artifact", name: "Image", projectId, artifactId });
+  }
+  out.push(...sources);
+  return { pending: out, droppedCount };
+}
+
 /** Convert restored metadata into pending attachments. */
 export function pendingAttachmentsFromRestore(args: {
   projectId: string;
@@ -122,27 +171,5 @@ export function pendingAttachmentsFromRestore(args: {
   contentParts?: readonly MessageContentPart[] | null;
   artifactIds?: readonly string[] | null;
 }): ComposerPendingAttachment[] {
-  const projectId = args.projectId.trim();
-  const sessionId = args.sessionId.trim();
-  if (!projectId || !sessionId) return [];
-  const roots = args.project?.roots ?? [];
-  const out: ComposerPendingAttachment[] = [];
-
-  const { chips } = projectUserMessageParts("", args.contentParts);
-  const sourcedArtifacts = new Set<string>();
-  const sources: ComposerPendingAttachment[] = [];
-  for (const chip of chips) {
-    const pending = chipToPending(chip, { projectId, roots });
-    if (pending) {
-      sources.push(pending);
-      if (chip.artifactId) sourcedArtifacts.add(chip.artifactId);
-    }
-  }
-  for (const id of args.artifactIds ?? []) {
-    const artifactId = id.trim();
-    if (!artifactId || sourcedArtifacts.has(artifactId)) continue;
-    out.push({ id: newId(), kind: "artifact", name: "Image", projectId, artifactId });
-  }
-  out.push(...sources);
-  return out;
+  return restorePendingAttachments(args).pending;
 }

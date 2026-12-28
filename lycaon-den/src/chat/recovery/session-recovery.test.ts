@@ -10,8 +10,19 @@ import {
   resetComposerDraftsForTests,
 } from "../composer/composer-drafts.ts";
 import { resetComposerDocumentStoreForTests } from "../composer/composer-document-store.ts";
-import { isRewindAnchor, lastRewindAnchorId, runRewind } from "./session-recovery.ts";
-import { pendingAttachmentsFromRestore } from "../transcript/content/restore-attachments.ts";
+import {
+  completeCommittedRewind,
+  isRewindAnchor,
+  isRewindRestorationComplete,
+  lastRewindAnchorId,
+  rewindIncompleteMessage,
+  runRewind,
+} from "./session-recovery.ts";
+import {
+  pendingAttachmentsFromRestore,
+  restorePendingAttachments,
+} from "../transcript/content/restore-attachments.ts";
+import { setPreflightReport } from "../../platform/persistence/preflight-report.ts";
 
 vi.mock("../session/session-transcript-hydrate.ts", () => ({
   applySessionTranscriptSnapshot: vi.fn(async () => undefined),
@@ -249,6 +260,126 @@ describe("runRewind", () => {
     ).rejects.toThrow("session_not_idle");
     expect(composerDraftForSession("s1")).toBe("");
     expect(refusing.listSessionMessages).not.toHaveBeenCalled();
+  });
+
+  it("reports preflight staging refusal and retries locally without re-rewinding host", async () => {
+    setPreflightReport(undefined);
+    const fence =
+      '```attachment filename="secret-notes.txt" mime="text/plain" truncated="false"\n' +
+      "PRIVATE_BODY_DO_NOT_LEAK\n```";
+    const client = fakeClient("review this", {
+      restored_content_parts: [
+        { content: "review this", origin: "user", authority: "user", trust_tier: "trusted" },
+        {
+          content: fence,
+          origin: "retrieval",
+          authority: "none",
+          trust_tier: "untrusted",
+          source: "src/secret-notes.txt",
+          path: "src/secret-notes.txt",
+          root_id: "root-a",
+          media_type: "text/plain",
+          reference_kind: "path_file",
+        },
+      ],
+    });
+    const deps = {
+      client,
+      appStore,
+      projectId: "p1",
+      sessionId: "s1",
+      projectDir: "/proj",
+      projects: [{ id: "p1", name: "Proj", roots: [{ id: "root-a", path: "/proj", is_primary: true }] } as never],
+    };
+
+    const outcome = await runRewind(
+      deps,
+      { operationId: "op-stage", action: "edit", messageId: "u1", text: "stale" },
+      "reviewed-plan",
+    );
+
+    expect(isRewindRestorationComplete(outcome)).toBe(false);
+    expect(outcome.staging.ok).toBe(false);
+    expect(pendingAttachmentsForSession("s1")).toHaveLength(0);
+    const feedback = rewindIncompleteMessage(outcome);
+    expect(feedback).not.toContain("PRIVATE_BODY_DO_NOT_LEAK");
+
+    // Once capabilities are available, local completion succeeds without re-calling rewindSession.
+    setPreflightReport({
+      overall: "ok",
+      probes: [],
+      attachment_capabilities: {
+        auto_attach_paste_bytes: 16 * 1024,
+        max_inline_text_bytes: 64 * 1024,
+        max_attachments: 8,
+        max_references: 64,
+        max_images: 4,
+        max_upload_bytes: 16 * 1024 * 1024,
+        max_image_bytes: 4 * 1024 * 1024,
+        max_body_bytes: 16 * 1024 * 1024,
+        max_turn_bytes: 32 * 1024 * 1024,
+        max_body_preview_bytes: 16 * 1024,
+        max_large_text_preview_bytes: 8 * 1024,
+        max_turn_preview_bytes: 32 * 1024,
+        image_mime_types: ["image/png"],
+        video_mime_types: ["video/webm"],
+      },
+    } as never);
+    const retried = await completeCommittedRewind(deps, outcome);
+    expect(isRewindRestorationComplete(retried)).toBe(true);
+    expect(client.rewindSession).toHaveBeenCalledTimes(1);
+    expect(pendingAttachmentsForSession("s1")).toHaveLength(1);
+  });
+
+  it("distinguishes host commit from post-commit listSessionMessages failure", async () => {
+    const client = fakeClient("restored text");
+    client.listSessionMessages.mockRejectedValueOnce(new Error("transient read failure"));
+    const deps = {
+      client,
+      appStore,
+      projectId: "p1",
+      sessionId: "s1",
+      projectDir: "/p",
+      projects: [],
+    };
+
+    const outcome = await runRewind(
+      deps,
+      { operationId: "op-post", action: "rewind", messageId: "u1", text: "stale" },
+      "reviewed-plan",
+    );
+    expect(client.rewindSession).toHaveBeenCalledTimes(1);
+    expect(outcome.transcriptRefreshed).toBe(false);
+    expect(isRewindRestorationComplete(outcome)).toBe(false);
+
+    const retried = await completeCommittedRewind(deps, outcome);
+    expect(client.rewindSession).toHaveBeenCalledTimes(1);
+    expect(client.listSessionMessages).toHaveBeenCalledTimes(2);
+    expect(retried.transcriptRefreshed).toBe(true);
+    expect(isRewindRestorationComplete(retried)).toBe(true);
+  });
+
+  it("reports dropped chips when a project root is no longer present", () => {
+    const result = restorePendingAttachments({
+      projectId: "p1",
+      sessionId: "s1",
+      project: { id: "p1", name: "Proj", roots: [{ id: "root-a", path: "/proj", is_primary: true }] } as never,
+      contentParts: [
+        {
+          content: '```attachment filename="gone.ts" mime="text/plain" truncated="false"\nPRIVATE\n```',
+          origin: "retrieval",
+          authority: "none",
+          trust_tier: "untrusted",
+          source: "src/gone.ts",
+          path: "src/gone.ts",
+          root_id: "removed-root",
+          media_type: "text/plain",
+          reference_kind: "path_file",
+        },
+      ],
+    });
+    expect(result.pending).toHaveLength(0);
+    expect(result.droppedCount).toBe(1);
   });
 });
 

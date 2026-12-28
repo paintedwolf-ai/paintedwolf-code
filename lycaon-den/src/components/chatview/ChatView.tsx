@@ -131,7 +131,7 @@ export function ChatView(props: ChatViewProps) {
   const { sendWithStreamFollow } = composer;
 
   const recoveryState = createChatViewRecovery(props, { chatLive, sendWithStreamFollow, setComposerRehydrate, setComposerRefocus });
-  const { recoverTarget, setRecoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, recoverError, setRecoverError, confirmRecovery } = recoveryState;
+  const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, recoverError, committedRecovery, confirmRecovery, cancelRecovery } = recoveryState;
 
   const gitBinding = createChatGitBinding({
     appStore: () => props.appStore,
@@ -230,16 +230,14 @@ export function ChatView(props: ChatViewProps) {
           target={recoverTarget()}
           busy={recoverBusy()}
           stopsLive={chatLive()}
+          committed={Boolean(committedRecovery())}
           preview={recoverPreview()}
           roots={currentProject()?.roots}
           previewLoading={recoverPreviewLoading()}
           onRefresh={() => setRecoverPreviewRevision((n) => n + 1)}
           error={recoverError()}
           onConfirm={() => void confirmRecovery()}
-          onCancel={() => {
-            setRecoverTarget(null);
-            setRecoverError(null);
-          }}
+          onCancel={cancelRecovery}
         />
 
         <BlueprintReviewModal

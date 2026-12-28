@@ -23,7 +23,19 @@ import { applyTurnOutcome, resetTurnOutcomesForTests } from "../../chat/recovery
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import type { Message, PendingFeedback, Session, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
 
-const runRewind = vi.hoisted(() => vi.fn(async () => ({})));
+const runRewind = vi.hoisted(() =>
+  vi.fn(async (_deps?: unknown, target?: { text?: string }) => ({
+    response: { restored_prompt: target?.text ?? "" },
+    destination: { projectId: PROJECT, sessionId: SESSION },
+    restoredPrompt: target?.text ?? "",
+    pending: [],
+    droppedCount: 0,
+    staging: { ok: true as const },
+    transcriptRefreshed: true,
+    draftRestored: true,
+    attachmentsCleared: true,
+  })),
+);
 vi.mock("../../chat/recovery/session-recovery.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../chat/recovery/session-recovery.ts")>()),
   runRewind,
