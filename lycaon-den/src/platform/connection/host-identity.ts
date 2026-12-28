@@ -66,11 +66,12 @@ export function incompatibleHost(): HostInfo | null {
 }
 
 export function noteHostInfo(info: HostInfo): HostInfoNote {
+  const nextBootId = info.boot_id?.trim() || null;
   const hostChanged =
     (lastHostId !== null && lastHostId !== info.host_id) ||
-    (lastBootId !== null && lastBootId !== info.boot_id);
+    (lastBootId !== null && nextBootId !== null && lastBootId !== nextBootId);
   lastHostId = info.host_id;
-  lastBootId = info.boot_id;
+  lastBootId = nextBootId;
   setHostInfo(info);
   return { hostChanged, compatible: contractCompatible(info.contract_version) };
 }
