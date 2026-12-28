@@ -152,7 +152,7 @@ func TestBugbashApprovedBlueprintRunsImplementChildAndCompletes(t *testing.T) {
 	if parent.CurrentPhase != "approve" {
 		t.Fatalf("phase = %q want approve", parent.CurrentPhase)
 	}
-	parent, err = mgr.Approvals.SyncHumanApproval(ctx, parent.ID, projectDir)
+	parent, err = syncHumanApprovalForTest(ctx, mgr, parent.ID, projectDir)
 	testutil.FailErr(t, "approve bugbash Blueprint", err)
 	if parent.Status != api.WorkflowRunStatusPausedOnChild || parent.CurrentPhase != "fix" {
 		t.Fatalf("parent = status %q phase %q want paused_on_child/fix", parent.Status, parent.CurrentPhase)

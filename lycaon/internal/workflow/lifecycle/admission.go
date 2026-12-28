@@ -33,6 +33,7 @@ type Admission struct {
 	Plans        Plans
 	Approvals    Approvals
 	Phases       Phases
+	Settlement   Settlement
 	Requests     RequestAdmission
 	Feedback     FeedbackNotifications
 	guards       sync.Map
@@ -137,7 +138,12 @@ type workflowStartResult struct {
 func (m *Admission) startAdmitted(ctx context.Context, sessionID string, req api.StartWorkflowRunRequest, slashText string, humanStart, ambientStart bool) (*workflowStartResult, error) {
 	guard := m.Guard(sessionID)
 	guard.Lock()
-	defer guard.Unlock()
+	guardLocked := true
+	defer func() {
+		if guardLocked {
+			guard.Unlock()
+		}
+	}()
 	if strings.TrimSpace(req.OperationID) == "" {
 		req.OperationID = uuid.NewString()
 	}
@@ -146,8 +152,22 @@ func (m *Admission) startAdmitted(ctx context.Context, sessionID string, req api
 		return nil, err
 	}
 	if replayed, found, replayErr := m.Starts.ReplayStart(ctx, req.OperationID, sessionID, startDigest); replayErr != nil || found {
+		if replayErr != nil {
+			return nil, replayErr
+		}
 		actionoutcome.MarkReplay(ctx)
-		return &workflowStartResult{Run: replayed}, replayErr
+		guard.Unlock()
+		guardLocked = false
+		if replayed != nil && m.Settlement != nil {
+			reconciled, recErr := m.Settlement.ReconcileRun(ctx, replayed.ID)
+			if recErr != nil {
+				return nil, recErr
+			}
+			if reconciled != nil {
+				replayed = reconciled
+			}
+		}
+		return &workflowStartResult{Run: replayed}, nil
 	}
 	var committed *committedWorkflowStart
 	err = m.withinModeAdmission(ctx, sessionID, func(admissionCtx context.Context) error {
@@ -167,7 +187,7 @@ func (m *Admission) settleStartedRun(ctx context.Context, committed *committedWo
 	}
 	sess, run, vars, manifest := committed.Session, committed.Run, committed.Vars, committed.Manifest
 	m.Feedback.NotifyPending(ctx, run.SessionID, vars)
-	if runstate.RequestPending(vars) {
+	if runstate.PhaseEntryStatus(vars) != runstate.PhaseEntryAllowed {
 		m.Publication.Publish(ctx, sess, run)
 		return &workflowStartResult{Run: run}, nil
 	}
@@ -229,7 +249,7 @@ func (m *Admission) initializeWorkflowStart(
 		storedText := m.Requests.ScreenRequest(ctx, sess.ID, state.Text)
 		vars = runstate.SetRequestState(vars, manifest.Request, state.Status, storedText, state.Source, state.Sequence, runstate.RequestPhaseActive(vars))
 	}
-	if !runstate.RequestPending(vars) {
+	if runstate.PhaseEntryAllowedForVars(vars) {
 		vars, err = m.Phases.InitializeVars(ctx, sess, run, manifest, vars)
 		if err != nil {
 			return nil, err
@@ -251,7 +271,7 @@ func (m *Admission) initializeWorkflowStart(
 	}
 	terminalSink := false
 	if def, ok := manifest.PhaseByID(run.CurrentPhase); ok {
-		if !runstate.RequestPending(vars) {
+		if runstate.PhaseEntryAllowedForVars(vars) {
 			vars, err = m.Approvals.AutoApproveOnPhase(ctx, run, manifest, def, vars)
 			if err != nil {
 				return nil, err

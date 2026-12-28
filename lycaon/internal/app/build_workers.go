@@ -23,10 +23,11 @@ func (b *serveBuilder) wireWorkers() error {
 		Coordinator: func() *coordinator.Runtime {
 			return b.server.Coordinator
 		},
-		StartOrchestratedTopology: func(ctx context.Context, sessionID string, run *wire.WorkflowRun) {
+		StartOrchestratedTopology: func(ctx context.Context, sessionID string, run *wire.WorkflowRun) error {
 			if b.server.Server != nil {
-				b.server.Server.Admin.Workflow.Topology.StartOrchestratedTopologyForRun(ctx, sessionID, run)
+				return b.server.Server.Admin.Workflow.Topology.StartOrchestratedTopologyForRun(ctx, sessionID, run)
 			}
+			return nil
 		},
 		Progress: func() progress.Store {
 			if b.boards != nil {

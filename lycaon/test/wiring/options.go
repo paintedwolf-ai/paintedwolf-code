@@ -27,6 +27,7 @@ type options struct {
 	recording               bool
 	recordedScript          *llm.MockConfig
 	autoCompleteLegs        bool
+	failLegs                bool
 	replaceManifests        map[string]workflowdef.Manifest
 	useBundledScanners      bool
 	coordinatorLoopDisabled bool
@@ -159,6 +160,13 @@ func WithManifestRegistry(manifests map[string]workflowdef.Manifest) Option {
 func WithAutoCompleteLegs() Option {
 	return func(o *options) {
 		o.autoCompleteLegs = true
+	}
+}
+
+// WithFailingLegs fails dispatched topology legs through the real orchestrator.
+func WithFailingLegs() Option {
+	return func(o *options) {
+		o.failLegs = true
 	}
 }
 

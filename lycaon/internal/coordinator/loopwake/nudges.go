@@ -75,6 +75,18 @@ func (l *Nudges) ResumeWorkflow(ctx context.Context, sessionID string, inform an
 	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{wake: anchor.PhaseAdvanced, inform: inform}, true)
 }
 
+// WakeWorkflowPhase wakes the coordinator for a workflow phase at the claimed
+// run revision with its typed envelope and workflow-release semantics.
+func (l *Nudges) WakeWorkflowPhase(ctx context.Context, sessionID, runID string, revision int64, env anchor.Envelope, afterApprovalCancel bool) {
+	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{
+		wake:                anchor.PhaseAdvanced,
+		runID:               strings.TrimSpace(runID),
+		revision:            revision,
+		env:                 env,
+		afterApprovalCancel: afterApprovalCancel,
+	}, true)
+}
+
 // RunWatchWake records a watch's existing admission path without queuing a second turn.
 func (l *Nudges) RunWatchWake(ctx context.Context, sessionID, source string, dispatch func(context.Context) error) error {
 	if l == nil {
@@ -121,13 +133,19 @@ func (l *Nudges) nudgeNow(ctx context.Context, sessionID string, pending pending
 	defer finish()
 	q := l.sessionPendingQueue(sessionID)
 	ticket := l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, string(wake))
+	if p := pending.env.PhaseEntryPrompt; p != nil {
+		ticket.SetPhaseEntryPrompt(p.RunID, p.PhaseID, p.Revision)
+	}
 	pending.queue, pending.ticket = q, ticket
+	pending.workflowRelease = workflowRelease
 	pending.seq, pending.raisedAt = seq, l.Waits.nowUTC()
 	if wake == anchor.PhaseAdvanced {
-		if run, _, ok := l.Facts.activeRunAndVars(ctx, sessionID); ok && run != nil {
-			pending.runID, pending.revision = run.ID, run.Revision
+		if pending.runID == "" || pending.revision <= 0 {
+			if run, _, ok := l.Facts.activeRunAndVars(ctx, sessionID); ok && run != nil {
+				pending.runID, pending.revision = run.ID, run.Revision
+			}
 		}
-	} else {
+	} else if pending.runID == "" {
 		pending.runID = l.Facts.activeRunID(ctx, sessionID)
 	}
 	pending.dedupKey = buildWakeDedupKey(sessionID, pending.runID, wake, pending.legID, pending.completingJobID, pending.leaseID, pending.env)
@@ -218,7 +236,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	if wake == anchor.WorkerTaskFinished && l.Deliveries.retainBatchCompletion(sessionID, pending) {
 		return
 	}
-	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
+	blocked := !pending.afterApprovalCancel && l.Turns.hostTurnBlocked(ctx, sessionID)
 	// A wake about a running worker is actionable while its job runs.
 	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
 	if !perJobWake {
@@ -230,7 +248,11 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			return
 		}
 	}
-	state, reason, admErr := l.Admission.decision(ctx, sessionID, dispatchWake)
+	purpose := dispatchWake
+	if pending.workflowRelease {
+		purpose = dispatchWorkflowRelease
+	}
+	state, reason, admErr := l.Admission.decision(ctx, sessionID, purpose)
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
@@ -459,6 +481,7 @@ func (l *Nudges) deferPromptWake(ctx context.Context, sessionID string, pending 
 	// The busy owner may have released before this enqueue.
 	l.schedulePendingDrain(context.WithoutCancel(ctx), sessionID, true)
 }
+
 func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, postTurn bool) {
 	if _, draining := l.pendingDrain.Load(sessionID); draining {
 		return
@@ -469,7 +492,7 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 	if l.Turns.Active(sessionID) {
 		return
 	}
-	if l.Turns.hostTurnBlocked(ctx, sessionID) {
+	if l.Turns.hostTurnBlocked(ctx, sessionID) && !l.HasReadyWorkflowRelease(sessionID) {
 		l.notifyLoopQuiescent(ctx, sessionID)
 		return
 	}
@@ -498,6 +521,21 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		l.drainPending(ctx, sessionID, postTurn)
 	})
 }
+
+// HasReadyWorkflowRelease reports whether a post-approval wake sits ready at
+// the head of sessionID's pending queue.
+func (l *Nudges) HasReadyWorkflowRelease(sessionID string) bool {
+	if l == nil {
+		return false
+	}
+	value, ok := l.pendingQueues.Load(sessionID)
+	if !ok {
+		return false
+	}
+	next, ready := value.(*sessionNudgeQueue).peek()
+	return ready && next.afterApprovalCancel
+}
+
 func (l *Nudges) HasPendingLoopWakes(sessionID string) bool {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return false
@@ -520,12 +558,15 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 	if _, draining := l.pendingDrain.LoadOrStore(sessionID, struct{}{}); draining {
 		return
 	}
+	reschedule := true
 	defer func() {
 		l.pendingDrain.Delete(sessionID)
-		l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
+		if reschedule || !l.HasPendingLoopWakes(sessionID) {
+			l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
+		}
 	}()
 	for {
-		if l.Turns.hostTurnBlocked(ctx, sessionID) {
+		if l.Turns.hostTurnBlocked(ctx, sessionID) && !l.HasReadyWorkflowRelease(sessionID) {
 			return
 		}
 		if _, ready := l.Deliveries.waitWinner(sessionID); ready {
@@ -542,6 +583,7 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 		}
 		pending.postTurnDrain = pending.postTurnDrain || postTurnDrain
 		if !l.Turns.runPromptSync(ctx, sessionID, pending) {
+			reschedule = false
 			return
 		}
 	}

@@ -41,3 +41,8 @@ type RequestPhases interface {
 type RequestApprovals interface {
 	AutoApproveOnPhase(context.Context, *api.WorkflowRun, workflowdef.Manifest, workflowdef.PhaseDef, map[string]any) (map[string]any, error)
 }
+
+type RequestSettlement interface {
+	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
+	WakePhase(context.Context, *api.WorkflowRun) error
+}

@@ -102,10 +102,16 @@ func (m *Runs) PublishPhaseAdvanced(ctx context.Context, run *api.WorkflowRun, p
 	if m.OnPhaseAutoAdvanced != nil && run.Status == api.WorkflowRunStatusRunning {
 		m.OnPhaseAutoAdvanced(ctx, run.SessionID, run.ID, previousPhase, run.CurrentPhase)
 	}
-	key := m.projectKey(ctx, run)
-	if m.Events == nil {
+	m.PublishPhaseAdvancedEvent(ctx, run, previousPhase)
+}
+
+// PublishPhaseAdvancedEvent publishes the phase-advanced event without invoking
+// any coordinator wake hook.
+func (m *Runs) PublishPhaseAdvancedEvent(ctx context.Context, run *api.WorkflowRun, previousPhase string) {
+	if m == nil || run == nil || m.Events == nil {
 		return
 	}
+	key := m.projectKey(ctx, run)
 	if m.mutationEventsOutboxed() {
 		m.Events.RefreshWorkflowDerived(ctx, key, run.SessionID)
 		return

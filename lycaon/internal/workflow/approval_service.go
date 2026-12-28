@@ -17,16 +17,17 @@ import (
 )
 
 type Approvals struct {
-	Runs                    runstate.RunsRepository
-	State                   runstate.StateRepository
-	Records                 runstate.BlueprintsRepository
-	Vars                    *runstate.Variables
-	Resolver                *catalog.Resolver
-	Sessions                SessionReader
-	Getter                  workflowblueprintfiles.Getter
-	Registry                *conditions.ConditionRegistry
-	Phases                  *workflowphases.Service
-	OnHumanApprovalAdvanced HumanApprovalAdvancedHook
+	Runs              runstate.RunsRepository
+	State             runstate.StateRepository
+	Records           runstate.BlueprintsRepository
+	Vars              *runstate.Variables
+	Resolver          *catalog.Resolver
+	Sessions          SessionReader
+	Getter            workflowblueprintfiles.Getter
+	Registry          *conditions.ConditionRegistry
+	Phases            *workflowphases.Service
+	Settlement        *Children
+	CancelSessionTurn func(sessionID string)
 }
 
 // ApprovePlan binds approval to the reviewed bytes and revision.
@@ -58,6 +59,15 @@ func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, p
 	}
 	if matched {
 		actionoutcome.MarkReplay(ctx)
+		if m.Settlement != nil && (!target.Status.IsTerminal() || workflowdef.RunHasParent(target)) {
+			reconciled, recErr := m.Settlement.ReconcileAfterApproval(runstate.FollowUpContext(ctx), target.ID)
+			if recErr != nil {
+				return target, recErr
+			}
+			if reconciled != nil {
+				return reconciled, nil
+			}
+		}
 		return target, nil
 	}
 	active, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, blueprintPath)
@@ -70,22 +80,16 @@ func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, p
 	if expectedRevision < 1 || active.Revision != expectedRevision {
 		return nil, fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, active.ID, expectedRevision, active.Revision)
 	}
-	previousPhase, previousStatus := active.CurrentPhase, active.Status
 	ctx = runstate.WithApprovalChannel(runstate.WithExpectedRevision(ctx, expectedRevision), runstate.ApprovalChannelAPI)
-	run, err := m.SyncHumanApproval(ctx, active.ID, projectDir)
-	if err != nil || run == nil {
-		return run, err
-	}
-	if m.OnHumanApprovalAdvanced != nil && !run.Status.IsTerminal() &&
-		(previousPhase != run.CurrentPhase || previousStatus != run.Status) {
-		m.OnHumanApprovalAdvanced(ctx, run)
-	}
-	return run, nil
+	return m.SyncHumanApproval(ctx, active.ID, projectDir, expectedDigest)
 }
 
-func (m *Approvals) SyncHumanApproval(ctx context.Context, runID, projectDir string) (*api.WorkflowRun, error) {
+func (m *Approvals) SyncHumanApproval(ctx context.Context, runID, projectDir, expectedDigest string) (*api.WorkflowRun, error) {
 	if m == nil || strings.TrimSpace(runID) == "" {
 		return nil, nil
+	}
+	if strings.TrimSpace(expectedDigest) == "" {
+		return nil, runstate.ErrBlueprintApprovalConflict
 	}
 	run, err := m.Runs.Get(ctx, runID)
 	if err != nil {
@@ -107,9 +111,9 @@ func (m *Approvals) SyncHumanApproval(ctx context.Context, runID, projectDir str
 		if !found {
 			return run, nil
 		}
-		return m.recordHumanApproval(ctx, runID, projectDir, approvalPhase)
+		return m.recordHumanApproval(ctx, runID, projectDir, expectedDigest, approvalPhase)
 	}
-	return m.recordHumanApproval(ctx, runID, projectDir, def)
+	return m.recordHumanApproval(ctx, runID, projectDir, expectedDigest, def)
 }
 
 func approvalPhaseForInheritedBlueprint(manifest workflowdef.Manifest) (workflowdef.PhaseDef, bool) {
@@ -121,7 +125,7 @@ func approvalPhaseForInheritedBlueprint(manifest workflowdef.Manifest) (workflow
 	return workflowdef.PhaseDef{}, false
 }
 
-func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir string, phase workflowdef.PhaseDef) (*api.WorkflowRun, error) {
+func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir, expectedDigest string, phase workflowdef.PhaseDef) (*api.WorkflowRun, error) {
 	unlockVars := m.Vars.Lock(runID)
 	varsUnlocked := false
 	defer func() {
@@ -148,6 +152,9 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir s
 		return run, runstate.ErrHumanApprovalNotReady
 	}
 	approvalDigest := workflowdef.HashBlueprintContent(approval.Content)
+	if approvalDigest != strings.TrimSpace(expectedDigest) {
+		return nil, runstate.ErrBlueprintApprovalConflict
+	}
 	vars = recordApprovalInVars(vars, approvalDigest)
 	channel := runstate.ApprovalChannel(ctx)
 	if strings.TrimSpace(channel) == "" {
@@ -158,7 +165,14 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir s
 	}
 	unlockVars()
 	varsUnlocked = true
-	return m.Phases.TryAutoAdvance(runstate.WithoutExpectedRevision(ctx), runID)
+	followUpCtx := runstate.FollowUpContext(ctx)
+	if m.CancelSessionTurn != nil {
+		m.CancelSessionTurn(run.SessionID)
+	}
+	if m.Settlement != nil {
+		return m.Settlement.ReconcileAfterApproval(followUpCtx, runID)
+	}
+	return m.Phases.TryAutoAdvance(followUpCtx, runID)
 }
 
 func (m *Approvals) InheritedMatches(
@@ -247,6 +261,3 @@ func (m *Approvals) AutoApproveOnPhase(ctx context.Context, run *api.WorkflowRun
 	}
 	return recordApprovalInVars(vars, workflowdef.HashBlueprintContent(approval.Content)), nil
 }
-
-// HumanApprovalAdvancedHook reports executable work after an approval transition.
-type HumanApprovalAdvancedHook func(ctx context.Context, run *api.WorkflowRun)

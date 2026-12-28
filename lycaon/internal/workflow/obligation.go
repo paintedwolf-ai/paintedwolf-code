@@ -106,9 +106,12 @@ func (m *Obligations) stampObligationFailed(ctx context.Context, run *api.Workfl
 		"status": api.ObligationStatusFailed,
 		"error":  strings.TrimSpace(cause.Error()),
 	}
-	_, err := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	updated, committed, err := m.Vars.StampPhaseEntry(ctx, run.ID, run.Revision, run.CurrentPhase, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		return runstate.SetHostVar(vars, runstate.ObligationsVarKey+"."+kind, summary), true, nil
 	})
+	if err == nil && committed && updated != nil {
+		*run = *updated
+	}
 	return err
 }
 
@@ -117,14 +120,14 @@ func (m *Obligations) stampObligationVars(ctx context.Context, run *api.Workflow
 	if m == nil || run == nil || !def.HasOnEnterObligations() {
 		return nil
 	}
-	_, err := m.Vars.Stamp(ctx, run.ID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	updated, committed, err := m.Vars.StampPhaseEntry(ctx, run.ID, run.Revision, run.CurrentPhase, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		changed := false
 		for _, ob := range def.OnEnter.Obligations {
 			kind := m.Kinds[ob.Kind]
 			if kind == nil {
 				continue
 			}
-			status, err := kind.Status(ctx, run.ID, def.ID)
+			status, err := kind.Status(ctx, current.ID, def.ID)
 			if err != nil {
 				return nil, false, err
 			}
@@ -138,6 +141,9 @@ func (m *Obligations) stampObligationVars(ctx context.Context, run *api.Workflow
 		}
 		return vars, changed, nil
 	})
+	if err == nil && committed && updated != nil {
+		*run = *updated
+	}
 	return err
 }
 

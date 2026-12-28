@@ -297,8 +297,8 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		return err
 	}
 	if err := b.registerRecovery(bootrecovery.Entry{
-		Name: "workflow-topologies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
-		After: []string{"workflow-child-terminals"}, Run: b.server.Server.Admin.Workflow.Topology.RecoverOrchestratedTopologies,
+		Name: "workflow-open-runs", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+		After: []string{"workflow-teardowns"}, Run: b.workflows.Manager.Children.RecoverOpenRuns,
 	}); err != nil {
 		return err
 	}

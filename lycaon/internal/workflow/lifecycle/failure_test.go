@@ -68,6 +68,7 @@ func TestFailedChildReleasesPausedParent(t *testing.T) {
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", ParentRunID: &parent.ID,
 	}
 	testutil.FailErr(t, "create child", mgr.Store.State.CreateState(t.Context(), child, projectDir, nil))
+	testutil.FailErr(t, "bind child_run.id on parent", mgr.Store.State.UpdateVars(t.Context(), parent, projectDir, workflow.SetChildRunIDVar(nil, child.ID)))
 
 	_, err := mgr.Controls.Fail(t.Context(), child.ID, api.WorkflowFailure{
 		Code: "TOPOLOGY_STAGE_FAILED", Message: "The workflow topology could not complete.", Stage: "research",
@@ -111,7 +112,7 @@ func TestRecoverTerminalChildrenReleasesPausedParent(t *testing.T) {
 				}
 			}
 			testutil.FailErr(t, "commit terminal child", mgr.Store.State.Update(t.Context(), child))
-			testutil.FailErr(t, "recover terminal child", mgr.Children.RecoverTerminalChildren(t.Context()))
+			testutil.FailErr(t, "recover terminal child", mgr.Children.RecoverOpenRuns(t.Context()))
 
 			resumed, err := mgr.Store.Runs.Get(t.Context(), parent.ID)
 			testutil.FailErr(t, "load recovered parent", err)

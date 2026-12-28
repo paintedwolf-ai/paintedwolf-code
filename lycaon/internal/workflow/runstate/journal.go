@@ -34,12 +34,20 @@ type Journal struct {
 	Commands    CommandReceipts
 	Vars        ScaffoldReader
 	Directories ProjectDirectories
+	Reconcile   func(context.Context, string, string) (*api.WorkflowRun, error)
+}
+
+// CancelCommandPayload is the shared receipt payload for single-run and tree cancellations.
+type CancelCommandPayload struct {
+	Reason   string `json:"reason"`
+	Boundary bool   `json:"boundary"`
 }
 
 // Phase advancement uses separate receipts for advances and consumed markers.
 const (
 	AdvanceCommandKind        = "advance"
 	AdvanceAlreadyCommandKind = "advance_already"
+	FireTransitionCommandKind = "fire_transition"
 )
 
 type workflowCommandContextKey struct{}
@@ -130,6 +138,35 @@ func (m *Journal) Replay(ctx context.Context, runID, kind string, payload any) (
 		return nil, false, nil
 	}
 	return m.Commands.ReplayCommand(ctx, runID, expected, kind, digest)
+}
+
+// ReplayAndReconcile recognizes a repeated command receipt, releases unlock if
+// provided, runs Reconcile so any failed post-commit work catches up, and
+// returns the post-reconcile run state.
+func (m *Journal) ReplayAndReconcile(
+	ctx context.Context,
+	runID, kind string,
+	payload any,
+	unlock func(),
+) (*api.WorkflowRun, bool, error) {
+	replayed, ok, err := m.Replay(ctx, runID, kind, payload)
+	if err != nil || !ok {
+		return replayed, ok, err
+	}
+	if unlock != nil {
+		unlock()
+	}
+	if m.Reconcile == nil || replayed == nil {
+		return replayed, true, nil
+	}
+	reconciled, recErr := m.Reconcile(FollowUpContext(ctx), replayed.ID, kind)
+	if recErr != nil {
+		return replayed, true, recErr
+	}
+	if reconciled != nil {
+		return reconciled, true, nil
+	}
+	return replayed, true, nil
 }
 
 func (m *Journal) ReplayOperation(ctx context.Context, operationID, kind string, payload any) (*api.WorkflowRun, bool, error) {
@@ -227,6 +264,35 @@ func (m *Journal) CommitRejected(
 type expectedRevisionContextKey struct{}
 
 type approvalChannelContextKey struct{}
+
+type askRoundContextKey struct{}
+
+// WithAskRound marks a command context as originating from an Ask-mode turn.
+func WithAskRound(ctx context.Context, ask bool) context.Context {
+	if !ask {
+		return ctx
+	}
+	return context.WithValue(ctx, askRoundContextKey{}, true)
+}
+
+// InAskRound reports whether the command context originated from an Ask-mode turn.
+func InAskRound(ctx context.Context) bool {
+	ask, _ := ctx.Value(askRoundContextKey{}).(bool)
+	return ask
+}
+
+// FollowUpContext builds a post-commit context with request cancellation and
+// per-commit command values (expected revision, operation ID, command metadata,
+// and ask-round flag) stripped so follow-up commits and background work never
+// inherit them.
+func FollowUpContext(ctx context.Context) context.Context {
+	ctx = context.WithoutCancel(ctx)
+	ctx = context.WithValue(ctx, expectedRevisionContextKey{}, int64(0))
+	ctx = context.WithValue(ctx, workflowCommandOperationKey{}, "")
+	ctx = context.WithValue(ctx, workflowCommandContextKey{}, CommandMeta{})
+	ctx = context.WithValue(ctx, askRoundContextKey{}, false)
+	return ctx
+}
 
 // WithExpectedRevision binds a human-reviewed run revision to one command.
 func WithExpectedRevision(ctx context.Context, revision int64) context.Context {
