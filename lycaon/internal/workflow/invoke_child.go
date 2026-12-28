@@ -517,7 +517,7 @@ func (m *Children) reconcileRunWithEntry(ctx context.Context, runID string, opts
 			}
 			return run, lastEntryID, nil
 		case api.WorkflowRunStatusRunning:
-			progressed, next, err := m.reconcileRunning(hostCtx, run, vars, opts.wakeUnchanged || changed, opts)
+			progressed, next, nextEntryID, err := m.reconcileRunning(hostCtx, run, vars, opts.wakeUnchanged || changed, opts)
 			if err != nil {
 				return nil, 0, wrapReconcileRunError(run.ID, err)
 			}
@@ -526,7 +526,13 @@ func (m *Children) reconcileRunWithEntry(ctx context.Context, runID string, opts
 				if next != nil {
 					last = next
 				}
+				if nextEntryID > 0 {
+					lastEntryID = nextEntryID
+				}
 				continue
+			}
+			if nextEntryID > 0 {
+				lastEntryID = nextEntryID
 			}
 			if next != nil {
 				return next, lastEntryID, nil
@@ -621,34 +627,35 @@ func (m *Children) initChildRequestVars(
 	return runstate.SetRequestState(vars, req, runstate.RequestStatusResolved, inherited, source, 1, true)
 }
 
-func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any, mayWake bool, opts reconcileOptions) (bool, *api.WorkflowRun, error) {
+func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any, mayWake bool, opts reconcileOptions) (bool, *api.WorkflowRun, int64, error) {
+	entryID := runstate.PhaseWakeFromVars(vars, run).EntryID
 	switch runstate.PhaseEntryStatus(vars) {
 	case runstate.PhaseEntryAllowed:
 	case runstate.PhaseEntryAwaitingRequest:
-		return false, run, nil
+		return false, run, entryID, nil
 	case runstate.PhaseEntryNeedsInitialActivation:
 		if !opts.activatingInitial {
 			if m.Requests != nil {
 				resumed, err := m.Requests.ResumeResolvedRequestPhase(hostCtx, run)
 				if err != nil {
-					return false, nil, err
+					return false, nil, 0, err
 				}
 				if resumed {
-					updated, getErr := m.Runs.Get(hostCtx, run.ID)
+					updated, updatedVars, getErr := m.readParentForChildStart(hostCtx, run.ID)
 					if getErr != nil {
-						return false, nil, getErr
+						return false, nil, 0, getErr
 					}
-					return false, updated, nil
+					return false, updated, runstate.PhaseWakeFromVars(updatedVars, updated).EntryID, nil
 				}
 			}
-			return false, run, nil
+			return false, run, entryID, nil
 		}
 	}
 	if childID := ChildRunIDFromVars(vars); childID != "" {
 		if existing, _ := runstate.DotPathString(vars, "child_run.status"); strings.TrimSpace(existing) == "" {
 			child, err := m.Runs.Get(hostCtx, childID)
 			if err != nil && !errors.Is(err, runstate.ErrNotFound) {
-				return false, nil, err
+				return false, nil, 0, err
 			}
 			if child != nil && child.Status.IsTerminal() {
 				m.woken.forget(child.ID)
@@ -656,7 +663,7 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 					m.OnRunCompleted(hostCtx, child)
 				}
 				settled, err := m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "reconcile_child_status", "child terminal")
-				return settled, nil, err
+				return settled, nil, 0, err
 			}
 		}
 	}
@@ -665,14 +672,14 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 	if m.Resolver != nil {
 		resolved, err := m.Resolver.ForRun(hostCtx, run)
 		if err != nil {
-			return false, nil, err
+			return false, nil, 0, err
 		}
 		manifest, hasManifest = resolved, true
 		if def, ok := manifest.PhaseForRun(run, run.CurrentPhase); ok && workflowphases.NeedsPhaseEnterChildInvoke(def, vars) {
 			if _, err := m.invokeChild(hostCtx, run.ID, *def.InvokeWorkflow, &def, opts.activatingInitial); err != nil {
-				return false, nil, err
+				return false, nil, 0, err
 			}
-			return true, nil, nil
+			return true, nil, 0, nil
 		}
 	}
 	if m.Phases != nil {
@@ -683,28 +690,31 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 			OnCommittedAdvance: opts.onCommittedAdvance,
 		}
 		var (
-			advanced *api.WorkflowRun
-			err      error
+			advanced   *api.WorkflowRun
+			advEntryID int64
+			err        error
 		)
 		if opts.enteredPhaseOnly {
 			if hasManifest {
-				advanced, err = m.Phases.ConvergeEnteredPhases(hostCtx, run, manifest, advOpts)
+				advanced, advEntryID, err = m.Phases.ConvergeEnteredPhases(hostCtx, run, manifest, advOpts)
 			}
 		} else {
-			advanced, err = m.Phases.TryAutoAdvanceWithOptions(hostCtx, run.ID, advOpts)
+			advanced, advEntryID, err = m.Phases.TryAutoAdvanceWithOptions(hostCtx, run.ID, advOpts)
 		}
 		if err != nil {
-			return false, nil, err
+			return false, nil, 0, err
+		}
+		if advEntryID > 0 {
+			entryID = advEntryID
 		}
 		if advanced != nil && (advanced.CurrentPhase != run.CurrentPhase || advanced.Status != run.Status) {
-			return true, advanced, nil
+			return true, advanced, entryID, nil
 		}
 		if advanced != nil {
 			run = advanced
 		}
 	}
 	if m.EnsurePhaseWork != nil && !runstate.IsAmbientRun(run) {
-		entryID := runstate.PhaseWakeFromVars(vars, run).EntryID
 		allowNudge := !opts.suppressWake && mayWake && m.woken.claim(run.ID, entryID)
 		outcome, err := m.EnsurePhaseWork(hostCtx, run, PhaseWorkRequest{
 			EntryID:           entryID,
@@ -718,12 +728,12 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 				m.woken.unclaim(run.ID, entryID)
 			}
 			if err != nil {
-				return false, nil, err
+				return false, nil, 0, err
 			}
-			return false, nil, fmt.Errorf("ensure workflow phase work failed for run %s phase %s", run.ID, run.CurrentPhase)
+			return false, nil, 0, fmt.Errorf("ensure workflow phase work failed for run %s phase %s", run.ID, run.CurrentPhase)
 		}
 	}
-	return false, run, nil
+	return false, run, entryID, nil
 }
 
 func (m *Children) settleParentForChild(

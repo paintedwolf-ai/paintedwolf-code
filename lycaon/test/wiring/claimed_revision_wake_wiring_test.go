@@ -585,6 +585,7 @@ func TestPhaseEntryContinuationHandoffs(t *testing.T) {
 	t.Run("intervening_same_phase_write_preserves_entry_wake_and_obligation_failure", testInterveningSamePhaseWritePreservesWakeAndObligationFailure)
 	t.Run("initial_entry_read_failure_after_bookkeeping_write_recovers_once", testInitialEntryReadFailureAfterBookkeepingWriteRecoversOnce)
 	t.Run("pending_request_answer_keeps_single_entry_id_and_real_advance_keeps_its_own", testPendingRequestAnswerEntryIdentityAndRealAdvance)
+	t.Run("pending_request_same_phase_auto_reentry_delivers_once_with_post_advance_entry", testPendingRequestSamePhaseAutoReentryDeliversOnce)
 }
 
 func testShippedPlanApprovedDuringLiveTurn(t *testing.T) {
@@ -1330,5 +1331,66 @@ func testPendingRequestAnswerEntryIdentityAndRealAdvance(t *testing.T) {
 	}
 	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore2; got != 1 {
 		t.Fatalf("auto-advanced coordinator requests = %d, want 1", got)
+	}
+}
+
+func testPendingRequestSamePhaseAutoReentryDeliversOnce(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(true)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "pending-request-same-phase-reentry")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "pending-req-same-phase", Version: "1.0.0", Name: "Pending Request Same Phase",
+		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What to loop on?"},
+		Phases:   []string{"work", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "work", ActivityLabel: "Work",
+				OnReenter: workflowdef.PhaseOnReenter{ReenterLeg: "same-phase-loop:{session_id}"},
+				Next:      "work",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "pending-req-same-phase", WorkflowVersion: "1.0.0",
+	})
+	testutil.FailErr(t, "StartHuman same-phase pending request", err)
+
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	reqCountBefore := countCoordinatorRequests(h.Recording.AllRequests())
+
+	resolved, err := h.Workflows.Manager.Feedback.ResolveUserFeedback(ctx, sess.ID, run.ID, runstate.WorkflowRequestFeedbackID, "Run the loop")
+	testutil.FailErr(t, "ResolveUserFeedback same-phase", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	if resolved.CurrentPhase != "work" {
+		t.Fatalf("resolved phase = %q, want work", resolved.CurrentPhase)
+	}
+	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, resolved.ID)
+	testutil.FailErr(t, "read same-phase vars", err)
+	wake, ok := runstate.CommittedPhaseWakeFromVars(vars, resolved)
+	if !ok || wake.Phase != "work" || wake.Kind != runstate.PhaseWakeReenter || wake.EntryID <= 2 || wake.EntryID == resolved.Revision {
+		t.Fatalf("same-phase committed wake = (%+v, %v) at revision %d, want reenter with post-advance EntryID preserved across MarkRequestPhaseActive", wake, ok, resolved.Revision)
+	}
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	delivered := 0
+	for _, w := range wakes {
+		if w.State == api.WakeStateDelivered {
+			delivered++
+		}
+	}
+	if delivered != 1 {
+		t.Fatalf("same-phase reentry delivered wakes = %d (all=%+v), want 1", delivered, wakes)
+	}
+	if got := countCoordinatorRequests(h.Recording.AllRequests()) - reqCountBefore; got != 1 {
+		t.Fatalf("same-phase reentry coordinator requests = %d, want 1", got)
 	}
 }

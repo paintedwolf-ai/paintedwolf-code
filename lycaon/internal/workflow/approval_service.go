@@ -173,9 +173,10 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir, 
 	if m.Settlement != nil {
 		return m.Settlement.ReconcileRunWithAdvanceHook(followUpCtx, runID, cancelPreceding)
 	}
-	return m.Phases.TryAutoAdvanceWithOptions(followUpCtx, runID, workflowphases.AdvanceOptions{
+	advanced, _, err := m.Phases.TryAutoAdvanceWithOptions(followUpCtx, runID, workflowphases.AdvanceOptions{
 		OnCommittedAdvance: cancelPreceding,
 	})
+	return advanced, err
 }
 
 func (m *Approvals) InheritedMatches(
