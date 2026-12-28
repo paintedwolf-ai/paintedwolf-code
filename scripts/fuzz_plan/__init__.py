@@ -92,6 +92,8 @@ class _SnapshotPublisher:
         self.guard = guard
         self._entries = []  # [(rel_path, data_bytes, entry_dict)]
         self._published_identity = None  # (st_dev, st_ino) of snapshot published by this run
+        self._published_files = {}  # {rel_path: (st_dev, st_ino, st_size)}
+        self._published_dirs = []  # relative subdirs created by this run, deepest-first
 
     def validate_destination(self):
         if not self.target_dir.exists():
@@ -105,6 +107,35 @@ class _SnapshotPublisher:
         self._entries.append((rel_path, data_bytes, entry_dict))
         self._publish()
 
+    @staticmethod
+    def _cleanup_parked_snapshot(prev_dir, park_parent, expected_files, expected_dirs):
+        """Unlink only known unchanged files from this run and rmdir empty dirs only."""
+        for rel_path, expected_id in expected_files.items():
+            candidate = prev_dir / rel_path
+            try:
+                st = os.lstat(candidate)
+            except OSError:
+                continue
+            if not candidate.is_symlink() and (st.st_dev, st.st_ino, st.st_size) == expected_id:
+                try:
+                    os.unlink(candidate)
+                except OSError:
+                    pass
+        for rel_dir in expected_dirs:
+            try:
+                os.rmdir(prev_dir / rel_dir)
+            except OSError:
+                pass
+        try:
+            os.rmdir(prev_dir)
+        except OSError:
+            pass
+        if park_parent is not None:
+            try:
+                os.rmdir(park_parent)
+            except OSError:
+                pass
+
     def _publish(self):
         parent = self.target_dir.parent
         parent.mkdir(parents=True, exist_ok=True)
@@ -114,16 +145,30 @@ class _SnapshotPublisher:
         moved_prev = False
         moved_stage = False
         superseded = False
+        prior_files = dict(self._published_files)
+        prior_dirs = list(self._published_dirs)
         try:
+            staged_files = {}
+            staged_dir_set = set()
             for rel_path, data_bytes, _ in self._entries:
                 dest = stage_dir / rel_path
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data_bytes)
+                st = os.lstat(dest)
+                staged_files[rel_path] = (st.st_dev, st.st_ino, st.st_size)
+                rel_parent = PurePosixPath(rel_path).parent
+                while rel_parent != PurePosixPath("."):
+                    staged_dir_set.add(rel_parent.as_posix())
+                    rel_parent = rel_parent.parent
             manifest_records = [entry for _, _, entry in self._entries]
-            (stage_dir / MANIFEST_NAME).write_text(
+            manifest_path = stage_dir / MANIFEST_NAME
+            manifest_path.write_text(
                 json.dumps(manifest_records, indent=2, sort_keys=True) + "\n",
                 encoding="utf-8",
             )
+            m_stat = os.lstat(manifest_path)
+            staged_files[MANIFEST_NAME] = (m_stat.st_dev, m_stat.st_ino, m_stat.st_size)
+            staged_dirs = sorted(staged_dir_set, key=lambda p: p.count("/"), reverse=True)
             stage_stat = os.lstat(stage_dir)
             stage_identity = (stage_stat.st_dev, stage_stat.st_ino)
             self.guard.begin_commit()
@@ -148,9 +193,16 @@ class _SnapshotPublisher:
                         prev_dir = park_parent / "snapshot"
                         os.rename(self.target_dir, prev_dir)
                         moved_prev = True
+                        parked_stat = os.lstat(prev_dir)
+                        if (parked_stat.st_dev, parked_stat.st_ino) != self._published_identity:
+                            raise ValueError(
+                                f"refusing to replace snapshot switched before parking: {self.target_dir}"
+                            )
                 os.rename(stage_dir, self.target_dir)
                 moved_stage = True
                 self._published_identity = stage_identity
+                self._published_files = staged_files
+                self._published_dirs = staged_dirs
                 superseded = moved_prev
             except BaseException:
                 if moved_prev and not moved_stage and prev_dir is not None:
@@ -163,12 +215,7 @@ class _SnapshotPublisher:
                 raise
             finally:
                 if superseded and prev_dir is not None:
-                    shutil.rmtree(prev_dir, ignore_errors=True)
-                    if park_parent is not None:
-                        try:
-                            os.rmdir(park_parent)
-                        except OSError:
-                            pass
+                    self._cleanup_parked_snapshot(prev_dir, park_parent, prior_files, prior_dirs)
                 elif not moved_prev and park_parent is not None:
                     try:
                         os.rmdir(park_parent)

@@ -391,6 +391,32 @@ class ExplorationCaptureTests(unittest.TestCase):
         self.assertEqual(competing.read_text(encoding="utf-8"), "from-other-writer")
         self.assertFalse((self.findings_dir / findings.MANIFEST_NAME).exists())
 
+    def test_second_publication_preserves_foreign_sentinel_added_inside_published_directory(self):
+        guard = fuzz_plan._SignalGuard()
+        publisher = fuzz_plan._SnapshotPublisher(self.findings_dir, guard)
+        publisher.validate_destination()
+
+        rel1 = findings.finding_rel_path("./plain", "FuzzPlain", "snap1")
+        entry1 = _make_entry(finding_id="snap1")
+        publisher.add_and_publish(rel1, b"first-snapshot", entry1)
+
+        # An unrelated foreign sentinel is placed inside the already-published directory.
+        foreign = self.findings_dir / "foreign-sentinel.txt"
+        foreign.write_text("do-not-delete", encoding="utf-8")
+
+        rel2 = findings.finding_rel_path("./tagged", "FuzzTagged", "snap2")
+        entry2 = _make_entry(package="./tagged", target="FuzzTagged", finding_id="snap2")
+        publisher.add_and_publish(rel2, b"second-snapshot", entry2)
+
+        # New target_dir is a clean coherent snapshot of snap1 + snap2.
+        loaded = findings.load_artifact(self.findings_dir, PLAN)
+        self.assertEqual([entry["id"] for _, _, entry in loaded], ["snap1", "snap2"])
+
+        # Foreign sentinel was NOT deleted during parked snapshot cleanup; it survives in the parked dir.
+        preserved = list(self.findings_dir.parent.glob(f".{self.findings_dir.name}.prev-*/snapshot/foreign-sentinel.txt"))
+        self.assertEqual(len(preserved), 1)
+        self.assertEqual(preserved[0].read_text(encoding="utf-8"), "do-not-delete")
+
 
 class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
     def setUp(self):
