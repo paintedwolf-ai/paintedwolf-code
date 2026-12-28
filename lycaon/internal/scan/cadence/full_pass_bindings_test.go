@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -189,5 +190,80 @@ func TestFullPassOwedForSessionCountsOnlyThePassesTheSessionRequested(t *testing
 	testutil.FailErr(t, "settle the pass", store.Series.UpsertSeries(t.Context(), series))
 	if owed, err := store.FullPasses.FullPassOwedForSession(t.Context(), "session-requester"); err != nil || owed {
 		t.Fatalf("a settled pass is still owed to its requester: %t, %v", owed, err)
+	}
+}
+
+func TestFullPassWorkflowEntryConcurrentAdmissionDeduplicatesAndReentryStartsFresh(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "full-pass-entry-dedup.db")
+	testdbseed.InsertWorkflowRun(t, sqlDB, "run-entry", "session-entry", testdbseed.DefaultProjectID)
+	cadence, store := newTestCadenceOn(t, newTestClock(), sqlDB)
+	dir := t.TempDir()
+	seedNonEmptyProject(t, dir)
+	testutil.FailErr(t, "attach", cadence.BaselineRoot(t.Context(), dir))
+	canonical, err := scanbase.CanonicalPath(dir)
+	testutil.FailErr(t, "canonical path", err)
+	busy := occupyScanner(t, store, canonical, "lycaon-sast")
+
+	// Two concurrent callers for the same committed entry admit one pass.
+	start := make(chan struct{})
+	passes := make([]scanbase.FullPass, 2)
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			passes[idx], errs[idx] = cadence.RequestFull(t.Context(), dir, nil, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
+				WorkflowRunID:   "run-entry",
+				WorkflowEntryID: 1,
+				SessionID:       "session-entry",
+			})
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	testutil.FailErr(t, "first concurrent RequestFull", errs[0])
+	testutil.FailErr(t, "second concurrent RequestFull", errs[1])
+	if passes[0].ID == "" || passes[0].ID != passes[1].ID {
+		t.Fatalf("concurrent entry 1 admitted two passes: %s vs %s", passes[0].ID, passes[1].ID)
+	}
+	entry1Passes, err := store.FullPasses.FullPassesForWorkflowEntry(t.Context(), "run-entry", 1)
+	testutil.FailErr(t, "passes for entry 1", err)
+	if len(entry1Passes) != 1 || entry1Passes[0].ID != passes[0].ID {
+		t.Fatalf("entry 1 passes = %+v, want 1 pass %s", entry1Passes, passes[0].ID)
+	}
+
+	// Finish the first pass, then re-enter the phase with entry 3: a new pass is started.
+	scantest.CompleteScan(t, store, busy)
+	cadence.OnScanTerminal(t.Context(), busy)
+	entry1Loaded, err := store.FullPasses.FullPass(t.Context(), passes[0].ID)
+	testutil.FailErr(t, "reload pass 1", err)
+	for _, member := range entry1Loaded.Members {
+		if member.Scan != nil {
+			scantest.CompleteScan(t, store, *member.Scan)
+			cadence.OnScanTerminal(t.Context(), *member.Scan)
+		}
+	}
+
+	reentryPass, err := cadence.RequestFull(t.Context(), dir, nil, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
+		WorkflowRunID:   "run-entry",
+		WorkflowEntryID: 3,
+		SessionID:       "session-entry",
+	})
+	testutil.FailErr(t, "reentry RequestFull", err)
+	if reentryPass.ID == passes[0].ID {
+		t.Fatalf("reentry entry 3 reused finished entry 1 pass %s", passes[0].ID)
+	}
+	entry3Passes, err := store.FullPasses.FullPassesForWorkflowEntry(t.Context(), "run-entry", 3)
+	testutil.FailErr(t, "passes for entry 3", err)
+	if len(entry3Passes) != 1 || entry3Passes[0].ID != reentryPass.ID {
+		t.Fatalf("entry 3 passes = %+v, want 1 pass %s", entry3Passes, reentryPass.ID)
+	}
+	// Entry 1 lookup still isolates only entry 1's pass.
+	entry1After, err := store.FullPasses.FullPassesForWorkflowEntry(t.Context(), "run-entry", 1)
+	testutil.FailErr(t, "entry 1 passes after reentry", err)
+	if len(entry1After) != 1 || entry1After[0].ID != passes[0].ID {
+		t.Fatalf("entry 1 passes after reentry = %+v, want only %s", entry1After, passes[0].ID)
 	}
 }

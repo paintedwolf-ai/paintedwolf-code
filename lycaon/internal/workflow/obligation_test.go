@@ -175,3 +175,56 @@ func TestAdvanceConvergesAcrossSettledObligation(t *testing.T) {
 		t.Fatalf("phase = %q, want execute", advanced.CurrentPhase)
 	}
 }
+
+func TestObligationEntryScopingAndReconciliationRecovery(t *testing.T) {
+	mgr, _, _, projectDir := testManager(t)
+	var enterCalls int
+	obligation := &stubWorkflowObligation{
+		status: api.WorkflowRunObligation{Kind: "scan", Status: api.ObligationStatusEmpty},
+		onEnter: func(*api.WorkflowRun) {
+			enterCalls++
+		},
+	}
+	wireTestObligation(t, mgr, obligation)
+	manifest := obligationTestManifest()
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"obligationtest@1.0.0": manifest})
+
+	ctx := context.Background()
+	run, err := startRun(ctx, mgr, "sess-1", "obligationtest", "1.0.0")
+	testutil.FailErr(t, "start run", err)
+	if enterCalls != 1 {
+		t.Fatalf("initial enterCalls = %d, want 1", enterCalls)
+	}
+
+	// Once the obligation is non-empty, reconciliation does not call OnPhaseEnter again.
+	obligation.status.Status = api.ObligationStatusPending
+	_, err = mgr.Children.ReconcileRun(ctx, run.ID)
+	testutil.FailErr(t, "reconcile with pending obligation", err)
+	if enterCalls != 1 {
+		t.Fatalf("reconcile with pending obligation called OnPhaseEnter again (%d)", enterCalls)
+	}
+
+	// If the ledger is still empty (e.g., process crashed before enqueue), reconciliation starts it.
+	obligation.status.Status = api.ObligationStatusEmpty
+	_, err = mgr.Children.ReconcileRun(ctx, run.ID)
+	testutil.FailErr(t, "reconcile with empty obligation", err)
+	if enterCalls != 2 {
+		t.Fatalf("reconcile with empty obligation enterCalls = %d, want 2", enterCalls)
+	}
+
+	// An enqueue failure stamped for entry 1 applies to entry 1 but NOT to a newer entry 2.
+	def, _ := manifest.PhaseByID("scan_phase")
+	obligation.enterErr = errors.New("enqueue unavailable")
+	testutil.FailErr(t, "trigger failed enqueue", mgr.Obligations.TriggerOnEnter(ctx, run, 1, projectDir, def))
+	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "get vars after enqueue failure", err)
+	if !conditions.ObligationFailedInVars(vars, "scan") {
+		t.Fatal("expected ObligationFailedInVars = true for matching entry 1")
+	}
+	entry2Vars := runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
+		EntryID: 2, Kind: runstate.PhaseWakeReenter, Phase: "scan_phase", PreviousPhase: "scan_phase", WakeOwed: true,
+	})
+	if conditions.ObligationFailedInVars(entry2Vars, "scan") {
+		t.Fatal("entry 1 enqueue failure unexpectedly matched entry 2")
+	}
+}
