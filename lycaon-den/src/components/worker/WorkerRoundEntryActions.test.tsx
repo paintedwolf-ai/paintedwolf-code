@@ -214,17 +214,53 @@ describe("History round entry actions", () => {
         timers.delete(id as unknown as number);
       },
     });
-    let resolveBriefing!: (value: { status: "ready"; content: string; generated_at: string; stale: boolean }) => void;
+    const oldReviewed = "00000000-0000-4000-8000-0000000000a1";
+    const liveReviewed = "00000000-0000-4000-8000-0000000000a3";
+    const settledBriefing = {
+      profile_id: "worker_result" as const,
+      profile_version: "1",
+      target_key: oldReviewed,
+      scope_fingerprint: "fp",
+      target: { result_handle: oldReviewed },
+      cache_epoch: "1",
+      revision: "1",
+      status: "idle" as const,
+      pending_sections: [],
+      outcome: { state: "succeeded" as const },
+      section_failures: [],
+      error_code: "",
+      error_message: "",
+      result: {
+        summary: [
+          {
+            section_id: "summary",
+            text: "Contribution: Historical reviewed checkpoint summary.",
+            manifest_hash: "c".repeat(64),
+            source: "summarizer" as const,
+            reused: false,
+            provider_id: "p",
+            model: "m",
+            evidence_quality: [],
+            created_at: "2026-12-01T00:05:00Z",
+          },
+        ],
+        evidence_ref: { project_id: "proj-1", record_id: "e".repeat(64) },
+      },
+    };
+    let resolveBriefing!: (value: typeof settledBriefing) => void;
     const requestBriefing = vi.fn(
       () =>
-        new Promise<{ status: "ready"; content: string; generated_at: string; stale: boolean }>((resolve) => {
+        new Promise<typeof settledBriefing>((resolve) => {
           resolveBriefing = resolve;
         }),
     );
-    setBriefingClient({ requestBriefing } as never);
+    setBriefingClient(() => ({
+      requestBriefing,
+      getBriefingRecord: async () => {
+        throw new Error("unused");
+      },
+    }));
 
-    const oldReviewed = "00000000-0000-4000-8000-0000000000a1";
-    const liveReviewed = "00000000-0000-4000-8000-0000000000a3";
     const historicalWithReview = round(1, { review_of: oldReviewed });
     const historicalWithoutReview = round(2);
     const liveJob = round(3, { review_of: liveReviewed });
@@ -259,12 +295,9 @@ describe("History round entry actions", () => {
         trigger: "automatic",
       }),
     );
-    resolveBriefing({
-      status: "ready",
-      content: "Historical reviewed checkpoint summary.",
-      generated_at: "2026-12-01T00:05:00Z",
-      stale: false,
-    });
+    // Pending before resolution, then settles to the reviewed checkpoint summary in the same mount.
+    expect(within(oldEntry).queryByText(/Historical reviewed checkpoint summary\./)).toBeNull();
+    resolveBriefing(settledBriefing);
     expect(await within(oldEntry).findByText(/Historical reviewed checkpoint summary\./)).toBeTruthy();
   });
 });
