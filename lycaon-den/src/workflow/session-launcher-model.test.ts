@@ -53,11 +53,18 @@ describe("launcherGlyph", () => {
 describe("sessionLauncherTiles", () => {
   it("disables repo-oriented tiles when no repo is attached", () => {
     const tiles = sessionLauncherTiles(CATALOG, { hasRepo: false });
+    expect(tiles.map((t) => t.workflow.id)).toEqual([
+      "plan",
+      "recon-pack",
+      "security-survey",
+    ]);
     const byId = Object.fromEntries(tiles.map((t) => [t.workflow.id, t]));
     expect(keyAt(byId, "plan").disabled).toBe(false);
+    expect(keyAt(byId, "plan").disabledReason).toBeUndefined();
     expect(keyAt(byId, "recon-pack").disabled).toBe(true);
     expect(keyAt(byId, "recon-pack").disabledReason).toBeTruthy();
     expect(keyAt(byId, "security-survey").disabled).toBe(true);
+    expect(keyAt(byId, "security-survey").disabledReason).toBeTruthy();
   });
 
   it("uses catalog description on tiles", () => {
@@ -77,7 +84,17 @@ describe("sessionLauncherTiles", () => {
 
   it("enables repo-oriented tiles when a repo is attached", () => {
     const tiles = sessionLauncherTiles(CATALOG, { hasRepo: true });
-    expect(tiles.every((t) => !t.disabled)).toBe(true);
+    expect(
+      tiles.map((t) => ({
+        id: t.workflow.id,
+        disabled: t.disabled,
+        disabledReason: t.disabledReason,
+      })),
+    ).toEqual([
+      { id: "plan", disabled: false, disabledReason: undefined },
+      { id: "recon-pack", disabled: false, disabledReason: undefined },
+      { id: "security-survey", disabled: false, disabledReason: undefined },
+    ]);
   });
 });
 
@@ -88,6 +105,35 @@ describe("blueprintLauncherPresentation", () => {
     });
     expect(tiles.map((t) => t.workflow.id)).toEqual(["plan", "options"]);
     expect(more).toEqual([]);
+  });
+
+  it("applies repo requirement flags on blueprint tiles", () => {
+    const catalog: WorkflowSummary[] = [
+      wf({ id: "plan", name: "Plan", supports_blueprints: true, featured: true }),
+      wf({ id: "repo-bp", name: "Repo Blueprint", supports_blueprints: true, requires_repo: true }),
+    ];
+    const withoutRepo = blueprintLauncherPresentation(catalog, { hasRepo: false });
+    expect(
+      withoutRepo.tiles.map((t) => ({
+        id: t.workflow.id,
+        disabled: t.disabled,
+        hasReason: Boolean(t.disabledReason),
+      })),
+    ).toEqual([
+      { id: "plan", disabled: false, hasReason: false },
+      { id: "repo-bp", disabled: true, hasReason: true },
+    ]);
+    const withRepo = blueprintLauncherPresentation(catalog, { hasRepo: true });
+    expect(
+      withRepo.tiles.map((t) => ({
+        id: t.workflow.id,
+        disabled: t.disabled,
+        disabledReason: t.disabledReason,
+      })),
+    ).toEqual([
+      { id: "plan", disabled: false, disabledReason: undefined },
+      { id: "repo-bp", disabled: false, disabledReason: undefined },
+    ]);
   });
 
   it("caps the primary strip and lists overflow for More", () => {
