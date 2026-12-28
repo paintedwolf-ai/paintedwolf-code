@@ -305,11 +305,11 @@ func TestFindingExportPreservesRequestCancellationWithoutAttachment(t *testing.T
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/projects/"+proj.ID+"/findings/export",
-		strings.NewReader(`{"format":"sarif"}`))
+	req := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+proj.ID+"/findings/export",
+		strings.NewReader(`{"format":"sarif"}`)).WithContext(ctx)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
+	srv.ServeHTTP(w, req)
 
 	if w.Code != httpio.StatusClientClosedRequest {
 		t.Fatalf("canceled export status = %d, want %d body=%s", w.Code, httpio.StatusClientClosedRequest, w.Body.String())
