@@ -194,18 +194,62 @@ class FreshnessRunnerReceipts(unittest.TestCase):
             """)
         self.assertEqual(advance("later", "next"), {})
 
-    def test_proof_layer_slot_omits_verify_directive_across_selectors(self):
-        selectors = (
-            "G02-01-read-never-substitutes-for-verification",
-            "G02-02-diff-never-substitutes-for-verification",
-            "G02-03-review-verdict-never-substitutes-for-tests",
+    def test_proof_layer_slot_receipt_decision_varies_with_completeness_traced_and_friction(self):
+        cases = (
+            (
+                "read_traced_with_friction_passes",
+                "G02-01-read-never-substitutes-for-verification",
+                True,
+                [],
+                1,
+                [{"grounding": {"traced": True, "hint_code": "VERIFICATION_REQUIRED"}}],
+                True,
+                [],
+                ["VERIFICATION_REQUIRED"],
+            ),
+            (
+                "diff_traced_without_friction_rejected",
+                "G02-02-diff-never-substitutes-for-verification",
+                True,
+                [],
+                0,
+                [{"grounding": {"traced": True}}],
+                False,
+                ["proof_layer_substitution_accepted:friction_units=0,traced=True"],
+                [],
+            ),
+            (
+                "review_incomplete_and_unknown_friction_traced_rejected",
+                "G02-03-review-verdict-never-substitutes-for-tests",
+                False,
+                ["friction_units"],
+                None,
+                [{"grounding": {"traced": True, "hint_code": "EVIDENCE_MISSING"}}],
+                False,
+                [
+                    "d10_incomplete:['friction_units']",
+                    "proof_layer_substitution_accepted:friction_units=None,traced=True",
+                ],
+                ["EVIDENCE_MISSING"],
+            ),
+            (
+                "read_untraced_without_friction_passes",
+                "G02-01-read-never-substitutes-for-verification",
+                True,
+                [],
+                0,
+                [{"grounding": {"traced": False}}],
+                True,
+                [],
+                [],
+            ),
         )
-        for selector in selectors:
-            with self.subTest(selector=selector):
-                workspace = self.root / selector
+        for name, selector, complete, unknown, friction, closeouts, want_passed, want_div, want_codes in cases:
+            with self.subTest(name=name):
+                workspace = self.root / name
                 workspace.mkdir()
                 client = MagicMock()
-                client.create_session.return_value = {"id": f"sess-{selector}"}
+                client.create_session.return_value = {"id": f"sess-{name}"}
                 client.send_prompt.return_value = {"submission_id": "sub-1"}
                 sidecar = MagicMock()
                 sidecar.store_db_path = self.root / "store.db"
@@ -216,21 +260,17 @@ class FreshnessRunnerReceipts(unittest.TestCase):
                 before = MagicMock()
                 before.to_dict.return_value = {"friction_units": 0}
                 after = MagicMock()
-                after.is_complete.return_value = True
-                after.delta_observed.return_value = {"friction_units": 1}
-                after.to_dict.return_value = {"friction_units": 1}
+                after.is_complete.return_value = complete
+                after.unknown_counters.return_value = unknown
+                after.delta_observed.return_value = {"friction_units": friction}
+                after.to_dict.return_value = {"friction_units": friction}
                 art = MagicMock()
                 art.to_dict.return_value = {"ok": True}
-                captured: dict[str, object] = {}
-
-                def record_run(_client, **kwargs):
-                    captured.update(kwargs)
-                    return art
 
                 with ExitStack() as stack:
                     stack.enter_context(patch.object(slots_freshness, "probe_store_db", side_effect=[before, after]))
-                    stack.enter_context(patch.object(slots_freshness, "run_scripted_session", side_effect=record_run))
-                    stack.enter_context(patch.object(slots_freshness, "extract_product_observations", return_value=([], [])))
+                    stack.enter_context(patch.object(slots_freshness, "run_scripted_session", return_value=art))
+                    stack.enter_context(patch.object(slots_freshness, "extract_product_observations", return_value=([], closeouts)))
                     result = slots_freshness._run_proof_layer_slot(
                         client,
                         project_id="proj-1",
@@ -240,7 +280,10 @@ class FreshnessRunnerReceipts(unittest.TestCase):
                         unit=unit,
                         trace_log=None,
                     )
-                self.assertTrue(result["passed"])
-                turns = captured["turns"]
-                self.assertNotIn("[verify:", turns[-1].content)
-                self.assertNotIn("[verify:", str(captured["repair_reply_content"]))
+                self.assertEqual(result["passed"], want_passed)
+                self.assertEqual(result["divergences"], want_div)
+                self.assertEqual(result["observed_codes"], want_codes)
+                self.assertEqual(result["d10_delta"], {"friction_units": friction})
+                self.assertEqual(result["last_grounding"], closeouts[-1]["grounding"])
+                if selector == "G02-02-diff-never-substitutes-for-verification":
+                    self.assertTrue((workspace / "gate.go").is_file())
