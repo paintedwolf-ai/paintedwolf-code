@@ -83,15 +83,27 @@ func (c *SnapshotService) Revert(ctx context.Context, projectID, id string, in R
 	if err != nil {
 		return nil, err
 	}
-	encoded, err := json.Marshal(in)
+	// User affiliation turn is server-derived at admission; a retry may arrive in a later turn.
+	canonical := in
+	canonical.Turn = 0
+	encoded, err := json.Marshal(canonical)
 	if err != nil {
 		return nil, err
 	}
 	digest := sha256.Sum256(encoded)
 	inputDigest := "revert:" + hex.EncodeToString(digest[:])
+	legacyDigest := ""
+	if in.Turn != 0 {
+		rawLegacy, err := json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(rawLegacy)
+		legacyDigest = "revert:" + hex.EncodeToString(sum[:])
+	}
 	receipt, err := s.store.replicaReceipt(ctx, id, in.OperationID)
 	if err == nil {
-		if receipt.InputDigest != inputDigest {
+		if receipt.InputDigest != inputDigest && (legacyDigest == "" || receipt.InputDigest != legacyDigest) {
 			return nil, ErrOperationConflict
 		}
 		if err := s.replicaProjection(ctx, d, nil); err != nil {

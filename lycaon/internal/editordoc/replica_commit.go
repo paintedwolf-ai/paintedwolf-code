@@ -126,17 +126,33 @@ func (c replicaCommitter) SubmitReplica(ctx context.Context, projectID, document
 	if _, err := uuid.Parse(in.OperationID); err != nil || in.ClientID == "" || in.ReplicaID == 0 || len(in.Update) == 0 {
 		return nil, ErrReplicaIdentity
 	}
+	// User affiliation turn is server-derived at admission; a retry may arrive in a later turn.
 	digestInput := in
 	digestInput.Vector = nil
+	digestInput.Turn = 0
 	input, err := json.Marshal(digestInput)
 	if err != nil {
 		return nil, err
 	}
 	digest := sha256.Sum256(input)
 	inputDigest := hex.EncodeToString(digest[:])
+	// Pre-fix receipts recorded a non-zero Turn in the digest; without a stored turn column
+	// on editor_replica_receipts, exact same-turn legacy retries still replay while cross-turn
+	// retries of pre-fix receipts fail closed.
+	legacyDigest := ""
+	if in.Turn != 0 {
+		legacyInput := in
+		legacyInput.Vector = nil
+		rawLegacy, err := json.Marshal(legacyInput)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(rawLegacy)
+		legacyDigest = hex.EncodeToString(sum[:])
+	}
 	receipt, err := s.store.replicaReceipt(ctx, d.ID, in.OperationID)
 	if err == nil {
-		if receipt.InputDigest != inputDigest {
+		if receipt.InputDigest != inputDigest && (legacyDigest == "" || receipt.InputDigest != legacyDigest) {
 			return nil, ErrOperationConflict
 		}
 		head, err := s.store.replicaHead(ctx, d.ID)
