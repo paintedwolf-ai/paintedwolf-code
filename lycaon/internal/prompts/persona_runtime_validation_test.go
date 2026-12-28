@@ -42,9 +42,10 @@ func TestRuntimePersonaValidationDoesNotEnforceAuthoringByteCap(t *testing.T) {
 
 	// Expand legitimately through RenderPersona beyond the authoring byte cap.
 	expansion := strings.Repeat("- repository metadata fact\n", capBytes/20+10)
-	body, err := RenderPersona(context.Background(), engine, "repo-researcher", reader, map[string]any{
+	occ := map[string]any{
 		"runtime_expansion": expansion,
-	})
+	}
+	body, err := RenderPersona(context.Background(), engine, "repo-researcher", reader, occ)
 	testutil.FailErr(t, "RenderPersona with legitimate oversized expansion", err)
 	if len(body) <= capBytes {
 		t.Fatalf("rendered runtime persona length %d did not exceed authoring cap %d", len(body), capBytes)
@@ -56,18 +57,29 @@ func TestRuntimePersonaValidationDoesNotEnforceAuthoringByteCap(t *testing.T) {
 		t.Fatalf("authoring violations = %v, want budget_exceeded", authoringViolations)
 	}
 
-	// Control: RenderPersona still enforces the runtime persona contract when a required heading is absent.
+	// Control: RenderPersona still refuses an isolated overlay missing required headings
+	// under equivalent occurrence inputs, after confirming template render itself succeeds
+	// and produces a structured missing_heading violation.
 	brokenDir := t.TempDir()
 	brokenPath := filepath.Join(brokenDir, filepath.FromSlash(ref))
 	testutil.FailErr(t, "create broken overlay dir", os.MkdirAll(filepath.Dir(brokenPath), 0o755))
-	brokenTemplate := strings.Replace(string(stockBytes), `{% include "archetypes/explore_readonly.md" %}`, "", 1)
+	brokenTemplate := strings.Replace(overrideTemplate, `{% include "archetypes/explore_readonly.md" %}`, "", 1)
 	testutil.FailErr(t, "write broken overlay template", os.WriteFile(brokenPath, []byte(brokenTemplate), 0o644))
 	brokenEngine := NewFileTemplateEngineLayers(PromptLayers{
 		Catalog:       eff,
 		ProjectActive: brokenDir,
 	})
-	if _, err := RenderPersona(context.Background(), brokenEngine, "repo-researcher", reader, nil); err == nil {
-		t.Fatalf("RenderPersona accepted persona missing required heading")
+	resolvedEngine, brokenID, brokenRef, brokenData, err := personaVars(context.Background(), brokenEngine, "repo-researcher", reader, occ)
+	testutil.FailErr(t, "broken overlay persona vars", err)
+	brokenBody, err := resolvedEngine.Render(context.Background(), brokenRef, brokenData)
+	testutil.FailErr(t, "broken overlay template must still render", err)
+	brokenViolations, err := validatePersonaContractRenderForReader(resolvedEngine.Layers().Catalog, reader, brokenData, brokenID, brokenBody)
+	testutil.FailErr(t, "validate broken overlay render", err)
+	if !containsViolationPrefix(brokenViolations, "missing_heading:") {
+		t.Fatalf("broken overlay violations = %v, want missing_heading", brokenViolations)
+	}
+	if _, err := RenderPersona(context.Background(), brokenEngine, "repo-researcher", reader, occ); err == nil {
+		t.Fatalf("RenderPersona accepted persona with missing_heading violations")
 	}
 }
 
