@@ -3,16 +3,22 @@
 package database
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -255,7 +261,13 @@ func TestEveryDatabaseStopReasonHasARealProducer(t *testing.T) {
 	}
 }
 
-const uncertainPublicationChildEnv = "PW_TOOLHOST_UNCERTAIN_PUBLICATION_CONFIRM"
+const legacyUncertainPublicationConfirmEnv = "PW_TOOLHOST_UNCERTAIN_PUBLICATION_CONFIRM"
+
+var uncertainPublicationChildToken = flag.String(
+	"pw-uncertain-publication-child-token",
+	"",
+	"internal disposable child token for uncertainPublication",
+)
 
 // A commit that fails while SQLite writes the database file leaves the saved
 // state unverified. The real producer must report it as a visible stop with no
@@ -263,19 +275,50 @@ const uncertainPublicationChildEnv = "PW_TOOLHOST_UNCERTAIN_PUBLICATION_CONFIRM"
 // unit. Only a disposable child process gets the file size limit that makes
 // the operating system refuse the commit's growth.
 func uncertainPublication(t *testing.T) {
-	confirm := os.Getenv(uncertainPublicationChildEnv)
-	if confirm == "" {
+	token := *uncertainPublicationChildToken
+	if token == "" {
 		self, err := os.Executable()
 		testutil.FailErr(t, "test binary", err)
-		confirm = filepath.Join(t.TempDir(), "confirmed")
-		child := exec.CommandContext(t.Context(), self, "-test.run=^"+strings.ReplaceAll(t.Name(), "/", "$/^")+"$", "-test.v")
-		child.Env = append(os.Environ(), uncertainPublicationChildEnv+"="+confirm)
-		out, err := child.CombinedOutput()
-		if err != nil {
-			t.Fatalf("child: %v\n%s", err, out)
+		var nonceBytes [16]byte
+		_, err = rand.Read(nonceBytes[:])
+		testutil.FailErr(t, "generate child acknowledgement nonce", err)
+		nonce := hex.EncodeToString(nonceBytes[:])
+
+		ackR, ackW, err := os.Pipe()
+		testutil.FailErr(t, "create child acknowledgement pipe", err)
+		t.Cleanup(func() { _ = ackR.Close() })
+
+		child := exec.CommandContext(
+			t.Context(),
+			self,
+			"-test.run=^"+strings.ReplaceAll(t.Name(), "/", "$/^")+"$",
+			"-test.v",
+			"-pw-uncertain-publication-child-token="+nonce,
+		)
+		child.Env = filterOutEnv(os.Environ(), legacyUncertainPublicationConfirmEnv)
+		child.ExtraFiles = []*os.File{ackW}
+		var out bytes.Buffer
+		child.Stdout = &out
+		child.Stderr = &out
+
+		if err := child.Start(); err != nil {
+			_ = ackW.Close()
+			t.Fatalf("start child: %v", err)
 		}
-		if _, err := os.Stat(confirm); err != nil {
-			t.Fatalf("child did not reach the failed commit: %v\n%s", err, out)
+		_ = ackW.Close()
+
+		ackBytes, readErr := io.ReadAll(ackR)
+		waitErr := child.Wait()
+		if waitErr != nil {
+			t.Fatalf("child: %v\n%s", waitErr, out.String())
+		}
+		if readErr != nil {
+			t.Fatalf("read child acknowledgement: %v\n%s", readErr, out.String())
+		}
+		ackToken, ackPIDText, ok := strings.Cut(strings.TrimSpace(string(ackBytes)), ":")
+		ackPID, pidErr := strconv.Atoi(ackPIDText)
+		if !ok || ackToken != nonce || pidErr != nil || ackPID <= 0 || ackPID == os.Getpid() {
+			t.Fatalf("child did not return isolated acknowledgement (got %q, parent pid %d)\n%s", string(ackBytes), os.Getpid(), out.String())
 		}
 		return
 	}
@@ -343,7 +386,56 @@ func uncertainPublication(t *testing.T) {
 	if after := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'SELECT COUNT(*), SUM(length(b)) FROM kept'`); after.Status != 0 || after.Stdout != "1|8388608\n" {
 		t.Fatalf("saved rows after the failed commit %+v", after)
 	}
-	testutil.FailErr(t, "confirm", os.WriteFile(confirm, nil, 0600))
+	ack := os.NewFile(3, "uncertain-publication-ack")
+	if ack == nil {
+		t.Fatal("missing parent-controlled acknowledgement descriptor")
+	}
+	_, writeErr := fmt.Fprintf(ack, "%s:%d\n", token, os.Getpid())
+	closeErr := ack.Close()
+	testutil.FailErr(t, "write acknowledgement", writeErr)
+	testutil.FailErr(t, "close acknowledgement", closeErr)
+}
+
+func filterOutEnv(environ []string, name string) []string {
+	prefix := name + "="
+	out := make([]string, 0, len(environ))
+	for _, entry := range environ {
+		if strings.HasPrefix(entry, prefix) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// TestUncertainPublicationIgnoresInheritedConfirmEnv confirms that an inherited
+// confirmation environment variable cannot bypass child isolation, alter the
+// parent's file-size limit, or truncate an isolated sentinel file.
+func TestUncertainPublicationIgnoresInheritedConfirmEnv(t *testing.T) {
+	if *uncertainPublicationChildToken != "" {
+		uncertainPublication(t)
+		return
+	}
+	sentinel := filepath.Join(t.TempDir(), "sentinel.txt")
+	const want = "do-not-truncate"
+	testutil.FailErr(t, "write sentinel", os.WriteFile(sentinel, []byte(want), 0o600))
+	t.Setenv(legacyUncertainPublicationConfirmEnv, sentinel)
+
+	var before unix.Rlimit
+	testutil.FailErr(t, "getrlimit before", unix.Getrlimit(unix.RLIMIT_FSIZE, &before))
+
+	uncertainPublication(t)
+
+	var after unix.Rlimit
+	testutil.FailErr(t, "getrlimit after", unix.Getrlimit(unix.RLIMIT_FSIZE, &after))
+	if after != before {
+		t.Fatalf("parent RLIMIT_FSIZE changed from %+v to %+v", before, after)
+	}
+	got, err := os.ReadFile(sentinel)
+	testutil.FailErr(t, "read sentinel", err)
+	if string(got) != want {
+		t.Fatalf("sentinel = %q want %q", string(got), want)
+	}
 }
 
 // requireNoRecoveryStep checks the next steps the delivered stop resolved. The
