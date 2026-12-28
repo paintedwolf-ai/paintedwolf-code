@@ -147,16 +147,16 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 		Locations:    []api.SecurityFindingLocation{{URI: "foreign/secret.go", StartLine: 1}},
 	}
 
-	seedScopedToolScan(t, ctx, sqlStore, "scan-a", "pass-two", canonA, "opengrep",
+	seedScopedToolScan(t, ctx, sqlStore, "scan-a", "assess-a", canonA, "opengrep",
 		[]api.SecurityFinding{findingAVisible, findingAExcluded},
 		[]api.ScanGuidanceSummary{
 			{Code: "G1", RuleID: "r.visible", File: "pkg/main.go", Message: "fix visible"},
 			{Code: "G2", RuleID: "r.recovery", File: ".paintedwolf/recovery/leak.go", Message: "hidden recovery advice"},
 		}, t0)
-	seedScopedToolScan(t, ctx, sqlStore, "scan-b", "pass-two", canonB, "opengrep",
+	seedScopedToolScan(t, ctx, sqlStore, "scan-b", "assess-b", canonB, "opengrep",
 		[]api.SecurityFinding{findingB},
 		[]api.ScanGuidanceSummary{{Code: "G3", RuleID: "r.folderb", File: "other/secret.go", Message: "hidden folder-b advice"}}, t0.Add(time.Second))
-	seedScopedToolScan(t, ctx, sqlStore, "scan-foreign", "pass-foreign", canonForeign, "opengrep",
+	seedScopedToolScan(t, ctx, sqlStore, "scan-foreign", "assess-foreign", canonForeign, "opengrep",
 		[]api.SecurityFinding{findingForeign}, nil, t0.Add(2*time.Second))
 
 	testutil.FailErr(t, "insert pass-two", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
