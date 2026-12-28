@@ -375,7 +375,7 @@ func TestSourceBlockerRevalidationAtDelivery(t *testing.T) {
 			tc.admitted(&f.admitted)
 			f.candidate = f.admitted
 			if tc.atCheck != nil {
-				f.atCheck = func() { tc.atCheck(f) }
+				f.atCheck = tc.atCheck
 			}
 			f.finish(false)
 			if got := f.successors.Load() > 0; got != tc.successor {
