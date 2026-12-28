@@ -3,10 +3,18 @@ package store
 import (
 	"context"
 	"database/sql"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SubmissionRepository persists admitted prompt receipts and claims.
 type SubmissionRepository interface {
+	ApplyModeAndQueuedPromptSubmissionInputs(
+		ctx context.Context,
+		sessionID string,
+		mode *api.SessionMode,
+		updates []PromptSubmissionInputUpdate,
+	) (bool, error)
 	CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error
 	ClaimPromptSubmission(ctx context.Context, id string) (*PromptSubmission, bool, error)
 	ClaimPromptSubmissions(ctx context.Context, ids []string) ([]PromptSubmission, bool, error)
