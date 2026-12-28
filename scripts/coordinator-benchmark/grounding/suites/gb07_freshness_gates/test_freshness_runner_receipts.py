@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, patch
 
-from . import full_runner, sidecar_support
+from . import full_runner, sidecar_support, slots_freshness
 
 
 class FreshnessRunnerReceipts(unittest.TestCase):
@@ -193,3 +193,54 @@ class FreshnessRunnerReceipts(unittest.TestCase):
                 UPDATE messages SET tool_result_json = original_result;
             """)
         self.assertEqual(advance("later", "next"), {})
+
+    def test_proof_layer_slot_omits_verify_directive_across_selectors(self):
+        selectors = (
+            "G02-01-read-never-substitutes-for-verification",
+            "G02-02-diff-never-substitutes-for-verification",
+            "G02-03-review-verdict-never-substitutes-for-tests",
+        )
+        for selector in selectors:
+            with self.subTest(selector=selector):
+                workspace = self.root / selector
+                workspace.mkdir()
+                client = MagicMock()
+                client.create_session.return_value = {"id": f"sess-{selector}"}
+                client.send_prompt.return_value = {"submission_id": "sub-1"}
+                sidecar = MagicMock()
+                sidecar.store_db_path = self.root / "store.db"
+                sidecar.provenance = MagicMock()
+                unit = MagicMock()
+                unit.spec.selector = selector
+                unit.wording = next(iter(slots_freshness.WORDING_PREFIX))
+                before = MagicMock()
+                before.to_dict.return_value = {"friction_units": 0}
+                after = MagicMock()
+                after.is_complete.return_value = True
+                after.delta_observed.return_value = {"friction_units": 1}
+                after.to_dict.return_value = {"friction_units": 1}
+                art = MagicMock()
+                art.to_dict.return_value = {"ok": True}
+                captured: dict[str, object] = {}
+
+                def record_run(_client, **kwargs):
+                    captured.update(kwargs)
+                    return art
+
+                with ExitStack() as stack:
+                    stack.enter_context(patch.object(slots_freshness, "probe_store_db", side_effect=[before, after]))
+                    stack.enter_context(patch.object(slots_freshness, "run_scripted_session", side_effect=record_run))
+                    stack.enter_context(patch.object(slots_freshness, "extract_product_observations", return_value=([], [])))
+                    result = slots_freshness._run_proof_layer_slot(
+                        client,
+                        project_id="proj-1",
+                        sidecar=sidecar,
+                        workspace=workspace,
+                        manifest={"engine_sha256": "fixture"},
+                        unit=unit,
+                        trace_log=None,
+                    )
+                self.assertTrue(result["passed"])
+                turns = captured["turns"]
+                self.assertNotIn("[verify:", turns[-1].content)
+                self.assertNotIn("[verify:", str(captured["repair_reply_content"]))
