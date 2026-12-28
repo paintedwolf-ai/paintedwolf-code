@@ -2,6 +2,8 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/constant"
+	"go/token"
 	"go/types"
 	"strings"
 
@@ -144,40 +146,147 @@ var isolation = []invariants.Invariant{{
 			invariants.Side{Name: "allowed gate.Verdict constants", Items: wantVerdicts},
 			invariants.Side{Name: "declared gate.Verdict constants", Items: verdicts},
 		)
-		minted := map[string]int{}
-		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				lit, ok := n.(*ast.CompositeLit)
-				if !ok || invariants.TypeName(lit.Type) != "ApprovalResult" || !trueField(lit, "Denied") {
-					return true
+		for _, prog := range r.Corpus.Programs() {
+			hitlPkg, ok := prog.Packages["github.com/lycaon/lycaon/internal/hitl"]
+			if !ok {
+				continue
+			}
+			approvalResult, deniedField, deniedIdx := lookupApprovalResultDenied(hitlPkg.Types)
+			if approvalResult == nil || deniedField == nil {
+				continue
+			}
+			minted := map[string]int{}
+			for _, tp := range prog.Packages {
+				if !strings.HasPrefix(tp.Dir, "internal/") && tp.Dir != "internal" {
+					continue
 				}
-				site := f.Site(lit.Pos())
-				minted[site]++
-				if !r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: site}) {
-					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(lit.Pos())}, "ApprovalResult{Denied: true} outside human policy and control-plane enforcement")
+				for _, f := range tp.Files {
+					if f.IsTest {
+						continue
+					}
+					inspectDeniedWrites(r, f, tp.Info, approvalResult, deniedField, deniedIdx, minted)
 				}
-				return true
-			})
-		}
-		for site, n := range minted {
-			if n > 1 {
-				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s mints %d hard denies, want one", site, n)
+			}
+			for site, n := range minted {
+				if n > 1 {
+					r.Report(invariants.ID{Call: "check", Finding: "violation", Key: site}, "%s mints %d hard denies, want one", site, n)
+				}
 			}
 		}
 	},
 }}
 
-// trueField reports a composite literal setting field to true.
-func trueField(lit *ast.CompositeLit, field string) bool {
-	for _, elt := range lit.Elts {
-		if kv, ok := elt.(*ast.KeyValueExpr); ok {
-			if key, ok := kv.Key.(*ast.Ident); ok && key.Name == field {
-				value, ok := kv.Value.(*ast.Ident)
-				return ok && value.Name == "true"
-			}
+func lookupApprovalResultDenied(hitlPkg *types.Package) (*types.Named, *types.Var, int) {
+	if hitlPkg == nil {
+		return nil, nil, -1
+	}
+	tn, ok := hitlPkg.Scope().Lookup("ApprovalResult").(*types.TypeName)
+	if !ok {
+		return nil, nil, -1
+	}
+	named, ok := types.Unalias(tn.Type()).(*types.Named)
+	if !ok {
+		return nil, nil, -1
+	}
+	st, ok := named.Underlying().(*types.Struct)
+	if !ok {
+		return nil, nil, -1
+	}
+	for i := range st.NumFields() {
+		if f := st.Field(i); f.Name() == "Denied" {
+			return named, f, i
 		}
 	}
-	return false
+	return nil, nil, -1
+}
+
+// inspectDeniedWrites enforces that hitl.ApprovalResult.Denied is only set
+// to a non-false value at explicitly exempted hard-deny constructors.
+// Boundary: checks typed composite literals (including elided-type and
+// aliased literals), direct/embedded/range/multi-result field assignments,
+// and address-taking (&x.Denied). General reflection or cross-function
+// pointer dataflow is intentionally out of scope.
+func inspectDeniedWrites(r *invariants.Run, f *invariants.GoFile, info *types.Info, approvalResult *types.Named, deniedField *types.Var, deniedIdx int, minted map[string]int) {
+	record := func(pos token.Pos) {
+		site := f.Site(pos)
+		minted[site]++
+		if !r.Exempt(invariants.ID{Call: "check", Finding: "violation", Key: site}) {
+			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: r.Go().Position(pos)}, "ApprovalResult.Denied write outside human policy and control-plane enforcement")
+		}
+	}
+	ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.CompositeLit:
+			if !isApprovalResultType(info.TypeOf(node), approvalResult) {
+				return true
+			}
+			for i, elt := range node.Elts {
+				if kv, ok := elt.(*ast.KeyValueExpr); ok {
+					if key, ok := kv.Key.(*ast.Ident); ok && info.Uses[key] == deniedField && !isConstBoolFalse(info, kv.Value) {
+						record(kv.Pos())
+					}
+				} else if i == deniedIdx && !isConstBoolFalse(info, elt) {
+					record(elt.Pos())
+				}
+			}
+		case *ast.AssignStmt:
+			for i, lhs := range node.Lhs {
+				if !selectsField(info, lhs, deniedField) {
+					continue
+				}
+				if node.Tok == token.ASSIGN && len(node.Lhs) == len(node.Rhs) && isConstBoolFalse(info, node.Rhs[i]) {
+					continue
+				}
+				record(lhs.Pos())
+			}
+		case *ast.RangeStmt:
+			if selectsField(info, node.Key, deniedField) {
+				record(node.Key.Pos())
+			}
+			if selectsField(info, node.Value, deniedField) {
+				record(node.Value.Pos())
+			}
+		case *ast.UnaryExpr:
+			if node.Op == token.AND && selectsField(info, node.X, deniedField) {
+				record(node.Pos())
+			}
+		}
+		return true
+	})
+}
+
+func isApprovalResultType(t types.Type, target *types.Named) bool {
+	if t == nil {
+		return false
+	}
+	t = types.Unalias(t)
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = types.Unalias(ptr.Elem())
+	}
+	named, ok := t.(*types.Named)
+	return ok && named == target
+}
+
+func selectsField(info *types.Info, expr ast.Expr, field *types.Var) bool {
+	if expr == nil {
+		return false
+	}
+	sel, ok := ast.Unparen(expr).(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	if s, ok := info.Selections[sel]; ok && s.Kind() == types.FieldVal && s.Obj() == field {
+		return true
+	}
+	return info.Uses[sel.Sel] == field
+}
+
+func isConstBoolFalse(info *types.Info, expr ast.Expr) bool {
+	if expr == nil {
+		return false
+	}
+	tv, ok := info.Types[expr]
+	return ok && tv.Value != nil && tv.Value.Kind() == constant.Bool && !constant.BoolVal(tv.Value)
 }
 
 const bootRecoveryPkg = "github.com/lycaon/lycaon/internal/bootrecovery"

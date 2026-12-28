@@ -548,6 +548,123 @@ func TestPreOpenDescriptorAdmissionOrdering(t *testing.T) {
 	}
 }
 
+func TestApprovalPlaneNoSystemDenyTypedWrites(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "approval-plane-has-no-system-deny")
+	base := map[string]string{
+		"lycaon/internal/gate/verdict.go": `package gate
+type Verdict string
+const (
+	Ask Verdict = "ask"
+	Silent Verdict = "silent"
+)
+`,
+		"lycaon/internal/hitl/approval.go": `package hitl
+type ApprovalResult struct {
+	Denied bool
+	Note   string
+}
+`,
+		"lycaon/internal/settings/rule_gate.go": `package settings
+import "github.com/lycaon/lycaon/internal/hitl"
+func deniedByRules() *hitl.ApprovalResult { return &hitl.ApprovalResult{Denied: true} }
+func controlPlaneDenyResult() *hitl.ApprovalResult { return &hitl.ApprovalResult{Denied: true} }
+`,
+	}
+
+	// Explicitly permitted constructors pass.
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
+
+	// Two writes in the same permitted function fail.
+	twoInPermitted := invariantstest.With(base, map[string]string{
+		"lycaon/internal/settings/rule_gate.go": `package settings
+import "github.com/lycaon/lycaon/internal/hitl"
+func deniedByRules(flag bool) *hitl.ApprovalResult {
+	if flag {
+		return &hitl.ApprovalResult{Denied: true}
+	}
+	return &hitl.ApprovalResult{Denied: true}
+}
+func controlPlaneDenyResult() *hitl.ApprovalResult { return &hitl.ApprovalResult{Denied: true} }
+`,
+	})
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, twoInPermitted), rule), invariantstest.Violates, 1)
+
+	// Nearby legal cases: const-false writes, non-deny literals, reads, and harmless same-named structs pass.
+	legal := invariantstest.With(base, map[string]string{
+		"lycaon/internal/other/legal.go": `package other
+import "github.com/lycaon/lycaon/internal/hitl"
+const neverDeny = false
+type ApprovalResult struct{ Denied bool }
+func okCases() bool {
+	a := hitl.ApprovalResult{Note: "ok"}
+	b := hitl.ApprovalResult{Denied: false}
+	c := hitl.ApprovalResult{Denied: neverDeny}
+	a.Denied = false
+	b.Denied = neverDeny
+	local := ApprovalResult{Denied: true}
+	return a.Denied || b.Denied || c.Denied || local.Denied
+}
+`,
+	})
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, legal), rule), invariantstest.Passes, 0)
+
+	// Typed writes that must violate.
+	violations := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "field_assign_true",
+			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f() { var r hitl.ApprovalResult; r.Denied = true; _ = r }\n",
+		},
+		{
+			name: "field_assign_nonliteral",
+			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f(flag bool) { var r hitl.ApprovalResult; r.Denied = flag; _ = r }\n",
+		},
+		{
+			name: "nonliteral_initializer",
+			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f(flag bool) { _ = hitl.ApprovalResult{Denied: flag} }\n",
+		},
+		{
+			name: "unkeyed_literal",
+			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f() { _ = hitl.ApprovalResult{true, \"\"} }\n",
+		},
+		{
+			name: "aliased_type_literal",
+			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\ntype localResult = hitl.ApprovalResult\nfunc f() { _ = localResult{Denied: true} }\n",
+		},
+		{
+			name: "elided_composite_literal",
+			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f() { _ = []*hitl.ApprovalResult{{Denied: true}} }\n",
+		},
+		{
+			name: "embedded_selector_write",
+			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\ntype wrap struct{ hitl.ApprovalResult }\nfunc f() { var w wrap; w.Denied = true; _ = w }\n",
+		},
+		{
+			name: "compound_multi_result_assign",
+			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc pair() (bool, error) { return false, nil }\nfunc f() { var r hitl.ApprovalResult; r.Denied, _ = pair(); _ = r }\n",
+		},
+		{
+			name: "range_assign_lhs",
+			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f(xs []bool) { var r hitl.ApprovalResult; for _, r.Denied = range xs {}; _ = r }\n",
+		},
+		{
+			name: "address_taken_field",
+			src:  "package other\nimport \"github.com/lycaon/lycaon/internal/hitl\"\nfunc f() { var r hitl.ApprovalResult; _ = &r.Denied }\n",
+		},
+	}
+	for _, tc := range violations {
+		t.Run(tc.name, func(t *testing.T) {
+			files := invariantstest.With(base, map[string]string{
+				"lycaon/internal/other/bad.go": tc.src,
+			})
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Violates, 1)
+		})
+	}
+}
+
 func TestProducerConsumersConstantPurpose(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "producer-consumers-name-registered-producers")
