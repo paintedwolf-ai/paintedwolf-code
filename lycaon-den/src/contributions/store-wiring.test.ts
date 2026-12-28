@@ -1,17 +1,19 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClient } from "../test/client-fixture.ts";
-import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { createConnectionServicesFixture } from "../test/connection-services-fixture.ts";
 import type { ContributionFrameResponse } from "../api/types.ts";
+import { createNoticeStore } from "../notices/notice-store.ts";
+import { bindAppConnection, setLycaonClientForTest } from "../platform/connection/app-connection.ts";
+import { bootstrapContributionStore } from "./contribution-bootstrap.ts";
 import {
   contributionFrame,
+  contributionFrameState,
+  ensureContributionFrame,
   initContributionStore,
   resetContributionStoreForTest,
-  ensureContributionFrame,
+  setContributionRetrySleepForTest,
 } from "./contribution-store.ts";
-
-const DEN_SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 function wiringFrame(): ContributionFrameResponse {
   return {
@@ -31,25 +33,49 @@ function wiringFrame(): ContributionFrameResponse {
 }
 
 describe("contribution store wiring", () => {
-  it("is initialized by the app bootstrap, with both seams", () => {
-    const bootstrap = readFileSync(join(DEN_SRC, "index.tsx"), "utf8");
-    const call = /initContributionStore\(([\s\S]*?)\);/.exec(bootstrap);
-    expect(call, "index.tsx must call initContributionStore").not.toBeNull();
-    const args = call![1]!;
-    expect(args).toContain("getLycaonClient");
-    // Missing frames surface through notices.
-    expect(args).toContain("getRegisteredNoticeStore");
+  beforeEach(() => {
+    resetContributionStoreForTest();
+    setLycaonClientForTest(null);
+  });
+
+  afterEach(() => {
+    setLycaonClientForTest(null);
+    setContributionRetrySleepForTest((ms) => new Promise((r) => setTimeout(r, ms)));
+    resetContributionStoreForTest();
+  });
+
+  it("delivers unavailable-frame errors through the production bootstrap seam to a lazily registered notice store", async () => {
+    setContributionRetrySleepForTest(() => Promise.resolve());
+    // Bootstrap BEFORE binding connection services (same startup order as index.tsx -> App.tsx).
+    bootstrapContributionStore();
+
+    const notices = createNoticeStore();
+    const binding = bindAppConnection(createConnectionServicesFixture({ notices }));
+    try {
+      setLycaonClientForTest(
+        stubClient({
+          getContributions: vi.fn(async () => {
+            throw new Error("host unreachable");
+          }),
+        }),
+      );
+
+      await ensureContributionFrame();
+
+      expect(contributionFrameState()).toEqual({ phase: "unavailable", frame: null });
+      const published = [...notices.index().values()].flat();
+      expect(published.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      binding.dispose();
+    }
   });
 
   it("hydrates nothing at all without the thunk", async () => {
-    resetContributionStoreForTest();
     await ensureContributionFrame();
     expect(contributionFrame()).toBeNull();
-    resetContributionStoreForTest();
   });
 
   it("hydrates the frame once the thunk is wired", async () => {
-    resetContributionStoreForTest();
     const frame = wiringFrame();
     const client = stubClient({
       getContributions: async () => frame,
@@ -57,6 +83,5 @@ describe("contribution store wiring", () => {
     initContributionStore(() => client);
     await ensureContributionFrame();
     expect(contributionFrame()?.frame_revision).toBe("wiring");
-    resetContributionStoreForTest();
   });
 });

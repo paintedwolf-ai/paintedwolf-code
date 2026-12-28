@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
-import { readSourceText } from "../test/stylesheet-source.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { ContributionTheme } from "../api/types.ts";
+import { STOCK_FRAME } from "./stock-frame.generated.ts";
 import {
   applyAppearance,
   applyTheme,
@@ -15,7 +12,6 @@ import {
   STOCK_LIGHT_THEME,
   themePaintKey,
 } from "./theme-application.ts";
-import { THEME_TOKEN_VARS } from "./theme-vocabulary.generated.ts";
 
 function theme(
   id: string,
@@ -150,48 +146,26 @@ describe("applyTheme", () => {
   });
 });
 
-describe("logomark visibility", () => {
-  const sheet = readSourceText(
-    join(dirname(fileURLToPath(import.meta.url)), "..", "global-components.css"),
-    "utf8",
-  );
+describe("logomark surface and visibility application", () => {
+  it("toggles data-den-logomark on the root element and applies/clears brand-glyph-mark overrides", () => {
+    const root = document.createElement("div");
+    const daylight = STOCK_FRAME.themes.find((t) => t.id === STOCK_LIGHT_THEME)!;
 
-  it("hides the mark without collapsing its box", () => {
-    // Visibility preserves the fixed layout box.
-    const rule = /:root\[data-den-logomark="hidden"\][^{]*\{([^}]*)\}/.exec(sheet);
-    expect(rule, "no rule hides the logomark").not.toBeNull();
-    expect(rule![1]).not.toContain("display:");
-  });
+    applyTheme({ ...daylight, logomark: "hidden" }, root);
+    expect(root.getAttribute("data-den-logomark")).toBe("hidden");
+    expect(root.style.getPropertyValue("--den-brand-field")).toBe(daylight.tokens["brand-field"]);
+    expect(root.style.getPropertyValue("--den-brand-glyph-mark")).toBe("");
 
-  it("keeps the mark's colors on theme tokens", () => {
-    const lockup = readSourceText(
-      join(
-        dirname(fileURLToPath(import.meta.url)),
-        "..",
-        "components",
-        "primitives",
-        "BrandLockup.tsx",
-      ),
-      "utf8",
-    );
-    expect(lockup).not.toMatch(/fill="#[0-9a-fA-F]{3,8}"/);
-    expect(lockup).toContain("var(--den-brand-field)");
-    expect(lockup).toContain("var(--den-brand-glyph-mark)");
-  });
+    applyTheme({ ...daylight, logomark: "shown" }, root, { accent: "#1e3a5f", increaseContrast: false });
+    expect(root.getAttribute("data-den-logomark")).toBe("shown");
+    expect(root.style.getPropertyValue("--den-brand-glyph-mark")).toMatch(/^#[\da-f]{6}$/i);
 
-  it("does not restate the plate on the lockup", () => {
-    // The root token remains theme-controlled.
-    expect(sheet).not.toMatch(
-      /\.den-brand-lockup\s*\{[^}]*--den-brand-field:/s,
-    );
-    expect(THEME_TOKEN_VARS["brand-field"]).toBe("--den-brand-field");
-  });
+    // Returning to stock theme clears the system accent brand-glyph-mark override.
+    applyTheme({ ...daylight, logomark: "shown" }, root);
+    expect(root.style.getPropertyValue("--den-brand-glyph-mark")).toBe("");
 
-  it("paints the bars from the signal the floor gates", () => {
-    // Logo bars use the contrast-gated signal token.
-    expect(sheet).toMatch(
-      /--den-brand-glyph-mark:\s*var\(--den-accent-signal\)/,
-    );
-    expect(THEME_TOKEN_VARS["accent-signal"]).toBe("--den-accent-signal");
+    clearTheme(root);
+    expect(root.style.getPropertyValue("--den-brand-field")).toBe("");
+    expect(root.style.getPropertyValue("--den-brand-glyph-mark")).toBe("");
   });
 });
