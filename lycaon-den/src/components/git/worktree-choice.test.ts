@@ -393,6 +393,11 @@ describe("worktree choice per chat", () => {
   it("drops stale pickNavigatedWorktree after chat switch, A->B->A navigation, or newer pick during lookup", async () => {
     const appStore = createAppStore();
     let resolveList!: () => void;
+    let notifyListStarted!: () => void;
+    let listEntered = new Promise<void>((resolve) => { notifyListStarted = resolve; });
+    const resetBarrier = () => {
+      listEntered = new Promise<void>((resolve) => { notifyListStarted = resolve; });
+    };
     const listGitWorktrees = vi.fn(
       (_p: string, repoId: string) =>
         new Promise<{ repo_id: string; project_checkout_id: string; worktrees: Array<Record<string, unknown>> }>((resolve) => {
@@ -437,6 +442,7 @@ describe("worktree choice per chat", () => {
                 },
               ],
             });
+          notifyListStarted();
         }),
     );
     const repoEntry = {
@@ -464,7 +470,7 @@ describe("worktree choice per chat", () => {
     appStore.actions.setCurrentSession(catalogSession("chat-a"));
     flush();
     const navSwitch = pickNavigatedWorktree(appStore, P, "wt-nav");
-    await Promise.resolve();
+    await listEntered;
     appStore.actions.setCurrentSession(catalogSession("chat-b"));
     flush();
     resolveList();
@@ -475,6 +481,7 @@ describe("worktree choice per chat", () => {
 
     // 2. Chat switch A -> B -> A while lookup is pending: sessionViewEpoch changed, must not write onto chat-a.
     resetWorktreeInventoryForTests();
+    resetBarrier();
     const scope2 = createWorktreeChoiceScope({
       appStore,
       client: () => client,
@@ -485,7 +492,7 @@ describe("worktree choice per chat", () => {
     appStore.actions.setCurrentSession(catalogSession("chat-a"));
     flush();
     const navABA = pickNavigatedWorktree(appStore, P, "wt-nav");
-    await Promise.resolve();
+    await listEntered;
     appStore.actions.setCurrentSession(catalogSession("chat-b"));
     flush();
     appStore.actions.setCurrentSession(catalogSession("chat-a"));
@@ -497,6 +504,7 @@ describe("worktree choice per chat", () => {
 
     // 3. Newer manual pick in chat-a while lookup is pending: preserves newer pick.
     resetWorktreeInventoryForTests();
+    resetBarrier();
     const scope3 = createWorktreeChoiceScope({
       appStore,
       client: () => client,
@@ -505,7 +513,7 @@ describe("worktree choice per chat", () => {
     });
     onTestFinished(scope3.dispose);
     const navNewerPick = pickNavigatedWorktree(appStore, P, "wt-nav");
-    await Promise.resolve();
+    await listEntered;
     appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-newer");
     flush();
     resolveList();
