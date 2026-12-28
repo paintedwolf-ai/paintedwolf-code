@@ -84,6 +84,8 @@ type SectionRuntime = {
   loading: boolean;
   /** Whether the section is reloading a new revision while retaining current rows. */
   reloading: boolean;
+  /** Whether the last read for this source/revision failed and waits for reset or reload. */
+  failed: boolean;
   /** The latest read asked for while another was in flight. */
   queued?: { offset: number; unfold?: ReaderSlot };
   generation: number;
@@ -135,6 +137,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
         window: [],
         loading: false,
         reloading: false,
+        failed: false,
         generation: 0,
         touched: ++clock,
       };
@@ -176,6 +179,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
 
   /** Keeps a section's rows on screen while a fresh read replaces them. */
   function beginReload(key: string, held: SectionRuntime): void {
+    held.failed = false;
     held.generation += 1;
     if (!held.reloading) {
       held.reloading = true;
@@ -250,6 +254,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
           held.source = input.source;
           held.digest = input.digest;
           held.revision = rev;
+          held.failed = false;
           if (sectionIsTitleOnly({ digest: input.digest, change: input.source.change(rev), revision: rev })) {
             void clearRows(input.key, held);
           } else if (held.window.length) {
@@ -292,6 +297,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
       return;
     }
     const held = runtime(key);
+    if (held.failed && !unfold) return;
     if (held.loading) {
       held.queued = { offset, unfold };
       return;
@@ -347,6 +353,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
       if (outcome === "superseded") return;
       // A moved baseline reads again below; a failure waits for the reader.
       failed = outcome === "failed";
+      if (failed) held.failed = true;
       void clearRows(key, held).then(() => publish());
       if (failed) args.onError(cause);
     } finally {
@@ -438,6 +445,7 @@ export function createDiffsReader(args: DiffsReaderArgs) {
     /** Reloads a section, retaining loaded rows while the new revision presentation is prepared. */
     reload(key: string): void {
       const held = runtimes.get(key);
+      if (held) held.failed = false;
       if (held && held.window.length) {
         beginReload(key, held);
         publish();

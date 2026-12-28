@@ -615,16 +615,23 @@ describe("the diffs page", () => {
     await waitFor(() => expect(screen.getByTestId("diffs-page-title").textContent).toBe("Comparison unavailable"));
   });
 
-  it("clears a latched reader error after switching comparisons to a healthy read", async () => {
+  it("clears a latched reader error after switching comparisons so a later identical failure is reported", async () => {
     onTestFinished(mockReaderViewport());
     const store = createNoticeStore();
     registerNoticePublisher(store);
 
     let shouldFail = true;
+    const turnFile = (path: string, turn: number, ordinal: number): SourceWalkResponse["files"][number] => ({
+      file_id: `file-${path}-${turn}`, root_id: "r1", path,
+      changed_since_presented: false, unpresented_agent_effects: 0,
+      tip: { state: "content", sha256: "tip" }, head_match: "unknown",
+      effects: [{ ...walkEffectFixture(`${path}-${turn}-${ordinal}`, turn, ordinal), file_id: `file-${path}-${turn}`, path }],
+    });
     const client = stubFilesClient({
       listProjectSourceWalk: async (_projectId: string, opts?: { baseline?: string }) => ({
         baseline: opts?.baseline ?? "presentation",
-        files: [fileFixture("a.go", [3])], turns: [], commands: [], git_changes: [],
+        files: [turnFile("a.go", 4, 3), turnFile("b.go", 5, 4), turnFile("c.go", 6, 5)],
+        turns: [], commands: [], git_changes: [],
         commit_available: true,
       }),
       readComparison: (async () => {
@@ -640,15 +647,27 @@ describe("the diffs page", () => {
     const [address, setAddress] = createSignal<DiffsAddress>(TURN);
     render(() => <DiffsPage projectId="p1" client={client} address={address()} onWalkTurn={() => {}} />);
 
-    const noticeCodes = () =>
-      (selectProjectNoticeGroups(store.index()).find((group) => group.projectId === "p1")?.notices ?? [])
-        .map((notice) => notice.code);
+    const notices = () =>
+      selectProjectNoticeGroups(store.index()).find((group) => group.projectId === "p1")?.notices ?? [];
 
-    await waitFor(() => expect(noticeCodes()).toContain("diffs_unavailable"));
+    await waitFor(() =>
+      expect(notices()).toMatchObject([{ code: "files_diffs_unavailable", message: "transient section failure" }]),
+    );
+    const firstId = notices()[0]!.id;
+    store.dismiss(firstId);
+    await waitFor(() => expect(notices()).toHaveLength(0));
 
+    // Healthy comparison clears the latched error signal.
     shouldFail = false;
     setAddress({ kind: "turn", sessionId: "s1", turn: 5, messageId: "s1-user-5" });
+    await waitFor(() => expect(screen.getByTestId("diffs-section-header").textContent).toContain("b.go"));
+    expect(notices()).toHaveLength(0);
 
-    await waitFor(() => expect(noticeCodes()).not.toContain("diffs_unavailable"));
+    // An identical failure on a later comparison must fire again instead of being suppressed by the stale latch.
+    shouldFail = true;
+    setAddress({ kind: "turn", sessionId: "s1", turn: 6, messageId: "s1-user-6" });
+    await waitFor(() =>
+      expect(notices()).toMatchObject([{ code: "files_diffs_unavailable", message: "transient section failure" }]),
+    );
   });
 });
