@@ -73,6 +73,7 @@ describe("CodeMirror view patch scroll-anchor correction", () => {
     const internals = view as unknown as ScrollAnchorInternals;
 
     let currentTop = opts.initialTop;
+    let trackIntervening = false;
     let interveningApplied = false;
     const scrollByCalls: Array<[number, number]> = [];
     const directScrollTopWrites: number[] = [];
@@ -88,7 +89,7 @@ describe("CodeMirror view patch scroll-anchor correction", () => {
       },
     });
     scroller.scrollBy = vi.fn((xOrOptions: number | ScrollToOptions, y?: number) => {
-      if (!interveningApplied && opts.interveningNativeDelta !== 0) {
+      if (trackIntervening && !interveningApplied && opts.interveningNativeDelta !== 0) {
         interveningApplied = true;
         currentTop += opts.interveningNativeDelta;
       }
@@ -100,8 +101,10 @@ describe("CodeMirror view patch scroll-anchor correction", () => {
 
     // First measure establishes baseline line heights from real .cm-line DOM rects.
     internals.measure(true);
+    currentTop = opts.initialTop;
     scrollByCalls.length = 0;
     directScrollTopWrites.length = 0;
+    trackIntervening = true;
 
     // Pick a rendered anchor line below line 1 and mutate line 1's rendered DOM height.
     const anchorPos = view.state.doc.line(20).from;
