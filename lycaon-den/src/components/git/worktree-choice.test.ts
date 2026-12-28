@@ -17,10 +17,12 @@ import {
 import { catalogView, catalogWindow, survivingPicks } from "../../test/worktree-catalog-window.ts";
 import {
   clearRepoWorktreePick,
+  pickNavigatedWorktree,
   pickRepoWorktree,
   recoverPickRefusal,
   repoWorktreeChoice,
 } from "./git-worktree-inspection.ts";
+import { renameSourcePath } from "../../files/commands/project-files-lifecycle.ts";
 import { useGitCheckoutWorktrees } from "./useGitCheckoutWorktrees.ts";
 import { createWorktreeChoiceScope, loadWorktreeInventory, resetWorktreeInventoryForTests } from "./worktree-inventory.ts";
 
@@ -247,5 +249,256 @@ describe("worktree choice per chat", () => {
       expect(loads(), `${shape.name}: another chat`).toBe(3 * entries.length - 2);
       scope.dispose();
     }
+  });
+
+  it("attributes delayed pick refusal to the originating chat without clearing another chat or replaying writes", async () => {
+    const appStore = createAppStore();
+    const client = stubClient({
+      listGitWorktrees: vi.fn(async (_p: string, repoId: string) => ({
+        repo_id: repoId,
+        project_checkout_id: "wt-primary",
+        worktrees: [
+          {
+            worktree_id: "wt-primary",
+            kind: "primary" as const,
+            path: "/repos/primary",
+            branch: "main",
+            detached: false,
+            locked: false,
+            prunable: false,
+            available: true,
+            managed: false,
+            is_project_checkout: true,
+            bound_to_session: false,
+            created_by_chat: false,
+            used_by_chat: false,
+            worker_ids: [],
+            status_cached: false,
+          },
+        ],
+      })),
+    });
+    const scope = createWorktreeChoiceScope({ appStore, client: () => client, activeProjectId: () => P, loadRepos: async () => [] });
+    onTestFinished(scope.dispose);
+
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-shared");
+    appStore.actions.setGitWorktreeTarget(P, "chat-b", "repo-1", "wt-shared");
+    appStore.actions.setCurrentSession(catalogSession("chat-a"));
+    flush();
+
+    let rejectWrite!: (err: unknown) => void;
+    const run = vi.fn(() => new Promise<string>((_res, rej) => { rejectWrite = rej; }));
+    const pending = recoverPickRefusal("write", { projectId: P, worktreeIds: ["wt-shared"] }, run);
+
+    // Switch to chat-b before the refusal settles.
+    appStore.actions.setCurrentSession(catalogSession("chat-b"));
+    flush();
+
+    rejectWrite(refusal());
+    await expect(pending).rejects.toBeInstanceOf(LycaonApiError);
+    flush();
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBeUndefined();
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-b")).toBe("wt-shared");
+  });
+
+  it("preserves another chat's pick and never replays renameSourcePath on delayed refusal", async () => {
+    const appStore = createAppStore();
+    let rejectRename!: (err: unknown) => void;
+    const renameProjectSource = vi.fn(() => new Promise<never>((_res, rej) => { rejectRename = rej; }));
+    const client = stubClient({
+      renameProjectSource,
+      listGitWorktrees: vi.fn(async (_p: string, repoId: string) => ({
+        repo_id: repoId,
+        project_checkout_id: "wt-primary",
+        worktrees: [],
+      })),
+    });
+    const scope = createWorktreeChoiceScope({ appStore, client: () => client, activeProjectId: () => P, loadRepos: async () => [] });
+    onTestFinished(scope.dispose);
+
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-shared");
+    appStore.actions.setGitWorktreeTarget(P, "chat-b", "repo-1", "wt-shared");
+    appStore.actions.setCurrentSession(catalogSession("chat-a"));
+    flush();
+
+    const pending = renameSourcePath(
+      client,
+      P,
+      { rootId: "root-1", from: "a.ts", to: "b.ts", isDir: false },
+      { guardDirtyUnderPath: async () => "proceed", confirmChange: vi.fn(), rootLabelFor: () => "repo" },
+      "chat-a",
+    );
+
+    appStore.actions.setCurrentSession(catalogSession("chat-b"));
+    flush();
+
+    rejectRename(refusal());
+    await expect(pending).rejects.toBeInstanceOf(LycaonApiError);
+    flush();
+
+    expect(renameProjectSource).toHaveBeenCalledTimes(1);
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBeUndefined();
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-b")).toBe("wt-shared");
+  });
+
+  it("preserves a newer pick in the originating chat including A->B->A while a refusal is in flight", async () => {
+    const appStore = createAppStore();
+    const client = stubClient({
+      listGitWorktrees: vi.fn(async (_p: string, repoId: string) => ({
+        repo_id: repoId,
+        project_checkout_id: "wt-primary",
+        worktrees: [],
+      })),
+    });
+    const scope = createWorktreeChoiceScope({ appStore, client: () => client, activeProjectId: () => P, loadRepos: async () => [] });
+    onTestFinished(scope.dispose);
+
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-a");
+    appStore.actions.setCurrentSession(catalogSession("chat-a"));
+    flush();
+
+    // Case 1: newer distinct pick wt-a -> wt-b in originating chat while write is in flight.
+    let rejectFirst!: (err: unknown) => void;
+    const runFirst = vi.fn(() => new Promise<string>((_res, rej) => { rejectFirst = rej; }));
+    const first = recoverPickRefusal("write", { projectId: P, worktreeIds: ["wt-a"] }, runFirst);
+
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-b");
+    flush();
+
+    rejectFirst(refusal());
+    await expect(first).rejects.toBeInstanceOf(LycaonApiError);
+    flush();
+    expect(runFirst).toHaveBeenCalledTimes(1);
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBe("wt-b");
+
+    // Case 2: A->B->A re-pick (wt-b -> wt-c -> wt-b) in originating chat while write is in flight.
+    let rejectABA!: (err: unknown) => void;
+    const runABA = vi.fn(() => new Promise<string>((_res, rej) => { rejectABA = rej; }));
+    const aba = recoverPickRefusal("write", { projectId: P, worktreeIds: ["wt-b"] }, runABA);
+
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-c");
+    flush();
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-b");
+    flush();
+
+    rejectABA(refusal());
+    await expect(aba).rejects.toBeInstanceOf(LycaonApiError);
+    flush();
+    expect(runABA).toHaveBeenCalledTimes(1);
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBe("wt-b");
+  });
+
+  it("drops stale pickNavigatedWorktree after chat switch, A->B->A navigation, or newer pick during lookup", async () => {
+    const appStore = createAppStore();
+    let resolveList!: () => void;
+    const listGitWorktrees = vi.fn(
+      (_p: string, repoId: string) =>
+        new Promise<{ repo_id: string; project_checkout_id: string; worktrees: Array<Record<string, unknown>> }>((resolve) => {
+          resolveList = () =>
+            resolve({
+              repo_id: repoId,
+              project_checkout_id: "wt-primary",
+              worktrees: [
+                {
+                  worktree_id: "wt-primary",
+                  kind: "primary",
+                  path: "/repos/primary",
+                  branch: "main",
+                  detached: false,
+                  locked: false,
+                  prunable: false,
+                  available: true,
+                  managed: false,
+                  is_project_checkout: true,
+                  bound_to_session: false,
+                  created_by_chat: false,
+                  used_by_chat: false,
+                  worker_ids: [],
+                  status_cached: false,
+                },
+                {
+                  worktree_id: "wt-nav",
+                  kind: "linked",
+                  path: "/repos/nav",
+                  branch: "feat/nav",
+                  detached: false,
+                  locked: false,
+                  prunable: false,
+                  available: true,
+                  managed: false,
+                  is_project_checkout: false,
+                  bound_to_session: false,
+                  created_by_chat: false,
+                  used_by_chat: false,
+                  worker_ids: [],
+                  status_cached: false,
+                },
+              ],
+            });
+        }),
+    );
+    const client = stubClient({ listGitWorktrees: listGitWorktrees as never });
+    const scope = createWorktreeChoiceScope({
+      appStore,
+      client: () => client,
+      activeProjectId: () => P,
+      loadRepos: async () => ["repo-1"],
+    });
+    onTestFinished(scope.dispose);
+
+    // 1. Chat switch A -> B while unknown worktree lookup is pending: must not write onto chat-b.
+    appStore.actions.setCurrentSession(catalogSession("chat-a"));
+    flush();
+    const navSwitch = pickNavigatedWorktree(appStore, P, "wt-nav");
+    await Promise.resolve();
+    appStore.actions.setCurrentSession(catalogSession("chat-b"));
+    flush();
+    resolveList();
+    await navSwitch;
+    flush();
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBeUndefined();
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-b")).toBeUndefined();
+
+    // 2. Chat switch A -> B -> A while lookup is pending: sessionViewEpoch changed, must not write onto chat-a.
+    resetWorktreeInventoryForTests();
+    const scope2 = createWorktreeChoiceScope({
+      appStore,
+      client: () => client,
+      activeProjectId: () => P,
+      loadRepos: async () => ["repo-1"],
+    });
+    onTestFinished(scope2.dispose);
+    appStore.actions.setCurrentSession(catalogSession("chat-a"));
+    flush();
+    const navABA = pickNavigatedWorktree(appStore, P, "wt-nav");
+    await Promise.resolve();
+    appStore.actions.setCurrentSession(catalogSession("chat-b"));
+    flush();
+    appStore.actions.setCurrentSession(catalogSession("chat-a"));
+    flush();
+    resolveList();
+    await navABA;
+    flush();
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBeUndefined();
+
+    // 3. Newer manual pick in chat-a while lookup is pending: preserves newer pick.
+    resetWorktreeInventoryForTests();
+    const scope3 = createWorktreeChoiceScope({
+      appStore,
+      client: () => client,
+      activeProjectId: () => P,
+      loadRepos: async () => ["repo-1"],
+    });
+    onTestFinished(scope3.dispose);
+    const navNewerPick = pickNavigatedWorktree(appStore, P, "wt-nav");
+    await Promise.resolve();
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-newer");
+    flush();
+    resolveList();
+    await navNewerPick;
+    flush();
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBe("wt-newer");
   });
 });
