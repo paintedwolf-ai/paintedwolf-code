@@ -44,6 +44,21 @@ async function resolveFormatSettings(args: ResolveArgs): Promise<Resolution> {
   }
 }
 
+function matchesBufferIdentity(
+  current: FileBuffer | undefined,
+  expected: Pick<FileBuffer, "rootId" | "path"> & Partial<Pick<FileBuffer, "worktreeId" | "branchId">>,
+): boolean {
+  if (!current || current.kind !== "text" || current.jobId || current.checkoutUnavailable) {
+    return false;
+  }
+  return (
+    current.rootId === expected.rootId &&
+    current.path === expected.path &&
+    current.worktreeId === expected.worktreeId &&
+    current.branchId === expected.branchId
+  );
+}
+
 /** Resolve formatting settings for a loaded buffer and store them on the buffer. */
 export async function loadFormatSettingsForBuffer(args: {
   client: LycaonClient;
@@ -56,24 +71,33 @@ export async function loadFormatSettingsForBuffer(args: {
   const bKey = bufferRequestKey(args.projectId, args.key);
   const requestId = ++nextFormatRequestId;
   latestBufferRequest.set(bKey, requestId);
-  if (args.buffer.kind !== "text" || args.buffer.jobId || args.buffer.checkoutUnavailable || args.isOutside) {
-    setFilesBufferFormatSettings(args.projectId, args.key, undefined);
-    return;
+  try {
+    if (args.buffer.kind !== "text" || args.buffer.jobId || args.buffer.checkoutUnavailable || args.isOutside) {
+      setFilesBufferFormatSettings(args.projectId, args.key, undefined);
+      return;
+    }
+    const hadTrackedBuffer = Boolean(projectFilesState(args.projectId).byKey[args.key]);
+    const worktreeId = bufferCheckoutWorktreeId(args.projectId, args.buffer, activeProjectWorktreeIds(args.projectId));
+    const resolution = await resolveFormatSettings({
+      client: args.client,
+      projectId: args.projectId,
+      rootId: args.buffer.rootId,
+      path: args.buffer.path,
+      sessionId: args.sessionId,
+      worktreeId,
+    });
+    if (latestBufferRequest.get(bKey) !== requestId) return;
+    const current = projectFilesState(args.projectId).byKey[args.key];
+    if (hadTrackedBuffer ? !matchesBufferIdentity(current, args.buffer) : current && !matchesBufferIdentity(current, args.buffer)) {
+      return;
+    }
+    // A failed resolution keeps the buffer's current settings.
+    if (resolution.ok) setFilesBufferFormatSettings(args.projectId, args.key, resolution.sources);
+  } finally {
+    if (latestBufferRequest.get(bKey) === requestId) {
+      latestBufferRequest.delete(bKey);
+    }
   }
-  const worktreeId = bufferCheckoutWorktreeId(args.projectId, args.buffer, activeProjectWorktreeIds(args.projectId));
-  const resolution = await resolveFormatSettings({
-    client: args.client,
-    projectId: args.projectId,
-    rootId: args.buffer.rootId,
-    path: args.buffer.path,
-    sessionId: args.sessionId,
-    worktreeId,
-  });
-  if (latestBufferRequest.get(bKey) !== requestId) return;
-  const current = projectFilesState(args.projectId).byKey[args.key];
-  if (current && (current.rootId !== args.buffer.rootId || current.path !== args.buffer.path)) return;
-  // A failed resolution keeps the buffer's current settings.
-  if (resolution.ok) setFilesBufferFormatSettings(args.projectId, args.key, resolution.sources);
 }
 
 /** Re-resolve open root buffers after a configuration change. */
@@ -87,41 +111,61 @@ export async function refreshOpenFormatSettings(args: {
   if (args.isOutside) return;
   const rKey = rootRefreshKey(args.projectId, args.rootId);
   const refreshId = ++nextFormatRequestId;
-  latestRootRefresh.set(rKey, refreshId);
 
   const state = projectFilesState(args.projectId);
-  const buffers = state.order
+  const eligible = state.order
     .map((key) => ({ key, buffer: state.byKey[key] }))
     .filter(
       (row): row is { key: FileBufferKey; buffer: FileBuffer } =>
         row.buffer?.rootId === args.rootId &&
         row.buffer.kind === "text" &&
-        !row.buffer.jobId,
-    );
-  for (const { key, buffer } of buffers) {
-    if (buffer.checkoutUnavailable) continue;
-    const bKey = bufferRequestKey(args.projectId, key);
-    latestBufferRequest.set(bKey, refreshId);
-    const worktreeId = bufferCheckoutWorktreeId(args.projectId, buffer, activeProjectWorktreeIds(args.projectId));
-    const resolution = await resolveFormatSettings({
-      client: args.client,
-      projectId: args.projectId,
-      rootId: buffer.rootId,
-      path: buffer.path,
-      sessionId: args.sessionId,
-      worktreeId,
-    });
-    if (latestRootRefresh.get(rKey) !== refreshId) return;
-    if (latestBufferRequest.get(bKey) !== refreshId) continue;
-    if (!resolution.ok) continue;
-    const current = projectFilesState(args.projectId).byKey[key];
-    if (
-      !current ||
-      current.rootId !== buffer.rootId ||
-      current.path !== buffer.path
-    ) {
-      continue;
+        !row.buffer.jobId &&
+        !row.buffer.checkoutUnavailable,
+    )
+    .map(({ key, buffer }) => ({
+      key,
+      bKey: bufferRequestKey(args.projectId, key),
+      buffer,
+    }));
+
+  // Establish ownership for all eligible buffers before the first await so a
+  // newer direct load on a later buffer is never clobbered when this refresh resumes.
+  latestRootRefresh.set(rKey, refreshId);
+  for (const entry of eligible) {
+    latestBufferRequest.set(entry.bKey, refreshId);
+  }
+
+  try {
+    for (const { key, bKey, buffer } of eligible) {
+      if (latestRootRefresh.get(rKey) !== refreshId) return;
+      if (latestBufferRequest.get(bKey) !== refreshId) continue;
+      const beforeAwait = projectFilesState(args.projectId).byKey[key];
+      if (!matchesBufferIdentity(beforeAwait, buffer)) continue;
+
+      const worktreeId = bufferCheckoutWorktreeId(args.projectId, buffer, activeProjectWorktreeIds(args.projectId));
+      const resolution = await resolveFormatSettings({
+        client: args.client,
+        projectId: args.projectId,
+        rootId: buffer.rootId,
+        path: buffer.path,
+        sessionId: args.sessionId,
+        worktreeId,
+      });
+      if (latestRootRefresh.get(rKey) !== refreshId) return;
+      if (latestBufferRequest.get(bKey) !== refreshId) continue;
+      if (!resolution.ok) continue;
+      const current = projectFilesState(args.projectId).byKey[key];
+      if (!matchesBufferIdentity(current, buffer)) continue;
+      setFilesBufferFormatSettings(args.projectId, key, resolution.sources);
     }
-    setFilesBufferFormatSettings(args.projectId, key, resolution.sources);
+  } finally {
+    if (latestRootRefresh.get(rKey) === refreshId) {
+      latestRootRefresh.delete(rKey);
+    }
+    for (const entry of eligible) {
+      if (latestBufferRequest.get(entry.bKey) === refreshId) {
+        latestBufferRequest.delete(entry.bKey);
+      }
+    }
   }
 }

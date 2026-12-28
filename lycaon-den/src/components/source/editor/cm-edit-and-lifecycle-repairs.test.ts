@@ -58,6 +58,49 @@ describe("CodeMirror editing, indentation, and save hygiene", () => {
     expect(joined.state.selection.main.head).toBe(21);
   });
 
+  it("joins overlapping line selections as a full union, handles same-line whitespace shrink, and undoes cleanly", () => {
+    // Disjoint character ranges on lines 1->2 and 2->3 share line 2: full union 1..3 must join.
+    const overlapping = EditorState.create({
+      doc: "alpha\nbeta gamma\ndelta",
+      selection: EditorSelection.create(
+        [
+          EditorSelection.range(0, 10), // line 1 -> line 2 ("alpha\nbeta")
+          EditorSelection.range(11, 22), // line 2 -> line 3 ("gamma\ndelta")
+        ],
+        1,
+      ),
+      extensions: [EditorState.allowMultipleSelections.of(true), history()],
+    });
+    const merged = runCmd(overlapping, joinLines);
+    expect(merged.applied).toBe(true);
+    expect(merged.state.doc.toString()).toBe("alpha beta gamma delta");
+    expect(merged.state.selection.mainIndex).toBe(0);
+    expect(merged.state.selection.main.head).toBe(6);
+    expect(runCmd(merged.state, undo).state.doc.toString()).toBe("alpha\nbeta gamma\ndelta");
+
+    // Two cursors on the same line with trailing whitespace shrink + a final-line cursor
+    const sameLineShrink = EditorState.create({
+      doc: "foo    \n   bar\nend",
+      selection: EditorSelection.create(
+        [
+          EditorSelection.cursor(1),
+          EditorSelection.cursor(6), // inside trailing whitespace that shrinks
+          EditorSelection.cursor(17), // on final line (cannot join, must map cleanly)
+        ],
+        2,
+      ),
+      extensions: [EditorState.allowMultipleSelections.of(true), history()],
+    });
+    const shrunk = runCmd(sameLineShrink, joinLines);
+    expect(shrunk.applied).toBe(true);
+    expect(shrunk.state.doc.toString()).toBe("foo bar\nend");
+    expect(shrunk.state.selection.ranges).toHaveLength(2);
+    expect(shrunk.state.selection.mainIndex).toBe(1);
+    expect(shrunk.state.selection.ranges[0]!.head).toBe(4);
+    expect(shrunk.state.selection.ranges[1]!.head).toBe(10);
+    expect(runCmd(shrunk.state, undo).state.doc.toString()).toBe("foo    \n   bar\nend");
+  });
+
   it("shifts untouched cursors and preserves direction and primary index across Unicode case expansion", () => {
     const state = EditorState.create({
       doc: "ß   abc",
@@ -354,6 +397,65 @@ describe("CodeMirror lifecycle and language lookup", () => {
     await slowLoad;
     expect(projectFilesState(projectId).byKey[keyB]?.editorConfig?.indentSize).toBe(6);
     expect(projectFilesState(projectId).byKey[keyA]?.editorConfig?.indentSize).toBe(4);
+  });
+
+  it("prevents a resumed root refresh from clobbering a newer direct load on a later buffer and protects replaced keys", async () => {
+    const projectId = "proj-format-ownership";
+    const rootId = "root-1";
+    const key1 = openFilesBuffer(projectId, { rootId, rootLabel: "repo", path: "src/first.ts", intent: "permanent" });
+    const key2 = openFilesBuffer(projectId, { rootId, rootLabel: "repo", path: "src/second.ts", intent: "permanent" });
+    for (const [key, path] of [[key1, "src/first.ts"], [key2, "src/second.ts"]] as const) {
+      applyFilesBufferLoad(projectId, key, {
+        file_id: "", version_id: "", workspace_id: "workspace-1", workspace_kind: "project", path,
+        content: "export const v = 1;\n", sha256: path, encoding: "utf-8", writable: true,
+        over_limit: false, binary: false, size_bytes: 20,
+      });
+    }
+
+    const mkResp = (path: string, indentSize: number): SourceFormatSettings => ({
+      path,
+      root_id: rootId,
+      config_names: [".editorconfig"],
+      sources: [{ tool: "editorconfig", configs: [".editorconfig"], settings: { indent_style: "space", indent_size: indentSize } as FormatSettings }],
+    });
+
+    const pending: Array<{ path: string; resolve: (v: SourceFormatSettings) => void }> = [];
+    const client = stubClient({
+      getProjectSourceFormatSettings: vi.fn((_p, path) => new Promise<SourceFormatSettings>((resolve) => {
+        pending.push({ path, resolve });
+      })),
+    });
+
+    // Start a root refresh: buffer 1 is delayed in flight.
+    const refresh = refreshOpenFormatSettings({ client, projectId, rootId });
+    await vi.waitFor(() => expect(pending.length).toBe(1));
+    expect(pending[0]!.path).toBe("src/first.ts");
+
+    // While buffer 1 is still awaiting, a newer direct load runs and completes for buffer 2.
+    const buf2 = projectFilesState(projectId).byKey[key2]!;
+    const direct2 = loadFormatSettingsForBuffer({ client, projectId, key: key2, buffer: buf2 });
+    await vi.waitFor(() => expect(pending.length).toBe(2));
+    expect(pending[1]!.path).toBe("src/second.ts");
+    pending[1]!.resolve(mkResp("src/second.ts", 2));
+    await direct2;
+    expect(projectFilesState(projectId).byKey[key2]?.editorConfig?.indentSize).toBe(2);
+
+    // Now the old refresh finishes buffer 1 and resumes — it must NOT re-fetch or overwrite buffer 2.
+    pending[0]!.resolve(mkResp("src/first.ts", 8));
+    await refresh;
+    expect(pending.length).toBe(2);
+    expect(projectFilesState(projectId).byKey[key1]?.editorConfig?.indentSize).toBe(8);
+    expect(projectFilesState(projectId).byKey[key2]?.editorConfig?.indentSize).toBe(2);
+
+    // Replacement at the same key (e.g. workspace/worktree change) blocks an in-flight load from writing stale settings.
+    const buf1 = projectFilesState(projectId).byKey[key1]!;
+    const inFlight = loadFormatSettingsForBuffer({ client, projectId, key: key1, buffer: buf1 });
+    await vi.waitFor(() => expect(pending.length).toBe(3));
+    const currentState = projectFilesState(projectId);
+    currentState.byKey[key1] = { ...buf1, worktreeId: "wt-replacement" };
+    pending[2]!.resolve(mkResp("src/first.ts", 6));
+    await inFlight;
+    expect(projectFilesState(projectId).byKey[key1]?.editorConfig?.indentSize).toBe(8);
   });
 
   it("guards BASENAMES and DETECTED_LANGUAGE_TO_LABEL against inherited Object.prototype names", () => {

@@ -156,11 +156,15 @@ export const undoSelection: StateCommand = undoSelectionHistory;
 
 export const joinLines: StateCommand = ({ state, dispatch }) => {
   if (state.readOnly) return false;
-  const changes: ChangeSpec[] = [];
-  const selections: import("@codemirror/state").SelectionRange[] = [];
-  let any = false;
-  let docOffset = 0;
-  let lastEndLine = 0;
+  type JoinGroup = {
+    startNum: number;
+    endNum: number;
+    joinAt: number;
+    selectionIndex: number;
+  };
+  const groups: JoinGroup[] = [];
+  const rangeGroup: Array<JoinGroup | null> = [];
+
   for (const range of state.selection.ranges) {
     const startLine = state.doc.lineAt(range.from);
     let endLine = state.doc.lineAt(
@@ -168,48 +172,82 @@ export const joinLines: StateCommand = ({ state, dispatch }) => {
     );
     if (range.empty || endLine.number === startLine.number) {
       if (startLine.number >= state.doc.lines) {
-        selections.push(EditorSelection.cursor(range.head + docOffset));
+        rangeGroup.push(null);
         continue;
       }
       endLine = state.doc.line(startLine.number + 1);
     }
-    if (startLine.number <= lastEndLine) {
-      selections.push(EditorSelection.cursor(Math.max(0, range.head + docOffset)));
-      continue;
+    const last = groups[groups.length - 1];
+    if (last && startLine.number <= last.endNum) {
+      last.endNum = Math.max(last.endNum, endLine.number);
+      rangeGroup.push(last);
+    } else {
+      const group: JoinGroup = {
+        startNum: startLine.number,
+        endNum: endLine.number,
+        joinAt: 0,
+        selectionIndex: -1,
+      };
+      groups.push(group);
+      rangeGroup.push(group);
     }
-    lastEndLine = endLine.number;
+  }
+
+  if (groups.length === 0) return false;
+
+  const changes: ChangeSpec[] = [];
+  let docOffset = 0;
+  for (const group of groups) {
+    const startLine = state.doc.line(group.startNum);
+    const endLine = state.doc.line(group.endNum);
     const from = startLine.from;
     const to = endLine.to;
-    const firstText = state.doc.line(startLine.number).text.replace(/[ \t]+$/u, "");
+    const firstText = startLine.text.replace(/[ \t]+$/u, "");
     const tailParts: string[] = [];
-    for (let n = startLine.number + 1; n <= endLine.number; n++) {
+    for (let n = group.startNum + 1; n <= group.endNum; n++) {
       const trimmed = state.doc.line(n).text.trim();
       if (trimmed.length > 0) tailParts.push(trimmed);
     }
     let joined: string;
-    let joinAt: number;
     if (firstText.length > 0 && tailParts.length > 0) {
       joined = `${firstText} ${tailParts.join(" ")}`;
-      joinAt = from + docOffset + firstText.length + 1;
+      group.joinAt = from + docOffset + firstText.length + 1;
     } else if (firstText.length > 0) {
       joined = firstText;
-      joinAt = from + docOffset + firstText.length;
+      group.joinAt = from + docOffset + firstText.length;
     } else {
       joined = tailParts.join(" ");
-      joinAt = from + docOffset;
+      group.joinAt = from + docOffset;
     }
     changes.push({ from, to, insert: joined });
-    selections.push(EditorSelection.cursor(joinAt));
     docOffset += joined.length - (to - from);
-    any = true;
   }
-  if (!any) return false;
+
+  const changeSet = state.changes(changes);
+  const selections: import("@codemirror/state").SelectionRange[] = [];
+  let nextMainIndex = 0;
+  for (let i = 0; i < state.selection.ranges.length; i++) {
+    const group = rangeGroup[i];
+    if (group) {
+      if (group.selectionIndex === -1) {
+        group.selectionIndex = selections.length;
+        selections.push(EditorSelection.cursor(group.joinAt));
+      }
+      if (i === state.selection.mainIndex) {
+        nextMainIndex = group.selectionIndex;
+      }
+    } else {
+      const mapped = changeSet.mapPos(state.selection.ranges[i].head, 1);
+      if (i === state.selection.mainIndex) {
+        nextMainIndex = selections.length;
+      }
+      selections.push(EditorSelection.cursor(mapped));
+    }
+  }
+
   apply(state, dispatch, {
-    changes,
-    selection: EditorSelection.create(
-      selections,
-      Math.min(state.selection.mainIndex, selections.length - 1),
-    ),
+    changes: changeSet,
+    selection: EditorSelection.create(selections, nextMainIndex),
     userEvent: "input",
   });
   return true;
