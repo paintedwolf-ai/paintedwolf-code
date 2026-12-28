@@ -271,7 +271,7 @@ func TestWorkflowObligationFrozenRootReplacementWithRetainedFindingsAndInvalidPr
 	}
 
 	// Tampered stored proof must stay blocked.
-	_, err = rawDB.ExecContext(ctx, `UPDATE full_pass_root_proofs SET result_digest = 'tampered-digest' WHERE pass_id = ?`, passID)
+	_, err = rawDB.ExecContext(ctx, `UPDATE scan_pass_root_proofs SET result_digest = 'tampered-digest' WHERE pass_id = ?`, passID)
 	testutil.FailErr(t, "tamper proof", err)
 	blocked, err := ob.Status(ctx, runID, "ingest")
 	testutil.FailErr(t, "status with tampered proof", err)
