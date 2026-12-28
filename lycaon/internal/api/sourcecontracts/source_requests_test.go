@@ -3,6 +3,8 @@ package sourcecontracts
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -506,6 +508,7 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 	}
 
 	// Order undo and redo first so seedRenameID is the active history head.
+	var extraRenameID string
 	cases := []durableCase{
 		{
 			name:          "undo",
@@ -518,11 +521,32 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 				})
 			},
 			prepareFail: func() {
-				testutil.FailErr(t, "seed undo blocker", os.WriteFile(filepath.Join(root, "hist.txt"), []byte("blocker"), 0o600))
+				// Push a newer rename on top of seedRenameID so expected_entry_id fails first.
+				testutil.FailErr(t, "seed extra file", os.WriteFile(filepath.Join(root, "extra.txt"), []byte("tmp"), 0o600))
+				extraRenameID = uuid.NewString()
+				extraCh := watchOp(extraRenameID)
+				rec := httptest.NewRecorder()
+				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/rename", bytes.NewReader(mustJSON(wire.RenameProjectSourceRequest{
+					OperationID: extraRenameID, RootID: rootID, From: "extra.txt", To: "extra-moved.txt",
+				}))))
+				if rec.Code != http.StatusAccepted {
+					t.Fatalf("extra rename status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+				}
+				awaitTerminalSourceOperation(t, srv, p.ID, extraRenameID, extraCh, wire.SourceOperationStateCompleted, http.StatusOK)
 			},
 			wantFailStatus: http.StatusConflict,
 			fixCondition: func() {
-				testutil.FailErr(t, "remove undo blocker", os.Remove(filepath.Join(root, "hist.txt")))
+				// Undo extraRenameID so seedRenameID is once again the undo head.
+				undoExtraID := uuid.NewString()
+				undoExtraCh := watchOp(undoExtraID)
+				rec := httptest.NewRecorder()
+				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/history/undo", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
+					OperationID: undoExtraID, ExpectedEntryID: extraRenameID,
+				}))))
+				if rec.Code != http.StatusAccepted {
+					t.Fatalf("undo extra rename status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+				}
+				awaitTerminalSourceOperation(t, srv, p.ID, undoExtraID, undoExtraCh, wire.SourceOperationStateCompleted, http.StatusOK)
 			},
 			wantOKStatus: http.StatusOK,
 			verifyEffect: func() {
@@ -544,11 +568,31 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 				})
 			},
 			prepareFail: func() {
-				testutil.FailErr(t, "seed redo blocker", os.WriteFile(filepath.Join(root, "moved", "hist.txt"), []byte("blocker"), 0o600))
+				// Redo seedRenameID once so history.Redo is empty and the first redo attempt fails.
+				prepRedoID := uuid.NewString()
+				prepRedoCh := watchOp(prepRedoID)
+				rec := httptest.NewRecorder()
+				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/history/redo", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
+					OperationID: prepRedoID, ExpectedEntryID: seedRenameID,
+				}))))
+				if rec.Code != http.StatusAccepted {
+					t.Fatalf("prep redo status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+				}
+				awaitTerminalSourceOperation(t, srv, p.ID, prepRedoID, prepRedoCh, wire.SourceOperationStateCompleted, http.StatusOK)
 			},
 			wantFailStatus: http.StatusConflict,
 			fixCondition: func() {
-				testutil.FailErr(t, "remove redo blocker", os.Remove(filepath.Join(root, "moved", "hist.txt")))
+				// Undo seedRenameID so seedRenameID is back at the redo head.
+				prepUndoID := uuid.NewString()
+				prepUndoCh := watchOp(prepUndoID)
+				rec := httptest.NewRecorder()
+				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/history/undo", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
+					OperationID: prepUndoID, ExpectedEntryID: seedRenameID,
+				}))))
+				if rec.Code != http.StatusAccepted {
+					t.Fatalf("prep undo status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+				}
+				awaitTerminalSourceOperation(t, srv, p.ID, prepUndoID, prepUndoCh, wire.SourceOperationStateCompleted, http.StatusOK)
 			},
 			wantOKStatus: http.StatusOK,
 			verifyEffect: func() {
@@ -696,9 +740,11 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 
 	// Synchronous replace executes inline and is excluded from the durable retry table.
 	testutil.FailErr(t, "seed sync file", os.WriteFile(filepath.Join(root, "sync.txt"), []byte("before"), 0o600))
+	beforeSum := sha256.Sum256([]byte("before"))
 	replaceRec := httptest.NewRecorder()
 	srv.ServeHTTP(replaceRec, contractfixture.NewAuthedRequest(http.MethodPut, "/v1/projects/"+p.ID+"/source", bytes.NewReader(mustJSON(wire.PutProjectSourceRequest{
 		OperationID: uuid.NewString(), RootID: rootID, Path: "sync.txt", Content: "after",
+		Encoding: "utf-8", BaseSha256: hex.EncodeToString(beforeSum[:]),
 	}))))
 	if replaceRec.Code != http.StatusOK {
 		t.Fatalf("synchronous replace status = %d, want 200 (body=%s)", replaceRec.Code, replaceRec.Body.String())
