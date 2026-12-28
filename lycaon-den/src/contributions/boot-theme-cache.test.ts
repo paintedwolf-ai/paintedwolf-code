@@ -179,14 +179,75 @@ describe("boot theme memo", () => {
 });
 
 describe("boot fallback styles", () => {
-  it("prefers the memo's values over the stock literals", () => {
-    // Pinned to window_backdrop.rs stock literals.
-    expect(indexHtml).toContain("var(--den-background, #ffffff)");
-    expect(indexHtml).toContain("var(--den-background, #191817)");
-    expect(indexHtml).toContain("#191817");
+  afterEach(() => {
+    document.documentElement.removeAttribute("data-den-appearance");
+    document.documentElement.style.colorScheme = "";
+    document.querySelectorAll("style[data-boot-test]").forEach((el) => el.remove());
   });
 
-  it("lets a stamped appearance opt out of the OS media query", () => {
-    expect(indexHtml).toContain("html:not([data-den-appearance])");
+  function mountInlineBootStyles(): HTMLStyleElement {
+    const css = [...indexHtml.matchAll(/<style>([\s\S]*?)<\/style>/g)]
+      .map((match) => match[1]!)
+      .join("\n");
+    const el = document.createElement("style");
+    el.setAttribute("data-boot-test", "1");
+    el.textContent = css;
+    document.head.appendChild(el);
+    return el;
+  }
+
+  it("prefers the memo's values over the stock literals when mounted with the boot stylesheet", () => {
+    mountInlineBootStyles();
+
+    // Dark stamped appearance falls back to stock dark when no memo rule is injected.
+    document.documentElement.setAttribute("data-den-appearance", "dark");
+    expect(getComputedStyle(document.documentElement).backgroundColor).toMatch(/#191817|rgb\(25,\s*24,\s*23\)|var\(--den-background,\s*#191817\)/);
+
+    // Light stamped appearance falls back to stock light.
+    document.documentElement.setAttribute("data-den-appearance", "light");
+    expect(getComputedStyle(document.documentElement).backgroundColor).toMatch(/#ffffff|rgb\(255,\s*255,\s*255\)|var\(--den-background,\s*#ffffff\)/);
+
+    // Replaying a memo stylesheet defines --den-background for the stamped scheme.
+    rememberBootPalette("dark", {
+      light: null,
+      dark: theme("acme/kit:nightshade", "dark", "#0b0b10"),
+    });
+    const { root, css } = runBootReplay({ store: memo(), prefersDark: true });
+    expect(root.getAttribute("data-den-appearance")).toBe("dark");
+    const replayStyle = document.createElement("style");
+    replayStyle.setAttribute("data-boot-test", "1");
+    replayStyle.textContent = css;
+    document.head.appendChild(replayStyle);
+
+    document.documentElement.setAttribute("data-den-appearance", "dark");
+    expect(getComputedStyle(document.documentElement).getPropertyValue("--den-background").trim()).toBe("#0b0b10");
+  });
+
+  it("lets a stamped appearance opt out of the unstamped OS dark fallback selector", () => {
+    const styleEl = mountInlineBootStyles();
+    const sheet = styleEl.sheet;
+    expect(sheet).toBeTruthy();
+
+    // Find the prefers-color-scheme: dark media rule in the parsed CSSOM.
+    const rules = Array.from(sheet?.cssRules ?? []);
+    const darkMedia = rules.find(
+      (r) => "conditionText" in r && String((r as CSSMediaRule).conditionText).includes("prefers-color-scheme: dark"),
+    ) as CSSMediaRule | undefined;
+    expect(darkMedia).toBeTruthy();
+
+    const selectors = Array.from(darkMedia?.cssRules ?? [])
+      .map((r) => ("selectorText" in r ? String((r as CSSStyleRule).selectorText) : ""))
+      .filter(Boolean);
+    expect(selectors.length).toBeGreaterThan(0);
+
+    // Every dark-media html rule must match unstamped html and NOT match stamped html.
+    const html = document.documentElement;
+    html.removeAttribute("data-den-appearance");
+    const htmlRules = selectors.filter((s) => s.includes("html"));
+    expect(htmlRules.length).toBeGreaterThan(0);
+    expect(htmlRules.some((s) => html.matches(s.split(",")[0]!.trim()))).toBe(true);
+
+    html.setAttribute("data-den-appearance", "light");
+    expect(htmlRules.every((s) => !html.matches(s.split(",")[0]!.trim()))).toBe(true);
   });
 });
