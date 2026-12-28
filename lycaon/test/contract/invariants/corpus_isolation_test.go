@@ -47,12 +47,14 @@ func TestCatalogAndMirrorRulesReadFixtureCorpusIndependentlyOfStock(t *testing.T
     test_query: test
     hint: bundled keyless
 `
-		const matchingTS = `export const WEB_RESEARCH_CATALOG = [
+		const matchingTS = `export type WebResearchProviderId = "mwmbl" | "hn";
+export const WEB_RESEARCH_CATALOG = [
   { id: "mwmbl", roles: ["results"] },
   { id: "hn", roles: ["results", "seeds"], default_enabled: true },
 ] as const;
 `
-		const spuriousDefaultEnabledTS = `export const WEB_RESEARCH_CATALOG = [
+		const spuriousDefaultEnabledTS = `export type WebResearchProviderId = "mwmbl" | "hn";
+export const WEB_RESEARCH_CATALOG = [
   { id: "mwmbl", roles: ["results"], default_enabled: true },
   { id: "hn", roles: ["results", "seeds"], default_enabled: true },
 ] as const;
@@ -98,5 +100,73 @@ schema:
 		}
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files("all")), rule), invariantstest.Passes, 0)
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files("everything")), rule), invariantstest.Violates, 2)
+	})
+
+	t.Run("web-research union, defaults, duplicates, and nonliteral inputs are rejected with located sites", func(t *testing.T) {
+		t.Parallel()
+		const yamlPath = "lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml"
+		const tsPath = "lycaon-den/src/settings/web-research-catalog.generated.ts"
+		const validYAML = `providers:
+  - id: alpha
+    kind: keyless
+    label: Alpha
+    hint: Alpha search
+    test_query: test
+    roles: [results]
+`
+		const enabledYAML = validYAML + "    default_enabled: true\n"
+		const validRow = `{ id: "alpha", roles: ["results"] }`
+		const enabledRow = `{ id: "alpha", roles: ["results"], default_enabled: true }`
+		render := func(union, rows string) string {
+			return "export type WebResearchProviderId = " + union + ";\nexport const WEB_RESEARCH_CATALOG = [" + rows + "] as const;\n"
+		}
+		rule := invariantstest.Bare(invariantstest.Rule(t, specsync.Family, "web-research-catalog-matches-den"))
+
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			yamlPath: validYAML,
+			tsPath:   render(`"alpha"`, validRow),
+		}), rule), invariantstest.Passes, 0)
+
+		extraUnion := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			yamlPath: validYAML,
+			tsPath:   render(`"alpha" | "ghost"`, validRow),
+		}), rule)
+		invariantstest.Expect(t, extraUnion, invariantstest.Violates, 1)
+		invariantstest.ExpectSite(t, extraUnion.Violations, tsPath, 1, 0, invariants.ID{Call: "web_research_provider_union", Finding: "only_in_registered", Key: "ghost"})
+
+		extraDefault := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			yamlPath: validYAML,
+			tsPath:   render(`"alpha"`, enabledRow),
+		}), rule)
+		invariantstest.Expect(t, extraDefault, invariantstest.Violates, 1)
+		invariantstest.ExpectSite(t, extraDefault.Violations, tsPath, 2, 0, invariants.ID{Call: "web_research_defaults_web_research_catalog", Finding: "only_in_registered", Key: "alpha"})
+
+		missingDefault := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			yamlPath: enabledYAML,
+			tsPath:   render(`"alpha"`, validRow),
+		}), rule)
+		invariantstest.Expect(t, missingDefault, invariantstest.Violates, 1)
+		invariantstest.ExpectSite(t, missingDefault.Violations, yamlPath, 8, 0, invariants.ID{Call: "web_research_defaults_web_research_catalog", Finding: "only_in_declared", Key: "alpha"})
+
+		duplicateRow := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			yamlPath: validYAML,
+			tsPath:   render(`"alpha"`, validRow+", "+validRow),
+		}), rule)
+		invariantstest.Expect(t, duplicateRow, invariantstest.Violates, 1)
+		invariantstest.ExpectSite(t, duplicateRow.Violations, tsPath, 2, 0, invariants.ID{Call: "web_research_providers_web_research_catalog", Finding: "duplicate_in_registered", Key: "alpha"})
+
+		nonliteralDefault := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			yamlPath: validYAML,
+			tsPath:   render(`"alpha"`, `{ id: "alpha", roles: ["results"], default_enabled: enabledFlag }`),
+		}), rule)
+		invariantstest.Expect(t, nonliteralDefault, invariantstest.Violates, 1)
+		invariantstest.ExpectSite(t, nonliteralDefault.Violations, tsPath, 2, 0, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:default_enabled"})
+
+		nonliteralUnion := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			yamlPath: validYAML,
+			tsPath:   render(`"alpha" | OtherId`, validRow),
+		}), rule)
+		invariantstest.Expect(t, nonliteralUnion, invariantstest.Violates, 1)
+		invariantstest.ExpectSite(t, nonliteralUnion.Violations, tsPath, 1, 0, invariants.ID{Call: "check", Finding: "violation", Key: "WebResearchProviderId:nonliteral"})
 	})
 }

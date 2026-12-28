@@ -302,48 +302,181 @@ func snakeCase(value string) string {
 
 type denWebResearchRow struct {
 	id             string
-	roles          []string
+	idLine         int
+	roles          []invariants.Item
 	defaultEnabled bool
+	defaultLine    int
 }
 
-// The generated Den catalog holds the YAML catalog's providers, roles and
-// default-enabled flags.
+type denWebResearchParsed struct {
+	unionFound   bool
+	unionItems   []invariants.Item
+	catalogFound bool
+	rows         []denWebResearchRow
+}
+
+// The generated Den catalog holds the YAML catalog's exported union, providers,
+// roles and default-enabled flags.
 func webResearchCatalogMatchesDen(r *invariants.Run) {
 	const webResearchYAML = "lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml"
-	cat, err := webresearch.ParseCatalog(r.Bytes(webResearchYAML))
+	const optionalDefaults = "a catalog can leave all providers disabled"
+	rawYAML := r.Bytes(webResearchYAML)
+	cat, err := webresearch.ParseCatalog(rawYAML)
 	must(r, "load the web research catalog", err)
-	rows := parseDenWebResearchCatalog(r, webResearchCatalogPath)
-	ids := make([]string, 0, len(rows))
-	byID := make(map[string]denWebResearchRow, len(rows))
-	for _, row := range rows {
-		ids = append(ids, row.id)
-		byID[row.id] = row
+
+	yamlIDLines, yamlDefaultLines, yamlRoleLines := parseWebResearchYAMLSites(rawYAML)
+	wantIDs := make([]invariants.Item, 0, len(cat.Entries()))
+	wantDefaults := make([]invariants.Item, 0)
+	wantRoles := make(map[string][]invariants.Item, len(cat.Entries()))
+	for _, entry := range cat.Entries() {
+		idLine := yamlIDLines[entry.ID]
+		wantIDs = append(wantIDs, invariants.InputItem(invariants.InputSite{File: webResearchYAML, Line: idLine, Key: entry.ID}))
+		if entry.DefaultEnabled {
+			defLine := yamlDefaultLines[entry.ID]
+			if defLine == 0 {
+				defLine = idLine
+			}
+			wantDefaults = append(wantDefaults, invariants.InputItem(invariants.InputSite{File: webResearchYAML, Line: defLine, Key: entry.ID}))
+		}
+		if len(entry.Roles) > 0 {
+			roleLines := yamlRoleLines[entry.ID]
+			items := make([]invariants.Item, 0, len(entry.Roles))
+			for _, role := range entry.Roles {
+				line := roleLines[string(role)]
+				if line == 0 {
+					line = idLine
+				}
+				items = append(items, invariants.InputItem(invariants.InputSite{File: webResearchYAML, Line: line, Key: string(role)}))
+			}
+			wantRoles[entry.ID] = items
+		} else {
+			wantRoles[entry.ID] = []invariants.Item{invariants.InputItem(invariants.InputSite{File: webResearchYAML, Line: idLine, Key: string(webresearch.RoleResults)})}
+		}
 	}
-	r.ExactCoverage("web_research_provider_ids",
-		invariants.Side{Name: "catalog WebResearchProviderId", Items: inputItems(webResearchYAML, cat.IDs())},
-		invariants.Side{Name: "Den WebResearchProviderId", Items: inputItems(webResearchCatalogPath, ids)},
+
+	parsed := parseDenWebResearchCatalog(r, webResearchCatalogPath)
+	if !parsed.unionFound {
+		r.ReportAtFile(webResearchCatalogPath, 1, invariants.ID{Call: "check", Finding: "violation", Key: "WebResearchProviderId"}, "missing exported type WebResearchProviderId")
+	} else {
+		r.ExactCoverage("web_research_provider_union",
+			invariants.Side{Name: "providers", Items: wantIDs},
+			invariants.Side{Name: "WebResearchProviderId", Items: parsed.unionItems},
+		)
+	}
+	if !parsed.catalogFound {
+		r.ReportAtFile(webResearchCatalogPath, 1, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG"}, "missing exported const WEB_RESEARCH_CATALOG")
+		return
+	}
+
+	gotIDs := make([]invariants.Item, 0, len(parsed.rows))
+	gotDefaults := make([]invariants.Item, 0)
+	gotRoles := make(map[string][]invariants.Item, len(parsed.rows))
+	for _, row := range parsed.rows {
+		gotIDs = append(gotIDs, invariants.InputItem(invariants.InputSite{File: webResearchCatalogPath, Line: row.idLine, Key: row.id}))
+		if row.defaultEnabled {
+			gotDefaults = append(gotDefaults, invariants.InputItem(invariants.InputSite{File: webResearchCatalogPath, Line: row.defaultLine, Key: row.id}))
+		}
+		gotRoles[row.id] = row.roles
+	}
+	r.ExactCoverage("web_research_providers_web_research_catalog",
+		invariants.Side{Name: "providers", Items: wantIDs},
+		invariants.Side{Name: "WEB_RESEARCH_CATALOG", Items: gotIDs},
+	)
+	r.ExactCoverage("web_research_defaults_web_research_catalog",
+		invariants.Side{Name: "enabled providers", Items: wantDefaults, AllowEmptyReason: optionalDefaults},
+		invariants.Side{Name: "WEB_RESEARCH_CATALOG enabled", Items: gotDefaults, AllowEmptyReason: optionalDefaults},
 	)
 	for _, entry := range cat.Entries() {
-		got, ok := byID[entry.ID]
-		if !ok {
-			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "WEB_RESEARCH_CATALOG has no entry %s", entry.ID)
-			continue
-		}
-		want := []string{string(webresearch.RoleResults)}
-		if len(entry.Roles) > 0 {
-			want = nil
-			for _, role := range entry.Roles {
-				want = append(want, string(role))
-			}
-		}
-		r.ExactCoverage(callIdent("web_research_roles", entry.ID),
-			invariants.Side{Name: entry.ID + " catalog roles", Items: inputItems(webResearchYAML, want)},
-			invariants.Side{Name: entry.ID + " Den roles", Items: inputItems(webResearchCatalogPath, got.roles)},
-		)
-		if entry.DefaultEnabled != got.defaultEnabled {
-			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "WEB_RESEARCH_CATALOG entry %s has default_enabled=%t, want %t", entry.ID, got.defaultEnabled, entry.DefaultEnabled)
+		if roles, ok := gotRoles[entry.ID]; ok {
+			r.ExactCoverage(callIdent("web_research_roles_web_research_catalog", entry.ID),
+				invariants.Side{Name: entry.ID + " roles", Items: wantRoles[entry.ID]},
+				invariants.Side{Name: "WEB_RESEARCH_CATALOG " + entry.ID + " roles", Items: roles},
+			)
 		}
 	}
+}
+
+func parseWebResearchYAMLSites(raw []byte) (map[string]int, map[string]int, map[string]map[string]int) {
+	idLines := map[string]int{}
+	defaultLines := map[string]int{}
+	roleLines := map[string]map[string]int{}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil || len(doc.Content) == 0 {
+		return idLines, defaultLines, roleLines
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return idLines, defaultLines, roleLines
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value != "providers" || root.Content[i+1].Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range root.Content[i+1].Content {
+			if item.Kind != yaml.MappingNode {
+				continue
+			}
+			var id string
+			var idLine, defLine int
+			roles := map[string]int{}
+			for j := 0; j+1 < len(item.Content); j += 2 {
+				k, v := item.Content[j].Value, item.Content[j+1]
+				switch k {
+				case "id":
+					id, idLine = v.Value, v.Line
+				case "default_enabled":
+					defLine = v.Line
+				case "roles":
+					if v.Kind == yaml.SequenceNode {
+						for _, elem := range v.Content {
+							roles[elem.Value] = elem.Line
+						}
+					}
+				}
+			}
+			if id != "" {
+				idLines[id] = idLine
+				defaultLines[id] = defLine
+				roleLines[id] = roles
+			}
+		}
+	}
+	return idLines, defaultLines, roleLines
+}
+
+func unwrapTSDirectExpr(node *gotreesitter.Node, lang *gotreesitter.Language) *gotreesitter.Node {
+	for node != nil {
+		switch node.Type(lang) {
+		case "as_expression", "satisfies_expression", "parenthesized_expression":
+			if node.NamedChildCount() == 0 {
+				return node
+			}
+			node = node.NamedChild(0)
+		default:
+			return node
+		}
+	}
+	return nil
+}
+
+func tsStringLiteral(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (string, bool) {
+	if node == nil || node.Type(lang) != "string" {
+		return "", false
+	}
+	raw := node.Text(src)
+	if len(raw) < 2 {
+		return "", false
+	}
+	quote := raw[0]
+	if (quote != '"' && quote != '\'') || raw[len(raw)-1] != quote {
+		return "", false
+	}
+	if quote == '"' {
+		if unquoted, err := strconv.Unquote(raw); err == nil {
+			return unquoted, true
+		}
+	}
+	return raw[1 : len(raw)-1], true
 }
 
 func parseTSObjectKeys(r *invariants.Run, rel, constName string) []string {
@@ -351,102 +484,184 @@ func parseTSObjectKeys(r *invariants.Run, rel, constName string) []string {
 	tree, lang, err := invariants.ParseTreeSitter("typescript", src)
 	must(r, "parse "+rel, err)
 	defer tree.Release()
+	root := tree.RootNode()
 	var keys []string
-	var walk func(*gotreesitter.Node)
-	walk = func(node *gotreesitter.Node) {
-		if node == nil || len(keys) > 0 {
-			return
+	for i := 0; i < root.NamedChildCount(); i++ {
+		stmt := root.NamedChild(i)
+		if stmt.Type(lang) == "export_statement" && stmt.NamedChildCount() > 0 {
+			stmt = stmt.NamedChild(0)
 		}
-		if node.Type(lang) == "variable_declarator" {
-			nameNode := node.ChildByFieldName("name", lang)
-			valNode := node.ChildByFieldName("value", lang)
-			if nameNode != nil && valNode != nil && nameNode.Text(src) == constName {
-				if obj := findFirstNode(valNode, lang, "object"); obj != nil {
-					for i := 0; i < obj.NamedChildCount(); i++ {
-						pair := obj.NamedChild(i)
-						if pair.Type(lang) != "pair" {
-							continue
-						}
-						if k := pair.ChildByFieldName("key", lang); k != nil {
-							keys = append(keys, strings.Trim(k.Text(src), `"'`))
-						}
-					}
-				}
-				return
+		if stmt.Type(lang) != "lexical_declaration" {
+			continue
+		}
+		for j := 0; j < stmt.NamedChildCount(); j++ {
+			decl := stmt.NamedChild(j)
+			if decl.Type(lang) != "variable_declarator" {
+				continue
 			}
-		}
-		for i := 0; i < node.NamedChildCount(); i++ {
-			walk(node.NamedChild(i))
+			nameNode := decl.ChildByFieldName("name", lang)
+			valNode := unwrapTSDirectExpr(decl.ChildByFieldName("value", lang), lang)
+			if nameNode == nil || valNode == nil || nameNode.Text(src) != constName {
+				continue
+			}
+			if valNode.Type(lang) != "object" {
+				return nil
+			}
+			for k := 0; k < valNode.NamedChildCount(); k++ {
+				pair := valNode.NamedChild(k)
+				if pair.Type(lang) != "pair" {
+					continue
+				}
+				if keyNode := pair.ChildByFieldName("key", lang); keyNode != nil {
+					keys = append(keys, strings.Trim(keyNode.Text(src), `"'`))
+				}
+			}
+			return keys
 		}
 	}
-	walk(tree.RootNode())
 	return keys
 }
 
-func parseDenWebResearchCatalog(r *invariants.Run, rel string) []denWebResearchRow {
+func parseDenWebResearchCatalog(r *invariants.Run, rel string) denWebResearchParsed {
 	src := r.Bytes(rel)
 	tree, lang, err := invariants.ParseTreeSitter("typescript", src)
 	must(r, "parse "+rel, err)
 	defer tree.Release()
-	var rows []denWebResearchRow
-	var walk func(*gotreesitter.Node)
-	walk = func(node *gotreesitter.Node) {
-		if node == nil || len(rows) > 0 {
-			return
+	root := tree.RootNode()
+	var parsed denWebResearchParsed
+	for i := 0; i < root.NamedChildCount(); i++ {
+		stmt := root.NamedChild(i)
+		if stmt.Type(lang) != "export_statement" || stmt.NamedChildCount() == 0 {
+			continue
 		}
-		if node.Type(lang) == "variable_declarator" {
-			nameNode := node.ChildByFieldName("name", lang)
-			valNode := node.ChildByFieldName("value", lang)
-			if nameNode != nil && valNode != nil && nameNode.Text(src) == "WEB_RESEARCH_CATALOG" {
-				if arr := findFirstNode(valNode, lang, "array"); arr != nil {
-					for i := 0; i < arr.NamedChildCount(); i++ {
-						obj := arr.NamedChild(i)
-						if obj.Type(lang) != "object" {
-							continue
-						}
-						rows = append(rows, parseDenWebResearchObject(obj, lang, src))
+		decl := stmt.NamedChild(0)
+		switch decl.Type(lang) {
+		case "type_alias_declaration":
+			nameNode := decl.ChildByFieldName("name", lang)
+			if nameNode == nil || nameNode.Text(src) != "WebResearchProviderId" {
+				continue
+			}
+			parsed.unionFound = true
+			valNode := decl.ChildByFieldName("value", lang)
+			collectTSUnionStringLiterals(r, rel, valNode, lang, src, &parsed.unionItems)
+		case "lexical_declaration":
+			for j := 0; j < decl.NamedChildCount(); j++ {
+				vd := decl.NamedChild(j)
+				if vd.Type(lang) != "variable_declarator" {
+					continue
+				}
+				nameNode := vd.ChildByFieldName("name", lang)
+				if nameNode == nil || nameNode.Text(src) != "WEB_RESEARCH_CATALOG" {
+					continue
+				}
+				parsed.catalogFound = true
+				valNode := unwrapTSDirectExpr(vd.ChildByFieldName("value", lang), lang)
+				if valNode == nil || valNode.Type(lang) != "array" {
+					line := int(vd.StartPoint().Row) + 1
+					r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG"}, "WEB_RESEARCH_CATALOG must be a direct array literal")
+					continue
+				}
+				for k := 0; k < valNode.NamedChildCount(); k++ {
+					elem := unwrapTSDirectExpr(valNode.NamedChild(k), lang)
+					if elem == nil || elem.Type(lang) != "object" {
+						line := int(valNode.NamedChild(k).StartPoint().Row) + 1
+						r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:element"}, "WEB_RESEARCH_CATALOG entries must be direct object literals")
+						continue
+					}
+					if row, ok := parseDenWebResearchObject(r, rel, elem, lang, src); ok {
+						parsed.rows = append(parsed.rows, row)
 					}
 				}
+			}
+		}
+	}
+	return parsed
+}
+
+func collectTSUnionStringLiterals(r *invariants.Run, rel string, node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, out *[]invariants.Item) {
+	if node == nil {
+		return
+	}
+	switch node.Type(lang) {
+	case "union_type", "parenthesized_type":
+		for i := 0; i < node.NamedChildCount(); i++ {
+			collectTSUnionStringLiterals(r, rel, node.NamedChild(i), lang, src, out)
+		}
+	case "literal_type":
+		if node.NamedChildCount() == 1 {
+			if val, ok := tsStringLiteral(node.NamedChild(0), lang, src); ok {
+				*out = append(*out, invariants.InputItem(invariants.InputSite{File: rel, Line: int(node.StartPoint().Row) + 1, Key: val}))
 				return
 			}
 		}
-		for i := 0; i < node.NamedChildCount(); i++ {
-			walk(node.NamedChild(i))
-		}
+		line := int(node.StartPoint().Row) + 1
+		r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WebResearchProviderId:nonliteral"}, "WebResearchProviderId union member %q must be a string literal", node.Text(src))
+	default:
+		line := int(node.StartPoint().Row) + 1
+		r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WebResearchProviderId:nonliteral"}, "WebResearchProviderId union member %q must be a string literal", node.Text(src))
 	}
-	walk(tree.RootNode())
-	return rows
 }
 
-func parseDenWebResearchObject(obj *gotreesitter.Node, lang *gotreesitter.Language, src []byte) denWebResearchRow {
+func parseDenWebResearchObject(r *invariants.Run, rel string, obj *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (denWebResearchRow, bool) {
 	var row denWebResearchRow
 	for i := 0; i < obj.NamedChildCount(); i++ {
 		pair := obj.NamedChild(i)
 		if pair.Type(lang) != "pair" {
+			line := int(pair.StartPoint().Row) + 1
+			r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:property"}, "WEB_RESEARCH_CATALOG entry contains unsupported non-literal property %q", pair.Text(src))
 			continue
 		}
 		k := pair.ChildByFieldName("key", lang)
-		v := pair.ChildByFieldName("value", lang)
+		v := unwrapTSDirectExpr(pair.ChildByFieldName("value", lang), lang)
 		if k == nil || v == nil {
 			continue
 		}
 		switch strings.Trim(k.Text(src), `"'`) {
 		case "id":
-			row.id = strings.Trim(v.Text(src), `"'`)
+			val, ok := tsStringLiteral(v, lang, src)
+			if !ok {
+				line := int(v.StartPoint().Row) + 1
+				r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:id"}, "WEB_RESEARCH_CATALOG entry id %q must be a string literal", v.Text(src))
+				return row, false
+			}
+			row.id = val
+			row.idLine = int(v.StartPoint().Row) + 1
 		case "default_enabled":
-			row.defaultEnabled = strings.TrimSpace(v.Text(src)) == "true"
+			switch v.Type(lang) {
+			case "true":
+				row.defaultEnabled = true
+				row.defaultLine = int(v.StartPoint().Row) + 1
+			case "false":
+				row.defaultEnabled = false
+				row.defaultLine = int(v.StartPoint().Row) + 1
+			default:
+				line := int(v.StartPoint().Row) + 1
+				r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:default_enabled"}, "WEB_RESEARCH_CATALOG default_enabled value %q must be a boolean literal", v.Text(src))
+			}
 		case "roles":
-			if v.Type(lang) == "array" {
-				for j := 0; j < v.NamedChildCount(); j++ {
-					elt := v.NamedChild(j)
-					if elt.Type(lang) == "string" {
-						row.roles = append(row.roles, strings.Trim(elt.Text(src), `"'`))
-					}
+			if v.Type(lang) != "array" {
+				line := int(v.StartPoint().Row) + 1
+				r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:roles"}, "WEB_RESEARCH_CATALOG roles value %q must be an array literal", v.Text(src))
+				continue
+			}
+			for j := 0; j < v.NamedChildCount(); j++ {
+				elt := v.NamedChild(j)
+				val, ok := tsStringLiteral(elt, lang, src)
+				if !ok {
+					line := int(elt.StartPoint().Row) + 1
+					r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:roles"}, "WEB_RESEARCH_CATALOG role %q must be a string literal", elt.Text(src))
+					continue
 				}
+				row.roles = append(row.roles, invariants.InputItem(invariants.InputSite{File: rel, Line: int(elt.StartPoint().Row) + 1, Key: val}))
 			}
 		}
 	}
-	return row
+	if row.id == "" {
+		line := int(obj.StartPoint().Row) + 1
+		r.ReportAtFile(rel, line, invariants.ID{Call: "check", Finding: "violation", Key: "WEB_RESEARCH_CATALOG:id"}, "WEB_RESEARCH_CATALOG entry is missing literal id")
+		return row, false
+	}
+	return row, true
 }
 
 type eventTopicVocab struct {
