@@ -358,9 +358,8 @@ describe("WorkerHistorySection", () => {
     await waitFor(() =>
       expect(getWorkerHistory).toHaveBeenCalledWith(
         "proj-evt",
-        "sess-evt",
-        "rec-event-distinct",
-        expect.any(Object),
+        { sessionId: "sess-evt", worker: "rec-event-distinct", limit: 20 },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     );
     expect(await screen.findByText("Event-first history payload.")).toBeTruthy();
