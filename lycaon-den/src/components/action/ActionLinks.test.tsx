@@ -73,7 +73,7 @@ describe("ActionLinks chat attachment drag payload", () => {
       status: "completed",
       args: {},
       output: "{}",
-      foldedMembers: [member],
+      foldMembers: [member],
     };
 
     const [revealedCallId, setRevealedCallId] = createSignal<string | undefined>(undefined);
@@ -82,7 +82,7 @@ describe("ActionLinks chat attachment drag payload", () => {
         value={{
           open: vi.fn(),
           isActive: () => false,
-          identity: () => undefined,
+          identity: () => ({ sessionId: "sess-1", messageId: "m1", toolCallId: "call-lead" }),
           revealedCallId,
           argsOffset: () => undefined,
           outputOffset: () => undefined,

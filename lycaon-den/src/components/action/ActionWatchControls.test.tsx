@@ -14,7 +14,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../../watches/watches-store.ts", () => ({
   ensureSessionWatchesHydrated: mocks.ensureSessionWatchesHydrated,
-  cancelSessionWatchAction: mocks.cancelSessionWatchAction,
   sessionWatchesFor: (sessionId: string) => {
     const watches = mocks.watchesBySession.get(sessionId) ?? [];
     return {
@@ -23,6 +22,11 @@ vi.mock("../../watches/watches-store.ts", () => ({
       receiptsByHandle: new Map(),
     };
   },
+}));
+
+vi.mock("../../watches/watches-actions.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../watches/watches-actions.ts")>()),
+  cancelSessionWatchAction: mocks.cancelSessionWatchAction,
 }));
 
 vi.mock("../../platform/connection/app-connection.ts", () => ({

@@ -8,7 +8,7 @@ import { ActionCard } from "../components/action/ActionCard.tsx";
 import { blockHostApprovalRule, NetworkActionContext } from "./network-action-context.ts";
 import { stubClient } from "../test/client-fixture.ts";
 
-function makeNetworkPart(id: string): ToolPartView {
+function makeNetworkPart(id: string, hosts: string[]): ToolPartView {
   return {
     id,
     toolCallId: `call-${id}`,
@@ -19,6 +19,18 @@ function makeNetworkPart(id: string): ToolPartView {
     status: "completed",
     args: {},
     output: "{}",
+    externalAccess: {
+      modes: ["mediated_http"],
+      visibility_summary: "observed",
+      endpoints: hosts.map((host) => ({
+        host,
+        port: 443,
+        transport: "http_connect" as const,
+        visibility: "observed" as const,
+        decision: "allow" as const,
+        attempt_count: 1,
+      })),
+    },
   };
 }
 
@@ -26,9 +38,9 @@ function makeNetworkAction(hosts: string[]): ActionDescriptor {
   return {
     label: "Fetched page",
     status: "done",
-    ran: { text: hosts.join(", "), noun: "host" },
-    facts: [{ kind: "network", allowed: hosts }],
-    row: [],
+    ran: { text: hosts.join(", "), noun: "url" },
+    facts: [{ kind: "network", hosts, egress: "proxy_only" }],
+    row: ["network"],
     links: [],
   };
 }
@@ -36,7 +48,7 @@ function makeNetworkAction(hosts: string[]): ActionDescriptor {
 function makeStatefulApprovalsClient(initialRules: ApprovalRule[]) {
   let storedRules = structuredClone(initialRules);
   const events: string[] = [];
-  const pendingUpdates: Array<{ resolve: () => void; reject: (err: unknown) => void; rules: ApprovalRule[] }> = [];
+  const pendingUpdates: Array<{ resolve: () => void; reject: (err: Error) => void; rules: ApprovalRule[] }> = [];
 
   const client = stubClient({
     getApprovalsSettings: vi.fn(async (): Promise<ApprovalConfigResponse> => {
@@ -57,7 +69,7 @@ function makeStatefulApprovalsClient(initialRules: ApprovalRule[]) {
             events.push("update:done");
             resolve({ scope: "global", rules: structuredClone(storedRules) } as ApprovalConfigResponse);
           },
-          reject: (err: unknown) => {
+          reject: (err: Error) => {
             events.push("update:reject");
             reject(err);
           },
@@ -78,7 +90,7 @@ describe("blockHostApprovalRule and BlockHosts", () => {
   it("serializes concurrent host blocks across separate mounted cards while preserving unrelated rules and deduplicating targets", async () => {
     const initial: ApprovalRule[] = [
       { category: "command", pattern: "rm -rf *", effect: "deny" },
-      { category: "host", pattern: "host-a.test", effect: "allow" },
+      { category: "host", pattern: "host-a.test", effect: "ask" },
     ];
     const h = makeStatefulApprovalsClient(initial);
 
@@ -93,7 +105,7 @@ describe("blockHostApprovalRule and BlockHosts", () => {
       };
       const view = render(() => (
         <NetworkActionContext value={actions}>
-          <ActionCard action={makeNetworkAction(hosts)} part={makeNetworkPart(id)} />
+          <ActionCard action={makeNetworkAction(hosts)} part={makeNetworkPart(id, hosts)} />
         </NetworkActionContext>
       ));
       fireEvent.click(view.container.querySelector('[data-testid="action-card"] > button')!);
@@ -162,7 +174,10 @@ describe("blockHostApprovalRule and BlockHosts", () => {
 
     const view = render(() => (
       <NetworkActionContext value={actions}>
-        <ActionCard action={makeNetworkAction(["host-a.test", "host-b.test"])} part={makeNetworkPart("t3")} />
+        <ActionCard
+          action={makeNetworkAction(["host-a.test", "host-b.test"])}
+          part={makeNetworkPart("t3", ["host-a.test", "host-b.test"])}
+        />
       </NetworkActionContext>
     ));
     fireEvent.click(view.container.querySelector('[data-testid="action-card"] > button')!);
