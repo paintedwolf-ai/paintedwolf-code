@@ -415,7 +415,7 @@ test("a distant thumb drag retains painted rows until its destination arrives", 
     await expect(page.locator('.den-files-tree__hint--loading:visible')).toHaveCount(0);
   } finally { waiting = undefined; release(); }
   await expect(first).not.toBeVisible();
-  // Final destination must reflect the last intent (.85 -> folder-075..folder-095), never reverting to the earlier .3 read.
+  // Final destination must reflect the last intent (.85), never reverting to the earlier .3 read.
   const visibleFolder = async () => page.getByTestId("files-tree-scroll").evaluate((element) => {
     const bounds = element.getBoundingClientRect();
     const match = [...element.querySelectorAll<HTMLElement>(".den-files-tree__label--file")]
@@ -426,8 +426,11 @@ test("a distant thumb drag retains painted rows until its destination arrives", 
       ?.dataset.path?.match(/^folder-(\d+)\//);
     return match ? Number(match[1]) : -1;
   });
-  await expect.poll(visibleFolder, { timeout: 15_000 }).toBeGreaterThanOrEqual(70);
-  const settledFolder = await visibleFolder();
+  let settledFolder = -1;
+  await expect.poll(async () => {
+    settledFolder = await visibleFolder();
+    return settledFolder;
+  }, { timeout: 15_000 }).toBeGreaterThanOrEqual(70);
   expect(settledFolder).toBeLessThanOrEqual(99);
   await expect(page.locator('.den-files-tree__hint--loading:visible')).toHaveCount(0);
 });

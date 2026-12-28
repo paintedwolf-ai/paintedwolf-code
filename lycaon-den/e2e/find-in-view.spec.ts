@@ -75,13 +75,37 @@ webE2e("den:harness — transcript in-view find next prev escape", async ({ page
   await expect(dock).toBeVisible();
   await expect(dock.getByTestId("find-bar-host-composer")).toBeVisible();
 
-  // Forward navigation advances active match from 1 of 2 -> 2 of 2.
+  const activeMarkContext = async () =>
+    page.locator('span[data-den-find-mark="1"].den-find-mark--active').evaluate((el) => ({
+      index: el.getAttribute("data-den-find-index"),
+      text: el.textContent ?? "",
+      context: (el.closest("[data-testid^='transcript-article-']")?.textContent ?? el.parentElement?.textContent ?? ""),
+    }));
+
+  // Initial hit is active in the user prompt message.
+  await expect.poll(activeMarkContext).toMatchObject({
+    index: "0",
+    text: NEEDLE,
+  });
+  expect((await activeMarkContext()).context).toContain(`please remember ${NEEDLE}`);
+
+  // Forward navigation advances active mark to the assistant reply message.
   await page.keyboard.press("Meta+g");
   await expect(findCount).toHaveText(/^2 of 2$/);
+  await expect.poll(activeMarkContext).toMatchObject({
+    index: "1",
+    text: NEEDLE,
+  });
+  expect((await activeMarkContext()).context).toContain(`ack ${NEEDLE}`);
 
-  // Reverse navigation returns active match from 2 of 2 -> 1 of 2.
+  // Reverse navigation returns active mark to the user prompt message.
   await page.keyboard.press("Shift+Meta+g");
   await expect(findCount).toHaveText(/^1 of 2$/);
+  await expect.poll(activeMarkContext).toMatchObject({
+    index: "0",
+    text: NEEDLE,
+  });
+  expect((await activeMarkContext()).context).toContain(`please remember ${NEEDLE}`);
 
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("find-bar")).toHaveCount(0);
