@@ -427,7 +427,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       created_at: "2026-04-20T10:01:00Z",
       standing_draft: {
         name: "First check",
-        prompt: "Check main CI\nSecond line",
+        prompt: "Check main CI",
       },
     });
     const p2 = makeAgentWatch({
@@ -1470,25 +1470,31 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
     upsertStandingWatchInStore(existing);
 
-    const saved = vi.fn();
+    const saved1 = vi.fn();
     const seed = seedFromExistingStandingWatch(existing);
-    render(() => (
+    const first = render(() => (
       <StandingWatchEditor projectId={PROJ_ID} seed={seed} existingWatch={existing}
-        client={() => client} canSave onSaved={saved} onCancel={vi.fn()} onDiscard={vi.fn()} onReload={vi.fn()} />
+        client={() => client} canSave onSaved={saved1} onCancel={vi.fn()} onDiscard={vi.fn()} onReload={vi.fn()} />
     ));
 
     expect(screen.getByTestId("standing-watch-edit-cancel-hint")).toBeTruthy();
 
     // Unchanged save must not issue a host write or bump revision.
     fireEvent.submit(screen.getByTestId("standing-watch-editor"));
-    await waitFor(() => expect(saved).toHaveBeenCalledWith(existing));
+    await waitFor(() => expect(saved1).toHaveBeenCalledWith(existing));
     expect(updateStandingWatch).not.toHaveBeenCalled();
+    first.unmount();
 
     // Real edit submits the actual patch.
+    const saved2 = vi.fn();
+    render(() => (
+      <StandingWatchEditor projectId={PROJ_ID} seed={seed} existingWatch={existing}
+        client={() => client} canSave onSaved={saved2} onCancel={vi.fn()} onDiscard={vi.fn()} onReload={vi.fn()} />
+    ));
     fireEvent.input(screen.getByTestId("standing-watch-name-input"), { target: { value: "Hourly check v2" } });
     flush();
     fireEvent.submit(screen.getByTestId("standing-watch-editor"));
-    await waitFor(() => expect(saved).toHaveBeenCalledWith(updated));
+    await waitFor(() => expect(saved2).toHaveBeenCalledWith(updated));
     expect(updateStandingWatch).toHaveBeenCalledOnce();
     expect(updateStandingWatch).toHaveBeenCalledWith(PROJ_ID, existing.watch_id, {
       revision: 5,
