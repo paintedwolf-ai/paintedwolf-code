@@ -583,8 +583,19 @@ class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
 
 
 class FindingsGateAndClearTests(GitFixtureMixin, unittest.TestCase):
+    def _isolate_findings_cli_env(self):
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if not (k.startswith("PW_FUZZ_FINDINGS_") or k == "GITHUB_STEP_SUMMARY")
+        }
+        env_patch = patch.dict(os.environ, clean_env, clear=True)
+        env_patch.start()
+        return env_patch
+
     def setUp(self):
         self.setUpRepo(with_findings_branch=True)
+        env_patch = self._isolate_findings_cli_env()
+        self.addCleanup(env_patch.stop)
 
     def test_gate_passes_empty_fails_unresolved_or_mismatched_and_passes_when_committed(self):
         receipt_file = self.root / "receipt.json"
@@ -724,6 +735,71 @@ class FindingsGateAndClearTests(GitFixtureMixin, unittest.TestCase):
             _write_artifact(art, [(rel, b"x", _make_entry(finding_id="cli1"))])
             self.assertEqual(findings.main(["file", "--repo", str(self.repo), "--artifact-dir", str(art)]), 0)
             self.assertEqual(findings.main(["clear", "--repo", str(self.repo)]), 0)
+
+    def test_cli_isolation_blocks_caller_env_and_allows_explicit_overrides(self):
+        # Create a temp local alternate remote with an unresolved finding so any
+        # leaked PW_FUZZ_FINDINGS_REMOTE/BRANCH/REF/OFFLINE redirects check to fail.
+        alt_remote = self.root / "alt-origin.git"
+        alt_remote.mkdir()
+        _git(alt_remote, "init", "--bare", "-b", "main")
+        alt_seed = self.root / "alt-seed"
+        _git(self.root, "clone", str(alt_remote), str(alt_seed))
+        _git(alt_seed, "config", "user.name", "Alt")
+        _git(alt_seed, "config", "user.email", "alt@example.com")
+        _git(alt_seed, "checkout", "--orphan", "alt-findings")
+        rel = findings.finding_rel_path("./plain", "FuzzPlain", "alt1")
+        entry = _make_entry(finding_id="alt1")
+        (alt_seed / rel).parent.mkdir(parents=True, exist_ok=True)
+        (alt_seed / rel).write_bytes(b"alt-crasher")
+        (alt_seed / findings.sidecar_rel_path(rel)).write_text(json.dumps(entry) + "\n", encoding="utf-8")
+        _git(alt_seed, "add", "--", rel, findings.sidecar_rel_path(rel))
+        _git(alt_seed, "commit", "-m", "alt open finding")
+        _git(alt_seed, "push", "origin", "HEAD:refs/heads/alt-findings")
+        _git(self.repo, "remote", "add", "alt", str(alt_remote))
+
+        sentinel_receipt = self.root / "caller-sentinel-receipt.json"
+        sentinel_receipt.write_text("caller-untouched\n", encoding="utf-8")
+        caller_summary = self.root / "caller-step-summary.md"
+        caller_summary.write_text("caller-summary\n", encoding="utf-8")
+        caller_env = {
+            "PW_FUZZ_FINDINGS_RECEIPT": str(sentinel_receipt),
+            "PW_FUZZ_FINDINGS_REMOTE": "alt",
+            "PW_FUZZ_FINDINGS_BRANCH": "alt-findings",
+            "PW_FUZZ_FINDINGS_REF": "refs/heads/alt-findings",
+            "PW_FUZZ_FINDINGS_OFFLINE": "1",
+            "GITHUB_STEP_SUMMARY": str(caller_summary),
+        }
+
+        with patch.dict(os.environ, caller_env):
+            iso = self._isolate_findings_cli_env()
+            try:
+                for key in caller_env:
+                    self.assertNotIn(key, os.environ)
+                with patch.object(findings, "catalog", return_value=PLAN), contextlib.redirect_stderr(io.StringIO()):
+                    # Isolated defaults read clean origin/fuzz-findings and do not touch caller sentinel.
+                    self.assertEqual(findings.main(["check", "--repo", str(self.repo)]), 0)
+                    self.assertEqual(sentinel_receipt.read_text(encoding="utf-8"), "caller-untouched\n")
+                    self.assertEqual(caller_summary.read_text(encoding="utf-8"), "caller-summary\n")
+
+                    # Explicit overrides write only to the explicit temp receipt and read the explicit temp remote.
+                    explicit_receipt = self.root / "explicit-receipt.json"
+                    self.assertEqual(
+                        findings.main(["check", "--repo", str(self.repo), "--receipt", str(explicit_receipt)]),
+                        0,
+                    )
+                    self.assertTrue(explicit_receipt.is_file())
+                    self.assertEqual(json.loads(explicit_receipt.read_text(encoding="utf-8"))["open_count"], 0)
+                    self.assertEqual(sentinel_receipt.read_text(encoding="utf-8"), "caller-untouched\n")
+
+                    self.assertEqual(
+                        findings.main(["check", "--repo", str(self.repo), "--remote", "alt", "--branch", "alt-findings"]),
+                        1,
+                    )
+            finally:
+                iso.stop()
+            # Parent environment is restored after isolation teardown.
+            for key, expected in caller_env.items():
+                self.assertEqual(os.environ.get(key), expected)
 
 
 class FindingsWorkflowAndPlanLaws(unittest.TestCase):

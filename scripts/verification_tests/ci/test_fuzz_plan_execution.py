@@ -5,6 +5,7 @@ import copy
 import io
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -76,18 +77,68 @@ class FuzzPlanTests(unittest.TestCase):
                          {"./plain": ["FuzzPlain"], "./tagged": ["FuzzTagged"]})
         self.assertEqual(fuzz_plan.listed([], ["./..."]), {"./plain": ["FuzzPlain"]})
 
+    @staticmethod
+    def parse_report_rows(text):
+        """Parse Markdown result table rows into [(package, target, seconds, result)]."""
+        rows = []
+        for line in text.splitlines():
+            match = re.fullmatch(
+                r"\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*(\d+)\s*\|\s*([a-z ]+)\s*\|",
+                line.strip(),
+            )
+            if match:
+                rows.append((match.group(1), match.group(2), int(match.group(3)), match.group(4).strip()))
+        return rows
+
     def test_run_gives_each_target_its_declared_seconds_and_reports_them(self):
         summary = Path(self.module.parent, "summary.md")
-        with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}):
+        real_go = fuzz_plan.go
+        recorded_fuzz_calls = []
+
+        def recording_go(*args, capture=True):
+            if any(arg.startswith("-fuzz=") for arg in args):
+                selector = next(arg for arg in args if arg.startswith("-fuzz="))
+                fuzztime = next(arg for arg in args if arg.startswith("-fuzztime="))
+                package = args[-1]
+                recorded_fuzz_calls.append((package, selector, fuzztime))
+            return real_go(*args, capture=capture)
+
+        with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), \
+                patch.object(fuzz_plan, "go", side_effect=recording_go):
             code, err = self.run_main("run")
         self.assertEqual(code, 0, err)
-        self.assertRegex(err, r"fuzz:\s+complete\b.*\b2/2\b.*\b3s declared\b")
-        self.assertIn("| `./plain` | `FuzzPlain` | 1 | passed |", err)
-        self.assertIn("| `./tagged` | `FuzzTagged` | 2 | passed |", err)
+        self.assertEqual(
+            recorded_fuzz_calls,
+            [
+                ("./plain", "-fuzz=^FuzzPlain$", "-fuzztime=1s"),
+                ("./tagged", "-fuzz=^FuzzTagged$", "-fuzztime=2s"),
+            ],
+        )
+        status_match = re.search(
+            r"^fuzz:\s+(complete|interrupted)\s+\((\d+)/(\d+)\s+target\(s\)\s+completed,\s+(\d+)s\s+declared\)$",
+            err,
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(status_match, err)
+        self.assertEqual(status_match.groups(), ("complete", "2", "2", "3"))
+
         step_summary = summary.read_text()
-        self.assertRegex(step_summary, r"### Fuzz run\b.*\bcomplete\b.*\b2/2\b")
-        self.assertIn("| `./plain` | `FuzzPlain` | 1 | passed |", step_summary)
-        self.assertIn("| `./tagged` | `FuzzTagged` | 2 | passed |", step_summary)
+        summary_header = re.search(
+            r"^###\s+Fuzz\s+run\s+\((complete|interrupted):\s+(\d+)/(\d+)\s+target\(s\)\)$",
+            step_summary,
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(summary_header, step_summary)
+        self.assertEqual(summary_header.groups(), ("complete", "2", "2"))
+
+        expected_rows = [
+            ("./plain", "FuzzPlain", 1, "passed"),
+            ("./tagged", "FuzzTagged", 2, "passed"),
+        ]
+        err_rows = self.parse_report_rows(err)
+        summary_rows = self.parse_report_rows(step_summary)
+        self.assertEqual(err_rows, expected_rows)
+        self.assertEqual(summary_rows, err_rows)
 
     def test_a_crasher_fails_the_run(self):
         self.package("plain", "Plain", condition='s == "seed"')
