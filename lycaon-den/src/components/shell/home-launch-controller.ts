@@ -321,9 +321,22 @@ export function createHomeLaunchController(options: Options) {
     const record = homeLaunches.record(launchId);
     const chat = record && firstPromptAdmitted(record) ? boundChat(record) : null;
     if (record && chat && record.proposedText) {
-      void stageFollowUp(launchId, chat, record.proposedText, {
-        bindIfShowing: options.shell.state.launch?.launchId === launchId,
-      });
+      const inFlight = pendingFollowUpStages.get(launchId);
+      const attempt = () => {
+        const latest = homeLaunches.record(launchId);
+        const latestChat = latest && firstPromptAdmitted(latest) ? boundChat(latest) : null;
+        if (!latest || !latestChat || !latest.proposedText) return;
+        void stageFollowUp(launchId, latestChat, latest.proposedText, {
+          bindIfShowing: options.shell.state.launch?.launchId === launchId,
+        });
+      };
+      if (inFlight) {
+        void inFlight.then((applied) => {
+          if (!applied) attempt();
+        });
+      } else {
+        attempt();
+      }
       return;
     }
     wakeLaunch(launchId);
