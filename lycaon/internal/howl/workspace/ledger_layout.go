@@ -143,26 +143,19 @@ func validLedgerSchema(schema string) bool {
 	return schema == "main" || schema == "durable"
 }
 
-// recognizeLedgerLayout verifies that schema on the active SQLite connection
-// has the exact tables and columns declared by ledgerLayout. Actual read and
-// I/O errors are returned unchanged; structural mismatches return
-// errUnknownLedgerLayout.
-func recognizeLedgerLayout(ctx context.Context, q sqlQuerier, schema string) error {
-	if !validLedgerSchema(schema) {
-		return unreadable("invalid ledger schema")
-	}
-	// #nosec G202 -- schema is validated against the closed main/durable allowlist above.
+func listLedgerTables(ctx context.Context, q sqlQuerier, schema string) ([]string, bool, error) {
+	// #nosec G202 -- schema is validated against the closed main/durable allowlist by recognizeLedgerLayout.
 	rows, err := q.QueryContext(ctx, "SELECT type, name FROM "+schema+".sqlite_schema WHERE name NOT LIKE 'sqlite_%'")
 	if err != nil {
-		return err
+		return nil, false, err
 	}
+	defer func() { _ = rows.Close() }()
 	var found []string
 	foreign := false
 	for rows.Next() {
 		var kind, name string
 		if err := rows.Scan(&kind, &name); err != nil {
-			_ = rows.Close()
-			return err
+			return nil, false, err
 		}
 		if kind != "table" {
 			foreign = true
@@ -171,10 +164,21 @@ func recognizeLedgerLayout(ctx context.Context, q sqlQuerier, schema string) err
 		found = append(found, name)
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
+		return nil, false, err
 	}
-	if err := rows.Close(); err != nil {
+	return found, foreign, rows.Close()
+}
+
+// recognizeLedgerLayout verifies that schema on the active SQLite connection
+// has the exact tables and columns declared by ledgerLayout. Actual read and
+// I/O errors are returned unchanged; structural mismatches return
+// errUnknownLedgerLayout.
+func recognizeLedgerLayout(ctx context.Context, q sqlQuerier, schema string) error {
+	if !validLedgerSchema(schema) {
+		return unreadable("invalid ledger schema")
+	}
+	found, foreign, err := listLedgerTables(ctx, q, schema)
+	if err != nil {
 		return err
 	}
 	if foreign || len(found) != len(ledgerLayout) {
@@ -203,6 +207,7 @@ func recognizeLedgerTable(ctx context.Context, q sqlQuerier, schema string, tabl
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	idx := 0
 	matched := true
 	for rows.Next() {
@@ -215,7 +220,6 @@ func recognizeLedgerTable(ctx context.Context, q sqlQuerier, schema string, tabl
 			pk      int
 		)
 		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		if idx >= len(table.columns) {
@@ -231,7 +235,6 @@ func recognizeLedgerTable(ctx context.Context, q sqlQuerier, schema string, tabl
 		idx++
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
 		return err
 	}
 	if err := rows.Close(); err != nil {
