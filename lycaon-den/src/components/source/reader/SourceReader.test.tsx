@@ -714,11 +714,11 @@ it("prevents a stale offscreen reveal from resetting navigation state after an a
     const entered = new Promise<void>((resolve) => { revealEntered = resolve; });
     let settleReveal!: () => void;
     const revealGate = new Promise<void>((resolve) => { settleReveal = resolve; });
-    const makeFrame = (start: number): SourceComparisonFrame => ({
+    const makeFrame = (start: number, rev = projectionRevision): SourceComparisonFrame => ({
       kind: "comparison",
       view_id: viewId,
       intent_revision: "1",
-      projection_revision: String(projectionRevision),
+      projection_revision: String(rev),
       anchor: { row: start },
       span: { start, end: Math.min(600, start + 200) },
       extent: { rows: 600, complete: true },
@@ -732,7 +732,11 @@ it("prevents a stale offscreen reveal from resetting navigation state after an a
         changed: [],
       })),
     });
-    const frameAt = vi.fn(async () => makeFrame(0));
+    let followed = false;
+    const frameAt = vi.fn(async () => {
+      followed = true;
+      return makeFrame(0, projectionRevision);
+    });
     const access: SourceReaderAccess = {
       summary: vi.fn(async () => ({
         change: "changed" as const,
@@ -763,11 +767,12 @@ it("prevents a stale offscreen reveal from resetting navigation state after an a
         unfold: async () => undefined,
         locate: vi.fn(async () => ({ anchor: { row: 0 } })),
         reveal: vi.fn(async (row: number) => {
+          const revAtStart = projectionRevision;
           revealEntered();
           await revealGate;
-          return makeFrame(row);
+          return makeFrame(row, revAtStart);
         }),
-        frame: vi.fn(async (offset: number) => makeFrame(offset)),
+        frame: vi.fn(async (offset: number) => makeFrame(offset, followed ? projectionRevision : 1)),
         frameAt,
       })),
     } as unknown as SourceReaderAccess;
