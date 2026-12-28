@@ -90,7 +90,7 @@ func TestUnixSocketPendingRestartWithdrawsStaleCardAndFreshApprovalExecutes(t *t
 	testutil.FailErr(t, "restore pending journal", restarted.RestorePending(ctx))
 	stale, err := restarted.PollCheckpoint(ctx, pending.CheckpointID)
 	testutil.FailErr(t, "read terminal stale card", err)
-	if stale.Status != api.CheckpointStatusCanceled || restored != 0 {
+	if stale.Status != wire.CheckpointStatusCanceled || restored != 0 {
 		t.Fatalf("stale pending/coalescing survived: status=%s, restored=%d", stale.Status, restored)
 	}
 	if _, err := restarted.Authority.ResolveApprovalOption(ctx, "root-1", pending.CheckpointID, "approve_socket_set_once"); !errors.Is(err, hitl.ErrCheckpointNotPending) {
@@ -134,7 +134,7 @@ func TestUnixSocketPendingRestartWithdrawsStaleCardAndFreshApprovalExecutes(t *t
 	testutil.FailErr(t, "restore again", again.RestorePending(ctx))
 	stale, err = again.PollCheckpoint(ctx, pending.CheckpointID)
 	testutil.FailErr(t, "retained terminal history", err)
-	if stale.Status != api.CheckpointStatusCanceled {
+	if stale.Status != wire.CheckpointStatusCanceled {
 		t.Fatal("second restart changed old terminal history")
 	}
 }

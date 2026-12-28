@@ -43,7 +43,7 @@ func (m *countingCheckpointManager) RequestCheckpoint(_ context.Context, req hit
 	resp := &hitl.CheckpointResponse{
 		CheckpointID: uuid.NewString(),
 		Kind:         req.Kind,
-		Status:       api.CheckpointStatusRejected,
+		Status:       wire.CheckpointStatusRejected,
 		Result:       &hitl.DecisionResult{Approved: false},
 		ResolvedAt:   &now,
 	}
