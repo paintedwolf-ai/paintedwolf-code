@@ -278,7 +278,7 @@ describe("WebResearchProvidersPanel rejected credentials", () => {
       id: "searxng",
       kind: "keyless_endpoint",
       label: "SearXNG",
-      roles: ["search"],
+      roles: ["results"],
       configured: true,
       credential_present: false,
       config: { endpoint: "http://127.0.0.1:8888" },
