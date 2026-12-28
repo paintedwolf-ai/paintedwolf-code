@@ -175,7 +175,11 @@ webE2e.describe("citation source opens in-app", () => {
             doc: { lineAt(pos: number): { number: number } };
             selection: { main: { from: number; to: number; empty: boolean } };
           };
-          const view = (el as unknown as { cmView?: { view?: { state?: CmState } } }).cmView?.view;
+          const node = el as unknown as {
+            cmTile?: { root?: { view?: { state?: CmState } } };
+            cmView?: { view?: { state?: CmState } };
+          };
+          const view = node.cmTile?.root?.view ?? node.cmView?.view;
           if (!view?.state) return null;
           const { from, to, empty } = view.state.selection.main;
           return {

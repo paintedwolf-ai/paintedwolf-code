@@ -118,7 +118,7 @@ webE2e.describe("feedback + what's new den", () => {
       // Failed local export surfaces error, re-enables save after settlement, and opens nothing.
       const saveButton = page.getByTestId("report-bug-save");
       await saveButton.click();
-      await expect(page.getByTestId("report-bug-dialog").getByRole("alert")).toBeVisible({
+      await expect(page.getByTestId("report-bug-error")).toBeVisible({
         timeout: 15_000,
       });
       await expect(saveButton).toBeEnabled({ timeout: 15_000 });

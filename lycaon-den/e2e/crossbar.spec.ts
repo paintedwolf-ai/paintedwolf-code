@@ -11,8 +11,14 @@ async function waitShell(page: Page) {
   await expectShellReady(page);
 }
 
+async function appMod(page: Page): Promise<string> {
+  return (await page.evaluate(() => "__TAURI_INTERNALS__" in window))
+    ? "ControlOrMeta"
+    : "Meta";
+}
+
 async function openCrossbar(page: Page) {
-  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.press(`${await appMod(page)}+k`);
   await expect(page.getByTestId("crossbar")).toBeVisible({ timeout: 10_000 });
   // Mode chords are handled by the panel's keydown; focus lands after open.
   await expect(page.getByTestId("crossbar-input")).toBeFocused();
@@ -55,13 +61,14 @@ webE2e.describe("Crossbar", () => {
       page.getByTestId("crossbar-mode-everything"),
     ).toHaveAttribute("aria-selected", "true");
 
-    await page.keyboard.press("ControlOrMeta+Shift+]");
+    const mod = await appMod(page);
+    await page.keyboard.press(`${mod}+Shift+]`);
     await expect(page.getByTestId("crossbar-mode-actions")).toHaveAttribute(
       "aria-selected",
       "true",
     );
     // Mod+Shift+] walks into the content groups: Messages is the first of them.
-    await page.keyboard.press("ControlOrMeta+Shift+]");
+    await page.keyboard.press(`${mod}+Shift+]`);
     await expect(page.getByTestId("crossbar-mode-messages")).toHaveAttribute(
       "aria-selected",
       "true",

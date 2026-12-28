@@ -7,7 +7,7 @@ webE2e.describe("add to a new chat in split view", () => {
   for (const collapsed of [false, true]) {
     webE2e(`opens the new destination with the conversation ${collapsed ? "hidden" : "visible"}`, async ({ page, request }) => {
       await page.setViewportSize({ width: 1500, height: 900 });
-      await openProjectFilesFixture(page, request, {
+      const { project } = await openProjectFilesFixture(page, request, {
         prefix: "new-chat-selection", name: "New chat selection",
         seed: (root) => writeFileSync(path.join(root, "example.ts"), "const value = 1;\n"),
       });
@@ -49,15 +49,15 @@ webE2e.describe("add to a new chat in split view", () => {
       await stage.getByTestId("composer-send").click();
       const body = (await posted).postDataJSON() as {
         mode?: string;
-        references?: Array<{ kind?: string; path?: string; start_line?: number; end_line?: number }>;
+        references?: Array<{ kind?: string; path?: string; project_id?: string; root_id?: string }>;
       };
       expect(body.mode).toBe("ask");
       expect(body.references).toEqual([
         expect.objectContaining({
           kind: "path-file",
           path: "example.ts",
-          start_line: 1,
-          end_line: 1,
+          project_id: project.id,
+          root_id: project.roots[0]!.id,
         }),
       ]);
     });

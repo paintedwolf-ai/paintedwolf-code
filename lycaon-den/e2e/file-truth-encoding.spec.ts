@@ -216,7 +216,7 @@ webE2e("file truth: ordinary source is never promoted to binary", async ({ page,
   for (const name of ["Cargo.toml", "bitmap-prefix.txt", "unicode.txt", "empty.txt"] as const) {
     await openTreeFile(page, name);
     await expect(page.getByTestId("files-pane-presentation")).toHaveAttribute("data-pending", "false", { timeout: 15_000 });
-    await expect(page.getByTestId("files-editor-crumb")).toContainText(name, { timeout: 15_000 });
+    await expect(page.getByTestId("files-editor-crumb").filter({ visible: true })).toContainText(name, { timeout: 15_000 });
     const host = page.getByTestId("files-editor-host").filter({ visible: true });
     await expect(host).toBeVisible({ timeout: 15_000 });
     const expected = expectedContent[name];
@@ -286,7 +286,8 @@ webE2e("file truth: remembered byte order survives refresh and reopening", async
   await expect(host.locator(".cm-content")).toContainText("changed externally", { timeout: 15_000 });
   await page.getByTestId("files-tab-close").click();
   await expect(host).toHaveCount(0);
-  await page.keyboard.press("ControlOrMeta+Shift+T");
+  const mod = (await page.evaluate(() => "__TAURI_INTERNALS__" in window)) ? "ControlOrMeta" : "Meta";
+  await page.keyboard.press(`${mod}+Shift+T`);
   await expect(host).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("files-editor-encoding-chip").filter({ visible: true })).toHaveText("UTF-16 LE");
   await expect(host.locator(".cm-content")).toContainText("changed externally");

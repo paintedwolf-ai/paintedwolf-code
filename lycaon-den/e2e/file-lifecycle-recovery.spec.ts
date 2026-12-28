@@ -43,7 +43,7 @@ webE2e("file lifecycle: retained editor follows rename and move, trash is revers
     .toHaveAttribute("data-path", `${folder}/${renamed}`);
   await expect.poll(() => existsSync(path.join(seeded.root, folder, original))).toBe(false);
   await page.getByTestId("files-editor-host").locator(".cm-content").click();
-  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText(content);
   await page.getByTestId("files-editor-save").click();
   await expect.poll(() => readFileSync(path.join(seeded.root, folder, renamed), "utf8")).toBe(content);
