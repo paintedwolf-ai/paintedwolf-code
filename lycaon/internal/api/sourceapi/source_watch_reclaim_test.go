@@ -71,6 +71,11 @@ func newWatchReclaimTracker(w *Watch) *projectliveness.Tracker {
 }
 
 func TestWatchReclaimAndLifecycleFencing(t *testing.T) {
+	releaseWatchers := repochange.AcquireWatcherLifetime()
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release watcher lifetime", releaseWatchers(context.Background()))
+	})
+
 	t.Run("same_generation_park_and_reclaim_during_held_seed", func(t *testing.T) {
 		seedEntered := make(chan struct{})
 		seedRelease := make(chan struct{})

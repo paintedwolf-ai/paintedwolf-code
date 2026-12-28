@@ -202,8 +202,15 @@ func TestDelayedEvictionParkConvergesAndSmallCapProtectsWorkspaceAndTurn(t *test
 		}
 		waitSignal(t, h.parkEntered, "p-oldest")
 
-		// Rapid reclaim then explicit ParkNow then reclaim again while park is held.
+		// Reclaiming p-oldest while its park is held pushes active count over cap again,
+		// evicting the remaining idle candidate (p-newer-idle) while keeping p-workspace
+		// and p-turn protected.
 		relReclaim := tr.ClaimWorkspace("p-oldest")
+		waitSignal(t, h.parkDone, "p-newer-idle")
+		if tr.IsParked("p-workspace") || tr.IsParked("p-turn") || !tr.IsParked("p-newer-idle") {
+			t.Fatalf("expected p-newer-idle evicted while protected projects stay active: workspace=%t turn=%t newerIdle=%t",
+				tr.IsParked("p-workspace"), tr.IsParked("p-turn"), tr.IsParked("p-newer-idle"))
+		}
 		relReclaim()
 		tr.ParkNow(context.Background(), "p-oldest")
 		relFinal := tr.ClaimWorkspace("p-oldest")
@@ -220,7 +227,7 @@ func TestDelayedEvictionParkConvergesAndSmallCapProtectsWorkspaceAndTurn(t *test
 			t.Fatalf("p-oldest final state = (parked=%t, watchRunning=%t), want (false, true); events=%v",
 				tr.IsParked("p-oldest"), h.watchRunning["p-oldest"], h.events)
 		}
-		wantEvents := []string{"park:p-oldest", "activate:p-oldest"}
+		wantEvents := []string{"park:p-newer-idle", "park:p-oldest", "activate:p-oldest"}
 		if !slices.Equal(h.events, wantEvents) {
 			t.Fatalf("events = %v, want %v", h.events, wantEvents)
 		}
