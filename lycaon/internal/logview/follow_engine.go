@@ -108,23 +108,23 @@ var (
 	reToolTag   = regexp.MustCompile(`^\[([a-z_]+)#\d+\]`)
 )
 
-// AttachFollow opens live tailers for llmPath and sessionsPath at their last
-// complete newline boundaries and primes a FollowEngine from up to maxPrimeBytes
-// of pre-attach history so historical messages are not re-emitted while the first
-// post-attach transcript record emits immediately.
+// AttachFollow opens live tailers for llmPath and sessionsPath from a single
+// bounded open-FD snapshot at their last complete newline boundaries and primes
+// a FollowEngine from up to maxPrimeBytes of pre-attach history so historical
+// messages are not re-emitted while the first post-attach transcript record
+// emits immediately.
 func AttachFollow(llmPath, sessionsPath string, maxPrimeBytes int64) (*FollowEngine, *Tailer[LLMRecord], *Tailer[SessionRecord]) {
 	if maxPrimeBytes <= 0 {
 		maxPrimeBytes = DefaultPrimeBytes
 	}
 	attachTime := time.Now()
 	eng := NewFollowEngine()
-	llmTail := NewTailer[LLMRecord](llmPath, false)
-	sessTail := NewTailer[SessionRecord](sessionsPath, false)
-	if sessRecs, _, err := sessTail.Prime(maxPrimeBytes); err == nil {
+	sessTail, sessRecs, _, sessErr := NewPrimedTailer[SessionRecord](sessionsPath, maxPrimeBytes)
+	if sessErr == nil {
 		eng.PrimeSessions(sessRecs)
 	}
-	llmRecs, completeScan, err := llmTail.Prime(maxPrimeBytes)
-	if err != nil {
+	llmTail, llmRecs, completeScan, llmErr := NewPrimedTailer[LLMRecord](llmPath, maxPrimeBytes)
+	if llmErr != nil {
 		completeScan = false
 	}
 	eng.PrimeLLM(llmRecs, completeScan, attachTime)

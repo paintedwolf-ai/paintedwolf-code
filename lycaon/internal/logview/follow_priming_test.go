@@ -319,3 +319,223 @@ func TestAttachFollowBoundedCapFallback(t *testing.T) {
 		t.Fatalf("expected only post-attach timestamped d-new under cap fallback, got %+v", evs)
 	}
 }
+
+func TestBoundedAttachWorkAndZeroIdleReadsOnUnfinishedLine(t *testing.T) {
+	dir := t.TempDir()
+	llmPath := filepath.Join(dir, "llm-requests.jsonl")
+
+	// Write one huge unfinished line (no trailing newline) exceeding the small 128-byte limit.
+	rec := LLMRecord{
+		SessionID: "s1", AgentType: "coordinator", Iteration: 1,
+		Messages: []LLMMessage{{
+			ID:      "m-big",
+			Role:    "assistant",
+			Content: rawStr(t, string(make([]byte, 900))),
+		}},
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	// Replace NULs with 'x' so the JSON payload is printable and > 900 bytes, without a newline.
+	for i := range raw {
+		if raw[i] == 0 {
+			raw[i] = 'x'
+		}
+	}
+	if err := os.WriteFile(llmPath, raw, 0o600); err != nil {
+		t.Fatalf("write unfinished: %v", err)
+	}
+
+	const limit int64 = 128
+	tailer, primed, complete, err := NewPrimedTailer[LLMRecord](llmPath, limit)
+	if err != nil {
+		t.Fatalf("NewPrimedTailer: %v", err)
+	}
+	if complete || len(primed) != 0 {
+		t.Fatalf("expected incomplete empty prime on oversized unfinished line, got complete=%v primed=%d", complete, len(primed))
+	}
+	if tailer.bytesRead > limit+1 {
+		t.Fatalf("attach read %d bytes, exceeding bounded limit %d+1", tailer.bytesRead, limit)
+	}
+
+	// Repeated idle polls while the unfinished line is unchanged must read 0 additional bytes.
+	readsAfterAttach := tailer.bytesRead
+	for i := 0; i < 5; i++ {
+		recs, rotated, err := tailer.PollWithStatus()
+		if err != nil || rotated || len(recs) != 0 {
+			t.Fatalf("idle poll %d: recs=%d rotated=%v err=%v", i, len(recs), rotated, err)
+		}
+	}
+	if tailer.bytesRead != readsAfterAttach {
+		t.Fatalf("idle polls re-read %d bytes on unchanged unfinished line; want 0", tailer.bytesRead-readsAfterAttach)
+	}
+
+	// Now test completion of a partial trailing record within the bounded limit.
+	shortPath := filepath.Join(dir, "short.jsonl")
+	shortRec := LLMRecord{
+		SessionID: "s1", AgentType: "coordinator", Iteration: 1,
+		Messages: []LLMMessage{{ID: "m-partial", Role: "assistant", Content: rawStr(t, "split-record")}},
+	}
+	shortRaw, err := json.Marshal(shortRec)
+	if err != nil {
+		t.Fatalf("marshal short: %v", err)
+	}
+	half := len(shortRaw) / 2
+	if err := os.WriteFile(shortPath, shortRaw[:half], 0o600); err != nil {
+		t.Fatalf("write half: %v", err)
+	}
+	shortTailer, _, shortComplete, err := NewPrimedTailer[LLMRecord](shortPath, 512)
+	if err != nil || !shortComplete {
+		t.Fatalf("short attach: complete=%v err=%v", shortComplete, err)
+	}
+	readsBeforeIdle := shortTailer.bytesRead
+	if recs, _, err := shortTailer.PollWithStatus(); err != nil || len(recs) != 0 {
+		t.Fatalf("idle short poll: %v %v", recs, err)
+	}
+	if shortTailer.bytesRead != readsBeforeIdle {
+		t.Fatalf("idle short poll read %d bytes; want 0", shortTailer.bytesRead-readsBeforeIdle)
+	}
+	f, err := os.OpenFile(shortPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatalf("open short: %v", err)
+	}
+	if _, err := f.Write(append(shortRaw[half:], '\n')); err != nil {
+		t.Fatalf("append short: %v", err)
+	}
+	_ = f.Close()
+	recs, _, err := shortTailer.PollWithStatus()
+	if err != nil || len(recs) != 1 || recs[0].Messages[0].ID != "m-partial" {
+		t.Fatalf("expected completed partial record m-partial, got %+v err=%v", recs, err)
+	}
+}
+
+func TestPrimeRefusesEqualSizeReplacementAndTruncationBetweenConstructionAndPrime(t *testing.T) {
+	dir := t.TempDir()
+	llmPath := filepath.Join(dir, "llm-requests.jsonl")
+
+	origRec := LLMRecord{
+		SessionID: "s1", AgentType: "coordinator", Iteration: 1,
+		Messages: []LLMMessage{{ID: "orig-1", Role: "assistant", Content: rawStr(t, "payload-aaaa")}},
+	}
+	writeJSONLLine(t, llmPath, origRec, false)
+	origInfo, err := os.Stat(llmPath)
+	if err != nil {
+		t.Fatalf("stat orig: %v", err)
+	}
+
+	tailer := NewTailer[LLMRecord](llmPath, false)
+
+	// Equal-size replacement BEFORE Prime is called.
+	tmpPath := filepath.Join(dir, "llm-repl.tmp")
+	replRec := LLMRecord{
+		SessionID: "s1", AgentType: "coordinator", Iteration: 1,
+		Messages: []LLMMessage{{ID: "repl-1", Role: "assistant", Content: rawStr(t, "payload-bbbb")}},
+	}
+	writeJSONLLine(t, tmpPath, replRec, false)
+	replInfo, err := os.Stat(tmpPath)
+	if err != nil || replInfo.Size() != origInfo.Size() {
+		t.Fatalf("expected equal-size replacement setup: got %d want %d err=%v", replInfo.Size(), origInfo.Size(), err)
+	}
+	if err := os.Rename(tmpPath, llmPath); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+
+	primed, complete, err := tailer.Prime(DefaultPrimeBytes)
+	if err != nil {
+		t.Fatalf("Prime after replacement: %v", err)
+	}
+	if complete || len(primed) != 0 {
+		t.Fatalf("Prime must not seed from replaced file or claim completeScan: complete=%v primed=%d", complete, len(primed))
+	}
+
+	// Poll detects replacement and emits repl-1 (not suppressed by Prime).
+	eng := NewFollowEngine()
+	eng.PrimeLLM(primed, true, time.Now())
+	recs, rotated, err := tailer.PollWithStatus()
+	if err != nil || !rotated {
+		t.Fatalf("Poll after replacement: rotated=%v err=%v", rotated, err)
+	}
+	evs := eng.LLMEvents(recs)
+	if len(evs) != 1 || evs[0].MsgID != "repl-1" {
+		t.Fatalf("expected repl-1 to emit after replacement, got %+v", evs)
+	}
+
+	// Truncation between NewTailer and Prime must also return complete=false and empty primed.
+	truncTailer := NewTailer[LLMRecord](llmPath, false)
+	if err := os.Truncate(llmPath, 0); err != nil {
+		t.Fatalf("truncate: %v", err)
+	}
+	truncPrimed, truncComplete, err := truncTailer.Prime(DefaultPrimeBytes)
+	if err != nil || truncComplete || len(truncPrimed) != 0 {
+		t.Fatalf("Prime after truncation: primed=%d complete=%v err=%v", len(truncPrimed), truncComplete, err)
+	}
+}
+
+func TestAlignedVsSplitCapBoundaryRetainsExactRecordAndNoReplay(t *testing.T) {
+	dir := t.TempDir()
+	llmPath := filepath.Join(dir, "llm-requests.jsonl")
+	sessPath := filepath.Join(dir, "sessions.jsonl")
+
+	r1 := LLMRecord{SessionID: "s1", AgentType: "coordinator", Iteration: 1, Messages: []LLMMessage{{ID: "m1", Role: "assistant", Content: rawStr(t, "first-record-aaaa")}}}
+	r2 := LLMRecord{SessionID: "s1", AgentType: "coordinator", Iteration: 2, Messages: []LLMMessage{{ID: "m2", Role: "assistant", Content: rawStr(t, "second-record-bbb")}}}
+	r3 := LLMRecord{SessionID: "s1", AgentType: "coordinator", Iteration: 3, Messages: []LLMMessage{{ID: "m3", Role: "assistant", Content: rawStr(t, "third-record-cccc")}}}
+
+	b1, _ := json.Marshal(r1)
+	b2, _ := json.Marshal(r2)
+	b3, _ := json.Marshal(r3)
+	l1 := int64(len(b1) + 1)
+	l2 := int64(len(b2) + 1)
+	l3 := int64(len(b3) + 1)
+
+	writeJSONLLine(t, llmPath, r1, false)
+	writeJSONLLine(t, llmPath, r2, true)
+	writeJSONLLine(t, llmPath, r3, true)
+
+	// Aligned cap: windowStart == l1 (preceded by exact '\n'). Both r2 and r3 MUST be retained.
+	alignedCap := l2 + l3
+	if alignedCap >= l1+l2+l3 {
+		t.Fatalf("invalid aligned cap setup")
+	}
+	engAligned, alignedTail, _ := AttachFollow(llmPath, sessPath, alignedCap)
+	if engAligned.primedComplete {
+		t.Fatalf("expected aligned cap < file size to report primedComplete=false")
+	}
+	if !engAligned.seenMsg["m2"] || !engAligned.seenMsg["m3"] {
+		t.Fatalf("aligned cap must retain both m2 and m3; seen=%+v", engAligned.seenMsg)
+	}
+	if engAligned.seenMsg["m1"] {
+		t.Fatalf("aligned cap should not include m1 before cap; seen=%+v", engAligned.seenMsg)
+	}
+
+	// Split cap: windowStart lands mid-r2 (byte before windowStart != '\n'). r2 dropped, r3 retained.
+	splitCap := l2/2 + l3
+	engSplit, _, _ := AttachFollow(llmPath, sessPath, splitCap)
+	if engSplit.primedComplete {
+		t.Fatalf("expected split cap to report primedComplete=false")
+	}
+	if engSplit.seenMsg["m2"] {
+		t.Fatalf("split cap starting mid-r2 must drop partial r2; seen=%+v", engSplit.seenMsg)
+	}
+	if !engSplit.seenMsg["m3"] {
+		t.Fatalf("split cap must retain complete r3; seen=%+v", engSplit.seenMsg)
+	}
+
+	// Post-attach cumulative snapshot repeats m2 and m3 and adds m4: aligned engine emits ONLY m4.
+	writeJSONLLine(t, llmPath, LLMRecord{
+		SessionID: "s1", AgentType: "coordinator", Iteration: 4,
+		Messages: []LLMMessage{
+			{ID: "m2", Role: "assistant", Content: rawStr(t, "second-record-bbb")},
+			{ID: "m3", Role: "assistant", Content: rawStr(t, "third-record-cccc")},
+			{ID: "m4", Role: "assistant", Content: rawStr(t, "fourth-post-attach")},
+		},
+	}, true)
+	recs, err := alignedTail.Poll()
+	if err != nil {
+		t.Fatalf("poll aligned: %v", err)
+	}
+	evs := engAligned.LLMEvents(recs)
+	if len(evs) != 1 || evs[0].MsgID != "m4" {
+		t.Fatalf("expected only m4 without replaying m2 or m3, got %+v", evs)
+	}
+}
