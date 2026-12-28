@@ -223,7 +223,7 @@ describe("parseAppState layout", () => {
         baseRow("valid-stop", {
           destination_path: "/dest/stop",
           init_git: false,
-          phase: "prepared",
+          phase: "staged",
           recovery_code: "step_failed",
           updated_at: "2025-01-01T00:00:00Z",
         }),
@@ -237,13 +237,13 @@ describe("parseAppState layout", () => {
         baseRow("valid-omitted", {
           destination_path: "/dest/omitted",
           init_git: false,
-          phase: "copying",
+          phase: "installed",
           updated_at: "2025-01-01T00:00:00Z",
         }),
         baseRow("array-recovery", {
           destination_path: "/dest/arr-r",
           init_git: false,
-          phase: "prepared",
+          phase: "staged",
           recovery_code: ["step_failed"],
           updated_at: "2025-01-01T00:00:00Z",
         }),
@@ -257,7 +257,7 @@ describe("parseAppState layout", () => {
         baseRow("noncoercible-recovery", {
           destination_path: "/dest/obj-r",
           init_git: false,
-          phase: "prepared",
+          phase: "staged",
           recovery_code: nonCoercible,
           updated_at: "2025-01-01T00:00:00Z",
         }),
