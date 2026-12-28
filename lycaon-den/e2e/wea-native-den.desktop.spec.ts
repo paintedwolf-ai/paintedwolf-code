@@ -38,19 +38,19 @@ async function readFocusSnapshot(page: import("@playwright/test").Page): Promise
 }
 
 /**
- * TB02 / D12 Linux native Den keyboard-navigation proof.
+ * Desktop-stack Playwright browser keyboard-navigation verification.
  *
- * Qualifies ONLY the real desktop tier (`PLAYWRIGHT_E2E=desktop` under Xvfb via
- * `scripts/e2e-den-desktop.sh`). Refuses to pass on the web tier. Drives a specific
- * keyboard focus transition from the chat composer input to an interactive control,
- * verifies exact before/after focus identity and resulting UI state, reads back
- * session & transcript state from the live API, and captures a screenshot attachment.
+ * Runs against the desktop stack (`PLAYWRIGHT_E2E=desktop`) in a Playwright browser
+ * session — NOT a native Tauri / WebKitGTK / WKWebView window. True native webview
+ * evidence belongs to the native drivers (`native_den_linux.py`, `native_den_macos.py`,
+ * and `webkit-harness/src/wea_native_probe.rs`). Records actual platform, browser engine,
+ * and `isTauriRuntime` under a browser-tier schema so browser runs never satisfy a
+ * native desktop evidence slot.
  */
-webE2e("TB02 native Den desktop keyboard focus transition, API readback, and screenshot capture", async ({ page, request }, testInfo) => {
-  // D12: A browser-tier run never satisfies a native desktop slot.
+webE2e("desktop-stack browser keyboard focus transition, API readback, and screenshot capture", async ({ page, request }, testInfo) => {
   expect(
     process.env.PLAYWRIGHT_E2E,
-    "TB02 native Den spec must run under PLAYWRIGHT_E2E=desktop (never web tier)",
+    "desktop-stack browser spec must run under PLAYWRIGHT_E2E=desktop",
   ).toBe("desktop");
 
   webE2e.setTimeout(120_000);
@@ -64,7 +64,7 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
 
   try {
     const prompt = await apiPostPrompt(request, sessionId, {
-      text: "TB02 native Den desktop keyboard navigation verification.",
+      text: "Desktop-stack browser keyboard navigation verification.",
     });
     expect(prompt.ok(), await prompt.text()).toBe(true);
 
@@ -78,7 +78,7 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
 
       await apiJson(request, "POST", "/harness/llm/respond", {
         id: pending.id,
-        content: "TB02 native Den desktop navigation ready.",
+        content: "Desktop-stack browser navigation ready.",
       });
     }
     await waitForSessionReady(request, sessionId);
@@ -86,7 +86,7 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
     const assistantBubble = stage.getByTestId("transcript-article-assistant").last();
     if (manualHarness) {
       await expect(assistantBubble).toContainText(
-        "TB02 native Den desktop navigation ready.",
+        "Desktop-stack browser navigation ready.",
       );
     } else {
       await expect(assistantBubble).toBeVisible({ timeout: 30_000 });
@@ -100,18 +100,20 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
 
     const beforeFocus = await readFocusSnapshot(page);
     expect(["TEXTAREA", "INPUT", "DIV"]).toContain(beforeFocus.tagName);
+    expect(await composer.evaluate((el) => document.activeElement === el)).toBe(true);
 
-    // Drive a real keyboard focus transition via Tab and verify focus actually moved to a distinct interactive element.
+    // Drive a real keyboard focus transition via Tab and verify focus actually moved off the composer.
     await page.keyboard.press("Tab");
     const afterTabFocus = await readFocusSnapshot(page);
     expect(afterTabFocus.tagName).not.toBe("");
     expect(afterTabFocus.tagName).not.toBe("BODY");
-    expect(afterTabFocus.key).not.toBe(beforeFocus.key);
+    expect(await composer.evaluate((el) => document.activeElement === el)).toBe(false);
 
-    // Reverse transition via Shift+Tab should return focus to the starting landmark.
+    // Reverse transition via Shift+Tab should return focus to the exact starting composer element.
     await page.keyboard.press("Shift+Tab");
     const afterShiftTabFocus = await readFocusSnapshot(page);
-    expect(afterShiftTabFocus.key).toBe(beforeFocus.key);
+    const returnedToComposer = await composer.evaluate((el) => document.activeElement === el);
+    expect(returnedToComposer).toBe(true);
 
     // Independent API readback of session & transcript state.
     const session = await apiJson<Session>(request, "GET", `/v1/sessions/${sessionId}`);
@@ -127,28 +129,39 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
         (m) =>
           m.role === "assistant" &&
           (manualHarness
-            ? (m.content ?? "").includes("TB02 native Den desktop navigation ready.")
+            ? (m.content ?? "").includes("Desktop-stack browser navigation ready.")
             : (m.content ?? "").trim().length > 0),
       ),
     ).toBe(true);
 
-    // Capture desktop window screenshot evidence.
-    const screenshotPath = testInfo.outputPath("wea-native-den-linux.png");
+    const platform = process.platform;
+    const browserName = testInfo.project.use.browserName ?? "chromium";
+    const isTauriRuntime = await page.evaluate(
+      () => Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__),
+    );
+
+    // Capture browser-tier desktop-stack screenshot evidence with unambiguous filename/schema.
+    const attachmentName = `wea-desktop-browser-den-${platform}-${browserName}`;
+    const screenshotPath = testInfo.outputPath(`${attachmentName}.png`);
     await page.screenshot({ path: screenshotPath, fullPage: false });
-    await testInfo.attach("wea-native-den-linux", {
+    await testInfo.attach(attachmentName, {
       path: screenshotPath,
       contentType: "image/png",
     });
 
     const evidence = {
-      schema: "wea-native-den-linux-v1",
-      tier: process.env.PLAYWRIGHT_E2E,
+      schema: "wea-desktop-browser-den-v1",
+      tier: "desktop-browser",
+      desktopStackEnv: process.env.PLAYWRIGHT_E2E,
+      platform,
+      browserName,
+      isTauriRuntime,
       sessionId,
       keyboardTransition: {
         before: beforeFocus,
         afterTab: afterTabFocus,
         afterShiftTab: afterShiftTabFocus,
-        returnedToOrigin: afterShiftTabFocus.key === beforeFocus.key,
+        returnedToOrigin: returnedToComposer,
       },
       apiReadback: {
         sessionId: session.id,
@@ -157,7 +170,9 @@ webE2e("TB02 native Den desktop keyboard focus transition, API readback, and scr
       },
       screenshotPath,
     };
-    console.log("WEA_NATIVE_DEN_EVIDENCE:" + JSON.stringify(evidence));
+    expect(evidence.schema).toBe("wea-desktop-browser-den-v1");
+    expect(evidence.isTauriRuntime).toBe(false);
+    console.log("WEA_DESKTOP_BROWSER_DEN_EVIDENCE:" + JSON.stringify(evidence));
   } finally {
     if (manualHarness) {
       await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Done." }).catch(() => undefined);

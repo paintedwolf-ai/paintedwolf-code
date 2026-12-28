@@ -83,7 +83,7 @@ export function ProjectContextView(props: Props) {
     appStore: props.appStore,
     settingsStore: settingsStore(),
     projects: props.projects,
-    projectDir: props.projectDir,
+    projectId: props.projectId,
   });
 
   const header = (
@@ -145,7 +145,7 @@ export function ProjectContextView(props: Props) {
                   : undefined;
                 return (
                   <SettingsSectionSurface panel={isProjectContextSection(section) && isSettingsStorePanel(section) ? section : undefined}
-                    client={c} store={settingsStore()} projects={props.projects.state.projects} projectDir={props.projectDir} projectScope>
+                    client={c} store={settingsStore()} projects={props.projects.state.projects} projectId={props.projectId} projectScope>
                   <div
                     role="tabpanel"
                     class="den-settings-section"
@@ -177,7 +177,7 @@ export function ProjectContextView(props: Props) {
                         appStore={props.appStore}
                         settingsStore={settingsStore()}
                         projects={props.projects}
-                        projectDir={props.projectDir}
+                        projectId={props.projectId}
                         counterpartLabel={jump?.label}
                         onOpenCounterpart={jump?.onOpen}
                       />

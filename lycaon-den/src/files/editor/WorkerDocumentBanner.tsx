@@ -65,11 +65,13 @@ export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
   const changeStatus = () => {
     const fact = liveFileFact();
     return workerDocumentChangeStatusCopy({
-      workerChange: props.buffer?.workerChange ?? fact?.workerChange,
-      renamedFrom: props.buffer?.workerRenamedFrom ?? fact?.renamedFrom,
+      workerChange: fact !== undefined ? fact.workerChange : props.buffer?.workerChange,
+      renamedFrom: fact !== undefined ? fact.renamedFrom : props.buffer?.workerRenamedFrom,
       changesUnavailable:
-        props.buffer?.workerChangesUnavailable ?? fact?.changesUnavailable ?? descriptor()?.changes_unavailable,
-      changeStatusKnown: props.buffer?.workerChangeKnown || fact !== undefined,
+        fact !== undefined
+          ? (fact.changesUnavailable ?? descriptor()?.changes_unavailable)
+          : (props.buffer?.workerChangesUnavailable ?? descriptor()?.changes_unavailable),
+      changeStatusKnown: fact !== undefined ? true : Boolean(props.buffer?.workerChangeKnown),
       workspaceState: descriptor()?.state,
       hasFault: Boolean(fault()),
     });

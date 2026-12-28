@@ -7,7 +7,7 @@ webE2e.describe("add to a new chat in split view", () => {
   for (const collapsed of [false, true]) {
     webE2e(`opens the new destination with the conversation ${collapsed ? "hidden" : "visible"}`, async ({ page, request }) => {
       await page.setViewportSize({ width: 1500, height: 900 });
-      await openProjectFilesFixture(page, request, {
+      const { project } = await openProjectFilesFixture(page, request, {
         prefix: "new-chat-selection", name: "New chat selection",
         seed: (root) => writeFileSync(path.join(root, "example.ts"), "const value = 1;\n"),
       });
@@ -41,11 +41,26 @@ webE2e.describe("add to a new chat in split view", () => {
       await expect(attachment).toContainText("example.ts");
 
       const newSession = await settledChatSessionId(page);
+      expect(newSession).toBeTruthy();
+      expect(newSession).not.toBe(previousSession);
       const posted = page.waitForRequest((request) =>
         request.method() === "POST" && new URL(request.url()).pathname === `/v1/sessions/${newSession}/prompts`,
       );
       await stage.getByTestId("composer-send").click();
-      expect((await posted).postDataJSON()).toMatchObject({ mode: "ask" });
+      const body = (await posted).postDataJSON() as {
+        mode?: string;
+        references?: Array<{ kind?: string; path?: string; project_id?: string; root_id?: string }>;
+      };
+      expect(body.mode).toBe("ask");
+      // Whole-file selection produces a file-level path-file reference (project_id/root_id/path, no line range).
+      expect(body.references).toEqual([
+        expect.objectContaining({
+          kind: "path-file",
+          path: "example.ts",
+          project_id: project.id,
+          root_id: project.roots[0]!.id,
+        }),
+      ]);
     });
   }
 });

@@ -190,8 +190,10 @@ func DeriveSecretVariableName(label string) string {
 
 // DeriveUniqueSecretVariableName derives a variable name from label that is not
 // reserved and not reported as occupied. Collisions get a _2, _3, ... suffix
-// while staying within MaxSecretVariableLength, with a guaranteed terminating
-// fallback under SECRET_ if a prefix-like predicate rejects every stem suffix.
+// while staying within MaxSecretVariableLength, falling back through SECRET_<base>
+// (1..1024) and SECRET_2..SECRET_100000. If every candidate in those bounded
+// ranges is exhausted, it terminates by returning "SECRET", which does not
+// guarantee uniqueness under complete exhaustion.
 func DeriveUniqueSecretVariableName(label string, occupied func(string) bool) (string, bool) {
 	base := DeriveSecretVariableName(label)
 	taken := func(name string) bool {
