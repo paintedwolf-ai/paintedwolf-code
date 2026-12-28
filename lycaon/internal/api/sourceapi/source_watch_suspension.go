@@ -35,6 +35,9 @@ func (s *Watch) bindWorkspaceWatchForEpoch(ctx context.Context, p *project.Proje
 }
 
 func (s *Watch) watchBindingCurrent(ctx context.Context, p *project.Project) bool {
+	if s == nil || p == nil || s.ProjectRegistry == nil {
+		return false
+	}
 	s.watchBindingMu.Lock()
 	defer s.watchBindingMu.Unlock()
 	if s.suspendedWatches[p.ID] > 0 || s.watchStopped[p.ID] {

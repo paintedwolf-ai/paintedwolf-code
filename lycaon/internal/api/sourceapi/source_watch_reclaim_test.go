@@ -81,7 +81,7 @@ func TestWatchReclaimAndLifecycleFencing(t *testing.T) {
 		seedRelease := make(chan struct{})
 		var releaseOnce sync.Once
 		releaseSeed := func() { releaseOnce.Do(func() { close(seedRelease) }) }
-		t.Cleanup(releaseSeed)
+		defer releaseSeed()
 
 		var seedCalls atomic.Int32
 		server := newSourceHandlerFixture(t, func(d *Deps) {
@@ -104,6 +104,7 @@ func TestWatchReclaimAndLifecycleFencing(t *testing.T) {
 		rel1 := tr.ClaimWorkspace(p.ID)
 		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
 		<-seedEntered
+		testutil.FailErr(t, "await initial navigation", server.Watch.AwaitAttachedRootStructure(t.Context(), p.ID, p.Roots[0].Path))
 		if !repochange.Coverage(p.Roots[0].Path).Watching {
 			t.Fatal("expected watch to be bound before seed barrier")
 		}
@@ -145,7 +146,7 @@ func TestWatchReclaimAndLifecycleFencing(t *testing.T) {
 		release := make(chan struct{})
 		var releaseOnce sync.Once
 		releaseGet := func() { releaseOnce.Do(func() { close(release) }) }
-		t.Cleanup(releaseGet)
+		defer releaseGet()
 
 		server.Watch.ProjectRegistry = &gatedProjectGetRegistry{
 			Registry:  server.Watch.ProjectRegistry,
@@ -182,7 +183,7 @@ func TestWatchReclaimAndLifecycleFencing(t *testing.T) {
 		seedRelease := make(chan struct{})
 		var releaseOnce sync.Once
 		releaseSeed := func() { releaseOnce.Do(func() { close(seedRelease) }) }
-		t.Cleanup(releaseSeed)
+		defer releaseSeed()
 
 		var seedCalls atomic.Int32
 		server := newSourceHandlerFixture(t, func(d *Deps) {
@@ -229,7 +230,7 @@ func TestWatchReclaimAndLifecycleFencing(t *testing.T) {
 		seedRelease := make(chan struct{})
 		var releaseOnce sync.Once
 		releaseSeed := func() { releaseOnce.Do(func() { close(seedRelease) }) }
-		t.Cleanup(releaseSeed)
+		defer releaseSeed()
 
 		var seedCalls atomic.Int32
 		server := newSourceHandlerFixture(t, func(d *Deps) {
@@ -248,6 +249,7 @@ func TestWatchReclaimAndLifecycleFencing(t *testing.T) {
 
 		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
 		<-seedEntered
+		testutil.FailErr(t, "await initial navigation", server.Watch.AwaitAttachedRootStructure(t.Context(), p.ID, p.Roots[0].Path))
 		testutil.FailErr(t, "stop project watch", server.Watch.StopProjectWatch(t.Context(), p.ID))
 
 		if server.Watch.ScheduleDegradedWatchRecovery(t.Context(), p) {
@@ -279,7 +281,7 @@ func TestWatchReclaimAndLifecycleFencing(t *testing.T) {
 		seedRelease := make(chan struct{})
 		var releaseOnce sync.Once
 		releaseSeed := func() { releaseOnce.Do(func() { close(seedRelease) }) }
-		t.Cleanup(releaseSeed)
+		defer releaseSeed()
 
 		var seedCalls atomic.Int32
 		server := newSourceHandlerFixture(t, func(d *Deps) {
@@ -298,6 +300,7 @@ func TestWatchReclaimAndLifecycleFencing(t *testing.T) {
 
 		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
 		<-seedEntered
+		testutil.FailErr(t, "await initial navigation", server.Watch.AwaitAttachedRootStructure(t.Context(), p.ID, p.Roots[0].Path))
 
 		// Simulate project deletion starting (SuspendProjectWatch) and then failing (resume + ScheduleSourceWatch)
 		// while the original seed is still held.
@@ -337,7 +340,7 @@ func TestWatchReclaimAndLifecycleFencing(t *testing.T) {
 		seedRelease := make(chan struct{})
 		var releaseOnce sync.Once
 		releaseSeed := func() { releaseOnce.Do(func() { close(seedRelease) }) }
-		t.Cleanup(releaseSeed)
+		defer releaseSeed()
 
 		var targetID atomic.Value
 		server := newSourceHandlerFixture(t, func(d *Deps) {
