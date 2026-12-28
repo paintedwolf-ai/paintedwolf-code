@@ -47,8 +47,8 @@ func TestCallerScopeNarrowScanAndCoverageHelpers(t *testing.T) {
 			{RuleID: "r.hid", Level: api.FindingLevelHigh, Locations: []api.SecurityFindingLocation{{URI: "secret/b.go", StartLine: 2}}},
 		},
 		Warnings: []api.ScanWarning{
-			{File: "pkg/a.go", Kind: api.ScanWarningKindParseFailure, Message: "ok warn"},
-			{File: "secret/b.go", Kind: api.ScanWarningKindParseFailure, Message: "hidden warn"},
+			{File: "pkg/a.go", Kind: api.ScanWarningFilePartialParse, Message: "ok warn"},
+			{File: "secret/b.go", Kind: api.ScanWarningFilePartialParse, Message: "hidden warn"},
 		},
 		Ignored: []api.ScanIgnoredFinding{
 			{File: "pkg/a.go", RuleID: "r.ig1", Reason: "ok"},
@@ -170,8 +170,8 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 		Locations:    []api.SecurityFindingLocation{{URI: "secret/x.go", StartLine: 2}},
 	}
 	warns := []api.ScanWarning{
-		{File: "pkg/a.go", Kind: api.ScanWarningKindParseFailure, Message: "ok"},
-		{File: "secret/x.go", Kind: api.ScanWarningKindParseFailure, Message: "secret"},
+		{File: "pkg/a.go", Kind: api.ScanWarningFilePartialParse, Message: "ok"},
+		{File: "secret/x.go", Kind: api.ScanWarningFilePartialParse, Message: "secret"},
 	}
 	seedScan("s1", "a1", "opengrep", []api.SecurityFinding{vis, hid}, warns, t0)
 	seedScan("s2", "a2", "gitleaks", []api.SecurityFinding{vis, hid}, warns, t0.Add(time.Second))
