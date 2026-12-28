@@ -197,6 +197,7 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 		reason shell.ErrorKind
 	}
 	unreadable := failure{policycode.CommandDatabaseStateUnverified.String(), shell.Unreadable}
+	recovery := failure{policycode.CommandDatabaseStateUnverified.String(), shell.Recovery}
 	busy := failure{policycode.CommandDatabaseStopped.String(), shell.Busy}
 	type answer struct {
 		text   string
@@ -207,7 +208,7 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 		routes[route] = func() answer {
 			out, err := n.invokePython(t, map[string]any{"code": "import sqlite3\ntry:\n    with sqlite3.connect(\"$db/" + read[0] + ".db\") as c:\n        print(c.execute(\"" + read[1] + "\").fetchone()[0])\nexcept sqlite3.DatabaseError as e:\n    print(e.host_code, str(e), sep=\"\\n\")\n"})
 			testutil.FailErr(t, "python", err)
-			for _, failed := range []failure{unreadable, busy} {
+			for _, failed := range []failure{unreadable, recovery, busy} {
 				cause := guidance.ReasonCause(failed.code, map[string]any{"database_reason": string(failed.reason)})
 				if cause != "" && out.Stdout == failed.code+"\n"+cause+"\n" {
 					return answer{out.Stdout, failed}
@@ -234,7 +235,7 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 			if out.Refusal == nil {
 				return answer{text: out.Stdout}
 			}
-			for _, failed := range []failure{unreadable, busy} {
+			for _, failed := range []failure{unreadable, recovery, busy} {
 				if out.Refusal.Code == failed.code && out.Refusal.Details["database_reason"] == string(failed.reason) && out.CompletedEffects == 0 {
 					return answer{out.Refusal.Code, failed}
 				}
@@ -286,7 +287,7 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 	for rows.Next() {
 		var name string
 		testutil.FailErr(t, "scan ledger", rows.Scan(&name))
-		faults = append(faults, fault{name, unreadable, nil, func() { rename(name, name+"_moved") }, func() { rename(name+"_moved", name) }})
+		faults = append(faults, fault{name, recovery, nil, func() { rename(name, name+"_moved") }, func() { rename(name+"_moved", name) }})
 	}
 	testutil.FailErr(t, "read ledger", errors.Join(rows.Err(), rows.Close()))
 	reached := map[string]bool{}
