@@ -78,6 +78,8 @@ for (const entry of cases) {
 // Verify configured ESLint routing covers every test-code.json path class under Den roots.
 const clockScopeRouteChecks = [
   { file: "shared/__tests__/clock.ts", active: true },
+  { file: "shared/clock.spec.integration.ts", active: true },
+  { file: "src/clock.test.browser.ts", active: true },
   { file: "src/test_clock.ts", active: true },
   { file: "src/testcorpus/clock.ts", active: true },
   { file: "src/verification_tests/clock.ts", active: true },

@@ -26,7 +26,12 @@ const denTestCodeFiles = [
     .flatMap((glob) => {
       if (glob.endsWith(".*")) {
         const stem = glob.slice(0, -2);
-        return [`src/**/${stem}.{ts,tsx}`, `shared/**/${stem}.ts`];
+        return [
+          `src/**/${stem}.{ts,tsx}`,
+          `src/**/${stem}.*.{ts,tsx}`,
+          `shared/**/${stem}.ts`,
+          `shared/**/${stem}.*.ts`,
+        ];
       }
       return [`src/**/${glob}.{ts,tsx}`, `shared/**/${glob}.ts`];
     }),

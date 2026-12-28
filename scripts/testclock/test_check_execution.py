@@ -232,6 +232,8 @@ class CheckTests(unittest.TestCase):
         # Den ESLint-covered test paths delegate sleeps/deadlines while retaining race/ordering checks.
         for covered in (
             "lycaon-den/shared/__tests__/clock.ts",
+            "lycaon-den/shared/clock.spec.integration.ts",
+            "lycaon-den/src/clock.test.browser.ts",
             "lycaon-den/src/test_clock.ts",
             "lycaon-den/src/testcorpus/clock.ts",
             "lycaon-den/src/verification_tests/clock.ts",
