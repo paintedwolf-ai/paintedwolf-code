@@ -55,6 +55,8 @@ type projectState struct {
 // Tracker manages project active and parked states.
 type Tracker struct {
 	mu                sync.Mutex
+	ctx               context.Context
+	cancel            context.CancelFunc
 	parkGrace         time.Duration
 	activeWindow      time.Duration
 	maxActiveProjects int
@@ -82,7 +84,10 @@ func New(cfg Config) *Tracker {
 	if now == nil {
 		now = time.Now
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Tracker{
+		ctx:               ctx,
+		cancel:            cancel,
 		parkGrace:         grace,
 		activeWindow:      activeWindow,
 		maxActiveProjects: maxActive,
@@ -164,7 +169,7 @@ func (t *Tracker) claim(projectID string, onClaim, onRelease func(*projectState)
 	t.mu.Unlock()
 
 	if runSync {
-		t.drainNotifications(context.Background(), projectID, p)
+		t.drainBackgroundNotifications(projectID, p)
 	}
 
 	var once sync.Once
@@ -238,7 +243,7 @@ func (t *Tracker) ParkNow(ctx context.Context, projectID string) bool {
 	t.mu.Unlock()
 
 	if runSync {
-		t.drainNotifications(ctx, projectID, p)
+		t.drainSyncNotification(ctx, projectID, p)
 	}
 	return true
 }
@@ -345,40 +350,51 @@ func (t *Tracker) scheduleAsyncDeliveryLocked(projectID string, p *projectState)
 	if !t.beginSyncDeliveryLocked(p) {
 		return
 	}
-	go t.drainNotifications(context.Background(), projectID, p)
+	go t.drainBackgroundNotifications(projectID, p)
 }
 
-// drainNotifications delivers per-project lifecycle transitions in order
-// outside t.mu until deliveredParked matches parked or the tracker closes.
-// Handler errors are not retried; each transition is attempted once in order.
-func (t *Tracker) drainNotifications(initialCtx context.Context, projectID string, p *projectState) {
-	ctx := initialCtx
-	for {
-		t.mu.Lock()
-		if t.closed || t.projects[projectID] != p || p.deliveredParked == p.parked {
-			p.notifying = false
-			t.mu.Unlock()
-			return
-		}
-		targetParked := p.parked
-		t.mu.Unlock()
-
-		if targetParked {
-			_ = t.handler.OnProjectPark(ctx, projectID)
-		} else {
-			_ = t.handler.OnProjectActivate(ctx, projectID)
-		}
-		ctx = context.Background()
-
-		t.mu.Lock()
-		p.deliveredParked = targetParked
-		if t.closed || t.projects[projectID] != p || p.deliveredParked == p.parked {
-			p.notifying = false
-			t.mu.Unlock()
-			return
-		}
-		t.mu.Unlock()
+// drainSyncNotification delivers the initial transition using the caller's
+// context, then drains any subsequent state changes using the tracker context.
+func (t *Tracker) drainSyncNotification(ctx context.Context, projectID string, p *projectState) {
+	if !t.deliverOneTransition(ctx, projectID, p) {
+		return
 	}
+	t.drainBackgroundNotifications(projectID, p)
+}
+
+// drainBackgroundNotifications delivers per-project lifecycle transitions in
+// order outside t.mu until deliveredParked matches parked or the tracker closes.
+// Handler errors are not retried; each transition is attempted once in order.
+func (t *Tracker) drainBackgroundNotifications(projectID string, p *projectState) {
+	for t.deliverOneTransition(t.ctx, projectID, p) {
+	}
+}
+
+func (t *Tracker) deliverOneTransition(ctx context.Context, projectID string, p *projectState) bool {
+	t.mu.Lock()
+	if t.closed || t.projects[projectID] != p || p.deliveredParked == p.parked {
+		p.notifying = false
+		t.mu.Unlock()
+		return false
+	}
+	targetParked := p.parked
+	t.mu.Unlock()
+
+	if targetParked {
+		_ = t.handler.OnProjectPark(ctx, projectID)
+	} else {
+		_ = t.handler.OnProjectActivate(ctx, projectID)
+	}
+
+	t.mu.Lock()
+	p.deliveredParked = targetParked
+	if t.closed || t.projects[projectID] != p || p.deliveredParked == p.parked {
+		p.notifying = false
+		t.mu.Unlock()
+		return false
+	}
+	t.mu.Unlock()
+	return true
 }
 
 // Close cancels pending park timers and cleans up.
@@ -386,6 +402,9 @@ func (t *Tracker) Close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.closed = true
+	if t.cancel != nil {
+		t.cancel()
+	}
 	for _, p := range t.projects {
 		if p.parkTimer != nil {
 			p.parkTimer.Stop()
