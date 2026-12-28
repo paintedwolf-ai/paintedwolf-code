@@ -90,7 +90,7 @@ func (m *Obligations) RecordObligationTerminal(ctx context.Context, workflowRunI
 	if !ok || !workflowdef.PhaseHasGate(def, workflowdef.ObligationGateLeaf(kind)) {
 		return nil
 	}
-	if err := m.stampObligationVars(ctx, run, def); err != nil {
+	if err := m.stampObligationVars(ctx, run, 0, def); err != nil {
 		return err
 	}
 	_, err = m.Phases.TryAutoAdvance(ctx, run.ID)

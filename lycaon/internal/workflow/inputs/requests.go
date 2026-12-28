@@ -168,7 +168,11 @@ func (m *Requests) activateResolvedRequestPhase(ctx context.Context, run *api.Wo
 	}
 	switch activated.Status {
 	case api.WorkflowRunStatusRunning:
-		if err := m.Settlement.WakePhase(ctx, activated); err != nil {
+		entryID := activated.Revision
+		if vars, vErr := m.Runs.GetScaffoldVars(ctx, activated.ID); vErr == nil {
+			entryID = runstate.PhaseWakeFromVars(vars, activated).EntryID
+		}
+		if err := m.Settlement.WakePhase(ctx, activated, entryID); err != nil {
 			return activated, err
 		}
 	case api.WorkflowRunStatusPausedOnChild:
