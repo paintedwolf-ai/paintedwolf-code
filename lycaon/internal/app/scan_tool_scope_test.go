@@ -169,9 +169,17 @@ func setupScopedToolFixture(t *testing.T) scopedToolFixture {
 	}))
 	bindScan := func(passID, canonPath, scanID string) {
 		t.Helper()
-		_, err := store.ExecContext(ctx,
-			`INSERT OR IGNORE INTO assessment_scan_bindings(assessment_id, canonical_path, scan_id, bound_at) VALUES(?, ?, ?, ?)`,
-			passID, canonPath, scanID, t0.UTC().Format(time.RFC3339Nano))
+		ts := t0.UTC().Format(time.RFC3339)
+		_, err := store.ExecContext(ctx, `
+			INSERT OR IGNORE INTO security_assessments (
+				id, canonical_path, source_snapshot_id, required_scanners_json, is_complete,
+				target_kind, target_paths_json, deleted_paths_json, trigger, created_at
+			) VALUES (?, ?, 'snap-test', '["opengrep"]', 1, 'full', '[]', '[]', 'manual', ?)`,
+			passID, canonPath, ts)
+		testutil.FailErr(t, "insert assessment "+passID, err)
+		_, err = store.ExecContext(ctx,
+			`INSERT OR IGNORE INTO assessment_scan_bindings (assessment_id, scan_id, created_at) VALUES (?, ?, ?)`,
+			passID, scanID, ts)
 		testutil.FailErr(t, "bind "+scanID+" to "+passID, err)
 	}
 	bindScan("pass-two", canonA, "scan-a")
