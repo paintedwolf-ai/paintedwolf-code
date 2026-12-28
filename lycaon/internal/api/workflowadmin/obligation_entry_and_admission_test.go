@@ -361,8 +361,8 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 		series, err := scanStore.Series.ListSeriesForPath(ctx, canonical)
 		testutil.FailErr(t, "ListSeriesForPath", err)
 		for _, row := range series {
-			if row.OwedFullPassID != "" {
-				t.Fatalf("cancel-first left owed full pass %q on series %+v", row.OwedFullPassID, row)
+			if row.DesiredPassID != "" || row.DispatchPassID != "" {
+				t.Fatalf("cancel-first left owed full pass (desired=%q dispatch=%q) on series %+v", row.DesiredPassID, row.DispatchPassID, row)
 			}
 		}
 	})
@@ -449,5 +449,31 @@ func TestObligationAdmissionRejectsCancelFirstAndReentryFirstBeforeDurableEffect
 		if len(passes2) != 1 {
 			t.Fatalf("simultaneous EnsureOnEnter admitted %d passes for entry %d, want 1", len(passes2), entry2)
 		}
+	})
+
+	t.Run("admission_first_control_admits_before_cancel", func(t *testing.T) {
+		f, scanStore, _, _, run, def, _ := setup(t, "admission-first-flow")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		run, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload run", err)
+		vars1, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		entry2 := run.Revision + 1
+		vars2 := runstate.StampPhaseWake(vars1, runstate.PhaseWakeRecord{
+			EntryID: entry2, Kind: runstate.PhaseWakeReenter, Phase: "verify", PreviousPhase: "verify", WakeOwed: true,
+		})
+		testutil.FailErr(t, "commit entry2", wfMgr.Store.State.UpdateVars(ctx, run, f.workDir, vars2))
+
+		// Admission completes while run is live, before cancellation.
+		testutil.FailErr(t, "EnsureOnEnter admission-first", wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, f.workDir, def))
+		passes2, err := scanStore.FullPasses.FullPassesForWorkflowEntry(ctx, run.ID, entry2)
+		testutil.FailErr(t, "passes2 before cancel", err)
+		if len(passes2) != 1 {
+			t.Fatalf("admission-first admitted %d passes for live entry %d, want 1", len(passes2), entry2)
+		}
+		_, err = wfMgr.Controls.Cancel(ctx, run.ID, "")
+		testutil.FailErr(t, "Cancel after admission", err)
 	})
 }

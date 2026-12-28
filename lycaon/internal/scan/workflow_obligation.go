@@ -129,7 +129,7 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 				if getErr != nil {
 					return false, getErr
 				}
-				if current == nil || current.Status != api.WorkflowRunStatusRunning {
+				if current == nil || (current.Status != "" && current.Status != api.WorkflowRunStatusRunning) {
 					return false, nil
 				}
 				if expectedPhase != "" && strings.TrimSpace(current.CurrentPhase) != expectedPhase {
