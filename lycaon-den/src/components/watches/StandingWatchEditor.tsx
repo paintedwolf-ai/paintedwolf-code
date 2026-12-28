@@ -109,7 +109,8 @@ export function StandingWatchEditor(props: Props) {
       if (seed.mode === "edit" && seed.watchId && seed.revision && seed.revision > 0) {
         const patch = editPatch(seed, value, seed.revision, snapshot.enable);
         if (Object.keys(patch).length <= 1) {
-          if (props.existingWatch) owner.saved(() => props.onSaved(props.existingWatch!));
+          const existing = props.existingWatch;
+          if (existing) owner.saved(() => props.onSaved(existing));
           else owner.saved(() => props.onCancel());
           return;
         }
