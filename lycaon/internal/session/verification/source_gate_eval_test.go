@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -161,14 +162,48 @@ func TestEvaluateSourceGate_CurrentFailureStaleSupersededAndUnavailable(t *testi
 	})
 }
 
-func TestOnlySourceVerifyOpenLeaves(t *testing.T) {
+func TestOnlySourceVerifyOpenLeavesAndAllowsBlockedSourceVerifyLeaves(t *testing.T) {
 	if OnlySourceVerifyOpenLeaves(nil) || OnlySourceVerifyOpenLeaves([]string{}) {
 		t.Fatal("empty open leaves must return false")
 	}
 	if !OnlySourceVerifyOpenLeaves([]string{" evidence_passed:verify "}) {
 		t.Fatal("trimmed source verify leaf must return true")
 	}
+	if !OnlySourceVerifyOpenLeaves([]string{"evidence_passed:test"}) {
+		t.Fatal("workflow test evidence alias must resolve to verify")
+	}
 	if OnlySourceVerifyOpenLeaves([]string{"evidence_passed:verify", "verdict"}) {
 		t.Fatal("mixed open leaves must return false")
+	}
+	noSource := &promptresult.EligibilityDisposition{Status: promptresult.EligibilityStatusBlockedReport, SourceVerifyBlocked: false}
+	if AllowsBlockedSourceVerifyLeaves(noSource, []string{"evidence_passed:verify"}) {
+		t.Fatal("blocked_report without host source blocker must not waive verify leaf")
+	}
+	withSource := &promptresult.EligibilityDisposition{Status: promptresult.EligibilityStatusBlockedReport, SourceVerifyBlocked: true}
+	if !AllowsBlockedSourceVerifyLeaves(withSource, []string{"evidence_passed:verify"}) {
+		t.Fatal("blocked_report with host source blocker must allow verify leaf")
+	}
+	if AllowsBlockedSourceVerifyLeaves(withSource, []string{"evidence_passed:verify", "verdict"}) {
+		t.Fatal("unrelated open leaf must still block")
+	}
+}
+
+func TestEvaluateSourceGate_BlockerKeyChangesWhenBlockerIsReplaced(t *testing.T) {
+	now := time.Now().UTC()
+	history := []api.Message{{Role: api.MessageRoleUser, CreatedAt: now}}
+	m, sess, _, _ := newSourceGateTestService(t, "rev-1", "root-1")
+	appendGateRecord(t, m, sess, "chk-a1", "go test ./a", ".", "rev-1", "root-1", evidence.GateVerdictFailed, now.Add(time.Second))
+	evalA, err := m.EvaluateSourceGate(t.Context(), sess, history)
+	testutil.FailErr(t, "EvaluateSourceGate A", err)
+	if !evalA.HasSourceBlocker() || evalA.BlockerKey == "" {
+		t.Fatalf("expected non-empty BlockerKey for failure A, got %+v", evalA)
+	}
+	// A now passes, while B fails on the same source revision.
+	appendGateRecord(t, m, sess, "chk-a2", "go test ./a", ".", "rev-1", "root-1", evidence.GateVerdictPassed, now.Add(2*time.Second))
+	appendGateRecord(t, m, sess, "chk-b1", "go test ./b", ".", "rev-1", "root-1", evidence.GateVerdictFailed, now.Add(3*time.Second))
+	evalB, err := m.EvaluateSourceGate(t.Context(), sess, history)
+	testutil.FailErr(t, "EvaluateSourceGate B", err)
+	if !evalB.HasSourceBlocker() || evalB.BlockerKey == "" || evalB.BlockerKey == evalA.BlockerKey {
+		t.Fatalf("replaced blocker must produce a distinct BlockerKey: A=%q B=%q", evalA.BlockerKey, evalB.BlockerKey)
 	}
 }

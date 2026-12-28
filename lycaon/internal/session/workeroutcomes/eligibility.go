@@ -67,6 +67,9 @@ type ReportEligibilityRequest struct {
 	// (current failed/unverifiable check or unavailable execution tools) so it
 	// yields blocked_report instead of falling through to ordinary completion.
 	SourceVerifyBlocked bool
+	// SourceVerifyBlockerKey identifies the exact host source-verification
+	// blocker evidence for revalidation across promotion and delivery.
+	SourceVerifyBlockerKey string
 	// SourceVerifyReadFailed keeps an unreadable source verification state unknown.
 	SourceVerifyReadFailed bool
 }
@@ -75,26 +78,28 @@ type ReportEligibilityRequest struct {
 // decision consumed by report admission, citation repair gating, draft
 // promotion, final publication, and turn settlement.
 type ReportEligibilityDecision struct {
-	Status                promptresult.EligibilityStatus
-	Eligible              bool
-	BlockReason           ReportEligibilityBlockReason
-	RemedyCode            string
-	WorkerGeneration      int64
-	ProgressVersion       int64
-	RunID                 string
-	IntentID              string
-	PendingProgressCount  int
-	PendingRowIDs         []string
-	HasActiveWorkers      bool
-	HasPendingDeliveries  bool
-	HasUnaccountedResults bool
-	HasUnresolvedOverlays bool
-	HasAskingDecisions    bool
-	HasActionablePrereqs  bool
-	HasOpenPartialOutcome bool
-	PlanTerminalWithNA    bool
-	SubstantiveKey        string
-	Inputs                EligibilityInputs
+	Status                 promptresult.EligibilityStatus
+	Eligible               bool
+	BlockReason            ReportEligibilityBlockReason
+	RemedyCode             string
+	WorkerGeneration       int64
+	ProgressVersion        int64
+	RunID                  string
+	IntentID               string
+	PendingProgressCount   int
+	PendingRowIDs          []string
+	HasActiveWorkers       bool
+	HasPendingDeliveries   bool
+	HasUnaccountedResults  bool
+	HasUnresolvedOverlays  bool
+	HasAskingDecisions     bool
+	HasActionablePrereqs   bool
+	HasOpenPartialOutcome  bool
+	PlanTerminalWithNA     bool
+	SourceVerifyBlocked    bool
+	SourceVerifyBlockerKey string
+	SubstantiveKey         string
+	Inputs                 EligibilityInputs
 }
 
 // EvaluateReportEligibility computes the single shared assignment report
@@ -105,14 +110,16 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 	docVersion, docVersionOK := progressVersionInt64(req.Progress.DocumentVersion())
 	progressReadFailed := req.ProgressReadFailed || !docVersionOK || req.Inputs.ProgressVersion < 0
 	d := ReportEligibilityDecision{
-		WorkerGeneration:     req.Inputs.WorkerGeneration,
-		ProgressVersion:      req.Inputs.ProgressVersion,
-		RunID:                strings.TrimSpace(req.Inputs.RunID),
-		IntentID:             strings.TrimSpace(req.Inputs.IntentID),
-		PendingProgressCount: len(pendingIDs),
-		PendingRowIDs:        pendingIDs,
-		PlanTerminalWithNA:   planTerminalWithNA,
-		Inputs:               req.Inputs,
+		WorkerGeneration:       req.Inputs.WorkerGeneration,
+		ProgressVersion:        req.Inputs.ProgressVersion,
+		RunID:                  strings.TrimSpace(req.Inputs.RunID),
+		IntentID:               strings.TrimSpace(req.Inputs.IntentID),
+		PendingProgressCount:   len(pendingIDs),
+		PendingRowIDs:          pendingIDs,
+		PlanTerminalWithNA:     planTerminalWithNA,
+		SourceVerifyBlocked:    req.SourceVerifyBlocked,
+		SourceVerifyBlockerKey: req.SourceVerifyBlockerKey,
+		Inputs:                 req.Inputs,
 	}
 	if d.ProgressVersion == 0 && docVersionOK {
 		d.ProgressVersion = docVersion
@@ -259,24 +266,26 @@ func (d ReportEligibilityDecision) HasLiveDependency() bool {
 // promptloop to turn settlement.
 func (d ReportEligibilityDecision) Disposition() *promptresult.EligibilityDisposition {
 	return &promptresult.EligibilityDisposition{
-		Status:                d.Status,
-		BlockReason:           string(d.BlockReason),
-		RemedyCode:            d.RemedyCode,
-		WorkerGeneration:      d.WorkerGeneration,
-		ProgressVersion:       d.ProgressVersion,
-		RunID:                 d.RunID,
-		IntentID:              d.IntentID,
-		PendingProgressCount:  d.PendingProgressCount,
-		PendingRows:           slices.Clone(d.PendingRowIDs),
-		HasActiveWorkers:      d.HasActiveWorkers,
-		HasPendingDeliveries:  d.HasPendingDeliveries,
-		HasUnaccountedResults: d.HasUnaccountedResults,
-		HasUnresolvedOverlays: d.HasUnresolvedOverlays,
-		HasAskingDecisions:    d.HasAskingDecisions,
-		HasActionablePrereqs:  d.HasActionablePrereqs,
-		HasOpenPartialOutcome: d.HasOpenPartialOutcome,
-		PlanTerminalWithNA:    d.PlanTerminalWithNA,
-		SubstantiveKey:        d.SubstantiveKey,
+		Status:                 d.Status,
+		BlockReason:            string(d.BlockReason),
+		RemedyCode:             d.RemedyCode,
+		WorkerGeneration:       d.WorkerGeneration,
+		ProgressVersion:        d.ProgressVersion,
+		RunID:                  d.RunID,
+		IntentID:               d.IntentID,
+		PendingProgressCount:   d.PendingProgressCount,
+		PendingRows:            slices.Clone(d.PendingRowIDs),
+		HasActiveWorkers:       d.HasActiveWorkers,
+		HasPendingDeliveries:   d.HasPendingDeliveries,
+		HasUnaccountedResults:  d.HasUnaccountedResults,
+		HasUnresolvedOverlays:  d.HasUnresolvedOverlays,
+		HasAskingDecisions:     d.HasAskingDecisions,
+		HasActionablePrereqs:   d.HasActionablePrereqs,
+		HasOpenPartialOutcome:  d.HasOpenPartialOutcome,
+		PlanTerminalWithNA:     d.PlanTerminalWithNA,
+		SourceVerifyBlocked:    d.SourceVerifyBlocked,
+		SourceVerifyBlockerKey: d.SourceVerifyBlockerKey,
+		SubstantiveKey:         d.SubstantiveKey,
 	}
 }
 
@@ -359,6 +368,9 @@ func buildSubstantiveKey(req ReportEligibilityRequest, d ReportEligibilityDecisi
 	}
 	if len(req.Inputs.Obligations.PendingDeliveryJobs) > 0 {
 		fmt.Fprintf(&b, "|deliveries=%s", strings.Join(req.Inputs.Obligations.PendingDeliveryJobs, ","))
+	}
+	if req.SourceVerifyBlockerKey != "" {
+		fmt.Fprintf(&b, "|source_blocker=%s", req.SourceVerifyBlockerKey)
 	}
 	if len(req.Inputs.WholeSet.OutstandingWorkers) > 0 {
 		ids := make([]string, 0, len(req.Inputs.WholeSet.OutstandingWorkers))

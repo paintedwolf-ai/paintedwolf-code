@@ -48,7 +48,7 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 					if err := m.workflows.Policy.AssertSessionCompletion(ctx, sess.ID); err != nil {
 						var incomplete *workflowfacts.IncompleteCloseoutError
 						if errors.As(err, &incomplete) {
-							if !(current.AllowsBlockedReport() && sessionverification.OnlySourceVerifyOpenLeaves(incomplete.State.OpenLeaves)) {
+							if !sessionverification.AllowsBlockedSourceVerifyLeaves(current, incomplete.State.OpenLeaves) {
 								return false, nil
 							}
 						} else {
