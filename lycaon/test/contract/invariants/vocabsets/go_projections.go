@@ -55,7 +55,7 @@ func goTableValue(info *types.Info, lit *ast.CompositeLit, module string) string
 // Validate even the missing-table case: a removed or empty dispatch
 // cannot be mistaken for a successful search with no matching sets.
 func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
-	cat, err := webresearch.LoadCatalog()
+	cat, err := webresearch.ParseCatalog(r.Bytes("lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml"))
 	if err != nil {
 		r.Fatalf("load web research providers: %v", err)
 	}

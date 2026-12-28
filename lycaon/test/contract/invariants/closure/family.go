@@ -75,7 +75,7 @@ func captureScriptsNameOnlyCatalogFiles(r *invariants.Run) {
 // Each evidence-producing tool the binding declares has an arm in the
 // fingerprint indexer's switch on toolName, and each arm a declared tool.
 func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
-	binding, err := evidence.LoadBinding()
+	binding, err := evidence.ParseBinding(r.Bytes("lycaon/config/packs/painted-wolf/platform/guidance/evidence-kinds.yaml"))
 	r.Must(err)
 	var arms []invariants.Item
 	ast.Inspect(r.FuncDecl("internal/evidence", "buildEvidenceRecord").Body, func(n ast.Node) bool {

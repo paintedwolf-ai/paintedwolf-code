@@ -1,6 +1,8 @@
 package catalogload
 
 import (
+	"go/constant"
+	"go/types"
 	"path"
 	"path/filepath"
 	"strings"
@@ -68,7 +70,7 @@ var scanning = []invariants.Invariant{{
 	// Scan tool enums equal the wire vocabularies.
 	Name:    "scan-tool-catalog-enums-match-the-wire",
 	Claim:   "Scan tool enums equal the wire vocabularies.",
-	Anchors: []invariants.Anchor{invariants.Func("pkg/api", "AllScanCategoryValues"), invariants.Func("pkg/api", "AllFindingLevelValues")},
+	Anchors: []invariants.Anchor{invariants.Func("pkg/api", "AllScanCategoryValues"), invariants.Func("pkg/api", "AllFindingLevelValues"), invariants.Decl("internal/scan", "CategoryAll")},
 	Check: func(r *invariants.Run) {
 		inputItems := func(file string, keys []string) []invariants.Item {
 			out := make([]invariants.Item, 0, len(keys))
@@ -77,8 +79,11 @@ var scanning = []invariants.Invariant{{
 			}
 			return out
 		}
-		catDecl := r.Declaration("pkg/api", "AllScanCategoryValues")
-		categories := append([]invariants.Item{invariants.GoItem("all", catDecl.Node.Pos())}, r.StringConstants("pkg/api", "ScanCategory", invariants.Value)...)
+		allConst, ok := r.TypedPackage("internal/scan").Types.Scope().Lookup("CategoryAll").(*types.Const)
+		if !ok || allConst.Val().Kind() != constant.String {
+			r.Fatalf("internal/scan.CategoryAll is not a string constant")
+		}
+		categories := append([]invariants.Item{invariants.GoItem(constant.StringVal(allConst.Val()), allConst.Pos())}, r.StringConstants("pkg/api", "ScanCategory", invariants.Value)...)
 		r.ExactCoverage("scan_pack_categories",
 			invariants.Side{Name: "wire ScanCategory", Items: categories},
 			invariants.Side{Name: "scan_pack schema enum", Items: inputItems(scanSchemaDir+"/scan_pack.yaml", schemaEnum(r, scanSchemaEntry(r, "scan_pack").Schema, "properties", "categories", "items", "enum"))},

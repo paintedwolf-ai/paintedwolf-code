@@ -230,4 +230,33 @@ describe("web-research-providers-model", () => {
       expect(row.id).not.toBe("docs");
     }
   });
+
+  it("keeps lookup and ordered catalog identical for keyless opt-in mwmbl and bundled hn", () => {
+    const status = sampleStatus();
+    const mwmblFromList = WEB_RESEARCH_CATALOG.find((entry) => entry.id === "mwmbl");
+    const hnFromList = WEB_RESEARCH_CATALOG.find((entry) => entry.id === "hn");
+    expect(mwmblFromList).toBeTruthy();
+    expect(hnFromList).toBeTruthy();
+    expect(catalogEntry("mwmbl")).toBe(mwmblFromList);
+    expect(catalogEntry("hn")).toBe(hnFromList);
+    expect(mwmblFromList?.default_enabled).toBeUndefined();
+    expect(hnFromList?.default_enabled).toBe(true);
+    expect(hnFromList?.roles).toEqual(["results", "seeds"]);
+
+    // Opt-in keyless mwmbl is addable and retained when enabled; bundled hn is neither.
+    const baseEnabled = new Set<string>(["direct"]);
+    expect(catalogProvidersAddable(baseEnabled).some((entry) => entry.id === "mwmbl")).toBe(true);
+    expect(catalogProvidersAddable(baseEnabled).some((entry) => entry.id === "hn")).toBe(false);
+
+    const persisted = resolveInitialEnabledProviderIds({
+      enabled_providers: ["direct", "mwmbl", "hn"],
+      providers: status.providers,
+    });
+    expect(persisted.has("mwmbl")).toBe(true);
+    expect(persisted.has("hn")).toBe(false);
+
+    const visibleIds = enabledWebResearchProviders(status.providers, persisted).map((p) => p.id);
+    expect(visibleIds).toContain("mwmbl");
+    expect(visibleIds).not.toContain("hn");
+  });
 });

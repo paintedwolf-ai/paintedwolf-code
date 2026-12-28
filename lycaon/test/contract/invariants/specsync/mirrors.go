@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/odvcencio/gotreesitter"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
 
@@ -145,24 +146,20 @@ func workflowVocabularyValidates(r *invariants.Run) {
 	}
 }
 
-// Copy entries open a block; start-failure facts are one-line entries.
-var clientNoticeKey = regexp.MustCompile(`(?m)^  ([a-z0-9_]+): \{$`)
-
 // The generated client notices hold exactly the catalog's kinds.
 func generatedClientNoticesMatch(r *invariants.Run) {
-	cat, err := clientnotice.Load()
-	must(r, "load client notices", err)
-	var kinds, generated []string
-	for _, n := range cat.Notices {
-		kinds = append(kinds, n.Kind)
+	const noticesDir = "lycaon/config/packs/painted-wolf/platform/host/client-notices"
+	files := r.Tree(noticesDir, ".yaml")
+	r.Expect(len(files), "client notice YAML files")
+	kindItems := make([]invariants.Item, 0, len(files))
+	for _, f := range files {
+		kind := strings.TrimSuffix(f.Rel, ".yaml")
+		if _, err := clientnotice.ParseNotice(kind, f.Bytes()); err != nil {
+			r.Fatalf("parse client notice %s: %v", f.Rel, err)
+		}
+		kindItems = append(kindItems, invariants.InputItem(invariants.InputSite{File: noticesDir + "/" + f.Rel, Key: kind}))
 	}
-	for _, m := range clientNoticeKey.FindAllStringSubmatch(r.Text(clientNoticesPath), -1) {
-		generated = append(generated, m[1])
-	}
-	kindItems := make([]invariants.Item, 0, len(kinds))
-	for _, k := range kinds {
-		kindItems = append(kindItems, invariants.InputItem(invariants.InputSite{File: "lycaon/config/packs/painted-wolf/platform/host/client-notices/" + k + ".yaml", Key: k}))
-	}
+	generated := parseTSObjectKeys(r, clientNoticesPath, "CLIENT_NOTICES")
 	r.ExactCoverage("client_notice_kinds",
 		invariants.Side{Name: "catalog client notice kinds", Items: kindItems},
 		invariants.Side{Name: "generated client notices (run ./task codegen:client-notices)", Items: inputItems(clientNoticesPath, generated)},
@@ -303,41 +300,31 @@ func snakeCase(value string) string {
 	return out.String()
 }
 
-var (
-	denProviderIDs = regexp.MustCompile(`export type WebResearchProviderId = (.+);`)
-	denCatalogRole = regexp.MustCompile(`(?s)\{\s*id:\s*"([^"]+)"[^}]*roles:\s*\[([^\]]*)\]`)
-)
+type denWebResearchRow struct {
+	id             string
+	roles          []string
+	defaultEnabled bool
+}
 
 // The generated Den catalog holds the YAML catalog's providers, roles and
 // default-enabled flags.
 func webResearchCatalogMatchesDen(r *invariants.Run) {
-	cat, err := webresearch.LoadCatalog()
-	must(r, "load the web research catalog", err)
-	den := r.Text(webResearchCatalogPath)
-	var ids []string
-	if m := denProviderIDs.FindStringSubmatch(den); m != nil {
-		for _, part := range strings.Split(m[1], "|") {
-			if part = strings.Trim(strings.TrimSpace(part), `"`); part != "" {
-				ids = append(ids, part)
-			}
-		}
-	}
 	const webResearchYAML = "lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml"
+	cat, err := webresearch.ParseCatalog(r.Bytes(webResearchYAML))
+	must(r, "load the web research catalog", err)
+	rows := parseDenWebResearchCatalog(r, webResearchCatalogPath)
+	ids := make([]string, 0, len(rows))
+	byID := make(map[string]denWebResearchRow, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.id)
+		byID[row.id] = row
+	}
 	r.ExactCoverage("web_research_provider_ids",
 		invariants.Side{Name: "catalog WebResearchProviderId", Items: inputItems(webResearchYAML, cat.IDs())},
 		invariants.Side{Name: "Den WebResearchProviderId", Items: inputItems(webResearchCatalogPath, ids)},
 	)
-	roles := map[string][]string{}
-	for _, m := range denCatalogRole.FindAllStringSubmatch(den, -1) {
-		roles[m[1]] = nil
-		for _, part := range strings.Split(m[2], ",") {
-			if part = strings.Trim(strings.TrimSpace(part), `"`); part != "" {
-				roles[m[1]] = append(roles[m[1]], part)
-			}
-		}
-	}
 	for _, entry := range cat.Entries() {
-		got, ok := roles[entry.ID]
+		got, ok := byID[entry.ID]
 		if !ok {
 			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "WEB_RESEARCH_CATALOG has no entry %s", entry.ID)
 			continue
@@ -351,24 +338,115 @@ func webResearchCatalogMatchesDen(r *invariants.Run) {
 		}
 		r.ExactCoverage(callIdent("web_research_roles", entry.ID),
 			invariants.Side{Name: entry.ID + " catalog roles", Items: inputItems(webResearchYAML, want)},
-			invariants.Side{Name: entry.ID + " Den roles", Items: inputItems(webResearchCatalogPath, got)},
+			invariants.Side{Name: entry.ID + " Den roles", Items: inputItems(webResearchCatalogPath, got.roles)},
 		)
-		if entry.DefaultEnabled && !strings.Contains(denEntry(den, entry.ID), "default_enabled: true") {
-			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "WEB_RESEARCH_CATALOG entry %s lacks default_enabled: true", entry.ID)
+		if entry.DefaultEnabled != got.defaultEnabled {
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "WEB_RESEARCH_CATALOG entry %s has default_enabled=%t, want %t", entry.ID, got.defaultEnabled, entry.DefaultEnabled)
 		}
 	}
 }
 
-func denEntry(ts, id string) string {
-	idx := strings.Index(ts, `id: "`+id+`"`)
-	if idx < 0 {
-		return ""
+func parseTSObjectKeys(r *invariants.Run, rel, constName string) []string {
+	src := r.Bytes(rel)
+	tree, lang, err := invariants.ParseTreeSitter("typescript", src)
+	must(r, "parse "+rel, err)
+	defer tree.Release()
+	var keys []string
+	var walk func(*gotreesitter.Node)
+	walk = func(node *gotreesitter.Node) {
+		if node == nil || len(keys) > 0 {
+			return
+		}
+		if node.Type(lang) == "variable_declarator" {
+			nameNode := node.ChildByFieldName("name", lang)
+			valNode := node.ChildByFieldName("value", lang)
+			if nameNode != nil && valNode != nil && nameNode.Text(src) == constName {
+				if obj := findFirstNode(valNode, lang, "object"); obj != nil {
+					for i := 0; i < obj.NamedChildCount(); i++ {
+						pair := obj.NamedChild(i)
+						if pair.Type(lang) != "pair" {
+							continue
+						}
+						if k := pair.ChildByFieldName("key", lang); k != nil {
+							keys = append(keys, strings.Trim(k.Text(src), `"'`))
+						}
+					}
+				}
+				return
+			}
+		}
+		for i := 0; i < node.NamedChildCount(); i++ {
+			walk(node.NamedChild(i))
+		}
 	}
-	start, end := strings.LastIndex(ts[:idx], "{"), strings.Index(ts[idx:], "}")
-	if start < 0 || end < 0 {
-		return ts[idx:]
+	walk(tree.RootNode())
+	return keys
+}
+
+func parseDenWebResearchCatalog(r *invariants.Run, rel string) []denWebResearchRow {
+	src := r.Bytes(rel)
+	tree, lang, err := invariants.ParseTreeSitter("typescript", src)
+	must(r, "parse "+rel, err)
+	defer tree.Release()
+	var rows []denWebResearchRow
+	var walk func(*gotreesitter.Node)
+	walk = func(node *gotreesitter.Node) {
+		if node == nil || len(rows) > 0 {
+			return
+		}
+		if node.Type(lang) == "variable_declarator" {
+			nameNode := node.ChildByFieldName("name", lang)
+			valNode := node.ChildByFieldName("value", lang)
+			if nameNode != nil && valNode != nil && nameNode.Text(src) == "WEB_RESEARCH_CATALOG" {
+				if arr := findFirstNode(valNode, lang, "array"); arr != nil {
+					for i := 0; i < arr.NamedChildCount(); i++ {
+						obj := arr.NamedChild(i)
+						if obj.Type(lang) != "object" {
+							continue
+						}
+						rows = append(rows, parseDenWebResearchObject(obj, lang, src))
+					}
+				}
+				return
+			}
+		}
+		for i := 0; i < node.NamedChildCount(); i++ {
+			walk(node.NamedChild(i))
+		}
 	}
-	return ts[start : idx+end+1]
+	walk(tree.RootNode())
+	return rows
+}
+
+func parseDenWebResearchObject(obj *gotreesitter.Node, lang *gotreesitter.Language, src []byte) denWebResearchRow {
+	var row denWebResearchRow
+	for i := 0; i < obj.NamedChildCount(); i++ {
+		pair := obj.NamedChild(i)
+		if pair.Type(lang) != "pair" {
+			continue
+		}
+		k := pair.ChildByFieldName("key", lang)
+		v := pair.ChildByFieldName("value", lang)
+		if k == nil || v == nil {
+			continue
+		}
+		switch strings.Trim(k.Text(src), `"'`) {
+		case "id":
+			row.id = strings.Trim(v.Text(src), `"'`)
+		case "default_enabled":
+			row.defaultEnabled = strings.TrimSpace(v.Text(src)) == "true"
+		case "roles":
+			if v.Type(lang) == "array" {
+				for j := 0; j < v.NamedChildCount(); j++ {
+					elt := v.NamedChild(j)
+					if elt.Type(lang) == "string" {
+						row.roles = append(row.roles, strings.Trim(elt.Text(src), `"'`))
+					}
+				}
+			}
+		}
+	}
+	return row
 }
 
 type eventTopicVocab struct {

@@ -81,9 +81,9 @@ var toolCatalog = []invariants.Invariant{{
 	// reader's tools, so a handle it cites is a declared evidence kind.
 	Name:    "policy-copy-names-declared-evidence-handles",
 	Claim:   "Policy copy renders per occurrence from facts that do not carry the reader's tools, so a handle it cites is a declared evidence kind.",
-	Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "LoadBinding")},
+	Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "LoadBinding"), invariants.File("lycaon/config/packs/painted-wolf/platform/guidance/evidence-kinds.yaml")},
 	Check: func(r *invariants.Run) {
-		binding, err := evidence.LoadBinding()
+		binding, err := evidence.ParseBinding(r.Bytes("lycaon/config/packs/painted-wolf/platform/guidance/evidence-kinds.yaml"))
 		r.Must(err)
 		kinds := binding.KindShapeMap()
 		cited := 0

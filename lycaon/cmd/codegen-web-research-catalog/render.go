@@ -70,16 +70,9 @@ export interface WebResearchCatalogEntry {
 	}
 	b.WriteString("] as const;\n\n")
 
-	b.WriteString(`const CATALOG_BY_ID: Record<WebResearchProviderId, WebResearchCatalogEntry> = {
-`)
-	for _, entry := range providers {
-		b.WriteString("  ")
-		b.WriteString(tsQuote(entry.ID))
-		b.WriteString(": ")
-		b.WriteString(renderEntry(entry))
-		b.WriteString(",\n")
-	}
-	b.WriteString(`};
+	b.WriteString(`const CATALOG_BY_ID = Object.fromEntries(
+  WEB_RESEARCH_CATALOG.map((entry) => [entry.id, entry]),
+) as Record<WebResearchProviderId, WebResearchCatalogEntry>;
 
 export function catalogEntry(id: WebResearchProviderId): WebResearchCatalogEntry {
   return CATALOG_BY_ID[id];

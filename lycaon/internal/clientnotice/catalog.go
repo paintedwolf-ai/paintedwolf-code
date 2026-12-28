@@ -88,12 +88,8 @@ func Load() (*Catalog, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", name, err)
 		}
-		var n Notice
-		if err := config.DecodeYAML(raw, &n); err != nil {
-			return nil, fmt.Errorf("parse %s: %w", name, err)
-		}
-		n.Kind = strings.TrimSuffix(name, ".yaml")
-		if err := n.validate(); err != nil {
+		n, err := ParseNotice(strings.TrimSuffix(name, ".yaml"), raw)
+		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		notices = append(notices, n)
@@ -103,6 +99,19 @@ func Load() (*Catalog, error) {
 	}
 	sort.Slice(notices, func(i, j int) bool { return notices[i].Kind < notices[j].Kind })
 	return &Catalog{Notices: notices}, nil
+}
+
+// ParseNotice decodes and validates a single client-notice YAML file.
+func ParseNotice(kind string, raw []byte) (Notice, error) {
+	var n Notice
+	if err := config.DecodeYAML(raw, &n); err != nil {
+		return Notice{}, fmt.Errorf("parse: %w", err)
+	}
+	n.Kind = kind
+	if err := n.validate(); err != nil {
+		return Notice{}, err
+	}
+	return n, nil
 }
 
 func (n Notice) validate() error {

@@ -152,6 +152,11 @@ func LoadCatalog() (*Catalog, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read web research catalog: %w", err)
 	}
+	return ParseCatalog(data)
+}
+
+// ParseCatalog parses and validates web-research-providers.yaml bytes.
+func ParseCatalog(data []byte) (*Catalog, error) {
 	var raw catalogFile
 	if err := config.DecodeYAML(data, &raw); err != nil {
 		return nil, fmt.Errorf("parse web research catalog: %w", err)

@@ -95,6 +95,11 @@ func LoadBinding() (*Binding, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParseBinding(data)
+}
+
+// ParseBinding parses and validates evidence-kinds.yaml bytes.
+func ParseBinding(data []byte) (*Binding, error) {
 	var raw evidenceKindsFile
 	if err := config.DecodeYAML(data, &raw); err != nil {
 		return nil, fmt.Errorf("parse evidence binding: %w", err)
