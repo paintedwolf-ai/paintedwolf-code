@@ -8,13 +8,13 @@ use std::{future::Future, path::Path, sync::atomic::Ordering, time::Duration};
 use tauri::{AppHandle, Manager};
 use tokio::io::AsyncWriteExt;
 
-#[cfg(target_os = "macos")]
-type PreparationPermit = (
-    tokio::sync::OwnedMutexGuard<()>,
-    super::installer::InstallationLease,
-);
-#[cfg(not(target_os = "macos"))]
-type PreparationPermit = tokio::sync::OwnedMutexGuard<()>;
+// Drop the cross-process lease before releasing the in-process mutex so the next waiter
+// does not race against a still-open file lock.
+struct PreparationPermit {
+    #[cfg(target_os = "macos")]
+    _lease: super::installer::InstallationLease,
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+}
 
 pub fn start_automatic(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
@@ -28,7 +28,10 @@ pub async fn automatic(app: &AppHandle) -> Result<(), UpdateError> {
         inner
             .state
             .refresh_capabilities(super::installer::supported());
-        if !inner.state.automatic_updates_enabled || !inner.state.capabilities.can_download {
+        if !inner.state.automatic_updates_enabled
+            || !inner.state.capabilities.can_download
+            || !super::persistence::automatic_updates_allowed(inner.state.automatic_updates_enabled)
+        {
             return Ok(());
         }
         let Some(release) = inner.state.candidate.as_ref().map(|c| c.release_id.clone()) else {
@@ -115,27 +118,25 @@ async fn prepare(
             service.preparation_generation.load(Ordering::Acquire),
         )
     };
-    let mut wake = service.wake.subscribe();
     let progress = AppProgress {
         app,
         generation,
         emitted: std::sync::Mutex::new(std::time::Instant::now()),
     };
-    let result = tokio::select! {
-        result = async {
-            let permit = acquire(app).await?;
-            let target = super::installer::bundle()?;
-            let identity = transfer(&progress, &target, &candidate, &Trust::embedded()).await?;
-            Ok::<_, UpdateError>((target, identity, permit))
-        } => result,
-        _ = wake.wait_for(|_| service.preparation_generation.load(Ordering::Acquire) != generation) => Err(Failure::Cancelled.into()),
-    };
+    let result = run_cancellable_preparation(&service, generation, acquire(app), |permit| async {
+        let target = super::installer::bundle()?;
+        let (identity, permit) =
+            transfer_with_permit(&progress, &target, &candidate, &Trust::embedded(), permit)
+                .await?;
+        Ok::<_, UpdateError>(((target, identity), permit))
+    })
+    .await;
     let mut inner = service.inner.lock().await;
     if service.preparation_generation.load(Ordering::Acquire) != generation {
         return Ok(inner.state.clone());
     }
     let confirmed_at = inner.state.offer_confirmed_at;
-    match result.and_then(|(target, identity, permit)| {
+    match result.and_then(|((target, identity), permit)| {
         staging::publish(&target, &candidate, identity, confirmed_at).map(|()| permit)
     }) {
         Ok(permit) => {
@@ -231,17 +232,58 @@ impl Progress for AppProgress<'_> {
         }
     }
 }
+async fn run_cancellable_preparation<T, Acq, Work, WorkFut>(
+    service: &UpdateService,
+    generation: u64,
+    acquire_permit: Acq,
+    work: Work,
+) -> Result<(T, PreparationPermit), UpdateError>
+where
+    Acq: Future<Output = Result<PreparationPermit, UpdateError>>,
+    Work: FnOnce(PreparationPermit) -> WorkFut,
+    WorkFut: Future<Output = Result<(T, PreparationPermit), UpdateError>>,
+{
+    let mut wake = service.wake.subscribe();
+    tokio::select! {
+        result = async {
+            let permit = acquire_permit.await?;
+            work(permit).await
+        } => result,
+        _ = wake.wait_for(|_| service.preparation_generation.load(Ordering::Acquire) != generation) => {
+            Err(Failure::Cancelled.into())
+        }
+    }
+}
+
+async fn run_blocking_with_permit<T, F>(
+    permit: PreparationPermit,
+    work: F,
+) -> Result<(T, PreparationPermit), UpdateError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, UpdateError> + Send + 'static,
+{
+    let (result, permit) = tauri::async_runtime::spawn_blocking(move || {
+        let result = work();
+        (result, permit)
+    })
+    .await
+    .map_err(|e| UpdateError::new(Failure::InstallFailed, e))?;
+    Ok((result?, permit))
+}
+
 async fn acquire(app: &AppHandle) -> Result<PreparationPermit, UpdateError> {
     let service = app.state::<UpdateService>();
-    let permit = service.preparation.clone().lock_owned().await;
+    let _guard = service.preparation.clone().lock_owned().await;
     #[cfg(target_os = "macos")]
-    let permit = {
-        let lease = tauri::async_runtime::spawn_blocking(super::installer::acquire_preparation)
-            .await
-            .map_err(|e| UpdateError::new(Failure::StateUnavailable, e))??;
-        (permit, lease)
-    };
-    Ok(permit)
+    let _lease = tauri::async_runtime::spawn_blocking(super::installer::acquire_preparation)
+        .await
+        .map_err(|e| UpdateError::new(Failure::StateUnavailable, e))??;
+    Ok(PreparationPermit {
+        #[cfg(target_os = "macos")]
+        _lease,
+        _guard,
+    })
 }
 /// Downloads the candidate's artifact from the trusted origin into staging and prepares
 /// the replacement bundle beside `target`. Nothing is published here.
@@ -251,6 +293,27 @@ pub async fn transfer(
     candidate: &Candidate,
     trust: &Trust,
 ) -> Result<super::installer::PreparedIdentity, UpdateError> {
+    ensure_artifact_staged(progress, target, candidate, trust).await?;
+    prepare_beside(target, candidate, trust).await
+}
+
+async fn transfer_with_permit(
+    progress: &impl Progress,
+    target: &Path,
+    candidate: &Candidate,
+    trust: &Trust,
+    permit: PreparationPermit,
+) -> Result<(super::installer::PreparedIdentity, PreparationPermit), UpdateError> {
+    ensure_artifact_staged(progress, target, candidate, trust).await?;
+    prepare_beside_with_permit(target, candidate, trust, permit).await
+}
+
+async fn ensure_artifact_staged(
+    progress: &impl Progress,
+    target: &Path,
+    candidate: &Candidate,
+    trust: &Trust,
+) -> Result<(), UpdateError> {
     if !progress.current() {
         return Err(Failure::Cancelled.into());
     }
@@ -262,7 +325,7 @@ pub async fn transfer(
     if dir.join("artifact").is_file() {
         progress.phase(Installation::Preparing).await?;
         // Preparation verifies the cached archive before using any of its bytes.
-        return prepare_beside(target, candidate, trust).await;
+        return Ok(());
     }
     let url = tauri::Url::parse(&candidate.artifact_url)
         .map_err(|e| UpdateError::new(Failure::InvalidRelease, e))?;
@@ -278,8 +341,7 @@ pub async fn transfer(
         crate::http_transport::retry::RetryPolicy::default(),
     )
     .await?;
-    progress.phase(Installation::Preparing).await?;
-    prepare_beside(target, candidate, trust).await
+    progress.phase(Installation::Preparing).await
 }
 
 async fn download_artifact_with_policy(
@@ -434,6 +496,19 @@ async fn prepare_beside(
     })
     .await
     .map_err(|e| UpdateError::new(Failure::InstallFailed, e))?
+}
+
+async fn prepare_beside_with_permit(
+    target: &Path,
+    candidate: &Candidate,
+    trust: &Trust,
+    permit: PreparationPermit,
+) -> Result<(super::installer::PreparedIdentity, PreparationPermit), UpdateError> {
+    let (target, release, trust) = (target.to_path_buf(), candidate.clone(), trust.clone());
+    run_blocking_with_permit(permit, move || {
+        super::installer::prepare_at(&target, &release, &trust)
+    })
+    .await
 }
 struct Partial(std::path::PathBuf);
 impl Drop for Partial {
@@ -700,5 +775,90 @@ mod tests {
         assert!(!dir.join("artifact").exists());
         assert_eq!(partial_count(&dir), 0);
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelled_extraction_holds_in_process_permit_and_lease_until_settlement() {
+        let dir = crate::test_support::TempDir::new("preparation-permit-lifetime");
+        let service = Arc::new(super::super::tests::service_for_test());
+
+        for outcome_ok in [true, false] {
+            let generation = service.preparation_generation.load(Ordering::Acquire);
+            let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+            let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+            let service_for_task = service.clone();
+            let dir_for_task = dir.to_path_buf();
+
+            let task = tokio::spawn(async move {
+                let acquire_dir = dir_for_task.clone();
+                let acquire_service = service_for_task.clone();
+                run_cancellable_preparation(
+                    &service_for_task,
+                    generation,
+                    async move {
+                        let _guard = acquire_service.preparation.clone().lock_owned().await;
+                        #[cfg(target_os = "macos")]
+                        let _lease =
+                            super::super::installer::acquire_preparation_in(&acquire_dir)?;
+                        Ok(PreparationPermit {
+                            #[cfg(target_os = "macos")]
+                            _lease,
+                            _guard,
+                        })
+                    },
+                    move |permit| {
+                        run_blocking_with_permit(permit, move || {
+                            let _ = entered_tx.send(());
+                            let _ = release_rx.recv();
+                            if outcome_ok {
+                                Ok(())
+                            } else {
+                                Err(Failure::VerificationFailed.into())
+                            }
+                        })
+                    },
+                )
+                .await
+            });
+
+            // Wait until the blocking extraction owns the permit inside spawn_blocking.
+            entered_rx.await.unwrap();
+
+            // Cancel through the production generation + wake channel.
+            service
+                .preparation_generation
+                .fetch_add(1, Ordering::AcqRel);
+            service.wake_scheduler();
+
+            let Err(cancelled) = task.await.unwrap() else {
+                panic!("expected cancelled preparation");
+            };
+            assert_eq!(cancelled.code, Failure::Cancelled);
+
+            // Both the in-process permit and installation lease must remain held while extraction runs.
+            assert!(
+                service.preparation.try_lock().is_err(),
+                "in-process preparation permit released before blocking extraction settled"
+            );
+            #[cfg(target_os = "macos")]
+            assert_eq!(
+                super::super::installer::acquire_preparation_in(&dir)
+                    .err()
+                    .map(|e| e.code),
+                Some(Failure::InvalidTransition),
+                "installation preparation lease released before blocking extraction settled"
+            );
+
+            // Let the blocking extraction settle and confirm both permit and lease release.
+            release_tx.send(()).unwrap();
+            let reacquired = service.preparation.clone().lock_owned().await;
+            #[cfg(target_os = "macos")]
+            {
+                let lease = super::super::installer::acquire_preparation_in(&dir)
+                    .expect("installation preparation lease should release after settlement");
+                drop(lease);
+            }
+            drop(reacquired);
+        }
     }
 }
