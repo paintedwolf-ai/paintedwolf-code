@@ -621,31 +621,44 @@ describe("the diffs page", () => {
     registerNoticePublisher(store);
 
     let shouldFail = true;
-    const turnFile = (path: string, turn: number, ordinal: number): SourceWalkResponse["files"][number] => ({
-      file_id: `file-${path}-${turn}`, root_id: "r1", path,
-      changed_since_presented: false, unpresented_agent_effects: 0,
-      tip: { state: "content", sha256: "tip" }, head_match: "unknown",
-      effects: [{ ...walkEffectFixture(`${path}-${turn}-${ordinal}`, turn, ordinal), file_id: `file-${path}-${turn}`, path }],
+    const reader = sourceReaderFixture(async () => {
+      if (shouldFail) throw new Error("transient section failure");
+      return {
+        in_range: true, location_changed: false,
+        before: { state: "content", size_bytes: 4, availability: "available", content: "old\n" },
+        after: { state: "content", size_bytes: 4, availability: "available", content: "new\n" },
+      };
     });
-    const client = stubFilesClient({
-      listProjectSourceWalk: async (_projectId: string, opts?: { baseline?: string }) => ({
-        baseline: opts?.baseline ?? "presentation",
-        files: [turnFile("a.go", 4, 3), turnFile("b.go", 5, 4), turnFile("c.go", 6, 5)],
-        turns: [], commands: [], git_changes: [],
-        commit_available: true,
-      }),
-      readComparison: (async () => {
-        if (shouldFail) throw new Error("transient section failure");
-        return {
-          in_range: true, location_changed: false,
-          before: { state: "content", size_bytes: 4, availability: "available", content: "old\n" },
-          after: { state: "content", size_bytes: 4, availability: "available", content: "new\n" },
-        };
-      }) as ComparisonLoader,
-    });
+    const gitA: DiffsAddress = {
+      kind: "git", rootId: "r1", spec: "a1b2c3d", label: "a1b2c3d First",
+      beforeCommit: "b".repeat(40), afterCommit: "a1b2c3d".padEnd(40, "0"),
+    };
+    const gitB: DiffsAddress = {
+      kind: "git", rootId: "r1", spec: "b2c3d4e", label: "b2c3d4e Second",
+      beforeCommit: "c".repeat(40), afterCommit: "b2c3d4e".padEnd(40, "0"),
+    };
+    const gitC: DiffsAddress = {
+      kind: "git", rootId: "r1", spec: "c3d4e5f", label: "c3d4e5f Third",
+      beforeCommit: "d".repeat(40), afterCommit: "c3d4e5f".padEnd(40, "0"),
+    };
+    const fileFor = (afterCommit: string) => {
+      const path = afterCommit === gitB.afterCommit ? "b.go" : afterCommit === gitC.afterCommit ? "c.go" : "a.go";
+      return {
+        path, before_path: path, op: "write" as const, before_mode: "100644", after_mode: "100644",
+        before_oid: "1".repeat(40), after_oid: "2".repeat(40), insertions: 1, deletions: 1, binary: false,
+      };
+    };
+    const getProjectSourceRevisionReview = vi.fn(async (_project: string, opts?: { beforeCommit?: string; afterCommit?: string }) => ({
+      root_id: "r1",
+      before_commit: opts?.beforeCommit ?? gitA.beforeCommit,
+      after_commit: opts?.afterCommit ?? gitA.afterCommit,
+      files: [fileFor(opts?.afterCommit ?? gitA.afterCommit)],
+      files_total: 1, insertions: 1, deletions: 1,
+    }));
+    const client = stubClient({ ...reader.methods, getProjectSourceRevisionReview });
 
-    const [address, setAddress] = createSignal<DiffsAddress>(TURN);
-    render(() => <DiffsPage projectId="p1" client={client} address={address()} onWalkTurn={() => {}} />);
+    const [address, setAddress] = createSignal<DiffsAddress>(gitA);
+    render(() => <DiffsPage projectId="p1" client={client} address={address()} />);
 
     const notices = () =>
       selectProjectNoticeGroups(store.index()).find((group) => group.projectId === "p1")?.notices ?? [];
@@ -653,19 +666,18 @@ describe("the diffs page", () => {
     await waitFor(() =>
       expect(notices()).toMatchObject([{ code: "files_diffs_unavailable", message: "transient section failure" }]),
     );
-    const firstId = notices()[0]!.id;
-    store.dismiss(firstId);
+    store.dismiss(notices()[0]!.id);
     await waitFor(() => expect(notices()).toHaveLength(0));
 
     // Healthy comparison clears the latched error signal.
     shouldFail = false;
-    setAddress({ kind: "turn", sessionId: "s1", turn: 5, messageId: "s1-user-5" });
+    setAddress(gitB);
     await waitFor(() => expect(screen.getByTestId("diffs-section-header").textContent).toContain("b.go"));
     expect(notices()).toHaveLength(0);
 
     // An identical failure on a later comparison must fire again instead of being suppressed by the stale latch.
     shouldFail = true;
-    setAddress({ kind: "turn", sessionId: "s1", turn: 6, messageId: "s1-user-6" });
+    setAddress(gitC);
     await waitFor(() =>
       expect(notices()).toMatchObject([{ code: "files_diffs_unavailable", message: "transient section failure" }]),
     );
