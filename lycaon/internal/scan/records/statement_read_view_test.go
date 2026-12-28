@@ -181,7 +181,7 @@ func TestStatementReadViewLifecycleAndPoolRelease(t *testing.T) {
 	testutil.FailErr(t, "finalize between statements", err)
 
 	second, _, err := recordtest.Query(ctx, readers, false,
-		"SELECT p.state, t.finding_count FROM scan_passes p JOIN scan_totals_for_pass(p.pass_id) t")
+		"SELECT p.state, SUM(t.finding_count) FROM scan_passes p JOIN scan_totals_for_pass(p.pass_id) t GROUP BY p.state")
 	testutil.FailErr(t, "second statement", err)
 	if second != "settled|1" {
 		t.Fatalf("second statement = %q, want settled|1", second)
@@ -234,7 +234,7 @@ func TestStatementReadViewSkipsUnrelatedHistoryDetail(t *testing.T) {
 
 	// Corrupt the unrelated historical scan's result_json so any decode attempt
 	// on unrelated passes fails loudly.
-	_, err = store.ExecContext(ctx, `UPDATE security_scans SET result_json = '{not-json' WHERE id = 'scan-old'`)
+	_, err = store.ExecContext(ctx, `UPDATE code_scans SET result_json = '{not-json' WHERE id = 'scan-old'`)
 	testutil.FailErr(t, "corrupt old result_json", err)
 
 	cNew := seedRunningPassForViewTest(t, ctx, sqlStore, projectID, rootID, rootPath, "pass-new", "scan-new", 2, t0.Add(time.Minute))
@@ -253,7 +253,7 @@ func TestStatementReadViewSkipsUnrelatedHistoryDetail(t *testing.T) {
 	}))
 
 	totOut, _, err := recordtest.Query(ctx, readers, false,
-		"SELECT state, finding_count FROM scan_totals_for_pass('pass-new')")
+		"SELECT state, SUM(finding_count) FROM scan_totals_for_pass('pass-new') GROUP BY state")
 	testutil.FailErr(t, "scan_totals_for_pass on pass-new", err)
 	if totOut != "complete|1" {
 		t.Fatalf("scan_totals_for_pass = %q, want complete|1", totOut)
@@ -292,8 +292,12 @@ func TestScanStatusUnknownCountsNeverFallBackToRawSummary(t *testing.T) {
 	claimed := seedRunningPassForViewTest(t, ctx, sqlStore, projectID, rootID, rootPath, "pass-pruned", "scan-pruned", 1, t0)
 	_, err = sqlStore.Runs.FinalizeCompleteJSON(ctx, claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
 	testutil.FailErr(t, "finalize pruned", err)
-	_, err = store.ExecContext(ctx, `UPDATE security_scans SET result_json = '', detail_pruned_at = '2026-04-02T17:05:00Z' WHERE id = 'scan-pruned'`)
-	testutil.FailErr(t, "prune detail", err)
+	_, err = store.ExecContext(ctx, `UPDATE code_scans SET result_json = NULL, ingest_json = NULL, guidance_json = NULL WHERE id = 'scan-pruned'`)
+	testutil.FailErr(t, "clear scan detail columns", err)
+	_, err = store.ExecContext(ctx, `DELETE FROM scan_finding_sets WHERE scan_id = 'scan-pruned'`)
+	testutil.FailErr(t, "delete finding set", err)
+	_, err = store.ExecContext(ctx, `INSERT INTO history_pruned_bodies(class,owner_id,project_id,pruned_at,reason) VALUES('scan_detail','scan-pruned',?,'2026-04-02T17:05:00Z','retention_policy')`, projectID)
+	testutil.FailErr(t, "insert pruned marker", err)
 
 	prov := &scanrecords.Provider{Coordinator: coord, Passes: sqlStore.FullPasses}
 	readers := &recordrelations.Readers{}

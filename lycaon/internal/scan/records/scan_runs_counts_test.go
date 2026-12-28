@@ -25,9 +25,22 @@ type hydrateRecordingPassStore struct {
 	hydrateCalls []bool
 }
 
-func (h *hydrateRecordingPassStore) ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error) {
-	h.hydrateCalls = append(h.hydrateCalls, hydrateFindings)
-	return h.FullPassStore.ListScopedScans(ctx, projectID, rootID, incarnation, canonicalPath, limit, hydrateFindings)
+func (h *hydrateRecordingPassStore) OpenReadSession(ctx context.Context) (scanrecords.PassReadSession, error) {
+	view, err := h.FullPassStore.OpenReadView(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &hydrateRecordingSession{PassReadView: view, store: h}, nil
+}
+
+type hydrateRecordingSession struct {
+	*scanbase.PassReadView
+	store *hydrateRecordingPassStore
+}
+
+func (s *hydrateRecordingSession) ScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error) {
+	s.store.hydrateCalls = append(s.store.hydrateCalls, hydrateFindings)
+	return s.PassReadView.ScopedScans(ctx, projectID, rootID, incarnation, canonicalPath, limit, hydrateFindings)
 }
 
 func seedScanWithFindings(
