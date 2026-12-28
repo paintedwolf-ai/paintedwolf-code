@@ -328,7 +328,6 @@ func TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation(t
 			Categories: []api.ScanCategory{api.ScanCategorySAST},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerPhaseEnter,
 			TargetKind: api.ScanTargetFull,
-			ReuseKey:   reuseKey,
 			ExecutionManifest: &api.ScanExecutionManifest{
 				SchemaVersion: "v1", ScannerID: "lycaon-sast", Engine: "test", Driver: "test",
 				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
@@ -352,7 +351,7 @@ func TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation(t
 	// 1. Insert and complete a compatible replacement scan (not yet bound to the pass)
 	// with an actual retained finding in scan_finding_sets.
 	findingV1 := makeFinding("fp-retained-v1")
-	testutil.FailErr(t, "insert replacement scan", sqlStore.Runs.Insert(ctx, makeScan(newScanID, t0), nil, ""))
+	testutil.FailErr(t, "insert replacement scan", sqlStore.Runs.Insert(ctx, makeScan(newScanID, t0), nil, reuseKey))
 	claimed, err := sqlStore.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim replacement scan", err)
 	if claimed.ID != newScanID {
@@ -372,7 +371,7 @@ func TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation(t
 	}))
 
 	// 2. Insert pending predecessor scan bound to the pass.
-	testutil.FailErr(t, "insert old scan", sqlStore.Runs.Insert(ctx, makeScan(oldScanID, t0.Add(time.Second)), nil, ""))
+	testutil.FailErr(t, "insert old scan", sqlStore.Runs.Insert(ctx, makeScan(oldScanID, t0.Add(time.Second)), nil, reuseKey))
 	testutil.FailErr(t, "bind old scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, oldScanID))
 	before, err := sqlStore.FullPasses.PassWithScans(ctx, passID)
 	testutil.FailErr(t, "pass before supersession", err)
