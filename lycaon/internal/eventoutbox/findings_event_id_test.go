@@ -31,6 +31,7 @@ func TestFindingsEventIDCanonicalUUIDAndLegacyOutboxCompatibility(t *testing.T) 
 
 	ch, cancel, err := hub.Subscribe(ctx, events.Subscription{
 		Project: projectA,
+		Viewer:  testutil.HostOwner(),
 	})
 	testutil.FailErr(t, "subscribe findings", err)
 	defer cancel()
