@@ -5,8 +5,11 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -177,6 +180,139 @@ class ExplorationCaptureTests(unittest.TestCase):
                          (self.module / "plain/testdata/fuzz/FuzzPlain/repro1").read_bytes())
         self.assertEqual((self.findings_dir / flaky_rel).read_bytes(),
                          (self.module / "tagged/testdata/fuzz/FuzzTagged/flaky2").read_bytes())
+
+    def test_refuses_populated_findings_directory_without_modifying_prior_results(self):
+        self.findings_dir.mkdir(parents=True)
+        prior_file = self.findings_dir / "prior-evidence.txt"
+        prior_file.write_text("keep-me", encoding="utf-8")
+
+        stderr = io.StringIO()
+        with patch.object(fuzz_plan, "listed", return_value={"./plain": ["FuzzPlain"], "./tagged": ["FuzzTagged"]}), \
+             patch.object(fuzz_plan, "go") as mock_go, \
+             contextlib.redirect_stderr(stderr):
+            code = fuzz_plan.main(["run"])
+
+        self.assertEqual(code, 1)
+        mock_go.assert_not_called()
+        self.assertTrue(prior_file.is_file())
+        self.assertEqual(prior_file.read_text(encoding="utf-8"), "keep-me")
+        self.assertIn("non-empty", stderr.getvalue())
+
+    def test_interrupted_batch_with_dummy_child_preserves_completed_snapshot_and_exits_nonzero(self):
+        summary_file = self.findings_dir.parent / "step-summary.md"
+        child_pids = []
+        real_popen = subprocess.Popen
+
+        def fake_go(*args, capture=True):
+            if any(arg.startswith("-fuzz=^FuzzPlain$") for arg in args):
+                crash_dir = self.module / "plain" / "testdata" / "fuzz" / "FuzzPlain"
+                crash_dir.mkdir(parents=True, exist_ok=True)
+                (crash_dir / "crash1").write_bytes(b"go test fuzz v1\nstring(\"crash1\")\n")
+                return subprocess.CompletedProcess(args, 1, stdout="--- FAIL: FuzzPlain\npanic: crash1\n", stderr="")
+            if any("/crash1" in arg for arg in args):
+                return subprocess.CompletedProcess(args, 1, stdout="FAIL\n", stderr="")
+            if any(arg.startswith("-fuzz=^FuzzTagged$") for arg in args):
+                # Controlled dummy child that waits until terminated by SIGTERM.
+                proc = real_popen(
+                    [sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(60)"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                child_pids.append(proc.pid)
+                assert proc.stdout is not None
+                proc.stdout.readline()  # deterministic ready barrier before signaling
+                killer = threading.Thread(target=lambda: os.kill(os.getpid(), signal.SIGTERM), daemon=True)
+                killer.start()
+                try:
+                    stdout, stderr_out = proc.communicate()
+                except BaseException:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        proc.wait(timeout=5)
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                    if proc.stderr is not None:
+                        proc.stderr.close()
+                    raise
+                return subprocess.CompletedProcess(args, proc.returncode, stdout=stdout, stderr=stderr_out)
+            return subprocess.CompletedProcess(args, 0, stdout="ok\n", stderr="")
+
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary_file)}), \
+             patch.object(fuzz_plan, "listed", return_value={"./plain": ["FuzzPlain"], "./tagged": ["FuzzTagged"]}), \
+             patch.object(fuzz_plan, "go", side_effect=fake_go), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+            code = fuzz_plan.main(["run"])
+
+        self.assertEqual(code, 128 + int(signal.SIGTERM))
+        self.assertEqual(len(child_pids), 1)
+        # Strict artifact reader accepts the coherent committed snapshot from completed target 1.
+        loaded = findings.load_artifact(self.findings_dir, PLAN)
+        self.assertEqual(len(loaded), 1)
+        rel, data, entry = loaded[0]
+        self.assertEqual(rel, findings.finding_rel_path("./plain", "FuzzPlain", "crash1"))
+        self.assertEqual(data, b"go test fuzz v1\nstring(\"crash1\")\n")
+        self.assertEqual(entry["id"], "crash1")
+        self.assertTrue(entry["reproduced"])
+        # No stray staging or previous-snapshot directories remain in parent.
+        stray = [p.name for p in self.findings_dir.parent.iterdir() if ".stage-" in p.name or ".prev-" in p.name]
+        self.assertEqual(stray, [])
+        # Stderr and step summary explicitly distinguish interrupted from complete.
+        self.assertIn("interrupted (1/2 target(s) completed", stderr.getvalue())
+        self.assertIn("| `./tagged` | `FuzzTagged` | 2 | interrupted |", stderr.getvalue())
+        step_text = summary_file.read_text(encoding="utf-8")
+        self.assertIn("(interrupted: 1/2 target(s))", step_text)
+
+    def test_signal_during_snapshot_publish_interval_still_leaves_coherent_artifact_and_exits_nonzero(self):
+        real_rename = os.rename
+        signaled = {"done": False}
+
+        def interrupting_rename(src, dst):
+            result = real_rename(src, dst)
+            if not signaled["done"] and Path(dst) == self.findings_dir:
+                signaled["done"] = True
+                os.kill(os.getpid(), signal.SIGTERM)
+            return result
+
+        def fake_go(*args, capture=True):
+            if any(arg.startswith("-fuzz=^FuzzPlain$") for arg in args):
+                crash_dir = self.module / "plain" / "testdata" / "fuzz" / "FuzzPlain"
+                crash_dir.mkdir(parents=True, exist_ok=True)
+                (crash_dir / "c1").write_bytes(b"go test fuzz v1\nstring(\"c1\")\n")
+                return subprocess.CompletedProcess(args, 1, stdout="panic: c1\n", stderr="")
+            if any("/c1" in arg for arg in args):
+                return subprocess.CompletedProcess(args, 1, stdout="FAIL\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout="ok\n", stderr="")
+
+        stderr = io.StringIO()
+        with patch.object(fuzz_plan.os, "rename", side_effect=interrupting_rename), \
+             patch.object(fuzz_plan, "listed", return_value={"./plain": ["FuzzPlain"], "./tagged": ["FuzzTagged"]}), \
+             patch.object(fuzz_plan, "go", side_effect=fake_go), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+            code = fuzz_plan.main(["run"])
+
+        self.assertTrue(signaled["done"])
+        self.assertEqual(code, 128 + int(signal.SIGTERM))
+        loaded = findings.load_artifact(self.findings_dir, PLAN)
+        self.assertEqual([entry["id"] for _, _, entry in loaded], ["c1"])
+        self.assertIn("interrupted (0/2 target(s) completed", stderr.getvalue())
+
+    def test_interrupted_run_with_zero_crashers_exits_nonzero_and_writes_no_manifest(self):
+        def fake_go(*args, capture=True):
+            if any(arg.startswith("-fuzz=^FuzzPlain$") for arg in args):
+                os.kill(os.getpid(), signal.SIGTERM)
+            return subprocess.CompletedProcess(args, 0, stdout="ok\n", stderr="")
+
+        stderr = io.StringIO()
+        with patch.object(fuzz_plan, "listed", return_value={"./plain": ["FuzzPlain"], "./tagged": ["FuzzTagged"]}), \
+             patch.object(fuzz_plan, "go", side_effect=fake_go), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+            code = fuzz_plan.main(["run"])
+
+        self.assertEqual(code, 128 + int(signal.SIGTERM))
+        self.assertFalse(self.findings_dir.exists())
+        self.assertIn("interrupted (0/2 target(s) completed", stderr.getvalue())
 
 
 class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):

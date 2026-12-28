@@ -18,8 +18,10 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 
 import change_report
 from fuzz_plan.findings import MANIFEST_NAME, Finding, finding_rel_path
@@ -29,13 +31,134 @@ MODULE = GO_MODULE.name
 SOURCE_TARGET = re.compile(r"^func (Fuzz\w*)\(", re.M)
 
 
+class _Interrupted(BaseException):
+    def __init__(self, signum):
+        super().__init__(f"interrupted by signal {signum}")
+        self.signum = signum
+
+
+class _SignalGuard:
+    """Defers SIGINT/SIGTERM during atomic snapshot publish and tracks interruption."""
+
+    def __init__(self):
+        self.signum = None
+        self._defer = False
+        self._previous = {}
+
+    def install(self):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                self._previous[sig] = signal.getsignal(sig)
+                signal.signal(sig, self._handle)
+            except ValueError:
+                pass
+        return self
+
+    def restore(self):
+        for sig, prev in self._previous.items():
+            try:
+                signal.signal(sig, prev)
+            except ValueError:
+                pass
+        self._previous.clear()
+
+    def _handle(self, signum, _frame):
+        if self.signum is None:
+            self.signum = signum
+        if not self._defer:
+            raise _Interrupted(signum)
+
+    def begin_commit(self):
+        self._defer = True
+
+    def end_commit(self):
+        self._defer = False
+        if self.signum is not None:
+            raise _Interrupted(self.signum)
+
+
+class _SnapshotPublisher:
+    """Publishes complete, coherent fuzz-findings snapshots without extra-file gaps."""
+
+    def __init__(self, target_dir, guard):
+        self.target_dir = Path(target_dir)
+        self.guard = guard
+        self._entries = []  # [(rel_path, data_bytes, entry_dict)]
+        self._seq = 0
+
+    def validate_destination(self):
+        if not self.target_dir.exists():
+            return
+        if self.target_dir.is_symlink() or not self.target_dir.is_dir():
+            raise ValueError(f"refusing to overwrite non-directory findings destination: {self.target_dir}")
+        if any(self.target_dir.iterdir()):
+            raise ValueError(f"refusing to overwrite non-empty findings directory: {self.target_dir}")
+
+    def add_and_publish(self, rel_path, data_bytes, entry_dict):
+        self._entries.append((rel_path, data_bytes, entry_dict))
+        self._publish()
+
+    def _publish(self):
+        parent = self.target_dir.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        self._seq += 1
+        stage_dir = Path(tempfile.mkdtemp(prefix=f".{self.target_dir.name}.stage-{os.getpid()}-{self._seq}-", dir=parent))
+        prev_dir = None
+        moved_stage = False
+        try:
+            for rel_path, data_bytes, _ in self._entries:
+                dest = stage_dir / rel_path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data_bytes)
+            manifest_records = [entry for _, _, entry in self._entries]
+            (stage_dir / MANIFEST_NAME).write_text(
+                json.dumps(manifest_records, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            self.guard.begin_commit()
+            try:
+                if self.target_dir.exists():
+                    prev_dir = parent / f".{self.target_dir.name}.prev-{os.getpid()}-{self._seq}"
+                    os.rename(self.target_dir, prev_dir)
+                os.rename(stage_dir, self.target_dir)
+                moved_stage = True
+            except BaseException:
+                if prev_dir is not None and prev_dir.exists() and not self.target_dir.exists():
+                    os.rename(prev_dir, self.target_dir)
+                    prev_dir = None
+                raise
+            finally:
+                if prev_dir is not None and prev_dir.exists():
+                    shutil.rmtree(prev_dir, ignore_errors=True)
+                self.guard.end_commit()
+        finally:
+            if not moved_stage and stage_dir.exists():
+                shutil.rmtree(stage_dir, ignore_errors=True)
+
+
 def declaration(plan=None):
     """The plan's fuzz section: listing tags, smoke seconds and seconds per target."""
     return (plan or catalog())["fuzz"]
 
 
 def go(*args, capture=True):
-    return subprocess.run(["go", *args], cwd=GO_MODULE, capture_output=capture, text=True)
+    kwargs = {"cwd": GO_MODULE, "text": True}
+    if capture:
+        kwargs["stdout"] = subprocess.PIPE
+        kwargs["stderr"] = subprocess.PIPE
+    proc = subprocess.Popen(["go", *args], **kwargs)
+    try:
+        stdout, stderr = proc.communicate()
+    except BaseException:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        raise
+    return subprocess.CompletedProcess(["go", *args], proc.returncode, stdout=stdout, stderr=stderr)
 
 
 def test_files(tags, patterns):
@@ -117,8 +240,9 @@ def schedule(mode, packages, plan=None):
             for package, targets in sorted(found.items()) for target in targets]
 
 
-def _record_crashers(package, target, new_files, failure_output, flags, findings_dir, source_sha, run_id, records):
-    """Replay each newly written crasher once and stage it if findings_dir is set."""
+def _record_crashers(package, target, new_files, failure_output, flags, findings_dir, source_sha, run_id, records,
+                     publisher=None):
+    """Replay each newly written crasher once and publish a coherent snapshot if findings_dir is set."""
     for crasher in sorted(new_files):
         if not crasher.is_file():
             continue
@@ -128,14 +252,18 @@ def _record_crashers(package, target, new_files, failure_output, flags, findings
             package=package, target=target, id=finding_id, commit=source_sha, run_id=run_id,
             failure_output=failure_output, reproduced=replay.returncode != 0,
         )
-        records.append(entry._asdict())
-        if findings_dir:
+        entry_dict = entry._asdict()
+        records.append(entry_dict)
+        if publisher is not None:
+            publisher.add_and_publish(finding_rel_path(package, target, finding_id), crasher.read_bytes(), entry_dict)
+        elif findings_dir:
             dest = Path(findings_dir) / finding_rel_path(package, target, finding_id)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(crasher, dest)
 
 
-def explore(package, target, seconds, tags, workers, *, findings_dir="", source_sha="", run_id="", records=None):
+def explore(package, target, seconds, tags, workers, *, findings_dir="", source_sha="", run_id="", records=None,
+            publisher=None):
     """1 when the seeds or committed corpus fail, or exploration writes a crasher; otherwise 0."""
     flags = [f"-tags={','.join(tags)}", "-timeout=0", f"-p={workers}", f"-parallel={workers}"]
     replay = go("test", *flags, f"-run=^{target}$", package, capture=False).returncode
@@ -156,15 +284,22 @@ def explore(package, target, seconds, tags, workers, *, findings_dir="", source_
     if new_files:
         failure_output = (proc.stdout or "") + (proc.stderr or "")
         _record_crashers(package, target, new_files, failure_output, flags, findings_dir, source_sha, run_id,
-                         records if records is not None else [])
+                         records if records is not None else [], publisher=publisher)
         return 1
     return 0
 
 
-def summary(results):
+def summary(results, *, total_planned=None, interrupted_target=None):
     rows = ["| Package | Target | Seconds | Result |", "|---|---|---|---|"]
     rows += [f"| `{package}` | `{target}` | {seconds} | {'passed' if code == 0 else 'failed'} |"
              for package, target, seconds, code in results]
+    if interrupted_target is not None:
+        package, target, seconds = interrupted_target
+        rows.append(f"| `{package}` | `{target}` | {seconds} | interrupted |")
+    if total_planned is not None and len(results) < total_planned:
+        remaining = total_planned - len(results) - (1 if interrupted_target is not None else 0)
+        if remaining > 0:
+            rows.append(f"| _({remaining} remaining target(s))_ | — | — | not run |")
     return "\n".join(rows) + "\n"
 
 
@@ -190,21 +325,45 @@ def main(argv=None):
     findings_dir = args.findings_dir if args.mode == "run" else ""
     source_sha = os.environ.get("PW_FUZZ_SOURCE_SHA", os.environ.get("GITHUB_SHA", ""))
     run_id = os.environ.get("GITHUB_RUN_ID", "")
+    guard = _SignalGuard().install()
+    publisher = _SnapshotPublisher(findings_dir, guard) if findings_dir else None
+    if publisher is not None:
+        try:
+            publisher.validate_destination()
+        except ValueError as error:
+            guard.restore()
+            print(f"fuzz: {error}", file=sys.stderr)
+            return 1
     results, records = [], []
-    for package, target, seconds in planned:
-        print(f"fuzz: {package} {target}: exploring {seconds}s with {workers} worker(s)", file=sys.stderr, flush=True)
-        code = explore(package, target, seconds, tags, workers,
-                       findings_dir=findings_dir, source_sha=source_sha, run_id=run_id, records=records)
-        results.append((package, target, seconds, code))
-    if findings_dir and records:
-        manifest = Path(findings_dir) / MANIFEST_NAME
-        manifest.parent.mkdir(parents=True, exist_ok=True)
-        manifest.write_text(json.dumps(records, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    report = summary(results)
-    print(f"fuzz: {sum(seconds for _, _, seconds, _ in results)}s declared over {len(results)} target(s)\n{report}",
-          file=sys.stderr)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as output:
-            output.write(f"### Fuzz {args.mode}\n\n{report}\n")
+    interrupted_signum = None
+    interrupted_target = None
+    try:
+        for package, target, seconds in planned:
+            print(f"fuzz: {package} {target}: exploring {seconds}s with {workers} worker(s)", file=sys.stderr, flush=True)
+            interrupted_target = (package, target, seconds)
+            code = explore(package, target, seconds, tags, workers,
+                           findings_dir=findings_dir, source_sha=source_sha, run_id=run_id, records=records,
+                           publisher=publisher)
+            results.append((package, target, seconds, code))
+            interrupted_target = None
+    except _Interrupted as interrupted:
+        interrupted_signum = interrupted.signum
+    except KeyboardInterrupt:
+        interrupted_signum = signal.SIGINT
+    finally:
+        guard.restore()
+        status = "interrupted" if interrupted_signum is not None else "complete"
+        report = summary(results, total_planned=len(planned),
+                         interrupted_target=interrupted_target if interrupted_signum is not None else None)
+        print(
+            f"fuzz: {status} ({len(results)}/{len(planned)} target(s) completed, "
+            f"{sum(seconds for _, _, seconds, _ in results)}s declared)\n{report}",
+            file=sys.stderr,
+        )
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as output:
+                output.write(f"### Fuzz {args.mode} ({status}: {len(results)}/{len(planned)} target(s))\n\n{report}\n")
+    if interrupted_signum is not None:
+        return 128 + int(interrupted_signum)
     return 1 if any(code for *_, code in results) else 0
 
