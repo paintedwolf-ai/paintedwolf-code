@@ -53,6 +53,10 @@ func (s *outcomeCheckpointStub) ApprovalReviewSuppressed(context.Context, string
 	return s.suppressed, nil
 }
 
+func (s *outcomeCheckpointStub) ClearPendingToolApprovalAIRationale(context.Context, string) error {
+	return nil
+}
+
 func TestRaiseToolApprovalReviewSuppressedReturnsRejected(t *testing.T) {
 	mgr := &outcomeCheckpointStub{suppressed: true}
 	approvals := &Approvals{checkpointMgr: mgr}
