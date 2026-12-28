@@ -791,4 +791,206 @@ describe("AskUserDock", () => {
       choices: ["neither — go warmer"],
     });
   });
+
+  it.each([
+    {
+      name: "feedback_not_pending",
+      err: new LycaonApiError("feedback no longer pending", 409, "feedback_not_pending"),
+      expectedOk: true,
+      expectedResolvedCalls: 1,
+    },
+    {
+      name: "ordinary transport failure",
+      err: new LycaonApiError("temporary server failure", 500, "internal_error"),
+      expectedOk: false,
+      expectedResolvedCalls: 0,
+    },
+  ])("preserves an authoritative host event with identical answer and resolved_by on $name", async ({ err, expectedOk, expectedResolvedCalls }) => {
+    let rejectSubmit!: (reason: unknown) => void;
+    const pendingSubmit = new Promise<never>((_, rej) => { rejectSubmit = rej; });
+    const c = client({ resolveWorkflowFeedback: vi.fn(() => pendingSubmit) });
+    const meta: WorkflowFeedbackMeta = { phase_id: "ask-same", prompt: "Scope?", response_type: "text" };
+    const { appStore, messageId } = feedbackStore(meta, "fb-same");
+    const onResolved = vi.fn();
+    let submit: AskUserDockSubmitFn | undefined;
+    render(() => (
+      <AskUserDock
+        meta={meta}
+        client={c}
+        {...base}
+        appStore={appStore}
+        entryKey={messageId}
+        onResolved={onResolved}
+        registerSubmit={(fn) => { submit = fn; }}
+      />
+    ));
+
+    const inFlight = submit!("ship MVP");
+    expect(appStore.state.messages[0]?.workflow_feedback?.answer).toBe("ship MVP");
+    expect(appStore.state.messages[0]?.workflow_feedback?.resolved_by).toBe("user");
+
+    // Authoritative host event arrives confirming identical answer & resolved_by at a newer seq.
+    const current = appStore.state.messages[0]!;
+    appStore.actions.upsertMessage({
+      ...current,
+      seq: (current.seq ?? 0) + 1,
+      workflow_feedback: {
+        ...current.workflow_feedback!,
+        answer: "ship MVP",
+        resolved_by: "user",
+      },
+    });
+
+    rejectSubmit(err);
+    await expect(inFlight).resolves.toBe(expectedOk);
+    expect(onResolved).toHaveBeenCalledTimes(expectedResolvedCalls);
+    expect(appStore.state.messages[0]?.workflow_feedback?.answer).toBe("ship MVP");
+    expect(appStore.state.messages[0]?.workflow_feedback?.resolved_by).toBe("user");
+  });
+
+  it.each([
+    {
+      name: "feedback_not_pending",
+      err: new LycaonApiError("feedback no longer pending", 409, "feedback_not_pending"),
+      expectedOk: true,
+      expectedResolvedCalls: 1,
+    },
+    {
+      name: "ordinary transport failure",
+      err: new LycaonApiError("temporary server failure", 500, "internal_error"),
+      expectedOk: false,
+      expectedResolvedCalls: 0,
+    },
+  ])("preserves an authoritative host event with a different answer on $name", async ({ err, expectedOk, expectedResolvedCalls }) => {
+    let rejectSubmit!: (reason: unknown) => void;
+    const pendingSubmit = new Promise<never>((_, rej) => { rejectSubmit = rej; });
+    const c = client({ resolveWorkflowFeedback: vi.fn(() => pendingSubmit) });
+    const meta: WorkflowFeedbackMeta = { phase_id: "ask-diff", prompt: "Scope?", response_type: "text" };
+    const { appStore, messageId } = feedbackStore(meta, "fb-diff");
+    const onResolved = vi.fn();
+    let submit: AskUserDockSubmitFn | undefined;
+    render(() => (
+      <AskUserDock
+        meta={meta}
+        client={c}
+        {...base}
+        appStore={appStore}
+        entryKey={messageId}
+        onResolved={onResolved}
+        registerSubmit={(fn) => { submit = fn; }}
+      />
+    ));
+
+    const inFlight = submit!("local draft");
+    const current = appStore.state.messages[0]!;
+    appStore.actions.upsertMessage({
+      ...current,
+      seq: (current.seq ?? 0) + 1,
+      workflow_feedback: {
+        ...current.workflow_feedback!,
+        answer: "host settled answer",
+        resolved_by: "system",
+      },
+    });
+
+    rejectSubmit(err);
+    await expect(inFlight).resolves.toBe(expectedOk);
+    expect(onResolved).toHaveBeenCalledTimes(expectedResolvedCalls);
+    expect(appStore.state.messages[0]?.workflow_feedback?.answer).toBe("host settled answer");
+    expect(appStore.state.messages[0]?.workflow_feedback?.resolved_by).toBe("system");
+  });
+
+  it("rolls back the local optimistic stamp on ordinary failure without a host event and allows retry", async () => {
+    const resolveWorkflowFeedback = vi
+      .fn()
+      .mockRejectedValueOnce(new LycaonApiError("temporary failure", 500, "internal_error"))
+      .mockResolvedValueOnce({});
+    const c = client({ resolveWorkflowFeedback });
+    const meta: WorkflowFeedbackMeta = { phase_id: "ask-retry", prompt: "Scope?", response_type: "text" };
+    const { appStore, messageId } = feedbackStore(meta, "fb-retry");
+    const onResolved = vi.fn();
+    let submit: AskUserDockSubmitFn | undefined;
+    render(() => (
+      <AskUserDock
+        meta={meta}
+        client={c}
+        {...base}
+        appStore={appStore}
+        entryKey={messageId}
+        onResolved={onResolved}
+        registerSubmit={(fn) => { submit = fn; }}
+      />
+    ));
+
+    await expect(submit!("first attempt")).resolves.toBe(false);
+    expect(appStore.state.messages[0]?.workflow_feedback?.answer).toBeUndefined();
+    expect(appStore.state.messages[0]?.workflow_feedback?.resolved_by).toBeUndefined();
+    expect(onResolved).not.toHaveBeenCalled();
+
+    await expect(submit!("retry attempt")).resolves.toBe(true);
+    expect(appStore.state.messages[0]?.workflow_feedback?.answer).toBe("retry attempt");
+    expect(appStore.state.messages[0]?.workflow_feedback?.resolved_by).toBe("user");
+    expect(onResolved).toHaveBeenCalledTimes(1);
+    expect(resolveWorkflowFeedback).toHaveBeenCalledTimes(2);
+  });
+
+  it("rolls back the local optimistic stamp and resolves when feedback is no longer pending without a host event", async () => {
+    const c = client({
+      resolveWorkflowFeedback: vi
+        .fn()
+        .mockRejectedValueOnce(new LycaonApiError("no longer pending", 409, "feedback_not_pending")),
+    });
+    const meta: WorkflowFeedbackMeta = { phase_id: "ask-closed", prompt: "Scope?", response_type: "text" };
+    const { appStore, messageId } = feedbackStore(meta, "fb-closed");
+    const onResolved = vi.fn();
+    let submit: AskUserDockSubmitFn | undefined;
+    render(() => (
+      <AskUserDock
+        meta={meta}
+        client={c}
+        {...base}
+        appStore={appStore}
+        entryKey={messageId}
+        onResolved={onResolved}
+        registerSubmit={(fn) => { submit = fn; }}
+      />
+    ));
+
+    await expect(submit!("stale local answer")).resolves.toBe(true);
+    expect(appStore.state.messages[0]?.workflow_feedback?.answer).toBeUndefined();
+    expect(appStore.state.messages[0]?.workflow_feedback?.resolved_by).toBeUndefined();
+    expect(onResolved).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains secret draft for retry on ordinary failure and clears it when no longer pending", async () => {
+    const resolveWorkflowSecret = vi
+      .fn()
+      .mockRejectedValueOnce(new LycaonApiError("temporary failure", 500, "internal_error"))
+      .mockRejectedValueOnce(new LycaonApiError("no longer pending", 409, "feedback_not_pending"));
+    const c = client({ resolveWorkflowSecret });
+    const onResolved = vi.fn();
+    const meta: WorkflowFeedbackMeta = {
+      phase_id: "secret-err",
+      prompt: "Provide the registry token",
+      response_type: "secret",
+      purpose: "secret",
+      secret: { name: "Registry token", purpose: "Authenticate publishing", scope: "chat" },
+    };
+    const { getByLabelText } = render(() => (
+      <AskUserDock meta={meta} client={c} {...base} onResolved={onResolved} />
+    ));
+
+    const input = getByLabelText("Registry token") as HTMLInputElement;
+    const submitBtn = assertNamedControl(screen.getByTestId("workflow-secret-submit"), "button");
+    fireEvent.input(input, { target: { value: "tok-123" } });
+    fireEvent.click(submitBtn);
+    await vi.waitFor(() => expect(resolveWorkflowSecret).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(onResolved).not.toHaveBeenCalled());
+    expect(input.value).toBe("tok-123");
+
+    fireEvent.click(submitBtn);
+    await vi.waitFor(() => expect(resolveWorkflowSecret).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+    expect(input.value).toBe("");
+  });
 });
