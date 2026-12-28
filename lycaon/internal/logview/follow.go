@@ -1,7 +1,7 @@
 package logview
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
@@ -19,25 +19,30 @@ const (
 
 // PollChunkStatus reports cursor state from a bounded PollChunk read.
 type PollChunkStatus struct {
-	Reset    bool  // true when observable truncation or file replacement reset offset to 0
-	More     bool  // true when additional complete bytes remain past the current chunk cap
-	Offset   int64 // cursor byte offset after this chunk
-	FileSize int64 // observed file size during this poll
+	Reset     bool  // true when observable truncation or file replacement reset offset to 0
+	More      bool  // true when additional bytes remain past the current chunk cap (within endOffset if bounded)
+	Offset    int64 // cursor byte offset after this chunk
+	BytesRead int64 // exact bytes consumed from the file during this chunk (<= maxBytes)
+	FileSize  int64 // observed file size during this poll
 }
 
 // Tailer yields JSONL records appended to a growing capture file across polls. It
-// tracks a single byte offset and file identity, only advancing past complete
-// (newline-terminated) lines or discarded oversized lines (> MaxLineBytes), so a
-// half-written trailing line is re-read whole once its newline arrives.
+// tracks a single byte offset, file identity, and bounded incremental line state
+// so each PollChunk enforces a hard maxBytes ceiling without re-reading prior
+// bytes from offset 0. Valid lines up to MaxLineBytes (excluding '\n') are
+// decoded; lines exceeding MaxLineBytes without '\n' are discarded incrementally
+// until their terminating '\n' (or rotation) without counting as decoded.
 //
 // Observable truncation (size < offset) and atomic file replacement (!os.SameFile)
-// reset the cursor to 0. Note: an in-place truncate-and-regrow to size >= offset
-// on the same inode between polls cannot be distinguished by stat metadata alone.
+// reset the cursor and incremental line state to 0. Note: an in-place
+// truncate-and-regrow to size >= offset on the same inode between polls cannot
+// be distinguished by stat metadata alone.
 type Tailer[T any] struct {
 	path                string
 	offset              int64
 	lastInfo            os.FileInfo
 	maxLineBytes        int
+	pendingLine         []byte
 	discardingOversized bool
 }
 
@@ -96,10 +101,16 @@ func (t *Tailer[T]) PollReset() ([]T, bool, error) {
 }
 
 // PollChunk reads at most maxBytes of input and decodes at most maxRecords valid
-// records from the single cursor. Valid lines up to maxLineBytes (excluding '\n')
-// are decoded; lines exceeding maxLineBytes without '\n' are discarded until their
-// terminating '\n' (or rotation) without wedging the cursor or counting as decoded.
+// records from the single cursor, advancing incremental state without re-reading
+// prior bytes.
 func (t *Tailer[T]) PollChunk(maxBytes int64, maxRecords int) ([]T, PollChunkStatus, error) {
+	return t.PollChunkUpTo(maxBytes, maxRecords, -1)
+}
+
+// PollChunkUpTo behaves like PollChunk and, when endOffset >= 0, never reads
+// bytes at or beyond endOffset. This allows callers to drain a captured initial
+// backlog up to an exact byte boundary before switching to live streaming.
+func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int64) ([]T, PollChunkStatus, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultFollowChunkBytes
 	}
@@ -127,11 +138,17 @@ func (t *Tailer[T]) PollChunk(maxBytes int64, maxRecords int) ([]T, PollChunkSta
 	st := PollChunkStatus{FileSize: info.Size()}
 	if (t.lastInfo != nil && !os.SameFile(t.lastInfo, info)) || info.Size() < t.offset {
 		t.offset = 0
+		t.pendingLine = nil
 		t.discardingOversized = false
 		st.Reset = true
 	}
 	t.lastInfo = info
-	if info.Size() == t.offset {
+
+	targetEnd := info.Size()
+	if endOffset >= 0 && endOffset < targetEnd {
+		targetEnd = endOffset
+	}
+	if t.offset >= targetEnd {
 		st.Offset = t.offset
 		return nil, st, nil
 	}
@@ -141,134 +158,124 @@ func (t *Tailer[T]) PollChunk(maxBytes int64, maxRecords int) ([]T, PollChunkSta
 		return nil, st, err
 	}
 
-	reader := bufio.NewReaderSize(f, 64*1024)
+	budget := maxBytes
+	if rem := targetEnd - t.offset; rem < budget {
+		budget = rem
+	}
+
+	scratchSize := int64(32 * 1024)
+	if budget < scratchSize {
+		scratchSize = budget
+	}
+	scratch := make([]byte, scratchSize)
+
 	var (
 		out      []T
 		consumed int64
 		hitEOF   bool
 	)
 
-	for len(out) < maxRecords && (consumed < maxBytes || len(out) == 0 && consumed == 0) {
-		if t.discardingOversized {
-			n, foundNL, readErr := discardUntilNewline(reader, maxBytes-consumed)
-			t.offset += n
-			consumed += n
-			if foundNL {
-				t.discardingOversized = false
+	for consumed < budget && len(out) < maxRecords {
+		toRead := budget - consumed
+		if int64(len(scratch)) < toRead {
+			toRead = int64(len(scratch))
+		}
+		n, readErr := f.Read(scratch[:toRead])
+		if n > 0 {
+			chunk := scratch[:n]
+			for len(chunk) > 0 && len(out) < maxRecords {
+				if t.discardingOversized {
+					nl := bytes.IndexByte(chunk, '\n')
+					if nl < 0 {
+						step := int64(len(chunk))
+						t.offset += step
+						consumed += step
+						chunk = nil
+						break
+					}
+					step := int64(nl + 1)
+					t.offset += step
+					consumed += step
+					t.discardingOversized = false
+					chunk = chunk[nl+1:]
+					continue
+				}
+
+				nl := bytes.IndexByte(chunk, '\n')
+				if nl < 0 {
+					step := int64(len(chunk))
+					t.offset += step
+					consumed += step
+					if len(t.pendingLine)+len(chunk) > lineCap+1 ||
+						(len(t.pendingLine)+len(chunk) == lineCap+1 && chunk[len(chunk)-1] != '\r') {
+						t.pendingLine = nil
+						t.discardingOversized = true
+					} else {
+						t.pendingLine = append(t.pendingLine, chunk...)
+					}
+					chunk = nil
+					break
+				}
+
+				part := chunk[:nl]
+				step := int64(nl + 1)
+				t.offset += step
+				consumed += step
+				chunk = chunk[nl+1:]
+
+				rawLen := len(t.pendingLine) + len(part)
+				hasCR := false
+				if len(part) > 0 {
+					hasCR = part[len(part)-1] == '\r'
+				} else if len(t.pendingLine) > 0 {
+					hasCR = t.pendingLine[len(t.pendingLine)-1] == '\r'
+				}
+				contentLen := rawLen
+				if hasCR {
+					contentLen--
+				}
+				if contentLen > lineCap {
+					t.pendingLine = nil
+					continue
+				}
+
+				var line []byte
+				if len(t.pendingLine) == 0 {
+					line = part
+				} else {
+					t.pendingLine = append(t.pendingLine, part...)
+					line = t.pendingLine
+				}
+				if hasCR && len(line) > 0 {
+					line = line[:len(line)-1]
+				}
+				if len(line) > 0 {
+					var rec T
+					if json.Unmarshal(line, &rec) == nil {
+						out = append(out, rec)
+					}
+				}
+				t.pendingLine = nil
 			}
-			if readErr == io.EOF {
-				hitEOF = true
-				break
-			}
-			if readErr != nil {
-				st.Offset = t.offset
-				return out, st, readErr
-			}
-			if !foundNL {
-				break
-			}
-			continue
 		}
 
-		line, rawLen, foundNL, oversized, readErr := readBoundedLine(reader, lineCap)
-		if oversized {
-			t.offset += rawLen
-			consumed += rawLen
-			if !foundNL {
-				t.discardingOversized = true
-			}
-			if readErr == io.EOF {
-				hitEOF = true
-				break
-			}
-			if readErr != nil {
-				st.Offset = t.offset
-				return out, st, readErr
-			}
-			continue
-		}
-		if !foundNL {
-			// Incomplete trailing line within lineCap: keep t.offset unchanged for next poll.
-			hitEOF = true
-			if readErr != nil && readErr != io.EOF {
-				st.Offset = t.offset
-				return out, st, readErr
-			}
-			break
-		}
-		t.offset += rawLen
-		consumed += rawLen
-		if len(line) > 0 {
-			var rec T
-			if json.Unmarshal(line, &rec) == nil {
-				out = append(out, rec)
-			}
-		}
 		if readErr == io.EOF {
 			hitEOF = true
 			break
 		}
 		if readErr != nil {
 			st.Offset = t.offset
+			st.BytesRead = consumed
 			return out, st, readErr
+		}
+		if n == 0 {
+			hitEOF = true
+			break
 		}
 	}
 
 	st.Offset = t.offset
-	st.More = !hitEOF && t.offset < info.Size()
+	st.BytesRead = consumed
+	st.More = !hitEOF && t.offset < targetEnd
 	return out, st, nil
-}
-
-func discardUntilNewline(r *bufio.Reader, budget int64) (int64, bool, error) {
-	if budget <= 0 {
-		budget = 64 * 1024
-	}
-	var total int64
-	for total < budget {
-		slice, err := r.ReadSlice('\n')
-		total += int64(len(slice))
-		if err == nil {
-			return total, true, nil
-		}
-		if err == bufio.ErrBufferFull {
-			continue
-		}
-		return total, false, err
-	}
-	return total, false, nil
-}
-
-// readBoundedLine reads one '\n'-terminated line up to maxLineBytes (excluding '\n').
-// If the line exceeds maxLineBytes before '\n', oversized is true and rawLen reports
-// the bytes already consumed from r.
-func readBoundedLine(r *bufio.Reader, maxLineBytes int) (line []byte, rawLen int64, foundNL bool, oversized bool, err error) {
-	var buf []byte
-	for {
-		frag, rerr := r.ReadSlice('\n')
-		rawLen += int64(len(frag))
-		if rerr == nil {
-			// Strip trailing '\n' (and optional '\r' matching bufio.Scanner).
-			content := frag[:len(frag)-1]
-			if len(buf)+len(content) > maxLineBytes {
-				return nil, rawLen, true, true, nil
-			}
-			buf = append(buf, content...)
-			if len(buf) > 0 && buf[len(buf)-1] == '\r' {
-				buf = buf[:len(buf)-1]
-			}
-			return buf, rawLen, true, false, nil
-		}
-		if rerr == bufio.ErrBufferFull {
-			if len(buf)+len(frag) > maxLineBytes {
-				return nil, rawLen, false, true, nil
-			}
-			buf = append(buf, frag...)
-			continue
-		}
-		// EOF or other error before '\n'.
-		if len(buf)+len(frag) > maxLineBytes {
-			return nil, rawLen, false, true, rerr
-		}
-		return nil, rawLen, false, false, rerr
-	}
 }

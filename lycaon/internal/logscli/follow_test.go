@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -340,5 +341,165 @@ func TestFollowToleratesInitiallyMissingFile(t *testing.T) {
 	got := decodeJSONLLines[logview.HTTPRecord](t, buf.String())
 	if len(got) != 1 || got[0].Path != "/appeared" {
 		t.Fatalf("missing-file follow got = %+v, want [/appeared] (must ignore decoy %s)", got, decoyHTTP)
+	}
+}
+
+func TestFollowBacklogBoundaryWithPartialLineAndAppendWhileDraining(t *testing.T) {
+	isolateLogsEnv(t)
+	origBytes, origRecs, origHook := followChunkBytes, followChunkRecords, followOnBacklogChunk
+	t.Cleanup(func() {
+		followChunkBytes = origBytes
+		followChunkRecords = origRecs
+		followOnBacklogChunk = origHook
+	})
+	followChunkBytes = 4096
+	followChunkRecords = 1
+
+	t.Run("llm_preserves_backlog_limit_partial_line_and_global_indices", func(t *testing.T) {
+		dir := t.TempDir()
+		llmPath := filepath.Join(dir, "llm-requests.jsonl")
+		// Backlog at capture: 2 complete rows (#1, #2) plus the first half of row #3 (no newline).
+		appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:00Z","session_id":"s1","agent_type":"coordinator","messages":[{"role":"user","content":"backlog-1"}]}`+"\n")
+		appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:01Z","session_id":"s1","agent_type":"coordinator","messages":[{"role":"user","content":"backlog-2"}]}`+"\n")
+		appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:02Z","session_id":"s2","agent_type":"coordi`)
+
+		appended := false
+		followOnBacklogChunk = func() {
+			if appended {
+				return
+			}
+			appended = true
+			// Finish straddling row #3 and append live row #4 while backlog is still draining.
+			appendLine(t, llmPath, `nator","messages":[{"role":"user","content":"straddle-3"}]}`+"\n")
+			appendLine(t, llmPath, `{"ts":"2026-12-28T10:00:03Z","session_id":"s2","agent_type":"coordinator","messages":[{"role":"user","content":"live-4"}]}`+"\n")
+		}
+
+		// Poll 1 drains backlog (#1..#2 -> -n 1 emits #2); polls 2 & 3 emit live #3 and #4 (1 record/chunk).
+		waits := 0
+		wait := func() bool {
+			waits++
+			return waits < 3
+		}
+		var buf bytes.Buffer
+		if err := runWithOptions(&buf, wait, "pw-logs", []string{"llm", "--dir", dir, "--follow", "-n", "1", "--no-color"}); err != nil {
+			t.Fatalf("runWithOptions llm follow: %v", err)
+		}
+		if !appended {
+			t.Fatal("expected append-while-draining hook to fire during backlog chunks")
+		}
+		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		if len(lines) != 3 {
+			t.Fatalf("line count = %d, want 3 (#2 backlog, #3 straddle, #4 live):\n%s", len(lines), buf.String())
+		}
+		if !strings.HasPrefix(lines[0], "#2 ") || !strings.Contains(lines[0], "backlog-2") {
+			t.Fatalf("row 0 = %q, want #2 backlog-2", lines[0])
+		}
+		if !strings.HasPrefix(lines[1], "#3 ") || !strings.Contains(lines[1], "straddle-3") {
+			t.Fatalf("row 1 = %q, want #3 straddle-3", lines[1])
+		}
+		if !strings.HasPrefix(lines[2], "#4 ") || !strings.Contains(lines[2], "live-4") {
+			t.Fatalf("row 2 = %q, want #4 live-4", lines[2])
+		}
+	})
+
+	t.Run("http_preserves_backlog_limit_and_straddling_partial_line", func(t *testing.T) {
+		dir := t.TempDir()
+		httpPath := filepath.Join(dir, "http-requests.jsonl")
+		appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:00Z","method":"GET","path":"/backlog-1","status":200,"duration_ms":1}`+"\n")
+		appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:01Z","method":"GET","path":"/backlog-2","status":200,"duration_ms":2}`+"\n")
+		appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:02Z","method":"GET","path":"/strad`)
+
+		appended := false
+		followOnBacklogChunk = func() {
+			if appended {
+				return
+			}
+			appended = true
+			appendLine(t, httpPath, `dle-3","status":200,"duration_ms":3}`+"\n")
+			appendLine(t, httpPath, `{"ts":"2026-12-28T10:00:03Z","method":"GET","path":"/live-4","status":200,"duration_ms":4}`+"\n")
+		}
+
+		waits := 0
+		wait := func() bool {
+			waits++
+			return waits < 3
+		}
+		var buf bytes.Buffer
+		if err := runWithOptions(&buf, wait, "pw-logs", []string{"http", "--dir", dir, "--follow", "-n", "1", "--json", "--no-color"}); err != nil {
+			t.Fatalf("runWithOptions http follow: %v", err)
+		}
+		if !appended {
+			t.Fatal("expected append-while-draining hook to fire during HTTP backlog chunks")
+		}
+		got := decodeJSONLLines[logview.HTTPRecord](t, buf.String())
+		if len(got) != 3 || got[0].Path != "/backlog-2" || got[1].Path != "/straddle-3" || got[2].Path != "/live-4" {
+			t.Fatalf("http follow = %+v, want [/backlog-2, /straddle-3, /live-4]", got)
+		}
+	})
+}
+
+func TestFollowContinuouslyGrowingInputFlushesAndCancelsPromptly(t *testing.T) {
+	isolateLogsEnv(t)
+	origBytes, origRecs, origHook := followChunkBytes, followChunkRecords, followOnBacklogChunk
+	t.Cleanup(func() {
+		followChunkBytes = origBytes
+		followChunkRecords = origRecs
+		followOnBacklogChunk = origHook
+	})
+	followChunkBytes = 4096
+	followChunkRecords = 1
+	followOnBacklogChunk = nil
+
+	for _, tc := range []struct {
+		name     string
+		file     string
+		subcmd   string
+		makeLine func(i int) string
+	}{
+		{
+			name:   "llm",
+			file:   "llm-requests.jsonl",
+			subcmd: "llm",
+			makeLine: func(i int) string {
+				return fmt.Sprintf(`{"ts":"2026-12-28T10:00:0%dZ","session_id":"s%d","agent_type":"coordinator"}`+"\n", i, i)
+			},
+		},
+		{
+			name:   "http",
+			file:   "http-requests.jsonl",
+			subcmd: "http",
+			makeLine: func(i int) string {
+				return fmt.Sprintf(`{"ts":"2026-12-28T10:00:0%dZ","method":"GET","path":"/grow-%d","status":200,"duration_ms":1}`+"\n", i, i)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			p := filepath.Join(dir, tc.file)
+			// Pre-seed 5 lines so st.More is always true on each 1-record live chunk,
+			// and keep appending another line on every wait() check.
+			for i := 1; i <= 5; i++ {
+				appendLine(t, p, tc.makeLine(i))
+			}
+			var buf bytes.Buffer
+			nextID := 6
+			flushedLens := make([]int, 0, 3)
+			wait := func() bool {
+				// Output must already be flushed to buf before wait() is called.
+				flushedLens = append(flushedLens, buf.Len())
+				appendLine(t, p, tc.makeLine(nextID))
+				nextID++
+				return len(flushedLens) < 3
+			}
+			if err := runWithOptions(&buf, wait, "pw-logs", []string{tc.subcmd, "--dir", dir, "--follow", "--json", "--no-color"}); err != nil {
+				t.Fatalf("runWithOptions %s continuously growing: %v", tc.name, err)
+			}
+			if len(flushedLens) != 3 {
+				t.Fatalf("wait called %d times, want 3 (cancellation must not be postponed)", len(flushedLens))
+			}
+			if flushedLens[0] == 0 || flushedLens[1] <= flushedLens[0] || flushedLens[2] <= flushedLens[1] {
+				t.Fatalf("flushed output lengths %v did not advance on each chunk", flushedLens)
+			}
+		})
 	}
 }

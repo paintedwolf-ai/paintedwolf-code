@@ -542,10 +542,16 @@ func (f flags) followFilter() logview.Filter {
 	return flt
 }
 
+var (
+	followChunkBytes     = logview.DefaultFollowChunkBytes
+	followChunkRecords   = logview.DefaultFollowChunkRecords
+	followOnBacklogChunk func()
+)
+
 // followLLM streams existing then newly-captured LLM rows from a single cursor,
-// draining bounded chunks across the initial extent to honor -n with bounded
-// retention, preserving global decoded indices matching `logs prompt N`, and
-// resetting indices on file rotation/truncation.
+// draining bounded chunks strictly up to the captured initial extent to honor -n
+// with bounded retention, preserving global decoded indices matching `logs prompt N`,
+// and resetting indices on file rotation/truncation.
 func followLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
 	path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.LLMPath })
 	if err != nil {
@@ -584,19 +590,25 @@ func followLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) 
 	}
 
 	for {
-		for {
-			fresh, st, err := t.PollChunk(logview.DefaultFollowChunkBytes, logview.DefaultFollowChunkRecords)
-			if err != nil {
-				return err
-			}
-			if st.Reset {
-				decoded = 0
-				backlog = nil
-				inBacklog = false
-			}
-			selected := flt.SelectLLMRecords(fresh, decoded)
-			decoded += len(fresh)
-			if inBacklog {
+		if inBacklog {
+			for inBacklog {
+				fresh, st, err := t.PollChunkUpTo(followChunkBytes, followChunkRecords, initialExtent)
+				if err != nil {
+					return err
+				}
+				if st.Reset {
+					decoded = 0
+					backlog = nil
+					inBacklog = false
+					selected := flt.SelectLLMRecords(fresh, decoded)
+					decoded += len(fresh)
+					if err := emitIndexed(selected); err != nil {
+						return err
+					}
+					break
+				}
+				selected := flt.SelectLLMRecords(fresh, decoded)
+				decoded += len(fresh)
 				if limit > 0 {
 					backlog = append(backlog, selected...)
 					if len(backlog) > limit {
@@ -611,12 +623,22 @@ func followLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) 
 						return err
 					}
 					backlog = nil
+				} else if followOnBacklogChunk != nil {
+					followOnBacklogChunk()
 				}
-			} else if err := emitIndexed(selected); err != nil {
+			}
+		} else {
+			fresh, st, err := t.PollChunk(followChunkBytes, followChunkRecords)
+			if err != nil {
 				return err
 			}
-			if !st.More {
-				break
+			if st.Reset {
+				decoded = 0
+			}
+			selected := flt.SelectLLMRecords(fresh, decoded)
+			decoded += len(fresh)
+			if err := emitIndexed(selected); err != nil {
+				return err
 			}
 		}
 		if err := out.Flush(); err != nil {
@@ -629,8 +651,8 @@ func followLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) 
 }
 
 // followRows streams existing then newly-captured rows from a single cursor in
-// bounded chunks, applying -n across the initial extent via bounded retention
-// and streaming subsequent live matches without limit.
+// bounded chunks, applying -n strictly up to the captured initial extent via
+// bounded retention and streaming subsequent live matches without limit.
 func followRows[T any](out *bufio.Writer, path string, asJSON bool, limit int, filter func([]T) []T, render func(T) string, wait func() bool) error {
 	t := logview.NewTailer[T](path, true)
 	var initialExtent int64
@@ -656,19 +678,23 @@ func followRows[T any](out *bufio.Writer, path string, asJSON bool, limit int, f
 	}
 
 	for {
-		for {
-			fresh, st, err := t.PollChunk(logview.DefaultFollowChunkBytes, logview.DefaultFollowChunkRecords)
-			if err != nil {
-				return err
-			}
-			if st.Reset {
-				backlog = nil
-				inBacklog = false
-			}
-			if filter != nil {
-				fresh = filter(fresh)
-			}
-			if inBacklog {
+		if inBacklog {
+			for inBacklog {
+				fresh, st, err := t.PollChunkUpTo(followChunkBytes, followChunkRecords, initialExtent)
+				if err != nil {
+					return err
+				}
+				if filter != nil {
+					fresh = filter(fresh)
+				}
+				if st.Reset {
+					backlog = nil
+					inBacklog = false
+					if err := emit(fresh); err != nil {
+						return err
+					}
+					break
+				}
 				if limit > 0 {
 					backlog = append(backlog, fresh...)
 					if len(backlog) > limit {
@@ -683,12 +709,20 @@ func followRows[T any](out *bufio.Writer, path string, asJSON bool, limit int, f
 						return err
 					}
 					backlog = nil
+				} else if followOnBacklogChunk != nil {
+					followOnBacklogChunk()
 				}
-			} else if err := emit(fresh); err != nil {
+			}
+		} else {
+			fresh, _, err := t.PollChunk(followChunkBytes, followChunkRecords)
+			if err != nil {
 				return err
 			}
-			if !st.More {
-				break
+			if filter != nil {
+				fresh = filter(fresh)
+			}
+			if err := emit(fresh); err != nil {
+				return err
 			}
 		}
 		if err := out.Flush(); err != nil {

@@ -111,3 +111,72 @@ func TestTailerPollChunkOversizedBoundarySplitAndRotationDuringDiscard(t *testin
 		t.Fatalf("rotation during oversized discard failed: recs=%+v st=%+v err=%v", recs, st, err)
 	}
 }
+
+func TestTailerPollChunkHardByteAccountingTinyBudgetsAndIncrementalState(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "llm-requests.jsonl")
+	const tinyBudget int64 = 7
+	const lineCap = 64
+
+	validLine := `{"session_id":"span-budget","agent_type":"coordinator"}` + "\n"
+	oversizedLine := `{"session_id":"too-big","agent_type":"` + strings.Repeat("x", lineCap) + `"}` + "\n"
+	afterLine := `{"session_id":"after-big","agent_type":"worker"}` + "\n"
+	writeChunkFile(t, path, validLine+oversizedLine+afterLine, false)
+
+	tail := NewTailer[LLMRecord](path, true)
+	tail.SetMaxLineBytes(lineCap)
+
+	var (
+		got        []string
+		prevOffset int64
+		calls      int
+	)
+	for {
+		recs, st, err := tail.PollChunk(tinyBudget, 10)
+		if err != nil {
+			t.Fatalf("PollChunk call %d: %v", calls, err)
+		}
+		calls++
+		if st.BytesRead > tinyBudget {
+			t.Fatalf("call %d read %d bytes, exceeds hard budget %d", calls, st.BytesRead, tinyBudget)
+		}
+		if st.Offset < prevOffset {
+			t.Fatalf("call %d offset regressed from %d to %d (re-read from 0)", calls, prevOffset, st.Offset)
+		}
+		if st.Offset-prevOffset != st.BytesRead {
+			t.Fatalf("call %d offset delta %d != BytesRead %d", calls, st.Offset-prevOffset, st.BytesRead)
+		}
+		if len(tail.pendingLine) > lineCap+1 {
+			t.Fatalf("call %d pendingLine len %d exceeded lineCap+1 (%d)", calls, len(tail.pendingLine), lineCap+1)
+		}
+		prevOffset = st.Offset
+		for _, r := range recs {
+			got = append(got, r.SessionID)
+		}
+		if !st.More {
+			break
+		}
+	}
+	if calls < 10 {
+		t.Fatalf("expected many tiny-budget chunks, got only %d", calls)
+	}
+	if strings.Join(got, ",") != "span-budget,after-big" {
+		t.Fatalf("got sessions %v, want [span-budget after-big]", got)
+	}
+
+	// Rotation mid-pendingLine must clear incremental buffer and decode new file cleanly.
+	writeChunkFile(t, path, `{"session_id":"half-written"`, true)
+	recs, st, err := tail.PollChunk(tinyBudget, 10)
+	if err != nil || len(recs) != 0 || st.BytesRead > tinyBudget || len(tail.pendingLine) == 0 {
+		t.Fatalf("expected buffered partial line: recs=%+v st=%+v pending=%d err=%v", recs, st, len(tail.pendingLine), err)
+	}
+	rotated := filepath.Join(dir, "llm-requests.jsonl.rot")
+	writeChunkFile(t, rotated, `{"session_id":"fresh-after-rot","agent_type":"coordinator"}`+"\n", false)
+	if err := os.Rename(rotated, path); err != nil {
+		t.Fatalf("rename rotated: %v", err)
+	}
+	recs, st, err = tail.PollChunk(4096, 10)
+	if err != nil || !st.Reset || len(recs) != 1 || recs[0].SessionID != "fresh-after-rot" || len(tail.pendingLine) != 0 {
+		t.Fatalf("rotation mid-pendingLine failed: recs=%+v st=%+v pending=%d err=%v", recs, st, len(tail.pendingLine), err)
+	}
+}
