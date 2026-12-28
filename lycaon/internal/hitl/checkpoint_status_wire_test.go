@@ -73,3 +73,12 @@ func TestApprovalRecordInputOutcomesByCheckpointStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestDecisionStatusFromResult(t *testing.T) {
+	if got := decisionStatusFromResult(DecisionResult{Approved: true}); got != api.CheckpointStatusApproved {
+		t.Fatalf("Approved=true: got %q, want %q", got, api.CheckpointStatusApproved)
+	}
+	if got := decisionStatusFromResult(DecisionResult{Approved: false}); got != api.CheckpointStatusRejected {
+		t.Fatalf("Approved=false: got %q, want %q", got, api.CheckpointStatusRejected)
+	}
+}
