@@ -3,6 +3,7 @@ package phases
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -46,14 +47,16 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 		return run, nil
 	}
 	if def, ok := manifest.PhaseByID(run.CurrentPhase); ok && !run.Status.IsTerminal() {
-		entryID := run.Revision
-		if m.Runs != nil {
-			if vars, vErr := m.Runs.GetScaffoldVars(ctx, run.ID); vErr == nil {
-				entryID = runstate.PhaseWakeFromVars(vars, run).EntryID
-			}
+		if m.Runs == nil {
+			return nil, fmt.Errorf("workflow run store unavailable for initial phase entry %s", run.ID)
 		}
+		vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+		if err != nil {
+			return nil, err
+		}
+		entryID := runstate.PhaseWakeFromVars(vars, run).EntryID
 		if entryID <= 0 {
-			entryID = 1
+			return nil, fmt.Errorf("missing committed phase entry identity for run %s phase %s", run.ID, run.CurrentPhase)
 		}
 		if err := m.Entries.Trigger(ctx, run, entryID, projectDir, def); err != nil {
 			return nil, err
@@ -73,9 +76,10 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 		}
 	}
 	var advanced *api.WorkflowRun
+	var advancedEntryID int64
 	var err error
 	if m.Settlement != nil {
-		advanced, err = m.Settlement.ReconcileInitial(ctx, run.ID)
+		advanced, advancedEntryID, err = m.Settlement.ReconcileInitial(ctx, run.ID)
 	} else {
 		advanced, err = m.TryAutoAdvanceThroughCommittedGates(ctx, run.ID, len(manifest.Phases))
 	}
@@ -87,13 +91,7 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 	}
 	// Human starts receive a single initial-phase wake through the shared wake place.
 	if wake && run.Status == api.WorkflowRunStatusRunning && m.Settlement != nil {
-		entryID := run.Revision
-		if m.Runs != nil {
-			if vars, vErr := m.Runs.GetScaffoldVars(ctx, run.ID); vErr == nil {
-				entryID = runstate.PhaseWakeFromVars(vars, run).EntryID
-			}
-		}
-		if err := m.Settlement.WakePhase(ctx, run, entryID); err != nil {
+		if err := m.Settlement.WakePhase(ctx, run, advancedEntryID); err != nil {
 			return run, err
 		}
 	}
