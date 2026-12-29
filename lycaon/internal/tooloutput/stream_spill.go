@@ -126,7 +126,9 @@ func RetainScreenedStream(ctx context.Context, input ScreenedStream, options Str
 	defer func() {
 		if !retained {
 			releaseState()
-			releasePreview()
+			if releasePreview != nil {
+				releasePreview()
+			}
 		}
 	}()
 	done := make(chan struct{})
@@ -151,13 +153,15 @@ func RetainScreenedStream(ctx context.Context, input ScreenedStream, options Str
 	// retain only bytes that were actually captured.
 	display := reader.display.settle()
 	releasePreview()
+	releasePreview = nil
 	settledPreview, reserveErr := options.RetainedState.ReserveProgramState(ctx, int64(len(display.Preview)+len(display.Tail))+256)
 	if reserveErr != nil || settledPreview == nil {
 		err = reserveErr
 		if err == nil {
 			err = fmt.Errorf("preview state admission returned no release")
 		}
-		return nil, err
+		_, discardErr := store.DiscardStagedBefore(blob.ID, time.Now().Add(time.Second))
+		return nil, errors.Join(err, discardErr)
 	}
 	releasePreview = settledPreview
 	// Retention holds the stored bytes, not the encoder's worst case.
@@ -263,7 +267,11 @@ func (d *displayCapture) settle() StreamDisplay {
 	if d.seen && d.last != '\n' {
 		lines++
 	}
-	return StreamDisplay{Preview: d.preview, Tail: d.tail.bytes(), Lines: lines}
+	var preview []byte
+	if len(d.preview) > 0 {
+		preview = bytes.Clone(d.preview)
+	}
+	return StreamDisplay{Preview: preview, Tail: d.tail.bytes(), Lines: lines}
 }
 
 // tailRing keeps the last len(buf) bytes written.

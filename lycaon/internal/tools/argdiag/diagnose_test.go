@@ -82,6 +82,66 @@ func rejectArgs(t *testing.T, schema, args map[string]any) map[string]any {
 	return reject.Data
 }
 
+func TestJSONTextPreservesExactLargeIntegersAndLongDecimals(t *testing.T) {
+	schema := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []any{"payload"},
+		"properties": map[string]any{
+			"payload": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []any{"id", "ratio"},
+				"properties": map[string]any{
+					"id":    map[string]any{"type": "integer"},
+					"ratio": map[string]any{"type": "number"},
+				},
+			},
+		},
+	}
+
+	const (
+		largeInt    = "9007199254740993"
+		longDecimal = "0.12345678901234567890123456789"
+	)
+
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{
+			name: "complete_json_text",
+			text: fmt.Sprintf(`{"id": %s, "ratio": %s}`, largeInt, longDecimal),
+		},
+		{
+			name: "broken_unclosed_json_text",
+			text: fmt.Sprintf(`{"id": %s, "ratio": %s`, largeInt, longDecimal),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reject := tools.ValidateCallArguments("numeric_tool", map[string]any{"payload": tc.text}, schema, tools.ToolContext{})
+			if reject == nil || reject.Code != policycode.ToolArgsInvalid {
+				t.Fatalf("expected TOOL_ARGS_INVALID, got %#v", reject)
+			}
+			gotJSON, _ := reject.Data["replacement_args_json"].(string)
+			if gotJSON == "" {
+				t.Fatalf("expected validated replacement_args_json, got empty (data=%#v)", reject.Data)
+			}
+			if !strings.Contains(gotJSON, largeInt) {
+				t.Fatalf("replacement_args_json corrupted large integer %s: %s", largeInt, gotJSON)
+			}
+			if !strings.Contains(gotJSON, longDecimal) {
+				t.Fatalf("replacement_args_json corrupted long decimal %s: %s", longDecimal, gotJSON)
+			}
+			// Re-validate the replacement map directly through the schema validator.
+			replacement, _ := reject.Data["replacement_args"].(map[string]any)
+			if recheck := tools.ValidateCallArguments("numeric_tool", replacement, schema, tools.ToolContext{}); recheck != nil {
+				t.Fatalf("schema check rejected replacement_args with json.Number: %#v", recheck)
+			}
+		})
+	}
+}
+
 func TestDiagnoseMalformedJSONTextNamesTheUnclosedObject(t *testing.T) {
 	data := rejectArgs(t, verdictCallSchema(), map[string]any{"verdict": unclosedCoverageText(1)})
 

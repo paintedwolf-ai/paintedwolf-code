@@ -2,6 +2,8 @@ package argdiag
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"slices"
 	"sort"
 	"strconv"
@@ -194,7 +196,7 @@ func (w *argsWalker) jsonText(path string, slot map[string]any, text string, par
 	finding := &JSONText{Path: path, ExpectedType: expectedType}
 	var value any
 	var order map[string][]string
-	if err := json.Unmarshal([]byte(trimmed), &value); err != nil {
+	if err := decodeJSONWithNumbers(trimmed, &value); err != nil {
 		read := readLenientJSON(trimmed)
 		defect := read.Defect
 		for i, open := range defect.OpenPaths {
@@ -344,6 +346,19 @@ func memberOrder(n objectNode) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+func decodeJSONWithNumbers(text string, dst *any) error {
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
 }
 
 func closedObject(schema map[string]any) bool {
