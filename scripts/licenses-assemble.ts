@@ -145,20 +145,25 @@ function matchingOverride(pkg: string, overrides: GoOverride[]): GoOverride | nu
   return null;
 }
 
-function overrideTexts(license: string, override: GoOverride | null): { id: string; rel: string; text: string }[] {
+function overrideTexts(pkg: string, license: string, override: GoOverride | null): { id: string; rel: string; text: string }[] {
   if (!override) return [];
   if (override.license_text_files) {
     const out: { id: string; rel: string; text: string }[] = [];
     for (const [id, rel] of Object.entries(override.license_text_files)) {
       const p = join(LICENSING, rel);
-      if (existsSync(p)) out.push({ id, rel, text: readText(p) });
+      if (!existsSync(p)) {
+        throw new Error(`missing license text for Go module ${pkg}: ${rel} (${p})`);
+      }
+      out.push({ id, rel, text: readText(p) });
     }
     return out;
   }
   const rel = override.license_text_file ?? `texts/${license}.txt`;
   const p = join(LICENSING, rel);
-  if (existsSync(p)) return [{ id: license, rel, text: readText(p) }];
-  return [];
+  if (!existsSync(p)) {
+    throw new Error(`missing license text for Go module ${pkg}: ${rel} (${p})`);
+  }
+  return [{ id: license, rel, text: readText(p) }];
 }
 
 export function renderGoSection(
@@ -193,7 +198,7 @@ export function renderGoSection(
       unknown.push(pkg);
       continue;
     }
-    const extraTexts = overrideTexts(license, override);
+    const extraTexts = overrideTexts(pkg, license, override);
     const displayLicense =
       override?.license_text_files && Object.keys(override.license_text_files).length > 1
         ? Object.keys(override.license_text_files).join(", ")
@@ -226,7 +231,7 @@ export function renderGoSection(
     "(`lycaon/cmd/lycaon`, `lycaon/cmd/pw-logs`), unioned.",
     "",
   ];
-  const emittedOverrideFiles = new Set<string>();
+  const emittedOverrideFilesByPrefix = new Map<string, Set<string>>();
   for (const e of entries) {
     out.push(`### ${e.pkg}`);
     out.push("");
@@ -241,9 +246,15 @@ export function renderGoSection(
       out.push("```");
       out.push("");
     }
+    const prefixKey = e.override?.path_prefix ?? e.pkg;
+    let emitted = emittedOverrideFilesByPrefix.get(prefixKey);
+    if (!emitted) {
+      emitted = new Set<string>();
+      emittedOverrideFilesByPrefix.set(prefixKey, emitted);
+    }
     for (const extra of e.extraTexts) {
-      if (emittedOverrideFiles.has(extra.rel)) continue;
-      emittedOverrideFiles.add(extra.rel);
+      if (emitted.has(extra.rel)) continue;
+      emitted.add(extra.rel);
       if (extra.text.trim()) {
         out.push("```");
         out.push(extra.text.trimEnd());
