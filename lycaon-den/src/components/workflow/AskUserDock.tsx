@@ -8,6 +8,7 @@ import {
   composeFeedbackSubmitAnswer,
   isFeedbackNoLongerPendingError,
 } from "../../workflow/workflow-feedback-card-model.ts";
+import { refreshWorkflowState } from "../../chat/workflow/workflow-actions.ts";
 import { MarkdownBody } from "../transcript/MarkdownBody.tsx";
 import { FeedbackArtifactThumb } from "./WorkflowFeedbackArtifacts.tsx";
 import { DenCheckboxControl } from "../primitives/DenCheckbox.tsx";
@@ -41,6 +42,7 @@ type Props = {
   minimized?: boolean;
   onMinimizedChange?: (next: boolean) => void;
   onResolved?: () => void;
+  onRefreshRun?: () => void;
 };
 
 
@@ -174,6 +176,27 @@ export function AskUserDock(props: Props) {
     });
   };
 
+  const refreshRunAfterRejection = () => {
+    if (props.onRefreshRun) {
+      props.onRefreshRun();
+      return;
+    }
+    if (props.appStore && typeof props.client.getActiveWorkflowRun === "function") {
+      void refreshWorkflowState(
+        props.appStore,
+        props.client,
+        props.sessionId,
+        "",
+        [],
+        { catalog: false, history: false, blueprints: false },
+      ).catch(() => {});
+      return;
+    }
+    if (typeof props.client.getActiveWorkflowRun === "function") {
+      void props.client.getActiveWorkflowRun(props.sessionId).catch(() => {});
+    }
+  };
+
   const resolveWith = async (
     rt: FeedbackResponseType,
     submittedText: string,
@@ -216,14 +239,13 @@ export function AskUserDock(props: Props) {
       props.onResolved?.();
       return true;
     } catch (err) {
-      if (isFeedbackNoLongerPendingError(err)) {
-        clearOptimisticAnswer(stampedId);
-        setError(null);
-        props.onResolved?.();
-        return true;
-      }
       clearOptimisticAnswer(stampedId);
-      setError(err instanceof Error ? err.message : String(err));
+      if (isFeedbackNoLongerPendingError(err)) {
+        setError("This question was already answered elsewhere. Your draft was kept.");
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+      refreshRunAfterRejection();
       return false;
     } finally {
       submittingNow = false;
@@ -254,10 +276,11 @@ export function AskUserDock(props: Props) {
       if (isFeedbackNoLongerPendingError(err)) {
         setSecretValue("");
         setSecretVisible(false);
-        props.onResolved?.();
-        return true;
+        setError("This question was already answered elsewhere.");
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
       }
-      setError(err instanceof Error ? err.message : String(err));
+      refreshRunAfterRejection();
       return false;
     } finally {
       submittingNow = false;
@@ -282,7 +305,7 @@ export function AskUserDock(props: Props) {
     if (isMulti()) {
       return resolveWith(rt, composerText, composedChoices(composerText), secrets);
     }
-    if (rt === FEEDBACK_RESPONSE_TYPE.TEXT || (!isCompare() && options().length === 0)) {
+    if (rt === FEEDBACK_RESPONSE_TYPE.TEXT) {
       return resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, [], secrets);
     }
     // Composer text overrides a selected option.
