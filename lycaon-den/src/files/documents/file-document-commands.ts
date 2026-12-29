@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
+import { isComposedBufferKind, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { createSignal } from "solid-js";
 import { dropRefusedPicks, isPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import { canEditLoadedSource, sourceSaveErrorMessage } from "../../components/source/editor/source-editor-model.ts";
@@ -10,7 +10,7 @@ import { recordInventoryOpen } from "../tree/file-inventory.ts";
 import { LatestOperation } from "./files-buffer-request-tracking.ts";
 import { flushFilesDraftSyncFor } from "./files-draft-sync.ts";
 import { filesBufferText, type FileBuffer } from "./files-buffer-state.ts";
-import { activeProjectWorktreeIds } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds, workspaceRootCheckout } from "../source/files-checkout-scope.ts";
 import { saveProjectFileDocument } from "./project-file-document-save.ts";
 import { applyFilesBufferEditorDocument, discardFilesBufferDraft, markFilesBufferLoading, setFilesBufferEol } from "./project-files-buffer-io.ts";
 import { closeFilesBuffer, openFilesBuffer } from "./project-files-buffer-lifecycle.ts";
@@ -112,11 +112,25 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
   };
 
   const openCurrentProjectFile = (buffer: FileBuffer) => {
+    const rootMeta = workspaceRootCheckout(projectId(), buffer.rootId);
+    const matchesLiveCheckout = (candidate: FileBuffer) => {
+      if (candidate.checkoutUnavailable) return false;
+      if (rootMeta) {
+        if (candidate.branchId !== undefined) return candidate.branchId === rootMeta.branchId;
+        if (candidate.worktreeId !== undefined) return candidate.worktreeId === rootMeta.worktreeId;
+        return rootMeta.branchId === "";
+      }
+      return !candidate.worktreeId && (!candidate.branchId || candidate.branchId === "");
+    };
     const current = state().order
       .map((key) => state().byKey[key])
       .find((candidate) =>
         candidate != null &&
+        !candidate.source &&
         !isWorkerFileBuffer(candidate) &&
+        !isComposedBufferKind(candidate.kind) &&
+        !candidate.diffPreview &&
+        matchesLiveCheckout(candidate) &&
         candidate.rootId === buffer.rootId &&
         candidate.path === buffer.path
       );

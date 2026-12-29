@@ -28,6 +28,7 @@ import { createChatViewTranscript } from "./chat-view-transcript-runtime.ts";
 export function ChatView(props: ChatViewProps) {
   const chrome = useChatTabChrome();
   const viewport = createTranscriptViewportController({
+    projectId: () => props.projectId,
     sessionId: () => props.sessionId,
   });
 
