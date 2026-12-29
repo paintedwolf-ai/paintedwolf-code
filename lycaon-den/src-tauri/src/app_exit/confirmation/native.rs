@@ -303,6 +303,67 @@ pub(super) async fn show(
     .map_err(|_| "Exit confirmation closed before returning its choice.".to_owned())?
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn verify_macos_quit_dialog_on_main_thread() {
+    use super::{
+        plan_confirmation, BackgroundCommandFact, WorkFacts, CANCEL, DONT_ASK_AGAIN, KEEP_WORKING,
+        OPEN_RUNNING, QUIT,
+    };
+
+    let mtm = objc2_foundation::MainThreadMarker::new()
+        .expect("macos_quit_dialog harness=false binary must run on the macOS main thread");
+    let facts = WorkFacts {
+        active_work_count: 1,
+        background_processes: vec![BackgroundCommandFact {
+            project_id: "proj-1".into(),
+            command: "npm run dev".into(),
+            ..Default::default()
+        }],
+    };
+
+    let bg_prompt = plan_confirmation(Ok(&facts), false).expect("background warning");
+    let bg_spec = build_dialog_spec(&bg_prompt);
+    let (bg_alert, _, bg_cancel) = build_macos_alert(mtm, &bg_spec);
+    let bg_buttons = bg_alert.buttons();
+    let bg_titles: Vec<String> = (0..bg_buttons.count())
+        .map(|i| bg_buttons.objectAtIndex(i).title().to_string())
+        .collect();
+    assert_eq!(bg_titles, vec![CANCEL, QUIT, OPEN_RUNNING]);
+    assert_eq!(
+        bg_buttons.objectAtIndex(0).keyEquivalent().to_string(),
+        "\r",
+        "default Cancel button must retain Return key equivalent"
+    );
+    assert!(bg_cancel.is_some());
+    assert!(bg_alert.showsSuppressionButton());
+    assert_eq!(
+        bg_alert
+            .suppressionButton()
+            .expect("suppression checkbox")
+            .title()
+            .to_string(),
+        DONT_ASK_AGAIN
+    );
+
+    let fg_prompt = plan_confirmation(Ok(&facts), true).expect("foreground warning");
+    let fg_spec = build_dialog_spec(&fg_prompt);
+    let (fg_alert, _, fg_cancel) = build_macos_alert(mtm, &fg_spec);
+    let fg_buttons = fg_alert.buttons();
+    let fg_titles: Vec<String> = (0..fg_buttons.count())
+        .map(|i| fg_buttons.objectAtIndex(i).title().to_string())
+        .collect();
+    assert_eq!(fg_titles, vec![KEEP_WORKING, QUIT]);
+    assert_eq!(
+        fg_buttons.objectAtIndex(0).keyEquivalent().to_string(),
+        "\r",
+        "default Keep working button must retain Return key equivalent"
+    );
+    assert!(fg_cancel.is_some());
+    assert!(!fg_alert.showsSuppressionButton());
+    assert!(is_plain_escape_key(MACOS_KEYCODE_ESCAPE, 0));
+    eprintln!("macos_quit_dialog: ok (2 NSAlert dialogs verified on main thread)");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,85 +460,5 @@ mod tests {
             choice_for_windows_button(&spec.buttons, WINDOWS_BUTTON_BASE, true, &prompt),
             Choice::Quit { dont_ask_again: false }
         );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_nsalert_keeps_return_default_on_cancel_and_offers_open_running_and_checkbox() {
-        if std::env::var("PW_MACOS_NSALERT_FIXTURE").as_deref() != Ok("1") {
-            let exe = std::env::current_exe().expect("current test exe");
-            let output = std::process::Command::new(exe)
-                .args([
-                    "--exact",
-                    "app_exit::confirmation::dialog::tests::macos_nsalert_keeps_return_default_on_cancel_and_offers_open_running_and_checkbox",
-                    "--test-threads=1",
-                    "--nocapture",
-                ])
-                .env("PW_MACOS_NSALERT_FIXTURE", "1")
-                .output()
-                .expect("run macOS NSAlert main-thread fixture");
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.status.success(),
-                "macOS NSAlert fixture failed:\nstdout:\n{stdout}\nstderr:\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(
-                stdout.contains("1 passed; 0 failed"),
-                "macOS NSAlert child must execute 1 test (not 0), got:\n{stdout}"
-            );
-            return;
-        }
-
-        let mtm = objc2_foundation::MainThreadMarker::new()
-            .expect("single-threaded fixture must run on macOS main thread");
-        let facts = WorkFacts {
-            active_work_count: 1,
-            background_processes: vec![BackgroundCommandFact {
-                project_id: "proj-1".into(),
-                command: "npm run dev".into(),
-                ..Default::default()
-            }],
-        };
-
-        let bg_prompt = plan_confirmation(Ok(&facts), false).expect("background warning");
-        let bg_spec = build_dialog_spec(&bg_prompt);
-        let (bg_alert, _, bg_cancel) = build_macos_alert(mtm, &bg_spec);
-        let bg_buttons = bg_alert.buttons();
-        let bg_titles: Vec<String> = (0..bg_buttons.count())
-            .map(|i| bg_buttons.objectAtIndex(i).title().to_string())
-            .collect();
-        assert_eq!(bg_titles, vec![CANCEL, QUIT, OPEN_RUNNING]);
-        assert_eq!(
-            bg_buttons.objectAtIndex(0).keyEquivalent().to_string(),
-            "\r",
-            "default Cancel button must retain Return key equivalent"
-        );
-        assert!(bg_cancel.is_some());
-        assert!(bg_alert.showsSuppressionButton());
-        assert_eq!(
-            bg_alert
-                .suppressionButton()
-                .expect("suppression checkbox")
-                .title()
-                .to_string(),
-            DONT_ASK_AGAIN
-        );
-
-        let fg_prompt = plan_confirmation(Ok(&facts), true).expect("foreground warning");
-        let fg_spec = build_dialog_spec(&fg_prompt);
-        let (fg_alert, _, fg_cancel) = build_macos_alert(mtm, &fg_spec);
-        let fg_buttons = fg_alert.buttons();
-        let fg_titles: Vec<String> = (0..fg_buttons.count())
-            .map(|i| fg_buttons.objectAtIndex(i).title().to_string())
-            .collect();
-        assert_eq!(fg_titles, vec![KEEP_WORKING, QUIT]);
-        assert_eq!(
-            fg_buttons.objectAtIndex(0).keyEquivalent().to_string(),
-            "\r",
-            "default Keep working button must retain Return key equivalent"
-        );
-        assert!(fg_cancel.is_some());
-        assert!(!fg_alert.showsSuppressionButton());
     }
 }

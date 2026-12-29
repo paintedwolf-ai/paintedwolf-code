@@ -11,6 +11,11 @@ mod dialog;
 #[path = "confirmation/native.rs"]
 mod dialog;
 
+#[cfg(target_os = "macos")]
+pub(super) fn verify_macos_quit_dialog_on_main_thread() {
+    dialog::verify_macos_quit_dialog_on_main_thread();
+}
+
 pub(super) const TITLE: &str = "Quit Painted Wolf Code?";
 pub(super) const QUIT: &str = "Quit";
 pub(super) const CANCEL: &str = "Cancel";

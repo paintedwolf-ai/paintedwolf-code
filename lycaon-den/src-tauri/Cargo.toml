@@ -99,6 +99,10 @@ license = "Apache-2.0"
 name = "painted_wolf_code_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[[test]]
+name = "macos_quit_dialog"
+harness = false
+
 [features]
 # Enables the inspector for local release profiling.
 profiling = ["tauri/devtools"]
