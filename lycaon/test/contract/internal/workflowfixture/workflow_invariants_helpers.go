@@ -125,52 +125,99 @@ func ComposeTemplate(t *testing.T, c *workflowcomposition.Composer, templateID s
 	return result
 }
 
-func AssertFeedbackSummaryMatchesManifest(t *testing.T, summary api.ComposeEffectiveSummary, m workflowdef.Manifest) {
-	t.Helper()
-	for _, fb := range summary.Feedback {
-		def, ok := m.PhaseByID(fb.ID)
-		if !ok {
-			t.Fatalf("feedback phase %q missing from manifest %s@%s", fb.ID, m.ID, m.Version)
-		}
-		if def.OnEnter.RequestUserFeedback == nil {
-			t.Fatalf("phase %q in feedback_phases lacks request_user_feedback", fb.ID)
-		}
-		if strings.TrimSpace(fb.Prompt) == "" {
-			t.Fatalf("feedback phase %q missing prompt in effective_summary", fb.ID)
-		}
-		if fb.Prompt != def.OnEnter.RequestUserFeedback.Prompt {
-			t.Fatalf("feedback phase %q prompt mismatch: summary %q manifest %q", fb.ID, fb.Prompt, def.OnEnter.RequestUserFeedback.Prompt)
+func validateFeedbackSummaryMatchesManifest(summary api.ComposeEffectiveSummary, m workflowdef.Manifest) error {
+	expected := make(map[string]workflowdef.PhaseDef)
+	for _, p := range m.PhaseDefs {
+		fb := p.OnEnter.RequestUserFeedback
+		if fb != nil && !fb.ResolvedResponseType().IsChoice() {
+			expected[p.ID] = p
 		}
 	}
+	seen := make(map[string]bool, len(summary.Feedback))
+	for _, fb := range summary.Feedback {
+		if seen[fb.ID] {
+			return fmt.Errorf("feedback phase %q appears more than once in effective_summary", fb.ID)
+		}
+		seen[fb.ID] = true
+		def, ok := m.PhaseByID(fb.ID)
+		if !ok {
+			return fmt.Errorf("feedback phase %q missing from manifest %s@%s", fb.ID, m.ID, m.Version)
+		}
+		if def.OnEnter.RequestUserFeedback == nil {
+			return fmt.Errorf("phase %q in feedback_phases lacks request_user_feedback", fb.ID)
+		}
+		if def.OnEnter.RequestUserFeedback.ResolvedResponseType().IsChoice() {
+			return fmt.Errorf("choice phase %q belongs in decision_phases, not feedback_phases", fb.ID)
+		}
+		if strings.TrimSpace(fb.Prompt) == "" {
+			return fmt.Errorf("feedback phase %q missing prompt in effective_summary", fb.ID)
+		}
+		if fb.Prompt != def.OnEnter.RequestUserFeedback.Prompt {
+			return fmt.Errorf("feedback phase %q prompt mismatch: summary %q manifest %q", fb.ID, fb.Prompt, def.OnEnter.RequestUserFeedback.Prompt)
+		}
+	}
+	for _, p := range m.PhaseDefs {
+		if _, want := expected[p.ID]; want && !seen[p.ID] {
+			return fmt.Errorf("manifest feedback phase %q missing from effective_summary.feedback_phases", p.ID)
+		}
+	}
+	return nil
+}
+
+func AssertFeedbackSummaryMatchesManifest(t *testing.T, summary api.ComposeEffectiveSummary, m workflowdef.Manifest) {
+	t.Helper()
+	contractcheck.FailErr(t, "validateFeedbackSummaryMatchesManifest failed", validateFeedbackSummaryMatchesManifest(summary, m))
+}
+
+func validateDecisionSummaryMatchesManifest(summary api.ComposeEffectiveSummary, m workflowdef.Manifest) error {
+	expected := make(map[string]workflowdef.PhaseDef)
+	for _, p := range m.PhaseDefs {
+		fb := p.OnEnter.RequestUserFeedback
+		if fb != nil && fb.ResolvedResponseType().IsChoice() {
+			expected[p.ID] = p
+		}
+	}
+	seen := make(map[string]bool, len(summary.Decisions))
+	for _, dec := range summary.Decisions {
+		if seen[dec.ID] {
+			return fmt.Errorf("decision phase %q appears more than once in effective_summary", dec.ID)
+		}
+		seen[dec.ID] = true
+		def, ok := m.PhaseByID(dec.ID)
+		if !ok {
+			return fmt.Errorf("decision phase %q missing from manifest %s@%s", dec.ID, m.ID, m.Version)
+		}
+		fb := def.OnEnter.RequestUserFeedback
+		if fb == nil || !fb.ResolvedResponseType().IsChoice() {
+			return fmt.Errorf("phase %q in decision_phases lacks a choice request_user_feedback", dec.ID)
+		}
+		if strings.TrimSpace(dec.Prompt) == "" {
+			return fmt.Errorf("decision phase %q missing prompt in effective_summary", dec.ID)
+		}
+		if dec.Prompt != fb.Prompt {
+			return fmt.Errorf("decision phase %q prompt mismatch: summary %q manifest %q", dec.ID, dec.Prompt, fb.Prompt)
+		}
+		wantOpts := fb.Options
+		if len(dec.Options) != len(wantOpts) {
+			return fmt.Errorf("decision phase %q options len = %d want %d", dec.ID, len(dec.Options), len(wantOpts))
+		}
+		for i := range wantOpts {
+			if dec.Options[i] != wantOpts[i] {
+				return fmt.Errorf("decision phase %q option[%d] = %q want %q", dec.ID, i, dec.Options[i], wantOpts[i])
+			}
+		}
+	}
+	for _, p := range m.PhaseDefs {
+		if _, want := expected[p.ID]; want && !seen[p.ID] {
+			return fmt.Errorf("manifest decision phase %q missing from effective_summary.decision_phases", p.ID)
+		}
+	}
+	return nil
 }
 
 func AssertDecisionSummaryMatchesManifest(t *testing.T, summary api.ComposeEffectiveSummary, m workflowdef.Manifest) {
 	t.Helper()
-	for _, dec := range summary.Decisions {
-		def, ok := m.PhaseByID(dec.ID)
-		if !ok {
-			t.Fatalf("decision phase %q missing from manifest %s@%s", dec.ID, m.ID, m.Version)
-		}
-		fb := def.OnEnter.RequestUserFeedback
-		if fb == nil || !fb.ResolvedResponseType().IsChoice() {
-			t.Fatalf("phase %q in decision_phases lacks a choice request_user_feedback", dec.ID)
-		}
-		if strings.TrimSpace(dec.Prompt) == "" {
-			t.Fatalf("decision phase %q missing prompt in effective_summary", dec.ID)
-		}
-		if dec.Prompt != fb.Prompt {
-			t.Fatalf("decision phase %q prompt mismatch: summary %q manifest %q", dec.ID, dec.Prompt, fb.Prompt)
-		}
-		wantOpts := fb.Options
-		if len(dec.Options) != len(wantOpts) {
-			t.Fatalf("decision phase %q options len = %d want %d", dec.ID, len(dec.Options), len(wantOpts))
-		}
-		for i := range wantOpts {
-			if dec.Options[i] != wantOpts[i] {
-				t.Fatalf("decision phase %q option[%d] = %q want %q", dec.ID, i, dec.Options[i], wantOpts[i])
-			}
-		}
-	}
+	contractcheck.FailErr(t, "validateDecisionSummaryMatchesManifest failed", validateDecisionSummaryMatchesManifest(summary, m))
 }
 
 func HumanInputPhases(m workflowdef.Manifest) []workflowdef.PhaseDef {
