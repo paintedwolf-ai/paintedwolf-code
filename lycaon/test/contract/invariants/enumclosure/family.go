@@ -23,6 +23,7 @@ var Family = invariants.Family{Name: "enum-closure", Invariants: []invariants.In
 	approvalGrantCategoriesRule,
 	executionCapabilitiesRule,
 	approvalTargetKindsRule,
+	approvalSubjectKindsRule,
 	verificationVocabularyRule,
 	objectsNotKeptRule,
 }}
