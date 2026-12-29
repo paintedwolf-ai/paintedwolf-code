@@ -143,6 +143,24 @@ class ReceiptGraderTest(unittest.TestCase):
         self.assertIn("workbook_gate_passed must be True", result.stderr)
         self.assertIn("exceeds 5000.0ms gate", result.stderr)
 
+    def test_baseline_grades_frozen_workbook_first_and_rejects_missing_or_non_numeric_median(self):
+        reordered = dict(self.baseline)
+        reordered["workloads"] = list(reversed(self.baseline["workloads"]))
+        self.assertEqual(reordered["workloads"][0]["workload"], "frozen_workbook")
+        ok = self.grade("baseline", reordered)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+
+        for bad_val in (None, "not-a-number", True):
+            with self.subTest(bad_median=bad_val):
+                mutated = json.loads(json.dumps(reordered))
+                if bad_val is None:
+                    mutated["workloads"][0]["warm"].pop("median_tool_latency_ms", None)
+                else:
+                    mutated["workloads"][0]["warm"]["median_tool_latency_ms"] = bad_val
+                fail = self.grade("baseline", mutated)
+                self.assertEqual(fail.returncode, 1)
+                self.assertIn("missing or non-numeric median_tool_latency_ms", fail.stderr)
+
     def test_compare_rejects_priming_invocation_id_in_measured_samples(self):
         report = compare_receipt(self.baseline)
         warm = next(c for c in report["comparisons"] if c["mode"] == "warm")

@@ -120,10 +120,6 @@ def grade_baseline_receipt(
                         if inv_id in all_invocations:
                             errs.append(f"{prefix}: duplicate invocation_id={inv_id!r}")
                         all_invocations.add(inv_id)
-                if wname == "frozen_workbook":
-                    warm_med = warm.get("median_tool_latency_ms")
-                    if isinstance(warm_med, (int, float)) and warm_med > 5000.0:
-                        errs.append(f"{wname}/warm: median_tool_latency_ms={warm_med:.1f}ms exceeds 5000.0ms gate")
 
         if "warm" in expected_modes:
             warm = w.get("warm")
@@ -184,7 +180,9 @@ def grade_baseline_receipt(
                         all_invocations.add(inv_id)
                 if wname == "frozen_workbook":
                     warm_med = warm.get("median_tool_latency_ms")
-                    if isinstance(warm_med, (int, float)) and warm_med > 5000.0:
+                    if not isinstance(warm_med, (int, float)) or isinstance(warm_med, bool):
+                        errs.append(f"{wname}/warm: missing or non-numeric median_tool_latency_ms={warm_med!r}")
+                    elif warm_med > 5000.0:
                         errs.append(f"{wname}/warm: median_tool_latency_ms={warm_med:.1f}ms exceeds 5000.0ms gate")
 
     return errs

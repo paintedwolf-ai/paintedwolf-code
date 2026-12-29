@@ -115,20 +115,22 @@ def render_markdown(receipts: list[dict[str, Any]]) -> str:
         runs = list(r.get("cold_runs") or []) + list(r.get("warm_runs") or [])
         if not runs or not all(x.get("clean_completion") is True for x in runs):
             return False
-        if r.get("dirty") is True or r.get("git_dirty") is True:
+        if not isinstance(r.get("host_id"), str) or not r.get("host_id").strip():
             return False
-        if str(r.get("revision", "")).endswith("-dirty"):
+        if r.get("git_dirty") is not False:
+            return False
+        if r.get("dirty") is True:
+            return False
+        rev = str(r.get("revision", "")).strip()
+        if not rev or rev == "unknown" or rev.endswith("-dirty"):
             return False
         return True
 
     def _control_matches_candidate(ctrl: dict, cand: dict) -> bool:
         if not _is_clean_receipt(ctrl):
             return False
-        for field in ("goos", "platform", "cpu_info", "revision"):
-            if ctrl.get(field) != cand.get(field):
-                return False
-        for host_field in ("host", "hostname"):
-            if ctrl.get(host_field) and cand.get(host_field) and ctrl.get(host_field) != cand.get(host_field):
+        for field in ("goos", "platform", "cpu_info", "revision", "host_id"):
+            if not ctrl.get(field) or ctrl.get(field) != cand.get(field):
                 return False
         return True
 

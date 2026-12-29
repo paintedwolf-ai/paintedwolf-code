@@ -17,7 +17,20 @@ HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 
 
-def perf_receipt(label, goos, backend, cold, warm, *, image="original", clean=True, revision="fixture-revision", cpu_info="fixture CPU", dirty=False):
+def perf_receipt(
+    label,
+    goos,
+    backend,
+    cold,
+    warm,
+    *,
+    image="original",
+    clean=True,
+    revision="fixture-revision",
+    cpu_info="fixture CPU",
+    host_id="0123456789abcdef",
+    git_dirty=False,
+):
     receipt = {
         "schema_version": "portable-python.py06-perf/v1",
         "config_label": label,
@@ -53,8 +66,10 @@ def perf_receipt(label, goos, backend, cold, warm, *, image="original", clean=Tr
         "cold_runs": [{"service_init_ms": 25, "tool_latency_ms": cold, "clean_completion": clean}],
         "warm_runs": [{"tool_latency_ms": warm, "clean_completion": clean}],
     }
-    if dirty:
-        receipt["dirty"] = True
+    if host_id is not None:
+        receipt["host_id"] = host_id
+    if git_dirty is not None:
+        receipt["git_dirty"] = git_dirty
     return receipt
 
 
@@ -157,15 +172,18 @@ class BenchmarkSummaryTest(unittest.TestCase):
             self.assertIn("Awaiting complete baseline + native-aot receipts", markdown)
             self.assertIn("Awaiting complete wazero control + native-aot receipts", markdown)
 
-    def test_rejects_dirty_or_mismatched_control_and_dirty_mac_candidate(self):
+    def test_rejects_dirty_missing_provenance_or_mismatched_control(self):
         with tempfile.TemporaryDirectory() as temporary:
             receipts_dir = Path(temporary) / "receipts"
             receipts_dir.mkdir()
             rows = [
                 perf_receipt("mac-dirty-ctrl", "darwin", "wazero", 30000, 25000, clean=False),
                 perf_receipt("mac-foreign-rev-ctrl", "darwin", "wazero", 30000, 25000, revision="other-rev"),
+                perf_receipt("mac-missing-host-ctrl", "darwin", "wazero", 30000, 25000, host_id=None),
+                perf_receipt("mac-missing-dirty-ctrl", "darwin", "wazero", 30000, 25000, git_dirty=None),
                 perf_receipt("mac-cand", "darwin", "native-aot", 4000, 4000),
-                perf_receipt("linux-dirty-ctrl", "linux", "wazero", 1000, 500, dirty=True),
+                perf_receipt("linux-dirty-ctrl", "linux", "wazero", 1000, 500, git_dirty=True),
+                perf_receipt("linux-other-host-ctrl", "linux", "wazero", 1000, 500, host_id="fedcba9876543210"),
                 perf_receipt("linux-other-cpu-ctrl", "linux", "wazero", 1000, 500, cpu_info="other CPU"),
                 perf_receipt("linux-cand", "linux", "native-aot", 1000, 500),
             ]

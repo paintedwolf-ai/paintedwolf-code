@@ -180,7 +180,7 @@ class PairedCompareIdentityControlsTest(unittest.TestCase):
             self.assertNotEqual(fail_inv.returncode, 0)
             self.assertIn("duplicate invocation_id", fail_inv.stderr)
 
-    def test_baseline_attempt_fails_when_test_binary_exits_nonzero_even_with_stale_receipt(self) -> None:
+    def test_baseline_attempt_fails_immediately_without_retry_and_clears_stale_receipts(self) -> None:
         fixture = REPO_ROOT / "lycaon" / "test" / "contract" / "portablepython" / "testdata" / "py14" / "paired-baseline-receipt-sanitized.json"
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -191,17 +191,32 @@ class PairedCompareIdentityControlsTest(unittest.TestCase):
             out_dir = t / "out"
             attempt1 = out_dir / "attempt-1"
             attempt1.mkdir(parents=True)
-            # Pre-seed a stale clean raw receipt in attempt-1; run-paired.sh must clear it and fail when TEST_BIN fails.
+            old_contaminated = out_dir / "contaminated-attempt-1"
+            old_contaminated.mkdir(parents=True)
+            # Pre-seed stale final receipt, attempt-1 raw receipt, and old contaminated dir.
+            (out_dir / "paired-baseline-receipt.json").write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
             (attempt1 / "paired-baseline-raw.json").write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
+            (old_contaminated / "stale.txt").write_text("stale\n", encoding="utf-8")
+            counter_file = t / "test-bin-calls.txt"
 
-            # Stub `go` to emit a test binary that always fails (exit 1) after writing a clean receipt.
+            # Stub `go` to emit a test binary that fails on call 1 and would pass on call 2.
             stub_go = bin_dir / "go"
             stub_go.write_text(
                 "#!/usr/bin/env python3\n"
                 "import os, shlex, stat, sys\n"
                 "out = sys.argv[sys.argv.index('-o') + 1]\n"
                 f"fixture = {json.dumps(str(fixture))}\n"
-                "script = '#!/usr/bin/env bash\\ncp ' + shlex.quote(fixture) + ' \"$PW_PAIRED_OUT_JSON\"\\nexit 1\\n'\n"
+                f"counter = {json.dumps(str(counter_file))}\n"
+                "script = (\n"
+                "    '#!/usr/bin/env bash\\n'\n"
+                "    'n=0\\n'\n"
+                "    'if [[ -f ' + shlex.quote(counter) + ' ]]; then n=$(cat ' + shlex.quote(counter) + '); fi\\n'\n"
+                "    'n=$((n + 1))\\n'\n"
+                "    'printf \"%s\" \"$n\" > ' + shlex.quote(counter) + '\\n'\n"
+                "    'cp ' + shlex.quote(fixture) + ' \"$PW_PAIRED_OUT_JSON\"\\n'\n"
+                "    'if [[ \"$n\" -eq 1 ]]; then exit 1; fi\\n'\n"
+                "    'exit 0\\n'\n"
+                ")\n"
                 "with open(out, 'w', encoding='utf-8') as f:\n"
                 "    f.write(script)\n"
                 "os.chmod(out, os.stat(out).st_mode | stat.S_IXUSR)\n",
@@ -221,7 +236,7 @@ class PairedCompareIdentityControlsTest(unittest.TestCase):
                     "--samples", "5",
                     "--precheck-seconds", "1",
                     "--min-idle", "0",
-                    "--max-attempts", "1",
+                    "--max-attempts", "2",
                     "--retry-wait", "0",
                 ],
                 env=env,
@@ -231,6 +246,11 @@ class PairedCompareIdentityControlsTest(unittest.TestCase):
             )
             self.assertNotEqual(proc.returncode, 0, "baseline attempt must fail when test binary exits non-zero")
             self.assertIn("paired baseline test exited with status 1", proc.stderr)
+            self.assertNotIn("marked CONTAMINATED", proc.stderr)
+            self.assertEqual(counter_file.read_text(encoding="utf-8").strip(), "1", "failed test must not be retried")
+            self.assertFalse((out_dir / "paired-baseline-receipt.json").exists(), "stale final receipt must be cleared")
+            self.assertFalse(old_contaminated.exists(), "stale contaminated-attempt-1 dir must be cleared")
+            self.assertTrue((out_dir / "failed-attempt-1").is_dir(), "failed attempt files must be kept under failed-attempt-1")
 
 
 if __name__ == "__main__":

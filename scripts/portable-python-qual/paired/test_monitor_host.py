@@ -141,9 +141,11 @@ class HostReceiptTest(unittest.TestCase):
             stop = root / "done"
             command = ["watch", "--stop-file", stop, "--max-seconds", "2"]
             code, receipt, _, scans = self.invoke(command, output, [self.sample(95), self.sample(94)], [{"pid": 456}])
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 1)
             self.assertEqual(receipt["phase"], "during")
             self.assertTrue(receipt["contaminated"])
+            self.assertFalse(receipt["stopped_by_file"])
+            self.assertIn("reached max_seconds=2 without stop file", "; ".join(receipt["contamination_reasons"]))
             self.assertEqual(receipt["summary"]["sample_count"], 2)
             self.assertEqual(receipt["competing_events"][0]["processes"], [{"pid": 456}])
             self.assertEqual(len(scans), 1)
@@ -152,5 +154,6 @@ class HostReceiptTest(unittest.TestCase):
             code, receipt, _, scans = self.invoke(command, output, [], [])
             self.assertEqual(code, 0)
             self.assertFalse(receipt["contaminated"])
+            self.assertTrue(receipt["stopped_by_file"])
             self.assertEqual(receipt["summary"]["sample_count"], 0)
             self.assertEqual(scans, [])

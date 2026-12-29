@@ -254,7 +254,11 @@ def cmd_watch(args: argparse.Namespace) -> int:
     competing_events = []
     start_ts = utc_now()
     i = 0
-    while not os.path.exists(args.stop_file):
+    stopped_by_file = False
+    while True:
+        if os.path.exists(args.stop_file):
+            stopped_by_file = True
+            break
         s = sample_cpu_1s()
         samples.append(s)
         if i % 3 == 0:
@@ -263,13 +267,17 @@ def cmd_watch(args: argparse.Namespace) -> int:
                 competing_events.append({"ts_utc": s["ts_utc"], "processes": comp})
         i += 1
         if args.max_seconds > 0 and i >= args.max_seconds:
+            if os.path.exists(args.stop_file):
+                stopped_by_file = True
             break
 
     summary = summarize_samples(samples, 0.0, competing_events)
-    contaminated = len(competing_events) > 0
     reasons = []
     if competing_events:
         reasons.append(f"detected competing processes during series in {len(competing_events)} scan(s)")
+    if not stopped_by_file:
+        reasons.append(f"watch reached max_seconds={args.max_seconds} without stop file")
+    contaminated = len(competing_events) > 0 or not stopped_by_file
 
     payload = {
         "phase": "during",
@@ -278,6 +286,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
         "logical_cpus": logical_cpus(),
         "started_at": start_ts,
         "ended_at": utc_now(),
+        "stopped_by_file": stopped_by_file,
         "contaminated": contaminated,
         "contamination_reasons": reasons,
         "summary": summary,
@@ -288,7 +297,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
     with open(args.out, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2)
         fh.write("\n")
-    return 0
+    return 0 if stopped_by_file else 1
 
 
 def main() -> int:

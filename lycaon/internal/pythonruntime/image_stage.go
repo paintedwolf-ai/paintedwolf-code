@@ -382,10 +382,10 @@ func replaceDirectoryAtomic(tmpDir, destDir string) error {
 	return nil
 }
 
-// ReplaceBundlePairAtomic atomically swaps staged image and engine directories
-// (located under a temporary child of <stageRoot>/portable-python) into the
-// live <stageRoot>/portable-python/{image,engine} destinations, rolling back
-// both if either rename fails.
+// ReplaceBundlePairAtomic swaps staged image and engine directories (located
+// under a temporary child of <stageRoot>/portable-python) into the live
+// <stageRoot>/portable-python/{image,engine} destinations and rolls back on
+// error if either rename fails.
 func ReplaceBundlePairAtomic(stageRoot, stagedImgRel, stagedEngRel string) error {
 	parent := filepath.Join(stageRoot, "portable-python")
 	root, err := os.OpenRoot(parent)

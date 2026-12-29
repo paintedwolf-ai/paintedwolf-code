@@ -432,8 +432,26 @@ class InstalledQualificationTest(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "do not match repos.yaml"):
                 driver.verify_workbook_independent(xlsx)
 
-    def test_ui_reopen_checks_do_not_match_user_prompt_script_name(self):
-        den_ui = (HERE / "verify-py09-den-ui.mjs").read_text(encoding="utf-8")
-        macos_reopen = (HERE / "verify-py09-macos-tauri-reopen.py").read_text(encoding="utf-8")
-        self.assertNotIn('denText.includes("py09_witness.py")', den_ui)
-        self.assertNotIn('denDom.includes("py09_witness.py")', macos_reopen)
+    def test_den_ui_activity_predicate_rejects_prompt_only_and_accepts_finished_activity(self):
+        script_url = (HERE / "verify-py09-den-ui.mjs").resolve().as_uri()
+        probe = (
+            f"import {{ hasReopenedActivity }} from {json.dumps(script_url)};\n"
+            "const out = {\n"
+            "  prompt_only: hasReopenedActivity('Run py09_witness.py with the python tool to create py09-den-witness.txt and retained stdout.', 'exec-123'),\n"
+            "  completed_text: hasReopenedActivity('PY09 witness completed', 'exec-123'),\n"
+            "  stdout_marker: hasReopenedActivity('PY09_RETAINED_STDOUT_BEGIN', 'exec-123'),\n"
+            "  execution_id: hasReopenedActivity('result exec-123', 'exec-123'),\n"
+            "};\n"
+            "console.log(JSON.stringify(out));\n"
+        )
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", probe],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        observed = json.loads(proc.stdout)
+        self.assertEqual(
+            observed,
+            {"prompt_only": False, "completed_text": True, "stdout_marker": True, "execution_id": True},
+        )
