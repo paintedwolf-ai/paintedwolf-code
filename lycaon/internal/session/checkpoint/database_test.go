@@ -51,13 +51,15 @@ func TestReviewedTurnCoverage(t *testing.T) {
 			testutil.FailErr(t, "load origin", err)
 			newer, err := store.Load(ctx, session, next)
 			testutil.FailErr(t, "load later", err)
-			if bound.Paths["sibling.go"].SHA256 != sourceblob.ContentSHA([]byte("one")) || newer.Paths["sibling.go"].SHA256 != sourceblob.ContentSHA([]byte("two")) {
+			sibKey := entryKey(root, "sibling.go")
+			pathKey := entryKey(root, path)
+			if bound.Paths[sibKey].SHA256 != sourceblob.ContentSHA([]byte("one")) || newer.Paths[sibKey].SHA256 != sourceblob.ContentSHA([]byte("two")) {
 				t.Fatal("lost unrelated checkpoint")
 			}
-			if _, ok := newer.Paths[path]; ok {
+			if _, ok := newer.Paths[pathKey]; ok {
 				t.Fatal("recorded on newer turn")
 			}
-			entry, ok := bound.Paths[path]
+			entry, ok := bound.Paths[pathKey]
 			if scenario == "primary-namesake" {
 				if ok {
 					t.Fatal("captured a primary namesake")
@@ -72,7 +74,7 @@ func TestReviewedTurnCoverage(t *testing.T) {
 			c.RecordPath(ctx, store, session, root, "late.go")
 			newer, err = store.Load(ctx, session, next)
 			testutil.FailErr(t, "read ordinary capture", err)
-			if newer.Paths["late.go"].SHA256 != sourceblob.ContentSHA([]byte("newer work")) {
+			if newer.Paths[entryKey(root, "late.go")].SHA256 != sourceblob.ContentSHA([]byte("newer work")) {
 				t.Fatal("ordinary recorder switched turns")
 			}
 		})
