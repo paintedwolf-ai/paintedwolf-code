@@ -1678,8 +1678,6 @@ describe("McpSettingsPanel", () => {
     );
 
     flush(() => setActiveProject("proj-1"));
-    fireEvent.click(await screen.findByTestId("mcp-provider-docs"));
-    flush();
     await waitFor(() =>
       expect((screen.getByTestId("mcp-enable-docs") as HTMLInputElement).checked).toBe(true),
     );
