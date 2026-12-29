@@ -38,6 +38,7 @@ class E2EDockerLifecycleTests(unittest.TestCase):
                 dead_proc.wait()
                 live_started = subprocess.check_output(
                     ["ps", "-p", str(live_proc.pid), "-o", "lstart="],
+                    env={**os.environ, "TZ": "UTC0", "LC_ALL": "C"},
                     text=True,
                 ).strip()
 
