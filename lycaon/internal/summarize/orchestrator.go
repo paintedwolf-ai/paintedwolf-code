@@ -79,7 +79,7 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res = e.fitWire(req, res)
+	res = e.fitWire(req, res, gr.Subtree)
 	return e.stampTiming(res, start, gatherDone), nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -251,4 +252,47 @@ func reportInputFixtures(t *testing.T) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func TestRender_ConcurrentDifferentDates(t *testing.T) {
+	base := loadReportInputFixture(t, "synthesis_only.json")
+	inA := base
+	inA.CompletedAt = "2026-01-01T00:00:00Z"
+	inB := base
+	inB.CompletedAt = "2026-06-15T12:30:00Z"
+
+	wantA, err := Render(inA)
+	testutil.FailErr(t, "sequential render A", err)
+	wantB, err := Render(inB)
+	testutil.FailErr(t, "sequential render B", err)
+	if bytes.Equal(wantA, wantB) {
+		t.Fatal("different CompletedAt timestamps produced identical PDFs")
+	}
+
+	var wg sync.WaitGroup
+	var gotA, gotB []byte
+	var errA, errB error
+	start := make(chan struct{})
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		gotA, errA = Render(inA)
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		gotB, errB = Render(inB)
+	}()
+	close(start)
+	wg.Wait()
+
+	testutil.FailErr(t, "concurrent render A", errA)
+	testutil.FailErr(t, "concurrent render B", errB)
+	if !bytes.Equal(gotA, wantA) {
+		t.Fatal("concurrent render A diverged from sequential render A")
+	}
+	if !bytes.Equal(gotB, wantB) {
+		t.Fatal("concurrent render B diverged from sequential render B")
+	}
 }

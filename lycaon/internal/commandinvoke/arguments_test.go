@@ -60,6 +60,16 @@ func TestValidateTypedOperationOutput(t *testing.T) {
 	}
 }
 
+func TestValidateOutputRejectsNullEvenWhenAllFieldsOptional(t *testing.T) {
+	optional := []contribution.OutputField{
+		{ID: "note", Type: contribution.PropertyString, Required: false},
+	}
+	if err := ValidateOutput(optional, `null`); err == nil {
+		t.Fatal("ValidateOutput accepted JSON null as an object when all fields are optional")
+	}
+	testutil.FailErr(t, "empty object with optional fields", ValidateOutput(optional, `{}`))
+}
+
 func TestPrepareOutputBoundsUntypedTextAndRejectsOversizedTypedJSON(t *testing.T) {
 	long := strings.Repeat("界", maxArgumentBytes)
 	prepared, err := PrepareOutput(nil, long)
