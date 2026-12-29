@@ -72,4 +72,19 @@ describe("onboarding prefs durability", () => {
     expect(firstRunSetupCompletedPref()).toBe(true);
     expect(localModelOnboardingCompletedPref()).toBe(false);
   });
+
+  it("leaves setup incomplete when saving fails and completes once a retry succeeds", async () => {
+    persistAppState.mockRejectedValueOnce(new Error("disk full"));
+
+    await expect(completeFirstRunSetup()).rejects.toThrow("disk full");
+    expect(firstRunSetupCompletedPref()).toBe(false);
+
+    const retry = completeFirstRunSetup();
+    state.resolveWrite?.();
+    await retry;
+    expect(firstRunSetupCompletedPref()).toBe(true);
+
+    await completeFirstRunSetup();
+    expect(persistAppState).toHaveBeenCalledTimes(2);
+  });
 });
