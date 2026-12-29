@@ -95,6 +95,7 @@ describe("inWindowAppMenuItems", () => {
   });
 
   it("reflects saved shortcut overrides on Linux and restores defaults on reset", async () => {
+    tauri = false;
     expect(await saveShortcutOverride(stockBindingId("help-shortcuts"), "Mod+J")).toEqual({ ok: true });
     const overridden = section(inWindowAppMenuItems(), "Help").submenu
       .find((item) => item.testId === `app-menu-item-${stockId("help-shortcuts")}`);
