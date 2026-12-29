@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -47,7 +48,16 @@ def publish_r2(receipt: dict, directory: Path, catalog: Path, storage_prefix: st
         active = read(state_key, work)
         record = {**transition(receipt, active, expected, operation), "configuration": record["configuration"]}
         pending_key = storage_prefix + "/" + channel + "/pending.json"
-        plan = activation_plan(record, expected, storage_prefix, base_url, phase, active, read(pending_key, work))
+        pending_existing = read(pending_key, work)
+        pending_withdrawn = (
+            isinstance(pending_existing, dict) and pending_existing.get("state") == "pending"
+            and isinstance(pending_existing.get("plan"), dict)
+            and isinstance(pending_existing["plan"].get("generation"), str)
+            and bool(re.fullmatch("[0-9a-f]{64}", pending_existing["plan"]["generation"]))
+            and read(storage_prefix + "/withdrawn/" + pending_existing["plan"]["generation"] + ".json", work) is not None
+        )
+        plan = activation_plan(record, expected, storage_prefix, base_url, phase, active, pending_existing,
+                               pending_withdrawn=pending_withdrawn)
 
         def retain_activation(state):
             payload = activation_marker_record(plan, state)
