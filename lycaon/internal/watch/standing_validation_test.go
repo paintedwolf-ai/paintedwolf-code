@@ -184,7 +184,7 @@ func TestCalendarTimesRejectSignedDigitsAcrossParsers(t *testing.T) {
 				Calendar: &awaitstore.CalendarSpec{Days: []string{"every_day"}, Times: []string{tm}},
 			}},
 		}
-		_, err := h.engine.Create(t.Context(), "person-1", in)
+		_, err := h.engine.Create(t.Context(), h.ownerID, in)
 		var invalidErr *watch.ValidationError
 		if !errors.As(err, &invalidErr) || invalidErr.Code != policycode.WatchConditionInvalid || invalidErr.Field != "conditions[0].calendar.times" {
 			t.Fatalf("standing Create(%q): err = %v, want WatchConditionInvalid on conditions[0].calendar.times", tm, err)
@@ -215,7 +215,7 @@ func TestCalendarTimesRejectSignedDigitsAcrossParsers(t *testing.T) {
 			Calendar: &awaitstore.CalendarSpec{Days: []string{"every_day"}, Times: []string{"00:00", "09:05", "23:59"}},
 		}},
 	}
-	if _, err := h.engine.Create(t.Context(), "person-1", valid); err != nil {
+	if _, err := h.engine.Create(t.Context(), h.ownerID, valid); err != nil {
 		t.Fatalf("standing Create(valid times): unexpected err = %v", err)
 	}
 }
