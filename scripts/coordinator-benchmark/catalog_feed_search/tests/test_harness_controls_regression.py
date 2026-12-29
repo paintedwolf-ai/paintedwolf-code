@@ -702,6 +702,21 @@ class TestCF06AndCF07Controls(unittest.TestCase):
         )
         self.assertEqual(ev_outside_hidden["verdict"], "DEFECT", ev_outside_hidden)
 
+    def test_g04_wait_batch_folders_indexed_polls_until_expected_folders_appear(self) -> None:
+        calls = []
+
+        def walk(_pid, _rid):
+            calls.append(len(calls))
+            if len(calls) == 1:
+                return SimpleNamespace(items=(SimpleNamespace(path="corp_000/a.txt"),))
+            return SimpleNamespace(items=(SimpleNamespace(path="corp_000/a.txt"), SimpleNamespace(path="corp_001/b.txt")))
+
+        driver = SimpleNamespace(walk_catalog_index=walk)
+        with patch.object(cf07_g04, "wait_catalog_settled") as settled:
+            cf07_g04._wait_batch_folders_indexed(driver, "p1", "r1", {"corp_000", "corp_001"}, max_wait_s=2.0)
+        self.assertEqual(len(calls), 2)
+        settled.assert_called_once()
+
     def test_g04_flags_leaked_hidden_or_paintedwolf_hits_and_failed_agent_outcome(self) -> None:
         leaked_agent = _captured_call(stdout="src/visible.txt:1:tok\n.hidden.txt:1:tok\n")
         ev_leak = cf07_g04.evaluate_g04_agreement(

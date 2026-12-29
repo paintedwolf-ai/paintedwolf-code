@@ -200,6 +200,20 @@ def _pick_positive_literal(tree_dir: Path, rng, rg_bin: str) -> tuple[str, set[t
     return "alpha", pairs
 
 
+def _wait_batch_folders_indexed(driver, project_id: str, root_id: str, expected_subs: set[str], max_wait_s: float = 15.0) -> None:
+    if not hasattr(driver, "walk_catalog_index"):
+        return
+    import time as _time
+    deadline = _time.monotonic() + max_wait_s
+    while _time.monotonic() < deadline:
+        walk = driver.walk_catalog_index(project_id, root_id)
+        seen_subs = {item.path.split("/", 1)[0] for item in walk.items if "/" in item.path}
+        if expected_subs <= seen_subs:
+            break
+        _time.sleep(0.05)
+    wait_catalog_settled(driver, project_id, root_id, max_wait_s=max_wait_s)
+
+
 def run_g04_sidecar(
     sidecar: D1SidecarProcess,
     *,
@@ -255,26 +269,18 @@ def run_g04_sidecar(
                 scoped_stage_pairs = {
                     (f"{sub_name}/{h.path.removeprefix('./')}", h.line_number)
                     for h in stage_res.hits
+                    if ".paintedwolf" not in h.path.removeprefix("./").split("/")
                 }
                 batch_meta.append((idx, selector, sub_name, literal, scoped_pairs, scoped_stage_pairs))
 
             pid, rids = sidecar.driver.attach_project([batch_dir])
             wait_catalog_settled(sidecar.driver, pid, rids[0], max_wait_s=25.0)
-            if hasattr(sidecar.driver, "walk_catalog_index"):
-                expected_subs = {sub_name for _, _, sub_name, _, _, _ in batch_meta}
-                import time as _time
-                deadline = _time.monotonic() + 15.0
-                while _time.monotonic() < deadline:
-                    walk = sidecar.driver.walk_catalog_index(pid, rids[0])
-                    seen_subs = {
-                        item.path.split("/", 1)[0]
-                        for item in walk.items
-                        if "/" in item.path
-                    }
-                    if expected_subs <= seen_subs:
-                        break
-                    _time.sleep(0.05)
-                wait_catalog_settled(sidecar.driver, pid, rids[0], max_wait_s=15.0)
+            _wait_batch_folders_indexed(
+                sidecar.driver,
+                pid,
+                rids[0],
+                {sub_name for _, _, sub_name, _, _, _ in batch_meta},
+            )
             session = AgentToolSession(sidecar, pid)
             try:
                 for idx, selector, sub_name, literal, ref_pairs, stage_ref_pairs in batch_meta:
