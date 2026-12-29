@@ -3,13 +3,12 @@ package sizebudget
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
 func TestBasePolicyErrorsOnInvalidBaseCommit(t *testing.T) {
-	dir := t.TempDir()
-	gittest.Init(t, dir)
-	_, ok, _, err := BasePolicy(dir, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "policy.json", func([]byte) (Policy, error) {
+	root := contractcheck.RepoRoot(t)
+	_, ok, _, err := BasePolicy(root, "0000000000000000000000000000000000000000", "policy.json", func([]byte) (Policy, error) {
 		return Policy{}, nil
 	})
 	if err == nil {
