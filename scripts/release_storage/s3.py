@@ -154,7 +154,10 @@ def immutable(key, source, content_type, cache_control):
             if remote_sha.lower() != sha.hexdigest():
                 raise ImmutableConflict("immutable R2 object already exists with different bytes", key=key)
             return
-        etag = existing.get("etag")
+        head_etag = head.get("ETag")
+        if not isinstance(head_etag, str):
+            raise ValueError("S3 object identity is incomplete")
+        etag = head_etag.strip('"')
         if not _is_hex_digest(etag, 32):
             raise ValueError("S3 object identity is incomplete")
         if etag.lower() != md5.hexdigest():

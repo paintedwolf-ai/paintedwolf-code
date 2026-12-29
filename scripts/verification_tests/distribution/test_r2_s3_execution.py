@@ -1000,3 +1000,79 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
                 )
                 self.assertEqual(proc.returncode, 1, proc.stderr)
                 self.assertFalse([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]])
+
+    def test_s3_existing_object_uses_head_etag_authoritatively(self):
+        key = "releases/v0.0.1/head-etag.bin"
+        payload = b"authoritative-head-payload"
+        local_md5 = hashlib.md5(payload).hexdigest()
+        other_md5 = hashlib.md5(b"other-bytes-same-length-xx").hexdigest()
+
+        # 1. Stale listing ETag matches local file while HEAD ETag differs -> conflict (exit 65), no upload.
+        proc, calls, _ = self._run_immutable_put(
+            {
+                "s3_list": {
+                    "exit": 0,
+                    "stdout": json.dumps({
+                        "Contents": [{"Key": key, "Size": len(payload), "ETag": f'"{local_md5}"'}],
+                        "IsTruncated": False,
+                    }),
+                },
+                "head": {
+                    "exit": 0,
+                    "stdout": json.dumps({"ContentLength": len(payload), "ETag": f'"{other_md5}"', "Metadata": {}}),
+                },
+            },
+            key=key,
+            payload=payload,
+            transport="s3",
+        )
+        self.assertEqual(proc.returncode, getattr(os, "EX_DATAERR", 65), proc.stderr)
+        self.assertIn("immutable_object_conflict", proc.stderr)
+        self.assertFalse([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]])
+
+        # 2. Stale listing ETag differs while HEAD ETag matches -> accept (exit 0), no upload.
+        proc, calls, _ = self._run_immutable_put(
+            {
+                "s3_list": {
+                    "exit": 0,
+                    "stdout": json.dumps({
+                        "Contents": [{"Key": key, "Size": len(payload), "ETag": f'"{other_md5}"'}],
+                        "IsTruncated": False,
+                    }),
+                },
+                "head": {
+                    "exit": 0,
+                    "stdout": json.dumps({"ContentLength": len(payload), "ETag": f'"{local_md5}"', "Metadata": {}}),
+                },
+            },
+            key=key,
+            payload=payload,
+            transport="s3",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]])
+
+        # 3. Missing or non-MD5 HEAD ETag without sha256 metadata -> operational failure (exit 1, not 65), no upload.
+        for label, head_doc in (
+            ("missing_head_etag", {"ContentLength": len(payload), "Metadata": {}}),
+            ("multipart_head_etag", {"ContentLength": len(payload), "ETag": f'"{local_md5}-2"', "Metadata": {}}),
+        ):
+            with self.subTest(case=label):
+                proc, calls, _ = self._run_immutable_put(
+                    {
+                        "s3_list": {
+                            "exit": 0,
+                            "stdout": json.dumps({
+                                "Contents": [{"Key": key, "Size": len(payload), "ETag": f'"{local_md5}"'}],
+                                "IsTruncated": False,
+                            }),
+                        },
+                        "head": {"exit": 0, "stdout": json.dumps(head_doc)},
+                    },
+                    key=key,
+                    payload=payload,
+                    transport="s3",
+                )
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertNotIn("immutable_object_conflict", proc.stderr)
+                self.assertFalse([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]])
