@@ -1,7 +1,7 @@
 import { deep, reconcile, snapshot } from "solid-js";
 import type { HomeStart, SessionMode } from "../../api/types.ts";
 import { APP_SCOPE } from "../../notices/notice-scope.ts";
-import { getRegisteredNoticeStore, publishNotice } from "../../notices/notice-store.ts";
+import { publishNotice, withdrawNotice } from "../../notices/notice-store.ts";
 import { afterPaint } from "../../ui/surface-reveal.ts";
 import {
   FORGOTTEN_CAP,
@@ -523,7 +523,7 @@ function scheduleManifestWrite(
   void writeManifest(extra, savingLaunchId).then(
     () => {
       if (!savingLaunchId) {
-        getRegisteredNoticeStore()?.withdraw(HOME_STATE_SAVE_NOTICE_CODE, APP_SCOPE);
+        withdrawNotice(HOME_STATE_SAVE_NOTICE_CODE, APP_SCOPE);
       }
     },
     (error: unknown) => {
