@@ -28,7 +28,7 @@ import {
   waitForHomeSubmission,
 } from "./home-launches.ts";
 import { noteLaunchFailure } from "./home-launch-diagnostics.ts";
-import { ATTACHMENT_KIND, SESSION_STATUS } from "../../api/vocab.generated.ts";
+import { API_ERROR_CODE, ATTACHMENT_KIND, SESSION_STATUS } from "../../api/vocab.generated.ts";
 
 type LaunchDriverDeps = {
   /** The connected client, or null while the engine is unreachable. */
@@ -498,6 +498,16 @@ async function prepareFirstPrompt(
       if (!isCurrent()) throw new DriverCancelled();
       if (!isSameClient()) throw new ClientChanged();
       if (!isSendablePendingAttachment(pending)) {
+        if (pending.kind === "reject" && pending.rejectCode === API_ERROR_CODE.ATTACHMENT_UNAVAILABLE) {
+          return {
+            blocked: true,
+            changed,
+            blocker: {
+              code: "transport_failed",
+              message: pending.rejectMessage ?? "Connection lost while uploading attachment.",
+            },
+          };
+        }
         changed[chip.itemId] = {
           kind: "reject",
           itemId: chip.itemId,
