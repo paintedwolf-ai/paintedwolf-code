@@ -206,12 +206,12 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 		e.primed[sid] = true
 
 		// Legacy unprimed engines baseline the first record per session.
-		// Primed engines with a complete pre-attach scan never drop the first
-		// post-attach record; under a bounded cap fallback (!primedComplete) for an
-		// unseen session, only pre-attach or untimestamped messages are baselined.
+		// Primed engines with a complete pre-attach scan know every pre-attach
+		// message ID, so any unseen message is genuinely new. Under partial
+		// history (!primedComplete), track what is known per message (seenMsg)
+		// and judge unseen messages by their message time against attachTime.
 		baselineAll := !e.emitAll && !e.primeConfigured && !wasPrimed
-		capFallback := !e.emitAll && e.primeConfigured && !e.primedComplete && !wasPrimed &&
-			!(rec.Iteration == 1 && !rec.TS.IsZero() && !rec.TS.Before(e.attachTime))
+		partialHistory := !e.emitAll && e.primeConfigured && !e.primedComplete
 
 		var pending []LLMToolCall // calls seen in this walk, awaiting their result
 		for _, m := range rec.Messages {
@@ -219,7 +219,7 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 			if ts.IsZero() {
 				ts = rec.TS
 			}
-			suppress := baselineAll || (capFallback && (m.TS.IsZero() || m.TS.Before(e.attachTime)))
+			suppress := baselineAll || (partialHistory && (m.TS.IsZero() || m.TS.Before(e.attachTime)))
 			switch m.Role {
 			case "assistant":
 				pending = append(pending, m.ToolCalls...)

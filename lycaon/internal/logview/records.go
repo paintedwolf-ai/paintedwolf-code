@@ -43,6 +43,33 @@ type LLMMessage struct {
 	TS        time.Time       `json:"ts"`
 }
 
+// UnmarshalJSON accepts message timestamps from both the real capture writer's
+// "created_at" field and legacy "ts" fields, populating TS.
+func (m *LLMMessage) UnmarshalJSON(data []byte) error {
+	type rawLLMMessage struct {
+		ID        string          `json:"id"`
+		Role      string          `json:"role"`
+		Content   json.RawMessage `json:"content"`
+		ToolCalls []LLMToolCall   `json:"tool_calls"`
+		TS        time.Time       `json:"ts"`
+		CreatedAt time.Time       `json:"created_at"`
+	}
+	var raw rawLLMMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	m.ID = raw.ID
+	m.Role = raw.Role
+	m.Content = raw.Content
+	m.ToolCalls = raw.ToolCalls
+	if !raw.CreatedAt.IsZero() {
+		m.TS = raw.CreatedAt
+	} else {
+		m.TS = raw.TS
+	}
+	return nil
+}
+
 // LLMToolCall is a model-requested tool invocation attached to an assistant message.
 type LLMToolCall struct {
 	Name string          `json:"name"`

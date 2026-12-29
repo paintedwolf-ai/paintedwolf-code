@@ -9,8 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/logview"
+	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func isolateLogsEnv(t *testing.T) {
@@ -640,5 +643,63 @@ func TestFollowIdleFileSleepsInsteadOfSpinning(t *testing.T) {
 				t.Fatalf("row count = %d, want 1", got)
 			}
 		})
+	}
+}
+
+func TestRunFollowEmitsFirstPostAttachEventWithoutReemittingBacklog(t *testing.T) {
+	isolateLogsEnv(t)
+	debug := t.TempDir()
+	t.Setenv("LYCAON_DEBUG_DIR", debug)
+	dir := filepath.Join(debug, "sessions", "20261229T010000Z")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir capture dir: %v", err)
+	}
+	llmPath := filepath.Join(dir, "llm-requests.jsonl")
+	t.Setenv("LYCAON_LLM_DEBUG", "1")
+	t.Setenv("LYCAON_LLM_DEBUG_FILE", llmPath)
+	observability.CloseLLMDebug()
+	t.Cleanup(observability.CloseLLMDebug)
+
+	oldTS := time.Now().Add(-2 * time.Minute).UTC()
+	observability.LogLLMRequest("local", "model", "stream", []api.Message{
+		{ID: "pre-1", Role: api.MessageRoleUser, Content: "pre-attach backlog prompt", CreatedAt: oldTS},
+	}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+		SessionID: "s-cli", AgentType: "coordinator", Iteration: 1,
+	}, nil, "")
+
+	if err := os.Symlink(dir, filepath.Join(debug, "latest")); err != nil {
+		t.Fatalf("symlink latest: %v", err)
+	}
+
+	var buf bytes.Buffer
+	waits := 0
+	hooks := followHooks{
+		waitIdle: func() bool {
+			waits++
+			if waits == 1 {
+				// Before any post-attach writes, nothing may be emitted.
+				if buf.Len() != 0 {
+					t.Errorf("unexpected output before post-attach event: %q", buf.String())
+				}
+				// Append the FIRST post-attach record via the real writer.
+				postTS := time.Now().Add(time.Second).UTC()
+				observability.LogLLMRequest("local", "model", "stream", []api.Message{
+					{ID: "pre-1", Role: api.MessageRoleUser, Content: "pre-attach backlog prompt", CreatedAt: oldTS},
+					{ID: "post-1", Role: api.MessageRoleAssistant, Content: "first post-attach answer", CreatedAt: postTS},
+				}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+					SessionID: "s-cli", AgentType: "coordinator", Iteration: 2,
+				}, nil, "")
+				return true
+			}
+			return false
+		},
+	}
+
+	if err := runWithFollowHooks(&buf, hooks, "pw-logs", []string{"follow", "--json", "--no-color"}); err != nil {
+		t.Fatalf("runWithFollowHooks follow: %v", err)
+	}
+	evs := decodeJSONLLines[logview.Event](t, buf.String())
+	if len(evs) != 1 || evs[0].MsgID != "post-1" || evs[0].Kind != logview.EventSay {
+		t.Fatalf("expected ONLY first post-attach event post-1, got %+v", evs)
 	}
 }

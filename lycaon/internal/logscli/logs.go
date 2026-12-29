@@ -194,7 +194,7 @@ func runWithFollowHooks(stdout io.Writer, hooks followHooks, prog string, args [
 		}
 		return d.RenderOverview(out, capt)
 	case "follow":
-		return runFollow(out, f, d)
+		return runFollow(out, f, d, hooks)
 	case "timeline":
 		return runTimeline(out, f, d)
 	case "tools":
@@ -331,7 +331,8 @@ func runSession(out *bufio.Writer, capt *logview.Capture, d logview.Display) err
 // session/spawn/tool/result/done/reject events as they happen — re-attaching to the
 // newest capture if the sidecar restarts. Ctrl-C to stop. --json emits one event
 // per line; --agent filters to one agent type.
-func runFollow(out *bufio.Writer, f flags, d logview.Display) error {
+func runFollow(out *bufio.Writer, f flags, d logview.Display, hooks followHooks) error {
+	hooks = hooks.withDefaults()
 	enc := json.NewEncoder(out)
 	eng := logview.NewFollowEngine()
 	var (
@@ -365,11 +366,17 @@ func runFollow(out *bufio.Writer, f flags, d logview.Display) error {
 					return err
 				}
 			} else {
-				fmt.Fprintln(out, d.EventLine(ev))
+				if _, err := fmt.Fprintln(out, d.EventLine(ev)); err != nil {
+					return err
+				}
 			}
 		}
-		_ = out.Flush()
-		time.Sleep(500 * time.Millisecond)
+		if err := out.Flush(); err != nil {
+			return err
+		}
+		if !hooks.waitIdle() {
+			return nil
+		}
 	}
 }
 
