@@ -15,7 +15,8 @@ import (
 )
 
 type surfacePinningTestLLM struct {
-	calls int
+	calls   int
+	onFirst func()
 }
 
 func (l *surfacePinningTestLLM) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -26,6 +27,9 @@ func (l *surfacePinningTestLLM) Stream(_ context.Context, _ modelcall.Completion
 	l.calls++
 	ch := make(chan modelcall.StreamChunk, 1)
 	if l.calls == 1 {
+		if l.onFirst != nil {
+			l.onFirst()
+		}
 		ch <- modelcall.StreamChunk{
 			ToolCalls: []api.ToolCall{{
 				ID:   "tc-surface-1",
@@ -43,20 +47,14 @@ func (l *surfacePinningTestLLM) Stream(_ context.Context, _ modelcall.Completion
 
 type flippingFrameSource struct {
 	phaseHostHeld bool
-	calls         int
 }
 
 func (f *flippingFrameSource) BuildCoordinatorTurnFrame(_ context.Context, _ string, _ *api.Session) (inject.CoordinatorTurnFrame, error) {
-	f.calls++
-	held := f.phaseHostHeld
-	if f.calls > 1 {
-		held = !f.phaseHostHeld
-	}
 	return inject.CoordinatorTurnFrame{
 		RunContext: api.CoordinatorRunContext{
 			RunID:                   "run-1",
 			PhaseCoordinatorSurface: "plan_execute",
-			PhaseHostHeld:           held,
+			PhaseHostHeld:           f.phaseHostHeld,
 		},
 	}, nil
 }
@@ -72,6 +70,7 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 			return `{"ok":true}`, nil
 		}))
 
+		frameSrc := &flippingFrameSource{phaseHostHeld: phaseHostHeld}
 		loop := NewPromptLoopForTest(PromptLoopDeps{
 			Context: ContextDeps{
 				Tools:  reg,
@@ -84,14 +83,20 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 				},
 				ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
 				ContextSurfaceDeps: ContextSurfaceDeps{
-					CoordinatorFrame: &flippingFrameSource{phaseHostHeld: phaseHostHeld},
+					CoordinatorFrame: frameSrc,
 					SetPromptTurnSurface: func(_ string, surfaceID string) {
 						pinnedSurfaces = append(pinnedSurfaces, surfaceID)
 					},
 				},
 			},
 			Model: ModelDeps{
-				LLM: &surfacePinningTestLLM{},
+				LLM: &surfacePinningTestLLM{
+					onFirst: func() {
+						// Flip PhaseHostHeld mid-turn before tool execution; the tool call
+						// must still observe the surface pinned at turn start.
+						frameSrc.phaseHostHeld = !phaseHostHeld
+					},
+				},
 			},
 			Projection: ProjectionDeps{
 				AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
@@ -102,6 +107,7 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 		sess := &api.Session{
 			ID:        "sess-surface-pin",
 			ProjectID: "proj-1",
+			Mode:      api.SessionModeAgent,
 			Posture:   api.SessionPostureBuild,
 			AgentType: "coordinator",
 		}
