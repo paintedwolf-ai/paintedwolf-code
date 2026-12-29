@@ -86,13 +86,10 @@ class WatchExhaustionGuardTests(unittest.TestCase):
             root.mkdir()
             # Lowering read-back mismatch must fail closed.
             reads = iter([524288, 99999, 524288])
-            with (
-                patch.dict(os.environ, {'PW_ALLOW_INOTIFY_SYSCTL': '1'}),
-                patch.object(watch_exhaustion, '_read_max_watches', side_effect=lambda _p: next(reads)),
-                patch.object(watch_exhaustion, '_write_max_watches'),
-            ):
+            with patch.dict(os.environ, {'PW_ALLOW_INOTIFY_SYSCTL': '1'}):
                 res = watch_exhaustion.run_watch_exhaustion_recovery(
                     binding, root, app_factory=lambda _b: StrictApp(), low_limit=64, dir_count=4, poll_timeout=0.1,
+                    read_watches=lambda _p: next(reads), write_watches=lambda *_a, **_k: None,
                 )
             self.assertEqual(res['status'], 'failed')
             self.assertFalse(seen_payloads)
@@ -102,13 +99,10 @@ class WatchExhaustionGuardTests(unittest.TestCase):
             root.mkdir()
             # Restore read-back mismatch must fail and NOT report watches_restored=True.
             reads = iter([524288, 64, 64, 64])
-            with (
-                patch.dict(os.environ, {'PW_ALLOW_INOTIFY_SYSCTL': '1'}),
-                patch.object(watch_exhaustion, '_read_max_watches', side_effect=lambda _p: next(reads)),
-                patch.object(watch_exhaustion, '_write_max_watches'),
-            ):
+            with patch.dict(os.environ, {'PW_ALLOW_INOTIFY_SYSCTL': '1'}):
                 res = watch_exhaustion.run_watch_exhaustion_recovery(
                     binding, root, app_factory=lambda _b: StrictApp(), low_limit=64, dir_count=4, poll_timeout=0.1,
+                    read_watches=lambda _p: next(reads), write_watches=lambda *_a, **_k: None,
                 )
             self.assertEqual(res['status'], 'failed')
             self.assertEqual(len(seen_payloads), 1)
