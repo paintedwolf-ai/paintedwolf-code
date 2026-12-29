@@ -9,13 +9,8 @@ import json
 from pathlib import Path
 import sys
 
-_ROOT = Path(__file__).resolve().parents[1]
-if str(_ROOT) not in sys.path:
-    sys.path.insert(0, str(_ROOT))
-
 from release_semver import parse
 from release_distribution_contract.platforms import load_platforms, public_updaters
-from scripts.rehearsal_refusal import RefusalError
 from update_keys import UpdaterFragment, load_registry, release_binding
 from updater_signature import require_version
 
@@ -94,10 +89,7 @@ def main() -> int:
             encoding="utf-8",
         )
     except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
-        if isinstance(exc, RefusalError):
-            print(f"error [{exc.reason}]: {exc}", file=sys.stderr)
-        else:
-            print(f"error: {exc}", file=sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0
 

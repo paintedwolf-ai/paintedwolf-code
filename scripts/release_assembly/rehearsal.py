@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from linux_release.support_matrix import package_extensions
 import feed_signing  # noqa: E402
-from scripts.rehearsal_refusal import require_refusal  # noqa: E402
+from scripts.rehearsal_refusal import RefusalError, require_refusal  # noqa: E402
 from update_keys import ReleaseBinding, UpdaterFragment  # noqa: E402
 from release_assembly.disposable import disposable_key  # noqa: E402
 from release_assembly.artifact_limits import check as check_limits  # noqa: E402
@@ -148,9 +148,15 @@ def assembly(work: Path, key) -> dict:
         expected="download-limit-exceeded")}}
 
     def aggregate(artifacts: Path, output: Path):
-        run(["bash", str(ROOT / "scripts/release_assembly/aggregate.sh"), "--artifacts", str(artifacts), "--output", str(output / "aggregate"),
-             "--public", str(output / "public"), "--version", release, "--channel", "stable", "--cask-token", "painted-wolf-code"],
-            cwd=ROOT, env={**os.environ, "DOWNLOAD_BASE_URL": ORIGIN})
+        try:
+            run(["bash", str(ROOT / "scripts/release_assembly/aggregate.sh"), "--artifacts", str(artifacts), "--output", str(output / "aggregate"),
+                 "--public", str(output / "public"), "--version", release, "--channel", "stable", "--cask-token", "painted-wolf-code"],
+                cwd=ROOT, env={**os.environ, "DOWNLOAD_BASE_URL": ORIGIN})
+        except subprocess.CalledProcessError as error:
+            stderr = (error.stderr or "").strip()
+            if "is signed for version " in stderr and f", not {release}" in stderr:
+                raise RefusalError("updater-signature-version-mismatch", stderr.splitlines()[-1]) from error
+            raise
 
     aggregate(results, work / "assembled")
     manifest = json.loads((work / "assembled/aggregate/latest.json").read_text())

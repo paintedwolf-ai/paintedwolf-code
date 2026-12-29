@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection
-import subprocess
 
 
 class RefusalError(ValueError):
@@ -23,20 +22,6 @@ def _normalize_reasons(expected: str | Collection[str]) -> frozenset[str]:
     return reasons
 
 
-def _error_reason(error: BaseException) -> str | None:
-    reason = getattr(error, "reason", None)
-    if isinstance(reason, str) and reason:
-        return reason
-    if isinstance(error, subprocess.CalledProcessError) and isinstance(error.stderr, str):
-        for line in reversed(error.stderr.splitlines()):
-            line = line.strip()
-            if line.startswith("error [") and "]:" in line:
-                code = line[len("error ["):line.index("]:")].strip()
-                if code:
-                    return code
-    return None
-
-
 def require_refusal(
     action: Callable[[], object],
     *,
@@ -54,12 +39,9 @@ def require_refusal(
     try:
         action()
     except caught as error:
-        if _error_reason(error) in reasons:
-            detail = (
-                error.stderr.strip()
-                if isinstance(error, subprocess.CalledProcessError) and error.stderr
-                else str(error)
-            )
+        reason = getattr(error, "reason", None)
+        if isinstance(reason, str) and reason in reasons:
+            detail = str(error).strip()
             return detail.splitlines()[-1] if detail else type(error).__name__
         raise
     raise ValueError(admitted_message or f"the rehearsal admitted {label}")
