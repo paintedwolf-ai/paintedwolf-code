@@ -1,6 +1,7 @@
 """Queue admission: a draft decision withdraws actual admission, and a removed PR learns which
 lanes failed."""
 from copy import deepcopy
+import os
 import unittest
 from unittest.mock import patch
 
