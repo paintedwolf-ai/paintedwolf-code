@@ -420,6 +420,71 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
   });
 
+  it("defaults disabled plain Edit checkbox unchecked, omits state on ordinary save, and preserves deliberate opt-in across rerenders", async () => {
+    const existing = makeStandingWatch({
+      state: "disabled", revision: 7, name: "Nightly check", prompt: "Summarize failures",
+    });
+    const renamed = makeStandingWatch({
+      ...existing, revision: 8, name: "Nightly check renamed", state: "disabled",
+    });
+    const enabled = makeStandingWatch({
+      ...existing, revision: 9, name: "Nightly check enabled", state: "enabled",
+    });
+    const updateStandingWatch = vi.fn()
+      .mockResolvedValueOnce(renamed)
+      .mockResolvedValueOnce(enabled);
+    const client = stubClient({
+      updateStandingWatch,
+      listWorkflows: async () => ["default"],
+      getProject: async () => ({ id: PROJ_ID, roots: [{ id: "app", label: "App", path: "/app" }] }),
+    });
+    upsertStandingWatchInStore(existing);
+
+    // 1. Plain Edit starts unchecked; ordinary rename Save must NOT send state: "enabled".
+    const saved1 = vi.fn();
+    const seed1 = seedFromExistingStandingWatch(existing);
+    const first = render(() => (
+      <StandingWatchEditor projectId={PROJ_ID} seed={seed1} existingWatch={existing}
+        client={() => client} canSave onSaved={saved1} onCancel={vi.fn()} onDiscard={vi.fn()} onReload={vi.fn()} />
+    ));
+    const checkbox1 = screen.getByTestId("standing-watch-enable-takeover") as HTMLInputElement;
+    expect(checkbox1.checked).toBe(false);
+    fireEvent.input(screen.getByTestId("standing-watch-name-input"), { target: { value: "Nightly check renamed" } });
+    flush();
+    fireEvent.submit(screen.getByTestId("standing-watch-editor"));
+    await waitFor(() => expect(saved1).toHaveBeenCalledWith(renamed));
+    expect(updateStandingWatch).toHaveBeenNthCalledWith(1, PROJ_ID, existing.watch_id, {
+      revision: 7,
+      name: "Nightly check renamed",
+    });
+    first.unmount();
+
+    // 2. Deliberate opt-in persists through reactive store updates and field edits, sending state: "enabled".
+    upsertStandingWatchInStore(renamed);
+    const saved2 = vi.fn();
+    const seed2 = seedFromExistingStandingWatch(renamed);
+    render(() => (
+      <StandingWatchEditor projectId={PROJ_ID} seed={seed2} existingWatch={renamed}
+        client={() => client} canSave onSaved={saved2} onCancel={vi.fn()} onDiscard={vi.fn()} onReload={vi.fn()} />
+    ));
+    const checkbox2 = screen.getByTestId("standing-watch-enable-takeover") as HTMLInputElement;
+    expect(checkbox2.checked).toBe(false);
+    fireEvent.click(checkbox2);
+    expect(checkbox2.checked).toBe(true);
+    // Trigger store update and another input edit; explicit consent must stay checked.
+    upsertStandingWatchInStore({ ...renamed, name: "Nightly check renamed" });
+    fireEvent.input(screen.getByTestId("standing-watch-name-input"), { target: { value: "Nightly check enabled" } });
+    flush();
+    expect((screen.getByTestId("standing-watch-enable-takeover") as HTMLInputElement).checked).toBe(true);
+    fireEvent.submit(screen.getByTestId("standing-watch-editor"));
+    await waitFor(() => expect(saved2).toHaveBeenCalledWith(enabled));
+    expect(updateStandingWatch).toHaveBeenNthCalledWith(2, PROJ_ID, renamed.watch_id, {
+      revision: 8,
+      name: "Nightly check enabled",
+      state: "enabled",
+    });
+  });
+
   it("stacks 4 proposals (2 oldest + overflow card) alongside an active session slot, supports Hide watermark reset, conflict Review changes, Keep, Edit and keep, and Dismiss", async () => {
     const p1 = makeAgentWatch({
       watch_id: "00000000-0000-4000-8000-000000000101",
@@ -1099,30 +1164,46 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     flush();
     expect(conds().length).toBe(1);
 
-    // Exercise watch actions + disabled standing watch notice and action callback.
+    // Exercise watch actions + simultaneous paused/disabled standing watch notices and target routing.
     const openedTargets: unknown[] = [];
     const unregisterSink = registerOpenRunningStageSink((target) => {
       openedTargets.push(target);
     });
     const noticeStore = createNoticeStore();
+    const pausedFirstSW = makeStandingWatch({
+      watch_id: "00000000-0000-4000-8000-000000000311",
+      name: "Paused Alpha",
+      state: "paused",
+      state_reason: "consecutive_failures",
+      revision: 2,
+    });
+    const pausedSecondSW = makeStandingWatch({
+      watch_id: "00000000-0000-4000-8000-000000000312",
+      name: "Paused Beta",
+      state: "paused",
+      state_reason: "source_unavailable",
+      revision: 2,
+    });
     const disabledSW = makeStandingWatch({
+      watch_id: "00000000-0000-4000-8000-000000000313",
+      name: "Disabled Gamma",
       state: "disabled",
       state_reason: "owner_access_revoked",
       revision: 3,
     });
+    upsertStandingWatchInStore(pausedFirstSW);
+    upsertStandingWatchInStore(pausedSecondSW);
     upsertStandingWatchInStore(disabledSW);
 
     const actionClient = stubClient({
       getProjectWatchSnapshot: vi.fn(async () => ({
-        watches: [
-          {
-            watch_id: disabledSW.watch_id,
-            owner_kind: "person" as const,
-            project_id: PROJ_ID,
-            revision: disabledSW.revision,
-            standing_watch: disabledSW,
-          },
-        ],
+        watches: [pausedFirstSW, pausedSecondSW, disabledSW].map((sw) => ({
+          watch_id: sw.watch_id,
+          owner_kind: "person" as const,
+          project_id: PROJ_ID,
+          revision: sw.revision,
+          standing_watch: sw,
+        })),
         daily_spend_cap_nano_usd: 0,
         has_unpriced_standing_watch: false,
         sequence: 1, runs: [], enabled_standing_total: 0,
@@ -1163,14 +1244,41 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     const scopeKey = noticeScopeKey(projectScope(PROJ_ID));
     await waitFor(() => {
-      const disabledNotice = noticeStore
+      const scoped = noticeStore.index().get(scopeKey);
+      expect(scoped?.find((n) => n.code === "standing_watch_paused")).toBeTruthy();
+      expect(scoped?.find((n) => n.code === "standing_watch_disabled")).toBeTruthy();
+    });
+    const scopedInitial = noticeStore.index().get(scopeKey);
+    scopedInitial?.find((n) => n.code === "standing_watch_paused")?.interaction?.actions?.[0]?.run?.();
+    scopedInitial?.find((n) => n.code === "standing_watch_disabled")?.interaction?.actions?.[0]?.run?.();
+    expect(openedTargets).toEqual([
+      { projectId: PROJ_ID, watchId: pausedFirstSW.watch_id },
+      { projectId: PROJ_ID, watchId: disabledSW.watch_id },
+    ]);
+
+    // After the first paused watch resolves, the paused notice retargets to the next paused watch.
+    upsertStandingWatchInStore({
+      ...pausedFirstSW,
+      state: "enabled",
+      state_reason: undefined,
+      revision: pausedFirstSW.revision + 1,
+    });
+    await waitFor(() => {
+      const nextPaused = noticeStore
         .index()
         .get(scopeKey)
-        ?.find((n) => n.code === "standing_watch_disabled");
-      expect(disabledNotice).toBeTruthy();
-      disabledNotice?.interaction?.actions?.[0]?.run?.();
+        ?.find((n) => n.code === "standing_watch_paused");
+      expect(nextPaused?.message).toContain(pausedSecondSW.name);
     });
-    expect(openedTargets.length).toBe(1);
+    noticeStore
+      .index()
+      .get(scopeKey)
+      ?.find((n) => n.code === "standing_watch_paused")
+      ?.interaction?.actions?.[0]?.run?.();
+    expect(openedTargets[2]).toEqual({
+      projectId: PROJ_ID,
+      watchId: pausedSecondSW.watch_id,
+    });
 
     await setSessionWatchDeliveryAction(actionClient, SESS_ID, "watch-9", "wake");
     await updateProjectStandingWatchAction(

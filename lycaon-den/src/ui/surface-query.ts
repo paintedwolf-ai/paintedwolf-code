@@ -48,17 +48,24 @@ export function createSurfaceQuery<S extends QuerySource, T>(options: {
     return next ? queryStore<T>(next.client, options.name).get(next.key) : undefined;
   });
   const state = (): LoadState<T> => record()?.state() ?? unloaded();
-  const presented = createMemo<{ source: S; value: T } | undefined>((previous) => {
+  const presented = createMemo<{ source: S; record: ProjectionRecord<T> } | undefined>((previous) => {
     const target = source();
+    const current = record();
     const value = valueOf(state());
-    return target && value !== undefined ? { source: target, value } : previous;
+    return target && current && value !== undefined ? { source: target, record: current } : previous;
   });
-  const displayed = () => {
+  const displayedEntry = () => {
     const target = source();
     const snapshot = presented();
     if (!target || !snapshot || target.client !== snapshot.source.client) return undefined;
+    const value = valueOf(snapshot.record.state());
+    if (value === undefined) return undefined;
     const scope = options.scope ?? ((s: S) => s.key);
-    return scope(target) === scope(snapshot.source) ? snapshot : undefined;
+    return scope(target) === scope(snapshot.source) ? { source: snapshot.source, value, record: snapshot.record } : undefined;
+  };
+  const displayed = () => {
+    const entry = displayedEntry();
+    return entry ? { source: entry.source, value: entry.value } : undefined;
   };
   const value = createMemo(() => displayed()?.value);
   const ready = () => !source() || value() !== undefined || isResolved(state());
@@ -138,6 +145,15 @@ export function createSurfaceQuery<S extends QuerySource, T>(options: {
         update: (change: (previous: T | undefined) => T) => {
           if (current) current.publish(change(untrack(current.value)));
         },
+      };
+    },
+    captureDisplayed() {
+      const entry = untrack(displayedEntry);
+      return {
+        source: entry?.source,
+        value: entry?.value,
+        current: () => !!entry && untrack(displayedEntry)?.record === entry.record,
+        publish: (next: T) => entry?.record.publish(next),
       };
     },
     publish(next: T) {

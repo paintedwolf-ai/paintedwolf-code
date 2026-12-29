@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import type { ProjectRoot, SourceTreeFrame, SourceTreeRow, SourceTreeView } from "../../api/types.ts";
@@ -71,66 +71,66 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
     const buildEditorActionContext = vi.fn(() => null);
     const appStore = createAppStore();
 
-    let dispose!: () => void;
+    const [activeKey, setActiveKey] = createSignal(key);
+    const scope = {
+      projectId: () => "p1",
+      client: () => client,
+      sourceSessionId: () => "chat-1",
+      state: () => projectFilesState("p1"),
+      activeBuffer: () => projectFilesState("p1").byKey[activeKey()] ?? null,
+      aimedKey: activeKey,
+      versionForBuffer: () => null,
+      setSaveError: vi.fn(),
+      refreshScopeMarks: vi.fn(async () => undefined),
+    };
     let docCommands!: ReturnType<typeof createFileDocumentCommands>;
-    createRoot((d) => {
-      dispose = d;
-      const scope = {
-        projectId: () => "p1",
-        client: () => client,
-        sourceSessionId: () => "chat-1",
-        state: () => projectFilesState("p1"),
-        activeBuffer: () => projectFilesState("p1").byKey[key] ?? null,
-        aimedKey: () => key,
-        versionForBuffer: () => null,
-        setSaveError: vi.fn(),
-        refreshScopeMarks: vi.fn(async () => undefined),
-      };
+    function Probe() {
       docCommands = createFileDocumentCommands(scope);
-      return (
-        <ResidentPresenceProvider presence="active">
-          {(() => {
-            bindFilesCommands({
-              scope,
-              appStore,
-              tree: () => undefined,
-              createTargetDir: () => null,
-              showFilesTree: vi.fn(),
-              toggleFilesTree: vi.fn(),
-              treeReveal: { unavailable: () => "unavailable" },
-              revealInTree: vi.fn(),
-              editorPaneEl: () => undefined,
-              readerHandles: new Map(),
-              tabs: {
-                moveTab: vi.fn(),
-                cycleTab: vi.fn(),
-                restoreJumpEntry: vi.fn(),
-                openFilesList: vi.fn(),
-                reopenClosedTab: vi.fn(),
-              },
-              requestCloseTab: vi.fn(),
-              documents: { performSave, toggleLineEndings: vi.fn() },
-              versions: { returnToCurrent: vi.fn(), stepVersion: vi.fn() },
-              restoration: {
-                runSelectedVersionRestore: vi.fn(async () => undefined),
-                runFileRevert,
-                runEditorHunkReject,
-              },
-              editorActions: {
-                handoffSelectionToChat,
-                secretScreenReport: () => "",
-                openMarkSecretDialog,
-                buildEditorActionContext,
-                abortEditorAction: vi.fn(),
-              },
-              runSourceHistory: vi.fn(async () => undefined),
-              runGoToDefinition: vi.fn(async () => undefined),
-            });
-            return null;
-          })()}
-        </ResidentPresenceProvider>
-      );
-    });
+      bindFilesCommands({
+        scope,
+        appStore,
+        tree: () => undefined,
+        createTargetDir: () => null,
+        showFilesTree: vi.fn(),
+        toggleFilesTree: vi.fn(),
+        treeReveal: { unavailable: () => "unavailable" },
+        revealInTree: vi.fn(),
+        editorPaneEl: () => undefined,
+        readerHandles: new Map(),
+        tabs: {
+          moveTab: vi.fn(),
+          cycleTab: vi.fn(),
+          restoreJumpEntry: vi.fn(),
+          openFilesList: vi.fn(),
+          reopenClosedTab: vi.fn(),
+        },
+        requestCloseTab: vi.fn(),
+        documents: { performSave, toggleLineEndings: vi.fn() },
+        versions: { returnToCurrent: vi.fn(), stepVersion: vi.fn() },
+        restoration: {
+          runSelectedVersionRestore: vi.fn(async () => undefined),
+          runFileRevert,
+          runEditorHunkReject,
+        },
+        editorActions: {
+          handoffSelectionToChat,
+          secretScreenReport: () => "",
+          openMarkSecretDialog,
+          buildEditorActionContext,
+          abortEditorAction: vi.fn(),
+        },
+        runSourceHistory: vi.fn(async () => undefined),
+        runGoToDefinition: vi.fn(async () => undefined),
+      });
+      return null;
+    }
+    const { unmount: dispose } = render(() => (
+      <ResidentPresenceProvider presence="active">
+        <Probe />
+      </ResidentPresenceProvider>
+    ));
+
+    flush();
 
     try {
       const buf = projectFilesState("p1").byKey[key];
@@ -145,16 +145,14 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
       expect(replaceProjectSource).not.toHaveBeenCalled();
       expect(makeProjectSourceEditable).not.toHaveBeenCalled();
 
-      // Programmatic & keyboard command dispatch refuses all mutations & worker attachments.
-      invokeCommand("files.save");
-      invokeCommand("files.revertFileChanges");
-      invokeCommand("files.rejectHunk");
-      invokeCommand("editor.inlineEdit");
-      invokeCommand("editor.renameSymbol");
-      invokeCommand("files.markSecret");
-      invokeCommand("files.addSelectionToChat");
-      invokeCommand("editor.convertIndentationToSpaces");
-      invokeCommand("editor.convertIndentationToTabs");
+      // Programmatic & keyboard command dispatch refuses registered mutations & worker attachments.
+      expect(invokeCommand("files.save")).toBe("ran");
+      expect(invokeCommand("files.revertFileChanges")).toBe("ran");
+      expect(invokeCommand("files.rejectHunk")).toBe("ran");
+      expect(invokeCommand("files.markSecret")).toBe("ran");
+      expect(invokeCommand("files.addSelectionToChat")).toBe("ran");
+      expect(invokeCommand("files.saveAndClose")).toBe("ran");
+      expect(invokeCommand("files.toggleLineEndings")).toBe("ran");
 
       expect(performSave).not.toHaveBeenCalled();
       expect(runFileRevert).not.toHaveBeenCalled();
@@ -163,6 +161,37 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
       expect(openMarkSecretDialog).not.toHaveBeenCalled();
       expect(handoffSelectionToChat).not.toHaveBeenCalled();
       expect(replaceProjectSource).not.toHaveBeenCalled();
+
+      // Positive control: switching to an active project buffer executes the same commands.
+      const projectKey = openFilesBuffer("p1", {
+        rootId: "r1",
+        rootLabel: "app",
+        path: "src/project-live.ts",
+        intent: "permanent",
+      });
+      applyFilesBufferLoad("p1", projectKey, {
+        file_id: "pf-1",
+        version_id: "pv-1",
+        workspace_id: "ws-proj",
+        workspace_kind: "project",
+        path: "src/project-live.ts",
+        content: "export const live = 1;\n",
+        writable: true,
+        size_bytes: 23,
+        sha256: "sha-project-live",
+        over_limit: false,
+        binary: false,
+      });
+      setActiveKey("file:pf-1");
+      flush();
+      expect(invokeCommand("files.save")).toBe("ran");
+      expect(invokeCommand("files.revertFileChanges")).toBe("ran");
+      expect(invokeCommand("files.markSecret")).toBe("ran");
+      expect(invokeCommand("files.addSelectionToChat")).toBe("ran");
+      expect(performSave).toHaveBeenCalledExactlyOnceWith("file:pf-1");
+      expect(runFileRevert).toHaveBeenCalledExactlyOnceWith("r1", "src/project-live.ts");
+      expect(openMarkSecretDialog).toHaveBeenCalledOnce();
+      expect(handoffSelectionToChat).toHaveBeenCalledOnce();
     } finally {
       dispose();
     }
@@ -184,6 +213,14 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
         "src",
       )?.valid,
     ).toBe(false);
+    // Positive control: dragging a project file into a project directory is valid.
+    expect(
+      assessFilesTreeDrop(
+        { rootId: "r1", path: "index.ts" },
+        { rootId: "r1", dir: "src" },
+        "src",
+      )?.valid,
+    ).toBe(true);
 
     const rows: SourceTreeRow[] = [
       { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
@@ -331,7 +368,9 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
     if (projectRow && workerDirRow) {
       const origElementFromPoint = document.elementFromPoint;
       document.elementFromPoint = vi.fn(() => workerDirRow);
-      try {
+      flush();
+
+    try {
         fireEvent.pointerDown(projectRow, { button: 0, clientX: 10, clientY: 10 });
         fireEvent.pointerMove(window, { clientX: 25, clientY: 60 });
         fireEvent.pointerUp(window, { clientX: 25, clientY: 60 });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FrameArchiveCache, filmstripCodec, timelineCodec } from "./frame-archive-cache.ts";
+import { FrameArchiveCache, filmstripCodec, timelineCodec, type FrameArchiveCodec } from "./frame-archive-cache.ts";
 import { buildTestFilmstripZip, zipAsBlob } from "./filmstrip-zip.fixture.ts";
 import { FILMSTRIP_MIME } from "./filmstrip-zip.ts";
 import { buildTestTimelineZip } from "./timeline-archive.fixture.ts";
@@ -156,5 +156,40 @@ describe("timeline retention", () => {
     const revoke = vi.spyOn(URL, "revokeObjectURL");
     lease.release();
     expect(revoke).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("archive retirement during pending unpack", () => {
+  it("releases late unpacked frames and resolves lease.ready to undefined after invalidate", async () => {
+    let resolveUnpack!: (val: { frames: { byteLength: number }[] }) => void;
+    const unpackDeferred = new Promise<{ frames: { byteLength: number }[] }>((resolve) => {
+      resolveUnpack = resolve;
+    });
+    const released: unknown[] = [];
+    const codec: FrameArchiveCodec<{ frames: { byteLength: number }[] }> = {
+      name: "late-unpack-test",
+      unpack: vi.fn(() => unpackDeferred),
+      frames: (v) => v.frames,
+      release: vi.fn((v) => {
+        released.push(v);
+      }),
+    };
+    const store = new FrameArchiveCache(codec);
+    caches.push(store as FrameArchiveCache<unknown>);
+    const api = stubClient({ getSessionArtifact: vi.fn(async () => new Blob(["zip"])) });
+
+    const lease = store.acquire(api, "session-late", "artifact-late");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(codec.unpack).toHaveBeenCalledTimes(1);
+
+    store.invalidate("artifact-late");
+
+    const lateValue = { frames: [{ byteLength: 32 }] };
+    resolveUnpack(lateValue);
+    expect(await lease.ready).toBeUndefined();
+    expect(lease.value).toBeUndefined();
+    expect(released).toEqual([lateValue]);
+    lease.release();
   });
 });

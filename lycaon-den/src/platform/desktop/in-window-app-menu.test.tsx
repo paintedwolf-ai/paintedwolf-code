@@ -11,9 +11,11 @@ vi.mock("../runtime.ts", async (importOriginal) => ({
 }));
 
 const copyTextToClipboard = vi.fn(async (_text: string) => undefined);
+const writeClipboardText = vi.fn(async (_text: string) => undefined);
 vi.mock("../../utils/clipboard.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/clipboard.ts")>()),
   copyTextToClipboard: (text: string) => copyTextToClipboard(text),
+  writeClipboardText: (text: string) => writeClipboardText(text),
 }));
 
 const minimize = vi.fn(async () => undefined);
@@ -31,6 +33,8 @@ const { setShortcutPlatformForTests } = await import("../../shortcuts/platform.t
 const { registerCommandHandler, resetDispatcherForTests } = await import("../../shortcuts/dispatcher.ts");
 const { setWindowFullscreenForTests, setWindowMaximizedForTests } = await import("../windows/window-maximized.ts");
 const { AppMenuButton } = await import("../../components/shell/AppMenuButton.tsx");
+const { APP_SCOPE, noticeScopeKey } = await import("../../notices/notice-scope.ts");
+const { createNoticeStore, registerNoticePublisher } = await import("../../notices/notice-store.ts");
 const { EditorState } = await import("@codemirror/state");
 const { EditorView } = await import("@codemirror/view");
 const { history } = await import("@codemirror/commands");
@@ -54,10 +58,13 @@ beforeEach(() => {
   minimize.mockClear();
   toggleMaximize.mockClear();
   setFullscreen.mockClear();
+  copyTextToClipboard.mockReset();
+  writeClipboardText.mockReset();
 });
 
 afterEach(() => {
   tauri = true;
+  registerNoticePublisher(null);
   cleanup();
   document.body.replaceChildren();
   resetDispatcherForTests();
@@ -229,8 +236,77 @@ describe("AppMenuButton", () => {
     expect(cut.getAttribute("aria-disabled")).not.toBe("true");
     cut.click();
     await vi.waitFor(() => expect(textarea.value).toBe("dt"));
-    expect(copyTextToClipboard).toHaveBeenCalledWith("raf");
+    expect(writeClipboardText).toHaveBeenCalledWith("raf");
     expect(textarea.selectionStart).toBe(1);
+    textarea.remove();
+  });
+
+  it("runs in-window Edit Undo and keeps Cut/Copy disabled on a focused number input without throwing", () => {
+    const execCommand = vi.fn(() => true);
+    const prevDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+    Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+    const num = document.createElement("input");
+    num.type = "number";
+    num.value = "42";
+    document.body.append(num);
+    num.focus();
+    try {
+      const edit = section(inWindowAppMenuItems(), "Edit").submenu;
+      const undo = edit.find((i) => i.label === "Undo");
+      const cut = edit.find((i) => i.label === "Cut");
+      const copy = edit.find((i) => i.label === "Copy");
+      const paste = edit.find((i) => i.label === "Paste");
+      const selectAll = edit.find((i) => i.label === "Select all");
+      expect(undo?.disabled).toBe(false);
+      expect(cut?.disabled).toBe(true);
+      expect(copy?.disabled).toBe(true);
+      expect(paste?.disabled).toBe(false);
+      expect(selectAll?.disabled).toBe(false);
+
+      num.blur();
+      expect(() => undo?.onSelect?.()).not.toThrow();
+      expect(document.activeElement).toBe(num);
+      expect(execCommand).toHaveBeenCalledWith("undo");
+    } finally {
+      if (prevDescriptor) {
+        Object.defineProperty(document, "execCommand", prevDescriptor);
+      } else {
+        Reflect.deleteProperty(document, "execCommand");
+      }
+      num.remove();
+    }
+  });
+
+  it("aborts app-menu Cut on clipboard failure and reports an error notice without exposing text", async () => {
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    const secret = "secret-draft";
+    writeClipboardText.mockRejectedValueOnce(new Error(`denied: ${secret}`));
+
+    render(() => <AppMenuButton side="right" />);
+    const textarea = document.createElement("textarea");
+    textarea.value = `${secret} tail`;
+    document.body.append(textarea);
+    textarea.focus();
+    textarea.setSelectionRange(0, secret.length);
+    const inputs: string[] = [];
+    textarea.addEventListener("input", (e) => inputs.push((e as InputEvent).inputType));
+
+    flush(requestAppMenuOpen);
+    const edit = await vi.waitFor(() => screen.getByTestId("app-menu-section-edit"));
+    edit.click();
+    const cut = await vi.waitFor(() => screen.getByRole("menuitem", { name: /^Cut/ }));
+    cut.click();
+
+    await vi.waitFor(() => {
+      const published = notices.index().get(noticeScopeKey(APP_SCOPE)) ?? [];
+      expect(published).toHaveLength(1);
+      expect(published[0]?.severity).toBe("error");
+      expect(published[0]?.title ?? "").not.toContain(secret);
+      expect(published[0]?.message ?? "").not.toContain(secret);
+    });
+    expect(textarea.value).toBe(`${secret} tail`);
+    expect(inputs).toEqual([]);
     textarea.remove();
   });
 

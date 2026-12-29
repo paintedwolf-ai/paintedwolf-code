@@ -36,7 +36,9 @@ export function HelpMenuHost(): JSX.Element {
         setReportOpen(true);
       }),
       registerCommandHandler("help.website", () => {
-        void openAppLink(WEBSITE_URL);
+        void openAppLink(WEBSITE_URL).catch((err: unknown) => {
+          getRegisteredNoticeStore()?.reporterFor(APP_SCOPE).reportError(err);
+        });
       }),
       registerCommandHandler("help.thirdPartyNotices", () => {
         void openThirdPartyNotices().catch((err: unknown) => {

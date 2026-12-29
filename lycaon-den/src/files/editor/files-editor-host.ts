@@ -159,10 +159,17 @@ export function rekeyFilesEditorHostsUnderPath(
   fromPath: string,
   toPath: string,
   toRootId = rootId,
+  worktreeId?: string,
 ): void {
+  const scopedWorktree = worktreeId?.trim() || undefined;
+  const state = projectFilesState(projectId);
   const moves: Array<{ from: string; to: string; entry: LiveEntry }> = [];
   for (const [from, entry] of live) {
     if (entry.projectId !== projectId) continue;
+    const buf = state.byKey[entry.key];
+    if (scopedWorktree ? buf?.worktreeId !== scopedWorktree : Boolean(buf?.worktreeId)) {
+      continue;
+    }
     const nextPath = retargetPathUnderPath(entry.path, fromPath, toPath);
     const parsed = parseFileBufferKey(entry.key);
     // Stable file identities retain their key across moves.
@@ -170,7 +177,7 @@ export function rekeyFilesEditorHostsUnderPath(
       nextPath != null &&
       parsed?.kind === "file" &&
       !isWorkerFileBuffer({ jobId: parsed.jobId }) &&
-      (projectFilesState(projectId).byKey[entry.key]?.rootId ?? rootId) === rootId
+      (buf?.rootId ?? rootId) === rootId
     ) {
       entry.path = nextPath;
       continue;
@@ -184,7 +191,7 @@ export function rekeyFilesEditorHostsUnderPath(
     ) {
       continue;
     }
-    const nextKey = fileBufferKey(toRootId, nextPath);
+    const nextKey = fileBufferKey(toRootId, nextPath, undefined, undefined, buf?.branchId);
     entry.key = nextKey;
     entry.path = nextPath;
     moves.push({ from, to: id(projectId, nextKey), entry });

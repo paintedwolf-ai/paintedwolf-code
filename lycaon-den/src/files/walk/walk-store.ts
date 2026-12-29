@@ -72,6 +72,7 @@ const epochs = new Map<string, number>();
 const selectionRequests = new Map<string, number>();
 const listeners = new Set<(projectId: string) => void>();
 const clients = new Map<string, LycaonClient>();
+const comparisonClients = new Map<string, LycaonClient>();
 const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const refreshing = new Set<string>();
 const lastRefreshMs = new Map<string, number>();
@@ -275,6 +276,7 @@ export async function enterWalk(
   if (!client) {
     finishEnter(id, epoch);
     clients.delete(id);
+    comparisonClients.delete(id);
     pendingRefresh.delete(id);
     reportSurfaceFailure(WALK_UNAVAILABLE, "Not connected.", id);
     return commit(id, retainPresentation
@@ -318,6 +320,8 @@ export async function enterWalk(
       status: "ready",
       unseenStepKeys: [],
     });
+    if (comparison) comparisonClients.set(id, client);
+    else comparisonClients.delete(id);
     prefetchWalkNeighbors(client, id, sid, walk, at);
     finishEnter(id, epoch);
     flushPendingRefresh(id);
@@ -353,7 +357,17 @@ export async function refreshWalk(
   const id = projectId.trim();
   const before = walkState(id);
   if (!id || !before.active || !before.sessionId) return before;
-  if (isEntering(id) || refreshing.has(id)) {
+  const swappedClient = Boolean(client && client !== clients.get(id));
+  if (swappedClient && client) {
+    claim(id);
+    selectionRequests.set(id, (selectionRequests.get(id) ?? 0) + 1);
+    enteringEpochs.delete(id);
+    refreshing.delete(id);
+    pendingRefresh.delete(id);
+    clients.set(id, client);
+    comparisonClients.delete(id);
+    commit(id, { ...before, targetAt: before.at, comparison: null });
+  } else if (isEntering(id) || refreshing.has(id)) {
     pendingRefresh.add(id);
     return before;
   }
@@ -385,19 +399,24 @@ export async function refreshWalk(
     }
     const step = walkStepAt(walk, at);
     if (step) arrivals.delete(step.key);
-    let comparison = current.comparison;
-    if (!key && step) {
+    const needsComparison = Boolean(
+      step && (!key || swappedClient || (step.kind === "effect" && comparisonClients.get(id) !== c)),
+    );
+    let comparison = !step || step.kind !== "effect" ? null : current.comparison;
+    if (needsComparison && step) {
       const selectionRequest = selectionRequests.get(id) ?? 0;
       comparison = await loadStepComparison(c, id, current.sessionId, step);
       if (epochs.get(id) !== epoch || selectionRequests.get(id) !== selectionRequest || !walkState(id).active) {
         return walkState(id);
       }
     }
+    if (comparison) comparisonClients.set(id, c);
+    else comparisonClients.delete(id);
     return commit(id, {
       ...current,
       walk,
       at,
-      targetAt: target < 0 ? at : target,
+      targetAt: swappedClient || target < 0 ? at : target,
       comparison,
       status: "ready",
       unseenStepKeys: walk.steps.filter((row) => arrivals.has(row.key)).map((row) => row.key),
@@ -453,6 +472,7 @@ export function leaveWalk(projectId: string): void {
   enteringEpochs.delete(id);
   selectionRequests.set(id, (selectionRequests.get(id) ?? 0) + 1);
   clients.delete(id);
+  comparisonClients.delete(id);
   refreshing.delete(id);
   pendingRefresh.delete(id);
   lastRefreshMs.delete(id);
@@ -462,7 +482,11 @@ export function leaveWalk(projectId: string): void {
   commit(id, idle());
 }
 
-export function setWalkAt(projectId: string, index: number): void {
+function selectWalkAt(
+  projectId: string,
+  index: number,
+  clearUnseenKeys?: ReadonlySet<string>,
+): void {
   const id = projectId.trim();
   const s = walkState(id);
   if (!s.active) return;
@@ -471,7 +495,9 @@ export function setWalkAt(projectId: string, index: number): void {
   const prefetch = () => { if (sourceClient) prefetchWalkNeighbors(sourceClient, id, s.sessionId, s.walk, next); };
   const step = walkStepAt(s.walk, next);
   if (!step) return;
-  const unseenStepKeys = s.unseenStepKeys.filter((key) => key !== step.key);
+  const remainingUnseen = (keys: readonly string[], extraKey?: string) =>
+    keys.filter((key) => key !== step.key && key !== extraKey && !clearUnseenKeys?.has(key));
+  const unseenStepKeys = remainingUnseen(s.unseenStepKeys);
   const selectionRequest = (selectionRequests.get(id) ?? 0) + 1;
   selectionRequests.set(id, selectionRequest);
   if (next === s.at) {
@@ -481,6 +507,7 @@ export function setWalkAt(projectId: string, index: number): void {
   if (step.kind !== "effect") {
     prefetch();
     // A group step settles synchronously: its page needs no comparison.
+    comparisonClients.delete(id);
     commit(id, {
       ...s,
       at: next,
@@ -495,28 +522,36 @@ export function setWalkAt(projectId: string, index: number): void {
   }
   const client = clients.get(id);
   if (!client) return;
+  const requestEpoch = epochs.get(id) ?? 0;
   commit(id, { ...s, targetAt: next, status: "ready" });
   void loadStepComparison(client, id, s.sessionId, step).then(
     (comparison) => {
       const held = walkState(id);
-      if (selectionRequests.get(id) !== selectionRequest || !held.active) return;
-      // Re-resolve by step key after concurrent rail refreshes.
-      const resolved = held.walk.steps.findIndex((row) => row.key === step.key);
-      if (resolved < 0) return;
+      if (epochs.get(id) !== requestEpoch || selectionRequests.get(id) !== selectionRequest || !held.active) return;
+      // Re-resolve by step key or regrouped outside run after concurrent rail refreshes.
+      const resolved = stepIndexAfterRefresh(held.walk, step);
+      if (resolved < 0) {
+        commit(id, { ...held, targetAt: held.at });
+        return;
+      }
+      const resolvedStep = held.walk.steps[resolved]!;
+      const nextComparison = resolvedStep.kind === "effect" ? comparison : null;
+      if (nextComparison) comparisonClients.set(id, client);
+      else comparisonClients.delete(id);
       commit(id, {
         ...held,
         at: resolved,
         targetAt: resolved,
         selectionRevision: selectionRequest,
         focusPending: true,
-        comparison,
+        comparison: nextComparison,
         status: "ready",
-        unseenStepKeys: held.unseenStepKeys.filter((key) => key !== step.key),
+        unseenStepKeys: remainingUnseen(held.unseenStepKeys, resolvedStep.key),
       });
     },
     (failure: unknown) => {
       const held = walkState(id);
-      if (selectionRequests.get(id) !== selectionRequest || !held.active) return;
+      if (epochs.get(id) !== requestEpoch || selectionRequests.get(id) !== selectionRequest || !held.active) return;
       reportSurfaceFailure(WALK_STEP_UNAVAILABLE, failure instanceof Error ? failure : "Could not load this walk step.", id);
       commit(id, {
         ...held,
@@ -526,6 +561,10 @@ export function setWalkAt(projectId: string, index: number): void {
     },
   );
   prefetch();
+}
+
+export function setWalkAt(projectId: string, index: number): void {
+  selectWalkAt(projectId, index);
 }
 
 export function stepWalk(projectId: string, delta: number): void {
@@ -540,8 +579,8 @@ export function walkToStart(projectId: string): void {
 
 export function walkToLatest(projectId: string): void {
   const s = walkState(projectId);
-  commit(projectId.trim(), { ...s, unseenStepKeys: [] });
-  setWalkAt(projectId, s.walk.steps.length - 1);
+  if (!s.active || s.walk.steps.length === 0) return;
+  selectWalkAt(projectId, s.walk.steps.length - 1, new Set(s.unseenStepKeys));
 }
 
 export function resetWalkForTests(): void {
@@ -552,6 +591,7 @@ export function resetWalkForTests(): void {
   epochs.clear();
   selectionRequests.clear();
   clients.clear();
+  comparisonClients.clear();
   refreshing.clear();
   enteringEpochs.clear();
   pendingRefresh.clear();

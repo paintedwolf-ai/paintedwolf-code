@@ -174,40 +174,86 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
     key: FileBufferKey,
     destination?: { rootId?: string; path?: string; worktreeId?: string },
   ): Promise<FileBufferKey | null> => {
-    flushFilesDraftSyncFor(projectId(), key);
+    const originProjectId = projectId();
+    const originSessionId = sourceSessionId();
+    const originClient = client();
+    flushFilesDraftSyncFor(originProjectId, key);
     const buf = state().byKey[key];
-    const c = client();
-    if (!buf || !c || saving()) return null;
+    if (!buf || !originClient || saving()) return null;
+    const originDocId = buf.documentId;
+    const originEditRevision = buf.editRevision;
+    const originPayloadGen = buf.payloadGeneration;
     const targetRootId = destination?.rootId?.trim() || buf.rootId;
     const targetPath = destination?.path?.trim() || buf.path;
-    const targetWorktreeId = destination?.worktreeId?.trim() || activeProjectWorktreeIds(projectId())?.[0];
+    const explicitDestinationWorktree = destination?.worktreeId?.trim() || undefined;
+    const resolveLiveDestination = () => {
+      const rootCheckout = state().rootCheckouts[targetRootId];
+      if (rootCheckout) {
+        return {
+          worktreeId: rootCheckout.branchId === "" ? undefined : rootCheckout.worktreeId?.trim() || undefined,
+          branchId: rootCheckout.branchId,
+        };
+      }
+      const picked = activeProjectWorktreeIds(originProjectId);
+      return {
+        worktreeId: picked && picked.length === 1 ? picked[0]?.trim() || undefined : undefined,
+        branchId: undefined as string | undefined,
+      };
+    };
+    const initialLiveDestination = explicitDestinationWorktree ? undefined : resolveLiveDestination();
+    const targetWorktreeId = explicitDestinationWorktree ?? initialLiveDestination?.worktreeId;
+    const targetBranchId = targetWorktreeId ? undefined : initialLiveDestination?.branchId;
     const text = filesBufferText(buf);
+    const isOriginContext = () =>
+      projectId() === originProjectId &&
+      sourceSessionId() === originSessionId &&
+      client() === originClient;
+    const isSameDestination = () => {
+      if (explicitDestinationWorktree) return true;
+      const live = resolveLiveDestination();
+      return (
+        live.worktreeId === initialLiveDestination?.worktreeId &&
+        live.branchId === initialLiveDestination?.branchId
+      );
+    };
+    const isSameOpening = () => {
+      if (!isOriginContext() || !isSameDestination()) return false;
+      const current = state().byKey[key];
+      return (
+        current != null &&
+        current.documentId === originDocId &&
+        current.payloadGeneration === originPayloadGen &&
+        current.editRevision === originEditRevision
+      );
+    };
     setSaving(true);
     setSaveError(null);
     try {
       let baseSha256 = "";
       let existingEncoding: SourceEncoding | undefined;
       try {
-        const existing = await c.getProjectSource(projectId(), targetPath, {
+        const existing = await originClient.getProjectSource(originProjectId, targetPath, {
           rootId: targetRootId,
-          sessionId: sourceSessionId(),
+          sessionId: originSessionId,
           ...(targetWorktreeId ? { worktreeId: targetWorktreeId } : {}),
         });
         baseSha256 = existing.sha256 ?? "";
         existingEncoding = existing.encoding;
       } catch (readErr) {
         if (readErr instanceof LycaonApiError && readErr.code === API_ERROR_CODE.SOURCE_NOT_FOUND) {
+          if (!isSameOpening()) return null;
           const createReq = { operation_id: crypto.randomUUID(), path: targetPath, kind: "file" as const, root_id: targetRootId };
-          if (targetWorktreeId) await c.createProjectSourceEntry(projectId(), createReq, sourceSessionId(), targetWorktreeId);
-          else await c.createProjectSourceEntry(projectId(), createReq, sourceSessionId());
+          if (targetWorktreeId) await originClient.createProjectSourceEntry(originProjectId, createReq, originSessionId, targetWorktreeId);
+          else await originClient.createProjectSourceEntry(originProjectId, createReq, originSessionId);
           baseSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
         } else {
           throw readErr;
         }
       }
+      if (!isSameOpening()) return null;
       const encoding: SourceEncoding | undefined = buf.encoding ?? existingEncoding;
       if (!encoding) {
-        setSaveError("Could not determine the file encoding.");
+        if (isOriginContext()) setSaveError("Could not determine the file encoding.");
         return null;
       }
       const req = {
@@ -219,22 +265,28 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
         base_sha256: baseSha256,
       };
       const written = targetWorktreeId
-        ? await c.replaceProjectSource(projectId(), req, sourceSessionId(), targetWorktreeId)
-        : await c.replaceProjectSource(projectId(), req, sourceSessionId());
+        ? await originClient.replaceProjectSource(originProjectId, req, originSessionId, targetWorktreeId)
+        : await originClient.replaceProjectSource(originProjectId, req, originSessionId);
+      // Preserve the committed write; avoid stale UI updates if context or implicit destination changed in flight.
+      if (!isOriginContext() || !isSameDestination()) return null;
       void refreshScopeMarks();
-      const nextKey = openFilesBuffer(projectId(), {
+      const nextKey = openFilesBuffer(originProjectId, {
         rootId: targetRootId,
         rootLabel: buf.rootLabel,
         path: written.path || targetPath,
         intent: "permanent",
-        ...(targetWorktreeId ? { worktreeId: targetWorktreeId } : { branchId: state().rootCheckouts[targetRootId]?.branchId }),
+        ...(targetWorktreeId ? { worktreeId: targetWorktreeId } : { branchId: targetBranchId }),
       });
-      void closeFilesBuffer(projectId(), key, { discardDraft: true });
+      if (nextKey !== key && isSameOpening()) {
+        void closeFilesBuffer(originProjectId, key, { discardDraft: true });
+      }
       return nextKey;
     } catch (error) {
-      setSaveError(sourceSaveErrorMessage(error));
-      // A save is a write: refused picks are dropped and the person saves again.
-      if (isPickRefusal(error)) void dropRefusedPicks({ projectId: projectId(), worktreeIds: targetWorktreeId });
+      if (isOriginContext()) {
+        setSaveError(sourceSaveErrorMessage(error));
+        // A save is a write: refused picks are dropped and the person saves again.
+        if (isPickRefusal(error)) void dropRefusedPicks({ projectId: originProjectId, worktreeIds: targetWorktreeId });
+      }
       return null;
     } finally {
       setSaving(false);

@@ -153,7 +153,8 @@ describe("app connection host", () => {
       throw new LycaonApiError("Store unavailable", 503, "internal_error");
     });
     createLycaonClient.mockReturnValueOnce(stubClient({ getFileSummariesSettings }));
-    mod.attachKnownBackend(appStore, { baseUrl: "http://127.0.0.1:8788", apiToken: "fixture" });
+    const client = mod.attachKnownBackend(appStore, { baseUrl: "http://127.0.0.1:8788", apiToken: "fixture" });
+    await mod.waitForKnownBackendHandshake(client);
     const preflightReads = refreshPreflight.mock.calls.length;
     for (let i = 0; i < 10; i++) {
       noteBackendReachable();

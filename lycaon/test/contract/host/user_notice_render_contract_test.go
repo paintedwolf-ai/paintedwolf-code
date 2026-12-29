@@ -1,11 +1,15 @@
 package contract
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/preflight"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -72,6 +76,90 @@ func TestUserNoticeContextSchemaDocumented(t *testing.T) {
 		}
 	}
 	contractcheck.FailViolations(t, "user notice context_schema drift", violations)
+}
+
+// TestPreflightDetailFixturesIsolateFromHome verifies that real preflight
+// probes run in a private temp directory per invocation and leave preexisting
+// files under $HOME untouched through fixture creation, execution, and cleanup.
+func TestPreflightDetailFixturesIsolateFromHome(t *testing.T) {
+	synthHome := t.TempDir()
+	t.Setenv("HOME", synthHome)
+
+	legacyDir := filepath.Join(synthHome, ".config", "lycaon-usernotice-context")
+	sentinelPath := filepath.Join(legacyDir, "sentinel.txt")
+	const wantSentinel = "preexisting-user-content"
+	contractcheck.FailErr(t, "create synthetic home legacy config dir", os.MkdirAll(legacyDir, 0o700))
+	contractcheck.FailErr(t, "write synthetic home sentinel", os.WriteFile(sentinelPath, []byte(wantSentinel), 0o600))
+
+	checkSentinel := func(stage string) {
+		t.Helper()
+		got, err := os.ReadFile(sentinelPath)
+		if err != nil {
+			t.Fatalf("%s: read synthetic home sentinel %q: %v", stage, sentinelPath, err)
+		}
+		if string(got) != wantSentinel {
+			t.Fatalf("%s: synthetic home sentinel = %q want %q", stage, string(got), wantSentinel)
+		}
+	}
+
+	var dirs []string
+	for _, name := range []string{"first", "second"} {
+		var tempDir string
+		t.Run(name, func(t *testing.T) {
+			rec := &recordingTestingT{t: t}
+			fixtures := preflightDetailFixtures(rec)
+
+			if len(rec.tempDirs) != 1 {
+				t.Fatalf("%s: TempDir calls = %d want 1", name, len(rec.tempDirs))
+			}
+			tempDir = rec.tempDirs[0]
+			rel, relErr := filepath.Rel(synthHome, tempDir)
+			if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				t.Fatalf("%s: fixture TempDir %q resides inside synthetic HOME %q", name, tempDir, synthHome)
+			}
+
+			fixtureConfigDir := filepath.Join(tempDir, "lycaon-usernotice-context")
+			if info, err := os.Stat(fixtureConfigDir); err != nil || !info.IsDir() {
+				t.Fatalf("%s: real configDirProbe did not create private dir %q (err=%v)", name, fixtureConfigDir, err)
+			}
+
+			for _, code := range []string{
+				preflight.CodeOSBelowFloor,
+				preflight.CodeDiskSpaceLow,
+				preflight.CodeHostFileLimitReached,
+				preflight.CodeLiteUnavailable,
+			} {
+				if len(fixtures[code]) == 0 {
+					t.Fatalf("%s: real preflight probes emitted no detail for %s", name, code)
+				}
+			}
+
+			checkSentinel(name + " during subtest")
+		})
+
+		if _, err := os.Stat(tempDir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s: subtest TempDir %q still present after cleanup (err=%v)", name, tempDir, err)
+		}
+		checkSentinel(name + " after subtest cleanup")
+		dirs = append(dirs, tempDir)
+	}
+
+	if dirs[0] == dirs[1] {
+		t.Fatalf("distinct invocations reused temp dir %q", dirs[0])
+	}
+}
+
+type recordingTestingT struct {
+	t        *testing.T
+	tempDirs []string
+}
+
+func (r *recordingTestingT) Helper() { r.t.Helper() }
+
+func (r *recordingTestingT) TempDir() string {
+	dir := r.t.TempDir()
+	r.tempDirs = append(r.tempDirs, dir)
+	return dir
 }
 
 func TestUserNoticeDefaultsRender(t *testing.T) {

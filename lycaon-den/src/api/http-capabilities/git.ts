@@ -25,6 +25,12 @@ export type GitDiscardGuard = {
   expectedRevision?: number;
 };
 
+export type GitDiscardTarget = {
+  /** Confirmed worktree id, or null for the default checkout. */
+  worktreeId: string | null;
+  guard?: GitDiscardGuard;
+};
+
 export type GitRemoteRef = {
   remote?: string;
   ref?: string;

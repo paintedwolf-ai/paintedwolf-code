@@ -169,10 +169,16 @@ class BuildImageTests(unittest.TestCase):
                 "font/": None, "font/Fixture.ttf": b"font bytes",
                 "font/LICENSE": b"fixture font license",
             })
+            builtin_extensions = {
+                "zlib": "1.0", "bzip2": "1.0", "sqlite3": "1.0", "libjpeg": "1.0",
+                "libxml2": "1.0", "libxslt": "1.0", "pillow": "1.0", "lxml": "1.0",
+                "regex": "1.0", "numpy": "1.0", "pandas": "1.0",
+            }
             lock = {
                 "interpreter": {
                     **source_spec(interpreter), "name": "cpython", "version": "3.12.0",
                     "target": "wasm32-wasi", "release_tag": "fixture", "wasi_sdk": "fixture",
+                    "builtin_extensions": builtin_extensions,
                 },
                 "distributions": [
                     package_spec("icalendar", "wheel", **source_spec(wheel)),
@@ -297,7 +303,8 @@ class BuildImageTests(unittest.TestCase):
             self.assertEqual(manifest["bundled_fonts"][0]["sha256"], sha(image / "packages/fonts/Fixture.ttf"))
             notices = (image / "THIRD_PARTY_NOTICES.txt").read_text()
             self.assertIn("Fixture Regular", notices)
-            self.assertIn("Pillow 13.0.0", notices)
+            self.assertIn(f"Pillow {builtin_extensions['pillow']}", notices)
+            self.assertIn("WASI-SDK fixture", notices)
             self.assertIn("DarkGarden.sfd", notices)
             self.assertIn("bitstream-vera-license.txt", notices)
             self.assertIn("dateutil.tz", (image / "packages/icalendar/__init__.py").read_text())

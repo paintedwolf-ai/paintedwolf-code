@@ -60,11 +60,14 @@ export function chooseChatDestination(
 
 export function settleChatDestination(
   destination: ChatDestination | null,
-): void {
+  requestId?: string,
+): boolean {
+  if (requestId !== undefined && pending?.id !== requestId) return false;
   const settle = settlePending;
   settlePending = undefined;
   setPending(null);
   settle?.(destination);
+  return true;
 }
 
 export function resetChatDestinationForTests(): void {

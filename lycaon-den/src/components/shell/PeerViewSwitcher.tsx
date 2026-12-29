@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { EditorWindow } from "../../platform/windows/editor-windows.ts";
 import {
   createOverlayScopeFocusTrap,
@@ -8,7 +8,7 @@ import {
 export type PeerViewSwitcherProps = {
   views: readonly EditorWindow[];
   onFocus: (view: EditorWindow) => void;
-  onClose: (view: EditorWindow) => void;
+  onClose: (view: EditorWindow) => void | boolean | Promise<void | boolean>;
   onOpenChange?: (open: boolean) => void;
 };
 
@@ -29,21 +29,58 @@ export function PeerViewSwitcher(
   },
 ) {
   const [open, setOpen] = createSignal(false);
-  const [index, setIndex] = createSignal(0);
+  const [selectedId, setSelectedId] = createSignal<string | null>(null);
+  const closingIds = new Set<string>();
+  let lastKnownIndex = 0;
   let dialogEl: HTMLDivElement | undefined;
-
-  const close = () => {
-    setOpen(false);
-    setIndex(0);
-    props.onOpenChange?.(false);
-  };
 
   const rows = () => props.views;
 
+  const close = () => {
+    if (!untrack(open)) return;
+    setOpen(false);
+    setSelectedId(null);
+    closingIds.clear();
+    lastKnownIndex = 0;
+    props.onOpenChange?.(false);
+  };
+
+  const activeIndex = createMemo(() => {
+    const list = rows();
+    if (!open() || list.length === 0) return -1;
+    const id = selectedId();
+    if (id !== null) {
+      const found = list.findIndex((view) => view.clientId === id);
+      if (found >= 0) return found;
+    }
+    return Math.min(Math.max(0, lastKnownIndex), list.length - 1);
+  });
+
+  const selectByIndex = (nextIndex: number) => {
+    const view = rows()[nextIndex];
+    if (!view) return;
+    lastKnownIndex = nextIndex;
+    setSelectedId(view.clientId);
+  };
+
+  const requestClose = (view: EditorWindow) => {
+    if (!closable(view)) return;
+    if (closingIds.has(view.clientId)) return;
+    closingIds.add(view.clientId);
+    void Promise.resolve(props.onClose(view))
+      .catch(() => false)
+      .finally(() => {
+        closingIds.delete(view.clientId);
+      });
+  };
+
   props.ref?.({
     open: () => {
-      if (rows().length === 0) return;
-      setIndex(0);
+      const first = rows()[0];
+      if (!first) return;
+      lastKnownIndex = 0;
+      setSelectedId(first.clientId);
+      closingIds.clear();
       setOpen(true);
       props.onOpenChange?.(true);
     },
@@ -55,6 +92,22 @@ export function PeerViewSwitcher(
     autoFocus: false,
     inertTarget: () => shellChromeInertTargets(),
   });
+
+  createEffect(
+    () => [open(), rows(), activeIndex(), selectedId()] as const,
+    ([visible, list, idx, currentId]) => {
+      if (!visible) return;
+      if (list.length === 0) {
+        close();
+        return;
+      }
+      const resolved = idx >= 0 ? list[idx] : undefined;
+      if (resolved) {
+        lastKnownIndex = idx;
+        if (currentId !== resolved.clientId) setSelectedId(resolved.clientId);
+      }
+    },
+  );
 
   createEffect(open, (visible) => {
     if (!visible) return;
@@ -72,15 +125,16 @@ export function PeerViewSwitcher(
       e.preventDefault();
       const count = rows().length;
       if (count === 0) return;
-      setIndex((i) => {
-        if (e.key === "ArrowDown") return (i + 1) % count;
-        return (i - 1 + count) % count;
-      });
+      const cur = activeIndex();
+      const base = cur >= 0 ? cur : 0;
+      const next =
+        e.key === "ArrowDown" ? (base + 1) % count : (base - 1 + count) % count;
+      selectByIndex(next);
       return;
     }
     if (e.key === "Enter") {
       e.preventDefault();
-      const view = rows()[index()];
+      const view = rows()[activeIndex()];
       if (!view) return;
       close();
       props.onFocus(view);
@@ -88,11 +142,9 @@ export function PeerViewSwitcher(
     }
     if (e.key === "Backspace" || (e.key === "Delete" && !e.metaKey)) {
       e.preventDefault();
-      const view = rows()[index()];
+      const view = rows()[activeIndex()];
       if (!view || !closable(view)) return;
-      props.onClose(view);
-      if (rows().length <= 1) close();
-      else setIndex((i) => Math.min(i, Math.max(0, rows().length - 2)));
+      requestClose(view);
     }
   };
 
@@ -121,15 +173,15 @@ export function PeerViewSwitcher(
                   <button
                     type="button"
                     class={["recent-switcher__row", {
-                      "recent-switcher__row--active": i() === index(),
+                      "recent-switcher__row--active": i() === activeIndex(),
                     }]}
                     data-testid="peer-view-switcher-row"
-                    data-active={i() === index() ? "true" : undefined}
+                    data-active={i() === activeIndex() ? "true" : undefined}
                     data-view-label={view.nativeLabel ?? undefined}
-                    aria-current={i() === index() ? "true" : undefined}
-                    onMouseEnter={() => setIndex(i())}
+                    aria-current={i() === activeIndex() ? "true" : undefined}
+                    onMouseEnter={() => selectByIndex(i())}
                     onClick={() => {
-                      setIndex(i());
+                      selectByIndex(i());
                       close();
                       props.onFocus(view);
                     }}
@@ -147,8 +199,7 @@ export function PeerViewSwitcher(
                       aria-label={`Close ${view.label.toLowerCase()}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        props.onClose(view);
-                        if (rows().length <= 1) close();
+                        requestClose(view);
                       }}
                     >
                       Close

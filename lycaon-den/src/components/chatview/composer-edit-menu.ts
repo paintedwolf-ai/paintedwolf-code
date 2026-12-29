@@ -81,6 +81,7 @@ export function createComposerEditMenu(options: ComposerEditMenuOptions) {
 
   const beginMarkSecret = () => {
     const selection = secretSelection;
+    editMenuSnapshot = null;
     setEditMenuAnchor(null);
     if (!selection || text().slice(selection.start, selection.end) !== selection.value) return;
     setMarkSecretTarget({
@@ -168,10 +169,15 @@ export function createComposerEditMenu(options: ComposerEditMenuOptions) {
     return true;
   };
 
+  const updateEditMenuAnchor = (anchor: ContextMenuAnchor | null) => {
+    if (anchor === null) editMenuSnapshot = null;
+    setEditMenuAnchor(anchor);
+  };
+
   const clearSecretSelection = () => { secretSelection = null; };
   return {
     editMenuAnchor,
-    setEditMenuAnchor,
+    setEditMenuAnchor: updateEditMenuAnchor,
     editMenuRetainsFocus,
     markSecretTarget,
     setMarkSecretTarget,

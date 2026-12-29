@@ -161,7 +161,7 @@ export function buildLayout(state: EditorState, config: PrettyConfig): PrettyLay
   if (!target) return emptyState(config, null, UNAVAILABLE, state);
   if (!config.enabled) return emptyState(config, null, OFF, state);
   if (doc.length > PRETTY_MAX_INPUT) {
-    return emptyState(config, prettyPlanFor(doc, target), { kind: "limit", reason: "size", length: doc.length }, state);
+    return emptyState(config, null, { kind: "limit", reason: "size", length: doc.length }, state);
   }
   const plan = prettyPlanFor(doc, target);
   if (!planHasLayout(doc, plan)) {
@@ -391,12 +391,12 @@ function rescan(prev: PrettyLayoutState, job: Rescan): PrettyLayoutState {
 export function updateLayout(prev: PrettyLayoutState, tr: Transaction): PrettyLayoutState {
   const state = tr.state;
   const doc = state.doc;
-  const plan = prev.plan!;
-  if (plan.kind === "spans") return buildLayout(state, prev.config);
   if (prev.outcome.kind === "limit") {
     return doc.length < prev.outcome.length ? buildLayout(state, prev.config) : prev;
   }
   if (doc.length > PRETTY_MAX_INPUT) return limited(prev, "size", state);
+  const plan = prev.plan;
+  if (!plan || plan.kind === "spans") return buildLayout(state, prev.config);
   if (plan.kind === "fenced" && !planHasLayout(doc, plan)) {
     return emptyState(prev.config, plan, UNAVAILABLE, state);
   }

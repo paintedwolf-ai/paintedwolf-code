@@ -93,6 +93,8 @@ function credentialSlot(meta: WebResearchProviderMeta): string | undefined {
 
 export function WebResearchProvidersPanel(props: Props) {
   const drafts = new Map<string, ProviderCardDraft>();
+  const testVersions = new Map<string, number>();
+  let directTestVersion = 0;
   const [draftsRevision, publishDrafts] = createSignal(0);
   const [addBusy, setAddBusy] = createSignal(false);
   let adding = false;
@@ -125,6 +127,13 @@ export function WebResearchProvidersPanel(props: Props) {
   const patchCard = (id: string, patch: Partial<ProviderCardDraft>) => {
     drafts.set(id, { ...(drafts.get(id) ?? emptyCard()), ...patch });
     publishDrafts((revision) => revision + 1);
+  };
+
+  const invalidateTest = (id: string) => {
+    const version = (testVersions.get(id) ?? 0) + 1;
+    testVersions.set(id, version);
+    patchCard(id, { testing: false, testMessage: undefined });
+    return version;
   };
 
   const groups = () =>
@@ -230,6 +239,7 @@ export function WebResearchProvidersPanel(props: Props) {
     patchCard(meta.id, { savingKey: true, error: undefined });
     try {
       await props.client.replaceWebResearchCredential(meta.id, key);
+      invalidateTest(meta.id);
       props.onStatus(await props.client.getWebResearchProviders());
       patchCard(meta.id, { apiKey: "", savingKey: false });
     } catch (err) {
@@ -247,6 +257,7 @@ export function WebResearchProvidersPanel(props: Props) {
     patchCard(meta.id, { savingKey: true, error: undefined });
     try {
       await props.client.deleteWebResearchCredential(meta.id);
+      invalidateTest(meta.id);
       props.onStatus(await props.client.getWebResearchProviders());
       patchCard(meta.id, { savingKey: false });
     } catch (err) {
@@ -273,6 +284,7 @@ export function WebResearchProvidersPanel(props: Props) {
       await props.client.updateWebResearchProvider(meta.id, {
         config,
       });
+      invalidateTest(meta.id);
       const next = await props.client.getWebResearchProviders();
       props.onStatus(next);
       const saved = next.providers.find((provider) => provider.id === meta.id);
@@ -293,17 +305,26 @@ export function WebResearchProvidersPanel(props: Props) {
   };
 
   const testProvider = async (meta: WebResearchProviderMeta) => {
+    const version = invalidateTest(meta.id);
     patchCard(meta.id, { testing: true, testMessage: undefined });
     try {
       const res = await props.client.testWebResearchProvider(meta.id);
-      await reload();
+      if (testVersions.get(meta.id) !== version) return;
+      const message = res.ok
+        ? `OK${res.latency_ms != null ? ` (${res.latency_ms} ms)` : ""}`
+        : res.message ?? WEB_RESEARCH_SETTINGS_COPY.testError;
+      try {
+        await reload();
+      } catch {
+        // Preserve primary test outcome if secondary status refresh fails.
+      }
+      if (testVersions.get(meta.id) !== version) return;
       patchCard(meta.id, {
         testing: false,
-        testMessage: res.ok
-          ? `OK${res.latency_ms != null ? ` (${res.latency_ms} ms)` : ""}`
-          : res.message ?? WEB_RESEARCH_SETTINGS_COPY.testError,
+        testMessage: message,
       });
     } catch (err) {
+      if (testVersions.get(meta.id) !== version) return;
       patchCard(meta.id, {
         testing: false,
         testMessage: err instanceof Error
@@ -314,30 +335,40 @@ export function WebResearchProvidersPanel(props: Props) {
   };
 
   const testDirect = async () => {
+    const version = ++directTestVersion;
     setDirectTesting(true);
     setDirectTestMessage(undefined);
     try {
       const res = await props.client.testWebResearchProvider(
         DIRECT_PROVIDER_ID,
       );
-      await reload();
-      setDirectTestMessage(
-        res.ok
-          ? `OK${res.latency_ms != null ? ` (${res.latency_ms} ms)` : ""}`
-          : res.message ?? WEB_RESEARCH_SETTINGS_COPY.testError,
-      );
+      if (directTestVersion !== version) return;
+      const message = res.ok
+        ? `OK${res.latency_ms != null ? ` (${res.latency_ms} ms)` : ""}`
+        : res.message ?? WEB_RESEARCH_SETTINGS_COPY.testError;
+      try {
+        await reload();
+      } catch {
+        // Preserve primary test outcome if secondary status refresh fails.
+      }
+      if (directTestVersion !== version) return;
+      setDirectTestMessage(message);
     } catch (err) {
+      if (directTestVersion !== version) return;
       setDirectTestMessage(
         err instanceof Error
           ? err.message
           : WEB_RESEARCH_SETTINGS_COPY.testError,
       );
     } finally {
-      setDirectTesting(false);
+      if (directTestVersion === version) {
+        setDirectTesting(false);
+      }
     }
   };
 
   const removeProvider = async (meta: WebResearchProviderMeta) => {
+    invalidateTest(meta.id);
     props.onRemoveProvider(meta.id);
     if (meta.credential_present && credentialSlot(meta)) {
       await clearCredential(meta);

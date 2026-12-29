@@ -94,8 +94,10 @@ export function ProjectTrustPanel(props: Props) {
     epoch++;
     openingEpoch = null;
     deferredLoad = null;
+    sourceRefresh.cancel();
     setResolved(false);
     setSelectedId(null);
+    setError(null);
     markSaving(null);
     if (untrack(live)) void untrack(() => load(interactive()));
   });
@@ -141,6 +143,7 @@ export function ProjectTrustPanel(props: Props) {
   };
 
   const setEnabled = async (id: TrustSurfaceId, enabled: boolean) => {
+    if (savingSurface !== null) return;
     const mine = ++epoch;
     markSaving(id);
     setError(null);

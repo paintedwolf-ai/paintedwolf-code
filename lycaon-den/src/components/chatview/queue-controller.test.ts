@@ -35,7 +35,7 @@ function makeController(hold = false, onSend?: () => void) {
 }
 
 describe("createQueueController", () => {
-  it("beginArrange holds and endArrange releases when not paused", () => {
+  it("beginArrange holds and endArrange releases when not paused", async () => {
     const queue = makeController(false);
     flush(() => queue.beginArrange());
     expect(queue.arranging()).toBe(true);
@@ -47,11 +47,13 @@ describe("createQueueController", () => {
     );
     flush(() => queue.endArrange());
     expect(queue.arranging()).toBe(false);
-    expect(mocks.setQueueHold).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.anything(),
-      "sess-1",
-      false,
+    await vi.waitFor(() =>
+      expect(mocks.setQueueHold).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.anything(),
+        "sess-1",
+        false,
+      ),
     );
   });
 
@@ -63,7 +65,7 @@ describe("createQueueController", () => {
     expect(mocks.setQueueHold).not.toHaveBeenCalled();
   });
 
-  it("nested arranges release only once, on the last end", () => {
+  it("nested arranges release only once, on the last end", async () => {
     mocks.setQueueHold.mockClear();
     const queue = makeController(false);
     flush(() => queue.beginArrange());
@@ -73,15 +75,17 @@ describe("createQueueController", () => {
     expect(mocks.setQueueHold).toHaveBeenCalledTimes(1);
     flush(() => queue.endArrange());
     expect(queue.arranging()).toBe(false);
-    expect(mocks.setQueueHold).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.anything(),
-      "sess-1",
-      false,
+    await vi.waitFor(() =>
+      expect(mocks.setQueueHold).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.anything(),
+        "sess-1",
+        false,
+      ),
     );
   });
 
-  it("releases a live arrange-hold on teardown", () => {
+  it("releases a live arrange-hold on teardown", async () => {
     let dispose!: () => void;
     const queue = createRoot((d) => {
       dispose = d;
@@ -93,11 +97,13 @@ describe("createQueueController", () => {
     flush(() => queue.beginArrange());
     mocks.setQueueHold.mockClear();
     dispose();
-    expect(mocks.setQueueHold).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      "sess-1",
-      false,
+    await vi.waitFor(() =>
+      expect(mocks.setQueueHold).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        "sess-1",
+        false,
+      ),
     );
   });
 
@@ -132,30 +138,37 @@ describe("createQueueController", () => {
     );
   });
 
-  it("routes item actions to the queue API", () => {
+  it("routes item actions to the queue API", async () => {
     const queue = makeController(false);
     queue.fireNow("a");
+    queue.remove("a");
+    queue.reorder(["b", "a"]);
+    queue.update("a", "edited");
+    queue.send();
+    queue.cancelSend();
+    await vi.waitFor(() => expect(mocks.cancelQueueSend).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      "sess-1",
+    ));
     expect(mocks.fireQueueItemNow).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       "a",
     );
-    queue.remove("a");
     expect(mocks.removeQueueItems).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       ["a"],
     );
-    queue.reorder(["b", "a"]);
     expect(mocks.reorderQueue).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       ["b", "a"],
     );
-    queue.update("a", "edited");
     expect(mocks.updateQueueItem).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
@@ -163,14 +176,7 @@ describe("createQueueController", () => {
       "a",
       "edited",
     );
-    queue.send();
     expect(mocks.sendQueue).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      "sess-1",
-    );
-    queue.cancelSend();
-    expect(mocks.cancelQueueSend).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",

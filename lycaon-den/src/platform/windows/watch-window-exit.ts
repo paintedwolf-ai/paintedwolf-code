@@ -10,7 +10,10 @@ type AppExitAttempt = { id: number; controller: AbortController; releaseInput: (
 const flushes = new Set<ExitFlush>();
 const closeResources = new Map<ExitFlush, CloseResources>();
 let disposeDOMListeners: (() => void) | undefined;
-let disposeTauriListener: (() => void) | undefined;
+let disposeCloseListener: (() => void) | undefined;
+let disposeExitRequestedListener: (() => void) | undefined;
+let disposeExitCancelledListener: (() => void) | undefined;
+let pendingExitChecked = false;
 let tauriListenerPending: Promise<void> | undefined;
 let listenerRetry: ReturnType<typeof setTimeout> | undefined;
 let tauriListenerEpoch = 0;
@@ -156,17 +159,38 @@ async function shellRetainsWindow(): Promise<boolean> {
   return disposition === "retained";
 }
 
+function hasAllTauriListeners(): boolean {
+  return Boolean(
+    disposeCloseListener &&
+    disposeExitRequestedListener &&
+    disposeExitCancelledListener &&
+    pendingExitChecked,
+  );
+}
+
+function disposeTauriListeners(): void {
+  disposeCloseListener?.();
+  disposeCloseListener = undefined;
+  disposeExitRequestedListener?.();
+  disposeExitRequestedListener = undefined;
+  disposeExitCancelledListener?.();
+  disposeExitCancelledListener = undefined;
+  pendingExitChecked = false;
+}
+
 function installTauriCloseListener(): void {
-  if (!isTauriRuntime() || tauriListenerPending || disposeTauriListener) return;
-  clearTimeout(listenerRetry);
-  const epoch = ++tauriListenerEpoch;
-  tauriListenerPending = import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
-    if (flushes.size === 0 || epoch !== tauriListenerEpoch) return;
+  if (!isTauriRuntime() || tauriListenerPending || hasAllTauriListeners()) return;
+  if (listenerRetry) {
+    clearTimeout(listenerRetry);
+    listenerRetry = undefined;
+  }
+  const epoch = tauriListenerEpoch;
+  const stale = () => flushes.size === 0 || epoch !== tauriListenerEpoch;
+  const run = import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+    if (stale()) return;
     const appWindow = getCurrentWindow();
-    const releases: Array<() => void> = [];
-    const dispose = () => { for (const release of releases) release(); };
-    try {
-      releases.push(await appWindow.onCloseRequested(async (event) => {
+    if (!disposeCloseListener) {
+      const release = await appWindow.onCloseRequested(async (event) => {
         event.preventDefault();
         if (closing || appExit) return;
         const controller = new AbortController();
@@ -185,24 +209,38 @@ function installTauriCloseListener(): void {
           releaseInput();
           if (closing === controller) closing = undefined;
         }
-      }));
-      releases.push(await listenHostEvent<ExitRequest>("app-exit-requested", ({ payload }) => { void prepareApplicationExit(payload); }));
-      releases.push(await listenHostEvent<ExitRequest>("app-exit-cancelled", ({ payload }) => cancelApplicationExit(payload)));
-      if (flushes.size === 0 || epoch !== tauriListenerEpoch) { dispose(); return; }
-      disposeTauriListener = dispose;
+      });
+      if (stale()) { release(); return; }
+      disposeCloseListener = release;
+    }
+    if (!disposeExitRequestedListener) {
+      const release = await listenHostEvent<ExitRequest>("app-exit-requested", ({ payload }) => { void prepareApplicationExit(payload); });
+      if (stale()) { release(); return; }
+      disposeExitRequestedListener = release;
+    }
+    if (!disposeExitCancelledListener) {
+      const release = await listenHostEvent<ExitRequest>("app-exit-cancelled", ({ payload }) => cancelApplicationExit(payload));
+      if (stale()) { release(); return; }
+      disposeExitCancelledListener = release;
+    }
+    if (!pendingExitChecked) {
       const { invoke } = await import("@tauri-apps/api/core");
       const pending = await invoke<ExitRequest | null>("pending_app_exit");
-      if (pending && flushes.size > 0 && epoch === tauriListenerEpoch) void prepareApplicationExit(pending);
-    } catch (error) {
-      dispose();
-      if (disposeTauriListener === dispose) disposeTauriListener = undefined;
-      throw error;
+      if (stale()) return;
+      pendingExitChecked = true;
+      if (pending) void prepareApplicationExit(pending);
     }
   }).catch((error: unknown) => console.error("failed to install durable window-exit handlers; retrying", error))
     .finally(() => {
-      tauriListenerPending = undefined;
-      if (flushes.size > 0 && !disposeTauriListener) listenerRetry = setTimeout(installTauriCloseListener, 1_500);
+      if (tauriListenerPending === run) tauriListenerPending = undefined;
+      if (!stale() && !hasAllTauriListeners() && !listenerRetry) {
+        listenerRetry = setTimeout(() => {
+          listenerRetry = undefined;
+          installTauriCloseListener();
+        }, 1_500);
+      }
     });
+  tauriListenerPending = run;
 }
 
 export function watchWindowExit(flush: ExitFlush, resources?: CloseResources): () => void {
@@ -215,13 +253,16 @@ export function watchWindowExit(flush: ExitFlush, resources?: CloseResources): (
     closeResources.delete(flush);
     if (flushes.size !== 0) return;
     tauriListenerEpoch += 1;
-    clearTimeout(listenerRetry);
+    tauriListenerPending = undefined;
+    if (listenerRetry) {
+      clearTimeout(listenerRetry);
+      listenerRetry = undefined;
+    }
     closing?.abort();
     closing = undefined;
     if (appExit) cancelApplicationExit({ request_id: appExit.id });
     disposeDOMListeners?.();
     disposeDOMListeners = undefined;
-    disposeTauriListener?.();
-    disposeTauriListener = undefined;
+    disposeTauriListeners();
   };
 }

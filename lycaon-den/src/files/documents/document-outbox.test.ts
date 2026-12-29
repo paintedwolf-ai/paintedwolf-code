@@ -37,6 +37,34 @@ describe("native preservation errors", () => {
     invoke.mockResolvedValueOnce([]);
     await expect(documentOutbox().read("document")).resolves.toEqual([]);
   });
+
+  it("forwards atomic unchanged retirement to native storage and wraps failures", async () => {
+    const expected = [{
+      kind: "update" as const,
+      documentId: "document",
+      projectId: "project",
+      rootId: "root",
+      fileId: "file",
+      path: "notes.md",
+      clientId: "client-a",
+      replicaId: 1,
+      epoch: 1,
+      operationId: "op-1",
+      update: "AA==",
+      acknowledged: false,
+      sequence: 1,
+      sessionId: "",
+    }];
+    invoke.mockResolvedValueOnce(1);
+    await expect(documentOutbox().retireUnchanged("document", expected)).resolves.toBe(1);
+    expect(invoke).toHaveBeenLastCalledWith("retire_document_outbox_unchanged", {
+      documentId: "document",
+      expected,
+    });
+
+    invoke.mockRejectedValueOnce("native lock failed");
+    await expect(documentOutbox().retireUnchanged("document", expected)).rejects.toBeInstanceOf(DocumentStorageError);
+  });
 });
 
 describe("update encoding", () => {

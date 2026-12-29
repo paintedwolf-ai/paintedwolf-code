@@ -6,11 +6,13 @@ export const twMerge = extendTailwindMerge({
     classGroups: {
       btn: [
         "btn-primary",
+        "btn-primary-compact",
         "btn-secondary",
         "btn-ghost",
         "btn-link",
         "btn-icon",
         "btn-danger",
+        "btn-no",
       ],
       "den-control": ["den-input", "den-select", "den-rules-input"],
     },
