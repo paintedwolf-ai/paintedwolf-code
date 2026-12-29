@@ -152,12 +152,30 @@ class GenerationNoticesTests(unittest.TestCase):
         )
         return subprocess.run(["bun", str(program), str(root_dir), str(opengrep_dir)], capture_output=True, text=True)
 
+    def _pinned_catalog_names(self, root_dir: Path) -> set[str]:
+        program = root_dir / "list_pinned.ts"
+        program.write_text(
+            "import {readFileSync} from 'node:fs';\n"
+            "import {join} from 'node:path';\n"
+            "const root = process.argv[2];\n"
+            "const bins = (Bun.YAML.parse(readFileSync(join(root, 'licensing/bundled-binaries.yaml'), 'utf8')) as {binaries?: Array<{name: string; pin?: unknown}>}).binaries ?? [];\n"
+            "const rules = (Bun.YAML.parse(readFileSync(join(root, 'licensing/bundled-rules.yaml'), 'utf8')) as {rule_packs?: Array<{name: string; pin?: unknown}>}).rule_packs ?? [];\n"
+            "const names = [...bins, ...rules].filter((e) => e.pin !== undefined && e.pin !== null).map((e) => e.name);\n"
+            "console.log(JSON.stringify(names));\n"
+        )
+        result = subprocess.run(["bun", str(program), str(root_dir)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        names = json.loads(result.stdout)
+        self.assertGreater(len(names), 0, "expected at least one pinned catalog entry")
+        return set(names)
+
     def test_every_pinned_entry_follows_pin_updates(self):
         import re
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             og = self._copy_notice_inputs(root)
+            catalog_pinned = self._pinned_catalog_names(root)
             baseline = self._run_catalog_render(root, og)
             self.assertEqual(baseline.returncode, 0, baseline.stderr)
             self.assertNotIn("{{pin:", baseline.stdout)
@@ -166,6 +184,7 @@ class GenerationNoticesTests(unittest.TestCase):
             # mutating every copied pin file, confirming each file changed, and
             # confirming the rendered notice contains every new value and drops every old one.
             replacements: list[tuple[str, str]] = []
+            mutated_entries: set[str] = set()
 
             # 1. gitengine/pin.yaml: git, git-lfs, paintedwolf-git
             git_pin_path = root / "lycaon/config/gitengine/pin.yaml"
@@ -182,6 +201,7 @@ class GenerationNoticesTests(unittest.TestCase):
             )
             self.assertNotEqual(git_pin_after, git_pin_before)
             git_pin_path.write_text(git_pin_after)
+            mutated_entries.update(["git", "git-lfs", "paintedwolf-git (Linux Git toolchain)"])
             replacements.extend([
                 (f"### git {old_git}", f"### git {new_git}"),
                 (f"### git-lfs {old_lfs}", f"### git-lfs {new_lfs}"),
@@ -198,6 +218,7 @@ class GenerationNoticesTests(unittest.TestCase):
             ocr_pin_after = ocr_pin_before.replace(old_ocr_full, f"{new_tess}+paintedwolf.99")
             self.assertNotEqual(ocr_pin_after, ocr_pin_before)
             ocr_pin_path.write_text(ocr_pin_after)
+            mutated_entries.add("tesseract")
             replacements.append((f"### tesseract {old_tess}", f"### tesseract {new_tess}"))
 
             # 3. chrome_pin.go: chrome-headless-shell
@@ -208,6 +229,7 @@ class GenerationNoticesTests(unittest.TestCase):
             chrome_after = chrome_before.replace(f'"{old_chrome}"', f'"{new_chrome}"')
             self.assertNotEqual(chrome_after, chrome_before)
             chrome_pin_path.write_text(chrome_after)
+            mutated_entries.add("chrome-headless-shell")
             replacements.append((f"### chrome-headless-shell {old_chrome}", f"### chrome-headless-shell {new_chrome}"))
 
             # 4. fonts/provenance.yaml: Inter and JetBrains Mono
@@ -221,6 +243,7 @@ class GenerationNoticesTests(unittest.TestCase):
             )
             self.assertNotEqual(fonts_after, fonts_before)
             fonts_pin_path.write_text(fonts_after)
+            mutated_entries.update(["Inter", "JetBrains Mono"])
             replacements.extend([
                 (f"### Inter {old_inter}", f"### Inter {new_inter}"),
                 (f"### JetBrains Mono {old_jb}", f"### JetBrains Mono {new_jb}"),
@@ -251,6 +274,7 @@ class GenerationNoticesTests(unittest.TestCase):
             mlx_after = json.dumps(mlx_pin)
             self.assertNotEqual(mlx_after, mlx_before)
             mlx_pin_path.write_text(mlx_after)
+            mutated_entries.add("MLX")
             replacements.extend([
                 (f"### MLX {old_mlx_ver}", "### MLX 9.39.9"),
                 (old_mlx_commit, "1111111111111111111111111111111111111111"),
@@ -272,6 +296,7 @@ class GenerationNoticesTests(unittest.TestCase):
             laya_after = json.dumps(laya_doc)
             self.assertNotEqual(laya_after, laya_before)
             laya_pin_path.write_text(laya_after)
+            mutated_entries.add("Laya multilingual checkpoint")
             replacements.append((f"### Laya multilingual checkpoint {old_laya_short}",
                                  f"### Laya multilingual checkpoint {new_laya_full[:12]}"))
 
@@ -285,6 +310,7 @@ class GenerationNoticesTests(unittest.TestCase):
             llama_after = json.dumps(llama_doc)
             self.assertNotEqual(llama_after, llama_before)
             llama_pin_path.write_text(llama_after)
+            mutated_entries.add("llama.cpp generation adapter")
             replacements.append((old_llama, new_llama))
 
             # 8. kingfisher/manifest.yaml: Kingfisher secret definitions
@@ -295,8 +321,17 @@ class GenerationNoticesTests(unittest.TestCase):
             kf_after = kf_before.replace(f"version: {old_kf}", f"version: {new_kf}")
             self.assertNotEqual(kf_after, kf_before)
             kf_pin_path.write_text(kf_after)
+            mutated_entries.add("Kingfisher secret definitions")
             replacements.append((f"### Kingfisher secret definitions {old_kf}",
                                  f"### Kingfisher secret definitions {new_kf}"))
+
+            self.assertEqual(
+                mutated_entries,
+                catalog_pinned,
+                f"pinned catalog entries must match mutated entries; "
+                f"missing={sorted(catalog_pinned - mutated_entries)}, "
+                f"extra={sorted(mutated_entries - catalog_pinned)}",
+            )
 
             updated = self._run_catalog_render(root, og)
             self.assertEqual(updated.returncode, 0, updated.stderr)
