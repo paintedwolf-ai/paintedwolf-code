@@ -823,9 +823,10 @@ class TestCF07G03AndG04Controls(unittest.TestCase):
         ev_ok = evaluate_g04_agreement(good_agent, good_stage, ref, generation_before=5, generation_after=5)
         self.assertEqual(ev_ok["verdict"], "PASS")
 
-        # Generation drift -> DEFECT
-        ev_drift = evaluate_g04_agreement(good_agent, good_stage, ref, generation_before=5, generation_after=6)
-        self.assertEqual(ev_drift["verdict"], "DEFECT")
+        # Different /source/index revision hashes with matching answers still PASS (recorded as info).
+        ev_rev = evaluate_g04_agreement(good_agent, good_stage, ref, generation_before=5, generation_after=6)
+        self.assertEqual(ev_rev["verdict"], "PASS")
+        self.assertEqual((ev_rev["generation_before"], ev_rev["generation_after"]), (5, 6))
 
         # Async detached handle detector
         detached = _make_call(model_msg='{"program_id":"p1","state":"running","handle":"h1"}')

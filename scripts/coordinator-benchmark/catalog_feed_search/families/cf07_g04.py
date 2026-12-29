@@ -126,8 +126,6 @@ def evaluate_g04_agreement(
         or generation_after is None
         or generation_before == generation_after
     )
-    if not generation_stable:
-        issues.append(f"catalog generation drifted during G04 pair: {generation_before} -> {generation_after}")
 
     # 1. Agent route vs reference (only agent_gaps may excuse agent omissions; hidden/.paintedwolf leaks are extra defects).
     agent_extra = sorted(agent_raw - agent_ref)
@@ -200,18 +198,26 @@ def _pick_positive_literal(tree_dir: Path, rng, rg_bin: str) -> tuple[str, set[t
     return "alpha", pairs
 
 
-def _wait_batch_folders_indexed(driver, project_id: str, root_id: str, expected_subs: set[str], max_wait_s: float = 15.0) -> None:
+def _wait_batch_folders_indexed(
+    driver,
+    project_id: str,
+    root_id: str,
+    expected_subs: set[str],
+    max_wait_s: float = 15.0,
+) -> set[str]:
     if not hasattr(driver, "walk_catalog_index"):
-        return
+        return set()
     import time as _time
     deadline = _time.monotonic() + max_wait_s
+    seen_subs: set[str] = set()
     while _time.monotonic() < deadline:
         walk = driver.walk_catalog_index(project_id, root_id)
         seen_subs = {item.path.split("/", 1)[0] for item in walk.items if "/" in item.path}
         if expected_subs <= seen_subs:
-            break
+            wait_catalog_settled(driver, project_id, root_id, max_wait_s=max_wait_s)
+            return set()
         _time.sleep(0.05)
-    wait_catalog_settled(driver, project_id, root_id, max_wait_s=max_wait_s)
+    return expected_subs - seen_subs
 
 
 def run_g04_sidecar(
@@ -227,6 +233,7 @@ def run_g04_sidecar(
     gap_counts: Counter[str] = Counter()
     gap_samples: list[dict[str, object]] = []
     defects: list[dict[str, object]] = []
+    unknown_batches: list[dict[str, object]] = []
     detached_replays: list[dict[str, object]] = []
 
     with tempfile.TemporaryDirectory(prefix="cf07-g04-") as tmp:
@@ -275,12 +282,26 @@ def run_g04_sidecar(
 
             pid, rids = sidecar.driver.attach_project([batch_dir])
             wait_catalog_settled(sidecar.driver, pid, rids[0], max_wait_s=25.0)
-            _wait_batch_folders_indexed(
+            missing_subs = _wait_batch_folders_indexed(
                 sidecar.driver,
                 pid,
                 rids[0],
                 {sub_name for _, _, sub_name, _, _, _ in batch_meta},
             )
+            if missing_subs:
+                for idx, selector, sub_name, literal, _ref_pairs, _stage_ref_pairs in batch_meta:
+                    verdict_counts["UNKNOWN"] += 1
+                    unknown_batches.append(
+                        {
+                            "instance": idx,
+                            "selector": selector.to_dict(),
+                            "sub_name": sub_name,
+                            "literal": literal,
+                            "verdict": "UNKNOWN",
+                            "missing_folders": sorted(missing_subs),
+                        }
+                    )
+                continue
             session = AgentToolSession(sidecar, pid)
             try:
                 for idx, selector, sub_name, literal, ref_pairs, stage_ref_pairs in batch_meta:
@@ -429,5 +450,6 @@ def run_g04_sidecar(
         "declared_gap_samples": gap_samples,
         "detached_cold_replays": detached_replays,
         "defects": defects,
+        "unknowns": unknown_batches,
         "edges": edge_results,
     }

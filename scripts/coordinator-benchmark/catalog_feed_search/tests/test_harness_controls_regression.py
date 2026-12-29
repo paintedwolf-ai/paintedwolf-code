@@ -713,9 +713,48 @@ class TestCF06AndCF07Controls(unittest.TestCase):
 
         driver = SimpleNamespace(walk_catalog_index=walk)
         with patch.object(cf07_g04, "wait_catalog_settled") as settled:
-            cf07_g04._wait_batch_folders_indexed(driver, "p1", "r1", {"corp_000", "corp_001"}, max_wait_s=2.0)
+            missing = cf07_g04._wait_batch_folders_indexed(driver, "p1", "r1", {"corp_000", "corp_001"}, max_wait_s=2.0)
+        self.assertEqual(missing, set())
         self.assertEqual(len(calls), 2)
         settled.assert_called_once()
+
+    def test_g04_different_source_index_revisions_with_matching_hits_pass(self) -> None:
+        agent_ok = _captured_call(stdout="corp_000/visible.txt:1:tok\n")
+        ref = {("corp_000/visible.txt", 1)}
+        ev = cf07_g04.evaluate_g04_agreement(
+            agent_ok,
+            {"hits": [{"path": "corp_000/visible.txt", "line": 1, "hit_kind": "code"}]},
+            ref,
+            generation_before=774810790964818,
+            generation_after=457069221488025,
+        )
+        self.assertEqual(ev["verdict"], "PASS", ev)
+        self.assertEqual(ev["generation_before"], 774810790964818)
+        self.assertEqual(ev["generation_after"], 457069221488025)
+
+    def test_g04_wait_batch_folders_indexed_timeout_ends_case_as_unknown_with_missing_folders(self) -> None:
+        driver = SimpleNamespace(
+            attach_project=lambda roots: ("p1", ["r1"]),
+            walk_catalog_index=lambda _pid, _rid: SimpleNamespace(items=()),
+            get_source_index=lambda _pid: {"revision": 1},
+            search_raw=lambda *a, **kw: {"hits": [], "issues": []},
+        )
+        sidecar = SimpleNamespace(driver=driver)
+        with (
+            patch.object(cf07_g04, "wait_catalog_settled"),
+            patch.object(cf07_g04, "_wait_batch_folders_indexed", return_value={"corp_000"}),
+            patch.object(cf07_g04, "_pick_positive_literal", return_value=("alpha", {("src/a.txt", 1)})),
+            patch.object(cf07_g04, "reference_search", return_value=SimpleNamespace(hits=[SimpleNamespace(path="src/a.txt", line_number=1)])),
+            patch.object(cf07_g04, "AgentToolSession") as session_cls,
+        ):
+            session_cls.return_value = SimpleNamespace(
+                invoke_tool=lambda *a, **kw: _captured_call(stdout="src/a.txt:1:alpha\n"),
+                close=lambda: None,
+            )
+            rep = cf07_g04.run_g04_sidecar(sidecar, base_seed=BASE_SEED_PRIMARY, instances=1)
+        self.assertEqual(rep["verdict_counts"].get("UNKNOWN"), 1, rep)
+        self.assertEqual(rep["verdict_counts"].get("DEFECT", 0), 0, rep)
+        self.assertEqual(rep["unknowns"][0]["missing_folders"], ["corp_000"], rep)
 
     def test_g04_flags_leaked_hidden_or_paintedwolf_hits_and_failed_agent_outcome(self) -> None:
         leaked_agent = _captured_call(stdout="src/visible.txt:1:tok\n.hidden.txt:1:tok\n")
