@@ -368,4 +368,50 @@ describe("Git walk review", () => {
       expect(open).not.toHaveBeenCalled();
     }
   });
+
+  it("cancels a file open clicked in the old comparison once the new comparison is shown", async () => {
+    const parent1 = "a".repeat(40);
+    const parent2 = "e".repeat(40);
+    const parent1Review = gitReview([gitReviewFile("old.ts")], {
+      before_commit: parent1,
+      files_total: 1,
+    });
+    parent1Review.commit.parents = [parent1, parent2];
+    const parent2Review = gitReview([gitReviewFile("new.ts")], {
+      before_commit: parent2,
+      files_total: 1,
+    });
+    parent2Review.commit.parents = [parent1, parent2];
+
+    const pendingParent2 = deferred<SourceGitReview>();
+    const pendingOldOpen = deferred<SourceComparison>();
+    const open = vi.fn();
+    const compare = vi.fn(() => pendingOldOpen.promise);
+    const host = sourceReaderFixture(compare);
+    const list = vi.fn<LycaonClient["getProjectSourceGitReview"]>(async (_project, _change, opts) =>
+      opts?.parent === 2 ? pendingParent2.promise : parent1Review,
+    );
+    const client = stubClient({ getProjectSourceGitReview: list, ...host.methods });
+    const step = gitReviewStep();
+    render(() => <WalkGitReview projectId="p1" step={step} client={client} onOpenGitFile={open} onOpenFile={vi.fn()} />);
+
+    await waitFor(() => reviewRow("old.ts"));
+    // Switch to parent 2 and wait until its request is in flight (parent 1 remains displayed).
+    fireEvent.click(assertNamedControl(screen.getByTestId("git-review-parent-select"), "button"));
+    fireEvent.click(await screen.findByTestId("git-review-parent-select-option-2"));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    // Click a file from the still-displayed old comparison while parent 2 loads.
+    fireEvent.click(reviewRow("old.ts"));
+    await waitFor(() => expect(compare).toHaveBeenCalledOnce());
+
+    // New comparison finishes loading and replaces the displayed list.
+    pendingParent2.resolve(parent2Review);
+    await waitFor(() => reviewRow("new.ts"));
+
+    // Late resolution of the old comparison's file open must not open after the new comparison is shown.
+    pendingOldOpen.resolve(gitReviewComparison());
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+    expect(open).not.toHaveBeenCalled();
+    expect(noticeRows()).toEqual([]);
+  });
 });
