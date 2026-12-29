@@ -6,7 +6,9 @@ import { Composer } from "../../test/composer-view-fixture.tsx";
 import { stubClient } from "../../test/client-fixture.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createShellChatActions } from "../shell/shell-chat-actions.ts";
-import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
+import { bindAppConnection, setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
+import { connectionServicesFixture } from "../../test/connection-services-fixture.ts";
+import { resetSessionSnapshotReads } from "../../api/session-snapshot-refresh.ts";
 import { addToChat } from "../../chat/composer/add-to-chat.ts";
 import { resetComposerAttachmentsForTests } from "../../chat/composer/composer-attachment-store.ts";
 import { resetComposerDraftsForTests } from "../../chat/composer/composer-drafts.ts";
@@ -44,6 +46,8 @@ describe("Composer /exit with staged attachments", () => {
       updated_at: "2026-01-01T00:00:00Z",
     };
     appStore.actions.setCurrentSession(session);
+    resetSessionSnapshotReads(appStore);
+    bindAppConnection(connectionServicesFixture({ app: appStore }));
     const activeRun: WorkflowRun = {
       id: "run-1",
       session_id: sessionId,
@@ -74,6 +78,10 @@ describe("Composer /exit with staged attachments", () => {
       exitWorkflowRun,
       sendPrompt,
       getSession: vi.fn(async () => session),
+      getActiveWorkflowRun: vi.fn(async () => null),
+      listSessionWorkflowRuns: vi.fn(async () => ({ runs: [exitedRun] })),
+      listWorkflows: vi.fn(async () => []),
+      listBlueprints: vi.fn(async () => []),
     });
     setLycaonClientForTest(client);
 
