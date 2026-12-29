@@ -9,7 +9,7 @@ import { configureLaunchDriver, driveLaunch, haltLaunch, wakeLaunch } from "./ho
 import { applyHostState, homeLaunches, saveComposition, stageLaunchBytes, submitHomeLaunch, updateLaunch } from "./home-launches.ts";
 import { flushHomeLaunchWrites, resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
 import { memoryHomeOutbox } from "./home-outbox-memory.ts";
-import type { LaunchChip } from "./home-launch-model.ts";
+import type { LaunchChip, LaunchRecord } from "./home-launch-model.ts";
 
 vi.mock("../../platform/files/external-attachment-import.ts", () => ({
   importExternalAttachment: vi.fn(),
@@ -1051,7 +1051,26 @@ describe("home launch persistence", () => {
     expect(secondClient.sendPrompt).not.toHaveBeenCalled();
   });
 
-  it("discards stale prepared prompt when text, mode, or a chip changes mid-upload while preserving host progress", async () => {
+  it.each([
+    {
+      field: "text",
+      mutate: (r: LaunchRecord): LaunchRecord => ({ ...r, text: "Edited draft", firstPrompt: undefined }),
+      expectedPrompt: { text: "Edited draft", mode: "agent" },
+      expectedLabel: "old.txt",
+    },
+    {
+      field: "mode",
+      mutate: (r: LaunchRecord): LaunchRecord => ({ ...r, mode: "ask", firstPrompt: undefined }),
+      expectedPrompt: { text: "Original draft", mode: "ask" },
+      expectedLabel: "old.txt",
+    },
+    {
+      field: "chips",
+      mutate: (r: LaunchRecord, newChip: LaunchChip): LaunchRecord => ({ ...r, chips: [newChip], firstPrompt: undefined }),
+      expectedPrompt: { text: "Original draft", mode: "agent" },
+      expectedLabel: "new.txt",
+    },
+  ])("discards stale prepared prompt when $field changes mid-upload while preserving host progress", async ({ mutate, expectedPrompt, expectedLabel }) => {
     let uploadCalls = 0;
     let firstUploadStarted!: () => void;
     let releaseFirstUpload!: () => void;
@@ -1084,20 +1103,18 @@ describe("home launch persistence", () => {
     void driveLaunch(id);
     await firstUploadStartedPromise;
 
-    // Simulate internal host progress update AND user edit (text, mode, and same-count chip replacement).
     host.revision = 9;
     applyHostState(id, host.view(id));
-    updateLaunch(id, (r) => ({ ...r, text: "Edited draft", mode: "ask", chips: [newChip], firstPrompt: undefined }));
+    updateLaunch(id, (r) => mutate(r, newChip));
     releaseFirstUpload();
 
     await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]));
     expect(host.prompts).toHaveLength(1);
     expect(host.prompts[0]).toMatchObject({
-      text: "Edited draft",
-      mode: "ask",
+      ...expectedPrompt,
       attachments: [expect.objectContaining({ blob_id: "2".repeat(64) })],
     });
-    expect(homeLaunches.record(id)?.firstPrompt?.attachmentLabels).toEqual(["new.txt"]);
+    expect(homeLaunches.record(id)?.firstPrompt?.attachmentLabels).toEqual([expectedLabel]);
     expect(homeLaunches.record(id)?.hostState?.revision).toBeGreaterThanOrEqual(9);
   });
 
@@ -1155,6 +1172,10 @@ describe("home launch persistence", () => {
 
     await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker?.code).toBe("send_refused"));
     expect(uploadCalls).toBe(1);
+    // The refused file is marked on the launch so remove/replace actions appear in the UI.
+    expect(homeLaunches.record(id)?.chips).toEqual([
+      expect.objectContaining({ kind: "reject", itemId, name: "huge.txt" }),
+    ]);
 
     // Unrelated connection wakes must not spin-retry a persistent refusal.
     reconnect();
