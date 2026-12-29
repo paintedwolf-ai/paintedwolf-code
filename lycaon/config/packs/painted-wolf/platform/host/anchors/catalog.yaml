@@ -208,6 +208,8 @@ anchors:
         fixed: { type: "object[]" }
         introduced_omitted_count: { type: int }
         fixed_omitted_count: { type: int }
+        introduced_by_edits: { type: bool }
+        fixed_by_edits: { type: bool }
 
   - id: process.finished
     title: Process finished

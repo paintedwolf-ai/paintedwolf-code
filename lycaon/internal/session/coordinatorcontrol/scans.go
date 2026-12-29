@@ -76,6 +76,9 @@ func (m *Scans) Delta(ctx context.Context, scan api.CodeScan, introduced, fixed 
 	if m == nil || m.Sessions == nil || strings.TrimSpace(scan.CanonicalPath) == "" || (len(introduced) == 0 && len(fixed) == 0) {
 		return
 	}
+	baseCompared := scan.Delta != nil && scan.Delta.Status == "complete" && scan.Delta.Counts != nil
+	introducedByEdits := baseCompared && len(introduced) > 0 && scan.Delta.Counts.Introduced == len(introduced)
+	fixedByEdits := baseCompared && len(fixed) > 0 && scan.Delta.Counts.Fixed == len(fixed)
 	data := map[string]any{
 		"scan_id":                  scan.ID,
 		"scanner_id":               scan.ScannerID,
@@ -85,6 +88,8 @@ func (m *Scans) Delta(ctx context.Context, scan api.CodeScan, introduced, fixed 
 		"fixed":                    scanDeltaNoteRows(fixed),
 		"introduced_omitted_count": max(0, len(introduced)-scanDeltaNoteLimit),
 		"fixed_omitted_count":      max(0, len(fixed)-scanDeltaNoteLimit),
+		"introduced_by_edits":      introducedByEdits,
+		"fixed_by_edits":           fixedByEdits,
 	}
 	rt := m.Runtime
 	var after string

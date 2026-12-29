@@ -22,11 +22,11 @@ schema:
       type: string
       description: >-
         Loopback URL of a running app. Host-local TCP is on the browser floor.
-        Start its server with command background:true and pass process_handle.
+        Start its server with a trailing `&` in command and pass process_handle.
         Use project_dir for static trees; file:// and remote hosts are refused.
     process_handle:
       type: string
-      description: Running handle from command background:true for the loopback app.
+      description: Running handle from a background command (trailing `&`) for the loopback app.
     download_dir:
       type: string
       description: >-
