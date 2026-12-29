@@ -78,8 +78,11 @@ fn build_macos_alert(
     let mut cancel_button = None;
     for button in &ordered_buttons {
         let ns_button = alert.addButtonWithTitle(&NSString::from_str(button.label));
-        // Keep the first (default Cancel) button's native Return ("\r") key equivalent;
-        // Escape is routed to `cancel_button` separately so both Return and Escape keep working.
+        // AppKit overrides the first button's default Return ("\r") with Escape ("\u{1b}")
+        // when titled "Cancel"; set Return explicitly here and route Escape via `install_escape_monitor`.
+        if button.is_default {
+            ns_button.setKeyEquivalent(&NSString::from_str("\r"));
+        }
         if button.action == DialogAction::Cancel {
             cancel_button = Some(ns_button);
         }
