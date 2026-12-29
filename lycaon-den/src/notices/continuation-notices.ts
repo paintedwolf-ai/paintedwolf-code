@@ -5,6 +5,7 @@ import { CONTINUATION_STATE } from "../api/vocab.generated.ts";
 
 let hostBoot: { host: string; boot: string } | undefined;
 const pending = new Map<string, { project: string; action: ActionContinuation }>();
+const terminal = new Set<string>();
 const restarted = new Map<string, { project: string; action: ActionContinuation }>();
 
 const current = new Map<string, { revision: number; id?: string; project: string }>();
@@ -35,9 +36,11 @@ export function resetContinuationNotices(): void {
 export function applyActionContinuation(project: string, action: ActionContinuation): void {
   if (!hostBoot || action.boot_id !== hostBoot.boot) return;
   if (action.state === CONTINUATION_STATE.PENDING) {
+    if (terminal.has(action.continuation_id)) return;
     pending.set(action.continuation_id, { project, action });
   } else {
     pending.delete(action.continuation_id);
+    terminal.add(action.continuation_id);
     if (action.state === CONTINUATION_STATE.CONTINUED) clearRestartNotice(action.session_id);
   }
 }
@@ -45,6 +48,7 @@ export function applyActionContinuation(project: string, action: ActionContinuat
 export function noteContinuationHostBoot(host: string, boot?: string): void {
   if (hostBoot && hostBoot.host !== host) {
     pending.clear();
+    terminal.clear();
     for (const session of restarted.keys()) clearRestartNotice(session);
     hostBoot = undefined;
   }
@@ -66,6 +70,7 @@ export function noteContinuationHostBoot(host: string, boot?: string): void {
       }, project, action.session_id);
     }
     pending.clear();
+    terminal.clear();
   }
   hostBoot = { host, boot };
 }

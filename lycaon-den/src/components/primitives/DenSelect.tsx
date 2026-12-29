@@ -243,9 +243,13 @@ export function DenSelect(props: Props) {
     }
   };
 
-  createEffect(open, (isOpen) => {
-    if (isOpen) queueMicrotask(focusActive);
-  }, { schedule: true });
+  createEffect(
+    () => (open() ? active() : null),
+    (index) => {
+      if (index !== null) queueMicrotask(focusActive);
+    },
+    { schedule: true },
+  );
 
   onCleanup(() => {
     if (typeaheadTimer) clearTimeout(typeaheadTimer);

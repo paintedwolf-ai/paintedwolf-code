@@ -448,11 +448,13 @@ index 0b15b00..98fe1ed 100644
                                  else
                                      this.win.scrollBy(0, diff);
                                  scrollAnchorHeight = -1;
-@@ -8240,9 +8408,16 @@ class EditorView {
+@@ -8240,9 +8408,18 @@ class EditorView {
              this.updateState = 0 /* UpdateState.Idle */;
              this.measureScheduled = -1;
          }
-+        // Frame measurements also settle the state used by scroll batching.
++        // Frame measurements also settle the offsets and state used by scroll batching.
++        this.observer.measuredScrollTop = this.scrollDOM.scrollTop;
++        this.observer.measuredScrollLeft = this.scrollDOM.scrollLeft;
 +        this.observer.measuredScrollState = this.state;
          if (updated && !updated.empty)
              for (let listener of this.state.facet(updateListener))
@@ -465,7 +467,7 @@ index 0b15b00..98fe1ed 100644
      }
      /**
      Get the CSS classes for the currently active editor themes.
-@@ -8304,6 +8479,21 @@ class EditorView {
+@@ -8304,6 +8481,21 @@ class EditorView {
              this.measure(false);
      }
      /**
@@ -487,7 +489,7 @@ index 0b15b00..98fe1ed 100644
      Schedule a layout measurement, optionally providing callbacks to
      do custom DOM measuring followed by a DOM write phase. Using
      this is preferable reading DOM layout directly from, for
-@@ -8933,6 +9123,7 @@ example a horizontally fixed gutter). Not to be confused with
+@@ -8933,6 +9125,7 @@ example a horizontally fixed gutter). Not to be confused with
  [`cursorScrollMargin`](https://codemirror.net/6/docs/ref/#view.EditorView^cursorScrollMargin).
  */
  EditorView.scrollMargins = scrollMargins;
@@ -495,7 +497,7 @@ index 0b15b00..98fe1ed 100644
  /**
  This facet records whether a dark theme is active. The extension
  returned by [`theme`](https://codemirror.net/6/docs/ref/#view.EditorView^theme) automatically
-@@ -9284,7 +9475,10 @@ class RectangleMarker {
+@@ -9284,7 +9477,10 @@ class RectangleMarker {
              if (!pos)
                  return [];
              let base = getBase(view);
@@ -507,7 +509,7 @@ index 0b15b00..98fe1ed 100644
          }
          else {
              return rectanglesForRange(view, className, range);
-@@ -9492,10 +9686,12 @@ const selectionConfig = state.Facet.define({
+@@ -9492,10 +9688,12 @@ const selectionConfig = state.Facet.define({
          return state.combineConfig(configs, {
              cursorBlinkRate: 1200,
              drawRangeCursor: true,
@@ -521,7 +523,7 @@ index 0b15b00..98fe1ed 100644
          });
      }
  });
-@@ -9541,6 +9737,8 @@ const cursorLayer = layer({
+@@ -9541,6 +9739,8 @@ const cursorLayer = layer({
      above: true,
      markers(view) {
          let { state: state$1 } = view, conf = state$1.facet(selectionConfig);
@@ -530,7 +532,7 @@ index 0b15b00..98fe1ed 100644
          let cursors = [];
          for (let r of state$1.selection.ranges) {
              let prim = r == state$1.selection.main;
-@@ -9554,8 +9752,13 @@ const cursorLayer = layer({
+@@ -9554,8 +9754,13 @@ const cursorLayer = layer({
          return cursors;
      },
      update(update, dom) {
@@ -546,7 +548,7 @@ index 0b15b00..98fe1ed 100644
          let confChange = configChanged(update);
          if (confChange)
              setBlinkRate(update.state, dom);
-@@ -9567,7 +9770,10 @@ const cursorLayer = layer({
+@@ -9567,7 +9772,10 @@ const cursorLayer = layer({
      class: "cm-cursorLayer"
  });
  function setBlinkRate(state, dom) {
@@ -558,7 +560,7 @@ index 0b15b00..98fe1ed 100644
  }
  const selectionLayer = layer({
      above: false,
-@@ -11402,12 +11608,10 @@ const gutterView = ViewPlugin.fromClass(class {
+@@ -11402,12 +11610,10 @@ const gutterView = ViewPlugin.fromClass(class {
      }
      update(update) {
          if (this.updateGutters(update)) {
@@ -574,7 +576,7 @@ index 0b15b00..98fe1ed 100644
          }
          if (update.geometryChanged) {
              let min = (this.view.contentHeight / this.view.scaleY) + "px";
-@@ -11539,15 +11743,27 @@ class UpdateContext {
+@@ -11539,15 +11745,27 @@ class UpdateContext {
          this.i = 0;
          this.cursor = state.RangeSet.iter(gutter.markers, viewport.from);
      }
@@ -608,7 +610,7 @@ index 0b15b00..98fe1ed 100644
          }
          this.height = block.bottom;
          this.i++;
-@@ -11563,7 +11779,7 @@ class UpdateContext {
+@@ -11563,7 +11781,7 @@ class UpdateContext {
          let gutter = this.gutter;
          if (localMarkers.length == 0 && !gutter.config.renderEmptyElements)
              return;
@@ -617,7 +619,7 @@ index 0b15b00..98fe1ed 100644
      }
      widget(view, block) {
          let marker = this.gutter.config.widgetMarker(view, block.widget, block), markers = marker ? [marker] : null;
-@@ -11573,7 +11789,7 @@ class UpdateContext {
+@@ -11573,7 +11791,7 @@ class UpdateContext {
                  (markers || (markers = [])).push(marker);
          }
          if (markers)
@@ -626,7 +628,7 @@ index 0b15b00..98fe1ed 100644
      }
      finish() {
          let gutter = this.gutter;
-@@ -11617,6 +11833,14 @@ class SingleGutterView {
+@@ -11617,6 +11835,14 @@ class SingleGutterView {
          }
      }
      update(update) {
@@ -641,7 +643,7 @@ index 0b15b00..98fe1ed 100644
          let prevMarkers = this.markers;
          this.markers = asArray(this.config.markers(update.view));
          if (this.spacer && this.config.updateSpacer) {
-@@ -11638,6 +11862,9 @@ class GutterElement {
+@@ -11638,6 +11864,9 @@ class GutterElement {
          this.height = -1;
          this.above = 0;
          this.markers = [];
@@ -1150,11 +1152,13 @@ index 3ca4e26..44d07e7 100644
                                  else
                                      this.win.scrollBy(0, diff);
                                  scrollAnchorHeight = -1;
-@@ -8235,9 +8403,16 @@ class EditorView {
+@@ -8235,9 +8403,18 @@ class EditorView {
              this.updateState = 0 /* UpdateState.Idle */;
              this.measureScheduled = -1;
          }
-+        // Frame measurements also settle the state used by scroll batching.
++        // Frame measurements also settle the offsets and state used by scroll batching.
++        this.observer.measuredScrollTop = this.scrollDOM.scrollTop;
++        this.observer.measuredScrollLeft = this.scrollDOM.scrollLeft;
 +        this.observer.measuredScrollState = this.state;
          if (updated && !updated.empty)
              for (let listener of this.state.facet(updateListener))
@@ -1167,7 +1171,7 @@ index 3ca4e26..44d07e7 100644
      }
      /**
      Get the CSS classes for the currently active editor themes.
-@@ -8299,6 +8474,21 @@ class EditorView {
+@@ -8299,6 +8476,21 @@ class EditorView {
              this.measure(false);
      }
      /**
@@ -1189,7 +1193,7 @@ index 3ca4e26..44d07e7 100644
      Schedule a layout measurement, optionally providing callbacks to
      do custom DOM measuring followed by a DOM write phase. Using
      this is preferable reading DOM layout directly from, for
-@@ -8928,6 +9118,7 @@ example a horizontally fixed gutter). Not to be confused with
+@@ -8928,6 +9120,7 @@ example a horizontally fixed gutter). Not to be confused with
  [`cursorScrollMargin`](https://codemirror.net/6/docs/ref/#view.EditorView^cursorScrollMargin).
  */
  EditorView.scrollMargins = scrollMargins;
@@ -1197,7 +1201,7 @@ index 3ca4e26..44d07e7 100644
  /**
  This facet records whether a dark theme is active. The extension
  returned by [`theme`](https://codemirror.net/6/docs/ref/#view.EditorView^theme) automatically
-@@ -9279,7 +9470,10 @@ class RectangleMarker {
+@@ -9279,7 +9472,10 @@ class RectangleMarker {
              if (!pos)
                  return [];
              let base = getBase(view);
@@ -1209,7 +1213,7 @@ index 3ca4e26..44d07e7 100644
          }
          else {
              return rectanglesForRange(view, className, range);
-@@ -9487,10 +9681,12 @@ const selectionConfig = /*@__PURE__*/Facet.define({
+@@ -9487,10 +9683,12 @@ const selectionConfig = /*@__PURE__*/Facet.define({
          return combineConfig(configs, {
              cursorBlinkRate: 1200,
              drawRangeCursor: true,
@@ -1223,7 +1227,7 @@ index 3ca4e26..44d07e7 100644
          });
      }
  });
-@@ -9536,6 +9732,8 @@ const cursorLayer = /*@__PURE__*/layer({
+@@ -9536,6 +9734,8 @@ const cursorLayer = /*@__PURE__*/layer({
      above: true,
      markers(view) {
          let { state } = view, conf = state.facet(selectionConfig);
@@ -1232,7 +1236,7 @@ index 3ca4e26..44d07e7 100644
          let cursors = [];
          for (let r of state.selection.ranges) {
              let prim = r == state.selection.main;
-@@ -9549,8 +9747,13 @@ const cursorLayer = /*@__PURE__*/layer({
+@@ -9549,8 +9749,13 @@ const cursorLayer = /*@__PURE__*/layer({
          return cursors;
      },
      update(update, dom) {
@@ -1248,7 +1252,7 @@ index 3ca4e26..44d07e7 100644
          let confChange = configChanged(update);
          if (confChange)
              setBlinkRate(update.state, dom);
-@@ -9562,7 +9765,10 @@ const cursorLayer = /*@__PURE__*/layer({
+@@ -9562,7 +9767,10 @@ const cursorLayer = /*@__PURE__*/layer({
      class: "cm-cursorLayer"
  });
  function setBlinkRate(state, dom) {
@@ -1260,7 +1264,7 @@ index 3ca4e26..44d07e7 100644
  }
  const selectionLayer = /*@__PURE__*/layer({
      above: false,
-@@ -11397,12 +11603,10 @@ const gutterView = /*@__PURE__*/ViewPlugin.fromClass(class {
+@@ -11397,12 +11605,10 @@ const gutterView = /*@__PURE__*/ViewPlugin.fromClass(class {
      }
      update(update) {
          if (this.updateGutters(update)) {
@@ -1276,7 +1280,7 @@ index 3ca4e26..44d07e7 100644
          }
          if (update.geometryChanged) {
              let min = (this.view.contentHeight / this.view.scaleY) + "px";
-@@ -11534,15 +11738,27 @@ class UpdateContext {
+@@ -11534,15 +11740,27 @@ class UpdateContext {
          this.i = 0;
          this.cursor = RangeSet.iter(gutter.markers, viewport.from);
      }
@@ -1310,7 +1314,7 @@ index 3ca4e26..44d07e7 100644
          }
          this.height = block.bottom;
          this.i++;
-@@ -11558,7 +11774,7 @@ class UpdateContext {
+@@ -11558,7 +11776,7 @@ class UpdateContext {
          let gutter = this.gutter;
          if (localMarkers.length == 0 && !gutter.config.renderEmptyElements)
              return;
@@ -1319,7 +1323,7 @@ index 3ca4e26..44d07e7 100644
      }
      widget(view, block) {
          let marker = this.gutter.config.widgetMarker(view, block.widget, block), markers = marker ? [marker] : null;
-@@ -11568,7 +11784,7 @@ class UpdateContext {
+@@ -11568,7 +11786,7 @@ class UpdateContext {
                  (markers || (markers = [])).push(marker);
          }
          if (markers)
@@ -1328,7 +1332,7 @@ index 3ca4e26..44d07e7 100644
      }
      finish() {
          let gutter = this.gutter;
-@@ -11612,6 +11828,14 @@ class SingleGutterView {
+@@ -11612,6 +11830,14 @@ class SingleGutterView {
          }
      }
      update(update) {
@@ -1343,7 +1347,7 @@ index 3ca4e26..44d07e7 100644
          let prevMarkers = this.markers;
          this.markers = asArray(this.config.markers(update.view));
          if (this.spacer && this.config.updateSpacer) {
-@@ -11633,6 +11857,9 @@ class GutterElement {
+@@ -11633,6 +11859,9 @@ class GutterElement {
          this.height = -1;
          this.above = 0;
          this.markers = [];

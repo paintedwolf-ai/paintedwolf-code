@@ -197,6 +197,30 @@ describe("CodeMirror scroll measurement", () => {
     }
   });
 
+  it("remeasures when scrolling reverses back to a pre-deferral offset after a deferred frame drains", () => {
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+    try {
+      const timings: number[] = [];
+      view = mount(Array.from({ length: 200 }, (_, i) => `line ${i}`).join("\n"), [
+        EditorView.measureTiming.of((ms) => timings.push(ms)),
+      ]);
+      layOut(view);
+      const { scrollTo } = scrolled(view, timings);
+      const first = scrollTo(10);
+      // Same-frame scroll defers measurement to the next animation frame.
+      expect(scrollTo(20)).toBe(first);
+      // Drain the deferred frame so viewState settles at scrollTop = 20.
+      frames.splice(0).forEach((frame) => frame(0));
+      const afterDrain = timings.length;
+      expect(afterDrain).toBeGreaterThan(first);
+      // Reversing back to 10 must remeasure rather than matching the stale pre-deferral offset.
+      expect(scrollTo(10)).toBeGreaterThan(afterDrain);
+    } finally {
+      raf.mockRestore();
+    }
+  });
+
   it("reads the whole document only while printing", () => {
     view = mount("one\ntwo", []);
     const internals = view as unknown as ViewportInternals;

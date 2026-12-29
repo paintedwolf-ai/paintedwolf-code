@@ -77,3 +77,25 @@ it("settles pending work exactly once when the same host reconnects with a new b
   applyActionContinuation("p", { ...action, boot_id: "boot-two", continuation_id: "new", state: "continued" });
   expect(selectSessionNotices(store.index(), "s")).toHaveLength(0);
 });
+
+it("ignores a stale pending snapshot after the same continuation already reached terminal state", () => {
+  const store = createNoticeStore();
+  registerNoticePublisher(store);
+  noteContinuationHostBoot("install", "boot-one");
+  const action: ActionContinuation = {
+    boot_id: "boot-one", continuation_id: "done-1", session_id: "s",
+    action: "feedback", state: "pending", opened_at: "2026-01-01T00:00:00Z",
+  };
+  applyActionContinuation("p", action);
+  applyActionContinuation("p", { ...action, state: "continued" });
+  // Stale snapshot replays the earlier pending record on the same boot.
+  applyActionContinuation("p", action);
+  // A distinct still-pending continuation on another session must still settle on restart.
+  applyActionContinuation("p", { ...action, continuation_id: "still-open", session_id: "other" });
+
+  noteContinuationHostBoot("install", "boot-two");
+  expect(currentContinuationId("s")).toBeUndefined();
+  expect(selectSessionNotices(store.index(), "s")).toHaveLength(0);
+  expect(currentContinuationId("other")).toBe("still-open");
+  expect(selectSessionNotices(store.index(), "other")).toHaveLength(1);
+});

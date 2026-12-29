@@ -27,10 +27,13 @@ vi.mock("../windows/current-window.ts", () => ({
 
 const { appMenuOpenRequests, inWindowAppMenuItems, requestAppMenuOpen } = await import("./in-window-app-menu.ts");
 const { attachAppMenuCommands, resetAppMenuForTests } = await import("./app-menu.ts");
-const { seedStockFrame, stockId } = await import("../../contributions/stock-frame-test.ts");
+const { seedStockFrame, stockBindingId, stockId } = await import("../../contributions/stock-frame-test.ts");
 const { resetContributionStoreForTest } = await import("../../contributions/contribution-store.ts");
 const { setShortcutPlatformForTests } = await import("../../shortcuts/platform.ts");
 const { registerCommandHandler, resetDispatcherForTests } = await import("../../shortcuts/dispatcher.ts");
+const { resetAllShortcuts, resetShortcutPrefsForTests, saveShortcutOverride } = await import("../../settings/system/shortcut-prefs.ts");
+const { setAppStateSnapshot } = await import("../../store/app-state-snapshot.ts");
+const { EMPTY_APP_STATE_V1 } = await import("../../../shared/app-state-types.ts");
 const { setWindowFullscreenForTests, setWindowMaximizedForTests } = await import("../windows/window-maximized.ts");
 const { AppMenuButton } = await import("../../components/shell/AppMenuButton.tsx");
 const { APP_SCOPE, noticeScopeKey } = await import("../../notices/notice-scope.ts");
@@ -51,6 +54,9 @@ const labels = (items: readonly ContextMenuItem[]) => items.map((item) => item.s
 
 beforeEach(() => {
   setShortcutPlatformForTests("linux");
+  localStorage.clear();
+  setAppStateSnapshot({ ...EMPTY_APP_STATE_V1 });
+  resetShortcutPrefsForTests();
   seedStockFrame();
   resetAppMenuForTests();
   setWindowMaximizedForTests(false);
@@ -86,6 +92,18 @@ describe("inWindowAppMenuItems", () => {
     const shortcuts = help.submenu.find((item) => item.testId === `app-menu-item-${stockId("help-shortcuts")}`);
     // The one chord with an accelerator spelling, as the native bar shows it.
     expect(shortcuts?.shortcut).toBe("Ctrl+/");
+  });
+
+  it("reflects saved shortcut overrides on Linux and restores defaults on reset", async () => {
+    await saveShortcutOverride(stockBindingId("help-shortcuts"), "Mod+Shift+H");
+    const overridden = section(inWindowAppMenuItems(), "Help").submenu
+      .find((item) => item.testId === `app-menu-item-${stockId("help-shortcuts")}`);
+    expect(overridden?.shortcut).toBe("Ctrl+Shift+H");
+
+    await resetAllShortcuts();
+    const restored = section(inWindowAppMenuItems(), "Help").submenu
+      .find((item) => item.testId === `app-menu-item-${stockId("help-shortcuts")}`);
+    expect(restored?.shortcut).toBe("Ctrl+/");
   });
 
   it("runs a chosen command through the menu activation gate", () => {
