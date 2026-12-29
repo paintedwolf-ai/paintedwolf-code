@@ -110,9 +110,9 @@ func TestWorkflowCatalogCompletionAuthorityInvariant(t *testing.T) {
 			t.Fatalf("root implement/work contract = (complete_when=%q gates=%v next=%q), want (gates_satisfied [worker_cycle_ready] work)",
 				rootPhase.CompleteWhen, rootPhase.Gates, rootPhase.Next)
 		}
-		if childPhase.CompleteWhen != "delivery_gates_passed" || len(childPhase.Gates) != 0 || childPhase.Next != "done" {
-			t.Fatalf("child implement/work contract = (complete_when=%q gates=%v next=%q), want (delivery_gates_passed [] done)",
-				childPhase.CompleteWhen, childPhase.Gates, childPhase.Next)
+		if childPhase.CompleteWhen != "delivery_gates_passed" || len(childPhase.Gates) != 0 || childPhase.ChildNext != "done" {
+			t.Fatalf("child implement/work contract = (complete_when=%q gates=%v child_next=%q), want (delivery_gates_passed [] done)",
+				childPhase.CompleteWhen, childPhase.Gates, childPhase.ChildNext)
 		}
 		// With empty state, neither root nor child has met its completion proof.
 		assertCatalogSettlement(t, h, rootRun, true)
