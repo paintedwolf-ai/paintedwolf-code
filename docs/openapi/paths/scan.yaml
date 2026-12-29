@@ -532,6 +532,8 @@ paths:
           $ref: ../components/responses.yaml#/components/responses/BadRequest
         '404':
           $ref: ../components/responses.yaml#/components/responses/NotFound
+        '409':
+          $ref: ../components/responses.yaml#/components/responses/Conflict
 
   /v1/projects/{id}/scanners/{scanner_id}:
     patch:
