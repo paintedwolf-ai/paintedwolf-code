@@ -390,6 +390,60 @@ describe("worktree choice per chat", () => {
     expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBe("wt-b");
   });
 
+  it("does not clear a valid pick B when another refused pick A was changed to C during the request", async () => {
+    const appStore = createAppStore();
+    const client = stubClient({
+      listGitWorktrees: vi.fn(async (_p: string, repoId: string) => ({
+        repo_id: repoId,
+        project_checkout_id: "wt-primary",
+        worktrees:
+          repoId === "repo-2"
+            ? [
+                {
+                  worktree_id: "wt-b",
+                  kind: "managed" as const,
+                  path: "/repos/b",
+                  branch: "b",
+                  detached: false,
+                  locked: false,
+                  prunable: false,
+                  available: true,
+                  managed: true,
+                  is_project_checkout: false,
+                  bound_to_session: false,
+                  created_by_chat: false,
+                  used_by_chat: false,
+                  worker_ids: [],
+                  status_cached: false,
+                },
+              ]
+            : [],
+      })),
+    });
+    const scope = createWorktreeChoiceScope({ appStore, client: () => client, activeProjectId: () => P, loadRepos: async () => [] });
+    onTestFinished(scope.dispose);
+
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-a");
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-2", "wt-b");
+    appStore.actions.setCurrentSession(catalogSession("chat-a"));
+    flush();
+
+    let rejectWrite!: (err: unknown) => void;
+    const run = vi.fn(() => new Promise<string>((_res, rej) => { rejectWrite = rej; }));
+    const pending = recoverPickRefusal("write", { projectId: P, worktreeIds: ["wt-a", "wt-b"] }, run);
+
+    // During the request, A (gone) is changed to C while B remains valid.
+    appStore.actions.setGitWorktreeTarget(P, "chat-a", "repo-1", "wt-c");
+    flush();
+
+    rejectWrite(refusal());
+    await expect(pending).rejects.toBeInstanceOf(LycaonApiError);
+    flush();
+
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-1", "chat-a")).toBe("wt-c");
+    expect(resolveGitWorktreeTarget(appStore.state, P, "repo-2", "chat-a")).toBe("wt-b");
+  });
+
   it("drops stale pickNavigatedWorktree after chat switch, A->B->A navigation, or newer pick during lookup", async () => {
     const appStore = createAppStore();
     let resolveList!: () => void;
