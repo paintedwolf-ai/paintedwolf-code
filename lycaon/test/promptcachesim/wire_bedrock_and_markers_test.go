@@ -9,7 +9,7 @@ func TestParseBedrockConverseJSONCountsImagesAndRejectsUnknownBlocks(t *testing.
 		Model:   "anthropic.claude-sonnet-4-20250514-v1:0",
 		Grammar: GrammarBedrockConverse,
 	}
-	counter := &SimpleWordCounter{}
+	counter := UnitCounter{}
 
 	reqA := []byte(`{
 		"messages": [

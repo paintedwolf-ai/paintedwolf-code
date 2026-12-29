@@ -115,7 +115,7 @@ func TestConformanceSweepDetectsEachBrokenInvariant(t *testing.T) {
 func TestConformanceSweepRequiresReplayAfterPrerequisiteSuccess(t *testing.T) {
 	t.Parallel()
 	sweep := newWidgetSweep(t, widgetFaults{conflictAfterPrereq: true})
-	if _, err := sweep.prerequisite(t.Context(), "renameWidget", successInputs{}); err != nil {
+	if _, err := sweep.prerequisite(t.Context(), "renameWidget", successInputs{params: map[string]string{"id": fixtureWidgetID}}); err != nil {
 		t.Fatalf("prerequisite renameWidget failed: %v", err)
 	}
 	sweep.runAll(t.Context())

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -40,7 +39,9 @@ func TestSessionQueueMutateOpenAPI(t *testing.T) {
 		t.Fatalf("status = %d body = %s", w.Code, w.Body.String())
 	}
 	AssertResponseMatchesOpenAPI(t, w, http.MethodPatch, "/v1/sessions/{id}/queue", map[string]string{"id": sess.ID})
-	var mutated wire.SessionQueueState
+	var mutated struct {
+		Hold bool `json:"hold"`
+	}
 	testutil.FailErr(t, "decode mutated queue state", json.Unmarshal(w.Body.Bytes(), &mutated))
 	if !mutated.Hold {
 		t.Fatalf("PATCH response hold = %t, want true", mutated.Hold)
@@ -50,7 +51,9 @@ func TestSessionQueueMutateOpenAPI(t *testing.T) {
 	if getW.Code != http.StatusOK {
 		t.Fatalf("GET queue status = %d body = %s", getW.Code, getW.Body.String())
 	}
-	var fresh wire.SessionQueueState
+	var fresh struct {
+		Hold bool `json:"hold"`
+	}
 	testutil.FailErr(t, "decode fresh queue state", json.Unmarshal(getW.Body.Bytes(), &fresh))
 	if !fresh.Hold {
 		t.Fatalf("fresh GET queue hold = %t, want true", fresh.Hold)
