@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 const (
@@ -230,6 +231,16 @@ func singlePathOverlap(a, b string) bool {
 	if isUniversalGlob(a) || isUniversalGlob(b) || a == b {
 		return true
 	}
+	globA := hasGlobMeta(a)
+	globB := hasGlobMeta(b)
+	switch {
+	case !globA && !globB:
+		return pathglob.Covers(a, b) || pathglob.Covers(b, a)
+	case globA && !globB:
+		return globOverlapsLiteral(a, b)
+	case !globA && globB:
+		return globOverlapsLiteral(b, a)
+	}
 	segsA := strings.Split(a, "/")
 	segsB := strings.Split(b, "/")
 	minLen := min(len(segsA), len(segsB))
@@ -241,18 +252,34 @@ func singlePathOverlap(a, b string) bool {
 			return false
 		}
 	}
-	if len(segsA) == len(segsB) {
+	return len(segsA) == len(segsB)
+}
+
+func globOverlapsLiteral(pattern, literal string) bool {
+	if pathglob.Covers(pattern, literal) {
 		return true
 	}
-	// A shorter literal path (e.g. "internal/a") names a directory subtree and
-	// overlaps paths beneath it; a shorter glob ending in "**" also spans deeper
-	// segments. Otherwise differing depths cannot match the same file.
-	shorter := segsA
-	if len(segsB) < len(segsA) {
-		shorter = segsB
+	normLit := pathglob.NormalizeRel(literal)
+	if normLit == "" {
+		return false
 	}
-	last := shorter[len(shorter)-1]
-	return last == "**" || !hasGlobMeta(last)
+	return globMatchesUnderDir(strings.Split(pattern, "/"), strings.Split(normLit, "/"))
+}
+
+func globMatchesUnderDir(patSegs, dirSegs []string) bool {
+	if len(dirSegs) == 0 {
+		return len(patSegs) > 0
+	}
+	if len(patSegs) == 0 {
+		return false
+	}
+	if patSegs[0] == "**" {
+		return true
+	}
+	if !pathglob.Match(patSegs[0], dirSegs[0]) {
+		return false
+	}
+	return globMatchesUnderDir(patSegs[1:], dirSegs[1:])
 }
 
 func hasGlobMeta(s string) bool {
@@ -269,11 +296,9 @@ func segmentsDisjoint(a, b string) bool {
 	case !globA && !globB:
 		return a != b
 	case globA && !globB:
-		matched, err := path.Match(a, b)
-		return err == nil && !matched
+		return !pathglob.Match(a, b)
 	case !globA && globB:
-		matched, err := path.Match(b, a)
-		return err == nil && !matched
+		return !pathglob.Match(b, a)
 	default:
 		preA := a[:strings.IndexAny(a, "*?[")]
 		preB := b[:strings.IndexAny(b, "*?[")]

@@ -2,7 +2,6 @@ package inject
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -33,12 +32,13 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 	if frame.Charter.Goal != "" {
 		brief = spawn.FormatCharter(frame.Charter)
 	}
-	if renderer == nil || (brief == "" && len(frame.Instructions) == 0) {
+	if renderer == nil || (brief == "" && len(frame.Instructions) == 0 && frame.InstructionsOmitted == 0) {
 		return WorkerMessagesBlock{}
 	}
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerRound, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, map[string]any{
 		"round": frame.Ordinal, "has_brief": brief != "", "instruction_count": len(frame.Instructions),
-		"workspace": frame.Workspace, "prior_change": frame.PriorChange, "earlier_results": frame.EarlierResults,
+		"instructions_omitted": frame.InstructionsOmitted,
+		"workspace":            frame.Workspace, "prior_change": frame.PriorChange, "earlier_results": frame.EarlierResults,
 	})
 	if err != nil || strings.TrimSpace(header) == "" {
 		return WorkerMessagesBlock{}
@@ -47,15 +47,8 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 	if brief != "" {
 		data = append(data, "Brief:\n"+brief)
 	}
-	if len(frame.Instructions) > 0 || frame.InstructionsOmitted > 0 {
-		section := "Instructions this round:\n"
-		if frame.InstructionsOmitted > 0 {
-			section += fmt.Sprintf("(%d instruction(s) omitted to stay within the frame limit)\n", frame.InstructionsOmitted)
-		}
-		if len(frame.Instructions) > 0 {
-			section += workerMessageData(frame.Instructions, false)
-		}
-		data = append(data, strings.TrimRight(section, "\n"))
+	if len(frame.Instructions) > 0 {
+		data = append(data, "Instructions this round:\n"+workerMessageData(frame.Instructions, false))
 	}
 	return WorkerMessagesBlock{Header: strings.TrimSpace(header), Messages: strings.Join(data, "\n\n")}
 }

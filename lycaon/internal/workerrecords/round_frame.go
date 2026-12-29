@@ -3,8 +3,10 @@ package workerrecords
 import (
 	"container/list"
 	"context"
+	"fmt"
 	"slices"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -241,9 +243,11 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	return frame, true, nil
 }
 
-// boundRoundInstructions keeps the round's starting instruction and the newest
-// instructions within count and byte limits so extreme instruction bursts
-// cannot overflow the frame, returning the count of omitted instructions.
+// boundRoundInstructions keeps instructions within count and byte limits,
+// prioritizing the newest instruction, then the first, then others from new
+// to old. When a kept instruction exceeds the remaining byte budget it is cut
+// at a UTF-8 rune boundary with an omitted-byte count, returning the count of
+// completely omitted instructions.
 func boundRoundInstructions(rows []db.WorkerMessages) ([]Message, int) {
 	if len(rows) == 0 {
 		return nil, 0
@@ -257,39 +261,83 @@ func boundRoundInstructions(rows []db.WorkerMessages) ([]Message, int) {
 		tail := msgs[len(msgs)-(MaxFrameInstructions-1):]
 		msgs = append([]Message{msgs[0]}, tail...)
 	}
-	first := msgs[0]
-	firstSize := messageByteLen(first)
-	if firstSize > MaxFrameInstructionBytes {
-		var kept []Message
-		used := 0
-		for i := len(msgs) - 1; i >= 1; i-- {
-			sz := messageByteLen(msgs[i])
-			if used+sz > MaxFrameInstructionBytes {
-				break
-			}
-			kept = append(kept, msgs[i])
-			used += sz
-		}
-		slices.Reverse(kept)
-		return kept, total - len(kept)
+	order := make([]int, 0, len(msgs))
+	order = append(order, len(msgs)-1)
+	if len(msgs) > 1 {
+		order = append(order, 0)
 	}
-	if len(msgs) == 1 {
-		return msgs, total - 1
+	for i := len(msgs) - 2; i >= 1; i-- {
+		order = append(order, i)
 	}
-	budget := MaxFrameInstructionBytes - firstSize
-	var tail []Message
-	used := 0
-	for i := len(msgs) - 1; i >= 1; i-- {
-		sz := messageByteLen(msgs[i])
-		if used+sz > budget {
+
+	budget := MaxFrameInstructionBytes
+	keptByIdx := make(map[int]Message, len(msgs))
+	for _, idx := range order {
+		if budget <= 0 {
 			break
 		}
-		tail = append(tail, msgs[i])
-		used += sz
+		m := msgs[idx]
+		sz := messageByteLen(m)
+		if sz <= budget {
+			keptByIdx[idx] = m
+			budget -= sz
+			continue
+		}
+		if cut, ok := truncateMessageToBudget(m, budget); ok {
+			keptByIdx[idx] = cut
+			budget -= messageByteLen(cut)
+		}
 	}
-	slices.Reverse(tail)
-	kept := append([]Message{first}, tail...)
+
+	kept := make([]Message, 0, len(keptByIdx))
+	for i := range msgs {
+		if m, ok := keptByIdx[i]; ok {
+			kept = append(kept, m)
+		}
+	}
 	return kept, total - len(kept)
+}
+
+func truncateMessageToBudget(m Message, budget int) (Message, bool) {
+	avail := budget - len(m.ArtifactRef)
+	if avail <= 0 || len(m.Body) == 0 {
+		return Message{}, false
+	}
+	marker := func(omitted int) string {
+		return fmt.Sprintf("... (%d bytes omitted)", omitted)
+	}
+	minMarker := len(marker(1))
+	if avail <= minMarker {
+		return Message{}, false
+	}
+	cut := min(len(m.Body)-1, avail-minMarker)
+	for cut > 0 {
+		cut = clampUTF8Boundary(m.Body, cut)
+		if cut == 0 {
+			break
+		}
+		omitted := len(m.Body) - cut
+		suff := marker(omitted)
+		if cut+len(suff) <= avail {
+			m.Body = m.Body[:cut] + suff
+			return m, true
+		}
+		cut--
+	}
+	return Message{}, false
+}
+
+func clampUTF8Boundary(s string, n int) int {
+	if n >= len(s) {
+		return len(s)
+	}
+	if n <= 0 {
+		return 0
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return n
 }
 
 // EarlierResults lists up to MaxFrameEarlierResults handles of the settled
