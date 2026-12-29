@@ -127,23 +127,30 @@ func TestAwkLiveValuesReleaseTransientStorage(t *testing.T) {
 	input := strings.Repeat(strings.Repeat("x", 1000)+"\n", 1000)
 	r := h.run(`awk '{ x=toupper($0) } END {print length(x), NR}'`, input)
 	r.expectOutput(t, "transient transforms", "1000 1000\n", 0)
+	rejected := h.run(`awk '{ saved = saved $0 } END {print length(saved)}'`, input).expectRefusal(t, "retained scalar", "COMMAND_LIMIT_EXCEEDED")
+	if rejected.Data["limit_id"] != "evaluation_memory_bytes" {
+		t.Fatalf("wrong memory refusal: %+v", rejected.Data)
+	}
+
+	// Keep the entry count fixed (100 entries => 19,200 bytes of fixed entry
+	// overhead, well under the 64 KiB cap) so only the retained text or backing
+	// record pushes the large-record twin over evaluation_memory_bytes.
+	h.owners.limits["evaluation_memory_bytes"] = 64 << 10
+	const entries = 100
+	var smallRecords, largeRecords strings.Builder
+	for i := 0; i < entries; i++ {
+		fmt.Fprintf(&smallRecords, "%04d x\n", i)
+		fmt.Fprintf(&largeRecords, "%04d%s\n", i, strings.Repeat("x", 995))
+	}
 	for _, program := range []string{
-		`awk '{ saved = saved $0 } END {print length(saved)}'`,
 		`awk '{ a[NR] = $0 } END {print length(a)}'`,
 		`awk '{ a[NR] = substr($0,1,1) } END {print length(a)}'`,
 		`awk '{ a[$0]++ } END {print length(a)}'`,
 	} {
-		data := input
-		if strings.Contains(program, "a[$0]") {
-			var unique strings.Builder
-			for i := 0; i < 1000; i++ {
-				fmt.Fprintf(&unique, "%04d%s\n", i, strings.Repeat("x", 996))
-			}
-			data = unique.String()
-		}
-		rejected := h.run(program, data).expectRefusal(t, "retained values", "COMMAND_LIMIT_EXCEEDED")
+		h.run(program, smallRecords.String()).expectOutput(t, "small kept text "+program, "100\n", 0)
+		rejected := h.run(program, largeRecords.String()).expectRefusal(t, "large kept text "+program, "COMMAND_LIMIT_EXCEEDED")
 		if rejected.Data["limit_id"] != "evaluation_memory_bytes" {
-			t.Fatalf("wrong memory refusal: %+v", rejected.Data)
+			t.Fatalf("wrong memory refusal for %s: %+v", program, rejected.Data)
 		}
 	}
 }
