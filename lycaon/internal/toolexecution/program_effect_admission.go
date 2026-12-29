@@ -127,8 +127,9 @@ func (e *Metadata) FreezeProgramSurface(ctx context.Context, filter platform.Too
 	if err != nil {
 		return ProgramSurface{}, err
 	}
-	table := &frozenProgramTable{build: func(ctx context.Context) (*toolreach.ProgramTable, error) {
-		return e.ProgramTable(ctx, filter)
+	frozenFilter := filter
+	table := &frozenProgramTable{build: func(context.Context) (*toolreach.ProgramTable, error) {
+		return e.ProgramTable(frozen, frozenFilter)
 	}}
 	return ProgramSurface{selection: selection, allowed: allowed, profile: filter.ProfileID, surfaceID: strings.TrimSpace(filter.SurfaceID), table: table}, nil
 }

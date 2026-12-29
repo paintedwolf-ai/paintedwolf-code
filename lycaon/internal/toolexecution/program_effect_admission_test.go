@@ -248,3 +248,43 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 		t.Fatal("git_without_config must allow generic git/git status while denying git config")
 	}
 }
+
+func TestProgramSurfaceTableUsesFrozenContextAndCopiedFilter(t *testing.T) {
+	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	all, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	boundary := sandbox.NewBoundary(sandbox.Config{}, nil)
+	lookups := 0
+	boundary.SetProfileSource(func(_ context.Context, sessionID string) []sandbox.ToolProfile {
+		lookups++
+		if sessionID != "worker-session" {
+			return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"read": true, "write": true}, CommandEffects: all}}
+		}
+		if lookups > 1 {
+			return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"read": true, "write": true}, CommandEffects: all}}
+		}
+		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"read": true}, DenyTools: []string{"write"}, CommandEffects: readOnly}}
+	})
+	executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), nil), tools.NewDefaultRegistry(), "fixture")
+
+	filter := platform.ToolFilter{ProfileID: "fixture"}
+	freezeCtx := sandbox.WithSessionID(t.Context(), "worker-session")
+	surface, err := executor.Metadata.FreezeProgramSurface(freezeCtx, filter, []toolcontract.OperationDefinition{nativeDefinition(t, "read"), nativeDefinition(t, "write")})
+	testutil.FailErr(t, "freeze program surface", err)
+
+	// Mutating the caller's filter and passing a different caller context later
+	// must still build the table from the frozen context and frozen filter.
+	filter.ProfileID = "other-profile"
+	filter.SurfaceID = "other-surface"
+	laterCtx := sandbox.WithSessionID(t.Context(), "later-session")
+	table, err := surface.ProgramTable(laterCtx)
+	testutil.FailErr(t, "build frozen program table", err)
+	if lookups != 1 {
+		t.Fatalf("ProgramTable re-queried profile source with later context: lookups=%d, want 1", lookups)
+	}
+	if !table.Mode("tar", "listing-or-stream-decode") {
+		t.Fatal("frozen read-only table must allow tar listing")
+	}
+	if table.Mode("tar", "create-extract-compress-decompress-to-path") {
+		t.Fatal("frozen read-only table must deny tar extraction from later context")
+	}
+}
