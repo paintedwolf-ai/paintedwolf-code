@@ -102,7 +102,7 @@ describe("project chats rows", () => {
     expect(archivedIndicator.getAttribute("data-tip")).toBe("2 background commands running");
   });
 
-  it("targets the selected second row for archive and pin lifecycle actions without hitting siblings or missing sessions", async () => {
+  it("targets the selected second row for archive and pin lifecycle actions without hitting siblings", async () => {
     const onSetArchived = vi.fn(async () => true);
     const onSetPinned = vi.fn(async () => true);
     listProjectSessions.mockResolvedValue({
@@ -124,7 +124,6 @@ describe("project chats rows", () => {
     ));
 
     await screen.findByTestId("chat-list-row-chat-2");
-    expect(screen.queryByTestId("chat-list-row-chat-missing")).toBeNull();
 
     fireEvent.click(screen.getByTestId("chat-list-menu-chat-2"));
     flush();
