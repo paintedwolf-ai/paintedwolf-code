@@ -93,7 +93,7 @@ class _FixtureHTTPServer:
             self.server.shutdown()
             self.server.server_close()
         if self.thread is not None:
-            self.thread.join(timeout=5)
+            self.thread.join()
 
 
 class CorpusCredentialTests(unittest.TestCase):
