@@ -12,10 +12,11 @@ export function turnDiffsBaseline(target: Pick<TurnDiffsAddress, "sessionId" | "
 }
 
 const PAGE_LIMIT = 500;
+const MAX_WALK_PAGES = 20;
 
 export type TurnDiffs = {
   files: readonly SourceWalkFile[];
-  /** The turn changed more files than the page lists. */
+  /** Whether the turn walk was cut short by the file cap or page cap. */
   truncated: boolean;
 };
 
@@ -27,8 +28,10 @@ async function fetchTurnDiffs(
 ): Promise<TurnDiffs> {
   const baseline = turnDiffsBaseline(target);
   const files: SourceWalkFile[] = [];
+  const seenCursors = new Set<string>();
   let cursor: string | undefined;
   let truncated = false;
+  let pages = 0;
   for (;;) {
     const page = await client.listProjectSourceWalk(projectId, {
       baseline,
@@ -37,19 +40,26 @@ async function fetchTurnDiffs(
       sessionId: target.sessionId,
       markUserEdits,
     });
+    pages += 1;
     files.push(...page.files);
     const next = page.next_cursor;
     if (!next) break;
-    if (cursor !== undefined && next === cursor) {
+    if (seenCursors.has(next)) {
       throw new Error("The turn's changes could not be read completely. Try again.");
     }
-    if (mergeSourceWalkFiles(files).length >= DIFFS_FILE_CAP) {
+    seenCursors.add(next);
+    if (mergeSourceWalkFiles(files).length >= DIFFS_FILE_CAP || pages >= MAX_WALK_PAGES) {
       truncated = true;
       break;
     }
     cursor = next;
   }
-  return { files: mergeSourceWalkFiles(files).slice(0, DIFFS_FILE_CAP), truncated };
+  const merged = mergeSourceWalkFiles(files);
+  const exceedsCap = merged.length > DIFFS_FILE_CAP;
+  return {
+    files: exceedsCap ? merged.slice(0, DIFFS_FILE_CAP) : merged,
+    truncated: truncated || exceedsCap,
+  };
 }
 
 const MAX_PAGES = 8;

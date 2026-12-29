@@ -439,6 +439,7 @@ describe("board+git coalesce helpers", () => {
       repo_id: "rtest",
       label: "app",
       branch: "main",
+      head_short: "abc1234",
       dirty: false,
       staged_count: 0,
       unstaged_count: 0,
@@ -450,6 +451,7 @@ describe("board+git coalesce helpers", () => {
       repo_id: "rtest",
       root_ids: ["root-1"],
       branch: "main",
+      head_short: "abc1234",
       ahead: 0,
       behind: 0,
       dirty: false,
@@ -459,6 +461,42 @@ describe("board+git coalesce helpers", () => {
       files: [],
     };
     expect(shouldSkipGitStatusFetch(pulse, prev)).toBe(true);
+  });
+
+  it("refreshes when head_short or repo_id changes with identical counts and branch", () => {
+    const basePulse = {
+      available: true,
+      repo_id: "rtest",
+      label: "app",
+      branch: "main",
+      head_short: "abc1234",
+      dirty: false,
+      staged_count: 0,
+      unstaged_count: 0,
+      others: [],
+      others_truncated: 0,
+    };
+    const basePrev: GitWorkspaceStatus = {
+      available: true,
+      repo_id: "rtest",
+      root_ids: ["root-1"],
+      branch: "main",
+      head_short: "abc1234",
+      ahead: 0,
+      behind: 0,
+      dirty: false,
+      staged_count: 0,
+      unstaged_count: 0,
+      changed_count: 0,
+      files: [],
+    };
+
+    expect(shouldSkipGitStatusFetch({ ...basePulse, head_short: "def5678" }, basePrev)).toBe(false);
+    expect(shouldSkipGitStatusFetch({ ...basePulse, head_short: undefined }, basePrev)).toBe(false);
+    expect(shouldSkipGitStatusFetch(basePulse, { ...basePrev, head_short: undefined })).toBe(false);
+    expect(shouldSkipGitStatusFetch({ ...basePulse, repo_id: "rother" }, basePrev)).toBe(false);
+    expect(shouldSkipGitStatusFetch({ ...basePulse, repo_id: "" }, basePrev)).toBe(false);
+    expect(shouldSkipGitStatusFetch(basePulse, { ...basePrev, repo_id: "" })).toBe(false);
   });
 
   it("keeps the previous file list when pulse counts change", () => {

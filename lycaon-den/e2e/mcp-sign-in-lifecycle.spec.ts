@@ -7,7 +7,9 @@ import { apiConfig, expectShellReady, webE2e } from "./helpers.ts";
 webE2e("web MCP sign-in, sign-out, and replacement credentials reach the authenticated server", async ({ page, request }) => {
   let origin = "";
   const tokens: string[] = [];
+  const revokedTokens = new Set<string>();
   const authenticated: string[] = [];
+  const attempts: Array<{ bearer: string | null; status: number }> = [];
   const exchanges: URLSearchParams[] = [];
   const server = createServer((req, res) => {
     void (async () => {
@@ -39,12 +41,14 @@ webE2e("web MCP sign-in, sign-out, and replacement credentials reach the authent
         return;
       }
       const bearer = req.headers.authorization?.replace(/^Bearer /, "");
-      if (!bearer || bearer !== tokens[tokens.length - 1]) {
+      if (!bearer || bearer !== tokens[tokens.length - 1] || revokedTokens.has(bearer)) {
+        attempts.push({ bearer: bearer ?? null, status: 401 });
         res.statusCode = 401;
         res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`);
         res.end("{}");
         return;
       }
+      attempts.push({ bearer, status: 200 });
       authenticated.push(bearer);
       if (req.method !== "POST") {
         res.statusCode = 405;
@@ -111,9 +115,19 @@ webE2e("web MCP sign-in, sign-out, and replacement credentials reach the authent
       const latest = tokens[tokens.length - 1]!;
       await page.getByTestId(`mcp-oauth-signout-${id}`).click();
       await expect(page.getByTestId(`mcp-oauth-signin-${id}`)).toBeVisible();
+      revokedTokens.add(latest);
       const afterSignOut = authenticated.length;
-      await request.post(`${providerURL}/refresh`, { headers });
-      expect(authenticated.slice(afterSignOut)).not.toContain(latest);
+      const attemptsBeforeRefresh = attempts.length;
+      const postSignOutRefresh = await request.post(`${providerURL}/refresh`, { headers });
+      expect(postSignOutRefresh.ok(), await postSignOutRefresh.text()).toBe(true);
+      const refreshedRow = (await postSignOutRefresh.json()) as { id?: string; signed_in?: boolean };
+      expect(refreshedRow.id).toBe(id);
+      expect(refreshedRow.signed_in ?? false).toBe(false);
+      expect(authenticated.slice(afterSignOut)).toEqual([]);
+      for (const attempt of attempts.slice(attemptsBeforeRefresh)) {
+        expect(attempt.bearer).not.toBe(latest);
+        if (attempt.bearer) expect(revokedTokens.has(attempt.bearer)).toBe(false);
+      }
     }
     expect(tokens).toHaveLength(2);
     expect(exchanges.map((entry) => entry.get("code"))).toEqual(["redirect-code", "manual-code"]);
@@ -122,7 +136,8 @@ webE2e("web MCP sign-in, sign-out, and replacement credentials reach the authent
       expect(exchange.get("resource")).toBe(`${origin}/mcp`);
     }
   } finally {
-    await request.delete(providerURL, { headers });
+    const deleted = await request.delete(providerURL, { headers });
+    expect(deleted.ok(), await deleted.text()).toBe(true);
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

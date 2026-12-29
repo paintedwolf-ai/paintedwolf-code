@@ -143,24 +143,38 @@ describe("Composer", () => {
     );
   });
 
-  it("Enter on a radio sends when an ask selection is armed", () => {
+  it("Enter on an owned radio sends when an ask selection is armed and ignores unrelated radios", () => {
     const onSend = vi.fn();
+    const ownedRadio = document.createElement("input");
+    ownedRadio.type = "radio";
+    const unrelatedRadio = document.createElement("input");
+    unrelatedRadio.type = "radio";
+    document.body.append(ownedRadio, unrelatedRadio);
+
     const { getByTestId } = render(() => (
       <Composer
         sidecarStatus="connected"
         sessionId="sess-1"
         askPending
         askAnswerReady
+        askChoiceEnterTarget={(target) => target === ownedRadio}
         onSend={onSend}
       />
     ));
     expect(getByTestId("composer-send").getAttribute("data-armed")).toBe("");
 
-    // Choice controls retain focus after selection.
-    const radio = document.createElement("input");
-    radio.type = "radio";
-    document.body.appendChild(radio);
-    radio.dispatchEvent(
+    unrelatedRadio.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(onSend).not.toHaveBeenCalled();
+
+    // Owned choice controls retain focus after selection.
+    ownedRadio.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "Enter",
         code: "Enter",
@@ -171,6 +185,7 @@ describe("Composer", () => {
     expect(onSend).toHaveBeenCalledWith(
       expect.objectContaining({ text: "", attachments: undefined }),
     );
-    radio.remove();
+    ownedRadio.remove();
+    unrelatedRadio.remove();
   });
 });

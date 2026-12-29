@@ -342,9 +342,7 @@ func runFollow(out *bufio.Writer, f flags, d logview.Display) error {
 	for {
 		if newest, err := logview.NewestCapture(); err == nil && newest.Dir != curDir {
 			curDir = newest.Dir
-			llmTail = logview.NewTailer[logview.LLMRecord](newest.LLMPath, false)
-			sessTail = logview.NewTailer[logview.SessionRecord](newest.SessionsPath, false)
-			eng = logview.NewFollowEngine()
+			eng, llmTail, sessTail = logview.AttachFollow(newest.LLMPath, newest.SessionsPath, logview.DefaultPrimeBytes)
 			fmt.Fprintf(os.Stderr, "— following %s (Ctrl-C to stop) —\n", filepathBaseCLI(newest.Dir))
 		}
 

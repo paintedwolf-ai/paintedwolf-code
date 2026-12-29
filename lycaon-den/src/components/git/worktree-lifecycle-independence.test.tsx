@@ -10,7 +10,20 @@ import type {
   GitWorktreeView,
 } from "../../api/types.ts";
 import type { GitWorkspaceStatus } from "../../chat/actions/git-workspace-status.ts";
-import { resetEditorDocumentsForTests } from "../../files/documents/editor-document.ts";
+import {
+  flushEditorDocumentDraft,
+  preserveEditorDocumentOperations,
+  resetEditorDocumentsForTests,
+} from "../../files/documents/editor-document.ts";
+
+vi.mock("../../files/documents/editor-document.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../files/documents/editor-document.ts")>();
+  return {
+    ...actual,
+    flushEditorDocumentDraft: vi.fn(actual.flushEditorDocumentDraft),
+    preserveEditorDocumentOperations: vi.fn(actual.preserveEditorDocumentOperations),
+  };
+});
 import {
   openFilesBuffer,
   resetProjectFilesForTests,
@@ -331,7 +344,7 @@ describe("worktree choice and lifecycle independence", () => {
     });
   });
 
-  it("flushes matching checkout buffers before removal and routes dirty-worktree and active-work blockers", async () => {
+  it("flushes only matching checkout buffers behind a deferred barrier before removal and routes blockers", async () => {
     const appStore = createAppStore();
     const view = makeInventoryView();
     await loadInventory(view);
@@ -349,9 +362,39 @@ describe("worktree choice and lifecycle independence", () => {
       rootLabel: "repo",
       path: "other.ts",
       worktreeId: WT_SIBLING_B,
+      documentId: "doc-sibling-b",
       intent: "permanent",
     });
-    await flushCheckoutBuffersBeforeRemoval(PROJECT_ID, WT_BOUND_A);
+
+    const events: string[] = [];
+    let releaseFlush!: () => void;
+    vi.mocked(flushEditorDocumentDraft).mockClear();
+    vi.mocked(preserveEditorDocumentOperations).mockClear();
+    vi.mocked(flushEditorDocumentDraft).mockImplementationOnce((docId: string | null | undefined) => {
+      events.push(`flush:start:${docId}`);
+      return new Promise<void>((resolve) => {
+        releaseFlush = () => {
+          events.push(`flush:done:${docId}`);
+          resolve();
+        };
+      });
+    });
+    vi.mocked(preserveEditorDocumentOperations).mockImplementationOnce(async () => {
+      events.push("preserve");
+    });
+
+    const onUnbind = vi.fn(() => { events.push("unbind"); });
+    const removal = flushCheckoutBuffersBeforeRemoval(PROJECT_ID, WT_BOUND_A).then(onUnbind);
+    await Promise.resolve();
+
+    // Deferred write barrier holds preserve and unbind until target flush settles; sibling is untouched.
+    expect(events).toEqual(["flush:start:doc-flush-a"]);
+    expect(onUnbind).not.toHaveBeenCalled();
+
+    releaseFlush();
+    await removal;
+    expect(events).toEqual(["flush:start:doc-flush-a", "flush:done:doc-flush-a", "preserve", "unbind"]);
+    expect(vi.mocked(flushEditorDocumentDraft).mock.calls.map(([id]) => id)).toEqual(["doc-flush-a"]);
 
     const dismissed = vi.fn();
     const dirtyViaStore = resolveWorktreeBlockerNavigation({
