@@ -326,21 +326,7 @@ func (s *Service) restoreProvider(id string, entry CatalogEntry, existed bool) e
 		_, err := s.Catalog.Remove(id)
 		return err
 	}
-	requires := entry.RequiresAPIKey
-	var httpRetryOverride *providerretry.ProviderHTTPRetry
-	if entry.HTTPRetryOverride {
-		cloned := entry.HTTPRetry.Clone()
-		httpRetryOverride = &cloned
-	}
-	return s.Catalog.Put(ProviderEntry{
-		ID: entry.ID, Kind: entry.Kind, Label: entry.Label, BaseURL: entry.BaseURL,
-		EndpointStyle: entry.EndpointStyle, APIKeyEnv: entry.APIKeyEnv,
-		RequiresAPIKey: &requires, AmbientAuth: entry.AmbientAuth,
-		Models: entry.Models, LocalFree: entry.LocalFree, MaxConcurrentRequests: entry.MaxConcurrentRequests,
-		Platforms: entry.Platforms, HTTPRetryOverride: httpRetryOverride,
-		RejectionReasons:            entry.LocalRejectionReasons(),
-		AdaptiveOrchestrationEffort: entry.LocalAdaptiveOrchestrationEffort,
-	})
+	return s.Catalog.Put(providerEntryOf(entry))
 }
 
 func mutationRollbackError(action string, cause, rollback error) error {
