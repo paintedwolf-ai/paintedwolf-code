@@ -689,4 +689,53 @@ describe("FilesTree pointer, location, keyboard, and editing ownership", () => {
 
     dispose();
   });
+
+  it("drops late create success and error after switching workspace checkout in the same project", async () => {
+    let resolveCreate!: (path: string) => void;
+    let rejectCreate!: (err: Error) => void;
+    const createEntry = vi.fn()
+      .mockImplementationOnce(() => new Promise<string>((r) => { resolveCreate = r; }))
+      .mockImplementationOnce(() => new Promise<string>((_, rej) => { rejectCreate = rej; }));
+    const confirmSourceChange = vi.fn();
+    const openFile = vi.fn();
+    const [workspaceId, setWorkspaceId] = createSignal("ws-primary");
+
+    let dispose!: () => void;
+    const editing = createRoot((d) => {
+      dispose = d;
+      return createFilesTreeEditing({
+        projectId: () => "p1",
+        workspaceId,
+        displayModel: () => ({ indexOfEntry: () => -1, rowAt: () => undefined } as never),
+        disclose: async () => undefined,
+        createEntry,
+        confirmSourceChange,
+        openFile,
+        renaming: () => null,
+        commitRename: () => undefined,
+        cancelRename: () => undefined,
+      });
+    });
+
+    try {
+      await editing.startNaming("r1", ".", "file");
+      const okFlight = editing.submitName("r1", "repo", ".", "created.ts");
+      setWorkspaceId("ws-sibling");
+      resolveCreate("created.ts");
+      await okFlight;
+
+      expect(confirmSourceChange).not.toHaveBeenCalled();
+      expect(openFile).not.toHaveBeenCalled();
+
+      await editing.startNaming("r1", ".", "file");
+      const errFlight = editing.submitName("r1", "repo", ".", "broken.ts");
+      setWorkspaceId("ws-other");
+      rejectCreate(new Error("permission denied"));
+      await errFlight;
+
+      expect(editing.dirState("r1", ".").createError).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
 });

@@ -79,12 +79,27 @@ export type StickyIndex = {
   nextOutsideAt(index: number): number;
 };
 
+function sameChangeSummary(
+  left: FlatTreeRow["changeSummary"],
+  right: FlatTreeRow["changeSummary"],
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.changed === right.changed &&
+    left.deleted === right.deleted &&
+    (left.unmapped_changes ?? 0) === (right.unmapped_changes ?? 0);
+}
+
 function sameAncestor(left: StickyAncestor, right: StickyAncestor): boolean {
   if (left === right) return true;
   const a = left.entry;
   const b = right.entry;
   return left.displayIndex === right.displayIndex && a.key === b.key && a.depth === b.depth &&
-    a.name === b.name && a.rootLabel === b.rootLabel && a.expanded === b.expanded && a.deleted === b.deleted;
+    a.name === b.name && a.rootLabel === b.rootLabel && a.expanded === b.expanded && a.deleted === b.deleted &&
+    a.isWorkspace === b.isWorkspace && a.workspaceKey === b.workspaceKey &&
+    a.workspaceState === b.workspaceState && a.incarnation === b.incarnation &&
+    a.containsChanges === b.containsChanges && a.changesUnavailable === b.changesUnavailable &&
+    sameChangeSummary(a.changeSummary, b.changeSummary);
 }
 
 function sameSlot(left: StickySlot, right: StickySlot): boolean {
