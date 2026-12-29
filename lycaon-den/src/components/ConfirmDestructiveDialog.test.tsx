@@ -2,10 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { assertNamedControl } from "../test/controls.ts";
 import { confirmDestructive } from "../platform/interaction/confirm-dialog.ts";
-import {
-  confirmChatDelete,
-  confirmChatDeleteWithAdmission,
-} from "../session/confirm-chat-delete.ts";
+import { confirmChatDeleteWithAdmission } from "../session/confirm-chat-delete.ts";
 import {
   ConfirmDestructiveDialog,
   ConfirmDestructiveHost,
@@ -68,11 +65,11 @@ describe("ConfirmDestructiveHost", () => {
 
   it("resolves Delete and Cancel from the in-app dialog", async () => {
     const { unmount } = render(() => <ConfirmDestructiveHost />);
-    const pending = confirmChatDelete();
+    const pending = confirmChatDeleteWithAdmission({ count: 1 });
     await waitFor(() => screen.getByTestId("confirm-destructive-dialog"));
     expect(assertNamedControl(screen.getByTestId("confirm-destructive-title"), "heading")).toBeTruthy();
     fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
-    await expect(pending).resolves.toBe(true);
+    await expect(pending).resolves.toMatchObject({ mode: "reviewed" });
 
     const declined = confirmDestructive({
       message: "Clear the index?",
@@ -104,18 +101,18 @@ describe("ConfirmDestructiveHost", () => {
 
   it("Escape declines without running the destructive action", async () => {
     const { unmount } = render(() => <ConfirmDestructiveHost />);
-    const pending = confirmChatDelete();
+    const pending = confirmChatDeleteWithAdmission({ count: 1 });
     const dialog = await waitFor(() =>
       screen.getByTestId("confirm-destructive-dialog"),
     );
     fireEvent.keyDown(dialog, { key: "Escape" });
-    await expect(pending).resolves.toBe(false);
+    await expect(pending).resolves.toBeNull();
     unmount();
   });
 
   it("keeps today's dialog unchanged when deleting a chat with no running commands", async () => {
     const { unmount } = render(() => <ConfirmDestructiveHost />);
-    const pending = confirmChatDelete({
+    const pending = confirmChatDeleteWithAdmission({
       count: 1,
       projectId: "proj-1",
       chats: [{ sessionId: "s-1", title: "Empty chat" }],
@@ -134,7 +131,7 @@ describe("ConfirmDestructiveHost", () => {
     );
     expect(screen.queryByTestId("confirm-destructive-open-running")).toBeNull();
     fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
-    await expect(pending).resolves.toBe(true);
+    await expect(pending).resolves.toMatchObject({ mode: "reviewed" });
     unmount();
   });
 
@@ -174,7 +171,7 @@ describe("ConfirmDestructiveHost", () => {
       },
     ];
     let openedRunning = 0;
-    const pending = confirmChatDelete({
+    const pending = confirmChatDeleteWithAdmission({
       count: 1,
       projectId: "proj-1",
       chats: [{ sessionId: "s-1", title: "Dev server" }],
@@ -220,7 +217,7 @@ describe("ConfirmDestructiveHost", () => {
 
     // Second confirm admits deletion now that the set matches.
     fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
-    await expect(pending).resolves.toBe(true);
+    await expect(pending).resolves.toMatchObject({ mode: "reviewed" });
     expect(openedRunning).toBe(0);
     unmount();
   });
@@ -247,7 +244,7 @@ describe("ConfirmDestructiveHost", () => {
         ports: ["127.0.0.1:5173"],
       },
     ];
-    const pending = confirmChatDelete({
+    const pending = confirmChatDeleteWithAdmission({
       count: 2,
       projectId: "proj-1",
       chats: [
@@ -274,7 +271,7 @@ describe("ConfirmDestructiveHost", () => {
       "Delete and stop",
     );
     fireEvent.click(screen.getByTestId("confirm-destructive-cancel"));
-    await expect(pending).resolves.toBe(false);
+    await expect(pending).resolves.toBeNull();
     unmount();
   });
 
@@ -300,7 +297,7 @@ describe("ConfirmDestructiveHost", () => {
     const { unmount } = render(() => <ConfirmDestructiveHost />);
     let calls = 0;
     let openedRunning = 0;
-    const pending = confirmChatDelete({
+    const pending = confirmChatDeleteWithAdmission({
       count: 1,
       projectId: "proj-1",
       chats: [{ sessionId: "s-1", title: "Dev server" }],
@@ -354,7 +351,7 @@ describe("ConfirmDestructiveHost", () => {
 
     // Cancel declines cleanly.
     fireEvent.click(screen.getByTestId("confirm-destructive-cancel"));
-    await expect(pending).resolves.toBe(false);
+    await expect(pending).resolves.toBeNull();
     expect(openedRunning).toBe(0);
     unmount();
   });
@@ -364,7 +361,7 @@ describe("ConfirmDestructiveHost", () => {
     let failProjectList = true;
     let failSecondSession = true;
     let retryCalls = 0;
-    const pending = confirmChatDelete({
+    const pending = confirmChatDeleteWithAdmission({
       count: 2,
       projectId: "proj-1",
       chats: [
@@ -425,14 +422,14 @@ describe("ConfirmDestructiveHost", () => {
     expect(screen.getByTestId("confirm-destructive-dialog").textContent).not.toContain("Could not verify");
 
     fireEvent.click(screen.getByTestId("confirm-destructive-cancel"));
-    await expect(pending).resolves.toBe(false);
+    await expect(pending).resolves.toBeNull();
     unmount();
   });
 
   it("preserves the stop warning when the post-confirm recheck fails instead of dropping it", async () => {
     const { unmount } = render(() => <ConfirmDestructiveHost />);
     let calls = 0;
-    const pending = confirmChatDelete({
+    const pending = confirmChatDeleteWithAdmission({
       count: 1,
       projectId: "proj-1",
       chats: [{ sessionId: "s-1", title: "Dev server" }],
@@ -478,7 +475,7 @@ describe("ConfirmDestructiveHost", () => {
 
     // Explicit opt-in on the uncertain prompt admits deletion.
     fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
-    await expect(pending).resolves.toBe(true);
+    await expect(pending).resolves.toEqual({ mode: "uncertain" });
     unmount();
   });
 
@@ -486,7 +483,7 @@ describe("ConfirmDestructiveHost", () => {
     const { unmount } = render(() => <ConfirmDestructiveHost />);
     let targets = [{ sessionId: "s-1", title: "Chat A" }];
     let stale = false;
-    const pending = confirmChatDelete({
+    const pending = confirmChatDeleteWithAdmission({
       projectId: "proj-1",
       resolveChats: () => targets,
       isStale: () => stale,
@@ -511,7 +508,7 @@ describe("ConfirmDestructiveHost", () => {
     // Becoming stale (e.g. project switch) invalidates confirmation.
     stale = true;
     fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
-    await expect(pending).resolves.toBe(false);
+    await expect(pending).resolves.toBeNull();
     unmount();
   });
 
