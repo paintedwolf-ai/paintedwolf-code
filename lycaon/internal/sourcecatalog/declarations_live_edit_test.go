@@ -84,6 +84,17 @@ func queryDeclarationNames(t *testing.T, c *Catalog, root Root, scope FileScope,
 	return sortedDeclarationNames(res)
 }
 
+func settleRoot(t *testing.T, desc, rootDir string) {
+	t.Helper()
+	wantSettle := repochange.SettleUnproven
+	if repochange.PlatformBarrierOrdered {
+		wantSettle = repochange.SettleQuiet
+	}
+	if st := repochange.SettleRootStatus(t.Context(), rootDir, time.Hour); st != wantSettle {
+		t.Fatalf("%s: settle root = %v, want %v (ordered=%v)", desc, st, wantSettle, repochange.PlatformBarrierOrdered)
+	}
+}
+
 func waitDeclarationNames(t *testing.T, desc string, c *Catalog, root Root, scope FileScope, ext *countingDeclExtractor, want ...string) {
 	t.Helper()
 	slices.Sort(want)
@@ -156,6 +167,7 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 
 	// 1. Edit in place keeping byte size unchanged ("AlphaOne" -> "BravoTwo", both 8 bytes).
 	writeInPlace(t, targetPath, "DECL function BravoTwo\n")
+	settleRoot(t, "after same-size in-place edit", rootDir)
 	waitNames("in-place edit renaming symbol with unchanged size", "BravoTwo", "SteadySym")
 	if ext.count("unchanged.go") != 1 {
 		t.Fatalf("unchanged.go parsed %d times after same-size in-place edit, want 1", ext.count("unchanged.go"))
@@ -163,8 +175,10 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 
 	// 1b. Edit in place adding a new symbol and then removing a symbol.
 	writeInPlace(t, targetPath, "DECL function BravoTwo\nDECL function AddedNine\n")
+	settleRoot(t, "after add-symbol in-place edit", rootDir)
 	waitNames("in-place edit adding new symbol", "AddedNine", "BravoTwo", "SteadySym")
 	writeInPlace(t, targetPath, "DECL function BravoTwo\n")
+	settleRoot(t, "after remove-symbol in-place edit", rootDir)
 	waitNames("in-place edit removing symbol", "BravoTwo", "SteadySym")
 	if ext.count("unchanged.go") != 1 {
 		t.Fatalf("unchanged.go parsed %d times after add/remove in-place edits, want 1", ext.count("unchanged.go"))
@@ -172,6 +186,7 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 
 	// 2. Edit in place changing byte size.
 	writeInPlace(t, targetPath, "DECL function CharlieThreeLongerName\n")
+	settleRoot(t, "after size-changing in-place edit", rootDir)
 	waitNames("in-place edit with changed size", "CharlieThreeLongerName", "SteadySym")
 	if ext.count("unchanged.go") != 1 {
 		t.Fatalf("unchanged.go parsed %d times after size-changing in-place edit, want 1", ext.count("unchanged.go"))
@@ -193,6 +208,7 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 	tmpFile := filepath.Join(t.TempDir(), "replacement.go")
 	testutil.FailErr(t, "write replacement", os.WriteFile(tmpFile, []byte("DECL function DeltaFour\n"), 0o600))
 	testutil.FailErr(t, "rename over target", os.Rename(tmpFile, targetPath))
+	settleRoot(t, "after rename over target", rootDir)
 	waitNames("rename over target", "DeltaFour", "SteadySym")
 	if ext.count("unchanged.go") != 1 {
 		t.Fatalf("unchanged.go parsed %d times after rename over target, want 1", ext.count("unchanged.go"))
@@ -201,6 +217,7 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 	// 4. Agent tool edit (writes file + SourceMutation notification).
 	writeInPlace(t, targetPath, "DECL function EchoFive\n")
 	repochange.NotifyWorktreeDebounced(t.Context(), rootDir, []string{"target.go"}, repochange.SourceMutation)
+	settleRoot(t, "after agent tool edit", rootDir)
 	waitNames("agent tool edit", "EchoFive", "SteadySym")
 	if ext.count("unchanged.go") != 1 {
 		t.Fatalf("unchanged.go parsed %d times after agent tool edit, want 1", ext.count("unchanged.go"))
@@ -229,6 +246,7 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 	testutil.FailErr(t, "finish listing", <-listDone)
 	catalog.build = origBuild
 
+	settleRoot(t, "after edit during listing", rootDir)
 	waitNames("edit in place during listing", "FoxtrotSix", "SteadySym")
 	if ext.count("unchanged.go") != 1 {
 		t.Fatalf("unchanged.go parsed %d times after edit during listing, want 1", ext.count("unchanged.go"))
@@ -262,18 +280,12 @@ func TestLiveWatcherRestartPreservesReuseAndHonorsNewInvalidation(t *testing.T) 
 		t.Fatalf("first process initial = %v", got)
 	}
 	writeInPlace(t, targetPath, "DECL function BravoTwo\n")
-	waitDeclarationNames(t, "first process edit", first, root, FileScope{}, ext1, "BravoTwo", "SteadySym")
 	// Flush the platform watcher and debouncer. On platforms with barrier
 	// ordering, SettleQuiet proves no trailing event from the first edit can
 	// arrive after the second process opens; elsewhere SettleUnproven allows a
 	// late notice for target.go while unchanged.go remains untouched.
-	wantSettle := repochange.SettleUnproven
-	if repochange.PlatformBarrierOrdered {
-		wantSettle = repochange.SettleQuiet
-	}
-	if st := repochange.SettleRootStatus(t.Context(), rootDir, 5*time.Second); st != wantSettle {
-		t.Fatalf("settle root after first edit = %v, want %v (ordered=%v)", st, wantSettle, repochange.PlatformBarrierOrdered)
-	}
+	settleRoot(t, "after first edit", rootDir)
+	waitDeclarationNames(t, "first process edit", first, root, FileScope{}, ext1, "BravoTwo", "SteadySym")
 	stopFirst()
 	testutil.FailErr(t, "close first trees", first.Trees.Drain(t.Context()))
 
@@ -301,10 +313,13 @@ func TestLiveWatcherRestartPreservesReuseAndHonorsNewInvalidation(t *testing.T) 
 	testutil.FailErr(t, "lstat before restart edit", err)
 	writeInPlace(t, targetPath, "DECL function DeltaSix\n")
 	testutil.FailErr(t, "restore mtime", os.Chtimes(targetPath, origInfo.ModTime(), origInfo.ModTime()))
+	settleRoot(t, "after restarted renamed symbol edit", rootDir)
 	waitDeclarationNames(t, "restarted process renamed symbol in-place edit", second, root, FileScope{}, ext2, "DeltaSix", "SteadySym")
 	writeInPlace(t, targetPath, "DECL function DeltaSix\nDECL function RestartNew\n")
+	settleRoot(t, "after restarted add symbol edit", rootDir)
 	waitDeclarationNames(t, "restarted process new symbol in-place edit", second, root, FileScope{}, ext2, "DeltaSix", "RestartNew", "SteadySym")
 	writeInPlace(t, targetPath, "DECL function RestartNew\n")
+	settleRoot(t, "after restarted remove symbol edit", rootDir)
 	waitDeclarationNames(t, "restarted process removed symbol in-place edit", second, root, FileScope{}, ext2, "RestartNew", "SteadySym")
 	if ext2.count("unchanged.go") != 0 {
 		t.Fatalf("unchanged.go parsed %d times after restart edits, want 0", ext2.count("unchanged.go"))
