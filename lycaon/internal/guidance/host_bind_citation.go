@@ -109,8 +109,14 @@ func ledgerRecordsMatching(projectDir string, finding WorkerFindingInput, ev evi
 		if line > 0 && len(rec.LineRanges) > 0 && !evidence.LineInRanges(line, rec.LineRanges) {
 			continue
 		}
-		if excerpt != "" && !evidence.ExcerptMatchesHandle(ev, handle, rec.Path, line, excerpt) {
-			continue
+		if excerpt != "" {
+			checkLine := line
+			if len(rec.LineRanges) == 0 && rec.Shape != evidence.ShapeFileRegion {
+				checkLine = 0
+			}
+			if !evidence.ExcerptMatchesHandle(ev, handle, rec.Path, checkLine, excerpt) {
+				continue
+			}
 		}
 		out = append(out, handle)
 	}

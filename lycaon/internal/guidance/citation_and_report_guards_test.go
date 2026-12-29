@@ -12,13 +12,14 @@ func TestEvaluateFindingSummaryRefusesZeroAndOverflowLineNumbers(t *testing.T) {
 	ev := evidence.InitLedger()
 	ev.Handles["read#1"] = evidence.Record{
 		Handle:     "read#1",
-		Kind:       "file_region",
+		Kind:       "read",
+		Shape:      evidence.ShapeFileRegion,
 		Path:       "pkg/app.go",
 		LineRanges: []evidence.LineRange{{Start: 1, End: 5}},
 		Body: []string{
-			"1: package app",
-			"2: func Run() {}",
-			"3: func Stop() {}",
+			"1|package app",
+			"2|func Run() {}",
+			"3|func Stop() {}",
 		},
 	}
 	ev.ByPath["pkg/app.go"] = []string{"read#1"}
