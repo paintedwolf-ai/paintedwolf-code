@@ -233,7 +233,10 @@ class MaintainerScripts(unittest.TestCase):
         source = (LINUX / family / name).read_text()
         script = program(source, self.root, self.installer)
         path = self.root / f"{family}-{name}"
-        path.write_text(script if script.startswith("#!") else "#!/bin/sh\n" + script)
+        if family == "arch":
+            path.write_text("#!/bin/sh\n" + script + '\nfn="$1"; shift\n"$fn" "$@"\n')
+        else:
+            path.write_text(script if script.startswith("#!") else "#!/bin/sh\n" + script)
         path.chmod(0o755)
         environment = {"PATH": f"{self.shims}:/usr/bin:/bin"}
         return subprocess.run([str(path), *args], env=environment, capture_output=True, text=True)
@@ -242,31 +245,104 @@ class MaintainerScripts(unittest.TestCase):
         return self.calls.read_text().splitlines() if self.calls.exists() else []
 
     def test_configure_and_post_install_select_the_payload_and_fail_closed(self):
-        for family, script, args, call in (("deb", "postinst", ("configure", "1.0.1"), "install --family deb"),
-                                            ("rpm", "post", ("2",), "install --family rpm")):
-            with self.subTest(family):
+        for family, script, args, call in (
+            ("deb", "postinst", ("configure", "1.0.1"), "install --family deb"),
+            ("rpm", "post", ("2",), "install --family rpm"),
+            ("arch", "painted-wolf-code.install", ("post_install", "1.0.1"), "install --family pacman"),
+            ("arch", "painted-wolf-code.install", ("post_upgrade", "1.0.2", "1.0.1"), "install --family pacman"),
+        ):
+            with self.subTest(family=family, args=args):
                 self.calls.unlink(missing_ok=True)
                 self.installer_status(0)
                 self.assertEqual(self.run_script(family, script, *args).returncode, 0)
                 self.assertEqual(self.recorded(), [call])
                 self.installer_status(1)
-                self.assertNotEqual(self.run_script(family, script, *args).returncode, 0)
+                failed = self.run_script(family, script, *args)
+                self.assertNotEqual(failed.returncode, 0)
+                if family == "arch":
+                    self.assertIn("ERROR", failed.stderr)
         self.calls.unlink(missing_ok=True)
         self.installer_status(0)
         self.assertEqual(self.run_script("deb", "postinst", "abort-upgrade", "1.0.2").returncode, 0)
         self.assertEqual(self.recorded(), [])
 
+    def test_arch_install_upgrade_and_removal_manage_launch_policy(self):
+        policy_file = self.policy / "launch.json"
+        self.installer.write_text(
+            "#!/bin/sh\n"
+            f'echo "$*" >> "{self.calls}"\n'
+            'if [ "$1" = "install" ]; then\n'
+            f'  mkdir -p "{self.policy}"\n'
+            f'  printf \'{{"family":"%s","seq":%d}}\\n\' "$3" "$(wc -l < "{self.calls}")" > "{policy_file}"\n'
+            '  exit 0\n'
+            'fi\n'
+            'if [ "$1" = "remove" ]; then\n'
+            f'  rm -f "{policy_file}"\n'
+            '  exit 0\n'
+            'fi\n'
+            'exit 1\n'
+        )
+        self.installer.chmod(0o755)
+
+        installed = self.run_script("arch", "painted-wolf-code.install", "post_install", "1.0.1")
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertTrue(policy_file.is_file(), "post_install must write /etc/paintedwolf/launch.json")
+        self.assertEqual(json.loads(policy_file.read_text()), {"family": "pacman", "seq": 1})
+
+        upgraded = self.run_script("arch", "painted-wolf-code.install", "post_upgrade", "1.0.2", "1.0.1")
+        self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
+        self.assertEqual(json.loads(policy_file.read_text()), {"family": "pacman", "seq": 2})
+
+        pre_removed = self.run_script("arch", "painted-wolf-code.install", "pre_remove", "1.0.2")
+        self.assertEqual(pre_removed.returncode, 0, pre_removed.stderr)
+        self.assertFalse(policy_file.exists(), "pre_remove must invoke pw-generations remove")
+
+        post_removed = self.run_script("arch", "painted-wolf-code.install", "post_remove", "1.0.2")
+        self.assertEqual(post_removed.returncode, 0, post_removed.stderr)
+        self.assertFalse(self.policy.exists(), "post_remove must clean up /etc/paintedwolf")
+        self.assertEqual(self.recorded(), ["install --family pacman", "install --family pacman", "remove"])
+
+    def test_arch_generation_failure_still_runs_service_hooks_and_returns_nonzero(self):
+        systemd = self.root / "run/systemd/system"
+        systemd.mkdir(parents=True)
+        svc_calls = self.root / "systemctl-calls"
+        self.shim("systemctl", f'echo "$*" >> "{svc_calls}"\nexit 0')
+        self.installer_status(1)
+
+        source = (LINUX / "arch" / "painted-wolf-code.install").read_text()
+        script = program(source, self.root, self.installer).replace("/run/systemd/system", str(systemd))
+        path = self.root / "arch-systemd-fail"
+        path.write_text("#!/bin/sh\n" + script + '\nfn="$1"; shift\n"$fn" "$@"\n')
+        path.chmod(0o755)
+        env = {"PATH": f"{self.shims}:/usr/bin:/bin"}
+
+        for fn, args, expected_svc in (
+            ("post_install", ("1.0.1",), ["daemon-reload", "enable --now paintedwolf-vault-identity.socket"]),
+            ("post_upgrade", ("1.0.2", "1.0.1"), ["daemon-reload", "try-restart paintedwolf-vault-identity.service"]),
+        ):
+            with self.subTest(fn=fn):
+                svc_calls.unlink(missing_ok=True)
+                result = subprocess.run([str(path), fn, *args], env=env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0, f"{fn} must return non-zero when pw-generations fails")
+                self.assertIn("ERROR", result.stderr, f"{fn} must emit a loud stderr error")
+                recorded_svc = svc_calls.read_text().splitlines() if svc_calls.exists() else []
+                self.assertEqual(recorded_svc, expected_svc, f"{fn} skipped systemd service steps on generation failure")
+
     def test_only_removal_withdraws_and_a_failure_never_blocks_it(self):
-        for family, script, removal, upgrade in (("deb", "prerm", ("remove",), ("upgrade", "1.0.3")),
-                                                  ("rpm", "preun", ("0",), ("1",))):
+        for family, script, removal, upgrade in (
+            ("deb", "prerm", ("remove",), ("upgrade", "1.0.3")),
+            ("rpm", "preun", ("0",), ("1",)),
+            ("arch", "painted-wolf-code.install", ("pre_remove", "1.0.3"), None),
+        ):
             with self.subTest(family):
                 self.calls.unlink(missing_ok=True)
                 self.installer_status(1)
                 result = self.run_script(family, script, *removal)
                 self.assertEqual((result.returncode, self.recorded()), (0, ["remove"]))
-                self.calls.unlink(missing_ok=True)
-                self.assertEqual(self.run_script(family, script, *upgrade).returncode, 0)
-                self.assertEqual(self.recorded(), [])
+                if upgrade is not None:
+                    self.calls.unlink(missing_ok=True)
+                    self.assertEqual(self.run_script(family, script, *upgrade).returncode, 0)
+                    self.assertEqual(self.recorded(), [])
 
     def generation(self, name):
         path = self.install / "generations" / name
@@ -276,7 +352,11 @@ class MaintainerScripts(unittest.TestCase):
         return path
 
     def test_purge_reclaims_only_unheld_generations_and_the_policy(self):
-        for family, script, purge in (("deb", "postrm", ("purge",)), ("rpm", "postun", ("0",))):
+        for family, script, purge in (
+            ("deb", "postrm", ("purge",)),
+            ("rpm", "postun", ("0",)),
+            ("arch", "painted-wolf-code.install", ("post_remove", "1.0.3")),
+        ):
             with self.subTest(family):
                 held, free = self.generation("a" * 64), self.generation("b" * 64)
                 interrupted = self.generation(".install-" + "c" * 64)
@@ -308,11 +388,19 @@ class MaintainerScripts(unittest.TestCase):
 
     def test_a_reinstall_accepts_held_generations_but_not_foreign_content(self):
         self.generation("d" * 64)
-        for family, script, args in (("deb", "preinst", ("install", "1.0.1")), ("rpm", "pre", ("1",))):
+        for family, script, args in (
+            ("deb", "preinst", ("install", "1.0.1")),
+            ("rpm", "pre", ("1",)),
+            ("arch", "painted-wolf-code.install", ("pre_install", "1.0.1")),
+        ):
             with self.subTest(family):
                 self.assertEqual(self.run_script(family, script, *args).returncode, 0)
         (self.install / "notes.txt").write_text("someone else's")
-        for family, script, args in (("deb", "preinst", ("install",)), ("rpm", "pre", ("1",))):
+        for family, script, args in (
+            ("deb", "preinst", ("install",)),
+            ("rpm", "pre", ("1",)),
+            ("arch", "painted-wolf-code.install", ("pre_install", "1.0.1")),
+        ):
             with self.subTest(family + " foreign"):
                 self.assertNotEqual(self.run_script(family, script, *args).returncode, 0)
 

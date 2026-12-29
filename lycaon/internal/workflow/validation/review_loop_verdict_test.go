@@ -476,3 +476,26 @@ func TestOfferedVerdictAcceptsHostFactIDsAndNestedCitations(t *testing.T) {
 		t.Fatal("nested citation bypassed shared schema")
 	}
 }
+
+func TestParseVerdictClaimsRefusesWhitespaceDuplicateIDs(t *testing.T) {
+	def := workflowdef.ReviewLoopDef{
+		VerdictSchema: map[string]string{
+			workflowdef.VerdictDecisionKey: "approved|needs_changes",
+			"claims":                       workflowdef.VerdictClaimsType,
+		},
+		ClaimStatuses: map[string]workflowdef.ClaimClass{
+			"open": workflowdef.ClaimOpen,
+		},
+	}
+	verdict := map[string]string{
+		workflowdef.VerdictDecisionKey: "approved",
+		"claims":                       `[{"id":"C1","statement":"first","status":"open"},{"id":" C1 ","statement":"second","status":"open"}]`,
+	}
+	_, err := workflowvalidation.ParseVerdictClaims(def, verdict)
+	if err == nil {
+		t.Fatal("expected duplicate claim id after trimming whitespace to be refused")
+	}
+	if !strings.Contains(err.Error(), "repeats claim id") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
