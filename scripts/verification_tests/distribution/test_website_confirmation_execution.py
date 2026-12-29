@@ -65,25 +65,8 @@ class WebsitePublicationTests(unittest.TestCase):
         for bad in ([], 123, "receipt", None):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 confirmation.validate_website_receipt(bad, self.expected)
-        valid_receipt = json.dumps({"schema_version": 1, **self.expected}).encode()
-        download_links = "".join(
-            f'<a data-release-channel="stable" download href="{url}">pkg</a>'
-            for url in confirmation.package_urls(
-                self.expected["version"],
-                confirmation.ROOT / "packaging/release-platforms.json",
-            )
-        ).encode()
-        responses = iter([
-            (b"[]", {"Cache-Control": "no-store"}),
-            (b"123", {"Cache-Control": "no-store"}),
-            (valid_receipt, {"Cache-Control": "no-store"}),
-            (download_links, {"Cache-Control": "no-store"}),
-        ])
-        calls = 0
-        def fetch(_url):
-            nonlocal calls
-            calls += 1
-            return next(responses)
-        with patch.object(confirmation.time, "sleep"):
-            confirmation.wait_for_website("https://paintedwolf.ai", self.expected, seconds=30, legacy_catalog=True, fetch=fetch)
-        self.assertEqual(calls, 4)
+        responses = [Response(b"[]"), Response(b"123"), Response(self.receipt), Response(self.page)]
+        with patch.object(confirmation.urllib.request, "urlopen", side_effect=responses) as get, \
+                patch.object(confirmation.time, "sleep"):
+            confirmation.wait_for_website("https://paintedwolf.ai", self.expected, seconds=30, legacy_catalog=True)
+        self.assertEqual(get.call_count, 4)
