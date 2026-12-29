@@ -1,11 +1,13 @@
 package mutation
 
 import (
+	"bytes"
 	"context"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,4 +107,70 @@ func TestMutationRefusesAHeldPathWhoseFileChangedOutside(t *testing.T) {
 			}
 		})
 	}
+}
+
+type recordingEditorDrafts struct {
+	heldOverOutsideChange
+	saved []string
+}
+
+func (d *recordingEditorDrafts) SaveForAgentOperation(ctx context.Context, sessionID string, branch sourcebranch.ID, rootID, path string, descendants bool, call tools.EditorAgentCall) error {
+	d.saved = append(d.saved, path)
+	return d.heldOverOutsideChange.SaveForAgentOperation(ctx, sessionID, branch, rootID, path, descendants, call)
+}
+
+func TestTarExcludesDoNotSaveExcludedDraftsOrAbortOnExcludedConflict(t *testing.T) {
+	files := map[string]string{
+		"dir/kept.txt":     "kept\n",
+		"dir/excluded.tmp": "draft\n",
+	}
+
+	t.Run("excluded beneath directory operand", func(t *testing.T) {
+		h := newHarness(t, files)
+		docs := &recordingEditorDrafts{heldOverOutsideChange: heldOverOutsideChange{held: "dir/excluded.tmp"}}
+		h.tc.Source.EditorDocuments = docs
+		r := h.run("", "tar", "-cf", "out.tar", "--exclude", "*.tmp", "dir")
+		if r.err != nil || r.result.Status != 0 {
+			t.Fatalf("tar with excluded conflict failed: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
+		}
+		if slices.Contains(docs.saved, "dir") || slices.Contains(docs.saved, "dir/excluded.tmp") {
+			t.Fatalf("tar saved excluded or parent directory drafts: %v", docs.saved)
+		}
+		if !slices.Contains(docs.saved, "dir/kept.txt") {
+			t.Fatalf("tar did not save included file draft: %v", docs.saved)
+		}
+		raw, err := os.ReadFile(h.path("out.tar"))
+		testutil.FailErr(t, "read archive", err)
+		got := names(tarEntries(t, bytes.NewReader(raw)))
+		if !slices.Equal(got, []string{"dir/", "dir/kept.txt"}) {
+			t.Fatalf("archived %v, want [dir/ dir/kept.txt]", got)
+		}
+	})
+
+	t.Run("excluded direct file operand", func(t *testing.T) {
+		h := newHarness(t, files)
+		docs := &recordingEditorDrafts{heldOverOutsideChange: heldOverOutsideChange{held: "dir/excluded.tmp"}}
+		h.tc.Source.EditorDocuments = docs
+		r := h.run("", "tar", "-cf", "out.tar", "--exclude", "*.tmp", "dir/kept.txt", "dir/excluded.tmp")
+		if r.err != nil || r.result.Status != 0 {
+			t.Fatalf("tar with excluded file operand failed: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
+		}
+		if slices.Contains(docs.saved, "dir/excluded.tmp") {
+			t.Fatalf("tar saved excluded file operand draft: %v", docs.saved)
+		}
+	})
+
+	t.Run("included file conflict still aborts", func(t *testing.T) {
+		h := newHarness(t, files)
+		docs := &recordingEditorDrafts{heldOverOutsideChange: heldOverOutsideChange{held: "dir/kept.txt"}}
+		h.tc.Source.EditorDocuments = docs
+		r := h.run("", "tar", "-cf", "out.tar", "--exclude", "*.tmp", "dir")
+		code := r.result.StopCode
+		if reject := toolrejection.AsToolReject(r.err); reject != nil {
+			code = reject.Code
+		}
+		if code != policycode.CommandRevisionConflict {
+			t.Fatalf("included conflict = %+v err=%v want %s", r.result, r.err, policycode.CommandRevisionConflict)
+		}
+	})
 }

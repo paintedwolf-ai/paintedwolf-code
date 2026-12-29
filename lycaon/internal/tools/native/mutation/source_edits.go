@@ -1,6 +1,7 @@
 package mutation
 
 import (
+	"context"
 	"os"
 	"strconv"
 	"strings"
@@ -185,21 +186,7 @@ func runCodeRewrite(inv *invocation) error {
 	}
 	for _, abs := range targets {
 		if dryRun {
-			source, err := inv.owners.Revisions.CaptureSource(inv.ctx, inv.tc, abs)
-			if err != nil {
-				return err
-			}
-			if err := inv.recordPin(source.Revision); err != nil {
-				return err
-			}
-			rewritten, changed, err := native.RewriteSource(ctx, source.Path, lang, pattern, rewrite, source.Content)
-			if err != nil {
-				return err
-			}
-			if !changed {
-				continue
-			}
-			if err := inv.previewRewrite(source.Path, source.Content, rewritten); err != nil {
+			if err := inv.dryRunRewrite(ctx, abs, lang, pattern, rewrite); err != nil {
 				return err
 			}
 			continue
@@ -223,6 +210,7 @@ func runCodeRewrite(inv *invocation) error {
 				if capErr != nil {
 					return "", false, capErr
 				}
+				defer src.Close()
 				pin := src.Revision
 				pin.ContentSHA256, pin.ContentBytes = textfile.StringSHA256(source), int64(len(source))
 				if !hasLastPin || pin != lastPin {
@@ -243,4 +231,20 @@ func runCodeRewrite(inv *invocation) error {
 		}
 	}
 	return nil
+}
+
+func (inv *invocation) dryRunRewrite(ctx context.Context, abs, lang, pattern, rewrite string) error {
+	source, err := inv.owners.Revisions.CaptureSource(inv.ctx, inv.tc, abs)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	if err := inv.recordPin(source.Revision); err != nil {
+		return err
+	}
+	rewritten, changed, err := native.RewriteSource(ctx, source.Path, lang, pattern, rewrite, source.Content)
+	if err != nil || !changed {
+		return err
+	}
+	return inv.previewRewrite(source.Path, source.Content, rewritten)
 }
