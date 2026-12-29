@@ -188,7 +188,7 @@ func TestReadVerifyDetectDocsDedup(t *testing.T) {
 	// Identical documents appear once.
 	seedDoc(t, dir, "AGENTS.md", "shared policy body")
 	seedDoc(t, dir, "README.md", "shared policy body")
-	docs := readVerifyDetectDocs([]string{dir})
+	docs := formatVerifyDetectDocs(readVerifyDetectDocList([]string{dir}))
 	if n := strings.Count(docs, "shared policy body"); n != 1 {
 		t.Fatalf("duplicate doc content emitted %d times, want 1", n)
 	}

@@ -302,11 +302,6 @@ type verifyDetectDoc struct {
 	content string
 }
 
-// readVerifyDetectDocs joins bounded project guidance without duplicate content.
-func readVerifyDetectDocs(roots []string) string {
-	return formatVerifyDetectDocs(readVerifyDetectDocList(roots))
-}
-
 func readVerifyDetectDocList(roots []string) []verifyDetectDoc {
 	var out []verifyDetectDoc
 	seen := make(map[string]bool)

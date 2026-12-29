@@ -57,8 +57,8 @@ var manifestParsers = map[string]manifestParser{
 	"META.yml":         {EcosystemMetaCPAN, func(data []byte, add func(string)) { parseCPANMeta(data, true, add) }},
 }
 
-// depsFromManifests extracts deduplicated dependencies from discovered
-// manifest paths under root, bounded to StackMaxDeps.
+// manifestSnapshot holds one manifest's bytes read once for both dependency
+// extraction and fingerprinting.
 type manifestSnapshot struct {
 	rel  string
 	data []byte
@@ -74,10 +74,6 @@ func readManifestSnapshots(root string, relPaths []string) []manifestSnapshot {
 		out = append(out, manifestSnapshot{rel: rel, data: data})
 	}
 	return out
-}
-
-func depsFromManifests(root string, relPaths []string) []Dep {
-	return depsFromManifestSnapshots(readManifestSnapshots(root, relPaths))
 }
 
 func depsFromManifestSnapshots(snapshots []manifestSnapshot) []Dep {
