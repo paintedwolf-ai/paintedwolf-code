@@ -16,7 +16,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/git"
@@ -96,11 +95,7 @@ func TestWorktreeQualificationRapidEventsWorkCountGate(t *testing.T) {
 	// Hold the first listing, fire all rapid duplicate notifications while it is
 	// in flight, then release so the follow-up coalesces into exactly one rebuild.
 	inv.ScheduleRefresh(t.Context(), spec)
-	select {
-	case <-lister.entered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("timed out waiting for first worktree listing to enter")
-	}
+	testutil.AwaitClosed(t, "first worktree listing enters", lister.entered)
 
 	const duplicateEvents = 50
 	var wg sync.WaitGroup
