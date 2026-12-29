@@ -338,4 +338,59 @@ describe("ModelsEditor", () => {
     await vi.advanceTimersByTimeAsync(400);
     expect(client.updateModelPolicySettings).not.toHaveBeenCalled();
   });
+
+  it("does not repeatedly save an empty worker pool row across delays with fresh server responses", async () => {
+    const settingsStore = createSettingsStore({
+      providers: catalog,
+      modelPolicy: {
+        coordinator: { provider_id: "openai", model: "gpt-4o-mini" },
+        lite: { provider_id: "openai", model: "gpt-4o-mini" },
+        agent_pool: {
+          selection: "round_robin",
+          models: [
+            { provider_id: "openai", model: "gpt-4o-mini" },
+            { provider_id: "ollama", model: "llama3.1" },
+          ],
+        },
+      },
+    });
+    const save = vi.fn(async (patch: ModelPolicyPatch): Promise<ModelPolicy> => {
+      const current = settingsStore.state.modelPolicy!;
+      return {
+        coordinator: patch.coordinator === undefined
+          ? (current.coordinator ? { ...current.coordinator } : undefined)
+          : patch.coordinator ?? undefined,
+        lite: patch.lite === undefined
+          ? (current.lite ? { ...current.lite } : undefined)
+          : patch.lite ?? undefined,
+        agent_pool: {
+          selection: (patch.agent_pool ?? current.agent_pool).selection,
+          models: (patch.agent_pool ?? current.agent_pool).models.map((m) => ({ ...m })),
+        },
+      };
+    });
+    const client = mockClient({ updateModelPolicySettings: save });
+
+    const { getByTestId } = renderEditor(settingsStore, client);
+    await waitFor(() => getByTestId("pool-add-row"));
+
+    vi.useFakeTimers();
+    fireEvent.click(getByTestId("pool-add-row"));
+    for (let step = 0; step < 5; step += 1) {
+      await vi.advanceTimersByTimeAsync(400);
+    }
+    expect(save).not.toHaveBeenCalled();
+
+    // Editing another role while the empty worker row remains saves once, not in a loop.
+    fireEvent.click(getByTestId("lite-model-picker"));
+    await vi.advanceTimersByTimeAsync(0);
+    fireEvent.click(screen.getByTestId("lite-model-picker-option-ollama-llama3.1"));
+    for (let step = 0; step < 5; step += 1) {
+      await vi.advanceTimersByTimeAsync(400);
+    }
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0]?.[0]).toEqual({
+      lite: { provider_id: "ollama", model: "llama3.1" },
+    });
+  });
 });

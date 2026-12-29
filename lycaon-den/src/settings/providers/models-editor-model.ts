@@ -813,19 +813,38 @@ export function summarizerPatch(ref: ModelRef): ModelPolicyPatch {
   return { lite: assignedOrNull(ref) };
 }
 
+function normalizeAssignedRef(ref: ModelRef | undefined): ModelRef | null {
+  return ref ? assignedOrNull(ref) : null;
+}
+
+function normalizeAgentPool(pool: ModelPolicy["agent_pool"]): ModelPolicy["agent_pool"] {
+  return { ...pool, models: pool.models.filter(isAssigned) };
+}
+
 /** Send only edited roles. Empty slots restore inheritance. */
 export function assignmentPatch(policy: ModelPolicy, stored?: ModelPolicy): ModelPolicyPatch {
   const patch: ModelPolicyPatch = {};
-  if (!stored || !modelRefsEqual(policy.coordinator, stored.coordinator)) {
-    patch.coordinator = policy.coordinator ? assignedOrNull(policy.coordinator) : null;
+  const nextCoordinator = normalizeAssignedRef(policy.coordinator);
+  const prevCoordinator = stored ? normalizeAssignedRef(stored.coordinator) : undefined;
+  if (!stored || !modelRefsEqual(nextCoordinator ?? undefined, prevCoordinator ?? undefined)) {
+    patch.coordinator = nextCoordinator;
   }
-  if (!stored || !modelRefsEqual(policy.lite, stored.lite)) {
-    patch.lite = policy.lite ? assignedOrNull(policy.lite) : null;
+  const nextLite = normalizeAssignedRef(policy.lite);
+  const prevLite = stored ? normalizeAssignedRef(stored.lite) : undefined;
+  if (!stored || !modelRefsEqual(nextLite ?? undefined, prevLite ?? undefined)) {
+    patch.lite = nextLite;
   }
-  if (!stored || JSON.stringify(policy.agent_pool) !== JSON.stringify(stored.agent_pool)) {
-    patch.agent_pool = { ...policy.agent_pool, models: policy.agent_pool.models.filter(isAssigned) };
+  const nextPool = normalizeAgentPool(policy.agent_pool);
+  const prevPool = stored ? normalizeAgentPool(stored.agent_pool) : undefined;
+  if (!stored || JSON.stringify(nextPool) !== JSON.stringify(prevPool)) {
+    patch.agent_pool = nextPool;
   }
   return patch;
+}
+
+/** Whether the cleaned assignment payload differs from stored settings. */
+export function hasAssignmentChanges(policy: ModelPolicy, stored: ModelPolicy): boolean {
+  return Object.keys(assignmentPatch(policy, stored)).length > 0;
 }
 
 function modelRefsEqual(a: ModelRef | undefined, b: ModelRef | undefined): boolean {
