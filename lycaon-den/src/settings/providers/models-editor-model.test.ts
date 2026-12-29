@@ -929,31 +929,36 @@ describe("models-editor-model", () => {
     expect(disabled.agent_pool.models).toEqual([{ provider_id: "", model: "" }]);
   });
 
-  it("pool row helpers preserve pool membership and floor at one row", () => {
-    const twoRows = setWorkerPoolEnabled(
-      {
-        ...policy,
-        agent_pool: {
-          selection: "first",
-          models: [{ provider_id: "openai", model: "gpt-4o-mini" }],
-        },
+  it("pool row helpers preserve exact remaining models when removing the middle row and floor at one row", () => {
+    const first = { provider_id: "openai", model: "gpt-4o-mini" };
+    const middle = { provider_id: "anthropic", model: "claude-sonnet-4" };
+    const last = { provider_id: "google", model: "gemini-2.5-pro" };
+    const threeRows: ModelPolicy = {
+      ...policy,
+      agent_pool: {
+        selection: "round_robin",
+        models: [first, middle, last],
       },
-      true,
-    );
-    const threeRows = addPoolRow(twoRows);
-    expect(threeRows.agent_pool.models).toHaveLength(3);
-    expect(usesWorkerPool(threeRows)).toBe(true);
+    };
+    const fourRows = addPoolRow(threeRows);
+    expect(fourRows.agent_pool.models).toEqual([
+      first,
+      middle,
+      last,
+      { provider_id: "", model: "" },
+    ]);
+    expect(usesWorkerPool(fourRows)).toBe(true);
 
-    const backToTwo = removePoolRow(threeRows, 2);
-    expect(backToTwo.agent_pool.models).toHaveLength(2);
-    expect(usesWorkerPool(backToTwo)).toBe(true);
+    const withoutMiddle = removePoolRow(threeRows, 1);
+    expect(withoutMiddle.agent_pool.models).toEqual([first, last]);
+    expect(usesWorkerPool(withoutMiddle)).toBe(true);
 
-    const backToOne = removePoolRow(backToTwo, 1);
-    expect(backToOne.agent_pool.models).toHaveLength(1);
+    const backToOne = removePoolRow(withoutMiddle, 1);
+    expect(backToOne.agent_pool.models).toEqual([first]);
     expect(usesWorkerPool(backToOne)).toBe(false);
 
     const floored = removePoolRow(backToOne, 0);
-    expect(floored.agent_pool.models).toHaveLength(1);
+    expect(floored.agent_pool.models).toEqual([first]);
   });
 });
 
