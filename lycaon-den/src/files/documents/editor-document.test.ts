@@ -732,4 +732,68 @@ describe("refused edits", () => {
     replica.stepHistory("undo");
     expect(replica.text.toString()).toBe("base typed offline");
   });
+
+  it("removes closed window checkpoints holding a refused edit in one write so reopening does not resurrect it", async () => {
+    const host = new DocumentFixture();
+    const outbox = memoryDocumentOutbox();
+    identity.value = "window-a";
+    const { replica: closedWindow } = await open(host, outbox);
+    closedWindow.replaceLocal("base refused from closed window");
+    await closedWindow.preserve({ checkpoint: true });
+    await closedWindow.close();
+    replicas.splice(replicas.indexOf(closedWindow), 1);
+
+    identity.value = "window-b";
+    const submit = vi.fn(async () => {
+      throw new LycaonApiError("content exceeds the 4 MiB editor cap", 413, "source_content_too_large");
+    });
+    const commitSpy = vi.spyOn(outbox, "commit");
+    const { replica: deliveringWindow } = await open(host, outbox, { submitEditorDocumentUpdate: submit });
+    expect(deliveringWindow.text.toString()).toBe("base refused from closed window");
+    commitSpy.mockClear();
+
+    await deliveringWindow.flush();
+    expect(deliveringWindow.text.toString()).toBe("base");
+    await vi.waitFor(async () => {
+      const remaining = await outbox.read(host.wire.id);
+      expect(remaining.filter((record) => record.kind === "checkpoint" && record.clientId === "window-a")).toEqual([]);
+      expect(remaining.filter((record) => record.kind === "update" && !record.acknowledged)).toEqual([]);
+    });
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    await deliveringWindow.close();
+    replicas.splice(replicas.indexOf(deliveringWindow), 1);
+
+    identity.value = "window-c";
+    const { replica: reopened } = await open(host, outbox);
+    expect(reopened.text.toString()).toBe("base");
+  });
+
+  it("keeps a failed refusal removal pending until a later preserve succeeds", async () => {
+    const host = new DocumentFixture();
+    const outbox = memoryDocumentOutbox();
+    identity.value = "window-a";
+    const { replica: closedWindow } = await open(host, outbox);
+    closedWindow.replaceLocal("base refused retry");
+    await closedWindow.preserve({ checkpoint: true });
+    await closedWindow.close();
+    replicas.splice(replicas.indexOf(closedWindow), 1);
+
+    identity.value = "window-b";
+    const submit = vi.fn(async () => {
+      throw new LycaonApiError("content exceeds the 4 MiB editor cap", 413, "source_content_too_large");
+    });
+    const { replica } = await open(host, outbox, { submitEditorDocumentUpdate: submit });
+    const origCommit = outbox.commit.bind(outbox);
+    const commitSpy = vi.spyOn(outbox, "commit").mockRejectedValueOnce(new Error("storage unavailable"));
+
+    await replica.flush();
+    await vi.waitFor(() => expect(commitSpy).toHaveBeenCalledTimes(1));
+    expect(replica.status).toBe("error");
+
+    commitSpy.mockImplementation(origCommit);
+    await replica.preserve();
+    const remaining = await outbox.read(host.wire.id);
+    expect(remaining.filter((record) => record.kind === "checkpoint" && record.clientId === "window-a")).toEqual([]);
+    expect(remaining.filter((record) => record.kind === "update" && !record.acknowledged)).toEqual([]);
+  });
 });
