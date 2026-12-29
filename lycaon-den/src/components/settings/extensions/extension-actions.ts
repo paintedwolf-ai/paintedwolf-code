@@ -189,9 +189,7 @@ export function createExtensionActions(options: ExtensionActionsOptions) {
     void runAction(async () => {
       const folder = await pickProjectFolder();
       if (!folder) return;
-      const source = folder.startsWith("path:") || folder.startsWith("file:")
-        ? folder
-        : `path:${folder}`;
+      const source = `path:${folder}`;
       const installExtensionPackRes = await client().installExtensionPack(
         { source, expected_revision: stateRevision() },
       );

@@ -79,6 +79,10 @@ describe("host folder entry", () => {
     fireEvent.input(pathInput(), { target: { value: "   " } });
     flush();
     expect(submit().hasAttribute("disabled")).toBe(true);
+    // Direct form submission on whitespace-only input must stay open without settling.
+    fireEvent.submit(dialog);
+    flush();
+    expect(screen.getByTestId("host-folder-dialog")).toBeTruthy();
 
     fireEvent.input(pathInput(), { target: { value: "/host/work" } });
     flush();
