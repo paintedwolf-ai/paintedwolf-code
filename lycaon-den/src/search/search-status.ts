@@ -5,6 +5,7 @@ import { SOURCE_INDEX_STATE } from "../api/vocab.generated.ts";
 export function searchCoverageNote(
   result?: Partial<Pick<SearchResponse, "issues" | "exhaustive">> | null,
   roots: readonly SourceIndexRootCoverage[] = [],
+  options?: { symbolRefreshStopped?: boolean },
 ): string {
   const reasons = new Set([...(result?.issues ?? []), ...sourceIndexIssues(roots)]
     .filter(issue => (issue.count ?? 1) > 0)
@@ -15,7 +16,11 @@ export function searchCoverageNote(
   if (reasons.has("catalog_warming") || reasons.has("catalog_incomplete") || reasons.has("index_warming")) {
     return "Results may be incomplete. Still indexing…";
   }
-  if (reasons.has("symbol_pending")) return "Results may be incomplete. Still searching symbols…";
+  if (reasons.has("symbol_pending")) {
+    return options?.symbolRefreshStopped
+      ? "Results may be incomplete. Symbol search stopped after automatic retries."
+      : "Results may be incomplete. Still searching symbols…";
+  }
   if (reasons.has("time_budget") || reasons.has("symbol_budget") || reasons.has("result_limit")) {
     return "Results may be incomplete. Narrow your search for more matches.";
   }

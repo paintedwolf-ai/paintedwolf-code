@@ -160,6 +160,9 @@ describe("crossbar-model", () => {
 
   it("detects fielded DSL without NL heuristics", () => {
     expect(queryLooksLikeDsl("kind:code foo")).toBe(true);
+    expect(queryLooksLikeDsl("(path:src)")).toBe(true);
+    expect(queryLooksLikeDsl("(NOT kind:web) auth")).toBe(true);
+    expect(queryLooksLikeDsl('"(path:src)"')).toBe(false);
     expect(queryLooksLikeDsl("settings")).toBe(false);
   });
 

@@ -63,6 +63,7 @@ export function FindBar() {
     void findController.matches();
     void findController.activeIndex();
     void findController.collapsedCount();
+    void findController.incomplete();
     return formatFindCountLabel(findMatchCount());
   });
 
