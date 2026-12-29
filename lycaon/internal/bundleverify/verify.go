@@ -47,8 +47,8 @@ var systemDylibPrefixes = []string{
 // buildPathPrefix starts an absolute local source path.
 const buildPathPrefix = "/Users/"
 
-// goSourceSuffix distinguishes source paths from embedded content.
-const goSourceSuffix = ".go"
+// sourceFileSuffixes distinguishes source paths from embedded content.
+var sourceFileSuffixes = []string{".go", ".rs"}
 
 // Options configures one audit.
 type Options struct {
@@ -358,7 +358,7 @@ func isSystemDylib(path string) bool {
 
 func checkBuildPathLeak(appPath string) []Finding {
 	var findings []Finding
-	for _, rel := range []string{sidecarRelPath, logsCLIRelPath, decideEngineRelPath} {
+	for _, rel := range []string{sidecarRelPath, logsCLIRelPath, documentCoreRelPath, decideEngineRelPath} {
 		data, err := os.ReadFile(filepath.Join(appPath, rel)) // #nosec G304 -- bundle-relative path from closed layout constants
 		if err != nil {
 			// Layout validation reports missing binaries.
@@ -385,11 +385,20 @@ func findBuildPathLeak(data string) (string, bool) {
 		}
 		start := offset + idx
 		candidate := data[start : start+pathRunLen(data[start:])]
-		if strings.HasSuffix(candidate, goSourceSuffix) {
+		if hasSourceFileSuffix(candidate) {
 			return candidate, true
 		}
 		offset = start + len(buildPathPrefix)
 	}
+}
+
+func hasSourceFileSuffix(candidate string) bool {
+	for _, suffix := range sourceFileSuffixes {
+		if strings.HasSuffix(candidate, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // pathRunLen is the length of the filesystem-path-shaped run at the head of s.

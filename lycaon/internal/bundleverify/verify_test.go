@@ -90,6 +90,8 @@ type appOptions struct {
 	sidecarDylibs []string
 	sidecarExtra  []byte
 	logsExtra     []byte
+	coreExtra     []byte
+	decideExtra   []byte
 	browserArch   macho.Cpu
 	browserFat    bool
 	omitSidecar   bool
@@ -132,13 +134,14 @@ func buildFakeApp(t *testing.T, opts appOptions) string {
 			opts.logsExtra)
 	}
 	if !opts.omitCore {
-		writeThinMachO(t, filepath.Join(app, documentCoreRelPath),
-			macho.CpuArm64, "13.0", []string{"/usr/lib/libSystem.B.dylib"})
+		writeThinMachOWithExtra(t, filepath.Join(app, documentCoreRelPath),
+			macho.CpuArm64, "13.0", []string{"/usr/lib/libSystem.B.dylib"}, opts.coreExtra)
 	}
 	if !opts.omitDecide {
-		writeThinMachO(t, filepath.Join(app, decideEngineRelPath),
+		writeThinMachOWithExtra(t, filepath.Join(app, decideEngineRelPath),
 			macho.CpuArm64, "13.0",
-			[]string{"/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/Metal.framework/Metal"})
+			[]string{"/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/Metal.framework/Metal"},
+			opts.decideExtra)
 	}
 	if !opts.omitDecide && !opts.omitMetallib {
 		mustWriteFile(t, filepath.Join(app, filepath.FromSlash(decideMetallibRelPath)), []byte("metallib fixture"))
@@ -431,6 +434,39 @@ var verifyCases = []verifyCase{
 		bundle:  func(o *appOptions) { o.sidecarExtra = []byte("\x00" + leakedSource + "\x00") },
 		want:    []wantCode{{code: CodeBuildPathLeak, count: 1}},
 		inspect: findingDetail(CodeBuildPathLeak, "path", leakedSource),
+	},
+	{
+		name: "logs CLI Go build path leak",
+		bundle: func(o *appOptions) {
+			o.logsExtra = []byte("\x00/Users/someone/src/lycaon/cmd/pw-logs/main.go\x00")
+		},
+		want: []wantCode{{code: CodeBuildPathLeak, count: 1}},
+		inspect: func(t *testing.T, run verifyRun) {
+			findingAt(CodeBuildPathLeak, logsCLIRelPath)(t, run)
+			findingDetail(CodeBuildPathLeak, "path", "/Users/someone/src/lycaon/cmd/pw-logs/main.go")(t, run)
+		},
+	},
+	{
+		name: "document core Rust build path leak",
+		bundle: func(o *appOptions) {
+			o.coreExtra = []byte("\x00/Users/someone/src/document-core/src/lib.rs\x00")
+		},
+		want: []wantCode{{code: CodeBuildPathLeak, count: 1}},
+		inspect: func(t *testing.T, run verifyRun) {
+			findingAt(CodeBuildPathLeak, documentCoreRelPath)(t, run)
+			findingDetail(CodeBuildPathLeak, "path", "/Users/someone/src/document-core/src/lib.rs")(t, run)
+		},
+	},
+	{
+		name: "decide engine Rust build path leak",
+		bundle: func(o *appOptions) {
+			o.decideExtra = []byte("\x00/Users/someone/src/bialy/src/main.rs\x00")
+		},
+		want: []wantCode{{code: CodeBuildPathLeak, count: 1}},
+		inspect: func(t *testing.T, run verifyRun) {
+			findingAt(CodeBuildPathLeak, decideEngineRelPath)(t, run)
+			findingDetail(CodeBuildPathLeak, "path", "/Users/someone/src/bialy/src/main.rs")(t, run)
+		},
 	},
 	{
 		name: "embedded user path that is not a source file is not a leak",
