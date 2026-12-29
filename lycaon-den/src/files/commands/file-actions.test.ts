@@ -166,7 +166,7 @@ describe("file actions", () => {
     });
   });
 
-  it("plans a created-file revert as delete", async () => {
+  it("plans a created-file revert as guarded delete with expected sha256", async () => {
     const client = stubClient({
       getProjectSourceComparison: vi.fn().mockResolvedValue(
         comparison("", "new\n", { beforeAbsent: true }),
@@ -180,22 +180,22 @@ describe("file actions", () => {
     });
     expect(plan).toMatchObject({
       ok: true,
-      member: { kind: "delete", path: "new.ts" },
+      member: { kind: "delete", path: "new.ts", baseSha256: "sha-4" },
     });
   });
 
-  it("reverts a deleted file with create then put", async () => {
+  it("reverts a deleted file with atomic create-with-content and no follow-up get or put", async () => {
     const client = stubClient({
       getProjectSourceComparison: vi.fn().mockResolvedValue(
         comparison("kept\n", "", { afterAbsent: true }),
       ),
-      createProjectSourceEntry: vi.fn().mockResolvedValue({ path: "gone.ts" }),
-      getProjectSource: vi.fn().mockResolvedValue({
-        sha256: "empty",
-        encoding: "utf-8",
-        content: "",
+      createProjectSourceEntry: vi.fn().mockResolvedValue({
+        path: "gone.ts",
+        sha256: "full",
+        size_bytes: 5,
       }),
-      replaceProjectSource: vi.fn().mockResolvedValue({ sha256: "full", size_bytes: 5 }),
+      getProjectSource: vi.fn(),
+      replaceProjectSource: vi.fn(),
     });
     const res = await revertFileToBaseline(client, "p1", {
       fileId: "file-gone",
@@ -207,25 +207,30 @@ describe("file actions", () => {
     expect(res).toMatchObject({
       ok: true,
       label: "Reverted gone.ts",
-      undo: { kind: "delete", path: "gone.ts" },
+      undo: { kind: "delete", path: "gone.ts", baseSha256: "full" },
     });
-    expect(client.createProjectSourceEntry).toHaveBeenCalled();
-    expect(client.replaceProjectSource).toHaveBeenCalled();
+    expect(client.createProjectSourceEntry).toHaveBeenCalledWith(
+      "p1",
+      expect.objectContaining({
+        path: "gone.ts",
+        kind: "file",
+        root_id: "r1",
+        content: "kept\n",
+        encoding: "utf-8",
+      }),
+      undefined,
+    );
+    expect(client.getProjectSource).not.toHaveBeenCalled();
+    expect(client.replaceProjectSource).not.toHaveBeenCalled();
   });
 
-  it("cleans up an empty create when the put conflicts", async () => {
+  it("does not delete an occupied path when atomic create conflicts", async () => {
     const client = stubClient({
       getProjectSourceComparison: vi.fn().mockResolvedValue(
         comparison("kept\n", "", { afterAbsent: true }),
       ),
-      createProjectSourceEntry: vi.fn().mockResolvedValue({ path: "gone.ts" }),
-      getProjectSource: vi.fn().mockResolvedValue({
-        sha256: "empty",
-        encoding: "utf-8",
-        content: "",
-      }),
-      replaceProjectSource: vi.fn().mockRejectedValue(
-        new LycaonApiError("Conflict", 409, "source_mutation_diverged"),
+      createProjectSourceEntry: vi.fn().mockRejectedValue(
+        new LycaonApiError("Conflict", 409, "source_already_exists"),
       ),
       deleteProjectSource: vi.fn().mockResolvedValue(undefined),
     });
@@ -237,7 +242,133 @@ describe("file actions", () => {
       tip: { state: "absent" },
     });
     expect(res).toEqual({ ok: false, conflict: true });
-    expect(client.deleteProjectSource).toHaveBeenCalled();
+    expect(client.deleteProjectSource).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when createProjectSourceEntry omits sha256 for non-empty restored content", async () => {
+    const client = stubClient({
+      getProjectSourceComparison: vi.fn().mockResolvedValue(
+        comparison("kept\n", "", { afterAbsent: true }),
+      ),
+      createProjectSourceEntry: vi.fn().mockResolvedValue({ path: "gone.ts" }),
+      deleteProjectSource: vi.fn().mockResolvedValue(undefined),
+    });
+    const res = await revertFileToBaseline(client, "p1", {
+      fileId: "file-gone",
+      rootId: "r1",
+      path: "gone.ts",
+      baseline: "presentation",
+      tip: { state: "absent" },
+    });
+    expect(res).toEqual({
+      ok: false,
+      conflict: false,
+      error: "Host did not confirm the created file content digest.",
+    });
+    expect("undo" in res).toBe(false);
+    expect(client.deleteProjectSource).not.toHaveBeenCalled();
+  });
+
+  it("preserves intervening content B when reverting an untracked creation reviewed at tip A", async () => {
+    const disk = new Map<string, { content: string; sha256: string }>([
+      ["untracked.ts", { content: "content-B\n", sha256: "sha-B" }],
+    ]);
+    const deleteProjectSource = vi.fn(async (_pid, path, opts) => {
+      const live = disk.get(path);
+      if (!live || live.sha256 !== opts.baseSha256) {
+        throw new LycaonApiError("Conflict", 409, "source_write_conflict");
+      }
+      disk.delete(path);
+    });
+    const client = stubClient({
+      getProjectSourceComparison: vi.fn().mockResolvedValue({
+        ...comparison("", "content-A\n", { beforeAbsent: true }),
+        after: {
+          state: "content",
+          size_bytes: 10,
+          availability: "available",
+          content: "content-A\n",
+          sha256: "sha-A",
+        },
+      }),
+      deleteProjectSource,
+    });
+
+    const res = await revertFileToBaseline(client, "p1", {
+      fileId: "file-untracked",
+      rootId: "r1",
+      path: "untracked.ts",
+      baseline: "presentation",
+      tip: { state: "content", sha256: "sha-A" },
+    });
+
+    expect(res).toEqual({ ok: false, conflict: true });
+    expect("undo" in res).toBe(false);
+    expect(deleteProjectSource).toHaveBeenCalledWith(
+      "p1",
+      "untracked.ts",
+      expect.objectContaining({ baseSha256: "sha-A" }),
+    );
+    expect(disk.get("untracked.ts")).toEqual({ content: "content-B\n", sha256: "sha-B" });
+  });
+
+  it("rejects stale comparison vs reviewed tip at click before calling deleteProjectSource", async () => {
+    const deleteProjectSource = vi.fn();
+    const client = stubClient({
+      getProjectSourceComparison: vi.fn().mockResolvedValue({
+        ...comparison("", "content-A\n", { beforeAbsent: true }),
+        after: {
+          state: "content",
+          size_bytes: 10,
+          availability: "available",
+          content: "content-A\n",
+          sha256: "sha-A",
+        },
+      }),
+      deleteProjectSource,
+    });
+
+    const res = await revertFileToBaseline(client, "p1", {
+      fileId: "file-untracked",
+      rootId: "r1",
+      path: "untracked.ts",
+      baseline: "presentation",
+      tip: { state: "content", sha256: "sha-B" },
+    });
+
+    expect(res).toEqual({ ok: false, conflict: true });
+    expect("undo" in res).toBe(false);
+    expect(deleteProjectSource).not.toHaveBeenCalled();
+  });
+
+  it("refuses unguarded delete when expected baseSha256 is missing and never rebases onto arbitrary bytes", async () => {
+    const deleteProjectSource = vi.fn();
+    const client = stubClient({
+      getProjectSource: vi.fn().mockResolvedValue({
+        content: "different-bytes\n",
+        sha256: "sha-different",
+        encoding: "utf-8",
+      }),
+      deleteProjectSource,
+    });
+
+    const missingBase = await applyFileUndo(client, "p1", {
+      kind: "delete",
+      rootId: "r1",
+      path: "a.ts",
+      baseSha256: "",
+    });
+    expect(missingBase.ok).toBe(false);
+    expect(deleteProjectSource).not.toHaveBeenCalled();
+
+    const diverged = await applyFileUndo(client, "p1", {
+      kind: "delete",
+      rootId: "r1",
+      path: "a.ts",
+      baseSha256: "sha-original",
+    });
+    expect(diverged).toEqual({ ok: false, conflict: true });
+    expect(deleteProjectSource).not.toHaveBeenCalled();
   });
 
   it("rejects a hunk with a put and holds the previous after for undo", async () => {
@@ -276,6 +407,7 @@ describe("file actions", () => {
       kind: "delete",
       rootId: "r1",
       path: "gone.ts",
+      baseSha256: "full",
     });
     expect(res).toMatchObject({
       ok: true,
@@ -293,6 +425,7 @@ describe("file actions", () => {
       kind: "delete",
       rootId: "r1",
       path: "gone.ts",
+      baseSha256: "full",
     });
     expect(res).toEqual({ ok: false, conflict: false, error: "read failed" });
     expect(client.deleteProjectSource).not.toHaveBeenCalled();
@@ -310,6 +443,7 @@ describe("file actions", () => {
       kind: "delete",
       rootId: "r1",
       path: "gone.ts",
+      baseSha256: "full",
     });
     expect(res).toEqual({ ok: false, conflict: false, error: "Could not determine the file encoding." });
     expect(client.deleteProjectSource).not.toHaveBeenCalled();

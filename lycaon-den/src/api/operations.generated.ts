@@ -126,6 +126,7 @@ export const API_OPERATIONS = {
     {"name":"root_id","type":"string","required":true},
   ] },
   deleteProjectSource: { method: "DELETE", path: "/v1/projects/{id}/source", query: [
+    {"name":"base_sha256","type":"string","minLength":1},
     {"name":"operation_id","type":"string","required":true},
     {"name":"path","type":"string","required":true,"minLength":1},
     {"name":"recursive","type":"boolean"},

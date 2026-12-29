@@ -3598,6 +3598,9 @@ type CreateProjectSourceEntryRequest struct {
 	Kind string `json:"kind"`
 	// Attached root the new entry lands on; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
+	// Optional initial text content when creating a file (kind=file); written atomically with absent-only semantics and zero intermediate empty write. Refused for folders.
+	Content  string         `json:"content,omitempty"`
+	Encoding SourceEncoding `json:"encoding,omitempty"`
 	// Worker workspace selector; always refused with 403 source_read_only.
 	WorkspaceKey string `json:"workspace_key,omitempty"`
 }
@@ -7538,12 +7541,16 @@ type ProjectSettingsRejectedRow struct {
 	Detail string `json:"detail"`
 }
 
-// ProjectSourceEntryCreatedResponse Completed in-app creation. Only the normalized path comes back — a new
-// file is read through GET /source like any other, which is where the
-// editor gets the sha256 its first save must echo.
+// ProjectSourceEntryCreatedResponse Completed in-app creation. File creations also return the committed
+// sha256 and byte length so callers can guard subsequent mutations without
+// a separate read.
 type ProjectSourceEntryCreatedResponse struct {
 	// Normalized repo-relative path (slash-separated)
 	Path string `json:"path"`
+	// Lowercase hex SHA-256 of the created file bytes (omitted for folders)
+	SHA256 string `json:"sha256,omitempty"`
+	// Size in bytes of the created file (omitted for folders)
+	SizeBytes int64 `json:"size_bytes,omitempty"`
 }
 
 // ProjectSourceLifecycleResponse Canonical address a rename or copy landed on.

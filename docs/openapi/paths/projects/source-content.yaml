@@ -339,6 +339,13 @@ paths:
         description: Required true when deleting a non-empty folder
         schema:
           type: boolean
+      - name: base_sha256
+        in: query
+        required: false
+        description: Expected SHA-256 hex digest of the file before moving to Trash; when provided and the live file differs, returns 409 source_write_conflict without deleting.
+        schema:
+          type: string
+          minLength: 1
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceReadOnlyWorkspaceKeyQuery
       responses:
         '202':

@@ -39,6 +39,14 @@ export type FileUndo =
       kind: "delete";
       rootId: string;
       path: string;
+      baseSha256: string;
+      undoCreate?: {
+        kind: "create";
+        rootId: string;
+        path: string;
+        content: string;
+        encoding: SourceEncoding;
+      };
     };
 
 type FileMutationFailure =
@@ -224,74 +232,46 @@ async function applyCreate(
   label?: string,
 ): Promise<FileMutationOutcome> {
   const name = fileBasename(member.path);
+  let created;
   try {
-    await client.createProjectSourceEntry(
+    created = await client.createProjectSourceEntry(
       projectId,
       {
         operation_id: crypto.randomUUID(),
         path: member.path,
         kind: "file",
         root_id: member.rootId || undefined,
+        content: member.content,
+        encoding: member.encoding,
       },
       sessionId,
     );
   } catch (err) {
     return fileMutationError(err, "Could not recreate the file.");
   }
-  let live;
-  try {
-    live = await client.getProjectSource(projectId, member.path, {
-      rootId: member.rootId || undefined,
-      sessionId,
-    });
-  } catch (err) {
-    await deleteQuietly(client, projectId, member, sessionId);
-    return fileMutationError(err, "Could not read the recreated file.");
-  }
-  const baseSha = live.sha256?.trim() || "";
-  const encoding = live.encoding ?? member.encoding;
-  if (!baseSha) {
-    await deleteQuietly(client, projectId, member, sessionId);
-    return { ok: false, conflict: false, error: "Could not write the recreated file." };
-  }
-  const put = await writeFileContent(
-    client,
-    projectId,
-    {
-      rootId: member.rootId,
-      path: member.path,
-      content: member.content,
-      encoding,
-      baseSha256: baseSha,
-    },
-    sessionId,
-  );
-  if (!put.ok) {
-    await deleteQuietly(client, projectId, member, sessionId);
-    return put;
+  const createdSha = created.sha256?.trim() || "";
+  if (!createdSha && member.content.length > 0) {
+    return {
+      ok: false,
+      conflict: false,
+      error: "Host did not confirm the created file content digest.",
+    };
   }
   return {
     ok: true,
-    undo: { kind: "delete", rootId: member.rootId, path: member.path },
+    ...(createdSha
+      ? {
+          undo: {
+            kind: "delete" as const,
+            rootId: member.rootId,
+            path: member.path,
+            baseSha256: createdSha,
+            undoCreate: member,
+          },
+        }
+      : {}),
     label: label ?? `Created ${name}`,
   };
-}
-
-async function deleteQuietly(
-  client: LycaonClient,
-  projectId: string,
-  member: { rootId: string; path: string },
-  sessionId?: string,
-): Promise<void> {
-  try {
-    await client.deleteProjectSource(projectId, member.path, {
-      operationId: crypto.randomUUID(),
-      rootId: member.rootId || undefined,
-      sessionId,
-    });
-  } catch {
-    // Rollback may fail after the create succeeds.
-  }
 }
 
 async function applyDelete(
@@ -303,13 +283,25 @@ async function applyDelete(
   label?: string,
 ): Promise<FileMutationOutcome> {
   const name = fileBasename(member.path);
-  let nextUndo = undoCreate;
+  const expectedSha = member.baseSha256?.trim() || "";
+  if (!expectedSha) {
+    return {
+      ok: false,
+      conflict: false,
+      error: "Could not verify the file version before deleting.",
+    };
+  }
+  let nextUndo = undoCreate ?? member.undoCreate ?? null;
   if (!nextUndo) {
     try {
       const live = await client.getProjectSource(projectId, member.path, {
         rootId: member.rootId || undefined,
         sessionId,
       });
+      const liveSha = live.sha256?.trim() || "";
+      if (!liveSha || liveSha !== expectedSha) {
+        return { ok: false, conflict: true };
+      }
       if (!live.encoding) {
         return { ok: false, conflict: false, error: "Could not determine the file encoding." };
       }
@@ -328,6 +320,7 @@ async function applyDelete(
     await client.deleteProjectSource(projectId, member.path, {
       operationId: crypto.randomUUID(),
       rootId: member.rootId || undefined,
+      baseSha256: expectedSha,
       sessionId,
     });
   } catch (err) {
