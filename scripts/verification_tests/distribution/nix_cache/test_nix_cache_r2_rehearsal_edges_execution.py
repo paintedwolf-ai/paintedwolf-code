@@ -13,6 +13,7 @@ import urllib.error
 
 from scripts.nix_cache import rehearsal_r2
 from scripts.nix_cache.r2 import R2Transport
+from scripts.rehearsal_refusal import RefusalError
 
 
 OUTPUT = "/nix/store/" + "0" * 32 + "-application"
@@ -85,7 +86,7 @@ class RemoteCacheRehearsalEdges(unittest.TestCase):
 
                 def recover_lock(self, operation):
                     if operation != state["lock"]:
-                        raise ValueError("foreign lock")
+                        raise RefusalError("lock-recovery-operation-mismatch", "foreign lock")
                     state["lock"] = None
 
                 def verify_public(self, name, record):
@@ -97,16 +98,16 @@ class RemoteCacheRehearsalEdges(unittest.TestCase):
             def publish(_cache, _report, **_arguments):
                 publications.append(_report)
                 if len(publications) == 1:
-                    raise ValueError("metadata upload interrupted")
+                    raise RefusalError("rehearsal-metadata-interrupted", "metadata upload interrupted")
                 if state["lock"] is not None:
-                    raise ValueError("publication lock held")
+                    raise RefusalError("publication-lock-held", "publication lock held")
                 if state["withdrawn"]:
-                    raise ValueError("withdrawn")
+                    raise RefusalError("withdrawn-release-republish", "withdrawn")
 
             def cold_copy(_fixture, _backend, name, keys):
                 events.append(("copy", name, tuple(keys)))
                 if keys == ["new-public"] and name == "wrong-key-cold":
-                    raise ValueError("wrong key")
+                    raise RefusalError("nix-untrusted-signature", "wrong key")
 
             with patch.object(rehearsal_r2, "warm_missing"), \
                  patch.object(rehearsal_r2, "publish", side_effect=publish), \

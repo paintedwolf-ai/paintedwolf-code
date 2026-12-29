@@ -21,6 +21,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from ci_policy.download import stream_digest
+from scripts.rehearsal_refusal import RefusalError
 LOCK = "publication-lock.json"
 
 
@@ -221,7 +222,7 @@ class R2Transport:
             elif previous[0] == free:
                 condition = ["--if-match", previous[1]]
             else:
-                raise ValueError("cache publisher is locked; explicit interrupted-operation recovery is required")
+                raise RefusalError("publication-lock-held", "cache publisher is locked; explicit interrupted-operation recovery is required")
             result = json.loads(self._write(LOCK, path, "application/json", "no-store", *condition))
             try:
                 yield self
@@ -231,7 +232,7 @@ class R2Transport:
 
     def recover_lock(self, previous_operation: str):
         if not re.fullmatch(r"[a-f0-9]{32}", previous_operation):
-            raise ValueError("cache lock recovery requires its exact previous operation")
+            raise RefusalError("lock-recovery-operation-mismatch", "cache lock recovery requires its exact previous operation")
         previous = self._read(LOCK)
         if previous is None or previous[0] != json.dumps({"schema_version": 1, "operation": previous_operation}, sort_keys=True).encode():
             raise ValueError("cache lock no longer belongs to the selected interrupted operation")

@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.nix_cache import source_rehearsal
+from scripts.rehearsal_refusal import RefusalError
 from scripts.nix_cache.source import describe_verified_source
 
 OUTPUT = "/nix/store/" + "0" * 32 + "-application"
@@ -87,9 +88,11 @@ class NixSourceRehearsalEdges(unittest.TestCase):
 
         def describe(request, source, *, source_store, rehearsal=False):
             if source_store.startswith("ssh:"):
-                raise ValueError("remote store refused")
+                raise RefusalError("unsupported-source-store", "remote store refused")
             if first_request and request != first_request[0]:
-                raise ValueError("source authority changed")
+                if request["outputs"] != first_request[0]["outputs"]:
+                    raise RefusalError("source-output-mismatch", "source outputs changed")
+                raise RefusalError("source-metadata-mismatch", "source authority changed")
             if not first_request:
                 first_request.append(dict(request))
             observations.append((source, source_store, rehearsal, (source / "VERSION").read_text()))

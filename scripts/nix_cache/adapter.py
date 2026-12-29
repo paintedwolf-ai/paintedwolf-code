@@ -13,8 +13,41 @@ import subprocess
 import tempfile
 import urllib.parse
 
+from scripts.rehearsal_refusal import RefusalError
+
 from . import records
 from .admission import STORE_PATH, closure_projection, derivation_projection, inventory, validate_request
+
+
+def _classify_nix_failure(subcommand: str, stderr: str) -> str:
+    lower = stderr.lower()
+    if (
+        "not enough signatures" in lower
+        or "lacks a signature" in lower
+        or "is untrusted" in lower
+        or ("signature" in lower and ("invalid" in lower or "untrusted" in lower or "missing" in lower))
+    ):
+        return "nix-untrusted-signature"
+    if (
+        "hash mismatch" in lower
+        or "size mismatch" in lower
+        or "corrupt" in lower
+        or "invalid nar" in lower
+        or "unexpected end-of-file" in lower
+        or "decompressing" in lower
+        or ("xz" in lower and "error" in lower)
+    ):
+        return "nix-corrupt-content"
+    if (
+        "does not exist" in lower
+        or "no such file" in lower
+        or "is not valid" in lower
+        or "cannot find" in lower
+        or "missing" in lower
+        or "404" in lower
+    ):
+        return "nix-missing-object"
+    return f"nix-{subcommand}-failed"
 
 
 def nix(*arguments: str, stdin: str | None = None) -> str:
@@ -25,8 +58,10 @@ def nix(*arguments: str, stdin: str | None = None) -> str:
                                  "--option", "extra-substituters", "", "--option", "builders", "", *arguments],
                                 input=stdin, capture_output=True, text=True, env=environment, timeout=1800)
     if result.returncode:
-        # Key conversion failures can include secret input in diagnostics.
-        raise ValueError(f"Nix {arguments[0]} failed with status {result.returncode}")
+        # Key conversion failures can include secret input in diagnostics;
+        # classify internally and expose only the reason code.
+        reason = _classify_nix_failure(arguments[0], result.stderr or "")
+        raise RefusalError(reason, f"Nix {arguments[0]} failed with status {result.returncode} ({reason})")
     return result.stdout.strip()
 
 
