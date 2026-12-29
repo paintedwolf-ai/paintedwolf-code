@@ -81,7 +81,11 @@ func (it items) resolve(now time.Time, loc *time.Location) (time.Time, error) {
 	nanos := base.Nanosecond()
 	if d := it.date; d.set {
 		if d.yearDigits > 0 {
-			year = int(fullYear(d.year, d.yearDigits))
+			fy := fullYear(d.year, d.yearDigits)
+			if err := checkCalendarYear(fy); err != nil {
+				return time.Time{}, err
+			}
+			year = int(fy)
 		}
 		if d.month < 1 || d.month > 12 || d.day < 1 || d.day > int64(daysIn(time.Month(d.month), year)) {
 			return time.Time{}, ErrInvalid
@@ -102,16 +106,9 @@ func (it items) resolve(now time.Time, loc *time.Location) (time.Time, error) {
 	if w := it.weekday; w.set && !it.date.set {
 		day += weekdayShift(time.Date(year, month, day, 12, 0, 0, 0, zone).Weekday(), w)
 	}
-	if err := checkRelativeRange(year, it.rel); err != nil {
-		return time.Time{}, err
-	}
-	t := time.Date(year+int(it.rel.years), month+time.Month(it.rel.months), day+int(it.rel.days), hour, minute, sec, nanos, zone)
-	t, err := addSeconds(t, it.rel.seconds)
+	t, err := applyRelative(year, month, day, hour, minute, sec, nanos, zone, it.rel, false)
 	if err != nil {
 		return time.Time{}, err
-	}
-	if y := t.Year(); y < minCalendarYear || y > maxCalendarYear {
-		return time.Time{}, ErrInvalid
 	}
 	return t.In(loc), nil
 }
@@ -123,6 +120,38 @@ const (
 	maxRelMonths    = 12 * maxRelYears
 	maxRelDays      = 366 * maxRelYears
 )
+
+func checkCalendarYear(year int64) error {
+	if year < minCalendarYear || year > maxCalendarYear {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// applyRelative applies calendar and second offsets to a base date/time,
+// rejecting offsets that would overflow time.Date or land outside the
+// supported year range. When clampDay is true (used by date -v month moves),
+// the day is clamped to the target month's length instead of overflowing.
+func applyRelative(year int, month time.Month, day, hour, minute, sec, nanos int, zone *time.Location, rel relative, clampDay bool) (time.Time, error) {
+	if err := checkRelativeRange(year, rel); err != nil {
+		return time.Time{}, err
+	}
+	var t time.Time
+	if clampDay {
+		first := time.Date(year+int(rel.years), month+time.Month(rel.months), 1, hour, minute, sec, nanos, zone)
+		t = time.Date(first.Year(), first.Month(), min(day, daysIn(first.Month(), first.Year())), hour, minute, sec, nanos, zone)
+	} else {
+		t = time.Date(year+int(rel.years), month+time.Month(rel.months), day+int(rel.days), hour, minute, sec, nanos, zone)
+	}
+	t, err := addSeconds(t, rel.seconds)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if err := checkCalendarYear(int64(t.Year())); err != nil {
+		return time.Time{}, err
+	}
+	return t, nil
+}
 
 // checkRelativeRange rejects calendar offsets whose result would overflow
 // time.Date's day/second arithmetic or fall outside the supported year range.

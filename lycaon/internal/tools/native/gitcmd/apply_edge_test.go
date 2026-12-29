@@ -42,6 +42,8 @@ func TestWildmatchMatchesUTF8AndSpecialCharsLikeGit(t *testing.T) {
 		{"posix_alpha_miss", "[[:alpha:]].txt", "5.txt"},
 		{"posix_digit_hit", "[[:digit:]].txt", "7.txt"},
 		{"posix_unknown_class", "[[:foo:]].txt", "f.txt"},
+		{"posix_bracket_before_colon_a", "[[:a]x:]", "ax:]"},
+		{"posix_bracket_before_colon_colon", "[[:a]x:]", ":x:]"},
 	}
 
 	// Run every single row through bundled git apply --exclude and compare with wildmatch.
