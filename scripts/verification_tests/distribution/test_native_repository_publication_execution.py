@@ -83,7 +83,7 @@ class RepositoryR2Tests(unittest.TestCase):
         self.objects = {}
         self.crash_after = None
         self.events = []
-        self.fail = None
+        self.fail_upload = None
         self.fail_readback = None
         self.reads = 0
         self.race = False
@@ -102,7 +102,7 @@ class RepositoryR2Tests(unittest.TestCase):
 
     def put(self, key, source, mutable=False):
         self.events.append(("put", key, mutable))
-        if self.fail and self.fail in key:
+        if self.fail_upload and self.fail_upload in key:
             raise OSError("interrupted upload")
         if not mutable and key in self.objects and self.objects[key] != source.read_bytes():
             raise ValueError("immutable collision")
@@ -163,11 +163,11 @@ class RepositoryR2Tests(unittest.TestCase):
         self.assertFalse(self.activated())
 
     def test_interrupted_upload_never_selects_partial_content_and_retry_recovers(self):
-        self.fail = "Packages"
+        self.fail_upload = "Packages"
         with self.assertRaises(OSError):
             self.publish()
         self.assertFalse(self.activated())
-        self.fail = None
+        self.fail_upload = None
         self.assertTrue(self.publish()["public_verified"])
 
     def test_stale_and_concurrently_changed_plans_never_activate(self):
