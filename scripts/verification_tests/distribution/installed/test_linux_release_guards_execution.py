@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import contextmanager
 from pathlib import Path
+import sqlite3
 import struct
 import tempfile
 from types import SimpleNamespace
@@ -17,6 +19,7 @@ from linux_release.installed_cases import (
     conversation_gui,
     conversation_reconnect as reconnect,
     desktop_a11y as a11y,
+    profile_observer,
 )
 from linux_release.installed_cases.accessibility import contrast
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
@@ -188,20 +191,26 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
             saved = project / "chosen-downloads" / "qualification-attachment.txt"
             saved.write_bytes(payload)
 
-            def fake_request(_method, _path):
-                return {
-                    "status": 200,
-                    "body": {
-                        "messages": [{
-                            "parts": [
-                                {"type": "tool_call", "tool_call_id": "call-without-dir", "tool": "capture_page", "input": captured_calls[0]["arguments"]},
-                                {"type": "tool_call", "tool_call_id": "call-with-dir", "tool": "capture_page", "input": captured_calls[1]["arguments"]},
-                            ]
-                        }]
-                    },
-                }
+            @contextmanager
+            def fake_database(_app):
+                conn = sqlite3.connect(":memory:")
+                try:
+                    conn.execute("CREATE TABLE messages (session_id TEXT, role TEXT, tool_calls_json TEXT, tool_result_json TEXT)")
+                    tool_calls = json.dumps([
+                        {"id": "call-without-dir", "name": "capture_page", "args": json.dumps(captured_calls[0]["arguments"])},
+                        {"id": "call-with-dir", "name": "capture_page", "args": json.dumps(captured_calls[1]["arguments"])},
+                    ])
+                    conn.execute(
+                        "INSERT INTO messages (session_id, role, tool_calls_json, tool_result_json) VALUES (?, 'assistant', ?, NULL)",
+                        ("00000000-0000-4000-8000-000000000001", tool_calls),
+                    )
+                    yield conn
+                finally:
+                    conn.close()
 
-            app.request.side_effect = fake_request
+            db_patch = patch.object(profile_observer, "_database", side_effect=fake_database)
+            db_patch.start()
+            self.addCleanup(db_patch.stop)
             row = lambda cid, dl: {
                 "tool": "capture_page",
                 "tool_call_id": cid,
