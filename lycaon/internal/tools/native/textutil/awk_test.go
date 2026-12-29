@@ -76,6 +76,45 @@ func TestAwkRefusesUnsafeAndRE2OnlyConstructsBeforeReading(t *testing.T) {
 	}
 }
 
+func TestAwkRefusalReportsExactPatternAndSourceOrderPositions(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []struct {
+		name       string
+		source     string
+		wantLine   int
+		wantColumn int
+	}{
+		{
+			name:       "pattern alone",
+			source:     "awk '  /a+?/'",
+			wantLine:   1,
+			wantColumn: 3,
+		},
+		{
+			name:       "pattern after BEGIN",
+			source:     "awk 'BEGIN { x = 1 }\n  /a+?/'",
+			wantLine:   2,
+			wantColumn: 3,
+		},
+		{
+			name:       "function before BEGIN",
+			source:     "awk 'function g() { print >> \"f\" }\nBEGIN { system(\"x\") }'",
+			wantLine:   1,
+			wantColumn: 16,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reject := h.run(tc.source, "never read\n").expectRefusal(t, tc.name, "COMMAND_NATIVE_FORM_UNSUPPORTED")
+			if gotLine := reject.Data["program_line"]; gotLine != tc.wantLine {
+				t.Fatalf("program_line = %v, want %d (data=%+v)", gotLine, tc.wantLine, reject.Data)
+			}
+			if gotCol := reject.Data["program_column"]; gotCol != tc.wantColumn {
+				t.Fatalf("program_column = %v, want %d (data=%+v)", gotCol, tc.wantColumn, reject.Data)
+			}
+		})
+	}
+}
+
 func TestAwkWorkAndAllocationBudgets(t *testing.T) {
 	h := newHarness(t)
 	h.owners.limits["query_work_steps"] = 100
