@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T) {
@@ -18,15 +19,17 @@ func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T
 	projectID := testdbseed.DefaultProjectID
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 
-	recorded, err := ledger.Record(t.Context(), sourceledger.RecordRequest{
-		ProjectID:   projectID,
-		FileID:      "file-1",
-		Path:        "notes.txt",
-		Content:     []byte("other edit\n"),
-		Origin:      sourceledger.OriginAgent,
-		SessionID:   "session-other",
-		ToolCallID:  "call-other",
-		OperationID: "op-other",
+	err := ledger.Record(t.Context(), sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{Path: "notes.txt"},
+		ProjectID:      projectID,
+		FileID:         "file-1",
+		Op:             api.SourceChangeOpModify,
+		Origin:         api.SourceChangeOriginAgent,
+		SessionID:      "session-other",
+		ToolCallID:     "call-other",
+		OperationID:    "op-other",
+		After:          []byte("other edit\n"),
+		AfterSize:      int64(len("other edit\n")),
 	})
 	testutil.FailErr(t, "record unrelated version", err)
 
@@ -50,8 +53,8 @@ func TestRetainedEditVersionFactsDoesNotSubstituteAnotherEditAuthor(t *testing.T
 		operationID: "op-other",
 		path:        "notes.txt",
 	}})
-	if len(found) != 1 || found[0].VersionID != recorded.ID || found[0].AuthorID != "call-other" {
-		t.Fatalf("matched version = %+v, want version %q author call-other", found, recorded.ID)
+	if len(found) != 1 || found[0].VersionID == "" || found[0].AuthorID != "call-other" {
+		t.Fatalf("matched version = %+v, want non-empty VersionID and author call-other", found)
 	}
 }
 

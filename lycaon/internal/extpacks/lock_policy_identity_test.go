@@ -10,12 +10,12 @@ import (
 
 func TestWalkPackTreeMatchesDirectPolicyIdentityAndPreservesRawIntegrity(t *testing.T) {
 	root := t.TempDir()
-	manifest := `extension_api: 1
+	manifest := `manifest_version: 1
 id: acme/policy-id
+name: policy-id
 version: 1.0.0
-summary: Policy identity test pack
 compatibility:
-  extension_api: 1
+  extension_api: ^1.0.0
 `
 	policyYAML := `spec_version: "1.0"
 id: DECLARED_RULE
