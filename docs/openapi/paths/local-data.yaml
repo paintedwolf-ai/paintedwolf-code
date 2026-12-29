@@ -4,7 +4,7 @@ paths:
       tags:
       - local-data
       operationId: getLocalData
-      summary: List rebuildable local-data bucket presence and sizes
+      summary: List local-data bucket presence and sizes
       responses:
         '200':
           description: Bucket status catalog
@@ -22,7 +22,7 @@ paths:
       - local-data
       operationId: clearLocalData
       x-person-action: record
-      summary: Clear one or more rebuildable local-data buckets
+      summary: Clear one or more local-data buckets
       requestBody:
         required: true
         content:
