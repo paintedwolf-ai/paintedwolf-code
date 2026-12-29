@@ -113,7 +113,7 @@ describe("the page document", () => {
   it("shows failed digest sections beside good and noop sections and re-measures failed digests on reload", async () => {
     const failedDigest: SourceComparisonDigest = {
       in_range: false,
-      failure: { code: "internal_error", message: "measurement failed" } as SourceComparisonDigest["failure"],
+      failure: { code: "unavailable", message: "measurement failed" },
     };
     const goodDigest = measured(5, 3, 1);
     const noopDigest: SourceComparisonDigest = {

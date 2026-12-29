@@ -62,7 +62,7 @@ describe("diffs page recovery, availability, and live turn updates", () => {
         git_changes: [],
         commit_available: true,
       }),
-      digestSourceComparisons: async (_projectId, request) => ({
+      digestSourceComparisons: async (_projectId: string, request: { sources: readonly unknown[] }) => ({
         digests: request.sources.map(() => ({
           in_range: true,
           changes_rows: 2,
@@ -150,7 +150,7 @@ describe("diffs page recovery, availability, and live turn updates", () => {
         git_changes: [],
         commit_available: true,
       }),
-      digestSourceComparisons: async (_projectId, request) => ({
+      digestSourceComparisons: async (_projectId: string, request: { sources: readonly unknown[] }) => ({
         digests: request.sources.map(() => ({
           in_range: true,
           changes_rows: 2,
