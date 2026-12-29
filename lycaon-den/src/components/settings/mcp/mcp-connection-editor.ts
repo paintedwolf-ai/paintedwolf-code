@@ -8,9 +8,9 @@ import { classifyMcpHttpUrl } from "../../../settings/mcp/mcp-http-url.ts";
 import { type ConnectionDraft, emptyConnectionDraft, draftFromProvider, connectionBodyFromDraft } from "./mcp-connection-draft.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
 
-type McpConnectionEditorOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "projectLocal" | "providerWriter" | "beginProviderMutation" | "catchNotice">;
+type McpConnectionEditorOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "projectLocal" | "providerWriter" | "beginProviderMutation" | "catchNotice" | "setOperationError">;
 
-export function createMcpConnectionEditor({ currentClient, projectId, projectLocal, providerWriter, beginProviderMutation, catchNotice }: McpConnectionEditorOptions) {
+export function createMcpConnectionEditor({ currentClient, projectId, projectLocal, providerWriter, beginProviderMutation, catchNotice, setOperationError }: McpConnectionEditorOptions) {
   const [connectionDraft, setConnectionDraftSignal] = createSignal<ConnectionDraft>(
     emptyConnectionDraft(),
   );
@@ -76,8 +76,15 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
         setConnectionDraftSignal(draftFromProvider(updated));
       }
     } catch (err) {
-      if (sameScope() && draftEpoch === saveEpoch) {
-        setConnectionError(catchNotice(err));
+      if (!sameScope()) return;
+      const notice = catchNotice(err);
+      if (draftEpoch === saveEpoch) {
+        setConnectionError(notice);
+      } else {
+        setOperationError({
+          ...notice,
+          title: `${provider.id}: ${notice.title}`,
+        });
       }
     } finally {
       if (activeSaveEpoch === saveEpoch) {
