@@ -135,6 +135,7 @@ export function useComposerSubmission(options: UseComposerSubmissionOptions) {
     clearRevealHighlight();
     const { attachments: attachParts, references, secrets } =
       promptPartsFromPendingAttachments(pending);
+    let submittedOrigin: ReturnType<typeof captureSubmittedComposerOrigin> | undefined;
     // Release only the submitted draft and attachments owned by this attempt.
     const clearSubmittedParts = (
       mode: "all" | "text-only",
@@ -151,7 +152,9 @@ export function useComposerSubmission(options: UseComposerSubmissionOptions) {
           currentAttachments.length === pending.length &&
           currentAttachments.every((attachment) => ownedIds.has(attachment.id));
         if (currentDraftMatches && attachmentsUnchanged) {
-          void consumeComposerDocument(submittedDestination).catch((error) => {
+          void consumeComposerDocument(submittedDestination, submittedOrigin, {
+            eagerLocalClear: true,
+          }).catch((error) => {
             options.setComposerError(
               submittedDestination,
               error instanceof Error
@@ -214,7 +217,7 @@ export function useComposerSubmission(options: UseComposerSubmissionOptions) {
     inFlight.add(submittedDraft);
     inFlightDrafts.set(submittedKey, inFlight);
     try {
-      const submittedOrigin = captureSubmittedComposerOrigin(
+      submittedOrigin = captureSubmittedComposerOrigin(
         submittedDestination,
       );
       const rawResult = await options.onSend({
