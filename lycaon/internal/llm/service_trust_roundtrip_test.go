@@ -37,8 +37,11 @@ http_retry_profiles:
       max_retries: 2
       max_wait_ms: 10000
       backoff_ms: [100, 200]
-      statuses: [429, 503]
+      statuses: [429, 500, 502, 504]
       wait_headers: [Retry-After]
+      capacity:
+        statuses: [503]
+        wait_headers: [Retry-After]
 prompt_cache_profiles:
   anthropic:
     mode: automatic_prefix
