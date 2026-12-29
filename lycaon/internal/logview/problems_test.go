@@ -3,10 +3,16 @@ package logview
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func TestCollectProblems(t *testing.T) {
@@ -69,12 +75,86 @@ func TestRenderProblemsEmpty(t *testing.T) {
 	}
 }
 
-func TestToolExitFailureReadsSnakeCaseExitCode(t *testing.T) {
-	if code, bad := toolExitFailure(`[tool#1] {"exit_code":2,"stdout":"boom"}`); !bad || code != "2" {
-		t.Fatalf("snake_case exit_code 2 -> code=%q bad=%v", code, bad)
+func TestToolExitFailureReadsStoredCommandResults(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "llm-requests.jsonl")
+	t.Setenv("LYCAON_LLM_DEBUG", "1")
+	t.Setenv("LYCAON_LLM_DEBUG_FILE", logPath)
+	observability.CloseLLMDebug()
+	t.Cleanup(observability.CloseLLMDebug)
+
+	intPtr := func(v int) *int { return &v }
+	shortRes := &hostcmd.Result{
+		Stages:   []hostcmd.StageResult{{Command: "false", ExitCode: intPtr(2)}},
+		ExitCode: 2,
+		Tail:     "boom",
+		OK:       false,
 	}
-	if _, bad := toolExitFailure(`{"exit_code":0}`); bad {
-		t.Fatal("snake_case exit_code 0 should not be a failure")
+	longRes := &hostcmd.Result{
+		Stages:   []hostcmd.StageResult{{Command: "make test", ExitCode: intPtr(7)}},
+		ExitCode: 7,
+		Tail:     strings.Repeat("failing output line\n", 40),
+		OK:       false,
+	}
+	okRes := &hostcmd.Result{
+		Stages:   []hostcmd.StageResult{{Command: "true", ExitCode: intPtr(0)}},
+		ExitCode: 0,
+		Tail:     strings.Repeat("ok line\n", 80),
+		OK:       true,
+	}
+	shortRaw, err := literaljson.Marshal(shortRes)
+	testutil.FailErr(t, "marshal short result", err)
+	longRaw, err := literaljson.Marshal(longRes)
+	testutil.FailErr(t, "marshal long result", err)
+	okRaw, err := literaljson.Marshal(okRes)
+	testutil.FailErr(t, "marshal ok result", err)
+
+	observability.LogLLMRequest("mock", "mock", "complete", []api.Message{
+		{ID: "u1", Role: api.MessageRoleUser, Content: "run"},
+		{ID: "a1", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{
+			{ID: "c1", Name: "command", Args: map[string]any{"command": "false"}},
+			{ID: "c2", Name: "command", Args: map[string]any{"command": "make test"}},
+			{ID: "c3", Name: "command", Args: map[string]any{"command": "true"}},
+		}},
+		{ID: "t1", Role: api.MessageRoleTool, Content: string(shortRaw)},
+		{ID: "t2", Role: api.MessageRoleTool, Content: string(longRaw)},
+		{ID: "t3", Role: api.MessageRoleTool, Content: string(okRaw)},
+	}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+		SessionID: "w", AgentType: "command-verifier", Iteration: 1,
+	}, nil, "")
+
+	f, err := os.Open(logPath)
+	testutil.FailErr(t, "open captured llm-requests.jsonl", err)
+	defer func() { _ = f.Close() }()
+	llmRecs, err := ReadJSONL[LLMRecord](f)
+	testutil.FailErr(t, "read captured llm-requests.jsonl", err)
+	if len(llmRecs) != 1 {
+		t.Fatalf("captured llm records = %d, want 1", len(llmRecs))
+	}
+	longStored := messageText(llmRecs[0].Messages[3].Content)
+	if !strings.Contains(longStored, "[capture-body ") {
+		t.Fatalf("expected long stored result to carry capture-body marker, got %d bytes", len(longStored))
+	}
+
+	sessions := []SessionRecord{{SessionID: "w", AgentType: "command-verifier", Task: "verify"}}
+	problems := CollectProblems(BuildSessionTree(sessions, llmRecs), nil, nil)
+	var toolErrs []string
+	for _, p := range problems {
+		if p.Kind == ProblemToolError {
+			toolErrs = append(toolErrs, p.Summary)
+		}
+	}
+	if len(toolErrs) != 2 || !strings.Contains(toolErrs[0], "exit 2") || !strings.Contains(toolErrs[1], "exit 7") {
+		t.Fatalf("tool error problems = %v, want exit 2 and exit 7", toolErrs)
+	}
+
+	// A shortened/truncated JSON result still exposes its top-level exit_code.
+	shortened := observability.TruncateDebugContent(string(longRaw), 140)
+	if code, bad := toolExitFailure(shortened); !bad || code != "7" {
+		t.Fatalf("shortened result -> code=%q bad=%v (input=%q)", code, bad, shortened)
+	}
+	if _, bad := toolExitFailure(`{"stdout":"\"exit_code\":2"}`); bad {
+		t.Fatal("nested string mentioning exit_code must not be treated as a failure")
 	}
 }
 

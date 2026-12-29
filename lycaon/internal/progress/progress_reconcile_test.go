@@ -37,8 +37,17 @@ func TestSynthesisReconcileOnly(t *testing.T) {
 	if (Mutation{Update: []UpdateRowSpec{{ID: "p2", State: &na}}}).IsSynthesisReconcileOnly(current) {
 		t.Fatal("changing finished row to na on synthesis must be rejected")
 	}
-	if (Mutation{Update: []UpdateRowSpec{{ID: "p2", State: &done}}}).IsSynthesisReconcileOnly(current) {
-		t.Fatal("updating already finished row on synthesis must be rejected")
+	if !(Mutation{Update: []UpdateRowSpec{{ID: "p2", State: &done}}}).IsSynthesisReconcileOnly(current) {
+		t.Fatal("repeating already finished row with same state on synthesis must be allowed")
+	}
+	if !(Mutation{Update: []UpdateRowSpec{{ID: "p3", State: &na}}}).IsSynthesisReconcileOnly(current) {
+		t.Fatal("repeating na row with same state on synthesis must be allowed")
+	}
+	if (Mutation{Update: []UpdateRowSpec{{ID: "p2", State: &done, Label: &relabeled}}}).IsSynthesisReconcileOnly(current) {
+		t.Fatal("relabeling finished row on synthesis must be rejected")
+	}
+	if (Mutation{Update: []UpdateRowSpec{{ID: "p2", State: &done, Objective: &ObjectiveSpec{}}}}).IsSynthesisReconcileOnly(current) {
+		t.Fatal("setting a new objective on finished row on synthesis must be rejected")
 	}
 	if (Mutation{Update: []UpdateRowSpec{{ID: "p3", State: &done}}}).IsSynthesisReconcileOnly(current) {
 		t.Fatal("changing na row to done on synthesis must be rejected")

@@ -30,7 +30,10 @@ func (m Mutation) IsSynthesisReconcileOnly(current Snapshot) bool {
 			return false
 		}
 		if prev.State == ProgressStateDone || prev.State == ProgressStateNA {
-			return false
+			if *u.State != prev.State {
+				return false
+			}
+			continue
 		}
 		if *u.State != ProgressStateDone && *u.State != ProgressStateNA {
 			return false

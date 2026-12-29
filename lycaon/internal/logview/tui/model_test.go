@@ -772,27 +772,71 @@ func TestDetailSiblingSyncsParentCursorOnPop(t *testing.T) {
 	}
 }
 
-func TestLiveCaptureSwitchClearsPriorCaptureEvents(t *testing.T) {
-	dir1 := writeCapture(t)
-	dir2 := writeCapture(t)
-	m := newSized(t)
+func TestLiveCaptureSwitchClearsPriorCaptureEventsAndShowsNewFromStart(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
+	dir1 := filepath.Join(debug, "sessions", "20260622T203110Z")
+	dir2 := filepath.Join(debug, "sessions", "20260622T203210Z")
+	testutil.FailErr(t, "mkdir dir1", os.MkdirAll(dir1, 0o755))
+	testutil.FailErr(t, "mkdir dir2", os.MkdirAll(dir2, 0o755))
 
-	m.live().enterLive()
-	capt1, err := logview.Resolve(dir1)
-	testutil.FailErr(t, "resolve cap1", err)
-	capt2, err := logview.Resolve(dir2)
-	testutil.FailErr(t, "resolve cap2", err)
+	testutil.FailErr(t, "write dir1 sessions", os.WriteFile(filepath.Join(dir1, "sessions.jsonl"),
+		[]byte(`{"session_id":"old-c","agent_type":"coordinator","task":"Old"}`+"\n"), 0o600))
+	testutil.FailErr(t, "write dir1 llm", os.WriteFile(filepath.Join(dir1, "llm-requests.jsonl"),
+		[]byte(`{"session_id":"old-c","agent_type":"coordinator","iteration":1,"messages":[{"id":"u0","role":"user","content":"old"}]}`+"\n"), 0o600))
 
-	m.liveCapt = capt1
-	m.liveDir = capt1.Dir
-	m.liveEvents = []logview.Event{{SessionID: "old-session"}}
-	m.liveList.InsertItem(0, navItem{title: "old", filter: "old", kind: kindEvent, idx: 0})
+	latest := filepath.Join(debug, "latest")
+	testutil.FailErr(t, "symlink dir1", os.Symlink(dir1, latest))
 
-	m.live().attachCapture(capt2)
-	if len(m.liveEvents) != 0 || len(m.liveList.Items()) != 0 {
-		t.Fatalf("prior capture events leaked after switch: events=%d items=%d", len(m.liveEvents), len(m.liveList.Items()))
+	m, err := New(logview.DefaultConfig(), "")
+	testutil.FailErr(t, "new model", err)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m = next.(*Model)
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")}) // first attach: primes dir1, does not emit backlog
+	if len(m.liveEvents) != 0 {
+		t.Fatalf("first attach should not emit pre-attach backlog, got %d events", len(m.liveEvents))
 	}
-	if m.liveDir != capt2.Dir {
-		t.Fatalf("liveDir = %q, want %q", m.liveDir, capt2.Dir)
+
+	// Seed an event on the old capture so we verify switching clears it.
+	f, err := os.OpenFile(filepath.Join(dir1, "llm-requests.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	testutil.FailErr(t, "open dir1 llm", err)
+	_, err = f.WriteString(`{"session_id":"old-c","agent_type":"coordinator","iteration":2,"messages":[{"id":"u0","role":"user","content":"old"},{"id":"a0","role":"assistant","content":"old step"}]}` + "\n")
+	testutil.FailErr(t, "append dir1 llm", err)
+	testutil.FailErr(t, "close dir1 llm", f.Close())
+	m.livePoll()
+	if len(m.liveEvents) != 1 {
+		t.Fatalf("expected 1 live event from old capture, got %d", len(m.liveEvents))
+	}
+
+	// New capture already has two events written before the switch.
+	testutil.FailErr(t, "write dir2 sessions", os.WriteFile(filepath.Join(dir2, "sessions.jsonl"),
+		[]byte(`{"session_id":"new-c","agent_type":"coordinator","task":"New task"}`+"\n"), 0o600))
+	testutil.FailErr(t, "write dir2 llm", os.WriteFile(filepath.Join(dir2, "llm-requests.jsonl"),
+		[]byte(`{"session_id":"new-c","agent_type":"coordinator","iteration":1,"messages":[{"id":"u1","role":"user","content":"first prompt"},{"id":"a1","role":"assistant","content":"first reply"}]}`+"\n"), 0o600))
+
+	testutil.FailErr(t, "remove old symlink", os.Remove(latest))
+	testutil.FailErr(t, "symlink dir2", os.Symlink(dir2, latest))
+
+	m.livePoll()
+	if m.liveDir != dir2 {
+		t.Fatalf("liveDir = %q, want %q", m.liveDir, dir2)
+	}
+	for _, ev := range m.liveEvents {
+		if ev.SessionID == "old-c" {
+			t.Fatalf("prior capture event leaked after switch: %+v", ev)
+		}
+	}
+	var sawPrompt, sawReply bool
+	for _, ev := range m.liveEvents {
+		if strings.Contains(ev.Summary, "first prompt") {
+			sawPrompt = true
+		}
+		if strings.Contains(ev.Summary, "first reply") {
+			sawReply = true
+		}
+	}
+	if !sawPrompt || !sawReply {
+		t.Fatalf("new capture pre-switch events missing after switch: sawPrompt=%v sawReply=%v events=%+v", sawPrompt, sawReply, m.liveEvents)
 	}
 }

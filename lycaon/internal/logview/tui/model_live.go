@@ -56,12 +56,17 @@ func (m modelLive) attachLive() {
 }
 
 func (m modelLive) attachCapture(newest *logview.Capture) {
-	if m.liveDir != "" && newest.Dir != m.liveDir {
+	switching := m.liveDir != "" && newest.Dir != m.liveDir
+	if switching {
 		m.liveEvents = nil
 		m.liveList.SetItems(nil)
 	}
 	m.liveCapt = newest
 	m.liveDir = newest.Dir
+	if switching {
+		m.liveEngine, m.liveTailLLM, m.liveTailSess = logview.AttachFollowFromStart(newest.LLMPath, newest.SessionsPath)
+		return
+	}
 	m.liveEngine, m.liveTailLLM, m.liveTailSess = logview.AttachFollow(newest.LLMPath, newest.SessionsPath, logview.DefaultPrimeBytes)
 }
 
