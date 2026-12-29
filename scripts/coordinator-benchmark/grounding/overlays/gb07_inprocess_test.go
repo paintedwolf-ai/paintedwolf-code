@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -59,13 +60,13 @@ func TestGB07InProcessCircuitBreakerAndFriction(t *testing.T) {
 		}
 
 		err := coord.AfterPrompt(t.Context(), sid, nil)
-		code := ""
+		var code policycode.Code
 		if len(notices) > 0 {
 			code = notices[len(notices)-1].Code
 		}
-		if !errors.Is(err, guidance.ErrGroundingEscalated) || code != grounding.CoordinatorEscalatedCode {
+		if !errors.Is(err, guidance.ErrGroundingEscalated) || code != policycode.CoordinatorGroundingEscalated {
 			t.Fatalf("err=%v code=%q want ErrGroundingEscalated + %s",
-				err, code, grounding.CoordinatorEscalatedCode)
+				err, code, policycode.CoordinatorGroundingEscalated)
 		}
 	})
 
@@ -100,13 +101,13 @@ func TestGB07InProcessCircuitBreakerAndFriction(t *testing.T) {
 		}
 
 		err := coord.AfterPrompt(t.Context(), sid, nil)
-		code := ""
+		var code policycode.Code
 		if len(notices) > 0 {
 			code = notices[len(notices)-1].Code
 		}
-		if !errors.Is(err, guidance.ErrGroundingEscalated) || code != grounding.CoordinatorEscalatedCode {
+		if !errors.Is(err, guidance.ErrGroundingEscalated) || code != policycode.CoordinatorGroundingEscalated {
 			t.Fatalf("err=%v code=%q want ErrGroundingEscalated + %s",
-				err, code, grounding.CoordinatorEscalatedCode)
+				err, code, policycode.CoordinatorGroundingEscalated)
 		}
 	})
 
@@ -143,13 +144,13 @@ func TestGB07InProcessCircuitBreakerAndFriction(t *testing.T) {
 			t.Fatalf("turn 1: expected ErrGroundingEscalated, got %v", err)
 		}
 		err2 := coord.AfterPrompt(t.Context(), sid, []string{"command"})
-		code2 := ""
+		var code2 policycode.Code
 		if len(notices) > 0 {
 			code2 = notices[len(notices)-1].Code
 		}
-		if !errors.Is(err2, guidance.ErrGroundingEscalated) || code2 != grounding.CoordinatorEscalatedCode {
+		if !errors.Is(err2, guidance.ErrGroundingEscalated) || code2 != policycode.CoordinatorGroundingEscalated {
 			t.Fatalf("turn 2: err=%v code=%q want ErrGroundingEscalated + %s",
-				err2, code2, grounding.CoordinatorEscalatedCode)
+				err2, code2, policycode.CoordinatorGroundingEscalated)
 		}
 
 		if err := coord.AfterPrompt(t.Context(), sid, []string{"instruct_worker"}); err != nil {
@@ -195,7 +196,7 @@ func TestGB07InProcessCircuitBreakerAndFriction(t *testing.T) {
 		}
 		verdict := grounding.GroundingVerdict{
 			OK:   false,
-			Code: grounding.AmbientUngroundedCompletionCode,
+			Code: policycode.AmbientUngroundedCompletion.String(),
 		}
 		if err := coord.applyOARAmbientGrounding(t.Context(), sid, ambientStateKey(sid), in, verdict); err != nil {
 			t.Fatalf("ambient 1: %v", err)
@@ -218,14 +219,14 @@ func TestGB07InProcessCircuitBreakerAndFriction(t *testing.T) {
 				}
 			}
 		}
-		if emittedCode != grounding.AmbientGroundingEscalatedCode {
-			t.Fatalf("emitted grounding code = %q, want %q", emittedCode, grounding.AmbientGroundingEscalatedCode)
+		if emittedCode != policycode.AmbientGroundingEscalated.String() {
+			t.Fatalf("emitted grounding code = %q, want %q", emittedCode, policycode.AmbientGroundingEscalated)
 		}
 
 		gc := oar.NewGuardContext()
 		grounding.ObserveVerdict(gc, grounding.GroundingVerdict{
 			OK:   false,
-			Code: grounding.AmbientGroundingEscalatedCode,
+			Code: policycode.AmbientGroundingEscalated.String(),
 		})
 		if !gc.Grounding.GroundingEscalated || gc.Grounding.ClaimsCompletion {
 			t.Fatalf("ObserveVerdict(AMBIENT_GROUNDING_ESCALATED): escalated=%v claims=%v",
