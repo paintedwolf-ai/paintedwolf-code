@@ -17,11 +17,27 @@ describe("LycaonClient MSW integration", () => {
     const projects = await client.listProjects();
     expect(projects[0]?.id).toBe("proj-1");
 
-    const session = await client.createSession({
+    const buildSession = await client.createSession({
       project_id: "proj-1",
       posture: "build",
     });
-    expect(session.id).toBe("sess-1");
+    expect(buildSession).toMatchObject({
+      id: "sess-1",
+      project_id: "proj-1",
+      posture: "build",
+      status: "idle",
+    });
+
+    const specSession = await client.createSession({
+      project_id: "proj-2",
+      posture: "spec",
+    });
+    expect(specSession).toMatchObject({
+      id: "sess-1",
+      project_id: "proj-2",
+      posture: "spec",
+      status: "idle",
+    });
   });
 
   it("MCP list and check without live sidecar", async () => {
