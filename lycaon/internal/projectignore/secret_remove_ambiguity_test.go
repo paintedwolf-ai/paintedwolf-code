@@ -14,11 +14,12 @@ func TestSecretRemoveRefusesAmbiguousAndRefusedEntries(t *testing.T) {
 	root := t.TempDir()
 	ignorePath := Path(root)
 	testutil.FailErr(t, "mkdir ignore dir", os.MkdirAll(filepath.Dir(ignorePath), 0o700))
+	testutil.FailErr(t, "write overlay marker", os.WriteFile(filepath.Join(filepath.Dir(ignorePath), "overlay.yaml"), []byte("overlay_format: 3\n"), 0o600))
 
 	// Two identical entries without an ID share one key; two duplicate-ID entries are refused by List.
 	const dupID = "11111111-1111-4111-8111-111111111111"
 	const uniqueID = "22222222-2222-4222-8222-222222222222"
-	yamlBody := "overlay_format: 3\nsecrets:\n" +
+	yamlBody := "secrets:\n" +
 		"  - value: tok-ambiguous\n    reason: fixture\n" +
 		"  - value: tok-ambiguous\n    reason: fixture\n" +
 		"  - id: " + dupID + "\n    value: tok-dup-1\n    reason: dup one\n" +

@@ -22,11 +22,12 @@ func TestEncodeChatCompletionRequestTemperature(t *testing.T) {
 	thinkingOff := false
 	thinkingOn := true
 	thinkingModes := []struct {
-		name     string
-		override *modelcall.ThinkingOverride
+		name       string
+		thinkingOn bool
+		override   *modelcall.ThinkingOverride
 	}{
-		{name: "thinking_off", override: &modelcall.ThinkingOverride{Mode: api.ThinkingModeFixed, Enabled: &thinkingOff}},
-		{name: "thinking_on", override: &modelcall.ThinkingOverride{Mode: api.ThinkingModeFixed, Enabled: &thinkingOn, Effort: "medium"}},
+		{name: "thinking_off", thinkingOn: false, override: &modelcall.ThinkingOverride{Mode: api.ThinkingModeFixed, Enabled: &thinkingOff}},
+		{name: "thinking_on", thinkingOn: true, override: &modelcall.ThinkingOverride{Mode: api.ThinkingModeFixed, Enabled: &thinkingOn, Effort: "medium"}},
 	}
 
 	for _, tm := range thinkingModes {
@@ -66,11 +67,12 @@ func TestEncodeChatCompletionRequestTemperature(t *testing.T) {
 					if err := json.Unmarshal(body, &raw); err != nil {
 						t.Fatalf("unmarshal body: %v", err)
 					}
+					wantKey := tc.wantKey && !tm.thinkingOn
 					got, present := raw["temperature"]
-					if present != tc.wantKey {
-						t.Fatalf("temperature present = %v (val=%v), want %v; body=%s", present, got, tc.wantKey, body)
+					if present != wantKey {
+						t.Fatalf("temperature present = %v (val=%v), want %v; body=%s", present, got, wantKey, body)
 					}
-					if tc.wantKey {
+					if wantKey {
 						num, ok := got.(float64)
 						if !ok || (num-tc.wantVal) > 1e-5 || (tc.wantVal-num) > 1e-5 {
 							t.Fatalf("temperature = %v, want %v", got, tc.wantVal)
