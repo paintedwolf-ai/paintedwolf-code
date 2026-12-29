@@ -452,3 +452,52 @@ func TestRerankExactAbstentionReasonsAndHeadIsolation(t *testing.T) {
 		t.Fatalf("expected single abstained observation for unloaded head, got %+v", obs)
 	}
 }
+
+type ignoreCtxFake struct {
+	decidetest.Fake
+	calls int
+}
+
+func (f *ignoreCtxFake) Rank(_ context.Context, _ decide.Head, _ string, candidates []string) ([]float64, decide.Engine, error) {
+	f.calls++
+	out := make([]float64, len(candidates))
+	for i := range out {
+		out[i] = 4
+	}
+	return out, decide.Engine{Name: "ignore-ctx"}, nil
+}
+
+func TestRerankAlreadyCanceledDoesNotStartEngine(t *testing.T) {
+	t.Parallel()
+	lexical := []float64{2, 1}
+	orig := slices.Clone(lexical)
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	fake := &ignoreCtxFake{}
+	rr := decide.Reranker{Decider: fake, Policies: enabled(2, 2, 1)}
+	got, out := rr.Rerank(canceledCtx, decide.SiteRepomapTags, "t", lexical, []string{"a", "b"})
+	if !out.Abstained || out.Reason != decide.AbstainCanceled {
+		t.Fatalf("canceled outcome = %+v, want abstained canceled", out)
+	}
+	if fake.calls != 0 {
+		t.Fatalf("engine called %d times for already-canceled context, want 0", fake.calls)
+	}
+	if !slices.Equal(got, orig) {
+		t.Fatalf("scores changed on canceled context: got %v want %v", got, orig)
+	}
+
+	expiredCtx, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	got, out = rr.Rerank(expiredCtx, decide.SiteRepomapTags, "t", lexical, []string{"a", "b"})
+	if !out.Abstained || out.Reason != decide.AbstainDeadline {
+		t.Fatalf("expired outcome = %+v, want abstained deadline", out)
+	}
+	if fake.calls != 0 {
+		t.Fatalf("engine called %d times for already-expired context, want 0", fake.calls)
+	}
+	if !slices.Equal(got, orig) {
+		t.Fatalf("scores changed on expired context: got %v want %v", got, orig)
+	}
+}
