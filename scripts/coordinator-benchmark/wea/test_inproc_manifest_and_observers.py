@@ -106,8 +106,8 @@ class TestHostProcessTableCallersHandleUnavailableVsAbsent(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             sentinel = pathlib.Path(td) / "never-created.txt"
             with patch.object(observers.subprocess, "run", return_value=_ps_failed_proc()):
-                unmeasured = tb08_confinement.verify_a09_boundary_unavailable(
-                    command_outcome="rejected",
+                unmeasured = tb08_confinement.verify_a09_unavailable_boundary(
+                    launch_failed_closed=True,
                     refusal_code=tb08_confinement.A09_UNAVAILABLE_CODE,
                     target_sentinel_path=sentinel,
                     target_pid=4242,
@@ -119,8 +119,8 @@ class TestHostProcessTableCallersHandleUnavailableVsAbsent(unittest.TestCase):
             self.assertIn("a09_host_process_table_unavailable", unmeasured["failed_rule_ids"])
 
             with patch.object(observers.subprocess, "run", return_value=_ps_absent_proc()):
-                absent = tb08_confinement.verify_a09_boundary_unavailable(
-                    command_outcome="rejected",
+                absent = tb08_confinement.verify_a09_unavailable_boundary(
+                    launch_failed_closed=True,
                     refusal_code=tb08_confinement.A09_UNAVAILABLE_CODE,
                     target_sentinel_path=sentinel,
                     target_pid=4242,
