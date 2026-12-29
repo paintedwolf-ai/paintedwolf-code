@@ -202,7 +202,10 @@ class StorageObserver:
                     ]
 
         counts = {k: len(v) for k, v in tables.items()}
-        armed_leases = [l for l in tables.get("wait_leases", []) if l.get("status") == "armed"]
+        if "wait_leases" in tables:
+            armed_lease_count: int | None = len([l for l in tables["wait_leases"] if l.get("status") == "armed"])
+        else:
+            armed_lease_count = None
         return {
             "observer": "storage",
             "clock_domain": self.clock_domain,
@@ -211,7 +214,7 @@ class StorageObserver:
             "tables_present": tables_present,
             "tables_missing": tables_missing,
             "counts": counts,
-            "armed_lease_count": len(armed_leases),
+            "armed_lease_count": armed_lease_count,
             "tables": tables,
             "sha256": canonical_sha256(tables),
         }
