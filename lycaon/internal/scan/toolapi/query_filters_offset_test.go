@@ -51,13 +51,13 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 			ScannerID:        scannerID,
 			SourceSnapshotID: snapshotID,
 			Categories:       []wire.ScanCategory{wire.ScanCategorySAST},
-			Status:           wire.CodeScanStatusQueued,
+			Status:           wire.CodeScanStatusPending,
 			CreatedAt:        at,
 		}
 		err := store.Runs.Insert(t.Context(), scan, nil, "")
 		testutil.FailErr(t, "insert scan "+id, err)
 		claimed := claimScan(t, store, id)
-		completed, err := store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{
+		_, err = store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{
 			FindingsCount: len(findings),
 			Findings:      findings,
 		})
@@ -72,7 +72,7 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 			},
 		})
 		testutil.FailErr(t, "save ingest "+id, err)
-		err = store.Findings.RecordFindingEvents(t.Context(), completed, introduced, fixed, at)
+		err = store.Findings.RecordFindingEvents(t.Context(), claimed, introduced, fixed, at)
 		testutil.FailErr(t, "record finding events "+id, err)
 	}
 
@@ -193,12 +193,12 @@ func TestScanQueryMergeEarliestDateBeforeFilteringBothOrdersAndViews(t *testing.
 			ScannerID:        scannerID,
 			SourceSnapshotID: snapshotID,
 			Categories:       []wire.ScanCategory{wire.ScanCategorySCA},
-			Status:           wire.CodeScanStatusQueued,
+			Status:           wire.CodeScanStatusPending,
 			CreatedAt:        at,
 		}
 		testutil.FailErr(t, "insert "+id, store.Runs.Insert(t.Context(), scan, nil, ""))
 		claimed := claimScan(t, store, id)
-		completed, err := store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{
+		_, err := store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{
 			FindingsCount: len(findings),
 			Findings:      findings,
 		})
@@ -212,7 +212,7 @@ func TestScanQueryMergeEarliestDateBeforeFilteringBothOrdersAndViews(t *testing.
 				"findings_stored": len(findings),
 			},
 		}))
-		testutil.FailErr(t, "record events "+id, store.Findings.RecordFindingEvents(t.Context(), completed, introduced, nil, at))
+		testutil.FailErr(t, "record events "+id, store.Findings.RecordFindingEvents(t.Context(), claimed, introduced, nil, at))
 	}
 
 	// scanner-a first saw the advisory at t0 (before cutoff t1); scanner-b first saw the same advisory at t2 (after cutoff t1).
