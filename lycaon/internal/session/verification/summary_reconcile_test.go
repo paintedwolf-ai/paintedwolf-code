@@ -147,11 +147,12 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 }
 
 type failingProgressApplier struct {
+	progress.Store
 	err error
 }
 
-func (f failingProgressApplier) Apply(context.Context, string, progress.Mutation, progress.ApplyOptions) (progress.ApplyResult, error) {
-	return progress.ApplyResult{}, f.err
+func (f failingProgressApplier) Apply(context.Context, string, progress.Mutation, progress.ApplyOptions) (progress.MutationResult, error) {
+	return progress.MutationResult{}, f.err
 }
 
 func TestReconcileTerminalObjectivesStopsBeforeSettlingWhenApplyFails(t *testing.T) {

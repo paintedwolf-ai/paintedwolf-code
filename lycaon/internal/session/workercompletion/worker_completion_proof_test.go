@@ -120,7 +120,7 @@ func TestBuildWorkerCompletionProofMatchesMutationResultsByCallID(t *testing.T) 
 		return api.Message{
 			Role:       api.MessageRoleTool,
 			Content:    `{"error":"denied"}`,
-			ToolResult: &api.ToolResult{ToolCallID: id, Outcome: api.ToolResultOutcomeFailed},
+			ToolResult: &api.ToolResult{ToolCallID: id, Outcome: api.ToolResultOutcomeError},
 		}
 	}
 
