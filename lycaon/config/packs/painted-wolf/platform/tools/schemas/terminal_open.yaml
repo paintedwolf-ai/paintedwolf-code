@@ -1,6 +1,6 @@
 tags: [terminal]
 description: >-
-  Open an interactive terminal. Returns the session id and, depending on observe, an immediate acknowledgement (ack), one output delta (delta), or the settled screen snapshot (screen, default, falling back to text coverage when no raster frame is produced).
+  Open an interactive terminal. Returns the session id plus ack, output delta, or settled screen (default; text fallback) per observe.
 path_arguments: []
 schema:
   type: object

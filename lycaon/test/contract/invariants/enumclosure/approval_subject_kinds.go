@@ -10,7 +10,8 @@ import (
 )
 
 var approvalSubjectKindsRule = invariants.Invariant{
-	Name: "approval-subject-kinds-are-listed",
+	Name:  "approval-subject-kinds-are-listed",
+	Claim: "Every ApprovalSubjectKind constant in pkg/api is listed once in AllApprovalSubjectKinds, and every entry binds to a declared constant.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("pkg/api", "ApprovalSubjectKind"),
 		invariants.Decl("pkg/api", "AllApprovalSubjectKinds"),

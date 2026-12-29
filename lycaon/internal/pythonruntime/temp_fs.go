@@ -1,6 +1,7 @@
 package pythonruntime
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -220,6 +221,31 @@ func (f *ConfinedTempFS) Unlink(p string) experimentalsys.Errno {
 		return errno
 	}
 	return f.removeEntry(rel, false)
+}
+
+func (f *ConfinedTempFS) removeEntry(rel string, dirOnly bool) experimentalsys.Errno {
+	err := fseffect.RemoveRootEntry(f.root, rel, dirOnly)
+	if err == nil {
+		return 0
+	}
+	switch {
+	case errors.Is(err, fseffect.ErrRootNotExist):
+		return experimentalsys.ENOENT
+	case errors.Is(err, fseffect.ErrRootNotDir):
+		return experimentalsys.ENOTDIR
+	case errors.Is(err, fseffect.ErrRootIsDir):
+		return experimentalsys.EISDIR
+	case errors.Is(err, fseffect.ErrRootNotEmpty):
+		return experimentalsys.ENOTEMPTY
+	case errors.Is(err, fseffect.ErrRootPerm):
+		return experimentalsys.EPERM
+	case errors.Is(err, fseffect.ErrRootAccess):
+		return experimentalsys.EACCES
+	case errors.Is(err, fseffect.ErrRootInvalid):
+		return experimentalsys.EINVAL
+	default:
+		return osErrToSysErrno(err)
+	}
 }
 
 func (f *ConfinedTempFS) Rename(from, to string) experimentalsys.Errno {
