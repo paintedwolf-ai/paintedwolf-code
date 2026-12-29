@@ -104,7 +104,7 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 			seedJob := api.CodeScan{
 				ID:            "seed-ledger",
 				CanonicalPath: root,
-				ScannerID:     "sast",
+				ScannerID:     "fixture",
 				Status:        api.CodeScanStatusComplete,
 				TargetKind:    api.ScanTargetPaths,
 				TargetPaths:   []string{"a.go"},
@@ -125,7 +125,7 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 		testutil.FailErr(t, "capture current snapshot", err)
 
 		scanner := &contentKeyedScanner{
-			id: "sast",
+			id: "fixture",
 			byMarker: map[string][]api.SecurityFinding{
 				"base":    baseFindings,
 				"current": currentFindings,
@@ -156,7 +156,7 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 			ID:                   "delta-scan",
 			CanonicalPath:        root,
 			Status:               api.CodeScanStatusPending,
-			ScannerID:            "sast",
+			ScannerID:            "fixture",
 			SourceSnapshotID:     curSnap.ID,
 			SourceCaptureQuality: string(sourcesnapshot.CaptureExact),
 			ExecutionFingerprint: "exec-fp",
