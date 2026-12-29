@@ -188,7 +188,9 @@ func (p *process) exchange(ctx context.Context, request []byte) ([]byte, error) 
 		}
 	case <-p.done:
 		_ = p.stdin.Close()
-		<-writeErr
+		if err := <-writeErr; err == nil {
+			return p.receive(ctx)
+		}
 		return nil, p.exitErr
 	case <-ctx.Done():
 		p.stop(0)
