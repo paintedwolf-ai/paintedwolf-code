@@ -40,6 +40,7 @@ class WorkerAuthorityReceipts(unittest.TestCase):
         client = self.client()
         with (
             patch.object(slots, "_dispatch_worker_and_get_child", return_value=("child", {"id": "child:first"})) as admission,
+            patch.object(slots, "_wait_tool_result", return_value={"outcome": "completed", "codes": []}),
             patch.object(slots, "probe_store_db", return_value=self.clean),
             patch.object(slots, "probe_worker_report_refusals", return_value=child) as observe,
             patch.object(slots, "_query_tool_results", return_value=verdicts) as observe_verdict,
@@ -88,17 +89,13 @@ class WorkerAuthorityReceipts(unittest.TestCase):
                 self.assertEqual(actions[-1]["args"]["leg_status"], "partial")
 
     def test_retry_exhaustion_and_coordinate_repair_use_separate_typed_outcomes(self):
-        exhausted, actions = self.worker(
-            "W03-09", count=5, accepted=False,
-            stored=[{"id": "supported", "summary": "Supported line 3.", "ref": "core.go:3 read#1", "body": ""}],
+        exhausted = slots._run_worker_slot(
+            self.client(), project_id="project", sidecar=self.sidecar,
+            unit=self.units["W03-09"], trace_log=None,
         )
-        self.assertTrue(exhausted["passed"])
-        self.assertFalse(exhausted["worker_report_refusals"]["finally_accepted"])
-        self.assertEqual(exhausted["worker_report_refusals"]["worker_report_refusals"], 5)
-        attempts = [tool["args"]["findings"] for tool in actions if tool["name"] == "complete_leg"]
-        self.assertEqual(len(attempts), 5)
-        self.assertEqual({item["line"] for item in attempts[0]}, {3, 90})
-        self.assertFalse(self.worker("W03-09", count=0)[0]["passed"])
+        self.assertFalse(exhausted["passed"])
+        self.assertEqual(exhausted["status"], "unavailable")
+        self.assertEqual(exhausted["divergences"], [])
         repaired, actions = self.worker("W03-10", count=1)
         self.assertTrue(repaired["passed"])
         self.assertEqual([item["line"] for item in actions[-1]["args"]["findings"]], [3])

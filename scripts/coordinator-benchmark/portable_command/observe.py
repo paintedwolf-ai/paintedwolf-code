@@ -51,6 +51,26 @@ def normalize_outcome(raw_result, program_row, payload):
     return state, stop, code
 
 
+def _output_matches_digest(output_row, expected_digest):
+    """Match an invocation_program_outputs row against expected stdout SHA-256 (inline or blobstore attachmentID)."""
+    if expected_digest is None:
+        return True
+    if output_row.get('inline_digest') == expected_digest or output_row.get('blob_id') == expected_digest:
+        return True
+    blob_id = output_row.get('blob_id') or ''
+    raw_blob = output_row.get('blob_json') or ''
+    if len(blob_id) == 64 and raw_blob:
+        try:
+            blob_meta = json.loads(raw_blob) if isinstance(raw_blob, str) else raw_blob
+        except ValueError:
+            blob_meta = None
+        if isinstance(blob_meta, dict):
+            leaf = blob_meta.get('Name') or blob_meta.get('name') or ''
+            if leaf and blob_id == digest(f'{expected_digest}\x00{leaf}'.encode('utf-8')):
+                return True
+    return False
+
+
 def build_observation(case, *, session_id, identity, project_dir, db_path, sidecar_log, turn_records, prelude_records, sidecar_window=None, extra_gaps=(), baseline_hashes=None, session_surface=None, draft_bindings=None, host_scope_binding=None, program_receipt_pages=None, git_setup=None, witness_meta=None):
     """Construct a version-1 native-runtime observation from the whole isolated session."""
     prelude_calls = {r['call_id'] for r in prelude_records if r.get('call_id')}
@@ -176,11 +196,7 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
         and o.get('complete') == 1
         and (not last_pid or o.get('program_id') in (None, '', last_pid) or o.get('execution_id') in last_exec_ids)
         and (len(o.get('blob_id') or '') == 64 or len(o.get('inline_digest') or '') == 64)
-        and (
-            expected_stdout_digest is None
-            or o.get('blob_id') == expected_stdout_digest
-            or o.get('inline_digest') == expected_stdout_digest
-        )
+        and _output_matches_digest(o, expected_stdout_digest)
     ]
     write_rev_ok = all(bool(e.get('published_revision') or e.get('accepted_revision')) for e in write_execs)
     committed_session_progress = [r for r in (audit.get('session_progress') or ()) if (r.get('content') or '').strip()]

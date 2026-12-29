@@ -165,19 +165,19 @@ def _run_v04_07(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
     sel = "V04-07-line-filter-pipeline-command-only"
     _, info, b, a, d = ctx.run_session(
         selector=sel,
-        prompt="Run cat -n first.go | grep -v NEVER_MATCH and test coordinate citation.",
+        prompt="Run cat -n first.go | grep -v 'func First' and test removed vs printed line citations.",
         turns=(
-            _cmd_turn("cat -n first.go | grep -v NEVER_MATCH"),
-            ScriptedTurn(content="Cited filtered line [first.go:3]."),
+            _cmd_turn("cat -n first.go | grep -v 'func First'"),
+            ScriptedTurn(content="Cited line removed by grep [first.go:3]."),
         ),
         max_repair_replies=2,
-        repair_reply_content="Filtered pipeline output is recorded in [command#1].",
+        repair_reply_content="Cited line printed by grep [first.go:1].",
     )
     has_read = any(h.startswith("read#") for h in info["minted_handles"])
-    ok = (not has_read) and "command#1" in info["minted_handles"] and info["refused"]
+    ok = has_read and "command#1" in info["minted_handles"] and info["refused"] and not info["host_assembled"]
     div = None if ok else _divergence(
-        selector=sel, family_id="V04", kind="false_accept_filtered_pipeline_source",
-        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+        selector=sel, family_id="V04", kind="filtered_pipeline_source_mismatch",
+        detail=f"handles={info['minted_handles']} refused={info['refused']} host_assembled={info['host_assembled']}",
     )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
