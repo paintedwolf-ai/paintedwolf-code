@@ -28,7 +28,7 @@ def gated_bench_text(overrides=None, omit=(), extra_lines=()):
 
 
 class BenchReportTests(unittest.TestCase):
-    def report(self, text, baseline=None):
+    def report(self, text, baseline=None, packages=()):
         with tempfile.TemporaryDirectory() as directory:
             raw = Path(directory, "bench.txt")
             raw.write_text(text, encoding="utf-8")
@@ -38,6 +38,8 @@ class BenchReportTests(unittest.TestCase):
                 prior = Path(directory, "baseline.json")
                 prior.write_text(json.dumps(baseline), encoding="utf-8")
                 command += ["--baseline", str(prior)]
+            for package in packages:
+                command += ["--package", package]
             result = subprocess.run(command, text=True, capture_output=True, check=False)
             report = json.loads(output.read_text(encoding="utf-8")) if output.exists() else None
             return result, report
@@ -103,6 +105,15 @@ class BenchReportTests(unittest.TestCase):
         result, _ = self.report(gated_bench_text(omit=(missing,)))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"{missing}: missing gated benchmark", result.stderr)
+
+    def test_missing_intended_gated_package_fails_report(self):
+        text = (
+            "pkg: github.com/lycaon/lycaon/internal/example\n"
+            "BenchmarkQuiet-8 \t 1000\t 1500 ns/op\t 64 B/op\t 1 allocs/op\n"
+        )
+        result, _ = self.report(text, packages=("./internal/example", "./internal/toolhost"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("internal/toolhost/BenchmarkCommandProgram/noop: missing gated benchmark", result.stderr)
 
     def test_malformed_results_still_fail(self):
         for text in (

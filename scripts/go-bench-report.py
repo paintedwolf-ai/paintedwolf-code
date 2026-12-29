@@ -134,11 +134,32 @@ def compare(current: dict, baseline: dict) -> list[dict[str, float | str]]:
     return changes
 
 
+def normalize_package(raw: str) -> str:
+    pkg = raw.strip().removeprefix("github.com/lycaon/lycaon/")
+    while pkg.startswith("./"):
+        pkg = pkg[2:]
+    return pkg.rstrip("/")
+
+
+def package_selected(gate_package: str, selected_packages: set[str]) -> bool:
+    for item in selected_packages:
+        if item in ("", "..."):
+            return True
+        if item.endswith("/..."):
+            prefix = item[:-4].rstrip("/")
+            if not prefix or gate_package == prefix or gate_package.startswith(prefix + "/"):
+                return True
+        elif gate_package == item:
+            return True
+    return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--package", action="append", default=[])
     args = parser.parse_args()
 
     benchmarks = summarize(parse(args.input))
@@ -152,10 +173,11 @@ def main() -> None:
     args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(f"Benchmark report: {args.output}")
     present_packages = {name.split("/Benchmark", 1)[0] for name in benchmarks}
+    intended_packages = {normalize_package(pkg) for pkg in args.package if pkg.strip()} | present_packages
     gate_failures: list[str] = [
         f"{name}: missing gated benchmark"
         for name in BENCHMARK_GATES
-        if name.split("/Benchmark", 1)[0] in present_packages and name not in benchmarks
+        if package_selected(name.split("/Benchmark", 1)[0], intended_packages) and name not in benchmarks
     ]
     for name, values in benchmarks.items():
         gate_suffix = ""
