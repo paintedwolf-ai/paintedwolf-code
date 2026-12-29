@@ -16,7 +16,6 @@ from linux_release.installed_cases import (
     browser_capture,
     conversation_gui,
     conversation_reconnect as reconnect,
-    desktop,
     desktop_a11y as a11y,
 )
 from linux_release.installed_cases.accessibility import contrast
@@ -55,40 +54,67 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
 
     def test_timeout_after_partial_retain_preserves_files_and_diagnostic_catches_budget_exceeded(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "diag"
-            out.mkdir()
-            artifact_file = Path(tmp) / "native-deb-amd64.deb"
-            artifact_file.write_bytes(b"pkg")
-            partial_path = out / "evidence" / "vault" / "wrong-launcher-and-memory" / "partial.txt"
+            out = Path(tmp) / "campaign-out"
+            partial_path = out / "evidence" / "files" / "edit-search-review" / "partial.txt"
+            row = {
+                "id": "row-files",
+                "environment": "ubuntu-24-04",
+                "installation": "deb",
+                "architecture": "amd64",
+                "capability": "files",
+                "tier": "tier1",
+                "cases": ["edit-search-review"],
+            }
+            variant = {
+                "id": "var-1",
+                "display": {"protocol": "wayland"},
+                "scales_percent": [100],
+                "release": {"os_ids": ["ubuntu"], "version_id": "24.04"},
+            }
+            catalog = {
+                "environments": [{"id": "ubuntu-24-04"}],
+                "recorded_environment_facts": ["os"],
+            }
+            artifact = {"id": "native-deb-amd64.deb", "installation": "deb", "architecture": "amd64"}
 
             def fake_execute_case(_binding, capability, case, retained):
-                if capability == "vault":
-                    case_dir = retained / capability / case
-                    case_dir.mkdir(parents=True, exist_ok=True)
-                    (case_dir / "partial.txt").write_text("partial-output\n", encoding="utf-8")
-                    raise execution.CaseTimeBudgetExceeded(900)
-                return {"id": case, "status": "passed", "evidence": [], "observations": {}}
+                case_dir = retained / capability / case
+                case_dir.mkdir(parents=True, exist_ok=True)
+                (case_dir / "partial.txt").write_text("partial-output\n", encoding="utf-8")
+                raise execution.CaseTimeBudgetExceeded(900)
 
-            with patch.object(desktop, "ensure_candidate", return_value={"artifact_id": "native-deb-amd64.deb"}), \
-                    patch.object(desktop, "install_or_continue", return_value=({"status": "passed"}, BINDING)), \
-                    patch.object(desktop, "prepare_first_launch", return_value={"status": "passed"}), \
-                    patch.object(desktop, "execute_case", side_effect=fake_execute_case), \
-                    patch.object(desktop, "current_tree", return_value="1" * 40):
-                rc = desktop.main([
-                    "--source-commit", "0" * 40,
-                    "--source-tree", "2" * 40,
-                    "--artifact-id", "native-deb-amd64.deb",
-                    "--artifact", str(artifact_file),
-                    "--output", str(out),
-                ])
-            self.assertEqual(rc, 1)
+            with patch.object(execution.evidence, "artifacts", return_value={"native-deb-amd64.deb": artifact}), \
+                    patch.object(execution, "expand", return_value=[row]), \
+                    patch.object(execution, "requirements", return_value=[variant]), \
+                    patch.object(execution, "current_tree", return_value="1" * 40), \
+                    patch.object(execution, "require_owned_guest", return_value={"owned": True}), \
+                    patch("linux_release.installed_cases.native_workflows.prepare_install", return_value=None), \
+                    patch.object(execution, "bind", return_value=dict(BINDING)), \
+                    patch.object(execution, "collect", return_value=({"os": "ubuntu"}, {"session": {"Type": "wayland"}})), \
+                    patch.object(execution, "prepare_monitors", return_value={"changed": False}), \
+                    patch.object(execution, "observe", return_value={"format_version": 1}), \
+                    patch.object(execution, "observed", return_value={"variant": "var-1"}), \
+                    patch.object(execution, "registry", return_value={}), \
+                    patch.object(execution, "execute_case", side_effect=fake_execute_case):
+                report = execution.execute(
+                    catalog=catalog,
+                    final={},
+                    source="0" * 40,
+                    artifact_id="native-deb-amd64.deb",
+                    file_root=Path(tmp),
+                    install_root=Path("/opt/painted-wolf-code"),
+                    environment_id="ubuntu-24-04",
+                    output=out,
+                    driver_tree="1" * 40,
+                    execution_nonce="a" * 32,
+                    variant_id="var-1",
+                    snapshot={"kind": "dpkg", "value": "0" * 64},
+                )
+            self.assertEqual(report["rows"][0]["status"], "failed")
             self.assertEqual(partial_path.read_text(encoding="utf-8"), "partial-output\n")
             failure_doc = json.loads((partial_path.parent / "driver-failure.json").read_text(encoding="utf-8"))
             self.assertEqual(failure_doc["reason"], "case-time-budget-exceeded")
             self.assertEqual(failure_doc["budget_seconds"], 900)
-            diag = json.loads((out / "diagnostic.json").read_text(encoding="utf-8"))
-            self.assertEqual(diag["status"], "failed")
-            self.assertEqual(diag["cases"][0]["status"], "failed")
 
     def test_contrast_restore_failure_reports_and_partial_measurement_is_unverified(self):
         # 1 measured pair out of 2 visible text nodes must NOT count as verified.
