@@ -1179,7 +1179,7 @@ describe("ScannersSettingsPanel", () => {
     await waitFor(() => expect(client.checkScanners).toHaveBeenCalledTimes(2));
     await waitFor(() =>
       expect(getByTestId("scanners-install-status-trivy_sca").textContent).toBe(
-        SCANNERS_SETTINGS_COPY.installOk,
+        SCANNERS_SETTINGS_COPY.installOK,
       ),
     );
   });
