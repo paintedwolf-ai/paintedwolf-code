@@ -692,4 +692,67 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       vi.useRealTimers();
     }
   });
+
+  it("saves a pending edit for the original project when switching projects within 400 ms", async () => {
+    vi.useFakeTimers();
+    try {
+      const updateReviewSettings = vi.fn().mockResolvedValue({
+        scope: "project",
+        review_paths: [{ tool: "write", path: "src/updated.ts" }],
+        owned_review_paths: [{ tool: "write", path: "src/updated.ts" }],
+        inherited_review_paths: [],
+        revision: "rev-a2",
+        merged_from: ["bundled", "project"],
+      });
+      const client = stubClient({ updateReviewSettings });
+      const appStore = createAppStore();
+      const settingsStore = createSettingsStore();
+      settingsStore.actions.setReview({
+        scope: "project",
+        review_paths: [{ tool: "write", path: "src/a.ts" }],
+        owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
+        inherited_review_paths: [],
+        revision: "rev-a1",
+        merged_from: ["bundled", "project"],
+      });
+      const projects = mockProjectsStore([
+        { id: "proj-a", roots: [{ id: "root-a", path: "/repo-a", is_primary: true }] },
+        { id: "proj-b", roots: [{ id: "root-b", path: "/repo-b", is_primary: true }] },
+      ] as never);
+      const [activeProjectId, setActiveProjectId] = createSignal("proj-a");
+
+      const view = render(() => (
+        <EditReviewSettingsPanel
+          client={client}
+          appStore={appStore}
+          settingsStore={settingsStore}
+          projects={projects}
+          projectId={activeProjectId()}
+          alwaysProjectScope
+        />
+      ));
+      flush();
+
+      const input = screen.getByTestId("edit-review-path-0") as HTMLInputElement;
+      fireEvent.input(input, { target: { value: "src/updated.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(updateReviewSettings).not.toHaveBeenCalled();
+
+      setActiveProjectId("proj-b");
+      flush();
+
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+      expect(updateReviewSettings).toHaveBeenCalledWith(
+        {
+          review_paths: [{ tool: "write", path: "src/updated.ts" }],
+          expected_revision: "rev-a1",
+        },
+        "proj-a",
+      );
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

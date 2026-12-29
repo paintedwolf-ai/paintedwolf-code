@@ -39,4 +39,80 @@ describe("createSettingsAutoSave", () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(save).not.toHaveBeenCalled();
   });
+
+  it("flushes a valid pending edit on cleanup instead of dropping it", async () => {
+    vi.useFakeTimers();
+    const save = vi.fn().mockResolvedValue(undefined);
+    let disposeRoot: (() => void) | undefined;
+    try {
+      const autoSave = createRoot((dispose) => {
+        disposeRoot = dispose;
+        return createSettingsAutoSave({
+          delayMs: 400,
+          isReady: () => true,
+          isDirty: () => true,
+          save,
+        });
+      });
+      autoSave.schedule();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(save).not.toHaveBeenCalled();
+
+      disposeRoot?.();
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      disposeRoot?.();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not flush on cleanup after explicit cancel, runSynced, or becoming clean", async () => {
+    vi.useFakeTimers();
+    try {
+      const saveAfterCancel = vi.fn().mockResolvedValue(undefined);
+      createRoot((dispose) => {
+        const autoSave = createSettingsAutoSave({
+          delayMs: 400,
+          isReady: () => true,
+          isDirty: () => true,
+          save: saveAfterCancel,
+        });
+        autoSave.schedule();
+        autoSave.cancel();
+        dispose();
+      });
+      expect(saveAfterCancel).not.toHaveBeenCalled();
+
+      const saveAfterHostSync = vi.fn().mockResolvedValue(undefined);
+      createRoot((dispose) => {
+        const autoSave = createSettingsAutoSave({
+          delayMs: 400,
+          isReady: () => true,
+          isDirty: () => true,
+          save: saveAfterHostSync,
+        });
+        autoSave.schedule();
+        autoSave.runSynced(() => {});
+        dispose();
+      });
+      expect(saveAfterHostSync).not.toHaveBeenCalled();
+
+      let dirty = true;
+      const saveWhenClean = vi.fn().mockResolvedValue(undefined);
+      createRoot((dispose) => {
+        const autoSave = createSettingsAutoSave({
+          delayMs: 400,
+          isReady: () => true,
+          isDirty: () => dirty,
+          save: saveWhenClean,
+        });
+        autoSave.schedule();
+        dirty = false;
+        dispose();
+      });
+      expect(saveWhenClean).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

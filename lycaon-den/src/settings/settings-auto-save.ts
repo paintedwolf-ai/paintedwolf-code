@@ -12,8 +12,10 @@ type Options = {
 export function createSettingsAutoSave(options: Options) {
   const [saving, setSaving] = createSignal(false);
   let syncDepth = 0;
+  let scheduled = false;
 
-  const scheduler = createCoalescedAsyncScheduler(async () => {
+  const runSave = async () => {
+    scheduled = false;
     if (syncDepth > 0 || !options.isReady() || !options.isDirty() || saving()) {
       return;
     }
@@ -23,20 +25,36 @@ export function createSettingsAutoSave(options: Options) {
     } finally {
       setSaving(false);
     }
-  }, options.delayMs ?? 400);
+  };
 
-  onCleanup(() => scheduler.cancel());
+  const scheduler = createCoalescedAsyncScheduler(runSave, options.delayMs ?? 400);
+
+  const flush = () => {
+    if (!scheduled) return;
+    scheduled = false;
+    scheduler.cancel();
+    void runSave();
+  };
+
+  onCleanup(() => flush());
 
   return {
     saving,
+    hasPending: () => scheduled,
     schedule: () => {
       if (syncDepth > 0 || !options.isReady() || !options.isDirty()) return;
+      scheduled = true;
       scheduler.schedule();
     },
-    cancel: () => scheduler.cancel(),
+    cancel: () => {
+      scheduled = false;
+      scheduler.cancel();
+    },
+    flush,
     /** Apply store/local sync without scheduling a trailing save. */
     runSynced: (fn: () => void) => {
       syncDepth++;
+      scheduled = false;
       scheduler.cancel();
       try {
         fn();

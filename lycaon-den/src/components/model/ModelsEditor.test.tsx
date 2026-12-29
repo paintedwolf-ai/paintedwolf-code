@@ -393,4 +393,80 @@ describe("ModelsEditor", () => {
       lite: { provider_id: "ollama", model: "llama3.1" },
     });
   });
+
+  it("flushes a pending project model edit for the original project when unmounted within 400 ms", async () => {
+    const projectA = wireProject("/tmp/project-a");
+    const settingsStore = createSettingsStore({
+      providers: catalog,
+      modelPolicy: policy,
+    });
+    const save = saveAssignments(settingsStore);
+    const client = mockClient({ updateModelPolicySettings: save });
+
+    const view = render(() => (
+      <ModelsEditor
+        projects={mockProjectsStore([projectA])}
+        client={client}
+        appStore={createAppStore()}
+        settingsStore={settingsStore}
+        projectId={projectA.id}
+      />
+    ));
+    await waitFor(() => view.getByTestId("lite-model-picker"));
+
+    vi.useFakeTimers();
+    fireEvent.click(view.getByTestId("lite-model-picker"));
+    await vi.advanceTimersByTimeAsync(0);
+    fireEvent.click(screen.getByTestId("lite-model-picker-option-ollama-llama3.1"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(save).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith(
+      { lite: { provider_id: "ollama", model: "llama3.1" } },
+      projectA.id,
+    );
+  });
+
+  it("cancels a pending edit when the project override is turned off before unmount", async () => {
+    const projectA = wireProject("/tmp/project-a");
+    const settingsStore = createSettingsStore({
+      providers: catalog,
+      modelPolicy: policy,
+    });
+    const save = saveAssignments(settingsStore);
+    const client = mockClient({ updateModelPolicySettings: save });
+
+    const view = render(() => (
+      <ModelsEditor
+        projects={mockProjectsStore([projectA])}
+        client={client}
+        appStore={createAppStore()}
+        settingsStore={settingsStore}
+        projectId={projectA.id}
+      />
+    ));
+    await waitFor(() => view.getByTestId("lite-model-picker"));
+
+    vi.useFakeTimers();
+    fireEvent.click(view.getByTestId("lite-model-picker"));
+    await vi.advanceTimersByTimeAsync(0);
+    fireEvent.click(screen.getByTestId("lite-model-picker-option-ollama-llama3.1"));
+    await vi.advanceTimersByTimeAsync(100);
+
+    fireEvent.click(view.getByTestId("project-override-toggle"));
+    await vi.advanceTimersByTimeAsync(0);
+    view.unmount();
+
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith(
+      {
+        coordinator: null,
+        lite: null,
+        agent_pool: { selection: "round_robin", models: [] },
+      },
+      projectA.id,
+    );
+  });
 });
