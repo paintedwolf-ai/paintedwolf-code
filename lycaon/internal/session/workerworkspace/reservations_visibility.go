@@ -28,7 +28,7 @@ func (m *Service) ReservationEntries(sessionID string) []api.BoardReservationEnt
 	}
 	out := make([]api.BoardReservationEntry, 0, len(rows))
 	for _, row := range rows {
-		path := row.Path
+		path := strings.TrimSpace(row.Path)
 		jobID := strings.TrimSpace(row.Agent)
 		if path == "" || jobID == "" {
 			continue
@@ -72,7 +72,7 @@ func (m *Service) PeerReservations(ctx context.Context, childSessionID string) [
 	ownWorker := m.names.Name(ctx, ownJob)
 	out := make([]inject.ReservedPath, 0, len(rows))
 	for _, row := range rows {
-		path := row.Path
+		path := strings.TrimSpace(row.Path)
 		jobID := strings.TrimSpace(row.Agent)
 		if path == "" || jobID == "" || jobID == ownJob {
 			continue
