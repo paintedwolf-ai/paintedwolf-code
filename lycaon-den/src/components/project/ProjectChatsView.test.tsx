@@ -386,7 +386,7 @@ describe("project chats rows", () => {
 
     fireEvent.click(screen.getByTestId("chat-list-menu-chat-arch"));
     flush();
-    fireEvent.click(await screen.findByTestId("chat-list-menu-archive"));
+    fireEvent.click(await screen.findByTestId("chat-list-menu-unarchive"));
     await waitFor(() => expect(onSetArchived).toHaveBeenCalledTimes(1));
     expect(onSetArchived.mock.calls[0]?.[0]?.id).toBe("chat-arch");
     expect(onSetArchived.mock.calls[0]?.[1]).toBe(false);
