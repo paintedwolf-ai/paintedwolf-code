@@ -86,6 +86,7 @@ type indexStore struct {
 	structure          *structuralGeneration
 	completed          *structuralGeneration
 	checkpoint         structuralCheckpoint
+	compaction         sharedCompaction
 	invalidation       observationInvalidation
 	stores             *TreeStores
 	// volumes are the mounts below the root as the last pass found them.

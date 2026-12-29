@@ -357,6 +357,9 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string, deleteFiles
 			if done := index.checkpoint.Drain(); done != nil {
 				pending = append(pending, done)
 			}
+			if done := index.compaction.Drain(); done != nil {
+				pending = append(pending, done)
+			}
 			if index.diagCancel != nil {
 				index.diagCancel()
 				pending = append(pending, index.diagDone)
@@ -606,6 +609,9 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 			}
 			pending = append(pending, index.observations.CancelAll()...)
 			if done := index.checkpoint.Drain(); done != nil {
+				pending = append(pending, done)
+			}
+			if done := index.compaction.Drain(); done != nil {
 				pending = append(pending, done)
 			}
 			if index.diagCancel != nil {

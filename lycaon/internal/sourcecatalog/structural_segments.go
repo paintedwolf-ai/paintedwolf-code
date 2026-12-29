@@ -458,6 +458,12 @@ func newStructuralSegmentWriterTarget(dir string, memoryLimit, targetBytes int64
 	return &structuralSegmentWriter{dir: dir, memoryLimit: memoryLimit, targetBytes: targetBytes, segments: make(map[uint32]*structuralSegment)}, nil
 }
 
+func (w *structuralSegmentWriter) owns(id uint64) bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.segments[uint32(id>>structuralOffsetBits)] != nil
+}
+
 func (w *structuralSegmentWriter) Append(ctx context.Context, body []byte) (uint64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
