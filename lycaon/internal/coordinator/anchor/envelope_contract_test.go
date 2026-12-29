@@ -186,48 +186,35 @@ func TestKickTemplateReceivesStructuredContext(t *testing.T) {
 var pongoVarRe = regexp.MustCompile(`\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)`)
 
 func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
-	allowed := map[string]bool{
-		"completed_ago": true, "worker_digest": true, "last_worker_decision_request": true,
-		"evidence_digest": true, "command_completion": true, "command_refusal": true, "topology_output": true, "options_criterion": true,
-		"fanout_plan": true, "max_fanout_legs": true, "batch_phase": true,
-		"pending_overlays": true, "partial_workers": true, "promoted_paths": true,
-		"advance_when_gate_met": true, "failed_leaves": true, "gate_obligations": true,
-		"progress_open_items": true, "progress_closure_armed": true,
-		"batches": true, "tools": true,
-		"scan_id": true, "scan_status": true, "scan_categories": true, "scan_findings_count": true,
-		"job_id": true, "remaining": true, "notice_kind": true, "model_calls": true, "tokens": true,
-		"round_ordinal": true, "workflow_work_id": true, "latest_message_seq": true, "tools_minutes": true,
-		"spend_under_cent": true, "estimated_spend_usd": true, "quiet_minutes": true, "in_flight": true,
-		"tool_calls": true, "tools_done": true, "child_session_id": true,
-		"workspace_path": true, "project_id": true, "config_root": true,
-		"coordinator_brief": true, "pending_feedback": true, "current_phase": true,
-		"folder": true, "roots": true, "active_root": true, "command_external_changed": true, "canceled": true, "root_id": true, "root_label": true, "session_folder_changed": true,
-		"label": true, "paths": true, "sessions": true, "overlays": true, "workers": true,
-		"before_count": true, "after_count": true, "after_omitted_count": true, "added_count": true, "removed_count": true,
-		"changes": true, "changes_omitted": true, "generation": true, "primary_changed": true,
-		"attempt": true, "max_attempts": true, "drafted_synthesis": true, "reason_text": true,
-		"repair_observations": true, "repair_targets": true, "document_citation_targets": true,
-		"offenders_sample": true, "observed_handles_sample": true, "observed_paths_sample": true, "observed_urls_sample": true,
-		// The host progress note ranges over structured worker facts.
-		"worker":                   true,
-		"observed_handles_omitted": true, "observed_paths_omitted": true, "observed_urls_omitted": true,
-		// Report-document repair supplies the refusal's reason, the current document fence,
-		// and whether the draft delivers its run's report.
-		"rejection_reason": true, "offenders_omitted": true, "retained_document": true, "run_report": true, "document_issues": true,
-		"offending_keys": true, "allowed_top_level_keys": true, "pinned_body_chars": true,
-		// QueueWorkerKick supplies these worker fields.
-		"agent_type": true, "leg_id": true, "phase_id": true, "cancel_reason": true,
-		"actual_chars": true, "max_chars": true,
-		// Envelope.Vars keys declared on the post-turn / landing-advisory anchors.
-		"tool": true, "pending": true, "workflow_id": true, "guidance": true, "llm_timeout": true,
-		"held_call_handle": true, "held_call_tool": true, "held_call_outcome": true,
-		"advance_held": true, "advance_held_phase": true,
-		// The worker message page counts the messages it carries.
-		"message_count": true,
-		// The worker round frame names its round, what it carries and, on a
-		// later round, its starting point and earlier results.
-		"round": true, "has_brief": true, "instruction_count": true,
-		"workspace": true, "prior_change": true, "earlier_results": true,
+	rawCatalog, err := config.Read(config.AnchorCatalog)
+	testutil.FailErr(t, "read catalog", err)
+	var catalog struct {
+		Anchors []struct {
+			Envelope struct {
+				Vars map[string]any `yaml:"vars"`
+			} `yaml:"envelope"`
+		} `yaml:"anchors"`
+	}
+	testutil.FailErr(t, "unmarshal catalog", yaml.Unmarshal(rawCatalog, &catalog))
+
+	allowed := make(map[string]bool)
+	for _, a := range catalog.Anchors {
+		for k := range a.Envelope.Vars {
+			allowed[k] = true
+		}
+	}
+	// Live render-context keys supplied outside catalog.yaml envelope.vars.
+	for _, k := range []string{
+		"active_root", "after_omitted_count", "allowed_top_level_keys", "changes_omitted",
+		"command_completion", "command_refusal", "current_phase", "label", "leg_id",
+		"observed_handles_omitted", "observed_handles_sample",
+		"observed_paths_omitted", "observed_paths_sample",
+		"observed_urls_omitted", "observed_urls_sample",
+		"offenders_omitted", "offenders_sample", "pinned_body_chars",
+		"progress_open_items", "repair_observations", "retained_document",
+		"session_folder_changed",
+	} {
+		allowed[k] = true
 	}
 	entries, err := config.List(config.PlatformGuidance)
 	testutil.FailErr(t, "readdir kicks", err)
