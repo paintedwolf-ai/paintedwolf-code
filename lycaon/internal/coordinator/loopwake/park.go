@@ -74,7 +74,8 @@ func (l *WaitSubscriptions) park(ctx context.Context, tctx tools.ToolContext, re
 		trigger = "program_park"
 	}
 	l.Waits.enterSleep(ctx, sessionID, sleepArm{
-		until: request.until, untilComplete: request.untilComplete, reason: request.reason, triggers: triggers,
+		until: request.until, untilComplete: request.untilComplete, reason: request.reason,
+		triggers: triggers, conditions: request.conditions,
 		processHandles: request.processHandles, workerHandles: request.workerHandles, mover: SleepMoverHost,
 		caller:   waitCaller{tool: request.operation, toolCallID: tctx.Identity.ToolCallID},
 		holdKind: holdKind,
