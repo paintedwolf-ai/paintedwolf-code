@@ -80,6 +80,7 @@ var hostRecipes = map[string]successRecipe{
 	// Settings and grants.
 	"updateTrustSettings":  {stage: stageChange, prepare: hostRecipeUpdateTrust},
 	"updateVerifySettings": {stage: stageChange, prepare: hostRecipeUpdateVerify},
+	"skipReviewPath":       {stage: stageChange, prepare: hostRecipeSkipReviewPath},
 	"createApprovalGrant":  {stage: stageCreate, prepare: hostRecipeCreateGrant},
 	"resolveSocketGrant":   {stage: stageCreate, prepare: hostRecipeResolveSocket},
 
@@ -946,6 +947,33 @@ func hostRecipeUpdateTrust(ctx context.Context, s *conformanceSweep, _ *conforma
 
 func hostRecipeUpdateVerify(context.Context, *conformanceSweep, *conformanceOp) (successInputs, error) {
 	return successInputs{fields: map[string]any{"test": "go test ./..."}}, nil
+}
+
+// hostRecipeSkipReviewPath adds an exact-path edit review rule to the fixture
+// project so skipReviewPath has a matching owned rule to skip.
+func hostRecipeSkipReviewPath(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+	const reviewPath = "conformance-skip-review.txt"
+	query := map[string]string{"project_id": s.fixture.project.ID}
+	if _, err := s.prerequisite(ctx, "updateReviewSettings", successInputs{
+		query: query,
+		fields: map[string]any{
+			"review_paths": []map[string]any{{
+				"path":   reviewPath,
+				"tool":   "edit",
+				"reason": "conformance",
+			}},
+		},
+	}); err != nil {
+		return successInputs{}, err
+	}
+	return successInputs{
+		query: query,
+		fields: map[string]any{
+			"path": reviewPath,
+			"tool": "edit",
+			"mode": "always",
+		},
+	}, nil
 }
 
 func hostRecipeCreateGrant(_ context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
