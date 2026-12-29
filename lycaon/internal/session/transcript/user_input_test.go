@@ -59,7 +59,9 @@ func TestAppendContinuationDuplicateReloadFailure(t *testing.T) {
 		svc := New(repos.Sessions, hooked, repos.Turns, repos.People, nil)
 		svc.SetWorkflow(&WorkflowDomains{Feedback: fb, Transcript: nopWorkflowTranscript{}})
 
-		first := promptinput.Input{Text: "stored original", SubmissionID: "dup-msg-1", AuthorPersonID: "person-1"}
+		owner, err := repos.People.HostOwner(ctx)
+		testutil.FailErr(t, "host owner", err)
+		first := promptinput.Input{Text: "stored original", SubmissionID: "dup-msg-1", AuthorPersonID: owner.ID}
 		if _, err := svc.AppendContinuation(ctx, sess.ID, first, nil); err != nil {
 			t.Fatalf("initial AppendContinuation failed: %v", err)
 		}
@@ -67,7 +69,7 @@ func TestAppendContinuationDuplicateReloadFailure(t *testing.T) {
 			t.Fatalf("initial feedback calls = %d want 1", fb.calls)
 		}
 
-		retry := promptinput.Input{Text: "unstored retry copy", SubmissionID: "dup-msg-1", AuthorPersonID: "person-1"}
+		retry := promptinput.Input{Text: "unstored retry copy", SubmissionID: "dup-msg-1", AuthorPersonID: owner.ID}
 		got, err := svc.AppendContinuation(ctx, sess.ID, retry, nil)
 		if !errors.Is(err, readErr) {
 			t.Fatalf("duplicate reload failure err = %v want %v (got msg=%+v)", err, readErr, got)
@@ -96,12 +98,14 @@ func TestAppendContinuationDuplicateReloadFailure(t *testing.T) {
 		svc := New(repos.Sessions, hooked, repos.Turns, repos.People, nil)
 		svc.SetWorkflow(&WorkflowDomains{Feedback: fb, Transcript: nopWorkflowTranscript{}})
 
-		first := promptinput.Input{Text: "stored original", SubmissionID: "dup-msg-2", AuthorPersonID: "person-1"}
+		owner, err := repos.People.HostOwner(ctx)
+		testutil.FailErr(t, "host owner", err)
+		first := promptinput.Input{Text: "stored original", SubmissionID: "dup-msg-2", AuthorPersonID: owner.ID}
 		if _, err := svc.AppendContinuation(ctx, sess.ID, first, nil); err != nil {
 			t.Fatalf("initial AppendContinuation failed: %v", err)
 		}
 
-		retry := promptinput.Input{Text: "unstored retry copy", SubmissionID: "dup-msg-2", AuthorPersonID: "person-1"}
+		retry := promptinput.Input{Text: "unstored retry copy", SubmissionID: "dup-msg-2", AuthorPersonID: owner.ID}
 		got, err := svc.AppendContinuation(ctx, sess.ID, retry, nil)
 		if err == nil {
 			t.Fatalf("expected error when duplicate reload returns empty message, got msg=%+v", got)
@@ -121,11 +125,13 @@ func TestAppendContinuationDuplicateReloadFailure(t *testing.T) {
 		svc := New(repos.Sessions, repos.Transcript, repos.Turns, repos.People, nil)
 		svc.SetWorkflow(&WorkflowDomains{Feedback: fb, Transcript: nopWorkflowTranscript{}})
 
-		first := promptinput.Input{Text: "stored original", SubmissionID: "dup-msg-3", AuthorPersonID: "person-1"}
+		owner, err := repos.People.HostOwner(ctx)
+		testutil.FailErr(t, "host owner", err)
+		first := promptinput.Input{Text: "stored original", SubmissionID: "dup-msg-3", AuthorPersonID: owner.ID}
 		stored, err := svc.AppendContinuation(ctx, sess.ID, first, nil)
 		testutil.FailErr(t, "initial AppendContinuation", err)
 
-		retry := promptinput.Input{Text: "different retry text", SubmissionID: "dup-msg-3", AuthorPersonID: "person-1"}
+		retry := promptinput.Input{Text: "different retry text", SubmissionID: "dup-msg-3", AuthorPersonID: owner.ID}
 		got, err := svc.AppendContinuation(ctx, sess.ID, retry, nil)
 		testutil.FailErr(t, "duplicate AppendContinuation", err)
 		if got.ID != stored.ID || got.Content != "stored original" {
