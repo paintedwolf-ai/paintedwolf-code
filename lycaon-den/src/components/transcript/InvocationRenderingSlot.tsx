@@ -82,7 +82,8 @@ export function InvocationRenderingSlot(props: Props) {
       props.toolCallId,
     );
   });
-  const media = () => snapshot()?.jpegB64 || recording();
+  const hasPreview = () => Boolean(snapshot()?.live || snapshot()?.jpegB64);
+  const media = () => hasPreview() || Boolean(recording());
 
   const content = () => (
     <Show when={props.client} keyed>
@@ -93,7 +94,7 @@ export function InvocationRenderingSlot(props: Props) {
           data-assistant-message-id={props.assistantMessageId}
           data-tool-call-id={props.toolCallId}
         >
-          <Show when={snapshot()?.jpegB64}>
+          <Show when={hasPreview()}>
             <LivePreviewPane
               sessionId={sessionId()}
               client={client}

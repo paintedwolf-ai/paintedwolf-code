@@ -108,17 +108,28 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
     }
   });
 
+  // Attach a live page with no frame yet; the visible preview pane must acquire the watch on its own.
+  await emitPreview(request, {
+    op: "attach",
+    session_id: sessionId,
+    page_id: "page-test",
+    assistant_message_id: assistantMessageId,
+    tool_call_id: toolCallId,
+    seq: 1,
+    url: "http://127.0.0.1:9/",
+    title: "Harness page",
+  });
+
+  await expect(page.getByTestId("live-preview-pane")).toBeVisible({
+    timeout: 15_000,
+  });
+  // Observe actual page-initiated watch acquisition before any frame is sent.
+  await expect.poll(() => watchCalls.length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  expect(watchCalls[0]).toMatchObject({ watching: true, page_id: "page-test" });
+  expect(watchCalls[0]!.status).toBeGreaterThanOrEqual(200);
+  expect(watchCalls[0]!.status).toBeLessThan(300);
+
   for (const event of [
-    {
-      op: "attach",
-      session_id: sessionId,
-      page_id: "page-test",
-      assistant_message_id: assistantMessageId,
-      tool_call_id: toolCallId,
-      seq: 1,
-      url: "http://127.0.0.1:9/",
-      title: "Harness page",
-    },
     {
       op: "frame",
       session_id: sessionId,
@@ -142,19 +153,11 @@ webE2e("den:harness — live preview pane attach / drive / end", async ({
     await emitPreview(request, event);
   }
 
-  await expect(page.getByTestId("live-preview-pane")).toBeVisible({
-    timeout: 15_000,
-  });
   await expect(page.getByTestId("live-preview-action")).toContainText("click");
   await expect(page.getByTestId("live-preview-status")).toHaveAttribute(
     "data-status",
     /live|busy/,
   );
-  // Observe actual page-initiated watch acquisition (not direct API injection).
-  await expect.poll(() => watchCalls.length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
-  expect(watchCalls[0]).toMatchObject({ watching: true, page_id: "page-test" });
-  expect(watchCalls[0]!.status).toBeGreaterThanOrEqual(200);
-  expect(watchCalls[0]!.status).toBeLessThan(300);
 
   const stageImg = page.getByTestId("live-preview-stage").locator("img");
   await expect(stageImg).toBeVisible({ timeout: 15_000 });

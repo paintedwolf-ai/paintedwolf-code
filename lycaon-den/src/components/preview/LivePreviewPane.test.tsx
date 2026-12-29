@@ -78,6 +78,14 @@ describe("LivePreviewPane", () => {
         snapshot={() => getPreviewForInvocation("sess", "assistant-1", "call-1")} />
     ));
     expect(observe).toHaveBeenCalledExactlyOnceWith(screen.getByTestId("live-preview-pane"));
+    expect(client.watchPreview).not.toHaveBeenCalled();
+
+    reportVisibility(false);
+    flush();
+    expect(client.watchPreview).not.toHaveBeenCalled();
+
+    reportVisibility(true);
+    flush();
     expect(client.watchPreview).toHaveBeenNthCalledWith(1, "sess", { page_id: "page-1", watching: true });
 
     reportVisibility(false);
