@@ -382,6 +382,7 @@ portable_python_image:
   archive_bytes: 123
   manifest_sha256: %s
   bytecode_invalidation_mode: checked-hash
+  bytecode_magic_hex: cb0d0d0a
   pyc_count: 1
   pyc_tree_sha256: %s
   cpython_wasm_sha256: %s

@@ -227,10 +227,11 @@ func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resol
 		return err
 	}
 	// 3. Commit both verified directories together so a failed fetch or verification never leaves a mixed pair.
-	if err := replaceBundlePairAtomic(
-		parentDir,
-		pythonruntime.StagedImageDir(stagingRoot), pythonruntime.StagedImageDir(opts.root),
-		pythonruntime.StagedEngineDir(stagingRoot), pythonruntime.StagedEngineDir(opts.root),
+	stagingRel := filepath.Base(stagingRoot)
+	if err := pythonruntime.ReplaceBundlePairAtomic(
+		opts.root,
+		filepath.Join(stagingRel, "portable-python", "image"),
+		filepath.Join(stagingRel, "portable-python", "engine"),
 	); err != nil {
 		return err
 	}
@@ -245,63 +246,6 @@ func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resol
 	fmt.Println(imgDir)
 	fmt.Println(libPath)
 	return nil
-}
-
-func replaceBundlePairAtomic(parentDir, stagedImg, dstImg, stagedEng, dstEng string) error {
-	backupRoot, err := os.MkdirTemp(parentDir, ".bundle-backup-*")
-	if err != nil {
-		return fmt.Errorf("create bundle backup dir: %w", err)
-	}
-	defer func() {
-		_ = os.RemoveAll(backupRoot)
-	}()
-
-	imgBackup := filepath.Join(backupRoot, "image")
-	engBackup := filepath.Join(backupRoot, "engine")
-
-	hadImg, err := moveIfPresent(dstImg, imgBackup)
-	if err != nil {
-		return fmt.Errorf("backup existing staged image %s: %w", dstImg, err)
-	}
-	if err := os.Rename(stagedImg, dstImg); err != nil {
-		if hadImg {
-			_ = os.Rename(imgBackup, dstImg)
-		}
-		return fmt.Errorf("commit staged image %s: %w", dstImg, err)
-	}
-
-	hadEng, err := moveIfPresent(dstEng, engBackup)
-	if err != nil {
-		_ = os.RemoveAll(dstImg)
-		if hadImg {
-			_ = os.Rename(imgBackup, dstImg)
-		}
-		return fmt.Errorf("backup existing staged engine %s: %w", dstEng, err)
-	}
-	if err := os.Rename(stagedEng, dstEng); err != nil {
-		if hadEng {
-			_ = os.Rename(engBackup, dstEng)
-		}
-		_ = os.RemoveAll(dstImg)
-		if hadImg {
-			_ = os.Rename(imgBackup, dstImg)
-		}
-		return fmt.Errorf("commit staged engine %s: %w", dstEng, err)
-	}
-	return nil
-}
-
-func moveIfPresent(src, dst string) (bool, error) {
-	if _, err := os.Stat(src); err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	if err := os.Rename(src, dst); err != nil {
-		return false, err
-	}
-	return true, nil
 }
 
 func verifyBundle(ctx context.Context, manifest, root, imageDir, engineDir, resolvedGOOS, resolvedGOARCH, buildIdentity string) error {
