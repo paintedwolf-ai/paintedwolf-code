@@ -100,10 +100,10 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
   const openNotificationSession = (sessionId: string) => {
     const sid = sessionId.trim();
     if (!sid) return;
-    void revealConversation();
 
     const direct = recents.state.recents.find((r) => r.sessionId === sid);
     if (direct) {
+      void revealConversation();
       void resumeSession(direct);
       return;
     }
@@ -121,6 +121,7 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
         ?.projectId;
     if (!projectId) return;
 
+    void revealConversation();
     const parentRecent = recents.state.recents.find(
       (r) => r.projectId === projectId && r.sessionId === parentSessionId,
     );
@@ -130,8 +131,18 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
       title: "",
     };
     const workerId = worker.id;
-    void resumeSession(row).then(() => {
-      queueMicrotask(() => openWorkers(workerId));
+    void Promise.resolve(resumeSession(row)).then((admitted) => {
+      if (admitted === false) return;
+      queueMicrotask(() => {
+        const current = activeChat();
+        if (
+          current?.projectId !== projectId ||
+          current.sessionId !== parentSessionId
+        ) {
+          return;
+        }
+        openWorkers(workerId);
+      });
     });
   };
 

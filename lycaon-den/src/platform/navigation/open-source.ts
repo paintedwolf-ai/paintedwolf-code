@@ -106,6 +106,7 @@ let projectLookup: OpenSourceProjectLookup | null = null;
 export type OpenSourceOptions = {
   lookup?: OpenSourceProjectLookup;
   client?: Pick<LycaonClient, "browseProjectSource" | "getProjectSource"> | null;
+  intent?: ReturnType<typeof beginSourceNavigation>;
 };
 
 export function registerOpenSourceSink(sink: OpenSourceSink): () => void {
@@ -322,7 +323,8 @@ export async function openSourceLocation(
   args: OpenSourceLocationArgs,
   options?: OpenSourceOptions,
 ): Promise<OpenSourceLocationResult> {
-  const navigation = beginSourceNavigation();
+  const navigation = options?.intent ?? beginSourceNavigation();
+  if (!navigation.current()) return { status: "superseded" };
   const resolved = resolveSourceRequest(args, options?.lookup);
   if (resolved.status === "noop") {
     return { status: "noop", reason: resolved.reason };

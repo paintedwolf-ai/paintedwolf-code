@@ -134,4 +134,54 @@ describe("session drawer", () => {
     expect(value.selectedWorkerId()).toBe("w-search");
     dispose();
   });
+
+  it("suppresses worker drawer on denied notification navigation and opens on admitted navigation", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setWorkers([
+      {
+        label: "implementer",
+        id: "w-notif",
+        child_session_id: "child-notif",
+        parent_session_id: "s-target",
+        project_id: "p2",
+        agent_type: "implementer",
+        status: "running",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    let currentChat: { projectId: string; sessionId: string } | null = {
+      projectId: "p1",
+      sessionId: "s-other",
+    };
+    const resumeSession = vi.fn(async () => false);
+    const { value, dispose } = createRoot((d) => ({
+      dispose: d,
+      value: createShellSessionDrawer({
+        appStore,
+        recents: { state: { recents: [] } } as never,
+        activeChat: () => currentChat,
+        revealConversation: vi.fn(async () => true),
+        resumeSession,
+        navigateFromSearch: vi.fn(async () => undefined),
+        revealFromSearch: vi.fn(),
+      }),
+    }));
+    try {
+      value.openNotificationSession("child-notif");
+      await new Promise((r) => setTimeout(r, 0));
+      expect(value.workersOpen()).toBe(false);
+
+      // Current-intent positive control: admitted resume activates parent session and opens worker drawer
+      resumeSession.mockImplementationOnce(async () => {
+        currentChat = { projectId: "p2", sessionId: "s-target" };
+        return true;
+      });
+      value.openNotificationSession("child-notif");
+      await new Promise((r) => setTimeout(r, 0));
+      expect(value.workersOpen()).toBe(true);
+      expect(value.selectedWorkerId()).toBe("w-notif");
+    } finally {
+      dispose();
+    }
+  });
 });
