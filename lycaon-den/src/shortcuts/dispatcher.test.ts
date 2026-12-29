@@ -22,7 +22,6 @@ import {
   setShortcutOverrides,
   shortcutBindingAvailable,
   shortcutCommandMatchesEvent,
-  shortcutInvocationHoldsModifier,
 } from "./dispatcher.ts";
 import {
   seedStockFrame,
@@ -300,25 +299,6 @@ describe("dispatchKeyboardEvent", () => {
     expect(dispatchKeyboardEvent(evt({ key: ";", code: "Semicolon", ctrlKey: true, target: editor })).handled).toBe(true);
     expect(dispatchKeyboardEvent(evt({ key: "u", code: "KeyU", target: editor })).commandId).toBe(stockId("editor-to-upper-case"));
     expect(toUpper).toHaveBeenCalledTimes(2);
-  });
-
-  it("reports held modifiers for single-key shortcuts but not for two-key sequences", () => {
-    setDispatcherPlatformForTests("macos");
-    const observed: boolean[] = [];
-    registerCommandHandler("session.recent", () => {
-      observed.push(shortcutInvocationHoldsModifier());
-    });
-
-    // Single-key Ctrl+Tab holds Control.
-    expect(dispatchKeyboardEvent(evt({ key: "Tab", code: "Tab", ctrlKey: true })).handled).toBe(true);
-
-    // Two-key sequence override releases the leader before the bare second key.
-    setShortcutOverrides({ [stockBindingId("session-recent")]: "Mod+; R" });
-    expect(dispatchKeyboardEvent(evt({ key: ";", code: "Semicolon", metaKey: true })).handled).toBe(true);
-    expect(dispatchKeyboardEvent(evt({ key: "r", code: "KeyR" })).handled).toBe(true);
-
-    expect(observed).toEqual([true, false]);
-    expect(shortcutInvocationHoldsModifier()).toBe(false);
   });
 
   it("keeps overlay scope until its last claim releases", () => {

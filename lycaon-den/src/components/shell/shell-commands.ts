@@ -1,4 +1,4 @@
-import { attachDispatcher, COMMAND_DECLINED, setFilesStageActive, registerCommandHandler, shortcutInvocationHoldsModifier } from "../../shortcuts/dispatcher.ts";
+import { attachDispatcher, COMMAND_DECLINED, setFilesStageActive, registerCommandHandler } from "../../shortcuts/dispatcher.ts";
 import { appMenuSurface } from "../../platform/desktop/app-menu-surface.ts";
 import { requestAppMenuOpen } from "../../platform/desktop/in-window-app-menu.ts";
 import { type ShellScope } from "./shell-scope.ts";
@@ -236,10 +236,10 @@ export function registerShellCommands(deps: Dependencies) {
   });
 
   on("session.recent", () => {
-    deps.recentSwitcher()?.step(1, { holdToCommit: shortcutInvocationHoldsModifier() });
+    deps.recentSwitcher()?.step(1);
   });
   on("session.recentBack", () => {
-    deps.recentSwitcher()?.step(-1, { holdToCommit: shortcutInvocationHoldsModifier() });
+    deps.recentSwitcher()?.step(-1);
   });
   on("view.openInNewWindow", () => {
     void deps.openFocusedSubjectInNewWindow();
