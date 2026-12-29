@@ -4,6 +4,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { WorkflowFeedbackMeta, WorkflowRun } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
+import { stubClient, type ClientStubs } from "../../test/client-fixture.ts";
 import { askUserDockMeta } from "../../workflow/workflow-feedback-model.ts";
 import { AskUserDock, type AskUserDockSubmitFn } from "./AskUserDock.tsx";
 
@@ -27,14 +28,14 @@ function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   } as WorkflowRun;
 }
 
-function makeClient(overrides: Partial<LycaonClient> = {}): LycaonClient {
-  return {
+function makeClient(overrides: ClientStubs = {}): LycaonClient {
+  return stubClient({
     resolveWorkflowFeedback: vi.fn().mockResolvedValue({}),
     resolveWorkflowDecision: vi.fn().mockResolvedValue({}),
     resolveWorkflowSecret: vi.fn().mockResolvedValue({}),
     getActiveWorkflowRun: vi.fn().mockResolvedValue(makeRun()),
     ...overrides,
-  } as unknown as LycaonClient;
+  });
 }
 
 describe("AskUserDock decision routing and rejection handling", () => {
