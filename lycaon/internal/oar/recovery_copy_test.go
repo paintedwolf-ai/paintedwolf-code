@@ -181,3 +181,45 @@ func TestResourceFeedbackDistinguishesUnknownFromMeasuredZero(t *testing.T) {
 		}
 	}
 }
+
+func TestAskUserReviewOptionsCopyPreservesAllArtifacts(t *testing.T) {
+	setupAuthorCheckRenderer(t)
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load recovery catalog", err)
+	entry, ok := hints.HintCodes["ASK_USER_REVIEW_OPTIONS"]
+	if !ok {
+		t.Fatal("ASK_USER_REVIEW_OPTIONS missing from stock recovery catalog")
+	}
+	gc := NewGuardContext()
+	gc.ObserveToolCall("ask_user", map[string]any{
+		"prompt":    "Review all three drafts",
+		"artifacts": []any{"art-1", "art-2", "art-3"},
+		"options":   []any{"Approve", "Reject"},
+	})
+	gc.ObservationData = map[string]any{
+		"detail": "host synthesizes review options",
+		"count":  3,
+	}
+	facts := mustActivation(t, gc)
+	renderedCopy := map[string]string{
+		"what":    oarcore.RenderCopy(entry.What, facts),
+		"cause":   oarcore.RenderCopy(entry.Cause, facts),
+		"why":     oarcore.RenderCopy(entry.Why, facts),
+		"fix":     oarcore.RenderCopy(entry.Fix, facts),
+		"instead": oarcore.RenderCopy(entry.Instead, facts),
+	}
+	text, err := guidance.RenderPolicyCopy(t.Context(), "ASK_USER_REVIEW_OPTIONS", "block", maps.Clone(renderedCopy), gc.ObservationData)
+	testutil.FailErr(t, "render ASK_USER_REVIEW_OPTIONS copy", err)
+
+	lower := strings.ToLower(text)
+	for _, forbidden := range []string{"pass one artifact", "with 1 artifact", "artifacts length is 1"} {
+		if strings.Contains(lower, forbidden) {
+			t.Fatalf("ASK_USER_REVIEW_OPTIONS copy still tells caller to drop other files (%q): %s", forbidden, text)
+		}
+	}
+	for _, required := range []string{"keep all", "omit options"} {
+		if !strings.Contains(lower, required) {
+			t.Fatalf("ASK_USER_REVIEW_OPTIONS copy missing %q: %s", required, text)
+		}
+	}
+}
