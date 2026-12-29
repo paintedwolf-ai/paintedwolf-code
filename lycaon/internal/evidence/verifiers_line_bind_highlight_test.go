@@ -22,7 +22,7 @@ func TestLineContentIndexBindsRealHighlightAndSummarizeRecords(t *testing.T) {
 	})
 
 	t.Run("summarize_pack_records_without_transient_grep_lines", func(t *testing.T) {
-		payload := `{"pack":{"highlights":[{"path":"internal/db/query.go","line":88,"content":"rows, err := db.Query(fmt.Sprintf(\"SELECT * FROM users WHERE name = '%s'\", input))"}]}}`
+		payload := `{"pack":{"call_sites":[{"path":"internal/db/query.go","line":88,"excerpt":"rows, err := db.Query(fmt.Sprintf(\"SELECT * FROM users WHERE name = '%s'\", input))"}]}}`
 		recs := SummarizePackHighlightRecords(CitationRoots{}, payload)
 		if len(recs) != 1 {
 			t.Fatalf("SummarizePackHighlightRecords returned %d records, want 1", len(recs))
