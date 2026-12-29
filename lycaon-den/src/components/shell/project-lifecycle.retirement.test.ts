@@ -241,25 +241,32 @@ describe("workspace root detach running commands", () => {
     },
   );
 
-  it("does not report cancel or detach as failed when the follow-up refreshProject fails", async () => {
+  it("routes cancel promotion and root detach to their exact DELETE endpoints with distinct IDs and tolerates refreshProject failure", async () => {
     vi.clearAllMocks();
-    const base = wireProject("/site", "p1");
-    const waiting = {
-      ...base,
+    const cancelBase = wireProject("/site-cancel", "p-cancel");
+    const cancelWaiting = {
+      ...cancelBase,
       promotion: {
-        destination_path: "/target",
+        destination_path: "/target-cancel",
         init_git: false,
         phase: "queued" as const,
         waiting_for: "chat" as const,
         updated_at: "2026-12-26T00:00:00Z",
       },
     };
+    const detachBase = wireProject("/site-detach", "p-detach");
+    let expectedDeletePath = "/v1/projects/p-cancel/promotion";
+    const deleteCalls: Array<[string, string | undefined]> = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if ((url.endsWith("/v1/projects/p1/promotion") || url.endsWith("/v1/projects/p1/roots/r1")) && init?.method === "DELETE") {
-        return new Response(null, { status: 204 });
+      if (init?.method === "DELETE") {
+        deleteCalls.push([url, init.method]);
+        if (url === `http://127.0.0.1:8787${expectedDeletePath}`) {
+          return new Response(null, { status: 204 });
+        }
+        throw new Error(`unexpected DELETE ${url} (expected ${expectedDeletePath})`);
       }
-      if (url.endsWith("/v1/projects/p1")) {
+      if (url === "http://127.0.0.1:8787/v1/projects/p-cancel" || url === "http://127.0.0.1:8787/v1/projects/p-detach") {
         return new Response("unavailable", { status: 503 });
       }
       throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url}`);
@@ -275,20 +282,25 @@ describe("workspace root detach running commands", () => {
     const projects = createProjectsStore(() => client, {
       onProjectEvent: () => () => undefined,
     });
-    projects.load([waiting]);
+    projects.load([cancelWaiting, detachBase]);
 
     const lifecycle = createRoot((dispose) => {
       onTestFinished(dispose);
       return createProjectLifecycle({
         projects,
-        activeProjectId: () => "p1",
-        activeProject: () => projects.byId("p1"),
+        activeProjectId: () => "p-cancel",
+        activeProject: () => projects.byId("p-cancel"),
         report: seams.report,
       });
     });
 
-    await lifecycle.cancelActiveProjectPromotion();
-    await expect(lifecycle.detachProjectRoot("p1", "r1")).resolves.toBeUndefined();
+    await expect(lifecycle.cancelActiveProjectPromotion()).resolves.toBeUndefined();
+    expectedDeletePath = "/v1/projects/p-detach/roots/r-detach";
+    await expect(lifecycle.detachProjectRoot("p-detach", "r-detach")).resolves.toBeUndefined();
+    expect(deleteCalls).toEqual([
+      ["http://127.0.0.1:8787/v1/projects/p-cancel/promotion", "DELETE"],
+      ["http://127.0.0.1:8787/v1/projects/p-detach/roots/r-detach", "DELETE"],
+    ]);
     expect(seams.report).not.toHaveBeenCalled();
   });
 });
