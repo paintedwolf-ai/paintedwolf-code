@@ -106,7 +106,7 @@ func TestTurnPinsStartSurfaceAcrossRealToolCall(t *testing.T) {
 			AgentType: "coordinator",
 		}
 		history := []api.Message{
-			{ID: "u1", Role: api.MessageRoleUser, Content: "check status"},
+			{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "check status"},
 		}
 		_, err := loop.Run(t.Context(), PromptRunInput{
 			SessionID:  sess.ID,
