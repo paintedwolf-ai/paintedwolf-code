@@ -19982,6 +19982,7 @@ components:
           format: date-time
     UpdateBlueprintRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       description: |
         Partial update — supply content and/or title (at least one). Title writes frontmatter. A provisional mint retargets onto the declared title once; `path` on the response is identity after that write.
@@ -28709,6 +28710,7 @@ components:
             $ref: '#/components/schemas/ProviderModelConfig'
     UpdateProviderRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       additionalProperties: false
       properties:
@@ -28721,6 +28723,7 @@ components:
           type:
             - string
             - 'null'
+          maxLength: 64
           description: Human-facing display name. Null restores the instance id.
         api_key_env:
           type:
@@ -32473,6 +32476,7 @@ components:
           $ref: '#/components/schemas/SessionStandingWatchOrigin'
     UpdateSessionRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       minProperties: 1
       maxProperties: 1
@@ -38435,6 +38439,7 @@ components:
           description: Initialise a git repository in the staged workspace before installation.
     UpdateProjectRootRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       additionalProperties: false
       properties:
