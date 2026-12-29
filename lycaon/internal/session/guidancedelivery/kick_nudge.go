@@ -169,9 +169,11 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		itemRenderCtx := renderCtx
 		isWorkerFinished := anchor.SameInform(kickID, anchor.WorkerTaskFinished)
 		actionGroup := ""
+		workerID := ""
 		var notice *api.WorkerResultRef
 		if isWorkerFinished {
 			subject := strings.TrimSpace(kicks.StagedSubject(sessionID))
+			workerID = subject
 			var subjectObserved workeroutcomes.CompletionObservation
 			if subject != "" && subject == observedSubject {
 				subjectObserved = observed
@@ -199,7 +201,7 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		if isWorkerFinished && actionGroup != "" {
 			seenWorkerActionGroups[actionGroup] = true
 		}
-		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, notice, rendered.Parts...)
+		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, workerID, rendered.Text, notice, rendered.Parts...)
 		if err != nil {
 			return err
 		}
@@ -230,7 +232,7 @@ func workerFinishedActionGroup(observed workeroutcomes.CompletionObservation) st
 
 func (m *Service) appendHostKickMessage(
 	ctx context.Context,
-	sessionID, kickID, nudge string, notice *api.WorkerResultRef,
+	sessionID, kickID, workerID, nudge string, notice *api.WorkerResultRef,
 	parts ...api.MessageContentPart,
 ) (api.Message, error) {
 	nudge = strings.TrimSpace(nudge)
@@ -245,7 +247,7 @@ func (m *Service) appendHostKickMessage(
 	} else if kickID != "" {
 		kind = api.MessageKindCoordinatorGuidance
 	}
-	workerID := ""
+	workerID = strings.TrimSpace(workerID)
 	if notice != nil {
 		workerID = strings.TrimSpace(notice.JobID)
 	}
@@ -302,7 +304,7 @@ func (m *Service) TakePhase(ctx context.Context, sessionID string) ([]api.Messag
 	if !ok {
 		return nil, nil
 	}
-	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text, nil)
+	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, "", text, nil)
 	if err != nil {
 		return nil, err
 	}
