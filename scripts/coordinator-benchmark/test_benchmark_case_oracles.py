@@ -575,7 +575,7 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
             wrong_sha = hashlib.sha256(b"other-bytes").hexdigest()
             audit = copy.deepcopy(base_audit)
             audit["invocation_program_outputs"] = [{
-                "id": "o1", "program_id": "p1", "stream": "stdout", "preview_truncated": 1,
+                "id": "o1", "program_id": "p1", "stream": "stdout", "complete": 1, "preview_truncated": 1,
                 "blob_id": wrong_sha, "reference": "ref:1",
             }]
             case = {
@@ -846,7 +846,10 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                 "calls": [{"charged": "0.0001", "input_tokens": 1, "output_tokens": 1}],
                 "host_model_calls": [],
                 "turns": [{"execution": {"submission_status": "complete"}}],
-                "sessions": {"root": {"friction": {"complete": True}}},
+                "sessions": {
+                    "root": {"friction": {"complete": True}},
+                    "worker-1": {"friction": {"complete": True}, "worker_report": {"finally_accepted": True}},
+                },
                 "spend": {"transport_faults": []},
             }
             with self.assertRaises(RuntimeError):
