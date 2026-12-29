@@ -159,8 +159,12 @@ mod tests {
     use super::*;
     #[test]
     fn browser_formats_are_explicit() {
-        for path in ["report.PDF", "page.html", "a.svg", "photo.avif", "notes.txt"] { assert!(browser_can_open_path(Path::new(path))); }
-        for path in ["script.sh", "program.exe", "source.ts", "folder", "page.html.exe"] { assert!(!browser_can_open_path(Path::new(path))); }
+        let cases: Vec<(String, bool)> =
+            serde_json::from_str(include_str!("../../../shared/browser-open-path-cases.json"))
+                .expect("valid browser open path cases");
+        for (path, expected) in cases {
+            assert_eq!(browser_can_open_path(Path::new(&path)), expected, "path={path}");
+        }
     }
     #[test]
     fn validates_existing_files_and_roots() {

@@ -17,6 +17,9 @@ export function bindingPolicyFailure(
 ): BindingPolicyFailure | null {
   const parsed = parseBinding(binding);
   if (!parsed) return { kind: "syntax" };
+  if (parsed.kind === "sequence" && parsed.secondKey === "Escape") {
+    return { kind: "syntax" };
+  }
   const steps =
     parsed.kind === "chord"
       ? [parsed.chord]
@@ -45,6 +48,7 @@ export function defaultBindingAllowedOnPlatform(
 ): boolean {
   const parsed = parseBinding(binding);
   if (!parsed || !bindingIsProducible(binding, platform)) return false;
+  if (parsed.kind === "sequence" && parsed.secondKey === "Escape") return false;
   const steps =
     parsed.kind === "chord"
       ? [parsed.chord]
