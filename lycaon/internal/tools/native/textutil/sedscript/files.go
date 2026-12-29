@@ -107,5 +107,12 @@ func (f *readFiles) appendLine(name string, out *output) error {
 	if err != nil {
 		return err
 	}
-	return out.text(record.Text)
+	if err := out.raw(record.Text); err != nil {
+		return err
+	}
+	if record.Terminated {
+		_, err := out.w.Write([]byte{out.delimiter})
+		return err
+	}
+	return nil
 }

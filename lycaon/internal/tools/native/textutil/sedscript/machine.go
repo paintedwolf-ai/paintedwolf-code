@@ -58,19 +58,22 @@ type Machine struct {
 	quit    bool
 }
 
-// inputState is the current input: the record read ahead (so $ is known),
-// the line number and the output the pattern space goes to.
+// inputState is the current input: an optional lazy record read ahead (loaded
+// only when $ or the next cycle needs it), the line number and the output the
+// pattern space goes to.
 type inputState struct {
-	in         Input
-	out        *output
-	ahead      Record
-	aheadOK    bool
-	line       int
-	source     string
-	origin     recordOrigin
-	terminated bool
-	replaced   bool
-	steps      int64
+	in          Input
+	out         *output
+	ahead       Record
+	aheadLoaded bool
+	aheadOK     bool
+	eof         bool
+	line        int
+	source      string
+	origin      recordOrigin
+	terminated  bool
+	replaced    bool
+	steps       int64
 }
 
 // recordOrigin locates an unmodified pattern space in its input. pin is nil
@@ -82,10 +85,11 @@ type recordOrigin struct {
 }
 
 // output is one destination; pending records that the last record written
-// lacked its newline, which later output restores first.
+// lacked its delimiter, which later output restores first.
 type output struct {
 	w            io.Writer
 	writeLiteral func(pin *toolcontract.SourcePin, p []byte, offset int64) error
+	delimiter    byte
 	pending      bool
 }
 
@@ -124,14 +128,14 @@ func NewMachine(ctx context.Context, program *Program, config Config) (*Machine,
 		}
 	}
 	m := &Machine{ctx: ctx, program: program, config: config, space: spaces{limit: config.SpaceLimit, reserve: config.Reserve}, outputs: map[string]*output{}, files: readFiles{open: config.OpenFile, reserve: config.Reserve, cursors: map[string]ReadFile{}}}
-	m.outputs[Stdout] = &output{w: config.Stdout, writeLiteral: config.WriteLiteral}
-	m.outputs[Stderr] = &output{w: config.Stderr}
+	m.outputs[Stdout] = &output{w: config.Stdout, writeLiteral: config.WriteLiteral, delimiter: config.Delimiter}
+	m.outputs[Stderr] = &output{w: config.Stderr, delimiter: config.Delimiter}
 	for _, name := range program.writes {
 		w, ok := config.Writers[name]
 		if !ok {
 			return nil, fmt.Errorf("sed write file %s is not open", name)
 		}
-		m.outputs[name] = &output{w: w}
+		m.outputs[name] = &output{w: w, delimiter: config.Delimiter}
 	}
 	return m, nil
 }
@@ -160,13 +164,10 @@ func (m *Machine) Stream(in Input, out io.Writer) (_ bool, finalErr error) {
 	}()
 	m.stream = inputState{in: in, out: m.outputs[Stdout]}
 	if out != nil {
-		m.stream.out = &output{w: out}
+		m.stream.out = &output{w: out, delimiter: m.config.Delimiter}
 	}
 	for _, c := range m.program.commands {
 		c.span = rangeState{active: c.first != nil && c.first.kind == addrZero}
-	}
-	if err := m.stream.fill(); err != nil {
-		return false, err
 	}
 	restart := false
 	for {
@@ -202,31 +203,40 @@ func (m *Machine) Stream(in Input, out io.Writer) (_ bool, finalErr error) {
 	}
 }
 
-// fill reads the next record ahead.
-func (s *inputState) fill() error {
+// peek loads the next record lazily when needed by next(), n/N, or $.
+func (s *inputState) peek() (bool, error) {
+	if s.aheadLoaded {
+		return s.aheadOK, nil
+	}
+	if s.eof {
+		s.aheadLoaded, s.aheadOK = true, false
+		return false, nil
+	}
 	record, err := s.in.Next()
 	if errors.Is(err, io.EOF) {
-		s.aheadOK = false
-		return nil
+		s.eof, s.aheadLoaded, s.aheadOK = true, true, false
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	s.ahead, s.aheadOK = record, true
-	return nil
+	s.ahead, s.aheadLoaded, s.aheadOK = record, true, true
+	return true, nil
 }
 
-// next makes the record read ahead the pattern space, or with appending adds
-// it after a newline (N). Pending appends are written first.
+// next reads the next record into the pattern space, or with appending adds it
+// after the delimiter (N). Pending appends are written first.
 func (m *Machine) next(appending bool) (bool, error) {
-	if !m.stream.aheadOK {
-		return false, nil
+	ok, err := m.stream.peek()
+	if err != nil || !ok {
+		return false, err
 	}
 	if err := m.dumpAppends(); err != nil {
 		return false, err
 	}
 	record := m.stream.ahead
-	var err error
+	m.stream.ahead = Record{}
+	m.stream.aheadLoaded, m.stream.aheadOK = false, false
 	if appending {
 		err = m.space.join(&m.space.pattern, m.config.Delimiter, record.Text)
 		m.stream.origin = recordOrigin{}
@@ -240,10 +250,16 @@ func (m *Machine) next(appending bool) (bool, error) {
 	m.stream.terminated, m.stream.source = record.Terminated, record.Source
 	m.stream.line++
 	m.stream.replaced, m.stream.steps = false, 0
-	return true, m.stream.fill()
+	return true, nil
 }
 
-func (s *inputState) lastLine() bool { return !s.aheadOK }
+func (s *inputState) lastLine() (bool, error) {
+	ok, err := s.peek()
+	if err != nil {
+		return false, err
+	}
+	return !ok, nil
+}
 
 // step charges one branch or restart that read no input.
 func (s *inputState) step(ctx context.Context, limit int64) error {
@@ -264,7 +280,7 @@ func (o *output) emitRecord(record []byte, delimiter byte, terminated bool, orig
 		return o.emit(record, delimiter, terminated)
 	}
 	if o.pending {
-		if _, err := o.w.Write([]byte{'\n'}); err != nil {
+		if _, err := o.w.Write([]byte{o.delimiter}); err != nil {
 			return err
 		}
 		o.pending = false
@@ -293,10 +309,10 @@ func (o *output) emit(record []byte, delimiter byte, terminated bool) error {
 	return err
 }
 
-// raw writes bytes after restoring a missing newline.
+// raw writes bytes after restoring a missing delimiter.
 func (o *output) raw(text []byte) error {
 	if o.pending {
-		if _, err := o.w.Write([]byte{'\n'}); err != nil {
+		if _, err := o.w.Write([]byte{o.delimiter}); err != nil {
 			return err
 		}
 		o.pending = false
@@ -305,8 +321,19 @@ func (o *output) raw(text []byte) error {
 	return err
 }
 
-// text writes a, i and c text and its newline.
+// text writes i, c, =, F and R text and the active record delimiter.
 func (o *output) text(text []byte) error {
+	if err := o.raw(text); err != nil {
+		return err
+	}
+	_, err := o.w.Write([]byte{o.delimiter})
+	return err
+}
+
+// appendText writes queued a text followed by a newline, matching GNU sed
+// where a terminates with LF even under -z while still restoring any pending
+// delimiter first.
+func (o *output) appendText(text []byte) error {
 	if err := o.raw(text); err != nil {
 		return err
 	}
@@ -321,7 +348,7 @@ func (m *Machine) dumpAppends() error {
 		if item.file != "" {
 			err = m.files.append(item, m.stream.out)
 		} else {
-			err = m.stream.out.text(item.text)
+			err = m.stream.out.appendText(item.text)
 		}
 		if err != nil {
 			return err

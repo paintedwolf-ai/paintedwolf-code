@@ -294,7 +294,9 @@ func (s *sorter) mergeRuns(runs []SpillRun, visit func([]byte) error) (finalErr 
 	}()
 	h := &mergeHeap{order: s.order}
 	for index, run := range runs {
-		reader, err := run.Open(s.inv.limit("record_bytes"), s.inv.reserve)
+		reader, err := run.Open(s.inv.limit("record_bytes"), func(n int64) (func(), error) {
+			return s.inv.ports.Memory.Reserve(s.inv.ctx, n)
+		})
 		if err != nil {
 			return err
 		}
