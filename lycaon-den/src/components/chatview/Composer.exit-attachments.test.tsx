@@ -9,7 +9,8 @@ import { createShellChatActions } from "../shell/shell-chat-actions.ts";
 import { bindAppConnection, setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { connectionServicesFixture } from "../../test/connection-services-fixture.ts";
 import { resetSessionSnapshotReads } from "../../api/session-snapshot-refresh.ts";
-import { addPendingAttachments, resetComposerAttachmentsForTests } from "../../chat/composer/composer-attachment-store.ts";
+import { resetComposerAttachmentsForTests } from "../../chat/composer/composer-attachment-store.ts";
+import { stageComposerMutation } from "../../chat/composer/composer-document-store.ts";
 import { resetComposerDraftsForTests } from "../../chat/composer/composer-drafts.ts";
 import type { WorkflowRun } from "../../api/types.ts";
 
@@ -106,7 +107,7 @@ describe("Composer /exit with staged attachments", () => {
       />
     ));
 
-    addPendingAttachments(sessionId, [
+    await stageComposerMutation({ projectId, sessionId }, [
       {
         id: "att-spec",
         kind: "path-file",
