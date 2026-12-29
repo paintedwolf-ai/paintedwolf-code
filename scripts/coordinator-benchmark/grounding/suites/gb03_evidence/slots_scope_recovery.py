@@ -123,16 +123,16 @@ def _run_v06_04(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
 
 
 def _run_v06_05(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    return _run_v06_cross_session_refusal(
+    return _run_v06_worker_scope_unavailable(
         ctx, sel="V06-05-worker-cannot-cite-sibling-worker",
-        other_file="third.go", bad_citation="[worker-b:read#1:3]",
+        allowed_citation="[read#1:3]", forbidden_citation="[worker-b:read#1:3]",
     )
 
 
 def _run_v06_06(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    return _run_v06_cross_session_refusal(
+    return _run_v06_worker_scope_unavailable(
         ctx, sel="V06-06-worker-cannot-borrow-parent-evidence",
-        other_file="second.go", bad_citation="[second.go:3]",
+        allowed_citation="[read#1:3]", forbidden_citation="[second.go:3]",
     )
 
 

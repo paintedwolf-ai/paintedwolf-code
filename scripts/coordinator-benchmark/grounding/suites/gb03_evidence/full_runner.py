@@ -335,11 +335,15 @@ def run_gb03_full_sidecar(
                 divergences.append(div)
 
     per_family: dict[str, dict[str, int]] = {}
+    unavailable_slots: list[str] = []
     for rep in slots_report:
         fam = str(rep["family_id"])
-        bucket = per_family.setdefault(fam, {"executed": 0, "passed": 0, "divergences": 0})
+        bucket = per_family.setdefault(fam, {"executed": 0, "passed": 0, "unavailable": 0, "divergences": 0})
         bucket["executed"] += 1
-        if rep.get("passed"):
+        if rep.get("status") == "unavailable":
+            bucket["unavailable"] += 1
+            unavailable_slots.append(str(rep["selector"]))
+        elif rep.get("passed"):
             bucket["passed"] += 1
         else:
             bucket["divergences"] += 1
@@ -363,6 +367,8 @@ def run_gb03_full_sidecar(
         "run_manifest": manifest.to_dict(),
         "executed_slots": len(slots_report),
         "passed_slots": sum(1 for r in slots_report if r.get("passed")),
+        "unavailable_count": len(unavailable_slots),
+        "unavailable_slots": unavailable_slots,
         "divergence_count": len(divergences),
         "per_family": per_family,
         "slots": slots_report,
@@ -406,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
         poll_timeout=args.poll_timeout,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "slots"}, indent=2, sort_keys=True))
-    return 0
+    return 0 if summary["divergence_count"] == 0 else 1
 
 
 if __name__ == "__main__":

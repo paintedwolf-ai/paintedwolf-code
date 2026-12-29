@@ -285,18 +285,17 @@ def _unavailable_report(
     family_id: str,
     detail: str,
     extra: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    div = _divergence(selector=selector, family_id=family_id, kind="unavailable", detail=detail)
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     empty_info: dict[str, Any] = {
         "minted_handles": [], "delivered_handles": [], "refused": False,
         "cited_evidence_count": 0, "minting_parity_defects": [],
         "retry_count": 0, "host_assembled": False, "hint_code": "",
     }
-    merged_extra: dict[str, Any] = {"status": "unavailable"}
+    merged_extra: dict[str, Any] = {"status": "unavailable", "unavailable_detail": detail}
     if extra:
         merged_extra.update(extra)
     report, _ = _make_report(
         selector=selector, family_id=family_id, passed=False, info=empty_info,
-        d10_before={}, d10_after={}, d10_delta={}, extra=merged_extra, divergence=div,
+        d10_before={}, d10_after={}, d10_delta={}, extra=merged_extra, divergence=None,
     )
-    return report, div
+    return report, None

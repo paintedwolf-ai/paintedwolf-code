@@ -324,6 +324,7 @@ def run_gb05_full(
 
     slot_results: list[SlotOutcome] = []
     divergences: list[dict[str, Any]] = []
+    unavailable_slots: list[dict[str, Any]] = []
 
     with sidecar as client:
         manifest = sidecar.build_run_manifest()
@@ -359,7 +360,16 @@ def run_gb05_full(
                     summary={"error": str(exc)},
                 )
             slot_results.append(outcome)
-            if not outcome.passed:
+            if (outcome.summary or {}).get("status") == "unavailable":
+                unavailable_slots.append(
+                    {
+                        "selector": outcome.selector,
+                        "family_id": outcome.family_id,
+                        "wording": outcome.wording,
+                        "reason": str((outcome.summary or {}).get("reason") or ""),
+                    }
+                )
+            elif not outcome.passed:
                 divergences.append(
                     {
                         "kind": "slot_divergence",
@@ -425,6 +435,8 @@ def run_gb05_full(
         "run_manifest": manifest.to_dict(),
         "slot_count": len(slot_results),
         "passed_count": sum(1 for r in slot_results if r.passed),
+        "unavailable_count": len(unavailable_slots),
+        "unavailable_slots": unavailable_slots,
         "divergence_count": len(divergences),
         "wording_invariance_failures": wording_invariance_failures,
         "divergences_file": str(div_path),
@@ -501,6 +513,7 @@ def main(argv: list[str] | None = None) -> int:
                 "shards": summary["shards"],
                 "slot_count": summary["slot_count"],
                 "passed_count": summary["passed_count"],
+                "unavailable_count": summary["unavailable_count"],
                 "divergence_count": summary["divergence_count"],
                 "wording_invariance_failures": len(summary["wording_invariance_failures"]),
                 "inprocess_passed": (

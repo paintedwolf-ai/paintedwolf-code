@@ -179,6 +179,15 @@ def _view_ready(content: str):
     return lambda nodes: any(marker in row["name"] or marker in row["text"] for row in nodes)
 
 
+def _refused_transcript_active_links(nodes: list[dict[str, str]]) -> list[str]:
+    """Return actionable citation link names exposed on a refused transcript before detail view."""
+    return [
+        row["name"]
+        for row in nodes
+        if row.get("role") in ACTIONABLE_ROLES and "read#99" in (row.get("name") or "")
+    ]
+
+
 def _run(args) -> dict:
     case = next(case for case in NATIVE_CASES if case.selector == args.selector)
     root = args.output.resolve()
@@ -244,16 +253,18 @@ def _run(args) -> dict:
                     "opened fixture document and exact file digest",
                 )
             if case.state == "refused":
+                if sys.platform != "darwin":
+                    active_links = _refused_transcript_active_links(receipt["nodes"])
+                    result["desktop_transcript"] = {**result["desktop"], "active_links": active_links}
+                    if active_links:
+                        raise RuntimeError("Refused transcript exposed an active citation link before detail view.")
                 window.drive(root / "open-typed-refusal", "Partial")
                 if sys.platform != "darwin":
                     code = typed["grounding"]["hint_code"]
                     details = window.observe(root / "typed-refusal", lambda nodes: any(
                         code in row["name"] or code in row["text"] for row in nodes
                     ))
-                    result["desktop_transcript"] = result["desktop"]
                     result["desktop"] = _native_linux_presentation(case.state, details["nodes"], code)
-                    if result["desktop_transcript"].get("active_links"):
-                        raise RuntimeError("Refused transcript exposed an active citation link before detail view.")
             window.drive(root / "final")
     return result
 

@@ -138,7 +138,7 @@ class BB10I13SourceBindingTests(unittest.TestCase):
         case = CASES['literal-delivery-edit']
         sha = _sha('alpha\nbeta\n')
         audit = {
-            'invocation_program_outputs': [{'id': 'o1', 'stream': 'stdout', 'preview_truncated': 0}],
+            'invocation_program_outputs': [{'id': 'o1', 'stream': 'stdout', 'preview_truncated': 0, 'preview': 'alpha\nbeta\n'}],
             'invocation_program_deliveries': [{'output_id': 'o1', 'source_owner_ref': 'owner:1', 'mappings_json': json.dumps([
                 {'Source': {'SourceID': 'root/input.txt', 'SHA256': sha}, 'SourceStartByte': 0, 'SourceEndByte': 11, 'OutputStartByte': 0, 'OutputEndByte': 11},
             ])}],

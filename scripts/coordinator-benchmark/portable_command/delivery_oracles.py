@@ -64,6 +64,7 @@ def extract_deliveries(case, audit, baseline_hashes, project_dir=None):
     grouped = {}
     all_owner_refs = True
     all_ranges_exact = True
+    delivery_gaps = []
     outputs = audit.get('invocation_program_outputs') or []
     outputs_by_id = {o['id']: o for o in outputs if isinstance(o, dict) and o.get('id')}
     truncated_oids = {o['id'] for o in outputs if o.get('stream') == 'stdout' and o.get('preview_truncated') == 1}
@@ -84,6 +85,10 @@ def extract_deliveries(case, audit, baseline_hashes, project_dir=None):
         out_row = outputs_by_id.get(row_oid)
         out_preview = bytes_value(out_row['preview']) if (out_row and out_row.get('preview') is not None) else None
         out_complete = bool(out_row and out_row.get('preview_truncated') == 0 and out_preview is not None)
+        if out_preview is None:
+            delivery_gaps.append(f'delivery_missing_preview:{row_oid}')
+        row_intervals = []
+        row_has_numbered = False
         for m in mappings:
             if not isinstance(m, dict):
                 all_ranges_exact = False
@@ -101,15 +106,21 @@ def extract_deliveries(case, audit, baseline_hashes, project_dir=None):
             if not path:
                 all_ranges_exact = False
                 continue
-            raw_file = bytes_value(setup_files[path]) if path in setup_files else b''
-            if path in setup_files:
+            if path not in setup_files:
+                delivery_gaps.append(f'delivery_non_setup_path:{path}')
+                raw_file = b''
+            else:
+                raw_file = bytes_value(setup_files[path])
                 if s_end > len(raw_file):
                     all_ranges_exact = False
                 elif out_preview is not None:
                     if out_complete and o_end > len(out_preview):
                         all_ranges_exact = False
-                    elif o_end <= len(out_preview) and out_preview[o_start:o_end] != raw_file[s_start:s_end]:
+                    elif not out_complete and o_end > len(out_preview):
+                        delivery_gaps.append(f'delivery_range_past_truncated_preview:{row_oid}:{o_end}>{len(out_preview)}')
+                    elif out_preview[o_start:o_end] != raw_file[s_start:s_end]:
                         all_ranges_exact = False
+            row_intervals.append((o_start, o_end))
             if not truncated_oids or row_oid in truncated_oids:
                 max_source_end_by_path[path] = max(max_source_end_by_path.get(path, 0), s_end)
             printed = m.get('PrintedLine', m.get('printed_line', 0))
@@ -121,16 +132,33 @@ def extract_deliveries(case, audit, baseline_hashes, project_dir=None):
             rev = revisions.get(path) if (path in revisions and (not baseline_hashes or not sha or sha == baseline_hashes.get(path))) else (sha or '')
             raw_rep = str(src.get('Representation') or src.get('representation') or '')
             rep = 'numbered-reversible' if (printed and printed > 0) or 'numbered' in raw_rep else 'literal'
+            if rep == 'numbered-reversible':
+                row_has_numbered = True
             key = (row_oid, path, rev, rep)
             entry = grouped.setdefault(key, {'path': path, 'revision': rev, 'lines': None, 'representation': rep, 'delivered': bool(owner_ref)})
             entry['delivered'] = entry['delivered'] and bool(owner_ref)
             if span:
                 entry['lines'] = span if entry['lines'] is None else [min(entry['lines'][0], span[0]), max(entry['lines'][1], span[1])]
+        if out_preview is not None and not row_has_numbered and row_intervals:
+            covered = 0
+            for iv_start, iv_end in sorted(row_intervals):
+                if iv_start > covered:
+                    all_ranges_exact = False
+                    break
+                if iv_end > covered:
+                    covered = iv_end
+            if covered < len(out_preview):
+                all_ranges_exact = False
     deliveries = list(grouped.values())
     facts = {}
     if deliveries:
         facts['delivery_owner_identity'] = all_owner_refs
-        facts['exact_mapped_ranges'] = all_ranges_exact
+        if delivery_gaps:
+            facts['_delivery_gaps'] = sorted(set(delivery_gaps))
+            if not all_ranges_exact:
+                facts['exact_mapped_ranges'] = False
+        else:
+            facts['exact_mapped_ranges'] = all_ranges_exact
         if truncated_oids:
             unseen_ok = all(
                 max_source_end_by_path[p] < len(bytes_value(setup_files[p]))

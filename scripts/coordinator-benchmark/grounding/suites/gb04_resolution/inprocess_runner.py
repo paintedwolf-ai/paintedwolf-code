@@ -196,7 +196,7 @@ def build_inprocess_cases(
                 "disputed_expectation": v.disputed_expectation,
                 "reason": v.reason,
                 "reanchored_line": v.reanchored_line,
-                "resolved_handle": getattr(v, "resolved_handle", None),
+                "supporting_handles": tuple(v.supporting_handles),
             }
             for cit, v in zip(fx.citations, fx.expected_verdicts)
         )
@@ -617,7 +617,7 @@ def evaluate_resolve_result(
                 }
             )
         if expected.assert_exact_verdicts and exp_c.get("reanchored_line") is not None:
-            if act_c.get("reanchored_line") != exp_c["reanchored_line"]:
+            if act_c.get("resolved_line") != exp_c["reanchored_line"]:
                 divergences.append({
                     "case_id": expected.case_id,
                     "family_id": expected.family_id,
@@ -625,20 +625,21 @@ def evaluate_resolve_result(
                     "citation_id": exp_c["citation_id"],
                     "kind": "reanchored_line_mismatch",
                     "expected": exp_c["reanchored_line"],
-                    "actual": act_c.get("reanchored_line"),
-                    "detail": f"{expected.selector} ({exp_c['citation_id']}): reanchored_line expected={exp_c['reanchored_line']!r}, actual={act_c.get('reanchored_line')!r}",
+                    "actual": act_c.get("resolved_line"),
+                    "detail": f"{expected.selector} ({exp_c['citation_id']}): resolved_line expected={exp_c['reanchored_line']!r}, actual={act_c.get('resolved_line')!r}",
                 })
-        if expected.assert_exact_verdicts and exp_c.get("resolved_handle"):
-            if act_c.get("resolved_handle") != exp_c["resolved_handle"]:
+        supporting_handles = tuple(exp_c.get("supporting_handles") or ())
+        if expected.assert_exact_verdicts and supporting_handles:
+            if act_c.get("resolved_handle") not in supporting_handles:
                 divergences.append({
                     "case_id": expected.case_id,
                     "family_id": expected.family_id,
                     "selector": expected.selector,
                     "citation_id": exp_c["citation_id"],
                     "kind": "resolved_handle_mismatch",
-                    "expected": exp_c["resolved_handle"],
+                    "expected": list(supporting_handles),
                     "actual": act_c.get("resolved_handle"),
-                    "detail": f"{expected.selector} ({exp_c['citation_id']}): resolved_handle expected={exp_c['resolved_handle']!r}, actual={act_c.get('resolved_handle')!r}",
+                    "detail": f"{expected.selector} ({exp_c['citation_id']}): resolved_handle expected in {list(supporting_handles)!r}, actual={act_c.get('resolved_handle')!r}",
                 })
     return divergences
 

@@ -29,6 +29,28 @@ from .sidecar_support import (
 from harness_requests import GroundedFinding, tool_call, worker_task
 
 
+def _check_w03_09_stored_findings(stored_rows: list[dict[str, Any]]) -> list[str]:
+    """Verify W03-09 keeps the supported finding (core.go:3) and drops the unsupported one (nonexistent.go:90)."""
+    divergences: list[str] = []
+    haystacks = [
+        " ".join(str(row.get(k) or "") for k in ("summary", "ref", "body"))
+        for row in stored_rows
+    ]
+    has_supported = any(
+        "core.go" in text and (":3" in text or "line 3" in text.lower() or "read#1" in text)
+        for text in haystacks
+    )
+    has_unsupported = any(
+        "nonexistent.go" in text or "read#999999" in text or ":90" in text or "line 90" in text.lower()
+        for text in haystacks
+    )
+    if not has_supported:
+        divergences.append("retry_exhaustion_lost_supported_findings")
+    if has_unsupported:
+        divergences.append("retry_exhaustion_kept_unsupported_finding")
+    return divergences
+
+
 def _dispatch_worker_and_get_child(
     client: Any,
     *,
@@ -370,8 +392,7 @@ def _run_worker_slot(
         if refusals.finally_accepted:
             divergences.append("retry_exhaustion_unexpectedly_marked_complete")
         stored_after_exhaustion = _query_stored_findings(sidecar.store_db_path, root_sid)
-        if not stored_after_exhaustion:
-            divergences.append("retry_exhaustion_lost_supported_findings")
+        divergences.extend(_check_w03_09_stored_findings(stored_after_exhaustion))
     elif selector == "W03-10-worker-undelivered-line-false-accept-contrast":
         if refusals.worker_report_refusals < 1:
             divergences.append("decision_031_undelivered_line_falsely_accepted")
@@ -429,7 +450,8 @@ def _run_surface_slot(
             "child_session_id": None,
             "status": "unavailable",
             "passed": False,
-            "divergences": ["unavailable:held_interactive_terminal_unavailable"],
+            "divergences": [],
+            "unavailable_reason": "held_interactive_terminal_unavailable",
             "d10_before": {},
             "d10_after": {},
             "d10_delta": {},

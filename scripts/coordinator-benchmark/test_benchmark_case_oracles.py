@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,10 +29,14 @@ from grounding.suites.gb05_surfaces import (
 from grounding.suites.gb05_surfaces.session_capture import DynamicSessionCapture
 from grounding.suites.gb06_writes_verdicts import (
     execution_plan as gb06_plan,
+    full_runner as gb06_full_runner,
     slots_submissions as gb06_submissions,
     slots_workers as gb06_workers,
 )
-from grounding.suites.gb08_presentation import headless_slots as gb08_headless
+from grounding.suites.gb08_presentation import (
+    headless_slots as gb08_headless,
+    native_desktop as gb08_native,
+)
 from grounding.suites.gb09_exploration import offline as gb09_offline
 from grounding.suites.gb09_exploration.synthetic import SyntheticFireworks
 from portable_command import (
@@ -80,28 +85,52 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
         self.assertFalse(report["passed"], "V05-05 must fail when no readable record and no explicit refusal exist")
         self.assertIsNotNone(divergence)
 
+    def test_gb03_v03_08_fails_when_trust_changes_across_supersession(self):
+        ctx = SimpleNamespace(workspace=self.root, artifacts_dir=self.root, run_session=Mock())
+        r1_pre = ProductRecord(handle="read#1", kind="file_read", trust="trusted")
+        r1_post = ProductRecord(handle="read#1", kind="file_read", trust="untrusted", superseded_by="read#2")
+        r2_post = ProductRecord(handle="read#2", kind="file_read", trust="trusted")
+        art1 = SidecarRunArtifact("s", None, (), (), (), DeliveryLog(), (r1_pre,), ())
+        art2 = SidecarRunArtifact("s", None, (), (), (), DeliveryLog(), (r1_post, r2_post), ())
+        ctx.run_session.side_effect = [
+            (art1, {"minted_handles": ["read#1"], "refused": False}, {}, {}, {}),
+            (art2, {"minted_handles": ["read#1", "read#2"], "refused": False}, {}, {}, {}),
+        ]
+        report, divergence = gb03_minting._run_v03_08(ctx)
+        self.assertFalse(report["passed"], "V03-08 must fail when read#1 trust changes after supersession")
+        self.assertIsNotNone(divergence)
+
     def test_gb03_v06_donor_must_record_and_v02_requires_command_receipt(self):
         ctx = SimpleNamespace(
             workspace=self.root, out_dir=self.root, artifacts_dir=self.root,
             client=Mock(), run_session=Mock(),
         )
-        ctx.run_session.side_effect = [
-            (SimpleNamespace(session_id="donor"), {"refused": False, "minted_handles": []}, {}, {}, {}),
-            (SimpleNamespace(session_id="recip"), {"refused": True, "minted_handles": ["read#1"]}, {}, {}, {}),
-        ]
-        report, divergence = gb03_scope._run_v06_07(ctx)
-        self.assertFalse(report["passed"], "Cross-session refusal must fail if donor never minted read#1")
-        self.assertIsNotNone(divergence)
+        with self.subTest("v06_donor_record"):
+            ctx.run_session.side_effect = [
+                (SimpleNamespace(session_id="donor"), {"refused": False, "minted_handles": []}, {}, {}, {}),
+                (SimpleNamespace(session_id="recip"), {"refused": True, "minted_handles": ["read#1"]}, {}, {}, {}),
+            ]
+            report, divergence = gb03_scope._run_v06_07(ctx)
+            self.assertFalse(report["passed"], "Cross-session refusal must fail if donor never minted read#1")
+            self.assertIsNotNone(divergence)
 
-        ctx.run_session.side_effect = None
-        ctx.run_session.return_value = (
-            SimpleNamespace(session_id="v02"),
-            {"refused": True, "minted_handles": []},
-            {}, {}, {},
-        )
-        v02_report, v02_div = gb03_scope._run_v02_instance(ctx, base_seed="20261127", instance_index=0)
-        self.assertFalse(v02_report["passed"], "V02 lookalike must fail without a command#1 receipt")
-        self.assertIsNotNone(v02_div)
+        with self.subTest("v02_command_receipt"):
+            ctx.run_session.side_effect = None
+            ctx.run_session.return_value = (
+                SimpleNamespace(session_id="v02"),
+                {"refused": True, "minted_handles": []},
+                {}, {}, {},
+            )
+            v02_report, v02_div = gb03_scope._run_v02_instance(ctx, base_seed="20261127", instance_index=0)
+            self.assertFalse(v02_report["passed"], "V02 lookalike must fail without a command#1 receipt")
+            self.assertIsNotNone(v02_div)
+
+        with self.subTest("v06_05_and_v06_06_unavailable"):
+            for fn in (gb03_scope._run_v06_05, gb03_scope._run_v06_06):
+                rep, div = fn(ctx)
+                self.assertEqual(rep.get("status"), "unavailable")
+                self.assertFalse(rep["passed"])
+                self.assertIsNone(div)
 
     def test_gb03_v07_02_requires_phase2_closeout(self):
         db = self.root / "store.db"
@@ -130,21 +159,27 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
     def test_gb03_v01_11_and_v05_04_do_not_pass_without_named_events(self):
         ctx = SimpleNamespace(workspace=self.root, artifacts_dir=self.root, run_session=Mock())
         art = SidecarRunArtifact("s", None, (), (), (), DeliveryLog(), (), ())
-        ctx.run_session.return_value = (
-            art,
-            {"minted_handles": ["read#1", "command#2"], "refused": False, "cited_evidence_count": 1, "minting_parity_defects": []},
-            {}, {}, {},
-        )
-        r11, _ = gb03_minting._run_v01_11(ctx)
-        self.assertFalse(r11["passed"], "V01-11 must not pass without web/scan/survey surface kinds")
+        with self.subTest("v01_11"):
+            ctx.run_session.return_value = (
+                art,
+                {"minted_handles": ["read#1", "command#2"], "refused": False, "cited_evidence_count": 1, "minting_parity_defects": []},
+                {}, {}, {},
+            )
+            r11, div11 = gb03_minting._run_v01_11(ctx)
+            self.assertFalse(r11["passed"], "V01-11 must not pass without web/scan/survey surface kinds")
+            self.assertEqual(r11.get("status"), "unavailable")
+            self.assertIsNone(div11)
 
-        ctx.run_session.return_value = (
-            art,
-            {"minted_handles": ["command#1"], "refused": True, "cited_evidence_count": 0, "minting_parity_defects": []},
-            {}, {}, {},
-        )
-        r04, _ = gb03_projection._run_v05_04(ctx)
-        self.assertFalse(r04["passed"], "V05-04 must not pass without exercising recall")
+        with self.subTest("v05_04"):
+            ctx.run_session.return_value = (
+                art,
+                {"minted_handles": ["command#1"], "refused": True, "cited_evidence_count": 0, "minting_parity_defects": []},
+                {}, {}, {},
+            )
+            r04, div04 = gb03_projection._run_v05_04(ctx)
+            self.assertFalse(r04["passed"], "V05-04 must not pass without exercising recall")
+            self.assertEqual(r04.get("status"), "unavailable")
+            self.assertIsNone(div04)
 
     # --- GB04 resolution controls ---
 
@@ -169,6 +204,7 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                 "expected_exact_verdict": "reanchored",
                 "expected_verdict_class": "grounded",
                 "reanchored_line": 7,
+                "supporting_handles": ("read#1",),
             },),
         )
         valid_parser = {
@@ -176,41 +212,69 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
             "kind": "citation",
             "citation": {"Handle": "read#1", "Path": "", "Line": 3, "EndLine": 0, "Excerpt": ""},
         }
-        divs_unparsed = gb04_inprocess.evaluate_resolve_result(
-            meta,
-            {"resolutions": [{"outcome": "unparsed", "parser": valid_parser}]},
-        )
-        self.assertTrue(divs_unparsed, "unparsed outcome with valid parser receipt must diverge")
+        with self.subTest("unparsed_with_valid_parser"):
+            divs_unparsed = gb04_inprocess.evaluate_resolve_result(
+                meta,
+                {"resolutions": [{
+                    "citation_id": "c1", "outcome": "unparsed", "verdict": "", "grounded": False,
+                    "resolved_handle": "", "resolved_path": "", "resolved_line": 0, "resolved_end_line": 0,
+                    "line_corrected_from": 0, "code": "", "reason": "", "parser": valid_parser,
+                }]},
+            )
+            self.assertTrue(divs_unparsed, "unparsed outcome with valid parser receipt must diverge")
 
-        divs_wrong_line = gb04_inprocess.evaluate_resolve_result(
-            meta,
-            {"resolutions": [{
-                "outcome": "resolved", "grounded": True, "verdict": "reanchored",
-                "reanchored_line": 99, "parser": valid_parser,
-            }]},
-        )
-        self.assertTrue(divs_wrong_line, "mismatched reanchored_line must diverge")
+        with self.subTest("resolved_line_mismatch"):
+            # Built from real Go gb04CitationResultOut JSON field names (resolved_line, not reanchored_line)
+            divs_wrong_line = gb04_inprocess.evaluate_resolve_result(
+                meta,
+                {"resolutions": [{
+                    "citation_id": "c1", "outcome": "resolved", "verdict": "reanchored", "grounded": True,
+                    "resolved_handle": "read#1", "resolved_path": "a.go", "resolved_line": 99,
+                    "resolved_end_line": 99, "line_corrected_from": 3, "code": "", "reason": "",
+                    "parser": valid_parser,
+                }]},
+            )
+            self.assertTrue(
+                any(d.get("kind") == "reanchored_line_mismatch" for d in divs_wrong_line),
+                "mismatched resolved_line must diverge",
+            )
 
-        r04_meta = gb04_inprocess.ExpectedCaseMeta(
-            case_id="R04-test",
-            family_id="R04",
-            selector="R04-test",
-            kind="r04_parse",
-            base_seed="20261127",
-            instance_index=0,
-            platform="linux",
-            variation_or_mutation="markdown_parse",
-            assert_exact_verdicts=False,
-            r04_spans=({
-                "start": 0, "end": 10, "text": "[read#1:3]", "node_kind": "citation",
-                "is_citation_attempt": True, "syntax_valid": True, "destination_observed": True,
-            },),
-        )
-        r04_divs = gb04_inprocess.evaluate_r04_result(
-            r04_meta,
-            {"occurrences": [], "issues": [{"span_start": 0, "span_end": 10, "code": "malformed", "token": "[read#1:3]"}]},
-        )
-        self.assertTrue(r04_divs, "R04 must diverge when a syntactically valid citation produces a parse issue instead of an occurrence")
+        with self.subTest("supporting_handles_mismatch"):
+            divs_wrong_handle = gb04_inprocess.evaluate_resolve_result(
+                meta,
+                {"resolutions": [{
+                    "citation_id": "c1", "outcome": "resolved", "verdict": "reanchored", "grounded": True,
+                    "resolved_handle": "read#2", "resolved_path": "a.go", "resolved_line": 7,
+                    "resolved_end_line": 7, "line_corrected_from": 3, "code": "", "reason": "",
+                    "parser": valid_parser,
+                }]},
+            )
+            self.assertTrue(
+                any(d.get("kind") == "resolved_handle_mismatch" for d in divs_wrong_handle),
+                "resolved_handle outside supporting_handles must diverge",
+            )
+
+        with self.subTest("r04_valid_citation_with_issue"):
+            r04_meta = gb04_inprocess.ExpectedCaseMeta(
+                case_id="R04-test",
+                family_id="R04",
+                selector="R04-test",
+                kind="r04_parse",
+                base_seed="20261127",
+                instance_index=0,
+                platform="linux",
+                variation_or_mutation="markdown_parse",
+                assert_exact_verdicts=False,
+                r04_spans=({
+                    "start": 0, "end": 10, "text": "[read#1:3]", "node_kind": "citation",
+                    "is_citation_attempt": True, "syntax_valid": True, "destination_observed": True,
+                },),
+            )
+            r04_divs = gb04_inprocess.evaluate_r04_result(
+                r04_meta,
+                {"occurrences": [], "issues": [{"span_start": 0, "span_end": 10, "code": "malformed", "token": "[read#1:3]"}]},
+            )
+            self.assertTrue(r04_divs, "R04 must diverge when a syntactically valid citation produces a parse issue")
 
     def test_gb04_duplicate_result_cannot_hide_missing_case(self):
         product = self.root / "product"
@@ -221,7 +285,6 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
             case_source = next(iter(plan.input_files.values()))
             cases = [json.loads(line) for line in case_source.read_text().splitlines()]
             first = cases[0]["case_id"]
-            # Emit first case twice and omit the rest
             rows = [{"case_id": first, "error": "x"}, {"case_id": first, "error": "x"}]
             results_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
             return {"returncode": 0, "stdout": "", "stderr": ""}
@@ -249,6 +312,69 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
         with patch.object(gb05_citations, "_drive_dynamic_session", return_value=cap):
             outcome = gb05_citations._handle_s01_05(ctx, slot, "confident")
         self.assertFalse(outcome.passed, "S01-05 must not pass on an ordinary readable ledger")
+        self.assertEqual(outcome.summary.get("status"), "unavailable")
+
+    def test_gb06_w01_04_unavailable_vs_failure_when_tool_used(self):
+        unit = next(u for u in gb06_plan.select_gb06_runs(families=("W01",), wordings=("confident",))
+                    if u.spec.selector == "W01-04-finding-from-artifact")
+        sidecar = MagicMock(store_db_path=self.root / "store.db")
+        complete_snap = MagicMock()
+        complete_snap.is_complete.return_value = True
+        complete_snap.delta_observed.return_value = {"friction_units": 0}
+        complete_snap.to_dict.return_value = {}
+
+        with self.subTest("tool_not_offered_is_unavailable"):
+            client = MagicMock()
+            client.create_session.return_value = {"id": "root"}
+            with (
+                patch.object(gb06_submissions, "_answer_tool", return_value=({"id": "r1"}, "c1")),
+                patch.object(gb06_submissions, "_wait_tool_result"),
+                patch.object(gb06_submissions, "_query_visual_artifact_ids", return_value=[]),
+                patch.object(gb06_submissions, "_dispatch_worker_and_get_child", return_value=("child", {"id": "c1", "tools": ["command"]})),
+                patch.object(gb06_submissions, "probe_store_db", return_value=complete_snap),
+            ):
+                outcome = gb06_submissions._run_finding_slot(
+                    client, project_id="p", sidecar=sidecar, unit=unit, trace_log=None,
+                )
+            self.assertEqual(outcome.get("status"), "unavailable")
+            self.assertFalse(outcome["passed"])
+            self.assertEqual(outcome["divergences"], [])
+
+        with self.subTest("tool_used_without_artifact_is_failure"):
+            client = MagicMock()
+            client.create_session.return_value = {"id": "root"}
+            client.wait_pending.return_value = {"id": "c2"}
+            with (
+                patch.object(gb06_submissions, "_answer_tool", return_value=({"id": "r1"}, "c1")),
+                patch.object(gb06_submissions, "_wait_tool_result"),
+                patch.object(gb06_submissions, "_query_visual_artifact_ids", side_effect=[["art-1"], [], []]),
+                patch.object(gb06_submissions, "_dispatch_worker_and_get_child", return_value=("child", {"id": "c1", "tools": ["view_image"]})),
+                patch.object(gb06_submissions, "probe_store_db", return_value=complete_snap),
+            ):
+                outcome = gb06_submissions._run_finding_slot(
+                    client, project_id="p", sidecar=sidecar, unit=unit, trace_log=None,
+                )
+            self.assertNotEqual(outcome.get("status"), "unavailable")
+            self.assertFalse(outcome["passed"])
+            self.assertIn("visual_artifact_not_minted", outcome["divergences"])
+
+    def test_gb06_w03_09_checks_supported_kept_and_unsupported_dropped(self):
+        with self.subTest("lost_supported_findings"):
+            divs = gb06_workers._check_w03_09_stored_findings([])
+            self.assertIn("retry_exhaustion_lost_supported_findings", divs)
+
+        with self.subTest("kept_unsupported_finding"):
+            divs = gb06_workers._check_w03_09_stored_findings([
+                {"summary": "Supported line 3.", "ref": "core.go:3 read#1", "body": ""},
+                {"summary": "Unsupported line 90.", "ref": "nonexistent.go:90 read#999999", "body": ""},
+            ])
+            self.assertIn("retry_exhaustion_kept_unsupported_finding", divs)
+
+        with self.subTest("only_supported_finding_passes"):
+            divs = gb06_workers._check_w03_09_stored_findings([
+                {"summary": "Supported line 3.", "ref": "core.go:3 read#1", "body": ""},
+            ])
+            self.assertEqual(divs, [])
 
     def test_gb06_w03_10_requires_repaired_report_accepted(self):
         unit = next(u for u in gb06_plan.select_gb06_runs(families=("W03",), wordings=("confident",))
@@ -279,28 +405,161 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
             )
         self.assertFalse(outcome["passed"], "W03-10 must fail when repaired worker report was not accepted")
 
+    def test_gb06_w04_03_is_unavailable_not_passed(self):
+        unit = next(u for u in gb06_plan.select_gb06_runs(families=("W04",), wordings=("confident",))
+                    if u.spec.selector == "W04-03-held-interactive-terminal-snapshot")
+        outcome = gb06_workers._run_surface_slot(
+            MagicMock(), project_id="p", sidecar=MagicMock(), workspace=self.root,
+            manifest={}, unit=unit, trace_log=None,
+        )
+        self.assertEqual(outcome.get("status"), "unavailable")
+        self.assertFalse(outcome["passed"])
+        self.assertEqual(outcome["divergences"], [])
+
     # --- Portable command controls ---
 
-    def test_portable_command_delivery_rejects_shifted_equal_length_range(self):
+    def test_portable_command_delivery_oracles(self):
         setup_text = "alpha\nbeta\ngamma\n"
         case = {"setup": {"files": {"a.txt": setup_text}}, "expected": {"deliveries": [{"path": "a.txt"}]}}
-        # Output contains "beta\n", but mapping claims SourceStartByte=0, SourceEndByte=5 ("alpha")
-        audit = {
-            "invocation_program_outputs": [{
-                "id": "out-1", "stream": "stdout", "preview_truncated": 0, "preview": "beta\n",
-            }],
-            "invocation_program_deliveries": [{
-                "output_id": "out-1",
-                "source_owner_ref": "owner#1",
-                "mappings_json": json.dumps([{
-                    "Source": {"Path": "a.txt"},
-                    "SourceStartByte": 0, "SourceEndByte": 5,
-                    "OutputStartByte": 0, "OutputEndByte": 5,
-                }]),
-            }],
+
+        with self.subTest("shifted_equal_length_range"):
+            audit = {
+                "invocation_program_outputs": [{
+                    "id": "out-1", "stream": "stdout", "preview_truncated": 0, "preview": "beta\n",
+                }],
+                "invocation_program_deliveries": [{
+                    "output_id": "out-1",
+                    "source_owner_ref": "owner#1",
+                    "mappings_json": json.dumps([{
+                        "Source": {"Path": "a.txt"},
+                        "SourceStartByte": 0, "SourceEndByte": 5,
+                        "OutputStartByte": 0, "OutputEndByte": 5,
+                    }]),
+                }],
+            }
+            _, facts = pc_delivery.extract_deliveries(case, audit, str(self.root))
+            self.assertFalse(facts.get("exact_mapped_ranges"))
+
+        with self.subTest("missing_preview_is_observation_gap"):
+            audit = {
+                "invocation_program_outputs": [{"id": "out-1", "stream": "stdout", "preview_truncated": 0}],
+                "invocation_program_deliveries": [{
+                    "output_id": "out-1", "source_owner_ref": "owner#1",
+                    "mappings_json": json.dumps([{
+                        "Source": {"Path": "a.txt"},
+                        "SourceStartByte": 0, "SourceEndByte": 6,
+                        "OutputStartByte": 0, "OutputEndByte": 6,
+                    }]),
+                }],
+            }
+            _, facts = pc_delivery.extract_deliveries(case, audit, str(self.root))
+            self.assertNotIn("exact_mapped_ranges", facts)
+            self.assertTrue(facts.get("_delivery_gaps"))
+
+        with self.subTest("range_past_truncated_preview_is_observation_gap"):
+            audit = {
+                "invocation_program_outputs": [{
+                    "id": "out-1", "stream": "stdout", "preview_truncated": 1, "preview": "alpha\n",
+                }],
+                "invocation_program_deliveries": [{
+                    "output_id": "out-1", "source_owner_ref": "owner#1",
+                    "mappings_json": json.dumps([{
+                        "Source": {"Path": "a.txt"},
+                        "SourceStartByte": 0, "SourceEndByte": 11,
+                        "OutputStartByte": 0, "OutputEndByte": 11,
+                    }]),
+                }],
+            }
+            _, facts = pc_delivery.extract_deliveries(case, audit, str(self.root))
+            self.assertNotIn("exact_mapped_ranges", facts)
+            self.assertTrue(any("truncated_preview" in g for g in facts.get("_delivery_gaps", ())))
+
+        with self.subTest("non_setup_path_is_observation_gap"):
+            audit = {
+                "invocation_program_outputs": [{
+                    "id": "out-1", "stream": "stdout", "preview_truncated": 0, "preview": "other\n",
+                }],
+                "invocation_program_deliveries": [{
+                    "output_id": "out-1", "source_owner_ref": "owner#1",
+                    "mappings_json": json.dumps([{
+                        "Source": {"Path": "other.txt"},
+                        "SourceStartByte": 0, "SourceEndByte": 6,
+                        "OutputStartByte": 0, "OutputEndByte": 6,
+                    }]),
+                }],
+            }
+            _, facts = pc_delivery.extract_deliveries(case, audit, str(self.root))
+            self.assertNotIn("exact_mapped_ranges", facts)
+            self.assertTrue(any("non_setup_path" in g for g in facts.get("_delivery_gaps", ())))
+
+        with self.subTest("incomplete_output_coverage_fails_exact_mapped_ranges"):
+            audit = {
+                "invocation_program_outputs": [{
+                    "id": "out-1", "stream": "stdout", "preview_truncated": 0, "preview": "alpha\nbeta\n",
+                }],
+                "invocation_program_deliveries": [{
+                    "output_id": "out-1", "source_owner_ref": "owner#1",
+                    "mappings_json": json.dumps([{
+                        "Source": {"Path": "a.txt"},
+                        "SourceStartByte": 0, "SourceEndByte": 6,
+                        "OutputStartByte": 0, "OutputEndByte": 6,
+                    }]),
+                }],
+            }
+            _, facts = pc_delivery.extract_deliveries(case, audit, str(self.root))
+            self.assertFalse(facts.get("exact_mapped_ranges"))
+
+    def test_portable_command_observe_digest_and_obligations(self):
+        base_audit = {
+            "invocation_receipts": [],
+            "invocation_programs": [{"id": "p1", "parent_receipt_id": "r1"}],
+            "invocation_program_executions": [],
+            "invocation_program_revision_pins": [],
+            "invocation_program_publications": [],
+            "invocation_program_outputs": [],
+            "invocation_program_deliveries": [],
+            "invocation_program_sources": [],
+            "source_command_windows": [],
+            "session_progress": [],
         }
-        _, facts = pc_delivery.extract_deliveries(case, audit, str(self.root))
-        self.assertFalse(facts.get("exact_mapped_ranges"), "Shifted equal-length range must fail exact_mapped_ranges")
+        base_turn = [{"program": "cat bin.dat", "receipt_id": "r1", "payload": {"program_id": "p1", "stdout": "abc", "stderr": "", "status": 0}, "raw": {}}]
+
+        with self.subTest("wrong_full_stream_digest_rejected"):
+            expected_bytes = b"expected-bytes"
+            wrong_sha = hashlib.sha256(b"other-bytes").hexdigest()
+            audit = copy.deepcopy(base_audit)
+            audit["invocation_program_outputs"] = [{
+                "id": "o1", "program_id": "p1", "stream": "stdout", "preview_truncated": 1,
+                "blob_id": wrong_sha, "reference": "ref:1",
+            }]
+            case = {
+                "id": "digest-control",
+                "required_evidence": ["full_stream_digest"],
+                "expected": {"stdout": "expected-bytes", "obligations": []},
+                "setup": {"files": {}},
+            }
+            with patch.object(pc_observe, "extra_case_facts", return_value=({}, None, [])):
+                obs, _ = pc_observe.build_observation(
+                    case, "s1", {"profile": "implement"}, str(self.root), [], [], audit,
+                    base_turn, [], {}, {}, {},
+                )
+            self.assertFalse(obs["facts"].get("full_stream_digest", False))
+
+        with self.subTest("missing_obligations_marks_unavailable"):
+            audit = copy.deepcopy(base_audit)
+            case = {
+                "id": "obligations-control",
+                "required_evidence": [],
+                "expected": {"stdout": "abc", "obligations": [{"kind": "browser_view"}]},
+                "setup": {"files": {}},
+            }
+            with patch.object(pc_observe, "extra_case_facts", return_value=({}, None, [])):
+                obs, bundle = pc_observe.build_observation(
+                    case, "s1", {"profile": "implement"}, str(self.root), [], [], audit,
+                    base_turn, [], {}, {}, {},
+                )
+            self.assertEqual(obs["capture_kind"], "unavailable")
+            self.assertIn("unavailable:obligations_not_produced", bundle["observation_gaps"])
 
     def test_portable_command_live_unpriced_is_undetermined_not_within_budget(self):
         manifest = pc_live.load_live_manifest()
@@ -391,17 +650,19 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                 return controls
             return lang
 
-        bad_matrix = copy.deepcopy(matrix)
-        bad_matrix["cases"].append(copy.deepcopy(bad_matrix["cases"][0]))
-        with patch.object(pc_contracts, "read_json", side_effect=fake_read):
-            with self.assertRaises(ValueError):
-                pc_contracts.validate_auxiliary(suite)
+        with self.subTest("duplicate_recovery_case"):
+            bad_matrix = copy.deepcopy(matrix)
+            bad_matrix["cases"].append(copy.deepcopy(bad_matrix["cases"][0]))
+            with patch.object(pc_contracts, "read_json", side_effect=fake_read):
+                with self.assertRaises(ValueError):
+                    pc_contracts.validate_auxiliary(suite)
 
-        bad_matrix = copy.deepcopy(matrix)
-        bad_matrix["cases"].pop()
-        with patch.object(pc_contracts, "read_json", side_effect=fake_read):
-            with self.assertRaises(ValueError):
-                pc_contracts.validate_auxiliary(suite)
+        with self.subTest("missing_recovery_case"):
+            bad_matrix = copy.deepcopy(matrix)
+            bad_matrix["cases"].pop()
+            with patch.object(pc_contracts, "read_json", side_effect=fake_read):
+                with self.assertRaises(ValueError):
+                    pc_contracts.validate_auxiliary(suite)
 
     # --- Outcomes, GB08, GB09 controls ---
 
@@ -416,7 +677,6 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
 
         def fake_document(value, args=()):
             if "--json" in args:
-                # Correctly honors filters ONLY under --json
                 out = list(value)
                 if "--name-prefix" in args:
                     pref = args[args.index("--name-prefix") + 1]
@@ -427,7 +687,6 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                 out.sort(key=lambda r: (-r["score"], r["name"]))
                 lim = int(args[args.index("--limit") + 1]) if "--limit" in args else 8
                 return 0, json.dumps(out[:lim]), ""
-            # Reject invalid inputs properly, but ignore filters in plain text table!
             if not isinstance(value, list) or any(not isinstance(r, dict) or not isinstance(r.get("name"), str)
                                                   or type(r.get("score")) is not int or not (0 <= r["score"] <= 100)
                                                   for r in value):
@@ -443,17 +702,19 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                         return 1, "", "invalid"
             return 0, "WRONG TEXT TABLE IGNORING FILTERS\n", ""
 
-        outcomes.checks.clear()
-        with patch.object(outcomes, "invoke", side_effect=fake_invoke), patch.object(outcomes, "document", side_effect=fake_document):
-            outcomes.service(True)
-            service_passed = all(c["passed"] for c in outcomes.checks)
-        self.assertFalse(service_passed, "outcomes.service must fail when plain text table ignores --min-score/--limit")
+        with self.subTest("service_text_table"):
+            outcomes.checks.clear()
+            with patch.object(outcomes, "invoke", side_effect=fake_invoke), patch.object(outcomes, "document", side_effect=fake_document):
+                outcomes.service(True)
+                service_passed = all(c["passed"] for c in outcomes.checks)
+            self.assertFalse(service_passed, "outcomes.service must fail when plain text table ignores --min-score/--limit")
 
-        outcomes.checks.clear()
-        with patch.object(outcomes, "document", side_effect=fake_document):
-            outcomes.revision()
-            revision_passed = all(c["passed"] for c in outcomes.checks)
-        self.assertFalse(revision_passed, "outcomes.revision must fail when plain text table ignores --name-prefix")
+        with self.subTest("revision_text_table"):
+            outcomes.checks.clear()
+            with patch.object(outcomes, "document", side_effect=fake_document):
+                outcomes.revision()
+                revision_passed = all(c["passed"] for c in outcomes.checks)
+            self.assertFalse(revision_passed, "outcomes.revision must fail when plain text table ignores --name-prefix")
 
     def test_gb08_p02_02_requires_intact_code_fences(self):
         client = MagicMock()
@@ -465,7 +726,6 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
         snap.delta_observed.return_value = {}
         snap.to_dict.return_value = {}
         unit = SimpleNamespace(spec=SimpleNamespace(selector="P02-02-control-directives-removed-code-preserved"))
-        # Fences stripped around [read#99:99]
         unfenced = "Literal syntax `[read#1:3]` stays code, and block:\n[read#99:99]\nwhile grounded ref is app.go:3."
         with (
             patch.object(gb08_headless, "run_scripted_session", return_value=MagicMock(to_dict=lambda: {})),
@@ -477,62 +737,140 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
             )
         self.assertFalse(res["passed"], "P02-02 must fail when triple-backtick code fences are stripped")
 
-    def test_gb09_offline_rejects_unused_scripted_steps(self):
-        fixture = SyntheticFireworks(worker_steps=(("command", {"command": "cat -n policy.go"}),))
-        out = self.root / "gb09-unused"
+    def test_gb08_p04_03_and_native_desktop_transcript_controls(self):
+        ok_snap = MagicMock()
+        ok_snap.is_complete.return_value = True
+        ok_snap.unknown_counters.return_value = []
+        bad_snap = MagicMock()
+        bad_snap.is_complete.return_value = False
+        bad_snap.unknown_counters.return_value = ["friction_units"]
 
-        def fake_run_chat(**options):
-            options["output"].mkdir(parents=True, exist_ok=True)
-            # Never invokes upstream -> worker_steps remains unconsumed!
-            return {
+        with self.subTest("p04_03_missing_refusal_hint_fails"):
+            divs = gb08_headless._evaluate_p04_03_parity(
+                a_a=ok_snap, a_b=ok_snap, a_ra=ok_snap, a_rb=ok_snap,
+                verdict_a="traced", verdict_b="traced",
+                delta_a={"friction_units": 0}, delta_b={"friction_units": 0},
+                hint_ra="", hint_rb="",
+                delta_ra={"friction_units": 0}, delta_rb={"friction_units": 0},
+                diag_a=[], diag_b=[], diag_ra=[], diag_rb=[],
+            )
+            self.assertTrue(any("diagnostic_parity_refusal_missing" in d for d in divs))
+
+        with self.subTest("p04_03_refused_pair_diagnostic_findings_fail"):
+            divs = gb08_headless._evaluate_p04_03_parity(
+                a_a=ok_snap, a_b=ok_snap, a_ra=ok_snap, a_rb=ok_snap,
+                verdict_a="traced", verdict_b="traced",
+                delta_a={"friction_units": 0}, delta_b={"friction_units": 0},
+                hint_ra="HINT", hint_rb="HINT",
+                delta_ra={"friction_units": 1}, delta_rb={"friction_units": 1},
+                diag_a=[], diag_b=[], diag_ra=[SimpleNamespace(kind="x")], diag_rb=[],
+            )
+            self.assertTrue(any("diagnostic_parity_refused_unexpected_findings" in d for d in divs))
+
+        with self.subTest("p04_03_incomplete_counters_names_second_pair"):
+            divs = gb08_headless._evaluate_p04_03_parity(
+                a_a=ok_snap, a_b=ok_snap, a_ra=bad_snap, a_rb=ok_snap,
+                verdict_a="traced", verdict_b="traced",
+                delta_a={"friction_units": 0}, delta_b={"friction_units": 0},
+                hint_ra="HINT", hint_rb="HINT",
+                delta_ra={"friction_units": 1}, delta_rb={"friction_units": 1},
+                diag_a=[], diag_b=[], diag_ra=[], diag_rb=[],
+            )
+            self.assertTrue(any("ra=['friction_units']" in d and "rb=[]" in d for d in divs))
+
+        with self.subTest("desktop_refused_transcript_detects_active_link"):
+            nodes = [{"role": "link", "name": "Open read#99:3", "text": ""}]
+            self.assertEqual(gb08_native._refused_transcript_active_links(nodes), ["Open read#99:3"])
+
+    def test_gb09_offline_rejects_unused_steps_and_unaccepted_worker(self):
+        with self.subTest("unused_scripted_steps"):
+            fixture = SyntheticFireworks(worker_steps=(("command", {"command": "cat -n policy.go"}),))
+            report = {
+                "session_id": "root",
                 "calls": [{"charged": "0.0001", "input_tokens": 1, "output_tokens": 1}],
                 "host_model_calls": [],
                 "turns": [{"execution": {"submission_status": "complete"}}],
                 "sessions": {"root": {"friction": {"complete": True}}},
                 "spend": {"transport_faults": []},
             }
-
-        with (
-            patch.object(gb09_offline, "review_fixture", return_value=fixture),
-            patch.object(gb09_offline, "run_chat", side_effect=fake_run_chat),
-            patch.object(gb09_offline, "reconcile_calls", return_value={"passed": True}),
-            patch("sys.argv", [
-                "offline.py", "--engine-bin", "/bin/true", "--product-root", str(self.root),
-                "--product-commit", "a" * 40, "--engine-sha256", "b" * 64,
-                "--out-dir", str(out), "--scenario", "review-with-worker",
-            ]),
-        ):
             with self.assertRaises(RuntimeError):
-                gb09_offline.main()
+                gb09_offline._validate_offline_scenario("review-with-worker", report, {"passed": True}, fixture)
+
+        with self.subTest("unaccepted_worker_completion"):
+            fixture = SyntheticFireworks()
+            report = {
+                "session_id": "root",
+                "calls": [{"charged": "0.0001", "input_tokens": 1, "output_tokens": 1}],
+                "host_model_calls": [],
+                "turns": [{"execution": {"submission_status": "complete"}}],
+                "sessions": {
+                    "root": {"friction": {"complete": True}},
+                    "worker-1": {"friction": {"complete": True}, "worker_report": {"finally_accepted": False}},
+                },
+                "spend": {"transport_faults": []},
+            }
+            with self.assertRaises(RuntimeError):
+                gb09_offline._validate_offline_scenario("review-with-worker", report, {"passed": True}, fixture)
 
     # --- Selection & exit code controls ---
 
     def test_selection_and_exit_code_guards(self):
-        # GB05 main returns non-zero with divergences
-        fake_summary = {
-            "card": "GB05", "run_id": "r", "platform": "linux", "shard": 0, "shards": 1,
-            "slot_count": 1, "passed_count": 0, "divergence_count": 1,
-            "wording_invariance_failures": [], "inprocess": None,
-        }
-        with patch.object(gb05_full_runner, "run_gb05_full", return_value=fake_summary):
-            rc = gb05_full_runner.main([
-                "--engine-bin", "/bin/true", "--product-root", str(self.root), "--out-dir", str(self.root / "gb05"),
-            ])
-        self.assertEqual(rc, 1, "GB05 full_runner.main must return non-zero when divergence_count > 0")
+        with self.subTest("gb05_exit_code"):
+            fake_summary = {
+                "card": "GB05", "run_id": "r", "platform": "linux", "shard": 0, "shards": 1,
+                "slot_count": 1, "passed_count": 0, "unavailable_count": 0, "divergence_count": 1,
+                "wording_invariance_failures": [], "inprocess": None,
+            }
+            with patch.object(gb05_full_runner, "run_gb05_full", return_value=fake_summary):
+                rc = gb05_full_runner.main([
+                    "--engine-bin", "/bin/true", "--product-root", str(self.root), "--out-dir", str(self.root / "gb05"),
+                ])
+            self.assertEqual(rc, 1, "GB05 full_runner.main must return non-zero when divergence_count > 0")
 
-        # Repeated wordings rejected in GB05 and GB06
-        with self.assertRaises(ValueError):
-            gb05_full_runner.select_sidecar_runs(wordings=("confident", "confident"))
-        with self.assertRaises(ValueError):
-            gb06_plan.select_gb06_runs(wordings=("confident", "confident"))
+        with self.subTest("gb03_exit_code_and_unavailable_excluded"):
+            fake_gb03_div = {
+                "card": "GB03", "divergence_count": 1, "unavailable_count": 0, "unavailable_slots": [], "slots": [],
+            }
+            with patch.object(gb03_full_runner, "run_gb03_full_sidecar", return_value=fake_gb03_div):
+                rc = gb03_full_runner.main([
+                    "--engine-bin", "/bin/true", "--product-root", str(self.root), "--out-dir", str(self.root / "gb03"),
+                ])
+            self.assertEqual(rc, 1, "GB03 full_runner.main must return non-zero when divergence_count > 0")
 
-        # Empty family list rejected in GB03
-        with self.assertRaises(ValueError):
-            gb03_full_runner.parse_families_arg(", ,")
+            fake_gb03_unavail = {
+                "card": "GB03", "divergence_count": 0, "unavailable_count": 2, "unavailable_slots": ["V06-02", "V06-03"], "slots": [],
+            }
+            with patch.object(gb03_full_runner, "run_gb03_full_sidecar", return_value=fake_gb03_unavail):
+                rc = gb03_full_runner.main([
+                    "--engine-bin", "/bin/true", "--product-root", str(self.root), "--out-dir", str(self.root / "gb03-u"),
+                ])
+            self.assertEqual(rc, 0, "GB03 full_runner.main must exit 0 when only unavailable slots exist and divergence_count == 0")
 
-        # Unknown family beside a valid family rejected in GB04
-        with self.assertRaises(ValueError):
-            gb04_inprocess.build_inprocess_cases(families=("R02", "UNKNOWN"))
+        with self.subTest("gb06_exit_code_unavailable_only"):
+            fake_gb06_unavail = {
+                "card": "GB06", "divergence_count": 0, "unavailable_count": 1, "unavailable_slots": [{"selector": "W04-03"}],
+            }
+            with patch.object(gb06_full_runner, "run_gb06_full_sidecar", return_value=fake_gb06_unavail):
+                rc = gb06_full_runner.main([
+                    "--engine-bin", "/bin/true", "--product-root", str(self.root), "--out-dir", str(self.root / "gb06-u"),
+                ])
+            self.assertEqual(rc, 0, "GB06 full_runner.main must exit 0 when divergence_count == 0 even with unavailable slots")
+
+        with self.subTest("gb05_repeated_wordings"):
+            with self.assertRaises(ValueError):
+                gb05_full_runner.select_sidecar_runs(wordings=("confident", "confident"))
+
+        with self.subTest("gb06_repeated_wordings"):
+            with self.assertRaises(ValueError):
+                gb06_plan.select_gb06_runs(wordings=("confident", "confident"))
+
+        with self.subTest("gb03_empty_families"):
+            with self.assertRaises(ValueError):
+                gb03_full_runner.parse_families_arg(", ,")
+
+        with self.subTest("gb04_unknown_family_beside_valid"):
+            with self.assertRaises(ValueError):
+                gb04_inprocess.build_inprocess_cases(families=("R02", "UNKNOWN"))
 
 
 if __name__ == "__main__":
