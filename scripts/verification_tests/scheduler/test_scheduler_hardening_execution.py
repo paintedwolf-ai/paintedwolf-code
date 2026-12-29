@@ -102,52 +102,54 @@ class SchedulerHardeningTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
             root.mkdir()
+            artifact_dir = Path(tmp) / "artifacts"
             job_id = "d" * 32
-            jobs_dir = verification_jobs.artifact_root(root) / "jobs"
-            job_dir = jobs_dir / job_id
-            job_dir.mkdir(parents=True)
-            wait_out = Path(tmp) / "wait_result.json"
-            probe_code = (
-                "import fcntl, io, json, signal, sys\n"
-                "from contextlib import redirect_stdout\n"
-                "sys.path.insert(0, sys.argv[1])\n"
-                "import verification_jobs\n"
-                "signal.alarm(3)\n"
-                "buf = io.StringIO()\n"
-                "with redirect_stdout(buf):\n"
-                "    rc = verification_jobs.wait(sys.argv[2], sys.argv[3], lambda s: fcntl.flock(s.fileno(), fcntl.LOCK_EX))\n"
-                "open(sys.argv[4], 'w').write(json.dumps({'rc': rc, 'payload': json.loads(buf.getvalue())}))\n"
-            )
-            callback = [sys.executable, "-c", probe_code, str(SCRIPTS_DIR), str(root), job_id, str(wait_out)]
-            (job_dir / "job.json").write_text(
-                json.dumps({"job_id": job_id, "on_complete": callback}),
-                encoding="utf-8",
-            )
-            fake_child = mock.MagicMock()
-            fake_child.wait.return_value = 0
+            with mock.patch.dict(os.environ, {"PW_ARTIFACT_ROOT": str(artifact_dir)}):
+                jobs_dir = verification_jobs.artifact_root(root) / "jobs"
+                job_dir = jobs_dir / job_id
+                job_dir.mkdir(parents=True)
+                wait_out = Path(tmp) / "wait_result.json"
+                probe_code = (
+                    "import fcntl, io, json, signal, sys\n"
+                    "from contextlib import redirect_stdout\n"
+                    "sys.path.insert(0, sys.argv[1])\n"
+                    "import verification_jobs\n"
+                    "signal.alarm(3)\n"
+                    "buf = io.StringIO()\n"
+                    "with redirect_stdout(buf):\n"
+                    "    rc = verification_jobs.wait(sys.argv[2], sys.argv[3], lambda s: fcntl.flock(s.fileno(), fcntl.LOCK_EX))\n"
+                    "open(sys.argv[4], 'w').write(json.dumps({'rc': rc, 'payload': json.loads(buf.getvalue())}))\n"
+                )
+                callback = [sys.executable, "-c", probe_code, str(SCRIPTS_DIR), str(root), job_id, str(wait_out)]
+                (job_dir / "job.json").write_text(
+                    json.dumps({"job_id": job_id, "on_complete": callback}),
+                    encoding="utf-8",
+                )
+                fake_child = mock.MagicMock()
+                fake_child.wait.return_value = 0
 
-            def lock_file(stream):
-                fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+                def lock_file(stream):
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
 
-            real_popen = subprocess.Popen
+                real_popen = subprocess.Popen
 
-            def selective_popen(cmd, *args, **kwargs):
-                if len(cmd) > 1 and cmd[1] == "script.py":
-                    return fake_child
-                return real_popen(cmd, *args, **kwargs)
+                def selective_popen(cmd, *args, **kwargs):
+                    if len(cmd) > 1 and cmd[1] == "script.py":
+                        return fake_child
+                    return real_popen(cmd, *args, **kwargs)
 
-            with mock.patch.object(verification_jobs.subprocess, "Popen", side_effect=selective_popen):
-                with mock.patch.object(verification_jobs.sys, "stdout", io.StringIO()):
-                    verification_jobs.supervise(
-                        str(job_dir), "task", str(root), ["check-fast"], "script.py", lock_file, names=["check-fast"]
-                    )
+                with mock.patch.object(verification_jobs.subprocess, "Popen", side_effect=selective_popen):
+                    with mock.patch.object(verification_jobs.sys, "stdout", io.StringIO()):
+                        verification_jobs.supervise(
+                            str(job_dir), "task", str(root), ["check-fast"], "script.py", lock_file, names=["check-fast"]
+                        )
 
-            notification = json.loads((job_dir / "notification.json").read_text(encoding="utf-8"))
-            self.assertEqual(notification["exit_code"], 0)
-            observed = json.loads(wait_out.read_text(encoding="utf-8"))
-            self.assertEqual(observed["rc"], 0)
-            self.assertEqual(observed["payload"]["job_id"], job_id)
-            self.assertEqual(observed["payload"]["state"], "completed")
+                notification = json.loads((job_dir / "notification.json").read_text(encoding="utf-8"))
+                self.assertEqual(notification["exit_code"], 0)
+                observed = json.loads(wait_out.read_text(encoding="utf-8"))
+                self.assertEqual(observed["rc"], 0)
+                self.assertEqual(observed["payload"]["job_id"], job_id)
+                self.assertEqual(observed["payload"]["state"], "completed")
 
     def test_prune_jobs_keeps_job_while_callback_is_running(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -381,7 +383,43 @@ class SchedulerHardeningTests(unittest.TestCase):
             verification_history.record_package_durations(q, "stage", {"pkg/a": {"exit_code": 0, "elapsed": 2.5}})
             self.assertEqual(verification_history.package_durations(q, "stage")["pkg/a"], 2.5)
 
-    def test_change_report_git_and_blob_counts_ignore_foreign_git_dir_and_preserve_cr_paths(self):
+    def test_change_report_preserves_carriage_return_in_filenames(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            (repo / "base.txt").write_text("hi\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "base.txt"], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-qm", "init"],
+                check=True,
+            )
+            base = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+            ).stdout.strip()
+            cr_tracked = "bad\rname.py"
+            cr_untracked = "untracked\rfile.py"
+            (repo / cr_tracked).write_text("line1\nline2\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", cr_tracked], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-qm", "add cr"],
+                check=True,
+            )
+            (repo / cr_untracked).write_text("u1\n", encoding="utf-8")
+
+            paths = change_report.changed_paths(repo, base)
+            self.assertIn(cr_tracked, paths)
+            self.assertIn(cr_untracked, paths)
+            added, removed = change_report.added_and_removed(repo, base)
+            self.assertIn(cr_tracked, added)
+            self.assertIn(cr_untracked, added)
+            self.assertEqual(removed, [])
+            blobs = change_report.tree_blobs(repo, "HEAD")
+            self.assertIn(cr_tracked, blobs)
+            lines = change_report.changed_lines(repo, base, [cr_tracked], head="HEAD")
+            self.assertEqual(lines, {cr_tracked: {1, 2}})
+
+    def test_change_report_git_and_blob_counts_ignore_foreign_git_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo_a = Path(tmp) / "a"
             repo_b = Path(tmp) / "b"
@@ -394,35 +432,12 @@ class SchedulerHardeningTests(unittest.TestCase):
                     ["git", "-C", str(r), "-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-qm", "init"],
                     check=True,
                 )
-            base = subprocess.run(
-                ["git", "-C", str(repo_b), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-            ).stdout.strip()
-            cr_tracked = "bad\rname.py"
-            cr_untracked = "untracked\rfile.py"
-            (repo_b / cr_tracked).write_text("line1\nline2\n", encoding="utf-8")
-            subprocess.run(["git", "-C", str(repo_b), "add", cr_tracked], check=True)
-            subprocess.run(
-                ["git", "-C", str(repo_b), "-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-qm", "add cr"],
-                check=True,
-            )
-            (repo_b / cr_untracked).write_text("u1\n", encoding="utf-8")
-
+            blobs = change_report.tree_blobs(repo_b, "HEAD")
             with mock.patch.dict(os.environ, {"GIT_DIR": str(repo_a / ".git"), "GIT_WORK_TREE": str(repo_a)}):
-                files = change_report.git(repo_b, "ls-files", text=False).stdout.split(b"\n")
-                self.assertIn(b"b.txt", files)
-                paths = change_report.changed_paths(repo_b, base)
-                self.assertIn(cr_tracked, paths)
-                self.assertIn(cr_untracked, paths)
-                added, removed = change_report.added_and_removed(repo_b, base)
-                self.assertIn(cr_tracked, added)
-                self.assertIn(cr_untracked, added)
-                self.assertEqual(removed, [])
-                blobs = change_report.tree_blobs(repo_b, "HEAD")
-                self.assertIn(cr_tracked, blobs)
-                counts = change_report.blob_line_counts(repo_b, {cr_tracked: blobs[cr_tracked]})
-                self.assertEqual(counts, {cr_tracked: 2})
-                lines = change_report.changed_lines(repo_b, base, [cr_tracked], head="HEAD")
-                self.assertEqual(lines, {cr_tracked: {1, 2}})
+                files = change_report.git(repo_b, "ls-files").stdout.strip().splitlines()
+                self.assertEqual(files, ["b.txt"])
+                counts = change_report.blob_line_counts(repo_b, {"b.txt": blobs["b.txt"]})
+                self.assertEqual(counts, {"b.txt": 1})
 
 
 if __name__ == "__main__":
