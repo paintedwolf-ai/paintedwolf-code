@@ -357,7 +357,7 @@ describe("sendChatPrompt", () => {
         appStore, stalledRecents(), async () => client,
         "sess-1", "proj-1", "/tmp/p", emptyProjects, "/exit",
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ consumed: "text-only" });
 
     expect(exitWorkflowRun).toHaveBeenCalledOnce();
     expect(getActiveWorkflowRun).toHaveBeenCalledTimes(2);
