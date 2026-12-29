@@ -276,6 +276,14 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		return err
 	}
 	owner := b.server.Server.Admin.Extensions.Mutations.Owner
+	extensionJournal.OnConflict = func(_ context.Context, notice extensionstate.RecoveryConflictNotice) {
+		b.startup.logger.Warn("extension recovery kept modified file",
+			"operation_id", notice.OperationID,
+			"scope", notice.Scope.Kind,
+			"project_id", notice.Scope.ProjectID,
+			"path", notice.Path,
+		)
+	}
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "extension-operations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		Run: func(ctx context.Context) error {

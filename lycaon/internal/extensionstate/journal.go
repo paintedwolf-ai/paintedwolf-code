@@ -18,10 +18,51 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// RecoveryConflictNotice reports that interrupted extension recovery kept
+// a modified file rather than overwriting it and closed the journal entry.
+type RecoveryConflictNotice struct {
+	OperationID string
+	Scope       Scope
+	Path        string
+}
+
+// ConflictNotifier optionally receives typed conflict notices during recovery.
+type ConflictNotifier interface {
+	ExtensionRecoveryConflict(ctx context.Context, notice RecoveryConflictNotice)
+}
+
 // SQLJournal persists extension operations in extension_operations.
 type SQLJournal struct {
-	db db.Handle
-	mu sync.Mutex
+	db              db.Handle
+	mu              sync.Mutex
+	OnConflict      func(ctx context.Context, notice RecoveryConflictNotice)
+	conflictNotices []RecoveryConflictNotice
+}
+
+// TakeConflictNotices returns and clears any conflict notices recorded during
+// recovery so each kept-file notice is surfaced once.
+func (j *SQLJournal) TakeConflictNotices() []RecoveryConflictNotice {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if len(j.conflictNotices) == 0 {
+		return nil
+	}
+	out := append([]RecoveryConflictNotice(nil), j.conflictNotices...)
+	j.conflictNotices = nil
+	return out
+}
+
+func (j *SQLJournal) recordConflict(ctx context.Context, events Emitter, notice RecoveryConflictNotice) {
+	j.mu.Lock()
+	j.conflictNotices = append(j.conflictNotices, notice)
+	handler := j.OnConflict
+	j.mu.Unlock()
+	if handler != nil {
+		handler(ctx, notice)
+	}
+	if notifier, ok := events.(ConflictNotifier); ok {
+		notifier.ExtensionRecoveryConflict(ctx, notice)
+	}
 }
 
 // NewSQLJournal wraps the store handle.
@@ -122,8 +163,6 @@ func (j *SQLJournal) Recover(ctx context.Context, publisher Publisher, events Em
 	return recoveryErr
 }
 
-var ErrRecoveryConflict = errors.New("extension state file modified during interrupted operation")
-
 func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publisher, events Emitter) error {
 	op := row.Op
 	scope, err := Scope{Kind: op.Scope, ProjectID: op.ProjectID, ProjectDir: op.ProjectDir}.normalize()
@@ -143,13 +182,21 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 		// Verify both files before writing either: restore only when each file
 		// still matches either the recorded previous state or the staged bytes.
 		// On conflict, keep both files untouched, close the conflicting journal
-		// row so later changes can proceed, and report which file conflicted.
+		// row so startup and later changes proceed, and emit a typed notice once.
 		desiredOK, err := fileMatchesPrevOrNext(op.DesiredPath, op.PrevDesired, op.PrevDesiredGone, op.NextDesired)
 		if err != nil {
 			return err
 		}
 		if !desiredOK {
-			return errors.Join(fmt.Errorf("%w: %s", ErrRecoveryConflict, op.DesiredPath), j.Finish(ctx, row.ID))
+			if err := j.Finish(ctx, row.ID); err != nil {
+				return err
+			}
+			j.recordConflict(ctx, events, RecoveryConflictNotice{
+				OperationID: row.ID,
+				Scope:       scope,
+				Path:        op.DesiredPath,
+			})
+			return nil
 		}
 		if strings.TrimSpace(op.LockPath) != "" {
 			lockOK, err := fileMatchesPrevOrNext(op.LockPath, op.PrevLock, op.PrevLockGone, op.NextLock)
@@ -157,7 +204,15 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 				return err
 			}
 			if !lockOK {
-				return errors.Join(fmt.Errorf("%w: %s", ErrRecoveryConflict, op.LockPath), j.Finish(ctx, row.ID))
+				if err := j.Finish(ctx, row.ID); err != nil {
+					return err
+				}
+				j.recordConflict(ctx, events, RecoveryConflictNotice{
+					OperationID: row.ID,
+					Scope:       scope,
+					Path:        op.LockPath,
+				})
+				return nil
 			}
 		}
 		// Restore the recorded source state.

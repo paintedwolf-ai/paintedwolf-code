@@ -1,20 +1,28 @@
 package extensionstate
 
 import (
-	"errors"
+	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type recordingConflictEmitter struct {
+	fakeEmitter
+	notices []RecoveryConflictNotice
+}
+
+func (e *recordingConflictEmitter) ExtensionRecoveryConflict(_ context.Context, n RecoveryConflictNotice) {
+	e.notices = append(e.notices, n)
+}
+
 func TestJournalRecoverReportsConflictAndAllowsSubsequentChanges(t *testing.T) {
 	ctx := t.Context()
 
-	t.Run("desired modified in between keeps both files, closes conflict, and unblocks same and other project", func(t *testing.T) {
+	t.Run("desired modified in between keeps both files, settles with typed notice once, and unblocks same and other project", func(t *testing.T) {
 		sqlDB := journalDB(t)
 		_, err := sqlDB.ExecContext(ctx, `INSERT INTO projects(id, name, last_opened_at, created_at) VALUES('proj-2','P2','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
 		testutil.FailErr(t, "seed proj-2", err)
@@ -46,12 +54,20 @@ func TestJournalRecoverReportsConflictAndAllowsSubsequentChanges(t *testing.T) {
 		})
 		testutil.FailErr(t, "begin", err)
 
-		err = j.Recover(ctx, nil, nil)
-		if !errors.Is(err, ErrRecoveryConflict) || !strings.Contains(err.Error(), desiredPath) {
-			t.Fatalf("Recover err = %v, want ErrRecoveryConflict naming %s", err, desiredPath)
-		}
+		emitter := &recordingConflictEmitter{}
+		testutil.FailErr(t, "recover settled conflict", j.Recover(ctx, nil, emitter))
 		if journalPresent(t, sqlDB, id) {
 			t.Fatal("conflicting operation remained pending in journal")
+		}
+		if len(emitter.notices) != 1 || emitter.notices[0].Path != desiredPath || emitter.notices[0].OperationID != id {
+			t.Fatalf("conflict notices = %+v, want 1 notice for %s (%s)", emitter.notices, desiredPath, id)
+		}
+		taken := j.TakeConflictNotices()
+		if len(taken) != 1 || taken[0].Path != desiredPath {
+			t.Fatalf("TakeConflictNotices first = %+v, want 1 notice for %s", taken, desiredPath)
+		}
+		if second := j.TakeConflictNotices(); len(second) != 0 {
+			t.Fatalf("TakeConflictNotices second = %+v, want empty (notice must be delivered once)", second)
 		}
 		gotDesired, readErr := os.ReadFile(desiredPath)
 		testutil.FailErr(t, "read desired", readErr)
@@ -64,8 +80,11 @@ func TestJournalRecoverReportsConflictAndAllowsSubsequentChanges(t *testing.T) {
 			t.Fatalf("lock modified despite desired conflict: got %q, want %q", gotLock, nextLock)
 		}
 
-		// Subsequent recovery succeeds cleanly with zero pending blockers.
-		testutil.FailErr(t, "recover after conflict closed", j.Recover(ctx, nil, nil))
+		// Subsequent recovery succeeds cleanly with zero notices.
+		testutil.FailErr(t, "recover after conflict closed", j.Recover(ctx, nil, emitter))
+		if len(emitter.notices) != 1 {
+			t.Fatalf("conflict notice emitted more than once: %+v", emitter.notices)
+		}
 
 		// Later change in the SAME project succeeds.
 		sameNext := []byte("desired: after-conflict\n")
@@ -84,7 +103,7 @@ func TestJournalRecoverReportsConflictAndAllowsSubsequentChanges(t *testing.T) {
 		testutil.FailErr(t, "begin same project", err)
 		testutil.FailErr(t, "write same desired", os.WriteFile(desiredPath, sameNext, 0o600))
 		testutil.FailErr(t, "write same lock", os.WriteFile(lockPath, sameNextLock, 0o600))
-		testutil.FailErr(t, "recover same project", j.Recover(ctx, nil, nil))
+		testutil.FailErr(t, "recover same project", j.Recover(ctx, nil, emitter))
 		if journalPresent(t, sqlDB, sameID) {
 			t.Fatal("same-project operation remained pending after recover")
 		}
@@ -108,13 +127,13 @@ func TestJournalRecoverReportsConflictAndAllowsSubsequentChanges(t *testing.T) {
 		testutil.FailErr(t, "begin other project", err)
 		testutil.FailErr(t, "write other desired", os.WriteFile(otherDesired, otherNext, 0o600))
 		testutil.FailErr(t, "write other lock", os.WriteFile(otherLock, otherNextLock, 0o600))
-		testutil.FailErr(t, "recover other project", j.Recover(ctx, nil, nil))
+		testutil.FailErr(t, "recover other project", j.Recover(ctx, nil, emitter))
 		if journalPresent(t, sqlDB, otherID) {
 			t.Fatal("other-project operation remained pending after recover")
 		}
 	})
 
-	t.Run("lock modified in between keeps desired untouched and closes conflict", func(t *testing.T) {
+	t.Run("lock modified in between keeps desired untouched and settles with typed notice", func(t *testing.T) {
 		sqlDB := journalDB(t)
 		j := NewSQLJournal(sqlDB)
 		dir := t.TempDir()
@@ -143,12 +162,13 @@ func TestJournalRecoverReportsConflictAndAllowsSubsequentChanges(t *testing.T) {
 		})
 		testutil.FailErr(t, "begin", err)
 
-		err = j.Recover(ctx, nil, nil)
-		if !errors.Is(err, ErrRecoveryConflict) || !strings.Contains(err.Error(), lockPath) {
-			t.Fatalf("Recover err = %v, want ErrRecoveryConflict naming %s", err, lockPath)
-		}
+		emitter := &recordingConflictEmitter{}
+		testutil.FailErr(t, "recover settled lock conflict", j.Recover(ctx, nil, emitter))
 		if journalPresent(t, sqlDB, id) {
 			t.Fatal("conflicting lock operation remained pending in journal")
+		}
+		if len(emitter.notices) != 1 || emitter.notices[0].Path != lockPath {
+			t.Fatalf("lock conflict notices = %+v, want 1 notice for %s", emitter.notices, lockPath)
 		}
 		gotDesired, readErr := os.ReadFile(desiredPath)
 		testutil.FailErr(t, "read desired", readErr)
