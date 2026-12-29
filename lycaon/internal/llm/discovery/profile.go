@@ -426,12 +426,21 @@ func decodeDiscoveryOpenRouterRecords(r io.Reader) ([]discoveryCatalogRecord, er
 			CacheReadPriceRaw:   strings.TrimSpace(item.Pricing.CacheRead),
 			CacheWritePriceRaw:  strings.TrimSpace(item.Pricing.CacheWrite),
 			OutputPriceRaw:      strings.TrimSpace(item.Pricing.Completion),
-			OutputModalities:    append([]string(nil), item.Architecture.OutputModalities...),
-			InputModalities:     append([]string(nil), item.Architecture.InputModalities...),
-			SupportedParameters: append([]string(nil), item.SupportedParameters...),
+			OutputModalities:    cloneStringSlicePreserveEmpty(item.Architecture.OutputModalities),
+			InputModalities:     cloneStringSlicePreserveEmpty(item.Architecture.InputModalities),
+			SupportedParameters: cloneStringSlicePreserveEmpty(item.SupportedParameters),
 		})
 	}
 	return out, nil
+}
+
+func cloneStringSlicePreserveEmpty(src []string) []string {
+	if src == nil {
+		return nil
+	}
+	out := make([]string, len(src))
+	copy(out, src)
+	return out
 }
 
 func decodeDiscoveryMistralRecords(r io.Reader) ([]discoveryCatalogRecord, error) {
