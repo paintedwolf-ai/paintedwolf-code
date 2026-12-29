@@ -60,7 +60,10 @@ func (s *Execution) HandleInvokeSessionCommand(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	p, _ := s.Projects.Get(r.Context(), sess.ProjectID)
+	p, ok := requestscope.ProjectByID(s.Projects, s.responses, w, r, sess.ProjectID)
+	if !ok {
+		return
+	}
 	s.invokeCommand(w, r, invokeScope{
 		route:      wire.ContributionInvocationSession,
 		projectID:  sess.ProjectID,
