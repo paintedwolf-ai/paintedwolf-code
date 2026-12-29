@@ -106,7 +106,9 @@ export function SourceReader(props: {
   let preparation: Promise<void> = Promise.resolve();
   let generation = 0;
   let displayed: { access: SourceReaderAccess; mode: ComparisonMode } | undefined;
-  let paintedAccess: SourceReaderAccess | undefined = restoredWindow ? initial.access : undefined;
+  let painted: { access: SourceReaderAccess; side: ReaderSide } | undefined = restoredWindow
+    ? { access: initial.access, side: readerContentSide(restoredWindow.change) }
+    : undefined;
   let controller = new AbortController();
   let session: SourceComparisonSession | undefined;
   let detach: (() => void) | undefined;
@@ -127,9 +129,9 @@ export function SourceReader(props: {
   const reportError = (cause: unknown): void => { setError(cause); };
   // A projection rebase cancels reads in the outgoing coordinates; the followed window rescans the viewport.
   const superseded = (cause: unknown): boolean => cause instanceof DOMException && cause.name === "AbortError";
-  const publish = (next: ReaderSlot[], reset = false, owner?: SourceReaderAccess) => {
-    if (reset) paintedAccess = owner;
-    else if (owner) paintedAccess = owner;
+  const publish = (next: ReaderSlot[], reset = false, displayedSource?: { access: SourceReaderAccess; side: ReaderSide }) => {
+    if (reset) painted = displayedSource;
+    else if (displayedSource) painted = displayedSource;
     // Loads rebuild windows from fresh objects; an unchanged window keeps its published slots.
     if (!reset && sameWindow(slots, next)) return;
     slots = next;
@@ -140,8 +142,12 @@ export function SourceReader(props: {
     const anchor = reset ? undefined : splitEditors?.viewportAnchor() ?? editors[0]?.viewportAnchor();
     const window = comparisonWindow(next, session?.state()?.comparison?.summary?.rows ?? 0, prefs().fontSize * prefs().lineHeight);
     frames = next;
-    publish(window, reset, displayed?.access);
     const classification = untrack(change);
+    publish(
+      window,
+      reset,
+      displayed ? { access: displayed.access, side: readerContentSide(classification ?? "changed") } : undefined,
+    );
     if (props.scrollPastEnd === false && displayed && classification) {
       publishedWindow = { mode: displayed.mode, change: classification, slots, height: retainedHeight() };
       inlineWindows.set(displayed.access, publishedWindow);
@@ -223,7 +229,7 @@ export function SourceReader(props: {
   function buildEditors(after: HTMLElement, before: HTMLDivElement | undefined, divided: boolean): () => void {
     const make = (parent: HTMLElement, side?: ReaderSide) => new ReaderEditor({
       surface: "reader", label: `Text of ${props.path}`,
-      parent, side, scrollPastEnd: props.scrollPastEnd, changes: () => readerShowsChangeMarks(untrack(change) ?? "changed") && isSourceComparisonDisplayModeInterleaved(untrack(mode)), facts: facts.show, hideFacts: facts.hide, prefs: untrack(prefs), access: () => paintedAccess, fullSide,
+      parent, side, scrollPastEnd: props.scrollPastEnd, changes: () => readerShowsChangeMarks(untrack(change) ?? "changed") && isSourceComparisonDisplayModeInterleaved(untrack(mode)), facts: facts.show, hideFacts: facts.hide, prefs: untrack(prefs), access: () => painted?.access, fullSide: () => painted?.side ?? fullSide(),
       load: (slot, offset) => { void loadRange(slot, offset); }, error: reportError,
       heightChanged: (_editor, height) => { setContentHeight(Math.max(60, height + 36)); splitEditors?.measure(); retainContentHeight(); },
       scroll: editor => { splitEditors?.scroll(editor); captureViewState(editor); },
@@ -263,7 +269,7 @@ export function SourceReader(props: {
       return { access: props.access, mode: mode(), current: props.current, split: props.split };
     },
     (request) => untrack(() => {
-      if (!request) { generation++; detach?.(); detach = undefined; controller.abort(); return; }
+      if (!request) { generation++; navigating = false; detach?.(); detach = undefined; controller.abort(); return; }
       const { access, current, split } = request;
       if (displayed && displayed.access !== access) {
         const defaultMode = current ? "after" : "changes";
@@ -281,7 +287,7 @@ export function SourceReader(props: {
         const viewport = savedEditorState?.access === access && savedEditorState.viewport
           || editors.at(-1)?.viewportAnchor();
         savedEditorState = undefined;
-        generation++; controller.abort();
+        generation++; navigating = false; controller.abort();
         controller = new AbortController();
         const token = generation;
         detach ??= current.attach();
@@ -306,7 +312,7 @@ export function SourceReader(props: {
       session = undefined; detach?.(); detach = undefined;
       if (previous) void previous.close().catch(reportError);
       displayed = { access, mode: requestedMode };
-      generation++; controller.abort(); controller = new AbortController();
+      generation++; navigating = false; controller.abort(); controller = new AbortController();
       const token = generation;
       snapshotSHA = "";
       // The current comparison stays visible until the next window loads.
@@ -365,8 +371,8 @@ export function SourceReader(props: {
       await loadWindow(frame.span.start);
       if (token !== generation || current !== session || navigation !== navigationGeneration) return;
       for (const editor of editors) editor.reveal(MAIN_SECTION, row, match);
-    } catch (cause) { if (token === generation) throw cause; }
-    finally { if (navigation === navigationGeneration) { navigating = false; followProjection(); } }
+    } catch (cause) { if (token === generation && navigation === navigationGeneration) throw cause; }
+    finally { if (token === generation && navigation === navigationGeneration) { navigating = false; followProjection(); } }
   }
 
   async function revealRow(row: number, match?: SourceReaderMatch): Promise<void> {
@@ -418,9 +424,14 @@ export function SourceReader(props: {
           await revealRowWithToken(selected.index, { row: selected.index, from: at, to: at }, token, navigation);
         }
       } catch (cause) { if (token === generation && navigation === navigationGeneration) throw cause; }
+      finally { if (token === generation && navigation === navigationGeneration && navigating) { navigating = false; followProjection(); } }
     },
     focus: () => (editors.find(editor => editor.view.hasFocus) ?? editors[editors.length - 1])?.view.focus(),
-    fullFile: () => setMode("full"), content: () => props.access.content(fullSide()), revealRow,
+    fullFile: () => setMode("full"),
+    content: () => painted
+      ? painted.access.content(painted.side)
+      : Promise.reject(new Error("No source comparison is currently displayed.")),
+    revealRow,
   };
   createEffect(
     () => ({ notify: props.onHandle }),
@@ -430,7 +441,7 @@ export function SourceReader(props: {
       return () => notify(undefined);
     },
   );
-  onCleanup(() => { generation++; controller.abort(); stopUpdates?.(); detach?.(); if (session) void session.close().catch(() => {}); props.onReady?.(false); });
+  onCleanup(() => { generation++; navigating = false; controller.abort(); stopUpdates?.(); detach?.(); if (session) void session.close().catch(() => {}); props.onReady?.(false); });
   bindFindableView({ id: `source-reader:${crypto.randomUUID()}`, root: host, primary: () => !!props.primaryFind && interactive(), enabled: interactive });
   observeSurfaceFailure(SOURCE_COMPARISON_FAILURE, error, () => props.projectId);
   const searchState = bindReaderFind({ access: () => props.find === false || !interactive() ? undefined : props.access, host, reveal: revealRow });
