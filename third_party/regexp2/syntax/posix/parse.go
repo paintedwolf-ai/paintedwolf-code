@@ -751,7 +751,7 @@ func (p *parser) factor(sub []*Regexp) []*Regexp {
 			ifirst = p.leadingRegexp(sub[i])
 			if first != nil && equalMetered(first, ifirst, p.budget) &&
 				// first must be a character class OR a fixed repeat of a character class.
-				(isCharClass(first, p.budget) || (first.Op == OpRepeat && first.Min == first.Max && isCharClass(first.Sub[0], p.budget))) {
+				(p.isCharClass(first) || (first.Op == OpRepeat && first.Min == first.Max && p.isCharClass(first.Sub[0]))) {
 				continue
 			}
 		}
@@ -800,7 +800,7 @@ func (p *parser) factor(sub []*Regexp) []*Regexp {
 		//
 		// Invariant: sub[start:i] consists of regexps that are either
 		// literal runes or character classes.
-		if i < len(sub) && isCharClass(sub[i], p.budget) {
+		if i < len(sub) && p.isCharClass(sub[i]) {
 			continue
 		}
 
@@ -1413,13 +1413,21 @@ func (p *parser) parseInt(s string) (n int, rest string, ok bool) {
 	return
 }
 
+// isHostMarker reports whether r is in the host-reserved private-use marker
+// range (U+10FF00..U+10FFFF), matching syntax.IsMarker.
+func isHostMarker(r rune) bool {
+	return r >= 0x10FF00 && r <= 0x10FFFF
+}
+
 // can this be represented as a character class?
 // single-rune literal string, char class, ., and .|\n.
-func isCharClass(re *Regexp, m *budget.Meter) bool {
-	m.Step(1)
+func (p *parser) isCharClass(re *Regexp) bool {
+	p.budget.Step(1)
 
-	return re.Op == OpLiteral && len(re.Rune) == 1 ||
-		re.Op == OpCharClass ||
+	if re.Op == OpLiteral && len(re.Rune) == 1 {
+		return p.flags&HostMarkers == 0 || !isHostMarker(re.Rune[0])
+	}
+	return re.Op == OpCharClass ||
 		re.Op == OpAnyCharNotNL ||
 		re.Op == OpAnyChar
 }
@@ -1504,7 +1512,7 @@ func (p *parser) swapVerticalBar() bool {
 	// If above and below vertical bar are literal or char class,
 	// can merge into a single char class.
 	n := len(p.stack)
-	if n >= 3 && p.stack[n-2].Op == opVerticalBar && isCharClass(p.stack[n-1], p.budget) && isCharClass(p.stack[n-3], p.budget) {
+	if n >= 3 && p.stack[n-2].Op == opVerticalBar && p.isCharClass(p.stack[n-1]) && p.isCharClass(p.stack[n-3]) {
 		re1 := p.stack[n-1]
 		re3 := p.stack[n-3]
 		// Make re3 the more complex of the two.
