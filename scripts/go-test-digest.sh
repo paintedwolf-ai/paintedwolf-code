@@ -37,7 +37,6 @@ NAME="go-test"
 SHORT_FLAG=(-short)
 RACE_FLAG=()
 BUILD_TAGS=""
-EXCLUDE_PKG=""
 RAW="${LOGDIR}/go-test.json"
 GO_TEST_TIMEOUT_SECONDS="${PW_GO_TEST_TIMEOUT_SECONDS:-}"
 
@@ -45,11 +44,6 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --name)
       NAME="$2"
-      shift 2
-      ;;
-    --exclude-pkg)
-      # Extended regex matched against package import paths.
-      EXCLUDE_PKG="$2"
       shift 2
       ;;
     --tags)
@@ -71,6 +65,10 @@ while [[ $# -gt 0 ]]; do
     --)
       shift
       break
+      ;;
+    --*)
+      echo "go-test-digest: unknown option: $1" >&2
+      exit 2
       ;;
     *)
       break
@@ -164,19 +162,6 @@ if [[ -n "${REPLAY_MANIFEST}" ]]; then
   P_INTRA="${GO_TEST_PARALLEL:?replay manifest has no test concurrency}"
   GO_TEST_TIMEOUT_SECONDS="${PW_GO_TEST_TIMEOUT_SECONDS:?replay manifest has no watchdog timeout}"
 else
-  if [[ ${#PKGS[@]} -eq 1 && "${PKGS[0]}" == "./..." && -n "${EXCLUDE_PKG}" ]]; then
-    GO_LIST_OUT="$(go list ./...)"
-    FILTERED=()
-    while IFS= read -r pkg; do
-      FILTERED+=("$pkg")
-    done < <(printf '%s\n' "${GO_LIST_OUT}" | grep -Ev "${EXCLUDE_PKG}" || true)
-    if ((${#FILTERED[@]} == 0)); then
-      echo "go-test-digest: no packages left after --exclude-pkg ${EXCLUDE_PKG}" >&2
-      exit 1
-    fi
-    PKGS=("${FILTERED[@]}")
-  fi
-
   P_PKGS="${GO_TEST_P:?verification admission must set GO_TEST_P}"
   P_INTRA="${GO_TEST_PARALLEL:?verification admission must set GO_TEST_PARALLEL}"
   if [[ -z "${GO_TEST_TIMEOUT_SECONDS}" ]]; then

@@ -39,10 +39,34 @@ class Scope:
         return f"change base {self.base[:12]} ({self.label}); {len(self.paths)} changed path(s)"
 
 
-def git(root, *args, check=True):
-    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+_GIT_LOCAL_ENV_VARS = frozenset({
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+})
+
+
+def _git_env():
+    return {k: v for k, v in os.environ.items() if k not in _GIT_LOCAL_ENV_VARS}
+
+
+def git(root, *args, check=True, text=True):
+    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=text, env=_git_env())
     if check and result.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)}: {result.stderr.strip()}")
+        stderr = result.stderr if text else result.stderr.decode("utf-8", errors="replace")
+        raise RuntimeError(f"git {' '.join(args)}: {stderr.strip()}")
     return result
 
 
@@ -64,33 +88,40 @@ def resolve(root):
 def untracked(root, head):
     """Untracked work counts only when the change ends at the working tree."""
     if head:
-        return ""
-    return git(root, "ls-files", "--others", "--exclude-standard", "-z").stdout
+        return []
+    raw = git(root, "ls-files", "--others", "--exclude-standard", "-z", text=False).stdout
+    return [os.fsdecode(path) for path in raw.split(b"\0") if path]
 
 
 def changed_paths(root, base, head=None):
     """Paths changed from base to head, or to the working tree when head is None."""
-    diff = git(root, "diff", "--name-only", "--no-renames", "-z", base, *filter(None, [head])).stdout
-    return sorted({path for path in (diff + untracked(root, head)).split("\0") if path})
+    diff = git(root, "diff", "--name-only", "--no-renames", "-z", base, *filter(None, [head]), text=False).stdout
+    paths = {os.fsdecode(path) for path in diff.split(b"\0") if path}
+    paths.update(untracked(root, head))
+    return sorted(paths)
 
 
 def added_and_removed(root, base, head=None):
     """Paths the change added (untracked files included) and paths it removed."""
     added, removed = set(), set()
-    fields = git(root, "diff", "--name-status", "--no-renames", "-z", base, *filter(None, [head])).stdout.split("\0")
+    fields = git(root, "diff", "--name-status", "--no-renames", "-z", base, *filter(None, [head]),
+                 text=False).stdout.split(b"\0")
     for status, path in zip(fields[0::2], fields[1::2]):
-        if status == "A":
-            added.add(path)
-        elif status == "D":
-            removed.add(path)
-    added |= {path for path in untracked(root, head).split("\0") if path}
+        if not path:
+            continue
+        decoded = os.fsdecode(path)
+        if status == b"A":
+            added.add(decoded)
+        elif status == b"D":
+            removed.add(decoded)
+    added.update(untracked(root, head))
     return sorted(added), sorted(removed)
 
 
 def tree_blobs(root, revision):
-    entries = git(root, "ls-tree", "-r", "-z", revision).stdout
-    return {path: metadata.split()[2] for entry in entries.split("\0") if entry
-            for metadata, path in [entry.split("\t", 1)] if metadata.split()[1] == "blob"}
+    entries = git(root, "ls-tree", "-r", "-z", revision, text=False).stdout
+    return {os.fsdecode(path): metadata.split()[2].decode("ascii") for entry in entries.split(b"\0") if entry
+            for metadata, path in [entry.split(b"\t", 1)] if metadata.split()[1] == b"blob"}
 
 
 def blob_line_counts(root, objects):
@@ -99,7 +130,7 @@ def blob_line_counts(root, objects):
         return {}
     result = subprocess.run(["git", "-C", str(root), "cat-file", "--batch"],
                             input="".join(oid + "\n" for oid in objects.values()).encode(),
-                            capture_output=True, check=True)
+                            capture_output=True, check=True, env=_git_env())
     counts, offset = {}, 0
     for path, oid in objects.items():
         end = result.stdout.index(b"\n", offset)
@@ -120,18 +151,19 @@ def changed_lines(root, base, paths, head=None):
     selected, out = set(paths), {}
     base_paths = tree_blobs(root, base)
     diff = git(root, "diff", "--raw", "-z", "--patch", "--no-color", "--no-ext-diff",
-               "--no-renames", "--submodule=short", "-U0", base, *filter(None, [head])).stdout
+               "--no-renames", "--submodule=short", "-U0", base, *filter(None, [head]), text=False).stdout
     if diff:
-        raw, separator, patch_text = diff.partition("\0\0")
-        records = raw.split("\0")
-        patches = re.split(r"(?m)^diff --git ", patch_text)[1:]
+        raw, separator, patch_bytes = diff.partition(b"\0\0")
+        records = raw.split(b"\0")
+        patches = re.split(r"(?m)^diff --git ", patch_bytes.decode("utf-8", errors="replace"))[1:]
         if not separator or len(records) != 2 * len(patches):
             raise RuntimeError("git diff returned an unexpected raw/patch inventory")
-        for path, patch_text in zip(records[1::2], patches):
+        for path_bytes, patch_text in zip(records[1::2], patches):
+            path = os.fsdecode(path_bytes)
             if path not in selected or path not in base_paths:
                 continue
             lines = set()
-            for line in patch_text.splitlines():
+            for line in patch_text.split("\n"):
                 match = HUNK.match(line)
                 if match:
                     start, count = int(match.group(1)), int(match.group(2) or "1")

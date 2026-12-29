@@ -39,6 +39,27 @@ def completion_command(arguments):
     return command, arguments[2:]
 
 
+def _lock_held(directory, name):
+    lock_path = directory / name
+    if not lock_path.is_file() or os.name == "nt":
+        return False
+    import fcntl
+    try:
+        with lock_path.open("a+") as stream:
+            try:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        return True
+    return False
+
+
+def _job_locks_held(directory):
+    return _lock_held(directory, "completion.lock") or _lock_held(directory, "notification.lock")
+
+
 def prune_jobs(jobs_dir, keep=100):
     if not jobs_dir.is_dir():
         return
@@ -46,7 +67,7 @@ def prune_jobs(jobs_dir, keep=100):
         entries = sorted((p for p in jobs_dir.iterdir() if p.is_dir() and (p / "job.json").is_file()),
                          key=lambda p: (p / "job.json").stat().st_mtime, reverse=True)
         for old in entries[keep:]:
-            if (old / "result.json").is_file():
+            if (old / "result.json").is_file() and not _job_locks_held(old):
                 shutil.rmtree(old, ignore_errors=True)
     except OSError:
         pass
@@ -94,6 +115,7 @@ def _project_evidence(evidence_path, names, arguments):
 
 def supervise(directory, binary, root, arguments, script, lock_file, names=None):
     directory = Path(directory)
+    notification_lock = None
     with (directory / "completion.lock").open("a+") as completion:
         lock_file(completion)
         print("ready", flush=True)
@@ -125,16 +147,23 @@ def supervise(directory, binary, root, arguments, script, lock_file, names=None)
             if error:
                 result["reason"] = error
             write_json(directory / "result.json", result)
-    callback = read_json(directory / "job.json").get("on_complete")
-    if callback:
-        with (directory / "notification.log").open("ab", buffering=0) as log:
-            try:
-                delivered = subprocess.run([*callback, json.dumps(result)], cwd=root, stdin=subprocess.DEVNULL,
-                                           stdout=log, stderr=log, timeout=30, check=False)
-                notification = {"exit_code": delivered.returncode}
-            except (OSError, subprocess.TimeoutExpired) as failure:
-                notification = {"exit_code": 2, "reason": str(failure)}
-            write_json(directory / "notification.json", notification)
+        callback = read_json(directory / "job.json").get("on_complete")
+        if callback:
+            # Acquire the notification lock before releasing the completion lock so waiters proceed without races.
+            notification_lock = (directory / "notification.lock").open("a+")
+            lock_file(notification_lock)
+    if notification_lock is not None:
+        try:
+            with (directory / "notification.log").open("ab", buffering=0) as log:
+                try:
+                    delivered = subprocess.run([*callback, json.dumps(result)], cwd=root, stdin=subprocess.DEVNULL,
+                                               stdout=log, stderr=log, timeout=30, check=False)
+                    notification = {"exit_code": delivered.returncode}
+                except (OSError, subprocess.TimeoutExpired) as failure:
+                    notification = {"exit_code": 2, "reason": str(failure)}
+                write_json(directory / "notification.json", notification)
+        finally:
+            notification_lock.close()
     return 0
 
 
