@@ -2,9 +2,7 @@ package call
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 )
@@ -40,41 +38,6 @@ func (s *SQLStore) projectDir(ctx context.Context, sessionID string) (string, er
 		return "", ErrSessionNotFound
 	}
 	return dir, nil
-}
-
-// InsertReservation records a path reservation for an agent on a session.
-func (s *SQLStore) InsertReservation(ctx context.Context, sessionID, agent, path string) error {
-	return s.queries.InsertCallReservation(ctx, db.InsertCallReservationParams{
-		Path:      path,
-		Agent:     agent,
-		SessionID: db.NullString(sessionID),
-		CreatedAt: timelayout.Format(time.Now().UTC()),
-	})
-}
-
-// ReservationHolder returns the agent holding path in projectDir, if any.
-func (s *SQLStore) ReservationHolder(ctx context.Context, projectDir, path, exceptAgent string) (string, error) {
-	holder, err := s.queries.GetCallReservationHolder(ctx, db.GetCallReservationHolderParams{
-		Path:        path,
-		ExceptAgent: exceptAgent,
-		ProjectDir:  projectDir,
-	})
-	if db.IsNoRows(err) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(holder), nil
-}
-
-// DeleteReservation removes one reservation row.
-func (s *SQLStore) DeleteReservation(ctx context.Context, sessionID, agent, path string) error {
-	return s.queries.DeleteCallReservation(ctx, db.DeleteCallReservationParams{
-		SessionID: db.NullString(sessionID),
-		Agent:     agent,
-		Path:      path,
-	})
 }
 
 // DeleteAllReservationsForAgent clears every reservation for an agent on a session.
