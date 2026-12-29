@@ -46,10 +46,13 @@ export function EditReviewSettingsPanel(props: Props) {
   let draftBaseRevision: string | undefined;
   let baseRulesJson = "[]";
   let inFlightSaves = 0;
+  let saveSeq = 0;
+  let inFlightSaveId: number | undefined;
   let inFlightScopeKey: string | undefined;
   let inFlightPayloadJson: string | undefined;
   let pendingTrailingSave:
     | {
+        waitsForSaveId: number;
         projectId: string | undefined;
         scopeKey: string;
         payloadRules: ContentReviewRule[];
@@ -128,10 +131,13 @@ export function EditReviewSettingsPanel(props: Props) {
     currentReview: ReviewSettingsResponse,
     payloadRules: ContentReviewRule[],
     savedVersion: number,
+    explicitExpectedRevision?: string,
   ) => {
     props.settingsStore.actions.setError(undefined);
     inFlightSaves += 1;
-    const expectedRevision = draftBaseRevision ?? currentReview.revision;
+    const saveId = ++saveSeq;
+    inFlightSaveId = saveId;
+    const expectedRevision = explicitExpectedRevision ?? draftBaseRevision ?? currentReview.revision;
     inFlightScopeKey = saveScopeKey;
     inFlightPayloadJson = JSON.stringify(payloadRules);
     let nextReviewForTrailing: ReviewSettingsResponse | undefined;
@@ -176,32 +182,30 @@ export function EditReviewSettingsPanel(props: Props) {
     } finally {
       inFlightSaves -= 1;
       if (inFlightSaves === 0) {
+        inFlightSaveId = undefined;
         inFlightScopeKey = undefined;
         inFlightPayloadJson = undefined;
+      }
+      if (!nextReviewForTrailing && pendingTrailingSave?.waitsForSaveId === saveId) {
+        pendingTrailingSave = undefined;
       }
     }
     if (
       nextReviewForTrailing &&
       pendingTrailingSave &&
+      pendingTrailingSave.waitsForSaveId === saveId &&
       pendingTrailingSave.scopeKey === saveScopeKey
     ) {
       const trailing = pendingTrailingSave;
       pendingTrailingSave = undefined;
-      const prevBaseRev = draftBaseRevision;
-      draftBaseRevision = nextReviewForTrailing.revision;
-      try {
-        await saveReviewForScope(
-          trailing.projectId,
-          trailing.scopeKey,
-          nextReviewForTrailing,
-          trailing.payloadRules,
-          trailing.savedVersion,
-        );
-      } finally {
-        if (activeScopeKey() !== saveScopeKey) {
-          draftBaseRevision = prevBaseRev;
-        }
-      }
+      await saveReviewForScope(
+        trailing.projectId,
+        trailing.scopeKey,
+        nextReviewForTrailing,
+        trailing.payloadRules,
+        trailing.savedVersion,
+        nextReviewForTrailing.revision,
+      );
     }
   };
 
@@ -266,9 +270,10 @@ export function EditReviewSettingsPanel(props: Props) {
           (failedVersion === undefined || draftVersion !== failedVersion) &&
           prevCompareJson !== JSON.stringify(prevRules);
         if (prevValid && prevScopeKey !== undefined) {
-          if (inFlightSaves > 0 && inFlightScopeKey === prevScopeKey) {
+          if (inFlightSaves > 0 && inFlightScopeKey === prevScopeKey && inFlightSaveId !== undefined) {
             autoSave.cancel();
             pendingTrailingSave = {
+              waitsForSaveId: inFlightSaveId,
               projectId: prevProjectId,
               scopeKey: prevScopeKey,
               payloadRules: prevRules,
@@ -276,7 +281,14 @@ export function EditReviewSettingsPanel(props: Props) {
             };
           } else if (autoSave.hasPending()) {
             autoSave.cancel();
-            void saveReviewForScope(prevProjectId, prevScopeKey, prevReview, prevRules, draftVersion);
+            void saveReviewForScope(
+              prevProjectId,
+              prevScopeKey,
+              prevReview,
+              prevRules,
+              draftVersion,
+              draftBaseRevision ?? prevReview.revision,
+            );
           }
         }
         const isStaleFromPreviousScope = review != null && review === prevReview;
@@ -325,11 +337,13 @@ export function EditReviewSettingsPanel(props: Props) {
         reviewMatchesActiveScope() &&
         rejected().length === 0 &&
         !draftRevisionDiverged() &&
+        inFlightSaveId !== undefined &&
         inFlightPayloadJson !== undefined &&
         inFlightPayloadJson !== JSON.stringify(currentRules)
       ) {
         autoSave.cancel();
         pendingTrailingSave = {
+          waitsForSaveId: inFlightSaveId,
           projectId: scope.projectId,
           scopeKey: inFlightScopeKey,
           payloadRules: currentRules,
