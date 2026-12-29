@@ -21,6 +21,7 @@ if str(_BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(_BENCHMARK_DIR))
 
 import benchmark_verdict as bv
+from git_fixture import fixture_git_env
 
 _CF05_VERDICT_MAP: dict[object, str] = {
     "PASS": bv.PASS,
@@ -408,7 +409,7 @@ def run_f01_instance(
 
 def _git(cwd: Path, *args: str) -> str:
     env = {
-        **os.environ,
+        **fixture_git_env(),
         "GIT_AUTHOR_NAME": "CF05 Runner",
         "GIT_AUTHOR_EMAIL": "cf05@example.com",
         "GIT_COMMITTER_NAME": "CF05 Runner",

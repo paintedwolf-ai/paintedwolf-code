@@ -2170,19 +2170,29 @@ def select_slots(
     family: str | None = None,
     slot: str | None = None,
 ) -> list[SlotSpec]:
+    import sys as _sys
+    _bench = str(pathlib.Path(__file__).resolve().parent.parent)
+    if _bench not in _sys.path:
+        _sys.path.insert(0, _bench)
+    import benchmark_verdict as bv
+
     card_norm = card.strip().lower()
-    fam_norm = family.strip().upper() if family else None
-    slot_norm = slot.strip() if slot else None
-    out: list[SlotSpec] = []
-    for spec in SLOT_SPECS:
-        if card_norm != "all" and spec.card != card_norm:
-            continue
-        if fam_norm and spec.family != fam_norm:
-            continue
-        if slot_norm and spec.slot_id != slot_norm:
-            continue
-        out.append(spec)
-    return out
+    if card_norm != "all":
+        known_cards = {s.card for s in SLOT_SPECS}
+        if card_norm not in known_cards:
+            raise ValueError(f"unknown card: {card!r}")
+        catalog = [s for s in SLOT_SPECS if s.card == card_norm]
+    else:
+        catalog = list(SLOT_SPECS)
+    wanted_groups = [family.strip().upper()] if family else None
+    wanted_ids = [slot.strip()] if slot else None
+    return bv.select_cases(
+        catalog,
+        wanted_groups=wanted_groups,
+        wanted_ids=wanted_ids,
+        group_key=lambda s: s.family,
+        id_key=lambda s: s.slot_id,
+    )
 
 
 def run_sidecar_slots(
@@ -2349,6 +2359,23 @@ def main(argv: list[str] | None = None) -> int:
         engine_root=args.engine_root,
         run_id=args.run_id,
     )
+    import sys as _sys
+    _bench = str(pathlib.Path(__file__).resolve().parent.parent)
+    if _bench not in _sys.path:
+        _sys.path.insert(0, _bench)
+    import benchmark_verdict as bv
+
+    passed_n = int(summary.get("passed_count", 0))
+    failed_n = int(summary.get("failed_count", 0))
+    missing_n = int(summary.get("missing_count", 0))
+    total_n = max(int(summary.get("implemented_count", 0)), int(summary.get("observed_count", 0)), passed_n + failed_n + missing_n)
+    planned = [f"slot-{i}" for i in range(total_n)]
+    results = (
+        [(f"slot-{i}", bv.PASS) for i in range(passed_n)]
+        + [(f"slot-{passed_n + i}", bv.FAIL) for i in range(failed_n)]
+    )
+    batch_errors = [] if summary["product_source"].get("verified") is True else ["product_source_unverified"]
+    verdict_summary = bv.summarize_verdicts(planned, results, batch_errors=batch_errors)
     print(json.dumps({
         "run_id": summary["run_id"],
         "implemented_count": summary["implemented_count"],
@@ -2356,11 +2383,9 @@ def main(argv: list[str] | None = None) -> int:
         "missing_count": summary["missing_count"],
         "passed_count": summary["passed_count"],
         "failed_count": summary["failed_count"],
+        "verdict_summary": verdict_summary,
     }, indent=2))
-    return 0 if (
-        summary["observed_count"] > 0 and summary["failed_count"] == 0
-        and summary["product_source"].get("verified") is True
-    ) else 1
+    return bv.exit_code_for_summary(verdict_summary)
 
 
 if __name__ == "__main__":

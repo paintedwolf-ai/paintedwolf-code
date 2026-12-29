@@ -324,8 +324,13 @@ class GitRefWriterFixture:
         self.commits: list[dict[str, Any]] = []
 
     def _git(self, *args: str) -> str:
+        import sys as _sys
+        _bench = str(pathlib.Path(__file__).resolve().parents[1])
+        if _bench not in _sys.path:
+            _sys.path.insert(0, _bench)
+        from git_fixture import fixture_git_env
         env = {
-            **os.environ,
+            **fixture_git_env(),
             "GIT_AUTHOR_NAME": "WW02 Fixture",
             "GIT_AUTHOR_EMAIL": "ww02@example.invalid",
             "GIT_COMMITTER_NAME": "WW02 Fixture",

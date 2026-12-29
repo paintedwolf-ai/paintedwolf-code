@@ -573,7 +573,7 @@ def _extract_planned_approved_destinations(
     for ev in rows.get("authz_events") or []:
         if ev.get("action") != "approval_decision" or ev.get("outcome") != "allowed":
             continue
-        if ev.get("tool_name") != "loopback_connect":
+        if ev.get("tool_name") not in {"loopback_connect", "local_network"}:
             continue
         raw_detail = ev.get("detail_json") or "{}"
         try:

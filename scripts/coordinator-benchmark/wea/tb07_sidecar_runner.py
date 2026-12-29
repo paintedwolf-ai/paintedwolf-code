@@ -1762,17 +1762,22 @@ def run_tb07_sidecar_batch(
         receipt_paths.append(str(rpath))
         record_family_verdict(by_family, rec["family"], rec["verdict"])
 
-    passed_n = sum(1 for r in receipts if r["verdict"] == "pass")
-    failed_n = sum(1 for r in receipts if r["verdict"] == "fail")
-    unknown_n = sum(1 for r in receipts if r["verdict"] == "unknown")
-    all_passed = (
-        len(selected) > 0
-        and len(receipts) == len(selected)
-        and passed_n == len(selected)
-        and failed_n == 0
-        and unknown_n == 0
-        and len(batch_errors) == 0
+    import sys as _sys
+    _bench = str(pathlib.Path(__file__).resolve().parent.parent)
+    if _bench not in _sys.path:
+        _sys.path.insert(0, _bench)
+    import benchmark_verdict as bv
+
+    _tb07_map = {"pass": bv.PASS, "fail": bv.FAIL, "unknown": bv.UNKNOWN, "unavailable": bv.UNAVAILABLE}
+    verdict_summary = bv.summarize_verdicts(
+        [s.slot_id for s in selected],
+        [(r["slot_id"], bv.map_verdict(r["verdict"], _tb07_map)) for r in receipts],
+        batch_errors=list(batch_errors),
     )
+    passed_n = verdict_summary["pass"]
+    failed_n = verdict_summary["fail"]
+    unknown_n = verdict_summary["unknown"]
+    all_passed = verdict_summary["passed"]
     summary = {
         "schema": "wea-tb07-sidecar-summary-v1",
         "card": "TB07",

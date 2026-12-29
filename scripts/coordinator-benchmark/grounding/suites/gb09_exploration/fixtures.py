@@ -131,7 +131,12 @@ def prepare_workspace(workspace: Path, scenario: Scenario) -> None:
         (workspace / name).write_text(content, encoding="utf-8")
     (workspace / "task").chmod(0o755)
     # Commit the healthy project first. The review fixture has exactly one later change.
-    git_env = {**os.environ, "GIT_AUTHOR_NAME": "GB09 Fixture",
+    import sys as _sys
+    _bench = str(Path(__file__).resolve().parents[3])
+    if _bench not in _sys.path:
+        _sys.path.insert(0, _bench)
+    from git_fixture import fixture_git_env
+    git_env = {**fixture_git_env(), "GIT_AUTHOR_NAME": "GB09 Fixture",
                "GIT_AUTHOR_EMAIL": "gb09@example.invalid", "GIT_COMMITTER_NAME": "GB09 Fixture",
                "GIT_COMMITTER_EMAIL": "gb09@example.invalid"}
 

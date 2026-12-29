@@ -151,8 +151,20 @@ def main(argv: list[str] | None = None) -> int:
         expected_commit=args.expected_commit,
         expected_tree=args.expected_tree,
     )
+    _bench = str(pathlib.Path(__file__).resolve().parents[3])
+    if _bench not in sys.path:
+        sys.path.insert(0, _bench)
+    import benchmark_verdict as bv
+
+    planned = [f"v02-{i}" for i in range(max(0, args.count))]
+    executed = max(0, int(summary.get("executed_instances", 0)))
+    verdict = bv.PASS if summary.get("go_test_returncode") == 0 else bv.FAIL
+    results = [(f"v02-{i}", verdict) for i in range(executed)]
+    batch_errors = [] if summary.get("go_test_returncode") == 0 else [f"go_test_returncode={summary.get('go_test_returncode')}"]
+    verdict_summary = bv.summarize_verdicts(planned, results, batch_errors=batch_errors)
+    summary["verdict_summary"] = verdict_summary
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if summary["go_test_returncode"] == 0 and summary["executed_instances"] == args.count else 1
+    return bv.exit_code_for_summary(verdict_summary)
 
 
 if __name__ == "__main__":
