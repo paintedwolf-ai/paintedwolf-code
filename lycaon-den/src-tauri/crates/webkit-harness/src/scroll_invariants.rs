@@ -160,12 +160,12 @@ pub fn run(url: &str) -> i32 {
 
     for round in 0..ROUNDS / 2 {
         flick(&den, FLICK_NOTCHES, -1);
-        let raw = den.eval("__scrollThread.pressNewestDisclosure()");
-        let pressed = check_disclosure_press(&format!("disclosure at the tail {round}: open"), raw.as_deref(), &mut failures);
+        let raw = den.eval_async("__scrollThread.pressNewestDisclosure()", Duration::from_secs(5));
+        let pressed = check_disclosure_press(&format!("disclosure at the tail {round}: open"), raw.as_deref().ok(), &mut failures);
         check_in_sync(&den, &format!("disclosure at the tail {round}: open {pressed}"), &mut failures);
         flick(&den, FLICK_NOTCHES, -1);
-        let raw = den.eval("__scrollThread.pressNewestDisclosure()");
-        let pressed = check_disclosure_press(&format!("disclosure at the tail {round}: close"), raw.as_deref(), &mut failures);
+        let raw = den.eval_async("__scrollThread.pressNewestDisclosure()", Duration::from_secs(5));
+        let pressed = check_disclosure_press(&format!("disclosure at the tail {round}: close"), raw.as_deref().ok(), &mut failures);
         check_in_sync(&den, &format!("disclosure at the tail {round}: close {pressed}"), &mut failures);
     }
 

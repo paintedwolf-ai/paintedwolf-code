@@ -391,8 +391,8 @@ window.__scrollThread = {
     return `${open ? "close" : "open"} ${el.textContent.trim().replace(/\s+/g, " ").slice(0, 40)}`;
   },
 
-  /** A pointer-shaped press on the newest visible disclosure; returns JSON with observed state change. */
-  pressNewestDisclosure() {
+  /** A pointer-shaped press on the newest visible disclosure; returns observed state change after next frame. */
+  async pressNewestDisclosure() {
     const v = this.stream();
     const vr = v.getBoundingClientRect();
     const el = [...v.querySelectorAll("summary, [aria-expanded]")]
@@ -401,7 +401,7 @@ window.__scrollThread = {
         return e.isConnected && r.top > vr.top && r.bottom < vr.bottom;
       })
       .at(-1);
-    if (!el) return JSON.stringify({ pressed: false, label: "none", changed: false });
+    if (!el) return { pressed: false, label: "none", changed: false };
     const readState = () => (el.tagName === "SUMMARY"
       ? String(Boolean(el.closest("details")?.open))
       : String(el.getAttribute("aria-expanded")));
@@ -413,9 +413,10 @@ window.__scrollThread = {
     el.dispatchEvent(new PointerEvent("pointerup", { ...init, pointerType: "mouse" }));
     el.dispatchEvent(new MouseEvent("mouseup", init));
     el.dispatchEvent(new MouseEvent("click", init));
+    await new Promise(requestAnimationFrame);
     const after = readState();
     const label = el.textContent.trim().replace(/\s+/g, " ").slice(0, 40);
-    return JSON.stringify({ pressed: true, label, changed: before !== after, before, after });
+    return { pressed: true, label, changed: before !== after, before, after };
   },
 };
 true;
