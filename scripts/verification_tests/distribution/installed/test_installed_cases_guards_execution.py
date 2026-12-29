@@ -78,8 +78,11 @@ def _make_strict_watch_app(seen_payloads: list[dict]):
                 return {'status': 201, 'body': {'id': 'proj-1'}}
             if method == 'GET' and path == '/v1/projects/proj-1/source/workspace':
                 self._ws_polls += 1
-                state = 'exhausted' if self._ws_polls == 1 else 'watching'
-                return {'status': 200, 'body': {'roots': [{'id': 'r1', 'watch': {'state': state}}]}}
+                if self._ws_polls == 1:
+                    watch = {'watch_limit_reached': True, 'unwatched_directories': 2, 'state': 'partial'}
+                else:
+                    watch = {'watch_limit_reached': False, 'unwatched_directories': 0, 'state': 'live'}
+                return {'status': 200, 'body': {'roots': [{'id': 'r1', 'watch': watch}]}}
             raise AssertionError(f'unexpected {method} {path}')
 
         def stop(self):
@@ -171,13 +174,13 @@ class LowDiskAndContentGuardTests(unittest.TestCase):
             with (
                 patch.object(installed_app, 'stop_stack'),
                 patch.object(desktop_low_disk, 'InstalledApp', side_effect=make_app),
-                patch.object(desktop_low_disk, 'require_owned_guest'),
-                patch.object(desktop_low_disk, '_mount_bounded_tmpfs', return_value=tmpfs_dir),
+                patch.object(desktop_low_disk, 'interactive_window', return_value={'visible': True}),
+                patch.object(desktop_low_disk, '_mount_bounded_tmpfs', return_value=(False, ['mount'])),
                 patch.object(desktop_low_disk, '_unmount_bounded_tmpfs'),
-                patch.object(desktop_low_disk, '_fill_tmpfs_to_enospc',
+                patch.object(desktop_low_disk, '_find_sqlite_databases', return_value=[tmpfs_dir / 'store.db']),
+                patch.object(desktop_low_disk, '_check_sqlite_integrity', return_value=[{'path': 'store.db', 'ok': True}]),
+                patch.object(desktop_low_disk, '_fill_to_enospc',
                              return_value={'enospc_hit': True, 'free_bytes_after_fill': 0, 'ballast_path': str(ballast)}),
-                patch.object(desktop_low_disk, '_seed_baseline_db', return_value={'seeded': True}),
-                patch.object(desktop_low_disk, '_verify_db_integrity', return_value={'ok': True}),
             ):
                 res = desktop_low_disk.execute_low_disk_recovery(
                     {'artifact': {'id': 'a'}, 'source_commit': '0' * 40, 'environment_id': 'e', 'variant_id': 'v'},
@@ -625,6 +628,7 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
             SimpleNamespace(returncode=0, stdout='Screen 0: current 1920 x 1080\n'),
         ]
         with (
+            patch.dict(os.environ, {'DISPLAY': ':99', 'XDG_SESSION_TYPE': 'x11'}),
             patch.object(desktop_portal_files.shutil, 'which', side_effect=lambda name: f'/usr/bin/{name}'),
             patch.object(desktop_portal_files, 'InstalledApp', return_value=fake_app),
             patch.object(desktop_portal_files, 'session_environment', return_value={'DISPLAY': ':99'}),
@@ -645,6 +649,7 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout='Screen 0: current 1920 x 1080\n   800x600 60.0\n')
 
         with (
+            patch.dict(os.environ, {'DISPLAY': ':99', 'XDG_SESSION_TYPE': 'x11'}),
             patch.object(desktop_portal_files.shutil, 'which', side_effect=lambda name: f'/usr/bin/{name}'),
             patch.object(desktop_portal_files, 'InstalledApp', return_value=fake_app),
             patch.object(desktop_portal_files, 'session_environment', return_value={'DISPLAY': ':99'}),
@@ -729,7 +734,7 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
                             'source_commit': 'a' * 40,
                             'inventory_sha256': digest,
                             'signing_generation': 1,
-                            'key_fingerprint': 'fp1',
+                            'key_fingerprint': 'A' * 40,
                             'rehearsal': True,
                             'packages': [{'file': 'p.pkg'}],
                             'objects': [{'path': 'p.pkg', 'sha256': digest}],
@@ -759,7 +764,7 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
                     ]
                     if family == 'deb':
                         patches.extend([
-                            patch.object(pub_mod, 'selection', return_value=({'fingerprint': 'fp1'}, b'pub')),
+                            patch.object(pub_mod, 'selection', return_value=({'fingerprint': 'A' * 40}, b'pub')),
                             patch.object(pub_mod, 'archive_trust'),
                             patch.object(pub_mod, 'configuration', return_value='deb https://example/ preview main\n'),
                         ])
