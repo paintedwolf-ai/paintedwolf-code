@@ -1,7 +1,7 @@
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { SettingsLimitsResponse } from "../../api/types.ts";
-import { isApiErrorCodeWriteRefusal } from "../../api/vocab-groups.generated.ts";
+import { isApiErrorCodeRefusedBeforeWrite } from "../../api/vocab-groups.generated.ts";
 import { NANO_PER_USD } from "../../cost/nano-usd.ts";
 import { raisedSpendCeilingUsd } from "./spend-ceiling-readout.ts";
 
@@ -40,7 +40,7 @@ export type RaiseSpendCeilingOptions = {
 };
 
 function isDefiniteWriteRefusal(error: unknown): boolean {
-  return error instanceof LycaonApiError && isApiErrorCodeWriteRefusal(error.code);
+  return error instanceof LycaonApiError && isApiErrorCodeRefusedBeforeWrite(error.code);
 }
 
 async function reconcileProjectSpendCeiling(

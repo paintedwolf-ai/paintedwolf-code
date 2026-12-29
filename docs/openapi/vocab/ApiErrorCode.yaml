@@ -15,6 +15,7 @@ groups:
   notice_rail_suppressed: API error codes handled inline rather than published to the notice rail.
   project_removal_unconfirmed: The host may have removed the project despite the failed response.
   provider_transient: Transient provider availability errors eligible for benchmark retry or classification.
+  refused_before_write: The host refused the request before committing any write.
   search_query_lint: The search query or pattern syntax was rejected by the host.
   socket_resolution: Socket resolution failures translated to typed sandbox policy refusals.
   source_analysis_degraded: Source symbol analysis is incomplete or unavailable.
@@ -32,7 +33,6 @@ groups:
   workflow_changed: The workflow run moved under the caller's view of it.
   workflow_exit_stale: The workflow run already settled or moved before an exit request.
   worktree_missing: The target worktree is unavailable or no longer exists.
-  write_refusal: The host refused the write request before committing any change.
 values:
   - id: approval_capacity_exceeded
     status: 422
@@ -90,12 +90,12 @@ values:
     status: 415
     comment: >-
       request body Content-Type is absent, malformed, or unsupported by the endpoint
-    groups: [mode_upgrade_refusal, write_refusal]
+    groups: [mode_upgrade_refusal, refused_before_write]
   - id: method_not_allowed
     status: 405
     comment: >-
       route exists but does not support the request method
-    groups: [write_refusal]
+    groups: [refused_before_write]
   - id: background_process_not_found
     status: 404
     comment: >-
@@ -104,7 +104,7 @@ values:
     status: 413
     comment: >-
       request body exceeded configured limit
-    groups: [document_too_large, document_update_refusal, mode_upgrade_refusal, write_refusal]
+    groups: [document_too_large, document_update_refusal, mode_upgrade_refusal, refused_before_write]
   - id: prompt_text_too_large
     status: 413
     comment: >-
@@ -381,7 +381,7 @@ values:
     status: 400
     comment: >-
       request body is not one well-formed JSON value of the expected shape
-    groups: [document_update_refusal, mode_upgrade_refusal, write_refusal]
+    groups: [document_update_refusal, mode_upgrade_refusal, refused_before_write]
   - id: invalid_path
     status: 400
     comment: >-
@@ -489,7 +489,7 @@ values:
     comment: >-
       request body failed validation; details.field names the field when one is at fault
       and details.reason carries the host's explanation
-    groups: [document_update_refusal, mode_upgrade_refusal, write_refusal]
+    groups: [document_update_refusal, mode_upgrade_refusal, refused_before_write]
   - id: provider_catalog_unavailable
     status: 503
     recovery: provider_setup
@@ -609,7 +609,7 @@ values:
       the project's .paintedwolf/limits.yaml, verify.yaml, or review.yaml has
       content the host did not apply; saving would replace it, so the file must
       be fixed first
-    groups: [write_refusal]
+    groups: [refused_before_write]
   - id: project_limits_device_only
     status: 400
     comment: >-
@@ -1156,7 +1156,7 @@ values:
     status: 400
     comment: >-
       project scanners.yaml included non enable-only fields
-    groups: [write_refusal]
+    groups: [refused_before_write]
   - id: argv_project_path_forbidden
     status: 400
     comment: >-
@@ -1288,12 +1288,12 @@ values:
     status: 401
     comment: >-
       bearer token missing or invalid
-    groups: [document_command_unsettled, mode_upgrade_refusal, write_refusal]
+    groups: [document_command_unsettled, mode_upgrade_refusal, refused_before_write]
   - id: forbidden
     status: 403
     comment: >-
       the authenticated person does not hold the authority the operation requires
-    groups: [mode_upgrade_refusal, write_refusal]
+    groups: [mode_upgrade_refusal, refused_before_write]
   - id: worker_not_found
     status: 404
     comment: >-
