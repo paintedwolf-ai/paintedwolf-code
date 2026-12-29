@@ -50,6 +50,20 @@ func lineContentIndex(rec Record, claimPath string) map[int]string {
 			}
 		}
 	}
+	if len(idx) == 0 && !rec.Survey && NormalizeLedgerPath(rec.Path) == claimPath && len(rec.LineRanges) == 1 {
+		lr := rec.LineRanges[0]
+		if lr.Start > 0 && lr.End >= lr.Start {
+			var lines []string
+			for _, body := range rec.Body {
+				lines = append(lines, strings.Split(body, "\n")...)
+			}
+			if len(lines) == lr.End-lr.Start+1 {
+				for i, text := range lines {
+					idx[lr.Start+i] = text
+				}
+			}
+		}
+	}
 	if len(idx) == 0 {
 		return nil
 	}
