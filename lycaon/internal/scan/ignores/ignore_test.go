@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -371,6 +372,20 @@ func TestSharedIgnoreScopeAndPreviewParity(t *testing.T) {
 				t.Fatalf("%s: field %q = %q, want %q", tc.Name, k, got[k], wantV)
 			}
 		}
+	}
+}
+
+func TestDirectoryGlobWithBackslashBecomesEscapeOnPOSIX(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("backslash is a path separator rather than a glob escape on Windows")
+	}
+	naive := IgnoreEntry{Path: `src/a\b/**`, Reason: "unwithheld directory glob"}
+	if naive.Matches(IgnoreSubject{Path: `src/a\b/file.ts`}) {
+		t.Fatal("expected appended glob to treat backslash as escape and miss literal directory")
+	}
+	if !naive.Matches(IgnoreSubject{Path: "src/ab/file.ts"}) {
+		t.Fatal("expected appended glob backslash escape to match unrelated sibling directory")
 	}
 }
 
