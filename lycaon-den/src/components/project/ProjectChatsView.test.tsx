@@ -297,10 +297,10 @@ describe("project chats rows", () => {
     );
     listProjectBackgroundProcesses.mockResolvedValue({ processes: [] });
 
-    const onOpenSession = vi.fn();
-    const onSetArchived = vi.fn(async () => true);
-    const onSetPinned = vi.fn(async () => true);
-    const onDeleteSession = vi.fn(async () => true);
+    const onOpenSession = vi.fn((_sessionId: string) => {});
+    const onSetArchived = vi.fn(async (_row: SessionSummary, _archived: boolean) => true);
+    const onSetPinned = vi.fn(async (_row: SessionSummary, _pinned: boolean) => true);
+    const onDeleteSession = vi.fn(async (_row: SessionSummary) => true);
     const resetCallbacks = () => {
       onOpenSession.mockClear();
       onSetArchived.mockClear();
