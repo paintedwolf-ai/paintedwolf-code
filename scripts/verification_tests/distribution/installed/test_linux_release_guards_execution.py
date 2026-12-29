@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 import zlib
 
-from linux_release.campaign import execution, monitors, variants
+from linux_release.campaign import execution, monitors, plasma
 from linux_release.installed_cases import (
     browser_capture,
     conversation_gui,
@@ -46,31 +46,49 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
         observed = {"scales_percent": [100], "state": {"outputs": []}}
         with patch.object(monitors, "require_owned_guest"), \
                 patch.object(monitors, "gnome_monitors", side_effect=AssertionError("must not call Mutter for Plasma")), \
-                patch.object(variants, "observe_monitors", return_value=observed) as obs, \
-                patch.object(monitors, "observe_monitors", return_value=observed):
+                patch.object(plasma, "observe", return_value=observed):
             result = monitors.prepare(BINDING, session, [100])
             self.assertFalse(result["changed"])
             self.assertEqual(result["after"], observed)
             with self.assertRaisesRegex(CaseUnavailable, "plasma-monitor-reconfiguration-unavailable"):
                 monitors.prepare(BINDING, session, [150])
-            self.assertEqual(obs.call_count, 0)
 
     def test_timeout_after_partial_retain_preserves_files_and_diagnostic_catches_budget_exceeded(self):
         with tempfile.TemporaryDirectory() as tmp:
-            retained = Path(tmp) / "evidence"
-            case_dir = retained / "files" / "edit-search-review"
-            case_dir.mkdir(parents=True)
-            partial = case_dir / "partial.txt"
-            partial.write_text("partial-output\n", encoding="utf-8")
+            out = Path(tmp) / "diag"
+            out.mkdir()
+            artifact_file = Path(tmp) / "native-deb-amd64.deb"
+            artifact_file.write_bytes(b"pkg")
+            partial_path = out / "evidence" / "vault" / "wrong-launcher-and-memory" / "partial.txt"
 
-            res = execution.retain_case_timeout(
-                BINDING, "files", "edit-search-review", retained, execution.CaseTimeBudgetExceeded(900)
-            )
-            self.assertEqual(res["status"], "failed")
-            self.assertEqual(partial.read_text(encoding="utf-8"), "partial-output\n")
-            failure_doc = json.loads((case_dir / "driver-failure.json").read_text(encoding="utf-8"))
+            def fake_execute_case(_binding, capability, case, retained):
+                if capability == "vault":
+                    case_dir = retained / capability / case
+                    case_dir.mkdir(parents=True, exist_ok=True)
+                    (case_dir / "partial.txt").write_text("partial-output\n", encoding="utf-8")
+                    raise execution.CaseTimeBudgetExceeded(900)
+                return {"id": case, "status": "passed", "evidence": [], "observations": {}}
+
+            with patch.object(desktop, "ensure_candidate", return_value={"artifact_id": "native-deb-amd64.deb"}), \
+                    patch.object(desktop, "install_or_continue", return_value=({"status": "passed"}, BINDING)), \
+                    patch.object(desktop, "prepare_first_launch", return_value={"status": "passed"}), \
+                    patch.object(desktop, "execute_case", side_effect=fake_execute_case), \
+                    patch.object(desktop, "current_tree", return_value="1" * 40):
+                rc = desktop.main([
+                    "--source-commit", "0" * 40,
+                    "--source-tree", "2" * 40,
+                    "--artifact-id", "native-deb-amd64.deb",
+                    "--artifact", str(artifact_file),
+                    "--output", str(out),
+                ])
+            self.assertEqual(rc, 1)
+            self.assertEqual(partial_path.read_text(encoding="utf-8"), "partial-output\n")
+            failure_doc = json.loads((partial_path.parent / "driver-failure.json").read_text(encoding="utf-8"))
             self.assertEqual(failure_doc["reason"], "case-time-budget-exceeded")
             self.assertEqual(failure_doc["budget_seconds"], 900)
+            diag = json.loads((out / "diagnostic.json").read_text(encoding="utf-8"))
+            self.assertEqual(diag["status"], "failed")
+            self.assertEqual(diag["cases"][0]["status"], "failed")
 
     def test_contrast_restore_failure_reports_and_partial_measurement_is_unverified(self):
         # 1 measured pair out of 2 visible text nodes must NOT count as verified.
@@ -116,13 +134,48 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
                 contrast._run_contrast_phase(BINDING, {}, [])
 
     def test_browser_capture_binds_call_arguments_and_rejects_header_only_png(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            dest = Path(tmp, "chosen")
-            dest.mkdir()
-            payload = b"payload\n"
+        # Header-only PNG without compressed pixel data must be rejected by observed_raster.
+        header_only = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR" + struct.pack("!II", *browser_capture.RASTER_SIZE) + bytes(9)
+        fake_turn = SimpleNamespace(app=MagicMock())
+        with self.assertRaises(CaseFailed):
+            browser_capture.observed_raster(SimpleNamespace(images=[header_only]), fake_turn, timeout=0.05)
+        valid_raster = browser_capture.observed_raster(
+            SimpleNamespace(images=[_valid_png(browser_capture.RASTER_SIZE)]), fake_turn, timeout=0.2
+        )
+        self.assertEqual(valid_raster["width"], browser_capture.RASTER_SIZE[0])
+
+        # Swapped download results (call WITH download_dir denied, call WITHOUT download_dir saved) must fail.
+        captured_calls = []
+
+        def fake_visual_gui(calls):
+            captured_calls.extend(calls)
+            prov = MagicMock()
+            prov.__enter__.return_value = prov
+            prov.__exit__.return_value = False
+            prov.errors = []
+            prov.images = [_valid_png(browser_capture.RASTER_SIZE)]
+            return prov
+
+        def make_fake_turn(app, _provider, project, **_kw):
+            payload = (project / "fixture.txt").read_bytes()
             digest = hashlib.sha256(payload).hexdigest()
-            saved = dest / "qualification-attachment.txt"
+            saved = project / "chosen-downloads" / "qualification-attachment.txt"
             saved.write_bytes(payload)
+
+            def fake_request(_method, _path):
+                return {
+                    "status": 200,
+                    "body": {
+                        "messages": [{
+                            "parts": [
+                                {"type": "tool_call", "tool_call_id": "call-without-dir", "tool": "capture_page", "input": captured_calls[0]["arguments"]},
+                                {"type": "tool_call", "tool_call_id": "call-with-dir", "tool": "capture_page", "input": captured_calls[1]["arguments"]},
+                            ]
+                        }]
+                    },
+                }
+
+            app.request.side_effect = fake_request
             row = lambda cid, dl: {
                 "tool": "capture_page",
                 "tool_call_id": cid,
@@ -136,20 +189,30 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
                     "downloads": dl,
                 }),
             }
-            swapped = [
+            turn = MagicMock()
+            turn.__enter__.return_value = turn
+            turn.__exit__.return_value = False
+            turn.session_id = "sess-1"
+            turn.observations = {}
+            turn.app = app
+            turn.wait.return_value = [
                 row("call-with-dir", [{"state": "denied"}]),
                 row("call-without-dir", [{"state": "completed", "path": str(saved), "bytes": len(payload), "sha256": digest}]),
             ]
-            with self.assertRaisesRegex(CaseFailed, "did not match"):
-                browser_capture.capture_result(
-                    swapped, dest, digest, len(payload),
-                    without_destination_ids={"call-without-dir"},
-                    chosen_destination_ids={"call-with-dir"},
-                )
+            return turn
 
-        header_only = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR" + struct.pack("!II", *browser_capture.RASTER_SIZE) + bytes(9)
-        self.assertFalse(browser_capture._valid_png_raster(header_only, browser_capture.RASTER_SIZE))
-        self.assertTrue(browser_capture._valid_png_raster(_valid_png(browser_capture.RASTER_SIZE), browser_capture.RASTER_SIZE))
+        app = MagicMock()
+        app.__enter__.return_value = app
+        app.__exit__.return_value = False
+        app.observations = {}
+        app.streams.return_value = {}
+        with patch.object(browser_capture.VisualProvider, "gui", side_effect=fake_visual_gui), \
+                patch.object(browser_capture, "InstalledApp", return_value=app), \
+                patch.object(browser_capture, "interactive_window", return_value={"visible": True}), \
+                patch.object(browser_capture, "GuiToolTurn", side_effect=make_fake_turn), \
+                patch.object(browser_capture, "stray_copies", return_value=[]):
+            with self.assertRaisesRegex(CaseFailed, "did not match"):
+                browser_capture.capture_and_download(BINDING)
 
     def test_restart_reads_streams_after_stop(self):
         order: list[str] = []
@@ -189,6 +252,8 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
 
     def test_reconnect_requires_second_marker_once_and_in_order(self):
         ui = MagicMock()
+        ui.__enter__.return_value = ui
+        ui.__exit__.return_value = False
         ui.api = SimpleNamespace(ROLE_FRAME=1)
         frame = MagicMock()
         frame.getRole.return_value = 1
@@ -201,16 +266,36 @@ class LinuxReleaseGuardsTests(unittest.TestCase):
             n.queryText.return_value.getText.return_value = text
             return n
 
-        ui.descendants.return_value = [node_with("First marker abc"), node_with("Second marker abc")]
-        got = reconnect.wait_visible_markers(ui, "First marker abc", " Second marker abc", timeout=1)
-        self.assertEqual(got, {"first_marker_count": 1, "second_marker_count": 1, "ordered": True})
+        provider = MagicMock()
+        provider.before = "First marker abc"
+        provider.after = " Second marker abc"
+        provider.first_flushed.wait.return_value = True
+        provider.second_flushed.wait.return_value = True
+        turn = MagicMock()
+        turn.observations = {"project_id": "proj-1"}
+        turn.session_id = "sess-1"
+        turn.project = Path("/tmp/proj-1")
+        other = MagicMock()
+        other.observations = {"project_id": "proj-2"}
+        other.open_project.return_value = other
 
-        # Out of order -> CaseFailed
-        ui.descendants.return_value = [node_with("Second marker abc"), node_with("First marker abc")]
+        def run_with_nodes(nodes):
+            ui.descendants.return_value = nodes
+            with patch.object(reconnect, "DesktopUI", return_value=ui), \
+                    patch.object(reconnect, "current_project"), \
+                    patch.object(reconnect, "sessions_for_project", return_value=[{"id": "sess-1", "status": "busy"}]), \
+                    patch.object(reconnect, "GuiToolTurn", return_value=other), \
+                    patch.object(reconnect, "wait_closed_stream", return_value={"closed": True}):
+                return reconnect.reconnect_during_turn(turn, provider, Path("/tmp/proj-2"), 1.0)
+
+        # In order and once -> succeeds.
+        res = run_with_nodes([node_with("First marker abc"), node_with("Second marker abc")])
+        self.assertTrue(res["live_stream_reopened_before_completion"])
+
+        # Out of order -> CaseFailed.
         with self.assertRaisesRegex(CaseFailed, "out of order"):
-            reconnect.wait_visible_markers(ui, "First marker abc", " Second marker abc", timeout=1)
+            run_with_nodes([node_with("Second marker abc"), node_with("First marker abc")])
 
-        # Duplicated second marker -> CaseFailed
-        ui.descendants.return_value = [node_with("First marker abc"), node_with("Second marker abc"), node_with("Second marker abc")]
+        # Duplicated second marker -> CaseFailed.
         with self.assertRaisesRegex(CaseFailed, "duplicated"):
-            reconnect.wait_visible_markers(ui, "First marker abc", " Second marker abc", timeout=1)
+            run_with_nodes([node_with("First marker abc"), node_with("Second marker abc"), node_with("Second marker abc")])
