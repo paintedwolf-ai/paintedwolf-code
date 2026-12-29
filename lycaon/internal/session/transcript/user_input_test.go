@@ -23,6 +23,12 @@ func (f *recordingFeedback) TryResolveUserFeedback(_ context.Context, _, _, _, m
 	return nil
 }
 
+type nopWorkflowTranscript struct{}
+
+func (nopWorkflowTranscript) StampMessages(context.Context, string, []api.Message) error {
+	return nil
+}
+
 type getMessageHookStore struct {
 	Transcript
 	getMessage func(ctx context.Context, sessionID, messageID string) (api.Message, error)
@@ -51,7 +57,7 @@ func TestAppendContinuationDuplicateReloadFailure(t *testing.T) {
 		}
 		fb := &recordingFeedback{}
 		svc := New(repos.Sessions, hooked, repos.Turns, repos.People, nil)
-		svc.workflows = &WorkflowDomains{Feedback: fb}
+		svc.SetWorkflow(&WorkflowDomains{Feedback: fb, Transcript: nopWorkflowTranscript{}})
 
 		first := promptinput.Input{Text: "stored original", SubmissionID: "dup-msg-1", AuthorPersonID: "person-1"}
 		if _, err := svc.AppendContinuation(ctx, sess.ID, first, nil); err != nil {
@@ -88,7 +94,7 @@ func TestAppendContinuationDuplicateReloadFailure(t *testing.T) {
 		}
 		fb := &recordingFeedback{}
 		svc := New(repos.Sessions, hooked, repos.Turns, repos.People, nil)
-		svc.workflows = &WorkflowDomains{Feedback: fb}
+		svc.SetWorkflow(&WorkflowDomains{Feedback: fb, Transcript: nopWorkflowTranscript{}})
 
 		first := promptinput.Input{Text: "stored original", SubmissionID: "dup-msg-2", AuthorPersonID: "person-1"}
 		if _, err := svc.AppendContinuation(ctx, sess.ID, first, nil); err != nil {
@@ -113,7 +119,7 @@ func TestAppendContinuationDuplicateReloadFailure(t *testing.T) {
 
 		fb := &recordingFeedback{}
 		svc := New(repos.Sessions, repos.Transcript, repos.Turns, repos.People, nil)
-		svc.workflows = &WorkflowDomains{Feedback: fb}
+		svc.SetWorkflow(&WorkflowDomains{Feedback: fb, Transcript: nopWorkflowTranscript{}})
 
 		first := promptinput.Input{Text: "stored original", SubmissionID: "dup-msg-3", AuthorPersonID: "person-1"}
 		stored, err := svc.AppendContinuation(ctx, sess.ID, first, nil)
