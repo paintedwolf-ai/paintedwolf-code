@@ -34,8 +34,13 @@ func newReasoningDetailAccumulator() *reasoningDetailAccumulator {
 	return &reasoningDetailAccumulator{blocks: map[int]*reasoningDetailDelta{}}
 }
 
-func (a *reasoningDetailAccumulator) merge(deltas []reasoningDetailDelta) {
+// merge incorporates streamed reasoning detail deltas and returns only the
+// newly added plaintext from this batch, independent of block arrival order.
+func (a *reasoningDetailAccumulator) merge(deltas []reasoningDetailDelta) string {
+	var added strings.Builder
 	for _, d := range deltas {
+		added.WriteString(d.Text)
+		added.WriteString(d.Summary)
 		block, ok := a.blocks[d.Index]
 		if !ok {
 			clone := d
@@ -61,6 +66,7 @@ func (a *reasoningDetailAccumulator) merge(deltas []reasoningDetailDelta) {
 			block.Format = d.Format
 		}
 	}
+	return added.String()
 }
 
 func (a *reasoningDetailAccumulator) empty() bool { return len(a.blocks) == 0 }
@@ -86,25 +92,4 @@ func (a *reasoningDetailAccumulator) details() []json.RawMessage {
 		out = append(out, raw)
 	}
 	return out
-}
-
-// reasoningText renders the merged blocks as plaintext, for providers that
-// stream structured blocks without the flat `reasoning` mirror. Encrypted
-// blocks contribute nothing — their payload is not text.
-func (a *reasoningDetailAccumulator) reasoningText() string {
-	if len(a.blocks) == 0 {
-		return ""
-	}
-	indexes := make([]int, 0, len(a.blocks))
-	for idx := range a.blocks {
-		indexes = append(indexes, idx)
-	}
-	sort.Ints(indexes)
-	var b strings.Builder
-	for _, idx := range indexes {
-		block := a.blocks[idx]
-		b.WriteString(block.Text)
-		b.WriteString(block.Summary)
-	}
-	return b.String()
 }

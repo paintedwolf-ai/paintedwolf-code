@@ -188,10 +188,9 @@ func (p *Provider) streamChatCompletionFromResponse(ctx context.Context, req mod
 				GenerationID:     generationID,
 			}
 			if len(delta.ReasoningDetails) > 0 {
-				before := reasoningAcc.reasoningText()
-				reasoningAcc.merge(delta.ReasoningDetails)
+				added := reasoningAcc.merge(delta.ReasoningDetails)
 				if output.Reasoning == "" {
-					output.Reasoning = strings.TrimPrefix(reasoningAcc.reasoningText(), before)
+					output.Reasoning = added
 				}
 			}
 			if output.Content != "" {
