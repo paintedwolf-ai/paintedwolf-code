@@ -123,9 +123,9 @@ func TestOutputTruncationDiagnosticsRepeatedReadersAndConsumerOrders(t *testing.
 			t.Fatalf("ToolArgsBytes = %d, want 421", got.ToolArgsBytes)
 		}
 	}
-	for _, s := range []observability.LLMCompletionSummary{sumAfterErr, sumFirst, sumRepeat} {
-		if len(s.ToolCalls) != 1 || s.ToolCalls[0].RawArgsBytes == nil || *s.ToolCalls[0].RawArgsBytes != 421 {
-			t.Fatalf("summary RawArgsBytes mismatch: %+v", s.ToolCalls)
+	for _, s := range []*observability.LLMCompletionCapture{sumAfterErr, sumFirst, sumRepeat} {
+		if s == nil || len(s.ToolCalls) != 1 || s.ToolCalls[0].RawArgsBytes == nil || *s.ToolCalls[0].RawArgsBytes != 421 {
+			t.Fatalf("summary RawArgsBytes mismatch: %+v", s)
 		}
 	}
 }
@@ -204,7 +204,7 @@ func TestOutputTruncationDiagnosticsConcurrentSameID(t *testing.T) {
 
 			// Alternate consumer orders across goroutines.
 			var truncErr *failure.ProviderOutputTruncatedError
-			var summary observability.LLMCompletionSummary
+			var summary *observability.LLMCompletionCapture
 			if idx%2 == 0 {
 				truncErr = modelcall.NewOutputTruncatedError(
 					"openai", "gpt-4o", "length", modelcall.TokenUsage{}, 512, modelinfo.Entry{},

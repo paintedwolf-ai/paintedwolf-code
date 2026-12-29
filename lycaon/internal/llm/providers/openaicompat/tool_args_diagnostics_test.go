@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -65,12 +66,7 @@ func TestOpenAICompatStreamAndNonStreamToolArgsDiagnostics(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	provider := New(Config{
-		ID:      "openai",
-		BaseURL: srv.URL,
-		APIKey:  "test-key",
-		Model:   "gpt-4o",
-	})
+	provider := New("openai", srv.URL, "test-key", []modelinfo.Entry{{ID: "gpt-4o"}})
 
 	req := modelcall.CompletionRequest{
 		Model: "gpt-4o",
