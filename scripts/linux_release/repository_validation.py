@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from scripts.release_semver import release_channels
+import bz2
 import gzip
 import hashlib
 import json
+import lzma
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import xml.etree.ElementTree as ET
 
 from .native_package_records import RepositoryObject, SignedPackage
@@ -109,8 +112,15 @@ def rpm(directory: Path, catalog: Path, rehearsal: bool, packages: list[dict] | 
         if len(primary_files) != 1:
             raise ValueError("signed RPM repository must have one primary metadata object")
         raw = primary_files[0].read_bytes()
-        if primary_files[0].suffix == ".gz":
+        suffix = primary_files[0].suffix
+        if suffix == ".gz":
             raw = gzip.decompress(raw)
+        elif suffix == ".bz2":
+            raw = bz2.decompress(raw)
+        elif suffix == ".xz":
+            raw = lzma.decompress(raw)
+        elif suffix == ".zst":
+            raw = subprocess.check_output(["zstd", "-dc", str(primary_files[0])], timeout=60)
         common = {"common": "http://linux.duke.edu/metadata/common"}
         indexed = set()
         for pkg in ET.fromstring(raw).findall("common:package", common):
@@ -186,6 +196,6 @@ def admit(receipt: dict, directory: Path, catalog: Path, rehearsal=False):
     if receipt["family"] == "deb":
         apt(directory, receipt["channel"], catalog, rehearsal, receipt["packages"])
     else:
-        rpm(directory, catalog, rehearsal, receipt["packages"])
         for row in receipt["packages"]:
             verify("rpm", selected_object(directory, row["file"]), None, catalog, rehearsal)
+        rpm(directory, catalog, rehearsal, receipt["packages"])

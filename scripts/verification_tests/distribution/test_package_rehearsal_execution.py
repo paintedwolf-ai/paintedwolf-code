@@ -124,7 +124,11 @@ class NativeRehearsalTests(unittest.TestCase):
                     (directory / 'fixture.rpm').write_bytes(b'native rpm fixture')
                     return subprocess.CompletedProcess(arguments, 0)
                 self.assertEqual(arguments[0], 'rpmlint')
-                return subprocess.CompletedProcess(arguments, 0 if 'current' in arguments[-1] else 1)
+                if 'current' in arguments[-1]:
+                    return subprocess.CompletedProcess(arguments, 0, stdout='0 errors, 0 warnings\n', stderr='')
+                return subprocess.CompletedProcess(
+                    arguments, 1, stdout='painted-wolf-code.x86_64: E: spelling-error Summary(en_US) securty -> security\n', stderr='',
+                )
 
             with patch.object(metadata_fixture.platform, 'system', return_value='Linux'), \
                     patch.object(metadata_fixture.platform, 'machine', return_value='x86_64'), \

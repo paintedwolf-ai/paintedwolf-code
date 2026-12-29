@@ -265,7 +265,7 @@ def publish(generations: list[Path], artifacts: Path, version: str, source_commi
             or receipt.get("channel") != expected_row["channel"]
             or receipt.get("architecture") != expected_row["architecture"]
         ):
-            raise ValueError("assembled Linux repository index differs from its generation")
+            raise ValueError("assembled Linux repository differs from the selected release generation")
         if not row["name"].endswith("-withdrawal"):
             authority = ReleaseAuthority(
                 artifacts, version, source_commit, expected_row["channel"], base_url, qualified,

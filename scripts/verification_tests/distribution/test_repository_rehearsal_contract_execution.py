@@ -270,7 +270,7 @@ class RepositoryRehearsalContracts(unittest.TestCase):
             def install(root, uri, certificate, _catalog, package, version):
                 observed["install"].append((root.name, uri, certificate, package, version))
                 if root.name.endswith("wrong-key-root"):
-                    raise subprocess.CalledProcessError(1, "native package manager")
+                    raise repository_rehearsal.PackageManagerRefusal(1, "native package manager")
 
             for name, replacement in {
                     "fixtures": fixture, "ephemeral": catalog, "assemble": assemble,
