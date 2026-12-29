@@ -231,10 +231,14 @@ func tokenSchema() (map[string]any, []string) {
 		} else {
 			required = append(required, tok.ID)
 		}
+		pattern := colorPattern
+		if tok.Opaque {
+			pattern = opaqueColorPattern
+		}
 		props[tok.ID] = map[string]any{
 			"type":        "string",
 			"description": desc,
-			"pattern":     colorPattern,
+			"pattern":     pattern,
 		}
 	}
 	sort.Strings(required)
@@ -360,6 +364,9 @@ func bevelSchema() map[string]any {
 
 // colorPattern admits literal six- or eight-digit hex colors.
 const colorPattern = "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+
+// opaqueColorPattern admits six-digit hex or opaque eight-digit hex (alpha ff/FF).
+const opaqueColorPattern = "^#[0-9a-fA-F]{6}([fF]{2})?$"
 
 // authorSchema generates the theme unit schema.
 func authorSchema() ([]byte, error) {

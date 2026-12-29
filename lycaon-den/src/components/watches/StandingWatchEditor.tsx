@@ -6,7 +6,7 @@ import { observeSharedContentBox } from "../../layout/shared-resize-observer.ts"
 import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
 import { navigateFromActivity, ownActivityDraft } from "../../platform/navigation/activity-navigation.ts";
 import { useNow } from "../../time/now.ts";
-import { usesFolders } from "../../watches/watch-draft.ts";
+import { editPatch, usesFolders } from "../../watches/watch-draft.ts";
 import { formatHostWatchError } from "../../watches/watch-format.ts";
 import type { StandingWatchEditorSeed } from "../../watches/watch-schedule-preview.ts";
 import { saveStandingDraft } from "../../watches/watch-submission.ts";
@@ -106,6 +106,15 @@ export function StandingWatchEditor(props: Props) {
         owner.failed();
         return;
       }
+      if (seed.mode === "edit" && seed.watchId && seed.revision && seed.revision > 0) {
+        const patch = editPatch(seed, value, seed.revision, snapshot.enable);
+        if (Object.keys(patch).length <= 1) {
+          const existing = props.existingWatch;
+          if (existing) owner.saved(() => props.onSaved(existing));
+          else owner.saved(() => props.onCancel());
+          return;
+        }
+      }
       const saved = await saveStandingDraft(client, props.projectId, seed, value, snapshot.enable);
       owner.saved(() => props.onSaved(saved));
     } catch (caught) {
@@ -130,6 +139,11 @@ export function StandingWatchEditor(props: Props) {
         <Show when={missing()}><p role="alert">This watch is no longer available.</p></Show>
         <Show when={seed.mode === "keep" && seed.watchId}>
           <p class="den-stage-activity-hint">Replacing this watch resets its timing and cancels runs that haven’t been admitted.</p>
+        </Show>
+        <Show when={seed.mode === "edit" && seed.watchId}>
+          <p class="den-stage-activity-hint" data-testid="standing-watch-edit-cancel-hint">
+            Saving changes cancels pending or queued runs that haven’t started.
+          </p>
         </Show>
         <fieldset disabled={saving()} class="den-stage-activity-fields" inert={saving()}>
           <legend class="sr-only">Standing watch</legend>

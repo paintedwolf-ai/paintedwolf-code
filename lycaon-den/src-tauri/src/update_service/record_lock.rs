@@ -46,3 +46,35 @@ pub async fn acquire_async(dir: &Path, name: &str) -> Result<File, UpdateError> 
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_record_lock_contender() {
+        let Some(dir) = std::env::var_os("PW_TEST_RECORD_LOCK_DIR") else {
+            return;
+        };
+        let file = open(Path::new(&dir), "preferences.lock").unwrap();
+        assert!(matches!(file.try_lock(), Err(TryLockError::WouldBlock)));
+    }
+
+    #[test]
+    fn record_lock_spans_distinct_processes() {
+        let dir = crate::test_support::TempDir::new("record-lock-cross-process");
+        let guard = acquire(&dir, "preferences.lock").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "update_service::record_lock::tests::process_record_lock_contender",
+            ])
+            .env("PW_TEST_RECORD_LOCK_DIR", dir.as_os_str())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        drop(guard);
+        let reacquired = open(&dir, "preferences.lock").unwrap();
+        reacquired.lock().unwrap();
+    }
+}
