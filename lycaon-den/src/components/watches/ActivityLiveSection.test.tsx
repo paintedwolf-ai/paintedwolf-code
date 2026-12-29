@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { flush } from "solid-js";
 import { render, screen } from "@solidjs/testing-library";
 import { ActivityLiveSection } from "./ActivityLiveSection.tsx";
 import type { ActivityActions } from "./activity-actions.ts";
@@ -11,7 +12,7 @@ afterEach(() => {
 });
 
 describe("ActivityLiveSection relative time clock", () => {
-  it("updates Started just now on the shared minute clock without external changes", () => {
+  it("updates Started just now on the shared minute clock without external changes", async () => {
     vi.useFakeTimers();
     const startMs = Date.parse("2026-07-04T12:00:00.000Z");
     vi.setSystemTime(startMs);
@@ -57,10 +58,12 @@ describe("ActivityLiveSection relative time clock", () => {
       />
     ));
 
+    flush();
     const started = screen.getByTestId("project-running-started-proc-1");
     expect(started.textContent).toContain("Started just now");
 
-    vi.advanceTimersByTime(65_000);
+    await vi.advanceTimersByTimeAsync(65_000);
+    flush();
     expect(started.textContent).toContain("Started 1m ago");
   });
 });
