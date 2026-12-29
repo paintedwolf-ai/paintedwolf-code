@@ -160,6 +160,40 @@ def describe(node) -> str:
         return f"<unreadable: {error}>"
 
 
+def probe_text_node(Atspi, node, label: str, state: dict[str, str]) -> int:
+    """Queries all AT-SPI text attributes on a single node and returns the call count."""
+    state["call"] = "GetText"
+    state["label"] = label
+    calls = 0
+    text = node.get_text_iface()
+    if text is None:
+        raise LookupError("text interface unavailable")
+    count = Atspi.Text.get_character_count(text)
+    state["label"] = f"{label} text={Atspi.Text.get_text(text, 0, -1)!r}"
+    for offset in range(0, count + 1):
+        for defaults in (True, False):
+            state["call"] = f"GetAttributeRun({offset}, include_defaults={defaults})"
+            Atspi.Text.get_attribute_run(text, offset, defaults)
+            calls += 1
+    state["call"] = "GetDefaultAttributes"
+    Atspi.Text.get_default_attributes(text)
+    state["call"] = "GetNSelections"
+    Atspi.Text.get_n_selections(text)
+    return calls
+
+
+def resolve_path(root, path: tuple[int, ...]):
+    """Re-walks child indices from the application root; returns None if the object is gone."""
+    current = root
+    for index in path:
+        if current is None:
+            return None
+        if index < 0 or index >= current.get_child_count():
+            return None
+        current = current.get_child_at_index(index)
+    return current
+
+
 def run_scan(url: str) -> int:
     from atspi_client import enable_accessibility_bus, load_atspi
 
@@ -216,8 +250,8 @@ def run_scan(url: str) -> int:
         while time.monotonic() < deadline:
             if page.poll() is not None:
                 return True
-            time.sleep(0.1)
-        return False
+            time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+        return page.poll() is not None
 
     def application():
         desktop = Atspi.get_desktop(0)
@@ -227,64 +261,17 @@ def run_scan(url: str) -> int:
                 return child
         return None
 
-    def collect(node, depth, path, out, errors):
+    def collect(node, depth, out, path, unreadable):
         if node is None or depth > 120:
             return
         try:
             if node.get_text_iface() is not None:
                 out.append((path, node))
-            count = node.get_child_count()
+            child_count = node.get_child_count()
+            for i in range(child_count):
+                collect(node.get_child_at_index(i), depth + 1, out, path + (i,), unreadable)
         except Exception as error:  # noqa: BLE001
-            errors.append(f"path={path}: {error}")
-            return
-        for i in range(count):
-            try:
-                child = node.get_child_at_index(i)
-            except Exception as error:  # noqa: BLE001
-                errors.append(f"path={path + (i,)}: {error}")
-                continue
-            collect(child, depth + 1, path + (i,), out, errors)
-
-    def lookup(path):
-        node = application()
-        if node is None:
-            return None
-        for idx in path:
-            try:
-                if idx >= node.get_child_count():
-                    return None
-                node = node.get_child_at_index(idx)
-            except Exception:  # noqa: BLE001
-                return None
-            if node is None:
-                return None
-        try:
-            if node.get_text_iface() is None:
-                return None
-        except Exception:  # noqa: BLE001
-            return None
-        return node
-
-    def probe_text_node(node):
-        call = "GetText"
-        label = describe(node)
-        calls = 0
-        try:
-            text = node.get_text_iface()
-            count = Atspi.Text.get_character_count(text)
-            label = f"{label} text={Atspi.Text.get_text(text, 0, -1)!r}"
-            for offset in range(0, count + 1):
-                for defaults in (True, False):
-                    call = f"GetAttributeRun({offset}, include_defaults={defaults})"
-                    Atspi.Text.get_attribute_run(text, offset, defaults)
-                    calls += 1
-            call = "GetDefaultAttributes"
-            Atspi.Text.get_default_attributes(text)
-            call = "GetNSelections"
-            Atspi.Text.get_n_selections(text)
-            return calls, None
-        except Exception as error:  # noqa: BLE001
-            return calls, (call, label, error)
+            unreadable.append(f"path={path}: {error}")
 
     try:
         if not await_line(("loaded", "terminated"), 120).startswith("loaded"):
@@ -307,44 +294,50 @@ def run_scan(url: str) -> int:
             app = application()
             if app is None:
                 return unverified("the page is not on the accessibility bus")
-            objects = []
-            collect_errors = []
-            collect(app, 0, (), objects, collect_errors)
-            if collect_errors:
-                return unverified(f"{surface}: could not read accessibility subtree: {collect_errors[0]}")
+            objects: list[tuple[tuple[int, ...], object]] = []
+            unreadable: list[str] = []
+            collect(app, 0, objects, (), unreadable)
+            if unreadable:
+                return unverified(f"{surface}: unreadable accessibility subtree ({unreadable[0]})")
             if not any(o.get_role() == Atspi.Role.LIST_ITEM for _, o in objects):
                 return unverified(f"{surface}: no list items reached the accessibility bus")
             stale = 0
             for path, node in objects:
                 # Read before the calls: a crash leaves nothing to ask.
+                label = describe(node)
                 inside = ancestry(node)
-                calls, failure = probe_text_node(node)
-                totals["calls"] += calls
-                if failure is None:
-                    continue
-                call, label, error = failure
-                ended = web_process_ended()
-                if ended is not None:
-                    print(f"failed: {surface}: {call} on {label}: {error}", file=sys.stderr)
-                    print(f"  inside: {inside}", file=sys.stderr)
-                    print(f"  web process: {ended}", file=sys.stderr)
-                    return 1
-                refreshed = lookup(path)
-                if refreshed is None:
-                    # The page removed this object while the web process stayed live.
-                    stale += 1
-                    continue
-                retry_calls, retry_failure = probe_text_node(refreshed)
-                totals["calls"] += retry_calls
-                if retry_failure is None:
-                    stale += 1
-                    continue
-                retry_call, retry_label, retry_error = retry_failure
-                ended = web_process_ended()
-                print(f"failed: {surface}: {retry_call} on {retry_label}: {retry_error}", file=sys.stderr)
-                print(f"  inside: {inside}", file=sys.stderr)
-                print(f"  web process: {ended or 'still running'}", file=sys.stderr)
-                return 1
+                probe_state = {"call": "GetText", "label": label}
+                try:
+                    totals["calls"] += probe_text_node(Atspi, node, label, probe_state)
+                except Exception as error:  # noqa: BLE001
+                    ended = web_process_ended()
+                    if ended is not None:
+                        print(f"failed: {surface}: {probe_state['call']} on {probe_state['label']}: {error}", file=sys.stderr)
+                        print(f"  inside: {inside}", file=sys.stderr)
+                        print(f"  web process: {ended}", file=sys.stderr)
+                        return 1
+                    refreshed_app = application()
+                    if refreshed_app is None:
+                        return unverified(f"{surface}: the page left the accessibility bus")
+                    try:
+                        refreshed = resolve_path(refreshed_app, path)
+                    except Exception as lookup_error:  # noqa: BLE001
+                        return unverified(f"{surface}: could not re-read accessibility subtree ({lookup_error})")
+                    if refreshed is None or refreshed.get_text_iface() is None:
+                        stale += 1
+                        continue
+                    retry_state = {"call": "GetText", "label": label}
+                    try:
+                        totals["calls"] += probe_text_node(Atspi, refreshed, label, retry_state)
+                        stale += 1
+                        continue
+                    except Exception as retry_error:  # noqa: BLE001
+                        ended = web_process_ended()
+                        print(f"failed: {surface}: {retry_state['call']} on {retry_state['label']}: {retry_error}", file=sys.stderr)
+                        print(f"  inside: {inside}", file=sys.stderr)
+                        if ended is not None:
+                            print(f"  web process: {ended}", file=sys.stderr)
+                        return 1
             if stale * 2 > len(objects):
                 return unverified(f"{surface}: {stale} of {len(objects)} text objects went away during the scan")
             totals["stale"] += stale

@@ -72,7 +72,11 @@ _harness_set_model() {
 
 _harness_json_field() {
   local field="$1"
-  python3 -c 'import json, sys; data = json.load(sys.stdin); val = data.get(sys.argv[1]) if isinstance(data, dict) else None; print("" if val is None else val)' "$field"
+  python3 -c 'import json, sys
+data = json.load(sys.stdin)
+value = data.get(sys.argv[1]) if isinstance(data, dict) else None
+if value is not None:
+    print(value)' "${field}"
 }
 
 _harness_seed_project() {

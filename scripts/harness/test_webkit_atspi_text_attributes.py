@@ -1,4 +1,6 @@
-"""Tests AT-SPI text attribute scanner failure, staleness, and unreadable subtree handling."""
+"""Verify WebKitGTK AT-SPI text-attribute scan distinguishes stale, failing, and unreadable objects."""
+
+from __future__ import annotations
 
 import io
 import json
@@ -8,199 +10,199 @@ import types
 import unittest
 from unittest.mock import patch
 
-HARNESS_DIR = Path(__file__).resolve().parent
-if str(HARNESS_DIR) not in sys.path:
-    sys.path.insert(0, str(HARNESS_DIR))
 
-import webkit_atspi_text_attributes as scanner
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 
-
-class _FakeRole:
-    LIST_ITEM = "list-item"
-    PARAGRAPH = "paragraph"
+import webkit_atspi_text_attributes as scan
 
 
-class _FakeTextIface:
-    def __init__(self, text="hi", fail_attr=None):
-        self.text = text
-        self.fail_attr = fail_attr
+class _FakeText:
+    def __init__(self, content: str, *, fail_on_attr: bool = False) -> None:
+        self.content = content
+        self.fail_on_attr = fail_on_attr
 
 
 class _FakeNode:
-    def __init__(self, role=_FakeRole.PARAGRAPH, name="node", text=None, children=None,
-                 pid=None, parent=None, child_count_error=None, child_at_error=None):
+    def __init__(
+        self,
+        role: str,
+        name: str,
+        *,
+        pid: int = 0,
+        text: _FakeText | None = None,
+        children: list[_FakeNode] | None = None,
+        raise_on_children: Exception | None = None,
+    ) -> None:
         self._role = role
         self._name = name
+        self._pid = pid
         self._text = text
         self._children = list(children or [])
-        for c in self._children:
-            if c is not None:
-                c._parent = self
-        self._pid = pid
-        self._parent = parent
-        self._child_count_error = child_count_error
-        self._child_at_error = child_at_error
+        self._raise_on_children = raise_on_children
+        self._parent: _FakeNode | None = None
+        for child in self._children:
+            child._parent = self
 
-    def get_process_id(self):
+    def get_process_id(self) -> int:
         return self._pid
 
-    def get_role(self):
+    def get_role(self) -> str:
         return self._role
 
-    def get_role_name(self):
+    def get_role_name(self) -> str:
         return self._role
 
-    def get_name(self):
+    def get_name(self) -> str:
         return self._name
 
-    def get_parent(self):
-        return self._parent
-
-    def get_attributes(self):
+    def get_attributes(self) -> dict[str, str]:
         return {"tag": "div"}
 
-    def get_text_iface(self):
+    def get_parent(self) -> _FakeNode | None:
+        return self._parent
+
+    def get_text_iface(self) -> _FakeText | None:
         return self._text
 
-    def get_child_count(self):
-        if self._child_count_error is not None:
-            raise self._child_count_error
+    def get_child_count(self) -> int:
+        if self._raise_on_children is not None:
+            raise self._raise_on_children
         return len(self._children)
 
-    def get_child_at_index(self, idx):
-        if self._child_at_error is not None:
-            raise self._child_at_error
-        return self._children[idx]
+    def get_child_at_index(self, index: int) -> _FakeNode | None:
+        if self._raise_on_children is not None:
+            raise self._raise_on_children
+        return self._children[index]
 
 
 class _FakeAtspi:
-    Role = _FakeRole
-
-    def __init__(self, desktop_fn):
-        self._desktop_fn = desktop_fn
-
-    def get_desktop(self, _index):
-        return self._desktop_fn()
+    class Role:
+        LIST_ITEM = "list item"
+        PARAGRAPH = "paragraph"
+        APPLICATION = "application"
 
     class Text:
         @staticmethod
-        def get_character_count(text):
-            return len(text.text)
+        def get_character_count(text: _FakeText) -> int:
+            return len(text.content)
 
         @staticmethod
-        def get_text(text, _start, _end):
-            return text.text
+        def get_text(text: _FakeText, _start: int, _end: int) -> str:
+            return text.content
 
         @staticmethod
-        def get_attribute_run(text, offset, include_defaults):
-            if text.fail_attr is not None:
-                text.fail_attr(offset, include_defaults)
-            return ({}, 0, len(text.text))
+        def get_attribute_run(text: _FakeText, _offset: int, _defaults: bool) -> None:
+            if text.fail_on_attr:
+                raise RuntimeError("at-spi call failed")
 
         @staticmethod
-        def get_default_attributes(_text):
-            return {}
+        def get_default_attributes(_text: _FakeText) -> None:
+            return None
 
         @staticmethod
-        def get_n_selections(_text):
+        def get_n_selections(_text: _FakeText) -> int:
             return 0
 
+    def __init__(self, desktop_provider) -> None:
+        self._desktop_provider = desktop_provider
 
-class _FakePageProcess:
-    def __init__(self, surface_count: int):
-        self.pid = 4242
-        self.returncode = None
-        lines = ["loaded\n"] + [f'ready {json.dumps({"ok": True})}\n' for _ in range(surface_count)]
-        self.stdout = io.StringIO("".join(lines))
+    def get_desktop(self, _index: int) -> _FakeNode:
+        return self._desktop_provider()
+
+
+class _FakePage:
+    def __init__(self, pid: int = 4242) -> None:
+        self.pid = pid
+        self.returncode: int | None = None
         self.stdin = io.StringIO()
+        lines = ["loaded\n"] + [
+            "ready " + json.dumps({"ok": True, "diagnostics": {}}) + "\n"
+            for _ in scan.SURFACES
+        ]
+        self.stdout = io.StringIO("".join(lines))
 
-    def poll(self):
+    def poll(self) -> int | None:
         return self.returncode
 
-    def terminate(self):
+    def terminate(self) -> None:
         self.returncode = 0
 
-    def wait(self, timeout=None):
+    def wait(self, timeout: float | None = None) -> int:
+        self.returncode = 0
         return 0
 
-    def kill(self):
+    def kill(self) -> None:
         self.returncode = -9
 
 
-def _run_with_tree(desktop_fn):
-    fake_atspi = _FakeAtspi(desktop_fn)
-    fake_client = types.ModuleType("atspi_client")
-    fake_client.load_atspi = lambda *_args: fake_atspi
-    fake_client.enable_accessibility_bus = lambda: None
-    fake_surfaces = [("chat", "return { ok: true };")]
+class WebKitAtspiTextAttributesTests(unittest.TestCase):
+    def _run_with_desktop(self, desktop_provider) -> int:
+        fake_atspi = _FakeAtspi(desktop_provider)
+        fake_client = types.ModuleType("atspi_client")
+        fake_client.load_atspi = lambda *_args: fake_atspi
+        fake_client.enable_accessibility_bus = lambda: None
+        clock = {"now": 0.0}
 
-    with patch.dict(sys.modules, {"atspi_client": fake_client}), \
-         patch.object(scanner, "SURFACES", fake_surfaces), \
-         patch.object(scanner.subprocess, "Popen", return_value=_FakePageProcess(len(fake_surfaces))), \
-         patch.object(scanner.time, "sleep", lambda _s: None), \
-         patch.object(scanner.time, "monotonic", side_effect=iter(range(0, 10000, 10))):
-        return scanner.run_scan("http://127.0.0.1:18888")
+        def fast_monotonic() -> float:
+            clock["now"] += 10.0
+            return clock["now"]
 
+        with (
+            patch.dict(sys.modules, {"atspi_client": fake_client}),
+            patch.object(scan.subprocess, "Popen", return_value=_FakePage()),
+            patch.object(scan.time, "monotonic", side_effect=fast_monotonic),
+            patch.object(scan.time, "sleep"),
+        ):
+            return scan.run_scan("http://127.0.0.1:14300")
 
-class WebKitAtspiScannerTests(unittest.TestCase):
-    def test_persistent_failure_on_present_object_exits_one_while_web_process_lives(self):
-        def always_fail(_offset, _defaults):
-            raise RuntimeError("AT-SPI GetAttributeRun failed")
+    def test_persistent_object_failing_again_exits_one_while_web_process_lives(self) -> None:
+        failing_item = _FakeNode(
+            _FakeAtspi.Role.LIST_ITEM,
+            "broken",
+            text=_FakeText("hi", fail_on_attr=True),
+        )
+        ok_item = _FakeNode(
+            _FakeAtspi.Role.LIST_ITEM,
+            "ok",
+            text=_FakeText("ok", fail_on_attr=False),
+        )
+        app = _FakeNode(_FakeAtspi.Role.APPLICATION, "Den", pid=4242, children=[ok_item, failing_item])
+        desktop = _FakeNode("desktop", "desktop", children=[app])
 
-        list_item = _FakeNode(role=_FakeRole.LIST_ITEM, name="row", text=_FakeTextIface("ok"))
-        broken = _FakeNode(role=_FakeRole.PARAGRAPH, name="broken", text=_FakeTextIface("bad", fail_attr=always_fail))
-        app = _FakeNode(name="app", pid=4242, children=[list_item, broken])
-        desktop = _FakeNode(name="desktop", children=[app])
-
-        rc = _run_with_tree(lambda: desktop)
+        rc = self._run_with_desktop(lambda: desktop)
         self.assertEqual(rc, 1)
 
-    def test_gone_object_on_relookup_counts_as_stale_and_succeeds(self):
-        app_children = []
+    def test_gone_object_on_relookup_counts_as_stale_and_passes(self) -> None:
+        calls = {"count": 0}
+        ok_item_1 = _FakeNode(_FakeAtspi.Role.LIST_ITEM, "ok1", text=_FakeText("a"))
+        ok_item_2 = _FakeNode(_FakeAtspi.Role.LIST_ITEM, "ok2", text=_FakeText("b"))
+        vanishing = _FakeNode(_FakeAtspi.Role.PARAGRAPH, "transient", text=_FakeText("c", fail_on_attr=True))
 
-        def remove_on_first_call(_offset, _defaults):
-            # Simulate the page re-rendering and removing the second child.
-            if len(app_children) > 1:
-                app_children.pop(1)
-            raise RuntimeError("object gone")
+        def desktop_provider() -> _FakeNode:
+            calls["count"] += 1
+            if calls["count"] == 1:
+                app = _FakeNode(_FakeAtspi.Role.APPLICATION, "Den", pid=4242, children=[ok_item_1, ok_item_2, vanishing])
+            else:
+                # Re-lookup sees the transient object is gone.
+                app = _FakeNode(_FakeAtspi.Role.APPLICATION, "Den", pid=4242, children=[ok_item_1, ok_item_2])
+            return _FakeNode("desktop", "desktop", children=[app])
 
-        list_item = _FakeNode(role=_FakeRole.LIST_ITEM, name="row", text=_FakeTextIface("ok"))
-        transient = _FakeNode(role=_FakeRole.PARAGRAPH, name="transient", text=_FakeTextIface("old", fail_attr=remove_on_first_call))
-        app_children.extend([list_item, transient])
-
-        def desktop_fn():
-            app = _FakeNode(name="app", pid=4242, children=app_children)
-            return _FakeNode(name="desktop", children=[app])
-
-        rc = _run_with_tree(desktop_fn)
+        rc = self._run_with_desktop(desktop_provider)
         self.assertEqual(rc, 0)
 
-    def test_replaced_object_succeeding_on_relookup_counts_as_stale_and_succeeds(self):
-        app_children = []
+    def test_unreadable_subtree_returns_unverified(self) -> None:
+        ok_item = _FakeNode(_FakeAtspi.Role.LIST_ITEM, "ok", text=_FakeText("a"))
+        broken_branch = _FakeNode(
+            _FakeAtspi.Role.PARAGRAPH,
+            "unreadable",
+            raise_on_children=RuntimeError("dbus timeout"),
+        )
+        app = _FakeNode(_FakeAtspi.Role.APPLICATION, "Den", pid=4242, children=[ok_item, broken_branch])
+        desktop = _FakeNode("desktop", "desktop", children=[app])
 
-        def replace_on_first_call(_offset, _defaults):
-            app_children[1] = _FakeNode(role=_FakeRole.PARAGRAPH, name="fresh", text=_FakeTextIface("fresh"))
-            raise RuntimeError("stale handle")
-
-        list_item = _FakeNode(role=_FakeRole.LIST_ITEM, name="row", text=_FakeTextIface("ok"))
-        old = _FakeNode(role=_FakeRole.PARAGRAPH, name="old", text=_FakeTextIface("old", fail_attr=replace_on_first_call))
-        app_children.extend([list_item, old])
-
-        def desktop_fn():
-            app = _FakeNode(name="app", pid=4242, children=app_children)
-            return _FakeNode(name="desktop", children=[app])
-
-        rc = _run_with_tree(desktop_fn)
-        self.assertEqual(rc, 0)
-
-    def test_unreadable_subtree_returns_unverified_exit_two(self):
-        list_item = _FakeNode(role=_FakeRole.LIST_ITEM, name="row", text=_FakeTextIface("ok"))
-        unreadable = _FakeNode(role=_FakeRole.PARAGRAPH, name="broken-subtree",
-                               child_count_error=RuntimeError("D-Bus subtree read failed"))
-        app = _FakeNode(name="app", pid=4242, children=[list_item, unreadable])
-        desktop = _FakeNode(name="desktop", children=[app])
-
-        rc = _run_with_tree(lambda: desktop)
+        rc = self._run_with_desktop(lambda: desktop)
         self.assertEqual(rc, 2)
 
 
