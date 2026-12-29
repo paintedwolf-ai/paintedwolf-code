@@ -483,12 +483,12 @@ describe("ExtensionsConfigurationPanel", () => {
     screen.getByTestId("extensions-configuration-save").click();
     flush();
 
-    await waitFor(() => expect(updateExtensionConfiguration).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(catalogRevision()).toBe("hash-0-1"));
     expect(onError).not.toHaveBeenCalled();
+    expect(updateExtensionConfiguration).toHaveBeenCalledTimes(3);
     expect(updateExtensionConfiguration).toHaveBeenLastCalledWith({
       expected_revision: "hash-1-0",
       packs: { "acme/a": { one: false, two: true } },
     });
-    expect(catalogRevision()).toBe("hash-0-1");
   });
 });
