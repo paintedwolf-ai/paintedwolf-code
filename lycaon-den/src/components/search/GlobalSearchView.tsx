@@ -140,7 +140,7 @@ export function GlobalSearchView(props: Props) {
         const trimmed = root.path.replace(/[\\/]+$/, "");
         const segments = trimmed.split(/[\\/]+/).filter((part) => part.length > 0);
         const depth = segments.length > 0 ? 1 : 0;
-        const label = depth > 0 ? segments[segments.length - 1]! : root.id;
+        const label = segments[segments.length - 1] ?? root.id;
         entries.push({ id: root.id, segments, depth, label });
       }
     }
