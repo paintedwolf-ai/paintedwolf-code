@@ -44,7 +44,7 @@ func runRealLoopCheckScenario(
 
 	reg := toolstest.NewRegistry()
 	if verifyHandler != nil {
-		testutil.FailErr(t, "register verify", reg.Register("verify", verifyHandler))
+		testutil.FailErr(t, "register verify", reg.Register("command", verifyHandler))
 	}
 	if editHandler != nil {
 		testutil.FailErr(t, "register edit", reg.Register("edit", editHandler))
@@ -81,16 +81,27 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		rootDigestA = "root-digest-a"
 		rootDigestB = "root-digest-b"
 	)
-	checkArgs := map[string]any{"command": "go test ./...", "cwd": "."}
+	checkArgs := map[string]any{"command": "go test ./...", "cwd": ".", "verification": true}
 	renderer := promptstest.InjectRenderer(t)
+
+	findReceipt := func(t *testing.T, history []api.Message, callID string) *api.InvocationReceipt {
+		t.Helper()
+		for i := range history {
+			if history[i].ToolResult != nil && history[i].ToolResult.ToolCallID == callID && history[i].ToolResult.Invocation != nil {
+				return history[i].ToolResult.Invocation
+			}
+		}
+		t.Fatalf("missing invocation receipt for tool call %q", callID)
+		return nil
+	}
 
 	t.Run("fails_edit_passes_is_cleared", func(t *testing.T) {
 		var verifyCalls atomic.Int32
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
-				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "verify", Args: checkArgs}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
 				{ToolCalls: []api.ToolCall{{ID: "c-edit", Name: "edit", Args: map[string]any{"path": "a.go"}}}},
-				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "verify", Args: checkArgs}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
 			func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
@@ -114,6 +125,12 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 			},
 			nil,
 		)
+		if r := findReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed {
+			t.Fatalf("c-fail verdict = %q, want failed", r.SourceVerdict)
+		}
+		if r := findReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed {
+			t.Fatalf("c-pass verdict = %q, want passed", r.SourceVerdict)
+		}
 		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
 		if msg.Content != "" {
 			t.Fatalf("expected failed check cleared after edit and passing rerun, got reminder:\n%s", msg.Content)
@@ -124,9 +141,9 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		var verifyCalls atomic.Int32
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
-				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "verify", Args: checkArgs}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
 				{ToolCalls: []api.ToolCall{{ID: "c-read", Name: "read", Args: map[string]any{"path": "a.go"}}}},
-				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "verify", Args: checkArgs}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
 			func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
@@ -150,29 +167,24 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 				return "file contents", nil
 			},
 		)
+		if r := findReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed {
+			t.Fatalf("c-fail verdict = %q, want failed", r.SourceVerdict)
+		}
+		if r := findReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed {
+			t.Fatalf("c-pass verdict = %q, want passed", r.SourceVerdict)
+		}
 		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
 		if msg.Content != "" {
 			t.Fatalf("expected failed check cleared after read and passing rerun, got reminder:\n%s", msg.Content)
 		}
 	})
 
-	findReceipt := func(t *testing.T, history []api.Message, callID string) *api.InvocationReceipt {
-		t.Helper()
-		for i := range history {
-			if history[i].ToolResult != nil && history[i].ToolResult.ToolCallID == callID && history[i].ToolResult.Invocation != nil {
-				return history[i].ToolResult.Invocation
-			}
-		}
-		t.Fatalf("missing invocation receipt for tool call %q", callID)
-		return nil
-	}
-
 	t.Run("pass_started_before_failed_run_settled_is_not_cleared", func(t *testing.T) {
 		var verifyCalls atomic.Int32
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
-				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "verify", Args: checkArgs}}},
-				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "verify", Args: checkArgs}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
 			func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
@@ -212,9 +224,9 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		var verifyCalls atomic.Int32
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
-				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "verify", Args: checkArgs}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
 				{ToolCalls: []api.ToolCall{{ID: "c-edit", Name: "edit", Args: map[string]any{"path": "a.go"}}}},
-				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "verify", Args: checkArgs}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
 			func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
@@ -256,8 +268,8 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		var verifyCalls atomic.Int32
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
-				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "verify", Args: checkArgs}}},
-				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "verify", Args: checkArgs}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "command", Args: checkArgs}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "command", Args: checkArgs}}},
 				{Content: "Done."},
 			},
 			func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
