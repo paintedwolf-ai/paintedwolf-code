@@ -103,13 +103,26 @@ class CaptureBoundaryTests(TerminalFixture):
         self.assertEqual(batch.child_options(custody), {"start_new_session": True, "pass_fds": custody})
 
     def test_executor_failure_can_complete_but_stage_children_do_not_inherit_the_witness(self):
+        held = self.capability("lease")
         witness = Witness()
         self.addCleanup(witness.close)
-        with patch.dict(os.environ, PW_TEST_COMPLETION_FD=str(os.dup(witness.writer))):
+        descriptor = dup_high_fd(witness.writer, preferred=400) if os.name != "nt" else os.dup(witness.writer)
+        env = {"PW_TEST_EXECUTION_FD": str(held.file.fileno()), "PW_TEST_COMPLETION_FD": str(descriptor)}
+        with patch.dict(os.environ, env, clear=True):
             publisher = Publisher("source")
+            self.addCleanup(lambda: publisher.file and not publisher.file.closed and publisher.file.close())
             self.assertNotIn("PW_TEST_COMPLETION_FD", os.environ)
-            self.assertFalse(os.get_inheritable(publisher.file.fileno()))
-            self.assertNotIn(publisher.file.fileno(), batch.inherited_custody(os.environ))
+            witness_fd = publisher.file.fileno()
+            self.assertFalse(os.get_inheritable(witness_fd))
+            custody_fds = batch.inherited_custody(os.environ)
+            if os.name != "nt":
+                self.assertIn(held.file.fileno(), custody_fds)
+                self.assertNotIn(witness_fd, custody_fds)
+                witness_stat = os.fstat(witness_fd)
+                witness_id = (witness_stat.st_dev, witness_stat.st_ino)
+                for fd in custody_fds:
+                    fd_stat = os.fstat(fd)
+                    self.assertNotEqual((fd_stat.st_dev, fd_stat.st_ino), witness_id)
         witness.launched("source")
         publisher.finish(1)
         witness.drain()

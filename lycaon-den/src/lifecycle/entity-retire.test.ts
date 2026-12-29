@@ -78,7 +78,10 @@ describe("entity retire", () => {
     const recents = createRecentsStore();
     setComposerDraft("s1", "half typed");
 
-    createEntityRetire({ notices, attention, recents }).session({ projectId: "p1", sessionId: "s1" });
+    createEntityRetire({ notices, attention, recents }).session(
+      { projectId: "p1", sessionId: "s1" },
+      { confirmedDeletion: true },
+    );
 
     expect(notices.index().size).toBe(0);
     expect(attention.state.rows).toEqual([]);
