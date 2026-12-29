@@ -8,7 +8,7 @@
 use super::linux::{startup_facts, GlibMainThread, NativeClipboard};
 use super::service::{ClipboardError, ClipboardService, DisplayProtocol, MainThread};
 use crate::test_support::private_display::{
-    fixture_command, run_fixture, start_sway, start_xvfb, OwnedChild,
+    fixture_command, mark_fixture_completed, run_fixture, start_sway, start_xvfb, OwnedChild,
 };
 use crate::test_support::TempDir;
 use gtk::prelude::*;
@@ -229,8 +229,7 @@ fn clipboard_owner_child() {
     }
     // WebKitGTK aborts in its exit-time teardown once a web context has run in
     // the process; the child's verdict is complete, so it leaves without it.
-    use std::io::Write as _;
-    let _ = std::io::stdout().flush();
+    mark_fixture_completed();
     // SAFETY: _exit ends this fixture process immediately; nothing runs after it.
     unsafe { libc::_exit(0) }
 }

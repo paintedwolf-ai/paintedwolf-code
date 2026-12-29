@@ -3,7 +3,9 @@
 
 use super::super::pick_path::{PickFilter, PickOptions, PickTarget};
 use super::{show, Selection, Shown};
-use crate::test_support::private_display::{fixture_command, run_fixture, start_xvfb};
+use crate::test_support::private_display::{
+    fixture_command, mark_fixture_completed, run_fixture, start_xvfb,
+};
 use crate::test_support::TempDir;
 use gtk::prelude::*;
 use gtk::ResponseType;
@@ -39,6 +41,7 @@ fn protected_chooser_child() {
     open_returns_read_access_and_refuses_a_folder(&parent, root.path(), &file);
     save_offers_the_name_confirms_overwrite_and_returns_write_access(&parent, root.path());
     closing_the_chooser_is_a_cancellation(&parent);
+    mark_fixture_completed();
 }
 
 fn options(target: PickTarget) -> PickOptions {
