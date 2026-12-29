@@ -31,7 +31,9 @@ def _load_module(name: str, path: Path):
 
 
 class ListenPortTests(unittest.TestCase):
-    def _run_is_den_vite_pid(self, base: str, args: str, cwd: str) -> int:
+    def _run_is_den_vite_pid(
+        self, base: str, args: str, cwd: str, *, shell_cwd: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
         script = f"""
 set -euo pipefail
 source "{SCRIPTS / 'listen-port.sh'}"
@@ -40,33 +42,47 @@ _listen_pid_cwd() {{ printf '%s\\n' {json.dumps(cwd)}; }}
 ps() {{ printf '%s\\n' {json.dumps(args)}; }}
 if is_den_vite_pid 12345; then exit 0; else exit 1; fi
 """
-        return subprocess.run(["bash", "-c", script], capture_output=True, text=True).returncode
+        return subprocess.run(
+            ["bash", "-c", script],
+            cwd=shell_cwd,
+            capture_output=True,
+            text=True,
+        )
 
     def test_sibling_path_and_non_vite_processes_are_not_matched(self):
         den = str(ROOT / "lycaon-den")
         sibling = den + "-other"
         self.assertNotEqual(
-            self._run_is_den_vite_pid("node", f"node {sibling}/node_modules/.bin/vite", sibling),
+            self._run_is_den_vite_pid("node", f"node {sibling}/node_modules/.bin/vite", sibling).returncode,
             0,
             "sibling checkout lycaon-den-other must not match",
         )
         self.assertNotEqual(
-            self._run_is_den_vite_pid("node", f"node {den}/scripts/other-tool.js", den),
+            self._run_is_den_vite_pid("node", f"node {den}/scripts/other-tool.js", den).returncode,
             0,
             "non-vite node process inside lycaon-den must not match",
         )
-        self.assertNotEqual(
-            self._run_is_den_vite_pid("node", "node * --flag", str(ROOT)),
-            0,
-            "glob metacharacters in foreign args must not expand against cwd",
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "vite").write_text("", encoding="utf-8")
+            glob_proc = self._run_is_den_vite_pid("node", "node * --flag", den, shell_cwd=tmp)
+            self.assertNotEqual(
+                glob_proc.returncode,
+                0,
+                "glob metacharacters in foreign args must not expand against cwd",
+            )
+        empty_args = self._run_is_den_vite_pid("node", "", den)
+        self.assertEqual(
+            empty_args.returncode,
+            1,
+            f"empty ps args must return non-match cleanly without unbound-variable failure: {empty_args.stderr}",
         )
         self.assertEqual(
-            self._run_is_den_vite_pid("node", f"node {den}/node_modules/.bin/vite --port 1420", den),
+            self._run_is_den_vite_pid("node", f"node {den}/node_modules/.bin/vite --port 1420", den).returncode,
             0,
             "actual Den vite dev server must match",
         )
         self.assertEqual(
-            self._run_is_den_vite_pid("vite", "vite --port 1420", den),
+            self._run_is_den_vite_pid("vite", "vite --port 1420", den).returncode,
             0,
             "vite binary with Den cwd must match",
         )

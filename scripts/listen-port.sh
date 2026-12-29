@@ -33,7 +33,7 @@ _arg_targets_dir() {
   local args="$1" dir="$2" token trimmed
   local -a tokens=()
   read -r -a tokens <<<"${args}"
-  for token in "${tokens[@]}"; do
+  for token in ${tokens[@]+"${tokens[@]}"}; do
     trimmed="${token#*=}"
     trimmed="${trimmed#\"}"
     trimmed="${trimmed%\"}"
@@ -61,7 +61,7 @@ is_den_vite_pid() {
     local token
     local -a tokens=()
     read -r -a tokens <<<"${args}"
-    for token in "${tokens[@]}"; do
+    for token in ${tokens[@]+"${tokens[@]}"}; do
       case "${token}" in
         vite|*/vite|*/vite.js|*/vite.mjs|*/vite.cjs)
           is_vite=1
