@@ -71,9 +71,9 @@ func runRealLoopCheckScenario(
 	})
 	testutil.FailErr(t, "run prompt loop", err)
 
-	persisted, err := repos.Transcript.GetMessages(ctx, sess.ID)
-	testutil.FailErr(t, "get transcript messages", err)
-	return append([]api.Message{userMsg}, persisted...)
+	window, err := inject.ReadExecutionStateWindow(ctx, repos.Transcript.ReadMessageWindow, sess.ID)
+	testutil.FailErr(t, "read execution state window", err)
+	return window
 }
 
 func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {

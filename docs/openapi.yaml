@@ -33992,7 +33992,7 @@ components:
           $ref: '#/components/schemas/InvocationIsolation'
         source_revision:
           type: string
-          description: Source revision recorded when this invocation settled: a content digest for verification checks, or a host worktree generation for other tools.
+          description: Source revision recorded when this invocation settled; a content digest for verification checks, or a host worktree generation for other tools.
         source_root_digest:
           type: string
           description: SHA-256 identity of the workspace root, without exposing its local path.

@@ -5899,7 +5899,7 @@ type InvocationReceipt struct {
 	Evidence       InvocationEvidence   `json:"evidence"`
 	Failure        *InvocationFailure   `json:"failure,omitempty"`
 	Isolation      *InvocationIsolation `json:"isolation,omitempty"`
-	// Source revision recorded when this invocation settled: a content digest for verification checks, or a host worktree generation for other tools.
+	// Source revision recorded when this invocation settled; a content digest for verification checks, or a host worktree generation for other tools.
 	SourceRevision string `json:"source_revision,omitempty"`
 	// SHA-256 identity of the workspace root, without exposing its local path.
 	SourceRootDigest string `json:"source_root_digest,omitempty"`

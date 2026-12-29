@@ -301,7 +301,7 @@ components:
         source_revision:
           type: string
           description: >-
-            Source revision recorded when this invocation settled: a content
+            Source revision recorded when this invocation settled; a content
             digest for verification checks, or a host worktree generation for
             other tools.
         source_root_digest:
