@@ -10,6 +10,7 @@ FAIL = "fail"
 UNKNOWN = "unknown"
 UNAVAILABLE = "unavailable"
 VALID_VERDICTS: frozenset[str] = frozenset({PASS, FAIL, UNKNOWN, UNAVAILABLE})
+CANONICAL_VERDICT_MAP: dict[object, str] = {v: v for v in VALID_VERDICTS}
 
 T = TypeVar("T")
 

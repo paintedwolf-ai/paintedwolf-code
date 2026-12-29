@@ -37,13 +37,6 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 import benchmark_verdict as bv
 
-_TB06_VERDICT_MAP: dict[object, str] = {
-    "pass": bv.PASS,
-    "fail": bv.FAIL,
-    "unknown": bv.UNKNOWN,
-    "unavailable": bv.UNAVAILABLE,
-}
-
 from capture_storage import config_directory, ledger_path
 from vocab_catalog import worker_unsuccessful
 from wea.evidence_records import RewindRequest
@@ -2017,7 +2010,7 @@ def run_tb06_sidecar_batch(
 
     verdict_summary = bv.summarize_verdicts(
         [s.slot_id for s in selected],
-        [(r["slot_id"], bv.map_verdict(r["verdict"], _TB06_VERDICT_MAP)) for r in receipts],
+        [(r["slot_id"], bv.map_verdict(r["verdict"], bv.CANONICAL_VERDICT_MAP)) for r in receipts],
     )
     summary = {
         "schema": "wea-tb06-sidecar-summary-v1",
