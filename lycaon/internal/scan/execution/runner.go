@@ -72,6 +72,7 @@ type Runner struct {
 	idleProbe        chan chan bool
 	workerIdle       chan struct{}
 	afterWaitForWork func()
+	getScanForNotify func(ctx context.Context, id string) (*api.CodeScan, error)
 }
 
 type scanExecution struct {
