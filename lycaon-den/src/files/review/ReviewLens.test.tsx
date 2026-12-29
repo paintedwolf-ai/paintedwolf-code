@@ -985,6 +985,7 @@ describe("ReviewLens names and lists the answer on screen", () => {
 
     // Toggle visibility on the same open panel instance so storage re-fetches and succeeds.
     setVisible(false);
+    await Promise.resolve();
     setVisible(true);
     await waitFor(() => expect(getProjectSourceStorage).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(noticeRows("p1").map((n) => n.code)).not.toContain("files_inventory_unavailable"));
@@ -1036,7 +1037,11 @@ describe("ReviewLens names and lists the answer on screen", () => {
     });
     const [projectId, setProjectId] = createSignal("p1");
     render(() => (
-      <ReviewLens projectId={projectId()} appStore={mockAppStore()} client={switchClient} onOpenFile={vi.fn()} />
+      <Show keyed when={projectId()}>
+        {(id) => (
+          <ReviewLens projectId={id} appStore={mockAppStore()} client={switchClient} onOpenFile={vi.fn()} />
+        )}
+      </Show>
     ));
     const switchButton = await screen.findByTestId("changes-row-mark-unseen");
     fireEvent.click(switchButton);
