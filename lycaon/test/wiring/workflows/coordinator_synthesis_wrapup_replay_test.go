@@ -169,8 +169,14 @@ func TestCoordinatorSynthesisWrapupReplay(t *testing.T) {
 		if !ok {
 			t.Fatal("missing resolved post_verifier_fail case")
 		}
-		if refusal, blocked := evalWrapupPreInvoke(t, h, failedVerify, "edit"); blocked && refusal != nil && refusal.Code() == policycode.CoordinatorSynthesisWrapupOnly {
-			t.Fatalf("failed-verification surface %q unexpectedly refused edit with %s", failedVerify.profile.SurfaceID, refusal.Code())
+		if !tools.ToolOffered(failedVerify.reqCtx, "update_progress") {
+			t.Fatalf("expected update_progress to be offered on %q", failedVerify.profile.SurfaceID)
+		}
+		if refusal, blocked := evalWrapupPreInvoke(t, h, failedVerify, "update_progress"); blocked || refusal != nil {
+			t.Fatalf("offered failed-verification tool update_progress was blocked on %q: blocked=%v refusal=%v", failedVerify.profile.SurfaceID, blocked, refusal)
+		}
+		if refusal, blocked := evalWrapupPreInvoke(t, h, failedVerify, "edit"); blocked || refusal != nil {
+			t.Fatalf("failed-verification surface %q unexpectedly blocked edit: blocked=%v refusal=%v", failedVerify.profile.SurfaceID, blocked, refusal)
 		}
 	})
 }
