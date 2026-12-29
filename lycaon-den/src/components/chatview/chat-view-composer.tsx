@@ -372,26 +372,34 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                 <Show when={askDockKey()} keyed>
                   {(_dockKey) => (
                     <Show when={retainedPendingAskMeta()} keyed>
-                      {(dockMeta) => (
-                        <AskUserDock
-                          meta={dockMeta}
-                          client={clientOrThrow()}
-                          sessionId={props.sessionId}
-                          runId={pendingAskRun()?.id ?? ""}
-                          runRevision={pendingAskRun()?.revision ?? 0}
-                          entryKey={pendingAskEntry()?.entryKey}
-                          appStore={props.appStore}
-                          registerSubmit={(fn) => {
-                            askDockSubmit = fn;
-                          }}
-                          onResolved={() => {
-                            viewport.resumeFollowing();
-                          }}
-                          onAnswerReadyChange={setAskAnswerReady}
-                          minimized={askMinimized()}
-                          onMinimizedChange={setAskMinimized}
-                        />
-                      )}
+                      {(dockMeta) => {
+                        let ownedSubmit: AskUserDockSubmitFn | undefined;
+                        return (
+                          <AskUserDock
+                            meta={dockMeta}
+                            client={clientOrThrow()}
+                            sessionId={props.sessionId}
+                            runId={pendingAskRun()?.id ?? ""}
+                            runRevision={pendingAskRun()?.revision ?? 0}
+                            entryKey={pendingAskEntry()?.entryKey}
+                            appStore={props.appStore}
+                            registerSubmit={(fn) => {
+                              if (fn) {
+                                ownedSubmit = fn;
+                                askDockSubmit = fn;
+                              } else if (askDockSubmit === ownedSubmit) {
+                                askDockSubmit = undefined;
+                              }
+                            }}
+                            onResolved={() => {
+                              viewport.resumeFollowing();
+                            }}
+                            onAnswerReadyChange={setAskAnswerReady}
+                            minimized={askMinimized()}
+                            onMinimizedChange={setAskMinimized}
+                          />
+                        );
+                      }}
                     </Show>
                   )}
                 </Show>
