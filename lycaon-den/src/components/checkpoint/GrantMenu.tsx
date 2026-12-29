@@ -241,16 +241,20 @@ export function GrantMenu(p: {
                     const current = row();
                     return current.kind === "heading" ? current.group : "";
                   };
-                  const itemRow = () =>
-                    row() as Extract<GrantMenuRow, { kind: "item" }>;
+                  const itemRow = () => {
+                    const current = row();
+                    return current.kind === "item" ? current : undefined;
+                  };
                   const noteId = () => {
                     const current = itemRow();
-                    return current.item.disabled && current.item.note
+                    return current && current.item.disabled && current.item.note
                       ? `${menuId}-note-${current.index}`
                       : undefined;
                   };
                   const itemLabel = () => {
-                    const { slot, title } = itemRow().item;
+                    const current = itemRow();
+                    if (!current) return undefined;
+                    const { slot, title } = current.item;
                     return slot
                       ? APPROVALS_COPY.card.grantMenu.slotAria(slot, title)
                       : title;
@@ -278,21 +282,23 @@ export function GrantMenu(p: {
                           type="button"
                           role="menuitem"
                           class={["den-approval-grant-item", {
-                            "den-approval-grant-item--disabled": Boolean(itemRow().item.disabled),
+                            "den-approval-grant-item--disabled": Boolean(itemRow()?.item.disabled),
                           }]}
-                          data-offer-id={itemRow().item.id}
-                          data-slot={itemRow().item.slot}
-                          aria-disabled={itemRow().item.disabled ? "true" : undefined}
+                          data-offer-id={itemRow()?.item.id}
+                          data-slot={itemRow()?.item.slot}
+                          aria-disabled={itemRow()?.item.disabled ? "true" : undefined}
                           aria-describedby={noteId()}
                           aria-label={itemLabel()}
-                          disabled={p.disabled || itemRow().item.disabled}
+                          disabled={p.disabled || itemRow()?.item.disabled}
                           onClick={() => {
+                            const current = itemRow();
+                            if (!current) return;
                             // Resolution receives the pick before focus leaves the item.
-                            p.onPick(itemRow().item.id);
+                            p.onPick(current.item.id);
                             close(false);
                           }}
                         >
-                          <Show when={itemRow().item.slot} keyed>
+                          <Show when={itemRow()?.item.slot} keyed>
                             {(slot) => (
                               <kbd class="den-approval-grant-slot" aria-hidden="true">
                                 {APPROVALS_COPY.card.grantMenu.slotKey(slot)}
@@ -301,10 +307,10 @@ export function GrantMenu(p: {
                           </Show>
                           <span class="den-approval-grant-item-body">
                             <span class="den-approval-grant-item-title">
-                              {itemRow().item.title}
+                              {itemRow()?.item.title}
                             </span>
                             <Show
-                              when={itemRow().item.disabled ? itemRow().item.note : itemRow().item.meta}
+                              when={itemRow()?.item.disabled ? itemRow()?.item.note : itemRow()?.item.meta}
                               keyed
                             >
                               {(meta) => (
@@ -312,7 +318,7 @@ export function GrantMenu(p: {
                                   id={noteId()}
                                   class="den-approval-grant-item-meta"
                                   data-testid={
-                                    itemRow().item.disabled
+                                    itemRow()?.item.disabled
                                       ? "approval-grant-item-note"
                                       : "approval-grant-item-meta"
                                   }
