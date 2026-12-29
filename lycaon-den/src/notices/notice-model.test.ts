@@ -1,6 +1,8 @@
-import { APP_SCOPE } from "./notice-scope.ts";
+import { APP_SCOPE, projectScope } from "./notice-scope.ts";
 import { describe, expect, it } from "vitest";
 import { LycaonApiError } from "../api/http.ts";
+import { CLIENT_NOTICES } from "./client-notices.generated.ts";
+import { ClientNoticeError } from "./client-notices.ts";
 import { PresenceError } from "../platform/presence.ts";
 import { BackendTransportError } from "../platform/connection/request-connectivity.ts";
 import {
@@ -171,5 +173,25 @@ describe("noticeFromInput", () => {
       APP_SCOPE,
     );
     expect(notice.title).toBe("Could not save");
+  });
+});
+
+describe("noticeFromUnknown with ClientNoticeError", () => {
+  it("preserves generated suggestedAction when present and falls back when omitted", () => {
+    const withRemedy = noticeFromUnknown(
+      new ClientNoticeError("contribution_frame_unavailable"),
+      projectScope("proj-1"),
+    );
+    expect(withRemedy.suggestedAction).toBe(
+      CLIENT_NOTICES.contribution_frame_unavailable.suggestedAction,
+    );
+
+    const withoutRemedy = noticeFromUnknown(
+      new ClientNoticeError("fetch_failure"),
+      projectScope("proj-1"),
+    );
+    expect(withoutRemedy.suggestedAction).toBe(
+      CLIENT_NOTICES.unexpected_client_error.suggestedAction,
+    );
   });
 });
