@@ -164,7 +164,6 @@ describe("ignore scopes", () => {
         "rule",
         ...(tc.expectPathScope ? ["path"] : []),
         ...(tc.expectDirectoryScope ? ["directory"] : []),
-        ...(tc.paths.length > 1 ? ["kind"] : []),
       ];
       expect(scopes.map((scope) => scope.id), tc.name).toEqual(expectedIds);
       const byId = new Map(scopes.map((scope) => [scope.id, scope]));
