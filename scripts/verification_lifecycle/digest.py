@@ -358,9 +358,18 @@ def job_digest(directory, result):
             text = stream.read().decode("utf-8", "replace")
     except OSError:
         text = ""
-    start = 0 if text.startswith(MARKER) else text.rfind("\n" + MARKER) + 1
-    if text.startswith(MARKER) or start:
-        return text[start:]
+    pos = text.rfind("\n" + MARKER)
+    start = pos + 1 if pos != -1 else (0 if text.startswith(MARKER) else -1)
+    if start >= 0:
+        block = text[start:]
+        limit = budget()
+        encoded = block.encode("utf-8", "replace")
+        if len(encoded) <= limit:
+            return block
+        cut = encoded.rfind(b"\n", 0, limit)
+        if cut >= 0:
+            return encoded[:cut + 1].decode("utf-8", "ignore")
+        return clamp(block, limit - 1) + "\n"
     status = "unverified" if result.get("state") != "completed" or result["exit_code"] != 1 else "failed"
     from verification_lifecycle.provenance import source_summary_line
     source_line = (source_summary_line(result)
