@@ -209,3 +209,38 @@ func TestCheckpointUnknownRootIDMarksIncompleteWithoutReadingActiveFolder(t *tes
 		t.Fatalf("active folder file was mislabeled under unresolved rootID: %+v", manifest.Paths)
 	}
 }
+
+func TestCheckpointTwoFailedWritesThenNewCheckpointMarksOldIncomplete(t *testing.T) {
+	t.Parallel()
+	baseStore, dir := newTestCheckpointStore(t)
+	refs := &failNPutRefs{References: baseStore.references}
+	store := New(baseStore.stateRoot, dir, refs)
+
+	writeProjectFile(t, dir, "first.go", "one")
+	writeProjectFile(t, dir, "second.go", "two")
+	var capture Capture
+	testutil.FailErr(t, "open first anchor", capture.Open(t.Context(), store, "session", "first"))
+
+	// Both CapturePreImage and its MarkTruncated fallback fail on the first anchor.
+	refs.remainingFails = 2
+	capture.RecordPath(t.Context(), store, "session", "", "first.go")
+
+	// Opening the next anchor must flush the pending incomplete mark for the old anchor,
+	// while keeping the new anchor clean and usable.
+	testutil.FailErr(t, "open second anchor", capture.Open(t.Context(), store, "session", "second"))
+	capture.RecordPath(t.Context(), store, "session", "", "second.go")
+
+	oldManifest, err := store.Load(t.Context(), "session", "first")
+	testutil.FailErr(t, "load first anchor", err)
+	if !oldManifest.Truncated {
+		t.Fatal("old checkpoint was not marked incomplete when next checkpoint opened")
+	}
+	newManifest, err := store.Load(t.Context(), "session", "second")
+	testutil.FailErr(t, "load second anchor", err)
+	if newManifest.Truncated {
+		t.Fatal("new checkpoint was unexpectedly marked truncated")
+	}
+	if _, ok := newManifest.Paths["second.go"]; !ok {
+		t.Fatalf("new checkpoint did not capture second.go: %+v", newManifest.Paths)
+	}
+}

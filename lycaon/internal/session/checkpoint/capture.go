@@ -15,20 +15,18 @@ type Capture struct {
 	mu              sync.Mutex
 	mutations       mutationLedger
 	anchors         scopedstore.LRU[string]
-	pendingTruncate map[string]bool
+	pendingTruncate map[string]map[string]struct{}
 }
 
 func (c *Capture) Open(ctx context.Context, store *Store, rootID, anchorID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.flushPendingTruncateLocked(ctx, store, rootID)
 	man, err := store.Open(ctx, rootID, anchorID)
 	if err != nil {
 		return err
 	}
 	c.mutations.SeedFromManifest(rootID, man)
-	if c.pendingTruncate != nil {
-		delete(c.pendingTruncate, rootID)
-	}
 	c.anchors.Store(rootID, anchorID)
 	return nil
 }
@@ -43,17 +41,52 @@ func (c *Capture) Reset(rootID string) {
 	}
 }
 
+func (c *Capture) isPendingTruncateLocked(rootID, anchor string) bool {
+	if c.pendingTruncate == nil {
+		return false
+	}
+	_, ok := c.pendingTruncate[rootID][anchor]
+	return ok
+}
+
+func (c *Capture) clearPendingTruncateLocked(rootID, anchor string) {
+	if c.pendingTruncate == nil {
+		return
+	}
+	anchors := c.pendingTruncate[rootID]
+	delete(anchors, anchor)
+	if len(anchors) == 0 {
+		delete(c.pendingTruncate, rootID)
+	}
+}
+
+func (c *Capture) flushPendingTruncateLocked(ctx context.Context, store *Store, rootID string) {
+	if store == nil || c.pendingTruncate == nil {
+		return
+	}
+	anchors := c.pendingTruncate[rootID]
+	for anchor := range anchors {
+		if err := store.MarkTruncated(ctx, rootID, anchor); err == nil {
+			delete(anchors, anchor)
+		}
+	}
+	if len(anchors) == 0 {
+		delete(c.pendingTruncate, rootID)
+	}
+}
+
 func (c *Capture) markTruncatedLocked(ctx context.Context, store *Store, rootID, anchor string) {
 	if err := store.MarkTruncated(ctx, rootID, anchor); err != nil {
 		if c.pendingTruncate == nil {
-			c.pendingTruncate = make(map[string]bool)
+			c.pendingTruncate = make(map[string]map[string]struct{})
 		}
-		c.pendingTruncate[rootID] = true
+		if c.pendingTruncate[rootID] == nil {
+			c.pendingTruncate[rootID] = make(map[string]struct{})
+		}
+		c.pendingTruncate[rootID][anchor] = struct{}{}
 		return
 	}
-	if c.pendingTruncate != nil {
-		delete(c.pendingTruncate, rootID)
-	}
+	c.clearPendingTruncateLocked(rootID, anchor)
 }
 
 func (c *Capture) MarkIncomplete(ctx context.Context, store *Store, rootID string) {
@@ -77,8 +110,8 @@ func (c *Capture) RecordPathInDir(ctx context.Context, store *Store, rootID, pro
 	if anchor == "" {
 		return
 	}
-	if c.pendingTruncate[rootID] {
-		c.markTruncatedLocked(ctx, store, rootID, anchor)
+	c.flushPendingTruncateLocked(ctx, store, rootID)
+	if c.isPendingTruncateLocked(rootID, anchor) {
 		return
 	}
 	if strings.TrimSpace(projectRootID) != "" && strings.TrimSpace(rootDir) == "" {
@@ -109,6 +142,9 @@ func (c *Capture) RecordBlueprint(ctx context.Context, store *Store, rootID, pat
 func (c *Capture) DropSession(ctx context.Context, store *Store, sessionID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.pendingTruncate != nil {
+		delete(c.pendingTruncate, sessionID)
+	}
 	return store.DropSession(ctx, sessionID)
 }
 
@@ -119,6 +155,7 @@ func (c *Capture) DropAnchors(ctx context.Context, store *Store, rootID string, 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, anchor := range anchors {
+		c.clearPendingTruncateLocked(rootID, anchor)
 		_ = store.DropAnchor(ctx, rootID, anchor)
 	}
 }
