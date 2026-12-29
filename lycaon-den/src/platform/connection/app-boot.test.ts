@@ -9,7 +9,10 @@ import {
   disconnectAppBackend,
   followEngineState,
   handleSessionGone,
+  waitForKnownBackendHandshake,
 } from "./app-connection.ts";
+import { noteHostInfo, resetHostIdentityForTest } from "./host-identity.ts";
+import { testHostInfo } from "./host-identity-test.ts";
 import { readSidecarInfo } from "./backend.ts";
 import { dismissBootFallback } from "./boot-fallback.ts";
 import { firstRunSetupCompletedPref, onboardingPrefsReady } from "../../settings/system/onboarding-prefs.ts";
@@ -39,6 +42,7 @@ vi.mock("./app-connection.ts", () => ({
   followEngineState: vi.fn().mockResolvedValue(() => {}),
   getLycaonClient: vi.fn().mockReturnValue({}),
   attachKnownBackend: vi.fn(),
+  waitForKnownBackendHandshake: vi.fn().mockResolvedValue(true),
   handleSessionGone: vi.fn(),
   subscribeProjectEvents: vi.fn(),
 }));
@@ -928,5 +932,65 @@ describe("startAppBoot", () => {
     await vi.waitFor(() => expect(resumeSpy).toHaveBeenCalledOnce());
     expect(handleSessionGone).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-missing" });
     expect(forgetPersistedLastSessionSnapshot).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-missing" });
+  });
+
+  it("skips project hydration on incompatible attachOnly handshake and preserves offline mount on rejected handshake", async () => {
+    try {
+      // Incompatible attachOnly host: waitForKnownBackendHandshake resolves false while incompatibleHost() is set.
+      vi.mocked(readSidecarInfo).mockResolvedValueOnce({
+        baseUrl: "http://127.0.0.1:1234",
+        apiToken: "incompat-tok",
+      });
+      vi.mocked(attachKnownBackend).mockReturnValueOnce({} as never);
+      let resolveIncompat!: (ok: boolean) => void;
+      vi.mocked(waitForKnownBackendHandshake).mockImplementationOnce(
+        () => new Promise<boolean>((resolve) => { resolveIncompat = resolve; }),
+      );
+      const incompatProjects = {
+        seedFromSnapshot: vi.fn(),
+        hydrate: vi.fn().mockResolvedValue(undefined),
+        byId: vi.fn(),
+        state: { registry: unloaded<null>(), projects: [] },
+      };
+      const bootIncompat = startAppBoot({
+        appStore: { actions: { setSidecarStatus: vi.fn() } } as never,
+        projects: incompatProjects as never,
+        recents: { load: vi.fn().mockResolvedValue(undefined), state: { recents: [] } } as never,
+        shell: createShellStore("offline"),
+        attachOnly: true,
+      }, new AbortController().signal);
+      await vi.waitFor(() => expect(waitForKnownBackendHandshake).toHaveBeenCalledOnce());
+      expect(incompatProjects.hydrate).not.toHaveBeenCalled();
+
+      noteHostInfo(testHostInfo({ contract_version: "99.0.0" }));
+      resolveIncompat(false);
+      await bootIncompat;
+      expect(incompatProjects.hydrate).not.toHaveBeenCalled();
+
+      // Rejected attachOnly handshake: incompatibleHost() is cleared, so offline mount hydrates safely.
+      resetHostIdentityForTest(null);
+      vi.mocked(readSidecarInfo).mockResolvedValueOnce({
+        baseUrl: "http://127.0.0.1:1235",
+        apiToken: "rejected-tok",
+      });
+      vi.mocked(attachKnownBackend).mockReturnValueOnce({} as never);
+      vi.mocked(waitForKnownBackendHandshake).mockResolvedValueOnce(false);
+      const offlineProjects = {
+        seedFromSnapshot: vi.fn(),
+        hydrate: vi.fn().mockResolvedValue(undefined),
+        byId: vi.fn(),
+        state: { registry: unloaded<null>(), projects: [] },
+      };
+      await startAppBoot({
+        appStore: { actions: { setSidecarStatus: vi.fn() } } as never,
+        projects: offlineProjects as never,
+        recents: { load: vi.fn().mockResolvedValue(undefined), state: { recents: [] } } as never,
+        shell: createShellStore("offline"),
+        attachOnly: true,
+      }, new AbortController().signal);
+      expect(offlineProjects.hydrate).toHaveBeenCalledOnce();
+    } finally {
+      resetHostIdentityForTest(null);
+    }
   });
 });

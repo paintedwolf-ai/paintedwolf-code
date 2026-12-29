@@ -174,7 +174,7 @@ export type CrossbarRow =
   | { kind: "inventory-file"; id: string; file: InventoryFile }
   | { kind: "symbol"; id: string; symbol: CrossbarSymbolRow }
   | { kind: "line"; id: "line"; line: number; column?: number; target: CrossbarLineTarget }
-  | { kind: "revision"; id: string; comparison: SourceRevisionComparison }
+  | { kind: "revision"; id: string; projectId?: string; comparison: SourceRevisionComparison }
   | {
       kind: "outside";
       id: string;
@@ -536,11 +536,13 @@ export function buildCrossbarRows(args: BuildCrossbarRowsArgs): CrossbarRow[] {
   }
 
   if (arm.kind === "search" && mode === "everything" && args.revisions?.length) {
+    const revisionProjectId = args.originProjectId?.trim() || undefined;
     rows.push({ kind: "section", id: "section-revisions", label: "Changes" });
     for (const comparison of args.revisions.slice(0, CROSSBAR_GROUP_HIT_CAP)) {
       rows.push({
         kind: "revision",
         id: `revision:${comparison.root_id}:${comparison.before_commit}:${comparison.after_commit}`,
+        ...(revisionProjectId ? { projectId: revisionProjectId } : {}),
         comparison,
       });
     }

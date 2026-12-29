@@ -125,37 +125,76 @@ it("ignores a late frame from the previous selected comparison", async () => {
   render(() => { const [access, setAccess] = createSignal(first.access); select = setAccess; return <SourceReader access={access()} path="example.ts" />; });
   await waitFor(() => expect(first.rows).toHaveBeenCalled());
   select(second.access);
-  await screen.findByTestId("source-reader");
-  release(); await Promise.resolve();
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("selected"));
+  release();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(screen.getByTestId("source-reader").textContent).toContain("selected");
+  expect(screen.getByTestId("source-reader").textContent).not.toContain("first");
 });
 
-it("holds the outgoing comparison until its replacement's first window lands", async () => {
+it("holds the outgoing comparison until its replacement's first window lands and copies from the painted owner", async () => {
   const first = fixture("old\n", "first\n"), second = fixture("old\n", "selected\n");
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   const original = second.rows.getMockImplementation()!;
   second.rows.mockImplementation(async (...args) => { await held; return original(...args); });
+  const firstSelection = vi.spyOn(first.access, "selection");
+  const secondSelection = vi.spyOn(second.access, "selection");
   let select!: Setter<SourceReaderAccess>;
   render(() => { const [access, setAccess] = createSignal(first.access); select = setAccess; return <SourceReader access={access()} path="example.ts" />; });
-  await screen.findByTestId("source-reader");
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("first"));
 
   select(second.access);
   // The outgoing rows stay while the replacement loads.
   await waitFor(() => expect(second.rows).toHaveBeenCalled());
+  expect(screen.getByTestId("source-reader").textContent).toContain("first");
+  expect(screen.getByTestId("source-reader").textContent).not.toContain("selected");
+
+  // Copying while the outgoing comparison is still painted reads the painted owner, never the unloaded replacement.
+  const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+  view.dispatch({ selection: { anchor: 0, head: 3 } });
+  view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+  await waitFor(() => expect(firstSelection).toHaveBeenCalled());
+  expect(secondSelection).not.toHaveBeenCalled();
 
   release();
-  await screen.findByTestId("source-reader");
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("selected"));
+  expect(screen.getByTestId("source-reader").textContent).not.toContain("first");
+
+  // Once the replacement paints, copy ownership transfers to it.
+  view.dispatch({ selection: { anchor: 0, head: 3 } });
+  view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+  await waitFor(() => expect(secondSelection).toHaveBeenCalled());
 });
 
-it("drops the held comparison when its replacement has nothing to show", async () => {
+it("drops the held comparison when its replacement has nothing to show or fails", async () => {
   const first = fixture("old\n", "first\n"), empty = fixture(null, null);
   let select!: Setter<SourceReaderAccess>;
   render(() => { const [access, setAccess] = createSignal(first.access); select = setAccess; return <SourceReader access={access()} path="example.ts" />; });
-  await screen.findByTestId("source-reader");
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("first"));
 
   select(empty.access);
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).not.toContain("first"));
 
-  await screen.findByTestId("source-reader");
+  // Failed replacement also clears retained rows and suppresses copy against the failed access.
+  const third = fixture("old\n", "third\n");
+  const thirdSelection = vi.spyOn(third.access, "selection");
+  select(third.access);
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("third"));
+  const failing = fixture("old\n", "boom\n");
+  failing.rows.mockRejectedValue(new Error("replacement failed"));
+  const failingSelection = vi.spyOn(failing.access, "selection");
+  const failingContent = vi.spyOn(failing.access, "content");
+  select(failing.access);
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).not.toContain("third"));
+  const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!);
+  if (view) {
+    view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+  }
+  expect(thirdSelection).not.toHaveBeenCalled();
+  expect(failingSelection).not.toHaveBeenCalled();
+  expect(failingContent).not.toHaveBeenCalled();
 });
 
 it("expands only the chosen unchanged range through host intent", async () => {
@@ -386,4 +425,77 @@ it("does not read a released view again after its first window is cancelled", as
   // Reading the released view again would cancel at once and never settle the reader.
   await waitFor(() => expect(ready).toHaveBeenLastCalledWith(true));
   expect(screen.queryByText("line 0")).toBeNull();
+});
+
+it("ignores an older same-projection revealLine that resolves after a newer revealLine", async () => {
+  const lines = Array.from({ length: 12 }, (_, i) => `line-${i + 1}\n`).join("");
+  const rows = Array.from({ length: 12 }, (_, index) => ({
+    index,
+    end: index + 1,
+    kind: "equal" as const,
+    text: `line-${index + 1}\n`,
+    before_line: index + 1,
+    after_line: index + 1,
+    changed: [],
+  }));
+  const frameObj = {
+    view_id: "view-same",
+    intent_revision: 1,
+    projection_revision: 1,
+    anchor: { row: 0 },
+    span: { start: 0, end: rows.length },
+    extent: { rows: rows.length },
+    rows,
+  };
+  let releaseFirst!: (value: { anchor: { row: number } }) => void;
+  const firstLocate = new Promise<{ anchor: { row: number } }>((resolve) => {
+    releaseFirst = resolve;
+  });
+  const reveal = vi.fn(async (row: number) => ({ ...frameObj, anchor: { row } }));
+  const access: SourceReaderAccess = {
+    summary: vi.fn(async () => ({
+      change: "changed" as const,
+      rows: rows.length,
+      before: { lines: rows.length, sha256: "b" },
+      after: { lines: rows.length, sha256: "a" },
+    })),
+    content: vi.fn(async () => lines),
+    selection: vi.fn(async () => lines),
+    presentation: vi.fn(async () => ({
+      state: () => ({
+        id: "view-same",
+        state: "ready" as const,
+        intent_revision: 1,
+        projection_revision: 1,
+        extent: { rows: rows.length },
+      }),
+      subscribe: () => () => {},
+      attach: () => () => {},
+      ready: async () => undefined,
+      isReleased: () => false,
+      close: async () => undefined,
+      refresh: async () => undefined,
+      mode: async () => undefined,
+      unfold: async () => undefined,
+      locate: vi.fn(async ({ line }: { line: number }) =>
+        line === 2 ? firstLocate : { anchor: { row: line - 1 } },
+      ),
+      reveal,
+      frame: vi.fn(async () => frameObj),
+      frameAt: vi.fn(async () => frameObj),
+    })),
+  } as unknown as SourceReaderAccess;
+
+  let handle: Parameters<NonNullable<Parameters<typeof SourceReader>[0]["onHandle"]>>[0];
+  render(() => <SourceReader access={access} path="example.ts" onHandle={(h) => { handle = h; }} />);
+  await waitFor(() => expect(handle).toBeDefined());
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("line-1"));
+
+  const older = handle!.revealLine(2, 1);
+  const newer = handle!.revealLine(8, 1);
+  await newer;
+  releaseFirst({ anchor: { row: 1 } });
+  await older;
+
+  expect(reveal.mock.calls.map((c) => c[0])).toEqual([7]);
 });

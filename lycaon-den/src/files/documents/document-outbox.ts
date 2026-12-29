@@ -63,6 +63,8 @@ export interface DocumentOutbox {
   inspect(documentId: string): Promise<OutboxInventoryEntry | undefined>;
   read(documentId: string, maxBytes?: number): Promise<OutboxRecord[]>;
   commit(records: OutboxRecord[], remove?: OutboxRecord[], retention?: DocumentRetention): Promise<void>;
+  /** Atomically retires only stored records that still exactly match `expected`; returns surviving count. */
+  retireUnchanged(documentId: string, expected: OutboxRecord[]): Promise<number>;
   put(record: OutboxRecord): Promise<void>;
   remove(record: OutboxRecord): Promise<void>;
 }
@@ -71,6 +73,21 @@ const PREFIX = "documentOutbox:";
 
 function recordKey(record: OutboxRecord): string {
   return `${PREFIX}${record.documentId}:${record.clientId}:${record.kind === "checkpoint" ? "checkpoint" : `${record.kind}:${record.operationId}`}`;
+}
+
+function sameJsonValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b || a === null || b === null || typeof a !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, index) => sameJsonValue(item, b[index]));
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA).filter((k) => objA[k] !== undefined);
+  const keysB = Object.keys(objB).filter((k) => objB[k] !== undefined);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((key) => Object.prototype.hasOwnProperty.call(objB, key) && sameJsonValue(objA[key], objB[key]));
 }
 
 let database: Promise<IDBDatabase> | undefined;
@@ -157,6 +174,78 @@ const browserOutbox: DocumentOutbox = {
     }
     return store.count();
   }); },
+  retireUnchanged: async (documentId, expected) => {
+    for (const record of expected) {
+      if (record.documentId !== documentId) {
+        throw new Error("An editor transaction must belong to one document.");
+      }
+    }
+    const db = await openDatabase();
+    return new Promise<number>((resolve, reject) => {
+      const tx = db.transaction(["outbox", "documents"], "readwrite", { durability: "strict" });
+      const store = tx.objectStore("outbox");
+      const inventory = tx.objectStore("documents");
+      let remaining = 0;
+      const currentReq = store.index("document").getAll(documentId) as IDBRequest<OutboxRecord[]>;
+      currentReq.onsuccess = () => {
+        const current = currentReq.result;
+        const expectedByKey = new Map<string, OutboxRecord>();
+        for (const record of expected) expectedByKey.set(recordKey(record), record);
+        const surviving: OutboxRecord[] = [];
+        let removedAny = false;
+        let removedFormat = false;
+        for (const stored of current) {
+          const key = recordKey(stored);
+          const candidate = expectedByKey.get(key);
+          if (candidate && sameJsonValue(stored, candidate)) {
+            store.delete(key);
+            removedAny = true;
+            if (stored.kind === "format") removedFormat = true;
+          } else {
+            surviving.push(stored);
+          }
+        }
+        remaining = surviving.length;
+        if (!removedAny) return;
+        if (removedFormat) {
+          const hasFormat = surviving.some((r) => r.kind === "format");
+          for (const record of surviving) {
+            if (record.kind !== "checkpoint" || !record.pendingOperations) continue;
+            if (record.pendingOperations.length === 0 && !hasFormat && !record.synchronized) {
+              Object.assign(record, { synchronized: true });
+              store.put(record, recordKey(record));
+            }
+          }
+        }
+        if (surviving.length === 0) {
+          inventory.delete(documentId);
+          return;
+        }
+        const previousReq = inventory.get(documentId) as IDBRequest<OutboxInventoryEntry | undefined>;
+        previousReq.onsuccess = () => {
+          const retainedClients = (previousReq.result?.retainedClients ?? []).filter((client) =>
+            surviving.some((record) => record.kind === "checkpoint" && record.clientId === client),
+          );
+          const address = previousReq.result ?? surviving[0];
+          if (address) {
+            inventory.put({
+              documentId: address.documentId,
+              projectId: address.projectId,
+              rootId: address.rootId,
+              fileId: address.fileId,
+              path: address.path,
+              retainedClients,
+              bytes: recoveryBytes(surviving),
+              synchronized: surviving.every((record) => record.kind === "checkpoint" && record.synchronized === true),
+            });
+          }
+        };
+      };
+      tx.oncomplete = () => resolve(remaining);
+      tx.onabort = () => reject(tx.error ?? new Error("The editor draft could not be retired."));
+      tx.onerror = () => reject(tx.error ?? new Error("The editor draft could not be retired."));
+    });
+  },
   put: (record) => browserOutbox.commit([record]),
   remove: (record) => browserOutbox.commit([], [record]),
 };
@@ -173,6 +262,9 @@ const nativeOutbox: DocumentOutbox = {
   },
   async commit(records, remove = [], retention) {
     await invoke("commit_document_outbox", { records, remove, retention: retention ?? null });
+  },
+  async retireUnchanged(documentId, expected) {
+    return invoke<number>("retire_document_outbox_unchanged", { documentId, expected });
   },
   put: (record) => nativeOutbox.commit([record]),
   remove: (record) => nativeOutbox.commit([], [record]),
@@ -207,6 +299,7 @@ function withStorageErrors(storage: DocumentOutbox): DocumentOutbox {
     }),
     commit: (records, remove, retention) => records.length || remove?.length || retention
       ? run(() => storage.commit(records, remove, retention)) : Promise.resolve(),
+    retireUnchanged: (documentId, expected) => run(() => storage.retireUnchanged(documentId, expected)),
     put: (record) => run(() => storage.put(record)),
     remove: (record) => run(() => storage.remove(record)),
   };

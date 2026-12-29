@@ -253,6 +253,15 @@ describe("simplified source display", () => {
         Array(LARGE_DOCUMENT_LINE_THRESHOLD).fill("x").join("\n"),
       ),
     ).toBe(false);
+
+    // Isolate the total-character threshold (>2 MiB) while keeping every line <= 10,000 chars and line count <= 20,000.
+    const lineChunk = "a".repeat(2000);
+    const lineCount = Math.floor(LARGE_DOCUMENT_CHAR_THRESHOLD / (lineChunk.length + 1));
+    const exactBoundary = Array(lineCount).fill(lineChunk).join("\n");
+    const padToExact = exactBoundary + "b".repeat(LARGE_DOCUMENT_CHAR_THRESHOLD - exactBoundary.length);
+    expect(padToExact.length).toBe(LARGE_DOCUMENT_CHAR_THRESHOLD);
+    expect(textNeedsSimplifiedDisplay(padToExact)).toBe(false);
+    expect(textNeedsSimplifiedDisplay(`${padToExact}c`)).toBe(true);
   });
 
   it("drops wrapping for a long-lined file and keeps it otherwise", () => {

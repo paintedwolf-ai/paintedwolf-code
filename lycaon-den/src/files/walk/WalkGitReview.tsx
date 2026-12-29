@@ -75,8 +75,10 @@ export function WalkGitReview(props: Props) {
 
   const selectComparison = (selection: GitReviewSelection) => {
     cancelFileOpen();
+    const same = comparison()?.movement === selection.movement && comparison()?.parent === selection.parent;
     setComparison(selection);
     props.onSelectionChange?.(selection);
+    if (same && query.error()) void query.refresh();
   };
   const requestOptions = () => ({ movement: movement(), parent: parent(), sessionId: props.sessionId });
   const query = createSurfaceQuery({
@@ -101,15 +103,23 @@ export function WalkGitReview(props: Props) {
   // Without a review to show, the destination commit is the one way forward from a failed movement.
   const canReviewDestination = () => !!props.client && !!query.error() && !review()
     && (movement() !== false || parent() !== undefined);
-  createEffect(() => [live(), props.projectId, props.client, props.step.change.id, movement(), parent()], () => {
+  const presentedParent = () => {
+    const displayed = query.displayed();
+    const selected = displayed?.source.opts.parent;
+    if (selected !== undefined) return selected;
+    const before = displayed?.value.before_commit;
+    const index = before ? displayed.value.commit.parents.indexOf(before) : -1;
+    return index >= 0 ? index + 1 : 1;
+  };
+  createEffect(() => [live(), props.projectId, props.sessionId, props.client, props.step.change.id, movement(), parent()], () => {
     cancelFileOpen();
     setLoadingMore(false); setOpening(null);
   });
   onCleanup(cancelFileOpen);
 
   const loadMore = async () => {
-    const held = review();
-    const capture = query.capture();
+    const capture = query.captureDisplayed();
+    const held = capture.value;
     const source = capture.source;
     if (!held?.next_cursor || !source || query.loading() || loadingMore()) return;
     setLoadingMore(true);
@@ -204,7 +214,7 @@ export function WalkGitReview(props: Props) {
             <label>Parent <DenSelect
               aria-label="Comparison parent"
               data-testid="git-review-parent-select"
-              value={String(parent() ?? 1)}
+              value={String(presentedParent())}
               options={data().commit.parents.map((hash, index) => ({ value: String(index + 1), label: `${index + 1} · ${hash.slice(0, 12)}` }))}
               onValueChange={(value) => selectComparison({ movement: false, parent: Number(value) })}
             /></label>

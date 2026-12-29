@@ -63,9 +63,11 @@ it("opens and stops a pending launch, then restores its proposed edit to Home", 
   controller.edit(id, "Edited while admission is uncertain");
   expect(homeLaunches.record(id)?.proposedText).toBe("Edited while admission is uncertain");
   controller.editOnHome(id);
-  expect(controller.restoredComposition()?.text).toBe("Edited while admission is uncertain");
-  expect(homeLaunches.record(id)).toBeUndefined();
-  expect(shell.state.launch).toBeNull();
+  await vi.waitFor(() => {
+    expect(controller.restoredComposition()?.text).toBe("Edited while admission is uncertain");
+    expect(homeLaunches.record(id)).toBeUndefined();
+    expect(shell.state.launch).toBeNull();
+  });
 });
 
 it("binds the shown launch to its chat at handoff, and only the shown one", async () => {

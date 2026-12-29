@@ -67,7 +67,8 @@ class GoSourceImpactTests(unittest.TestCase):
         scripts = live(area="scripts")
         for paths in (["lycaon-den/src/components/card.tsx"], ["docs/openapi/paths.yaml"], ["CHANGELOG.md"],
                       [".bun-version"], ["lycaon/internal/a/a.go", "lycaon-den/package.json"],
-                      ["lycaon/config/packs/painted-wolf/platform/host/providers.yaml"]):
+                      ["lycaon/config/packs/painted-wolf/platform/host/providers.yaml"],
+                      ["schemas/fixtures/secret-variable-names.json"]):
             with self.subTest(paths=paths):
                 self.assertEqual(fast(paths, impact.broad_scope(paths)[0]), go | {den})
         self.assertEqual(fast(["lycaon/internal/a/a.go"]), go)
