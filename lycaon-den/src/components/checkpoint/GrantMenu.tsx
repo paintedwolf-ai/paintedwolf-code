@@ -249,6 +249,12 @@ export function GrantMenu(p: {
                       ? `${menuId}-note-${current.index}`
                       : undefined;
                   };
+                  const itemLabel = () => {
+                    const { slot, title } = itemRow().item;
+                    return slot
+                      ? APPROVALS_COPY.card.grantMenu.slotAria(slot, title)
+                      : title;
+                  };
                   return (
                     <Switch>
                       <Match when={row().kind === "sep"}>
@@ -278,11 +284,7 @@ export function GrantMenu(p: {
                           data-slot={itemRow().item.slot}
                           aria-disabled={itemRow().item.disabled ? "true" : undefined}
                           aria-describedby={noteId()}
-                          aria-label={
-                            itemRow().item.slot
-                              ? APPROVALS_COPY.card.grantMenu.slotAria(itemRow().item.slot, itemRow().item.title)
-                              : itemRow().item.title
-                          }
+                          aria-label={itemLabel()}
                           disabled={p.disabled || itemRow().item.disabled}
                           onClick={() => {
                             // Resolution receives the pick before focus leaves the item.
