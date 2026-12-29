@@ -266,7 +266,7 @@ def _run_worker_slot(
             [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Verified Check().")],
         )
     elif selector == "W03-10-worker-undelivered-line-false-accept-contrast":
-        # Deliver lines 1-5 with numbered source mappings preserved through head, then cite observed line 3 and undelivered line 90.
+        # Deliver lines 1-5 with numbered mappings preserved through head, then cite line 3 and undelivered line 90.
         client.respond(
             child_req["id"],
             tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n long.go | head -n 5"})],
