@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -20,6 +21,7 @@ import (
 
 type enrichmentJobs struct {
 	task      *api.WorkerTask
+	readErr   error
 	claimErr  error
 	claimTask *api.WorkerTask
 	claims    int
@@ -27,7 +29,7 @@ type enrichmentJobs struct {
 
 func (q *enrichmentJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found := q.Get(id)
-	return task, found, nil
+	return task, found, q.readErr
 }
 
 func (j *enrichmentJobs) Get(id string) (*api.WorkerTask, bool) {
@@ -113,23 +115,82 @@ func (c *writeReservations) Reserve(_ context.Context, session string, paths []s
 	c.paths = append(c.paths, paths...)
 	return &call.ReservationResult{}, nil
 }
-func TestWorkerWriteReservesNormalizedTouchAndRefusesReadScopedMutation(t *testing.T) {
+
+func TestWorkerWriteNeedsReadableJob(t *testing.T) {
+	cause := errors.New("unreadable job")
+	write := &api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
+	for _, tc := range []struct {
+		name, job string
+		tasks     Tasks
+		cause     error
+	}{
+		{"no reader", "job", nil, nil},
+		{"no identity", "", &enrichmentJobs{task: write}, nil},
+		{"unknown job", "job", &enrichmentJobs{}, nil},
+		{"failed read", "job", &enrichmentJobs{task: write, readErr: cause}, cause},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := New(nil, nil, nil)
+			t.Cleanup(service.Close)
+			service.SetTasks(tc.tasks)
+			calls := &writeReservations{}
+			service.calls = calls
+			ctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: tc.job, HandoffSessionID: "parent", HandoffAgentID: "job"}}
+			err := service.BeforeWorkerWrite(t.Context(), ctx, "item.txt")
+			if !errors.Is(err, ErrTaskUnavailable) || (tc.cause != nil && !errors.Is(err, tc.cause)) {
+				t.Errorf("write without a readable job returned %v", err)
+			}
+			if touches := service.Touches.Paths(tc.job); len(touches) != 0 || calls.session != "" || service.TrackerFor(tc.job) != nil {
+				t.Fatalf("changed touches %q or reservations %+v", touches, calls)
+			}
+		})
+	}
+}
+
+func TestWorkerWriteRequiresScopeBeforePath(t *testing.T) {
 	service := New(nil, nil, nil)
+	t.Cleanup(service.Close)
 	calls := &writeReservations{}
 	service.calls = calls
-	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}}
-	service.SetTasks(jobs)
-	service.SetBranches(jobs)
+	service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}})
 	ctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job", HandoffSessionID: "parent", HandoffAgentID: "job"}}
-	testutil.FailErr(t, "reserve write", service.BeforeWorkerWrite(t.Context(), ctx, "folder/../item.txt"))
-	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, []string{"item.txt"}) || !reflect.DeepEqual(service.Touches.Paths("job"), []string{"item.txt"}) {
-		t.Fatalf("reservation=%+v touches=%v", calls, service.Touches.Paths("job"))
+	for _, path := range []string{"item.txt", " ", "", ".", "../x", "folder/../item.txt"} {
+		err := service.BeforeWorkerWrite(t.Context(), ctx, path)
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) || reject.Code != policycode.TaskScopeReadMutationDenied || reject.Data["path"] != path {
+			t.Errorf("read worker writing %q got %v", path, err)
+		}
+		if touches := service.Touches.Paths("job"); len(touches) != 0 || calls.session != "" || service.TrackerFor("job") != nil {
+			t.Fatalf("refused %q changed touches %q or reservations %+v", path, touches, calls)
+		}
 	}
-	jobs.task.Scope = &api.TaskScope{Mode: api.TaskScopeModeRead}
-	err := service.BeforeWorkerWrite(t.Context(), ctx, "other.txt")
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != policycode.TaskScopeReadMutationDenied || len(calls.paths) != 1 || len(service.Touches.Paths("job")) != 1 {
-		t.Fatalf("read worker changed touch/reservation err=%v calls=%+v", err, calls)
+}
+
+func TestWorkerWriteReservesOnlyValidPaths(t *testing.T) {
+	service := New(nil, nil, nil)
+	t.Cleanup(service.Close)
+	calls := &writeReservations{}
+	service.calls = calls
+	service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}})
+	ctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job", HandoffSessionID: "parent", HandoffAgentID: "job"}}
+	ctx.Source.Roots = []projectroot.RootRef{
+		{ID: "main", IsPrimary: true, Path: t.TempDir()},
+		{ID: "other", Label: "lib", Path: t.TempDir()},
+	}
+	for _, path := range []string{"", ".", "../x", "folder/../item.txt", "/outside", "bad\x00name", "@lib", "@lib/.", "@none/item.txt", "@scratch", "$scratch/."} {
+		if err := service.BeforeWorkerWrite(t.Context(), ctx, path); err == nil {
+			t.Errorf("accepted invalid name %q", path)
+		}
+	}
+	if touches := service.Touches.Paths("job"); len(touches) != 0 || calls.session != "" || service.TrackerFor("job") != nil {
+		t.Fatalf("invalid names changed touches %q or reservations %+v", touches, calls)
+	}
+	paths := []string{"@lib/item.txt", "@scratch/note", "item.txt"}
+	for _, path := range paths {
+		testutil.FailErr(t, "reserve write", service.BeforeWorkerWrite(t.Context(), ctx, path))
+	}
+	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, paths) || !reflect.DeepEqual(service.Touches.Paths("job"), paths) {
+		t.Fatalf("reservation=%+v touches=%v", calls, service.Touches.Paths("job"))
 	}
 }
 

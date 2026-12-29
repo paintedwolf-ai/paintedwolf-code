@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
-
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -19,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -57,6 +60,33 @@ func TestBeforeWorkerWriteRejectsReadScopedMutation(t *testing.T) {
 	}
 }
 
+func TestReadWorkerNativeWriteRefusedBeforeTouch(t *testing.T) {
+	mgr, ctx := readScopedWorkerManager(t, "job-read", api.TaskScopeModeRead)
+	dir := t.TempDir()
+	child := &api.Session{ID: "child", ParentSessionID: "parent"}
+	tctx, err := mgr.Workers.Workspaces.Enrich(ctx, child, tools.ToolContext{
+		Identity: tools.InvocationIdentity{WorkerJobID: "job-read", Agent: "implementer"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "p", Path: dir, IsPrimary: true}}, ActiveRootID: "p"},
+	})
+	testutil.FailErr(t, "enrich read worker", err)
+	write := native.WriteTool{Boundary: sandbox.NewBoundary(sandbox.Config{RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
+		ID:    "implementer",
+		Tools: map[string]bool{"write": true},
+	}})}
+	for _, path := range []string{"item.txt", " "} {
+		_, err := write.Run(ctx, map[string]any{"path": path, "content": "new"}, tctx)
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) || reject.Code != policycode.ReadOnlyWriteDenied {
+			t.Errorf("native write %q returned %v", path, err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	testutil.FailErr(t, "inspect project", err)
+	if touches := mgr.Workers.Workspaces.Touches.Paths("job-read"); len(entries) != 0 || len(touches) != 0 {
+		t.Fatalf("read worker left files %v or touches %q", entries, touches)
+	}
+}
+
 func TestBeforeWorkerWriteAllowsPathOutsideSuggestion(t *testing.T) {
 	sessions := storetest.New(t)
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
@@ -70,8 +100,36 @@ func TestBeforeWorkerWriteAllowsPathOutsideSuggestion(t *testing.T) {
 		Scope: &writeScope, Status: api.WorkerStatusRunning,
 	})
 	testutil.FailErr(t, "enqueue write worker", err)
-	err = mgr.Workers.Workspaces.BeforeWorkerWrite(context.Background(), tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job-write"}}, "src/outside.go")
-	testutil.FailErr(t, "write outside suggested path", err)
+	service := mgr.Workers.Workspaces
+	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job-write", HandoffSessionID: "parent", HandoffAgentID: "job-write"}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err = service.BeforeWorkerWrite(ctx, tctx, "src/canceled.go")
+	if !errors.Is(err, workerworkspace.ErrTaskUnavailable) || !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled job read returned %v", err)
+	}
+	service.SetCalls(call.NewSQLManager(sessions.DB(), nil))
+	err = service.BeforeWorkerWrite(t.Context(), tctx, "src/unreserved.go")
+	if !errors.Is(err, call.ErrSessionNotFound) {
+		t.Errorf("missing reservation binding returned %v", err)
+	}
+	if touches := service.Touches.Paths("job-write"); len(touches) != 0 || service.TrackerFor("job-write") != nil {
+		t.Fatalf("failed writes left touches %q or a tracker", touches)
+	}
+	calls := call.NewSQLManager(sessions.DB(), call.StoreSessionLookup{Get: func(ctx context.Context, id string) (string, error) {
+		sess, err := sessions.Sessions.Get(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		return sess.WorkspacePath, nil
+	}})
+	service.SetCalls(calls)
+	testutil.FailErr(t, "write outside suggested path", service.BeforeWorkerWrite(t.Context(), tctx, "src/outside.go"))
+	held, err := calls.ListActiveReservations(t.Context(), "parent")
+	testutil.FailErr(t, "read reservations", err)
+	if len(held) != 1 || held[0].Agent != "job-write" || held[0].Path != "src/outside.go" {
+		t.Fatalf("reservations = %+v", held)
+	}
 }
 
 func TestEnsureWorkerBranchLeavesReadScopedWorkerAttached(t *testing.T) {
