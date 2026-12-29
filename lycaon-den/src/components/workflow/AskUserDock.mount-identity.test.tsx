@@ -8,7 +8,6 @@ import type { LycaonClient } from "../../api/client.ts";
 import type {
   Message,
   PendingFeedback,
-  WorkflowFeedbackMeta,
 } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import {
