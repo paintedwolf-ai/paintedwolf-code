@@ -180,6 +180,7 @@ describe("startAppBoot", () => {
     const resume = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementation(async ({ scope: resumed, deps }) => {
       expect(clearPersistedLastSessionSnapshot).toHaveBeenCalled();
       deps.openSession(resumed);
+      return true;
     });
     let connected = false;
     vi.mocked(connectAppBackend).mockImplementationOnce(async () => {
@@ -551,6 +552,7 @@ describe("startAppBoot", () => {
     } as never);
     const resume = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementation(async ({ scope, deps }) => {
       deps.openSession(scope);
+      return true;
     });
     const restoreSessionChatSnapshot = vi.fn();
     const shell = createShellStore("offline");
@@ -600,6 +602,7 @@ describe("startAppBoot", () => {
     vi.mocked(persistedSnapshotMatchesRevision).mockReturnValue(false);
     const resume = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementation(async ({ scope, deps }) => {
       deps.openSession(scope);
+      return true;
     });
     const shell = createShellStore("offline");
 
@@ -731,6 +734,7 @@ describe("startAppBoot", () => {
     const restoreSnapA = vi.fn();
     const resumeA = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementation(async ({ scope, deps }) => {
       deps.openSession(scope);
+      return true;
     });
     const shellA = createShellStore("offline");
     await startAppBoot({
@@ -918,6 +922,7 @@ describe("startAppBoot", () => {
     vi.mocked(parsePersistedSessionSnapshot).mockReturnValueOnce(null);
     const resumeSpy = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementationOnce(async ({ scope, onSessionNotFound }) => {
       await onSessionNotFound?.(scope);
+      return false;
     });
     const shellMissing = createShellStore("offline");
     await startAppBoot({

@@ -1,4 +1,4 @@
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHomeComposition } from "../home-composition.ts";
@@ -1285,15 +1285,12 @@ describe("atomic home launch replacement and intake sweep safety", () => {
     const putBlobBlocked = new Promise<void>((resolve) => {
       releasePutBlob = resolve;
     });
-    const baseOutbox = memoryHomeOutbox();
-    const outbox: HomeOutbox = {
-      ...baseOutbox,
-      putBlob: async (itemId, bytes) => {
-        await putBlobBlocked;
-        await baseOutbox.putBlob(itemId, bytes);
-      },
-    };
-    setHomeOutboxForTests(outbox);
+    const outbox = homeOutbox();
+    const realPutBlob = outbox.putBlob.bind(outbox);
+    const putSpy = vi.spyOn(outbox, "putBlob").mockImplementation(async (itemId, bytes) => {
+      await putBlobBlocked;
+      await realPutBlob(itemId, bytes);
+    });
 
     let comp!: ReturnType<typeof createHomeComposition>;
     let dispose!: () => void;
@@ -1327,15 +1324,16 @@ describe("atomic home launch replacement and intake sweep safety", () => {
       // 3. Release the late putBlob; cleanup must NOT overwrite the waiting newer draft save.
       releasePutBlob();
       await vi.waitFor(async () => {
-        const stored = await baseOutbox.read();
+        const stored = await outbox.read();
         expect(stored.composition?.text).toBe("newer text after remove");
       });
 
       // 4. Reload / restore verifies the new text survived.
-      const storedAfter = await baseOutbox.read();
+      const storedAfter = await outbox.read();
       expect(storedAfter.composition?.text).toBe("newer text after remove");
       expect(storedAfter.composition?.chips).toEqual([]);
     } finally {
+      putSpy.mockRestore();
       dispose();
     }
   });

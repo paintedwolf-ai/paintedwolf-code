@@ -9,7 +9,13 @@ import { EditReviewSettingsPanel } from "./EditReviewSettingsPanel.tsx";
 describe("edit review drafts", () => {
   it("preserves the focused input and pending edit through a host refresh", () => {
     const store = createSettingsStore();
-    const review = { scope: "global" as const, review_paths: [{ path: "src/**", tool: "" }], merged_from: [] };
+    const review = {
+      scope: "global" as const,
+      review_paths: [{ path: "src/**", tool: "" }],
+      owned_review_paths: [{ path: "src/**", tool: "" }],
+      inherited_review_paths: [],
+      merged_from: [],
+    };
     store.actions.setReview(review);
     const view = render(() => <EditReviewSettingsPanel client={{ updateReviewSettings: vi.fn() } as never}
       settingsStore={store} appStore={createAppStore()} projects={mockProjectsStore()} />);
@@ -29,6 +35,8 @@ describe("edit review drafts", () => {
     store.actions.setReview({
       scope: "project" as const,
       review_paths: [{ path: "**", reason: "Every edit asks for review" }],
+      owned_review_paths: [],
+      inherited_review_paths: [{ path: "**", reason: "Every edit asks for review" }],
       merged_from: ["bundled"],
       rejected: [{ code: "project_unreadable", detail: ".paintedwolf/review.yaml: unknown field reson" }],
     });
