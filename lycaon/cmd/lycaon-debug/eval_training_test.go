@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,6 +59,9 @@ func TestTrainingContractRefusesARelativeOutput(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := runEval([]string{"training-contract", "--out", "contract"}); err == nil {
 		t.Fatal("a relative output directory was accepted")
+	}
+	if _, err := os.Stat("contract"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused relative output left directory behind: %v", err)
 	}
 }
 

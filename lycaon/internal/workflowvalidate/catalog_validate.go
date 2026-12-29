@@ -88,7 +88,6 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 			}
 			out = append(out, validateOne(opts, condReg, agents, p, eff, true)...)
 		}
-		out = append(out, checkSurfaceProgress()...)
 		return out, nil
 	}
 
@@ -138,13 +137,16 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 		out = append(out, validateOne(opts, condReg, agents, path, m, src.Origin == workflowdef.OriginOverlay)...)
 	}
 
-	// Surface progress is host-catalog SSOT (one emitter for all modes).
-	out = append(out, checkSurfaceProgress()...)
 	if opts.Mode == ModeBundled {
+		// Surface progress checks the bundled surface catalog, so report it only when validating the bundled catalog.
+		out = append(out, surfaceProgressCheck()...)
 		out = append(out, validateBundledExtras(opts, condReg, reg)...)
 	}
 	return out, nil
 }
+
+// surfaceProgressCheck allows internal tests to simulate a bundled surface catalog fault.
+var surfaceProgressCheck = checkSurfaceProgress
 
 func validateOne(
 	opts CatalogValidateOptions,
