@@ -225,6 +225,33 @@ describe("CitationGroundingPanel render-by-shape", () => {
     });
     render(() => <CitationGroundingPanel view={view} />);
     expect(screen.getByText("wire excerpt")).toBeTruthy();
+    expect(screen.queryByTestId("citation-grounding-records-count")).toBeNull();
+  });
+
+  it("shows the total evidence record count when the host sends a capped sample", () => {
+    const records = Array.from({ length: 24 }, (_, idx) => ({
+      handle: `file#${idx + 1}`,
+      shape: "file_region",
+      fidelity: "structured",
+      path: `src/file-${idx + 1}.ts`,
+      line: idx + 1,
+    }));
+    const view = buildCitationGroundingView({
+      traced: true,
+      checks: [
+        {
+          id: "typed_citations",
+          label: "From registry",
+          status: "passed" as const,
+        },
+      ],
+      evidence_records: records,
+      evidence_record_count: 61,
+    });
+    render(() => <CitationGroundingPanel view={view} />);
+    const count = screen.getByTestId("citation-grounding-records-count");
+    expect(count.textContent).toContain("24");
+    expect(count.textContent).toContain("61");
   });
 });
 

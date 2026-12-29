@@ -1,4 +1,4 @@
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -179,5 +179,67 @@ describe("BlueprintReviewModal", () => {
   it("shows the changed lead when the blueprint moved under approval", () => {
     renderModal({ changed: true });
     expect(screen.getByTestId("blueprint-review-lead-changed")).toBeTruthy();
+  });
+
+  it("locks the changes field while sending and preserves newer text if the parent closes and reopens", async () => {
+    let resolveFirst!: (accepted: boolean) => void;
+    const onRequestChanges = vi.fn(
+      () => new Promise<boolean>((resolve) => { resolveFirst = resolve; }),
+    );
+    const [reviewOpen, setReviewOpen] = createSignal(true);
+    render(() => (
+      <BlueprintReviewModal
+        reviewOpen={reviewOpen()}
+        initialView="preview"
+        selectedBlueprintPath={BLUEPRINT_PATH}
+        blueprintName="Test blueprint"
+        projectId="project-1"
+        appStore={appStore}
+        roots={roots}
+        error={null}
+        warning={null}
+        awaitingApproval
+        canApprove
+        changed={false}
+        choiceTransitions={[]}
+        onClose={vi.fn()}
+        onOpenInFiles={vi.fn()}
+        onDocumentSessionChange={vi.fn()}
+        onApprove={vi.fn()}
+        onChoiceTransition={vi.fn()}
+        onRequestChanges={onRequestChanges}
+      />
+    ));
+
+    screen.getByTestId("blueprint-review-request-changes").click();
+    const input = (await screen.findByTestId(
+      "blueprint-review-changes-input",
+    )) as HTMLTextAreaElement;
+    flush(() => fireEvent.input(input, { target: { value: "First revision request" } }));
+    screen.getByTestId("blueprint-review-changes-send").click();
+    flush();
+
+    expect(onRequestChanges).toHaveBeenCalledWith("First revision request");
+    expect(input.disabled).toBe(true);
+
+    // Parent closes and reopens the modal while the first request is still in flight.
+    setReviewOpen(false);
+    flush();
+    setReviewOpen(true);
+    flush();
+
+    screen.getByTestId("blueprint-review-request-changes").click();
+    const reopenedInput = (await screen.findByTestId(
+      "blueprint-review-changes-input",
+    )) as HTMLTextAreaElement;
+    flush(() => fireEvent.input(reopenedInput, { target: { value: "Newer revision request" } }));
+
+    resolveFirst(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+
+    expect(reopenedInput.value).toBe("Newer revision request");
+    expect(screen.getByTestId("blueprint-review-changes-form")).toBeTruthy();
   });
 });
