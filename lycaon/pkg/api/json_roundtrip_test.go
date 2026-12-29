@@ -225,17 +225,75 @@ func assertWireRoundTrip(t interface{ Fatalf(string, ...any) }, value, clone any
 
 func TestWireDTOOmitemptyFields(t *testing.T) {
 	now := fixtureTime
-	b, err := json.Marshal(api.Session{
+	minimalBytes, err := json.Marshal(api.Session{
 		ID:        "s1",
 		Posture:   api.SessionPostureSpec,
 		Status:    api.SessionStatusIdle,
 		CreatedAt: now,
 		UpdatedAt: now,
 	})
-	testutil.FailErr(t, "json.Marshal failed", err)
-	raw := string(b)
-	if strings.Contains(raw, "plan_path") {
-		t.Fatalf("expected plan_path omitted, got %s", raw)
+	testutil.FailErr(t, "marshal minimal session", err)
+
+	var minimal map[string]any
+	testutil.FailErr(t, "unmarshal minimal session", json.Unmarshal(minimalBytes, &minimal))
+
+	omittedKeys := []string{
+		"title",
+		"workspace_root_id",
+		"workspace_path",
+		"agent_type",
+		"provider_id",
+		"model",
+		"parent_session_id",
+		"compaction_generation",
+		"untrusted_content",
+		"current_turn",
+		"prompt_pending",
+		"ui",
+		"archived_at",
+		"pin_rank",
+		"seen_at",
+	}
+	for _, key := range omittedKeys {
+		if _, present := minimal[key]; present {
+			t.Errorf("expected zero-value omitempty key %q omitted, got %s", key, minimalBytes)
+		}
+	}
+
+	// Populated control: every omitempty field appears when set.
+	archivedAt := now.Add(time.Minute)
+	seenAt := now.Add(2 * time.Minute)
+	pinRank := 1
+	populatedBytes, err := json.Marshal(api.Session{
+		ID:                   "s2",
+		Title:                "Session Title",
+		WorkspaceRootID:      "root-1",
+		WorkspacePath:        "/tmp/repo",
+		Posture:              api.SessionPostureSpec,
+		AgentType:            "coordinator",
+		ProviderID:           "prov-1",
+		Model:                "model-1",
+		Status:               api.SessionStatusIdle,
+		ParentSessionID:      "parent-1",
+		CompactionGeneration: 2,
+		UntrustedContent:     true,
+		CurrentTurn:          3,
+		PromptPending:        true,
+		UI:                   &api.SessionUiState{},
+		ArchivedAt:           &archivedAt,
+		PinRank:              &pinRank,
+		SeenAt:               &seenAt,
+		CreatedAt:            now,
+		UpdatedAt:            now,
+	})
+	testutil.FailErr(t, "marshal populated session", err)
+
+	var populated map[string]any
+	testutil.FailErr(t, "unmarshal populated session", json.Unmarshal(populatedBytes, &populated))
+	for _, key := range omittedKeys {
+		if _, present := populated[key]; !present {
+			t.Errorf("expected populated key %q present, got %s", key, populatedBytes)
+		}
 	}
 }
 
