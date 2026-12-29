@@ -67,7 +67,7 @@ func toJSONLRecord(r evidence.Record) jsonlRecord {
 }
 
 func fromJSONLRecord(r jsonlRecord) evidence.Record {
-	record := evidence.GateRecord(
+	record := evidence.StoredGateRecord(
 		r.Type, r.Slot, r.RunID, r.Verdict, r.Summary, r.Artifacts,
 		r.InspectorAgent, r.Model, r.HeadSHA, r.Attempt, r.At,
 	)
