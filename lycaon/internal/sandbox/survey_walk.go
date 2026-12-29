@@ -171,7 +171,10 @@ type surveyWalker struct {
 }
 
 // subtreeCut unwinds the recursion to the ancestor whose cap fell.
-type subtreeCut struct{ depth int }
+type subtreeCut struct {
+	depth  int
+	reason BoundaryReason
+}
 
 func (c subtreeCut) Error() string { return "sandbox: survey subtree cap reached" }
 
@@ -286,7 +289,9 @@ func (w *surveyWalker) visitEntries(rel, abs string, depth, dirDepth int, entrie
 		if err := w.walkDir(childRel, childAbs, childDepth); err != nil {
 			var cut subtreeCut
 			if errors.As(err, &cut) && cut.depth == dirDepth {
-				// This subtree is exhausted; traversal continues with its siblings.
+				// This subtree is exhausted; report once at the folder that reached
+				// the cap and continue with its siblings.
+				w.boundary(rel, cut.reason, "", w.budget.SubtreeObserved())
 				return nil
 			}
 			return err
@@ -331,7 +336,7 @@ func (w *surveyWalker) cut(rel string, cutDepth, dirDepth int, reason BoundaryRe
 		w.boundary(rel, reason, "", w.budget.SubtreeObserved())
 		return nil
 	}
-	return subtreeCut{depth: cutDepth}
+	return subtreeCut{depth: cutDepth, reason: reason}
 }
 
 func (w *surveyWalker) skipFile(name, rel, abs string, entry fs.DirEntry) bool {
