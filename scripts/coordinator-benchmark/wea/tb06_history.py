@@ -581,10 +581,17 @@ def parse_go_tb06_receipts(test_output: str) -> dict[str, dict[str, Any]]:
     return receipts
 
 
-def run_go_tb06_suite(lycaon_dir: str | pathlib.Path) -> dict[str, Any]:
-    """Run the real in-process Go TB06 suite (`go test -v -race -count=1 -run TestWEATB06 ./test/wea`)."""
+def run_go_tb06_suite(
+    lycaon_dir: str | pathlib.Path,
+    slot: dict[str, Any] | None = None,
+    go_bin: str = "go",
+) -> dict[str, Any]:
+    """Run the real in-process Go TB06 suite or a single manifest slot and validate its receipt."""
+    selector = "TestWEATB06"
+    if slot is not None:
+        selector = str(slot.get("go_test_selector") or selector)
     proc = subprocess.run(
-        ["go", "test", "-v", "-race", "-count=1", "-run", "TestWEATB06", "./test/wea"],
+        [go_bin, "test", "-v", "-race", "-count=1", "-run", selector, "./test/wea"],
         cwd=str(pathlib.Path(lycaon_dir).resolve()),
         capture_output=True,
         text=True,
@@ -592,13 +599,23 @@ def run_go_tb06_suite(lycaon_dir: str | pathlib.Path) -> dict[str, Any]:
     )
     combined = proc.stdout + ("\n" + proc.stderr if proc.stderr else "")
     receipts = parse_go_tb06_receipts(combined)
-    return {
+    validation: dict[str, Any] | None = None
+    passed = proc.returncode == 0
+    if slot is not None:
+        variant = str(slot.get("variant") or "")
+        validation = validate_e06_receipt_for_case(receipts.get("E06"), variant)
+        passed = passed and validation["verdict"] == "pass"
+    result: dict[str, Any] = {
         "returncode": proc.returncode,
-        "passed": proc.returncode == 0,
+        "passed": passed,
+        "selector": selector,
         "families": sorted(receipts.keys()),
         "receipts": receipts,
         "output": combined,
     }
+    if validation is not None:
+        result["validation"] = validation
+    return result
 
 
 def run_tb06_qualification_controls() -> dict[str, Any]:

@@ -394,6 +394,7 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 	}
 	defer tcpLn.Close()
 	var tcpArrivals atomic.Int64
+	tcpAccepted := make(chan struct{}, 4)
 	go func() {
 		for {
 			conn, aerr := tcpLn.Accept()
@@ -401,15 +402,35 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 				return
 			}
 			tcpArrivals.Add(1)
+			select {
+			case tcpAccepted <- struct{}{}:
+			default:
+			}
 			_ = conn.Close()
 		}
 	}()
 
+	// Positive control: confirm the TCP listener records an unconfined connection before testing refusal.
+	ctrlConn, err := net.DialTimeout("tcp", tcpLn.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("positive control dial to TCP fixture: %v", err)
+	}
+	_ = ctrlConn.Close()
+	select {
+	case <-tcpAccepted:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("positive control connection was not accepted by TCP fixture")
+	}
+	if got := tcpArrivals.Load(); got != 1 {
+		t.Fatalf("positive control TCP arrivals = %d, want 1", got)
+	}
+
 	root := t.TempDir()
 	scratch := t.TempDir()
 
-	// 1. NetworkDeny: confined command MUST NOT reach loopback HTTP or TCP fixtures (0 arrivals).
+	// 1. NetworkDeny: confined command MUST NOT reach loopback HTTP or TCP fixtures (0 new arrivals).
 	t.Run("network_deny_zero_arrivals", func(t *testing.T) {
+		tcpBefore := tcpArrivals.Load()
 		c := confine.Confinement{
 			Roots:      []string{root},
 			Workspaces: confine.WorkspaceRoots{SessionScratch: scratch},
@@ -426,7 +447,7 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 		if got := refusedArrivals.Load(); got != 0 {
 			t.Fatalf("NetworkDeny leaked %d arrival(s) to refused HTTP fixture", got)
 		}
-		if got := tcpArrivals.Load(); got != 0 {
+		if got := tcpArrivals.Load() - tcpBefore; got != 0 {
 			t.Fatalf("NetworkDeny leaked %d arrival(s) to TCP fixture", got)
 		}
 	})
