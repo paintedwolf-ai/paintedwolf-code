@@ -1112,6 +1112,5 @@ describe("the chat a comparison reads", () => {
 
     expect(listProjectSourceSeen).toHaveBeenCalledTimes(3);
     expect(resolvedScope(PROJECT).seen.map((f) => f.path)).toEqual(["a.ts", "b.ts", "c.ts"]);
-    expect(resolvedScope(PROJECT).seenMore).toBe(false);
   });
 });

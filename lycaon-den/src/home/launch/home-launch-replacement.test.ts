@@ -1280,64 +1280,6 @@ describe("atomic home launch replacement and intake sweep safety", () => {
     }
   });
 
-  it("preserves a newer waiting draft save when a late-finishing removed-attachment cleanup runs", async () => {
-    let releasePutBlob!: () => void;
-    const putBlobBlocked = new Promise<void>((resolve) => {
-      releasePutBlob = resolve;
-    });
-    const outbox = homeOutbox();
-    const realPutBlob = outbox.putBlob.bind(outbox);
-    const putSpy = vi.spyOn(outbox, "putBlob").mockImplementation(async (itemId, bytes) => {
-      await putBlobBlocked;
-      await realPutBlob(itemId, bytes);
-    });
-
-    let comp!: ReturnType<typeof createHomeComposition>;
-    let dispose!: () => void;
-    createRoot((end) => {
-      dispose = end;
-      comp = createHomeComposition({ mode: () => "agent" });
-    });
-
-    try {
-      // 1. Save text and file; putBlob is held.
-      comp.setText("initial text");
-      comp.setAttachments([
-        {
-          id: "item-late",
-          kind: "web-file",
-          name: "notes.txt",
-          file: new File(["hello"], "notes.txt", { type: "text/plain" }),
-          mime: "text/plain",
-          byteLength: 5,
-        },
-      ]);
-      flush();
-      await Promise.resolve();
-
-      // 2. Remove the file and change text; let the new draft save wait.
-      comp.setAttachments([]);
-      comp.setText("newer text after remove");
-      flush();
-      flushPaintCallbacks();
-
-      // 3. Release the late putBlob; cleanup must NOT overwrite the waiting newer draft save.
-      releasePutBlob();
-      await vi.waitFor(async () => {
-        const stored = await outbox.read();
-        expect(stored.composition?.text).toBe("newer text after remove");
-      });
-
-      // 4. Reload / restore verifies the new text survived.
-      const storedAfter = await outbox.read();
-      expect(storedAfter.composition?.text).toBe("newer text after remove");
-      expect(storedAfter.composition?.chips).toEqual([]);
-    } finally {
-      putSpy.mockRestore();
-      dispose();
-    }
-  });
-
   it("treats different content at an equal localRevision as a conflict while equal content succeeds", async () => {
     const bridge = installNativeHomeOutboxMock();
     const outbox = homeOutbox();
@@ -1419,5 +1361,63 @@ describe("atomic home launch replacement and intake sweep safety", () => {
 
     expect(committed).toHaveLength(1);
     expect(bridge.manifest()?.composition?.text).toBe("window 2 draft");
+  });
+
+  it("preserves a newer waiting draft save when a late-finishing removed-attachment cleanup runs", async () => {
+    let releasePutBlob!: () => void;
+    const putBlobBlocked = new Promise<void>((resolve) => {
+      releasePutBlob = resolve;
+    });
+    const outbox = homeOutbox();
+    const realPutBlob = outbox.putBlob.bind(outbox);
+    const putSpy = vi.spyOn(outbox, "putBlob").mockImplementation(async (itemId, bytes) => {
+      await putBlobBlocked;
+      await realPutBlob(itemId, bytes);
+    });
+
+    let comp!: ReturnType<typeof createHomeComposition>;
+    let dispose!: () => void;
+    createRoot((end) => {
+      dispose = end;
+      comp = createHomeComposition({ mode: () => "agent" });
+    });
+
+    try {
+      // 1. Save text and file; putBlob is held.
+      comp.setText("initial text");
+      comp.setAttachments([
+        {
+          id: "item-late",
+          kind: "web-file",
+          name: "notes.txt",
+          file: new File(["hello"], "notes.txt", { type: "text/plain" }),
+          mime: "text/plain",
+          byteLength: 5,
+        },
+      ]);
+      flush();
+      await Promise.resolve();
+
+      // 2. Remove the file and change text; let the new draft save wait.
+      comp.setAttachments([]);
+      comp.setText("newer text after remove");
+      flush();
+      flushPaintCallbacks();
+
+      // 3. Release the late putBlob; cleanup must NOT overwrite the waiting newer draft save.
+      releasePutBlob();
+      await vi.waitFor(async () => {
+        const stored = await outbox.read();
+        expect(stored.composition?.text).toBe("newer text after remove");
+      });
+
+      // 4. Reload / restore verifies the new text survived.
+      const storedAfter = await outbox.read();
+      expect(storedAfter.composition?.text).toBe("newer text after remove");
+      expect(storedAfter.composition?.chips).toEqual([]);
+    } finally {
+      putSpy.mockRestore();
+      dispose();
+    }
   });
 });

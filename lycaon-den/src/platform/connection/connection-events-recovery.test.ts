@@ -11,7 +11,7 @@ import { subscribeSourceInvalidation } from "../../files/source/source-invalidat
 import { createAppStore } from "../../store/app-state.ts";
 import { createConnectionEvents } from "./connection-events.ts";
 import { createConnectionReconcile } from "./connection-reconcile.ts";
-import { resetHealthForTests } from "./health.ts";
+import { resetStoreRevisionTracking } from "./health.ts";
 
 function sseConnectedResponse(signal?: AbortSignal | null): Response {
   const encoder = new TextEncoder();
@@ -396,7 +396,7 @@ describe("connection events post-boundary source recovery", () => {
   });
 
   it("keeps a seen store revision open across a failed reconnect check until a check succeeds", async () => {
-    resetHealthForTests();
+    resetStoreRevisionTracking();
     const appStore = createAppStore();
     const client = createLycaonClient(connection);
     const resetEvents = vi.fn();
@@ -405,9 +405,9 @@ describe("connection events post-boundary source recovery", () => {
     let healthCall = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-      if (url.pathname === "/v1/health") {
+      if (url.pathname === "/health") {
         healthCall++;
-        const rev = healthCall === 1 ? "rev-1" : "rev-2";
+        const rev = healthCall === 1 ? 1 : 2;
         return new Response(
           JSON.stringify({ status: "ok", store_revision: rev }),
           { status: 200, headers: { "Content-Type": "application/json" } },
