@@ -51,10 +51,14 @@ func TestDocumentedBackgroundCommandYieldsHandleAcceptedByCapturePage(t *testing
 		testutil.FailErr(t, "command schema rejected documented trailing-& call", err)
 	}
 
-	f := &programFixture{programtest.New(t, programtest.Options{})}
-	_, err = f.call(t, t.Context(), bgCmd)
+	f := programtest.New(t, programtest.Options{})
+	_, err = f.Call(t, t.Context(), bgCmd)
 	testutil.FailErr(t, "launch documented background command", err)
-	handle := onlyLedgerJob(t, f)
+	jobs := f.Background.LedgerJobs(f.Session)
+	if len(jobs) != 1 {
+		t.Fatalf("expected one & job, ledger %+v", jobs)
+	}
+	handle := jobs[0].Handle
 	t.Cleanup(func() {
 		_, _ = f.Background.Lifecycle.Stop(f.Session, handle, bgprocess.TerminationStoppedByAgent)
 	})
