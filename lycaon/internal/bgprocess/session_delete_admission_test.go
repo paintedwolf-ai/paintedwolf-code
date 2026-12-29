@@ -25,7 +25,7 @@ func TestBeginSessionDeletionAdmitsReviewedSetAndFencesNewStarts(t *testing.T) {
 	runner := hostcmd.NewRunner()
 	dir := t.TempDir()
 
-	startSleep := func(sessionID, label string) (string, error) {
+	startSleep := func(sessionID, label, seconds string) (string, error) {
 		return reg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
 			SessionID: sessionID,
 			ProjectID: "proj-1",
@@ -34,14 +34,14 @@ func TestBeginSessionDeletionAdmitsReviewedSetAndFencesNewStarts(t *testing.T) {
 			Request: hostcmd.Request{
 				Launch:     exec.HostLaunch(label),
 				ProjectDir: dir,
-				Stages:     []exec.Stage{{Name: "sleep", Args: []string{"30"}}},
+				Stages:     []exec.Stage{{Name: "sleep", Args: []string{seconds}}},
 			},
 		})
 	}
 
-	pA, err := startSleep("chat-a", "chat-a bg")
+	pA, err := startSleep("chat-a", "chat-a bg", "30")
 	testutil.FailErr(t, "start pA", err)
-	pOther, err := startSleep("chat-other", "chat-other bg")
+	pOther, err := startSleep("chat-other", "chat-other bg", "29")
 	testutil.FailErr(t, "start pOther", err)
 
 	// Unconfirmed running process in chat-a must fail without leaving a fence behind.
@@ -57,10 +57,10 @@ func TestBeginSessionDeletionAdmitsReviewedSetAndFencesNewStarts(t *testing.T) {
 	testutil.FailErr(t, "BeginSessionDeletion(confirmed pA)", err)
 
 	// While deletion fence is held, new starts in chat-a are rejected, while chat-other still admits work.
-	if _, err := startSleep("chat-a", "blocked during delete"); !errors.Is(err, bgprocess.ErrTeardownInProgress) {
+	if _, err := startSleep("chat-a", "blocked during delete", "28"); !errors.Is(err, bgprocess.ErrTeardownInProgress) {
 		t.Fatalf("StartPipeline during fence error = %v, want ErrTeardownInProgress", err)
 	}
-	pOther2, err := startSleep("chat-other", "chat-other still open")
+	pOther2, err := startSleep("chat-other", "chat-other still open", "27")
 	testutil.FailErr(t, "start pOther2 while chat-a fenced", err)
 	_ = pOther
 	_ = pOther2
@@ -70,7 +70,7 @@ func TestBeginSessionDeletionAdmitsReviewedSetAndFencesNewStarts(t *testing.T) {
 	// Uncertain/legacy mode (checkExpected=false) admits even with running processes and still fences new starts.
 	releaseUncertain, err := reg.BeginSessionDeletion([]string{"chat-a"}, false, nil)
 	testutil.FailErr(t, "BeginSessionDeletion(uncertain)", err)
-	if _, err := startSleep("chat-a", "blocked during uncertain delete"); !errors.Is(err, bgprocess.ErrTeardownInProgress) {
+	if _, err := startSleep("chat-a", "blocked during uncertain delete", "26"); !errors.Is(err, bgprocess.ErrTeardownInProgress) {
 		t.Fatalf("StartPipeline during uncertain fence error = %v, want ErrTeardownInProgress", err)
 	}
 	releaseUncertain()

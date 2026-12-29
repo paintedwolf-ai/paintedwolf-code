@@ -33,7 +33,7 @@ func TestHandleDeleteSessionRejectsInvalidAdmissionQueryParameters(t *testing.T)
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodDelete, "/v1/sessions/sess-1"+tc.query, nil)
 			lifecycle.HandleDeleteSession(rec, req)
-			assertSessionRefusal(t, rec, wire.ApiErrorCodeInvalidRequest)
+			assertSessionRefusal(t, rec, wire.ApiErrorCodeInvalidQuery)
 		})
 	}
 
