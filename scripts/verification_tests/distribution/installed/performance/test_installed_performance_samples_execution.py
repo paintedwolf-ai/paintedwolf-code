@@ -163,6 +163,7 @@ class ResourceSampleTests(unittest.TestCase):
         with patch.object(performance, 'limits', return_value=LIMITS), \
                 patch.object(performance, 'idle_limits', return_value=IDLE_LIMITS), \
                 patch.object(performance, 'InstalledApp', return_value=app), \
+                patch.object(performance, '_descendant_pids', return_value=[]), \
                 patch.object(performance, 'resources', side_effect=rows + recovery) as observe, \
                 patch.object(performance, 'thread_wakeups', side_effect=window_wakeups(*wakeups)), \
                 patch.object(performance, 'engine_work', side_effect=work or engine_work_reads()), \
