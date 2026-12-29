@@ -617,22 +617,26 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
         restore_ok = True
         restore_probe: dict | None = None
         if mode_changed and orig_mode and xrandr_bin and env.get("DISPLAY"):
-            xr_restore = subprocess.run(
-                [xrandr_bin, "-s", orig_mode],
-                env=env, capture_output=True, text=True, timeout=5, check=False,
-            )
-            xr_verify = subprocess.run(
-                [xrandr_bin, "--current"],
-                env=env, capture_output=True, text=True, timeout=5, check=False,
-            )
-            m_rest = re.search(r"current\s+(\d+)\s+x\s+(\d+)", xr_verify.stdout) if xr_verify.returncode == 0 else None
-            restored_mode = f"{m_rest.group(1)}x{m_rest.group(2)}" if m_rest else None
-            restore_ok = xr_restore.returncode == 0 and restored_mode == orig_mode
-            restore_probe = {
-                "target_mode": orig_mode,
-                "returncode": xr_restore.returncode,
-                "restored_mode": restored_mode,
-            }
+            try:
+                xr_restore = subprocess.run(
+                    [xrandr_bin, "-s", orig_mode],
+                    env=env, capture_output=True, text=True, timeout=5, check=False,
+                )
+                xr_verify = subprocess.run(
+                    [xrandr_bin, "--current"],
+                    env=env, capture_output=True, text=True, timeout=5, check=False,
+                )
+                m_rest = re.search(r"current\s+(\d+)\s+x\s+(\d+)", xr_verify.stdout) if xr_verify.returncode == 0 else None
+                restored_mode = f"{m_rest.group(1)}x{m_rest.group(2)}" if m_rest else None
+                restore_ok = xr_restore.returncode == 0 and restored_mode == orig_mode
+                restore_probe = {
+                    "target_mode": orig_mode,
+                    "returncode": xr_restore.returncode,
+                    "restored_mode": restored_mode,
+                }
+            except (OSError, subprocess.SubprocessError) as restore_err:
+                restore_ok = False
+                restore_probe = {"target_mode": orig_mode, "error": str(restore_err)}
         if target_dir is not None:
             try:
                 target_dir.rmdir()
@@ -640,8 +644,10 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
                 pass
         if primary_exc is not None and not restore_ok and isinstance(primary_exc, (CaseFailed, CaseUnavailable)):
             existing = getattr(primary_exc, "observations", None)
-            if isinstance(existing, dict):
-                existing["restore_mode_probe"] = restore_probe
+            if not isinstance(existing, dict):
+                existing = {}
+                primary_exc.observations = existing
+            existing["restore_mode_probe"] = restore_probe
     if not restore_ok:
         failure = CaseFailed("small-screen-viewport-mode-restore-failed")
         failure.observations = {**result_obs, "restore_mode_probe": restore_probe}

@@ -361,8 +361,10 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
             restore_probe = {"target": original_anim, "restored": False, "error": str(restore_err)}
         if primary_exc is not None and not restore_ok and isinstance(primary_exc, (CaseFailed, CaseUnavailable)):
             existing = getattr(primary_exc, "observations", None)
-            if isinstance(existing, dict):
-                existing["restore_animations_probe"] = restore_probe
+            if not isinstance(existing, dict):
+                existing = {}
+                primary_exc.observations = existing
+            existing["restore_animations_probe"] = restore_probe
 
     steady_off = anim_off_diffs if region is not None or len(anim_off_diffs) < 3 else anim_off_diffs[1:-1]
     if any(d["changed_pixels"] > 0 for d in steady_off):

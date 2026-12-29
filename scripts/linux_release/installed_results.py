@@ -61,16 +61,27 @@ def case_results(raw: object, required: list[str], root: Path, *,
         if not isinstance(records, list) or status == "passed" and not records:
             raise ValueError(f"case {key} has no retained evidence")
         paths = set()
-        bound_execution = False
-        shared_manual = False
+        target_prefixes: set[str] = set()
+        bound_targets: set[str] = set()
         for record in records:
             resolved = evidence.retained_file(record, root)
             if record["path"] in paths:
                 raise ValueError(f"case {key} repeats an evidence file")
             paths.add(record["path"])
-            if record.get("shared_manual") is True:
-                shared_manual = True
-            if Path(record["path"]).name == "execution.json":
+            parts = Path(record["path"]).parts
+            if len(parts) == 2 and parts[1] == "execution.json":
+                # Target-level execution request receipt attached by guest execution merge.
+                target_prefixes.add(parts[0])
+                continue
+            if parts and parts[-1] == "execution.json":
+                if len(parts) == 3 and parts == (capability, key, "execution.json"):
+                    prefix = ""
+                elif len(parts) == 4 and parts[1:] == (capability, key, "execution.json"):
+                    prefix = parts[0]
+                    target_prefixes.add(prefix)
+                else:
+                    errors.append(f"case {key}: execution.json path does not belong to {capability}/{key}")
+                    continue
                 mismatch = _execution_matches_case(
                     resolved,
                     source_commit=source_commit,
@@ -82,9 +93,13 @@ def case_results(raw: object, required: list[str], root: Path, *,
                 if mismatch is not None:
                     errors.append(f"case {key}: {mismatch}")
                 else:
-                    bound_execution = True
-        if status == "passed" and not bound_execution and not shared_manual:
-            errors.append(f"case {key}: missing bound execution.json evidence")
+                    bound_targets.add(prefix)
+        if status == "passed":
+            if target_prefixes:
+                if not target_prefixes.issubset(bound_targets):
+                    errors.append(f"case {key}: missing bound execution.json evidence for every target")
+            elif "" not in bound_targets:
+                errors.append(f"case {key}: missing bound execution.json evidence")
     errors.extend(f"case {key}: missing" for key in sorted(set(required) - seen))
     return errors
 

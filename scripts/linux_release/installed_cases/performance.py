@@ -530,16 +530,15 @@ def periodic_wakes_over_declared(first: dict, last: dict) -> tuple[float, dict]:
 
 
 def _soak_growth_ratio(values: list[int], *, floor: int = 0) -> float:
-    """Compare whole SOAK_COMMANDS cycles, or equal commands when at least one cycle ran."""
+    """Compare whole SOAK_COMMANDS cycles, or equal commands when more than one cycle ran."""
     cycle = len(SOAK_COMMANDS)
+    if len(values) <= cycle:
+        raise ValueError(f'performance soak needs more than {cycle} turns to compare equal commands')
     if len(values) >= 2 * cycle:
         baseline = sum(values[:cycle])
         latest = sum(values[-cycle:])
-    elif len(values) > cycle:
-        baseline = values[(len(values) - 1) % cycle]
-        latest = values[-1]
     else:
-        baseline = min(values[:2])
+        baseline = values[(len(values) - 1) % cycle]
         latest = values[-1]
     if floor == 0 and baseline <= 0:
         raise ValueError('performance soak observed no engine work to compare')
@@ -550,8 +549,8 @@ def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
     wakeups, ticks = soak['engine_wakeups_per_turn'], soak['engine_cpu_ticks_per_turn']
     statements = [turn['store_statements'] for turn in soak['engine_work_per_turn']]
     launches = [turn['process_launches'] for turn in soak['engine_work_per_turn']]
-    if len(wakeups) < 3:
-        raise ValueError('performance soak needs three turns to judge per-turn work growth')
+    if len(wakeups) <= len(SOAK_COMMANDS):
+        raise ValueError(f'performance soak needs more than {len(SOAK_COMMANDS)} turns to judge per-turn work growth')
     if idle['engine_wakeups'] <= 0:
         raise ValueError('performance soak observed no engine work to compare')
     recovery_ticks = recovery['samples'][-1]['cpu_ticks'] - recovery['samples'][0]['cpu_ticks']

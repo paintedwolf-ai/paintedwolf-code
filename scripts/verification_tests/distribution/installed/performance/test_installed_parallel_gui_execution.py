@@ -45,6 +45,7 @@ class FakeDesktop:
     def __init__(self, clock, index_at=1.0, scan_at=20.0, search_delay=0.5, never=()):
         self.clock, self.index_at, self.scan_at, self.search_delay, self.never = clock, index_at, scan_at, search_delay, never
         self.view, self.actions, self.query, self.filled_at, self.scan_requested = None, [], None, None, None
+        self.opened = None
 
     def press(self, name):
         self.actions.append(name)
@@ -52,14 +53,19 @@ class FakeDesktop:
             self.scan_requested = self.clock()
         elif name in ('Files', 'Search', 'Security scanners'):
             self.view = name
+        elif name.startswith('File ') and self.query:
+            self.opened = self.query.split()[-1]
 
     def fill_search(self, text):
         self.actions.append(text)
         self.query, self.filled_at = text, self.clock()
+        self.opened = None
 
     def labels(self):
-        finished = 'scan' not in self.never and self.clock() - self.scan_requested >= self.scan_at
-        return ['Full scan finished' if finished else 'Full scan · 1 of 3 done'] if self.view == 'Security scanners' else []
+        if self.view == 'Security scanners':
+            finished = 'scan' not in self.never and self.clock() - self.scan_requested >= self.scan_at
+            return ['Full scan finished' if finished else 'Full scan · 1 of 3 done']
+        return [self.opened] if self.opened else []
 
     def outline(self):
         return [['AXWindow', self.view or '']]
@@ -73,6 +79,13 @@ class FakeDesktop:
     def rows_within(self, name):
         return sum(1 for label in self.labels_within(name) if label.startswith('File '))
 
+    def items_within(self, name):
+        if name == 'Search results' and self.view == 'Search' and self.query and 'search' not in self.never:
+            if self.clock() - self.filled_at >= self.search_delay:
+                folder, wanted = self.query.split()[-1].split('/', 1)
+                return [[f'File {wanted}x 1d ago', folder], [f'File {wanted} 2d ago', folder]]
+        return []
+
     def labels_within(self, name):
         if name == 'Stage' and self.view == 'Security scanners' and 'scan' not in self.never:
             if self.clock() - self.scan_requested >= self.scan_at + 5:
@@ -85,8 +98,8 @@ class FakeDesktop:
         if name == 'Search results' and self.view == 'Search' and self.query and 'search' not in self.never:
             if self.clock() - self.filled_at >= self.search_delay:
                 # The result row as AT-SPI names it, beside a longer name that must not match.
-                rel = self.query.split()[-1]
-                return ['fixture', '1', f'File {rel}x 1d ago', f'File {rel} 2d ago']
+                wanted = self.query.split()[-1].split('/')[-1]
+                return ['fixture', '1', f'File {wanted}x 1d ago', f'File {wanted} 2d ago']
         return []
 
 

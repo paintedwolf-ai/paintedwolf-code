@@ -190,9 +190,7 @@ def artifacts(document: object, expected_source: str) -> dict[str, dict]:
 
 
 def retained_file(record: object, root: Path) -> Path:
-    item = object_fields(record, {"path", "sha256"}, {"shared_manual"})
-    if "shared_manual" in item and item["shared_manual"] is not True:
-        raise ValueError("shared_manual evidence marker must be true when present")
+    item = object_fields(record, {"path", "sha256"})
     if not isinstance(item["path"], str) or not item["path"]:
         raise ValueError("evidence path is missing")
     relative = Path(item["path"])

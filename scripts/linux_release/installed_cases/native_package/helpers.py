@@ -54,7 +54,7 @@ def execute(binding, capability, case, evidence_root: Path):
             content_ok = True
             if name == "vault-helper":
                 combined = (raw_channels["stdout"] + raw_channels["stderr"]).decode("utf-8", "replace").lower()
-                content_ok = "usage" in combined or "help" in combined or "-" in combined
+                content_ok = "usage" in combined and "-socket" in combined
             elif name == "ocr-language-data":
                 lines = [line.strip() for line in raw_channels["stdout"].decode("utf-8", "replace").splitlines() if line.strip()]
                 langs = [line for line in lines if not line.lower().startswith("list of available languages")]

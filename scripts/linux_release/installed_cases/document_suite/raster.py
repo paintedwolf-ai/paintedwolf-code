@@ -131,7 +131,7 @@ def verify(turn, provider, binding, combined, cases, decode):
                             ("empty.png", b"", "IMAGE_CORRUPTED"),
                             ("wide.png", png(4097, 1), "IMAGE_DIMENSIONS_EXCEEDED")]:
         (turn.workspace / name).write_bytes(raw)
-        cases.append(expect_png_rejection(turn, provider, name, code))
+        cases.append(dict(expect_png_rejection(turn, provider, name, code), fixture=name))
     path = turn.workspace / "rotation-0.png"
     recovery = read_image(turn, provider, path, struct.unpack(">II", path.read_bytes()[16:24]))
     cases.append(dict(recovery, fixture="recovery", passed=recovery["passed"] and norm(LANGUAGES["eng"]) in norm(recovery["text"])))
