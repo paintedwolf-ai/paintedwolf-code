@@ -6,7 +6,7 @@ import (
 )
 
 // StashPopResult holds the resolved stash object and the results of the apply
-// and drop steps performed by PopStash.
+// and drop steps performed by PopStashWith.
 type StashPopResult struct {
 	OID           string
 	Applied       OperationResult
@@ -14,27 +14,11 @@ type StashPopResult struct {
 	DropAttempted bool
 }
 
-// PopStash resolves ref once to its object ID, applies that object, and drops
-// it only when apply returns a Succeeded() status. When apply ends in
-// conflicts or fails, PopStash stops without dropping so the stash remains
-// listed.
-func (m *Manager) PopStash(ctx context.Context, root, ref string, reinstateIndex bool) (StashPopResult, error) {
-	return popStashWith(ctx, root, ref, reinstateIndex, m.Operate)
-}
-
-// PopStashWith executes the shared stash-pop sequence using operate for both
-// steps so callers that wrap Manager.Operate share the single-resolution and
-// Succeeded()-gated drop behavior.
+// PopStashWith resolves ref once to its object ID, applies that object via
+// operate, and drops it only when apply returns a Succeeded() status. When
+// apply ends in conflicts or fails, PopStashWith stops without requesting a
+// drop and returns both step results.
 func PopStashWith(
-	ctx context.Context,
-	root, ref string,
-	reinstateIndex bool,
-	operate func(context.Context, string, OperationRequest) (OperationResult, error),
-) (StashPopResult, error) {
-	return popStashWith(ctx, root, ref, reinstateIndex, operate)
-}
-
-func popStashWith(
 	ctx context.Context,
 	root, ref string,
 	reinstateIndex bool,
