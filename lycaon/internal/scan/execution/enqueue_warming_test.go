@@ -132,3 +132,60 @@ func TestWarmingPublishFailureHoldsThenFails(t *testing.T) {
 		t.Fatal("failure did not notify waiters")
 	}
 }
+
+func TestWarmingPublishFailureFallsBackWhenSecondReadFails(t *testing.T) {
+	database := testdbfixture.Open(t, "store-fallback.db")
+	store := scanbase.NewSQLStore(database)
+	root := t.TempDir()
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644))
+	blocked := filepath.Join(t.TempDir(), "blocked")
+	testutil.FailErr(t, "block observation dir", os.WriteFile(blocked, []byte("blocked"), 0o600))
+	cacheDir := t.TempDir()
+	snapshots := sourcesnapshot.New(database, sourceblob.New(filepath.Join(cacheDir, "content")), filepath.Join(blocked, "observations.db"), backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
+		backgroundwork.ResourceMetadata: {Total: 1},
+		backgroundwork.ResourceIO:       {Total: 1},
+	}))
+	t.Cleanup(func() { _ = snapshots.Close() })
+	coord := scanbase.NewCoordinator(store, nil, snapshots)
+	rec := api.CodeScan{
+		ID: "33333333-3333-3333-3333-333333333333", CanonicalPath: root,
+		Categories: []api.ScanCategory{api.ScanCategorySecurity}, Status: api.CodeScanStatusPending,
+		CreatedAt: time.Now().UTC(), SourceSnapshotID: api.SourceSnapshotWarming,
+		Trigger: api.ScanTriggerManual,
+	}
+	testutil.FailErr(t, "insert warming", store.Runs.Insert(t.Context(), rec, nil, ""))
+	runner := NewRunner(store, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, scantest.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
+	runner.Coordinator = coord
+	runner.RetryDelay = time.Nanosecond
+	reads := 0
+	runner.getScanForNotify = func(ctx context.Context, id string) (*api.CodeScan, error) {
+		reads++
+		if reads == 2 {
+			return nil, errors.New("simulated post-finalize read failure")
+		}
+		return store.Reads.Get(ctx, id)
+	}
+	terminal := make(chan api.CodeScan, 1)
+	runner.OnTerminal = func(_ context.Context, scan api.CodeScan) { terminal <- scan }
+
+	for range maxPublishAttempts {
+		testutil.FailErr(t, "service scan work", runner.serviceWork(t.Context()))
+	}
+	if reads != 2 {
+		t.Fatalf("read count = %d, want 2 (pre-finalize + post-finalize)", reads)
+	}
+	select {
+	case notified := <-terminal:
+		if notified.ID != rec.ID || notified.Status != api.CodeScanStatusFailed {
+			t.Fatalf("terminal notification = %+v, want failed", notified)
+		}
+		if notified.FailureCode != scanbase.FailureSourceUnavailable {
+			t.Fatalf("fallback notification failure code = %q, want %q", notified.FailureCode, scanbase.FailureSourceUnavailable)
+		}
+		if notified.Error == "" || notified.CompletedAt == nil {
+			t.Fatalf("fallback notification missing error or completed_at: %+v", notified)
+		}
+	default:
+		t.Fatal("fallback notification was not sent when second read failed")
+	}
+}
