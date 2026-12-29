@@ -551,7 +551,7 @@ describe("matchesShortcutQuery", () => {
 describe("Overlay command sequence restriction", () => {
   it("refuses saving a two-key sequence for an overlay command and keeps the default for a saved one", async () => {
     const { liveResolvedKeymap } = await import("../../../contributions/frame-keymap.ts");
-    const overlayBindingId = stockBindingId("overlay.dismiss");
+    const overlayBindingId = stockBindingId("overlay-dismiss");
     const defaultChords = liveResolvedKeymap("macos", {}).byDeclaration.get(overlayBindingId);
     expect(defaultChords?.length).toBeGreaterThan(0);
 

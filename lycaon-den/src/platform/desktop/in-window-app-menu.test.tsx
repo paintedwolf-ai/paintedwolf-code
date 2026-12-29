@@ -318,22 +318,23 @@ describe("Shortcut overrides", () => {
     resetShortcutPrefsForTests();
     try {
       flush(() => seedStockFrame());
-      const bindingId = stockBindingId("search.open");
-      const before = section(inWindowAppMenuItems(), "Go").submenu.find(
-        (item) => item.testId === "app-menu-item-search.open",
+      const bindingId = stockBindingId("help-shortcuts");
+      const itemTestId = `app-menu-item-${stockId("help-shortcuts")}`;
+      const before = section(inWindowAppMenuItems(), "Help").submenu.find(
+        (item) => item.testId === itemTestId,
       );
       expect(before?.shortcut).toBeDefined();
 
       const saved = await saveShortcutOverride(bindingId, "Mod+Shift+L");
       expect(saved).toEqual({ ok: true });
-      const rebound = section(inWindowAppMenuItems(), "Go").submenu.find(
-        (item) => item.testId === "app-menu-item-search.open",
+      const rebound = section(inWindowAppMenuItems(), "Help").submenu.find(
+        (item) => item.testId === itemTestId,
       );
       expect(rebound?.shortcut).toBe(displayBinding("Mod+Shift+L"));
 
       await clearShortcutOverride(bindingId);
-      const restored = section(inWindowAppMenuItems(), "Go").submenu.find(
-        (item) => item.testId === "app-menu-item-search.open",
+      const restored = section(inWindowAppMenuItems(), "Help").submenu.find(
+        (item) => item.testId === itemTestId,
       );
       expect(restored?.shortcut).toBe(before?.shortcut);
     } finally {
