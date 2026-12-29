@@ -252,7 +252,7 @@ func newProgramDispatcher(run *programRun, builtins map[string]commandprogram.Op
 	binder := commandprogram.CatalogBinder{}
 	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: binder, paths: paths, shared: &dispatchShared{}, bindFileIO: owners.BindFileIO, declareLaunch: owners.DeclareLaunch,
 		effects: &childEffects{binder: binder, commands: run.commands, natives: natives, builtins: builtins}}
-	dispatcher.publication = &programPublication{run: run, children: dispatcher, shared: dispatcher.shared}
+	dispatcher.publication = &programPublication{run: run, children: dispatcher}
 	return dispatcher
 }
 

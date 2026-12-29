@@ -23,14 +23,13 @@ import (
 type programPublication struct {
 	run      *programRun
 	children childReceipts
-	shared   *dispatchShared
 }
 
 // childReceipts prepares and settles the receipt of one reached child.
 type childReceipts interface {
 	prepareInvocation(ctx context.Context, definition toolcontract.OperationDefinition, invocation toolcontract.OperationInvocation, display string, inputs map[string]any, gap *toolcontract.NativeGap) (programChild, error)
-	settle(ctx context.Context, child programChild, call commandprogram.CallOutcome, invoked bool) error
 	settleWith(ctx context.Context, child programChild, settlement toolcontract.ProgramChildSettlement) error
+	settleAndNote(ctx context.Context, child programChild, settlement toolcontract.ProgramChildSettlement, cause error, note func(record bool) error) error
 }
 
 // publishAccepted is entered only by an admitted program owner. Its
@@ -123,6 +122,7 @@ func (p *programPublication) publishDocument(ctx context.Context, parent toolcon
 	if err != nil {
 		return err
 	}
+	child.bound = bound
 	defer child.release()
 	var saved tools.EditorDocumentApplied
 	effect := toolexecution.NativeEffect{Operation: bound, Arguments: arguments, Inspection: p.run.capture,
@@ -148,13 +148,12 @@ func (p *programPublication) publishDocument(ctx context.Context, parent toolcon
 	}
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: p.run.recorder, Inputs: p.run.capture}
 	result, runErr := p.run.executor.InvokeNative(ctx, p.run.frame, p.run.surface, p.run.memory, p.run.progress, marker, effect, p.run.tc)
-	runErr = p.shared.note(bound, runErr)
 	settlement := result.Outcome().Checked(runErr).Settlement(result.OwnerInvoked || marker.OwnerStartRecorded)
 	if saved.Saved {
 		settlement.AcceptedRevision = fmt.Sprintf("document:%s@%d", publication.Document.ID, publication.Document.Revision)
 		settlement.PublishedRevision = "sha256:" + saved.Document.BaseSHA256
 	}
-	return errors.Join(runErr, p.children.settleWith(ctx, child, settlement))
+	return p.children.settleAndNote(ctx, child, settlement, runErr, nil)
 }
 
 // A preparation error prevents the reached producer, even when a lower owner
