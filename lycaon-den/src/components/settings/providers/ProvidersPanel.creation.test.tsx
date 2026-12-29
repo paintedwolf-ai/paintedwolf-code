@@ -541,8 +541,9 @@ describe("ProvidersPanel add-form credential mode", () => {
     fireEvent.click(screen.getByTestId("add-provider-btn"));
     await waitFor(() => expect(createProvider).toHaveBeenCalledTimes(1));
 
-    // Close the dialog while createProvider is still pending, reopen it, and type a new draft.
-    fireEvent.click(screen.getByTestId("add-provider-cancel"));
+    // Reset via Change kind, close the dialog while createProvider is still pending, reopen it, and type a new draft.
+    fireEvent.click(screen.getByTestId("add-provider-change-kind"));
+    fireEvent.click(await screen.findByTestId("add-provider-cancel"));
     await waitFor(() => expect(screen.queryByTestId("providers-add-dialog")).toBeNull());
     fireEvent.click(screen.getByTestId("providers-add"));
     fireEvent.click(await screen.findByTestId("add-provider-kind-ollama"));
