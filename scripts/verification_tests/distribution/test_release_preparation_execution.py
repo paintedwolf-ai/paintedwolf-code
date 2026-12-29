@@ -410,8 +410,10 @@ else:
 
     def test_release_delivery_imports_prepared_closures_and_compiles_none(self):
         jobs = self.workflow("release-linux-delivery.yml")["jobs"]
+        steps = [step for job in jobs.values() for step in job.get("steps", [])]
+        self.assertFalse(any("nix build" in step.get("run", "") for step in steps))
         verify_step = next(
-            step for job in jobs.values() for step in job.get("steps", [])
+            step for step in steps
             if step.get("name") == "Verify both closures against the source and the receipt and import them"
         )
         script = verify_step["run"]
