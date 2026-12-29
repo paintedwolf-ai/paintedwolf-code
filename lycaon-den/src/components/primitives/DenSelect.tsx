@@ -243,10 +243,33 @@ export function DenSelect(props: Props) {
     }
   };
 
+  let lastOpened = false;
+  let lastActive: {
+    value: string;
+    index: number;
+    options: readonly DenSelectOption[];
+  } | null = null;
   createEffect(
-    () => (open() ? active() : null),
-    (index) => {
-      if (index !== null) queueMicrotask(focusActive);
+    () => ({ isOpen: open(), list: options(), index: active() }),
+    ({ isOpen, list, index }) => {
+      if (!isOpen) {
+        lastOpened = false;
+        lastActive = null;
+        return;
+      }
+      const value = index >= 0 ? list[index]?.value ?? null : null;
+      const justOpened = !lastOpened;
+      const movedByOptions =
+        lastActive !== null &&
+        value !== null &&
+        lastActive.options !== list &&
+        lastActive.value === value &&
+        lastActive.index !== index;
+      lastOpened = true;
+      lastActive = value !== null ? { value, index, options: list } : null;
+      if (justOpened || movedByOptions) {
+        queueMicrotask(focusActive);
+      }
     },
     { schedule: true },
   );

@@ -223,6 +223,45 @@ describe("CodeMirror scroll measurement", () => {
     }
   });
 
+  it("remeasures a scroll event whose offset arrived while a measure was already in flight", () => {
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+    try {
+      const timings: number[] = [];
+      view = mount(Array.from({ length: 200 }, (_, i) => `line ${i}`).join("\n"), [
+        EditorView.measureTiming.of((ms) => timings.push(ms)),
+      ]);
+      layOut(view);
+      const internals = view as unknown as ViewportInternals;
+      internals.observer.intersecting = true;
+      let top = 0;
+      Object.defineProperty(view.scrollDOM, "scrollTop", { get: () => top, configurable: true });
+      const scrollTo = (next: number) => {
+        top = next;
+        internals.observer.onScrollChanged({ target: view!.scrollDOM });
+      };
+
+      // Establish initial measure at 10, then schedule a measure whose read advances scrollTop to 30.
+      scrollTo(10);
+      frames.splice(0).forEach((frame) => frame(0));
+      top = 20;
+      view.requestMeasure({
+        read() {
+          top = 30;
+        },
+      });
+      frames.splice(0).forEach((frame) => frame(0));
+      const afterMidMeasure = timings.length;
+
+      // The scroll event for offset 30 arrives next and must still trigger measurement.
+      scrollTo(30);
+      frames.splice(0).forEach((frame) => frame(0));
+      expect(timings.length).toBeGreaterThan(afterMidMeasure);
+    } finally {
+      raf.mockRestore();
+    }
+  });
+
   it("reads the whole document only while printing", () => {
     view = mount("one\ntwo", []);
     const internals = view as unknown as ViewportInternals;
