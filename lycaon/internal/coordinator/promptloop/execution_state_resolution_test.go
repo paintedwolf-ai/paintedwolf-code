@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -155,37 +156,33 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		}
 	})
 
+	findReceipt := func(t *testing.T, history []api.Message, callID string) *api.InvocationReceipt {
+		t.Helper()
+		for i := range history {
+			if history[i].ToolResult != nil && history[i].ToolResult.ToolCallID == callID && history[i].ToolResult.Invocation != nil {
+				return history[i].ToolResult.Invocation
+			}
+		}
+		t.Fatalf("missing invocation receipt for tool call %q", callID)
+		return nil
+	}
+
 	t.Run("pass_started_before_failed_run_settled_is_not_cleared", func(t *testing.T) {
-		passStarted := make(chan struct{})
-		failFinished := make(chan struct{})
+		var verifyCalls atomic.Int32
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
-				{ToolCalls: []api.ToolCall{
-					{ID: "c-fail", Name: "verify", Args: checkArgs},
-					{ID: "c-pass", Name: "verify", Args: checkArgs},
-				}},
+				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "verify", Args: checkArgs}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "verify", Args: checkArgs}}},
 				{Content: "Done."},
 			},
-			func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-				if tctx.Identity.ToolCallID == "c-fail" {
-					select {
-					case <-passStarted:
-					case <-ctx.Done():
-						return "", ctx.Err()
-					}
+			func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+				if verifyCalls.Add(1) == 1 {
 					tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
 						SourceRevision:   "sha256:content-fail",
 						SourceRootDigest: rootDigestA,
 						Verdict:          api.SourceVerdictFailed,
 					}
-					close(failFinished)
 					return "FAIL", nil
-				}
-				close(passStarted)
-				select {
-				case <-failFinished:
-				case <-ctx.Done():
-					return "", ctx.Err()
 				}
 				tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
 					SourceRevision:   "sha256:content-pass",
@@ -197,6 +194,14 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 			nil,
 			nil,
 		)
+		failReceipt := findReceipt(t, history, "c-fail")
+		passReceipt := findReceipt(t, history, "c-pass")
+		if failReceipt.SettledAt == nil {
+			t.Fatal("real-loop failed check receipt missing settled_at")
+		}
+		// Simulate an overlapping pass that started before the failed run settled.
+		passReceipt.StartedAt = failReceipt.SettledAt.Add(-time.Second)
+
 		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
 		if msg.Content == "" {
 			t.Fatal("expected pass started before failed check settled to keep failure reminder live")
@@ -204,31 +209,22 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 	})
 
 	t.Run("pass_started_before_edit_settled_is_not_cleared", func(t *testing.T) {
-		passStarted := make(chan struct{})
-		editFinished := make(chan struct{})
+		var verifyCalls atomic.Int32
 		history := runRealLoopCheckScenario(t,
 			[]*modelcall.Completion{
 				{ToolCalls: []api.ToolCall{{ID: "c-fail", Name: "verify", Args: checkArgs}}},
-				{ToolCalls: []api.ToolCall{
-					{ID: "c-edit", Name: "edit", Args: map[string]any{"path": "a.go"}},
-					{ID: "c-pass", Name: "verify", Args: checkArgs},
-				}},
+				{ToolCalls: []api.ToolCall{{ID: "c-edit", Name: "edit", Args: map[string]any{"path": "a.go"}}}},
+				{ToolCalls: []api.ToolCall{{ID: "c-pass", Name: "verify", Args: checkArgs}}},
 				{Content: "Done."},
 			},
-			func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-				if tctx.Identity.ToolCallID == "c-fail" {
+			func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+				if verifyCalls.Add(1) == 1 {
 					tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
 						SourceRevision:   "sha256:content-fail",
 						SourceRootDigest: rootDigestA,
 						Verdict:          api.SourceVerdictFailed,
 					}
 					return "FAIL", nil
-				}
-				close(passStarted)
-				select {
-				case <-editFinished:
-				case <-ctx.Done():
-					return "", ctx.Err()
 				}
 				tctx.Effects.Out.SourceRun = &tools.SourceRunCapture{
 					SourceRevision:   "sha256:content-pass",
@@ -237,17 +233,19 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 				}
 				return "PASS", nil
 			},
-			func(ctx context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-				select {
-				case <-passStarted:
-				case <-ctx.Done():
-					return "", ctx.Err()
-				}
-				close(editFinished)
+			func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 				return "edited", nil
 			},
 			nil,
 		)
+		editReceipt := findReceipt(t, history, "c-edit")
+		passReceipt := findReceipt(t, history, "c-pass")
+		if editReceipt.SettledAt == nil {
+			t.Fatal("real-loop edit receipt missing settled_at")
+		}
+		// Simulate an overlapping pass that started before the edit settled.
+		passReceipt.StartedAt = editReceipt.SettledAt.Add(-time.Second)
+
 		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
 		if msg.Content == "" {
 			t.Fatal("expected pass started before edit settled to keep failure reminder live")
