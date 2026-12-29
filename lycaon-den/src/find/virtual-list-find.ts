@@ -17,15 +17,20 @@ export function bindVirtualListFind<T>(options: {
 }) {
   type Match = VirtualListMatch & { index: number };
   let currentMatches: Match[] = [];
+  let currentIncomplete = false;
   const [matchesRevision, bumpMatchesRevision] = createSignal(0);
-  const [incomplete, setIncomplete] = createSignal(false);
   const matches = () => {
     void matchesRevision();
     return currentMatches;
   };
-  const setMatches = (next: Match[]) => {
+  const isIncomplete = () => {
+    void matchesRevision();
+    return currentIncomplete;
+  };
+  const setResults = (next: Match[], incomplete: boolean) => {
     // Find recomputes immediately after a search publishes its matches.
     currentMatches = next;
+    currentIncomplete = incomplete;
     bumpMatchesRevision((revision) => revision + 1);
   };
   let active = -1;
@@ -40,7 +45,7 @@ export function bindVirtualListFind<T>(options: {
     const { host, ownsCorpus } = binding;
     return registerFindRevealHost({ id, ownsCorpus, hostEl: () => host,
       isCollapsed: () => false, revealForFind: () => () => {}, remoteMatches: matches,
-      isIncomplete: incomplete,
+      isIncomplete,
       revealRemoteMatch: index => {
         if (active === index) return;
         active = index;
@@ -53,8 +58,7 @@ export function bindVirtualListFind<T>(options: {
     isOpen: findController.isOpen(), items: options.items(), enabled: options.enabled(),
   }), ({ query, sensitive, isOpen, items, enabled }) => {
     active = -1;
-    setIncomplete(false);
-    setMatches([]);
+    setResults([], false);
     if (!query || !isOpen || !enabled) return;
     const abort = new AbortController();
     const timer = setTimeout(() => {
@@ -75,8 +79,7 @@ export function bindVirtualListFind<T>(options: {
           }
         }
         if (abort.signal.aborted) return;
-        setIncomplete(hadError);
-        setMatches(found);
+        setResults(found, hadError);
         untrack(refreshFindResults);
       })();
     }, 120);
