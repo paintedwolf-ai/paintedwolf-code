@@ -101,4 +101,39 @@ describe("project chats rows", () => {
     const archivedIndicator = await screen.findByTestId("chat-list-background-running-chat-archived");
     expect(archivedIndicator.getAttribute("data-tip")).toBe("2 background commands running");
   });
+
+  it("targets the selected second row for archive and delete lifecycle actions without hitting siblings or missing sessions", async () => {
+    const onSetArchived = vi.fn(async () => true);
+    const onDeleteSession = vi.fn(async () => true);
+    listProjectSessions.mockResolvedValue({
+      sessions: [
+        chat({ id: "chat-1", title: "First chat" }),
+        chat({ id: "chat-2", title: "Second chat" }),
+      ],
+      total: 2,
+    });
+    render(() => (
+      <ProjectChatsView
+        projectId="proj-1"
+        appStore={createAppStore()}
+        onOpenSession={vi.fn()}
+        onSetArchived={onSetArchived}
+        onSetPinned={vi.fn(async () => true)}
+        onDeleteSession={onDeleteSession}
+      />
+    ));
+
+    await screen.findByTestId("chat-list-row-chat-2");
+    expect(screen.queryByTestId("chat-list-row-chat-missing")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-2"));
+    flush();
+    fireEvent.click(screen.getByTestId("chat-list-menu-archive"));
+    expect(onSetArchived).toHaveBeenCalledExactlyOnceWith("chat-2", true);
+
+    fireEvent.click(screen.getByTestId("chat-list-menu-chat-2"));
+    flush();
+    fireEvent.click(screen.getByTestId("chat-list-menu-delete"));
+    expect(onDeleteSession).toHaveBeenCalledExactlyOnceWith("chat-2");
+  });
 });

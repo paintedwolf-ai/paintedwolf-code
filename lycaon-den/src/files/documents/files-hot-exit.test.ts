@@ -8,7 +8,7 @@ import {
 import { scheduleSessionFidelityPersist } from "../editor/editor-session-fidelity.ts";
 import { fileVersionFromSnapshot } from "../history/file-version.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
-import { applyFilesBufferLoad } from "./project-files-buffer-io.ts";
+import { applyFilesBufferLoad, updateFilesBufferContent } from "./project-files-buffer-io.ts";
 import { focusedFilesBufferKey, setFilesActiveBuffer } from "./project-files-buffers.ts";
 import { projectFilesState } from "./files-buffer-state.ts";
 import {
@@ -83,12 +83,18 @@ describe("Files hot exit", () => {
   );
 
   it("persists presentation identity without draft bytes", async () => {
-    openFilesBuffer(projectId, {
+    const key = openFilesBuffer(projectId, {
       rootId: "root-1",
       rootLabel: "repo",
       path: "a.txt",
       intent: "permanent",
     });
+    applyFilesBufferLoad(projectId, key, {
+      file_id: "", version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
+      path: "a.txt", content: "base-disk-content", over_limit: false, writable: true, binary: false,
+      size_bytes: 17, sha256: "sha-base",
+    });
+    updateFilesBufferContent(projectId, key, "unsaved-local-draft-bytes");
     openFilesBuffer(projectId, {
       rootId: "root-1",
       rootLabel: "repo",
@@ -101,7 +107,9 @@ describe("Files hot exit", () => {
 
     const persisted = getAppStateSnapshot().filesHotExit?.byProject[projectId];
     expect(persisted?.buffers).toHaveLength(1);
-    expect(JSON.stringify(persisted)).not.toContain("draft");
+    const serialized = JSON.stringify(persisted);
+    expect(serialized).not.toContain("unsaved-local-draft-bytes");
+    expect(serialized).not.toContain("base-disk-content");
   });
 
   it("persists the active index for stable-id buffers", async () => {
@@ -224,7 +232,18 @@ describe("Files hot exit", () => {
     await flushFilesHotExitToDisk();
 
     resetProjectFilesForTests();
-    restoreFilesHotExitForProject(projectId, roots);
+    const updatedRoots = [
+      ...roots,
+      {
+        id: "root-2",
+        path: "/repo-secondary",
+        label: "secondary",
+        is_primary: false,
+        added_at: "2026-01-02T00:00:00Z",
+        kind: "attached" as const,
+      },
+    ];
+    restoreFilesHotExitForProject(projectId, updatedRoots);
     expect(projectFilesState(projectId).order).toHaveLength(1);
   });
 });

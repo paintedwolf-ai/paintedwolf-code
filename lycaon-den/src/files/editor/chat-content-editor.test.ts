@@ -83,9 +83,14 @@ it("materializes a retained handoff without moving the selection", async () => {
   const f = fixture({ target: { offset: 804, length: 0 }, offset: -1, left: 20 });
   expect(f.getRows.mock.calls[0]?.slice(3, 4)).toEqual([{ locate: 804 }]);
   const { reader } = f.editor;
+  const dispatchSpy = vi.spyOn(reader.view, "dispatch");
   const initial = reader.view.state.selection.main.head;
   f.finish();
   await vi.waitFor(() => expect(reader.document.rowAt("", 100)).toBeDefined());
+  await vi.waitFor(() => expect(dispatchSpy).toHaveBeenCalledWith(
+    expect.objectContaining({ effects: expect.anything() }),
+  ));
+  expect(reader.view.scrollDOM.scrollLeft).toBe(20);
   expect(reader.view.state.selection.main.head).toBe(initial);
   expect(f.error).not.toHaveBeenCalled();
 });

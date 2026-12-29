@@ -1,10 +1,11 @@
+// @vitest-environment jsdom
 /**
  * Scope, input policy, and conditions belong to a binding declaration, not to
  * the command it names. A pack may bind one command twice — different stratum,
  * different rules — and answering per command would apply the loosest one
  * everywhere.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   bindingActiveNow,
   bindingAllowsInput,
@@ -19,9 +20,17 @@ import {
   ALL_SHELL_FACTS,
   seedStockFrame,
   stockBindingId,
+  stockId,
 } from "./stock-frame-test.ts";
 import type { ContributionFrameResponse } from "../api/types.ts";
-import { resolveKeymap } from "../shortcuts/keymap.ts";
+import { NAV_LEADER_ID, resolveKeymap } from "../shortcuts/keymap.ts";
+import {
+  dispatchKeyboardEvent,
+  registerCommandHandler,
+  resetDispatcherForTests,
+  setDispatcherPlatformForTests,
+  setShortcutOverrides,
+} from "../shortcuts/dispatcher.ts";
 
 /** One command, bound twice: composer Enter, and a files-stage chord. */
 const TWICE_BOUND: ContributionFrameResponse = {
@@ -138,6 +147,34 @@ describe("frameKeymapSource", () => {
     expect(bindingAllowsInput(stockBindingId("go-composer"))).toBe(
       true,
     );
+
+    setDispatcherPlatformForTests("macos");
+    const composerRan = vi.fn();
+    const stopComposer = registerCommandHandler(stockId("go-composer"), composerRan);
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+    const fire = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      Object.defineProperty(event, "target", { value: input });
+      return dispatchKeyboardEvent(event);
+    };
+    try {
+      // Stock leader (Mod+;) followed by I fires go-composer inside an editable input.
+      expect(fire({ key: ";", metaKey: true })).toBe(true);
+      expect(fire({ key: "i" })).toBe(true);
+      expect(composerRan).toHaveBeenCalledTimes(1);
+
+      // Remapped leader (Mod+') followed by I also honors allow_in_input on the second chord.
+      setShortcutOverrides({ [NAV_LEADER_ID]: "Mod+'" });
+      expect(fire({ key: "'", metaKey: true })).toBe(true);
+      expect(fire({ key: "i" })).toBe(true);
+      expect(composerRan).toHaveBeenCalledTimes(2);
+    } finally {
+      stopComposer();
+      input.remove();
+      resetDispatcherForTests();
+    }
   });
 });
 
