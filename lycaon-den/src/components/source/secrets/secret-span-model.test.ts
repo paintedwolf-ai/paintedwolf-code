@@ -107,10 +107,22 @@ describe("span lookup", () => {
     expect(secretSpanAt(marks, 7)?.state).toBe("detected");
   });
 
-  it("groups siblings by evidence identity, not by position", () => {
-    const siblings = siblingSecretSpans(marks, marks[1]!);
-    expect(siblings).toHaveLength(1);
-    expect(siblings[0]!.from).toBe(10);
+  it("groups unmarked siblings by exact buffer text rather than shape alone", () => {
+    const mixedDoc = Text.of(["aaaa bbbb cccc bbbb"]);
+    const mixedMarks = secretSpanMarks(
+      screen({
+        spans: [
+          { start: 0, end: 4, state: "tracked", rule_id: "managed-secret", reference: "{{paintedwolf-secret:a}}" },
+          { start: 5, end: 9, state: "detected", rule_id: "aws", shape: "AAAA" },
+          { start: 10, end: 14, state: "detected", rule_id: "aws", shape: "AAAA" },
+          { start: 15, end: 19, state: "detected", rule_id: "aws", shape: "AAAA" },
+        ],
+      }),
+      mixedDoc,
+    );
+    const siblings = siblingSecretSpans(mixedMarks, mixedMarks[1]!, mixedDoc);
+    expect(siblings.map((m) => m.from)).toEqual([15]);
+    expect(siblingSecretSpans(mixedMarks, mixedMarks[2]!, mixedDoc)).toHaveLength(0);
   });
 
   it("groups tracked siblings by capability reference independently of shape and rule", () => {
@@ -129,9 +141,9 @@ describe("span lookup", () => {
       }),
       trackedDoc,
     );
-    const siblings = siblingSecretSpans(trackedMarks, trackedMarks[0]!);
+    const siblings = siblingSecretSpans(trackedMarks, trackedMarks[0]!, trackedDoc);
     expect(siblings).toHaveLength(1);
     expect(siblings[0]!.from).toBe(5);
-    expect(siblingSecretSpans(marks, marks[0]!)).toHaveLength(0);
+    expect(siblingSecretSpans(marks, marks[0]!, doc)).toHaveLength(0);
   });
 });

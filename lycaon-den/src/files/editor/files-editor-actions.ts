@@ -166,6 +166,7 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
       path: buf.path,
       line,
       dirty: buf.dirty,
+      scope: "project",
       preview: (trim) => selection.preview(c, trim),
       mark: async (args) => {
         const secret = await selection.mark(c, { ...args, operationId: crypto.randomUUID() });
@@ -354,7 +355,7 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
               fact: secretSpanFact(span),
               state: span.state,
               reference: span.reference,
-              siblings: siblingSecretSpans(getSecretSpanMarks(view), span).length,
+              siblings: siblingSecretSpans(getSecretSpanMarks(view), span, view.state.doc).length,
             }
           : null,
         ...(!historical && (span || selectionEligible)
