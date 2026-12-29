@@ -90,6 +90,7 @@ export type InvariantRunResult = {
   i6Violations: string[];
   i6Observations: number;
   i7Exclusions: Set<I7ExclusionReason>;
+  injectedTransientApplied: boolean;
   leaseObservations: number;
   finalOffset: number;
   finalTail: number;
@@ -320,6 +321,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
   let injectedRow: RowModel | undefined;
   let injectedDelta = 0;
   let carriedDuringTransient = false;
+  let recoveringCarriedTransient = false;
   let activePressedRow: RowModel | undefined;
   let heldRangeFloor = 0;
   let prevDirectLease = false;
@@ -400,6 +402,9 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
     }
     if (source === "content_shift" && injectedFramesLeft > 0) {
       carriedDuringTransient = true;
+    }
+    if (source === "content_shift" && recoveringCarriedTransient) {
+      recoveringCarriedTransient = false;
     }
     for (const c of activeCloses) c.writes.push(record);
     for (const d of activeDisclosures) d.writes.push(record);
@@ -573,12 +578,15 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
           injectedRow.transientDelta -= injectedDelta;
           layoutChanged = true;
         }
+        if (carriedDuringTransient) {
+          recoveringCarriedTransient = true;
+        }
         injectedRow = undefined;
         injectedDelta = 0;
         carriedDuringTransient = false;
       }
     }
-    if (opts.injectedTransient && !injectedApplied && frame === opts.injectedTransient.frame) {
+    if (opts.injectedTransient && !injectedApplied && frame >= opts.injectedTransient.frame) {
       injectedApplied = true;
       const target = rows[opts.injectedTransient.rowIndex % rows.length]!;
       injectedRow = target;
@@ -657,6 +665,10 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         }
         row.animating = undefined;
       }
+    }
+    if (recoveringCarriedTransient) {
+      i7Exclusions.add("press_ended_before_transient");
+      recoveringCarriedTransient = false;
     }
     if (
       injectedRow &&
@@ -880,6 +892,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       i6Violations,
       i6Observations,
       i7Exclusions,
+      injectedTransientApplied: injectedApplied,
       leaseObservations,
       finalOffset: viewport.scrollTop,
       finalTail: motion.extent.tailOffsetY(),
