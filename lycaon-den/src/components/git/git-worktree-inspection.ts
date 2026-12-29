@@ -263,6 +263,10 @@ export async function dropRefusedPicks(carried: {
       carried.originVersions.get(pick.repoId) === pick.version,
     );
   if (carriedPicks.length === 0) return undefined;
+  const uniqueIds = new Set(ids);
+  const allRequestPicksUnchanged =
+    carriedPicks.length === uniqueIds.size &&
+    (carried.originVersions === undefined || carriedPicks.length === carried.originVersions.size);
   const client = scope.client();
   if (client) {
     await Promise.all(carriedPicks.map(({ repoId }) =>
@@ -272,7 +276,7 @@ export async function dropRefusedPicks(carried: {
   const stillPicked = (pick: { repoId: string; id: string; version: number }) =>
     resolveGitWorktreeTarget(appStore.state, pid, pick.repoId, chatId) === pick.id &&
     gitWorktreeTargetVersion(appStore.state, pid, chatId, pick.repoId) === pick.version;
-  if (carriedPicks.every(stillPicked)) {
+  if (allRequestPicksUnchanged && carriedPicks.every(stillPicked)) {
     for (const { repoId } of carriedPicks) clearRepoWorktreePick(appStore, pid, chatId, repoId);
     flush();
   }
