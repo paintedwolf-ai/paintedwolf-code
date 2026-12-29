@@ -584,3 +584,73 @@ fn automatic_exit_checks_capability_before_candidate_and_channel() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn feed_rejected_clears_memory_confirmation_even_when_invalidate_write_fails() {
+    use super::super::UpdateChannel;
+    use std::sync::Arc;
+
+    let service = Arc::new(UpdateService::new(
+        "1.0.0".into(),
+        Launch {
+            lease: None,
+            install_at_startup: false,
+            error: None,
+        },
+    ));
+    let mut candidate = super::super::tests::candidate("1.1.0");
+    candidate.channel = UpdateChannel::Stable;
+    candidate.release_id = candidate.identity();
+
+    let generation = {
+        let mut inner = service.inner.lock().await;
+        inner.state.channel = UpdateChannel::Stable;
+        inner.state.candidate = Some(candidate.clone());
+        inner.state.staged_release_id = Some(candidate.release_id.clone());
+        inner.state.installation = Installation::Staged;
+        inner.state.offer_confirmed_at = Some(100);
+        service
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire)
+    };
+
+    // First recheck is refused with FeedRejected and invalidation file write fails:
+    // the write error is returned AND in-memory offer_confirmed_at is still cleared.
+    let err = apply_recheck_with(
+        &service,
+        &candidate,
+        generation,
+        Some(100),
+        200,
+        false,
+        async { Recheck::Refused(Failure::FeedRejected.into()) },
+        |_, _| Ok(()),
+        |_| Ok(()),
+        |_| Err(Failure::JournalUnavailable.into()),
+        |_| {},
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, Failure::JournalUnavailable);
+
+    let confirmed_after = service.inner.lock().await.state.offer_confirmed_at;
+    assert_eq!(confirmed_after, None);
+
+    // Subsequent offline attempt without network must NOT proceed to install.
+    let offline_outcome = apply_recheck_with(
+        &service,
+        &candidate,
+        generation,
+        confirmed_after,
+        250,
+        false,
+        async { Recheck::Unavailable(Failure::CheckFailed.into()) },
+        |_, _| Ok(()),
+        |_| Ok(()),
+        |_| Ok(()),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(offline_outcome, RecheckOutcome::Defer);
+}

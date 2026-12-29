@@ -146,8 +146,8 @@ where
                 if !same_candidate(service, &inner, candidate, generation) {
                     return Err(Failure::CandidateChanged.into());
                 }
-                invalidate_file(&candidate.release_id)?;
                 inner.state.offer_confirmed_at = None;
+                invalidate_file(&candidate.release_id)?;
             }
             Err(error)
         }
