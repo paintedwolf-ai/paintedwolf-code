@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (b *serveBuilder) wireScanDeltaAttribution() {
+func (b *serveBuilder) wireScanDeltaAttribution() error {
 	b.scanning.Runner.OnDeltaAttribution = func(ctx context.Context, completed api.CodeScan, delta scanexecution.DeltaAttribution) {
 		if completed.TargetKind == api.ScanTargetPaths {
 			b.sessions.Manager.Coordinator.Scans.DeltaAttribution(ctx, completed, coordinatorcontrol.ScanDeltaGroups{
@@ -19,4 +19,5 @@ func (b *serveBuilder) wireScanDeltaAttribution() {
 			})
 		}
 	}
+	return nil
 }

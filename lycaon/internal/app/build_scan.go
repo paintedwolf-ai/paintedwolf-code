@@ -11,7 +11,6 @@ func (b *serveBuilder) wireScan() error {
 	if _, err := b.security.LoadMatcher(b.startup.ctx, b.startup.cfg.TestSecretMatcher); err != nil {
 		return err
 	}
-	b.wireScanDeltaAttribution()
 	b.sessions.Manager.Coordinator.Scans.Wait = coordinatorcontrol.ScanWaitState{
 		InFlight: func(ctx context.Context, sessionID string) bool {
 			requested, qErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
