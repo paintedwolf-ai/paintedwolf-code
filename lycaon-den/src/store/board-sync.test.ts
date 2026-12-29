@@ -8,7 +8,7 @@ import { createAppStore } from "./app-state.ts";
 import { refreshBoardSnapshot } from "../chat/actions/board-actions.ts";
 import { refreshGitStatus } from "../chat/actions/git-status-reads.ts";
 import { stubClient } from "../test/client-fixture.ts";
-import { gitChangesPage, gitStatusSummary } from "../test/git-status-fixture.ts";
+import { gitChangesPage, gitStatusSummary, gitWorkspaceStatus } from "../test/git-status-fixture.ts";
 import type { BoardView, Project } from "../api/types.ts";
 
 const snapshot = (n: number): BoardView =>
@@ -211,8 +211,9 @@ describe("createBoardCoalescer", () => {
     );
     const coalescer = createStoreBoardCoalescer(appStore.actions, appStore.state);
 
-    const summary = gitStatusSummary({ repo_id: "repo-1", branch: "main", dirty: true, unstaged_count: 1, changed_count: 1 });
-    const changes = gitChangesPage({ total: 1 });
+    const ws = gitWorkspaceStatus({ repo_id: "repo-1", branch: "main", dirty: true, unstaged_count: 1, changed_count: 1 });
+    const summary = gitStatusSummary(ws);
+    const changes = gitChangesPage(ws);
     let resolveFirstSummary!: (v: typeof summary) => void;
     const getGitStatus = vi
       .fn()
@@ -230,7 +231,10 @@ describe("createBoardCoalescer", () => {
       refreshSet: false,
       repoId: "repo-1",
     });
-    await Promise.resolve();
+    for (let i = 0; i < 4 && !resolveFirstSummary; i++) {
+      await Promise.resolve();
+    }
+    expect(getGitStatus).toHaveBeenCalledTimes(1);
 
     // Board event arrives while the git read is in flight.
     coalescer.schedule({
