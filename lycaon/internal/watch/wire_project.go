@@ -290,14 +290,18 @@ func StandingWatchToWire(sw StandingWatch, runs []WatchRun) wire.StandingWatch {
 		}
 	}
 	var activeRun *wire.WatchRun
+	var activeSource WatchRun
+	var activePriority int
 	var recentWire []wire.WatchRun
 	if len(runs) > 0 {
 		recentWire = make([]wire.WatchRun, 0, len(runs))
 		for _, r := range runs {
 			wr := WatchRunToWire(r)
-			if priority := runPriority(r.Status); priority > 0 && (activeRun == nil || priority > runPriority(WatchRunStatus(activeRun.Status))) {
+			if priority := runPriority(r.Status); priority > 0 && (activeRun == nil || priority > activePriority || (priority == activePriority && recentRunOrder(r, activeSource) < 0)) {
 				cp := wr
 				activeRun = &cp
+				activeSource = r
+				activePriority = priority
 			}
 			recentWire = append(recentWire, wr)
 		}

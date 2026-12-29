@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -252,4 +255,66 @@ func TestWatchRunEvidenceFollowsProjectLifetime(t *testing.T) {
 	_, err := h.db.ExecContext(ctx, "DELETE FROM projects WHERE id=?", h.projectID)
 	testutil.FailErr(t, "delete project", err)
 	check(0)
+}
+
+func TestActiveRunProjectionMatchesSharedCrossLanguageCases(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "schemas", "fixtures", "watch-active-run-cases.json"))
+	testutil.FailErr(t, "read shared watch active run cases", err)
+	var fixture struct {
+		Cases []struct {
+			Name string `json:"name"`
+			Runs []struct {
+				RunID       string  `json:"run_id"`
+				Status      string  `json:"status"`
+				ScheduledAt string  `json:"scheduled_at"`
+				CreatedAt   string  `json:"created_at"`
+				EndedAt     *string `json:"ended_at"`
+			} `json:"runs"`
+			ExpectedActiveRunID *string `json:"expected_active_run_id"`
+		} `json:"cases"`
+	}
+	testutil.FailErr(t, "decode shared watch active run cases", json.Unmarshal(raw, &fixture))
+	if len(fixture.Cases) == 0 {
+		t.Fatal("shared watch active run fixture must not be empty")
+	}
+	for _, tc := range fixture.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			t.Parallel()
+			runs := make([]WatchRun, 0, len(tc.Runs))
+			for _, r := range tc.Runs {
+				sched, sErr := time.Parse(time.RFC3339Nano, r.ScheduledAt)
+				testutil.FailErr(t, "parse scheduled_at", sErr)
+				created, cErr := time.Parse(time.RFC3339Nano, r.CreatedAt)
+				testutil.FailErr(t, "parse created_at", cErr)
+				var ended *time.Time
+				if r.EndedAt != nil {
+					e, eErr := time.Parse(time.RFC3339Nano, *r.EndedAt)
+					testutil.FailErr(t, "parse ended_at", eErr)
+					ended = &e
+				}
+				runs = append(runs, WatchRun{
+					RunID:        r.RunID,
+					Status:       WatchRunStatus(r.Status),
+					ScheduledFor: sched.UTC(),
+					CreatedAt:    created.UTC(),
+					EndedAt:      ended,
+				})
+			}
+			reversed := slices.Clone(runs)
+			slices.Reverse(reversed)
+			for _, input := range [][]WatchRun{runs, reversed} {
+				active := StandingWatchToWire(StandingWatch{}, input).ActiveRun
+				if tc.ExpectedActiveRunID == nil {
+					if active != nil {
+						t.Fatalf("expected nil active_run, got %+v", active)
+					}
+					continue
+				}
+				if active == nil || active.RunID != *tc.ExpectedActiveRunID {
+					t.Fatalf("expected active_run %q, got %+v", *tc.ExpectedActiveRunID, active)
+				}
+			}
+		})
+	}
 }

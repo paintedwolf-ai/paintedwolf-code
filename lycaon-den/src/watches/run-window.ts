@@ -1,13 +1,11 @@
 import type { StandingWatch, WatchRun } from "../api/types.ts";
 import { WATCH_RUN_WATCH_STATE } from "../api/vocab.generated.ts";
+import { WATCH_RUN_STATUS_UNSETTLED_VALUES } from "../api/vocab-groups.generated.ts";
 
 const windowMs = 24 * 3_600_000;
-const priorities = new Map([
-  ["waiting_for_owner", 4],
-  ["running", 3],
-  ["queued", 2],
-  ["pending", 1],
-]);
+const priorities = new Map<string, number>(
+  WATCH_RUN_STATUS_UNSETTLED_VALUES.map((status, index) => [status, index + 1]),
+);
 
 function priority(run: WatchRun): number {
   return priorities.get(run.status) ?? 0;
@@ -15,7 +13,11 @@ function priority(run: WatchRun): number {
 
 // UTC timestamps may have different fractional precision.
 export function compareRunTime(a: string, b: string): number {
-  return Date.parse(a) - Date.parse(b) || a.replace(/Z$/, "").localeCompare(b.replace(/Z$/, ""));
+  return Date.parse(a) - Date.parse(b) || compareRunId(a.replace(/Z$/, ""), b.replace(/Z$/, ""));
+}
+
+function compareRunId(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 export class RunWindow {
@@ -75,11 +77,17 @@ export class RunWindow {
       recent.set(run.watch_id, rows);
     }
     if (Number.isFinite(expiry)) this.timer = setTimeout(publish, Math.min(expiry - now, windowMs));
-    outstandingRuns.sort((a, b) => compareRunTime(a.scheduled_at, b.scheduled_at) || a.run_id.localeCompare(b.run_id));
-    recentlyEndedRuns.sort((a, b) => compareRunTime(b.ended_at ?? b.created_at, a.ended_at ?? a.created_at) || b.run_id.localeCompare(a.run_id));
+    outstandingRuns.sort((a, b) => compareRunTime(a.scheduled_at, b.scheduled_at) || compareRunId(a.run_id, b.run_id));
+    recentlyEndedRuns.sort((a, b) => compareRunTime(b.ended_at ?? b.created_at, a.ended_at ?? a.created_at) || compareRunId(b.run_id, a.run_id));
     const standing = watches.map((watch) => {
       const rows = recent.get(watch.watch_id) ?? [];
-      rows.sort((a, b) => priority(b) - priority(a) || compareRunTime(b.scheduled_at, a.scheduled_at) || b.run_id.localeCompare(a.run_id));
+      rows.sort(
+        (a, b) =>
+          priority(b) - priority(a) ||
+          compareRunTime(b.scheduled_at, a.scheduled_at) ||
+          compareRunTime(b.created_at, a.created_at) ||
+          compareRunId(b.run_id, a.run_id),
+      );
       return { ...watch, active_run: rows.find(priority), recent_runs: rows };
     });
     return { standing, outstandingRuns, recentlyEndedRuns };

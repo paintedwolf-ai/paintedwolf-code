@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import { isWatchRunStatusInSession } from "../../api/vocab-groups.generated.ts";
 import { lookupStandingWatch } from "../../watches/watch-lookup.ts";
 import type { StandingWatch } from "../../api/types.ts";
 import { activityFocusRequest, clearActivityFocusRequest } from "../../platform/navigation/open-running.ts";
@@ -64,7 +65,7 @@ export function createActivityDestination(
     const project = projectWatchesFor(projectId);
     if (sessionId && !source && !watchId) {
       const bg = projectBackgroundFor(projectId);
-      const present = project.outstandingRuns.some(run => run.session_id === sessionId && (run.status === "running" || run.status === "waiting_for_owner")) ||
+      const present = project.outstandingRuns.some(run => run.session_id === sessionId && isWatchRunStatusInSession(run.status)) ||
         project.liveAgentWatches.some(w => w.session_id === sessionId) ||
         bg.runningGroups.some(group => group.sessionId === sessionId);
       if (!present && (!bg.hydrated || bg.loading || bg.error ||
