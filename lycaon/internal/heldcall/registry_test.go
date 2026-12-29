@@ -373,21 +373,26 @@ func TestTwoSlowCallsCompetingForLastBackgroundSlotNeverExceedCap(t *testing.T) 
 	// Only 1 may promote to the background (4 total); the 2nd stays in the foreground
 	// until it finishes, never pushing running held calls to 5.
 	bothStarted := make(chan struct{}, 2)
-	releaseFifth := make(chan struct{})
+	releaseByDigest := map[string]chan struct{}{
+		"x": make(chan struct{}),
+		"y": make(chan struct{}),
+	}
 	type runRes struct {
+		digest  string
 		outcome Outcome
 		err     error
 	}
 	results := make(chan runRes, 2)
-	for i := range 2 {
-		digest := string(rune('x' + i))
+	for _, digest := range []string{"x", "y"} {
+		d := digest
+		ch := releaseByDigest[d]
 		go func() {
-			out, err := registry.Run(t.Context(), spec("grep", digest, 10*time.Millisecond), func(ctx context.Context) Settled {
+			out, err := registry.Run(t.Context(), spec("grep", d, 10*time.Millisecond), func(ctx context.Context) Settled {
 				bothStarted <- struct{}{}
-				<-releaseFifth
-				return Settled{Content: "done-" + digest, Outcome: api.ToolResultOutcomeCompleted}
+				<-ch
+				return Settled{Content: "done-" + d, Outcome: api.ToolResultOutcomeCompleted}
 			})
-			results <- runRes{outcome: out, err: err}
+			results <- runRes{digest: d, outcome: out, err: err}
 		}()
 	}
 	<-bothStarted
@@ -399,6 +404,7 @@ func TestTwoSlowCallsCompetingForLastBackgroundSlotNeverExceedCap(t *testing.T) 
 	if first.outcome.Handle == "" {
 		t.Fatalf("expected one call to promote to background, got %+v", first.outcome)
 	}
+	defer close(releaseByDigest[first.digest])
 
 	// Verify active held count is capped at MaxRunningPerSession (4).
 	runningHeld := 0
@@ -417,8 +423,13 @@ func TestTwoSlowCallsCompetingForLastBackgroundSlotNeverExceedCap(t *testing.T) 
 		t.Fatalf("start while 4 held err = %v, want CapacityError", err)
 	}
 
-	// The 2nd competing call is still waiting in foreground; releasing it finishes inline.
-	close(releaseFifth)
+	// Keep the 4th background call running while releasing ONLY the 5th call:
+	// it must finish inline without promoting.
+	otherDigest := "y"
+	if first.digest == "y" {
+		otherDigest = "x"
+	}
+	close(releaseByDigest[otherDigest])
 	second := <-results
 	testutil.FailErr(t, "foreground fifth call", second.err)
 	if second.outcome.Settled == nil || second.outcome.Handle != "" {

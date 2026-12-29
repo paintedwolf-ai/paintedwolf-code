@@ -72,7 +72,8 @@ func TestReplayAfterFileCapturedPreservesCheckpointManifest(t *testing.T) {
 	testdbseed.InsertSessionWithRoot(t, database, "session", testdbseed.DefaultProjectID, projectDir)
 	repos := sessionstore.NewSQL(database)
 	repos.SetDataDir(dataDir)
-	workspace := sessionscope.New(dataDir, repos.Sessions, nil, nil, nil, nil)
+	workspace := sessionscope.New(repos)
+	workspace.DataDir = dataDir
 	captures := checkpointcontrol.NewCapture(dataDir, repos.Sessions, repos.Checkpoints, workspace)
 	messages := transcript.New(repos.Sessions, repos.Transcript, repos.Turns, repos.People, nil)
 	service := instructions.New(repos.Sessions, repos.Transcript, messages, captures,

@@ -272,7 +272,7 @@ func (s *Store) CapturePreImageInDir(ctx context.Context, sessionID, anchorMessa
 	if captureDir == "" {
 		captureDir = s.projectDir
 	}
-	entry, skip, err := s.capturePath(ctx, captureDir, rel)
+	entry, skip, err := s.capturePathInDir(ctx, captureDir, rel)
 	if err != nil {
 		return err
 	}
@@ -354,8 +354,13 @@ func (s *Store) captureLimit() int64 {
 	return sourceblob.MaxRevisionContentBytes
 }
 
-// capturePath snapshots readable regular files within the byte cap.
-func (s *Store) capturePath(ctx context.Context, rootDir, rel string) (entry PathEntry, skip bool, err error) {
+// capturePath snapshots readable regular files within the byte cap from s.projectDir.
+func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, skip bool, err error) {
+	return s.capturePathInDir(ctx, s.projectDir, rel)
+}
+
+// capturePathInDir snapshots readable regular files within the byte cap from rootDir.
+func (s *Store) capturePathInDir(ctx context.Context, rootDir, rel string) (entry PathEntry, skip bool, err error) {
 	cleanRel := filepath.Clean(filepath.FromSlash(rel))
 	if cleanRel == "." || !filepath.IsLocal(cleanRel) {
 		return PathEntry{}, true, nil
