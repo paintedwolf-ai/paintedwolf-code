@@ -1100,8 +1100,12 @@ describe("source lane keyboard", () => {
       id: "acme/issues:open",
       provider: "acme/issues",
       title: "Open issue",
-      surfaces: ["crossbar"],
-      availability: { enabled: true },
+      category: "Issues",
+      icon: "tool",
+      executor: "host",
+      invocation: "project",
+      action_kind: "mcp_tool",
+      result_treatment: "discard",
       input: [{ id: "issue-id", title: "Issue", type: "string", required: true }],
     };
     const frame: ContributionFrameResponse = {
