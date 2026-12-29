@@ -693,3 +693,65 @@ fn retire_unchanged_preserves_prior_authoritative_inventory_address() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["path"], "renamed.txt");
 }
+
+#[test]
+fn rust_writer_matches_shared_empty_pending_fixture_and_restores_empty_pending_list() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../lycaon/internal/editoroutbox/testdata/empty_pending_roundtrip.json"
+    ))
+    .expect("parse shared empty-pending fixture");
+
+    let source = TempDir::new("outbox-shared-fixture-src");
+    let mut checkpoint = record("checkpoint");
+    checkpoint["pendingOperations"] = serde_json::json!(["op-1"]);
+    checkpoint["synchronized"] = false.into();
+    let mut pending = record("update");
+    pending["operationId"] = "op-1".into();
+    pending["acknowledged"] = false.into();
+    commit_at(&source, &[checkpoint.clone(), pending.clone()], &[])
+        .expect("seed pending checkpoint");
+
+    pending["acknowledged"] = true.into();
+    commit_at(&source, &[pending.clone()], &[]).expect("acknowledge pending update");
+    commit_with(&source, &[], &[pending], 1).expect("compact acknowledged update");
+
+    let doc_dir = directory(&source);
+    let mut written_header: Value =
+        serde_json::from_slice(&fs::read(doc_dir.join(&format().header)).expect("read header"))
+            .expect("decode written header");
+    written_header["updatedAt"] = serde_json::json!(0);
+    assert_eq!(
+        written_header, fixture["header"],
+        "Rust writer header must match shared fixture"
+    );
+    let written_log =
+        fs::read_to_string(doc_dir.join("records-2.log")).expect("read compacted log");
+    assert_eq!(
+        written_log,
+        fixture["logLine"].as_str().expect("fixture logLine"),
+        "Rust writer log must match shared fixture"
+    );
+
+    // Seeding a fresh directory directly from the shared fixture restores empty pendingOperations.
+    let restored = TempDir::new("outbox-shared-fixture-restore");
+    let restored_dir = directory(&restored);
+    fs::create_dir_all(&restored_dir).expect("create restored document dir");
+    fs::write(
+        restored_dir.join("records-2.log"),
+        fixture["logLine"].as_str().expect("fixture logLine"),
+    )
+    .expect("write fixture log");
+    fs::write(
+        restored_dir.join(&format().header),
+        serde_json::to_vec(&fixture["header"]).expect("encode fixture header"),
+    )
+    .expect("write fixture header");
+
+    let after = read_at(&restored, "document").expect("read restored shared fixture");
+    assert_eq!(after.len(), 1);
+    assert_eq!(
+        after[0]["pendingOperations"],
+        serde_json::json!([]),
+        "shared fixture with empty pending array must restore empty pendingOperations"
+    );
+}
