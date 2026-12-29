@@ -20,7 +20,7 @@ export function createShellChatActions({ appStore, recents, projects, readyChat,
   projectDirForChat, reportError }: ChatActionDependencies) {
   const sendPrompt = async (
     payload: import("../chatview/Composer.tsx").ComposerSendPayload,
-  ): Promise<boolean | void> => {
+  ): Promise<import("../chatview/Composer.tsx").ComposerSendResult> => {
     const chat = readyChat();
     const text = payload.text?.trim() ?? "";
     const attachments = payload.attachments ?? [];
@@ -62,7 +62,7 @@ export function createShellChatActions({ appStore, recents, projects, readyChat,
       return client;
     };
     try {
-      await sendChatPrompt(
+      return await sendChatPrompt(
         appStore,
         recents,
         prepareSend,
