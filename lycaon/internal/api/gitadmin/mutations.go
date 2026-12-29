@@ -329,36 +329,27 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "pop":
-		ref := strings.TrimSpace(req.Ref)
-		if ref == "" {
-			ref = "stash@{0}"
-		}
-		// Resolve once so an interleaved stash cannot shift the target dropped after apply.
-		oid, err := git.ResolveOptionalObject(ctx, target.Repo.Toplevel, ref)
-		if err != nil || oid == "" {
-			s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, map[string]any{"action": "pop"}, "Git could not pop the stash.", err)
-			return
-		}
-		applied, err := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
-			Kind:           "stash",
-			Action:         "apply",
-			Ref:            oid,
-			ReinstateIndex: req.ReinstateIndex,
-		})
-		if err != nil || applied.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, map[string]any{"action": "pop"}, "Git could not pop the stash.", err)
-			return
-		}
-		if dropped, dErr := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
-			Kind:   "stash",
-			Action: "drop",
-			Ref:    oid,
-		}); dErr != nil || dropped.Status == git.OperationFailed {
+		popped, err := git.PopStashWith(ctx, target.Repo.Toplevel, req.Ref, req.ReinstateIndex, mgr.Operate)
+		if !popped.DropAttempted {
+			if err != nil || !popped.Applied.Status.Succeeded() {
+				details := map[string]any{"action": "pop"}
+				msg := "Git could not pop the stash."
+				if popped.Applied.Status == git.OperationConflicts {
+					details["status"] = string(popped.Applied.Status)
+					if len(popped.Applied.After.Conflicts) > 0 {
+						details["conflicts"] = popped.Applied.After.Conflicts
+					}
+					msg = "Git applied the stash with conflicts and kept the stash entry."
+				}
+				s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, details, msg, err)
+				return
+			}
+		} else if err != nil || !popped.Dropped.Status.Succeeded() {
 			s.writeMutationGuardOrCommandErrorDetails(
 				w, r, wire.ApiErrorCodeGitStashFailed,
 				map[string]any{"action": "pop", "completed_step": "apply"},
 				"Git applied the stash, then could not drop the stash entry.",
-				dErr,
+				err,
 			)
 			return
 		}
