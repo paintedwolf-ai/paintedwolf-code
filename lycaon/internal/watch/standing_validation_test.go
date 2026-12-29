@@ -170,3 +170,25 @@ func TestWatchToolRefusesBadExpiryAndUngrantedLoopback(t *testing.T) {
 		}
 	}
 }
+
+func TestCalendarTimesRejectSignedDigitsAcrossParsers(t *testing.T) {
+	invalid := []string{"+9:00", "-0:00", "09:+5", "09:-0", "9:00", "24:00", "12:60"}
+	for _, tm := range invalid {
+		if isValidHHMM(tm) {
+			t.Fatalf("isValidHHMM(%q) = true, want false", tm)
+		}
+		if _, err := parseCalendarTimes("calendar.times", []any{tm}); err == nil {
+			t.Fatalf("parseCalendarTimes(%q) succeeded, want validation error", tm)
+		}
+	}
+	valid := []string{"00:00", "09:05", "23:59"}
+	for _, tm := range valid {
+		if !isValidHHMM(tm) {
+			t.Fatalf("isValidHHMM(%q) = false, want true", tm)
+		}
+		got, err := parseCalendarTimes("calendar.times", []any{tm})
+		if err != nil || len(got) != 1 || got[0] != tm {
+			t.Fatalf("parseCalendarTimes(%q) = (%v, %v), want ([%s], nil)", tm, got, err, tm)
+		}
+	}
+}
