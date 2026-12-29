@@ -7,9 +7,17 @@ func ParseStrict[T any](content string, tryDecode func(string) (T, bool)) (T, bo
 	if tryDecode == nil {
 		return zero, false
 	}
-	payload, ok := singleEnvelopePayload(content)
-	if !ok {
+	valid := func(candidate string) bool {
+		_, ok := tryDecode(candidate)
+		return ok
+	}
+	if !EnvelopeOnly(content, valid) {
 		return zero, false
 	}
-	return tryDecode(payload)
+	for _, candidate := range Candidates(content) {
+		if v, ok := tryDecode(candidate); ok {
+			return v, true
+		}
+	}
+	return zero, false
 }

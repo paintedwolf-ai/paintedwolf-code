@@ -49,13 +49,13 @@ func (r *Redactor) RedactJSON(ctx context.Context, v any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec := json.NewDecoder(bytes.NewReader(observability.ScrubJSON(raw)))
 	dec.UseNumber()
 	var decoded any
 	if err := dec.Decode(&decoded); err != nil {
 		return nil, err
 	}
-	scrubbed := r.redactJSONValue(ctx, observability.ScrubValue(decoded))
+	scrubbed := r.redactJSONValue(ctx, decoded)
 	return json.MarshalIndent(scrubbed, "", "  ")
 }
 
