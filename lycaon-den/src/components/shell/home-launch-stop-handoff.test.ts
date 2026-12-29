@@ -19,6 +19,7 @@ import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts
 import { createAppStore } from "../../store/app-state.ts";
 import { createRecentsStore } from "../../store/recents-store.ts";
 import { createShellStore } from "../../store/shell-store.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import { resetHomeLaunchesForTest } from "../../test/home-launch-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { createHomeLaunchController } from "./home-launch-controller.ts";
@@ -85,6 +86,7 @@ function makeFakeClient(
   const stopHomeStart = vi.fn(async (launchId: string): Promise<HomeStart> =>
     opts?.stopReturnsAdmitted ? boundView(launchId, true, 5) : stoppedView(launchId));
   const getHomeStartCapabilities = vi.fn(async () => ({
+    protocol_version: 1,
     store_id: storeId,
     person_id: personId,
   }));
@@ -94,6 +96,7 @@ function makeFakeClient(
     opts?.stopReturnsAdmitted ? boundView(launchId, false, 2) : stoppedView(launchId));
   const sendPrompt = vi.fn(async () => {
     if (opts?.onSendPrompt) await opts.onSendPrompt();
+    return { status: "queued" as const };
   });
 
   const client = stubClient({
