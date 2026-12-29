@@ -5035,7 +5035,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List rebuildable local-data bucket presence and sizes */
+        /** List local-data bucket presence and sizes */
         get: operations["getLocalData"];
         put?: never;
         post?: never;
@@ -5140,7 +5140,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Clear one or more rebuildable local-data buckets */
+        /** Clear one or more local-data buckets */
         post: operations["clearLocalData"];
         delete?: never;
         options?: never;
@@ -10765,9 +10765,9 @@ export interface components {
             scope: components["schemas"]["SettingsScope"];
             review_paths: components["schemas"]["ContentReviewRule"][];
             /** @description Rules owned directly by the requested scope (editable layer). */
-            owned_review_paths?: components["schemas"]["ContentReviewRule"][];
+            owned_review_paths: components["schemas"]["ContentReviewRule"][];
             /** @description Read-only rules inherited from lower layers (bundled or global). */
-            inherited_review_paths?: components["schemas"]["ContentReviewRule"][];
+            inherited_review_paths: components["schemas"]["ContentReviewRule"][];
             /** @description Canonical digest of owned_review_paths for optimistic concurrency on PATCH. */
             revision?: string;
             merged_from: string[];
