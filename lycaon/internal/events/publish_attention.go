@@ -86,7 +86,7 @@ func (p *Publisher) SettleAttention(ctx context.Context) {
 	if pending {
 		p.FlushAttention(ctx)
 	}
-	p.waitAttentionIdle()
+	p.waitAttentionIdle(ctx)
 }
 
 // AttentionEpoch reports the number of attention rebuilds started so far,
@@ -120,15 +120,24 @@ func (p *Publisher) attentionRebuildDone() {
 	}
 }
 
-// waitAttentionIdle blocks until no rebuild is scheduled or running.
+// waitAttentionIdle blocks until no rebuild is scheduled or running, or ctx ends.
 // Rebuilds started while waiting extend the wait, under the same mutex.
-func (p *Publisher) waitAttentionIdle() {
+func (p *Publisher) waitAttentionIdle(ctx context.Context) {
 	p.attentionMu.Lock()
 	defer p.attentionMu.Unlock()
-	for p.attentionInFlight > 0 {
-		if p.attentionIdle == nil {
-			p.attentionIdle = sync.NewCond(&p.attentionMu)
-		}
+	if p.attentionInFlight == 0 {
+		return
+	}
+	if p.attentionIdle == nil {
+		p.attentionIdle = sync.NewCond(&p.attentionMu)
+	}
+	stop := context.AfterFunc(ctx, func() {
+		p.attentionMu.Lock()
+		p.attentionIdle.Broadcast()
+		p.attentionMu.Unlock()
+	})
+	defer stop()
+	for p.attentionInFlight > 0 && ctx.Err() == nil {
 		p.attentionIdle.Wait()
 	}
 }

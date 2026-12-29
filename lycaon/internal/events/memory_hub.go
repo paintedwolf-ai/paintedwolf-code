@@ -58,6 +58,8 @@ type MemoryHub struct {
 
 	// lifecycles is the last session lifecycle state delivered per session key.
 	lifecycles map[string]sessionLifecycle
+	// lifecycleRevisions is the highest delivered session entity revision per key.
+	lifecycleRevisions map[string]uint64
 }
 
 // NewMemoryHub creates an empty hub.
@@ -67,13 +69,14 @@ func NewMemoryHub() *MemoryHub {
 		panic(err)
 	}
 	return &MemoryHub{
-		subscribers: make(map[string]*subscriber),
-		timers:      make(map[string]*time.Timer),
-		pending:     make(map[string]debouncedEntry),
-		lifecycles:  make(map[string]sessionLifecycle),
-		generation:  uuid.NewString(),
-		replay:      make([]api.EventEnvelope, 0, ReplayCapacity),
-		cursorKey:   key,
+		subscribers:        make(map[string]*subscriber),
+		timers:             make(map[string]*time.Timer),
+		pending:            make(map[string]debouncedEntry),
+		lifecycles:         make(map[string]sessionLifecycle),
+		lifecycleRevisions: make(map[string]uint64),
+		generation:         uuid.NewString(),
+		replay:             make([]api.EventEnvelope, 0, ReplayCapacity),
+		cursorKey:          key,
 	}
 }
 
@@ -189,7 +192,17 @@ func (h *MemoryHub) debounceLocked(dkey string, entry debouncedEntry, window tim
 func (h *MemoryHub) deliverPendingLocked(dkey string, entry debouncedEntry) {
 	h.deliverLocked(entry.env)
 	if entry.lifecycle != nil {
-		h.lifecycles[dkey] = *entry.lifecycle
+		h.recordLifecycleLocked(dkey, *entry.lifecycle, entry.env.EntityRevision)
+	}
+}
+
+func (h *MemoryHub) recordLifecycleLocked(dkey string, lifecycle sessionLifecycle, revision uint64) {
+	if revision > 0 && revision < h.lifecycleRevisions[dkey] {
+		return
+	}
+	h.lifecycles[dkey] = lifecycle
+	if revision > h.lifecycleRevisions[dkey] {
+		h.lifecycleRevisions[dkey] = revision
 	}
 }
 
