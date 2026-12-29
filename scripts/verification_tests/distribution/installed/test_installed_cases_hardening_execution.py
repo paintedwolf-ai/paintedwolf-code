@@ -422,8 +422,8 @@ class InstalledCasesHardeningTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(documents, "InstalledApp", return_value=fake_app))
                 stack.enter_context(mock.patch.object(documents, "VisualProvider", return_value=fake_provider))
                 stack.enter_context(mock.patch.object(
-                    documents, "ocr",
-                    return_value=({"public_heading_read": True, "fixture_canary_read": False}, {}),
+                    documents, "read_pixels",
+                    return_value=({"public_heading_read": True, "fixture_canary_read": False}, {"stdout": b"", "stderr": b""}),
                 ))
                 stack.enter_context(mock.patch("linux_release.installed_cases.ui_adapter.GuiToolTurn", return_value=fake_turn))
                 with self.assertRaises(ValueError):
