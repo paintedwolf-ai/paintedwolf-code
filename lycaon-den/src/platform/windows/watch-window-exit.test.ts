@@ -441,4 +441,54 @@ describe("application exit and update preservation", () => {
     expect(resume).toHaveBeenCalledTimes(2);
     expect(document.documentElement.inert).toBe(false);
   });
+
+  it("ignores callbacks retained from a removed watcher both with no replacement and after a new watcher installs", async () => {
+    const firstFlush = vi.fn();
+    const disposeFirst = watch(firstFlush);
+    await installed();
+
+    const staleClose = closeHandler!;
+    const staleExitRequested = handlers.get("app-exit-requested")!;
+    const staleExitCancelled = handlers.get("app-exit-cancelled")!;
+
+    disposeFirst();
+
+    // Without any new watcher: stale callbacks must not prevent close, flush, destroy, or ACK exit.
+    const preventNoNew = vi.fn();
+    await staleClose({ preventDefault: preventNoNew });
+    staleExitRequested({ payload: { request_id: 31 } });
+    staleExitCancelled({ payload: { request_id: 31 } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(preventNoNew).not.toHaveBeenCalled();
+    expect(firstFlush).not.toHaveBeenCalled();
+    expect(destroy).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("acknowledge_app_exit", expect.anything());
+
+    // With a new watcher installed: stale callbacks from the removed watcher must not invoke the new watcher's handlers or cancel its exit.
+    let finishSecondFlush!: () => void;
+    const secondFlush = vi.fn(() => new Promise<void>((resolve) => { finishSecondFlush = resolve; }));
+    const secondResume = vi.fn();
+    watch(secondFlush, { beforeDestroy: vi.fn(), onKeepOpen: secondResume });
+    await installed();
+
+    const preventWithNew = vi.fn();
+    await staleClose({ preventDefault: preventWithNew });
+    staleExitRequested({ payload: { request_id: 32 } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(preventWithNew).not.toHaveBeenCalled();
+    expect(secondFlush).not.toHaveBeenCalled();
+    expect(destroy).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("acknowledge_app_exit", expect.anything());
+
+    // Start a real exit on the new watcher; stale cancel callback must not cancel it.
+    request(33);
+    await vi.waitFor(() => expect(secondFlush).toHaveBeenCalledOnce());
+    staleExitCancelled({ payload: { request_id: 33 } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(secondResume).not.toHaveBeenCalled();
+    expect(document.documentElement.inert).toBe(true);
+
+    finishSecondFlush();
+    await vi.waitFor(() => acknowledged(33));
+  });
 });

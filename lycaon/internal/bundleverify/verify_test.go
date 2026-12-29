@@ -918,3 +918,17 @@ func TestGitengineSlimTreeIsClean(t *testing.T) {
 		t.Fatalf("slim gitengine must not trip GITENGINE_BLOATED: %+v", hits)
 	}
 }
+
+func TestCheckGitengineWeightReturnsNonNotExistLstatError(t *testing.T) {
+	opts := defaultAppOptions()
+	app := buildFakeApp(t, opts)
+	libexec := filepath.Join(app, engineGitRelPath, "libexec")
+	mustMkdirAll(t, libexec)
+	// Placing a regular file at libexec/git-core makes os.Lstat on children return ENOTDIR, not ErrNotExist.
+	mustWriteFile(t, filepath.Join(libexec, "git-core"), []byte("not-a-dir"))
+
+	_, err := checkGitengineWeight(app, filepath.WalkDir)
+	if err == nil {
+		t.Fatal("expected error when lstat on git-status fails with non-ErrNotExist error")
+	}
+}

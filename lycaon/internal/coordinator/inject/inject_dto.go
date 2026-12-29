@@ -58,6 +58,8 @@ type WorkflowRuntimeSnapshot struct {
 	CloseoutRetries int
 	// PhaseHumanApproval reports that the current phase declares human_approval.
 	PhaseHumanApproval bool
+	// PhaseRequireThreatModel reports that the current phase declares fanout.require_threat_model.
+	PhaseRequireThreatModel bool
 	// ReportRating is the rating a report document answers, when the workflow
 	// declares one.
 	CoverageReview    string
@@ -132,8 +134,9 @@ type ReportRatingView struct {
 
 // ActiveWorkflowInjectData is the pongo data model for inject/active-workflow.md.
 type ActiveWorkflowInjectData struct {
-	ReportDocumentEnabled bool
-	CoverageReview        string
+	ReportDocumentEnabled   bool
+	PhaseRequireThreatModel bool
+	CoverageReview          string
 	ReportRating          *ReportRatingView
 	WorkflowID            string
 	WorkflowVersion       string
@@ -197,8 +200,9 @@ func BuildActiveWorkflowInjectData(frame CoordinatorTurnFrame) ActiveWorkflowInj
 		WorkflowID:            strings.TrimSpace(runCtx.WorkflowID),
 		WorkflowVersion:       strings.TrimSpace(runCtx.WorkflowVersion),
 		RunID:                 strings.TrimSpace(runCtx.RunID),
-		ReportDocumentEnabled: snap.ReportDocumentEnabled,
-		CoverageReview:        snap.CoverageReview,
+		ReportDocumentEnabled:   snap.ReportDocumentEnabled,
+		PhaseRequireThreatModel: snap.PhaseRequireThreatModel,
+		CoverageReview:          snap.CoverageReview,
 		ReportRating:          snap.ReportRating,
 		RunStatus:             strings.TrimSpace(runCtx.RunStatus),
 		CurrentPhase:          strings.TrimSpace(runCtx.CurrentPhase),
@@ -327,6 +331,7 @@ func AttachGateObligations(ctx context.Context, data ActiveWorkflowInjectData, c
 	if data.PhaseExit != nil {
 		extras = feedback.WithReviewAgents(extras, data.PhaseExit.ReviewAgents)
 	}
+	extras = feedback.WithRequireThreatModel(extras, data.PhaseRequireThreatModel)
 	extras = feedback.WithReaderFacts(extras, readerFacts)
 	rows := catalog.ProjectObligations(ctx, leaves, advanceWhenGateMet, extras)
 	if len(rows) == 0 {
