@@ -2,6 +2,7 @@ package modelcall
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -83,6 +84,60 @@ func TestGuardStreamStallDisabledPassthrough(t *testing.T) {
 	if out := GuardStreamStall(t.Context(), in, 0, nil); out != in {
 		t.Fatal("stall 0 must return the input channel unchanged")
 	}
+}
+
+func TestGuardStreamStallDoesNotChargeSlowReaderAgainstProviderStall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const stall = 100 * time.Millisecond
+		in := make(chan StreamChunk, 2)
+		in <- StreamChunk{Content: "first"}
+		in <- StreamChunk{Content: "second"}
+
+		stalled := false
+		out := GuardStreamStall(t.Context(), in, stall, func() { stalled = true })
+
+		// Let GuardStreamStall read the first chunk and block waiting on the slow reader.
+		synctest.Wait()
+		time.Sleep(3 * stall)
+		synctest.Wait()
+		if stalled {
+			t.Fatal("stall fired while chunk waited for slow reader")
+		}
+
+		c1 := <-out
+		if c1.Content != "first" {
+			t.Fatalf("first chunk = %q, want first", c1.Content)
+		}
+
+		// Second chunk is already ready on in; reader stalls again before consuming it.
+		synctest.Wait()
+		time.Sleep(3 * stall)
+		synctest.Wait()
+		if stalled {
+			t.Fatal("stall fired while second chunk waited for slow reader")
+		}
+
+		c2 := <-out
+		if c2.Content != "second" {
+			t.Fatalf("second chunk = %q, want second", c2.Content)
+		}
+
+		// Now provider stops sending: stall must fire once stall elapses waiting for provider.
+		synctest.Wait()
+		time.Sleep(stall - time.Millisecond)
+		synctest.Wait()
+		if stalled {
+			t.Fatal("stall fired before provider stall window elapsed")
+		}
+		time.Sleep(2 * time.Millisecond)
+		synctest.Wait()
+		if !stalled {
+			t.Fatal("stall did not fire after provider went silent for stall window")
+		}
+		close(in)
+		for range out {
+		}
+	})
 }
 
 func TestCollectStreamPreservesPrivateComposingCounts(t *testing.T) {

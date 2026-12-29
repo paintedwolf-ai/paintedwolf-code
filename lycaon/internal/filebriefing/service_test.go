@@ -8,13 +8,14 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-type generationFunc func(context.Context, GenerationRequest, func(string)) (string, error)
+type generationFunc func(context.Context, GenerationRequest, func(llm.StreamEvent)) (string, error)
 
-func (f generationFunc) Generate(ctx context.Context, req GenerationRequest, emit func(string)) (string, error) {
+func (f generationFunc) Generate(ctx context.Context, req GenerationRequest, emit func(llm.StreamEvent)) (string, error) {
 	return f(ctx, req, emit)
 }
 
@@ -58,7 +59,7 @@ func awaitGeneration(t *testing.T, started <-chan context.Context) context.Conte
 func TestGetCoalescesPendingAttemptAndRequestCancellationDoesNotStopIt(t *testing.T) {
 	t.Parallel()
 	started := make(chan context.Context, 2)
-	service, _, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(string)) (string, error) {
+	service, _, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(llm.StreamEvent)) (string, error) {
 		started <- ctx
 		<-ctx.Done()
 		return "", ctx.Err()
@@ -98,7 +99,7 @@ func TestGetCoalescesPendingAttemptAndRequestCancellationDoesNotStopIt(t *testin
 func TestAutomaticSupersessionLeavesManualJobRunning(t *testing.T) {
 	t.Parallel()
 	started := make(chan context.Context, 3)
-	service, _, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(string)) (string, error) {
+	service, _, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(llm.StreamEvent)) (string, error) {
 		started <- ctx
 		<-ctx.Done()
 		return "", ctx.Err()
@@ -124,10 +125,10 @@ func TestDisablePurgesAndFencesLateGenerationAcrossReenable(t *testing.T) {
 	t.Parallel()
 	started := make(chan context.Context, 1)
 	release := make(chan struct{})
-	service, store, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, emit func(string)) (string, error) {
+	service, store, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, emit func(llm.StreamEvent)) (string, error) {
 		started <- ctx
 		<-release
-		emit("Late model output.")
+		emit(llm.StreamEvent{Delta: "Late model output."})
 		return "Late model output.", nil
 	}))
 	target := serviceTarget("main.go")
@@ -167,10 +168,10 @@ func TestStopFencesLateResultAndLeavesAttemptResumable(t *testing.T) {
 	t.Parallel()
 	started := make(chan context.Context, 1)
 	release := make(chan struct{})
-	service, store, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, emit func(string)) (string, error) {
+	service, store, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, emit func(llm.StreamEvent)) (string, error) {
 		started <- ctx
 		<-release
-		emit("Purpose: Build the application.")
+		emit(llm.StreamEvent{Delta: "Purpose: Build the application."})
 		return "Purpose: Build the application.", nil
 	}))
 	target := serviceTarget("main.go")
@@ -187,7 +188,7 @@ func TestStopFencesLateResultAndLeavesAttemptResumable(t *testing.T) {
 	}
 	resumed := make(chan context.Context, 1)
 	next := NewService(t.Context(), Dependencies{Store: store, Config: service.config,
-		Generator: generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(string)) (string, error) {
+		Generator: generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(llm.StreamEvent)) (string, error) {
 			resumed <- ctx
 			return "Purpose: Build the application.", nil
 		}),
@@ -209,7 +210,7 @@ func TestReturningToSupersededBriefingDoesNotWaitForRetiredGenerator(t *testing.
 	started := make(chan context.Context, 3)
 	releaseFirst := make(chan struct{})
 	var calls atomic.Int32
-	service, _, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(string)) (string, error) {
+	service, _, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(llm.StreamEvent)) (string, error) {
 		index := calls.Add(1)
 		started <- ctx
 		if index == 1 {
