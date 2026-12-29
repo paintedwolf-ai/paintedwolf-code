@@ -19,7 +19,10 @@ import { deleteSession, retireSessionLocally, setSessionArchived, type LocalReti
 import { resolveSidebarPick } from "../../chat/session/sidebar-pick.ts";
 import { focusItemWindow, itemWindowViews, openItemWindow } from "../../platform/windows/item-windows.ts";
 import { workspaceContextIsOpen } from "../../platform/windows/workspace-view-registry.ts";
-import { confirmChatDelete } from "../../session/confirm-chat-delete.ts";
+import {
+  confirmChatDeleteWithAdmission,
+  deleteSessionAdmissionFor,
+} from "../../session/confirm-chat-delete.ts";
 import { type SwitchKind } from "../../store/shell-store.ts";
 import { assertHydratedForeground, createSessionCreation, stageSwitchKind } from "./session-creation.ts";
 import { type ShellPaneVisibility } from "./shell-pane-visibility.ts";
@@ -218,18 +221,28 @@ export function createSessionNavigation(options: Pick<ShellScope,
   };
 
   const deleteSidebarSession = async (row: SidebarChatRow) => {
-    if (
-      !(await confirmChatDelete({
+    for (;;) {
+      const admission = await confirmChatDeleteWithAdmission({
         count: 1,
         projectId: row.projectId,
         chats: [{ sessionId: row.sessionId, title: row.title }],
         client: getLycaonClient(),
         onOpenRunning: options.openRunning,
-      }))
-    ) {
-      return;
+      });
+      if (!admission) return;
+      let backgroundChanged = false;
+      const deleted = await deleteSession(
+        sessionRetirementDeps(),
+        sidebarRowAsRecent(row),
+        {
+          admission: deleteSessionAdmissionFor(admission, row.sessionId),
+          onBackgroundChanged: () => {
+            backgroundChanged = true;
+          },
+        },
+      );
+      if (deleted || !backgroundChanged) return;
     }
-    await deleteSession(sessionRetirementDeps(), sidebarRowAsRecent(row));
   };
 
   const resumeSession = async (

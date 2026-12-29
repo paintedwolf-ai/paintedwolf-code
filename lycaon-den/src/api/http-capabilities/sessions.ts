@@ -56,6 +56,15 @@ import type {
   WorkerListResponse,
 } from "../types.ts";
 
+export type DeleteSessionOptions =
+  | {
+      backgroundAdmission: "reviewed";
+      expectedBackgroundProcesses: readonly string[];
+    }
+  | {
+      backgroundAdmission: "uncertain";
+    };
+
 export interface SessionsClient {
   createSession(req: CreateSessionRequest): Promise<Session>;
   /** Aborting a caller leaves shared reads running. */
@@ -63,8 +72,8 @@ export interface SessionsClient {
   getSession(id: string): Promise<Session>;
   /** Each call changes exactly one of title, archived, or pinned. */
   updateSession(id: string, req: UpdateSessionRequest): Promise<Session>;
-  /** Refused with session_not_idle while a turn is running. */
-  deleteSession(id: string): Promise<void>;
+  /** Refused when a turn is running or reviewed background work changed. */
+  deleteSession(id: string, opts?: DeleteSessionOptions): Promise<void>;
   /** Pages a project's chats, worker children excluded; `pinned` narrows to either group. */
   listProjectSessions(
     projectId: string,
@@ -215,7 +224,19 @@ export function createSessionsClient(j: JsonRequester, connection: BackendConnec
     getSession: (id) => j(`/v1/sessions/${id}`),
     updateSession: (id, req) =>
       j(`/v1/sessions/${id}`, jsonRequest("PATCH", req)),
-    deleteSession: (id) => j(`/v1/sessions/${id}`, { method: "DELETE" }),
+    deleteSession: (id, opts) => {
+      if (!opts) {
+        return j(`/v1/sessions/${id}`, { method: "DELETE" });
+      }
+      const params = new URLSearchParams();
+      params.set("background_admission", opts.backgroundAdmission);
+      if (opts.backgroundAdmission === "reviewed") {
+        for (const handle of opts.expectedBackgroundProcesses) {
+          params.append("expected_background_processes", handle);
+        }
+      }
+      return j(`/v1/sessions/${id}?${params.toString()}`, { method: "DELETE" });
+    },
     listProjectSessions: (projectId, opts) =>
       j(
         `/v1/projects/${projectId}/sessions${formatQuery({

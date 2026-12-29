@@ -1,0 +1,8 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Background work changed
+message: New background commands started for this chat since you confirmed deletion.
+suggested_action: Review the running commands and confirm deletion again.
+scenarios:
+  - id: default
+    vars: {}

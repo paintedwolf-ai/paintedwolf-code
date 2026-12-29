@@ -64,6 +64,20 @@ export function ConfirmDestructiveDialog(props: DialogProps) {
                     </DenButton>
                   )}
                 </Show>
+                <Show when={req.onRetry} keyed>
+                  {(retry) => (
+                    <DenButton
+                      variant="ghost"
+                      data-testid="confirm-destructive-retry"
+                      onClick={() => {
+                        retry();
+                        props.onCancel();
+                      }}
+                    >
+                      {req.retryLabel ?? "Retry check"}
+                    </DenButton>
+                  )}
+                </Show>
                 <DenButton
                   variant="ghost"
                   data-testid="confirm-destructive-cancel"
