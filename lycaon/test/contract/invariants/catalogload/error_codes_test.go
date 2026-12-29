@@ -11,7 +11,7 @@ func TestAPIErrorScannerIncludesNestedHandlers(t *testing.T) {
 	t.Parallel()
 	files := map[string]string{
 		"lycaon/pkg/api/api_error_code_ids.generated.go": "package api\nconst ApiErrorCodeRejected = \"rejected\"\n",
-		"lycaon/pkg/api/notice_codes.generated.go":       "package api\n",
+		"lycaon/pkg/api/notice_codes.generated.go":       "package api\nconst NoticeCodeStub = \"stub\"\n",
 		"lycaon/internal/worker/failure.go":              "package worker\nfunc ExecuteFailureCode() string { return \"\" }\n",
 		"lycaon/internal/api/httpio/response.go": `package httpio
 func respond(s *Responder) {
