@@ -74,44 +74,76 @@ pub async fn retry_update(
     super::transaction::clear_failed(&expected_release_id)?;
     prepare(&app, &expected_release_id, true).await
 }
+fn reserve_preparation_in(
+    inner: &mut super::Inner,
+    expected: &str,
+    manual: bool,
+    supported: bool,
+    prefs_dir: Option<&Path>,
+) -> Result<Option<Candidate>, UpdateError> {
+    let candidate = inner
+        .state
+        .candidate
+        .clone()
+        .ok_or(Failure::CandidateMissing)?;
+    if candidate.release_id != expected {
+        return Err(Failure::CandidateChanged.into());
+    }
+    if inner.state.staged_release_id.as_deref() == Some(expected)
+        || inner.state.installation.busy()
+    {
+        return Ok(None);
+    }
+    if !manual
+        && (!inner.state.automatic_updates_enabled
+            || !prefs_dir.is_some_and(|dir| {
+                super::persistence::automatic_updates_allowed_in(
+                    dir,
+                    inner.state.automatic_updates_enabled,
+                )
+            }))
+    {
+        return Ok(None);
+    }
+    inner.state.refresh_capabilities(supported);
+    if !inner.state.capabilities.can_download {
+        return Err(match inner.state.install_source {
+            super::InstallSource::HomebrewCask | super::InstallSource::SystemPackage => {
+                Failure::PackageManaged.into()
+            }
+            super::InstallSource::PackageOwnershipUnknown => {
+                Failure::PackageOwnershipUnknown.into()
+            }
+            _ => Failure::UnsupportedInstallation.into(),
+        });
+    }
+    inner.manual_preparation = manual;
+    inner.state.installation = Installation::Downloading;
+    inner.state.downloaded_bytes = 0;
+    inner.state.total_bytes = None;
+    inner.state.last_error = None;
+    Ok(Some(candidate))
+}
+
 async fn prepare(
     app: &AppHandle,
     expected: &str,
     manual: bool,
 ) -> Result<NativeUpdateState, UpdateError> {
     let service = app.state::<UpdateService>();
+    let prefs_dir = super::persistence::preferences_dir().ok();
     let (candidate, generation) = {
         let mut inner = service.inner.lock().await;
-        let candidate = inner
-            .state
-            .candidate
-            .clone()
-            .ok_or(Failure::CandidateMissing)?;
-        if candidate.release_id != expected {
-            return Err(Failure::CandidateChanged.into());
-        }
-        if inner.state.staged_release_id.as_deref() == Some(expected)
-            || inner.state.installation.busy()
-        {
+        let Some(candidate) = reserve_preparation_in(
+            &mut inner,
+            expected,
+            manual,
+            super::installer::supported(),
+            prefs_dir.as_deref(),
+        )?
+        else {
             return Ok(inner.state.clone());
-        }
-        inner
-            .state
-            .refresh_capabilities(super::installer::supported());
-        if !inner.state.capabilities.can_download {
-            return Err(match inner.state.install_source {
-                super::InstallSource::HomebrewCask | super::InstallSource::SystemPackage => {
-                    Failure::PackageManaged.into()
-                }
-                super::InstallSource::PackageOwnershipUnknown => Failure::PackageOwnershipUnknown.into(),
-                _ => Failure::UnsupportedInstallation.into(),
-            });
-        }
-        inner.manual_preparation = manual;
-        inner.state.installation = Installation::Downloading;
-        inner.state.downloaded_bytes = 0;
-        inner.state.total_bytes = None;
-        inner.state.last_error = None;
+        };
         emit(app, &mut inner.state);
         (
             candidate,
@@ -860,5 +892,56 @@ mod tests {
             }
             drop(reacquired);
         }
+    }
+
+    #[tokio::test]
+    async fn prepare_rechecks_stored_automatic_updates_setting_before_reserving_work() {
+        let root = crate::test_support::TempDir::new("prepare-recheck-pref");
+        let prefs_dir = root.join("updates");
+        std::fs::create_dir_all(&prefs_dir).unwrap();
+        super::super::persistence::write_preferences(
+            &prefs_dir,
+            &super::super::persistence::Preferences {
+                format_version: 2,
+                automatic_updates_enabled: false,
+                channel: super::super::UpdateChannel::Stable,
+                rollout_bucket: 0,
+            },
+        )
+        .unwrap();
+
+        let service = super::super::tests::service_for_test();
+        let candidate = Candidate {
+            release_id: "rel-2.0.0".into(),
+            version: "2.0.0".into(),
+            channel: super::super::UpdateChannel::Stable,
+            platform: "macos-aarch64".into(),
+            signing_generation: 1,
+            artifact_url: "https://updates.example/rel-2.0.0.tar.gz".into(),
+            artifact_signature: "sig".into(),
+            notes: None,
+            rollout_eligibility: super::super::RolloutEligibility::Eligible,
+        };
+        let mut inner = service.inner.lock().await;
+        inner.state.automatic_updates_enabled = true;
+        inner.state.install_source = super::super::InstallSource::DirectDownload;
+        inner.state.candidate = Some(candidate.clone());
+
+        // Automatic preparation skips when stored preferences were disabled after automatic().
+        let reserved =
+            reserve_preparation_in(&mut inner, &candidate.release_id, false, true, Some(&prefs_dir))
+                .expect("automatic skip is not an error");
+        assert!(reserved.is_none());
+        assert_eq!(inner.state.installation, Installation::None);
+
+        // Control: explicit manual download still reserves work even when automatic updates are off.
+        let reserved_manual =
+            reserve_preparation_in(&mut inner, &candidate.release_id, true, true, Some(&prefs_dir))
+                .expect("manual download reserves work");
+        assert_eq!(
+            reserved_manual.as_ref().map(|c| c.release_id.as_str()),
+            Some("rel-2.0.0")
+        );
+        assert_eq!(inner.state.installation, Installation::Downloading);
     }
 }
