@@ -119,10 +119,12 @@ func TestAskMCPDistinguishesChangedDefinitionFromFailedSave(t *testing.T) {
 	if !strings.Contains(saveErrBody, "restore durable consent storage") {
 		t.Fatalf("failed save copy lost storage-repair text, got:\n%s", saveErrBody)
 	}
-	// Also verify an unreadable pin store on a remote HTTP provider fails with empty reason (storage failure).
+	// Also verify a failed consent-state save on a remote HTTP provider fails with empty reason (storage failure).
 	badState := t.TempDir()
-	if mkErr := os.Mkdir(filepath.Join(badState, mcp.DefaultToolPinsPath), 0o750); mkErr != nil {
-		t.Fatalf("mkdir pin path: %v", mkErr)
+	pinPath := filepath.Join(badState, mcp.DefaultToolPinsPath)
+	priorPins := "providers:\n  remote_docs:\n    query: prior-fingerprint\n"
+	if wErr := os.WriteFile(pinPath, []byte(priorPins), 0o600); wErr != nil {
+		t.Fatalf("write prior pins: %v", wErr)
 	}
 	remoteOverride := filepath.Join(t.TempDir(), "mcp.yaml")
 	remoteYAML := "providers:\n  - id: remote_docs\n    enabled: true\n    url: https://mcp.example.com/rpc\n"
@@ -141,6 +143,10 @@ func TestAskMCPDistinguishesChangedDefinitionFromFailedSave(t *testing.T) {
 	remoteReg.Tools.SetToolRegistry(remoteToolReg)
 	testutil.FailErr(t, "Load remote catalog", remoteReg.Catalog.Load(context.Background()))
 	testutil.FailErr(t, "enable remote_docs", remoteReg.Administration.SetProviderEnabled(t.Context(), mcp.CallScope{}, "remote_docs", true, ""))
+	_ = os.Remove(pinPath)
+	if mkErr := os.Mkdir(pinPath, 0o750); mkErr != nil {
+		t.Fatalf("mkdir pin path: %v", mkErr)
+	}
 	_, err = remoteToolReg.Run(t.Context(), "mcp_remote_docs_query", map[string]any{}, tc)
 	if err == nil {
 		t.Fatal("remote_docs call succeeded despite unreadable consent storage")
