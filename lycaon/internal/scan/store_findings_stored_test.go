@@ -23,7 +23,7 @@ func TestStoreReadDistinguishesZeroFindingsStoredFromUnknown(t *testing.T) {
 		testutil.FailErr(t, "insert "+id, store.Runs.Insert(ctx, run, nil, ""))
 		_, err := database.ExecContext(ctx,
 			`UPDATE code_scans SET status = ?, result_json = ?, ingest_json = ? WHERE id = ?`,
-			string(api.CodeScanStatusComplete), `{"findings_count":10}`, ingestJSON, id,
+			string(api.CodeScanStatusComplete), `{"FindingsCount":10}`, ingestJSON, id,
 		)
 		testutil.FailErr(t, "update "+id, err)
 		got, err := store.Reads.Get(ctx, id)
