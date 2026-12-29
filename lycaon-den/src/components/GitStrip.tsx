@@ -299,11 +299,16 @@ export function GitStrip(props: Props) {
     return false;
   };
 
-  const worktreeRepoId = (): string | undefined => {
+  const selectedRepoId = (): string | undefined => {
     const s = scope();
-    if (s.kind === "repo") return s.repoId;
+    if (s.kind === "repo") return s.repoId.trim() || undefined;
     const active = (props.activeRepoId ?? "").trim();
-    if (active) return active;
+    return active || undefined;
+  };
+
+  const worktreeRepoId = (): string | undefined => {
+    const selected = selectedRepoId();
+    if (selected) return selected;
     const fromStatus = (status()?.repo_id ?? "").trim();
     return fromStatus || undefined;
   };
@@ -319,7 +324,10 @@ export function GitStrip(props: Props) {
   const canDiscard = (): boolean => {
     if (!canMutateCheckout() || !isLoaded(props.status)) return false;
     const current = status();
-    if (!current || current.refreshing === true) return false;
+    if (!current || current.refreshing === true || current.provisional === true) return false;
+    const expectedRepoId = selectedRepoId();
+    const shownRepoId = (current.repo_id ?? "").trim();
+    if (expectedRepoId && shownRepoId !== expectedRepoId) return false;
     const shown = (current.worktree_id ?? "").trim() || undefined;
     const choice = worktreeChoice();
     if (choice) {
@@ -352,6 +360,7 @@ export function GitStrip(props: Props) {
       worktreeRepoId() ?? "",
       worktreeChoice()?.shownWorktreeId ?? "",
       String(worktreeEpoch()),
+      status()?.repo_id ?? "",
       status()?.worktree_id ?? "",
       status()?.head_sha ?? "",
     ].join("\0");
