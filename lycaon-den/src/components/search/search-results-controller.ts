@@ -51,6 +51,7 @@ export function createSearchResultsController(options: Options) {
   const [loadingPage, setLoadingPage] = createSignal(false);
   const [pageLoadFailed, setPageLoadFailed] = createSignal(false);
   const [searchFailed, setSearchFailed] = createSignal(false);
+  const [symbolRefreshStopped, setSymbolRefreshStopped] = createSignal(false);
   const [apiLint, setApiLint] = createSignal<QueryLintError | null>(null);
   const [selectedHit, setSelectedHit] = createSignal<SearchHit | null>(null);
   const [selectedHitKey, setSelectedHitKey] = createSignal<string | null>(null);
@@ -66,7 +67,10 @@ export function createSearchResultsController(options: Options) {
     presentation: "foreground" | "background" = "foreground",
   ) => {
     if (!options.residentLive()) return;
-    if (presentation === "foreground") searchRefresh.reset();
+    if (presentation === "foreground") {
+      searchRefresh.reset();
+      setSymbolRefreshStopped(false);
+    }
     searchController?.abort();
     const controller = new AbortController();
     searchController = controller;
@@ -82,6 +86,7 @@ export function createSearchResultsController(options: Options) {
       setLoadingPage(false);
       setPageLoadFailed(false);
       setSearchFailed(false);
+      setSymbolRefreshStopped(false);
       setSearchFrame({ pages: [], index: 0 });
       setApiLint(null);
       options.setPreviewLint(null);
@@ -141,6 +146,7 @@ export function createSearchResultsController(options: Options) {
         options.updateRecent();
       }
       if (presentation === "foreground" && searchNeedsRefinement(result)) {
+        setSymbolRefreshStopped(false);
         queueMicrotask(() => {
           if (options.residentLive() && current()) void runSearch(trimmed, "background");
         });
@@ -148,6 +154,7 @@ export function createSearchResultsController(options: Options) {
         searchRefresh.schedule(result, () =>
           options.residentLive() && current() && void runSearch(trimmed, "background"),
         );
+        setSymbolRefreshStopped(searchRefresh.symbolExhausted());
       }
     } catch (err) {
       if (!current()) return;
@@ -311,11 +318,21 @@ export function createSearchResultsController(options: Options) {
     setRefining(false);
     setSearchFailed(false);
     searchRefresh.reset();
+    setSymbolRefreshStopped(false);
     scheduleSearch();
   });
 
+  const continueSymbolSearch = () => {
+    const trimmed = options.query().trim();
+    if (!trimmed) return;
+    searchRefresh.reset();
+    setSymbolRefreshStopped(false);
+    void runSearch(trimmed, "background");
+  };
+
   return { searchFrame, searchPages, pageIndex, currentPage, response, indexing,
-    loading, refining, loadingPage, pageLoadFailed, searchFailed, apiLint, setApiLint,
+    loading, refining, loadingPage, pageLoadFailed, searchFailed, symbolRefreshStopped,
+    continueSymbolSearch, apiLint, setApiLint,
     selectedHit, setSelectedHit, selectedHitKey, setSelectedHitKey, runSearch,
     showPage, loadNextPage, searchRequestChanged, coldSearchPending, retainingResults,
     showRetainedWait, setResultsViewport: (el: HTMLDivElement) => { resultsViewport = el; },

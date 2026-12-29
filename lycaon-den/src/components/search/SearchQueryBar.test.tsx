@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { SearchQueryBar } from "./SearchQueryBar.tsx";
+import { queryFilterOccurrences } from "../../search/search-query-model.ts";
 import type { ResidentPresence } from "../../ui/resident-surfaces.ts";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 
@@ -453,5 +454,107 @@ describe("SearchQueryBar", () => {
     flush();
     expect(input.getAttribute("aria-activedescendant")).toBe(options[1]!.id);
     expect(options[1]!.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("replaces an explicit positive project scope when switching to This project while keeping NOT project", () => {
+    const [query, setQuery] = createSignal("project:demo NOT project:other auth");
+    render(() => (
+      <SearchQueryBar
+        query={query()}
+        originProjectId="proj-a"
+        originName="Alpha"
+        onQueryChange={setQuery}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("search-scope-current"));
+    flush();
+
+    const positiveProjects = queryFilterOccurrences(query()).filter(
+      (occ) => !occ.negated && occ.field === "project",
+    );
+    expect(positiveProjects.map((occ) => occ.value)).toEqual(["current"]);
+    expect(query()).toBe("NOT project:other auth kind:code project:current");
+    expect((screen.getByTestId("search-query-input") as HTMLInputElement).value).toBe(
+      "NOT project:other auth kind:code",
+    );
+  });
+
+  it("lets a recent query with its own project scope win and switches scope to Everything", async () => {
+    const [query, setQuery] = createSignal("project:current");
+    render(() => (
+      <SearchQueryBar
+        query={query()}
+        originProjectId="proj-a"
+        originName="Alpha"
+        recentQueries={["project:demo NOT project:other auth"]}
+        onQueryChange={setQuery}
+      />
+    ));
+
+    const input = screen.getByTestId("search-query-input") as HTMLInputElement;
+    fireEvent.focus(input);
+    flush();
+    fireEvent.input(input, { target: { value: "auth" } });
+    flush();
+
+    const option = await screen.findByRole("option");
+    fireEvent.click(option);
+    flush();
+
+    const positiveProjects = queryFilterOccurrences(query()).filter(
+      (occ) => !occ.negated && occ.field === "project",
+    );
+    expect(positiveProjects.map((occ) => occ.value)).toEqual(["demo"]);
+    expect(query()).toBe("project:demo NOT project:other auth");
+    expect(
+      screen.getByTestId("search-scope-everything").getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      screen.getByTestId("search-scope-current").getAttribute("aria-pressed"),
+    ).toBe("false");
+  });
+
+  it("switches to Everything when typing an explicit project filter, restores prior scope on removal, and ignores bare project: or NOT project:", () => {
+    const [query, setQuery] = createSignal("project:current");
+    render(() => (
+      <SearchQueryBar
+        query={query()}
+        originProjectId="proj-a"
+        originName="Alpha"
+        onQueryChange={setQuery}
+      />
+    ));
+
+    const input = screen.getByTestId("search-query-input") as HTMLInputElement;
+    const currentBtn = screen.getByTestId("search-scope-current");
+    const everythingBtn = screen.getByTestId("search-scope-everything");
+
+    // Bare project: before a value must not switch scope.
+    fireEvent.input(input, { target: { value: "project:" } });
+    flush();
+    expect(currentBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(everythingBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Typing an explicit positive project filter lets it win and switches control to Everything.
+    fireEvent.input(input, { target: { value: "project:demo auth" } });
+    flush();
+    expect(query()).toBe("project:demo auth");
+    expect(everythingBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(currentBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Deleting the explicit project filter restores the prior This project scope.
+    fireEvent.input(input, { target: { value: "auth" } });
+    flush();
+    expect(query()).toBe("auth project:current");
+    expect(currentBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(everythingBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Negated project filter alone does not change scope.
+    fireEvent.input(input, { target: { value: "NOT project:other auth" } });
+    flush();
+    expect(query()).toBe("NOT project:other auth project:current");
+    expect(currentBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(everythingBtn.getAttribute("aria-pressed")).toBe("false");
   });
 });

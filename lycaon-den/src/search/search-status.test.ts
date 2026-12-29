@@ -68,4 +68,10 @@ it("explains a symbol search that stopped at its budget", () => {
 it("describes retained symbol progress separately from indexing and terminal limits", () => {
   const issues = [{ executor: "symbol", reason: "symbol_pending" as const }];
   expect(searchWarming({ issues })).toBe(false);
+  expect(searchCoverageNote({ issues })).toBe(
+    "Results may be incomplete. Still searching symbols…",
+  );
+  const stopped = searchCoverageNote({ issues }, [], { symbolRefreshStopped: true });
+  expect(stopped).not.toContain("Still searching symbols");
+  expect(stopped).toContain("stopped");
 });

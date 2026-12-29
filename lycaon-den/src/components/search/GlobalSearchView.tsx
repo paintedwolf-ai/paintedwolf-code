@@ -102,7 +102,8 @@ export function GlobalSearchView(props: Props) {
     replaceMode() && replacePreview()?.state !== SEARCH_REPLACE_PREVIEW_STATE.PREPARING && reviewedRequest()?.key === previewRequestKey();
 
   const { searchFrame, searchPages, pageIndex, currentPage, response, indexing,
-    loading, refining, loadingPage, pageLoadFailed, searchFailed, apiLint, setApiLint,
+    loading, refining, loadingPage, pageLoadFailed, searchFailed, symbolRefreshStopped,
+    continueSymbolSearch, apiLint, setApiLint,
     selectedHit, setSelectedHit, selectedHitKey, setSelectedHitKey, runSearch,
     showPage, loadNextPage, searchRequestChanged, coldSearchPending, retainingResults,
     showRetainedWait, setResultsViewport, resultsViewport,
@@ -161,7 +162,10 @@ export function GlobalSearchView(props: Props) {
     loadNextPage, resultsRoot, resultsViewport, query, setQuery, onNavigate: props.onNavigate,
   });
 
-  const issueNote = () => searchCoverageNote(response()) || undefined;
+  const issueNote = () =>
+    searchCoverageNote(response(), [], {
+      symbolRefreshStopped: symbolRefreshStopped(),
+    }) || undefined;
 
   const { exportTruncated, runExport, exportDisabled } = createSearchExport({ query,
     originProjectId: () => props.originProjectId, matchOptions, apiLint, setApiLint,
@@ -343,6 +347,9 @@ export function GlobalSearchView(props: Props) {
               highlightTerms={highlightTerms}
               codeCaseSensitive={codeCaseSensitive}
               issueNote={issueNote}
+              onContinueSymbolSearch={() =>
+                symbolRefreshStopped() ? continueSymbolSearch : undefined
+              }
               setQuery={setQuery}
               fitted={fitted}
               setResultsRoot={setResultsRoot}
