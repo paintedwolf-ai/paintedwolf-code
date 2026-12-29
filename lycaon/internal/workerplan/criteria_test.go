@@ -45,8 +45,6 @@ func TestEachCriterionIsDecidedByItsOwnEvidence(t *testing.T) {
 	incomplete.JobComplete, incomplete.Summary = false, "   "
 	noSession := delivered
 	noSession.ChildSessionID = ""
-	noWorkspace := delivered
-	noWorkspace.ProjectDir = ""
 
 	for _, tc := range []struct {
 		criterion string
@@ -63,7 +61,6 @@ func TestEachCriterionIsDecidedByItsOwnEvidence(t *testing.T) {
 		{"file:modified:pkg/uncommitted.go", delivered, ""},
 		{"file:modified:pkg/committed.go", delivered, ""},
 		{"file:modified:pkg/untouched.go", delivered, "file_unmodified"},
-		{"file:modified:pkg/uncommitted.go", noWorkspace, "file_unmodified"},
 		{"file:modified:", delivered, "target_empty"},
 		{"test:pass:go test ./flaky/...", delivered, ""},
 		{"test:pass:go test ./broken/...", delivered, "run_failed"},

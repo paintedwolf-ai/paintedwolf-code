@@ -81,9 +81,9 @@ func (s *fakeSourceRuns) WorkerSourceRuns(_ context.Context, child string) ([]wo
 
 type fakeJobs map[string]*api.WorkerTask
 
-func (j fakeJobs) Get(id string) (*api.WorkerTask, bool) {
+func (j fakeJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, ok := j[id]
-	return task, ok
+	return task, ok, nil
 }
 
 type fakeSecurity struct{ err error }

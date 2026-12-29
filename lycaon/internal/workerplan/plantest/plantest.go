@@ -34,7 +34,9 @@ func (Quiet) WorkerSourceRuns(context.Context, string) ([]workercompletion.Worke
 
 type noJobs struct{}
 
-func (noJobs) Get(string) (*api.WorkerTask, bool) { return nil, false }
+func (noJobs) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return nil, false, nil
+}
 
 // Deps returns Quiet collaborators over records. A test replaces the ones
 // its scenario needs.

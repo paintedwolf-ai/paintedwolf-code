@@ -3,6 +3,7 @@ package workerplan
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -41,6 +42,9 @@ func NewGitDiffAdapter(mgr *git.Manager) GitDiffReader {
 }
 
 func (g gitDiffAdapter) HasUncommittedDiff(ctx context.Context, projectDir, path string) (bool, error) {
+	if _, err := os.Stat(projectDir); err != nil {
+		return false, err
+	}
 	diff, err := g.mgr.Diff(ctx, projectDir, git.GitDiffOpts{Paths: []string{path}})
 	if errors.Is(err, git.ErrNotRepository) {
 		return false, nil
@@ -57,6 +61,18 @@ func (g gitDiffAdapter) DiffFromRef(ctx context.Context, projectDir, baseSHA, pa
 		return false, nil
 	}
 	return modified, err
+}
+
+// CriteriaDirectory identifies where the round worked. A released private
+// folder leaves no Git evidence. Only a reader of the project used it directly.
+func CriteriaDirectory(job *api.WorkerTask) string {
+	if root := strings.TrimSpace(job.WorkspaceRoot); root != "" {
+		return root
+	}
+	if job.Scope == nil || job.Scope.Mode != api.TaskScopeModeRead || job.ReviewOf != "" || job.WorkspaceBaselinePath != "" || job.WorkspaceOverlayPath != "" {
+		return ""
+	}
+	return job.PrimaryRootPath()
 }
 
 // DeliveryInput is what a round delivered, for criteria evaluation.
@@ -135,7 +151,7 @@ func (s *Service) checkFileModified(ctx context.Context, target string, in Deliv
 		}
 	}
 	if in.ProjectDir == "" {
-		return detailFileUnmodified, nil
+		return "", errors.New("workerplan: file criterion has no working directory")
 	}
 	modified, err := s.gitDiff.HasUncommittedDiff(ctx, in.ProjectDir, want)
 	if err != nil {

@@ -44,7 +44,6 @@ type Decisions interface {
 }
 type Surface interface{ PromptTurnSurfaceID(string) string }
 type Workspace interface {
-	ActivePath(context.Context, *api.Session) (string, error)
 	SettingsPath(context.Context, *api.Session) string
 	RootCount(context.Context, *api.Session) int
 	SettingsRoots(context.Context, *api.Session) []string
@@ -79,7 +78,7 @@ type WorkflowRuns interface {
 	ActiveBySession(context.Context, string) (*api.WorkflowRun, error)
 }
 type PlanCloseoutChecker interface {
-	CheckSessionCloseout(ctx context.Context, sessionID, workspacePath string) (workerplan.CloseoutVerdict, error)
+	CheckSessionCloseout(ctx context.Context, sessionID string) (workerplan.CloseoutVerdict, error)
 }
 
 type Service struct {

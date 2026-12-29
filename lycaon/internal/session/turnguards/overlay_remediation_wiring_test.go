@@ -35,13 +35,6 @@ type overlayWiringWorkspace struct {
 	settingsRoots []string
 }
 
-func (w overlayWiringWorkspace) ActivePath(_ context.Context, _ *api.Session) (string, error) {
-	if len(w.roots) == 0 {
-		return "", nil
-	}
-	return w.roots[0].Path, nil
-}
-
 func (w overlayWiringWorkspace) SettingsPath(_ context.Context, _ *api.Session) string {
 	if len(w.settingsRoots) == 0 {
 		return ""
@@ -66,10 +59,6 @@ func (w overlayWiringWorkspace) Roots(_ context.Context, _ *api.Session) ([]proj
 
 type overlayAuthoritylessWorkspace struct {
 	settingsRoots []string
-}
-
-func (w overlayAuthoritylessWorkspace) ActivePath(context.Context, *api.Session) (string, error) {
-	return "", nil
 }
 
 func (w overlayAuthoritylessWorkspace) SettingsPath(context.Context, *api.Session) string {
