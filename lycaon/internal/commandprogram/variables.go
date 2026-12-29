@@ -51,6 +51,8 @@ type Variables struct {
 	positionalRelease func()
 	status            int
 	pipeStatus        []int
+	singlePipeStatus  int
+	hasSinglePipe     bool
 	background        string
 	hasJob            bool
 	// ifsUnset records an explicit unset IFS; until then IFS reads as its
@@ -273,7 +275,7 @@ func (v *Variables) Clone(ctx context.Context) (*Variables, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	clone := &Variables{memory: v.memory, bounds: v.bounds, values: map[string]variable{}, program: v.program, status: v.status, pipeStatus: v.pipeStatus, background: v.background, hasJob: v.hasJob, ifsUnset: v.ifsUnset, secretLoader: v.secretLoader}
+	clone := &Variables{memory: v.memory, bounds: v.bounds, values: map[string]variable{}, program: v.program, status: v.status, pipeStatus: v.pipeStatus, singlePipeStatus: v.singlePipeStatus, hasSinglePipe: v.hasSinglePipe, background: v.background, hasJob: v.hasJob, ifsUnset: v.ifsUnset, secretLoader: v.secretLoader}
 	if len(v.unsetSecrets) > 0 {
 		clone.unsetSecrets = make(map[string]bool, len(v.unsetSecrets))
 		for name, removed := range v.unsetSecrets {
@@ -327,8 +329,15 @@ func (v *Variables) SetPositional(ctx context.Context, positional []string) erro
 }
 func (v *Variables) SetStatus(status int) { v.status = status }
 func (v *Variables) SetPipeStatus(statuses []int) {
-	// Callers hand over an immutable status vector already owned by the frame.
+	// Callers hand over an immutable status vector.
 	v.pipeStatus = statuses
+	v.hasSinglePipe = false
+}
+
+func (v *Variables) SetSinglePipeStatus(status int) {
+	v.pipeStatus = nil
+	v.singlePipeStatus = status
+	v.hasSinglePipe = true
 }
 func (v *Variables) SetBackground(job string) {
 	v.background, v.hasJob = job, true
@@ -412,6 +421,9 @@ func (v *Variables) LastStatus() int { return v.status }
 func (v *Variables) PipeStatus() []int {
 	if len(v.pipeStatus) > 0 {
 		return v.pipeStatus
+	}
+	if v.hasSinglePipe {
+		return []int{v.singlePipeStatus}
 	}
 	return []int{v.status}
 }

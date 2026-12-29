@@ -167,3 +167,13 @@ func (l *OutcomeLatch) withRecordingError(err error) error {
 	}
 	return errors.Join(err, l.recordErr)
 }
+
+// halted reports that err ends this run here. A stream its reader closed ends
+// without stopping the run.
+func (l *OutcomeLatch) halted(err error) bool {
+	if err == nil || l.Contained() {
+		return false
+	}
+	_, stopped := l.Stop()
+	return stopped || !errors.Is(err, ErrConsumerClosed)
+}

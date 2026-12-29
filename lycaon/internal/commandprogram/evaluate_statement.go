@@ -30,7 +30,7 @@ const (
 func (f *frame) statements(ctx context.Context, list []commandsurface.Statement) (signal, error) {
 	for i, s := range list {
 		sig, err := f.statement(ctx, s)
-		if f.halted(err) {
+		if f.state.latch.halted(err) {
 			f.leave(list[i:]...)
 		}
 		if err != nil || sig.kind != signalNext || f.state.control.Exited() {
@@ -57,7 +57,7 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	}
 	if s.Background {
 		err := f.background(ctx, s)
-		if f.halted(err) && !f.starts.wasHandedOver(statementPlace{f.parent.SourceUnitID, s.Span}) {
+		if f.state.latch.halted(err) && !f.starts.wasHandedOver(statementPlace{f.parent.SourceUnitID, s.Span}) {
 			f.leave(within(s.Command)...)
 		}
 		return signal{}, err
@@ -66,54 +66,67 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	if err != nil {
 		return signal{}, err
 	}
-	rest := within(s.Command)
-	defer func() {
-		if startErr := start.end(ctx); startErr != nil && err == nil {
-			err = startErr
-		}
-		if f.halted(err) && f.starts.began(start.key) {
-			f.leave(rest...)
-		}
-	}()
-	inner := *f
-	inner.start = start
-	inner.rest = &rest
-	inner.errexitIgnored = f.errexitIgnored || s.Negated
-	inner.procSubst = newProcSubstScope(f.procSubst)
+	savedStart, savedRest, savedErrexit, savedProcSubst, savedInStatement, savedIO := f.start, f.rest, f.errexitIgnored, f.procSubst, f.inStatement, f.io
+	var rest []commandsurface.Statement
+	var restTracked bool
+	switch s.Command.(type) {
+	case commandsurface.Conditional, commandsurface.CaseStatement:
+		rest = within(s.Command)
+		restTracked = true
+		f.rest = &rest
+	default:
+		f.rest = nil
+	}
+	f.start = start
+	f.errexitIgnored = savedErrexit || s.Negated
+	f.procSubst = nil
+	f.inStatement = true
 	var descriptors *descriptorScope
+	prevented := false
 	if len(s.Redirects) > 0 {
 		descriptors = &descriptorScope{}
-		prevented, err := descriptors.prepare(ctx, &inner, s)
-		if prevented || err != nil {
-			_ = inner.procSubst.finish(ctx, &inner, err)
-			return signal{}, err
+		prevented, err = descriptors.prepare(ctx, f, s)
+	}
+	if prevented || err != nil {
+		if f.procSubst != nil {
+			_ = f.procSubst.finish(ctx, f, err)
 		}
-	}
-	sig, err = inner.command(ctx, s)
-	if descriptors != nil {
-		if !descriptors.opened.Load() && !descriptors.prevented && err == nil {
-			_, err = (&evaluatorOperation{frame: &inner, statement: s, fields: Fields{{Value: ":", Span: s.Span}}}).invoke(ctx)
-		}
-		descriptors.closeEndpoints()
-	}
-	if procErr := inner.procSubst.finish(ctx, &inner, err); procErr != nil && err == nil {
-		err = procErr
-	}
-	if descriptors != nil {
-		_, stopped := f.state.latch.Stop()
-		eligible := err == nil && !stopped && inner.publish.eligible()
-		f.publish.mark(eligible)
-		if eligible && f.pipelineRedirects != nil {
-			*f.pipelineRedirects = append(*f.pipelineRedirects, descriptors)
-		} else {
-			finishCtx := ctx
-			if !eligible {
-				finishCtx = context.WithoutCancel(ctx)
+	} else {
+		sig, err = f.command(ctx, s)
+		if descriptors != nil {
+			if !descriptors.opened.Load() && !descriptors.prevented && err == nil {
+				_, err = (&evaluatorOperation{frame: f, statement: s, fields: Fields{{Value: ":", Span: s.Span}}}).invoke(ctx)
 			}
-			if finishErr := descriptors.finish(finishCtx, eligible); finishErr != nil && err == nil {
+			descriptors.closeEndpoints()
+		}
+		if f.procSubst != nil {
+			if procErr := f.procSubst.finish(ctx, f, err); procErr != nil && err == nil {
+				err = procErr
+			}
+		}
+		if descriptors != nil {
+			_, stopped := f.state.latch.Stop()
+			eligible := err == nil && !stopped && f.publish.eligible()
+			f.publish.mark(eligible)
+			if finishErr := descriptors.settle(ctx, eligible, f.pipelineRedirects); finishErr != nil && err == nil {
 				err = finishErr
 			}
 		}
+	}
+	f.start, f.rest, f.errexitIgnored, f.procSubst, f.inStatement, f.io = savedStart, savedRest, savedErrexit, savedProcSubst, savedInStatement, savedIO
+	if start != nil {
+		if startErr := start.end(ctx); startErr != nil && err == nil {
+			err = startErr
+		}
+	}
+	if f.state.latch.halted(err) && (start == nil || f.starts.began(start.key)) {
+		if !restTracked {
+			rest = within(s.Command)
+		}
+		f.leave(rest...)
+	}
+	if prevented {
+		return signal{}, err
 	}
 	if err == nil && s.Negated {
 		f.state.control.Negate()
@@ -234,9 +247,9 @@ func (f *frame) conditional(ctx context.Context, s commandsurface.Statement, c c
 // loopBody runs one iteration and resolves break/continue addressed to it.
 // done reports that the loop must stop iterating.
 func (f *frame) loopBody(ctx context.Context, body []commandsurface.Statement) (sig signal, done bool, err error) {
-	inner := *f
-	inner.loops++
-	sig, err = inner.statements(ctx, body)
+	f.loops++
+	sig, err = f.statements(ctx, body)
+	f.loops--
 	if err != nil || f.state.control.Exited() {
 		return signal{}, true, err
 	}
@@ -370,12 +383,7 @@ func (f *frame) settleFrame(ctx context.Context, run *childRun, g *frame, err er
 
 // setPipeStatus makes one command's status the frame's PIPESTATUS.
 func (s *frameState) setPipeStatus(status int) {
-	if len(s.pipeStatus) == 1 {
-		s.pipeStatus[0] = status
-	} else {
-		s.pipeStatus = []int{status}
-	}
-	s.vars.SetPipeStatus(s.pipeStatus)
+	s.setSinglePipeStatus(status)
 }
 
 // builtinStatus records the ordinary status of evaluator bookkeeping that
@@ -469,4 +477,11 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 		*f.rest = (*f.rest)[len(item.Body):]
 	}
 	return signal{}, f.state.compoundStatus(s.SyntaxLocation, "case", 0)
+}
+
+func (s *frameState) setSinglePipeStatus(status int) {
+	s.pipeStatus = nil
+	s.singlePipeStatus = status
+	s.hasSinglePipe = true
+	s.vars.SetSinglePipeStatus(status)
 }
