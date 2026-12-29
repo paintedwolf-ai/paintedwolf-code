@@ -10,6 +10,12 @@ function git(root: string, ...args: string[]) {
   runFixtureGit(root, args, { identity: GIT_IDENTITY });
 }
 
+async function appMod(page: Page): Promise<string> {
+  return (await page.evaluate(() => "__TAURI_INTERNALS__" in window))
+    ? "ControlOrMeta"
+    : "Meta";
+}
+
 async function fileAction(page: Page, name: string, action: string) {
   const row = page.locator(`[data-files-ctx="tree-row"][data-name="${name}"]:not([data-testid="files-tree-sticky-dir"])`);
   await row.locator("button.den-files-tree__label").focus();
@@ -61,7 +67,7 @@ modelIndependentWebE2e("git project folder: rename open file, save, and reopen c
   await page.getByTestId("files-tab-close").click();
   await expect(page.getByTestId("files-tab")).toHaveCount(0);
 
-  await page.keyboard.press("ControlOrMeta+Shift+T");
+  await page.keyboard.press(`${await appMod(page)}+Shift+T`);
   await expect(page.getByTestId("files-tab").filter({ hasText: renamed })).toBeVisible();
   await expect(crumb.getByRole("button", { name: renamed, exact: true })).toHaveAttribute("data-path", renamed);
   await expect(page.getByTestId("files-editor-host").filter({ visible: true })).toContainText("Saved in a real Git project.");
