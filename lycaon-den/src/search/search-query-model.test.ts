@@ -434,4 +434,25 @@ describe("lintFromApiError", () => {
       expect(formatLintMessage(lint)).toBe("boom");
     }
   });
+
+  it("groups top-level OR before appending kind and project scope, leaving quoted OR untouched", () => {
+    expect(composeQueryWithProjectScope("alpha OR beta", true)).toBe(
+      "(alpha OR beta) project:current",
+    );
+    expect(composeQueryWithProjectScope("(alpha OR beta)", true)).toBe(
+      "(alpha OR beta) project:current",
+    );
+    expect(composeQueryWithProjectScope('"alpha OR beta"', true)).toBe(
+      '"alpha OR beta" project:current',
+    );
+    expect(projectScopedCodeQuery("alpha OR beta")).toBe(
+      "(alpha OR beta) kind:code project:current",
+    );
+    expect(projectScopedCodeQuery("kind:code alpha OR beta")).toBe(
+      "(kind:code alpha OR beta) project:current",
+    );
+    expect(projectScopedCodeQuery('"alpha OR beta"')).toBe(
+      '"alpha OR beta" kind:code project:current',
+    );
+  });
 });

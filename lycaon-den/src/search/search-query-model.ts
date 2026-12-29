@@ -377,7 +377,7 @@ function hasTopLevelOr(query: string): boolean {
 /** Merge editable text with the scope pill's project:current token for API search. */
 export function composeQueryWithProjectScope(editable: string, scoped: boolean): string {
   const trimmed = editable.trim();
-  if (!scoped) return trimmed;
+  if (!scoped) return collapseUnquotedSpaces(trimmed);
   const stripped = stripPositiveProjectScopeTokens(editable).trim();
   const base = stripped === trimmed ? trimmed : collapseUnquotedSpaces(stripped);
   if (!base) return "project:current";
@@ -398,8 +398,12 @@ function ensureCodeKind(query: string): string {
 }
 
 export function projectScopedCodeQuery(freeText: string): string {
-  const editable = stripProjectScopeToken(freeText.trim());
-  return composeQueryWithProjectScope(ensureCodeKind(editable), true);
+  const trimmed = freeText.trim();
+  const stripped = stripPositiveProjectScopeTokens(trimmed).trim();
+  const base = stripped === trimmed ? trimmed : collapseUnquotedSpaces(stripped);
+  if (!base) return "kind:code project:current";
+  const grouped = hasTopLevelOr(base) ? `(${base})` : base;
+  return `${ensureCodeKind(grouped)} project:current`;
 }
 
 type FieldSuggestionContext = {
