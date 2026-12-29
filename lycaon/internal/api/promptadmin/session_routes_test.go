@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/taskgroup"
+	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/promptattach"
@@ -25,7 +26,8 @@ type sessionRoutes struct {
 	router     http.Handler
 	store      *sessionstore.Repositories
 	submission *Submission
-	events     events.Hub
+	events     events.EventHub
+	outbox     *eventoutbox.Outbox
 	sessionID  string
 }
 
@@ -34,6 +36,10 @@ func newSessionRoutes(t *testing.T) sessionRoutes {
 	t.Helper()
 	var deps apitestdeps.Deps
 	apitestdeps.Fill(t, &deps)
+	outbox := eventoutbox.New(deps.Database, deps.Events)
+	outbox.Start(t.Context())
+	t.Cleanup(func() { _ = outbox.Close() })
+	deps.Store.SetEventOutbox(outbox, deps.EventPublisher)
 	p, err := projecttest.CreateWithRoot(t.Context(), deps.Projects, t.TempDir())
 	testutil.FailErr(t, "create project", err)
 	sess, err := deps.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID)
@@ -53,7 +59,7 @@ func newSessionRoutes(t *testing.T) sessionRoutes {
 	r.Get("/v1/sessions/{id}/queue", queue.HandleGetQueue)
 	r.Patch("/v1/sessions/{id}/queue", queue.HandleUpdateSessionQueue)
 	r.Post("/v1/sessions/{id}/prompts", submission.HandlePrompt)
-	return sessionRoutes{router: r, store: deps.Store, submission: submission, events: deps.Events, sessionID: sess.ID}
+	return sessionRoutes{router: r, store: deps.Store, submission: submission, events: deps.Events, outbox: outbox, sessionID: sess.ID}
 }
 
 func (s sessionRoutes) serve(t *testing.T, method, target, body string) *httptest.ResponseRecorder {

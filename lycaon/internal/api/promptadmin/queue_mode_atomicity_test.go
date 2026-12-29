@@ -17,13 +17,32 @@ import (
 
 func subscribeSessionAndQueueEvents(t *testing.T, routes sessionRoutes) (<-chan wire.EventEnvelope, func()) {
 	t.Helper()
+	testutil.FailErr(t, "flush setup outbox events", routes.outbox.Wait(t.Context()))
 	ch, unsub, err := routes.events.Subscribe(t.Context(), events.Subscription{Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe events", err)
 	t.Cleanup(unsub)
 	return ch, unsub
 }
 
-func drainMatchingEvents(ch <-chan wire.EventEnvelope, sessionID string, topics ...wire.EventTopic) []wire.EventEnvelope {
+func eventMatchesSession(env wire.EventEnvelope, sessionID string) bool {
+	if sessionID == "" {
+		return true
+	}
+	if env.Scope.SessionID == sessionID {
+		return true
+	}
+	if env.Topic == wire.EventTopicSession {
+		var payload wire.SessionEvent
+		if err := json.Unmarshal(env.Data, &payload); err == nil && payload.ID == sessionID {
+			return true
+		}
+	}
+	return false
+}
+
+func drainMatchingEvents(t *testing.T, routes sessionRoutes, ch <-chan wire.EventEnvelope, sessionID string, topics ...wire.EventTopic) []wire.EventEnvelope {
+	t.Helper()
+	testutil.FailErr(t, "wait outbox", routes.outbox.Wait(t.Context()))
 	want := make(map[wire.EventTopic]bool, len(topics))
 	for _, topic := range topics {
 		want[topic] = true
@@ -35,7 +54,7 @@ func drainMatchingEvents(ch <-chan wire.EventEnvelope, sessionID string, topics 
 			if !ok {
 				return out
 			}
-			if want[env.Topic] && (sessionID == "" || env.SessionID == sessionID) {
+			if want[env.Topic] && eventMatchesSession(env, sessionID) {
 				out = append(out, env)
 			}
 		default:
@@ -53,11 +72,11 @@ func waitForSessionModeEvent(t *testing.T, ch <-chan wire.EventEnvelope, session
 			if !ok {
 				t.Fatalf("event stream closed before session mode=%s arrived", wantMode)
 			}
-			if env.Topic != wire.EventTopicSession || env.SessionID != sessionID {
+			if env.Topic != wire.EventTopicSession {
 				continue
 			}
 			var payload wire.SessionEvent
-			if err := json.Unmarshal(env.Data, &payload); err == nil && payload.Mode == wantMode {
+			if err := json.Unmarshal(env.Data, &payload); err == nil && payload.ID == sessionID && payload.Mode == wantMode {
 				return
 			}
 		case <-deadline:
@@ -86,7 +105,7 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		if afterMode.Mode != wire.SessionModeAsk || afterDraft.Revision != draft.Revision || afterDraft.Sending {
 			t.Fatalf("refused stale send mutated state: mode=%s draft=%+v", afterMode.Mode, afterDraft)
 		}
-		if got := drainMatchingEvents(evCh, root.ID, wire.EventTopicSession, wire.EventTopicQueue); len(got) != 0 {
+		if got := drainMatchingEvents(t, routes, evCh, root.ID, wire.EventTopicSession, wire.EventTopicQueue); len(got) != 0 {
 			t.Fatalf("refused stale send emitted events: %+v", got)
 		}
 	})
@@ -106,11 +125,62 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		}
 		afterMode, err := routes.store.ResolveEffectiveMode(t.Context(), root.ID)
 		testutil.FailErr(t, "read mode", err)
-		if afterMode.Mode != wire.SessionModeAsk {
-			t.Fatalf("refused stale fire_now mutated mode: %s", afterMode.Mode)
+		afterDraft := routes.submission.Sessions.Chats.Drafts.Snapshot(root.ID)
+		if afterMode.Mode != wire.SessionModeAsk || afterDraft.Revision != draft.Revision || len(afterDraft.QueueItems) != 1 || afterDraft.QueueItems[0].ID != itemID {
+			t.Fatalf("refused stale fire_now mutated state: mode=%s draft=%+v", afterMode.Mode, afterDraft)
 		}
-		if got := drainMatchingEvents(evCh, root.ID, wire.EventTopicSession, wire.EventTopicQueue); len(got) != 0 {
+		if got := drainMatchingEvents(t, routes, evCh, root.ID, wire.EventTopicSession, wire.EventTopicQueue); len(got) != 0 {
 			t.Fatalf("refused stale fire_now emitted events: %+v", got)
+		}
+	})
+
+	t.Run("empty queue on send leaves mode, queue, and events unchanged", func(t *testing.T) {
+		routes := newSessionRoutes(t)
+		root, err := routes.store.Sessions.SetMode(t.Context(), routes.sessionID, wire.SessionModeAsk)
+		testutil.FailErr(t, "set ask", err)
+		draft := routes.submission.Sessions.Chats.Drafts.Snapshot(root.ID)
+		evCh, _ := subscribeSessionAndQueueEvents(t, routes)
+
+		w := routes.serve(t, http.MethodPatch, "/v1/sessions/"+root.ID+"/queue",
+			`{"op":"send","mode":"agent","expected_revision":`+itoa(draft.Revision)+`}`)
+		if w.Code < 400 {
+			t.Fatalf("expected error for empty queue send, got %d body=%s", w.Code, w.Body.String())
+		}
+		afterMode, err := routes.store.ResolveEffectiveMode(t.Context(), root.ID)
+		testutil.FailErr(t, "read mode", err)
+		afterDraft := routes.submission.Sessions.Chats.Drafts.Snapshot(root.ID)
+		if afterMode.Mode != wire.SessionModeAsk || afterDraft.Revision != draft.Revision || len(afterDraft.QueueItems) != 0 || afterDraft.Sending {
+			t.Fatalf("refused empty send mutated state: mode=%s draft=%+v", afterMode.Mode, afterDraft)
+		}
+		if got := drainMatchingEvents(t, routes, evCh, root.ID, wire.EventTopicSession, wire.EventTopicQueue); len(got) != 0 {
+			t.Fatalf("refused empty send emitted events: %+v", got)
+		}
+	})
+
+	t.Run("empty queue on fire_now leaves mode, queue, and events unchanged", func(t *testing.T) {
+		routes := newSessionRoutes(t)
+		root, err := routes.store.Sessions.SetMode(t.Context(), routes.sessionID, wire.SessionModeAsk)
+		testutil.FailErr(t, "set ask", err)
+		draft := routes.submission.Sessions.Chats.Drafts.Snapshot(root.ID)
+		evCh, _ := subscribeSessionAndQueueEvents(t, routes)
+
+		for _, payload := range []string{
+			`{"op":"fire_now","mode":"agent","item_ids":[],"expected_revision":` + itoa(draft.Revision) + `}`,
+			`{"op":"fire_now","mode":"agent","item_ids":["` + uuid.NewString() + `"],"expected_revision":` + itoa(draft.Revision) + `}`,
+		} {
+			w := routes.serve(t, http.MethodPatch, "/v1/sessions/"+root.ID+"/queue", payload)
+			if w.Code < 400 {
+				t.Fatalf("expected error for empty queue fire_now (%s), got %d body=%s", payload, w.Code, w.Body.String())
+			}
+			afterMode, err := routes.store.ResolveEffectiveMode(t.Context(), root.ID)
+			testutil.FailErr(t, "read mode", err)
+			afterDraft := routes.submission.Sessions.Chats.Drafts.Snapshot(root.ID)
+			if afterMode.Mode != wire.SessionModeAsk || afterDraft.Revision != draft.Revision || len(afterDraft.QueueItems) != 0 || afterDraft.Sending {
+				t.Fatalf("refused empty fire_now mutated state: mode=%s draft=%+v", afterMode.Mode, afterDraft)
+			}
+			if got := drainMatchingEvents(t, routes, evCh, root.ID, wire.EventTopicSession, wire.EventTopicQueue); len(got) != 0 {
+				t.Fatalf("refused empty fire_now emitted events: %+v", got)
+			}
 		}
 	})
 
@@ -134,7 +204,7 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		if afterMode.Mode != wire.SessionModeAsk || afterDraft.Revision != draft.Revision {
 			t.Fatalf("refused fire_now mutated state: mode=%s draft=%+v", afterMode.Mode, afterDraft)
 		}
-		if got := drainMatchingEvents(evCh, root.ID, wire.EventTopicSession, wire.EventTopicQueue); len(got) != 0 {
+		if got := drainMatchingEvents(t, routes, evCh, root.ID, wire.EventTopicSession, wire.EventTopicQueue); len(got) != 0 {
 			t.Fatalf("refused fire_now emitted events: %+v", got)
 		}
 	})
@@ -169,7 +239,7 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		if afterMode.Mode != wire.SessionModeAsk || afterDraft.Revision != draft.Revision || afterDraft.Sending {
 			t.Fatalf("failed continuation leaked state: mode=%s draft=%+v", afterMode.Mode, afterDraft)
 		}
-		if got := drainMatchingEvents(evCh, root.ID, wire.EventTopicSession, wire.EventTopicQueue); len(got) != 0 {
+		if got := drainMatchingEvents(t, routes, evCh, root.ID, wire.EventTopicSession, wire.EventTopicQueue); len(got) != 0 {
 			t.Fatalf("failed continuation emitted events: %+v", got)
 		}
 	})
@@ -195,7 +265,7 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		if afterMode.Mode != wire.SessionModeAsk || afterDraft.Revision != draft.Revision || afterDraft.Sending {
 			t.Fatalf("child refusal mutated state: root mode=%s child draft=%+v", afterMode.Mode, afterDraft)
 		}
-		if got := drainMatchingEvents(evCh, root.ID, wire.EventTopicSession, wire.EventTopicQueue); len(got) != 0 {
+		if got := drainMatchingEvents(t, routes, evCh, root.ID, wire.EventTopicSession, wire.EventTopicQueue); len(got) != 0 {
 			t.Fatalf("child refusal emitted events: %+v", got)
 		}
 	})
@@ -258,8 +328,9 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		testutil.FailErr(t, "decode fire_now draft", json.Unmarshal(w.Body.Bytes(), &out))
 		afterMode, err := routes.store.ResolveEffectiveMode(t.Context(), root.ID)
 		testutil.FailErr(t, "read mode", err)
-		if afterMode.Mode != wire.SessionModeAgent || len(out.QueueItems) != 2 || out.QueueItems[0].ID != secondID {
-			t.Fatalf("fire_now did not upgrade and reorder: mode=%s draft=%+v", afterMode.Mode, out)
+		afterDraft := routes.submission.Sessions.Chats.Drafts.Snapshot(root.ID)
+		if afterMode.Mode != wire.SessionModeAgent || len(out.QueueItems) != 2 || out.QueueItems[0].ID != secondID || len(afterDraft.QueueItems) != 2 || afterDraft.QueueItems[0].ID != secondID {
+			t.Fatalf("fire_now did not upgrade and reorder: mode=%s out=%+v stored=%+v", afterMode.Mode, out, afterDraft)
 		}
 		waitForSessionModeEvent(t, evCh, root.ID, wire.SessionModeAgent)
 
@@ -278,8 +349,9 @@ func TestQueueModeUpgradeIsAtomicOnRefusalsAndSuccess(t *testing.T) {
 		}
 		afterMode2, err := routes2.store.ResolveEffectiveMode(t.Context(), root2.ID)
 		testutil.FailErr(t, "read mode 2", err)
-		if afterMode2.Mode != wire.SessionModeAgent {
-			t.Fatalf("idle send did not upgrade mode: %s", afterMode2.Mode)
+		afterDraft2 := routes2.submission.Sessions.Chats.Drafts.Snapshot(root2.ID)
+		if afterMode2.Mode != wire.SessionModeAgent || !afterDraft2.Sending || afterDraft2.Revision != draft2.Revision+1 {
+			t.Fatalf("idle send did not upgrade mode and queue: mode=%s draft=%+v", afterMode2.Mode, afterDraft2)
 		}
 		waitForSessionModeEvent(t, evCh2, root2.ID, wire.SessionModeAgent)
 	})
@@ -342,7 +414,7 @@ func TestQueueModeConcurrentSendAndRemovalPreserveAtomicity(t *testing.T) {
 			if afterMode.Mode != wire.SessionModeAsk || len(afterDraft.QueueItems) != 0 {
 				t.Fatalf("iter %d: remove won but mode/draft leaked: mode=%s draft=%+v", i, afterMode.Mode, afterDraft)
 			}
-			for _, env := range drainMatchingEvents(evCh, root.ID, wire.EventTopicSession) {
+			for _, env := range drainMatchingEvents(t, routes, evCh, root.ID, wire.EventTopicSession) {
 				var payload wire.SessionEvent
 				if err := json.Unmarshal(env.Data, &payload); err == nil && payload.Mode == wire.SessionModeAgent {
 					t.Fatalf("iter %d: remove won but agent mode event was published: %+v", i, payload)
