@@ -266,6 +266,16 @@ export function projectScopeIsCurrent(query: string): boolean {
   );
 }
 
+/** True when the query carries a positive project scope other than project:current. */
+export function hasExplicitProjectScope(query: string): boolean {
+  return queryFilterOccurrences(query).some(
+    (occurrence) =>
+      !occurrence.negated &&
+      occurrence.field === "project" &&
+      occurrence.value.toLowerCase() !== "current",
+  );
+}
+
 /** User-editable DSL with managed project scope tokens removed. */
 export function stripProjectScopeToken(query: string): string {
   return pruneQueryFilters(
@@ -275,6 +285,14 @@ export function stripProjectScopeToken(query: string): string {
       !occurrence.negated &&
       occurrence.field === "project" &&
       occurrence.value.toLowerCase() === "current",
+  );
+}
+
+function stripPositiveProjectScopeTokens(query: string): string {
+  return pruneQueryFilters(
+    query,
+    ALLOWED_FIELDS,
+    (occurrence) => !occurrence.negated && occurrence.field === "project",
   );
 }
 
@@ -318,11 +336,13 @@ function collapseUnquotedSpaces(query: string): string {
 
 /** Merge editable text with the scope pill's project:current token for API search. */
 export function composeQueryWithProjectScope(editable: string, scoped: boolean): string {
-  const base = collapseUnquotedSpaces(editable.trim());
   if (scoped) {
+    const base = collapseUnquotedSpaces(
+      stripPositiveProjectScopeTokens(editable).trim(),
+    );
     return base ? `${base} project:current` : "project:current";
   }
-  return base;
+  return collapseUnquotedSpaces(editable.trim());
 }
 
 function queryHasKindFilter(query: string): boolean {

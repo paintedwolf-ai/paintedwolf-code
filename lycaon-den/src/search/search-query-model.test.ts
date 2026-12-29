@@ -117,6 +117,12 @@ describe("search-query-model", () => {
     expect(composeQueryWithProjectScope("auth", true)).toBe("auth project:current");
     expect(composeQueryWithProjectScope("", true)).toBe("project:current");
     expect(composeQueryWithProjectScope("auth", false)).toBe("auth");
+    expect(composeQueryWithProjectScope("project:demo NOT project:other auth", true)).toBe(
+      "NOT project:other auth project:current",
+    );
+    expect(rewriteProjectScope("project:demo NOT project:other auth", "current")).toBe(
+      "NOT project:other auth kind:code project:current",
+    );
   });
 
   it("starts typed text after a completed filter chip", () => {

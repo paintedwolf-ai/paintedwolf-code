@@ -87,4 +87,47 @@ describe("GlobalSearchView requests", () => {
     expect(searchMock.mock.calls[0]?.[0]).toBe("kind:file module_D/file_F.py project:current");
     expect(screen.getByTestId("search-result-row").textContent).toContain("file_F2.py");
   });
+
+  it("stops automatic symbol_pending retries after 20 attempts and lets Continue searching resume", async () => {
+    vi.useFakeTimers();
+    searchMock.mockImplementation(async () => ({
+      hits: [
+        {
+          hit_id: "sym:render",
+          hit_kind: "symbol",
+          source: "code",
+          project_id: "proj-a",
+          root_id: ROOT,
+          path: "src/view.ts",
+          title: "render",
+        },
+      ],
+      status: "partial",
+      exhaustive: false,
+      total_hits: 1,
+      count_relation: "lower_bound",
+      facets_exhaustive: true,
+      facets: [],
+      interpreted: { scope: "current", filters: [] },
+      issues: [{ executor: "code", reason: "symbol_pending", count: 1 }],
+    }));
+
+    renderView("proj-a");
+    paste("kind:symbol render");
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    // 1 initial foreground search + 20 automatic background retries = 21 calls.
+    expect(searchMock).toHaveBeenCalledTimes(21);
+    const continueButton = screen.getByTestId("search-symbol-continue");
+    expect(continueButton.textContent).toContain("Continue searching");
+
+    // No further automatic retries fire once the cap is reached.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(searchMock).toHaveBeenCalledTimes(21);
+
+    // Clicking Continue searching dispatches a new request.
+    fireEvent.click(continueButton);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(searchMock).toHaveBeenCalledTimes(22);
+  });
 });

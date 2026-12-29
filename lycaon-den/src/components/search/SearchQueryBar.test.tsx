@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createSignal, flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { SearchQueryBar } from "./SearchQueryBar.tsx";
+import { queryFilterOccurrences } from "../../search/search-query-model.ts";
 import type { ResidentPresence } from "../../ui/resident-surfaces.ts";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 
@@ -453,5 +454,64 @@ describe("SearchQueryBar", () => {
     flush();
     expect(input.getAttribute("aria-activedescendant")).toBe(options[1]!.id);
     expect(options[1]!.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("replaces an explicit positive project scope when switching to This project while keeping NOT project", () => {
+    const [query, setQuery] = createSignal("project:demo NOT project:other auth");
+    render(() => (
+      <SearchQueryBar
+        query={query()}
+        originProjectId="proj-a"
+        originName="Alpha"
+        onQueryChange={setQuery}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("search-scope-current"));
+    flush();
+
+    const positiveProjects = queryFilterOccurrences(query()).filter(
+      (occ) => !occ.negated && occ.field === "project",
+    );
+    expect(positiveProjects.map((occ) => occ.value)).toEqual(["current"]);
+    expect(query()).toBe("NOT project:other auth kind:code project:current");
+    expect((screen.getByTestId("search-query-input") as HTMLInputElement).value).toBe(
+      "NOT project:other auth kind:code",
+    );
+  });
+
+  it("lets a recent query with its own project scope win and switches scope to Everything", async () => {
+    const [query, setQuery] = createSignal("project:current");
+    render(() => (
+      <SearchQueryBar
+        query={query()}
+        originProjectId="proj-a"
+        originName="Alpha"
+        recentQueries={["project:demo NOT project:other auth"]}
+        onQueryChange={setQuery}
+      />
+    ));
+
+    const input = screen.getByTestId("search-query-input") as HTMLInputElement;
+    fireEvent.focus(input);
+    flush();
+    fireEvent.input(input, { target: { value: "auth" } });
+    flush();
+
+    const option = await screen.findByRole("option");
+    fireEvent.click(option);
+    flush();
+
+    const positiveProjects = queryFilterOccurrences(query()).filter(
+      (occ) => !occ.negated && occ.field === "project",
+    );
+    expect(positiveProjects.map((occ) => occ.value)).toEqual(["demo"]);
+    expect(query()).toBe("project:demo NOT project:other auth");
+    expect(
+      screen.getByTestId("search-scope-everything").getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      screen.getByTestId("search-scope-current").getAttribute("aria-pressed"),
+    ).toBe("false");
   });
 });
