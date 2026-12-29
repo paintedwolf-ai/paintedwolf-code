@@ -177,15 +177,15 @@ func (s *Analysis) HandleListProjectSourceSymbols(w http.ResponseWriter, r *http
 	}
 	query := r.URL.Query()
 	fileID := strings.TrimSpace(query.Get("file_id"))
-	pathQuery := strings.TrimSpace(query.Get("path"))
+	rawPath := query.Get("path")
 	rootID := strings.TrimSpace(query.Get("root_id"))
-	if fileID == "" && pathQuery == "" {
+	if fileID == "" && strings.TrimSpace(rawPath) == "" {
 		s.responses.InvalidQueryParam(w, "path", "is required")
 		return
 	}
 	p, target, err := outsideaccess.Resolve(r.Context(), s.Workspace.SourceLedger, p, outsideaccess.Address{
 		RootID: rootID,
-		Path:   pathQuery,
+		Path:   rawPath,
 		FileID: fileID,
 	})
 	if err != nil {
