@@ -24,15 +24,21 @@ LIMITATIONS = [
 
 def _git_revision():
     result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
-    return result.stdout.strip() if result.returncode == 0 else "unknown"
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def _rule_index(suite_record):
-    index = {}
-    for fam in suite_record.get("families", []):
-        for rule in fam.get("rules", []):
-            index[rule["id"]] = (fam["name"], rule)
-    return index
+def _git_dirty():
+    result = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
+    return bool(result.stdout.strip()) if result.returncode == 0 else False
+
+
+def _git_changed_files(base):
+    if not base:
+        return []
+    result = subprocess.run(["git", "diff", "--name-only", f"{base}...HEAD"], cwd=ROOT, capture_output=True, text=True)
+    if result.returncode != 0:
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
 def _suite_signature(suite_record):
@@ -67,6 +73,7 @@ def _summarize_suite(suite_name, records, expected_revision=None):
             "shards": [],
             "revisions": [],
             "selections": [],
+            "missing_revision": False,
             "revision_mismatch": False,
             "duplicate_shards": False,
             "conflicting_shards": False,
@@ -81,8 +88,9 @@ def _summarize_suite(suite_name, records, expected_revision=None):
         }
 
     shards = sorted({r.get("shard") or "unsharded" for r in records})
-    revisions = sorted({r["revision"] for r in records if r.get("revision")})
+    revisions = sorted({str(r.get("revision") or "").strip() for r in records if str(r.get("revision") or "").strip()})
     selections = sorted({r["selection"] for r in records if r.get("selection")})
+    missing_revision = any(not str(r.get("revision") or "").strip() for r in records)
     revision_mismatch = (
         len(revisions) > 1
         or (bool(expected_revision) and bool(revisions) and any(rev != expected_revision for rev in revisions))
@@ -91,7 +99,6 @@ def _summarize_suite(suite_name, records, expected_revision=None):
     signatures = {_suite_signature(r) for r in records}
     conflicting_shards = len(signatures) > 1
 
-    # Use first record as base; if conflicting shards exist, mark status unknown.
     primary = records[0]
     families_out = []
     declared = evaluated = passed = violated = errored = not_eval = exemptions = 0
@@ -133,7 +140,6 @@ def _summarize_suite(suite_name, records, expected_revision=None):
         exemptions += f_exempt
         families_out.append({
             "name": fam["name"],
-            "needs_types": bool(fam.get("needs_types", False)),
             "declared_rules": f_declared,
             "evaluated_rules": f_eval,
             "passed_rules": f_pass,
@@ -146,18 +152,18 @@ def _summarize_suite(suite_name, records, expected_revision=None):
 
     filtered = any(r.get("filtered", False) for r in records)
     exit_codes = [int(r.get("exit_code", 0)) for r in records]
-    if conflicting_shards or revision_mismatch:
+    if conflicting_shards or revision_mismatch or missing_revision:
         status = "unknown"
         fixture_status = "unknown"
     elif declared == 0:
         status = "missing"
         fixture_status = "missing"
+    elif errored > 0 or violated > 0 or any(c != 0 for c in exit_codes):
+        status = "failed"
+        fixture_status = "unknown"
     elif filtered or evaluated < declared:
         status = "partial"
         fixture_status = "partial" if primary.get("snibtest_enrollment_enforced") else "unknown"
-    elif errored > 0 or violated > 0 or any(c != 0 for c in exit_codes):
-        status = "verified"
-        fixture_status = "unknown"
     else:
         status = "verified"
         fixture_status = primary.get("fixture_evidence_status", "unknown")
@@ -175,6 +181,7 @@ def _summarize_suite(suite_name, records, expected_revision=None):
         "shards": shards,
         "revisions": revisions,
         "selections": selections,
+        "missing_revision": missing_revision,
         "revision_mismatch": revision_mismatch,
         "shard_records": len(records),
         "duplicate_shards": duplicate_shards,
@@ -190,34 +197,7 @@ def _summarize_suite(suite_name, records, expected_revision=None):
     }
 
 
-def _diff_baseline(current_suites, baseline_report):
-    if not baseline_report:
-        return None
-    cur_rules = {}
-    cur_gaps = set()
-    for suite in current_suites:
-        for fam in suite.get("families", []):
-            for rule in fam.get("rules", []):
-                cur_rules[rule["id"]] = (suite["suite"], rule["outcome"], suite["fixture_evidence_status"])
-                if suite["fixture_evidence_status"] != "verified":
-                    cur_gaps.add(rule["id"])
-    base_rules = {}
-    base_gaps = set()
-    for suite in baseline_report.get("suites", []):
-        for fam in suite.get("families", []):
-            for rule in fam.get("rules", []):
-                base_rules[rule["id"]] = (suite["suite"], rule["outcome"], suite.get("fixture_evidence_status", "unknown"))
-                if suite.get("fixture_evidence_status") != "verified":
-                    base_gaps.add(rule["id"])
-    return {
-        "added_rules": sorted(set(cur_rules) - set(base_rules)),
-        "removed_rules": sorted(set(base_rules) - set(cur_rules)),
-        "new_fixture_gaps": sorted(cur_gaps - base_gaps),
-        "resolved_fixture_gaps": sorted(base_gaps - cur_gaps),
-    }
-
-
-def _map_changed_files(changed_files, explicit_scopes):
+def _map_changed_files(changed_files, explicit_scopes=None):
     """Map changed files ONLY where explicit scope establishes a relationship; label unmapped unknown."""
     mapped = []
     for path in sorted(set(changed_files)):
@@ -231,7 +211,7 @@ def _map_changed_files(changed_files, explicit_scopes):
 
 
 def reconcile(evidence_dir, *, expected_suites=DEFAULT_EXPECTED_SUITES, revision=None, selection="",
-              baseline_report=None, changed_files=None, explicit_scopes=None):
+              changed_files=None, explicit_scopes=None, uncommitted_changes=False):
     """Reconcile all suite/shard JSON files in evidence_dir into one structured report."""
     by_suite = {}
     directory = Path(evidence_dir)
@@ -248,11 +228,13 @@ def reconcile(evidence_dir, *, expected_suites=DEFAULT_EXPECTED_SUITES, revision
         if extra not in all_suite_names:
             all_suite_names.append(extra)
 
-    expected_rev = revision or _git_revision()
+    expected_rev = revision if revision is not None else _git_revision()
     suites = [_summarize_suite(name, by_suite.get(name, []), expected_revision=expected_rev) for name in all_suite_names]
     statuses = {s["status"] for s in suites}
     if not by_suite:
         overall_status = "missing"
+    elif "failed" in statuses:
+        overall_status = "failed"
     elif "unknown" in statuses:
         overall_status = "unknown"
     elif "missing" in statuses or "partial" in statuses:
@@ -272,10 +254,11 @@ def reconcile(evidence_dir, *, expected_suites=DEFAULT_EXPECTED_SUITES, revision
     else:
         overall_fixture = "unknown"
 
-    report = {
+    return {
         "schema_version": 1,
         "informational_only": True,
-        "revision": expected_rev,
+        "revision": expected_rev or "unknown",
+        "uncommitted_changes": bool(uncommitted_changes),
         "selection": selection,
         "expected_suites": list(expected_suites),
         "overall_status": overall_status,
@@ -290,19 +273,18 @@ def reconcile(evidence_dir, *, expected_suites=DEFAULT_EXPECTED_SUITES, revision
             "exemptions": sum(s["total_exemptions"] for s in suites),
         },
         "suites": suites,
-        "baseline_diff": _diff_baseline(suites, baseline_report),
         "changed_files": _map_changed_files(changed_files or [], explicit_scopes),
         "limitations": LIMITATIONS,
     }
-    return report
 
 
 def render_markdown(report):
     totals = report["totals"]
+    tree_note = "uncommitted changes present" if report.get("uncommitted_changes") else "clean"
     lines = [
         "## Invariant Evidence Report (Informational)",
         "",
-        f"- **Revision:** `{report['revision']}`",
+        f"- **Revision:** `{report['revision']}` ({tree_note})",
         f"- **Evaluation status:** `{report['overall_status']}`",
         f"- **Fixture enrollment evidence:** `{report['overall_fixture_evidence']}`",
         f"- **Rules:** {totals['evaluated_rules']}/{totals['declared_rules']} evaluated "
@@ -323,16 +305,6 @@ def render_markdown(report):
             f"`{s['fixture_evidence_granularity']}` | {s['evaluated_rules']}/{s['declared_rules']} | "
             f"{s['violated_rules']} | {s['error_rules']} | {s['total_exemptions']} | {shard_note} |"
         )
-    if report.get("baseline_diff"):
-        diff = report["baseline_diff"]
-        lines.extend([
-            "",
-            "### Changes vs Baseline",
-            f"- Added rules: {len(diff['added_rules'])}",
-            f"- Removed rules: {len(diff['removed_rules'])}",
-            f"- New fixture gaps: {len(diff['new_fixture_gaps'])}",
-            f"- Resolved fixture gaps: {len(diff['resolved_fixture_gaps'])}",
-        ])
     if report.get("changed_files"):
         mapped = sum(1 for item in report["changed_files"] if item["status"] == "mapped")
         unknown = sum(1 for item in report["changed_files"] if item["status"] == "unknown")
@@ -356,26 +328,41 @@ def main(arguments):
     rec.add_argument("--expected-suites", default=",".join(DEFAULT_EXPECTED_SUITES))
     rec.add_argument("--output-json", required=True)
     rec.add_argument("--output-md", default="")
-    rec.add_argument("--baseline-json", default="")
     rec.add_argument("--revision", default="")
     rec.add_argument("--selection", default="")
+    rec.add_argument("--change-base", default="", help="Git base ref for changed-file mapping")
     rec.add_argument("--step-summary", action="store_true", help="Append markdown summary to GITHUB_STEP_SUMMARY")
 
     loc = sub.add_parser("collect-local", help="Run invariant suites via ./task and generate local evidence report")
     loc.add_argument("--output-dir", default="", help="Directory for invariant-evidence.json and .md")
+    loc.add_argument("--change-base", default="", help="Optional git base ref for changed-file mapping")
 
     args = parser.parse_args(arguments)
     if args.command == "collect-local":
         out_dir = Path(args.output_dir) if args.output_dir else ROOT / ".cache" / "invariant-evidence"
         out_dir.mkdir(parents=True, exist_ok=True)
+        rev = _git_revision()
+        dirty = _git_dirty()
+        selection = "./test/contract/invariants ./test/contract/invariants/promptrender"
         with tempfile.TemporaryDirectory(prefix="pw-invariant-evidence-") as tmp:
-            env = {**os.environ, "PW_INVARIANT_EVIDENCE_DIR": tmp}
+            env = {
+                **os.environ,
+                "PW_INVARIANT_EVIDENCE_DIR": tmp,
+                "PW_INVARIANT_EVIDENCE_REVISION": rev,
+                "PW_INVARIANT_EVIDENCE_SELECTION": selection,
+            }
             code = subprocess.call(
                 ["./task", "test:contract", "--", "./test/contract/invariants", "./test/contract/invariants/promptrender"],
                 cwd=ROOT,
                 env=env,
             )
-            report = reconcile(tmp, selection="./test/contract/invariants ./test/contract/invariants/promptrender")
+            report = reconcile(
+                tmp,
+                revision=rev,
+                selection=selection,
+                changed_files=_git_changed_files(args.change_base),
+                uncommitted_changes=dirty,
+            )
             md = render_markdown(report)
             (out_dir / "invariant-evidence.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
             (out_dir / "invariant-evidence.md").write_text(md, encoding="utf-8")
@@ -383,13 +370,12 @@ def main(arguments):
             return code
 
     expected = tuple(s.strip() for s in args.expected_suites.split(",") if s.strip())
-    baseline = json.loads(Path(args.baseline_json).read_text(encoding="utf-8")) if args.baseline_json else None
     report = reconcile(
         args.evidence_dir,
         expected_suites=expected,
         revision=args.revision or None,
         selection=args.selection,
-        baseline_report=baseline,
+        changed_files=_git_changed_files(args.change_base),
     )
     out_json = Path(args.output_json)
     out_json.parent.mkdir(parents=True, exist_ok=True)
