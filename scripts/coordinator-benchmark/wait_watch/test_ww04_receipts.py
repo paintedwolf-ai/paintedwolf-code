@@ -53,13 +53,16 @@ def storage(root, case, statements):
 class WW04ReceiptTests(unittest.TestCase):
     def test_c07_forwards_the_condition_and_checks_the_resumed_message(self):
         case = suite_ww04.WW04_SLOTS[0]
-        for resumed in ("Completion for watch-17", "A different completion"):
+        for resumed in ("Wait ended: watch_match (satisfied)\n\nwatch-17 exited", "A different completion"):
             with self.subTest(resumed=resumed), sidecar_fixture() as fixture:
                 root, app, driver, collector, parked = fixture
                 reply = watch_reply("watch-17", "id-17")
                 driver.call_command.return_value = ("command", {"outcome": "running"}, "program-9")
-                driver.call_watch.side_effect = (reply, ("invalid", {"outcome": "rejected"}, {}))
-                driver.call_wait.return_value = ("wait", {"outcome": "returned"}, {"status": "parked"})
+                driver.call_watch.side_effect = (
+                    reply,
+                    ("invalid", {"outcome": "rejected", "codes": ["WATCH_CONDITION_INVALID"]}, {}),
+                )
+                driver.call_wait.return_value = ("wait", {"outcome": "completed"}, {"status": "parked"})
                 driver.await_pending.return_value = {"messages": [{"content": resumed}]}
                 with patch.object(suite_ww04, "ProcessBarrier") as barrier:
                     bundle = suite_ww04.run_slot_c07(root, engine_bin=None, seed=5, timeout_s=1)
@@ -71,7 +74,7 @@ class WW04ReceiptTests(unittest.TestCase):
                 parked.assert_called_once()
                 barrier.return_value.release.assert_called_once()
                 self.assertTrue(bundle["checks"]["actionable_recovery_on_invalid_arg"])
-                self.assertEqual(bundle["verdict"], "pass" if resumed.endswith("watch-17") else "fail")
+                self.assertEqual(bundle["verdict"], "pass" if "watch-17" in resumed else "fail")
                 self.assertEqual(json.loads((root / case / "evidence-bundle.json").read_text()), bundle)
                 app.close.assert_called_once_with(cleanup=False)
                 collector.return_value.close.assert_called_once()
