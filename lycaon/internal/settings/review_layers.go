@@ -62,23 +62,17 @@ func (s *ReviewStore) Snapshot(scope llm.SettingsScope, projectDir string) (Revi
 		}
 		snap.Inherited = normalizeReviewConfig(inherited)
 		if projectDir != "" {
-			if cached, ok := s.projectCache[projectDir]; ok {
-				snap.Owned = normalizeReviewConfig(cached)
+			proj, ok, rejected := s.readProject(projectDir)
+			switch {
+			case ok:
+				snap.Owned = normalizeReviewConfig(proj)
 				snap.MergedFrom = append(snap.MergedFrom, "project")
 				snap.Effective = mergeReviewConfig(snap.Inherited, snap.Owned)
-			} else {
-				proj, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
-				switch {
-				case ok:
-					snap.Owned = normalizeReviewConfig(proj)
-					snap.MergedFrom = append(snap.MergedFrom, "project")
-					snap.Effective = mergeReviewConfig(snap.Inherited, snap.Owned)
-				case rejected != nil:
-					snap.Rejected = rejections(rejected)
-					snap.Effective = mergeReviewConfig(snap.Inherited, ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}})
-				default:
-					snap.Effective = snap.Inherited
-				}
+			case rejected != nil:
+				snap.Rejected = rejections(rejected)
+				snap.Effective = mergeReviewConfig(snap.Inherited, ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}})
+			default:
+				snap.Effective = snap.Inherited
 			}
 		} else {
 			snap.Effective = snap.Inherited
@@ -125,7 +119,6 @@ func (s *ReviewStore) PutScoped(scope llm.SettingsScope, projectDir string, cfg 
 		if err := writeSettingsFile(projectReviewPath(projectDir), data); err != nil {
 			return err
 		}
-		s.projectCache[projectDir] = next
 	default:
 		if err := writeSettingsFile(s.globalPath, data); err != nil {
 			return err
