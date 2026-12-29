@@ -22,7 +22,11 @@ import {
   sessionRunningBackgroundCount,
   onProjectBackgroundEvent,
 } from "../../project/project-background-store.ts";
-import { confirmChatDelete } from "../../session/confirm-chat-delete.ts";
+import type { DeleteSessionCallOptions } from "../../chat/session/session-retirement.ts";
+import {
+  confirmChatDeleteWithAdmission,
+  deleteSessionAdmissionFor,
+} from "../../session/confirm-chat-delete.ts";
 import { exportSessionTranscript } from "../../settings/storage/data-backup-actions.ts";
 import { sessionLifecycleMenuItems } from "../../session/session-lifecycle-menu.ts";
 import { formatRelativeTime } from "../../time/time-copy.ts";
@@ -53,7 +57,10 @@ type Props = {
   onOpenSession: (sessionId: string) => void;
   onSetArchived: (row: SessionSummary, archived: boolean) => Promise<boolean>;
   onSetPinned: (row: SessionSummary, pinned: boolean) => Promise<boolean>;
-  onDeleteSession: (row: SessionSummary) => Promise<boolean>;
+  onDeleteSession: (
+    row: SessionSummary,
+    opts?: DeleteSessionCallOptions,
+  ) => Promise<boolean>;
   onOpenRunning?: () => void;
   /** Set when a routed jump (Crossbar go-to, card CTA) landed here. */
   back?: StageBack | null;
@@ -180,10 +187,12 @@ export function ProjectChatsView(props: Props) {
     setSelected(next);
   };
   const toggleSelect = (id: string, on: boolean) => {
-    const next = new Set(selected());
-    if (on) next.add(id);
-    else next.delete(id);
-    setSelected(next);
+    setSelected((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   };
   const clearSelection = () => setSelected(new Set<string>());
 
@@ -221,24 +230,61 @@ export function ProjectChatsView(props: Props) {
     afterMutation();
   };
 
+  let projectSwitchGen = 0;
+  createEffect(() => props.projectId, () => {
+    projectSwitchGen += 1;
+  });
+
   const deleteChats = async (ids: readonly string[]) => {
     if (ids.length === 0) return;
-    const targets = ids.map((id) => {
-      const row = rows().find((candidate) => candidate.id === id);
-      return { sessionId: id, title: row ? rowTitle(row) : sessionTitle(undefined) };
-    });
-    if (
-      !(await confirmChatDelete({
-        count: ids.length,
-        projectId: props.projectId,
+    const startGen = projectSwitchGen;
+    const targetProjectId = props.projectId;
+    const isStale = () =>
+      projectSwitchGen !== startGen || props.projectId !== targetProjectId;
+    let pendingIds = [...ids];
+
+    while (pendingIds.length > 0) {
+      const targets = pendingIds.map((id) => {
+        const row = rows().find((candidate) => candidate.id === id);
+        return { sessionId: id, title: row ? rowTitle(row) : sessionTitle(undefined) };
+      });
+      const admission = await confirmChatDeleteWithAdmission({
+        count: pendingIds.length,
+        projectId: targetProjectId,
         chats: targets,
         client: getLycaonClient(),
         onOpenRunning: props.onOpenRunning,
-      }))
-    ) {
-      return;
+        isStale,
+      });
+      if (!admission || isStale()) return;
+
+      let retryFromIndex = -1;
+      for (let i = 0; i < pendingIds.length; i += 1) {
+        if (isStale()) return;
+        const id = pendingIds[i];
+        if (!id) continue;
+        const row = rows().find((candidate) => candidate.id === id);
+        if (!row) continue;
+        let backgroundChanged = false;
+        const deleted = await props.onDeleteSession(row, {
+          admission: deleteSessionAdmissionFor(admission, id),
+          onBackgroundChanged: () => {
+            backgroundChanged = true;
+          },
+        });
+        if (deleted) {
+          deselect(id);
+          continue;
+        }
+        if (backgroundChanged) {
+          retryFromIndex = i;
+          break;
+        }
+      }
+      void refetch();
+      if (retryFromIndex < 0) return;
+      pendingIds = pendingIds.slice(retryFromIndex);
     }
-    await runBatch(ids, (row) => props.onDeleteSession(row));
   };
 
   const backgroundRunningFor = (row: SessionSummary) =>

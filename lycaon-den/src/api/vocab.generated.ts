@@ -466,6 +466,7 @@ export const API_ERROR_CODE = {
   CHECKPOINT_NOT_FOUND: "checkpoint_not_found",
   APPROVAL_GRANT_NOT_FOUND: "approval_grant_not_found",
   SESSION_NOT_IDLE: "session_not_idle",
+  SESSION_BACKGROUND_CHANGED: "session_background_changed",
   PROMPT_RECOVERY_STALE: "prompt_recovery_stale",
   REWIND_ANCHOR_NOT_FOUND: "rewind_anchor_not_found",
   REWIND_ANCHOR_INELIGIBLE: "rewind_anchor_ineligible",
