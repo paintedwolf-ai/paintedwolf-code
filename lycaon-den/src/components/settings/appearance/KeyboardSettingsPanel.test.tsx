@@ -551,7 +551,7 @@ describe("matchesShortcutQuery", () => {
 describe("Overlay command sequence restriction", () => {
   it("refuses saving a two-key sequence for an overlay command and keeps the default for a saved one", async () => {
     const { liveResolvedKeymap } = await import("../../../contributions/frame-keymap.ts");
-    const overlayBindingId = stockBindingId("overlay-dismiss");
+    const overlayBindingId = stockBindingId("list-confirm");
     const defaultChords = liveResolvedKeymap("macos", {}).byDeclaration.get(overlayBindingId);
     expect(defaultChords?.length).toBeGreaterThan(0);
 
@@ -561,13 +561,18 @@ describe("Overlay command sequence restriction", () => {
     expect(result.ok).toBe(false);
     expect(shortcutOverrides()[overlayBindingId]).toBeUndefined();
 
-    // Even if a two-key sequence for an overlay command was persisted earlier,
-    // keymap resolution ignores it and keeps the default chord.
+    // Even if a two-key sequence for an overlay command is passed directly to
+    // keymap resolution or loaded from persisted app state, it is ignored and
+    // the default chord is kept.
+    const directResolved = liveResolvedKeymap("macos", { [overlayBindingId]: seq });
+    expect(directResolved.byDeclaration.get(overlayBindingId)).toEqual(defaultChords);
+
     setAppStateSnapshot({
       ...EMPTY_APP_STATE_V1,
       shortcuts: { overrides: { [overlayBindingId]: seq } },
     });
     syncShortcutPrefsFromSnapshot();
+    expect(shortcutOverrides()[overlayBindingId]).toBeUndefined();
     const resolved = liveResolvedKeymap("macos", shortcutOverrides());
     expect(resolved.byDeclaration.get(overlayBindingId)).toEqual(defaultChords);
   });

@@ -189,6 +189,7 @@ export function resolveShortcutOverrides(
     if (!parsed) continue;
     if (parsed.kind === "chord" && parsed.chord === leaderChord) continue;
     if (parsed.kind === "sequence" && parsed.leader !== leaderChord) continue;
+    if (parsed.kind === "sequence" && declaration.scope === COMMAND_SCOPE.OVERLAY) continue;
     next[declaration.id] = binding;
   }
 

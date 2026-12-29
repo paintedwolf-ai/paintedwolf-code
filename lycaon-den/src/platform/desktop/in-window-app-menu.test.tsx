@@ -325,14 +325,18 @@ describe("Shortcut overrides", () => {
       );
       expect(before?.shortcut).toBeDefined();
 
+      tauri = false;
       const saved = await saveShortcutOverride(bindingId, "Mod+Shift+L");
+      tauri = true;
       expect(saved).toEqual({ ok: true });
       const rebound = section(inWindowAppMenuItems(), "Help").submenu.find(
         (item) => item.testId === itemTestId,
       );
       expect(rebound?.shortcut).toBe(displayBinding("Mod+Shift+L"));
 
+      tauri = false;
       await clearShortcutOverride(bindingId);
+      tauri = true;
       const restored = section(inWindowAppMenuItems(), "Help").submenu.find(
         (item) => item.testId === itemTestId,
       );
