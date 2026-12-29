@@ -48,3 +48,16 @@ func TestParseTemplateTreeAndExpressions(t *testing.T) {
 		t.Fatalf("Identifiers() = %q, want has_git,on_worker_branch", got)
 	}
 }
+
+func TestSplitForClauseAcceptsReversedSorted(t *testing.T) {
+	t.Parallel()
+	for _, tmpl := range []string{
+		`{% for x in items reversed sorted %}{{ x }}{% endfor %}`,
+		`{% for x in items reversed %}{{ x }}{% endfor %}`,
+		`{% for x in items sorted %}{{ x }}{% endfor %}`,
+	} {
+		if _, err := pongoplain.ParseTemplateTree(tmpl); err != nil {
+			t.Fatalf("ParseTemplateTree(%q) failed: %v", tmpl, err)
+		}
+	}
+}

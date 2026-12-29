@@ -397,3 +397,64 @@ func TestPricingHostCloseStopsWaitingWithItsContext(t *testing.T) {
 		t.Fatalf("models-dev meta after close = %+v, want settled", meta)
 	}
 }
+
+func TestPricingHostCloseWaitsForInFlightRefreshAndRefusesAfterClose(t *testing.T) {
+	store, err := settings.NewPricingStoreAt(filepath.Join(t.TempDir(), "pricing.yaml"))
+	testutil.FailErr(t, "NewPricingStoreAt", err)
+	cfg, err := pricing.LoadSourcesConfig()
+	testutil.FailErr(t, "LoadSourcesConfig", err)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var fetches atomic.Int32
+	host := &settings.PricingHost{
+		Store:    store,
+		Catalog:  cfg,
+		CacheDir: t.TempDir(),
+		Tracker:  costtest.NewTracker(t, cost.NoopPricer{}),
+		GetBytes: func(ctx context.Context, _ string) ([]byte, error) {
+			if fetches.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			return nil, ctx.Err()
+		},
+		ModelFeed: newHostFeed(t),
+		Kinds:     stubKinds{},
+	}
+
+	on := true
+	testutil.FailErr(t, "PutGlobal", store.PutGlobal(settings.PricingUserOverlay{
+		CostTrackingEnabled: &on,
+		Sources: []settings.PricingSourcePref{
+			{ID: "models-dev", Enabled: false},
+			{ID: "litellm", Enabled: true},
+			{ID: "ai-pricing-fyi", Enabled: false},
+		},
+	}))
+
+	refreshDone := make(chan error, 1)
+	go func() {
+		_, rerr := host.RefreshSource(t.Context(), "litellm")
+		refreshDone <- rerr
+	}()
+	<-started
+
+	shortCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := host.Close(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Close with in-flight manual RefreshSource = %v, want context.DeadlineExceeded", err)
+	}
+
+	close(release)
+	<-refreshDone
+	testutil.FailErr(t, "Close after manual refresh finished", host.Close(t.Context()))
+
+	callsBefore := fetches.Load()
+	if _, err := host.RefreshSource(t.Context(), "litellm"); err == nil {
+		t.Fatal("RefreshSource after Close succeeded, want error")
+	}
+	if fetches.Load() != callsBefore {
+		t.Fatalf("RefreshSource after Close invoked fetcher (%d -> %d)", callsBefore, fetches.Load())
+	}
+}

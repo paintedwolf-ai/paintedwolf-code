@@ -113,7 +113,7 @@ func (m *ToolResults) EnrichTool(
 		PlanProgress: eval.PlanProgress, PlanContent: eval.PlanContent, BlueprintPath: eval.BlueprintPath,
 		Workflow: wfEval, BatchPhase: batchPhase, Facts: facts,
 	})
-	merged := facts.Merge(enriched.Facts)
+	merged := enriched.Facts
 	if merged.HasCode(policycode.WorkflowGateBlocked) {
 		m.Guidance.Emit(ctx, sess.ID, anchor.GateBlocked, anchor.Envelope{})
 		_ = m.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sess.ID, anchor.PhaseAdvanced, anchor.GateBlocked, "", anchor.Envelope{})

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -151,6 +152,8 @@ func resolveOperatorConfigs(docs []any, rs *RuleSet) (map[string]string, error) 
 			return nil, configErr("configuration field \"oar_config\" %s names a minor version above this engine's own (%d.%d)", version, configMajor, configMinor)
 		}
 
+		seenInDoc := map[string]string{}
+
 		disableRaw := obj["disable"]
 		if disableRaw == nil {
 			disableRaw = []any{}
@@ -174,6 +177,10 @@ func resolveOperatorConfigs(docs []any, rs *RuleSet) (map[string]string, error) 
 			if target.Mandatory {
 				return nil, configErr("configuration disables %s, whose mandatory is true", target.Qualified())
 			}
+			if prev, dup := seenInDoc[target.Qualified()]; dup {
+				return nil, configErr("configuration document names rule %s twice (%q and %q)", target.Qualified(), prev, ref)
+			}
+			seenInDoc[target.Qualified()] = ref
 			effective[target.Qualified()] = configDisabled
 		}
 
@@ -185,7 +192,13 @@ func resolveOperatorConfigs(docs []any, rs *RuleSet) (map[string]string, error) 
 		if !ok {
 			return nil, configErr("configuration field \"enforcement\" must be an object")
 		}
-		for raw, value := range enforcement {
+		enforcementKeys := make([]string, 0, len(enforcement))
+		for raw := range enforcement {
+			enforcementKeys = append(enforcementKeys, raw)
+		}
+		slices.Sort(enforcementKeys)
+		for _, raw := range enforcementKeys {
+			value := enforcement[raw]
 			if !configIDRE.MatchString(raw) && !configQualifiedRefRE.MatchString(raw) {
 				return nil, configErr("configuration field \"enforcement\" holds malformed rule reference %q", raw)
 			}
@@ -203,6 +216,10 @@ func resolveOperatorConfigs(docs []any, rs *RuleSet) (map[string]string, error) 
 			if target.Mandatory && s != "enforce" {
 				return nil, configErr("configuration downgrades %s to %s, whose mandatory is true", target.Qualified(), s)
 			}
+			if prev, dup := seenInDoc[target.Qualified()]; dup {
+				return nil, configErr("configuration document names rule %s twice (%q and %q)", target.Qualified(), prev, raw)
+			}
+			seenInDoc[target.Qualified()] = raw
 			effective[target.Qualified()] = s
 		}
 	}
