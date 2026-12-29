@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"context"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"testing"
 
@@ -10,6 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func (r *Runner) recordFindingHistory(ctx context.Context, job *api.CodeScan) {
+	r.recordFindingHistoryWithBase(ctx, job, nil)
+}
 
 func TestRunnerRecordsFirstObservationEvenWhenBaseContainsFinding(t *testing.T) {
 	root := ledgerRoot(t)
