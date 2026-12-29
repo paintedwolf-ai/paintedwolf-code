@@ -184,30 +184,26 @@ func (r *mdRenderer) list(n *ast.List, depth int) []block {
 	return out
 }
 
-// listItem puts the marker beside the item's first line only; later lines
-// leave the marker column empty so wrapped text hangs under text, not bullet.
+// listItem puts the marker beside the item's first line only; later lines and
+// subsequent blocks leave the marker column empty so content hangs under text.
 func (r *mdRenderer) listItem(li *ast.ListItem, marker string, markerSpan, contentSpan, depth int) []block {
-	var body ast.Node
-	for c := li.FirstChild(); c != nil; c = c.NextSibling() {
-		if _, ok := c.(*ast.List); ok {
-			continue
-		}
-		body = c
-		break
-	}
-
 	var out []block
-	if body != nil {
-		segs := r.runs(body)
-		if len(segs) > 0 {
-			out = append(out, r.itemRows(flattenSegments(segs), marker, markerSpan, contentSpan, depth))
-		}
-	}
-
+	usedMarker := false
 	for c := li.FirstChild(); c != nil; c = c.NextSibling() {
 		if nested, ok := c.(*ast.List); ok {
 			out = append(out, r.list(nested, depth+1)...)
+			continue
 		}
+		segs := r.runs(c)
+		if len(segs) == 0 {
+			continue
+		}
+		itemMarker := ""
+		if !usedMarker {
+			itemMarker = marker
+			usedMarker = true
+		}
+		out = append(out, r.itemRows(flattenSegments(segs), itemMarker, markerSpan, contentSpan, depth))
 	}
 	return out
 }
@@ -236,7 +232,7 @@ func (r *mdRenderer) itemRows(runs []inlineRun, marker string, markerSpan, conte
 	for i, ln := range lines {
 		height := ln.height()
 		rr := row.New(height)
-		if i == 0 {
+		if i == 0 && marker != "" {
 			rr.Add(col.New(markerSpan).Add(newInlineText(
 				r.ms,
 				[]inlineRun{{Text: marker}},

@@ -60,13 +60,13 @@ func (a *NextAction) UnmarshalJSON(raw []byte) error {
 func (a NextAction) CommandFollowup() (NextAction, error) {
 	switch a.Tool {
 	case "read", "grep", "find", "list_dir", "summarize":
-		path, err := quoteActionOperand(a.Path)
-		if err != nil {
-			return NextAction{}, err
-		}
 		var command string
 		switch a.Tool {
 		case "read":
+			path, err := quoteActionOperand(a.Path)
+			if err != nil {
+				return NextAction{}, err
+			}
 			if a.Lines == "" {
 				command = "cat -- " + path
 			} else {
@@ -77,21 +77,53 @@ func (a NextAction) CommandFollowup() (NextAction, error) {
 				command = fmt.Sprintf("sed -n '%d,%dp' -- %s", first, last, path)
 			}
 		case "grep":
+			path, err := quoteActionOperand(a.Path)
+			if err != nil {
+				return NextAction{}, err
+			}
 			pattern, err := quoteActionOperand(a.Pattern)
 			if err != nil {
 				return NextAction{}, err
 			}
 			command = "rg -n -e " + pattern + " -- " + path
 		case "find":
+			path, err := quoteActionOperand(a.Path)
+			if err != nil {
+				return NextAction{}, err
+			}
 			command = "find -- " + path
 		case "list_dir":
+			path, err := quoteActionOperand(a.Path)
+			if err != nil {
+				return NextAction{}, err
+			}
 			command = "ls -a -- " + path
 		case "summarize":
-			if len(a.Paths) != 0 || a.Path == "" {
-				return NextAction{}, fmt.Errorf("native summary follow-up requires one path")
+			var paths []string
+			if a.Path != "" {
+				paths = append(paths, a.Path)
 			}
-			command = "summarize --path " + path
-			for _, option := range []struct{ name, value string }{{"--focus", a.Task}, {"--cursor", a.Cursor}} {
+			for _, p := range a.Paths {
+				if p != "" {
+					paths = append(paths, p)
+				}
+			}
+			if len(paths) == 0 {
+				return NextAction{}, fmt.Errorf("native summary follow-up requires at least one path")
+			}
+			command = "summarize"
+			for _, rawPath := range paths {
+				quoted, err := quoteActionOperand(rawPath)
+				if err != nil {
+					return NextAction{}, err
+				}
+				command += " --path " + quoted
+			}
+			for _, option := range []struct{ name, value string }{
+				{"--focus", a.Task},
+				{"--pattern", a.Pattern},
+				{"--cursor", a.Cursor},
+			} {
 				if option.value == "" {
 					continue
 				}

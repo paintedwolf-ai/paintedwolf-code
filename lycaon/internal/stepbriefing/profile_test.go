@@ -15,6 +15,7 @@ import (
 type fakeLedger struct {
 	effects map[string]sourceledger.Effect
 	windows map[string]sourceledger.CommandWindow
+	gits    map[string]sourceledger.GitTransition
 	groups  map[string][]sourceledger.Effect
 }
 
@@ -36,8 +37,17 @@ func (l fakeLedger) CommandWindows(_ context.Context, ids []string) (map[string]
 	return l.windows, nil
 }
 
-func (fakeLedger) GitTransitionsByIDs(context.Context, []string) (map[string]sourceledger.GitTransition, error) {
-	return nil, nil
+func (l fakeLedger) GitTransitionsByIDs(_ context.Context, ids []string) (map[string]sourceledger.GitTransition, error) {
+	if len(l.gits) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]sourceledger.GitTransition, len(ids))
+	for _, id := range ids {
+		if g, ok := l.gits[id]; ok {
+			out[id] = g
+		}
+	}
+	return out, nil
 }
 
 func (l fakeLedger) CompareEffect(_ context.Context, _, id string) (sourceledger.Comparison, error) {
@@ -53,7 +63,7 @@ func (fakeCause) ReadActionCause(context.Context, briefing.ActionRef) (briefing.
 }
 
 func agentEffect(id string) sourceledger.Effect {
-	return sourceledger.Effect{ID: id, FileID: "f-" + id, Path: "a.go", AfterVersionID: "v-" + id, SessionID: "s", ToolCallID: "call"}
+	return sourceledger.Effect{ID: id, RootID: "r", FileID: "f-" + id, Path: "a.go", AfterVersionID: "v-" + id, SessionID: "s", ToolCallID: "call"}
 }
 
 func target(t wire.SourceStepBriefingTarget) briefing.Target {
@@ -64,7 +74,7 @@ func target(t wire.SourceStepBriefingTarget) briefing.Target {
 func TestEffectStepAsksPurposeAndChange(t *testing.T) {
 	ledger := fakeLedger{effects: map[string]sourceledger.Effect{"e1": agentEffect("e1")}}
 	request, err := New(ledger, fakeCause{}).Resolve(t.Context(), target(wire.SourceStepBriefingTarget{Kind: "effect", TargetKey: "e1", ScopeFingerprint: fingerprint("e1", "v-e1"),
-		Scope: wire.SourceStepBriefingScope{Kind: "file", RootIds: []string{"r"}}}))
+		Scope: wire.SourceStepBriefingScope{Kind: "file", RootIds: []string{"r"}, FileID: "f-e1"}}))
 	testutil.FailErr(t, "resolve", err)
 	ids := []string{}
 	for _, section := range request.Sections {
@@ -118,7 +128,7 @@ func TestEffectNamedByIDMatchesTheWalkTarget(t *testing.T) {
 	fromGutter, err := profile.Resolve(t.Context(), target(wire.SourceStepBriefingTarget{Kind: "effect", TargetKey: "e1"}))
 	testutil.FailErr(t, "resolve by id", err)
 	fromWalk, err := profile.Resolve(t.Context(), target(wire.SourceStepBriefingTarget{Kind: "effect", TargetKey: "e1", ScopeFingerprint: fingerprint("e1", "v-e1"),
-		Scope: wire.SourceStepBriefingScope{Kind: "file", RootIds: []string{""}, FileID: "f-e1"}}))
+		Scope: wire.SourceStepBriefingScope{Kind: "file", RootIds: []string{"r"}, FileID: "f-e1"}}))
 	testutil.FailErr(t, "resolve from walk", err)
 	if fromGutter.TargetKey != fromWalk.TargetKey || fromGutter.ScopeFingerprint != fromWalk.ScopeFingerprint {
 		t.Fatalf("gutter %s/%s, walk %s/%s", fromGutter.TargetKey, fromGutter.ScopeFingerprint, fromWalk.TargetKey, fromWalk.ScopeFingerprint)
@@ -129,5 +139,42 @@ func TestEffectNamedByIDMatchesTheWalkTarget(t *testing.T) {
 		if a != b {
 			t.Fatalf("section %s hashes differ", fromGutter.Sections[i].ID)
 		}
+	}
+}
+
+func TestCommandStepExcludesGitOwnedEffectsAndValidatesScope(t *testing.T) {
+	cmdOnly := sourceledger.Effect{ID: "e-cmd", RootID: "root", FileID: "f-cmd", Path: "a.go", AfterVersionID: "v-cmd", CommandWindowID: "c1"}
+	gitOwned := sourceledger.Effect{ID: "e-git", RootID: "root", FileID: "f-git", Path: "b.go", AfterVersionID: "v-git", CommandWindowID: "c1", GitTransitionID: "g1"}
+	ledger := fakeLedger{
+		windows: map[string]sourceledger.CommandWindow{"c1": {ID: "c1", ProjectID: "p", State: wire.SourceCommandWindowClosed, SessionID: "s", ToolCallID: "call"}},
+		gits:    map[string]sourceledger.GitTransition{"g1": {ID: "g1", ProjectID: "p", RootID: "root", SessionID: "s", ToolCallID: "call"}},
+		groups: map[string][]sourceledger.Effect{
+			"c1": {cmdOnly, gitOwned},
+			"g1": {gitOwned},
+		},
+	}
+	page := wire.SourceWalkResponse{
+		GitChanges: []wire.SourceGitChange{{ID: "g1", Ordinal: 2, RootID: "root"}},
+		Commands:   []wire.SourceCommandWindow{{ID: "c1", Ordinal: 1}},
+		Files: []wire.SourceWalkFile{{Effects: []wire.SourceWalkEffect{
+			effect("e-cmd", 1, func(e *wire.SourceWalkEffect) { e.CommandID = ptr("c1") }),
+			effect("e-git", 2, func(e *wire.SourceWalkEffect) { e.CommandID = ptr("c1"); e.GitChangeID = ptr("g1") }),
+		}}},
+	}
+	targets := Targets(page)
+	cmdTarget := targets["command:c1"]
+	profile := New(ledger, fakeCause{})
+
+	req, err := profile.Resolve(t.Context(), target(cmdTarget))
+	testutil.FailErr(t, "resolve command step excluding git-owned effect", err)
+	last := req.Sections[len(req.Sections)-1]
+	if last.ID != "outcome" || last.Text != "Changed 1 file" {
+		t.Fatalf("command outcome = %+v, want Changed 1 file (git-owned effect must not be double-counted)", last)
+	}
+
+	badScope := cmdTarget
+	badScope.Scope = wire.SourceStepBriefingScope{Kind: wire.SourceStepBriefingScopeKindFile, RootIds: []string{"other-root"}, FileID: "forged"}
+	if _, err := profile.Resolve(t.Context(), target(badScope)); !errors.Is(err, briefing.ErrInvalidTarget) {
+		t.Fatalf("forged scope resolve err = %v, want ErrInvalidTarget", err)
 	}
 }

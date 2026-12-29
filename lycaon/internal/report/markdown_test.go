@@ -38,6 +38,24 @@ func TestMdToRows_CommonNodes(t *testing.T) {
 	}
 }
 
+func TestMdToBlocks_ListItemPreservesMultipleParagraphsWithSingleMarker(t *testing.T) {
+	md := "- First paragraph in item.\n\n  Second paragraph in item.\n"
+	blocks := mdToBlocks(testMeasurer(t), md)
+	joined := joinRowValues(blocks)
+	if !strings.Contains(joined, "First paragraph in item.") {
+		t.Fatalf("missing first paragraph in %q", joined)
+	}
+	if !strings.Contains(joined, "Second paragraph in item.") {
+		t.Fatalf("missing second paragraph in %q", joined)
+	}
+	if count := strings.Count(joined, "•"); count != 1 {
+		t.Fatalf("bullet marker count = %d, want 1 in %q", count, joined)
+	}
+	if strings.Index(joined, "First paragraph in item.") > strings.Index(joined, "Second paragraph in item.") {
+		t.Fatalf("paragraphs out of order in %q", joined)
+	}
+}
+
 func TestMdToBlocks_GFMTableRendersAsTable(t *testing.T) {
 	md := "| Area | Result |\n| --- | --- |\n| egress | pass |\n\n> quoted exotic"
 	joined := joinRowValues(mdToBlocks(testMeasurer(t), md))
