@@ -293,6 +293,21 @@ pub(super) fn await_child_ready<F>(
 where
     F: Fn(StartupProgress),
 {
+    await_child_ready_with_hook(state, child_pid, stdout, closed, emit, &|| {})
+}
+
+pub(super) fn await_child_ready_with_hook<F, H>(
+    state: &SidecarState,
+    child_pid: u32,
+    stdout: ChildStdout,
+    closed: mpsc::Sender<()>,
+    emit: &F,
+    before_ready_commit: &H,
+) -> Result<u16, SidecarStartError>
+where
+    F: Fn(StartupProgress),
+    H: Fn(),
+{
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || read_startup_records(stdout, tx, closed));
 
@@ -338,6 +353,7 @@ where
                         return Err(failure);
                     }
                     StartupKind::Ready => {
+                        before_ready_commit();
                         let _gate = state.start_gate.lock().unwrap();
                         if state.cancel_start.load(Ordering::Acquire) {
                             return Err(SidecarStartError::Cancelled(

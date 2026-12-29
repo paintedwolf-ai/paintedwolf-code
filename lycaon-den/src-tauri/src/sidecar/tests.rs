@@ -269,48 +269,27 @@ fn cancel_marks_only_an_active_startup() {
 #[cfg(unix)]
 #[test]
 fn cancel_during_recv_timeout_prevents_ready_port_and_ready_blocks_late_cancel() {
-    use std::io::Write;
-    use std::sync::Arc;
-
-    // Order 1: cancel arrives while await_child_ready is waiting in recv_timeout,
-    // and Ready is emitted immediately afterwards before the poll interval expires.
-    let state = Arc::new(SidecarState::new());
+    // Order 1: cancel arrives after the loop checked cancel_start and before Ready commits.
+    let state = SidecarState::new();
     let script = r#"
-printf '{"protocol":1,"sequence":1,"pid":%s,"kind":"phase","phase":"providers","elapsed_ms":10}\n' "$$"
-IFS= read -r _
-printf '{"protocol":1,"sequence":2,"pid":%s,"kind":"ready","phase":"ready","elapsed_ms":20,"port":43124}\n' "$$"
+printf '{"protocol":1,"sequence":1,"pid":%s,"kind":"ready","phase":"ready","elapsed_ms":20,"port":43124}\n' "$$"
 exec sleep 1000000
 "#;
     let mut child = Command::new("sh")
         .args(["-c", script])
-        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .expect("spawn race fixture");
     let pid = child.id();
-    let mut stdin = child.stdin.take().expect("fixture stdin");
     let stdout = child.stdout.take().expect("fixture stdout");
     *state.process.lock().unwrap() = Some(child);
     state.starting.store(true, Ordering::Release);
 
-    let (phase_tx, phase_rx) = std::sync::mpsc::channel();
-    let cancel_state = state.clone();
-    let racer = std::thread::spawn(move || {
-        phase_rx.recv().expect("phase progress");
-        // Allow await_child_ready to enter rx.recv_timeout(100ms).
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        assert!(cancel_sidecar_start(&cancel_state));
-        let _ = writeln!(stdin, "go");
-        let _ = stdin.flush();
-    });
-
     let (closed, _exit_watch) = std::sync::mpsc::channel();
-    let result = await_child_ready(&state, pid, stdout, closed, &|progress| {
-        if progress.phase == StartupPhase::Providers {
-            let _ = phase_tx.send(());
-        }
-    });
-    racer.join().expect("join racer");
+    let result =
+        startup::await_child_ready_with_hook(&state, pid, stdout, closed, &|_| {}, &|| {
+            assert!(cancel_sidecar_start(&state));
+        });
     kill_child(&mut *state.process.lock().unwrap());
     assert!(
         matches!(result, Err(SidecarStartError::Cancelled(_))),

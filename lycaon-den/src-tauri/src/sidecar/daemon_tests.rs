@@ -14,25 +14,16 @@ fn poll_health_on_host_times_out_when_server_accepts_without_replying() {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let server = std::thread::spawn(move || {
         if let Ok((_stream, _)) = listener.accept() {
-            let _ = stop_rx.recv_timeout(Duration::from_secs(10));
+            let _ = stop_rx.recv();
         }
     });
 
     let started = Instant::now();
-    let (done_tx, done_rx) = mpsc::channel();
-    let worker = std::thread::spawn(move || {
-        let _ = done_tx.send(poll_health_on_host("127.0.0.1", port));
-    });
-
-    let result = done_rx.recv_timeout(Duration::from_secs(4));
+    let health_result = poll_health_on_host("127.0.0.1", port);
     let elapsed = started.elapsed();
     let _ = stop_tx.send(());
     let _ = server.join();
-    if result.is_ok() {
-        let _ = worker.join();
-    }
 
-    let health_result = result.expect("poll_health_on_host must return within its 2s deadline even when a server stalls");
     assert!(
         health_result.is_err(),
         "stalling server must fail health check, got {health_result:?}"
