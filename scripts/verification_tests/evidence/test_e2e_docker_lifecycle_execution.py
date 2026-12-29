@@ -620,6 +620,104 @@ exec sleep 60
             stack_b.shutdown()
             stack_b.server_close()
 
+    def test_persist_project_survives_different_tz_and_locale(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="e2e-tz-locale-") as tmp:
+            tmp_path = Path(tmp)
+            stub_bin = tmp_path / "bin"
+            stub_bin.mkdir()
+            down_log = tmp_path / "down.log"
+            projects_dir = tmp_path / "projects"
+            projects_dir.mkdir()
+            state_dir = tmp_path / "owner-state"
+            state_dir.mkdir()
+            ready_fifo = tmp_path / "ready.fifo"
+            os.mkfifo(ready_fifo)
+
+            _write_executable(
+                stub_bin / "docker",
+                f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "info" ]]; then exit 0; fi
+if [[ "${{1:-}}" == "compose" && "${{2:-}}" == "ls" ]]; then
+  printf '%s\\n' lycae2etz0001
+  exit 0
+fi
+if [[ "${{1:-}}" == "compose" ]]; then
+  proj=""
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "-p" ]]; then proj="$2"; shift 2; continue; fi
+    shift
+  done
+  printf '%s\\n' "${{proj}}" >> "{down_log}"
+  exit 0
+fi
+exit 0
+""",
+            )
+            base_env = {
+                **os.environ,
+                "PATH": f"{stub_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                "LYCAON_E2E_PROJECTS_DIR": str(projects_dir),
+            }
+            owner_env = {**base_env, "TZ": "UTC0", "LC_ALL": "C"}
+            owner_cmd = f"""
+set -euo pipefail
+export LYCAON_E2E_STATE_DIR="{state_dir}"
+export LYCAON_E2E_PROJECTS_DIR="{projects_dir}"
+source "{REPO_ROOT}/scripts/e2e/docker-lib.sh"
+e2e_docker_persist_project "lycae2etz0001"
+printf 'ready\\n' > "{ready_fifo}"
+exec sleep 60
+"""
+            owner = subprocess.Popen(["bash", "-c", owner_cmd], env=owner_env)
+            try:
+                with ready_fifo.open("r", encoding="utf-8") as fifo:
+                    self.assertEqual(fifo.readline().strip(), "ready")
+
+                # Case 1: Purge from a different TZ must keep the live project.
+                purge_tz = subprocess.run(
+                    ["bash", "-c", f'source "{REPO_ROOT}/scripts/e2e/docker-lib.sh" && e2e_docker_purge_orphan_projects "{REPO_ROOT}"'],
+                    env={**base_env, "TZ": "America/New_York", "LC_ALL": "C"},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(purge_tz.returncode, 0, purge_tz.stderr)
+                self.assertFalse(
+                    down_log.exists() and down_log.read_text(encoding="utf-8").strip(),
+                    "purge under different TZ must not remove a live project",
+                )
+                self.assertIn("lycae2etz0001", purge_tz.stderr)
+
+                # Case 2: Purge from a different LC_ALL must keep the live project.
+                purge_locale = subprocess.run(
+                    ["bash", "-c", f'source "{REPO_ROOT}/scripts/e2e/docker-lib.sh" && e2e_docker_purge_orphan_projects "{REPO_ROOT}"'],
+                    env={**base_env, "TZ": "UTC0", "LC_ALL": "de_DE.UTF-8"},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(purge_locale.returncode, 0, purge_locale.stderr)
+                self.assertFalse(
+                    down_log.exists() and down_log.read_text(encoding="utf-8").strip(),
+                    "purge under different LC_ALL must not remove a live project",
+                )
+                self.assertIn("lycae2etz0001", purge_locale.stderr)
+            finally:
+                owner.terminate()
+                owner.wait()
+
+            # After owner exits, purge under a different TZ removes the orphan.
+            purge_after = subprocess.run(
+                ["bash", "-c", f'source "{REPO_ROOT}/scripts/e2e/docker-lib.sh" && e2e_docker_purge_orphan_projects "{REPO_ROOT}"'],
+                env={**base_env, "TZ": "America/New_York", "LC_ALL": "C"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(purge_after.returncode, 0, purge_after.stderr)
+            removed = down_log.read_text(encoding="utf-8").splitlines() if down_log.exists() else []
+            self.assertEqual(removed, ["lycae2etz0001"])
+
 
 if __name__ == "__main__":
     unittest.main()

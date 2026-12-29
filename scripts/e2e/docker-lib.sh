@@ -167,8 +167,12 @@ e2e_docker_projects_dir() {
   printf '%s\n' "${LYCAON_E2E_PROJECTS_DIR:-${PW_ARTIFACT_ROOT:-${TMPDIR:-/tmp}}/e2e-projects}"
 }
 
+e2e_ps() {
+  TZ=UTC0 LC_ALL=C ps "$@"
+}
+
 e2e_process_started_at() {
-  ps -p "$1" -o lstart= 2>/dev/null | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+  e2e_ps -p "$1" -o lstart= 2>/dev/null | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
 }
 
 # Classify a recorded owner PID using ps (never kill -0, which fails with EPERM for another user).
@@ -177,11 +181,11 @@ e2e_process_status() {
   local pid="$1"
   local expected_started="${2:-}"
   local ps_out ps_err trimmed state current_started
-  if ! ps -p "$$" -o pid= >/dev/null 2>&1; then
+  if ! e2e_ps -p "$$" -o pid= >/dev/null 2>&1; then
     echo "unknown"
     return 0
   fi
-  ps_out="$(ps -p "${pid}" -o stat=,lstart= 2>/dev/null || true)"
+  ps_out="$(e2e_ps -p "${pid}" -o stat=,lstart= 2>/dev/null || true)"
   trimmed="$(printf '%s' "${ps_out}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
   if [[ -n "${trimmed}" ]]; then
     state="${trimmed%%[[:space:]]*}"
@@ -197,7 +201,7 @@ e2e_process_status() {
     echo "live"
     return 0
   fi
-  ps_err="$(ps -p "${pid}" -o stat=,lstart= 2>&1 >/dev/null || true)"
+  ps_err="$(e2e_ps -p "${pid}" -o stat=,lstart= 2>&1 >/dev/null || true)"
   if [[ -n "${ps_err}" ]]; then
     echo "unknown"
     return 0
