@@ -31,6 +31,7 @@ func TestLoadPendingRestoreReverifiesRecordedAppliedFiles(t *testing.T) {
 	testutil.FailErr(t, "write modified live store", os.WriteFile(livePath, []byte("corrupted-after-failure"), 0o600))
 
 	marker := PendingMarker{
+		TransactionID:     txID,
 		LiveStoreFilename: storeRelPath,
 		Operation:         PendingOperationRestore,
 		StagingDir:        stagingDir,
