@@ -369,8 +369,8 @@ func TestStageBundlePreservesExistingPairOnEngineFetchFailure(t *testing.T) {
   import_inventory_sha256: %s
   license: PSF-2.0
   artifacts:
-    - goos: %s
-      goarch: %s
+    - goos: linux
+      goarch: amd64
       library_name: libpw_cpython_wasi.so
       url: http://127.0.0.1:1/unreachable-engine.tar.gz
       sha256: %s
@@ -391,7 +391,7 @@ portable_python_image:
 		baseManifest.Engine.Version, baseManifest.Engine.UpstreamVersion, baseManifest.Engine.Revision,
 		baseManifest.Engine.ABIVersion, baseManifest.Engine.ABIHeaderSHA256, sumHex(wasmBytes),
 		baseManifest.Engine.MeteredWasmSHA256, baseManifest.Engine.ImportInventoryCount, baseManifest.Engine.ImportInventorySHA256,
-		runtime.GOOS, runtime.GOARCH, sumHex(stubLib), len(stubLib),
+		sumHex(stubLib), len(stubLib),
 		im.ImageID, sumHex([]byte("archive")), sumHex(manBytes), pycTreeSHA, sumHex(wasmBytes), baseManifest.Engine.MeteredWasmSHA256)
 
 	manifestPath := filepath.Join(work, "broken-engine-manifest.yaml")
@@ -413,6 +413,8 @@ portable_python_image:
 		"-image-source", srcImg,
 		"-cache-dir", filepath.Join(work, "empty-cache"),
 		"-root", bundleRoot,
+		"-goos", "linux",
+		"-goarch", "amd64",
 	})
 	if err == nil {
 		t.Fatalf("expected stage-bundle to fail when engine fetch fails")
