@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -92,6 +93,7 @@ func NewOutputTruncatedError(
 	maxTokens int,
 	entry modelinfo.Entry,
 	calls []api.ToolCall,
+	diags map[string]toolcontract.ToolCallArgsDiagnostic,
 ) *failure.ProviderOutputTruncatedError {
 	if maxTokens <= 0 && entry.MaxTokens > 0 {
 		maxTokens = entry.MaxTokens
@@ -113,15 +115,42 @@ func NewOutputTruncatedError(
 		out.ConfiguredMaxTokens = entry.MaxTokens
 		out.ProviderMaxTokens = entry.ProviderMaxTokens
 	}
-	RecordToolCalls(out, calls)
+	RecordToolCalls(out, calls, diags)
 	return out
+}
+
+func truncatedArgsBytesForCall(tc api.ToolCall, diags map[string]toolcontract.ToolCallArgsDiagnostic) int {
+	if len(diags) == 0 || strings.TrimSpace(tc.ID) == "" {
+		return 0
+	}
+	if diag, ok := diags[tc.ID]; ok && diag.RawBytes > 0 {
+		return diag.RawBytes
+	}
+	if trimmed := strings.TrimSpace(tc.ID); trimmed != "" && trimmed != tc.ID {
+		if diag, ok := diags[trimmed]; ok && diag.RawBytes > 0 {
+			return diag.RawBytes
+		}
+	}
+	return 0
 }
 
 // RecordToolCalls reports the tool calls of a truncated reply on err: the cut
 // call when one is marked, otherwise that closed calls were withheld.
-func RecordToolCalls(err *failure.ProviderOutputTruncatedError, calls []api.ToolCall) {
-	if tc, ok := FirstTruncatedToolCall(calls); ok && !err.ToolCallTruncated {
-		err.RecordCutCall(strings.TrimSpace(tc.Name), tc.TruncatedArgsBytes())
+func RecordToolCalls(
+	err *failure.ProviderOutputTruncatedError,
+	calls []api.ToolCall,
+	diags map[string]toolcontract.ToolCallArgsDiagnostic,
+) {
+	if err == nil {
+		return
+	}
+	if tc, ok := FirstTruncatedToolCall(calls); ok {
+		rawBytes := truncatedArgsBytesForCall(tc, diags)
+		if !err.ToolCallTruncated {
+			err.RecordCutCall(strings.TrimSpace(tc.Name), rawBytes)
+		} else if err.ToolArgsBytes == 0 && rawBytes > 0 {
+			err.ToolArgsBytes = rawBytes
+		}
 		return
 	}
 	if len(calls) > 0 {
@@ -172,7 +201,7 @@ func EnrichOutputTruncatedError(
 		if cloned.CompletionTokens == 0 && completion.Usage.CompletionTokens > 0 {
 			cloned.CompletionTokens = completion.Usage.CompletionTokens
 		}
-		RecordToolCalls(&cloned, completion.ToolCalls)
+		RecordToolCalls(&cloned, completion.ToolCalls, completion.ToolArgsDiagnostics)
 	}
 	return &cloned
 }
@@ -186,9 +215,10 @@ func EmptyOrTruncatedOutputError(
 	maxTokens int,
 	entry modelinfo.Entry,
 	calls []api.ToolCall,
+	diags map[string]toolcontract.ToolCallArgsDiagnostic,
 ) error {
 	if terminal && failure.IsOutputLimitFinishReason(reason) {
-		return NewOutputTruncatedError(providerID, model, reason, usage, maxTokens, entry, calls)
+		return NewOutputTruncatedError(providerID, model, reason, usage, maxTokens, entry, calls, diags)
 	}
 	return &failure.ProviderEmptyCompletionError{
 		ProviderID: providerID,

@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -152,7 +153,6 @@ func TestLengthTruncatedToolCallRecoversOnceWithHostNotice(t *testing.T) {
 		Name:          "write",
 		ArgsTruncated: true,
 	}
-	truncatedCall.SetTruncatedArgsBytes(384)
 
 	seq := &sequentialLLMClient{
 		completions: []*modelcall.Completion{
@@ -161,6 +161,9 @@ func TestLengthTruncatedToolCallRecoversOnceWithHostNotice(t *testing.T) {
 				Model:        "gpt-4o",
 				FinishReason: "length",
 				ToolCalls:    []api.ToolCall{truncatedCall},
+				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{
+					truncatedCall.ID: {RawBytes: 384, ParseOutcome: "truncated"},
+				},
 			},
 			{
 				ProviderID:   "openai",
@@ -255,7 +258,6 @@ func TestSecondLengthTruncationEndsTurnWithTypedOutcomeAndVisibleNotice(t *testi
 		Name:          "write",
 		ArgsTruncated: true,
 	}
-	truncatedCall.SetTruncatedArgsBytes(512)
 
 	seq := &sequentialLLMClient{
 		completions: []*modelcall.Completion{
@@ -264,12 +266,18 @@ func TestSecondLengthTruncationEndsTurnWithTypedOutcomeAndVisibleNotice(t *testi
 				Model:        "claude-sonnet-4-5",
 				FinishReason: "length",
 				ToolCalls:    []api.ToolCall{truncatedCall},
+				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{
+					truncatedCall.ID: {RawBytes: 512, ParseOutcome: "truncated"},
+				},
 			},
 			{
 				ProviderID:   "anthropic",
 				Model:        "claude-sonnet-4-5",
 				FinishReason: "length",
 				ToolCalls:    []api.ToolCall{truncatedCall},
+				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{
+					truncatedCall.ID: {RawBytes: 512, ParseOutcome: "truncated"},
+				},
 			},
 		},
 	}
