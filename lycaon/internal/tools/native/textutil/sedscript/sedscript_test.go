@@ -231,15 +231,37 @@ func (f *fixtureFile) Next() (Record, error) {
 }
 
 func TestSedNulDelimiterRestoresNulNotNewline(t *testing.T) {
-	out, _, status, err := (fixture{
-		script: "p; p",
-		quiet:  true,
-		nul:    true,
-		inputs: []string{"a"},
-	}).run(t, false)
-	testutil.FailErr(t, "sed -z unterminated record", err)
-	if status != 0 || out != "a\x00a" {
-		t.Fatalf("sed -z output = %q status=%d, want %q", out, status, "a\x00a")
+	cases := []struct {
+		name   string
+		script string
+		quiet  bool
+		inputs []string
+		files  map[string][]byte
+		want   string
+	}{
+		{"unterminated pending", "p; p", true, []string{"a"}, nil, "a\x00a"},
+		{"a ends with newline", "1a added", false, []string{"x\x00"}, nil, "x\x00added\n"},
+		{"a restores pending nul then newline", "1a added", false, []string{"a"}, nil, "a\x00added\n"},
+		{"i ends with nul", "1i inserted", false, []string{"x\x00"}, nil, "inserted\x00x\x00"},
+		{"c ends with nul", "1c changed", false, []string{"x\x00"}, nil, "changed\x00"},
+		{"= ends with nul", "=", false, []string{"x\x00"}, nil, "1\x00x\x00"},
+		{"F ends with nul", "F", false, []string{"x\x00"}, nil, "-\x00x\x00"},
+		{"R ends with nul", "1R rf", false, []string{"x\x00"}, map[string][]byte{"rf": []byte("rline\n")}, "x\x00rline\x00"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, _, status, err := (fixture{
+				script: tc.script,
+				quiet:  tc.quiet,
+				nul:    true,
+				inputs: tc.inputs,
+				files:  tc.files,
+			}).run(t, false)
+			testutil.FailErr(t, "sed -z "+tc.name, err)
+			if status != 0 || out != tc.want {
+				t.Fatalf("sed -z %s = %q status=%d, want %q", tc.name, out, status, tc.want)
+			}
+		})
 	}
 }
 

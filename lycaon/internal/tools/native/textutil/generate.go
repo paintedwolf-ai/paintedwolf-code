@@ -123,13 +123,17 @@ func seqFormat(inv *invocation, first, step, last seqNumber) (func(*big.Rat) str
 		if inv.flag("-w") {
 			return nil, inv.usage(value, "-f or -w, not both")
 		}
-		goFormat, ok := parseSeqFloatFormat(value.Value)
+		prefix, conv, suffix, hexFloat, ok := parseSeqFloatFormat(value.Value)
 		if !ok {
 			return nil, inv.usage(value, "a FORMAT with exactly one %e, %f, %g, %E, %F, %G, %a or %A conversion")
 		}
 		return func(v *big.Rat) string {
 			f, _ := v.Float64()
-			return fmt.Sprintf(goFormat, f)
+			formatted := fmt.Sprintf(conv, f)
+			if hexFloat {
+				formatted = formatCHexFloatExponent(formatted)
+			}
+			return prefix + formatted + suffix
 		}, nil
 	}
 	precision := max(first.precision, step.precision)
@@ -150,19 +154,28 @@ func seqFormat(inv *invocation, first, step, last seqNumber) (func(*big.Rat) str
 }
 
 // parseSeqFloatFormat admits literal text, %% and one floating conversion with
-// flags, width and precision, translating C %a/%A verbs to Go's %x/%X.
-func parseSeqFloatFormat(format string) (string, bool) {
-	var out strings.Builder
+// flags, width and precision, splitting it into literal prefix/suffix and a Go
+// conversion verb (translating C %a/%A to Go's %x/%X).
+func parseSeqFloatFormat(format string) (prefix, conv, suffix string, hexFloat, ok bool) {
+	var pre, suf strings.Builder
 	conversions := 0
 	for i := 0; i < len(format); i++ {
 		if format[i] != '%' {
-			out.WriteByte(format[i])
+			if conversions == 0 {
+				pre.WriteByte(format[i])
+			} else {
+				suf.WriteByte(format[i])
+			}
 			continue
 		}
 		start := i
 		i++
 		if i < len(format) && format[i] == '%' {
-			out.WriteString("%%")
+			if conversions == 0 {
+				pre.WriteByte('%')
+			} else {
+				suf.WriteByte('%')
+			}
 			continue
 		}
 		for i < len(format) && strings.IndexByte("-+ #0", format[i]) >= 0 {
@@ -178,19 +191,33 @@ func parseSeqFloatFormat(format string) (string, bool) {
 			}
 		}
 		if i >= len(format) || strings.IndexByte("efgEFGaA", format[i]) < 0 {
-			return "", false
+			return "", "", "", false, false
 		}
 		verb := format[i]
 		if verb == 'a' {
 			verb = 'x'
+			hexFloat = true
 		} else if verb == 'A' {
 			verb = 'X'
+			hexFloat = true
 		}
-		out.WriteString(format[start:i])
-		out.WriteByte(verb)
+		conv = format[start:i] + string(verb)
 		conversions++
 	}
-	return out.String(), conversions == 1
+	return pre.String(), conv, suf.String(), hexFloat, conversions == 1
+}
+
+// formatCHexFloatExponent strips the leading zero Go adds to single-digit %x/%X
+// exponents (e.g. 0x1p+00 -> 0x1p+0) to match C %a/%A formatting.
+func formatCHexFloatExponent(s string) string {
+	idx := strings.LastIndexAny(s, "pP")
+	if idx < 0 || idx+4 != len(s) {
+		return s
+	}
+	if (s[idx+1] == '+' || s[idx+1] == '-') && s[idx+2] == '0' && s[idx+3] >= '0' && s[idx+3] <= '9' {
+		return s[:idx+2] + s[idx+3:]
+	}
+	return s
 }
 
 // runYes repeats its operands (default y) as lines until the consumer closes

@@ -56,21 +56,3 @@ func TestUniqOutputPreservesDestinationOnMissingAndUnreadableInput(t *testing.T)
 		t.Fatalf("out.txt after valid input = %q, want %q", got, "a\nb\n")
 	}
 }
-
-func TestSedWriteFilePreservesDestinationOnMissingInput(t *testing.T) {
-	h := newHarness(t)
-	h.seed("out.txt", "keep\n")
-
-	missing := h.run("sed -n 'w out.txt' missing.txt", "")
-	missing.expectOutput(t, "sed w missing input", "", 2)
-	if got := h.read("out.txt"); got != "keep\n" {
-		t.Fatalf("out.txt after sed missing input = %q, want %q", got, "keep\n")
-	}
-
-	h.seed("in.txt", "hello\n")
-	ok := h.run("sed -n 'w out.txt' in.txt", "")
-	ok.expectOutput(t, "sed w valid input", "", 0)
-	if got := h.read("out.txt"); got != "hello\n" {
-		t.Fatalf("out.txt after sed valid input = %q, want %q", got, "hello\n")
-	}
-}

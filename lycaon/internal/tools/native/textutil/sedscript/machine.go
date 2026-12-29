@@ -321,12 +321,23 @@ func (o *output) raw(text []byte) error {
 	return err
 }
 
-// text writes a, i and c text and its delimiter.
+// text writes i, c, =, F and R text and the active record delimiter.
 func (o *output) text(text []byte) error {
 	if err := o.raw(text); err != nil {
 		return err
 	}
 	_, err := o.w.Write([]byte{o.delimiter})
+	return err
+}
+
+// appendText writes queued a text followed by a newline, matching GNU sed
+// where a terminates with LF even under -z while still restoring any pending
+// delimiter first.
+func (o *output) appendText(text []byte) error {
+	if err := o.raw(text); err != nil {
+		return err
+	}
+	_, err := o.w.Write([]byte{'\n'})
 	return err
 }
 
@@ -337,7 +348,7 @@ func (m *Machine) dumpAppends() error {
 		if item.file != "" {
 			err = m.files.append(item, m.stream.out)
 		} else {
-			err = m.stream.out.text(item.text)
+			err = m.stream.out.appendText(item.text)
 		}
 		if err != nil {
 			return err

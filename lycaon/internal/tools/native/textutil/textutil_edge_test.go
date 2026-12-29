@@ -13,12 +13,12 @@ import (
 func TestSeqHexFloatFormat(t *testing.T) {
 	h := newHarness(t)
 	lower := h.run("seq -f %a 1 2", "")
-	lower.expectOutput(t, "seq -f %a", "0x1p+00\n0x1p+01\n", 0)
+	lower.expectOutput(t, "seq -f %a", "0x1p+0\n0x1p+1\n", 0)
 	if strings.Contains(lower.stdout, "%!") {
 		t.Fatalf("seq -f %%a printed Go format error: %q", lower.stdout)
 	}
 	upper := h.run("seq -f %A 1 2", "")
-	upper.expectOutput(t, "seq -f %A", "0X1P+00\n0X1P+01\n", 0)
+	upper.expectOutput(t, "seq -f %A", "0X1P+0\n0X1P+1\n", 0)
 }
 
 type countingLineReader struct {

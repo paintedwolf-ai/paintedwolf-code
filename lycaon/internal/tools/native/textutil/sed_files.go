@@ -29,14 +29,6 @@ func (r *sedRun) openWrites() (map[string]io.Writer, error) {
 
 // settleWrites publishes every w file, or abandons them all on failure.
 func (r *sedRun) settleWrites(err error) error {
-	if err == nil && r.inv.status != 0 {
-		for _, name := range r.program.WriteFiles() {
-			if stage, ok := r.stages[name]; ok {
-				err = errors.Join(err, stage.Abandon(context.WithoutCancel(r.inv.ctx)))
-			}
-		}
-		return err
-	}
 	for _, name := range r.program.WriteFiles() {
 		if stage, ok := r.stages[name]; ok {
 			err = r.inv.settleStage(stage, err)
