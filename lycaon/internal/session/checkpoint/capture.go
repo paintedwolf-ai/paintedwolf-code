@@ -12,9 +12,10 @@ import (
 
 // Capture serializes an anchor's manifest and its first-touch interval.
 type Capture struct {
-	mu        sync.Mutex
-	mutations mutationLedger
-	anchors   scopedstore.LRU[string]
+	mu              sync.Mutex
+	mutations       mutationLedger
+	anchors         scopedstore.LRU[string]
+	pendingTruncate map[string]bool
 }
 
 func (c *Capture) Open(ctx context.Context, store *Store, rootID, anchorID string) error {
@@ -25,6 +26,9 @@ func (c *Capture) Open(ctx context.Context, store *Store, rootID, anchorID strin
 		return err
 	}
 	c.mutations.SeedFromManifest(rootID, man)
+	if c.pendingTruncate != nil {
+		delete(c.pendingTruncate, rootID)
+	}
 	c.anchors.Store(rootID, anchorID)
 	return nil
 }
@@ -34,6 +38,32 @@ func (c *Capture) Reset(rootID string) {
 	defer c.mu.Unlock()
 	c.anchors.Delete(rootID)
 	c.mutations.Clear(rootID)
+	if c.pendingTruncate != nil {
+		delete(c.pendingTruncate, rootID)
+	}
+}
+
+func (c *Capture) markTruncatedLocked(ctx context.Context, store *Store, rootID, anchor string) {
+	if err := store.MarkTruncated(ctx, rootID, anchor); err != nil {
+		if c.pendingTruncate == nil {
+			c.pendingTruncate = make(map[string]bool)
+		}
+		c.pendingTruncate[rootID] = true
+		return
+	}
+	if c.pendingTruncate != nil {
+		delete(c.pendingTruncate, rootID)
+	}
+}
+
+func (c *Capture) MarkIncomplete(ctx context.Context, store *Store, rootID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	anchor, _ := c.anchors.Load(rootID)
+	if anchor == "" {
+		return
+	}
+	c.markTruncatedLocked(ctx, store, rootID, anchor)
 }
 
 func (c *Capture) RecordPath(ctx context.Context, store *Store, rootID, projectRootID, path string) {
@@ -47,14 +77,22 @@ func (c *Capture) RecordPathInDir(ctx context.Context, store *Store, rootID, pro
 	if anchor == "" {
 		return
 	}
+	if c.pendingTruncate[rootID] {
+		c.markTruncatedLocked(ctx, store, rootID, anchor)
+		return
+	}
+	if strings.TrimSpace(projectRootID) != "" && strings.TrimSpace(rootDir) == "" {
+		c.markTruncatedLocked(ctx, store, rootID, anchor)
+		return
+	}
 	first, overflowed := c.mutations.RecordPrimaryTouchForRoot(rootID, projectRootID, path)
 	if overflowed {
-		_ = store.MarkTruncated(ctx, rootID, anchor)
+		c.markTruncatedLocked(ctx, store, rootID, anchor)
 		return
 	}
 	if first {
 		if err := store.CapturePreImageInDir(ctx, rootID, anchor, path, projectRootID, rootDir); err != nil {
-			_ = store.MarkTruncated(ctx, rootID, anchor)
+			c.markTruncatedLocked(ctx, store, rootID, anchor)
 		}
 	}
 }

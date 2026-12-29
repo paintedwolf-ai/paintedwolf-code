@@ -3,6 +3,7 @@ package heldcall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -316,12 +317,50 @@ func TestDisposeSessionCancelsAndForgetsHeldCalls(t *testing.T) {
 	}
 }
 
-func TestCapacityReservesSlotAtStartAndReleasesWhenFinishedInTime(t *testing.T) {
+func TestTenQuickCallsRunConcurrentlyWithoutHittingHeldCap(t *testing.T) {
+	registry := New(nil, nil)
+	const count = 10
+	started := make(chan struct{}, count)
+	release := make(chan struct{})
+	errs := make(chan error, count)
+
+	for i := range count {
+		digest := string(rune('a' + i))
+		go func() {
+			out, err := registry.Run(t.Context(), spec("find", digest, 5*time.Second), func(ctx context.Context) Settled {
+				started <- struct{}{}
+				<-release
+				return Settled{Content: digest, Outcome: api.ToolResultOutcomeCompleted}
+			})
+			if err != nil {
+				errs <- err
+				return
+			}
+			if out.Settled == nil || out.Handle != "" {
+				errs <- fmt.Errorf("quick call promoted unexpectedly: %+v", out)
+				return
+			}
+			errs <- nil
+		}()
+	}
+
+	for range count {
+		<-started
+	}
+	close(release)
+	for range count {
+		if err := <-errs; err != nil {
+			t.Fatalf("quick call failed: %v", err)
+		}
+	}
+}
+
+func TestTwoSlowCallsCompetingForLastBackgroundSlotNeverExceedCap(t *testing.T) {
 	registry := New(nil, nil)
 	releaseHeld := make(chan struct{})
 	defer close(releaseHeld)
 
-	// Fill 3 of the 4 held-call slots.
+	// Fill 3 of the 4 background slots.
 	for i := range MaxRunningPerSession - 1 {
 		outcome, err := registry.Run(t.Context(), spec("find", string(rune('a'+i)), 5*time.Millisecond), blocked(releaseHeld))
 		testutil.FailErr(t, "seed held call", err)
@@ -330,10 +369,11 @@ func TestCapacityReservesSlotAtStartAndReleasesWhenFinishedInTime(t *testing.T) 
 		}
 	}
 
-	// Start two calls concurrently for the single remaining slot: one must enter
-	// and the second must fail with CapacityError rather than both passing.
-	entered := make(chan struct{}, 2)
-	releaseFourth := make(chan struct{})
+	// Start 2 slow calls concurrently for the 1 remaining background slot.
+	// Only 1 may promote to the background (4 total); the 2nd stays in the foreground
+	// until it finishes, never pushing running held calls to 5.
+	bothStarted := make(chan struct{}, 2)
+	releaseFifth := make(chan struct{})
 	type runRes struct {
 		outcome Outcome
 		err     error
@@ -342,35 +382,46 @@ func TestCapacityReservesSlotAtStartAndReleasesWhenFinishedInTime(t *testing.T) 
 	for i := range 2 {
 		digest := string(rune('x' + i))
 		go func() {
-			out, err := registry.Run(t.Context(), spec("grep", digest, time.Second), func(ctx context.Context) Settled {
-				entered <- struct{}{}
-				<-releaseFourth
-				return Settled{Content: "done", Outcome: api.ToolResultOutcomeCompleted}
+			out, err := registry.Run(t.Context(), spec("grep", digest, 10*time.Millisecond), func(ctx context.Context) Settled {
+				bothStarted <- struct{}{}
+				<-releaseFifth
+				return Settled{Content: "done-" + digest, Outcome: api.ToolResultOutcomeCompleted}
 			})
 			results <- runRes{outcome: out, err: err}
 		}()
 	}
+	<-bothStarted
+	<-bothStarted
 
-	// Wait until the admitted fourth call is running and the fifth has been rejected.
-	<-entered
-	firstDone := <-results
+	// Exactly one of the two promotes to become the 4th background call.
+	first := <-results
+	testutil.FailErr(t, "promoted fourth call", first.err)
+	if first.outcome.Handle == "" {
+		t.Fatalf("expected one call to promote to background, got %+v", first.outcome)
+	}
+
+	// Verify active held count is capped at MaxRunningPerSession (4).
+	runningHeld := 0
+	for _, h := range registry.List("s") {
+		if h.Running {
+			runningHeld++
+		}
+	}
+	if runningHeld != MaxRunningPerSession {
+		t.Fatalf("running held calls = %d, want %d", runningHeld, MaxRunningPerSession)
+	}
+
+	// A new call started while 4 are in background is still refused at start.
 	var capErr *CapacityError
-	if !errors.As(firstDone.err, &capErr) {
-		t.Fatalf("second concurrent call err = %v, want CapacityError", firstDone.err)
+	if _, err := registry.Run(t.Context(), spec("grep", "sixth", time.Second), done("no")); !errors.As(err, &capErr) {
+		t.Fatalf("start while 4 held err = %v, want CapacityError", err)
 	}
 
-	// Let the fourth call finish within its budget; its reserved slot must be released.
-	close(releaseFourth)
-	secondDone := <-results
-	testutil.FailErr(t, "fourth call", secondDone.err)
-	if secondDone.outcome.Settled == nil || secondDone.outcome.Handle != "" {
-		t.Fatalf("fourth call outcome = %+v, want inline settled", secondDone.outcome)
-	}
-
-	// A new call now succeeds because the fourth call released its slot.
-	after, err := registry.Run(t.Context(), spec("grep", "after", time.Second), done("ok"))
-	testutil.FailErr(t, "call after release", err)
-	if after.Settled == nil || after.Settled.Content != "ok" {
-		t.Fatalf("after outcome = %+v, want ok", after)
+	// The 2nd competing call is still waiting in foreground; releasing it finishes inline.
+	close(releaseFifth)
+	second := <-results
+	testutil.FailErr(t, "foreground fifth call", second.err)
+	if second.outcome.Settled == nil || second.outcome.Handle != "" {
+		t.Fatalf("second competing call outcome = %+v, want inline settled", second.outcome)
 	}
 }

@@ -110,14 +110,14 @@ func TestCheckpointMultiRootSamePathDifferentContentsAndCoverage(t *testing.T) {
 	}
 }
 
-type failOncePutRefs struct {
+type failNPutRefs struct {
 	References
-	failNextPut bool
+	remainingFails int
 }
 
-func (f *failOncePutRefs) PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error {
-	if f.failNextPut {
-		f.failNextPut = false
+func (f *failNPutRefs) PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error {
+	if f.remainingFails > 0 {
+		f.remainingFails--
 		return errors.New("simulated checkpoint write failure")
 	}
 	return f.References.PutCheckpoint(ctx, root, session, anchor, sealed, manifest, objects)
@@ -126,7 +126,7 @@ func (f *failOncePutRefs) PutCheckpoint(ctx context.Context, root, session, anch
 func TestCheckpointFailedCaptureMarksIncompleteAndNeverRecapturesAfterReload(t *testing.T) {
 	t.Parallel()
 	baseStore, dir := newTestCheckpointStore(t)
-	refs := &failOncePutRefs{References: baseStore.references}
+	refs := &failNPutRefs{References: baseStore.references}
 	store := New(baseStore.stateRoot, dir, refs)
 
 	writeProjectFile(t, dir, "main.go", "original")
@@ -134,7 +134,7 @@ func TestCheckpointFailedCaptureMarksIncompleteAndNeverRecapturesAfterReload(t *
 	testutil.FailErr(t, "open anchor", capture.Open(t.Context(), store, "session", "anchor"))
 
 	// Fail the pre-image save; the checkpoint must be marked incomplete.
-	refs.failNextPut = true
+	refs.remainingFails = 1
 	capture.RecordPath(t.Context(), store, "session", "", "main.go")
 
 	// Mutate the file, simulate reload with a fresh Capture, and re-open/touch.
@@ -153,5 +153,59 @@ func TestCheckpointFailedCaptureMarksIncompleteAndNeverRecapturesAfterReload(t *
 	}
 	if _, err := os.Stat(filepath.Join(dir, "main.go")); err != nil {
 		t.Fatalf("stat main.go: %v", err)
+	}
+}
+
+func TestCheckpointTwoFailedWritesInARowRetriesIncompleteMarkOnNextCapture(t *testing.T) {
+	t.Parallel()
+	baseStore, dir := newTestCheckpointStore(t)
+	refs := &failNPutRefs{References: baseStore.references}
+	store := New(baseStore.stateRoot, dir, refs)
+
+	writeProjectFile(t, dir, "first.go", "one")
+	writeProjectFile(t, dir, "second.go", "two")
+	var capture Capture
+	testutil.FailErr(t, "open anchor", capture.Open(t.Context(), store, "session", "anchor"))
+
+	// Both CapturePreImage AND its MarkTruncated fallback fail (two consecutive write failures).
+	refs.remainingFails = 2
+	capture.RecordPath(t.Context(), store, "session", "", "first.go")
+
+	manifest, err := store.Load(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "load after double failure", err)
+	if manifest.Truncated {
+		t.Fatal("manifest unexpectedly marked truncated while writes were failing")
+	}
+
+	// Next capture retries MarkTruncated (now succeeding) and refuses to capture second.go.
+	capture.RecordPath(t.Context(), store, "session", "", "second.go")
+	manifest, err = store.Load(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "load after retry", err)
+	if !manifest.Truncated {
+		t.Fatal("pending incomplete mark was not retried on next capture")
+	}
+	if len(manifest.Paths) != 0 {
+		t.Fatalf("paths captured despite pending incomplete mark: %+v", manifest.Paths)
+	}
+}
+
+func TestCheckpointUnknownRootIDMarksIncompleteWithoutReadingActiveFolder(t *testing.T) {
+	t.Parallel()
+	store, activeDir := newTestCheckpointStore(t)
+	writeProjectFile(t, activeDir, "shared.txt", "active-folder-content")
+
+	var capture Capture
+	testutil.FailErr(t, "open anchor", capture.Open(t.Context(), store, "session", "anchor"))
+	// A non-empty rootID with an unresolved (empty) rootDir must mark incomplete
+	// rather than reading activeDir and labeling it with the other rootID.
+	capture.RecordPathInDir(t.Context(), store, "session", "stale-root", "", "shared.txt")
+
+	manifest, err := store.Load(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "load anchor", err)
+	if !manifest.Truncated {
+		t.Fatal("unresolved rootID did not mark checkpoint incomplete")
+	}
+	if len(manifest.Paths) != 0 {
+		t.Fatalf("active folder file was mislabeled under unresolved rootID: %+v", manifest.Paths)
 	}
 }
