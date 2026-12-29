@@ -205,24 +205,18 @@ describe("createBoardCoalescer", () => {
   it("lets an in-flight git status read still finish with its answer when a board event is scheduled", async () => {
     const appStore = createAppStore();
     appStore.actions.setCurrentSession({ id: "sess-1", project_id: "proj-1" } as never);
-    appStore.actions.setGitRepos(
-      [{ repo_id: "repo-1", label: "app", path: "/repo", branch: "main", dirty: false } as never],
-      "repo-1",
-    );
     const coalescer = createStoreBoardCoalescer(appStore.actions, appStore.state);
 
     const ws = gitWorkspaceStatus({ repo_id: "repo-1", branch: "main", dirty: true, unstaged_count: 1, changed_count: 1 });
     const summary = gitStatusSummary(ws);
     const changes = gitChangesPage(ws);
     let resolveFirstSummary!: (v: typeof summary) => void;
+    const firstSummary = new Promise<typeof summary>((resolve) => {
+      resolveFirstSummary = resolve;
+    });
     const getGitStatus = vi
       .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<typeof summary>((resolve) => {
-            resolveFirstSummary = resolve;
-          }),
-      )
+      .mockReturnValueOnce(firstSummary)
       .mockResolvedValue(summary);
     const listGitChanges = vi.fn().mockResolvedValue(changes);
     const client = stubClient({ getGitStatus, listGitChanges });
@@ -231,7 +225,7 @@ describe("createBoardCoalescer", () => {
       refreshSet: false,
       repoId: "repo-1",
     });
-    for (let i = 0; i < 4 && !resolveFirstSummary; i++) {
+    for (let i = 0; i < 4 && getGitStatus.mock.calls.length === 0; i++) {
       await Promise.resolve();
     }
     expect(getGitStatus).toHaveBeenCalledTimes(1);
