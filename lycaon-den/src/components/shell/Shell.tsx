@@ -218,7 +218,7 @@ export function Shell(props: ShellProps) {
 
   const homeLaunch = createHomeLaunchController({
     shell: props.shell, appStore: props.appStore, recents: props.recents,
-    showProjects: scope.showProjects, resumeSession: (row) => resumeSession(row),
+    showProjects: scope.showProjects, resumeSession: async (row) => { await resumeSession(row); },
   });
   void homeLaunch.load();
 
@@ -380,7 +380,7 @@ export function Shell(props: ShellProps) {
   const { claimStageChrome, applyStagePlacement, stageChromeDeficitPx } = createShellStagePlacement({
     ...scope, ...search, windowNavUserCollapsed, navigationIntent, startNewChat,
     sidebarSections,
-    resumeConversation: (row) => resumeSession(sidebarRowAsRecent(row)),
+    resumeConversation: async (row) => { await resumeSession(sidebarRowAsRecent(row)); },
     openStage: (stage) => stageOpeners[stage](),
     suppressShellForFirstRun, chatReady: () => stageScope().phase === "ready",
   });

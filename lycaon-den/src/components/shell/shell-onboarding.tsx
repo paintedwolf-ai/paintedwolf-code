@@ -21,7 +21,10 @@ export function createShellOnboarding(appStore: AppStore, projects: ProjectsStor
   const observeProviders = () => createEffect(
     () => appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null,
     (client) => {
-      if (!client) return;
+      if (!client) {
+        setModelsChecked(false);
+        return;
+      }
       let active = true;
       void untrack(() => loadSettingsPanel(
         settingsStore,
@@ -29,7 +32,9 @@ export function createShellOnboarding(appStore: AppStore, projects: ProjectsStor
         projects.state.projects,
         "providers",
       )).finally(() => {
-        if (active) setModelsChecked(true);
+        if (active && !settingsStore.panelError(client, "providers")) {
+          setModelsChecked(true);
+        }
       });
       return () => { active = false; };
     },

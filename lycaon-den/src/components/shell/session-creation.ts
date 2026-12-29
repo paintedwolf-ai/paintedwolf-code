@@ -86,7 +86,7 @@ export function createSessionCreation(options: {
       switchKind?: SwitchKind;
       stageSwitchDone?: boolean;
     },
-  ) => {
+  ): Promise<boolean | void> => {
     const creationGeneration = shellSessionSwitchGeneration.next();
     // Fence responses until the new project has a navigation target.
     let openingToken: number | null = null;
@@ -116,19 +116,19 @@ export function createSessionCreation(options: {
         () => null,
       );
     }
-    if (!creationIsCurrent()) return;
+    if (!creationIsCurrent()) return false;
     if (!client) {
       options.appStore.actions.resetChatForSessionSwitch();
       options.shell.clearToHome();
       options.showProjects();
-      return;
+      return false;
     }
     const activeClient = client;
     let projectId = target.kind === "new-session" ? target.projectId : "";
     try {
       if (target.kind === "new-project") {
         const project = await activeClient.createProject({ roots: [], draft: true });
-        if (!creationIsCurrent()) return;
+        if (!creationIsCurrent()) return false;
         projectId = project.id;
         // Publish the project and navigation target in one reactive update.
         options.projects.upsert(project);
@@ -210,14 +210,16 @@ export function createSessionCreation(options: {
         },
         onOpened: (scope) => recordCreatedSessionInRecents(options.recents, scope),
       });
+      return shellSessionSwitchGeneration.isLatest(creationGeneration);
     } catch (err) {
-      if (!shellSessionSwitchGeneration.isLatest(creationGeneration)) return;
+      if (!shellSessionSwitchGeneration.isLatest(creationGeneration)) return false;
       options.appStore.actions.resetChatForSessionSwitch();
       options.shell.clearToHome();
       options.showProjects();
       const errorProjectId = projectId ||
         (target.kind === "new-session" ? target.projectId : "");
       noticeReporterFor(projectScope(errorProjectId)).reportError(err);
+      return false;
     }
   };
 
