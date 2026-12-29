@@ -93,8 +93,7 @@ type EngineStateObserver = Box<dyn Fn(&EngineState) + Send>;
 
 pub struct SidecarState {
     pub process: Mutex<Option<Child>>,
-    pub port: Mutex<u16>,
-    pub api_token: Mutex<String>,
+    connection: Mutex<Option<SidecarInfo>>,
     /// Ephemeral key for this launch; it signs only presence payloads the
     /// presence module has checked.
     presence_signing_key: SigningKey,
@@ -118,8 +117,7 @@ impl SidecarState {
         let (watches, watch_queue) = mpsc::channel();
         Self {
             process: Mutex::new(None),
-            port: Mutex::new(0),
-            api_token: Mutex::new(String::new()),
+            connection: Mutex::new(None),
             presence_signing_key: generate_presence_signing_key(),
             presence_gate: Mutex::new(()),
             lifecycle: Mutex::new(()),
@@ -162,9 +160,23 @@ impl SidecarState {
         }
     }
 
+    /// Publishes port, token, and generation as one atomic connection snapshot.
+    fn publish_connection(&self, port: u16, api_token: String) -> SidecarInfo {
+        let mut slot = self.connection.lock().unwrap();
+        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let info = SidecarInfo {
+            port,
+            api_token,
+            generation,
+        };
+        *slot = Some(info.clone());
+        info
+    }
+
     /// Forgets the current engine: its credentials and its supervision.
     fn retire(&self) {
-        self.clear();
+        let mut slot = self.connection.lock().unwrap();
+        *slot = None;
         self.generation.fetch_add(1, Ordering::AcqRel);
     }
 
@@ -182,24 +194,14 @@ impl SidecarState {
     }
 
     pub fn cached_info(&self) -> Option<SidecarInfo> {
-        let port = *self.port.lock().unwrap();
-        let token = self.api_token.lock().unwrap().clone();
-        if port == 0 || token.is_empty() {
-            return None;
-        }
         if !child_alive(self.process.lock().unwrap().as_mut()) {
             return None;
         }
-        Some(SidecarInfo {
-            port,
-            api_token: token,
-            generation: self.generation.load(Ordering::Acquire),
-        })
+        self.connection.lock().unwrap().clone()
     }
 
     fn clear(&self) {
-        *self.port.lock().unwrap() = 0;
-        *self.api_token.lock().unwrap() = String::new();
+        *self.connection.lock().unwrap() = None;
     }
 
     pub(crate) fn presence_public_key(&self) -> String {
@@ -316,20 +318,16 @@ where
         }
     };
 
-    *state.port.lock().unwrap() = port;
-    *state.api_token.lock().unwrap() = api_token.clone();
-    let generation = state.generation.fetch_add(1, Ordering::AcqRel) + 1;
+    let info = state.publish_connection(port, api_token);
     let _ = state.watches.send(ExitWatch {
-        generation,
+        generation: info.generation,
         closed: exit_watch,
     });
-    state.publish(EngineState::Running { generation });
+    state.publish(EngineState::Running {
+        generation: info.generation,
+    });
 
-    Ok(SidecarInfo {
-        port,
-        api_token,
-        generation,
-    })
+    Ok(info)
 }
 
 fn attach_or_explain(config_dir: &Path) -> Result<SidecarInfo, SidecarStartError> {
