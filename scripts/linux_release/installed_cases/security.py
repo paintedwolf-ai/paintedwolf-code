@@ -13,7 +13,7 @@ import subprocess
 import time
 
 from ..campaign.environment import graphical_session
-from ..campaign.runtime import PROCESS_STREAMS, unchanged
+from ..campaign.runtime import PROCESS_STREAMS, run_bounded, unchanged
 from .app import InstalledApp
 from .desktop_processes_gui import PROCESSES_GUI_PROBES
 from .logind_context import execution_session
@@ -50,28 +50,11 @@ SOCKET = Path('/run/painted-wolf-code/vault-identity.sock')
 UNIT = 'paintedwolf-vault-identity.service'
 
 
-def observe(arguments: list[str]) -> bytes:
-    limit = 1 << 20
-    with subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, env={**os.environ, 'LC_ALL': 'C'}) as proc:
-        chunks = []
-        total = 0
-        exceeded = False
-        assert proc.stdout is not None
-        while True:
-            chunk = proc.stdout.read(min(65536, limit + 1 - total))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            total += len(chunk)
-            if total > limit:
-                exceeded = True
-                proc.kill()
-                break
-        rc = proc.wait(timeout=10)
-    if exceeded or rc != 0:
-        raise OSError('native observer unavailable or exceeded its evidence bound')
-    return b"".join(chunks)
+def observe(arguments: list[str], *, timeout: float = 10, limit: int = 1 << 20) -> bytes:
+    try:
+        return run_bounded(arguments, limit=limit, timeout=timeout, env={**os.environ, 'LC_ALL': 'C'})
+    except (TimeoutError, ValueError, subprocess.CalledProcessError, OSError) as exc:
+        raise OSError('native observer unavailable or exceeded its evidence bound') from exc
 
 
 def bus_value(arguments: list[str], expected: str):

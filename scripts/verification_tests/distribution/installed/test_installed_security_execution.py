@@ -3,6 +3,7 @@ import errno
 import json
 from pathlib import Path
 import struct
+import sys
 import threading
 import unittest
 from unittest.mock import patch
@@ -149,3 +150,17 @@ class InstalledSecurityTests(unittest.TestCase):
             self.assertEqual(status, 'unverified')
             self.assertEqual(facts['execution_session'], session)
             product.assert_not_called()
+
+    def test_observe_enforces_real_child_timeout_and_output_bound(self):
+        self.assertEqual(
+            security.observe([sys.executable, '-c', 'import sys; sys.stdout.write("ok")'], timeout=5, limit=1024),
+            b'ok',
+        )
+        with self.assertRaises(OSError):
+            security.observe([sys.executable, '-c', 'import signal; signal.pause()'], timeout=0.2, limit=1024)
+        with self.assertRaises(OSError):
+            security.observe(
+                [sys.executable, '-c', 'import sys\nwhile True:\n sys.stdout.buffer.write(b"x" * 4096)\n sys.stdout.buffer.flush()'],
+                timeout=5,
+                limit=1024,
+            )

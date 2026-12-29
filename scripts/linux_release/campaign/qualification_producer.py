@@ -19,6 +19,7 @@ from .artifact_bundle import Limits, download, retain_tree
 from .execution import current_tree, read, registry
 from .guests import validate_plan, verify_execution_receipt
 from .provenance import local_controller_context, select_control, select_plan, verify_producer
+from .runtime import run_bounded
 from ..installed_results import admit
 from ..support_matrix import CATALOG
 
@@ -32,28 +33,12 @@ def canonical(document):
     return (json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
-def api(path):
-    limit = 16 << 20
-    with subprocess.Popen(["gh", "api", path], stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-        chunks = []
-        total = 0
-        exceeded = False
-        assert proc.stdout is not None
-        while True:
-            chunk = proc.stdout.read(min(65536, limit + 1 - total))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            total += len(chunk)
-            if total > limit:
-                exceeded = True
-                proc.kill()
-                break
-        rc = proc.wait(timeout=180)
-    if exceeded or rc != 0:
-        raise ValueError("cannot independently select the protected controller artifact")
-    return json.loads(b"".join(chunks))
+def api(path, *, timeout: float = 180, limit: int = 16 << 20):
+    try:
+        raw = run_bounded(["gh", "api", path], limit=limit, timeout=timeout)
+    except (TimeoutError, ValueError, subprocess.CalledProcessError, OSError) as exc:
+        raise ValueError("cannot independently select the protected controller artifact") from exc
+    return json.loads(raw)
 
 
 def context(repository: str):

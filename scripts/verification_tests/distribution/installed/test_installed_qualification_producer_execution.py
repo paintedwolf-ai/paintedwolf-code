@@ -3,11 +3,13 @@ import argparse
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from linux_release.campaign import qualification_producer as producer
+from linux_release.campaign.runtime import run_bounded
 
 
 class InstalledQualificationProducerTests(unittest.TestCase):
@@ -161,3 +163,41 @@ class InstalledQualificationProducerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"selected source"):
                     producer.validate_inputs(root,{"controls":{},"plan":{}},
                                              {"source_commit":"a"*40,"source_tree":"c"*40},"b"*40)
+
+    def test_run_bounded_kills_real_hanging_and_flooding_children_and_returns_normal_output(self):
+        self.assertEqual(
+            run_bounded([sys.executable, "-c", "import sys; sys.stdout.write('ok')"], limit=64, timeout=5),
+            b"ok",
+        )
+        with self.assertRaises(TimeoutError):
+            run_bounded([sys.executable, "-c", "import signal; signal.pause()"], limit=64, timeout=0.2)
+        with self.assertRaisesRegex(ValueError, "exceeded"):
+            run_bounded(
+                [sys.executable, "-c", "import sys\nwhile True:\n sys.stdout.buffer.write(b'x' * 4096)\n sys.stdout.buffer.flush()"],
+                limit=1024,
+                timeout=5,
+            )
+
+    def test_api_enforces_real_child_timeout_and_output_bound(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            gh = Path(temporary) / "gh"
+            gh.write_text(
+                f"#!{sys.executable}\n"
+                "import signal, sys\n"
+                "mode = sys.argv[2]\n"
+                "if mode == 'ok':\n"
+                "    sys.stdout.write('{\"id\": 7}')\n"
+                "elif mode == 'hang':\n"
+                "    signal.pause()\n"
+                "elif mode == 'flood':\n"
+                "    while True:\n"
+                "        sys.stdout.buffer.write(b'x' * 4096)\n"
+                "        sys.stdout.buffer.flush()\n"
+            )
+            gh.chmod(0o755)
+            with patch.dict("os.environ", {"PATH": f"{temporary}:/usr/bin:/bin"}):
+                self.assertEqual(producer.api("ok", timeout=5, limit=1024), {"id": 7})
+                with self.assertRaisesRegex(ValueError, "protected controller artifact"):
+                    producer.api("hang", timeout=0.2, limit=1024)
+                with self.assertRaisesRegex(ValueError, "protected controller artifact"):
+                    producer.api("flood", timeout=5, limit=1024)
