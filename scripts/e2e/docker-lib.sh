@@ -199,8 +199,8 @@ e2e_docker_teardown_project() {
     return 0
   fi
   echo "e2e-docker-teardown: project=${project}" >&2
-  if ! docker compose -f "${compose_file}" -p "${project}" down -v --remove-orphans; then
-    rc=$?
+  docker compose -f "${compose_file}" -p "${project}" down -v --remove-orphans || rc=$?
+  if ((rc != 0)); then
     echo "error: e2e-docker-teardown failed for project=${project} (exit ${rc}); keeping project record" >&2
     return "${rc}"
   fi
