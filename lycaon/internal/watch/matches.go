@@ -435,7 +435,7 @@ func boundInlineEvidence(input MatchInput) ([]byte, string, error) {
 		}
 	}
 	if report, ok := payload["report"].(string); ok && report != "" {
-		summary["excerpt"] = runeclamp.ClampBytes(report, 1024)
+		summary["excerpt"] = runeclamp.FitBytes(report, 1024)
 	}
 	clamped, err := json.Marshal(summary)
 	if err != nil {
