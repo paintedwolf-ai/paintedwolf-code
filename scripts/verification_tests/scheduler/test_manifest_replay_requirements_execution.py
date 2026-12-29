@@ -62,6 +62,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
         )
         live = json.loads(SCRIPT.with_name("verification-plan.json").read_text())
         self.catalog["environment"] = live["environment"]
+        self.catalog["go"]["test:digest"]["report_all_failures"] = True
         self.save_catalog()
 
         version = next(
@@ -131,7 +132,12 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
             1,
             f"initial run with {first_env_extra} must fail; stdout={first.stdout}\nstderr={first.stderr}",
         )
-        pointer = (self.artifacts / "last-run" / "latest-go-failure").read_text().strip()
+        pointer_path = self.artifacts / "last-run" / "latest-go-failure"
+        self.assertTrue(
+            pointer_path.exists(),
+            f"missing {pointer_path}; stdout={first.stdout}\nstderr={first.stderr}",
+        )
+        pointer = pointer_path.read_text().strip()
         manifest_path = self.artifacts / "last-run" / pointer / "manifest.json"
         manifest = json.loads(manifest_path.read_text())
 
