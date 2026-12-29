@@ -853,6 +853,133 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "retained generation|pending activation"):
             repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
 
+    def _resign_pacman_fixture(self, source_dir: Path, dest_dir: Path) -> tuple[dict, Path]:
+        import base64
+        import io
+        import tarfile
+        from scripts.linux_release.openpgp import selection
+        from scripts.linux_release.signing import digest as file_digest
+        from scripts.linux_release.repository_objects import encoded as canonical_encoded
+
+        shutil.copytree(source_dir, dest_dir)
+        receipt = json.loads((dest_dir / "generation.json").read_text())
+        signer, _ = selection(self.catalog, True)
+        repo = receipt["repository"]
+
+        pkg_name = receipt["packages"][0]["file"]
+        pkg_path = dest_dir / pkg_name
+        pkg_sig_path = dest_dir / (pkg_name + ".sig")
+        pacman_repository.binary_signature(pkg_path, pkg_sig_path, self.catalog, self.private, True)
+        new_pgpsig = base64.b64encode(pkg_sig_path.read_bytes()).decode("ascii")
+
+        for suffix in ("db", "files"):
+            archive_path = dest_dir / f"{repo}.{suffix}.tar.gz"
+            buf = io.BytesIO()
+            with tarfile.open(archive_path, "r:gz") as zin, tarfile.open(fileobj=buf, mode="w:gz") as zout:
+                for member in zin.getmembers():
+                    data = zin.extractfile(member).read() if member.isfile() else None
+                    if data is not None and member.name.endswith("/desc"):
+                        lines = data.decode("utf-8").splitlines()
+                        for i, line in enumerate(lines):
+                            if line == "%PGPSIG%" and i + 1 < len(lines):
+                                lines[i + 1] = new_pgpsig
+                        data = ("\n".join(lines) + "\n").encode("utf-8")
+                        member.size = len(data)
+                    zout.addfile(member, io.BytesIO(data) if data is not None else None)
+            archive_bytes = buf.getvalue()
+            archive_path.write_bytes(archive_bytes)
+            (dest_dir / f"{repo}.{suffix}").write_bytes(archive_bytes)
+            sig_path = dest_dir / f"{repo}.{suffix}.tar.gz.sig"
+            pacman_repository.binary_signature(archive_path, sig_path, self.catalog, self.private, True)
+            (dest_dir / f"{repo}.{suffix}.sig").write_bytes(sig_path.read_bytes())
+
+        receipt["signing_generation"] = signer["generation"]
+        receipt["key_fingerprint"] = signer["fingerprint"]
+        for obj in receipt["objects"]:
+            p = dest_dir / obj["path"]
+            obj["sha256"] = file_digest(p)
+            obj["size"] = p.stat().st_size
+        receipt["inventory_sha256"] = pacman_repository.hashlib.sha256(
+            json.dumps(receipt["objects"], sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        (dest_dir / "generation.json").write_bytes(canonical_encoded(receipt))
+        return receipt, dest_dir
+
+    def test_halt_withdraws_first_release_interrupted_publish_for_apt_rpm_and_pacman(self):
+        for family in ("deb", "rpm", "pacman"):
+            with self.subTest(family=family):
+                origin = RehearsalOrigin()
+                catalog = self.catalog
+                if family == "pacman":
+                    version = "0.0.1"
+                    _, raw_dir = pacman_repository_fixtures.generation(
+                        f"pacman-{version}-x86_64", self.work / "first-interrupted-pac-raw"
+                    )
+                    offer, offer_dir = self._resign_pacman_fixture(
+                        raw_dir, self.work / "first-interrupted-pac-offer"
+                    )
+                    empty_dir = self.work / "first-interrupted-pac-empty"
+                    empty = pacman_repository.assemble(
+                        {"format_version": 1, "source_commit": offer["source_commit"], "version": version,
+                         "architecture": "x86_64", "packages": []},
+                        self.work, empty_dir, "preview", catalog, self.private, True,
+                    )
+                    state_key = f"{PREFIX}/channels/pacman/preview/x86_64/current.json"
+                    ver_marker_key = f"{PREFIX}/withdrawn-versions/pacman/preview/x86_64/{version}.json"
+                else:
+                    version = "1.2.3"
+                    offer, offer_dir = self.assemble(family, version, self.work / f"first-interrupted-{family}-offer")
+                    empty_dir = self.work / f"first-interrupted-{family}-empty"
+                    empty = native_repositories.assemble(
+                        family,
+                        {"format_version": 1, "source_commit": offer["source_commit"], "version": version, "packages": []},
+                        self.inputs, empty_dir, "preview", catalog, self.private,
+                        rehearsal=True, architectures=["amd64"],
+                    )
+                    state_key = f"{PREFIX}/channels/{family}/preview/current.json"
+                    ver_marker_key = f"{PREFIX}/withdrawn-versions/{family}/preview/all/{version}.json"
+
+                pending_key = state_key.removesuffix("current.json") + "pending.json"
+                release_repositories.retain_withdrawal(
+                    empty, offer, empty_dir, ORIGIN, lambda _s: None,
+                    rehearsal=True, catalog=catalog, storage_prefix=PREFIX, transport=origin,
+                )
+
+                origin.fail_before_put = "/current.json"
+                with self.assertRaises(OSError):
+                    if family == "pacman":
+                        pacman_r2.publish_r2(offer, offer_dir, catalog, PREFIX, ORIGIN, None, True, transport=origin)
+                    else:
+                        repository_r2.publish_r2(offer, offer_dir, catalog, PREFIX, ORIGIN, None, True, transport=origin)
+                origin.fail_before_put = None
+
+                self.assertIsNone(origin.current(state_key))
+                self.assertEqual(origin.current(pending_key)["state"], "pending")
+                self.assertIsNone(origin.current(pending_key)["plan"]["expected"])
+                self.assertEqual(origin.current(pending_key)["plan"]["generation"], identity(offer))
+
+                options = {"rehearsal": True, "catalog": catalog, "storage_prefix": PREFIX}
+                plan = halt_distribution(version, None, channels=("preview",))
+                rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
+                withdraw_rows = [row for row in rows if row["action"] == "withdraw" and row["family"] == family]
+                self.assertEqual(len(withdraw_rows), 1)
+                self.assertEqual(withdraw_rows[0]["replacement"], identity(empty))
+                self.assertFalse(withdraw_rows[0]["resign"])
+
+                repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, transport=origin, **options)
+
+                active = origin.current(state_key)
+                self.assertEqual(active["operation"], "withdraw")
+                self.assertEqual(active["generation"], identity(empty))
+                self.assertEqual(active["packages"], [])
+                self.assertEqual(origin.current(pending_key)["state"], "completed")
+                self.assertEqual(origin.current(pending_key)["plan"]["operation"], "withdraw")
+                self.assertIn(f"{PREFIX}/withdrawn/{identity(offer)}.json", origin.objects)
+                self.assertIn(ver_marker_key, origin.objects)
+
+                after_rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
+                self.assertTrue(all(row["action"] == "keep" for row in after_rows))
+
 
 if __name__ == "__main__":
     unittest.main()
