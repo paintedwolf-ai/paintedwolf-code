@@ -290,14 +290,15 @@ func (s *VerificationBindingStore) recordVerificationSettlementTx(
 		}
 	}
 	res, err := tx.ExecContext(ctx, `
-		INSERT OR IGNORE INTO verification_settlements (
+		INSERT INTO verification_settlements (
 			program_id, terminal_occurrence_id, session_id, root_session_id,
 			turn_id, objective_id, tool_call_id, child_receipt_id,
 			run_disposition, execution_state, observed_verdict, objective_decision,
 			exit_code, assertion_satisfied,
 			source_revision, source_root_digest, subject, detail_ref, refusal_code, display_name,
 			settled_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (program_id, terminal_occurrence_id) DO NOTHING`,
 		rec.ProgramID, rec.TerminalOccurrenceID, rec.SessionID, rootID,
 		rec.TurnID, rec.ObjectiveID, rec.ToolCallID, rec.ChildReceiptID,
 		rec.RunDisposition, rec.ExecutionState, rec.ObservedVerdict, rec.ObjectiveDecision,

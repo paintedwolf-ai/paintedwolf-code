@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -70,5 +71,73 @@ func TestFolderVariablesMigrationBackfillsInAttachOrder(t *testing.T) {
 
 	if _, err := OpenWithOptions(ctx, unknownPath, UpgradeHooks{}, StoreOptions{}); err == nil {
 		t.Fatal("expected unknown schema shape to refuse without mutation")
+	}
+}
+
+func TestFolderVariablesMigrationReservedPrefixCollisionsTerminate(t *testing.T) {
+	ctx := context.Background()
+	storePath := copyReleasedStore(t, "1.0.2")
+
+	raw, err := sql.Open("sqlite", storePath)
+	testutil.FailErr(t, "open v1.0.2 fixture", err)
+	_, err = raw.ExecContext(ctx, `INSERT INTO projects (id, name, last_opened_at, created_at, roots_generation, starred, trust_enabled, trust_read_baseline) VALUES ('p-res-prefix', 'Reserved Prefix', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 0, 0, '{}', '{}')`)
+	testutil.FailErr(t, "insert test project", err)
+	_, err = raw.ExecContext(ctx, `INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at, kind) VALUES
+		('r-git-1', 'p-res-prefix', '/tmp/rp-git-1', 'git', 1, '2026-01-01T00:00:01Z', 'attached'),
+		('r-git-2', 'p-res-prefix', '/tmp/rp-git-2', '.git', 0, '2026-01-01T00:00:02Z', 'attached'),
+		('r-git-3', 'p-res-prefix', '/tmp/rp-git-3', 'git-', 0, '2026-01-01T00:00:03Z', 'attached'),
+		('r-lycaon-1', 'p-res-prefix', '/tmp/rp-lycaon-1', 'lycaon', 0, '2026-01-01T00:00:04Z', 'attached'),
+		('r-lycaon-2', 'p-res-prefix', '/tmp/rp-lycaon-2', '.lycaon', 0, '2026-01-01T00:00:05Z', 'attached'),
+		('r-ld-1', 'p-res-prefix', '/tmp/rp-ld-1', 'ld', 0, '2026-01-01T00:00:06Z', 'attached'),
+		('r-ld-2', 'p-res-prefix', '/tmp/rp-ld-2', '.ld', 0, '2026-01-01T00:00:07Z', 'attached'),
+		('r-dyld-1', 'p-res-prefix', '/tmp/rp-dyld-1', 'dyld', 0, '2026-01-01T00:00:08Z', 'attached'),
+		('r-dyld-2', 'p-res-prefix', '/tmp/rp-dyld-2', '.dyld', 0, '2026-01-01T00:00:09Z', 'attached'),
+		('r-lc-1', 'p-res-prefix', '/tmp/rp-lc-1', 'lc', 0, '2026-01-01T00:00:10Z', 'attached'),
+		('r-lc-2', 'p-res-prefix', '/tmp/rp-lc-2', '.lc', 0, '2026-01-01T00:00:11Z', 'attached')`)
+	testutil.FailErr(t, "insert colliding reserved-prefix roots", err)
+	testutil.FailErr(t, "close seeded v1.0.2 fixture", raw.Close())
+
+	type openResult struct {
+		store *Store
+		err   error
+	}
+	done := make(chan openResult, 1)
+	go func() {
+		s, openErr := OpenWithOptions(ctx, storePath, UpgradeHooks{
+			Before: func(context.Context, UpgradeSource, migrations.Plan) error {
+				return nil
+			},
+		}, StoreOptions{})
+		done <- openResult{store: s, err: openErr}
+	}()
+	var upgraded *Store
+	select {
+	case res := <-done:
+		testutil.FailErr(t, "upgrade v1.0.2 store with reserved-prefix collisions", res.err)
+		upgraded = res.store
+	case <-time.After(60 * time.Second):
+		t.Fatal("FolderVariables migration did not finish within 60s for reserved-prefix collisions")
+	}
+	defer func() { _ = upgraded.Close() }()
+
+	want := map[string]string{
+		"r-git-1":    "git",
+		"r-git-2":    "folder_git",
+		"r-git-3":    "folder_git_2",
+		"r-lycaon-1": "lycaon",
+		"r-lycaon-2": "folder_lycaon",
+		"r-ld-1":     "ld",
+		"r-ld-2":     "folder_ld",
+		"r-dyld-1":   "dyld",
+		"r-dyld-2":   "folder_dyld",
+		"r-lc-1":     "lc",
+		"r-lc-2":     "folder_lc",
+	}
+	for id, wantVar := range want {
+		var got string
+		testutil.FailErr(t, "query backfilled variable "+id, upgraded.QueryRowContext(ctx, `SELECT variable FROM project_roots WHERE id = ?`, id).Scan(&got))
+		if got != wantVar {
+			t.Fatalf("root %s variable = %q, want %q", id, got, wantVar)
+		}
 	}
 }

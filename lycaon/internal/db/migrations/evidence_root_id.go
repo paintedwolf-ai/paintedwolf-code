@@ -70,6 +70,7 @@ func (p evidenceProjectRoots) rootByLabel(label string) (evidenceRoot, bool) {
 func (p evidenceProjectRoots) rootForAbsolute(abs string) (evidenceRoot, string, bool) {
 	var match evidenceRoot
 	var rel string
+	bestRootLen := -1
 	found := false
 	for _, root := range p.roots {
 		rootAbs, err := filepath.Abs(root.path)
@@ -84,9 +85,10 @@ func (p evidenceProjectRoots) rootForAbsolute(abs string) (evidenceRoot, string,
 		if relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
 			continue
 		}
-		if !found || len(relPath) < len(rel) {
+		if !found || len(rootAbs) > bestRootLen {
 			match = root
 			rel = filepath.ToSlash(relPath)
+			bestRootLen = len(rootAbs)
 			found = true
 		}
 	}
