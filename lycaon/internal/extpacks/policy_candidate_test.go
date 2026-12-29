@@ -48,3 +48,47 @@ func TestInventoryReadsCandidateRulesAndRefusesOnlyTheUnconvertible(t *testing.T
 		t.Fatalf("no refusal naming the file: %+v", pc.Diagnostics)
 	}
 }
+
+func TestInventoryRefusesMultiDocumentCandidateRuleWithoutModifyingFile(t *testing.T) {
+	packRoot := t.TempDir()
+	extpackstest.WriteMinimalPack(t, packRoot, "acme/multi", 1)
+	policy := filepath.Join(packRoot, "policy")
+	testutil.FailErr(t, "create policy", os.MkdirAll(policy, 0o755))
+
+	multiBody := "oar: '1.0'\nid: ACME_ONE\nkind: policy\nanchor: tool.rejected\nwhen: 'true'\neffect: warn\n---\noar: '1.0'\nid: ACME_TWO\nkind: policy\nanchor: tool.rejected\nwhen: 'true'\neffect: block\n"
+	leadingBody := "---\noar: '1.0'\nid: ACME_LEADING\nkind: policy\nanchor: tool.rejected\nwhen: 'true'\neffect: warn\n"
+	multiPath := filepath.Join(policy, "MULTI.yaml")
+	leadingPath := filepath.Join(policy, "LEADING.yaml")
+	testutil.FailErr(t, "write MULTI.yaml", os.WriteFile(multiPath, []byte(multiBody), 0o600))
+	testutil.FailErr(t, "write LEADING.yaml", os.WriteFile(leadingPath, []byte(leadingBody), 0o600))
+
+	pc, err := extpacks.InventoryPack(extpacks.Pack{ID: "acme/multi", Root: extpacks.OnDisk(packRoot)}, extpacks.Manifest{ID: "acme/multi"})
+	testutil.FailErr(t, "InventoryPack", err)
+
+	var keptLeading bool
+	for _, u := range pc.Units {
+		if u.ID == extpacks.PolicyUnitID("ACME_LEADING") {
+			keptLeading = strings.Contains(string(u.Content), `spec_version: "1.0"`)
+		}
+		if strings.Contains(u.ID, "ACME_ONE") || strings.Contains(u.ID, "ACME_TWO") || strings.Contains(u.ID, "MULTI") {
+			t.Fatalf("multi-document candidate rule was published as %s", u.ID)
+		}
+	}
+	if !keptLeading {
+		t.Fatalf("leading-separator candidate rule was not published: %+v", pc.Units)
+	}
+	var refused bool
+	for _, d := range pc.Diagnostics {
+		if d.Code == extpacks.DiagPolicyCandidateRefused && strings.Contains(d.Message, "MULTI.yaml") && strings.Contains(d.Message, "multiple YAML documents") {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Fatalf("no multi-document refusal diagnostic: %+v", pc.Diagnostics)
+	}
+	gotMulti, err := os.ReadFile(multiPath)
+	testutil.FailErr(t, "read MULTI.yaml", err)
+	if string(gotMulti) != multiBody {
+		t.Fatalf("MULTI.yaml bytes changed on disk")
+	}
+}

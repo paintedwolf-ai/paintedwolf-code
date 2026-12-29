@@ -111,3 +111,30 @@ func TestUpgradeLeavesOtherDocumentsAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeRefusesMultiDocumentYAMLAndUpgradesLeadingSeparator(t *testing.T) {
+	first := "oar: '1.0'\nid: FIRST\nkind: policy\nanchor: tool.rejected\neffect: warn\n"
+	second := "oar: '1.0'\nid: SECOND\nkind: policy\nanchor: tool.rejected\neffect: block\n"
+	multi := first + "---\n" + second
+
+	if _, upgraded, err := oardraft.Upgrade([]byte(multi)); err == nil || upgraded {
+		t.Fatalf("multi-document YAML: upgraded=%v err=%v, want refusal", upgraded, err)
+	} else {
+		var refusal *oardraft.Unconvertible
+		if !errors.As(err, &refusal) {
+			t.Fatalf("multi-document err = %v, want *oardraft.Unconvertible", err)
+		}
+	}
+
+	// Single document with a leading --- must still be upgraded.
+	withLeading := "---\n" + first
+	out, upgraded, err := oardraft.Upgrade([]byte(withLeading))
+	testutil.FailErr(t, "upgrade leading separator", err)
+	if !upgraded {
+		t.Fatal("single document with leading --- was not upgraded")
+	}
+	got := decode(t, out)
+	if got["spec_version"] != "1.0" || got["id"] != "FIRST" || got["on"] != "tool.rejected" {
+		t.Fatalf("upgraded leading-separator doc = %v", got)
+	}
+}
