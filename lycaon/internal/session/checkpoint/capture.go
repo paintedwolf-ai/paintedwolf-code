@@ -100,7 +100,11 @@ func (c *Capture) MarkIncomplete(ctx context.Context, store *Store, rootID strin
 }
 
 func (c *Capture) RecordPath(ctx context.Context, store *Store, rootID, projectRootID, path string) {
-	c.RecordPathInDir(ctx, store, rootID, projectRootID, "", path)
+	rootDir := ""
+	if store != nil {
+		rootDir = store.ProjectDir()
+	}
+	c.RecordPathInDir(ctx, store, rootID, projectRootID, rootDir, path)
 }
 
 func (c *Capture) RecordPathInDir(ctx context.Context, store *Store, rootID, projectRootID, rootDir, path string) {
