@@ -465,29 +465,24 @@ export class SourceViewSession<K extends Kind> {
 
   /** Expired leases are reacquired without changing the requested intent. */
   protected async readWithRecovery<T>(read: (state: ViewOf<K>) => Promise<T>, signal?: AbortSignal, foreground = true): Promise<T> {
-    const detach = foreground ? this.attach() : undefined;
-    try {
-      let recoveries = 0;
-      for (;;) {
+    let recoveries = 0;
+    for (;;) {
+      signal?.throwIfAborted();
+      try { return await read(await this.interested(foreground && !this.heldPresentation ? this.ready(signal) : this.open(), signal)); }
+      catch (error) {
         signal?.throwIfAborted();
-        try { return await read(await this.interested(foreground && !this.heldPresentation ? this.ready(signal) : this.open(), signal)); }
-        catch (error) {
-          signal?.throwIfAborted();
-          const ended = this.endedByChat(error);
-          if (ended) throw ended;
-          if (this.closed || this.active === 0) throw error;
-          const code = errorCode(error);
-          if (code === "source_view_not_found") {
-            if (++recoveries > 2) throw error;
-            this.releasePresentation(); await this.refresh(); continue;
-          }
-          if (!foreground || (!isApiErrorCodeSourceViewRetryable(code) &&
-            !(error instanceof DOMException && error.name === "AbortError"))) throw error;
-          await this.revalidate(signal);
+        const ended = this.endedByChat(error);
+        if (ended) throw ended;
+        if (this.closed || this.active === 0) throw error;
+        const code = errorCode(error);
+        if (code === "source_view_not_found") {
+          if (++recoveries > 2) throw error;
+          this.releasePresentation(); await this.refresh(); continue;
         }
+        if (!foreground || (!isApiErrorCodeSourceViewRetryable(code) &&
+          !(error instanceof DOMException && error.name === "AbortError"))) throw error;
+        await this.revalidate(signal);
       }
-    } finally {
-      detach?.();
     }
   }
 
