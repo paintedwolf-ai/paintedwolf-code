@@ -278,6 +278,48 @@ func TestBoardListsEveryOpenWorker(t *testing.T) {
 	}
 }
 
+// Board projects the paused (parked) state reason onto the wire enum alongside
+// a distinct reason control, agreeing with the domain derivation.
+func TestBoardProjectsParkedAndDistinctWireReasons(t *testing.T) {
+	f := newFixture(t)
+	parked := f.worker(t, "parked", "implementer")
+	f.admit(t, parked, "job-parked", api.WorkerStatusWaiting)
+	f.jobs["job-parked"].ParkedReason = "waiting for build"
+
+	queued := f.worker(t, "queued", "implementer")
+	f.admit(t, queued, "job-queued", api.WorkerStatusPending)
+
+	rows, err := f.source.Board(t.Context(), "coord")
+	testutil.FailErr(t, "board", err)
+	byName := map[string]api.BoardWorker{}
+	for _, row := range rows {
+		byName[row.Name] = row
+	}
+
+	p, ok := byName["parked"]
+	if !ok {
+		t.Fatalf("missing parked board row: %+v", rows)
+	}
+	if p.State != api.WorkerStateWorking || p.Reason != api.WorkerStateReasonParked ||
+		string(p.Reason) != string(workerstate.ReasonParked) || p.ParkedReason != "waiting for build" {
+		t.Fatalf("parked board row = %+v, want state=%q reason=%q parked_reason=%q",
+			p, api.WorkerStateWorking, api.WorkerStateReasonParked, "waiting for build")
+	}
+
+	q, ok := byName["queued"]
+	if !ok {
+		t.Fatalf("missing queued board row: %+v", rows)
+	}
+	if q.State != api.WorkerStateWorking || q.Reason != api.WorkerStateReasonQueued ||
+		string(q.Reason) != string(workerstate.ReasonQueued) {
+		t.Fatalf("queued board row = %+v, want state=%q reason=%q",
+			q, api.WorkerStateWorking, api.WorkerStateReasonQueued)
+	}
+	if p.Reason == q.Reason {
+		t.Fatalf("control reason must be distinct from parked reason: both %q", p.Reason)
+	}
+}
+
 // A question counts as shown once a request frame renders it, and only that
 // question; it can be taken once.
 func TestShownQuestionsFollowTheRenderedFrame(t *testing.T) {
