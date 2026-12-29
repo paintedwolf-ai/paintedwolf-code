@@ -505,6 +505,10 @@ export type LiveRowScope = {
   comparisonOff: boolean;
 };
 
+function isPastLiveRow(row: ReviewLiveRow): boolean {
+  return "phase" in row && (row as { phase?: unknown }).phase === "past";
+}
+
 function aggregateLiveRows<Row extends ReviewLiveRow>(rows: readonly Row[]): Row[] {
   const byFile = new Map<string, Row>();
   for (const row of rows) {
@@ -514,7 +518,12 @@ function aggregateLiveRows<Row extends ReviewLiveRow>(rows: readonly Row[]): Row
       byFile.set(key, row);
       continue;
     }
-    const stronger = AGENT_FILE_STATE_RANK[row.state] < AGENT_FILE_STATE_RANK[held.state];
+    const rowPast = isPastLiveRow(row);
+    const heldPast = isPastLiveRow(held);
+    const stronger =
+      rowPast !== heldPast
+        ? !rowPast
+        : AGENT_FILE_STATE_RANK[row.state] < AGENT_FILE_STATE_RANK[held.state];
     const base = stronger ? row : held;
     const other = stronger ? held : row;
     byFile.set(key, {
@@ -535,20 +544,23 @@ export function liveRowsInScope<Row extends ReviewLiveRow>(
   rows: readonly Row[],
   view: LiveRowScope,
 ): Row[] {
-  if (view.comparisonOff) return aggregateLiveRows(rows);
+  const scoped = view.subject?.sessionScoped
+    ? rows.filter((row) => row.chatId === view.subject!.sessionId)
+    : rows;
+  if (view.comparisonOff) return aggregateLiveRows(scoped);
   let filtered: readonly Row[];
   switch (view.scope.kind) {
     case "turn":
-      filtered = rows.filter((row) =>
+      filtered = scoped.filter((row) =>
         row.chatId === view.subject?.sessionId && row.turn === view.turn);
       break;
     case "session":
-      filtered = rows.filter((row) => row.chatId === view.subject?.sessionId);
+      filtered = scoped.filter((row) => row.chatId === view.subject?.sessionId);
       break;
     case "new":
     case "commit":
     case "pin":
-      filtered = rows;
+      filtered = scoped;
       break;
   }
   return aggregateLiveRows(filtered);
