@@ -242,15 +242,16 @@ func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalRe
 		if err != nil {
 			t.Fatalf("ProjectPersistedForDen after reopen: %v", err)
 		}
-		if proj.Execution.ExecutionID != "exec-reopen" || !proj.Execution.Completed || !proj.Execution.CleanCompletion {
-			t.Fatalf("reopened execution = %+v, want completed clean run", proj.Execution)
+		if !proj.CleanCompletion || proj.ExitCode != 0 {
+			t.Fatalf("reopened projection did not preserve clean completion: %+v", proj)
 		}
 		adms, err := reopened.LoadAdmissionsForScope("exec-reopen", scope)
 		if err != nil || len(adms) != 1 {
-			t.Fatalf("reopened admissions = (%v, %v), want 1 admission", adms, err)
+			t.Fatalf("reopened admissions = (%d, %v), want (1, nil)", len(adms), err)
 		}
-		if len(proj.Publications) != 1 {
-			t.Fatalf("reopened publications = %+v, want 1 publication", proj.Publications)
+		pubs, err := reopened.LoadPublications("exec-reopen")
+		if err != nil || len(pubs) != 1 {
+			t.Fatalf("reopened publications = (%d, %v), want (1, nil)", len(pubs), err)
 		}
 	})
 }
