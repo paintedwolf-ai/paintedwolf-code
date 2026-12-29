@@ -68,23 +68,35 @@ export function EditReviewSettingsPanel(props: Props) {
     setRulesSignal((previous) => (typeof next === "function" ? next(previous) : next));
   };
 
-  const activeScope = () =>
-    resolveEditorSettingsScope(
-      props.alwaysProjectScope,
-      undefined,
-      props.projects.state.projects,
-      props.projectId,
-    );
-  const activeScopeKey = () => activeScope().projectId ?? "global";
-  const expectedScopeName = () => (activeScope().projectId ? "project" : "global");
+  const activeScope = () => {
+    try {
+      return resolveEditorSettingsScope(
+        props.alwaysProjectScope,
+        undefined,
+        props.projects.state.projects,
+        props.projectId,
+      );
+    } catch {
+      return null;
+    }
+  };
+  const activeScopeKey = () => {
+    const scope = activeScope();
+    return scope ? (scope.projectId ?? "global") : "unresolved";
+  };
+  const expectedScopeName = () => {
+    const scope = activeScope();
+    return scope ? (scope.projectId ? "project" : "global") : null;
+  };
   const reviewIsStale = () => {
     const review = props.settingsStore.state.review;
     return review != null && review === staleReview();
   };
   const reviewMatchesActiveScope = () => {
+    const expected = expectedScopeName();
     const review = props.settingsStore.state.review;
-    if (!review || reviewIsStale()) return false;
-    return review.scope === expectedScopeName();
+    if (!expected || !review || reviewIsStale()) return false;
+    return review.scope === expected;
   };
   const rejected = () => (reviewIsStale() ? [] : props.settingsStore.state.review?.rejected ?? []);
   const inheritedRules = () =>
@@ -101,7 +113,9 @@ export function EditReviewSettingsPanel(props: Props) {
     },
     save: async () => {
       if (!reviewMatchesActiveScope()) return;
-      const { projectId } = activeScope();
+      const scope = activeScope();
+      if (!scope) return;
+      const { projectId } = scope;
       const saveScopeKey = projectId ?? "global";
       const currentReview = props.settingsStore.state.review;
       if (!currentReview || currentReview.scope !== (projectId ? "project" : "global")) return;
@@ -161,10 +175,12 @@ export function EditReviewSettingsPanel(props: Props) {
         const isStaleFromPreviousScope = review != null && review === prevReview;
         setStaleReview(isStaleFromPreviousScope ? review : undefined);
         failedVersion = undefined;
+        const expected = scopeKey === "global" ? "global" : scopeKey === "unresolved" ? null : "project";
         const matches =
+          expected !== null &&
           !isStaleFromPreviousScope &&
           review != null &&
-          review.scope === (scopeKey === "global" ? "global" : "project");
+          review.scope === expected;
         syncRulesFromReview(matches ? ownedRulesOf(review) : []);
         return;
       }
@@ -172,10 +188,12 @@ export function EditReviewSettingsPanel(props: Props) {
       if (currentStaleReview !== undefined && review !== currentStaleReview) {
         setStaleReview(undefined);
       }
+      const expected = scopeKey === "global" ? "global" : scopeKey === "unresolved" ? null : "project";
       const matchesScope =
+        expected !== null &&
         review != null &&
         review !== currentStaleReview &&
-        (review.scope === (scopeKey === "global" ? "global" : "project") || (review.rejected?.length ?? 0) > 0);
+        (review.scope === expected || (review.rejected?.length ?? 0) > 0);
       const draftMatchesBase =
         inFlightSaves === 0 && JSON.stringify(untrack(rules)) === baseRulesJson;
       if (matchesScope && (draftVersion === lastSyncedVersion || draftMatchesBase)) {
