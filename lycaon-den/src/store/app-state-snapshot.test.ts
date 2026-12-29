@@ -149,7 +149,7 @@ describe("app-state-snapshot", () => {
     expect(patchAppState).toHaveBeenCalledTimes(1);
     const [patch] = patchAppState.mock.calls[0]!;
     expect(Object.keys(patch).sort()).toEqual(["contextNav", "display"]);
-    expect(patch.display).toEqual({ diffWordWrap: true });
+    expect(patch.display).toEqual({ diffCollapsed: true, diffWordWrap: true });
   });
 
   it("merges patches issued while a write is in flight", async () => {

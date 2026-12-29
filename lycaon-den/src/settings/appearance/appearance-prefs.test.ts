@@ -241,19 +241,21 @@ describe("syncAppearanceFromSnapshot", () => {
     const stopWatch = startAppearanceWatch();
 
     try {
+      reconcileOsColorScheme(true);
       observed.length = 0;
       seedContributionFrameForTest(frameWith(nightshade));
       applyContributionThemeFrame(contributionFrameState());
-      expect(observed.length).toBeGreaterThan(0);
-
-      observed.length = 0;
-      reconcileOsColorScheme(true);
       expect(document.documentElement.dataset.denAppearance).toBe("dark");
       expect(observed.length).toBeGreaterThan(0);
 
       observed.length = 0;
       reconcileOsColorScheme(false);
       expect(document.documentElement.dataset.denAppearance).toBe("light");
+      expect(observed.length).toBeGreaterThan(0);
+
+      observed.length = 0;
+      reconcileOsColorScheme(true);
+      expect(document.documentElement.dataset.denAppearance).toBe("dark");
       expect(observed.length).toBeGreaterThan(0);
 
       // Forced mode ignores OS scheme transitions while the watcher is active.
