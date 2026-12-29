@@ -4,7 +4,7 @@ import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import type { MessageRecoveryHandlers } from "../transcript/UserBubble.tsx";
 import { lastRewindAnchorId, runRewind, type RecoveryTarget } from "../../chat/recovery/session-recovery.ts";
 import { registerSessionPromptActions } from "../../notices/notice-actions.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import type { Accessor, Setter } from "solid-js";
 import type { ChatViewProps } from "./chat-view-props.ts";
 import type { ComposerSendPayload } from "./Composer.tsx";
@@ -70,7 +70,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
       setRecoverTarget({ action: "edit", messageId, text, operationId: crypto.randomUUID() }),
     onRewind: (messageId, text) =>
       setRecoverTarget({ action: "rewind", messageId, text, operationId: crypto.randomUUID() }),
-    onCopy: (text) => void copyTextToClipboard(text),
+    onCopy: (text) => void copyToClipboard(text),
   };
 
   const recoveryAction = (action: "continue" | "retry", text: string) => {

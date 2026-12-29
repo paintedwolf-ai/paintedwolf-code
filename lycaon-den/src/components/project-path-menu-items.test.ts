@@ -22,7 +22,7 @@ vi.mock("../platform/runtime.ts", () => ({
 }));
 
 vi.mock("../utils/clipboard.ts", () => ({
-  copyTextToClipboard: vi.fn(async () => {}),
+  copyToClipboard: vi.fn(async () => {}),
 }));
 
 vi.mock("../chat/composer/add-to-chat.ts", () => ({
@@ -66,8 +66,8 @@ describe("projectPathMenuItems", () => {
   });
 
   it("copies the absolute path and the root-relative path respectively", async () => {
-    const { copyTextToClipboard } = await import("../utils/clipboard.ts");
-    vi.mocked(copyTextToClipboard).mockClear();
+    const { copyToClipboard } = await import("../utils/clipboard.ts");
+    vi.mocked(copyToClipboard).mockClear();
     const items = projectPathMenuItems({
       absolutePath: "/proj/src/main.go",
       projectId: "p1",
@@ -76,15 +76,15 @@ describe("projectPathMenuItems", () => {
     });
     items.find((i) => i.testId === "path-menu-copy-path")?.onSelect!();
     items.find((i) => i.testId === "path-menu-copy-relative-path")?.onSelect!();
-    expect(vi.mocked(copyTextToClipboard).mock.calls.map((c) => c[0])).toEqual([
+    expect(vi.mocked(copyToClipboard).mock.calls.map((c) => c[0])).toEqual([
       "/proj/src/main.go",
       "src/main.go",
     ]);
   });
 
   it("picks the deepest root when roots nest", async () => {
-    const { copyTextToClipboard } = await import("../utils/clipboard.ts");
-    vi.mocked(copyTextToClipboard).mockClear();
+    const { copyToClipboard } = await import("../utils/clipboard.ts");
+    vi.mocked(copyToClipboard).mockClear();
     const items = projectPathMenuItems({
       absolutePath: "/proj/pkg/api/types.go",
       projectId: "p1",
@@ -95,7 +95,7 @@ describe("projectPathMenuItems", () => {
       ],
     });
     items.find((i) => i.testId === "path-menu-copy-relative-path")?.onSelect!();
-    expect(vi.mocked(copyTextToClipboard)).toHaveBeenCalledWith(
+    expect(vi.mocked(copyToClipboard)).toHaveBeenCalledWith(
       "api/types.go",
     );
   });

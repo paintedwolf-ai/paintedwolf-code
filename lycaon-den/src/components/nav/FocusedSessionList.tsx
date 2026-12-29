@@ -27,7 +27,7 @@ import { NavSelectionDot, navRow } from "./NavSelectionDot.tsx";
 import { createHeldOrder, type HeldEntry } from "./held-order.ts";
 import { pinnedDragOffset, pinnedDropIndex, pinnedRowShift } from "./pinned-reorder.ts";
 import { createRowTravel, travelKey } from "./row-travel.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { exportSessionTranscript } from "../../settings/storage/data-backup-actions.ts";
 import { useNow } from "../../time/now.ts";
@@ -493,11 +493,11 @@ export function FocusedSessionList(props: Props) {
     items.push(
       contextAction("copyTitle", {
         testId: "session-menu-copy-title",
-        onSelect: () => copyTextToClipboard(row.title),
+        onSelect: () => copyToClipboard(row.title),
       }),
       contextAction("copySessionID", {
         testId: "session-menu-copy-id",
-        onSelect: () => copyTextToClipboard(row.sessionId),
+        onSelect: () => copyToClipboard(row.sessionId),
       }),
       ...sessionLifecycleMenuItems({
         archived: false,

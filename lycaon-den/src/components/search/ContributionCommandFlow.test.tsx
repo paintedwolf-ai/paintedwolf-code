@@ -17,7 +17,7 @@ import { ContributionCommandFlow } from "./ContributionCommandFlow.tsx";
 import { registerCommandContextProvider } from "../../contributions/dispatch.ts";
 
 const clipboard = vi.hoisted(() => ({ copy: vi.fn(async (_text: string) => undefined) }));
-vi.mock("../../utils/clipboard.ts", () => ({ copyTextToClipboard: clipboard.copy }));
+vi.mock("../../utils/clipboard.ts", () => ({ copyToClipboard: clipboard.copy }));
 
 function frame(command: ContributionCommand, revision = "frame-1"): ContributionFrameResponse {
   return {
