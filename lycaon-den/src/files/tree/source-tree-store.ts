@@ -148,7 +148,6 @@ function createWorkspace(projectId: string, workspaceId: string): WorkspaceState
     lastUsed: Date.now(),
   };
   workspaces.set(workspaceId, state);
-  evictWorkspaces();
   return state;
 }
 
@@ -490,6 +489,7 @@ function evictSubtree(state: WorkspaceState, rootId: string, path: string): bool
     const flight = state.flights.get(key);
     if (flight) {
       flight.status.abandoned = true;
+      state.flights.delete(key);
       state.lastDivergenceAt = Date.now();
     }
   }
@@ -728,6 +728,7 @@ export function connectSourceTreeWorkspace(input: {
     active: false,
   };
   state.connections.set(token, connection);
+  evictWorkspaces();
   let connected = true;
   return {
     workspaceId,

@@ -147,37 +147,65 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       if (!frames.length) return;
       untrack(() => recordWorkerTreeRows(project, frames.flatMap((frame) => frame.rows)));
     });
-    let replayedWorkerKey = "";
+    let replayScopeKey = "";
+    let savedWorkerDisclosures: ReturnType<typeof restoredWorkerTreeDisclosures> = [];
+    const acceptedWorkers = new Set<string>();
+    const inFlightWorkers = new Set<string>();
     createEffect(() => {
       const view = sourceView();
       const current = state();
       const chat = props.chatId;
       const workspace = props.workspaceId;
       const workers = current?.intent.chat_id === chat ? current?.worker_workspaces ?? [] : [];
-      return { view, chat, workspace, workers, intentDisclosures: current?.intent.disclosures };
-    }, ({ view, chat, workspace, workers, intentDisclosures }) => {
-      if (!view || !chat || !workspace || workers.length === 0) return;
-      const replayKey = `${view.state()?.id ?? ""}:${workspace}:${chat}`;
-      if (replayedWorkerKey === replayKey) return;
-      replayedWorkerKey = replayKey;
-      const saved = restoredWorkerTreeDisclosures(workspace, chat);
-      if (!saved.length) return;
-      const readyRoots = new Map<string, Set<string>>();
+      return { view, viewId: current?.id ?? "", chat, workspace, workers, intentDisclosures: current?.intent.disclosures };
+    }, ({ view, viewId, chat, workspace, workers, intentDisclosures }) => {
+      if (!view || !viewId || !chat || !workspace || workers.length === 0) return;
+      const scopeKey = `${viewId}\0${workspace}\0${chat}`;
+      if (replayScopeKey !== scopeKey) {
+        replayScopeKey = scopeKey;
+        savedWorkerDisclosures = restoredWorkerTreeDisclosures(workspace, chat);
+        acceptedWorkers.clear();
+        inFlightWorkers.clear();
+      }
+      const saved = savedWorkerDisclosures;
+      const existing = new Set((intentDisclosures ?? []).map(d => `${d.address.workspace_key ?? ""}\0${d.address.root_id}\0${d.address.path}`));
+      const batchWorkers: string[] = [];
+      const toReplay: typeof saved = [];
       for (const ws of workers) {
         if (ws.state !== WORKER_WORKSPACE_STATE.READY) continue;
-        readyRoots.set(ws.workspace_key, new Set([ws.workspace_key, ...ws.roots.map(r => r.captured_root_id)]));
+        const wsKey = ws.workspace_key;
+        if (acceptedWorkers.has(wsKey) || inFlightWorkers.has(wsKey)) continue;
+        const allowed = new Set([wsKey, ...ws.roots.map(r => r.captured_root_id)]);
+        const rules = saved.filter(rule =>
+          rule.address.workspace_key === wsKey &&
+          rule.open &&
+          allowed.has(rule.address.root_id) &&
+          !existing.has(`${wsKey}\0${rule.address.root_id}\0${rule.address.path}`),
+        );
+        if (rules.length === 0) {
+          acceptedWorkers.add(wsKey);
+          continue;
+        }
+        batchWorkers.push(wsKey);
+        toReplay.push(...rules);
       }
-      const existing = new Set((intentDisclosures ?? []).map(d => `${d.address.workspace_key ?? ""}\0${d.address.root_id}\0${d.address.path}`));
-      const toReplay = saved.filter(rule => {
-        const wsKey = rule.address.workspace_key;
-        if (!wsKey || !rule.open) return false;
-        const allowed = readyRoots.get(wsKey);
-        if (!allowed?.has(rule.address.root_id)) return false;
-        return !existing.has(`${wsKey}\0${rule.address.root_id}\0${rule.address.path}`);
-      });
-      if (toReplay.length) {
-        void view.command({ kind: "disclose", disclosures: toReplay }, undefined).catch(() => undefined);
-      }
+      if (!toReplay.length) return;
+      for (const wsKey of batchWorkers) inFlightWorkers.add(wsKey);
+      void view.command({ kind: "disclose", disclosures: toReplay }, undefined).then(
+        () => {
+          if (replayScopeKey !== scopeKey) return;
+          for (const wsKey of batchWorkers) {
+            inFlightWorkers.delete(wsKey);
+            acceptedWorkers.add(wsKey);
+          }
+        },
+        (error) => {
+          if (replayScopeKey === scopeKey) {
+            for (const wsKey of batchWorkers) inFlightWorkers.delete(wsKey);
+          }
+          reportTreeError(error);
+        },
+      );
     });
     createEffect(() => ({
       project: props.projectId,
