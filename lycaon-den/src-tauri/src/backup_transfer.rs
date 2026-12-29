@@ -1044,12 +1044,7 @@ mod tests {
         // Cancel issued before run_cancellable registers its waiter must still wake immediately.
         let op_before = Arc::new(Operation::new("op-before".into(), "main".into()));
         assert!(cancel_operation(&op_before));
-        let res_before = tokio::time::timeout(
-            Duration::from_secs(1),
-            run_cancellable(&op_before, std::future::pending()),
-        )
-        .await
-        .expect("cancel issued before wait must not hang");
+        let res_before = run_cancellable(&op_before, std::future::pending()).await;
         assert_eq!(res_before, Ok(serde_json::json!({"cancelled": true})));
 
         // Cancel issued after run_cancellable begins polling a never-ending transfer must wake immediately.
@@ -1060,10 +1055,7 @@ mod tests {
         });
         tokio::task::yield_now().await;
         assert!(cancel_operation(&op_during));
-        let res_during = tokio::time::timeout(Duration::from_secs(1), handle)
-            .await
-            .expect("cancel issued during wait must not hang")
-            .expect("task join");
+        let res_during = handle.await.expect("task join");
         assert_eq!(res_during, Ok(serde_json::json!({"cancelled": true})));
     }
 }

@@ -416,11 +416,15 @@ mod tests {
                 .env("PW_MACOS_NSALERT_FIXTURE", "1")
                 .output()
                 .expect("run macOS NSAlert main-thread fixture");
+            let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(
                 output.status.success(),
-                "macOS NSAlert fixture failed:\nstdout:\n{}\nstderr:\n{}",
-                String::from_utf8_lossy(&output.stdout),
+                "macOS NSAlert fixture failed:\nstdout:\n{stdout}\nstderr:\n{}",
                 String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                stdout.contains("1 passed; 0 failed"),
+                "macOS NSAlert child must execute 1 test (not 0), got:\n{stdout}"
             );
             return;
         }
