@@ -27,19 +27,37 @@ func TestParsePreservesNegativeZeroSign(t *testing.T) {
 
 func TestParseLargeSecondOffsetDoesNotOverflow(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got, err := Parse("10000000000 seconds", now, time.UTC)
-	testutil.FailErr(t, "parse 10000000000 seconds", err)
-	want := time.Unix(now.Unix()+10_000_000_000, 0).UTC()
-	if !got.Equal(want) {
-		t.Fatalf("10000000000 seconds = %s, want %s", got.Format(time.RFC3339), want.Format(time.RFC3339))
-	}
-	for _, expr := range []string{
-		"3000000000000000 hours",
-		"2000000000000000000 weeks",
-		"5000000000000000000 seconds 5000000000000000000 seconds",
-	} {
-		if _, err := Parse(expr, now, time.UTC); err == nil {
-			t.Fatalf("Parse(%q) unexpectedly succeeded; want overflow refusal", expr)
+	t.Run("10000000000_seconds", func(t *testing.T) {
+		got, err := Parse("10000000000 seconds", now, time.UTC)
+		testutil.FailErr(t, "parse 10000000000 seconds", err)
+		want := time.Unix(now.Unix()+10_000_000_000, 0).UTC()
+		if !got.Equal(want) {
+			t.Fatalf("10000000000 seconds = %s, want %s", got.Format(time.RFC3339), want.Format(time.RFC3339))
 		}
+	})
+	t.Run("100000_days", func(t *testing.T) {
+		got, err := Parse("100000 days", now, time.UTC)
+		testutil.FailErr(t, "parse 100000 days", err)
+		want := now.AddDate(0, 0, 100_000)
+		if !got.Equal(want) {
+			t.Fatalf("100000 days = %s, want %s", got.Format(time.RFC3339), want.Format(time.RFC3339))
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		expr string
+	}{
+		{"large_hours_overflow", "3000000000000000 hours"},
+		{"large_weeks_int64_overflow", "2000000000000000000 weeks"},
+		{"combined_seconds_overflow", "5000000000000000000 seconds 5000000000000000000 seconds"},
+		{"large_weeks_range_overflow", "1000000000000000 weeks"},
+		{"large_days_range_overflow", "1000000000000000 days"},
+		{"large_years_range_overflow", "1000000000000000 years"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := Parse(tc.expr, now, time.UTC); err == nil {
+				t.Fatalf("Parse(%q) unexpectedly succeeded with %s; want overflow refusal", tc.expr, got.Format(time.RFC3339))
+			}
+		})
 	}
 }

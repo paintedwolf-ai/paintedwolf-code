@@ -41,6 +41,7 @@ func TestWildmatchMatchesUTF8AndSpecialCharsLikeGit(t *testing.T) {
 		{"posix_alpha_hit", "[[:alpha:]].txt", "m.txt"},
 		{"posix_alpha_miss", "[[:alpha:]].txt", "5.txt"},
 		{"posix_digit_hit", "[[:digit:]].txt", "7.txt"},
+		{"posix_unknown_class", "[[:foo:]].txt", "f.txt"},
 	}
 
 	// Run every single row through bundled git apply --exclude and compare with wildmatch.
@@ -184,8 +185,8 @@ func TestApplyIndexRefusesClobberingConcurrentlyStagedEntry(t *testing.T) {
 		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != "repository_changed_during_review" {
 			t.Fatalf("want repository_changed_during_review refusal, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
 		}
-		if !strings.Contains(r.stderr, "working tree files were written") {
-			t.Fatalf("stderr %q does not state that working tree files were written while index update was refused", r.stderr)
+		if !strings.Contains(r.stderr, "working tree files were written, but the index was not updated") {
+			t.Fatalf("stderr %q does not state that working tree files were written while the index was not updated", r.stderr)
 		}
 		out, code, err := gitexec.Run(t.Context(), h.root, []string{"show", ":d.txt"}, gitexec.Opts{})
 		testutil.FailErr(t, "git show :d.txt", err)
@@ -221,6 +222,47 @@ func TestApplyIndexRefusesClobberingConcurrentlyStagedEntry(t *testing.T) {
 		testutil.FailErr(t, "git show :renamed.txt", err)
 		if code != 0 || string(out) != "concurrently staged target\n" {
 			t.Fatalf("concurrently staged rename target lost: code=%d content=%q", code, string(out))
+		}
+	})
+
+	t.Run("second_file_staged_during_review", func(t *testing.T) {
+		h := newApplyHarness(t)
+		testutil.FailErr(t, "seed f1.txt", os.WriteFile(filepath.Join(h.root, "f1.txt"), []byte("one\n"), 0o644))
+		testutil.FailErr(t, "seed f2.txt", os.WriteFile(filepath.Join(h.root, "f2.txt"), []byte("two\n"), 0o644))
+		cmd := exec.CommandContext(t.Context(), "git", "add", "f1.txt", "f2.txt")
+		cmd.Dir = h.root
+		testutil.FailErr(t, "git add f1.txt f2.txt", cmd.Run())
+
+		patch := "diff --git a/f1.txt b/f1.txt\n--- a/f1.txt\n+++ b/f1.txt\n@@ -1 +1 @@\n-one\n+ONE\n" +
+			"diff --git a/f2.txt b/f2.txt\n--- a/f2.txt\n+++ b/f2.txt\n@@ -1 +1 @@\n-two\n+TWO\n"
+		reviews := 0
+		h.tc.Files.FileChangeReview = func(ctx context.Context, _ []tools.FileChange) error {
+			reviews++
+			if reviews == 2 {
+				stageIndexBlob(t, ctx, h.root, "f2.txt", "concurrently staged second file\n")
+			}
+			return nil
+		}
+		h.stdin = patch
+		r := h.exec("git", "apply", "--index")
+		h.stdin = ""
+		reject := toolrejection.AsToolReject(r.err)
+		if reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != "repository_changed_during_review" {
+			t.Fatalf("want repository_changed_during_review refusal on second file, got status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+		}
+		if !strings.Contains(r.stderr, "working tree files were written, but the index was not updated") {
+			t.Fatalf("stderr %q does not state that working tree files were written while the index was not updated", r.stderr)
+		}
+		if got := h.read("f1.txt"); got != "ONE\n" {
+			t.Fatalf("first file f1.txt = %q, want %q", got, "ONE\n")
+		}
+		if got := h.read("f2.txt"); got != "two\n" {
+			t.Fatalf("second file f2.txt = %q, want %q", got, "two\n")
+		}
+		out, code, err := gitexec.Run(t.Context(), h.root, []string{"show", ":f2.txt"}, gitexec.Opts{})
+		testutil.FailErr(t, "git show :f2.txt", err)
+		if code != 0 || string(out) != "concurrently staged second file\n" {
+			t.Fatalf("concurrently staged f2.txt lost: code=%d content=%q", code, string(out))
 		}
 	})
 }

@@ -321,6 +321,9 @@ func (r *applyRun) publish(sections []*applySection) error {
 				r.effects++
 			}
 			if err != nil {
+				if r.index && r.effects > 0 {
+					writeLine(r.stderr, "error: working tree files were written, but the index was not updated")
+				}
 				return err
 			}
 			if has(r.p.Argv, "-v") && s.stages == nil {
@@ -365,13 +368,14 @@ func (r *applyRun) stage(sections []*applySection, expected map[string]trackedEn
 	}
 	tc := withRepoRoot(r.tc, r.repo.Root)
 	fm := &fileMutation{ctx: r.ctx, p: r.p, tc: tc, repo: r.repo}
+	worktreeWritten := !r.cached && r.effects > 0
 	result, err := native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}.Operate(r.ctx, fm.reviewContext(expected, nil), git.OperationRequest{Kind: "stage", Entries: entries, Paths: paths})
 	if result.Attempted {
 		r.effects++
 	}
 	if err != nil {
-		if !r.cached && r.effects > 0 {
-			writeLine(r.stderr, "error: working tree files were written, but the index update was refused because the index changed")
+		if worktreeWritten {
+			writeLine(r.stderr, "error: working tree files were written, but the index was not updated")
 		}
 		return err
 	}

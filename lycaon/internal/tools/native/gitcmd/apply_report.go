@@ -265,13 +265,15 @@ func matchByteClass(pattern string, start int, b byte) (matched bool, next int, 
 		first = false
 		if c == '[' && i+1 < len(pattern) && pattern[i+1] == ':' {
 			if end := strings.Index(pattern[i+2:], ":]"); end >= 0 {
-				if classMatch, valid := matchPOSIXClass(pattern[i+2:i+2+end], b); valid {
-					if classMatch {
-						matched = true
-					}
-					i = i + 2 + end + 2
-					continue
+				classMatch, valid := matchPOSIXClass(pattern[i+2:i+2+end], b)
+				if !valid {
+					return false, start, false
 				}
+				if classMatch {
+					matched = true
+				}
+				i = i + 2 + end + 2
+				continue
 			}
 		}
 		if c == '\\' && i+1 < len(pattern) {

@@ -102,12 +102,45 @@ func (it items) resolve(now time.Time, loc *time.Location) (time.Time, error) {
 	if w := it.weekday; w.set && !it.date.set {
 		day += weekdayShift(time.Date(year, month, day, 12, 0, 0, 0, zone).Weekday(), w)
 	}
+	if err := checkRelativeRange(year, it.rel); err != nil {
+		return time.Time{}, err
+	}
 	t := time.Date(year+int(it.rel.years), month+time.Month(it.rel.months), day+int(it.rel.days), hour, minute, sec, nanos, zone)
 	t, err := addSeconds(t, it.rel.seconds)
 	if err != nil {
 		return time.Time{}, err
 	}
+	if y := t.Year(); y < minCalendarYear || y > maxCalendarYear {
+		return time.Time{}, ErrInvalid
+	}
 	return t.In(loc), nil
+}
+
+const (
+	minCalendarYear = -999_999
+	maxCalendarYear = 999_999
+	maxRelYears     = maxCalendarYear - minCalendarYear
+	maxRelMonths    = 12 * maxRelYears
+	maxRelDays      = 366 * maxRelYears
+)
+
+// checkRelativeRange rejects calendar offsets whose result would overflow
+// time.Date's day/second arithmetic or fall outside the supported year range.
+func checkRelativeRange(baseYear int, rel relative) error {
+	if rel.years < -maxRelYears || rel.years > maxRelYears {
+		return ErrInvalid
+	}
+	if rel.months < -maxRelMonths || rel.months > maxRelMonths {
+		return ErrInvalid
+	}
+	if rel.days < -maxRelDays || rel.days > maxRelDays {
+		return ErrInvalid
+	}
+	estYear := int64(baseYear) + rel.years + rel.months/12 + rel.days/365
+	if estYear < minCalendarYear-2 || estYear > maxCalendarYear+2 {
+		return ErrInvalid
+	}
+	return nil
 }
 
 func addSeconds(t time.Time, seconds int64) (time.Time, error) {
