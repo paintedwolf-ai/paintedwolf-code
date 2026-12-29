@@ -14,10 +14,17 @@ import (
 
 // toolEventTrigger returns the first offered tool that passes both
 // catalog.ToolEvent.Skips and Ledger.ClaimToolEvent's loadable requirement.
+// When no deferred tool is currently offered, it selects the first qualifying
+// deferred tool from the plan (modeling a turn that loads a deferred tool first).
 func toolEventTrigger(cat turnload.Catalog, auth hoststate.TurnAuthority) string {
 	deferred := auth.Plan.DeferredNames()
 	for _, tool := range auth.Offered {
 		if !cat.ToolEvent.Skips(tool) && slices.Contains(deferred, tool) {
+			return tool
+		}
+	}
+	for _, tool := range deferred {
+		if !cat.ToolEvent.Skips(tool) {
 			return tool
 		}
 	}
@@ -107,6 +114,7 @@ func verifySkillInjections(
 			if _, again := ledger.ClaimToolEvent(sessID, trigger); again {
 				audit.Violations = append(audit.Violations, fmt.Sprintf("%s: second tool event claim for %s was not suppressed (%s)", label, trigger, sk.Name))
 			}
+			audit.ToolEventChecks++
 		}
 		ledger.SetPointer(sessID, &turnload.SkillRank{Name: sk.Name})
 		ptrStanding := ledger.Standing(sessID)

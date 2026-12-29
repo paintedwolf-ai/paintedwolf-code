@@ -10,7 +10,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
+	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -212,15 +214,106 @@ func TestCoordinatorStandingPromptLeadsAndIsPinned(t *testing.T) {
 		eng := buildRecipientEngine(s, tc.runCtx, auth, true, tc.jobs)
 		sess := &api.Session{ID: "standing-" + tc.st.ID, AgentType: orchestration.ProfileCoordinator, Mode: api.SessionModeAgent, Posture: api.SessionPostureBuild, WorkspacePath: wsDir}
 		eng.BeginPromptTurn(sess.ID, "")
-		msgs, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Check status."}}, nil)
+		history := []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Check status."}}
+		msgs, err := eng.BuildCompletionMessages(t.Context(), sess, history, nil)
 		if err != nil {
 			t.Fatalf("BuildCompletionMessages(%s): %v", tc.st.ID, err)
 		}
 		if len(msgs) < 2 || msgs[0].Role != api.MessageRoleSystem || !msgs[0].ContextPinned {
 			t.Fatalf("%s: standing system prompt is not first and pinned", tc.st.ID)
 		}
+		wantStanding := renderExpectedCoordinatorStandingPrompt(t, s, tc.st, tc.runCtx, sess, history, auth, wsDir)
+		if strings.TrimSpace(wantStanding) == "" {
+			t.Fatalf("%s: expected standing prompt rendered empty", tc.st.ID)
+		}
+		// BuildCompletionMessages prepends the host security notice onto msgs[0]
+		// via transcript.ProjectFor; the standing prompt for this reader must
+		// appear verbatim as the body after that notice.
+		if !strings.HasSuffix(msgs[0].Content, wantStanding) {
+			t.Fatalf("%s: first pinned system message does not contain the rendered standing prompt for reader verbatim (got %d bytes, want suffix %d bytes)",
+				tc.st.ID, len(msgs[0].Content), len(wantStanding))
+		}
+		prefix := strings.TrimSpace(strings.TrimSuffix(msgs[0].Content, wantStanding))
+		if prefix != "" && !strings.HasPrefix(prefix, "Host security:") {
+			t.Fatalf("%s: unexpected prefix before standing prompt: %q", tc.st.ID, prefix)
+		}
 		if viols := promptrender.EvaluateClaimsForTest(s, "standing ("+tc.st.ID+")", msgs[0].Content, auth, api.SessionModeAgent, api.SessionPostureBuild, toolvocabtest.SubjectSelfNow(), true); len(viols) != 0 {
 			t.Fatalf("%s standing system prompt claim violations: %v", tc.st.ID, viols)
 		}
 	}
+}
+
+func renderExpectedCoordinatorStandingPrompt(
+	t *testing.T,
+	s *promptrender.Stock,
+	st hoststate.CoordinatorState,
+	runCtx api.CoordinatorRunContext,
+	sess *api.Session,
+	history []api.Message,
+	auth hoststate.TurnAuthority,
+	wsDir string,
+) string {
+	t.Helper()
+	pe := s.Engine()
+	occ := map[string]any{
+		"project_dir":    wsDir,
+		"skills_heading": "##",
+	}
+	roots, rootCount, activePath, omitted := ensureWorkspaceTopologyDirs(wsDir, 1, true, true)
+	occ["workspace_roots"] = roots
+	occ["workspace_roots_omitted_count"] = omitted
+	if activePath != "" {
+		occ["project_dir"] = activePath
+	}
+
+	declared := runCtx.AllowedAgents
+	if len(declared) == 0 {
+		declared = spawn.AmbientAllowedAgents()
+	}
+	roster := inject.ResolveAgentRoster(st.TurnProfile.SurfaceID, declared, rootCount, false, true)
+	if err := capability.MergeForTurn(occ, auth.Reader, roster.Effective); err != nil {
+		t.Fatalf("capability.MergeForTurn(%s): %v", st.ID, err)
+	}
+	transition := prompts.ExecutionModePromptTransition{
+		DirectWorkReturns: surface.DirectWorkReturns(surface.FlowTable{}, runCtx, history, surface.ImplementSessionState{}, sess),
+	}
+	if err := prompts.MergeCoordinatorPromptVars(st.TurnProfile.SurfaceID, transition, "", occ); err != nil {
+		t.Fatalf("prompts.MergeCoordinatorPromptVars(%s): %v", st.ID, err)
+	}
+	for k, v := range spawn.PolicyTemplateVars() {
+		if _, exists := occ[k]; !exists {
+			occ[k] = v
+		}
+	}
+	surfaceVars, err := prompts.Vars(auth.Reader, occ)
+	if err != nil {
+		t.Fatalf("prompts.Vars(%s): %v", st.ID, err)
+	}
+	catalog, err := prompts.UnitCatalogForEngine(pe)
+	if err != nil {
+		t.Fatalf("prompts.UnitCatalogForEngine(%s): %v", st.ID, err)
+	}
+	blocks, err := prompts.RenderUnitSlots(t.Context(), prompts.UnitRendererFor(pe), catalog, auth.Reader.Selection(), surfaceVars)
+	if err != nil {
+		t.Fatalf("prompts.RenderUnitSlots(%s): %v", st.ID, err)
+	}
+	prompts.MergeUnitVars(surfaceVars, blocks)
+	var parts []string
+	refs := []string{surface.CoordinatorCoreTemplate}
+	for _, modeRef := range st.TurnProfile.ModeRefs {
+		refs = append(refs, surface.ModeTemplateRef(modeRef))
+	}
+	if st.TurnProfile.SurfaceTemplate != "" {
+		refs = append(refs, st.TurnProfile.SurfaceTemplate)
+	}
+	for _, ref := range refs {
+		chunk, err := pe.Render(t.Context(), ref, surfaceVars)
+		if err != nil {
+			t.Fatalf("pe.Render(%s, %q): %v", st.ID, ref, err)
+		}
+		if trimmed := strings.TrimSpace(chunk); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
