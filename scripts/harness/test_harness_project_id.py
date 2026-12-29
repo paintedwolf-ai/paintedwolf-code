@@ -16,7 +16,7 @@ REPO_ROOT = HARNESS_DIR.parents[1]
 
 def _path_without_jq(bin_dir: Path) -> str:
     """Build a minimal PATH containing bash, python3, and coreutils, without jq."""
-    for tool in ("bash", "cp", "ln", "mkdir", "sed", "head", "cat", "rm", "chmod", "find", "date", "ps"):
+    for tool in ("bash", "cp", "dirname", "ln", "mkdir", "sed", "head", "cat", "rm", "chmod", "find", "date", "ps"):
         located = shutil.which(tool)
         if located:
             target = bin_dir / tool
