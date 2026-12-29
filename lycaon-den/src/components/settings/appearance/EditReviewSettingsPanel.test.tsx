@@ -45,9 +45,23 @@ describe("edit review drafts", () => {
     const alert = screen.getByTestId("edit-review-rejected");
     expect(alert.getAttribute("role")).toBe("alert");
     expect(alert.textContent).toContain(".paintedwolf/review.yaml: unknown field reson");
+    expect(screen.queryByTestId("edit-review-path-0")).toBeNull();
+    const addBtn = screen.getByTestId("edit-review-add-rule") as HTMLButtonElement;
+    expect(addBtn.disabled || Boolean(addBtn.closest("fieldset")?.disabled)).toBe(true);
+    fireEvent.click(addBtn);
+    expect(update).not.toHaveBeenCalled();
+
+    // When owned rules are present alongside a rejected file, their inputs stay locked/disabled.
+    store.actions.setReview({
+      scope: "project" as const,
+      review_paths: [{ path: "src/**", reason: "Local rule" }],
+      owned_review_paths: [{ path: "src/**", reason: "Local rule" }],
+      inherited_review_paths: [],
+      merged_from: ["project"],
+      rejected: [{ code: "project_unreadable", detail: ".paintedwolf/review.yaml: unknown field reson" }],
+    });
     const input = screen.getByTestId("edit-review-path-0") as HTMLInputElement;
     expect(input.closest("fieldset")?.disabled).toBe(true);
-    fireEvent.click(screen.getByTestId("edit-review-add-rule"));
     expect(update).not.toHaveBeenCalled();
     view.unmount();
   });
