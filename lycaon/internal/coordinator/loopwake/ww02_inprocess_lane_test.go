@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -253,13 +254,49 @@ func writeWW02C01DeliveryEvidence(t *testing.T, sessionID, handle, report, deliv
 				"den": map[string]any{"observer": "den", "status": "not_run"},
 			},
 		}
-		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-			t.Fatalf("mkdir WW_EVIDENCE_OUT dir: %v", err)
-		}
 		raw, err := json.MarshalIndent(bundle, "", "  ")
 		testutil.FailErr(t, "marshal in-process evidence", err)
-		if err := os.WriteFile(outPath, append(raw, '\n'), 0o644); err != nil {
+		if err := writeExclusiveEvidenceFile(outPath, append(raw, '\n')); err != nil {
 			t.Fatalf("write WW_EVIDENCE_OUT: %v", err)
 		}
+	}
+}
+
+func writeExclusiveEvidenceFile(outPath string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func TestWriteExclusiveEvidenceFileRefusesExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "existing.json")
+	testutil.FailErr(t, "seed existing evidence file", os.WriteFile(existing, []byte("keep-evidence"), 0o600))
+
+	err := writeExclusiveEvidenceFile(existing, []byte("overwritten"))
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("writeExclusiveEvidenceFile(existing) err = %v, want os.ErrExist", err)
+	}
+	got, readErr := os.ReadFile(existing)
+	testutil.FailErr(t, "read existing evidence file", readErr)
+	if string(got) != "keep-evidence" {
+		t.Fatalf("existing evidence file modified: got %q, want %q", string(got), "keep-evidence")
+	}
+
+	fresh := filepath.Join(dir, "nested", "fresh.json")
+	testutil.FailErr(t, "write fresh evidence file", writeExclusiveEvidenceFile(fresh, []byte("evidence\n")))
+	gotFresh, readErr := os.ReadFile(fresh)
+	testutil.FailErr(t, "read fresh evidence file", readErr)
+	if string(gotFresh) != "evidence\n" {
+		t.Fatalf("fresh evidence file contents = %q, want %q", string(gotFresh), "evidence\n")
 	}
 }
