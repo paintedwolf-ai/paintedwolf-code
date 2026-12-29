@@ -55,6 +55,8 @@ func decodeSignatures(raw json.RawMessage) (signatures, error) {
 	return out, nil
 }
 
+const mimeCharsetParam = "; charset="
+
 // identification is file's answer: a description and a MIME type.
 type identification struct{ description, mime, charset string }
 
@@ -195,14 +197,14 @@ func runFile(inv *invocation) error {
 		}
 		answer := id.description
 		if mime {
-			if strings.Contains(id.mime, "; charset=") {
+			if strings.Contains(id.mime, mimeCharsetParam) {
 				answer = id.mime
 			} else {
 				charset := id.charset
 				if charset == "" {
 					charset = "binary"
 				}
-				answer = id.mime + "; charset=" + charset
+				answer = id.mime + mimeCharsetParam + charset
 			}
 		}
 		if !brief {
