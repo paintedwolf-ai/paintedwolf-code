@@ -98,13 +98,7 @@ func (s *Service) checkRunnable(ctx context.Context, runID, tool string) error {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		return reject
 	}
-	var stopped *runstate.NotRunnableError
-	if errors.As(err, &stopped) {
-		return planReject(tool, "workflow_run_not_runnable", map[string]any{
-			"workflow_run_id": runID, "workflow_run_status": string(stopped.Status),
-		})
-	}
-	return err
+	return runstate.RefuseToolCall(tool, err)
 }
 
 // activeRun returns the session's active workflow run and phase after
@@ -290,15 +284,18 @@ func (s *Service) PreparePlannedTask(
 	return w, after, true, nil
 }
 
-// SupersedeSettledWorkflowWorker closes the settled open worker bound to
-// (runID, phase, workID) so the workflow can start a fresh attempt.
-func (s *Service) SupersedeSettledWorkflowWorker(
+// SupersedeSettledWorkflowWorkerTx closes the settled open worker bound to
+// (runID, phase, workID) using the caller's StartWorkerRound transaction so
+// the decision is made on transactional reads and rolls back if the start is
+// refused.
+func (s *Service) SupersedeSettledWorkflowWorkerTx(
 	ctx context.Context,
+	tx *workerrecords.StartWorkerTx,
 	actor workerrecords.Actor,
 	op workerrecords.Op,
 	runID, phase, workID string,
 ) error {
-	workers, err := s.records.Workers(ctx, actor)
+	workers, err := tx.Workers(ctx, actor)
 	if err != nil {
 		return err
 	}
@@ -306,14 +303,14 @@ func (s *Service) SupersedeSettledWorkflowWorker(
 		if w.ClosedAt != "" || w.WorkflowRunID != runID || w.WorkflowPhase != phase || w.WorkflowWorkID != workID {
 			continue
 		}
-		rounds, err := s.records.Rounds(ctx, actor, w.ID)
+		rounds, err := tx.Rounds(ctx, actor, w.ID)
 		if err != nil {
 			return err
 		}
 		if len(rounds) == 0 || rounds[len(rounds)-1].SettledAt == "" {
 			continue
 		}
-		if _, err := s.records.Close(ctx, actor, op, w.ID, workerrecords.CloseSuperseded); err != nil {
+		if _, err := tx.CloseIfOpen(ctx, actor, op, w.ID, workerrecords.CloseSuperseded); err != nil {
 			return err
 		}
 	}

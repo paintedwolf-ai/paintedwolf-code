@@ -15,25 +15,16 @@ import (
 // port is absent; it never substitutes a shell or another owner.
 type EvaluationPorts struct {
 	// Invocation is the program's root execution; every child derives from it.
-	Invocation toolcontract.OperationInvocation
-	Dispatch   Dispatch
-	Binder     ArgvBinder
-	// Files is the logical-path view pathname expansion lists; Evaluate builds
-	// the program's WordExpander over it with itself as the Substitution port.
-	Files       commandsurface.GlobFiles
-	Publication OutputPublication
-	Input       InputRedirection
-	Sources     SourceCapture
+	Invocation  toolcontract.OperationInvocation
+	Dispatch    Dispatch
+	Binder      ArgvBinder
 	Supervision ProgramSupervision
 	// DocumentUnresolvable reports a document body holding text the host would
 	// have to resolve; those bytes are stdin, which no consumer resolves.
 	DocumentUnresolvable func(body string) bool
 	// Waits receives the program's wait states; nil reports none.
-	Waits ProgramWaits
-	// Predicates supplies the filesystem and pattern ports for test, [ and [[.
-	// Expansion, scope and memory are bound per reached frame.
-	Predicates PredicateRuntime
-	Memory     *toolcontract.ProgramMemory
+	Waits  ProgramWaits
+	Memory *toolcontract.ProgramMemory
 	// Executions records the executions the evaluator runs itself; dispatched
 	// operations are recorded by their owners. Nil records none.
 	Executions ExecutionRecorder
@@ -78,6 +69,8 @@ type ProgramOutcome struct {
 	Children   []ChildRecord
 	Sources    []SourceRecord
 	Jobs       []string
+	// Starts is what the foreground began and left behind.
+	Starts *StatementStarts
 	// CPUTimeUnmeasured reports a time report that counted native
 	// operations, whose processor time the host does not attribute, as zero.
 	CPUTimeUnmeasured bool
@@ -162,17 +155,13 @@ func Evaluate(ctx context.Context, plan commandsurface.ProgramSnapshot, ports Ev
 	if err != nil {
 		return failedEntry(ports.Invocation, err), err
 	}
-	if err := preflight(plan.Statements, ports); err != nil {
+	if err := preflight(plan.Statements, ports, ports.Dispatch.Files()); err != nil {
 		return failedEntry(ports.Invocation, err), err
 	}
 	e := &evaluation{ports: ports, limits: limits, programName: plan.SourceName}
 	ctx, cancelWait := context.WithCancelCause(ctx)
 	defer cancelWait(nil)
 	e.waits = newExecutionWaits(ctx, e.clock(), ports.Waits, cancelWait)
-	e.expander, err = NewWordExpander(ExpanderPorts{Substitutions: e, Files: ports.Files, Memory: ports.Memory})
-	if err != nil {
-		return failedEntry(ports.Invocation, err), err
-	}
 	root, release, err := e.rootFrame(ctx)
 	if err != nil {
 		return failedEntry(ports.Invocation, err), err
@@ -197,12 +186,12 @@ func Evaluate(ctx context.Context, plan commandsurface.ProgramSnapshot, ports Ev
 		failure := failedEntry(ports.Invocation, err)
 		outcome.Status, outcome.Stop = failure.Status, failure.Stop
 	}
-	return outcome, err
+	return outcome, root.state.latch.withRecordingError(err)
 }
 
 func (p EvaluationPorts) validate(plan commandsurface.ProgramSnapshot) error {
-	if p.Dispatch == nil || p.Binder == nil || p.Files == nil || p.Memory == nil {
-		return fmt.Errorf("evaluation requires dispatch, argv binding, a glob view and program memory")
+	if p.Dispatch == nil || p.Binder == nil || p.Memory == nil {
+		return fmt.Errorf("evaluation requires dispatch, argv binding and program memory")
 	}
 	if err := p.Invocation.Validate(); err != nil {
 		return err

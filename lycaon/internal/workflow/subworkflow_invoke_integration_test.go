@@ -48,7 +48,7 @@ func TestPlanImplementPhaseInvokesImplementChild(t *testing.T) {
 	seedValidPlanContent(t, blueprintMgr, parent.BlueprintPath)
 	parent, err = advancePlanToApprovePhase(ctx, mgr, parent)
 	testutil.FailErr(t, "advancePlanToApprovePhase", err)
-	parent, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), parent.ID, dir)
+	parent, err = syncHumanApprovalForTest(workflowCaller(t, sessStore), mgr, parent.ID, dir)
 	testutil.FailErr(t, "SyncHumanApproval", err)
 
 	parentRow, err := wfStore.Runs.Get(ctx, parent.ID)
@@ -183,7 +183,7 @@ func TestChildCompleteAutoFinishesParentPlan(t *testing.T) {
 	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
 	run, err = advancePlanToApprovePhase(ctx, mgr, run)
 	testutil.FailErr(t, "advancePlanToApprovePhase", err)
-	run, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, repositories), run.ID, projectDir)
+	run, err = syncHumanApprovalForTest(workflowCaller(t, repositories), mgr, run.ID, projectDir)
 	testutil.FailErr(t, "SyncHumanApproval", err)
 	parentID := run.ID
 
@@ -236,7 +236,7 @@ func TestExitChildRunResumesParent(t *testing.T) {
 	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
 	run, err = advancePlanToApprovePhase(ctx, mgr, run)
 	testutil.FailErr(t, "advancePlanToApprovePhase", err)
-	run, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, repositories), run.ID, projectDir)
+	run, err = syncHumanApprovalForTest(workflowCaller(t, repositories), mgr, run.ID, projectDir)
 	testutil.FailErr(t, "SyncHumanApproval", err)
 	parentID := run.ID
 	child, err := mgr.Store.Runs.ActiveBySession(ctx, "sess-1")

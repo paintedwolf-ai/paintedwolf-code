@@ -6,7 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow"
 )
 
-// WireBlueprintDeps links BlueprintCreate/BlueprintGet on a test RunManager.
+// WireBlueprintDeps gives a test RunManager blueprint files to create and read.
 func WireBlueprintDeps(mgr *workflow.RunManager, projectDir string) *blueprint.Manager {
 	if mgr == nil {
 		return nil

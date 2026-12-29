@@ -98,8 +98,8 @@ func TestCommitOfUnacceptedReportSurfaceReply(t *testing.T) {
 	}{
 		{"prose", "Plain answer.", "Plain answer.", true},
 		{"fence-led Markdown", "```\nexample\n```\n\nDone.", "```\nexample\n```\n\nDone.", true},
-		{"protocol nodes leave", "Done [read#1].\n[verify: targeted - Ran it]", "Done.", true},
-		{"directives alone stay internal", "[verify: targeted - Ran it]", "", false},
+		{"protocol nodes leave", "Done [read#1].\n[artifact:11111111-1111-1111-1111-111111111111]", "Done.", true},
+		{"directives alone stay internal", "[artifact:11111111-1111-1111-1111-111111111111]", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var committed api.Message

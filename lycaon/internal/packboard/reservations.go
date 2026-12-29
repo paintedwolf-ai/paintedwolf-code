@@ -17,15 +17,31 @@ func ReservationsFromSnapshot(snap api.BoardSnapshot) []api.BoardReservationEntr
 	return raw
 }
 
-// EnrichSnapshotReservations attaches active path reservations for pack_board orientation.
-func EnrichSnapshotReservations(snap *api.BoardSnapshot, rows []api.BoardReservationEntry) {
-	if snap == nil || len(rows) == 0 {
+// ReservationsUnread reports that the board could not read which paths are held.
+func ReservationsUnread(snap api.BoardSnapshot) bool {
+	if snap.Workers == nil {
+		return false
+	}
+	unread, _ := (*snap.Workers)["reservations_unread"].(bool)
+	return unread
+}
+
+// EnrichSnapshotReservations attaches active path reservations for pack_board
+// orientation, or that they could not be read.
+func EnrichSnapshotReservations(snap *api.BoardSnapshot, rows []api.BoardReservationEntry, unread bool) {
+	if snap == nil || len(rows) == 0 && !unread && snap.Workers == nil {
 		return
 	}
 	if snap.Workers == nil {
 		snap.Workers = &api.BoardWorkersSlice{}
 	}
-	(*snap.Workers)["active_reservations"] = append([]api.BoardReservationEntry(nil), rows...)
+	delete(*snap.Workers, "active_reservations")
+	delete(*snap.Workers, "reservations_unread")
+	if unread {
+		(*snap.Workers)["reservations_unread"] = true
+	} else if len(rows) > 0 {
+		(*snap.Workers)["active_reservations"] = append([]api.BoardReservationEntry(nil), rows...)
+	}
 }
 
 // FormatReservedPathsLines renders active handoff reservations for coordinator peer digest.

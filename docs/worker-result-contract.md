@@ -57,6 +57,8 @@ The worker's leg status ([`CompletionLegStatus.yaml`](openapi/vocab/CompletionLe
 
 ## Changed paths
 
+A job or worker can reuse a workspace only through its recorded binding. The host records it after preparing the view from a sealed checkpoint or saving the source snapshot for a fresh branch. An interruption before that commit leaves an unclaimed view. Reconciliation settles it before removal. A job that needs the same view identity settles the earlier attempt before preparing a new one.
+
 Write workers change an isolated overlay, and the host computes changed paths from the overlay diff against an immutable baseline captured before the round. The baseline ignores Git ignore rules and scanner admission. An absent or unreadable baseline is not an empty one: it blocks automatic promotion and keeps the work open.
 
 **The overlay diff is the complete record; every presentation of it is bounded.** The envelope, digest, kick, board, preview and promotion results, and rejection text each show a fixed-size summary: exact totals, the largest first-segment groups, a sample with in-scope paths first, and a count of what was left out. An entry that does not fit is omitted whole and counted, never truncated. Suggested paths order the sample and decide nothing else, and nothing reads a path's name, extension or tool to decide what matters.

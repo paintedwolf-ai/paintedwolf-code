@@ -56,10 +56,7 @@ func inspectFuncBody(r *invariants.Run, pkg *invariants.TypedPackage, f *invaria
 		}
 		reported[pos] = true
 		key := "lycaon/" + f.Rel + ":" + funcName
-		if r.Exempt(key) {
-			return
-		}
-		r.ReportAt(pos, "%s branches on error text via %s", key, detail)
+		r.ReportAt(pos, key, "%s branches on error text via %s", key, detail)
 	}
 
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -208,6 +205,6 @@ func identObject(pkg *invariants.TypedPackage, expr ast.Expr) types.Object {
 }
 
 func isEmptyStringLit(expr ast.Expr) bool {
-	s, ok := invariants.StringLit(expr)
+	s, ok := invariants.LiteralString(expr)
 	return ok && strings.TrimSpace(s) == ""
 }

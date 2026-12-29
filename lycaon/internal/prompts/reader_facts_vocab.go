@@ -77,8 +77,12 @@ func Vars(reader Reader, occurrence map[string]any) (map[string]any, error) {
 	if !slices.Contains(reader.Offered(), "skills_read") {
 		clearSkillRosterWithoutSkillsRead(out)
 	}
-	if err := publishAgentSkillMembershipVars(reader.bindings, reader.role, out); err != nil {
-		return nil, err
+	projectDatabaseClaims(reader, out)
+	// The reader's facts already hold every skill as absent; a roster names the rest.
+	if _, listed := out["agent_skills"]; listed {
+		if err := publishAgentSkillMembershipVars(reader.bindings, reader.role, out); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

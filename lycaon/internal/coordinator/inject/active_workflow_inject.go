@@ -17,9 +17,11 @@ import (
 
 // CoordinatorTurnFrame is one revision-consistent workflow snapshot.
 type CoordinatorTurnFrame struct {
-	WorkflowRevision int64
-	RunContext       api.CoordinatorRunContext
-	Runtime          WorkflowRuntimeSnapshot
+	WorkflowRevision   int64
+	WorkflowEntryID    int64
+	AnsweringUnderHost bool
+	RunContext         api.CoordinatorRunContext
+	Runtime            WorkflowRuntimeSnapshot
 	// These fields are the turn's policy snapshot.
 	ManifestRules    []string
 	PlanMilestones   guidance.PlanMilestones

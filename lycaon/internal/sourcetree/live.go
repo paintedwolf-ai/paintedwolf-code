@@ -3,6 +3,7 @@ package sourcetree
 import (
 	"context"
 	"path"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -11,12 +12,21 @@ import (
 type liveView struct {
 	wake        chan struct{}
 	directories map[Address]time.Time
-	dirty       map[Address]struct{}
+	// dirty names the directories to observe again; true reads the disk even
+	// when no file event reported a change.
+	dirty       map[Address]bool
 	unsubscribe []func()
+
+	// following is held while folders are followed, never while View.mu is.
+	following sync.Mutex
+	panes     map[string]*paneFolders
 }
 
 func (v *View) startLive() {
-	v.live = liveView{wake: make(chan struct{}, 1), directories: make(map[Address]time.Time), dirty: make(map[Address]struct{})}
+	v.live.wake = make(chan struct{}, 1)
+	v.live.directories = make(map[Address]time.Time)
+	v.live.dirty = make(map[Address]bool)
+	v.live.panes = make(map[string]*paneFolders)
 	for _, root := range v.rootOrder {
 		if root.OnDemand {
 			continue
@@ -55,8 +65,8 @@ func (v *View) repositoryChanged(_ context.Context, event repochange.Event) {
 				break
 			}
 		}
-		if affected {
-			v.live.dirty[address] = struct{}{}
+		if affected && !v.live.dirty[address] {
+			v.live.dirty[address] = false
 		}
 	}
 	v.mu.Unlock()
@@ -82,17 +92,26 @@ func (v *View) runLive() {
 			return
 		case <-timer.C:
 		}
+		v.refollow()
 		v.mu.Lock()
 		if v.closed {
 			v.mu.Unlock()
 			return
 		}
 		workerLoads := v.workerLoadsLocked()
-		for address := range v.live.dirty {
+		for address, relist := range v.live.dirty {
 			if len(v.loading)+workerLoads >= 8 {
 				break
 			}
-			v.loadLocked(v.roots[address.Root].Root, address.Path)
+			if _, ok := v.roots[address.Root]; !ok {
+				delete(v.live.dirty, address)
+				continue
+			}
+			// The read under way may have passed the change already.
+			if _, reading := v.loading[address]; reading {
+				continue
+			}
+			v.loadLocked(v.roots[address.Root].Root, address.Path, relist)
 			delete(v.live.dirty, address)
 		}
 		if len(v.live.dirty) > 0 {

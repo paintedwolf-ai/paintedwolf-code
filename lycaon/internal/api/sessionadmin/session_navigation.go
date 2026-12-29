@@ -17,8 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
-	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -152,19 +152,19 @@ func (s *Navigation) resolveNavigationJob(
 		}
 		return out
 	}
-	if s.Workers == nil {
+	if s.Tasks == nil {
 		return unavailable("", "")
 	}
-	task, ok := s.Workers.Get(jobID)
+	task, ok := s.Tasks.Get(jobID)
 	if !ok || task == nil || task.ProjectID != p.ID {
 		return unavailable("", "")
 	}
-	// Reviewer jobs resolve to their subject checkpoint, never to the project.
-	if subjectID := strings.TrimSpace(task.ReviewOf); subjectID != "" {
-		return s.resolveReviewerNavigation(p, subjectID, refs, unavailable)
-	}
-	// Shared-scope workers resolve against the project trunk.
-	if !task.EffectiveScope().IsWrite() {
+	switch workerrecords.WorkspaceKindOf(task) {
+	case wire.WorkerWorkspaceKindUnreadable:
+		return unavailable("", "")
+	case wire.WorkerWorkspaceKindReviewedState:
+		return s.resolveReviewerNavigation(ctx, p, task, refs, unavailable)
+	case wire.WorkerWorkspaceKindProject:
 		out := s.sourceWorkspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, sessionID, refs)
 		for i := range out {
 			out[i].WorkerID = ""
@@ -180,6 +180,7 @@ func (s *Navigation) resolveNavigationJob(
 			}
 		}
 		return out
+	case wire.WorkerWorkspaceKindOwnFolder:
 	}
 	if s.WorkerWorkspaces == nil {
 		return unavailable("", "")
@@ -233,19 +234,28 @@ func (s *Navigation) resolveNavigationJob(
 }
 
 func (s *Navigation) resolveReviewerNavigation(
+	ctx context.Context,
 	p *project.Project,
-	subjectID string,
+	task *wire.WorkerTask,
 	refs []wire.NavigationReference,
 	unavailable func(workspaceKey string, reason wire.NavigationUnavailableReason) []wire.NavigationReference,
 ) []wire.NavigationReference {
-	subject, ok := s.Workers.Get(subjectID)
-	if !ok || subject == nil || subject.ProjectID != p.ID {
+	if s.Records == nil || task == nil {
 		return unavailable("", "")
 	}
-	_, cpID, hasCP := workspace.BranchCheckpoint(subject.WorkspaceRoot)
-	if !hasCP || strings.TrimSpace(cpID) == "" {
+	round, ok, err := s.Records.RoundByJob(ctx, task.ID)
+	if err != nil || !ok {
 		return unavailable("", "")
 	}
+	subject, isReview, err := round.Subject()
+	if err != nil || !isReview || strings.TrimSpace(subject.JobID) == "" || strings.TrimSpace(subject.CheckpointID) == "" {
+		return unavailable("", "")
+	}
+	subjectJob, ok := s.Tasks.Get(subject.JobID)
+	if !ok || subjectJob == nil || subjectJob.ProjectID != p.ID {
+		return unavailable("", "")
+	}
+	cpID := strings.TrimSpace(subject.CheckpointID)
 	primaryRootID := ""
 	for _, r := range p.Roots {
 		if r.IsPrimary {
@@ -258,7 +268,7 @@ func (s *Navigation) resolveReviewerNavigation(
 		out[i].Status = wire.NavigationResolved
 		out[i].UnavailableReason = ""
 		out[i].Deleted = false
-		out[i].WorkerID = subject.ID
+		out[i].WorkerID = subjectJob.ID
 		out[i].WorkspaceKey = ""
 		out[i].Incarnation = ""
 		out[i].CheckpointID = cpID

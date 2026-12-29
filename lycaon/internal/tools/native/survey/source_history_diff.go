@@ -6,21 +6,17 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/linediff"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
-	// sourceHistoryDiffMaxCells bounds a diff to about 64 MiB. It admits a whole
-	// rewrite of a 2,000-line file.
-	sourceHistoryDiffMaxCells = 16 << 20
-
 	diffFinalNewlineNote = "this file's lines are unchanged; only its final newline differs"
 
 	sourceHistoryNoSessionEffectNote      = "no effect recorded on this path since the session began; head is the baseline state"
@@ -302,7 +298,7 @@ func comparisonError(err error, versionID string) error {
 // comparisonDiff answers with a note instead of a diff when the sides differ past
 // the ceiling, since the edit search costs the square of the distance between them.
 func comparisonDiff(comp sourceledger.Comparison, fromLabel, toLabel string) (diff, note string) {
-	diff, err := sourceview.UnifiedDiffWithin(fromLabel, toLabel, comp.Before.Content, comp.After.Content, 3, sourceHistoryDiffMaxCells)
+	diff, err := linediff.UnifiedWithin(fromLabel, toLabel, comp.Before.Content, comp.After.Content, 3, linediff.MaxCells)
 	if err != nil {
 		return "", diffTooLargeNote(len(comp.Before.Content), len(comp.After.Content), comp.Before.VersionID, comp.After.VersionID)
 	}

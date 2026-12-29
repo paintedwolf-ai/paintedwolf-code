@@ -9,9 +9,9 @@ import (
 // Family is the outbox-closure rule table: every durable transition that
 // carries an event is enqueued inside the transaction that makes it durable.
 var Family = invariants.Family{Name: "outbox-closure", Invariants: []invariants.Invariant{
-	{Name: "mutators-announce-their-transition", Anchors: []invariants.Anchor{outboxDoor}, Exempt: silentMutators, Check: mutatorsAnnounceTheirTransition},
-	{Name: "enqueues-take-a-mutation-transaction", Anchors: []invariants.Anchor{outboxDoor}, Check: enqueuesTakeAMutationTransaction},
-	{Name: "outbox-bearing-stores-are-wired", Anchors: []invariants.Anchor{invariants.Package("internal/app")}, Check: everyOutboxBearingStoreIsWired},
+	{Name: "mutators-announce-their-transition", Claim: "Every event table mutation announces the transition in the transaction making it durable.", Anchors: []invariants.Anchor{outboxDoor}, Exempt: silentMutators, Check: mutatorsAnnounceTheirTransition},
+	{Name: "enqueues-take-a-mutation-transaction", Claim: "EnqueueTx receives a transaction held by its enclosing mutation.", Anchors: []invariants.Anchor{outboxDoor}, Check: enqueuesTakeAMutationTransaction},
+	{Name: "outbox-bearing-stores-are-wired", Claim: "The application wires each concrete store that declares an outbox setter.", Anchors: []invariants.Anchor{invariants.Package("internal/app")}, Check: everyOutboxBearingStoreIsWired},
 }}
 
 var outboxDoor = invariants.Decl("internal/eventoutbox", "Outbox.EnqueueTx")
@@ -21,18 +21,18 @@ var outboxDoor = invariants.Decl("internal/eventoutbox", "Outbox.EnqueueTx")
 var silentMutators = []invariants.Exemption{
 	// Worker rounds settle inside job completion and cancellation, which
 	// announce the job; no event payload carries a round.
-	{Key: "internal/workerrecords/rounds.go:AdmitRound", Reason: "records the round an admitted job runs; the job announces its own admission and no event carries the round"},
-	{Key: "internal/workerrecords/rounds.go:StartRound", Reason: "records the round an instruction starts and the child session's agent; the job announces its admission, and neither the round nor the agent is on an event payload"},
+	{Key: "internal/workerrecords/rounds.go:admitRoundRow", Reason: "records the round an admitted job runs; the job announces its own admission and no event carries the round"},
+	{Key: "internal/workerrecords/rounds.go:startRoundRow", Reason: "records the round an instruction starts and the child session's agent; the job announces its admission, and neither the round nor the agent is on an event payload"},
 	// Workers bind inside the job's child-session transaction; the roster reads
 	// worker records on each request and no event payload carries one.
-	{Key: "internal/workerrecords/workers.go:CreateWorker", Reason: "creates a worker for the task that starts it; the job announces its admission"},
+	{Key: "internal/workerrecords/workers.go:createWorkerRow", Reason: "creates a worker for the task that starts it; the job announces its admission"},
 	{Key: "internal/workerrecords/workers.go:UpdatePlanned", Reason: "reconciles an unstarted planned worker from a blueprint; the roster reads worker records on each request"},
-	{Key: "internal/workerrecords/workers.go:SetCharter", Reason: "changes a worker's charter, which no event payload carries"},
-	{Key: "internal/workerrecords/workers.go:Close", Reason: "closes a worker; the roster drops it on the next request"},
-	{Key: "internal/workerrecords/workers.go:Discard", Reason: "rolls back a roundless worker and its create receipt when task admission fails before a job starts; no event announced the worker"},
+	{Key: "internal/workerrecords/workers.go:setCharterRow", Reason: "changes a worker's charter, which no event payload carries"},
+	{Key: "internal/workerrecords/workers.go:closeWorkerRow", Reason: "closes a worker; the roster drops it on the next request"},
+	{Key: "internal/workerrecords/workers.go:WithdrawPlannedOfRun", Reason: "closes unstarted planned workers for a run; the roster drops them on the next request"},
 	{Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
 	{Key: "internal/workerrecords/dispositions.go:AccountJobsTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
-	{Key: "internal/workerrecords/dispositions.go:AccountResult", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
+	{Key: "internal/workerrecords/dispositions.go:accountResultRow", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
 	{Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
 
 	// Path reservations.
@@ -44,6 +44,12 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/contentblob/density.go:densifyProject", Reason: "marks a densified project's storage tier cold; the tier is storage bookkeeping, not on the project wire"},
 	{Key: "internal/project/sql_registry.go:SetCover", Reason: "moves the project cover reference; session.Manager publishes the project update after visual.DesignateCover"},
 	{Key: "internal/sourceledger/gittrack.go:commitGitTransitions", Reason: "records observed git ref transitions; its projects write only allocates their source-history ordinals"},
+	{Key: "internal/sourceledger/prepared.go:commitObserved", Reason: "records observed source-ledger transitions; its projects write only allocates their source-history ordinals"},
+	{Key: "internal/sourceledger/reconcile.go:commit", Reason: "reconciles source-ledger state; its projects write only allocates source-history ordinals"},
+	{Key: "internal/sourceledger/recording.go:commitRecording", Reason: "records source-ledger entries; its projects write only allocates their source-history ordinals"},
+	{Key: "internal/sourceledger/recording.go:recordBatchTx", Reason: "records a source-ledger batch; its projects write only allocates their source-history ordinals"},
+	{Key: "internal/sourceledger/store.go:trackFileTx", Reason: "tracks a source-ledger file; its projects write only allocates its source-history ordinal"},
+	{Key: "internal/editordoc/publication_failure.go:settle", Reason: "commits a held editor edit on publication failure; its projects write only allocates source-history ordinals"},
 	{Key: "internal/sourceledger/commandwindow_retention.go:pin", Reason: "pins private before-images until the window settles"},
 
 	// The session plan is published through progress write observers.
@@ -79,6 +85,7 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/session/store/turn_closeout.go:sealTurnCloseoutSQL", Reason: "points the session at the finalized closeout used for recovery"},
 	{Key: "internal/session/store/turn_sql.go:TouchTurnProgress", Reason: "refreshes the running turn's progress clock for the watchdog"},
 	{Key: "internal/session/store/turn_sql_recovery.go:finishTurnSQL", Reason: "settles the turn and its attempt. Session lifecycle events announce session status"},
+	{Key: "internal/session/store/turn_status.go:ClearContinuationHandoff", Reason: "clears internal turn-head continuation handoff on person stop; session stop lifecycle events announce session status"},
 	{Key: "internal/session/store/turn_sql_recovery.go:interruptUnpublishedAttempts", Reason: "fences private execution receipts during recovery; the interrupted-idle session transition announces the recovery after commit"},
 
 	// Session and transcript rows written beside an announced transition.
@@ -126,18 +133,19 @@ func mutatorsAnnounceTheirTransition(r *invariants.Run) {
 	scan := scanOf(r, lycaonOutbox)
 	silent := scan.silentMutators()
 	for _, key := range sortedKeys(silent) {
-		if !r.Exempt(key) {
-			r.Report("%s writes %s and announces nothing; enqueue the transition with EnqueueTx in the transaction that makes it durable", key, scan.describeTables(silent[key]))
-		}
+		fn := silent[key]
+		r.ReportAt(fn.pos, key, "%s writes %s and announces nothing; enqueue the transition in the transaction that makes it durable", key, scan.describeTables(fn.tableNames(scan.eventTables)))
 	}
 }
 
+// This lexical check follows the transaction binding up to each enqueue.
+// It does not analyze control flow or prove that the transaction is still open.
 func enqueuesTakeAMutationTransaction(r *invariants.Run) {
 	scan := scanOf(r, lycaonOutbox)
 	r.Expect(len(scan.enqueueSites), "EnqueueTx call sites")
 	for _, site := range scan.enqueueSites {
 		if !site.heldTx {
-			r.Report("%s: enqueues through %s, not a transaction the function holds", site.where, site.arg)
+			r.ReportAt(site.pos, site.key, "enqueue uses %s outside the transaction held by this function", site.arg)
 		}
 	}
 }

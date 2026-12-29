@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -87,8 +88,8 @@ func (s *promoteLedgerStub) RecordBatch(ctx context.Context, inputs []sourceledg
 	return nil
 }
 
-func (s *promoteLedgerStub) JobVersionForPath(context.Context, string, string, string, string) (string, string, error) {
-	return "", "", nil
+func (s *promoteLedgerStub) JobVersionForPath(context.Context, string, string, string, string) (sourceledger.JobVersion, bool, error) {
+	return sourceledger.JobVersion{}, false, nil
 }
 func (s *promoteLedgerStub) JobPathFirstWriteOrder(context.Context, string, string) ([]string, error) {
 	return append([]string(nil), s.firstWrite...), nil
@@ -123,7 +124,7 @@ func TestPromoteOverlayEmitsRootScopeSourceChanges(t *testing.T) {
 		ParentSessionID:       "parent-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		WorkspaceRootID:       rootID,
 		WorkspaceBaselinePath: baseline,
 		MergeStatus:           api.WorkerMergeStatusPending,
@@ -260,6 +261,8 @@ func assertPromotionSnapshots(t *testing.T, out api.WorkerMergeResult) {
 // mockDocumentSynchronizer records the hold lifecycle a promotion drives.
 type mockDocumentSynchronizer struct {
 	held      []editordoc.PathRef
+	observed  editordoc.PathRef
+	hash      string
 	synced    []editordoc.PromotedDocumentSync
 	res       editordoc.PromotedDocumentResult
 	events    []string
@@ -272,6 +275,11 @@ func (m *mockDocumentSynchronizer) HoldPromotedDocuments(_ context.Context, _ *p
 	m.held = append(m.held, refs...)
 	m.events = append(m.events, "hold")
 	return m, nil
+}
+
+func (m *mockDocumentSynchronizer) ObserveLanded(_ context.Context, ref editordoc.PathRef, hash string) {
+	m.events = append(m.events, "observe")
+	m.observed, m.hash = ref, hash
 }
 
 func (m *mockDocumentSynchronizer) Stage(_ context.Context, syncs []editordoc.PromotedDocumentSync) map[editordoc.PathRef]editordoc.PromotedDocumentResult {
@@ -340,7 +348,7 @@ func newEditorSyncPromotion(t *testing.T, store *mergeStoreStub) editorSyncPromo
 		ParentSessionID:       "parent-coord",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		WorkspaceRootID:       rootID,
 		WorkspaceBaselinePath: baseline,
 		MergeStatus:           api.WorkerMergeStatusPending,
@@ -387,7 +395,7 @@ func TestPromoteOverlaySynchronizesEditorDocuments(t *testing.T) {
 	if len(syncStub.held) != 1 || syncStub.held[0] != (editordoc.PathRef{RootID: rootID, Path: "edited.go"}) {
 		t.Fatalf("held = %+v", syncStub.held)
 	}
-	if got := strings.Join(syncStub.events, ","); got != "hold,stage,commit,release" || !syncStub.releases[0] {
+	if got := strings.Join(syncStub.events, ","); got != "hold,observe,stage,commit,release" || !syncStub.releases[0] {
 		t.Fatalf("hold lifecycle = %s releases=%v", got, syncStub.releases)
 	}
 	synced := syncStub.synced[0]
@@ -399,6 +407,9 @@ func TestPromoteOverlaySynchronizesEditorDocuments(t *testing.T) {
 		t.Fatalf("expected 1 ledger record, got %d", len(ledger.records))
 	}
 	rec := ledger.records[0]
+	if syncStub.observed != syncStub.held[0] || syncStub.hash == "" || syncStub.hash != rec.AfterSHA256 {
+		t.Fatalf("editor observed %+v at %q, history recorded %q", syncStub.observed, syncStub.hash, rec.AfterSHA256)
+	}
 	if rec.TextBefore == nil || rec.TextBefore.Revision != 1 || rec.TextAfter == nil || rec.TextAfter.Revision != 2 {
 		t.Fatalf("TextBefore/TextAfter not passed to record: before=%+v after=%+v", rec.TextBefore, rec.TextAfter)
 	}
@@ -441,6 +452,7 @@ func promoteSyntheticFiles(t *testing.T, jobID string, count, fileBytes int) (ap
 	roots := []projectroot.RootRef{{
 		ID: rootID, Label: "project", Path: primary, IsPrimary: true,
 	}}
+	testutil.FailErr(t, "create project books folder", os.Mkdir(filepath.Join(primary, "books"), 0755))
 	binding, _, err := manager.CreateWorkerBranch(ctx, roots, rootID, jobID)
 	testutil.FailErr(t, "create worker branch", err)
 	overlay := binding.Root
@@ -459,7 +471,7 @@ func promoteSyntheticFiles(t *testing.T, jobID string, count, fileBytes int) (ap
 		ParentSessionID:       "parent-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		WorkspaceRootID:       rootID,
 		WorkspaceBaselinePath: baseline,
 		MergeStatus:           api.WorkerMergeStatusPending,

@@ -17,7 +17,7 @@ func TestXargsHandoffWakesOnlyAnAvailableSelection(t *testing.T) {
 		if h.dispatcherUnblock == nil {
 			t.Fatal("closed disabled input cleared child wait")
 		}
-		h.childDone(first)
+		h.childDone(first, false)
 		if h.dispatcherUnblock != nil {
 			t.Fatal("selected child completion did not wake dispatcher")
 		}
@@ -28,13 +28,28 @@ func TestXargsHandoffWakesOnlyAnAvailableSelection(t *testing.T) {
 		release, err := h.block(t.Context(), nil, first)
 		testutil.FailErr(t, "h.block failed", err)
 		defer release()
-		h.childDone(later)
+		h.childDone(later, false)
 		if h.dispatcherUnblock == nil {
 			t.Fatal("unselected child cleared ordered wait")
 		}
-		h.childDone(first)
+		h.childDone(first, false)
 		if h.dispatcherUnblock != nil {
 			t.Fatal("selected child completion did not wake dispatcher")
+		}
+	})
+	t.Run("later stop prevents admission of selected input", func(t *testing.T) {
+		h := newXargsHandoff(nil)
+		first := make(chan struct{})
+		release, err := h.block(t.Context(), h.next, first)
+		testutil.FailErr(t, "wait for input or first child", err)
+		defer release()
+		h.childDone(make(chan struct{}), true)
+		if h.dispatcherUnblock != nil {
+			t.Fatal("stop failed to wake input selection")
+		}
+		h.childDone(first, true)
+		if h.admit() {
+			t.Fatal("selected input admitted after stop")
 		}
 	})
 	t.Run("enabled input wakes dispatcher", func(t *testing.T) {

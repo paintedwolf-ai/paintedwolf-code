@@ -23,6 +23,7 @@ const (
 	WorkerStateReasonParked            WorkerStateReason = "parked"
 	WorkerStateReasonApprovalWait      WorkerStateReason = "approval_wait"
 	WorkerStateReasonPrerequisite      WorkerStateReason = "prerequisite"
+	WorkerStateReasonRunPaused         WorkerStateReason = "run_paused"
 	WorkerStateReasonResultUnaccounted WorkerStateReason = "result_unaccounted"
 	WorkerStateReasonChangesUnresolved WorkerStateReason = "changes_unresolved"
 	WorkerStateReasonNoReport          WorkerStateReason = "no_report"

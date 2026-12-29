@@ -37,6 +37,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -68,35 +69,53 @@ func TestCrossPhaseHostAdvanceQueuesCoordinatorWake(t *testing.T) {
 	sessionMgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 	workersRt := workerruntime.New(sqlDB, nil, worker.WorkersConfig{})
 	starts := 0
-	workersRt.SetDependencies(workerruntime.Dependencies{Workflows: &workflows.Runtime{Manager: wfMgr}, Sessions: &sessions.Runtime{Manager: sessionMgr}, StartOrchestratedTopology: func(c context.Context, id string, started *api.WorkflowRun) {
+	workersRt.SetDependencies(workerruntime.Dependencies{Workflows: &workflows.Runtime{Manager: wfMgr}, Sessions: &sessions.Runtime{Manager: sessionMgr}, StartOrchestratedTopology: func(c context.Context, id string, started *api.WorkflowRun) error {
 		if c.Err() != nil || id != sess.ID || started.ID != run.ID {
 			t.Fatalf("initial topology start crossed run identity: %s, %+v, %v", id, started, c.Err())
 		}
 		starts++
+		return nil
 	}})
 	finishExecution := sessionMgr.Coordinator.Runtime.CoordinatorLoop().Admission.BeginPromptExecution(t.Context(), sess.ID)
 	defer finishExecution()
-	workersRt.OnWorkflowPhaseAutoAdvanced(ctx, sess.ID, run.ID, "triage", "expand")
+	crossVars := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+		EntryID: run.Revision + 1, Kind: runstate.PhaseWakeEntry, Phase: "expand", PreviousPhase: "triage",
+	})
+	testutil.FailErr(t, "stamp cross-phase wake", wfStore.State.UpdateVars(ctx, run, projectDir, crossVars))
+	run, err = wfStore.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload cross-phase run", err)
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{EntryID: run.Revision, NudgeCoordinator: true})
+	testutil.FailErr(t, "ensure cross-phase run", err)
 
 	nudges := sessionMgr.Coordinator.Runtime.CoordinatorLoop().Nudges
 	nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
-	workersRt.OnWorkflowPhaseAutoAdvanced(ctx, sess.ID, run.ID, "", "expand")
+	initVars := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+		EntryID: run.Revision + 1, Kind: runstate.PhaseWakeEntry, Phase: "expand",
+	})
+	testutil.FailErr(t, "stamp initial phase wake", wfStore.State.UpdateVars(ctx, run, projectDir, initVars))
+	run, err = wfStore.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload initial-phase run", err)
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{EntryID: run.Revision, NudgeCoordinator: true})
+	testutil.FailErr(t, "ensure initial-phase run", err)
 	if starts != 1 {
 		t.Fatalf("initial phase topology starts=%d", starts)
 	}
 	nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
-	workersRt.OnWorkflowRunResumed(ctx, run)
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{EntryID: run.Revision, NudgeCoordinator: true})
+	testutil.FailErr(t, "ensure active run", err)
 	if got, ok := nudges.Pending(sess.ID); !ok || got != anchor.PhaseAdvanced {
 		t.Fatalf("resumed run wake=%s,%v", got, ok)
 	}
 	nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
 	stale := *run
 	stale.ID = "stale-run"
-	workersRt.OnWorkflowRunResumed(ctx, &stale)
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, &stale, workflow.PhaseWorkRequest{EntryID: run.Revision, NudgeCoordinator: true})
+	testutil.FailErr(t, "ensure stale run", err)
 	if got, ok := nudges.Pending(sess.ID); ok {
 		t.Fatalf("stale run resumed active coordinator: %s", got)
 	}
-	workersRt.OnWorkflowPhaseAutoAdvanced(ctx, sess.ID, run.ID, "triage", "expand")
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{EntryID: run.Revision, NudgeCoordinator: true})
+	testutil.FailErr(t, "ensure active run again", err)
 	got, ok := nudges.Pending(sess.ID)
 	if !ok || got != anchor.PhaseAdvanced {
 		t.Fatalf("pending wake = %q, %v want %q, true", got, ok, anchor.PhaseAdvanced)
@@ -130,7 +149,8 @@ func TestTerminalCompletionSettlesWithoutAmbientWake(t *testing.T) {
 	sessionMgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 	workersRt := workerruntime.New(sqlDB, nil, worker.WorkersConfig{})
 	workersRt.SetDependencies(workerruntime.Dependencies{Workflows: &workflows.Runtime{Manager: wfMgr}, Sessions: &sessions.Runtime{Manager: sessionMgr}})
-	workersRt.OnWorkflowPhaseAutoAdvanced(ctx, sess.ID, run.ID, "select", "done")
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{NudgeCoordinator: true})
+	testutil.FailErr(t, "ensure terminal run", err)
 	workersRt.OnWorkflowRunCompleted(ctx, run)
 	settled, err := sessionStore.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "read completed session", err)
@@ -179,7 +199,8 @@ func TestHumanApprovalAdvanceQueuesWakeForRunningChild(t *testing.T) {
 	workersChildRt.SetDependencies(workerruntime.Dependencies{Workflows: &workflows.Runtime{Manager: wfMgr}, Sessions: &sessions.Runtime{Manager: sessionMgr}})
 	finishExecution := sessionMgr.Coordinator.Runtime.CoordinatorLoop().Admission.BeginPromptExecution(t.Context(), sess.ID)
 	defer finishExecution()
-	workersChildRt.OnWorkflowHumanApprovalAdvanced(ctx, parent)
+	_, err = workersChildRt.EnsureWorkflowPhaseActive(ctx, child, workflow.PhaseWorkRequest{NudgeCoordinator: true})
+	testutil.FailErr(t, "ensure child phase active", err)
 
 	got, ok := sessionMgr.Coordinator.Runtime.CoordinatorLoop().Nudges.Pending(sess.ID)
 	if !ok || got != anchor.PhaseAdvanced {
@@ -245,7 +266,7 @@ func TestPhaseHandoffCarriesDurableEvidenceAndResetsPreviousRunProgress(t *testi
 	testutil.FailErr(t, "clear previous run before handoff run", err)
 	now := time.Now().UTC()
 	run := &api.WorkflowRun{ID: "handoff", SessionID: "chat", ProjectID: testdbseed.DefaultProjectID, WorkflowID: "security-survey", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusRunning, CurrentPhase: "claims", CreatedAt: now, UpdatedAt: now}
-	vars := map[string]any{"evidence_digest": "retained-evidence-identity", "topology_outputs": map[string]any{"fan_out": "retained-topology-output"}, "options": map[string]any{"criterion": "explicit-selection-criterion"}, "review_verdict": map[string]any{"claim": "approved"}}
+	vars := map[string]any{"evidence_digest": "retained-evidence-identity", "topology_stages": map[string]any{"fan_out": map[string]any{"complete": true, "output": "retained-topology-output"}}, "options": map[string]any{"criterion": "explicit-selection-criterion"}, "review_verdict": map[string]any{"claim": "approved"}}
 	testutil.FailErr(t, "create handoff state", wfStore.State.CreateState(ctx, run, root, vars))
 	host := session.NewHost(sessionsStore, session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 	kicks := &kick.KickEngine{}
@@ -259,11 +280,12 @@ func TestPhaseHandoffCarriesDurableEvidenceAndResetsPreviousRunProgress(t *testi
 	host.Coordinator.Guidance.Bind(kicks, bus)
 	runtime := workerruntime.New(database, nil, worker.WorkersConfig{})
 	topologyCalls := 0
-	runtime.SetDependencies(workerruntime.Dependencies{Sessions: &sessions.Runtime{Manager: host}, Workflows: &workflows.Runtime{Manager: manager}, Progress: func() progress.Store { return progressStore }, StartOrchestratedTopology: func(_ context.Context, id string, snapshot *api.WorkflowRun) {
+	runtime.SetDependencies(workerruntime.Dependencies{Sessions: &sessions.Runtime{Manager: host}, Workflows: &workflows.Runtime{Manager: manager}, Progress: func() progress.Store { return progressStore }, StartOrchestratedTopology: func(_ context.Context, id string, snapshot *api.WorkflowRun) error {
 		topologyCalls++
 		if id != "chat" || snapshot.ID != run.ID || snapshot.CurrentPhase != "claims" {
 			t.Fatalf("topology handoff used wrong run:%q,%+v", id, snapshot)
 		}
+		return nil
 	}})
 	previous, err := progressStore.Snapshot(ctx, "chat")
 	testutil.FailErr(t, "read previous run progress", err)

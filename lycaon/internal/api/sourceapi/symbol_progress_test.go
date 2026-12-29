@@ -18,21 +18,24 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/symbolsearch"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 1)
+func declarationsPastRetentionLimit() string {
 	var source strings.Builder
 	source.WriteString("package p\n")
-	for i := range 201 {
+	for i := range symbolsearch.MaxLimit + 1 {
 		fmt.Fprintf(&source, "func TargetExcluded%03d() {}\n", i)
 	}
-	source.WriteString("func TargetWanted() {}\n")
-	root := p.Roots[0]
-	testutil.FailErr(t, "write filtered declarations", os.WriteFile(filepath.Join(root.Path, "f000.go"), []byte(source.String()), 0600))
-	repochangetest.Publish(t, repochange.Event{ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "f000.go", Kind: repochange.WorktreeChangeContent}}})
+	source.WriteString("func TargetAllowed() {}\n")
+	return source.String()
+}
+
+func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
+	e, p, leg := symbolProgressFixture(t, 1)
+	replaceSymbolInput(t, p.Roots[0].Path, "f000.go", declarationsPastRetentionLimit())
 	leg.Flags.WholeWord = false
 	leg.Query = search.AndExpr{Exprs: []search.Node{
 		search.TextExpr{Text: "Target"},
@@ -41,7 +44,7 @@ func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
 	for attempt := range 2 {
 		result, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 		testutil.FailErr(t, "find admitted declaration", err)
-		if len(result.Hits) != 1 || result.Hits[0].Title != "TargetWanted" || len(result.Issues) != 0 {
+		if len(result.Hits) != 1 || result.Hits[0].Title != "TargetAllowed" || len(result.Issues) != 0 {
 			t.Fatalf("attempt %d: filtered declarations consumed retained result capacity: %+v", attempt, result)
 		}
 	}
@@ -89,24 +92,50 @@ func unboundedSymbolLegBudget(ctx context.Context, _ search.SearchBudget) (conte
 	return legCtx, cancel, unboundedSymbolAllocation
 }
 
+const twoSliceFiles = symbolsearch.OutlineFileCap + max(1, symbolsearch.OutlineFileCap/4)
+
+func requirePendingSymbols(t *testing.T, got, want int, issues []search.Issue) {
+	t.Helper()
+	for _, issue := range issues {
+		if issue.Reason == search.IssueSymbolPending && got == want {
+			return
+		}
+	}
+	t.Fatalf("got %d hits, issues=%+v; want %d hits and a pending slice", got, issues, want)
+}
+
+func prepareSymbolRoot(t *testing.T, projectID string, root project.Root) {
+	t.Helper()
+	catalog := sourcecatalog.Process()
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release symbol root", catalog.Trees.ReleaseTreeRoot(context.Background(), root.Path))
+	})
+	testutil.FailErr(t, "prepare index", catalogtest.AwaitIndex(t.Context(), catalog, projectID, sourcecatalog.Root{ID: root.ID, Path: root.Path}))
+}
+
 func symbolProgressFixture(t *testing.T, count int) (*SymbolExecutor, *project.Project, *search.SymbolPlanLeg) {
 	t.Helper()
 	root := t.TempDir()
 	for i := range count {
 		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, fmt.Sprintf("f%03d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
 	}
+	return symbolFixtureAt(t, root)
+}
+
+func symbolFixtureAt(t *testing.T, root string) (*SymbolExecutor, *project.Project, *search.SymbolPlanLeg) {
+	t.Helper()
 	registry := projecttest.NewRegistry(t)
 	p, err := projecttest.CreateWithRoot(t.Context(), registry, root)
 	testutil.FailErr(t, "create project", err)
-	testutil.FailErr(t, "prepare index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
-	leg := &search.SymbolPlanLeg{Name: "Target", Query: search.TextExpr{Text: "Target"}, Roots: []search.CodeRoot{{ProjectID: p.ID, RootID: p.Roots[0].ID, Path: p.Roots[0].Path}}, Cap: 200, Flags: search.MatchFlags{WholeWord: true}}
+	prepareSymbolRoot(t, p.ID, p.Roots[0])
+	leg := &search.SymbolPlanLeg{Name: "Target", Query: search.TextExpr{Text: "Target"}, Roots: []search.CodeRoot{{ProjectID: p.ID, RootID: p.Roots[0].ID, Path: p.Roots[0].Path}}, Cap: symbolsearch.MaxLimit, Flags: search.MatchFlags{WholeWord: true}}
 	exec := NewSymbolExecutor(registry)
 	exec.legBudget = unboundedSymbolLegBudget
 	return exec, p, leg
 }
 
 func TestSymbolExecutorAdvancesThenInvalidatesContent(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 60)
+	e, p, leg := symbolProgressFixture(t, twoSliceFiles)
 	run := func() search.ExecutorReport {
 		t.Helper()
 		result, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
@@ -114,15 +143,13 @@ func TestSymbolExecutorAdvancesThenInvalidatesContent(t *testing.T) {
 		return result
 	}
 	first := run()
-	if len(first.Hits) != 48 {
-		t.Fatalf("first=%+v", first)
-	}
+	requirePendingSymbols(t, len(first.Hits), symbolsearch.OutlineFileCap, first.Issues)
 	var firstEntries []string
 	for key, entry := range e.progress.entries {
 		firstEntries = append(firstEntries, fmt.Sprintf("%x %s", key, entry.stamp))
 	}
 	second := run()
-	if len(second.Hits) != 60 || len(second.Issues) != 0 {
+	if len(second.Hits) != twoSliceFiles || len(second.Issues) != 0 {
 		var nextEntries []string
 		for key, entry := range e.progress.entries {
 			nextEntries = append(nextEntries, fmt.Sprintf("%x %s", key, entry.stamp))
@@ -148,7 +175,7 @@ func TestSymbolExecutorAdvancesThenInvalidatesContent(t *testing.T) {
 			t.Fatalf("stale declaration=%+v", hit)
 		}
 	}
-	if len(changed.Hits) != 48 {
+	if len(changed.Hits) != symbolsearch.OutlineFileCap {
 		t.Fatalf("changed source did not restart bounded progress: %d", len(changed.Hits))
 	}
 }

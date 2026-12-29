@@ -92,7 +92,7 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey, location string, out *[]Liter
 // Only schema markers supplied by the vocabulary generator identify a
 // domain. A matching list elsewhere remains an independent candidate.
 func yamlBinding(node *yaml.Node, key string) string {
-	if key != "enum" {
+	if key != "enum" && key != "values" {
 		return ""
 	}
 	name, found := strings.CutPrefix(strings.TrimSpace(strings.TrimPrefix(node.LineComment, "#")), "codegen:")

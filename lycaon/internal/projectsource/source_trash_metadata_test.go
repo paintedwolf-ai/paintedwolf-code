@@ -1,6 +1,7 @@
 package projectsource
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,12 +23,13 @@ func TestTrashReclamationMetadataRollsBackAndRetries(t *testing.T) {
 				testutil.FailErr(t, "remove actual source entry", err)
 				testutil.FailErr(t, "finish initial reclamation", service.WaitReclamation(t.Context()))
 				testutil.FailErr(t, "stop asynchronous reclaimer", service.Close())
-				entries, err := loadHistoryReclaimEntries(t.Context(), service.History)
+				var pass recoveryPass
+				entries, err := pass.loadHistory(t.Context(), service.History.db)
 				testutil.FailErr(t, "load retained recovery metadata", err)
-				if len(entries) != 1 || entries[0].undoPlan.NativeTrash == nil || entries[0].redoPlan.NativeTrash == nil {
+				if len(entries) != 1 || entries[0].UndoPlan.NativeTrash == nil || entries[0].RedoPlan.NativeTrash == nil {
 					t.Fatalf("expected actual removal recovery plans: %+v", entries)
 				}
-				slot := entries[0].undoPlan.NativeTrash.Receipt.Path
+				slot := entries[0].UndoPlan.NativeTrash.Receipt.Path
 				if _, err := os.Lstat(slot); err != nil {
 					testutil.FailErr(t, "verify retained physical slot", err)
 				}
@@ -36,7 +38,13 @@ func TestTrashReclamationMetadataRollsBackAndRetries(t *testing.T) {
 				if path == "discarded mutation" {
 					// This pass receives the already-computed set of reachable slots.
 					reclaim = func() error {
-						return reclaimDiscardedMutationSlots(t.Context(), service.Journal.db, map[string]bool{}, map[string]bool{})
+						var pass recoveryPass
+						records, err := pass.loadMutations(t.Context(), service.Journal.db)
+						if err != nil {
+							return err
+						}
+						err = pass.reclaimDiscardedMutationSlots(t.Context(), service.Journal.db, records, map[string]bool{})
+						return errors.Join(pass.err, err)
 					}
 				}
 				table, column, field := "source_mutations", "plan_json", "$.native_trash.reclaimed"

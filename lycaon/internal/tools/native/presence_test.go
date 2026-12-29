@@ -52,7 +52,7 @@ func presenceCtx(t *testing.T, files map[string]string) (tools.ToolContext, *pre
 
 func TestTextIntentsNameTheLinesAWriteReplaces(t *testing.T) {
 	tctx, recorder := presenceCtx(t, map[string]string{"a.go": "one\ntwo\nthree\nfour\n"})
-	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{"path": "a.go", "content": "one\nTWO\nTHREE\nextra\nfour\n"}, tctx)
+	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "a.go", Content: "one\nTWO\nTHREE\nextra\nfour\n"}, tctx)
 	testutil.FailErr(t, "replace lines", err)
 	if len(recorder.intents) != 1 {
 		t.Fatalf("intents = %+v", recorder.intents)

@@ -61,14 +61,20 @@ func noteUnreleasedRuntime(c *Coordinator, j *WorkerLifecycleJournal) error {
 }
 
 func salvageIfInterruptedOrUnsealed(
+	ctx context.Context,
 	c *Coordinator,
 	j *WorkerLifecycleJournal,
 	prevViewID, prevBacking string,
 	manifest checkpoint.Manifest,
 ) (*InterruptedWorkingRecord, error) {
-	hasUnsealed := hasUnsealedMutationsBeyondCheckpoint(prevBacking, manifest)
+	inspection, inspectionErr := c.inspectWorkingStorage(ctx, *j, prevViewID, prevBacking, manifest)
+	hasUnsealed := inspection.proof == nil
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
-		if existing, _ := c.ListInterruptedRecords(j.WorkerID); len(existing) > 0 {
+		existing, err := c.ListInterruptedRecords(j.WorkerID)
+		if err != nil {
+			return nil, err
+		}
+		if len(existing) > 0 {
 			last := existing[len(existing)-1]
 			if prevViewID == "" || last.ViewID == prevViewID {
 				return &last, nil
@@ -87,12 +93,18 @@ func salvageIfInterruptedOrUnsealed(
 		salvageFrom, diagnostic = "", "view was not released; namespace changes since its last barrier are unknown"
 	}
 	paths, unknownScope := j.ActivePaths, j.ActiveUnknownScope
-	if logged, complete := layeredfs.WorkingLogPaths(prevBacking); complete {
+	if inspection.deletionsOnly {
+		salvageFrom = ""
+	}
+	if inspection.paths != nil {
 		// The view's working log names every path it changed, so the scope is known.
-		paths, unknownScope = append(append([]layeredfs.QualifiedPath(nil), paths...), logged...), false
+		paths, unknownScope = append(append([]layeredfs.QualifiedPath(nil), paths...), inspection.paths...), false
 		if salvageFrom == "" {
 			diagnostic = "view was not released; its working log names what changed since its last barrier"
 		}
+	}
+	if inspectionErr != nil {
+		diagnostic, unknownScope = inspectionErr.Error(), true
 	}
 	rec, err := c.PreserveInterruptedWorkingStorage(
 		j.WorkerID, prevViewID, manifest.CheckpointID, salvageFrom,
@@ -101,6 +113,12 @@ func salvageIfInterruptedOrUnsealed(
 	)
 	if err != nil {
 		return nil, err
+	}
+	if n := len(j.Transitions); n > 0 {
+		last := j.Transitions[n-1]
+		if last.State == StateInterrupted && last.ViewID == prevViewID && last.CheckpointID == manifest.CheckpointID {
+			return rec, nil
+		}
 	}
 	j.Transitions = append(j.Transitions, LifecycleTransitionRecord{
 		Seq:          uint64(len(j.Transitions) + 1),
@@ -125,13 +143,6 @@ func reconstructViewFromManifest(
 	prepReq adapter.PrepareRequest,
 	manifest checkpoint.Manifest,
 ) (*adapter.PreparedView, error) {
-	if len(manifest.ParentCheckpoints) > 0 && len(prepReq.ParentLayers) == 0 {
-		layers, _, err := c.OpenCheckpointChainLayers(ctx, manifest.ParentCheckpoints)
-		if err != nil {
-			return nil, err
-		}
-		prepReq.ParentLayers = layers
-	}
 	return prepareRecoveredView(ctx, c, workerID, newViewID, adp, prepReq, func(view *adapter.PreparedView) error {
 		return c.ApplyCheckpointToView(ctx, view, manifest)
 	})
@@ -196,6 +207,9 @@ func finishRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapte
 			return err
 		}
 	}
+	if adp.Facts().PreparationKind == adapter.PreparationMaterialized {
+		return nil
+	}
 	return recordPreparedViewIdentity(c, req.WorkerID, adp, view)
 }
 
@@ -232,15 +246,6 @@ func recordPreparedViewIdentity(c *Coordinator, workerID string, adp adapter.Ada
 	})
 }
 
-func containsString(list []string, target string) bool {
-	for _, s := range list {
-		if s == target {
-			return true
-		}
-	}
-	return false
-}
-
 // resumeWorkingView reopens a mounted worker's working storage after its engine exited in this
 // boot, keeping every name and byte the view held. The view keeps its ID, which names its private
 // Git as well. It reports false when the storage cannot be resumed: after a reboot, during another
@@ -262,13 +267,6 @@ func resumeWorkingView(ctx context.Context, c *Coordinator, req RecoverRequest, 
 	}
 	prepReq := req.PrepareReq
 	prepReq.BackingDir, prepReq.ResumeWorkingState = prevBacking, true
-	if len(j.ParentCheckpointIDs) > 0 && len(prepReq.ParentLayers) == 0 {
-		layers, _, err := c.OpenCheckpointChainLayers(ctx, j.ParentCheckpointIDs)
-		if err != nil {
-			return nil, false, err
-		}
-		prepReq.ParentLayers = layers
-	}
 	view, err := prepareRecoveredView(ctx, c, req.WorkerID, prevViewID, req.Adapter, prepReq, nil)
 	if errors.Is(err, layeredfs.ErrWorkingStateUnusable) {
 		return notResumed("working_state_unusable", "error", err)

@@ -118,6 +118,14 @@ func (g unavailableCloseoutGates) PhaseGateMet(context.Context, workflowdef.Mani
 	return false, workflowgates.GateCheckResult{}, g.failure
 }
 
+func (g unavailableCloseoutGates) GateLeaves(_ context.Context, _ workflowdef.PhaseDef, _ *api.WorkflowRun, _ map[string]any, names []string) []workflowgates.GateLeaf {
+	leaves := make([]workflowgates.GateLeaf, 0, len(names))
+	for _, name := range names {
+		leaves = append(leaves, workflowgates.GateLeaf{Name: name, Err: g.failure})
+	}
+	return leaves
+}
+
 func TestCompletionStateErrorsNeverAuthorizeCloseout(t *testing.T) {
 	for _, at := range []string{"run", "vars", "gates", "phase"} {
 		t.Run(at, func(t *testing.T) {

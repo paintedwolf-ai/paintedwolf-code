@@ -19,6 +19,9 @@ import (
 //go:embed worker_records.sql
 var workerRecordsSQL []byte
 
+//go:embed worker_records_finish.sql
+var workerRecordsFinishSQL []byte
+
 //go:embed worker_records.go
 var workerRecordsSource []byte
 
@@ -54,7 +57,7 @@ var delegationRetirement = Retirement{
 // and retires delegations and delegation_legs into workers.
 func WorkerRecords() Part {
 	return Part{
-		Source:   append(append([]byte(nil), workerRecordsSQL...), workerRecordsSource...),
+		Source:   slices.Concat(workerRecordsSQL, workerRecordsSource, workerRecordsFinishSQL),
 		Apply:    migrateWorkerRecords,
 		Validate: validateWorkerRecords,
 		Writes:   workerRecordsWrites,
@@ -85,6 +88,14 @@ func migrateWorkerRecords(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, string(workerRecordsSQL)); err != nil {
 		return err
 	}
+	// Released workers treated arbitrary text modes as reads. Preserve the
+	// same answer in the stored job without changing its selected paths.
+	if _, err := tx.ExecContext(ctx, `UPDATE worker_jobs SET scope_json=json_set(scope_json,'$.mode',?)
+ WHERE CASE WHEN json_valid(scope_json) THEN json_type(scope_json)='object'
+ AND json_type(scope_json,'$.mode')='text'
+ AND json_extract(scope_json,'$.mode') NOT IN ('',?,?) ELSE 0 END`, api.TaskScopeModeRead, api.TaskScopeModeRead, api.TaskScopeModeWrite); err != nil {
+		return err
+	}
 	after := ""
 	for {
 		sessions, err := legacyWorkerSessions(ctx, tx, after)
@@ -100,6 +111,9 @@ func migrateWorkerRecords(ctx context.Context, tx *sql.Tx) error {
 			}
 		}
 		after = sessions[len(sessions)-1]
+	}
+	if _, err := tx.ExecContext(ctx, string(workerRecordsFinishSQL)); err != nil {
+		return err
 	}
 	if err := migrateWorkerDependencies(ctx, tx); err != nil {
 		return err
@@ -178,12 +192,21 @@ func migrateSessionWorkers(ctx context.Context, tx *sql.Tx, sessionID string) er
 		groups[key] = append(groups[key], job)
 	}
 	counters := map[string]int{}
+	usedNames := map[string]bool{}
 	boundWork := map[string]bool{}
 	for _, key := range order {
 		group := groups[key]
 		agentType := legacyAgentType(group[len(group)-1].agentType)
-		counters[agentType]++
-		name := legacyWorkerName(agentType, counters[agentType])
+		var name string
+		for {
+			counters[agentType]++
+			candidate := legacyWorkerName(agentType, counters[agentType])
+			if !usedNames[candidate] {
+				usedNames[candidate] = true
+				name = candidate
+				break
+			}
+		}
 		if err := insertLegacyWorker(ctx, tx, sessionID, name, group, boundWork); err != nil {
 			return err
 		}
@@ -241,9 +264,12 @@ func insertLegacyWorker(ctx context.Context, tx *sql.Tx, sessionID, name string,
 	for i, job := range group {
 		settled := legacyRoundSettledAt(group, i)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO worker_rounds (
-				worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			workerID, i+1, job.id, job.executionTarget, "migration:round:"+job.id, job.createdAt, settled); err != nil {
+				worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, legacy_folder_holders
+			) SELECT ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NOT NULL THEN (
+				SELECT COUNT(*) FROM worker_jobs other
+				WHERE other.workspace_relpath = NULLIF(j.workspace_relpath, '')
+			) END FROM worker_jobs j WHERE j.id = ?`,
+			workerID, i+1, job.id, job.executionTarget, "migration:round:"+job.id, job.createdAt, settled, settled, job.id); err != nil {
 			return err
 		}
 		if job.landedChangeID != "" && job.resultID != "" {
@@ -299,10 +325,10 @@ func legacyScopeMode(scopeJSON string) string {
 	var scope struct {
 		Mode string `json:"mode"`
 	}
-	if strings.TrimSpace(scopeJSON) != "" && json.Unmarshal([]byte(scopeJSON), &scope) == nil && scope.Mode == "write" {
-		return "write"
+	if strings.TrimSpace(scopeJSON) != "" && json.Unmarshal([]byte(scopeJSON), &scope) == nil && scope.Mode == string(api.TaskScopeModeWrite) {
+		return string(api.TaskScopeModeWrite)
 	}
-	return "read"
+	return string(api.TaskScopeModeRead)
 }
 
 // migrateWorkerDependencies carries prerequisites of jobs still held on them
@@ -645,8 +671,8 @@ func validateWorkerRecords(ctx context.Context, tx *sql.Tx) error {
 // workerRecordsWrites bounds the rows the backfill writes: a worker, a round
 // and a disposition per job or retired delegation leg at most.
 func workerRecordsWrites(ctx context.Context, store DBTX, _ uint64) (uint64, error) {
-	var jobs, briefBytes int64
-	if err := store.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(length(brief)), 0) FROM worker_jobs`).Scan(&jobs, &briefBytes); err != nil {
+	var jobs, jobBytes int64
+	if err := store.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(length(brief)+COALESCE(length(CAST(scope_json AS BLOB)),0)), 0) FROM worker_jobs`).Scan(&jobs, &jobBytes); err != nil {
 		return 0, err
 	}
 	var delegations, taskBytes int64
@@ -657,11 +683,11 @@ func workerRecordsWrites(ctx context.Context, store DBTX, _ uint64) (uint64, err
 	if err := store.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(length(COALESCE(prompt, '')) + length(COALESCE(files_json, '')) + length(COALESCE(completion_criteria_json, ''))), 0) FROM delegation_legs`).Scan(&legs, &legBytes); err != nil {
 		return 0, err
 	}
-	if jobs < 0 || briefBytes < 0 || delegations < 0 || taskBytes < 0 || legs < 0 || legBytes < 0 {
+	if jobs < 0 || jobBytes < 0 || delegations < 0 || taskBytes < 0 || legs < 0 || legBytes < 0 {
 		return 0, fmt.Errorf("negative worker record write count")
 	}
 	const perRow = 2048
-	return uint64(jobs+delegations+legs)*perRow + uint64(briefBytes+taskBytes+legBytes), nil
+	return uint64(jobs+delegations+legs)*perRow + uint64(jobBytes+taskBytes+legBytes), nil
 }
 
 // legacyCharterJSON is the charter of a worker migrated from a job or

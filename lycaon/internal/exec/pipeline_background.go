@@ -54,7 +54,7 @@ func StartPipelineAsync(
 
 	runCtx, cancel := context.WithCancel(parentCtx)
 
-	stdinReader, err := openStdin(opts.Stdin)
+	stdinReader, closeStdin, err := openStdin(opts.Stdin)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -63,8 +63,8 @@ func StartPipelineAsync(
 	redirect, err := openRedirectFiles(opts.Redirect)
 	if err != nil {
 		cancel()
-		if stdinReader != nil {
-			_ = stdinReader.Close()
+		if closeStdin != nil {
+			closeStdin()
 		}
 		return nil, err
 	}
@@ -74,8 +74,8 @@ func StartPipelineAsync(
 	run := newSequenceRun(stages, opts, newCallStreams(opts, stdout, stderr, redirect), stdinReader, PipelineWaitDelay)
 	if err := run.start(runCtx); err != nil {
 		redirect.close()
-		if stdinReader != nil {
-			_ = stdinReader.Close()
+		if closeStdin != nil {
+			closeStdin()
 		}
 		cancel()
 		return nil, err
@@ -90,16 +90,16 @@ func StartPipelineAsync(
 		opts.Started(async.ServedPID())
 	}
 	owned = false
-	go func() { defer lease.Release(); async.wait(runCtx, opts, stdinReader, redirect) }()
+	go func() { defer lease.Release(); async.wait(runCtx, opts, closeStdin, redirect) }()
 	return async, nil
 }
 
-func (a *AsyncPipeline) wait(runCtx context.Context, opts ExecOpts, stdinReader io.ReadCloser, redirect redirectFiles) {
+func (a *AsyncPipeline) wait(runCtx context.Context, opts ExecOpts, closeStdin func(), redirect redirectFiles) {
 	defer a.complete()
 	defer a.cancel()
 	defer redirect.close()
-	if stdinReader != nil {
-		defer func() { _ = stdinReader.Close() }()
+	if closeStdin != nil {
+		defer closeStdin()
 	}
 
 	maxOut := opts.MaxOutputBytes

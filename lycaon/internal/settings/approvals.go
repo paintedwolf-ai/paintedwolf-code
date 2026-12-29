@@ -89,7 +89,7 @@ type ApprovalRuleLayers struct {
 }
 
 // legacyGrantedPath decodes the v1.0.3-rc1 granted_path YAML shape so
-// normalizeApprovalConfig can rewrite it into ApprovalGrant.Path (D11).
+// normalizeApprovalConfig can rewrite it into ApprovalGrant.Path.
 type legacyGrantedPath struct {
 	Path  string `yaml:"path" json:"path"`
 	Write bool   `yaml:"write,omitempty" json:"write,omitempty"`
@@ -116,9 +116,12 @@ type ApprovalGrant struct {
 	Path *pathgrant.Path `yaml:"path,omitempty" json:"path,omitempty"`
 	// LocalPort stores durable local-network port access.
 	LocalPort *hitl.LocalPort `yaml:"local_port,omitempty" json:"local_port,omitempty"`
-	// LegacyGrantedPath decodes pre-UA03 granted_path YAML entries; cleared on load.
+	// LegacyGrantedPath decodes granted_path, the key that held a path grant
+	// before path; loading moves it to Path.
 	LegacyGrantedPath *legacyGrantedPath `yaml:"granted_path,omitempty" json:"-"`
-	// ApprovedPath and ResolvedPath are first-class socket_path fields.
+	// ApprovedPath preserves the user-approved path spelling for display on path
+	// and socket_path grants; ResolvedPath stores the canonical target for
+	// socket_path grants.
 	ApprovedPath     string            `yaml:"approved_path,omitempty" json:"approved_path,omitempty"`
 	ResolvedPath     string            `yaml:"resolved_path,omitempty" json:"resolved_path,omitempty"`
 	Unavailable      bool              `json:"-" yaml:"-"`

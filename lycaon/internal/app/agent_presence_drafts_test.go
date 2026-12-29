@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,6 +51,7 @@ func newDraftFixture(t *testing.T, primary, branch map[string][]byte) draftFixtu
 		writeFixtureFile(t, f.primary, path, string(content))
 		writeFixtureFile(t, f.branch, path, string(content))
 	}
+	testbaseline.RecordBranch(t, f.rootID, f.primary, f.branch)
 	baseline := testbaseline.Capture(t, f.rootID, f.primary)
 	for path, content := range branch {
 		if content == nil {
@@ -58,13 +61,13 @@ func newDraftFixture(t *testing.T, primary, branch map[string][]byte) draftFixtu
 		writeFixtureFile(t, f.branch, path, string(content))
 	}
 	task := &wire.WorkerTask{ID: draftJobID, ProjectID: f.projectID, WorkspaceRootID: f.rootID, WorkspacePath: f.primary,
-		WorkspaceRoot: f.branch, WorkspaceBaselinePath: baseline, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}}
+		WorkerFolders: testbaseline.Folders(t, f.branch), WorkspaceBaselinePath: baseline, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}}
 	f.drafts = presenceDrafts{
-		tasks: func(jobID string) (*wire.WorkerTask, bool) {
+		readTask: func(_ context.Context, jobID string) (*wire.WorkerTask, bool, error) {
 			if jobID != draftJobID {
-				return nil, false
+				return nil, false, nil
 			}
-			return task, true
+			return task, true, nil
 		},
 		projects: f.projects, documents: f.documents,
 	}
@@ -155,6 +158,33 @@ func TestPresenceDraftsIgnoreUnknownJobs(t *testing.T) {
 	testutil.FailErr(t, "ready files for unknown job", err)
 	if files != nil {
 		t.Fatalf("unknown job drafted %+v", files)
+	}
+}
+
+func TestPresenceDraftsReportUnreadableJob(t *testing.T) {
+	store := testdbfixture.Open(t, "draft-tasks.db")
+	tasks := worker.NewSQLServices(store, 1).Tasks
+	drafts := presenceDrafts{readTask: tasks.ReadTask, projects: project.NewSQLRegistry(store)}
+	files, err := drafts.ReadyFiles(t.Context(), draftJobID)
+	testutil.FailErr(t, "read absent job", err)
+	if files != nil {
+		t.Fatalf("absent job drafted %+v", files)
+	}
+	testutil.FailErr(t, "disconnect task store", store.Close())
+	if files, err := drafts.ReadyFiles(t.Context(), draftJobID); err == nil {
+		t.Fatalf("unreadable job returned %+v without error", files)
+	}
+	drafts.readTask = nil
+	if files, err := drafts.ReadyFiles(t.Context(), draftJobID); err == nil {
+		t.Fatalf("missing task service returned %+v without error", files)
+	}
+}
+
+func TestPresenceDraftsRequireProjectReader(t *testing.T) {
+	f := newDraftFixture(t, nil, nil)
+	f.drafts.projects = nil
+	if files, err := f.drafts.ReadyFiles(t.Context(), draftJobID); err == nil {
+		t.Fatalf("missing project service returned %+v without error", files)
 	}
 }
 

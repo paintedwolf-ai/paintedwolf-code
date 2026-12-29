@@ -207,13 +207,6 @@ def closeout(operation, text, findings=()):
             excerpt = observed.get((f['path'], f['line']), {}).get('excerpt')
             quoted = (' ' + json.dumps(excerpt, ensure_ascii=False)) if excerpt else ''
             nodes.append('[' + citation_path(f['path']) + ':' + str(f['line']) + quoted + ']')
-    if operation.get('closeout_method'):
-        nodes.append('[verify: ' + operation['closeout_method'] + ' - Declared by the intended trajectory.]')
-    elif operation.get('verification'):
-        nodes.append('[verify: project - The supplied project checks passed.]')
-    elif nodes:
-        # Surveys cite inspection evidence without modifying files.
-        nodes.append('[verify: inspection - The worker survey changed nothing; its finding is cited.]')
     return text + (' ' + ' '.join(nodes) if nodes else '')
 
 

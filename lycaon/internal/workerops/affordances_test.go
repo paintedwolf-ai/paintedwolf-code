@@ -2,6 +2,7 @@ package workerops_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -201,7 +202,7 @@ func TestSessionAffordancesLiveWorkerControls(t *testing.T) {
 	t.Run("prerequisite held worker offers cancel and history but not wait or instruct", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
-		f.job(t, "job-1", api.WorkerStatusHeld, "")
+		f.waitingJob(t, "job-1")
 		_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit", err)
 
@@ -233,17 +234,21 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 
 	enqueued := map[string]int{}
 	makeEnqueue := func(nextJob string) workerops.Enqueuer {
-		return func(ctx context.Context, job workerops.RoundJob) (string, string, error) {
+		return func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
 			enqueued[job.Worker.Name]++
-			if _, ok := f.jobs[nextJob]; !ok {
-				_, err := f.db.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-					VALUES (?, ?, 'coord', ?, ?, 'running', 'p', 'b', ?)`, nextJob, testdbseed.DefaultProjectID, job.Worker.ChildSessionID, job.Worker.AgentType, now())
-				if err != nil {
-					return "", "", err
-				}
-				f.jobs[nextJob] = &api.WorkerTask{ID: nextJob, Status: api.WorkerStatusRunning}
+			err := write(ctx, nextJob, "local", workerops.JobTxHooks{
+				Insert: func(ctx context.Context, tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+						VALUES (?, ?, 'coord', ?, ?, 'running', 'p', 'b', ?)`, nextJob, testdbseed.DefaultProjectID, job.Worker.ChildSessionID, job.Worker.AgentType, now())
+					return err
+				},
+			})
+			if err != nil {
+				return api.WorkerTask{}, err
 			}
-			return nextJob, "local", nil
+			task := api.WorkerTask{ID: nextJob, Status: api.WorkerStatusRunning}
+			f.jobs[nextJob] = &task
+			return task, nil
 		}
 	}
 
@@ -430,7 +435,7 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 	f := newFixture(t)
 
 	// Hold round 1 so the worker is in Waiting (non-closed, does not admit OpInstruct).
-	f.job(t, "job-wait", api.WorkerStatusHeld, "")
+	f.waitingJob(t, "job-wait")
 	_, err := f.records.AdmitRound(ctx, f.coord, op("admit-wait"), f.workerID, workerrecords.RoundSpec{
 		JobID: "job-wait", ExecutionTarget: "local",
 	})

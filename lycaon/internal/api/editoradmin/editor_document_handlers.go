@@ -261,13 +261,7 @@ func (s *Handler) HandleLeaveEditorDocument(w http.ResponseWriter, r *http.Reque
 	if release == nil {
 		return
 	}
-	retryPromotion := false
-	defer func(ctx context.Context) {
-		release()
-		if retryPromotion {
-			s.TryRunPromotion(ctx, projectID)
-		}
-	}(context.WithoutCancel(r.Context()))
+	defer release()
 	p, ok := s.editorProject(w, r)
 	if !ok {
 		return
@@ -282,7 +276,6 @@ func (s *Handler) HandleLeaveEditorDocument(w http.ResponseWriter, r *http.Reque
 		s.writeEditorDocumentError(w, r, err)
 		return
 	}
-	retryPromotion = true
 	w.WriteHeader(http.StatusNoContent)
 }
 

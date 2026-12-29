@@ -2,10 +2,12 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -61,12 +63,36 @@ func TestReleasedJobsBecomeWorkers(t *testing.T) {
 	job("j6", nil, nil, "implementer", "complete", t1, t1, nil)
 	job("j7", "parent", nil, "  ", "complete", t1, t1, nil)
 	job("j8", "parent", nil, strings.Repeat("é", 70), "complete", t1, t1, nil)
+	exec("seed released scopes", `UPDATE worker_jobs SET scope_json='{"mode":"edit","paths":["src/a.go"]}' WHERE id IN ('j4','j7')`)
+	exec("preserve damaged shape", `UPDATE worker_jobs SET scope_json='[]' WHERE id='j8'`)
+	exec("shared folder", "UPDATE worker_jobs SET workspace_relpath = 'worker-branches/shared' WHERE id IN ('j1', 'j2')")
+	exec("single folder", "UPDATE worker_jobs SET workspace_relpath = 'worker-branches/sole' WHERE id = 'j7'")
 	testutil.FailErr(t, "close released store", src.Close())
 
 	testutil.FailErr(t, "upgrade", UpgradeStaged(t.Context(), path))
 	reader, err := OpenReadOnly(t.Context(), path)
 	testutil.FailErr(t, "open upgraded store", err)
 	defer reader.Close()
+
+	for _, id := range []string{"j4", "j7"} {
+		var jobMode, scopePath, workerMode string
+		testutil.FailErr(t, "read migrated scope", reader.QueryRowContext(t.Context(), `SELECT json_extract(j.scope_json,'$.mode'),json_extract(j.scope_json,'$.paths[0]'),w.scope_mode FROM worker_jobs j JOIN worker_rounds r ON j.id=r.job_id JOIN workers w ON w.id=r.worker_id WHERE j.id=?`, id).Scan(&jobMode, &scopePath, &workerMode))
+		if jobMode != "read" || workerMode != jobMode || scopePath != "src/a.go" {
+			t.Errorf("%s migrated to job %q, worker %q, path %q", id, jobMode, workerMode, scopePath)
+		}
+	}
+	var damaged string
+	testutil.FailErr(t, "read damaged scope", reader.QueryRowContext(t.Context(), `SELECT scope_json FROM worker_jobs WHERE id='j8'`).Scan(&damaged))
+	if damaged != "[]" {
+		t.Fatalf("migration guessed scope %q", damaged)
+	}
+	for id, holders := range map[string]int64{"j1": 2, "j7": 1, "j8": 0} {
+		round, err := New(reader).GetWorkerRoundByJob(t.Context(), id)
+		testutil.FailErr(t, "read migrated checkpoint evidence", err)
+		if !round.SettledAt.Valid || round.CheckpointID.Valid || !round.LegacyFolderHolders.Valid || round.LegacyFolderHolders.Int64 != holders {
+			t.Fatalf("migrated %s = %+v, want %d folder holders and no recorded checkpoint", id, round, holders)
+		}
+	}
 
 	workers := map[string]string{}
 	agents := map[string]string{}
@@ -152,4 +178,206 @@ func TestReleasedJobsBecomeWorkers(t *testing.T) {
 		t.Fatalf("released corpus job rounds = %d", released)
 	}
 	testutil.FailErr(t, "upgrade again", UpgradeStaged(t.Context(), path))
+}
+
+// A released store says of a held job only that it is held. The upgrade says
+// what each one waits for, and holds what is ready in a paused run.
+func TestUpgradeSaysWhatEachHeldJobWaitsFor(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(corpusDir(), "1.0.2", "store.db"))
+	testutil.FailErr(t, "read released store", err)
+	path := filepath.Join(t.TempDir(), "store.db")
+	testutil.FailErr(t, "copy released store", os.WriteFile(path, raw, 0o600))
+	src, err := sql.Open("sqlite", path)
+	testutil.FailErr(t, "open released store", err)
+	exec := func(label, query string, args ...any) {
+		t.Helper()
+		_, err := src.ExecContext(t.Context(), query, args...)
+		testutil.FailErr(t, label, err)
+	}
+	var project, owner string
+	testutil.FailErr(t, "read project", src.QueryRowContext(t.Context(), `SELECT id FROM projects LIMIT 1`).Scan(&project))
+	testutil.FailErr(t, "read owner", src.QueryRowContext(t.Context(), `SELECT id FROM people LIMIT 1`).Scan(&owner))
+	const at = "2026-10-01T10:00:00Z"
+	for _, status := range []string{"paused", "running"} {
+		exec("insert session", `INSERT INTO sessions (id, project_id, owner_person_id, posture, created_at, activity_at, updated_at)
+			VALUES (?, ?, ?, 'build', ?, ?, ?)`, "chat-"+status, project, owner, at, at, at)
+		exec("insert run", `INSERT INTO workflow_runs (id, session_id, project_id, workflow_id, workflow_version, current_phase, status, created_at, updated_at)
+			VALUES (?, ?, ?, 'plan', '1.0.0', 'plan', ?, ?, ?)`, "run-"+status, "chat-"+status, project, status, at, at)
+	}
+	want := map[string][2]string{}
+	job := func(id, run, status, result string, wantStatus, wantReason string) {
+		t.Helper()
+		exec("insert job "+id, `INSERT INTO worker_jobs (id, project_id, parent_session_id, workflow_run_id, agent_type, status, prompt, brief, result_json, created_at)
+			VALUES (?, ?, ?, ?, 'implementer', ?, 'prompt', 'brief', NULLIF(?, ''), ?)`, id, project, "chat-"+run, "run-"+run, status, result, at)
+		want[id] = [2]string{wantStatus, wantReason}
+	}
+	const asked = `{"status":"needs_decision"}`
+	job("held-by-pause", "paused", "held", "", "held", "pause")
+	job("asked-in-paused", "paused", "held", asked, "held", "decision")
+	job("ready-in-paused", "paused", "pending", "", "held", "pause")
+	job("running-in-paused", "paused", "running", "", "running", "")
+	job("asked-in-running", "running", "held", asked, "held", "decision")
+	job("ready-in-running", "running", "pending", "", "pending", "")
+	testutil.FailErr(t, "close released store", src.Close())
+
+	testutil.FailErr(t, "upgrade", UpgradeStaged(t.Context(), path))
+	reader, err := OpenReadOnly(t.Context(), path)
+	testutil.FailErr(t, "open upgraded store", err)
+	defer reader.Close()
+	for id, expected := range want {
+		var got [2]string
+		testutil.FailErr(t, "read "+id, reader.QueryRowContext(t.Context(),
+			`SELECT status, hold_reason FROM worker_jobs WHERE id = ?`, id).Scan(&got[0], &got[1]))
+		if got != expected {
+			t.Errorf("%s = %v, want %v", id, got, expected)
+		}
+	}
+	for run, holds := range map[string]bool{"run-paused": true, "run-running": false} {
+		var got bool
+		testutil.FailErr(t, "read "+run, reader.QueryRowContext(t.Context(), `SELECT holds_workers FROM workflow_runs WHERE id = ?`, run).Scan(&got))
+		if got != holds {
+			t.Errorf("%s holds its workers = %t, want %t", run, got, holds)
+		}
+	}
+}
+
+// A revision-4 store (v1.0.3-rc1) with long agent_type names that truncate to
+// the same 64-character prefix (including crossing the -9 to -10 digit boundary)
+// upgrades cleanly without violating UNIQUE (session_id, name).
+func TestWorkerRecordsUpgradeLongCollidingAgentNamesFromRevision4(t *testing.T) {
+	dbPath := copyCorpusStore(t, "1.0.3-rc1")
+	conn, err := sql.Open("sqlite", dbPath)
+	testutil.FailErr(t, "open revision 4 store", err)
+
+	var projectID, sessionID string
+	err = conn.QueryRow(`SELECT project_id, id FROM sessions WHERE parent_session_id IS NULL LIMIT 1`).Scan(&projectID, &sessionID)
+	testutil.FailErr(t, "find root session", err)
+
+	prefix := strings.Repeat("a", 63)
+	// Seed 11 distinct long agent_type names sharing the same 63-rune prefix so:
+	// - the first two collide on <62a>-1,
+	// - the 10th crosses from 1-digit (-9, 62-rune prefix) to 2-digit (-10, 61-rune prefix),
+	// - the 11th collides on <61a>-10 and advances to <61a>-11.
+	for i := 1; i <= 11; i++ {
+		jobID := fmt.Sprintf("long-agent-job-%02d", i)
+		agentType := fmt.Sprintf("%s-suffix-%02d", prefix, i)
+		createdAt := fmt.Sprintf("2026-10-01T00:00:%02dZ", i)
+		_, err := conn.Exec(`INSERT INTO worker_jobs (
+			id, project_id, parent_session_id, agent_type, scope_json, prompt, brief, status, execution_target, created_at
+		) VALUES (?, ?, ?, ?, '{"mode":"read"}', 'p', 'long name test', 'complete', 'local', ?)`,
+			jobID, projectID, sessionID, agentType, createdAt)
+		testutil.FailErr(t, "seed long agent job "+jobID, err)
+	}
+	// Seed two non-colliding short names to confirm unchanged numbering.
+	for i := 1; i <= 2; i++ {
+		jobID := fmt.Sprintf("short-agent-job-%02d", i)
+		createdAt := fmt.Sprintf("2026-10-01T00:01:%02dZ", i)
+		_, err := conn.Exec(`INSERT INTO worker_jobs (
+			id, project_id, parent_session_id, agent_type, scope_json, prompt, brief, status, execution_target, created_at
+		) VALUES (?, ?, ?, 'short-reviewer', '{"mode":"read"}', 'p', 'short name test', 'complete', 'local', ?)`,
+			jobID, projectID, sessionID, createdAt)
+		testutil.FailErr(t, "seed short agent job "+jobID, err)
+	}
+	testutil.FailErr(t, "close seeded store before upgrade", conn.Close())
+
+	testutil.FailErr(t, "upgrade revision 4 store", UpgradeStaged(t.Context(), dbPath))
+
+	upgraded, err := sql.Open("sqlite", dbPath)
+	testutil.FailErr(t, "open upgraded store", err)
+	defer func() { _ = upgraded.Close() }()
+
+	plan, err := PlanUpgrade(t.Context(), upgraded)
+	testutil.FailErr(t, "PlanUpgrade after upgrade", err)
+	if plan.Required() {
+		t.Fatalf("upgraded store still requires upgrade: %+v", plan)
+	}
+
+	rows, err := upgraded.Query(`SELECT w.name, r.job_id
+		FROM workers w
+		JOIN worker_rounds r ON r.worker_id = w.id
+		WHERE w.session_id = ? AND (r.job_id LIKE 'long-agent-job-%' OR r.job_id LIKE 'short-agent-job-%')
+		ORDER BY r.job_id`, sessionID)
+	testutil.FailErr(t, "query migrated workers", err)
+	defer func() { _ = rows.Close() }()
+
+	got := map[string]string{}
+	seenNames := map[string]bool{}
+	for rows.Next() {
+		var name, jobID string
+		testutil.FailErr(t, "scan migrated worker", rows.Scan(&name, &jobID))
+		if utf8.RuneCountInString(name) > 64 {
+			t.Fatalf("worker %s name %q exceeds 64 runes", jobID, name)
+		}
+		if seenNames[name] {
+			t.Fatalf("duplicate worker name %q", name)
+		}
+		seenNames[name] = true
+		got[jobID] = name
+	}
+	testutil.FailErr(t, "rows.Err", rows.Err())
+
+	wantPrefix62 := strings.Repeat("a", 62)
+	wantPrefix61 := strings.Repeat("a", 61)
+	for i := 1; i <= 9; i++ {
+		jobID := fmt.Sprintf("long-agent-job-%02d", i)
+		want := fmt.Sprintf("%s-%d", wantPrefix62, i)
+		if got[jobID] != want {
+			t.Fatalf("%s name = %q, want %q", jobID, got[jobID], want)
+		}
+	}
+	for i := 10; i <= 11; i++ {
+		jobID := fmt.Sprintf("long-agent-job-%02d", i)
+		want := fmt.Sprintf("%s-%d", wantPrefix61, i)
+		if got[jobID] != want {
+			t.Fatalf("%s name = %q, want %q", jobID, got[jobID], want)
+		}
+	}
+	if got["short-agent-job-01"] != "short-reviewer-1" || got["short-agent-job-02"] != "short-reviewer-2" {
+		t.Fatalf("short agent names = (%q, %q), want (short-reviewer-1, short-reviewer-2)", got["short-agent-job-01"], got["short-agent-job-02"])
+	}
+}
+
+// A page limit on the outer query does not bound the work of assembling
+// a joined view. Check the reads inside the plan as well as the first seek.
+func TestWorkerHistoryUsesScopedSeeks(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "history.db"))
+	testutil.FailErr(t, "open worker history", err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	for _, tc := range []struct {
+		name, query, key string
+		args             []any
+	}{
+		{"job", readWorkerRoundByJob, "job_id", []any{"job"}},
+		{"wire", getWorkerRoundWireByJob, "job_id", []any{"job"}},
+		{"history", listWorkerRounds, "worker_id", []any{"worker"}},
+		{"page", listWorkerRoundsBefore, "worker_id", []any{"worker", 100, 20}},
+		{"latest", getLatestSettledWorkerResultRound, "worker_id", []any{"worker"}},
+		{"previous change", getLatestSettledChangedWorkerRoundBefore, "worker_id", []any{"worker", 100}},
+		{"summary", getWorkerStateSummary, "worker_id", []any{"worker"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := store.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
+			testutil.FailErr(t, "explain worker history", err)
+			defer func() { _ = rows.Close() }()
+			var plan []string
+			var scoped, unbounded bool
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				testutil.FailErr(t, "read history plan", rows.Scan(&id, &parent, &unused, &detail))
+				plan = append(plan, detail)
+				if strings.HasPrefix(detail, "SEARCH ") && strings.Contains(detail, "("+tc.key+"=?") {
+					scoped = true
+				}
+				if strings.HasPrefix(detail, "SCAN ") || strings.Contains(detail, "TEMP B-TREE") {
+					unbounded = true
+				}
+			}
+			testutil.FailErr(t, "finish history plan", rows.Err())
+			if !scoped || unbounded {
+				t.Fatalf("expected a seek by %s without a scan or sort:\n%s", tc.key, strings.Join(plan, "\n"))
+			}
+		})
+	}
 }

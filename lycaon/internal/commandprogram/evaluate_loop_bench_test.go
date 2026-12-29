@@ -17,7 +17,7 @@ func BenchmarkWhileReadChild(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		b.StopTimer()
 		f := newEvalFixture(b)
-		f.ports.Input = fakeInput{"items.txt": input}
+		f.log.bindings.Input = fakeInput{"items.txt": input}
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		b.StartTimer()

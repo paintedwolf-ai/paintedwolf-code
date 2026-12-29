@@ -80,9 +80,12 @@ func captureCheckpointGitState(
 	if err != nil {
 		return nil, err
 	}
-	leaseID, err := m.store.RetainForCheckpoint(checkpointID, reachableOIDs)
-	if err != nil {
-		return nil, err
+	var leaseID string
+	if len(reachableOIDs) > 0 {
+		leaseID, err = m.store.RetainForCheckpoint(checkpointID, reachableOIDs)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	for initRef := range repo.initialRefs {
@@ -148,7 +151,7 @@ func (r *openedRepo) checkpointState(ctx context.Context, store *RetainedObjectS
 	if err != nil {
 		return checkpointedRepo{}, nil, err
 	}
-	tips, refs, err := r.tips(ctx, store)
+	tips, refs, err := r.tips(ctx, store.ObjectsDir())
 	if err != nil {
 		return checkpointedRepo{}, nil, err
 	}

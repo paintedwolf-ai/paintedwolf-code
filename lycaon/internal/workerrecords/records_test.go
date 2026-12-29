@@ -1,8 +1,10 @@
 package workerrecords_test
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
-	"slices"
 	"strconv"
 	"testing"
 
@@ -192,6 +194,19 @@ func TestPreparationsAppendInOrder(t *testing.T) {
 	wantErr(t, "another session", err, workerrecords.ErrWorkerNotFound)
 }
 
+// Only the operation that closed a worker may claim it, also when it is replayed.
+func TestOnlyTheClosingOperationClaimsTheClose(t *testing.T) {
+	f := newFixture(t)
+	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
+	f.settle(t, "job-1", "")
+	for range 2 {
+		_, err := f.store.Close(t.Context(), f.coord, op("first"), w.WorkerID, "withdrawn")
+		testutil.FailErr(t, "close", err)
+		_, err = f.store.Close(t.Context(), f.coord, op("second"), w.WorkerID, "withdrawn")
+		wantErr(t, "close by another operation", err, workerrecords.ErrWorkerClosed)
+	}
+}
+
 func TestClosedWorkerKeepsHistoryAndRefusesWork(t *testing.T) {
 	f := newFixture(t)
 	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
@@ -229,7 +244,7 @@ func TestWorkersListInCreationOrder(t *testing.T) {
 
 // Open lane roots are each open worker's current lane; earlier generations
 // and closed workers' lanes are not listed.
-func TestOpenLaneRootsListCurrentLanesOfOpenWorkers(t *testing.T) {
+func TestBranchReferencesSurviveSwitchAndCloseUntilRelease(t *testing.T) {
 	f := newFixture(t)
 	open, _ := f.workerWithRound(t, "open", "child-1", "job-1")
 	closed, _ := f.workerWithRound(t, "closed", "child-2", "job-2")
@@ -243,24 +258,42 @@ func TestOpenLaneRootsListCurrentLanesOfOpenWorkers(t *testing.T) {
 	_, err = f.store.Close(t.Context(), f.coord, op("close"), closed.WorkerID, "withdrawn")
 	testutil.FailErr(t, "close", err)
 
-	roots, err := f.store.OpenLaneRoots(t.Context())
-	testutil.FailErr(t, "open lane roots", err)
-	if !slices.Equal(roots, []string{"/lanes/open.2"}) {
-		t.Fatalf("open lane roots = %v", roots)
+	roots, err := f.store.ReferencedBranchNames(t.Context())
+	testutil.FailErr(t, "read referenced branches", err)
+	for _, name := range []string{"open.1", "open.2", "closed.1", "job-1", "job-2"} {
+		if _, ok := roots[name]; !ok {
+			t.Fatalf("missing current lane or preparing job %q in %v", name, roots)
+		}
+	}
+	if len(roots) != 5 {
+		t.Fatalf("unexpected branch references: %v", roots)
 	}
 }
 
-// A worker whose start failed before any round is discarded with its create
-// receipt, freeing its name; a worker that ran a round cannot be discarded.
-func TestDiscardRemovesOnlyARoundlessWorker(t *testing.T) {
+func TestStartWorkerRoundRejectsUnreadableReviewSubject(t *testing.T) {
 	f := newFixture(t)
-	created := f.createWorker(t, "create-scout", workerrecords.WorkerSpec{Name: "scout"})
-	testutil.FailErr(t, "discard", f.store.Discard(t.Context(), f.coord, op("create-scout"), created.WorkerID))
-	again := f.createWorker(t, "create-scout", workerrecords.WorkerSpec{Name: "scout"})
-	if again.WorkerID == created.WorkerID {
-		t.Fatal("the create receipt survived the discard")
+	for name, raw := range map[string]json.RawMessage{
+		"malformed json":   json.RawMessage(`{not-json`),
+		"missing resultid": json.RawMessage(`{"worker_id":"w-1"}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			called := false
+			_, err := f.store.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
+				Actor:      f.coord,
+				WorkerOp:   op("w-" + name),
+				RoundOp:    op("r-" + name),
+				ReviewOp:   op("rev-" + name),
+				WorkerSpec: workerrecords.WorkerSpec{Name: "rev-bad", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead},
+				RoundSpec:  workerrecords.RoundSpec{JobID: "job-bad", ExecutionTarget: "local", ReviewSubject: raw},
+				InsertJob: func(context.Context, *sql.Tx) error {
+					called = true
+					return nil
+				},
+			})
+			wantErr(t, name, err, workerrecords.ErrInvalidRound)
+			if called {
+				t.Fatalf("%s: insertJob ran despite invalid review subject", name)
+			}
+		})
 	}
-	ran, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
-	err := f.store.Discard(t.Context(), f.coord, op("create-fixer"), ran.WorkerID)
-	wantErr(t, "discard a worker that ran", err, workerrecords.ErrRoundUnsettled)
 }

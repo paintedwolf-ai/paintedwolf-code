@@ -23,22 +23,22 @@ type landingPreview struct {
 	// removals are the entries by place, for what is in a folder that goes.
 	removals places[ManifestEntry]
 
-	groupPrimary map[string]layeredfs.QualifiedPath
-	evaluated    map[layeredfs.QualifiedPath]evaluatedEntry
-	observed     map[string]TargetObservation
-	warnings     []string
-	planned      []PlannedChange
-	conflicts    []PromotionConflict
-	verify       bool
+	evaluated map[layeredfs.QualifiedPath]evaluatedEntry
+	observed  map[string]TargetObservation
+	warnings  []string
+	planned   []PlannedChange
+	dropped   []layeredfs.QualifiedPath
+	conflicts []PromotionConflict
+	verify    bool
 }
 
 func (pr *Promoter) previewLanding(m Manifest, choices map[layeredfs.QualifiedPath]ConflictResolution) (*landingPreview, error) {
 	plan := newTargetPlan(pr.targets)
 	l := &landingPreview{
 		pr: pr, entries: m.Entries, choices: choices, plan: plan,
-		project:      &projectObserver{targets: pr.targets, now: plan.beforeChanges(), seen: map[layeredfs.QualifiedPath]TargetObservation{}},
-		groupPrimary: map[string]layeredfs.QualifiedPath{}, evaluated: make(map[layeredfs.QualifiedPath]evaluatedEntry, len(m.Entries)),
-		observed: make(map[string]TargetObservation, len(m.Entries)),
+		project:   &projectObserver{targets: pr.targets, now: plan.beforeChanges(), seen: map[layeredfs.QualifiedPath]TargetObservation{}},
+		evaluated: make(map[layeredfs.QualifiedPath]evaluatedEntry, len(m.Entries)),
+		observed:  make(map[string]TargetObservation, len(m.Entries)),
 	}
 	for _, seen := range m.SourceObservations {
 		cur, err := l.project.observe(seen.Path)
@@ -70,6 +70,7 @@ func (pr *Promoter) previewLanding(m Manifest, choices map[layeredfs.QualifiedPa
 	if err := l.refuseTogether(); err != nil {
 		return nil, err
 	}
+	l.joinHardLinks()
 	return l, plan.names.unknown
 }
 
@@ -98,28 +99,44 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 		l.conflicts = append(l.conflicts, sharedTargetConflicts([]SharedTarget{{First: origin.Path, Second: entry.Path}}, l.evaluated)...)
 		return nil
 	case l.kept.left[entry.Path] || (resolved && resolution.Choice == ResolutionKeepTarget):
+		l.dropped = append(l.dropped, entry.Path)
+		if respelled && origin.Path != entry.Path {
+			l.dropped = append(l.dropped, origin.Path)
+		}
 		l.verify = true
 		return nil
 	}
 
+	raw := entry
+	final, overlap := landingMetadata(entry, origin.Base, cur, resolution.Choice)
+	entry.Final = final
 	var change PlannedChange
 	var conflict *PromotionConflict
-	if resolved {
-		l.verify = true
-		if change, err = resolvedChange(entry, cur, resolution); err != nil {
-			return err
-		}
-		if group := entry.Final.HardLinkGroup; group != "" && resolution.Choice == ResolutionApplyWorker {
-			if _, primary := l.groupPrimary[group]; !primary {
-				l.groupPrimary[group] = entry.Path
-			}
-		}
-	} else {
+	mergeRegular := resolution.Choice == ResolutionApplyWorker && !respelled && !entry.Deleted && !entry.DirectoryReplaced &&
+		(entry.Final.SHA256 != origin.Base.SHA256 || entry.Final.Mode.Perm() != origin.Base.Mode.Perm() || !sameAttributes(entry.Final.Xattrs, origin.Base.Xattrs)) &&
+		entry.Kind == layeredfs.EntryRegular && cur.Kind == entry.Kind && origin.Base.Kind == entry.Kind && len(origin.CandidateBases) == 0 && origin.Base.SHA256 != ""
+	if !resolved || mergeRegular {
 		var merged bool
-		if change, conflict, merged, err = l.pr.evaluateLanding(entry, origin, cur, l.groupPrimary); err != nil {
+		change, conflict, merged, err = l.pr.evaluateLanding(entry, origin, cur)
+		if err != nil {
 			return err
 		}
 		l.verify = l.verify || merged
+	}
+	if resolved {
+		l.verify = true
+		if !mergeRegular || conflict != nil && conflict.Kind == ConflictContentOverlap {
+			change, err = resolvedChange(entry, cur, resolution)
+			if err != nil {
+				return err
+			}
+			conflict = nil
+		}
+	} else if conflict == nil && overlap {
+		conflict = newConflict(raw, cur, ConflictContentOverlap, overlapMessage)
+	}
+	if conflict != nil {
+		conflict.WorkerFinal = raw.Final
 	}
 	removes := respelled || removesTree(change.Action)
 	if conflict != nil {
@@ -299,9 +316,12 @@ func resolvedChange(entry ManifestEntry, cur TargetObservation, res ConflictReso
 		}
 		return change, nil
 	case ResolutionManualBytes:
-		mode := pickMode(0, cur.Mode)
+		mode := cur.Mode
+		if cur.Kind != layeredfs.EntryRegular {
+			mode = 0644
+		}
 		if entry.Kind == layeredfs.EntryRegular && !entry.Deleted {
-			mode = pickMode(entry.Final.Mode, mode)
+			mode = entry.Final.Mode
 		}
 		change := PlannedChange{
 			Path:         entry.Path,

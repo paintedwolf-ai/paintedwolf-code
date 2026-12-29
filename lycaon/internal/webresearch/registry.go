@@ -12,7 +12,6 @@ import (
 // SearchProvider is one custom catalog backend.
 type SearchProvider interface {
 	ID() string
-	Kind() ProviderKind
 	Configured(s Settings) bool
 	Search(ctx context.Context, s Settings, query string, maxResults int) providerOutcome
 }

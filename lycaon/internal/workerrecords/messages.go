@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // MaxPageMessages and MaxHistoryPageBytes bound message pages by count and bytes.
@@ -41,17 +42,22 @@ func messageFromRow(m db.WorkerMessages) Message {
 }
 
 // MessageSpec is a message's content. Sender, recipient and originating
-// round come from the caller's identity and the worker's state.
+// round come from the caller's identity and the worker's state. Goal, when set
+// by the coordinator, updates the worker's standing brief in the same
+// transaction so a refused message never mutates the charter.
 type MessageSpec struct {
 	Body        string `json:"body,omitempty"`
 	ArtifactRef string `json:"artifact_ref,omitempty"`
 	ReplyToSeq  int64  `json:"reply_to_seq,omitempty"`
 	NeedsReply  bool   `json:"needs_reply,omitempty"`
+	Goal        string `json:"goal,omitempty"`
 }
 
 // MessageReceipt names a stored message.
 type MessageReceipt struct {
 	MessageID    string `json:"message_id"`
+	AgentType    string `json:"agent_type"`
+	JobID        string `json:"job_id,omitempty"`
 	WorkerID     string `json:"worker_id"`
 	Seq          int64  `json:"seq"`
 	RoundOrdinal int64  `json:"round_ordinal,omitempty"`
@@ -62,6 +68,7 @@ type MessageReceipt struct {
 // from its unsettled round.
 func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID string, spec MessageSpec) (MessageReceipt, error) {
 	spec.ArtifactRef = strings.TrimSpace(spec.ArtifactRef)
+	spec.Goal = strings.TrimSpace(spec.Goal)
 	if strings.TrimSpace(spec.Body) == "" && spec.ArtifactRef == "" {
 		return MessageReceipt{}, ErrInvalidMessage
 	}
@@ -96,6 +103,11 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			}
 		}
 		now := s.stamp()
+		if spec.Goal != "" {
+			if _, err := setCharterRow(ctx, q, now, actor, w.ID, api.WorkerTaskCharter{Goal: spec.Goal}); err != nil {
+				return MessageReceipt{}, err
+			}
+		}
 		seq, err := q.AllocateWorkerMessageSeq(ctx, db.AllocateWorkerMessageSeqParams{UpdatedAt: now, ID: w.ID})
 		if err != nil {
 			return MessageReceipt{}, err
@@ -112,7 +124,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		}); err != nil {
 			return MessageReceipt{}, err
 		}
-		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64}, nil
+		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64, AgentType: w.AgentType, JobID: r.JobID}, nil
 	})
 }
 
@@ -295,7 +307,11 @@ func (s *Store) History(ctx context.Context, actor Actor, workerID string, befor
 	if beforeSeq <= 0 {
 		beforeSeq = w.NextMessageSeq
 	}
-	rows, err := s.q.ListWorkerMessagesBefore(ctx, db.ListWorkerMessagesBeforeParams{WorkerID: w.ID, BeforeSeq: beforeSeq, PageLimit: int64(limit)})
+	return listMessagesBefore(ctx, s.q, w.ID, beforeSeq, limit)
+}
+
+func listMessagesBefore(ctx context.Context, q *db.Queries, workerID string, beforeSeq int64, limit int) ([]Message, error) {
+	rows, err := q.ListWorkerMessagesBefore(ctx, db.ListWorkerMessagesBeforeParams{WorkerID: workerID, BeforeSeq: beforeSeq, PageLimit: int64(limit)})
 	if err != nil {
 		return nil, err
 	}

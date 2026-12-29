@@ -3,11 +3,12 @@ package workerplan
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -27,6 +28,7 @@ const (
 	detailFileUnmodified  = "file_unmodified"
 	detailRunFailed       = "run_failed"
 	detailRunMissing      = "run_missing"
+	detailRunUnreadable   = "run_unreadable"
 	detailTargetEmpty     = "target_empty"
 )
 
@@ -61,23 +63,28 @@ func (g gitDiffAdapter) DiffFromRef(ctx context.Context, projectDir, baseSHA, pa
 
 // DeliveryInput is what a round delivered, for criteria evaluation.
 type DeliveryInput struct {
-	Worker         workerrecords.Worker
-	ChildSessionID string
-	ProjectDir     string
-	JobComplete    bool
-	Summary        string
-	ModifiedPaths  []string
-	ChangeReport   *api.WorkerChangeReport
+	Worker        workerrecords.Worker
+	Job           *api.WorkerTask
+	ProjectDir    string
+	JobComplete   bool
+	Summary       string
+	ModifiedPaths []string
+	SurveyError   error
+	CheckError    error
+	ChangeReport  *api.WorkerChangeReport
+	Recorded      []workerrecords.CriterionOutcome
 }
 
-// EvaluateRoundDelivery evaluates the typed criteria of the worker that ran
-// jobID. It returns nil when the job belongs to no worker with criteria.
-func (s *Service) EvaluateRoundDelivery(ctx context.Context, parentSessionID, jobID string, in DeliveryInput) ([]workerrecords.CriterionOutcome, error) {
-	round, ok, err := s.records.RoundByJob(ctx, jobID)
+// EvaluateRoundDelivery uses the worker that ran the job being settled.
+func (s *Service) EvaluateRoundDelivery(ctx context.Context, in DeliveryInput) ([]workerrecords.CriterionOutcome, error) {
+	if in.Job == nil {
+		return nil, ErrIncomplete
+	}
+	round, ok, err := s.records.RoundByJob(ctx, in.Job.ID)
 	if err != nil || !ok {
 		return nil, err
 	}
-	in.Worker, err = s.records.Worker(ctx, coordinator(parentSessionID), round.WorkerID)
+	in.Worker, err = s.records.Worker(ctx, coordinator(in.Job.ParentSessionID), round.WorkerID)
 	if err != nil {
 		return nil, err
 	}
@@ -90,12 +97,43 @@ func (s *Service) EvaluateCriteria(ctx context.Context, in DeliveryInput) ([]wor
 	if len(in.Worker.Criteria) == 0 {
 		return nil, nil
 	}
-	changed := collectModifiedPaths(in.ModifiedPaths, in.ChangeReport)
+	paths := in.ModifiedPaths
+	if in.SurveyError != nil {
+		paths = nil
+	}
+	changed := collectModifiedPaths(paths, in.ChangeReport)
+	recorded := make(map[string]workerrecords.CriterionOutcome, len(in.Recorded))
+	for _, previous := range in.Recorded {
+		recorded[previous.Criterion] = previous
+	}
+	var checks []workercompletion.WorkerInvocationReceipt
+	var checkErr error
+	loaded := false
 	out := make([]workerrecords.CriterionOutcome, 0, len(in.Worker.Criteria))
 	for _, criterion := range in.Worker.Criteria {
-		detail, err := s.evaluateOne(ctx, criterion, in, changed)
-		if err != nil {
-			return nil, err
+		var detail string
+		cmd, test := strings.CutPrefix(criterion, criterionTestPass)
+		switch {
+		case test && recorded[criterion].Detail == detailRunUnreadable:
+			// Later receipts cannot establish what was readable at delivery.
+			detail = detailRunUnreadable
+		case test:
+			if !loaded {
+				checks, checkErr = s.deliveryChecks(ctx, in)
+				loaded = true
+			}
+			detail = checkTestPass(cmd, checks, checkErr)
+		case len(recorded) != 0:
+			if previous, ok := recorded[criterion]; ok {
+				out = append(out, previous)
+			}
+			continue
+		default:
+			var err error
+			detail, err = s.evaluateOne(ctx, criterion, in, changed)
+			if err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, workerrecords.CriterionOutcome{Criterion: criterion, Passed: detail == "", Detail: detail})
 	}
@@ -115,8 +153,6 @@ func (s *Service) evaluateOne(ctx context.Context, criterion string, in Delivery
 		}
 	case strings.HasPrefix(criterion, criterionFileModified):
 		return s.checkFileModified(ctx, strings.TrimPrefix(criterion, criterionFileModified), in, changed)
-	case strings.HasPrefix(criterion, criterionTestPass):
-		return s.checkTestPass(ctx, strings.TrimPrefix(criterion, criterionTestPass), in)
 	}
 	return "", nil
 }
@@ -133,6 +169,9 @@ func (s *Service) checkFileModified(ctx context.Context, target string, in Deliv
 		if singlePathOverlap(path, want) {
 			return "", nil
 		}
+	}
+	if in.SurveyError != nil {
+		return "", in.SurveyError
 	}
 	if in.ProjectDir == "" {
 		return detailFileUnmodified, nil
@@ -152,29 +191,48 @@ func (s *Service) checkFileModified(ctx context.Context, target string, in Deliv
 	return "", nil
 }
 
-// checkTestPass passes when the worker's latest run of cmd passed. The
-// worker's own receipts are the only evidence.
-func (s *Service) checkTestPass(ctx context.Context, cmd string, in DeliveryInput) (string, error) {
-	if strings.TrimSpace(cmd) == "" {
-		return detailTargetEmpty, nil
+// The same receipt IDs and source identity must still support a pass at
+// closeout, including when delivery recorded a pass before IDs were stored.
+func (s *Service) deliveryChecks(ctx context.Context, in DeliveryInput) ([]workercompletion.WorkerInvocationReceipt, error) {
+	if in.CheckError != nil {
+		return nil, in.CheckError
 	}
-	if in.ChildSessionID == "" {
-		return detailRunMissing, nil
+	if in.Job == nil || in.Job.ChildSessionID == "" || in.Job.ID == "" || in.ChangeReport == nil || len(in.ChangeReport.SettledCheckIds) == 0 {
+		return nil, nil
 	}
-	runs, err := s.sourceRuns.WorkerSourceRuns(ctx, in.ChildSessionID)
+	proof, err := s.checks.WorkerJobChecks(ctx, in.Job)
 	if err != nil {
-		return "", err
+		slog.WarnContext(ctx, "evaluate round criteria", "job_id", in.Job.ID, "err", err)
+		return nil, err
 	}
-	for i := len(runs) - 1; i >= 0; i-- {
-		if !commandsurface.SameCommandLine(runs[i].Command, cmd) {
+	return proof.WithSettledChecks(in.ChangeReport).CurrentChecks(), nil
+}
+
+func checkTestPass(cmd string, checks []workercompletion.WorkerInvocationReceipt, err error) string {
+	if strings.TrimSpace(cmd) == "" {
+		return detailTargetEmpty
+	}
+	if err != nil {
+		return detailRunUnreadable
+	}
+	passed := false
+	for _, check := range checks {
+		if !commandsurface.SameCommandLine(check.Command, cmd) {
 			continue
 		}
-		if runs[i].Verdict == string(evidence.GateVerdictPassed) {
-			return "", nil
+		switch check.Verdict {
+		case api.SourceVerdictFailed:
+			return detailRunFailed
+		case api.SourceVerdictPassed:
+			passed = true
+		default:
+			return detailRunMissing
 		}
-		return detailRunFailed, nil
 	}
-	return detailRunMissing, nil
+	if passed {
+		return ""
+	}
+	return detailRunMissing
 }
 
 func collectModifiedPaths(diverged []string, report *api.WorkerChangeReport) []string {

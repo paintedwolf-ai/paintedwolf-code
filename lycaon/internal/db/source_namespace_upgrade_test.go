@@ -28,9 +28,10 @@ func TestSourceNamespaceMigratesReleasedHistory(t *testing.T) {
 	before, err := OpenReadOnly(t.Context(), target)
 	testutil.FailErr(t, "open released history", err)
 	tables := []string{"source_branch_heads", "source_files", "source_versions", "source_effects", "source_operations", "source_history_entries", "source_recovery_entries", "source_checkpoints", "source_checkpoint_git_states"}
-	retained := map[string]string{}
+	columns, retained := map[string]string{}, map[string]string{}
 	for _, table := range tables {
-		retained[table] = namespaceTableContents(t, before, table)
+		columns[table] = namespaceTableColumns(t, before, table)
+		retained[table] = namespaceColumnContents(t, before, table, columns[table])
 	}
 	testutil.FailErr(t, "close released history", before.Close())
 	testutil.FailErr(t, "upgrade released store", UpgradeStaged(t.Context(), target))
@@ -38,7 +39,7 @@ func TestSourceNamespaceMigratesReleasedHistory(t *testing.T) {
 	testutil.FailErr(t, "open upgraded history", err)
 	defer func() { _ = after.Close() }()
 	for _, table := range tables {
-		if got := namespaceTableContents(t, after, table); got != retained[table] {
+		if got := namespaceColumnContents(t, after, table, columns[table]); got != retained[table] {
 			t.Fatalf("migration changed retained %s", table)
 		}
 	}
@@ -58,12 +59,22 @@ func TestSourceNamespaceMigratesReleasedHistory(t *testing.T) {
 	}
 }
 
+// An upgrade may add columns. The ones a released store had keep their contents.
+func namespaceTableColumns(t *testing.T, database *sql.DB, table string) string {
+	t.Helper()
+	var columns string
+	testutil.FailErr(t, "read released columns", database.QueryRowContext(t.Context(),
+		`SELECT group_concat(name, ',') FROM pragma_table_info(?)`, table).Scan(&columns))
+	return columns
+}
+
 func namespaceTableContents(t *testing.T, database *sql.DB, table string) string {
 	t.Helper()
-	selection := "*"
-	if table == "source_history_entries" {
-		selection = "seq,id,project_id,kind,state,undo_label,redo_label,undo_plan_json,redo_plan_json,created_at,updated_at"
-	}
+	return namespaceColumnContents(t, database, table, "*")
+}
+
+func namespaceColumnContents(t *testing.T, database *sql.DB, table, selection string) string {
+	t.Helper()
 	rows, err := database.QueryContext(t.Context(), `SELECT `+selection+` FROM `+table+` ORDER BY 1,2,3`)
 	testutil.FailErr(t, "read retained table", err)
 	defer func() { _ = rows.Close() }()

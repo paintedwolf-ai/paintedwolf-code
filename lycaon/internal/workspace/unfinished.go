@@ -31,73 +31,27 @@ func requireAbsentTree(project *os.Root, name string) error {
 	return nil
 }
 
-// An interrupted reservation can resume only before its first file.
-// A complete matching branch can be shared, but is never prepared over.
-func (m *Manager) occupiedBranch(logical *os.Root, jobID string, want SandboxLayout) (*Binding, error) {
+// Only a published binding permits reuse. An empty reservation may resume.
+func (m *Manager) checkVacancy(logical *os.Root, jobID string) error {
 	key := filepath.Base(filepath.Clean(logical.Name()))
 	path, placed, err := workerplacement.PhysicalBranchRoot(m.stateRoot, key, jobID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	project := logical
 	if placed {
-		project, err = openBranchProject(m.stateRoot, path, false)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, requireAbsentTree(logical, jobID)
+		// The logical record alone cannot say whether the disk is available.
+		project, err := openBranchProject(m.stateRoot, path, false)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = project.Close() }()
-	} else {
-		path = filepath.Join(logical.Name(), jobID)
-	}
-	if err := requireAbsentTree(project, jobID); !errors.Is(err, ErrBranchInUse) {
-		if err == nil && placed {
-			err = requireAbsentTree(logical, jobID)
-		}
-		return nil, err
-	}
-	meta, err := readProjectMeta(project, jobID)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, ErrBranchInUse
-	}
-	if err != nil {
-		return nil, err
-	}
-	got, err := layoutFromJobMeta(meta)
-	if err != nil {
-		return nil, err
-	}
-	if !meta.SnapshotComplete || !completeBranchMatchesLayout(got, want) {
-		return nil, ErrBranchInUse
-	}
-	binding := &Binding{ID: jobID, Root: path}
-	selection, view, live := m.lookupBranchViews(path)
-	if meta.PreparationKind == adapter.PreparationMounted {
-		if !live || view == nil || view.ViewID != meta.ViewID {
-			return nil, ErrBranchInUse
-		}
-		supervisor, ok := selection.Adapter.(adapter.MountSupervisor)
-		if !ok || !supervisor.IsViewActive(view.ViewID) {
-			return nil, ErrBranchInUse
+		if err == nil {
+			defer func() { _ = project.Close() }()
+			if err := requireAbsentTree(project, jobID); err != nil {
+				return err
+			}
 		}
 	}
-	if found, err := sandboxDirectory(project, jobID); err != nil {
-		return nil, err
-	} else if !found {
-		return nil, ErrBranchInUse
-	}
-	if err := checkProject(project); err != nil {
-		return nil, err
-	}
-	if err := validateBranchDirectories(path, got); err != nil {
-		return nil, err
-	}
-	if live {
-		binding.Selection, binding.View, binding.Adapter = selection, view, selection.Adapter
-	}
-	return binding, nil
+	return requireAbsentTree(logical, jobID)
 }
 
 // rollbackPreparation runs under the logical provision lock. A failed
@@ -111,8 +65,10 @@ func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacem
 			return err
 		}
 		if binding != nil {
-			if err := m.removeWorkerFiles(physical.project, binding); err != nil { //nolint:contextcheck // Runtime release owns its cleanup.
+			if result, err := m.releaseWorkerFiles(ctx, physical.project, binding); err != nil {
 				return err
+			} else if result != metadataGone {
+				return ErrBranchRetained
 			}
 		}
 		if err := requireAbsentTree(physical.project, jobID); err != nil {
@@ -123,11 +79,11 @@ func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacem
 		if err := checkProject(mirror); err != nil {
 			return err
 		}
-		if err := mirror.Remove(jobMetaFileName); err != nil && !errors.Is(err, os.ErrNotExist) {
+		root := filepath.Join(logical.project.Name(), jobID)
+		if result, err := removeBranchMetadata(ctx, root, mirrorMetadata, nil); err != nil {
 			return err
-		}
-		if err := logical.project.Remove(jobID + enginepaths.JobMetaDirSuffix); err != nil {
-			return err
+		} else if result != metadataGone {
+			return ErrBranchRetained
 		}
 	}
 	if physical != nil && physical != logical {
@@ -146,7 +102,7 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 	if !validBranchName(jobID) {
 		return ErrBranchInUse
 	}
-	layout, sources, keyPath, err := branchInputs(ctx, roots, roots, activeID)
+	layout, sources, keyPath, err := branchInputs(ctx, roots, activeID)
 	if err != nil {
 		return err
 	}
@@ -186,16 +142,11 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 			return err
 		}
 	}
-	unlock, err := tryExclusiveBranchUse(project, root)
+	locks, err := tryBranchRemoval(project, root)
 	if err != nil {
 		return err
 	}
-	defer unlock()
-	provision, err := tryWorkspaceProvisionLock(project, jobID)
-	if err != nil {
-		return err
-	}
-	defer provision()
+	defer locks.close()
 	meta, err := readProjectMeta(project, jobID)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -206,16 +157,31 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 	if err := m.confirmDiscard(ctx, logical, root, jobID, confirm); err != nil {
 		return err
 	}
-	if err := m.removeWorkerFiles(project, &Binding{ID: jobID, Root: root}); err != nil { //nolint:contextcheck // Runtime release owns its cleanup.
+	binding := &Binding{ID: jobID, Root: root}
+	if meta.folderState() == folderUnfinished && meta.Preparing != "" {
+		if err := checkProject(project); err != nil {
+			return err
+		}
+		tree := verifiedTree{root: root, identity: meta.Preparing}
+		if err := tree.validate(); err != nil {
+			return err
+		}
+		binding.preparing = meta.Preparing
+	}
+	if result, err := m.releaseWorkerFiles(ctx, project, binding); err != nil {
+		return err
+	} else if result != metadataGone {
+		return ErrBranchRetained
+	}
+	if err := locks.removeHeldLocks(); err != nil {
 		return err
 	}
-	removeHeldLocks(project, jobID)
 	return forgetPlacedBranch(ctx, m.stateRoot, root)
 }
 
 func (m *Manager) confirmDiscard(ctx context.Context, logical, root, jobID string, confirm func(context.Context) error) error {
 	if logical != root {
-		mirror, err := readBranchMeta(m.stateRoot, logical)
+		mirror, err := ReadBranchMeta(m.stateRoot, logical)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -224,7 +190,7 @@ func (m *Manager) confirmDiscard(ctx context.Context, logical, root, jobID strin
 		}
 	}
 	_, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The private Git store belongs to the engine lifetime.
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil && !errors.Is(err, errNoWorkerJournal) {
 		return err
 	}
 	if journal.LastPublishedCheckpointID != "" {

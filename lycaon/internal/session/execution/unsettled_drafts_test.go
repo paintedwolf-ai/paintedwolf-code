@@ -116,7 +116,8 @@ func TestRecoveryWithdrawsDraftAfterFencingUnpublishedOutput(t *testing.T) {
 				} else {
 					testutil.FailErr(t, "recover boot", recovery.RecoverOrphanedTurns(ctx))
 				}
-				status, err := st.Turns.LatestTurnStatus(ctx, sess.ID)
+				head, err := st.Turns.LatestTurnHeadState(ctx, sess.ID)
+				status := head.Status
 				testutil.FailErr(t, "read fenced turn", err)
 				state, err := st.Sessions.Get(ctx, sess.ID)
 				testutil.FailErr(t, "read recovered session", err)

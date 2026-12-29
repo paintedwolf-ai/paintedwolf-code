@@ -20,11 +20,15 @@ var _ Substitution = (*evaluation)(nil)
 // retained for the containing command; host stops latch the shared program.
 // ctx carries the substitution depth and reaches nested expansion unchanged.
 func (e *evaluation) Substitute(ctx context.Context, scope ExpansionScope, request SubstitutionRequest, stdout io.Writer) (toolcontract.ProducerResult, error) {
-	f, ok := scope.(*frame)
+	view, ok := scope.(frameScope)
+	f := view.frame
 	if !ok || f.e != e {
 		return toolcontract.ProducerResult{}, errors.New("substitution scope is not a frame of this evaluation")
 	}
 	part := request.Unit
+	if err := f.reachPart(ctx, part.SyntaxLocation); err != nil {
+		return toolcontract.ProducerResult{}, err
+	}
 	run, err := f.beginRecorded(ctx, part.SyntaxLocation, "$()")
 	if err != nil {
 		return toolcontract.ProducerResult{}, err
@@ -32,13 +36,13 @@ func (e *evaluation) Substitute(ctx context.Context, scope ExpansionScope, reque
 	defer run.close(ctx)
 	g, release, err := f.isolate(ctx, nil)
 	if err != nil {
-		return toolcontract.ProducerResult{}, f.expansionRefusal(part.SyntaxLocation, err)
+		return toolcontract.ProducerResult{}, f.expansionRefusal(ctx, part.SyntaxLocation, err)
 	}
 	defer release()
 	g.parent, g.loops, g.returnable = run.inv, 0, false
 	g.state.options.errexit = false
 	g.io.streams = f.io.streams
-	g.io.setReader(0, NullInput())
+	g.io.setStdin(NullInput())
 	g.io.setWriter(1, stdout)
 	g.io.setWriter(2, f.io.streams.Error)
 	_, err = g.statements(ctx, part.Statements)
@@ -80,13 +84,8 @@ func (f *frame) source(ctx context.Context, s commandsurface.Statement, fields F
 		return err
 	}
 	defer run.close(ctx)
-	sources := f.e.ports.Sources
-	if inputs, _ := f.redirections(); inputs != nil {
-		if sc, ok := inputs.(SourceCapture); ok {
-			sources = sc
-		}
-	}
-	parsed, captured, err := LoadSourceUnit(ctx, sources, run.inv, operands[0].Value, f.e.ports.Memory)
+	files := f.state.dispatch.Files()
+	parsed, captured, err := LoadSourceUnit(ctx, files.Sources, run.inv, operands[0], f.e.ports.Memory)
 	if captured.Pin.SourceID != "" {
 		f.e.recordSource(run.inv.Identity.ExecutionID, captured.Pin)
 	}
@@ -97,10 +96,10 @@ func (f *frame) source(ctx context.Context, s commandsurface.Statement, fields F
 	_ = parsed.Close()
 	if err != nil {
 		run.settle(ctx, ownerResult(err), err)
-		return f.stateRefusal(s.SyntaxLocation, err)
+		return f.stateRefusal(ctx, s.SyntaxLocation, err)
 	}
 	defer func() { finalErr = errors.Join(finalErr, lease.Close()) }()
-	if err := preflight(lease.Plan.Statements, f.e.ports); err != nil {
+	if err := preflight(lease.Plan.Statements, f.e.ports, files); err != nil {
 		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandSyntaxUnsupported, EffectCertainty: toolcontract.EffectNone}, err)
 		var refusal *EvaluationRefusal
 		errors.As(err, &refusal)
@@ -146,7 +145,7 @@ func (f *frame) sourceRefusal(ctx context.Context, run *childRun, s commandsurfa
 		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandOperandInvalid, EffectCertainty: toolcontract.EffectNone}, err)
 		return f.refuse(s.SyntaxLocation, policycode.CommandOperandInvalid, "an exact captured source unit", err)
 	default:
-		return f.settle(ctx, run, ownerResult(err), err)
+		return f.settle(ctx, run, CallOutcome{Producer: ownerResult(err)}, err)
 	}
 }
 
@@ -168,15 +167,16 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 	job, release, err := f.isolate(ctx, &OutcomeLatch{})
 	if err != nil {
 		run.close(ctx)
-		return f.stateRefusal(s.SyntaxLocation, err)
+		return f.stateRefusal(ctx, s.SyntaxLocation, err)
 	}
 	job.wait, _ = f.wait.Fork()
 	job.io.wait = job.wait
-	job.parent, job.loops, job.returnable = run.inv, 0, false
+	job.parent, job.loops, job.returnable, job.starts = run.inv, 0, false, newStatementStarts(run.inv.SourceUnitID, s.Span)
+	job.leave(s)
 	statement := s
 	statement.Background = false
 	releaseDescriptors := job.io.retain()
-	started, err := f.e.ports.Supervision.StartJob(ctx, run.inv, func(jobCtx context.Context, handle string, streams Streams) (toolcontract.ProducerResult, error) {
+	started, err := f.e.ports.Supervision.StartJob(ctx, run.inv, job.starts, func(jobCtx context.Context, handle string, streams Streams) (toolcontract.ProducerResult, error) {
 		defer release()
 		defer job.wait.finish()
 		job.wait.Job(handle)
@@ -193,18 +193,23 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 		err = errors.Join(err, releaseDescriptors(jobCtx, eligible))
 		return result, err
 	})
-	if err != nil {
-		_ = releaseDescriptors(ctx, false)
-		job.wait.finish()
-		release()
-		return f.settle(ctx, run, ownerResult(err), err)
+	if started.Accepted {
+		f.starts.handOver(statementPlace{f.parent.SourceUnitID, s.Span})
+		run.record.JobHandle = started.Handle
+		f.e.mu.Lock()
+		f.e.jobs = append(f.e.jobs, started.Handle)
+		f.e.mu.Unlock()
 	}
-	run.record.JobHandle = started.Handle
+	if err != nil {
+		if !started.Accepted {
+			_ = releaseDescriptors(ctx, false)
+			job.wait.finish()
+			release()
+		}
+		return f.settle(ctx, run, CallOutcome{Producer: ownerResult(err)}, err)
+	}
 	f.state.lastJob, f.state.hasJob = started.ID, true
-	f.e.mu.Lock()
-	f.e.jobs = append(f.e.jobs, started.Handle)
-	f.e.mu.Unlock()
-	return f.settle(ctx, run, ordinaryResult(0), nil)
+	return f.settle(ctx, run, CallOutcome{Producer: ordinaryResult(0)}, nil)
 }
 
 func (s Streams) withDefaults() Streams {

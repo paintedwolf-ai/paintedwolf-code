@@ -51,7 +51,7 @@ func newProjectionHarness(t *testing.T, ringBytes int) *projectionHarness {
 		Handle: "h1", SessionID: "s1", ProjectID: "p1", RootSessionID: "s1",
 		running:             true,
 		processRuntimeState: processRuntimeState{done: make(chan struct{})},
-		processIOState:      processIOState{buffer: NewRingBuffer(ringBytes)},
+		processIOState:      processIOState{buffer: h.reg.Output.newBuffer("s1")},
 	}
 	h.reg.jobs.mu.Lock()
 	h.reg.jobs.sessions["s1"] = map[string]*Process{"h1": h.proc}

@@ -47,7 +47,6 @@ type credentialBatch struct {
 	files        *credentialFiles
 	projectID    string
 	known        map[string]bool
-	onCommitted  func([]knownMutation)
 	capture      *secretharvest.FileCapture
 	size         int
 	pendingKnown []knownMutation
@@ -94,24 +93,18 @@ func (b *credentialBatch) commit() error {
 	if err != nil {
 		return evidenceStorageFailure(err)
 	}
-	if b.known != nil {
-		for _, mut := range pending {
-			if mut.exists {
-				b.known[mut.path] = true
-			} else {
-				delete(b.known, mut.path)
-			}
+	for _, mut := range pending {
+		if mut.exists {
+			b.known[mut.path] = true
+		} else {
+			delete(b.known, mut.path)
 		}
-	}
-	if b.onCommitted != nil && len(pending) > 0 {
-		b.onCommitted(pending)
 	}
 	return nil
 }
 
-// credentialScanner performs anchored filesystem discovery, canonical spelling
-// resolution, alias retirement, and streaming credential file reads outside
-// the index mutex.
+// credentialScanner finds and reads credential files beneath an anchored root,
+// outside the index mutex.
 type credentialScanner struct {
 	files       *credentialFiles
 	now         func() time.Time
@@ -120,6 +113,9 @@ type credentialScanner struct {
 	reportWork  func(*credentialRoot, uint64)
 	leaseParent func() *descriptors.Lease
 	newBatch    func(*credentialRoot, *credentialStepStats) *credentialBatch
+	// listed is set for a reread. It collects the folders that listings name,
+	// and folders with evidence of their own are not entered.
+	listed map[string]bool
 }
 
 func (i *credentialIndex) scanner() credentialScanner {
@@ -134,14 +130,64 @@ func (i *credentialIndex) scanner() credentialScanner {
 	}
 }
 
-// refresh walks paths under root. Bindings read before a failure stay
-// published; known-path membership updates only with each committed batch.
-func (s credentialScanner) refresh(ctx context.Context, root *credentialRoot, paths []string, stats *credentialStepStats) (err error) {
+// readAll reads the whole root. Bindings read before a failure stay published;
+// known-path membership updates only with each committed batch.
+func (s credentialScanner) readAll(ctx context.Context, root *credentialRoot, stats *credentialStepStats) (err error) {
+	s.noteScan(root, ".", stats)
+	handle, info, release, err := root.openAnchored()
+	if err != nil {
+		return err
+	}
+	defer release()
 	batch := s.newBatch(root, stats)
 	defer func() { err = errors.Join(err, batch.commit()) }()
-	spellingCache := newTargetedSpellingCache(paths, root.known)
-	for _, path := range paths {
-		if err := s.scanWithCache(ctx, root, path, batch, spellingCache); err != nil {
+	root.evidence.Reset()
+	seen := map[string]bool{}
+	private, err := repochange.IsPrivateCredentialDirectory(handle, root.path, ".")
+	if err != nil {
+		return err
+	}
+	if !private {
+		if err := s.walkAnchoredDir(ctx, root, walkDirectory{root: handle, info: info}, ".", batch, stats, seen, map[string]bool{}); err != nil {
+			return err
+		}
+	}
+	return s.retireKnown(root, batch, func(known string) bool { return !seen[known] })
+}
+
+func (s credentialScanner) noteScan(root *credentialRoot, rel string, stats *credentialStepStats) {
+	stats.enumerations.Add(1)
+	if s.onScan != nil {
+		s.onScan(root.path, rel)
+	}
+}
+
+// openAnchored opens the root folder, which must still be the one admitted.
+func (r *credentialRoot) openAnchored() (*os.Root, fs.FileInfo, func(), error) {
+	if r.anchor == nil || !r.anchor.acquire() {
+		return nil, nil, nil, errCredentialRootIdentityChanged
+	}
+	handle, info, err := openVerifiedRoot(r.path, r.anchor.identity())
+	if err != nil {
+		r.anchor.release()
+		return nil, nil, nil, err
+	}
+	return handle, info, func() {
+		_ = handle.Close()
+		r.anchor.release()
+	}, nil
+}
+
+// retireKnown observes as gone the known paths that gone selects.
+func (s credentialScanner) retireKnown(root *credentialRoot, batch *credentialBatch, gone func(known string) bool) error {
+	var paths []string
+	for known := range root.known {
+		if gone(known) {
+			paths = append(paths, known)
+		}
+	}
+	for _, known := range paths {
+		if err := batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: known}, false); err != nil {
 			return err
 		}
 	}
@@ -153,125 +199,9 @@ func (i *credentialIndex) newCredentialBatch(root *credentialRoot, stats *creden
 		files:     i.files,
 		projectID: root.projectID,
 		known:     root.known,
-		onCommitted: func(muts []knownMutation) {
-			i.mu.Lock()
-			root.applyKnownCommittedLocked(muts)
-			i.mu.Unlock()
-		},
-		stats: stats,
-		now:   i.now,
+		stats:     stats,
+		now:       i.now,
 	}
-}
-
-func (s credentialScanner) scanWithCache(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch, spellingCache *targetedSpellingCache) error {
-	var stats *credentialStepStats
-	if batch != nil {
-		stats = batch.stats
-	}
-	path = filepath.ToSlash(filepath.Clean(path))
-	if filepath.IsAbs(path) || path == ".." || strings.HasPrefix(path, "../") {
-		return errors.New("credential index path leaves root")
-	}
-	if stats != nil {
-		stats.enumerations.Add(1)
-	}
-	if s.onScan != nil {
-		s.onScan(root.path, path)
-	}
-	if root.anchor == nil || !root.anchor.acquire() {
-		return errCredentialRootIdentityChanged
-	}
-	defer root.anchor.release()
-	rootHandle, rootInfo, err := openVerifiedRoot(root.path, root.anchor.identity())
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rootHandle.Close() }()
-
-	target, err := openAnchoredTarget(rootHandle, rootInfo, root.path, path)
-	if err != nil {
-		return err
-	}
-	defer target.close()
-
-	var seedToken uint64
-	if path == "." {
-		seedToken = repochange.BeginCredentialSeed(root.path)
-	}
-	seen := map[string]bool{}
-	walkedDirs := map[string]bool{}
-	var seeds []repochange.WatchDirectory
-	flushSeeds := func() {
-		if len(seeds) == 0 {
-			return
-		}
-		seedStarted := s.now()
-		repochange.SeedCredentialWatch(ctx, root.path, seeds)
-		if stats != nil {
-			stats.seedNS.Add(max(int64(0), s.now().Sub(seedStarted).Nanoseconds()))
-		}
-		seeds = nil
-	}
-	defer flushSeeds()
-
-	retireScope := path
-	switch target.outcome {
-	case scanTargetTraverse:
-		if target.isDir {
-			dirRel := target.rel
-			dirAbs := target.abs
-			if dirRel != "." {
-				canonRel, _, canonErr := s.resolveCanonicalTargetedPath(ctx, root, rootHandle, dirRel, spellingCache, stats)
-				if canonErr != nil {
-					return canonErr
-				}
-				dirRel = canonRel
-				dirAbs = filepath.Join(root.path, filepath.FromSlash(canonRel))
-				retireScope = canonRel
-			}
-			private, checkErr := repochange.IsPrivateCredentialDirectory(target.dirRoot, root.path, dirRel)
-			if checkErr != nil {
-				return qualifyAnchoredPathError(dirRel, checkErr)
-			}
-			if !private {
-				if err := s.walkAnchoredDir(ctx, root, walkDirectory{root: target.dirRoot, info: target.dirInfo}, dirRel, dirAbs, batch, stats, seen, walkedDirs, &seeds, flushSeeds); err != nil {
-					return err
-				}
-			}
-		} else if isCredentialCandidatePath(target.rel) {
-			canonRel, canonLeaf, canonErr := s.resolveCanonicalTargetedPath(ctx, root, rootHandle, target.rel, spellingCache, stats)
-			if canonErr != nil {
-				return canonErr
-			}
-			retireScope = canonRel
-			private, checkErr := repochange.IsPrivateCredentialEntry(target.dirRoot, root.path, canonRel)
-			if checkErr != nil {
-				return qualifyAnchoredPathError(canonRel, checkErr)
-			}
-			if !private {
-				observed, readErr := s.readAnchoredFile(ctx, root, target.dirRoot, canonLeaf, canonRel, target.leafInfo, batch)
-				if readErr != nil {
-					return readErr
-				}
-				if observed {
-					root.credentialFiles.Add(1)
-					root.counts.totalCandidateOpens.Add(1)
-					if stats != nil {
-						stats.candidates.Add(1)
-					}
-					seen[canonRel] = true
-					s.reportWork(root, 1)
-				}
-			}
-		}
-		flushSeeds()
-		if seedToken != 0 {
-			repochange.EndCredentialSeed(root.path, seedToken)
-		}
-	case scanTargetRetireOnly:
-		// Target is absent, symlink, .git dir, or private: retire known entries without traversing.
-	}
-	return s.retireUnseenInScope(ctx, root, rootHandle, retireScope, seen, walkedDirs, spellingCache, stats, batch)
 }
 
 func openVerifiedRoot(rootPath string, expected fs.FileInfo) (*os.Root, fs.FileInfo, error) {
@@ -303,7 +233,6 @@ type anchoredScanTarget struct {
 	leafName string
 	leafInfo fs.FileInfo
 	rel      string
-	abs      string
 }
 
 func (t *anchoredScanTarget) close() {
@@ -337,7 +266,6 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 			dirRoot: rootHandle,
 			dirInfo: rootInfo,
 			rel:     ".",
-			abs:     rootPath,
 		}, nil
 	}
 	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
@@ -347,7 +275,6 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 	cur := rootHandle
 	curInfo := rootInfo
 	ownCur := false
-	curAbs := rootPath
 	curRel := ""
 	for idx, seg := range segments {
 		if curRel == "" {
@@ -355,7 +282,6 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 		} else {
 			curRel = curRel + "/" + seg
 		}
-		curAbs = filepath.Join(curAbs, seg)
 		private, checkErr := repochange.IsPrivateCredentialEntry(cur, rootPath, curRel)
 		if private || checkErr != nil {
 			if ownCur {
@@ -405,7 +331,6 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 				leafName: seg,
 				leafInfo: info,
 				rel:      rel,
-				abs:      curAbs,
 			}, nil
 		}
 		nextRoot, nextInfo, err := openVerifiedChildDir(cur, seg)
@@ -432,7 +357,6 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 		dirInfo: curInfo,
 		ownDir:  ownCur,
 		rel:     rel,
-		abs:     curAbs,
 	}, nil
 }
 
@@ -462,23 +386,19 @@ func openVerifiedChildDir(parent *os.Root, seg string) (*os.Root, fs.FileInfo, e
 type childDirEntry struct {
 	name string
 	rel  string
-	abs  string
 }
 
 // walkAnchoredDir enumerates one verified directory in bounded ReadDir chunks
-// while anchoring watch registration, child descent, and candidate reads to
-// open directory handles.
+// while anchoring child descent and candidate reads to open directory handles.
 func (s credentialScanner) walkAnchoredDir(
 	ctx context.Context,
 	root *credentialRoot,
 	dir walkDirectory,
-	rel, abs string,
+	rel string,
 	batch *credentialBatch,
 	stats *credentialStepStats,
 	seen map[string]bool,
 	walkedDirs map[string]bool,
-	seeds *[]repochange.WatchDirectory,
-	flushSeeds func(),
 ) error {
 	defer dir.close()
 	if ctx.Err() != nil {
@@ -499,19 +419,16 @@ func (s credentialScanner) walkAnchoredDir(
 	if stats != nil {
 		stats.directories.Add(1)
 	}
-	if err := s.seedAnchoredDirectory(ctx, root, dir.info, abs, stats, seeds, flushSeeds); err != nil {
-		if rel != "." && rel != "" && errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
+	if err := root.evidence.ReadFolder(rel, dir.listing); err != nil {
+		return qualifyAnchoredPathError(rel, err)
 	}
-	subdirs, err := s.streamAnchoredDirEntries(ctx, root, &dir, rel, abs, batch, stats, seen)
+	subdirs, err := s.streamAnchoredDirEntries(ctx, root, &dir, rel, batch, seen)
 	dir.closeListing()
 	if err != nil {
 		return err
 	}
 	walkedDirs[rel] = true
-	return s.descendAnchoredSubdirs(ctx, root, &dir, rel, subdirs, batch, stats, seen, walkedDirs, seeds, flushSeeds)
+	return s.descendAnchoredSubdirs(ctx, root, &dir, rel, subdirs, batch, stats, seen, walkedDirs)
 }
 
 func openVerifiedDir(dirRoot *os.Root, expectedInfo fs.FileInfo) (*os.File, fs.FileInfo, error) {
@@ -539,9 +456,8 @@ func (s credentialScanner) streamAnchoredDirEntries(
 	ctx context.Context,
 	root *credentialRoot,
 	dir *walkDirectory,
-	rel, abs string,
+	rel string,
 	batch *credentialBatch,
-	stats *credentialStepStats,
 	seen map[string]bool,
 ) ([]childDirEntry, error) {
 	var subdirs []childDirEntry
@@ -554,7 +470,7 @@ func (s credentialScanner) streamAnchoredDirEntries(
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			child, err := s.processAnchoredEntry(ctx, root, dir, rel, abs, entry, batch, stats, seen)
+			child, err := s.processAnchoredEntry(ctx, root, dir, rel, entry, batch, seen)
 			if err != nil {
 				return nil, err
 			}
@@ -578,10 +494,9 @@ func (s credentialScanner) processAnchoredEntry(
 	ctx context.Context,
 	root *credentialRoot,
 	dir *walkDirectory,
-	rel, abs string,
+	rel string,
 	entry fs.DirEntry,
 	batch *credentialBatch,
-	stats *credentialStepStats,
 	seen map[string]bool,
 ) (childDirEntry, error) {
 	name := entry.Name()
@@ -610,21 +525,9 @@ func (s credentialScanner) processAnchoredEntry(
 		return childDirEntry{}, nil
 	}
 	if mode.IsDir() {
-		return childDirEntry{name: name, rel: entryRel, abs: filepath.Join(abs, name)}, nil
+		return childDirEntry{name: name, rel: entryRel}, nil
 	}
-	observed, fileErr := s.readAnchoredFile(ctx, root, dir.root, name, entryRel, nil, batch)
-	if fileErr != nil {
-		return childDirEntry{}, fileErr
-	}
-	if observed {
-		root.credentialFiles.Add(1)
-		root.counts.totalCandidateOpens.Add(1)
-		if stats != nil {
-			stats.candidates.Add(1)
-		}
-		seen[entryRel] = true
-	}
-	return childDirEntry{}, nil
+	return childDirEntry{}, s.readCandidate(ctx, root, dir.root, name, entryRel, nil, batch, seen)
 }
 
 func (s credentialScanner) descendAnchoredSubdirs(
@@ -637,9 +540,17 @@ func (s credentialScanner) descendAnchoredSubdirs(
 	stats *credentialStepStats,
 	seen map[string]bool,
 	walkedDirs map[string]bool,
-	seeds *[]repochange.WatchDirectory,
-	flushSeeds func(),
 ) error {
+	if s.listed != nil {
+		unread := subdirs[:0]
+		for _, child := range subdirs {
+			s.listed[child.rel] = true
+			if !root.evidence.HasFolder(child.rel) {
+				unread = append(unread, child)
+			}
+		}
+		subdirs = unread
+	}
 	if len(subdirs) == 0 || ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -664,7 +575,7 @@ func (s credentialScanner) descendAnchoredSubdirs(
 			}
 			return qualifyAnchoredPathError(child.rel, err)
 		}
-		walkErr := s.walkAnchoredDir(ctx, root, childDir, child.rel, child.abs, batch, stats, seen, walkedDirs, seeds, flushSeeds)
+		walkErr := s.walkAnchoredDir(ctx, root, childDir, child.rel, batch, stats, seen, walkedDirs)
 		if walkErr != nil {
 			return walkErr
 		}
@@ -672,39 +583,19 @@ func (s credentialScanner) descendAnchoredSubdirs(
 	return nil
 }
 
-// seedAnchoredDirectory verifies that abs still resolves to the exact same
-// directory identity as openInfo before registering a watch. On mismatch it
-// returns errCredentialIdentityMismatch without registering outside the root.
-func (s credentialScanner) seedAnchoredDirectory(
-	ctx context.Context,
-	root *credentialRoot,
-	openInfo fs.FileInfo,
-	abs string,
-	stats *credentialStepStats,
-	seeds *[]repochange.WatchDirectory,
-	flushSeeds func(),
-) error {
-	absInfo, err := s.fs.lstatPath(abs)
-	if err != nil {
+// readCandidate reads one credential file and marks it seen when it was there.
+func (s credentialScanner) readCandidate(ctx context.Context, root *credentialRoot, parentDir *os.Root, name, rel string,
+	knownLstat fs.FileInfo, batch *credentialBatch, seen map[string]bool) error {
+	observed, err := s.readAnchoredFile(ctx, root, parentDir, name, rel, knownLstat, batch)
+	if err != nil || !observed {
 		return err
 	}
-	if !absInfo.IsDir() || absInfo.Mode()&os.ModeSymlink != 0 || !os.SameFile(openInfo, absInfo) {
-		return errCredentialIdentityMismatch
+	root.credentialFiles.Add(1)
+	root.counts.totalCandidateOpens.Add(1)
+	if batch.stats != nil {
+		batch.stats.candidates.Add(1)
 	}
-	if !descriptors.RecursiveWatch {
-		seedStarted := s.now()
-		repochange.SeedCredentialWatch(ctx, root.path, []repochange.WatchDirectory{{Path: abs}})
-		if stats != nil {
-			stats.seedNS.Add(max(int64(0), s.now().Sub(seedStarted).Nanoseconds()))
-		}
-		return nil
-	}
-	*seeds = append(*seeds, repochange.WatchDirectory{Path: abs})
-	// Recursive watchers register a seed batch with one call; flushing at the
-	// read chunk keeps a batch no larger than the entries one read produced.
-	if len(*seeds) == credentialDirReadBatch {
-		flushSeeds()
-	}
+	seen[rel] = true
 	return nil
 }
 
@@ -742,17 +633,20 @@ func (s credentialScanner) readAnchoredFile(
 	if lstatInfo.Size() > credentialFileBytes {
 		return false, &credentialOversizeBlocked{rootPath: root.path, rel: rel, limit: credentialFileBytes, info: lstatInfo}
 	}
-	raw, info, err := s.fs.readFile(rel, parentDir, name, lstatInfo)
+	read, err := s.fs.readFile(rel, parentDir, name, lstatInfo, func(info fs.FileInfo, floor fspath.ChangeFloor) {
+		root.evidence.ReadFile(rel, info, floor)
+	})
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return false, batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: rel}, false)
 	case errors.Is(err, errCredentialFileOversize):
-		return false, &credentialOversizeBlocked{rootPath: root.path, rel: rel, limit: credentialFileBytes, info: info}
+		return false, &credentialOversizeBlocked{rootPath: root.path, rel: rel, limit: credentialFileBytes, info: read.info}
 	case errors.Is(err, errCredentialIdentityMismatch):
 		return false, err
 	case err != nil:
 		return false, qualifyAnchoredPathError(rel, err)
 	}
+	raw := read.raw
 	if stats != nil {
 		stats.bytes.Add(int64(len(raw)))
 	}
@@ -799,16 +693,7 @@ func (i *credentialIndex) retire(ctx context.Context, root *credentialRoot) (err
 	defer release()
 	batch := i.newCredentialBatch(root, nil)
 	defer func() { err = errors.Join(err, batch.commit()) }()
-	var paths []string
-	for path := range root.known {
-		paths = append(paths, path)
-	}
-	for _, path := range paths {
-		if err := batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: path}, false); err != nil {
-			return err
-		}
-	}
-	return nil
+	return i.scanner().retireKnown(root, batch, func(string) bool { return true })
 }
 
 type scanTargetOutcome uint8

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/archlint"
@@ -19,10 +20,16 @@ import (
 var tableRead = regexp.MustCompile(`(?i)(\bdelete\s+)?\b(?:from|join)\s+["` + "`" + `]?([a-z_][a-z0-9_]*)`)
 
 func relPos(dir string, pos token.Position) string {
-	if rel, err := filepath.Rel(dir, pos.Filename); err == nil && !strings.HasPrefix(rel, "..") {
-		pos.Filename = rel
-	}
+	pos.Filename = relPath(dir, pos.Filename)
 	return pos.String()
+}
+
+// relPath names a path inside dir relative to it.
+func relPath(dir, path string) string {
+	if rel, err := filepath.Rel(dir, path); err == nil && !strings.HasPrefix(rel, "..") {
+		return rel
+	}
+	return path
 }
 
 // scanFunction records what one reachable function reads and which context
@@ -30,14 +37,17 @@ func relPos(dir string, pos token.Position) string {
 func scanFunction(fset *token.FileSet, fn *ssa.Function, cfg Config, p *pass) {
 	for _, b := range fn.Blocks {
 		for _, instr := range b.Instrs {
+			if isVTabDeclare(instr) {
+				continue
+			}
 			for _, op := range instr.Operands(nil) {
 				switch v := (*op).(type) {
 				case *ssa.Const:
 					if v.Value != nil && v.Value.Kind() == constant.String {
-						p.recordReads(constant.StringVal(v.Value))
+						p.recordSQL(cfg, fset, fn, instr, constant.StringVal(v.Value))
 					}
 				case *ssa.Global:
-					p.recordReads(p.embedded[v.Object()])
+					p.recordSQL(cfg, fset, fn, instr, p.embedded[v.Object()])
 				}
 			}
 			call, ok := instr.(*ssa.Call)
@@ -61,6 +71,33 @@ func scanFunction(fset *token.FileSet, fn *ssa.Function, cfg Config, p *pass) {
 				}
 			}
 		}
+	}
+}
+
+// isVTabDeclare reports a SQLite virtual-table schema declaration, which
+// describes a module's columns to SQLite rather than a stored table.
+func isVTabDeclare(instr ssa.Instruction) bool {
+	call, ok := instr.(*ssa.Call)
+	if !ok {
+		return false
+	}
+	common := call.Common()
+	if common.IsInvoke() {
+		return common.Method.FullName() == "(modernc.org/sqlite/vtab.Context).Declare"
+	}
+	callee := common.StaticCallee()
+	if callee == nil {
+		return false
+	}
+	name := callee.String()
+	return name == "(modernc.org/sqlite/vtab.Context).Declare" || name == "(*modernc.org/sqlite/vtab.Context).Declare"
+}
+
+// recordSQL notes a string fn holds, and each table it reads as SQL.
+func (p *pass) recordSQL(cfg Config, fset *token.FileSet, fn *ssa.Function, instr ssa.Instruction, text string) {
+	p.recordReads(text)
+	if pkg := fn.Package(); text != "" && pkg != nil && cfg.reported(pkg.Pkg.Path()) {
+		p.recordText(cfg, pkg.Pkg.Path(), text, fset.Position(instr.Pos()))
 	}
 }
 
@@ -99,6 +136,18 @@ func collectEmbeddedStrings(fset *token.FileSet, files []*ast.File, info *types.
 			}
 		}
 	}
+}
+
+// queriedTexts returns the texts of the variables Config.Queried names. A name
+// that matches none exempts nothing, so its columns are reported.
+func queriedTexts(names []string, embedded map[types.Object]string) map[string]bool {
+	out := map[string]bool{}
+	for object, text := range embedded {
+		if slices.Contains(names, object.Pkg().Path()+"."+object.Name()) {
+			out[text] = true
+		}
+	}
+	return out
 }
 
 // keyID names a context key by its constant value, global or named type, and

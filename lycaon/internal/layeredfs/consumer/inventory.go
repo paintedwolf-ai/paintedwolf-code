@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // BuildOrientationInventory builds the model-request orientation inventory for selectedRootIDs
@@ -129,7 +130,7 @@ func (e *Engine) listLiveDirectory(nq layeredfs.QualifiedPath) ([]InventoryEntry
 			if nq.Rel != "." {
 				childRel = nq.Rel + "/" + de.Name
 			}
-			if IsInternalStoragePath(childRel) {
+			if sandbox.OmitWorkerPath(childRel) {
 				continue
 			}
 			childQP := layeredfs.QualifiedPath{RootID: nq.RootID, Rel: childRel}
@@ -159,15 +160,22 @@ func (e *Engine) listLiveDirectory(nq layeredfs.QualifiedPath) ([]InventoryEntry
 		if nq.Rel != "." {
 			childRel = nq.Rel + "/" + de.Name()
 		}
-		if IsInternalStoragePath(childRel) {
+		if sandbox.OmitWorkerPath(childRel) {
 			continue
 		}
 		info, iErr := de.Info()
-		if iErr != nil {
+		if os.IsNotExist(iErr) {
 			continue
 		}
+		if iErr != nil {
+			return nil, iErr
+		}
+		kind := layeredfs.KindFromMode(info.Mode())
+		if kind == "" {
+			return nil, fmt.Errorf("unsupported entry mode %v at %q", info.Mode(), childRel)
+		}
 		out = append(out, e.attrToInventoryEntry(layeredfs.QualifiedPath{RootID: nq.RootID, Rel: childRel}, layeredfs.EntryAttr{
-			Layer: layeredfs.LayerTrunk, Kind: entryKindFromMode(info.Mode()), Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime(),
+			Layer: layeredfs.LayerTrunk, Kind: kind, Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime(),
 		}))
 	}
 	sortInventoryEntries(out)

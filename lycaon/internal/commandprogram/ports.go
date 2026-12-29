@@ -84,15 +84,15 @@ func (p *ProcessSubstitution) OpenWriter() (ProcessSubstitutionWriter, bool) {
 // or the typed null endpoints). Closing Input is a deliberate consumer stop,
 // never producer failure. Display previews are a separate projection.
 type Streams struct {
-	Input   io.ReadCloser
+	Input   io.Reader
 	Output  io.Writer
 	Error   io.Writer
-	readers [10]io.ReadCloser
+	readers [10]io.Reader
 	writers [10]io.Writer
 }
 
 // Reader returns the input stream bound to descriptor fd (0..9).
-func (s Streams) Reader(fd int) io.ReadCloser {
+func (s Streams) Reader(fd int) io.Reader {
 	if fd < 0 || fd >= len(s.readers) {
 		return NullInput()
 	}
@@ -106,7 +106,7 @@ func (s Streams) Reader(fd int) io.ReadCloser {
 }
 
 // SetReader binds descriptor fd (0..9) to r.
-func (s *Streams) SetReader(fd int, r io.ReadCloser) {
+func (s *Streams) SetReader(fd int, r io.Reader) {
 	if fd < 0 || fd >= len(s.readers) {
 		return
 	}
@@ -205,6 +205,8 @@ type StreamPreparation interface {
 }
 
 type OperationRequest struct {
+	// Nested starts utility operands in the directory frame handling this call.
+	Nested            NestedCommand
 	StreamPreparation StreamPreparation
 	Wait              *ExecutionWait
 	Invocation        toolcontract.OperationInvocation
@@ -214,7 +216,10 @@ type OperationRequest struct {
 	Statement   commandsurface.Statement
 	Argv        Fields
 	Environment []string
-	EffectMode  string
+	// UnresolvedEnvironment names exported scalars whose expansion lost a
+	// reserved folder. Only consumers of a path-valued slot consult it.
+	UnresolvedEnvironment []string
+	EffectMode            string
 	// Gap is set when a native name's form has no native owner and the
 	// launch would run the installed program; dispatch decides whether it may.
 	Gap *toolcontract.NativeGap
@@ -253,6 +258,10 @@ type OperationDispatcher interface {
 // Variables is the invocation-local implementation.
 type ExpansionScope interface {
 	Variable(name string) (value string, set bool)
+	// MissingFolder returns a lost reserved folder name for the indexed
+	// value. ElementFolders is its ordered projection for array expansion.
+	MissingFolder(name string, index int64) string
+	ElementFolders(name string) []string
 	// ProgramName is $0, the program or sourced unit identity.
 	ProgramName() string
 	// Positional borrows immutable values from the invocation frame.
@@ -303,7 +312,11 @@ type NestedCommand interface {
 
 // ExecutionRecorder records an execution the evaluator runs itself before any
 // descendant is dispatched, and settles it with its record once.
+// ReachNode records that a run came to a statement or a part of one. An
+// execution does not show it: a branch or a loop has none, and one is prepared
+// before the files around its statement are open.
 type ExecutionRecorder interface {
+	ReachNode(context.Context, commandsurface.NodeID) error
 	BeginExecution(context.Context, toolcontract.OperationInvocation, string) error
 	SettleExecution(context.Context, toolcontract.OperationInvocation, ChildRecord) error
 }
@@ -360,7 +373,7 @@ type CapturedSource struct {
 // SourceCaptureRequest binds source representation and a pre-materialization ceiling.
 // The source implementation must enforce MaximumBytes before reading the full unit.
 type SourceCaptureRequest struct {
-	Path           string
+	Path           Field
 	MaximumBytes   int64
 	Representation toolcontract.SourceRepresentation
 }
@@ -376,11 +389,6 @@ type SourceUnitRegistrar interface {
 	RegisterSourceUnit(context.Context, toolcontract.OperationInvocation, CapturedSource, commandsurface.ProgramSnapshot) error
 }
 
-// ExternalLauncher must enter the host launch-plan and confinement boundary.
-type ExternalLauncher interface {
-	Launch(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error)
-}
-
 // ProgressAdmission invokes the existing progress owner. Its outcome is recorded
 // independently; successful progress never authorizes a program child effect.
 type ProgressAdmission interface {
@@ -391,10 +399,11 @@ type ProgressAdmission interface {
 // It settles one aggregate and preserves already-settled child owner facts.
 // StartJob supervises a statement-trailing & job: run receives the job's own
 // lifetime context, its registry handle and the bounded output streams the
-// supervisor owns for it; cwd and environment are already captured.
+// supervisor owns for it; cwd and environment are already captured. The job's
+// record of statement starts stays readable while it runs and after its end.
 type ProgramSupervision interface {
 	RunProgram(context.Context, toolcontract.OperationInvocation, func(context.Context) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error)
-	StartJob(context.Context, toolcontract.OperationInvocation, func(context.Context, string, Streams) (toolcontract.ProducerResult, error)) (StartedJob, error)
+	StartJob(context.Context, toolcontract.OperationInvocation, *StatementStarts, func(context.Context, string, Streams) (toolcontract.ProducerResult, error)) (StartedJob, error)
 }
 
 // StartedJob names one & job in the shell's and the host's address spaces.
@@ -403,6 +412,9 @@ type StartedJob struct {
 	ID string
 	// Handle is the session registry handle receipts, command_output and Den address.
 	Handle string
+	// Accepted reports that supervision accepted the job, even if the caller's
+	// context was canceled right after.
+	Accepted bool
 }
 
 // Dispatch reaches operation owners and confined launch from one directory
@@ -410,10 +422,17 @@ type StartedJob struct {
 // (parentheses, substitutions, pipeline stages, background jobs); cd inside the
 // fork never reaches the parent. Release returns the fork's capture.
 type Dispatch interface {
-	OperationDispatcher
-	ExternalLauncher
+	Files() FrameFiles
+	Invoke(context.Context, OperationRequest, Streams) (CallOutcome, error)
+	Launch(context.Context, OperationRequest, Streams) (CallOutcome, error)
 	Fork(context.Context) (Dispatch, func(), error)
-	InvokeEvaluator(context.Context, OperationRequest, Streams, func(context.Context, Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error)
+	InvokeEvaluator(context.Context, OperationRequest, Streams, func(context.Context, Streams) (toolcontract.ProducerResult, error)) (CallOutcome, error)
+}
+
+// OperandRouting resolves commands whose implementation depends on an
+// expanded operand before native binding and launch resource admission.
+type OperandRouting interface {
+	DeviceOperand(toolcontract.CommandSpecification, Fields) bool
 }
 
 // NativeGaps is implemented by a Dispatch that can run a native name's
@@ -422,16 +441,20 @@ type NativeGaps interface {
 	GapLaunchable(OperationRequest) bool
 }
 
-// FramePredicates is implemented by a Dispatch frame whose file predicates
-// resolve operands from that frame's current directory.
-type FramePredicates interface {
-	PredicateFiles() PredicateFiles
+// FrameFiles binds evaluator file operations to the dispatcher's own directory.
+// Globs follow cd. FileIO captures the directory when a statement prepares its
+// descriptors, so an open destination stays put even if the statement moves.
+type FrameFiles struct {
+	FileIO
+	Globs      commandsurface.GlobFiles
+	Predicates PredicateFiles
 }
 
-// FrameRedirections is implemented by a Dispatch frame whose redirect owners
-// resolve targets from that frame's current directory.
-type FrameRedirections interface {
-	Redirections() (InputRedirection, OutputPublication)
+// FileIO captures scripts and opens redirected streams.
+type FileIO struct {
+	Input       InputRedirection
+	Publication OutputPublication
+	Sources     SourceCapture
 }
 
 // InputDestination is one reached `<` redirection after target expansion.

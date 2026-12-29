@@ -347,12 +347,6 @@ func (t *handleTable) SetCreateVerifier(hk handleKey, verf [8]byte) {
 	t.mu.Unlock()
 }
 
-func (t *handleTable) Count() int {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return len(t.byKey)
-}
-
 // MarkUnlinked keeps the object at qpath reachable through openFD, returning a descriptor that fell
 // off the bound for the caller to close. A handle whose object is no longer held turns stale.
 func (t *handleTable) MarkUnlinked(vHash uint64, qpath layeredfs.QualifiedPath, openFD layeredfs.HandleID, meta layeredfs.EntryAttr) []layeredfs.HandleID {

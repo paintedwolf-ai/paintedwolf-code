@@ -17,24 +17,32 @@ type ReadFilter func(relSlash string, isDir bool) bool
 
 // CompiledReadScope is one immutable authorization projection. Key identifies
 // its effective policy for caches that must not mix differently scoped views.
+// Restricted reports whether the profile declares read rules that limit paths.
 type CompiledReadScope struct {
-	Filter ReadFilter
-	Key    string
+	Filter     ReadFilter
+	Key        string
+	Restricted bool
+}
+
+func (b *Boundary) resolveReadScope(ctx context.Context, profileID string) (resolvedScope, bool) {
+	prof, ok := b.lookupProfile(ctx, profileID)
+	if !ok {
+		return resolvedScope{}, false
+	}
+	return resolveScope(ctx, prof.ReadGlobs), true
+}
+
+// ReadScopeRestricted reports whether a reader must enforce per-path
+// restrictions, including a declaration with no usable token expansions.
+func (b *Boundary) ReadScopeRestricted(ctx context.Context, profileID string) bool {
+	if b == nil {
+		return false
+	}
+	scope, ok := b.resolveReadScope(ctx, profileID)
+	return !ok || scope.configured
 }
 
 // CompileReadFilter builds one root-scoped inventory predicate.
-// ReadGlobsForProfile returns resolved read globs for profileID (empty when unrestricted).
-func (b *Boundary) ReadGlobsForProfile(ctx context.Context, profileID string) []string {
-	if b == nil {
-		return nil
-	}
-	prof, ok := b.lookupProfile(ctx, profileID)
-	if !ok || len(prof.ReadGlobs) == 0 {
-		return nil
-	}
-	return SubstituteScopeGlobs(prof.ReadGlobs, ScopeTokensFromContext(ctx))
-}
-
 func (b *Boundary) CompileReadFilter(ctx context.Context, projectDir, profileID string) (ReadFilter, error) {
 	scope, err := b.CompileReadScope(ctx, projectDir, profileID)
 	return scope.Filter, err
@@ -44,7 +52,7 @@ func (b *Boundary) CompileReadFilter(ctx context.Context, projectDir, profileID 
 // identity from the pinned effective profile and boundary configuration.
 func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID string) (CompiledReadScope, error) {
 	if b == nil {
-		return CompiledReadScope{Key: "unrestricted"}, nil
+		return CompiledReadScope{Key: "unrestricted", Restricted: false}, nil
 	}
 	if strings.TrimSpace(projectDir) == "" && b.cfg.ProjectRootRequired {
 		return CompiledReadScope{}, fmt.Errorf("project root is required")
@@ -53,11 +61,10 @@ func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID s
 	if err != nil {
 		return CompiledReadScope{}, err
 	}
-	prof, ok := b.lookupProfile(ctx, profileID)
+	scope, ok := b.resolveReadScope(ctx, profileID)
 	if !ok {
 		return CompiledReadScope{}, fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	globs := SubstituteScopeGlobs(prof.ReadGlobs, ScopeTokensFromContext(ctx))
 	filter := func(relSlash string, isDir bool) bool {
 		if strings.ContainsRune(relSlash, 0) {
 			return false
@@ -68,21 +75,25 @@ func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID s
 		if !inventoryPathWithinRoot(root, relSlash) {
 			return false
 		}
-		if len(globs) == 0 || matchAnyGlob(globs, relSlash) {
+		if scope.allows(relSlash) {
 			return true
 		}
-		return isDir && directoryMayContainReadMatch(globs, relSlash)
+		return isDir && directoryMayContainReadMatch(scope.patterns, relSlash)
 	}
-	return CompiledReadScope{Filter: filter, Key: readScopeKey(profileID, globs, b.cfg)}, nil
+	return CompiledReadScope{
+		Filter:     filter,
+		Key:        scope.readKey(profileID, b.cfg),
+		Restricted: scope.configured,
+	}, nil
 }
 
-func readScopeKey(profileID string, globs []string, cfg Config) string {
-	parts := append([]string(nil), globs...)
+func (s resolvedScope) readKey(profileID string, cfg Config) string {
+	parts := append([]string(nil), s.patterns...)
 	sort.Strings(parts)
 	raw := strings.Join([]string{
 		strings.TrimSpace(profileID),
 		strings.Join(parts, "\x00"),
-		fmt.Sprintf("%t:%t", cfg.ProjectRootRequired, cfg.RejectSymlinkEscape),
+		fmt.Sprintf("%t:%t:%t", cfg.ProjectRootRequired, cfg.RejectSymlinkEscape, s.configured),
 	}, "\x01")
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])

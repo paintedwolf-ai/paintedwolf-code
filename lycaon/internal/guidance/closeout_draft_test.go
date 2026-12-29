@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -327,7 +326,7 @@ func TestCloseoutDraftTypedFields(t *testing.T) {
 	t.Parallel()
 	const artifact, other = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
 	source := "Result [read#1:2-3] [a/b.go:4] [L](https://example.test/x) [w](c/d.go#L7-L8).\n" +
-		"[verify: targeted - Checked it] [command#4]\n[artifact: " + artifact + ", " + other + "]\n[cite: c1 => read#1:2]\n"
+		"[command#4]\n[artifact: " + artifact + ", " + other + "]\n[cite: c1 => read#1:2]\n"
 	draft := guidance.ParseCloseoutDraft(source, citationmd.Options{})
 	if draft.Synthesis != source || len(draft.Issues) != 0 {
 		t.Fatalf("draft = %+v", draft)
@@ -344,9 +343,6 @@ func TestCloseoutDraftTypedFields(t *testing.T) {
 	if len(draft.CitedURLs) != 1 || draft.CitedURLs[0] != "https://example.test/x" || len(draft.ArtifactIDs) != 2 {
 		t.Fatalf("urls = %v, artifacts = %v", draft.CitedURLs, draft.ArtifactIDs)
 	}
-	if draft.Verification == nil || *draft.Verification != (verification.Assessment{Method: "targeted", Reason: "Checked it"}) {
-		t.Fatalf("verification = %+v", draft.Verification)
-	}
 	ev := evidence.AssembleLedger([]evidence.Record{
 		{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "z.go", LineRanges: []evidence.LineRange{{Start: 1, End: 9}}},
 		{Handle: "command#4", Kind: "command", Shape: evidence.ShapeCommand},
@@ -359,7 +355,7 @@ func TestCloseoutDraftTypedFields(t *testing.T) {
 	if fmt.Sprint(byKind[citationmd.KindArtifact]) != fmt.Sprint([]guidance.CitationOutcome{guidance.ArtifactPresentable, guidance.ArtifactNotPresentable}) {
 		t.Fatalf("artifacts = %v", byKind[citationmd.KindArtifact])
 	}
-	if byKind[citationmd.KindVerify][0] != guidance.DirectiveParsed || byKind[citationmd.KindRepair][0] != guidance.DirectiveParsed {
+	if byKind[citationmd.KindRepair][0] != guidance.DirectiveParsed {
 		t.Fatalf("directives = %v", byKind)
 	}
 	if rejected := got.Rejected(); len(rejected) != 4 {

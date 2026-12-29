@@ -133,13 +133,9 @@ func TestWorkflowTransitionT36ApproveAwaitingDoesNotBlock(t *testing.T) {
 	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	vars = runstate.SetHostVar(vars, "human_approval.active", true)
-	vars = runstate.SetHostVar(vars, "human_approval.ready", true)
 	testutil.FailErr(t, "UpdateVars", mgr.Store.State.UpdateVars(ctx, run, dir, vars))
-	if !scaffoldvars.HumanApprovalAwaiting(vars) {
-		t.Fatal("expected human_approval_awaiting")
-	}
 	if scaffoldvars.HasPendingUserInput(vars) {
-		t.Fatal("human_approval_awaiting must not trip HasPendingUserInput")
+		t.Fatal("an open approval must not trip HasPendingUserInput")
 	}
 
 	out, err := reg.Run(ctx, "workflow_transition", map[string]any{"transition_id": "critique"}, toolContext("coordinator", sess.ID, sess.WorkspacePath))

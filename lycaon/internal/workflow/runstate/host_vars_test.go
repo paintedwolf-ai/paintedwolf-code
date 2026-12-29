@@ -10,40 +10,31 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
-// The approval wait is stamped when it opens, kept while it stays open, dropped
-// when it ends, and stamped afresh when a blueprint edit reopens it.
-func TestHumanApprovalAwaitingSinceFollowsTheWait(t *testing.T) {
+// The approval is asked for from the moment the run enters its phase, and each
+// later entry asks afresh whatever was approved before.
+func TestHumanApprovalIsAskedForAtPhaseEntry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		vars := runstate.StampHumanApprovalPhase(map[string]any{}, &workflowdef.HumanApprovalConfig{}, "blueprints/plan.md")
-		if _, ok := scaffoldvars.HumanApprovalAwaitingSince(vars); ok {
-			t.Fatal("stamped before approval prerequisites were ready")
-		}
-		vars = runstate.SetHumanApprovalReady(vars, true)
 		opened, ok := scaffoldvars.HumanApprovalAwaitingSince(vars)
 		if !ok {
-			t.Fatal("no stamp when the approval wait opened")
+			t.Fatal("no stamp when the approval phase was entered")
 		}
 
 		time.Sleep(2 * time.Millisecond)
 		synctest.Wait()
-		vars = runstate.SetHumanApprovalReady(vars, true)
-		vars = runstate.SetHumanApprovalBlueprintPath(vars, "blueprints/moved.md")
-		if kept, ok := scaffoldvars.HumanApprovalAwaitingSince(vars); !ok || !kept.Equal(opened) {
-			t.Fatalf("writes inside the wait moved its stamp: %v -> %v", opened, kept)
-		}
-
 		vars = runstate.SetHumanApprovalIssued(vars, true)
 		vars = runstate.SetHumanApprovalHash(vars, "sha256:approved")
-		if _, ok := scaffoldvars.HumanApprovalAwaitingSince(vars); ok {
-			t.Fatal("stamp survived the approval")
+		if kept, ok := scaffoldvars.HumanApprovalAwaitingSince(vars); !ok || !kept.Equal(opened) {
+			t.Fatalf("recording the approval moved its stamp: %v -> %v", opened, kept)
 		}
 
-		time.Sleep(2 * time.Millisecond)
-		synctest.Wait()
-		vars = runstate.ClearHumanApprovalHash(vars)
+		vars = runstate.StampHumanApprovalPhase(vars, &workflowdef.HumanApprovalConfig{}, "blueprints/plan.md")
 		reopened, ok := scaffoldvars.HumanApprovalAwaitingSince(vars)
 		if !ok || !reopened.After(opened) {
-			t.Fatalf("reopened wait stamped %v, want after %v", reopened, opened)
+			t.Fatalf("entering again stamped %v, want after %v", reopened, opened)
+		}
+		if hash, ok := runstate.DotPathString(vars, "human_approval.blueprint_hash"); ok && hash != "" {
+			t.Fatalf("entering again kept the approved content %q", hash)
 		}
 	})
 }

@@ -74,7 +74,7 @@ func ResolveCommand(argv Fields) (toolcontract.CommandSpecification, bool, error
 func (f *frame) expandWords(ctx context.Context, words []commandsurface.DeferredWord) (Fields, error) {
 	var out Fields
 	for _, word := range words {
-		fields, err := f.e.expander.ExpandFields(ctx, f, word)
+		fields, err := f.state.expander.ExpandFields(ctx, f.scope(), word)
 		if err != nil {
 			return nil, err
 		}
@@ -87,14 +87,14 @@ func (f *frame) expandWords(ctx context.Context, words []commandsurface.Deferred
 // substitutions it reaches retained. A nonzero unit prevents the containing
 // command and becomes its status; prevented reports that the command must not
 // run. Expansion refusals latch at the word.
-func (f *frame) expanding(loc commandsurface.SyntaxLocation, expand func(scope *frame) error) (prevented bool, err error) {
+func (f *frame) expanding(ctx context.Context, loc commandsurface.SyntaxLocation, expand func(scope *frame) error) (prevented bool, err error) {
 	prev := f.substs
 	var tracker substitutionStatus
 	f.substs = &tracker
 	expandErr := expand(f)
 	f.substs = prev
 	if expandErr != nil {
-		return true, f.expansionRefusal(loc, expandErr)
+		return true, f.expansionRefusal(ctx, loc, expandErr)
 	}
 	if !tracker.hasFailure {
 		return false, nil
@@ -109,7 +109,7 @@ func (f *frame) expanding(loc commandsurface.SyntaxLocation, expand func(scope *
 
 // expansionRefusal latches a typed expansion or variable refusal at its word.
 // A failed substitution unit has already latched its own host stop.
-func (f *frame) expansionRefusal(loc commandsurface.SyntaxLocation, err error) error {
+func (f *frame) expansionRefusal(ctx context.Context, loc commandsurface.SyntaxLocation, err error) error {
 	var substitution *SubstitutionError
 	if errors.As(err, &substitution) {
 		if _, stopped := f.state.latch.Stop(); !stopped {
@@ -117,7 +117,7 @@ func (f *frame) expansionRefusal(loc commandsurface.SyntaxLocation, err error) e
 		}
 		return err
 	}
-	return f.stateRefusal(loc, err)
+	return f.stateRefusal(ctx, loc, err)
 }
 
 // simple expands one reached simple command and selects its owner. A failed
@@ -131,7 +131,7 @@ func (f *frame) simple(ctx context.Context, s commandsurface.Statement, c comman
 		copied.io = scope.base
 		expansion = &copied
 	}
-	prevented, err := expansion.expanding(s.SyntaxLocation, func(g *frame) error {
+	prevented, err := expansion.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 		var err error
 		if fields, err = g.expandWords(ctx, c.Words); err == nil {
 			assigns, err = expandAssignmentList(ctx, g, c.Assignments)
@@ -171,13 +171,18 @@ func refuseUnsetCredential(f *frame, s commandsurface.Statement, u UnsetExpansio
 	if prefixUnseen {
 		expected = "a bound variable (prefix assignments do not apply to this command's own words)"
 	}
-	return f.expansionRefusal(s.SyntaxLocation, &ExpansionError{
+	expErr := &ExpansionError{
 		Code:                   policycode.SecretVariableUnset,
 		Span:                   u.Span,
 		Expected:               expected,
 		UnsetVariable:          u.Name,
 		PrefixAssignmentUnseen: prefixUnseen,
-	})
+	}
+	loc := s.SyntaxLocation
+	if u.Span != (toolcontract.SourceSpan{}) {
+		loc.Span = u.Span
+	}
+	return f.refuse(loc, expErr.Code, expErr.Expected, expErr)
 }
 
 func checkUnsetCredentialEnvAssignments(f *frame, s commandsurface.Statement, assigns []assignment, prefixNames map[string]bool) error {
@@ -267,32 +272,35 @@ func checkUnsetExternalCredentialSlots(f *frame, s commandsurface.Statement, fie
 }
 
 func (f *frame) predicates() PredicateRuntime {
-	runtime := f.e.ports.Predicates
-	runtime.Expansion, runtime.Scope = f.e.expander, f
-	if frame, ok := f.state.dispatch.(FramePredicates); ok {
-		runtime.Files = frame.PredicateFiles()
+	return PredicateRuntime{
+		Expansion: f.state.expander, Scope: f.scope(), Files: f.state.dispatch.Files().Predicates,
+		Memory: f.e.ports.Memory, Patterns: NativePredicatePatterns{Memory: f.e.ports.Memory},
 	}
-	if runtime.Memory == nil && !runtime.LocalBoundsOnly {
-		runtime.Memory = f.e.ports.Memory
-	}
-	if runtime.Patterns == nil {
-		runtime.Patterns = NativePredicatePatterns{Memory: runtime.Memory, LocalBoundsOnly: runtime.LocalBoundsOnly}
-	}
-	return runtime
 }
 
 func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, c commandsurface.TestExpression) error {
-	return f.inProcess(ctx, s, "[[", func(ctx context.Context, inv toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
+	// A word that could not be expanded leaves no answer to settle as a status.
+	var unexpanded error
+	err := f.inProcess(ctx, s, "[[", func(ctx context.Context, inv toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
 		res, err := f.predicates().TestExpression(ctx, inv, c)
+		var substitution *SubstitutionError
+		if errors.As(err, &substitution) {
+			unexpanded = f.expansionRefusal(ctx, s.SyntaxLocation, err)
+			return ownerResult(err), unexpanded
+		}
 		var expErr *ExpansionError
 		if errors.As(err, &expErr) {
 			if expErr.Span.EndByte == 0 {
 				expErr.Span = s.Span
 			}
-			return ownerResult(expErr), f.expansionRefusal(s.SyntaxLocation, expErr)
+			return ownerResult(expErr), f.expansionRefusal(ctx, s.SyntaxLocation, expErr)
 		}
 		return res, err
 	})
+	if err == nil {
+		err = unexpanded
+	}
+	return err
 }
 
 // inProcess runs a native host builtin as its own dynamic execution.
@@ -311,7 +319,7 @@ func (f *frame) inProcess(ctx context.Context, s commandsurface.Statement, name 
 	if err != nil && result.Validate() != nil {
 		result = ownerResult(err)
 	}
-	return f.settle(ctx, child, result, err)
+	return f.settle(ctx, child, CallOutcome{Producer: result}, err)
 }
 
 // dispatch hands one bound native operation, or a confined external program,
@@ -320,6 +328,12 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	spec, native, err := ResolveCommand(fields)
 	if err != nil {
 		return err
+	}
+	if native {
+		if owner, ok := f.state.dispatch.(OperandRouting); ok && owner.DeviceOperand(spec, fields) {
+			spec = toolcontract.CommandSpecification{}
+			native = false
+		}
 	}
 	operation := toolcontract.ExternalLaunchForm()
 	launches := !native || spec.ProgramSelector
@@ -368,30 +382,34 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 			return unsetErr
 		}
 	}
-	environment, releaseEnvironment, err := f.environment(ctx, assigns)
+	environment, unresolved, releaseEnvironment, err := f.environment(ctx, assigns)
 	if err != nil {
 		child.close(ctx)
-		return f.expansionRefusal(s.SyntaxLocation, err)
+		return f.expansionRefusal(ctx, s.SyntaxLocation, err)
 	}
 	defer releaseEnvironment()
-	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.io,
+	streams := f.streamsFor(s)
+	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: streams,
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}}
-	var result toolcontract.ProducerResult
+	var call CallOutcome
 	if !launches && gap == nil {
-		result, err = f.state.dispatch.Invoke(ctx, request, f.io.streams)
-		if syncErr := f.syncDirectory(ctx, spec.Name == "cd" && err == nil && result.Status == 0); syncErr != nil {
-			child.settle(ctx, result, errors.Join(err, syncErr))
-			return f.expansionRefusal(s.SyntaxLocation, syncErr)
+		call, err = f.state.dispatch.Invoke(ctx, request, f.io.streams)
+		if syncErr := f.syncDirectory(ctx, spec.Name == "cd" && err == nil && call.Producer.Status == 0); syncErr != nil {
+			child.settle(ctx, call.Producer, errors.Join(err, syncErr))
+			return f.expansionRefusal(ctx, s.SyntaxLocation, syncErr)
 		}
 	} else {
 		if err := f.e.charge(f, s.SyntaxLocation, "concurrent_processes", 1); err != nil {
 			child.close(ctx)
 			return err
 		}
-		result, err = f.state.dispatch.Launch(ctx, request, f.io.streams)
+		call, err = f.state.dispatch.Launch(ctx, request, f.io.streams)
 		f.e.release("concurrent_processes", 1)
 	}
-	return f.settle(ctx, child, result, err)
+	if inputErr := applyEffectiveInputError(streams.effectiveInput(), &call); inputErr != nil {
+		return errors.Join(f.settle(ctx, child, call, errors.Join(err, inputErr)), inputErr)
+	}
+	return f.settle(ctx, child, call, err)
 }
 
 // effectMode names the catalog mode when the command has exactly one; otherwise
@@ -406,7 +424,8 @@ func effectMode(spec toolcontract.CommandSpecification, native bool) string {
 // settle records an owner's result. An ordinary failure with a diagnostic stays
 // handleable; refusal, interruption, owner stops and invalid results latch and
 // return the owner's own error so its rejection code reaches feedback.
-func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract.ProducerResult, err error) error {
+func (f *frame) settle(ctx context.Context, child *childRun, call CallOutcome, err error) error {
+	result := call.Producer
 	var streamLimit *StreamLimitError
 	if errors.As(err, &streamLimit) {
 		loc := commandsurface.SyntaxLocation{ID: commandsurface.NodeID(child.inv.Identity.NodeID), Span: child.inv.Span}
@@ -415,15 +434,19 @@ func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract
 		return refusal
 	}
 	if invalid := result.Validate(); invalid != nil {
-		child.settle(ctx, result, errors.Join(err, invalid))
 		_ = f.state.latch.Record(child.inv.Identity.ExecutionID, result, true)
+		child.settle(ctx, result, errors.Join(err, invalid))
 		return errors.Join(err, invalid)
 	}
-	child.settle(ctx, result, err)
-	f.publish.mark(result.PublicationEligible)
+	call = call.Checked(err)
+	f.publish.mark(call.OutputPublishable())
 	f.state.pipeStatus = []int{result.Status}
 	f.state.vars.SetPipeStatus(f.state.pipeStatus)
-	recordErr := f.state.control.Record(child.inv.Identity.ExecutionID, result, true, false)
+	control := call.Control()
+	cause := interruptionCause(ctx, f.producerPipe, control, err)
+	// Preserve an interruption or refusal before closing a child whose receipt failed.
+	recordErr := f.state.control.RecordWithCause(child.inv.Identity.ExecutionID, control, true, false, cause)
+	child.settle(ctx, result, err)
 	if stop, stopped := f.state.latch.Stop(); stopped {
 		if stop.ExecutionID == child.inv.Identity.ExecutionID && err != nil {
 			return err
@@ -434,6 +457,30 @@ func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract
 		return ErrConsumerClosed
 	}
 	return recordErr
+}
+
+func interruptionCause(ctx context.Context, producerPipe *BytePipe, result toolcontract.ProducerResult, err error) InterruptionCause {
+	if result.Terminal != toolcontract.ProducerInterrupted {
+		return InterruptProgramStopped
+	}
+	if ctx.Err() != nil {
+		if errors.Is(context.Cause(ctx), ErrConsumerClosed) {
+			return InterruptConsumerClosed
+		}
+		return InterruptProgramStopped
+	}
+	if producerPipe != nil && consumerClosedStream(producerPipe, err) {
+		return InterruptConsumerClosed
+	}
+	return InterruptProgramStopped
+}
+
+func consumerClosedStream(producerPipe *BytePipe, err error) bool {
+	if producerPipe != nil && producerPipe.Completion().Termination == StreamConsumerClosed && errors.Is(err, ErrConsumerClosed) {
+		return true
+	}
+	var executor ExecutorClosure
+	return errors.As(err, &executor) && executor.ExpectedConsumerClosure()
 }
 
 // controlBuiltin implements exit, return, break and continue. A malformed or
@@ -508,18 +555,18 @@ func (f *frame) unset(s commandsurface.Statement, fields Fields) error {
 
 func (f *frame) exportDeclaration(ctx context.Context, s commandsurface.Statement, c commandsurface.EnvironmentDeclaration) error {
 	var assigns, names []assignment
-	prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
+	prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 		var err error
 		if assigns, err = expandAssignmentList(ctx, g, c.Assignments); err != nil {
 			return err
 		}
 		for _, word := range c.Words {
-			value, err := f.e.expander.ExpandScalar(ctx, g, word)
+			field, err := g.state.expander.ExpandScalarField(ctx, g.scope(), word)
 			if err != nil {
 				return err
 			}
-			if name, val, hasValue := strings.Cut(value, "="); hasValue {
-				assigns = append(assigns, assignment{loc: word.SyntaxLocation, name: name, value: val})
+			if name, val, hasValue := strings.Cut(field.Value, "="); hasValue {
+				assigns = append(assigns, assignment{loc: word.SyntaxLocation, name: name, value: val, missingFolder: g.state.expander.missingFolder(field.SliceFrom(len(name) + 1))})
 			} else {
 				names = append(names, assignment{loc: word.SyntaxLocation, name: name})
 			}
@@ -544,12 +591,12 @@ func (f *frame) exportDeclaration(ctx context.Context, s commandsurface.Statemen
 	}
 	for _, a := range assigns {
 		if err := a.apply(ctx, f.state.vars); err != nil {
-			return f.expansionRefusal(a.loc, err)
+			return f.expansionRefusal(ctx, a.loc, err)
 		}
 	}
 	for _, a := range all {
 		if err := f.state.vars.Export(ctx, a.name); err != nil {
-			return f.expansionRefusal(a.loc, err)
+			return f.expansionRefusal(ctx, a.loc, err)
 		}
 	}
 	return f.builtinStatus(s.SyntaxLocation, "export", 0)
@@ -576,12 +623,12 @@ func (f *frame) call(ctx context.Context, s commandsurface.Statement, fn declare
 		g.unit = fn.unit
 	}
 	if len(assigns) > 0 {
-		g.prefix = make(map[string]string, len(f.prefix)+len(assigns))
+		g.prefix = make(map[string]scalarAssignment, len(f.prefix)+len(assigns))
 		for name, value := range f.prefix {
 			g.prefix[name] = value
 		}
 		for _, a := range assigns {
-			g.prefix[a.name] = a.value
+			g.prefix[a.name] = a.scalar()
 		}
 	}
 	_, err = g.statement(ctx, decl.Body)
@@ -648,13 +695,13 @@ func (f *frame) nativeGap(ctx context.Context, spec toolcontract.CommandSpecific
 	if !ok {
 		return nil
 	}
-	environment, releaseEnvironment, err := f.environment(ctx, assigns)
+	environment, unresolved, releaseEnvironment, err := f.environment(ctx, assigns)
 	if err != nil {
 		return nil
 	}
 	defer releaseEnvironment()
 	gap := &toolcontract.NativeGap{Command: spec.Name, Code: argv.Code.String(), Form: argv.Word}
-	if !gaps.GapLaunchable(OperationRequest{OperationID: toolcontract.ExternalLaunchForm(), Argv: fields, Environment: environment, Gap: gap, StreamPreparation: f.io}) {
+	if !gaps.GapLaunchable(OperationRequest{OperationID: toolcontract.ExternalLaunchForm(), Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, Gap: gap, StreamPreparation: f.io}) {
 		return nil
 	}
 	return gap

@@ -67,12 +67,13 @@ func TestMessageNavigationUsesWorkerTree(t *testing.T) {
 	primary, branch := t.TempDir(), workertest.NewBranch(t, database)
 	testutil.FailErr(t, "primary-only file", os.WriteFile(filepath.Join(primary, "primary.go"), nil, 0600))
 	testutil.FailErr(t, "worker-only file", os.WriteFile(filepath.Join(branch, "worker.go"), nil, 0600))
-	queue := worker.NewSQLServices(database, 1).Queue
+	services := worker.NewSQLServices(database, 1)
+	queue := services.Queue
 	srv := contractfixture.NewTestServer(t, func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)
-		d.Workflow.Workers = queue
+		d.Workflow.Workers, d.Workflow.Tasks = queue, services.Tasks
 	})
 	proj := contractfixture.CreateProjectForTest(t, srv, primary)
 	rootID := proj.Roots[0].ID
@@ -83,7 +84,7 @@ func TestMessageNavigationUsesWorkerTree(t *testing.T) {
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		Prompt:    "fixture", Brief: "fixture", ProjectID: proj.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: branch,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: branch},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue worker", err)
@@ -126,18 +127,19 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	testutil.FailErr(t, "worker file", os.WriteFile(filepath.Join(branch, "worker.go"), []byte("package worker\n"), 0o600))
 	testutil.FailErr(t, "gone worker file", os.WriteFile(filepath.Join(goneBranch, "gone.go"), []byte("package gone\n"), 0o600))
 
-	queue := worker.NewSQLServices(database, 1).Queue
+	services := worker.NewSQLServices(database, 1)
+	queue := services.Queue
 	branchCounter := &navCountingBranches{inner: queue.Branches}
 	srv := contractfixture.NewTestServer(t, func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)
-		d.Workflow.Workers = queue
+		d.Workflow.Workers, d.Workflow.Tasks = queue, services.Tasks
 	})
 	workspaces := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database,
 		Sessions: srv.Admin.SessionAdmin.Navigation.SessionStore,
-		Workers:  queue,
+		Tasks:    services.Tasks,
 		Branches: branchCounter,
 		Projects: srv.Sources.Workspace.ProjectRegistry,
 	})
@@ -160,7 +162,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		Prompt:    "w", Brief: "w", ProjectID: proj.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: branch,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: branch},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue write worker", err)
@@ -170,7 +172,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	goneJobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		Prompt:    "g", Brief: "g", ProjectID: proj.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: goneBranch,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: goneBranch},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue gone worker", err)
@@ -230,7 +232,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 
 	// 2. Evict worker tree with a retained checkpoint (cleared). Single-reference activation
 	// revalidates without persisting and reports workspace_cleared with zero rebuilds.
-	testutil.FailErr(t, "evict worker tree", workspace.EvictJobTree(t.Context(), "", branch))
+	testutil.FailErr(t, "evict worker tree", os.RemoveAll(branch))
 	testutil.FailErr(t, "write cleared checkpoint meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{
 		Roots:                     []workspace.JobMetaRoot{{ID: rootID, Label: proj.Roots[0].Label, Path: primary, IsPrimary: true}},
 		SnapshotComplete:          false,
@@ -255,7 +257,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	}
 
 	// 3. Evicted unrecoverable workspace reports workspace_gone without falling back to project.
-	testutil.FailErr(t, "evict gone tree", workspace.EvictJobTree(t.Context(), "", goneBranch))
+	testutil.FailErr(t, "evict gone tree", os.RemoveAll(goneBranch))
 	p, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), proj.ID)
 	testutil.FailErr(t, "get project", err)
 	owner := people.Person{ID: sess.OwnerPersonID}

@@ -1,4 +1,4 @@
-// Package localdata catalogs rebuildable host data.
+// Package localdata catalogs host data a person can measure and clear.
 package localdata
 
 import "github.com/lycaon/lycaon/pkg/api"

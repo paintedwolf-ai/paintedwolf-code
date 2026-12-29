@@ -108,15 +108,6 @@ const (
 	OriginalEncodedBytes SourceRepresentation = "original-encoded-bytes"
 )
 
-// DeliveryMapping ties exact source ranges to bytes actually delivered in a response.
-type DeliveryMapping struct {
-	ResponseID      string
-	DeliveryID      string
-	Source          SourcePin
-	OutputStartByte int64
-	OutputEndByte   int64
-}
-
 // ProducerResult keeps utility status separate from stream completeness and
 // publication eligibility. grep/diff status one can still produce complete data.
 type ProducerResult struct {
@@ -190,12 +181,4 @@ func (r ProducerResult) Validate() error {
 		}
 	}
 	return nil
-}
-
-// SessionResource identifies an owned job or listener without inventing an OS PID.
-type SessionResource struct {
-	SessionID   string
-	ExecutionID string
-	ResourceID  string
-	Kind        string
 }

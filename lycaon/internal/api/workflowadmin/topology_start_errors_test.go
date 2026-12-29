@@ -1,0 +1,130 @@
+package workflowadmin_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+type failingTopologySessionStore struct {
+	requestscope.Sessions
+	err error
+}
+
+func (s failingTopologySessionStore) Get(context.Context, string) (*wire.Session, error) {
+	return nil, s.err
+}
+
+type failingRequestVarsRepo struct {
+	runstate.RunsRepository
+	err error
+}
+
+func (r failingRequestVarsRepo) GetScaffoldVars(context.Context, string) (map[string]any, error) {
+	return nil, r.err
+}
+
+func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
+	t.Run("unbound_phase_returns_nil_without_starting", func(t *testing.T) {
+		f := newTopologyAdvanceFixture(t, "")
+		ctx := t.Context()
+		run := &wire.WorkflowRun{
+			ID: "run-unbound", SessionID: f.sess.ID, WorkflowID: "bugbash",
+			WorkflowVersion: "1.1.1", CurrentPhase: "expand", Status: wire.WorkflowRunStatusRunning,
+		}
+		testutil.FailErr(t, "unbound phase start", f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run))
+		if got := f.rec.dispatched(); len(got) != 0 {
+			t.Fatalf("dispatched stages for unbound phase = %v, want none", got)
+		}
+	})
+
+	t.Run("open_request_not_ready_returns_nil_and_does_not_hold", func(t *testing.T) {
+		f := newTopologyAdvanceFixture(t, "")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+		run, err := wfMgr.Starts.StartHuman(ctx, f.sess.ID, wire.StartWorkflowRunRequest{
+			WorkflowID: "options", WorkflowVersion: "1.0.1",
+		})
+		testutil.FailErr(t, "StartHuman options without request", err)
+		wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+			if err := f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r); err != nil {
+				return workflow.WakeOutcomeError, err
+			}
+			return workflow.WakeOutcomeHeld, nil
+		}
+		testutil.FailErr(t, "RecoverOpenRuns with open request", wfMgr.Children.RecoverOpenRuns(ctx))
+		got, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload run with open request", err)
+		if got.Status != wire.WorkflowRunStatusRunning {
+			t.Fatalf("status with open request = %q, want running (not held)", got.Status)
+		}
+	})
+
+	t.Run("unreadable_request_state_returns_error_and_holds_run", func(t *testing.T) {
+		f := newTopologyAdvanceFixture(t, "")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+		run, err := wfMgr.Starts.StartHuman(ctx, f.sess.ID, wire.StartWorkflowRunRequest{
+			WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+		})
+		testutil.FailErr(t, "StartHuman bugbash", err)
+
+		readErr := errors.New("request vars unavailable")
+		f.handler.Topology.Requests.Runs = failingRequestVarsRepo{
+			RunsRepository: f.handler.Topology.Requests.Runs,
+			err:            readErr,
+		}
+		if err := f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run); !errors.Is(err, readErr) {
+			t.Fatalf("StartOrchestratedTopologyForRun err = %v, want %v", err, readErr)
+		}
+		wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+			if err := f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r); err != nil {
+				return workflow.WakeOutcomeError, err
+			}
+			return workflow.WakeOutcomeHeld, nil
+		}
+		testutil.FailErr(t, "RecoverOpenRuns with unreadable request", wfMgr.Children.RecoverOpenRuns(ctx))
+		held, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload held run", err)
+		if held.Status != wire.WorkflowRunStatusPaused || held.PauseReason != workflow.PauseReasonRecoveryHeld {
+			t.Fatalf("held run = (%q, %q), want (paused, %q)", held.Status, held.PauseReason, workflow.PauseReasonRecoveryHeld)
+		}
+	})
+
+	t.Run("unreadable_session_returns_error_and_holds_run", func(t *testing.T) {
+		f := newTopologyAdvanceFixture(t, "")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+		run, err := wfMgr.Starts.StartHuman(ctx, f.sess.ID, wire.StartWorkflowRunRequest{
+			WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+		})
+		testutil.FailErr(t, "StartHuman bugbash", err)
+
+		sessErr := errors.New("session store unavailable")
+		f.handler.Topology.SessionStore = failingTopologySessionStore{
+			Sessions: f.handler.Topology.SessionStore,
+			err:      sessErr,
+		}
+		if err := f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run); !errors.Is(err, sessErr) {
+			t.Fatalf("StartOrchestratedTopologyForRun err = %v, want %v", err, sessErr)
+		}
+		wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+			if err := f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r); err != nil {
+				return workflow.WakeOutcomeError, err
+			}
+			return workflow.WakeOutcomeHeld, nil
+		}
+		testutil.FailErr(t, "RecoverOpenRuns with unreadable session", wfMgr.Children.RecoverOpenRuns(ctx))
+		held, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload held run", err)
+		if held.Status != wire.WorkflowRunStatusPaused || held.PauseReason != workflow.PauseReasonRecoveryHeld {
+			t.Fatalf("held run = (%q, %q), want (paused, %q)", held.Status, held.PauseReason, workflow.PauseReasonRecoveryHeld)
+		}
+	})
+}

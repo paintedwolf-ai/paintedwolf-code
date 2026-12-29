@@ -151,7 +151,7 @@ func TestArchivePolicyEntryUsesFileReview(t *testing.T) {
 		return nil
 	}
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-	_, err := tool.Run(t.Context(), map[string]any{"path": "payload.zip", "dest": "."}, tc)
+	_, err := tool.Extract(t.Context(), ExtractInput{Archive: "payload.zip", Dest: ".", Overwrite: true}, tc)
 	testutil.FailErr(t, "extract reviewed policy", err)
 	if !reviewed {
 		t.Fatal("archive bypassed policy review")

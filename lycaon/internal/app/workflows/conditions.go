@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -36,7 +38,7 @@ type ConditionDependencies struct {
 	GatesCfg                scancfg.GatesConfig
 	SecurityScannersEnabled func() bool
 	Checkpoints             hitl.CheckpointManager
-	WorkerQueue             *worker.SQLQueue
+	WorkerTasks             *worker.TaskReads
 	WorkerFacts             workeroutcomes.WorkerFactsPort
 	WorkerState             *workeroutcomes.State
 	Agents                  *orchestration.MemoryAgentRegistry
@@ -78,14 +80,14 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 			}
 			var ledger workeroutcomes.CycleLedger
 			var bounded workeroutcomes.BoundedParentLedger
-			if deps.WorkerQueue != nil {
-				ledger = deps.WorkerQueue
-				bounded = deps.WorkerQueue.ParentReads
+			if deps.WorkerTasks != nil {
+				ledger = deps.WorkerTasks
+				bounded = deps.WorkerTasks.ParentReads
 			}
 			reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
 				ProjectID:            projectID,
 				CoordinatorSessionID: sessionID,
-				WorkerEnabled:        deps.WorkerQueue != nil,
+				WorkerEnabled:        deps.WorkerTasks != nil,
 				Ledger:               ledger,
 				BoundedLedger:        bounded,
 				Facts:                deps.WorkerFacts,
@@ -99,12 +101,18 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 			}
 			return ws.Satisfied, nil
 		},
-		ChildRunStatus: func(parentRunID string) (string, bool) {
-			child, cErr := r.Store.Runs.LatestChildByParentRunID(ctx, parentRunID)
-			if cErr != nil || child == nil {
-				return "", false
+		ChildRunStatus: func(ctx context.Context, childRunID string) (string, error) {
+			child, err := r.Store.Runs.Get(ctx, childRunID)
+			if errors.Is(err, runstate.ErrNotFound) {
+				return "", nil
 			}
-			return string(child.Status), true
+			if err != nil {
+				return "", err
+			}
+			if child == nil {
+				return "", nil
+			}
+			return string(child.Status), nil
 		},
 	})
 	if err != nil {

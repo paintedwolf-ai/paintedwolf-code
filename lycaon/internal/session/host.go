@@ -140,6 +140,17 @@ func (m *Host) LoopbackProvenance() LoopbackProvenanceResolver {
 	return m.loopbackProv
 }
 
+// announceEndedWork tells turn admission when work that kept a project busy has
+// ended, so that a save waiting for it starts. A message can end without a turn,
+// which its state reports. Admission sees the end of a turn and of a chat's round,
+// workers included, by itself.
+func (m *Host) announceEndedWork() {
+	m.Processes.SetCommandEnded(m.Admission.ProjectWorkEnded)
+	m.Chats.SetOnDeleted(m.Admission.ProjectWorkEnded)
+	m.Stops.SetStopped(m.Admission.MaybePromote)
+	m.Runner.SubmissionState.SetChanged(m.Admission.MaybePromote)
+}
+
 // NewHost acquires the session domains and binds their shared resources.
 func NewHost(store *sessionstore.Repositories, modelSources Models, registry tools.ToolRegistry) *Host {
 	client, svc, cfg, tracker := modelSources.Client, modelSources.Provider, modelSources.Limits, modelSources.Cost
@@ -167,6 +178,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	turnExecution := execution.NewLifetime(gate)
 	turnStatus := execution.NewStatus(store.Sessions, store.Transcript)
 	turnTurns := execution.NewJournal(store.Turns)
+	turnTurns.SetStopAuthority(turnExecution, gate)
 	namingService := naming.New(store.Sessions, m.Workspace, namers, tracker)
 	turnSubmissionState := submissionstate.New(store.Sessions, store.Transcript, store.Submissions, queueStore)
 	drafts := draftqueue.New(store.Sessions, store.Submissions, queueStore, turnSubmissionState.Publish)
@@ -179,21 +191,11 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	workerCards := workerresults.NewCards(store.Transcript, turnTranscript, nil, turnCloseouts)
 	research := researchwarm.New(store.Sessions, gate, turnTranscript.Append)
 	turnCuration := curation.New(store.Sessions, m.Workspace, gate, namingService, research)
-	if svc != nil {
-		var policy curation.Policy
-		var providers curation.Providers
-		if svc.Policy != nil {
-			policy = svc.Policy
-		}
-		if svc.Registry != nil {
-			providers = svc.Registry
-		}
-		turnCuration.SetModelSources(policy, providers)
-	}
 	m.Coordinator.PolicyIndex = policyindex.New(store.Sessions, m.Workspace, governance.ListIndex)
 	m.SourceBriefs = sourcebrief.New(store.Transcript, store.Turns, store.Evidence, m.Workspace)
 	m.ViewContexts = viewcontext.New(store.Transcript)
 	m.Limits = sessionlimits.New(cfg, m.Workspace)
+	bindModelSources(svc, turnCuration, m.Limits)
 	turnSpend := spendguard.New(store.Sessions, m.Limits, tracker)
 	var router *llm.StaticModelRouter
 	if svc != nil {
@@ -206,8 +208,8 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Profiles = profiles.New(store.Sessions, &m.Catalog, m.Workspace)
 	m.ToolPolicy = policyfacts.New(m.Profiles)
 	m.Coordinator.Feedback = policyfeedback.New()
-	workerState := workeroutcomes.NewState(workeroutcomes.StatePorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, Verification: m.Verification, Workspace: m.Workspace, OverlayChanges: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) []string {
-		return OverlayWorkspaceChangedPaths(ctx, task, roots, "")
+	workerState := workeroutcomes.NewState(workeroutcomes.StatePorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, Verification: m.Verification, Workspace: m.Workspace, OverlayChanges: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
+		return InspectOverlayChanges(ctx, task, roots, "")
 	}})
 	m.Coordinator.Loading = loading.New(store.Sessions, store.Compaction, store.Turns, m.Workspace, router, models, tracker, nil, m.Profiles.EffectiveSkillsForProfile, workerState.ForSession)
 	m.Coordinator.Loading.SetTextScreen(turnTranscript.ScreenSessionText)
@@ -215,17 +217,6 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	turnHistory := history.New(store.Sessions, store.Transcript, store.Compaction, gate, m.Workspace, m.Limits, router, m.Profiles.RecallAvailable)
 	m.Admission = turnadmission.New(store.Sessions, store.Submissions, gate, m.Workspace, turnTurns, queueStore)
 	m.Submissions = submissions.New(store.Sessions, store.Submissions, store.People, queueStore, gate, recovery, turnSpend, drafts, turnSubmissionState, &turnExecution.Prompt, m.Admission.RunLocked, turnTranscript.AppendContinuation, m.Admission.RoundComplete, turnTurns.HostTurnBlocked)
-	if svc != nil {
-		var policy sessionlimits.ModelPolicySource
-		var windows llm.ContextLengthLookup
-		if svc.Policy != nil {
-			policy = svc.Policy
-		}
-		if svc.Registry != nil {
-			windows = svc.Registry
-		}
-		m.Limits.SetModelSources(policy, windows)
-	}
 	captures := checkpointcontrol.NewCapture(m.Workspace.DataDir, store.Sessions, store.Checkpoints, m.Workspace)
 	m.ToolContext = toolcontext.New(store.Sessions, store.Transcript, m.Workspace, m.Limits, m.Profiles, captures, turnExecution)
 	m.ToolPolicy.SetScratchAvailable(func(ctx context.Context, sess *api.Session) bool {
@@ -241,15 +232,14 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	})
 	interruptions := execution.NewRecovery(store.Sessions, store.Turns, turnTranscript, turnStatus, rewinds, &m.Catalog)
 	m.Resources = resources.New(&resources.Work{Execution: turnExecution, Curation: turnCuration, History: turnHistory.Runner, Research: research}, &resources.TurnState{Capture: &captures.Capture, Streams: turnTranscript.Streams, ProgressClosure: m.Coordinator.ProgressClosure, Closeouts: turnCloseouts, Spend: turnSpend, Promotion: m.Promotion, History: turnHistory, Gate: gate, PolicyIndex: m.Coordinator.PolicyIndex, Protection: protection}, &resources.ToolState{Policy: m.ToolPolicy}, &resources.Authority{}, queueStore)
+	_ = m.Resources.RegisterDisposal("session-databases", 99, m.Workspace.DisposeDatabases)
 	m.Chats = chats.New(store.Sessions, m.Coordinator.PolicyIndex, &turnExecution.Prompt, queueStore, m.Resources.Registry, chats.Lifecycle{Gate: gate, Captures: captures, Naming: namingService, Research: research, Protection: protection, Recovery: recovery, Rewinds: rewinds, Drafts: drafts})
 	m.Stops = stopping.New(store.Sessions, store.Submissions, turnTranscript, gate, turnExecution, m.Chats, queueStore, drafts, interruptions, turnStatus)
 	workerDigests := workeroutcomes.NewDigests()
 	workerCancellations := workeroutcomes.NewCancellations(workeroutcomes.CancellationPorts{Sessions: store.Sessions, Execution: turnExecution, Stops: m.Stops, Graceful: workerCancel, Cards: workerCards})
 	workerDelivery := workeroutcomes.NewDeliveryPolicy(workeroutcomes.DeliveryPolicyPorts{Sessions: store.Sessions, Profiles: m.Profiles, Facts: m.ToolPolicy, Feedback: m.Coordinator.Feedback})
 	workerResults := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Presentation: store.WorkerPresentation, Sessions: store.Sessions, Limits: m.Limits, Cancellations: workerCancellations, Digests: workerDigests, Closure: m.Coordinator.ProgressClosure})
-	workerSummaries := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, EvidenceStore: store.Evidence, Limits: m.Limits, Verification: m.Verification, Resources: m.Chats, Delivery: workerDelivery, Cards: workerCards, Digests: workerDigests, InspectChanges: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
-		return InspectOverlayChanges(ctx, task, roots, "")
-	}, InspectEntries: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
+	workerSummaries := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, EvidenceStore: store.Evidence, Limits: m.Limits, Verification: m.Verification, Resources: m.Chats, Delivery: workerDelivery, Cards: workerCards, Digests: workerDigests, InspectEntries: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
 		if task == nil || (task.WorkspaceRoot == "" && !task.EffectiveScope().IsWrite() && CheckpointStoreDirForTask(task) == "") {
 			return nil, nil
 		}
@@ -280,10 +270,12 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Coordinator.Loading.SetHostFacts(m.ReaderFacts.HostFacts)
 	m.Workers.Harness = workerharness.New(store.Transcript, store.Evidence, m.Profiles, m.ToolContext, m.Workers.Workspaces, m.Workspace, registry, m.Verification, OverlaySourceProofForWorkspaces(m.Workers.Workspaces))
 	m.Admission.Bind(m.Runner, turnSettlement, m.Submissions)
+	m.announceEndedWork()
 	m.Coordinator.Closeout = closeoutassembly.New(store.Sessions, store.Transcript, store.Evidence, m.Workspace, m.Verification.Evidence)
 	m.Coordinator.Closeout.SetSourceVerification(m.Verification)
 	m.ProjectControl = projectcontrol.New(store.Sessions, store.Transcript, m.Stops, turnStatus, m.Admission, m.Coordinator.Batch, turnInstructions, turnTranscript)
 	m.ProjectControl.SetRootHistory(m.Workspace.RootHistory())
+	m.ProjectControl.SetPrompts(turnSubmissionState)
 	m.Profiles.SetPostureObserver(m.ProjectControl.ObserveSessionPosture)
 	m.Profiles.SetExternalObserver(m.ProjectControl.ObserveSessionCommandExternal)
 	m.Coordinator.Guards = turnguards.New(store.Sessions, m.ToolPolicy, m.Verification, m.Coordinator.Feedback, workerState, m.Workers, m.Workspace, m.Coordinator.Batch, m.Coordinator.ProgressClosure, turnCloseouts, m.Profiles, m.Limits)
@@ -302,6 +294,26 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	return m
 }
 
+// bindModelSources gives chat curation and the session limits the service's model
+// policy and provider registry. One that the service lacks stays a nil interface.
+func bindModelSources(svc *llm.Service, curated *curation.Service, limits *sessionlimits.Service) {
+	if svc == nil {
+		return
+	}
+	var curationPolicy curation.Policy
+	var limitPolicy sessionlimits.ModelPolicySource
+	if svc.Policy != nil {
+		curationPolicy, limitPolicy = svc.Policy, svc.Policy
+	}
+	var providers curation.Providers
+	var windows llm.ContextLengthLookup
+	if svc.Registry != nil {
+		providers, windows = svc.Registry, svc.Registry
+	}
+	curated.SetModelSources(curationPolicy, providers)
+	limits.SetModelSources(limitPolicy, windows)
+}
+
 // Models binds the provider and accounting policy shared by turn and worker execution.
 type Models struct {
 	Client   modelcall.LLMClient
@@ -315,6 +327,7 @@ func (m *Host) BeginEngineShutdown() {
 	if m == nil {
 		return
 	}
+	_ = m.Workspace.CloseDatabases()
 	m.ContextPreparation.Stop()
 	m.Runner.Settlement.BeginShutdown()
 	m.Coordinator.Runtime.StopSleepTimers()
@@ -347,7 +360,7 @@ func (m *Host) WaitForEngineShutdown(ctx context.Context) error {
 	if m.Runner.History != nil && m.Runner.History.Runner != nil {
 		errs = append(errs, m.Runner.History.Runner.WaitContext(ctx))
 	}
-	errs = append(errs, m.Catalog.Wait(ctx))
+	errs = append(errs, m.Catalog.Wait(ctx), m.Workspace.CloseDatabases())
 	if m.Coordinator.PolicyIndex != nil {
 		errs = append(errs, m.Coordinator.PolicyIndex.Wait(ctx))
 	}

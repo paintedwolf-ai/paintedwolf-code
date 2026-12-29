@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -37,7 +36,7 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return unresolvedRetention(jobID, viewID, root, err)
-	case meta.PreparationKind == adapter.PreparationMounted:
+	case meta.folderState() == folderMounted || meta.folderState() == folderSettled && meta.PreparationKind == adapter.PreparationMounted:
 		return nil
 	default:
 		if strings.TrimSpace(meta.ViewID) != "" {
@@ -52,7 +51,15 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	if m.recovery == nil {
 		return unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
 	}
-	changed, err := m.changedWorkingFilesOf(ctx, root, baselinePath, roots)
+	manifest, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root))
+	var changed []recovery.ChangedWorkingFile
+	if err == nil {
+		if manifest || meta.RequiresCopyBase() {
+			changed, err = materializedChangedWorkingFiles(ctx, m.stateRoot, root)
+		} else {
+			changed, err = changedWorkingFiles(ctx, root, baselinePath, roots)
+		}
+	}
 	switch {
 	case err == nil:
 		_, err = m.recovery.PreserveChangedWorkingFiles(jobID, viewID, "changed paths of a canceled worker", changed)
@@ -64,21 +71,15 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	if err != nil {
 		return unresolvedRetention(jobID, viewID, root, err)
 	}
+	if m.recovery.HasSpaceReserve() && meta.folderState() == folderMaterialized && manifest {
+		m.offerMaterializedBranch(filepath.Clean(root), jobID, meta)
+	}
 	return nil
 }
 
 // ReleaseSpaceReserve frees the room set aside for finishing a cancel on a full volume.
 func (m *Manager) ReleaseSpaceReserve() bool {
 	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
-}
-
-// changedWorkingFilesOf uses the stat manifest of a branch that has one; an earlier format's branch
-// still carries the baseline that lists its changes.
-func (m *Manager) changedWorkingFilesOf(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {
-	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
-		return materializedChangedWorkingFiles(ctx, root)
-	}
-	return changedWorkingFiles(ctx, root, baselinePath, roots)
 }
 
 func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {
@@ -93,54 +94,18 @@ func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots [
 		if err != nil {
 			return err
 		}
-		present, err := entryInBranchTree(root, location.Abs)
+		info, err := workspacebaseline.BranchEntryInfo(root, location.Abs)
 		if err != nil {
 			return err
 		}
 		file := recovery.ChangedWorkingFile{Path: layeredfs.QualifiedPath{RootID: location.RootID, Rel: location.Rel}}
-		if present {
+		if info != nil {
 			file.Source = location.Abs
 		}
 		changed = append(changed, file)
 		return nil
 	})
 	return changed, err
-}
-
-// entryInBranchTree reports whether abs names an entry held by the tree itself. A symlink above
-// it means the entry lives wherever the link points, which is never the worker's to retain;
-// the link is its own changed path.
-func entryInBranchTree(root, abs string) (bool, error) {
-	rel, err := filepath.Rel(root, abs)
-	if err != nil {
-		return false, err
-	}
-	dir := root
-	for _, part := range strings.Split(filepath.Dir(rel), string(filepath.Separator)) {
-		if part == "." {
-			continue
-		}
-		dir = filepath.Join(dir, part)
-		info, err := os.Lstat(dir)
-		if entryAbsent(err) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if !info.IsDir() {
-			return false, nil
-		}
-	}
-	_, err = os.Lstat(abs)
-	if entryAbsent(err) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-func entryAbsent(err error) bool {
-	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 func unresolvedRetention(jobID, viewID, root string, err error) error {

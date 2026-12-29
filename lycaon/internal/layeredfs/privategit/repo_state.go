@@ -24,7 +24,6 @@ const (
 type durableRepoStatus string
 
 const (
-	repoStatusUnknown      durableRepoStatus = ""
 	repoStatusNoSourceRepo durableRepoStatus = "no_source_repo"
 	repoStatusEstablished  durableRepoStatus = "established"
 	repoStatusFailed       durableRepoStatus = "failed"
@@ -135,20 +134,28 @@ func readDurableRepoRecord(mgr *Manager, view *managedView, viewID, repoRel stri
 	if err != nil {
 		return durableRepoRecord{}, false, fmt.Errorf("%w: %w: read %s: %w", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p, err)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	var rec durableRepoRecord
-	if err := dec.Decode(&rec); err != nil {
-		return durableRepoRecord{}, false, fmt.Errorf("%w: %w: decode %s: %w", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p, err)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return durableRepoRecord{}, false, fmt.Errorf("%w: %w: trailing data in %s", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p)
+	rec, err := decodeRepoRecord(p, raw)
+	if err != nil {
+		return durableRepoRecord{}, false, err
 	}
 	if err := validateDurableRepoRecord(mgr, view, viewID, repoRel, rec); err != nil {
 		return durableRepoRecord{}, false, err
 	}
 	return rec, true, nil
+}
+
+func decodeRepoRecord(p string, raw []byte) (durableRepoRecord, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var rec durableRepoRecord
+	if err := dec.Decode(&rec); err != nil {
+		return durableRepoRecord{}, fmt.Errorf("%w: %w: decode %s: %w", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return durableRepoRecord{}, fmt.Errorf("%w: %w: trailing data in %s", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p)
+	}
+	return rec, nil
 }
 
 func writeDurableRepoRecord(mgr *Manager, view *managedView, viewID string, rec durableRepoRecord) error {
@@ -338,7 +345,7 @@ func verifyEstablishedPrivateRepo(
 		return "", "", "", fmt.Errorf("%w: %w: durable lease_id %q does not match active lease %q", layeredfs.ErrGitPending, ErrCorruptObjectStore, durable.LeaseID, repo.leaseID)
 	}
 	if !hasDurable && strings.TrimSpace(leaseID) == "" {
-		tipOIDs, _, err := opened.tips(context.Background(), mgr.store)
+		tipOIDs, _, err := opened.tips(context.Background(), mgr.store.ObjectsDir())
 		if err != nil || len(tipOIDs) == 0 {
 			return "", "", "", fmt.Errorf("%w: %w: recover private repository refs for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
@@ -369,7 +376,7 @@ func verifyEstablishedPrivateRepo(
 			return "", "", "", fmt.Errorf("%w: %w: initial HEAD object %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, headOID)
 		}
 	}
-	tipOIDs, _, rErr := opened.tips(context.Background(), mgr.store)
+	tipOIDs, _, rErr := opened.tips(context.Background(), mgr.store.ObjectsDir())
 	if rErr != nil {
 		return "", "", "", fmt.Errorf("%w: %w: inspect established private repository refs/index: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, rErr)
 	}

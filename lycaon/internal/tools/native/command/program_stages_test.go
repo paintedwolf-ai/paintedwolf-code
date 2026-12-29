@@ -24,6 +24,9 @@ func (l *stageLease) Refusals() confine.SandboxRefusals {
 	return confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: append([]confine.SandboxRefusal(nil), l.refusals...)}
 }
 
+func (l *stageLease) ObservedHosts() []confine.EgressHost { return nil }
+func (l *stageLease) HostsOmitted() int                   { return 0 }
+
 func (l *stageLease) OnRefusal(fn func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

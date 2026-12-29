@@ -50,12 +50,9 @@ func mutationProgramFixture(t *testing.T) *programtest.Fixture {
 				}}
 			}
 			return command.ProgramOwners{Natives: natives,
-				Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
-					return &mutation.Publication{Owners: mutations, Program: mutation.Program{Paths: paths}, Tools: tc, Admission: admit}
-				},
-				Redirections: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication) {
+				BindFileIO: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
 					publication := &mutation.Publication{Owners: mutations, Program: mutation.Program{Paths: frame}, Tools: tc, Admission: admit}
-					return publication, publication
+					return commandprogram.FileIO{Input: publication, Publication: publication, Sources: publication}
 				},
 			}, nil
 		}

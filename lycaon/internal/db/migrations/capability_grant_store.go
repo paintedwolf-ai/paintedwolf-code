@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/db/migrations/grantrewrite"
 )
 
 //go:embed capability_grant_store.sql
@@ -16,7 +18,7 @@ var capabilityGrantStoreSQL []byte
 //go:embed capability_grant_store.go
 var capabilityGrantStoreGo []byte
 
-//go:embed capability_grant_store_rewrite.go
+//go:embed grantrewrite/capability_grant_store.go
 var capabilityGrantStoreRewriteGo []byte
 
 func capabilityGrantStoreSource() []byte {
@@ -88,13 +90,13 @@ FROM chat_grants ORDER BY chat_session_id ASC, id ASC`)
 		return err
 	}
 	for _, r := range all {
-		rewritten, changed, err := rewriteCapabilityDeltaJSON([]byte(r.deltaJSON))
+		rewritten, changed, err := grantrewrite.CapabilityDeltaJSON([]byte(r.deltaJSON))
 		if err != nil {
 			return fmt.Errorf("chat_grant %s: %w", r.id, err)
 		}
 		newBody, newDigest, bodyChanged := r.authorityBody, r.authorityDigest, false
 		if r.authorityFormat == "native_approval_authority_v1" && r.authorityBody != "" {
-			nb, nd, bc, err := rewriteCapabilityNativeAuthorityBody(r.authorityBody)
+			nb, nd, bc, err := grantrewrite.CapabilityNativeAuthorityBody(r.authorityBody)
 			if err != nil {
 				return fmt.Errorf("chat_grant %s authority_body: %w", r.id, err)
 			}
@@ -129,7 +131,7 @@ func rewriteCapabilityCheckpointsTable(ctx context.Context, tx *sql.Tx) error {
 			newPayload := item.payloadJSON
 			payloadChanged := false
 			if item.payloadJSON.Valid && strings.TrimSpace(item.payloadJSON.String) != "" {
-				np, pc, err := rewriteCapabilityCheckpointPayloadJSON([]byte(item.payloadJSON.String))
+				np, pc, err := grantrewrite.CapabilityCheckpointPayloadJSON([]byte(item.payloadJSON.String))
 				if err != nil {
 					return fmt.Errorf("checkpoint %s payload_json: %w", item.id, err)
 				}
@@ -140,7 +142,7 @@ func rewriteCapabilityCheckpointsTable(ctx context.Context, tx *sql.Tx) error {
 			}
 			newBody, newDigest, bodyChanged := item.authorityBody, item.authorityDigest, false
 			if item.authorityFormat == "native_approval_authority_v1" && item.authorityBody != "" {
-				nb, nd, bc, err := rewriteCapabilityNativeAuthorityBody(item.authorityBody)
+				nb, nd, bc, err := grantrewrite.CapabilityNativeAuthorityBody(item.authorityBody)
 				if err != nil {
 					return fmt.Errorf("checkpoint %s authority_body: %w", item.id, err)
 				}
@@ -170,7 +172,7 @@ func rewriteCapabilityApprovalOperationsTable(ctx context.Context, tx *sql.Tx) e
 		for _, item := range batch {
 			newOption, optChanged := item.optionJSON, false
 			if strings.TrimSpace(item.optionJSON) != "" {
-				no, oc, err := rewriteCapabilityOptionJSON([]byte(item.optionJSON))
+				no, oc, err := grantrewrite.CapabilityOptionJSON([]byte(item.optionJSON))
 				if err != nil {
 					return fmt.Errorf("approval_operation %s option_json: %w", item.checkpointID, err)
 				}
@@ -180,7 +182,7 @@ func rewriteCapabilityApprovalOperationsTable(ctx context.Context, tx *sql.Tx) e
 			}
 			newBody, newDigest, bodyChanged := item.authorityBody, item.authorityDigest, false
 			if item.authorityFormat == "native_approval_authority_v1" && item.authorityBody != "" {
-				nb, nd, bc, err := rewriteCapabilityNativeAuthorityBody(item.authorityBody)
+				nb, nd, bc, err := grantrewrite.CapabilityNativeAuthorityBody(item.authorityBody)
 				if err != nil {
 					return fmt.Errorf("approval_operation %s authority_body: %w", item.checkpointID, err)
 				}

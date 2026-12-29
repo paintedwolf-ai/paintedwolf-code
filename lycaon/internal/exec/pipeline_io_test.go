@@ -157,3 +157,49 @@ func TestRunPipelineInlineEnvRejectsGIT(t *testing.T) {
 		t.Fatalf("err = %v, want ErrBlockedEnvKey", err)
 	}
 }
+
+type closeTrackingReader struct {
+	r      *strings.Reader
+	closed bool
+}
+
+func (c *closeTrackingReader) Read(p []byte) (int, error) { return c.r.Read(p) }
+func (c *closeTrackingReader) Close() error               { c.closed = true; return nil }
+
+func TestRunPipelineDoesNotCloseBorrowedStdinReader(t *testing.T) {
+	in := &closeTrackingReader{r: strings.NewReader("hello\n")}
+	res, err := RunPipeline(context.Background(), []Stage{
+		{Name: "cat", Args: nil},
+	}, ExecOpts{Launch: HostLaunch("exec test"),
+		Timeout:        5 * time.Second,
+		MaxOutputBytes: 4096,
+		Stdin:          &StdinSpec{Reader: in},
+	})
+	testutil.FailErr(t, "RunPipeline cat borrowed stdin", err)
+	if res.ExitCode != 0 || string(res.Output) != "hello\n" {
+		t.Fatalf("exit=%d output=%q", res.ExitCode, string(res.Output))
+	}
+	if in.closed {
+		t.Fatal("RunPipeline closed a borrowed StdinSpec.Reader")
+	}
+}
+
+func TestRunPipelineExitsPromptlyWithSilentOSPipeStdin(t *testing.T) {
+	r, w, err := os.Pipe()
+	testutil.FailErr(t, "create os pipe", err)
+	defer func() { _ = r.Close() }()
+	defer func() { _ = w.Close() }()
+
+	res, err := RunPipeline(context.Background(), []Stage{
+		{Name: "sh", Args: []string{"-c", "exit 0"}},
+	}, ExecOpts{
+		Launch:         HostLaunch("exec test"),
+		Timeout:        5 * time.Second,
+		MaxOutputBytes: 4096,
+		Stdin:          &StdinSpec{Reader: r},
+	})
+	testutil.FailErr(t, "RunPipeline sh with silent os.Pipe stdin", err)
+	if res.ExitCode != 0 {
+		t.Fatalf("exit=%d, want 0", res.ExitCode)
+	}
+}

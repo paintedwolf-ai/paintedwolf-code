@@ -457,3 +457,72 @@ func assertConstraintContains(t *testing.T, err error, want string) {
 		t.Fatalf("constraint error = %v, want text %q", err, want)
 	}
 }
+
+func TestBoardAssessmentCandidatesUsesCanonicalPathIndex(t *testing.T) {
+	database, err := Open(filepath.Join(t.TempDir(), "plan.db"))
+	testutil.FailErr(t, "open", err)
+	defer func() { _ = database.Close() }()
+
+	cases := []struct {
+		name string
+		sql  string
+		args []any
+	}{
+		{
+			name: "board_candidates",
+			sql:  "EXPLAIN QUERY PLAN " + boardAssessmentCandidates,
+			args: []any{`["/repo/a"]`, "/repo/a"},
+		},
+		{
+			name: "comparison_candidates",
+			sql:  "EXPLAIN QUERY PLAN " + comparisonAssessmentCandidates,
+			args: []any{"/repo/a"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := database.QueryContext(t.Context(), tc.sql, tc.args...)
+			testutil.FailErr(t, "EXPLAIN QUERY PLAN "+tc.name, err)
+			defer func() { _ = rows.Close() }()
+
+			var details []string
+			for rows.Next() {
+				var id, parent, notused int
+				var detail string
+				testutil.FailErr(t, "scan plan row", rows.Scan(&id, &parent, &notused, &detail))
+				details = append(details, detail)
+			}
+			testutil.FailErr(t, "plan rows err", rows.Err())
+			plan := strings.Join(details, "\n")
+			if strings.Contains(plan, "SCAN a") || strings.Contains(plan, "SCAN b") || strings.Contains(plan, "SCAN security_assessments") {
+				t.Fatalf("%s performed a full table scan on security_assessments:\n%s", tc.name, plan)
+			}
+			if !strings.Contains(plan, "idx_security_assessments_path_created (canonical_path=?)") ||
+				!strings.Contains(plan, "idx_security_assessments_complete (canonical_path=?)") {
+				t.Fatalf("%s did not search both canonical_path indexes:\n%s", tc.name, plan)
+			}
+		})
+	}
+
+	t.Run("project_folder_full_passes", func(t *testing.T) {
+		rows, err := database.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+projectFolderFullPasses, `["/repo/a","/repo/b"]`, "/repo/b", 16)
+		testutil.FailErr(t, "EXPLAIN QUERY PLAN project_folder_full_passes", err)
+		defer func() { _ = rows.Close() }()
+		var details []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			testutil.FailErr(t, "scan plan row", rows.Scan(&id, &parent, &notused, &detail))
+			details = append(details, detail)
+		}
+		testutil.FailErr(t, "plan rows err", rows.Err())
+		plan := strings.Join(details, "\n")
+		if strings.Contains(plan, "SCAN p") || strings.Contains(plan, "SCAN security_full_passes") {
+			t.Fatalf("project_folder_full_passes performed a full table scan on security_full_passes:\n%s", plan)
+		}
+		if !strings.Contains(plan, "idx_security_full_passes_path (canonical_path=?)") {
+			t.Fatalf("project_folder_full_passes did not search idx_security_full_passes_path:\n%s", plan)
+		}
+	})
+}

@@ -29,6 +29,9 @@ func pinWorkerRecoveryClosure(ctx context.Context, tmpDir string, files map[stri
 			continue
 		}
 		dst := filepath.Join(pinnedRoot, filepath.FromSlash(rel))
+		if src.path == dst {
+			continue
+		}
 		if _, err := copySnapshotRegular(ctx, src, dst); err != nil {
 			return fmt.Errorf("%w: pin %s: %w", ErrCaptureIncomplete, rel, err)
 		}
@@ -38,7 +41,7 @@ func pinWorkerRecoveryClosure(ctx context.Context, tmpDir string, files map[stri
 	return nil
 }
 
-func validateWorkerCheckpoints(ctx context.Context, snapshot db.DBTX, files map[string]archiveSource, leftInPlace func(root string) bool) error {
+func validateWorkerCheckpoints(ctx context.Context, snapshot db.DBTX, files map[string]archiveSource, retainedTrees []string, leftInPlace func(root string) bool) error {
 	ctx, closeClosureSession := ensureGitClosureSession(ctx)
 	defer closeClosureSession()
 	rows, err := snapshot.QueryContext(ctx, `SELECT DISTINCT workspace_relpath FROM worker_jobs WHERE workspace_relpath IS NOT NULL AND workspace_relpath != '' AND (workspace_overlay_id IS NULL OR workspace_overlay_id = '')`)
@@ -65,6 +68,11 @@ func validateWorkerCheckpoints(ctx context.Context, snapshot db.DBTX, files map[
 		return err
 	}
 
+	retained := make(map[string]bool, len(retainedTrees))
+	for _, root := range retainedTrees {
+		retained[root] = true
+	}
+
 	visitState := sessionFileVisitState(ctx)
 	for _, root := range roots {
 		metaRel := root + ".meta/state.json"
@@ -82,7 +90,7 @@ func validateWorkerCheckpoints(ctx context.Context, snapshot db.DBTX, files map[
 		}
 		cid := strings.TrimSpace(meta.LastPublishedCheckpointID)
 		if cid == "" {
-			if !archiveHasBranchTreeFiles(root, files) {
+			if !retained[root] {
 				return &InvalidError{Detail: "archive omits unsealed worker tree and published checkpoint: " + root}
 			}
 			continue
@@ -92,16 +100,6 @@ func validateWorkerCheckpoints(ctx context.Context, snapshot db.DBTX, files map[
 		}
 	}
 	return nil
-}
-
-func archiveHasBranchTreeFiles(root string, files map[string]archiveSource) bool {
-	prefix := root + "/"
-	for rel := range files {
-		if strings.HasPrefix(rel, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // archiveCheckpointStoreRel is where an archive holds the worker checkpoint store.

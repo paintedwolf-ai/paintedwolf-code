@@ -12,9 +12,8 @@ type LaneState interface {
 	// PromotionUnsettled reports a landing of the job's changes that is
 	// applying or failed without its recovery finishing.
 	PromotionUnsettled(ctx context.Context, jobID string) (bool, error)
-	// Readiness reports a lane branch that needs recovery, and one whose
-	// processes, mounts or other writers were not released.
-	Readiness(ctx context.Context, root string) (recoveryRequired, holdersUnresolved bool, err error)
+	// Readiness reports a lane branch that needs recovery.
+	Readiness(ctx context.Context, root string) (recoveryRequired bool, err error)
 }
 
 // Assignment is what the next round is asked to be.
@@ -47,13 +46,13 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		}
 		f.BaseCheckpoint = h.CheckpointID
 	}
-	prep, hasLane, err := s.records.LatestPreparation(ctx, actor, workerID)
+	prep, hasLane, err := s.current(ctx, actor, workerID, nil)
 	if err != nil {
 		return Facts{}, err
 	}
 	f.HasLane = hasLane
 	if hasLane {
-		if f.RecoveryRequired, f.HoldersUnresolved, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
+		if f.RecoveryRequired, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
 			return Facts{}, err
 		}
 	}
@@ -65,11 +64,10 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	if err != nil {
 		return Facts{}, err
 	}
-	// Rounds without changes leave the lane as it was, so the latest round
-	// with a checkpoint decides it.
+	// The last file result governs the lane, including pending work from an upgrade.
 	last := -1
 	for i := len(rounds) - 1; i >= 0; i-- {
-		if rounds[i].SettledAt != "" && rounds[i].ResultID != "" && rounds[i].CheckpointID != "" {
+		if rounds[i].SettledAt != "" && rounds[i].ResultID != "" && rounds[i].FileResult {
 			last = i
 			break
 		}
@@ -111,7 +109,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, base string) (string, error) {
 	for i := len(earlier) - 1; i >= 0; i-- {
 		r := earlier[i]
-		if r.CheckpointID == "" {
+		if !r.FileResult {
 			continue
 		}
 		switch ChangeState(changes[r.ResultID]) {
@@ -119,7 +117,11 @@ func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, 
 			return "", nil
 		case ChangeRejected:
 		case ChangeNone, ChangeShelved:
-			return r.CheckpointID, nil
+			source, err := r.ResultBase()
+			if err != nil {
+				return "", fmt.Errorf("%w: %s: %w", ErrHandleStale, r.ResultID, err)
+			}
+			return source.CheckpointID, nil
 		default:
 			return "", fmt.Errorf("unknown change disposition %q", changes[r.ResultID])
 		}

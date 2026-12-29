@@ -89,6 +89,7 @@ type kickMeta struct {
 	maxFanoutLegs         int
 	workerDecisionRequest map[string]any
 	renderTarget          kickRenderTarget
+	currentRoots          bool
 }
 
 // WithHintTarget binds a queued kick to its selected OAR hint code and lookup.
@@ -113,6 +114,12 @@ func WithTemplateTarget(parts PartLayout) KickOption {
 	return func(m *kickMeta) {
 		m.renderTarget = kickRenderTarget{kind: renderTargetTemplate, parts: parts}
 	}
+}
+
+// WithCurrentRoots renders the kick with the folder rows current at delivery
+// instead of those queued with it.
+func WithCurrentRoots() KickOption {
+	return func(m *kickMeta) { m.currentRoots = true }
 }
 
 // WithSubject names the job, leg, scan, or process a kick reports, so kicks
@@ -395,6 +402,7 @@ func cloneKickMeta(m kickMeta) kickMeta {
 		fanoutPlanText:    m.fanoutPlanText,
 		maxFanoutLegs:     m.maxFanoutLegs,
 		renderTarget:      m.renderTarget,
+		currentRoots:      m.currentRoots,
 	}
 	if m.completedAt != nil {
 		t := m.completedAt.UTC()

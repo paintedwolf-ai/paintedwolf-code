@@ -1,0 +1,292 @@
+package coordinationrecords
+
+import (
+	"context"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type reachRecordsBroker struct {
+	readers *recordrelations.Readers
+	reach   *recordrelations.Reach
+}
+
+func (b reachRecordsBroker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
+	return &shell.Lease{
+		RootID:        "records",
+		ReadOnly:      true,
+		New:           true,
+		Memory:        true,
+		Records:       true,
+		RecordReaders: b.readers,
+		Reach:         b.reach,
+		Validate:      func(context.Context) error { return nil },
+		Close:         func() error { return nil },
+	}, nil
+}
+
+func (reachRecordsBroker) Guard(_ context.Context, _ []string, fn func() error) error { return fn() }
+
+func (reachRecordsBroker) Publish(_ context.Context, _ []string, fn func() error) error { return fn() }
+
+func queryRowsAndWithheld(t *testing.T, deps Deps, reach *recordrelations.Reach, sqlText string) (rowCount int, withheldCount int) {
+	t.Helper()
+	readers := &recordrelations.Readers{}
+	Bind(readers, deps)
+	conn, err := shell.OpenReader(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Broker: reachRecordsBroker{readers: readers, reach: reach},
+		Budget: noBudget{},
+	})
+	if err != nil {
+		t.Fatalf("open records reader: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	cur, err := conn.Execute(sqlText, shell.Parameters{})
+	if err != nil {
+		t.Fatalf("execute %q: %v", sqlText, err)
+	}
+	for {
+		row, err := cur.Next()
+		if err != nil {
+			t.Fatalf("next %q: %v", sqlText, err)
+		}
+		if row == nil {
+			break
+		}
+		rowCount++
+	}
+	if err := cur.Close(); err != nil {
+		t.Fatalf("close %q: %v", sqlText, err)
+	}
+
+	covCur, err := conn.Execute("SELECT relation, reason, count FROM coverage WHERE reason = 'withheld'", shell.Parameters{})
+	if err != nil {
+		t.Fatalf("query coverage: %v", err)
+	}
+	defer func() { _ = covCur.Close() }()
+	for {
+		row, err := covCur.Next()
+		if err != nil {
+			t.Fatalf("next coverage: %v", err)
+		}
+		if row == nil {
+			break
+		}
+		withheldCount++
+		if cnt, ok := row[2].(int64); !ok || cnt != 1 {
+			t.Fatalf("withheld coverage count = %#v, want int64(1)", row[2])
+		}
+	}
+	return rowCount, withheldCount
+}
+
+func buildWithheldSQLSources(includeHiddenRoot bool) (Deps, *stubWorkerSource, *stubOverlaySource, *stubReviewSource) {
+	wSrc := &stubWorkerSource{
+		workers: []api.BoardWorker{
+			{WorkerID: "w-1", Name: "alpha", AgentType: "implementer", State: api.WorkerStateWorking, UpdatedAt: "2026-12-22T01:00:00Z"},
+			{WorkerID: "w-2", Name: "beta", AgentType: "implementer", State: api.WorkerStateWorking, UpdatedAt: "2026-12-22T02:00:00Z"},
+		},
+		tasks: []api.WorkerTask{
+			{
+				ID:             "job-1",
+				WorkerRecordID: "w-1",
+				Status:         api.WorkerStatusComplete,
+				Files:          []string{"vis.go"},
+			},
+			{
+				ID:             "job-2",
+				WorkerRecordID: "w-2",
+				Status:         api.WorkerStatusComplete,
+				Files:          []string{"other.go"},
+			},
+		},
+	}
+	ovEntries := []OverlayPathEntry{
+		{OverlayID: "ov-1", WorkerID: "w-1", RootID: "root-vis", Path: "vis.go", ChangeKind: "modified", Complete: true},
+		{OverlayID: "ov-2", WorkerID: "w-2", RootID: "root-vis", Path: "other.go", ChangeKind: "modified", Complete: true},
+	}
+	revFacts1 := []ReviewSubjectFact{{ReviewPath: ReviewPath{RootID: "root-vis", Path: "vis.go"}, Kind: "file"}}
+	if includeHiddenRoot {
+		wSrc.tasks[0].Files = append(wSrc.tasks[0].Files, "@secret/hidden.go")
+		ovEntries = append(ovEntries, OverlayPathEntry{OverlayID: "ov-1", WorkerID: "w-1", RootID: "root-hidden", Path: "hidden.go", ChangeKind: "modified", Complete: true})
+		revFacts1 = append(revFacts1, ReviewSubjectFact{ReviewPath: ReviewPath{RootID: "root-hidden", Path: "hidden.go"}, Kind: "file"})
+	}
+	ovSrc := &stubOverlaySource{entries: ovEntries}
+	revSrc := &stubReviewSource{
+		subjects: []ReviewSubjectRecord{
+			{RunID: "run-1", AssignmentID: "assign-1", JobID: "job-1", Purpose: "review", Facts: revFacts1},
+			{RunID: "run-1", AssignmentID: "assign-2", JobID: "job-2", Purpose: "review", Facts: []ReviewSubjectFact{{ReviewPath: ReviewPath{RootID: "root-vis", Path: "other.go"}, Kind: "file"}}},
+		},
+	}
+	base := Deps{
+		SessionID:     "sess-coord",
+		RootSessionID: "sess-coord",
+		ActiveRunID:   "run-1",
+		Roots:         []projectroot.RootRef{{ID: "root-vis", IsPrimary: true}, {ID: "root-hidden", Label: "secret"}},
+		VisibleRoots:  map[string]bool{"root-vis": true},
+		Workers:       wSrc,
+		Overlays:      ovSrc,
+		Reviews:       revSrc,
+		WorkflowTemplates: workflowcomposition.TemplateCatalog{
+			"wf-1": {ID: "wf-1", Description: "Build"},
+		},
+	}
+	return base, wSrc, ovSrc, revSrc
+}
+
+// TestWithheldThroughSQLWithBoundReadersAndReach exercises coordinator, worker,
+// reviewer, and missing-identity worker roles through real SQL with both bound
+// readers and Reach attached, checking exact single withheld reporting when
+// rows or folders are left out and zero withheld when the query asks only for
+// the caller's own visible rows.
+func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
+	allVisible := map[string]bool{"root-vis": true, "root-hidden": true}
+	onlyVis := map[string]bool{"root-vis": true}
+
+	type sqlCase struct {
+		name         string
+		includeHid   bool
+		deps         func(Deps) Deps
+		reach        *recordrelations.Reach
+		sql          string
+		wantRows     int
+		wantWithheld int
+	}
+
+	coordReach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID:           "sess-coord",
+			RootSessionID:       "sess-coord",
+			VisibleRoots:        onlyVis,
+			ChildWorkerSessions: map[string]string{"w-1": "sess-w1", "w-2": "sess-w2"},
+		},
+	}
+	workerReach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID:     "sess-w1",
+			RootSessionID: "sess-coord",
+			WorkerID:      "w-1",
+			IsWorker:      true,
+			VisibleRoots:  onlyVis,
+		},
+	}
+	reviewerReach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID:         "sess-w1",
+			RootSessionID:     "sess-coord",
+			WorkerID:          "w-1",
+			IsWorker:          true,
+			VisibleRoots:      onlyVis,
+			ReviewAssignments: map[string]bool{"assign-1": true},
+		},
+	}
+	anonReach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		Topology: recordrelations.Topology{
+			SessionID:     "sess-anon",
+			RootSessionID: "sess-coord",
+			IsWorker:      true,
+			VisibleRoots:  onlyVis,
+		},
+	}
+
+	asWorker := func(d Deps) Deps {
+		d.SessionID, d.IsWorker, d.WorkerID, d.WorkerJobID = "sess-w1", true, "w-1", "job-1"
+		return d
+	}
+	asReviewer := func(d Deps) Deps {
+		d = asWorker(d)
+		d.ReviewAssignments = map[string]bool{"assign-1": true}
+		return d
+	}
+	asAnon := func(d Deps) Deps {
+		d.SessionID, d.IsWorker, d.WorkerID, d.WorkerJobID = "sess-anon", true, "", ""
+		return d
+	}
+	withAllRoots := func(fn func(Deps) Deps) func(Deps) Deps {
+		return func(d Deps) Deps {
+			if fn != nil {
+				d = fn(d)
+			}
+			d.VisibleRoots = allVisible
+			return d
+		}
+	}
+
+	cases := []sqlCase{
+		// Coordinator sees all rows with zero withheld when all roots are visible.
+		{name: "coord/workers", deps: withAllRoots(nil), reach: coordReach, sql: "SELECT * FROM workers", wantRows: 2, wantWithheld: 0},
+		{name: "coord/worker_paths", deps: withAllRoots(nil), reach: coordReach, sql: "SELECT * FROM worker_paths", wantRows: 2, wantWithheld: 0},
+		{name: "coord/overlay_paths", deps: withAllRoots(nil), reach: coordReach, sql: "SELECT * FROM overlay_paths", wantRows: 2, wantWithheld: 0},
+		{name: "coord/review_subjects", deps: withAllRoots(nil), reach: coordReach, sql: "SELECT * FROM review_subjects", wantRows: 2, wantWithheld: 0},
+		{name: "coord/workflows", deps: withAllRoots(nil), reach: coordReach, sql: "SELECT * FROM workflows", wantRows: 1, wantWithheld: 0},
+
+		// Worker: unfiltered gets own rows + 1 withheld; filtered to self gets 0;
+		// hidden folder stays 1 withheld.
+		{name: "worker/workers/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 1},
+		{name: "worker/workers/self", deps: asWorker, reach: workerReach, sql: "SELECT * FROM workers WHERE worker_id = 'w-1'", wantRows: 1, wantWithheld: 0},
+		{name: "worker/worker_paths/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 1},
+		{name: "worker/worker_paths/self", deps: asWorker, reach: workerReach, sql: "SELECT * FROM worker_paths WHERE task_id = 'job-1'", wantRows: 1, wantWithheld: 0},
+		{name: "worker/worker_paths/all_with_hidden_root", includeHid: true, deps: asWorker, reach: workerReach, sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 1},
+		{name: "worker/overlay_paths/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 1},
+		{name: "worker/overlay_paths/self", deps: asWorker, reach: workerReach, sql: "SELECT * FROM overlay_paths WHERE worker_id = 'w-1'", wantRows: 1, wantWithheld: 0},
+		{name: "worker/overlay_paths/all_with_hidden_root", includeHid: true, deps: asWorker, reach: workerReach, sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 1},
+		{name: "worker/review_subjects/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
+		{name: "worker/workflows/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM workflows", wantRows: 0, wantWithheld: 1},
+
+		// Reviewer: unfiltered review_subjects gets own assignment + 1 withheld;
+		// filtered to own assignment gets 0; hidden folder stays 1 withheld.
+		{name: "reviewer/review_subjects/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 1, wantWithheld: 1},
+		{name: "reviewer/review_subjects/self", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects WHERE assignment_id = 'assign-1'", wantRows: 1, wantWithheld: 0},
+		{name: "reviewer/review_subjects/all_with_hidden_root", includeHid: true, deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 1, wantWithheld: 1},
+		{name: "reviewer/review_subjects/no_active_run", deps: func(d Deps) Deps {
+			d = asReviewer(d)
+			d.ActiveRunID = ""
+			return d
+		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
+		{name: "reviewer/review_subjects/different_active_run", deps: func(d Deps) Deps {
+			d = asReviewer(d)
+			d.ActiveRunID = "run-other"
+			return d
+		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
+		{name: "reviewer/review_subjects/missing_job_id", deps: func(d Deps) Deps {
+			d = asReviewer(d)
+			d.WorkerJobID = ""
+			return d
+		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
+		{name: "reviewer/workers/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 1},
+		{name: "reviewer/worker_paths/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 1},
+		{name: "reviewer/overlay_paths/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 1},
+		{name: "reviewer/workflows/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM workflows", wantRows: 0, wantWithheld: 1},
+
+		// Worker without identity: 0 rows and exact 1 withheld on all five relations.
+		{name: "anon/workers", deps: asAnon, reach: anonReach, sql: "SELECT * FROM workers", wantRows: 0, wantWithheld: 1},
+		{name: "anon/worker_paths", deps: asAnon, reach: anonReach, sql: "SELECT * FROM worker_paths", wantRows: 0, wantWithheld: 1},
+		{name: "anon/overlay_paths", deps: asAnon, reach: anonReach, sql: "SELECT * FROM overlay_paths", wantRows: 0, wantWithheld: 1},
+		{name: "anon/review_subjects", deps: asAnon, reach: anonReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
+		{name: "anon/workflows", deps: asAnon, reach: anonReach, sql: "SELECT * FROM workflows", wantRows: 0, wantWithheld: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, _, _, _ := buildWithheldSQLSources(tc.includeHid)
+			if tc.deps != nil {
+				deps = tc.deps(deps)
+			}
+			gotRows, gotWithheld := queryRowsAndWithheld(t, deps, tc.reach, tc.sql)
+			if gotRows != tc.wantRows || gotWithheld != tc.wantWithheld {
+				t.Fatalf("%s (%s): got rows=%d withheld=%d, want rows=%d withheld=%d", tc.name, tc.sql, gotRows, gotWithheld, tc.wantRows, tc.wantWithheld)
+			}
+		})
+	}
+}

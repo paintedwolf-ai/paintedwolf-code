@@ -126,37 +126,54 @@ func readSymlinkTargetBounded(path, rel string) ([]byte, error) {
 	return raw, nil
 }
 
-// Only retained trees can traverse parents, and only before any alias.
-func confinedTreeLink(rel, target string) bool {
-	tree := branchTreeRoot(rel)
-	if tree == "" || strings.Contains(target, `\`) {
-		return false
+// storedLinkTarget computes the link target bytes stored for rel on disk and
+// checks them with validateSymlinkTarget so ordinary backups and recovery
+// copies store and digest the exact same restorable bytes. Clean absolute links
+// inside their own retained tree are rewritten to relative links so the tree
+// stays relocatable; links inside a retained tree pointing outside are kept as
+// target text and never followed or written through.
+func storedLinkTarget(root, rel, path string) (string, error) {
+	target, err := os.Readlink(path)
+	if err != nil {
+		return "", err
 	}
-	depth := strings.Count(rel[len(tree):], "/") - 1
-	for _, part := range strings.Split(target, "/") {
-		switch part {
-		case "", ".":
-		case "..":
-			depth--
-			if depth < 0 {
-				return false
+	if filepath.IsAbs(target) && filepath.Clean(target) == target {
+		if tree := retainedTreeRoot(rel); tree != "" {
+			treeDiskRoot := path
+			for range strings.Count(rel[len(tree):], "/") {
+				treeDiskRoot = filepath.Dir(treeDiskRoot)
 			}
-		default:
-			depth = 0
+			if pathWithinRoot(treeDiskRoot, target) {
+				relTarget, relErr := filepath.Rel(filepath.Dir(path), target)
+				if relErr != nil {
+					return "", relErr
+				}
+				target = filepath.ToSlash(relTarget)
+			}
 		}
 	}
-	return true
+	if err := validateSymlinkTarget(root, rel, []byte(target)); err != nil {
+		return "", err
+	}
+	return target, nil
 }
 
 func validateSymlinkTarget(root, rel string, raw []byte) error {
 	if len(raw) == 0 || int64(len(raw)) > maxSymlinkTargetBytes || bytes.IndexByte(raw, 0) >= 0 {
 		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s is invalid", rel)}
 	}
+	// Links inside a retained worker tree (working tree or comparison copy) are
+	// project data stored as target text and restored via os.Symlink + atomic
+	// rename; manifest path-conflict checks and ensureDirectoryPath ensure
+	// nothing is ever written through them.
+	if retainedTreeRoot(rel) != "" {
+		return nil
+	}
 	target := string(raw)
 	if filepath.IsAbs(target) || filepath.VolumeName(target) != "" || strings.HasPrefix(target, "/") || strings.HasPrefix(target, `\`) {
 		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s must be relative", rel)}
 	}
-	if sandbox.HasParentTraversal(target) && !confinedTreeLink(rel, target) {
+	if sandbox.HasParentTraversal(target) {
 		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s must not contain parent traversal", rel)}
 	}
 	resolvedRel := filepath.ToSlash(filepath.Clean(filepath.Join(filepath.Dir(filepath.FromSlash(rel)), filepath.FromSlash(target))))
@@ -176,6 +193,24 @@ func validateSymlinkTarget(root, rel string, raw []byte) error {
 	}
 	if err := verifyResolvedPathUnderRoot(realRoot, resolvedRel, rel); err != nil {
 		return err
+	}
+	return nil
+}
+
+// validateNoPathPrefixConflicts ensures no entry is an ancestor of another
+// entry, preventing restore from writing beneath a file or symlink entry.
+func validateNoPathPrefixConflicts(paths map[string]struct{}) error {
+	for rel := range paths {
+		for i := strings.IndexByte(rel, '/'); i >= 0; {
+			if _, conflict := paths[rel[:i]]; conflict {
+				return &InvalidError{Detail: fmt.Sprintf("conflicting file and directory path: %s", rel[:i])}
+			}
+			next := strings.IndexByte(rel[i+1:], '/')
+			if next < 0 {
+				break
+			}
+			i += 1 + next
+		}
 	}
 	return nil
 }

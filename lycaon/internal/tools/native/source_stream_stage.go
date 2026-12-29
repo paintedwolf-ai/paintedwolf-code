@@ -95,10 +95,5 @@ func (c *revisionCapture) Close() {
 // publish commits credential delivery only after the filesystem effect committed,
 // including a committed effect whose later synchronization reports an error.
 func (s *agentStreamStage) publish(ctx context.Context, tc tools.ToolContext) (fseffect.Result, error) {
-	result, err := s.replacement.Commit()
-	if result.Publication.Committed() {
-		s.delivery.Commit(ctx)
-		observeCommittedWorkerWrite(ctx, tc, s.request.Target.Abs, result.SHA256, result.Bytes)
-	}
-	return result, err
+	return publishReplacement(ctx, tc, s.request.Target.Abs, s.replacement.Commit, func() { s.delivery.Commit(ctx) })
 }

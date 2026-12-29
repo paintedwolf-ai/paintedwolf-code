@@ -233,9 +233,8 @@ func (s *Store) List(ctx context.Context, projectID, personID string) ([]Request
 	return out, rows.Err()
 }
 
-// Recover settles requests after a restart: applied effects complete and
-// unfinished work is interrupted for explicit retry.
-func (s *Store) Recover(ctx context.Context, reconcile func(context.Context, Request) (Outcome, bool, error)) error {
+// Recover settles outstanding requests from their journal results.
+func (s *Store) Recover(ctx context.Context, reconcile Reconcile) error {
 	cursor := ""
 	for {
 		requests, err := s.recoveryPage(ctx, cursor)
@@ -283,19 +282,18 @@ func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, erro
 	return requests, rows.Err()
 }
 
-func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile func(context.Context, Request) (Outcome, bool, error)) error {
-	outcome, applied, err := reconcile(ctx, r)
+func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile Reconcile) error {
+	outcome, state, err := reconcile(ctx, r)
 	if err != nil {
 		return err
 	}
-	if !applied && r.Terminal() {
+	// A live failure can be a publication whose recording only completed
+	// on restart. Otherwise keep the original answer.
+	if state == r.State || (r.State == api.SourceOperationStateFailed && state != api.SourceOperationStateCompleted) {
 		return nil
 	}
-	r.State, r.Phase, r.Cancelable = api.SourceOperationStateInterrupted, api.SourceOperationPhaseInterrupted, false
-	if applied {
-		r.State, r.Phase = api.SourceOperationStateCompleted, api.SourceOperationPhaseCompleted
-		r.ResponseStatus, r.ResponseBody = outcome.Status, outcome.Body
-	}
+	r.State, r.Cancelable = state, false
+	r.ResponseStatus, r.ResponseBody = outcome.Status, outcome.Body
 	if r.CompletedAt == nil {
 		// The work stopped at its last recorded progress, not at this recovery pass.
 		stopped := r.UpdatedAt

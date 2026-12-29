@@ -43,7 +43,11 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	}
 	var task *api.WorkerTask
 	if strings.TrimSpace(in.JobID) != "" && m.tasks != nil {
-		if loaded, ok := m.tasks.Get(in.JobID); ok && loaded != nil {
+		loaded, ok, err := m.tasks.ReadTask(ctx, in.JobID)
+		if err != nil {
+			return "", fmt.Errorf("read worker job %s for its summary: %w", in.JobID, err)
+		}
+		if ok {
 			task = loaded
 		}
 	}
@@ -62,8 +66,13 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	if err != nil {
 		return "", fmt.Errorf("load worker summary parent: %w", err)
 	}
-	maxChars := m.limits.WorkerSummaryMaxChars(ctx, parent)
-	proof, changes := m.Proof(ctx, task, childMessages, in.ProjectDir)
+	var proof workercompletion.WorkerCompletionProof
+	var changes workercompletion.WorkspaceChangeObservation
+	if status == string(api.WorkerSummaryStatusNeedsDecision) {
+		proof, changes = m.LiveProof(ctx, task, childMessages, in.ProjectDir)
+	} else {
+		proof, changes = m.committedProof(ctx, task, childMessages, in.ProjectDir, in.ChangeReport)
+	}
 	feedback := in.PolicyFeedback
 	if feedback != nil && feedback.Code != hintCode {
 		return "", fmt.Errorf("worker policy feedback code does not match hint_code")
@@ -72,6 +81,7 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		if report.Brief == "" {
 			report.Brief = summary
 		}
+		maxChars := m.limits.WorkerSummaryMaxChars(ctx, parent)
 		eval, err := workercompletion.EvaluateWorkerSummary(ctx, workercompletion.WorkerSummaryEvalInput{MaxChars: maxChars, AgentType: in.AgentType, Report: report, MissingReport: summary == "" && report.LegStatus == "", ChildSessionID: in.ChildSessionID, ChildMessages: childMessages, ProjectDir: in.ProjectDir, ProjectRoots: in.ProjectRoots, ActiveRootID: in.ActiveRootID, WorkspaceCheck: m.workspaceCheck, WorkspaceChanges: &changes, Hints: m.workflowHints, Ledger: workercloseout.LedgerForMessages(m.evidenceStore, childMessages), Pipeline: m.oarPipeline})
 		if err != nil {
 			return "", err

@@ -2,11 +2,13 @@ package survey
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -101,5 +103,31 @@ func TestSourceInventoryForScopeRefreshesAfterAgentMutationInvalidation(t *testi
 	got := inventoryPaths(t, inventory)
 	if _, ok := got["late.go"]; !ok {
 		t.Fatalf("agent inventory = %v, want late.go", slices.Sorted(maps.Keys(got)))
+	}
+}
+
+type unresolvedInventoryCatalog struct {
+	*sourcecatalog.Catalog
+	err error
+}
+
+func (c unresolvedInventoryCatalog) ObserveWithin(_ context.Context, _ string, roots []sourcecatalog.Root, _ time.Duration) (sourcecatalog.Snapshot, bool, error) {
+	return sourcecatalog.Snapshot{State: sourcecatalog.StateWarming, Roots: roots}, false, c.err
+}
+
+func TestSnapshotInventoryFallsBackToLiveOnUnresolvedColdRoot(t *testing.T) {
+	dir := t.TempDir()
+	writeInventoryTree(t, dir, "a.go")
+	root := sourcecatalog.Root{ID: "root", Path: dir}
+	scope := sourceInventory{rootPath: dir, catalogRoot: "root", catalogDir: ".", rootID: "root", base: "."}
+	cat := unresolvedInventoryCatalog{
+		Catalog: sourcecatalog.New(),
+		err:     fmt.Errorf("catalog root root: %w: %w", sourcecatalog.ErrRefreshUnresolved, context.Canceled),
+	}
+
+	inventory, err := snapshotInventory(t.Context(), cat, "proj", root, scope)
+	testutil.FailErr(t, "snapshotInventory unresolved cold root", err)
+	if !inventory.live {
+		t.Fatalf("inventory.live = false, want true fallback on cold ErrRefreshUnresolved")
 	}
 }

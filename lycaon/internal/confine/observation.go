@@ -44,6 +44,13 @@ type Observation struct {
 	SSHRecoveries []SSHRecoveryObservation
 }
 
+// WithoutStageReports leaves out what each stage of a program reports to the
+// program's job. Merged with the job's own observation, it would count twice.
+func (o Observation) WithoutStageReports() Observation {
+	o.Refusals, o.GitTransports = SandboxRefusals{}, nil
+	return o
+}
+
 // Merge combines boundary observations across stages of one invocation.
 func (o Observation) Merge(other Observation) Observation {
 	if !other.Applied {

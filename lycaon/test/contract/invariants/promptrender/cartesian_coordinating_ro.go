@@ -7,26 +7,10 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
-	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-// checkCoordinatingReadOnlyInvariant enforces systemic invariant I14:
-//  1. In every state where CoordinatorState.CoordinatingReadOnly() holds, no
-//     rendered coordinator prompt, kick, inject or rejection names a
-//     file-mutating or executing call as available.
-//  2. In every state where CoordinatorState.DirectWorkReturns is false, no
-//     render carries the return clause (verified by reading the gating
-//     template variable direct_work_returns from the render inputs).
-func checkCoordinatingReadOnlyInvariant(r *invariants.Run) {
-	sum := cartesianSummary(r)
-	for _, v := range sum.CoordinatingReadOnlyViolations {
-		r.Report("%s", v)
-	}
-}
-
-// checkCoordinatingReadOnlyRender verifies I14 part 1 for one coordinator
-// render using the typed reach and claim results (extended with the state's
-// resolved CommandEffects) and the shared mutationMention matcher from family.go.
+// checkCoordinatingReadOnlyRender reports a render that offers a mutating call
+// in a state that may only coordinate.
 func checkCoordinatingReadOnlyRender(
 	label, text string,
 	st hoststate.CoordinatorState,
@@ -57,8 +41,8 @@ func checkCoordinatingReadOnlyRender(
 	return out
 }
 
-// checkCoordinatingReadOnlyCellRender verifies I14 part 1 for one OAR rejection
-// or advisory rendered against a CoordinatingReadOnly coordinator AuthCell.
+// checkCoordinatingReadOnlyCellRender is the same check for a rejection or an
+// advisory.
 func checkCoordinatingReadOnlyCellRender(
 	label, text string,
 	cell oarproducers.AuthCell,
@@ -78,8 +62,6 @@ func checkCoordinatingReadOnlyCellRender(
 	return out
 }
 
-// mutationMentionViolation reuses family.go's mutationMention matcher so
-// coordinator coordinating-read-only renders follow the same check personas use.
 func mutationMentionViolation(label, text string) string {
 	loc := mutationMention.FindStringIndex(text)
 	if loc == nil {
@@ -90,8 +72,8 @@ func mutationMentionViolation(label, text string) string {
 	return fmt.Sprintf("%s names a mutating command at line %d: %q", label, line, shown)
 }
 
-// checkDirectWorkReturnsInput verifies I14 part 2 by reading the gating
-// direct_work_returns variable directly from the render inputs.
+// checkDirectWorkReturnsInput reads the variable that gates the return clause,
+// so the clause's wording may change.
 func checkDirectWorkReturnsInput(directWorkReturns bool, label string, vars map[string]any) string {
 	if directWorkReturns || vars == nil {
 		return ""
@@ -104,7 +86,7 @@ func checkDirectWorkReturnsInput(directWorkReturns bool, label string, vars map[
 
 // coordinatingROAuthKey partitions claim-cache keys by CoordinatingReadOnly so
 // a non-coordinating-read-only render sharing the same authority digest cannot
-// shadow a coordinating-read-only I14 check.
+// shadow a coordinating-read-only check.
 func coordinatingROAuthKey(base string, cro bool) string {
 	if cro {
 		return base + "|cro=1"

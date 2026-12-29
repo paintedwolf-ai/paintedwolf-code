@@ -43,7 +43,7 @@ type WorkflowDomains struct {
 	Runs   WorkflowRuns
 }
 type WorkflowPolicy interface {
-	ActiveReviewVerdictPending(ctx context.Context, sessionID string) bool
+	ActiveReviewVerdictPending(ctx context.Context, sessionID string) (bool, error)
 	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
 	ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, bool)
 }

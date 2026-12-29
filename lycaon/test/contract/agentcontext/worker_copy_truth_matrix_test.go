@@ -4,6 +4,7 @@ package contract
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -251,11 +252,19 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 	if disp.ChangeState != "shelved" {
 		t.Fatalf("disposition = %q, want shelved", disp.ChangeState)
 	}
-	enqueue := func(ctx context.Context, rj workerops.RoundJob) (string, string, error) {
-		_, e := sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES ('j2', ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, testdbseed.DefaultProjectID, rj.Worker.AgentType, ts)
-		jobs["j2"] = &api.WorkerTask{ID: "j2", Status: api.WorkerStatusPending}
-		return "j2", "local", e
+	enqueue := func(ctx context.Context, rj workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
+		err := write(ctx, "j2", "local", workerops.JobTxHooks{
+			Insert: func(ctx context.Context, tx *sql.Tx) error {
+				_, e := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+					VALUES ('j2', ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, testdbseed.DefaultProjectID, rj.Worker.AgentType, ts)
+				return e
+			},
+		})
+		task := api.WorkerTask{ID: "j2", Status: api.WorkerStatusPending}
+		if err == nil {
+			jobs["j2"] = &task
+		}
+		return task, err
 	}
 	rec, err := svc.Instruct(t.Context(), actor, workerrecords.Op{ID: "i-idle"}, workerops.Instruction{
 		Worker: "w-live", Instructions: "next round", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
