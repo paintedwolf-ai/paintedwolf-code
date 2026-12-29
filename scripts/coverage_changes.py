@@ -218,6 +218,7 @@ def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, 
 PORTABLE_PYTHON_COVERAGE_PACKAGES = {
     "cmd/portable-python-artifact",
     "internal/portablepython",
+    "internal/programtest",
     "internal/pythonadmission",
     "internal/pythoncatalog",
     "internal/pythondocuments",
