@@ -77,6 +77,8 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   >(null);
   /** Keeps minimized state across keyed dock mounts. */
   const [askMinimized, setAskMinimized] = createSignal(false);
+  /** Outlives AskUserDock when a refresh closes a question answered elsewhere. */
+  const [askNotice, setAskNotice] = createSignal<string | null>(null);
 
   const composingLabel = createMemo(() => composingStepLabel(props.appStore.state.messages));
 
@@ -90,10 +92,12 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   const pendingAskRun = createMemo(() => {
     const runId = pendingAskEntry()?.runId ?? activeRun()?.id;
     if (!runId) return undefined;
-    return (
-      props.appStore.state.workflowRuns.find((run) => run.id === runId) ??
-      (activeRun()?.id === runId ? activeRun() : undefined)
-    );
+    const fromHistory = props.appStore.state.workflowRuns.find((run) => run.id === runId);
+    const fromActive = activeRun()?.id === runId ? activeRun() : undefined;
+    if (fromHistory && fromActive) {
+      return fromActive.revision >= fromHistory.revision ? fromActive : fromHistory;
+    }
+    return fromActive ?? fromHistory;
   });
   const pendingAskMeta = createMemo(() => {
     const pending = pendingAsk();
@@ -134,11 +138,19 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   );
 
   createEffect(
+    () => props.sessionId,
+    () => {
+      setAskNotice(null);
+    },
+  );
+
+  createEffect(
     () => pendingAsk()?.phase_id,
     (phase, prev) => untrack(() => {
         if (!phase || phase === prev) return;
         // The ask controls composer focus.
         closeFind();
+        setAskNotice(null);
         setAskRefocusPulse((n) => n + 1);
         setAskMinimized(false);
     }, false),
@@ -181,6 +193,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   const handleComposerSend = async (
     payload: import("./Composer.tsx").ComposerSendPayload,
   ): Promise<import("./Composer.tsx").ComposerSendResult> => {
+    setAskNotice(null);
     if (payload.recovery || payload.recoveryContinuationId) return sendPromptWithStreamFollow(payload);
     const pending = pendingAsk();
     if (pending) {
@@ -378,7 +391,11 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                             askDockSubmit = fn;
                           }}
                           onResolved={() => {
+                            setAskNotice(null);
                             viewport.resumeFollowing();
+                          }}
+                          onAnsweredElsewhere={(message) => {
+                            setAskNotice(message);
                           }}
                           onAnswerReadyChange={setAskAnswerReady}
                           onChoiceEnterTargetChange={(fn) =>
@@ -394,7 +411,19 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
               ),
             }}
             composer={
-              <Composer
+              <>
+                <Show when={askNotice()}>
+                  {(msg) => (
+                    <p
+                      class="den-ask-user-dock-error"
+                      data-testid="composer-ask-notice"
+                      role="status"
+                    >
+                      {msg()}
+                    </p>
+                  )}
+                </Show>
+                <Composer
                 modeControl={mode.control}
                 approvalsRevision={props.appStore.state.approvalsRevision}
                 sidecarStatus={props.appStore.state.sidecarStatus}
@@ -454,6 +483,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                 onSend={handleComposerSend}
                 onStop={props.onStop}
               />
+              </>
             }
           />
   ) };

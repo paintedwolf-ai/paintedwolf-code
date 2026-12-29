@@ -8,6 +8,7 @@ import {
   composeFeedbackSubmitAnswer,
   isFeedbackNoLongerPendingError,
 } from "../../workflow/workflow-feedback-card-model.ts";
+import { refreshWorkflowState } from "../../chat/workflow/workflow-actions.ts";
 import { MarkdownBody } from "../transcript/MarkdownBody.tsx";
 import { FeedbackArtifactThumb } from "./WorkflowFeedbackArtifacts.tsx";
 import { DenCheckboxControl } from "../primitives/DenCheckbox.tsx";
@@ -44,6 +45,7 @@ type Props = {
   minimized?: boolean;
   onMinimizedChange?: (next: boolean) => void;
   onResolved?: () => void;
+  onAnsweredElsewhere?: (message: string) => void;
 };
 
 
@@ -209,11 +211,29 @@ export function AskUserDock(props: Props) {
     });
   };
 
+  const answeredElsewhereMessage = (hasDraft: boolean) =>
+    hasDraft
+      ? "This question was already answered elsewhere. Your draft was kept."
+      : "This question was already answered elsewhere.";
+
+  const refreshRunAfterRejection = () => {
+    if (!props.appStore || typeof props.client.getActiveWorkflowRun !== "function") return;
+    void refreshWorkflowState(
+      props.appStore,
+      props.client,
+      props.sessionId,
+      "",
+      [],
+      { catalog: false, history: false, blueprints: false },
+    ).catch(() => {});
+  };
+
   const resolveWith = async (
     rt: FeedbackResponseType,
     submittedText: string,
     submittedChoices: string[],
     secrets?: PromptSecretReferencePart[],
+    hasDraft = false,
   ) => {
     if (disposed || submittingNow) return false;
     const phaseId = props.meta.phase_id;
@@ -251,14 +271,15 @@ export function AskUserDock(props: Props) {
       props.onResolved?.();
       return true;
     } catch (err) {
-      if (isFeedbackNoLongerPendingError(err)) {
-        clearOptimisticAnswer(stampedId);
-        setError(null);
-        props.onResolved?.();
-        return true;
-      }
       clearOptimisticAnswer(stampedId);
-      setError(err instanceof Error ? err.message : String(err));
+      if (isFeedbackNoLongerPendingError(err)) {
+        const message = answeredElsewhereMessage(hasDraft);
+        setError(message);
+        props.onAnsweredElsewhere?.(message);
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+      refreshRunAfterRejection();
       return false;
     } finally {
       submittingNow = false;
@@ -266,7 +287,7 @@ export function AskUserDock(props: Props) {
     }
   };
 
-  const resolveSecret = async () => {
+  const resolveSecret = async (hasDraft = false) => {
     if (disposed || submittingNow || secretDraft.length === 0) return false;
     const phaseId = props.meta.phase_id;
     if (!phaseId || !props.runId || props.runRevision < 1) {
@@ -289,10 +310,13 @@ export function AskUserDock(props: Props) {
       if (isFeedbackNoLongerPendingError(err)) {
         setSecretValue("");
         setSecretVisible(false);
-        props.onResolved?.();
-        return true;
+        const message = answeredElsewhereMessage(hasDraft);
+        setError(message);
+        props.onAnsweredElsewhere?.(message);
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
       }
-      setError(err instanceof Error ? err.message : String(err));
+      refreshRunAfterRejection();
       return false;
     } finally {
       submittingNow = false;
@@ -310,21 +334,24 @@ export function AskUserDock(props: Props) {
 
   const submitAnswer: AskUserDockSubmitFn = async (composerText, secrets) => {
     const rt = responseType();
+    const hasDraft = composerText.trim().length > 0 || Boolean(secrets?.length);
     if (isSecret()) {
-      return secretDraft.length > 0 ? resolveSecret() : resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, []);
+      return secretDraft.length > 0
+        ? resolveSecret(hasDraft)
+        : resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, [], undefined, hasDraft);
     }
     // Multi-choice includes typed text as an additional choice.
     if (isMulti()) {
-      return resolveWith(rt, composerText, composedChoices(composerText), secrets);
+      return resolveWith(rt, composerText, composedChoices(composerText), secrets, hasDraft);
     }
-    if (rt === FEEDBACK_RESPONSE_TYPE.TEXT || (!isCompare() && options().length === 0)) {
-      return resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, [], secrets);
+    if (rt === FEEDBACK_RESPONSE_TYPE.TEXT) {
+      return resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, [], secrets, hasDraft);
     }
     // Composer text overrides a selected option.
     const other = composerText.trim();
-    if (other) return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", [other], secrets);
+    if (other) return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", [other], secrets, hasDraft);
     const picked = isCompare() ? pickedCompare : pickedSingle;
-    return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", picked ? [picked] : [], secrets);
+    return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", picked ? [picked] : [], secrets, hasDraft);
   };
 
   createEffect(() => ({ register: props.registerSubmit }), ({ register }) => {
