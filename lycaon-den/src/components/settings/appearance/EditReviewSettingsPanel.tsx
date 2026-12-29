@@ -34,7 +34,7 @@ function cloneRules(rules: readonly ContentReviewRule[]): ContentReviewRule[] {
 
 function ownedRulesOf(review: ReviewSettingsResponse | undefined): ContentReviewRule[] {
   if (!review) return [];
-  return cloneRules(review.owned_review_paths ?? review.review_paths);
+  return cloneRules(review.owned_review_paths ?? []);
 }
 
 export function EditReviewSettingsPanel(props: Props) {
