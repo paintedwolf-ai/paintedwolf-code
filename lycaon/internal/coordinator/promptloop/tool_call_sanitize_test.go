@@ -89,6 +89,43 @@ func TestSanitizeToolCallsForExecutionDedupesIdenticalCalls(t *testing.T) {
 	}
 }
 
+func TestSanitizeToolCallsMergesDroppedMetadataInOriginalOrder(t *testing.T) {
+	kept := api.ToolCall{
+		ID:   "tc-keep",
+		Name: "read",
+		Args: map[string]any{"path": "a.go"},
+	}
+	// Earlier dropped call (duplicate) carries key "sig" = "from-dup".
+	droppedDup := api.ToolCall{
+		ID:           "tc-dup",
+		Name:         "read",
+		Args:         map[string]any{"path": "a.go"},
+		ExtraContent: map[string]any{"vendor": map[string]any{"sig": "from-dup", "only_dup": "1"}},
+	}
+	// Later dropped call (empty phantom) carries conflicting key "sig" = "from-empty".
+	droppedEmpty := api.ToolCall{
+		ID:           "tc-empty",
+		Name:         "read",
+		Args:         nil,
+		ExtraContent: map[string]any{"vendor": map[string]any{"sig": "from-empty", "only_empty": "2"}},
+	}
+
+	got := sanitizeToolCallsForExecution([]api.ToolCall{kept, droppedDup, droppedEmpty})
+	if len(got) != 1 || got[0].ID != kept.ID {
+		t.Fatalf("kept = %+v, want single %q", got, kept.ID)
+	}
+	wantMeta := map[string]any{
+		"vendor": map[string]any{
+			"sig":        "from-dup",
+			"only_dup":   "1",
+			"only_empty": "2",
+		},
+	}
+	if !reflect.DeepEqual(got[0].ExtraContent, wantMeta) {
+		t.Fatalf("ExtraContent = %#v, want %#v", got[0].ExtraContent, wantMeta)
+	}
+}
+
 func TestSanitizeToolCallsForExecutionKeepsTruncatedCall(t *testing.T) {
 	truncated := api.ToolCall{ID: "tc1", Name: "write", Args: nil, ArgsTruncated: true}
 	got := sanitizeToolCallsForExecution([]api.ToolCall{truncated})
