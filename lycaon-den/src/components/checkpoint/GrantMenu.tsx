@@ -77,18 +77,21 @@ export function GrantMenu(p: {
     });
   };
 
-  createEffect(() => p.open, (open) => {
-    if (!open) return;
-    setActive(firstEnabledIndex());
-    queueMicrotask(() => {
-      if (p.open) {
-        focusFirstWithoutScroll<HTMLButtonElement>(
-          menuEl,
-          "[role=menuitem]:not([disabled])",
-        );
-      }
-    });
-  });
+  createEffect(
+    () => (p.open ? firstEnabledIndex() : null),
+    (first) => {
+      if (first === null) return;
+      setActive(first);
+      queueMicrotask(() => {
+        if (p.open) {
+          focusFirstWithoutScroll<HTMLButtonElement>(
+            menuEl,
+            "[role=menuitem]:not([disabled])",
+          );
+        }
+      });
+    },
+  );
 
   const onMenuKeyDown = (event: KeyboardEvent) => {
     event.stopPropagation();
