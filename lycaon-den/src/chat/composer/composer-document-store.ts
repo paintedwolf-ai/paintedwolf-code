@@ -55,6 +55,7 @@ const pendingDrafts = new Map<string, string>();
 const pendingPrefillOwners = new Map<string, PrefillOwner>();
 const pendingDraftTokens = new Map<string, number>();
 const localDraftChangeSeq = new Map<string, number>();
+const localAttachmentChangeSeq = new Map<string, number>();
 let nextDraftWriteToken = 1;
 const draftPublishes = new Map<string, Promise<SharedComposerDocument | undefined>>();
 const editorClaims = new Map<string, Promise<SharedComposerDocument>>();
@@ -305,6 +306,12 @@ async function applyComposerMutation(
     const result = addPendingAttachments(sessionId, attachments);
     if (!result.ok) return { result };
     if (result.additions.length === 0 && !draftPrefill) return { result: { ok: true } };
+    if (result.additions.length > 0) {
+      localAttachmentChangeSeq.set(
+        documentKey,
+        (localAttachmentChangeSeq.get(documentKey) ?? 0) + 1,
+      );
+    }
     const wantsPrefill = Boolean(draftPrefill && !previousDraft.trim());
     prefillOwner = wantsPrefill ? { token: Symbol("prefill") } : undefined;
     const pendingClear = wantsPrefill && pendingDrafts.get(documentKey)?.trim() === "";
@@ -770,6 +777,25 @@ export async function consumeComposerDocument(
 
     const eagerLocalClear = Boolean(options?.eagerLocalClear);
     const preEagerChangeSeq = localDraftChangeSeq.get(documentKey) ?? 0;
+    const preEagerAttachmentSeq = localAttachmentChangeSeq.get(documentKey) ?? 0;
+    const removeSubmittedAttachmentsIfMovedByThisWindow = async (
+      doc: SharedComposerDocument | undefined,
+    ): Promise<void> => {
+      if (!eagerLocalClear || expected.attachmentIds.length === 0) return;
+      const localMoved =
+        (localDraftChangeSeq.get(documentKey) ?? 0) !== preEagerChangeSeq ||
+        (localAttachmentChangeSeq.get(documentKey) ?? 0) !== preEagerAttachmentSeq;
+      if (!localMoved || !doc || doc.leaseClientId !== windowViewId()) return;
+      for (const attachmentId of expected.attachmentIds) {
+        if (retiredSince(documentKey, epoch)) return;
+        const latest = sharedComposerDocument(destination);
+        if (!latest || latest.leaseClientId !== windowViewId()) return;
+        if (!latest.attachments.some((attachment) => attachment.id === attachmentId)) {
+          continue;
+        }
+        await removeComposerDocumentAttachment(destination, attachmentId);
+      }
+    };
     if (eagerLocalClear) {
       cancelPendingDraft(destination);
       clearPendingAttachments(destination.sessionId);
@@ -789,14 +815,20 @@ export async function consumeComposerDocument(
     if (!eagerLocalClear && !matchesSubmittedOrigin(destination, expected)) return false;
     if (eagerLocalClear) {
       const currentDoc = sharedComposerDocument(destination);
-      if (currentDoc && currentDoc.revision !== expectedRevision) return false;
+      if (currentDoc && currentDoc.revision !== expectedRevision) {
+        await removeSubmittedAttachmentsIfMovedByThisWindow(currentDoc);
+        return false;
+      }
     }
     await flushComposerDraftsToDisk();
     if (retiredSince(documentKey, epoch)) return false;
     if (!eagerLocalClear && !matchesSubmittedOrigin(destination, expected)) return false;
     if (eagerLocalClear) {
       const currentDoc = sharedComposerDocument(destination);
-      if (currentDoc && currentDoc.revision !== expectedRevision) return false;
+      if (currentDoc && currentDoc.revision !== expectedRevision) {
+        await removeSubmittedAttachmentsIfMovedByThisWindow(currentDoc);
+        return false;
+      }
     }
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -808,6 +840,9 @@ export async function consumeComposerDocument(
         current.revision !== expectedRevision ||
         (!eagerLocalClear && !matchesSubmittedOrigin(destination, expected))
       ) {
+        if (current.revision !== expectedRevision) {
+          await removeSubmittedAttachmentsIfMovedByThisWindow(current);
+        }
         return false;
       }
       try {
@@ -891,6 +926,9 @@ export async function consumeComposerDocument(
       } catch (error) {
         if (retiredSince(documentKey, epoch)) return false;
         if (isSharedComposerClearConflict(error)) {
+          await removeSubmittedAttachmentsIfMovedByThisWindow(
+            sharedComposerDocument(destination),
+          );
           return false;
         }
         if (attempt === 1) {
@@ -902,6 +940,7 @@ export async function consumeComposerDocument(
         if (retiredSince(documentKey, epoch)) return false;
         // Never retarget a retry to a refreshed newer revision (lost-response or peer edit).
         if (refreshed.revision !== expectedRevision) {
+          await removeSubmittedAttachmentsIfMovedByThisWindow(refreshed);
           return false;
         }
       }
@@ -937,6 +976,7 @@ export function resetComposerDocumentStoreForTests(): void {
   pendingPrefillOwners.clear();
   pendingDraftTokens.clear();
   localDraftChangeSeq.clear();
+  localAttachmentChangeSeq.clear();
   draftPublishes.clear();
   attachmentWrites.clear();
   attachmentWriteDocs.clear();
