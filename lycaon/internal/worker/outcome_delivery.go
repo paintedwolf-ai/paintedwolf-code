@@ -32,7 +32,10 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 		}
 		return b.Inner.OnWorkerComplete(ctx, jobID, result)
 	}
-	task, ok := b.Results.TaskByID(jobID)
+	task, ok, err := b.readTask(ctx, jobID)
+	if err != nil {
+		return fmt.Errorf("read worker task: %w", err)
+	}
 	parentID := strings.TrimSpace(task.ParentSessionID)
 	status := strings.TrimSpace(result.Status)
 	var errs []error
@@ -77,7 +80,10 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 		}
 		return b.Inner.OnWorkerFailed(ctx, jobID, err)
 	}
-	task, ok := b.Results.TaskByID(jobID)
+	task, ok, readErr := b.readTask(ctx, jobID)
+	if readErr != nil {
+		return fmt.Errorf("read worker task: %w", readErr)
+	}
 	if !ok {
 		return errors.Join(errs...)
 	}
@@ -160,6 +166,18 @@ type WorkerLegWakes interface {
 type WorkerCycleWakeState interface {
 	ShouldNudge(context.Context, string, string, string) bool
 }
+type taskReadProjection interface {
+	ReadTask(context.Context, string) (workeroutcomes.SummaryInput, bool, error)
+}
+
+func (b *SessionOutcomeBridge) readTask(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
+	if reader, ok := b.Results.(taskReadProjection); ok {
+		return reader.ReadTask(ctx, jobID)
+	}
+	task, ok := b.Results.TaskByID(jobID)
+	return task, ok, nil
+}
+
 type WorkerResultProjection interface {
 	TaskByID(string) (workeroutcomes.SummaryInput, bool)
 	ProjectResult(context.Context, workeroutcomes.SummaryInput, api.WorkerResult) (string, error)
