@@ -187,6 +187,12 @@ func (t *Tailer[T]) Poll() ([]T, error) {
 	return recs, err
 }
 
+// PollReset behaves like Poll and also reports reset=true when the underlying
+// file was observably truncated or replaced since the previous poll.
+func (t *Tailer[T]) PollReset() ([]T, bool, error) {
+	return t.PollWithStatus()
+}
+
 // PollWithStatus returns newly appended records and reports whether the underlying
 // file was truncated or replaced (by file identity or size shrink) since the last
 // observation.

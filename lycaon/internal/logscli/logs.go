@@ -242,8 +242,7 @@ func runHTTP(out *bufio.Writer, f flags, d logview.Display, wait func() bool) er
 		if err != nil {
 			return err
 		}
-		flt := f.followFilter()
-		return followRows(out, path, f.json, flt.HTTPRecords, d.HTTPRow, wait)
+		return followRows(out, path, f.json, f.filter().HTTPRecords, f.followFilter().HTTPRecords, d.HTTPRow, wait)
 	}
 	recs, err := loadStream[logview.HTTPRecord](f, func(c *logview.Capture) ([]logview.HTTPRecord, error) { return c.HTTP() })
 	if err != nil {
@@ -261,8 +260,7 @@ func runSSE(out *bufio.Writer, f flags, d logview.Display, wait func() bool) err
 		if err != nil {
 			return err
 		}
-		flt := f.followFilter()
-		return followRows(out, path, f.json, flt.SSERecords, d.SSERow, wait)
+		return followRows(out, path, f.json, f.filter().SSERecords, f.followFilter().SSERecords, d.SSERow, wait)
 	}
 	recs, err := loadStream[logview.SSERecord](f, func(c *logview.Capture) ([]logview.SSERecord, error) { return c.SSE() })
 	if err != nil {
@@ -280,7 +278,17 @@ func runDenPerf(out *bufio.Writer, f flags, d logview.Display, wait func() bool)
 		if err != nil {
 			return err
 		}
-		return followRows(out, path, f.json, nil, d.DenPerfRow, wait)
+		var initialFilter func([]logview.DenPerfRecord) []logview.DenPerfRecord
+		if f.limit > 0 {
+			limit := f.limit
+			initialFilter = func(recs []logview.DenPerfRecord) []logview.DenPerfRecord {
+				if len(recs) > limit {
+					return recs[len(recs)-limit:]
+				}
+				return recs
+			}
+		}
+		return followRows(out, path, f.json, initialFilter, nil, d.DenPerfRow, wait)
 	}
 	recs, err := loadStream[logview.DenPerfRecord](f, func(c *logview.Capture) ([]logview.DenPerfRecord, error) { return c.DenPerf() })
 	if err != nil {
@@ -543,29 +551,45 @@ func (f flags) followFilter() logview.Filter {
 }
 
 // followLLM streams existing then newly-captured LLM rows from a single cursor,
-// applying active filters and honoring --json.
+// applying active filters, honoring -n on the initial backlog poll, preserving
+// global decoded indices matching `logs prompt N`, and resetting indices on
+// file rotation/truncation.
 func followLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
 	path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.LLMPath })
 	if err != nil {
 		return err
 	}
-	flt := f.followFilter()
+	initialFilter := f.filter()
+	liveFilter := f.followFilter()
 	t := logview.NewTailer[logview.LLMRecord](path, true)
-	n := 0
+	decoded := 0
+	firstPoll := true
 	for {
-		fresh, err := t.Poll()
+		fresh, reset, err := t.PollReset()
 		if err != nil {
 			return err
 		}
-		matched := flt.LLMRecords(fresh)
+		if reset {
+			decoded = 0
+		}
+		flt := liveFilter
+		if firstPoll {
+			flt = initialFilter
+			firstPoll = false
+		}
+		selected := flt.SelectLLMRecords(fresh, decoded)
+		decoded += len(fresh)
 		if f.json {
-			if err := writeJSONL(out, matched); err != nil {
+			recs := make([]logview.LLMRecord, len(selected))
+			for i, item := range selected {
+				recs[i] = item.Record
+			}
+			if err := writeJSONL(out, recs); err != nil {
 				return err
 			}
 		} else {
-			for _, r := range matched {
-				n++
-				if _, err := fmt.Fprintln(out, d.LLMRow(n, r)); err != nil {
+			for _, item := range selected {
+				if _, err := fmt.Fprintln(out, d.LLMRow(item.Index, item.Record)); err != nil {
 					return err
 				}
 			}
@@ -580,16 +604,23 @@ func followLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) 
 }
 
 // followRows streams existing then newly-captured rows from a single cursor,
-// applying any stream filter and honoring --json.
-func followRows[T any](out *bufio.Writer, path string, asJSON bool, filter func([]T) []T, render func(T) string, wait func() bool) error {
+// applying initialFilter (which honors -n) on the initial backlog poll and
+// liveFilter (unlimited) on subsequent polls.
+func followRows[T any](out *bufio.Writer, path string, asJSON bool, initialFilter, liveFilter func([]T) []T, render func(T) string, wait func() bool) error {
 	t := logview.NewTailer[T](path, true)
+	firstPoll := true
 	for {
 		fresh, err := t.Poll()
 		if err != nil {
 			return err
 		}
-		if filter != nil {
-			fresh = filter(fresh)
+		flt := liveFilter
+		if firstPoll {
+			flt = initialFilter
+			firstPoll = false
+		}
+		if flt != nil {
+			fresh = flt(fresh)
 		}
 		if asJSON {
 			if err := writeJSONL(out, fresh); err != nil {

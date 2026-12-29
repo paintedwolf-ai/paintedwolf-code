@@ -35,7 +35,23 @@ func Resolve(dir string) (*Capture, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(dir) != "" {
+		return newExplicitCapture(resolved), nil
+	}
 	return newCapture(resolved), nil
+}
+
+func newExplicitCapture(dir string) *Capture {
+	return &Capture{
+		Dir:          dir,
+		LLMPath:      filepath.Join(dir, debugpaths.Name(debugpaths.KindLLM)),
+		HTTPPath:     filepath.Join(dir, debugpaths.Name(debugpaths.KindHTTP)),
+		SSEPath:      filepath.Join(dir, debugpaths.Name(debugpaths.KindSSE)),
+		SessionsPath: filepath.Join(dir, debugpaths.Name(debugpaths.KindSessions)),
+		LogPath:      filepath.Join(dir, debugpaths.Name(debugpaths.KindSidecarLog)),
+		DenPerfPath:  filepath.Join(dir, debugpaths.Name(debugpaths.KindDenPerf)),
+		ToolPath:     filepath.Join(dir, debugpaths.Name(debugpaths.KindTool)),
+	}
 }
 
 func newCapture(dir string) *Capture {
