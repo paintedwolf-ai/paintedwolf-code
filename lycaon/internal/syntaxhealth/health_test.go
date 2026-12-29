@@ -83,3 +83,14 @@ func TestNearestDiagnosticForDisjointRangesDoesNotUseTheirGap(t *testing.T) {
 		t.Fatalf("diagnostic=%+v seam=%+v ok=%v", diagnostic, seam, ok)
 	}
 }
+
+func TestAnalyzeJSONAcceptsPositiveScientificExponent(t *testing.T) {
+	clean := Analyze(context.Background(), "", "settings.json", []byte("{\"eps\":1E+8}\n"), tsparse.Validation)
+	if clean.Language != "json" || clean.Status != StatusClean {
+		t.Fatalf("valid JSON with positive exponent = %+v, want clean json", clean)
+	}
+	broken := Analyze(context.Background(), "", "settings.json", []byte("{\"eps\":1E+}\n"), tsparse.Validation)
+	if broken.Language != "json" || broken.Status != StatusBroken {
+		t.Fatalf("invalid JSON with incomplete exponent = %+v, want broken json", broken)
+	}
+}

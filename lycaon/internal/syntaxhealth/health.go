@@ -3,6 +3,7 @@ package syntaxhealth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -81,6 +82,9 @@ func Analyze(ctx context.Context, langName, filename string, src []byte, purpose
 		if report, ok := cssLeadingMarkupReport(src); ok {
 			return report
 		}
+	}
+	if entry.Name == "json" && json.Valid(src) {
+		return Report{Language: entry.Name, Status: StatusClean}
 	}
 	report.Language = entry.Name
 	defer func() {
