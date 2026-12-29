@@ -5,6 +5,11 @@ import { LycaonApiError } from "../api/http.ts";
 import { lookupStandingWatch } from "./watch-lookup.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import {
+  pauseProjectStandingWatchAction,
+  resumeProjectStandingWatchAction,
+} from "./watches-actions.ts";
+import {
+  allPublishedProjectWatches,
   applyWatchRunUpdatedEvent, projectWatchesFor, refreshProjectWatches, refreshSessionWatches,
   removeStandingWatchFromStore, retainProjectWatchesProject, sessionWatchesFor,
   upsertAgentWatchInStore, upsertStandingWatchInStore,
@@ -180,4 +185,75 @@ it("validates both identities on a direct lookup and keeps unrelated errors retr
   }
   read.mockResolvedValueOnce(item);
   await expect(lookup()).resolves.toEqual(completed);
+});
+
+it("keeps the higher revision when a watch changes during snapshot reload", async () => {
+  // Case 1: local rev 2 changed during the applied reload, snapshot arrives with newer rev 3 -> takes snapshot rev 3.
+  const first = deferred<ProjectWatchSnapshot>();
+  const second = deferred<ProjectWatchSnapshot>();
+  const getProjectWatchSnapshot = vi.fn()
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const client = stubClient({ getProjectWatchSnapshot });
+
+  const loading1 = refreshProjectWatches(client, "project");
+  upsertStandingWatchInStore({ ...watch, name: "Initial rev 1", revision: 1 });
+  first.resolve(list({ ...watch, name: "Stale rev 1", revision: 1 }));
+  await first.promise;
+  // Wait for the coalesced second snapshot request to start, then mutate locally during it.
+  await Promise.resolve();
+  expect(getProjectWatchSnapshot).toHaveBeenCalledTimes(2);
+  upsertStandingWatchInStore({ ...watch, name: "Local rev 2", revision: 2 });
+  second.resolve(list({ ...watch, name: "Snapshot rev 3", revision: 3 }));
+  await loading1;
+  expect(projectWatchesFor("project").standingById.get(watch.watch_id)).toMatchObject({
+    revision: 3,
+    name: "Snapshot rev 3",
+  });
+
+  // Case 2: local rev 3 changed during the applied reload, snapshot arrives with older rev 2 -> keeps local rev 3.
+  retainProjectWatchesProject(null);
+  const third = deferred<ProjectWatchSnapshot>();
+  const fourth = deferred<ProjectWatchSnapshot>();
+  getProjectWatchSnapshot
+    .mockReturnValueOnce(third.promise)
+    .mockReturnValueOnce(fourth.promise);
+
+  const loading2 = refreshProjectWatches(client, "project");
+  upsertStandingWatchInStore({ ...watch, name: "Initial rev 1", revision: 1 });
+  third.resolve(list({ ...watch, name: "Stale rev 1", revision: 1 }));
+  await third.promise;
+  await Promise.resolve();
+  expect(getProjectWatchSnapshot).toHaveBeenCalledTimes(4);
+  upsertStandingWatchInStore({ ...watch, name: "Local rev 3", revision: 3 });
+  fourth.resolve(list({ ...watch, name: "Snapshot rev 2", revision: 2 }));
+  await loading2;
+  expect(projectWatchesFor("project").standingById.get(watch.watch_id)).toMatchObject({
+    revision: 3,
+    name: "Local rev 3",
+  });
+});
+
+it("ignores late pause and resume responses after switching away from a dropped project", async () => {
+  upsertStandingWatchInStore(watch);
+  const pauseReply = deferred<StandingWatch>();
+  const resumeReply = deferred<StandingWatch>();
+  const client = stubClient({
+    pauseStandingWatch: vi.fn().mockReturnValue(pauseReply.promise),
+    resumeStandingWatch: vi.fn().mockReturnValue(resumeReply.promise),
+  });
+
+  const pausing = pauseProjectStandingWatchAction(client, "project", watch.watch_id, 1);
+  const resuming = resumeProjectStandingWatchAction(client, "project", watch.watch_id, 2);
+
+  // Switch to another project, dropping "project" from the watches store.
+  retainProjectWatchesProject("other-project");
+  expect(allPublishedProjectWatches().has("project")).toBe(false);
+
+  pauseReply.resolve({ ...watch, state: "paused", revision: 2 });
+  resumeReply.resolve({ ...watch, state: "enabled", revision: 3 });
+  await Promise.all([pausing, resuming]);
+
+  expect(allPublishedProjectWatches().has("project")).toBe(false);
+  expect(projectWatchesFor("project").standingWatches).toEqual([]);
 });
