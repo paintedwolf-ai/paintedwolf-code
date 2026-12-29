@@ -232,7 +232,10 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
             void view.locate(parentAddr).then(index => {
               if (navigation !== ports.navigationGeneration() || view !== ports.sourceView() || !ports.surfaceLive() || index < 0) return;
               return focusEntryByDisplayIndex(ports.displayModel().displayIndex(index));
-            }).catch(ports.reportTreeError);
+            }).catch((err) => {
+              if (navigation !== ports.navigationGeneration() || view !== ports.sourceView() || !ports.surfaceLive()) return;
+              ports.reportTreeError(err);
+            });
           }
         }
         break;
