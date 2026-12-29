@@ -23,7 +23,7 @@ func TestSameLineActionsUnderDifferentGuardsAreNotMerged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("toolvocab.NewCatalog: %v", err)
 	}
-	const body = `{% if cond_a %}read{% endif %}{% if cond_b %}read{% endif %}`
+	const body = "{% if cond_a %}`read`{% endif %}{% if cond_b %}`read`{% endif %}"
 	var sites []InstructionSite
 	seen := map[string]bool{}
 	walkTemplateContribution(
