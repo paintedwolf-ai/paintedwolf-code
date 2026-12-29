@@ -143,3 +143,50 @@ func TestExportLedgerOpenVEXStatesOnlyWhatItCan(t *testing.T) {
 		}
 	}
 }
+
+func exportAdvisoryEntryWithPackage(rule, cve, ecosystem, pkgName, version string) api.FindingLedgerEntry {
+	entry := exportEntry(api.FindingLedgerOpen, rule, nil, cve)
+	entry.Finding.Properties.Lycaon.Advisory.Package = &api.AdvisoryPackage{
+		Ecosystem: ecosystem,
+		Name:      pkgName,
+		Version:   version,
+	}
+	return entry
+}
+
+func TestExportLedgerOpenVEXPreservesDistinctProductsForSameVulnerability(t *testing.T) {
+	t.Parallel()
+	entries := []api.FindingLedgerEntry{
+		exportAdvisoryEntryWithPackage("rule-a", "CVE-2026-12345", "npm", "alpha", "1.0.0"),
+		exportAdvisoryEntryWithPackage("rule-b", "CVE-2026-12345", "npm", "beta", "2.0.0"),
+		exportAdvisoryEntryWithPackage("rule-c", "CVE-2026-12345", "npm", "alpha", "1.0.0"),
+	}
+	data, err := ExportLedgerOpenVEX(entries, "acme/widget", time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC))
+	testutil.FailErr(t, "export openvex", err)
+
+	var doc struct {
+		Statements []struct {
+			Vulnerability struct {
+				Name string `json:"name"`
+			} `json:"vulnerability"`
+			Products []struct {
+				ID string `json:"@id"`
+			} `json:"products"`
+			Status string `json:"status"`
+		} `json:"statements"`
+	}
+	testutil.FailErr(t, "decode openvex", json.Unmarshal(data, &doc))
+
+	products := map[string]int{}
+	for _, st := range doc.Statements {
+		if st.Vulnerability.Name != "CVE-2026-12345" || st.Status != "affected" {
+			t.Fatalf("unexpected statement: %+v", st)
+		}
+		for _, p := range st.Products {
+			products[p.ID]++
+		}
+	}
+	if products["pkg:npm/alpha@1.0.0"] != 1 || products["pkg:npm/beta@2.0.0"] != 1 || len(products) != 2 {
+		t.Fatalf("exported products = %+v, want both pkg:npm/alpha@1.0.0 and pkg:npm/beta@2.0.0 once each", products)
+	}
+}
