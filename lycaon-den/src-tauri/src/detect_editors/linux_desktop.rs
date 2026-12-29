@@ -200,11 +200,52 @@ mod tests {
     }
 
     #[test]
+    fn hidden_or_unrunnable_first_id_does_not_block_later_ids() {
+        let root = TempDir::new("desktop-fallback-ids");
+        let user = root.path().join("user");
+        let system = root.path().join("system");
+        write_entry(&user, "code.desktop", "[Desktop Entry]\nType=Application\nHidden=true\nExec=code\n");
+        write_entry(&system, "code.desktop", "[Desktop Entry]\nType=Application\nExec=code %F\n");
+        write_entry(
+            &system,
+            "com.visualstudio.code.desktop",
+            "[Desktop Entry]\nType=Application\nExec=flatpak run com.visualstudio.code @@u %U @@\n",
+        );
+        let dirs = vec![user.clone(), system.clone()];
+        let runnable = |program: &str| matches!(program, "flatpak" | "code");
+
+        // Hidden user code.desktop shadows system code.desktop, but detection continues to the Flatpak id.
+        let entry = find_entry(&["code.desktop", "com.visualstudio.code.desktop"], &dirs, &runnable)
+            .expect("should continue past hidden first id to runnable Flatpak id");
+        assert_eq!(entry.path, system.join("com.visualstudio.code.desktop"));
+        assert_eq!(entry.command.program, "flatpak");
+
+        // An unrunnable first id also falls through to the next id in the catalog.
+        write_entry(
+            &user,
+            "stale.desktop",
+            "[Desktop Entry]\nType=Application\nExec=/missing/code %F\n",
+        );
+        let entry = find_entry(&["stale.desktop", "com.visualstudio.code.desktop"], &dirs, &runnable)
+            .expect("should continue past unrunnable first id to runnable Flatpak id");
+        assert_eq!(entry.path, system.join("com.visualstudio.code.desktop"));
+    }
+
+    #[test]
     fn runnable_programs_are_files_or_path_entries() {
+        use std::os::unix::fs::PermissionsExt;
+
         let root = TempDir::new("desktop-runnable");
         let program = root.path().join("editor");
         assert!(!program_runnable(program.to_str().unwrap()));
+        assert!(!program_runnable(root.path().to_str().unwrap()));
         std::fs::write(&program, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(
+            !program_runnable(program.to_str().unwrap()),
+            "a file without execute permission must not count as runnable"
+        );
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(program_runnable(program.to_str().unwrap()));
         assert!(!program_runnable("painted-wolf-missing-editor-9f3c"));
     }

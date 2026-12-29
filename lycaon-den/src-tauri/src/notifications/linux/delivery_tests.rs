@@ -37,6 +37,7 @@ struct Fixture {
     worker: Option<thread::JoinHandle<()>>,
     requests: Arc<Mutex<Vec<(u32, String)>>>,
     closed: Arc<Mutex<Vec<u32>>>,
+    fail_closes_remaining: Arc<AtomicUsize>,
     inhibited: Arc<AtomicBool>,
 }
 
@@ -168,6 +169,8 @@ impl Fixture {
         let recorded = requests.clone();
         let closed = Arc::new(Mutex::new(Vec::new()));
         let canceled = closed.clone();
+        let fail_closes_remaining = Arc::new(AtomicUsize::new(0));
+        let fail_closes = fail_closes_remaining.clone();
         let inhibited = Arc::new(AtomicBool::new(false));
         let paused = inhibited.clone();
         let server_address = address.clone();
@@ -211,16 +214,28 @@ impl Fixture {
                                 "CloseNotification" => {
                                     let (id,) = parameters.get::<(u32,)>().unwrap();
                                     canceled.lock().unwrap().push(id);
-                                    invocation.return_value(Some(&().to_variant()));
-                                    connection
-                                        .emit_signal(
-                                            None,
-                                            PATH,
-                                            SERVICE,
-                                            "NotificationClosed",
-                                            Some(&(id, 3u32).to_variant()),
-                                        )
-                                        .unwrap();
+                                    if fail_closes
+                                        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                                            n.checked_sub(1)
+                                        })
+                                        .is_ok()
+                                    {
+                                        invocation.return_dbus_error(
+                                            "org.freedesktop.Notifications.Error.Failed",
+                                            "CloseNotification rejected by fixture",
+                                        );
+                                    } else {
+                                        invocation.return_value(Some(&().to_variant()));
+                                        connection
+                                            .emit_signal(
+                                                None,
+                                                PATH,
+                                                SERVICE,
+                                                "NotificationClosed",
+                                                Some(&(id, 3u32).to_variant()),
+                                            )
+                                            .unwrap();
+                                    }
                                 }
                                 _ => invocation.return_dbus_error(
                                     "org.freedesktop.DBus.Error.UnknownMethod",
@@ -261,6 +276,7 @@ impl Fixture {
             worker: Some(worker),
             requests,
             closed,
+            fail_closes_remaining,
             inhibited,
         }
     }
@@ -573,4 +589,57 @@ fn native_service_starts_from_its_service_file_or_reports_absence() {
         .unwrap();
     owned.join().unwrap();
     assert_eq!(*fixture.requests.lock().unwrap(), vec![(0, "Body".into())]);
+}
+
+#[test]
+fn failed_close_stays_pending_for_retry_and_suppresses_late_clicks() {
+    let fixture = Fixture::new(vec!["actions".into(), "body".into()]);
+    let context = glib::MainContext::new();
+    context
+        .with_thread_default(|| {
+            let connection = connect(&context, &fixture.address);
+            let activations = Rc::new(RefCell::new(Vec::new()));
+            let routed = activations.clone();
+            let delivery = Delivery::new(
+                connection.clone(),
+                desktop_entry(),
+                move |session, token| routed.borrow_mut().push((session, token)),
+                deadline(),
+            )
+            .unwrap();
+            delivery
+                .send(
+                    "Title".into(),
+                    "Body".into(),
+                    Some("chat-a".into()),
+                    deadline(),
+                )
+                .unwrap();
+
+            // First close is rejected by the notification service.
+            fixture.fail_closes_remaining.store(1, Ordering::Release);
+            assert!(delivery.cancel(&["chat-a".into()], deadline()).is_err());
+            assert_eq!(*fixture.closed.lock().unwrap(), vec![1]);
+
+            // Late clicks on the still-lingering banner must stay suppressed.
+            fixture.signal("ActionInvoked", (1u32, "default").to_variant());
+            settle(&context, &connection, &[]);
+            assert!(
+                activations.borrow().is_empty(),
+                "late click on a pending close must not activate"
+            );
+
+            // Retrying cancel on the same service process must retry CloseNotification.
+            delivery.cancel(&["chat-a".into()], deadline()).unwrap();
+            assert_eq!(
+                *fixture.closed.lock().unwrap(),
+                vec![1, 1],
+                "failed close must remain pending so a retry calls CloseNotification again"
+            );
+
+            // Once close succeeds, a further cancel sends no duplicate CloseNotification.
+            delivery.cancel(&["chat-a".into()], deadline()).unwrap();
+            assert_eq!(*fixture.closed.lock().unwrap(), vec![1, 1]);
+        })
+        .unwrap();
 }
