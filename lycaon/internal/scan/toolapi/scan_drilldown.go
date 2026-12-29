@@ -199,7 +199,6 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 }
 
 func (v ResultViews) queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids []string, req scanbase.QueryRequest, expected string) (string, error) {
-	var findings []api.SecurityFinding
 	var scans []api.CodeScan
 	var fixedAll []api.SecurityFinding
 	for _, id := range ids {
@@ -214,8 +213,6 @@ func (v ResultViews) queryFindingGroups(ctx context.Context, coord scanbase.Scan
 			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotComplete, Data: map[string]any{"scan_id": id, "status": string(rec.Status)}}
 		}
 		scans = append(scans, *rec)
-		inv := scanbase.FilterIntroducedSince(scanfindings.InventoryFindings([]api.CodeScan{*rec}), req.IntroducedSince)
-		findings = append(findings, scanbase.FilterFindings(inv, req)...)
 		if req.FixedSince != nil && v.Reads != nil {
 			fixed, err := v.Reads.FixedFindingsSince(ctx, rec.CanonicalPath, rec.ScannerID, *req.FixedSince)
 			if err != nil {
@@ -224,6 +221,8 @@ func (v ResultViews) queryFindingGroups(ctx context.Context, coord scanbase.Scan
 			fixedAll = append(fixedAll, scanbase.FilterFindings(fixed, req)...)
 		}
 	}
+	merged := scanfindings.MergeByAdvisory(scanfindings.InventoryFindings(scans))
+	findings := scanbase.FilterFindings(scanbase.FilterIntroducedSince(merged, req.IntroducedSince), req)
 	revision, err := scanfindings.InventoryRevision(scans)
 	if err != nil {
 		return "", err

@@ -5,8 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/evidence"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	"github.com/lycaon/lycaon/internal/scan/testfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -144,5 +147,110 @@ func TestScanQueryMultiScanAndGroupsApplyIntroducedFixedAndOffset(t *testing.T) 
 	testutil.FailErr(t, "unmarshal multi-scan offset", json.Unmarshal([]byte(rawOffMulti), &multiOff))
 	if multiOff.TotalMatch != 3 || len(multiOff.Findings) != 1 {
 		t.Fatalf("multi-scan offset=2 got total=%d len=%d, want total=3 len=1", multiOff.TotalMatch, len(multiOff.Findings))
+	}
+}
+
+func TestScanQueryMergeEarliestDateBeforeFilteringBothOrdersAndViews(t *testing.T) {
+	reg, _, store, projectDir := registerNativeScanTools(t)
+	tctx := scanToolContext("sess-1", projectDir)
+
+	t0 := time.Date(2026, 8, 1, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Hour)
+	t2 := t1.Add(time.Hour)
+
+	const cve = "CVE-2026-4242"
+	advA := scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
+		DriverID:  "scanner-a",
+		RuleID:    advisory.RuleID(advisory.BuildAdvisoryRef(cve)),
+		Level:     wire.FindingLevelMedium,
+		Message:   "advisory from scanner-a",
+		Kind:      wire.FindingKindSCA,
+		Locations: []wire.SecurityFindingLocation{{URI: "go.mod", StartLine: 1}},
+		Advisory:  testfixture.AdvisoryWithPackage(cve, "example/pkg", "1.0.0", "go"),
+	})
+	advB := scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
+		DriverID:  "scanner-b",
+		RuleID:    advisory.RuleID(advisory.BuildAdvisoryRef(cve)),
+		Level:     wire.FindingLevelHigh,
+		Message:   "advisory from scanner-b with higher severity",
+		Kind:      wire.FindingKindSCA,
+		Locations: []wire.SecurityFindingLocation{{URI: "go.mod", StartLine: 1}},
+		Advisory:  testfixture.AdvisoryWithPackage(cve, "example/pkg", "1.0.0", "go"),
+	})
+	freshOnly := wire.SecurityFinding{
+		RuleID:       "rule-fresh",
+		Level:        wire.FindingLevelHigh,
+		Message:      "genuinely introduced after cutoff",
+		Fingerprints: wire.SecurityFindingFingerprints{Primary: "fp-fresh"},
+		Locations:    []wire.SecurityFindingLocation{{URI: "main.go", StartLine: 5}},
+	}
+
+	insert := func(id, scannerID, snapshotID string, at time.Time, findings, introduced []wire.SecurityFinding) {
+		t.Helper()
+		scan := wire.CodeScan{
+			ID:               id,
+			CanonicalPath:    projectDir,
+			ScannerID:        scannerID,
+			SourceSnapshotID: snapshotID,
+			Categories:       []wire.ScanCategory{wire.ScanCategorySCA},
+			Status:           wire.CodeScanStatusQueued,
+			CreatedAt:        at,
+		}
+		testutil.FailErr(t, "insert "+id, store.Runs.Insert(t.Context(), scan, nil, ""))
+		claimed := claimScan(t, store, id)
+		completed, err := store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{
+			FindingsCount: len(findings),
+			Findings:      findings,
+		})
+		testutil.FailErr(t, "mark complete "+id, err)
+		testutil.FailErr(t, "save ingest "+id, store.Findings.SaveIngest(t.Context(), id, evidence.Record{
+			GateVerdict: string(evidence.GateVerdictPassed),
+			Artifacts: map[string]any{
+				"findings":        findings,
+				"guidance":        []wire.ScanGuidanceSummary{},
+				"findings_count":  len(findings),
+				"findings_stored": len(findings),
+			},
+		}))
+		testutil.FailErr(t, "record events "+id, store.Findings.RecordFindingEvents(t.Context(), completed, introduced, nil, at))
+	}
+
+	// scanner-a first saw the advisory at t0 (before cutoff t1); scanner-b first saw the same advisory at t2 (after cutoff t1).
+	insert("scan-a-1", "scanner-a", "snap-1", t0, []wire.SecurityFinding{advA}, []wire.SecurityFinding{advA})
+	insert("scan-a-2", "scanner-a", "snap-2", t2, []wire.SecurityFinding{advA}, nil)
+	insert("scan-b-2", "scanner-b", "snap-2", t2, []wire.SecurityFinding{advB, freshOnly}, []wire.SecurityFinding{advB, freshOnly})
+
+	sinceStr := t1.Format(time.RFC3339)
+	orders := [][]any{
+		{"scan-a-2", "scan-b-2"},
+		{"scan-b-2", "scan-a-2"},
+	}
+
+	for _, order := range orders {
+		rawFindings, err := reg.Run(t.Context(), "scan_query", map[string]any{
+			"scan_ids":         order,
+			"view":             "findings",
+			"introduced_since": sinceStr,
+		}, tctx)
+		testutil.FailErr(t, "findings query", err)
+		var fResp wire.ScanQueryResponse
+		testutil.FailErr(t, "unmarshal findings", json.Unmarshal([]byte(rawFindings), &fResp))
+		if fResp.TotalMatch != 1 || len(fResp.Findings) != 1 || fResp.Findings[0].RuleID != "rule-fresh" {
+			t.Fatalf("order=%v view=findings: got total=%d findings=%+v, want only [rule-fresh] (merged advisory introduced at t0 must be excluded)", order, fResp.TotalMatch, fResp.Findings)
+		}
+
+		rawGroups, err := reg.Run(t.Context(), "scan_query", map[string]any{
+			"scan_ids":         order,
+			"view":             "groups",
+			"introduced_since": sinceStr,
+		}, tctx)
+		testutil.FailErr(t, "groups query", err)
+		var gResp struct {
+			TotalMatch int `json:"total_match"`
+		}
+		testutil.FailErr(t, "unmarshal groups", json.Unmarshal([]byte(rawGroups), &gResp))
+		if gResp.TotalMatch != 1 {
+			t.Fatalf("order=%v view=groups: total_match = %d, want 1 (merged advisory introduced at t0 must be excluded)", order, gResp.TotalMatch)
+		}
 	}
 }
