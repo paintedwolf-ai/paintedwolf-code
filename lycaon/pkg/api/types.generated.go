@@ -8337,9 +8337,9 @@ type ReviewSettingsResponse struct {
 	Scope       SettingsScope       `json:"scope"`
 	ReviewPaths []ContentReviewRule `json:"review_paths"`
 	// Rules owned directly by the requested scope (editable layer).
-	OwnedReviewPaths []ContentReviewRule `json:"owned_review_paths,omitempty"`
+	OwnedReviewPaths []ContentReviewRule `json:"owned_review_paths"`
 	// Read-only rules inherited from lower layers (bundled or global).
-	InheritedReviewPaths []ContentReviewRule `json:"inherited_review_paths,omitempty"`
+	InheritedReviewPaths []ContentReviewRule `json:"inherited_review_paths"`
 	// Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
 	Revision   string   `json:"revision,omitempty"`
 	MergedFrom []string `json:"merged_from"`
@@ -8353,6 +8353,12 @@ func (v ReviewSettingsResponse) MarshalJSON() ([]byte, error) {
 	value := wire(v)
 	if value.ReviewPaths == nil {
 		value.ReviewPaths = []ContentReviewRule{}
+	}
+	if value.OwnedReviewPaths == nil {
+		value.OwnedReviewPaths = []ContentReviewRule{}
+	}
+	if value.InheritedReviewPaths == nil {
+		value.InheritedReviewPaths = []ContentReviewRule{}
 	}
 	if value.MergedFrom == nil {
 		value.MergedFrom = []string{}
