@@ -73,6 +73,9 @@ func TestGapNeedsListTheWitnessingAssignments(t *testing.T) {
 	}
 	res, err := Analyze([]Guard{{Site: "or", Atoms: atoms}}, orOf, Constraints{})
 	contractcheck.FailErr(t, "Analyze failed", err)
+	if len(res.Gaps) != len(atoms) {
+		t.Fatalf("or gaps = %d, want %d", len(res.Gaps), len(atoms))
+	}
 	for _, g := range res.Gaps {
 		if len(g.Needs) != 1 || len(g.Missing) != 1 {
 			t.Fatalf("gap = %+v", g)
