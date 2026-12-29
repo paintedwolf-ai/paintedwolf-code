@@ -401,7 +401,8 @@ def _case_interrupted_publication(family: str, work: Path) -> dict:
         if pointer_after_interrupt["generation"] != pub1["generation"]:
             raise CaseFailed("interrupted publication mutated current.json pointer before interruption")
 
-        recovered = _publish(family, rec1, dst1, store, origin, catalog, pub1["generation"], "recover")
+        resumed_after_interrupt = _publish(family, rec2, dst2, store, origin, catalog, pub1["generation"])
+        recovered = _publish(family, rec1, dst1, store, origin, catalog, resumed_after_interrupt["generation"], "recover")
         resumed = _publish(family, rec2, dst2, store, origin, catalog, recovered["generation"])
         uri = _channel_uri(family, origin, store, arch)
         root = work / "install-root"

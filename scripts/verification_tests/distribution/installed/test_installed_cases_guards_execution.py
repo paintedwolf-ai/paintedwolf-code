@@ -182,7 +182,7 @@ class LowDiskAndContentGuardTests(unittest.TestCase):
                 patch.object(desktop_low_disk, '_fill_to_enospc',
                              return_value={'enospc_hit': True, 'free_bytes_after_fill': 0, 'ballast_path': str(ballast)}),
             ):
-                res = desktop_low_disk.execute_low_disk_recovery(
+                res = desktop_low_disk.execute_low_and_full_disk(
                     {'artifact': {'id': 'a'}, 'source_commit': '0' * 40, 'environment_id': 'e', 'variant_id': 'v'},
                     Path(tmp) / 'ev',
                 )
