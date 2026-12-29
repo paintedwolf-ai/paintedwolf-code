@@ -161,15 +161,15 @@ export function EditReviewSettingsPanel(props: Props) {
   });
 
   createEffect(
-    () => [props.settingsStore.state.review, activeScopeKey()] as const,
-    ([review, scopeKey]) => {
+    () => [props.settingsStore.state.review, activeScopeKey(), activeScope().projectId] as const,
+    ([review, scopeKey, scopeProjectId]) => {
       const scopeChanged = lastScopeKey !== undefined && lastScopeKey !== scopeKey;
       const prevScopeKey = lastScopeKey;
       const prevProjectId = lastScopeProjectId;
       const prevReview = lastReview;
       const prevWasStale = prevReview != null && prevReview === currentStaleReview;
       lastScopeKey = scopeKey;
-      lastScopeProjectId = activeScope().projectId;
+      lastScopeProjectId = scopeProjectId;
       lastReview = review;
 
       if (scopeChanged) {
