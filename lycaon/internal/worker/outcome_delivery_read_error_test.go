@@ -41,6 +41,15 @@ func (p *recordingSummaryProjection) Append(_ context.Context, _ string, in work
 	return in.Status, nil
 }
 
+type recordingCancellationProjection struct {
+	cards *atomic.Int32
+}
+
+func (p *recordingCancellationProjection) Append(context.Context, string, workeroutcomes.CancellationInput) error {
+	p.cards.Add(1)
+	return nil
+}
+
 type outcomeDeliveryProbe struct {
 	results  *workeroutcomes.Results
 	proofs   atomic.Int32
@@ -152,9 +161,11 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 			flaky.failReads.Store(1)
 
 			summaries := &recordingSummaryProjection{}
+			cancellations := &recordingCancellationProjection{cards: &summaries.cards}
 			results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{
-				Tasks:     flaky,
-				Summaries: summaries,
+				Tasks:         flaky,
+				Summaries:     summaries,
+				Cancellations: cancellations,
 			})
 			probe := &outcomeDeliveryProbe{results: results}
 			bridge := &SessionOutcomeBridge{
@@ -181,13 +192,17 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 				t.Fatalf("pending outcomes after failed read = %+v, want [%s]", pending, task.ID)
 			}
 
-			// Second attempt succeeds: exactly one card, one proof, one wake, and outcome acknowledged.
+			// Second attempt succeeds: one card, one proof, expected wake count, and outcome acknowledged.
 			if err := poller.deliverOutcome(ctx, task); err != nil {
 				t.Fatalf("second deliverOutcome err = %v", err)
 			}
-			if summaries.cards.Load() != 1 || probe.proofs.Load() != 1 || probe.wakes.Load() != 1 {
-				t.Fatalf("after recovery got cards=%d proofs=%d wakes=%d, want 1/1/1",
-					summaries.cards.Load(), probe.proofs.Load(), probe.wakes.Load())
+			wantWakes := int32(1)
+			if status == api.WorkerStatusCanceled {
+				wantWakes = 0
+			}
+			if summaries.cards.Load() != 1 || probe.proofs.Load() != 1 || probe.wakes.Load() != wantWakes {
+				t.Fatalf("after recovery got cards=%d proofs=%d wakes=%d, want 1/1/%d",
+					summaries.cards.Load(), probe.proofs.Load(), probe.wakes.Load(), wantWakes)
 			}
 			pending, err = q.ListPendingOutcomes(ctx)
 			testutil.FailErr(t, "list pending after recovery", err)
@@ -212,9 +227,11 @@ func TestDeliverOutcomeAbsentJobPreservesExistingBehavior(t *testing.T) {
 			absentTask.ID = "job-does-not-exist"
 
 			summaries := &recordingSummaryProjection{}
+			cancellations := &recordingCancellationProjection{cards: &summaries.cards}
 			results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{
-				Tasks:     q,
-				Summaries: summaries,
+				Tasks:         q,
+				Summaries:     summaries,
+				Cancellations: cancellations,
 			})
 			probe := &outcomeDeliveryProbe{results: results}
 			bridge := &SessionOutcomeBridge{
