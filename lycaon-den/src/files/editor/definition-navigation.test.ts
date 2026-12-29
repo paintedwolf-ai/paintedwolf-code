@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { createRoot, onCleanup } from "solid-js";
+import { createRoot, createSignal, flush, onCleanup } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import type { SourceDefinitionCandidate } from "../../api/types.ts";
 import type { FileBuffer, ProjectFilesState } from "../documents/files-buffer-state.ts";
 import { createDefinitionNavigation } from "./definition-navigation.ts";
@@ -23,8 +24,9 @@ vi.mock("@codemirror/autocomplete", () => ({ closeCompletion: vi.fn() }));
 type DefinitionResponse = { candidates: SourceDefinitionCandidate[]; truncated: boolean };
 function deferred() {
   let resolve!: (result: DefinitionResponse) => void;
-  const promise = new Promise<DefinitionResponse>((yes) => { resolve = yes; });
-  return { promise, resolve };
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<DefinitionResponse>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
 }
 const candidate = (path: string): SourceDefinitionCandidate => ({
   root_id: "root", path, line: 5, kind: "function", snippet: "function resolve() {}",
@@ -34,7 +36,7 @@ function navigation(request: LycaonClient["resolveProjectSourceDefinition"]) {
     const subject = createDefinitionNavigation({
       projectId: () => "project", state: () => ({ activeKey: "source" }) as ProjectFilesState,
       activeBuffer: () => ({ key: "source", kind: "text", rootId: "root", path: "source.ts" }) as FileBuffer,
-      client: () => ({ resolveProjectSourceDefinition: request }) as LycaonClient,
+      client: () => stubClient({ resolveProjectSourceDefinition: request }),
       sourceSessionId: () => "session", rootLabelFor: () => "Project root",
       cursor: () => ({ line: 2, col: 3 }),
     });
@@ -90,6 +92,109 @@ describe("definition navigation request lifetime", () => {
     window.dispatchEvent(afterDispose);
     expect(afterDispose.defaultPrevented).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("cancels an in-flight lookup on disposal so late success cannot navigate or open picker", async () => {
+    const pending = deferred();
+    const subject = navigation(vi.fn(() => pending.promise));
+    const request = subject.runGoToDefinition();
+    subject.dispose();
+    expect(clearPending).toHaveBeenCalledTimes(1);
+
+    pending.resolve({ candidates: [candidate("late-after-dispose.ts")], truncated: false });
+    await request;
+
+    expect(openBuffer).not.toHaveBeenCalled();
+    expect(pushJump).not.toHaveBeenCalled();
+    expect(subject.definitionPicker()).toBeNull();
+    expect(subject.definitionNotice()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("cancels an in-flight lookup on disposal so late failure does not schedule a notice timer", async () => {
+    const pending = deferred();
+    const subject = navigation(vi.fn(() => pending.promise));
+    const request = subject.runGoToDefinition();
+    subject.dispose();
+    expect(clearPending).toHaveBeenCalledTimes(1);
+
+    pending.reject(new Error("network lost"));
+    await request;
+
+    expect(subject.definitionNotice()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("scoping disposal cleanup to the owning observer leaves a newer observer's lookup intact", async () => {
+    const secondPending = deferred();
+    const request = vi.fn(() => secondPending.promise);
+    const outer = createRoot((disposeOuter) => {
+      const subject = createDefinitionNavigation({
+        projectId: () => "project", state: () => ({ activeKey: "source" }) as ProjectFilesState,
+        activeBuffer: () => ({ key: "source", kind: "text", rootId: "root", path: "source.ts" }) as FileBuffer,
+        client: () => stubClient({ resolveProjectSourceDefinition: request }),
+        sourceSessionId: () => "session", rootLabelFor: () => "Project root",
+        cursor: () => ({ line: 2, col: 3 }),
+      });
+      onCleanup(subject.clearNoticeTimer);
+      return { subject, disposeOuter };
+    });
+
+    const disposeFirst = createRoot((d) => {
+      outer.subject.observeKeyboardAndBuffer();
+      return d;
+    });
+    const disposeSecond = createRoot((d) => {
+      outer.subject.observeKeyboardAndBuffer();
+      return d;
+    });
+    try {
+      const lookup = outer.subject.runGoToDefinition();
+      // Disposing the superseded first observer must NOT cancel the second observer's lookup.
+      disposeFirst();
+      secondPending.resolve({ candidates: [candidate("live-observer.ts")], truncated: false });
+      await lookup;
+      expect(openBuffer).toHaveBeenCalledTimes(1);
+      expect(openBuffer).toHaveBeenCalledWith("project", expect.objectContaining({ path: "live-observer.ts" }));
+    } finally {
+      disposeSecond();
+      outer.disposeOuter();
+    }
+  });
+
+  it("cancels an in-flight lookup when switching projects even if activeKey matches", async () => {
+    const pending = deferred();
+    const request = vi.fn(() => pending.promise);
+    const [projectId, setProjectId] = createSignal("project-a");
+    const subject = createRoot((dispose) => {
+      const nav = createDefinitionNavigation({
+        projectId,
+        state: () => ({ activeKey: "source" }) as ProjectFilesState,
+        activeBuffer: () => ({ key: "source", kind: "text", rootId: "root", path: "source.ts" }) as FileBuffer,
+        client: () => stubClient({ resolveProjectSourceDefinition: request }),
+        sourceSessionId: () => "session",
+        rootLabelFor: () => "Project root",
+        cursor: () => ({ line: 2, col: 3 }),
+      });
+      onCleanup(nav.clearNoticeTimer);
+      nav.observeKeyboardAndBuffer();
+      return { ...nav, dispose };
+    });
+    try {
+      flush();
+      const lookup = subject.runGoToDefinition();
+      setProjectId("project-b");
+      flush();
+      expect(clearPending).toHaveBeenCalledTimes(1);
+
+      pending.resolve({ candidates: [candidate("wrong-project.ts")], truncated: false });
+      await lookup;
+      expect(openBuffer).not.toHaveBeenCalled();
+      expect(pushJump).not.toHaveBeenCalled();
+      expect(subject.definitionPicker()).toBeNull();
+    } finally {
+      subject.dispose();
+    }
   });
 });
 

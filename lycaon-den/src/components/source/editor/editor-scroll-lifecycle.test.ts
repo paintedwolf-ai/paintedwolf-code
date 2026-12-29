@@ -33,10 +33,23 @@ describe("editor scroll lifecycle", () => {
     expect(settled).toHaveBeenCalledTimes(1);
   });
 
-  it("reports measures apart from viewport swaps", () => {
+  it("reports stationary measures apart from viewport swaps", () => {
     view = new EditorView({ doc: "one\ntwo", extensions: editorScrollLifecycle("files"), parent: document.body });
+    recorded.length = 0;
     (view as unknown as { measure(): void }).measure();
     expect(recorded.at(-1)?.[0]).toBe("files.measure");
+    expect(recorded.at(-1)?.[1]).toBeGreaterThanOrEqual(0);
+
+    // Discriminate viewportSwap vs stationary measure attribution and duration forwarding.
+    recorded.length = 0;
+    for (const listener of view.state.facet(EditorView.measureTiming)) {
+      listener(12.5, true);
+      listener(3.25, false);
+    }
+    expect(recorded).toEqual([
+      ["files.viewportSwap", 12.5],
+      ["files.measure", 3.25],
+    ]);
   });
 
   it("reports each surface's cost under its own name", () => {

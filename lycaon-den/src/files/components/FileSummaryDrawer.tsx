@@ -264,6 +264,7 @@ export function FileSummaryDrawer(props: Props) {
           try {
             result = await client.getFileBriefing(id, briefing, sessionId);
           } catch (requestError) {
+            if (cancelled) return;
             if (!isApiErrorCode(requestError, ["file_briefing_not_found"])) {
               throw requestError;
             }

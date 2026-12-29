@@ -37,6 +37,10 @@ function accentFamily(tokens: TokenValues, accent: Rgba): Record<string, string>
   const shadow = color(tokens, "shadow");
   if (!background || !shadow) return {};
   const signal = legibleInk(accent, background, background, BOUNDARY_FLOOR);
+  const brandField = color(tokens, "brand-field");
+  const brandGlyphMark = brandField
+    ? formatHexColor(legibleInk(accent, brandField, brandField, BOUNDARY_FLOOR))
+    : undefined;
   const hover = formatHexColor(mixColors(shadow, 12, accent));
   const onAccent = formatHexColor(readableOn(accent, background));
   return {
@@ -48,6 +52,7 @@ function accentFamily(tokens: TokenValues, accent: Rgba): Record<string, string>
     "on-accent-warm": onAccent,
     "accent-text": formatHexColor(legibleInk(accent, background, background, TEXT_FLOOR)),
     "accent-signal": formatHexColor(signal),
+    ...(brandGlyphMark ? { "brand-glyph-mark": brandGlyphMark } : {}),
     selection: formatHexColor(mixColors(signal, 10, background)),
     "selection-strong": formatHexColor(mixColors(signal, 32, background)),
   };

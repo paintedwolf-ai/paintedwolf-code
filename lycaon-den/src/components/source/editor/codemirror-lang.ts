@@ -462,7 +462,7 @@ const DETECTED_LANGUAGE_TO_EXT: Record<string, CatalogKey> = {
 export function languageLabelForPath(path: string): string {
   const base = basenameOf(path);
   const ext = extensionOf(base);
-  const byName = BASENAMES[base];
+  const byName = Object.hasOwn(BASENAMES, base) ? BASENAMES[base] : undefined;
   if (byName) return byName.label;
   if (isCommentedJsonConfig(base)) return "JSON";
   const entry = ext ? catalogEntry(ext) : undefined;
@@ -475,7 +475,9 @@ export function languageLabelForDetectedLanguage(language: string, path: string)
   const key = language.trim().toLowerCase();
   if (!key) return languageLabelForPath(path);
   if (key === "vimdoc" && extensionOf(basenameOf(path)) === "txt") return PLAIN_TEXT_LABEL;
-  const known = DETECTED_LANGUAGE_TO_LABEL[key] ?? catalogEntry(key)?.label;
+  const known = (Object.hasOwn(DETECTED_LANGUAGE_TO_LABEL, key)
+    ? DETECTED_LANGUAGE_TO_LABEL[key]
+    : undefined) ?? catalogEntry(key)?.label;
   return known ?? formatSentenceCase(key);
 }
 
