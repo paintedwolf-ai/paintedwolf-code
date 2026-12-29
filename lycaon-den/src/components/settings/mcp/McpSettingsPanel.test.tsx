@@ -1625,18 +1625,18 @@ describe("McpSettingsPanel", () => {
     const proj1Row: McpProvider = {
       id: "docs",
       enabled: false,
-      class: "web",
+      class: "local",
       transport: "http",
-      url: "https://docs.example.com/mcp",
+      url: "http://127.0.0.1:8765/mcp",
       tool_loading: "auto",
       source: "override",
     };
     const proj2Row: McpProvider = {
       id: "docs",
       enabled: false,
-      class: "web",
+      class: "local",
       transport: "http",
-      url: "https://docs.example.com/mcp",
+      url: "http://127.0.0.1:8765/mcp",
       tool_loading: "auto",
       source: "override",
     };
