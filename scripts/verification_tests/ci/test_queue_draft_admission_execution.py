@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from ci_policy import batch_prs as batch
-from ci_policy import queue_removal
+from ci_policy import maintenance, queue_removal
 from ci_policy.queue_batching import coordinator, github
 from ci_policy.queue_batching.selection import PREFIX
 
@@ -168,3 +168,68 @@ class QueueRemovalTests(unittest.TestCase):
     def test_removal_without_a_failed_job_posts_nothing(self):
         self.assertEqual(self.notify([RUN], [{'name': 'lint', 'conclusion': 'success'}]), (False, []))
         self.assertEqual(self.notify([], []), (False, []))
+
+    def test_manual_withdrawal_does_not_comment_on_old_failed_stay(self):
+        posted = []
+        def api(path, method='GET', body=None):
+            if method == 'POST':
+                posted.append((path, body['body']))
+                return None
+            return {'workflow_runs': [RUN]}
+        with patch.object(queue_removal, 'api', api), \
+                patch.object(queue_removal, 'pages', lambda *_: [{'name': 'lint', 'conclusion': 'failure'}]):
+            self.assertFalse(queue_removal.notify('o/r', 12, reason='MANUAL'))
+        self.assertEqual(posted, [])
+
+    def test_stale_merge_group_before_current_stay_is_ignored(self):
+        old_run = {**RUN, 'created_at': '2026-10-01T12:00:00Z'}
+        new_run = {**RUN, 'id': 99, 'created_at': '2026-10-01T12:06:00Z'}
+        posted = []
+        def api_with(runs):
+            def api(path, method='GET', body=None):
+                if method == 'POST':
+                    posted.append((path, body['body']))
+                    return None
+                return {'workflow_runs': runs}
+            return api
+        jobs = [{'name': 'lint', 'conclusion': 'failure'}]
+        with patch.object(queue_removal, 'api', api_with([old_run])), patch.object(queue_removal, 'pages', lambda *_: jobs):
+            self.assertFalse(queue_removal.notify('o/r', 12, reason='CHECKS_FAILED', enqueued_at='2026-10-01T12:05:00Z'))
+        self.assertEqual(posted, [])
+        with patch.object(queue_removal, 'api', api_with([new_run, old_run])), patch.object(queue_removal, 'pages', lambda *_: jobs):
+            self.assertTrue(queue_removal.notify('o/r', 12, reason='CHECKS_FAILED', enqueued_at='2026-10-01T12:05:00Z'))
+        self.assertEqual(len(posted), 1)
+
+
+class MaintenancePublishTests(unittest.TestCase):
+    def _run_publish(self, existing_prs, existing_runs):
+        dispatched = []
+
+        def api(path, method='GET', body=None):
+            if method == 'POST':
+                dispatched.append((path, body))
+                return {'number': 55, 'html_url': 'https://example.test/pr/55'}
+            for workflow, runs in existing_runs.items():
+                if f'/workflows/{workflow}/runs' in path:
+                    return {'workflow_runs': runs}
+            return {'workflow_runs': []}
+
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'o/r'}), \
+                patch.object(maintenance.subprocess, 'run'), \
+                patch.object(maintenance.subprocess, 'check_output', return_value=b'diff-bytes'), \
+                patch.object(maintenance, 'pages', return_value=existing_prs), \
+                patch.object(maintenance, 'api', api):
+            maintenance.publish()
+        return dispatched
+
+    def test_open_pr_without_all_checks_starts_only_missing_ones(self):
+        existing = [{'number': 42, 'state': 'open', 'html_url': 'https://example.test/pr/42'}]
+        dispatched = self._run_publish(existing, {'ci.yml': [{'id': 1}], 'dco.yml': []})
+        self.assertEqual(len(dispatched), 1)
+        self.assertIn('/workflows/dco.yml/dispatches', dispatched[0][0])
+        self.assertEqual(dispatched[0][1]['inputs']['pull_request'], '42')
+
+    def test_human_closed_pr_is_left_alone(self):
+        existing = [{'number': 42, 'state': 'closed', 'html_url': 'https://example.test/pr/42'}]
+        dispatched = self._run_publish(existing, {'ci.yml': [], 'dco.yml': []})
+        self.assertEqual(dispatched, [])

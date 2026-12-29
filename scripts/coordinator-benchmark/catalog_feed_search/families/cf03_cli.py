@@ -59,6 +59,24 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def summarize_verdict(
+    reports: dict[str, FamilyReport],
+    incidents: Sequence[dict[str, object]],
+) -> tuple[bool, bool, str]:
+    """Compute (all_passed, incomplete, verdict), keeping blocked/incomplete runs distinct from defects."""
+    has_defect = any(r.failed > 0 or r.edge_failed > 0 for r in reports.values()) or any(
+        i.get("verdict") == "DEFECT" for i in incidents
+    )
+    has_incomplete = any(
+        r.inconclusive > 0 or r.blocked > 0 or r.edge_blocked > 0 for r in reports.values()
+    )
+    if has_defect:
+        return False, has_incomplete, "defect"
+    if has_incomplete:
+        return False, True, "incomplete"
+    return True, False, "passed"
+
+
 def run_cf03_cli(args: argparse.Namespace) -> int:
     repo_root = Path(args.repo_root).resolve() if args.repo_root else Path(__file__).resolve().parents[4]
     out_dir = Path(args.out_dir).resolve()
@@ -131,14 +149,14 @@ def run_cf03_cli(args: argparse.Namespace) -> int:
         inc_path.write_text(json.dumps(incidents, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         artifact_files["k02_incidents"] = inc_path
 
-    all_ok = all(r.failed == 0 and r.edge_failed == 0 and r.inconclusive == 0 for r in reports.values()) and all(
-        i.get("verdict") != "DEFECT" for i in incidents
-    )
+    all_ok, incomplete, verdict = summarize_verdict(reports, incidents)
     summary = {
         "card": "CF03",
         "lane": "sidecar",
         "base_seed": args.seed,
         "all_passed": all_ok,
+        "incomplete": incomplete,
+        "verdict": verdict,
         "provenance": provenance.to_dict(),
         "families": {fam: rep.to_dict() for fam, rep in sorted(reports.items())},
         "incidents": incidents,
@@ -168,7 +186,7 @@ def run_cf03_cli(args: argparse.Namespace) -> int:
         out_dir,
         provenance,
         artifact_files,
-        extra={"all_passed": all_ok, "families": selected},
+        extra={"all_passed": all_ok, "incomplete": incomplete, "verdict": verdict, "families": selected},
         replay_command=replay_cmd,
         launch_receipt=launch_receipt,
     )

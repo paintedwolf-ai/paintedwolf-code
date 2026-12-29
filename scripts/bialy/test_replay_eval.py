@@ -22,6 +22,15 @@ class ReplayEval(unittest.TestCase):
         self.assertNotIn("guides", report)
         self.assertIn("tools", report)
 
+    def test_select_skill_preload_enforces_margin_ceiling_and_zero_limit(self):
+        self.assertIsNone(replay_eval.select_skill_preload(["a", "b"], [3.5, 1.0], preload_at=0.0, margin=0.5))
+        self.assertIsNone(replay_eval.select_skill_preload(["a", "b"], [3.5, 3.2], preload_at=3.0, margin=0.5))
+        self.assertIsNone(replay_eval.select_skill_preload(["a", "b"], [4.5, 1.0], preload_at=3.0, margin=0.5))
+        self.assertEqual(
+            replay_eval.select_skill_preload(["a", "b"], [3.5, 2.9], preload_at=3.0, margin=0.5),
+            "a",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

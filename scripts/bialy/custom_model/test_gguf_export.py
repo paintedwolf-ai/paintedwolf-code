@@ -16,12 +16,12 @@ from rendering import TEMPLATE, template_sha256
 import serving_check
 
 
-def write_fixture(path, template):
+def write_fixture(path, template, dtype=None):
     import gguf
     import numpy as np
     writer = gguf.GGUFWriter(path, "llama")
     writer.add_chat_template(template)
-    writer.add_tensor("fixture.weight", np.ones((4,4),dtype=np.float32))
+    writer.add_tensor("fixture.weight", np.ones((4,4),dtype=dtype or np.float32))
     writer.write_header_to_file()
     writer.write_kv_data_to_file()
     writer.write_tensors_to_file()
@@ -70,8 +70,9 @@ class Export(unittest.TestCase):
             self.calls.append("convert")
             write_fixture(Path(command[command.index("--outfile")+1]), self.template)
         else:
+            import numpy as np
             self.calls.append("quantize")
-            shutil.copyfile(command[1],command[2])
+            write_fixture(Path(command[2]), self.template, dtype=np.float16)
 
     def convert(self):
         with patch("gguf_export.checkout_identity",return_value="a"*40), patch("gguf_export.subprocess.run",side_effect=self.run_tool):
@@ -159,6 +160,18 @@ class Export(unittest.TestCase):
         with patch.dict(os.environ, {"FIXTURE_REFUSES_TO_LOAD": "1"}):
             with self.assertRaisesRegex(ValueError, "did not load the artifact"):
                 Server(self.args.server, "model", self.root/"server.log").__enter__()
+
+    def test_unchanged_quantizer_output_is_refused(self):
+        self.merged()
+        def noop_quantizer(command, **kwargs):
+            if "--outfile" in command:
+                write_fixture(Path(command[command.index("--outfile")+1]), self.template)
+            else:
+                shutil.copyfile(command[1], command[2])
+        with patch("gguf_export.checkout_identity", return_value="a"*40), \
+                patch("gguf_export.subprocess.run", side_effect=noop_quantizer):
+            with self.assertRaisesRegex(ValueError, "unquantized"):
+                convert(self.args)
 
 
 if __name__ == "__main__":

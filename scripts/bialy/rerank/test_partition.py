@@ -49,6 +49,17 @@ class Partition(unittest.TestCase):
             self.assertEqual((value["epoch"], value["val_examples"]), (3, 20))
         self.assertEqual(partition.measures(None, 1, 512, 0.5, 0.6, 0.3, 10, 2)["val_loss"], 0.5)
 
+    def test_explicit_empty_val_dump_is_refused(self):
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--dump", action="append", default=[])
+        parser.add_argument("--val-fraction", type=float, default=0.1)
+        parser.add_argument("--max-rows", type=int, default=0)
+        partition.arguments(parser)
+        args = parser.parse_args(["--dump", "train-a", "--val-dump", "empty"])
+        dumps = {"train-a": [1, 2, 3, 4], "empty": []}
+        with self.assertRaisesRegex(ValueError, "empty|no rows"):
+            partition.examples(args, random.Random(7), dumps.__getitem__, lambda rows, rng: sorted(rows))
+
 
 if __name__ == "__main__":
     unittest.main()

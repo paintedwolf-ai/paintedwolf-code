@@ -574,6 +574,33 @@ class TestCF03Families(unittest.TestCase):
                 {"catalog_failed": 1, "catalog_incomplete": 1, "catalog_refreshing": 1},
             )
 
+    def test_cf03_cli_reports_blocked_runs_as_incomplete_not_all_passed(self) -> None:
+        from catalog_feed_search.families.cf03_cli import summarize_verdict
+
+        rep = FamilyReport("K02", "sidecar", BASE_SEED_PRIMARY, 1, 0)
+        rep.record_blocked("fixture could not be established")
+        all_ok, incomplete, verdict = summarize_verdict({"K02": rep}, [])
+        self.assertFalse(all_ok)
+        self.assertTrue(incomplete)
+        self.assertEqual(verdict, "incomplete")
+
+        edge_rep = FamilyReport("K07", "sidecar", BASE_SEED_PRIMARY, 0, 1)
+        edge_rep.record_edge("edge_1", False, {"reason": "blocked"}, blocked=True)
+        all_ok2, incomplete2, verdict2 = summarize_verdict({"K07": edge_rep}, [])
+        self.assertFalse(all_ok2)
+        self.assertTrue(incomplete2)
+        self.assertEqual(verdict2, "incomplete")
+
+    def test_snapshot_reflects_edit_rejects_unchanged_snapshot(self) -> None:
+        from catalog_feed_search.families.cf03_k03_k04_k07 import _snapshot_reflects_edit
+
+        stale = {"latest_snapshot_id": "s1", "latest_manifest_id": "m1", "chunk_ids": ["c1"]}
+        same_manifest = {"latest_snapshot_id": "s2", "latest_manifest_id": "m1", "chunk_ids": ["c1"]}
+        edited = {"latest_snapshot_id": "s2", "latest_manifest_id": "m2", "chunk_ids": ["c1", "c2"]}
+        self.assertFalse(_snapshot_reflects_edit(stale, prev_snapshot_id="s1", prev_manifest_id="m1", prev_chunk_ids={"c1"}))
+        self.assertFalse(_snapshot_reflects_edit(same_manifest, prev_snapshot_id="s1", prev_manifest_id="m1", prev_chunk_ids={"c1"}))
+        self.assertTrue(_snapshot_reflects_edit(edited, prev_snapshot_id="s1", prev_manifest_id="m1", prev_chunk_ids={"c1"}))
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

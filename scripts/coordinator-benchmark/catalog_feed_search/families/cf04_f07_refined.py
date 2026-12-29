@@ -208,9 +208,10 @@ with tempfile.TemporaryDirectory(prefix="cf04-f07-mi-") as tmp_s:
         during_samples = []
         for idx in range(6):
             ws = client.get_source_workspace(pid)
-            summary = count_workspace_live_watchers(ws.json_body) if isinstance(ws.json_body, dict) else {}
+            summary = count_workspace_live_watchers(ws.json_body) if ws.status == 200 and isinstance(ws.json_body, dict) else {}
             during_samples.append({
                 "poll_idx": idx,
+                "status": ws.status,
                 "watch_state": (summary.get("by_root") or {}).get(rid),
             })
             if idx < 5:
@@ -235,9 +236,11 @@ with tempfile.TemporaryDirectory(prefix="cf04-f07-mi-") as tmp_s:
 
         subprocess.run(["umount", "-l", str(mnt)], check=False)
 
-        remained_live_all_5s = all(s["watch_state"] == "live" for s in during_samples)
-        passed = bool(mi_before and not mi_during and mi_after) and bound and not remained_live_all_5s
-        passed = passed and read_during.status != 200 and browse_during.status != 200 and read_after.status == 200
+        valid_during_polls = all(s["status"] == 200 and s["watch_state"] is not None for s in during_samples)
+        remained_live_all_5s = valid_during_polls and all(s["watch_state"] == "live" for s in during_samples)
+        outage_detected = valid_during_polls and any(s["watch_state"] != "live" for s in during_samples)
+        passed = bool(mi_before and not mi_during and mi_after) and bound and outage_detected
+        passed = passed and (400 <= read_during.status < 600) and (400 <= browse_during.status < 600) and read_after.status == 200
         passed = passed and sse_ready and post_remount_sse_observed
         print(json.dumps({
             "check": "F07-2-linux-mountinfo-unmount-remount",
@@ -312,7 +315,21 @@ def main(argv: list[str] | None = None) -> int:
         prov,
         {"f07_refined_results": res_path},
         {"family": "F07-refined", "checks": list(results.keys())},
-        replay_command=["python3", "-m", "catalog_feed_search.families.cf04_f07_refined", "--out-dir", "."],
+        replay_command=[
+            "python3",
+            "-m",
+            "catalog_feed_search.families.cf04_f07_refined",
+            "--engine-bin",
+            args.engine_bin,
+            "--d1-worktree",
+            args.d1_worktree,
+            "--d1-commit",
+            args.d1_commit,
+            "--d1-tree",
+            args.d1_tree,
+            "--out-dir",
+            ".",
+        ],
     )
     print(json.dumps(results, indent=2, sort_keys=True))
     return 0 if results and all(result["verdict"] == "PASS" for result in results.values()) else 1

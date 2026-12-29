@@ -90,6 +90,20 @@ class TrainerProbabilities(unittest.TestCase):
     def test_a_joint_head_answers_every_option_in_one_forward(self):
         self.assertEqual(self.probabilities(False), ({"command": 0.25, "grep": 0.75}, 1))
 
+    def test_compare_probs_requires_identical_keys_and_finite_values(self):
+        self.assertAlmostEqual(
+            parity_probe.compare_probs({"a": 0.2, "b": 0.8}, {"a": 0.25, "b": 0.79}),
+            0.05,
+        )
+        with self.assertRaises(ValueError):
+            parity_probe.compare_probs({"a": 0.2, "b": 0.01}, {"a": 0.2})
+        with self.assertRaises(ValueError):
+            parity_probe.compare_probs({"a": 0.2}, {"a": 0.2, "extra": 0.9})
+        with self.assertRaises(ValueError):
+            parity_probe.compare_probs({"a": 0.2}, {"a": float("nan")})
+        with self.assertRaises(ValueError):
+            parity_probe.compare_probs({"a": float("inf")}, {"a": 0.2})
+
 
 if __name__ == "__main__":
     unittest.main()
