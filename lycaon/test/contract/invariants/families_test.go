@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/errortext"
 	"github.com/lycaon/lycaon/test/contract/invariants/failclosed"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
+	"github.com/lycaon/lycaon/test/contract/invariants/gosafety"
 	"github.com/lycaon/lycaon/test/contract/invariants/messageclassifier"
 	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 	"github.com/lycaon/lycaon/test/contract/invariants/providerboundary"
@@ -42,6 +43,7 @@ var coreFamilies = []invariants.Family{
 	failclosed.Family,
 	untypedboundary.Family,
 	classification.Family,
+	gosafety.Family,
 }
 
 // structuralFamilies registers cross-tree structural invariant families.

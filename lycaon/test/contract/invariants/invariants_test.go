@@ -66,6 +66,7 @@ func TestInvariants(t *testing.T) {
 		"error-text":         true,
 		"fail-closed":        true,
 		"forbidden-calls":    true,
+		"go-safety":          true,
 		"message-classifier": true,
 		"outbox-closure":     true,
 		"provider-boundary":  true,
