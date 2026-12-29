@@ -153,7 +153,7 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 	}
 	// Re-verify each recorded applied path against the live filesystem before
 	// skipping it on retry, matching loadProgress validation.
-	filesByRel := make(map[string]manifestEntry, len(marker.Files))
+	filesByRel := make(map[string]PendingFile, len(marker.Files))
 	for _, fe := range marker.Files {
 		filesByRel[fe.RelPath] = fe
 	}

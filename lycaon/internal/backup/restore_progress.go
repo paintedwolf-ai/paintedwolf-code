@@ -139,7 +139,7 @@ func (r *pendingRestore) readProgress() error {
 	return nil
 }
 
-func (r *pendingRestore) verifyInstalledEntry(entry manifestEntry) (bool, error) {
+func (r *pendingRestore) verifyInstalledEntry(entry PendingFile) (bool, error) {
 	destination := filepath.Join(filepath.Dir(r.markerPath), filepath.FromSlash(r.marker.liveRelPath(entry.RelPath)))
 	info, err := os.Lstat(destination)
 	if os.IsNotExist(err) {
