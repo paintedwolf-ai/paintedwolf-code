@@ -272,6 +272,7 @@ export function hasExplicitProjectScope(query: string): boolean {
     (occurrence) =>
       !occurrence.negated &&
       occurrence.field === "project" &&
+      occurrence.value.trim() !== "" &&
       occurrence.value.toLowerCase() !== "current",
   );
 }

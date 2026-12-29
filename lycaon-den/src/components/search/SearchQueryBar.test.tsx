@@ -514,4 +514,47 @@ describe("SearchQueryBar", () => {
       screen.getByTestId("search-scope-current").getAttribute("aria-pressed"),
     ).toBe("false");
   });
+
+  it("switches to Everything when typing an explicit project filter, restores prior scope on removal, and ignores bare project: or NOT project:", () => {
+    const [query, setQuery] = createSignal("project:current");
+    render(() => (
+      <SearchQueryBar
+        query={query()}
+        originProjectId="proj-a"
+        originName="Alpha"
+        onQueryChange={setQuery}
+      />
+    ));
+
+    const input = screen.getByTestId("search-query-input") as HTMLInputElement;
+    const currentBtn = screen.getByTestId("search-scope-current");
+    const everythingBtn = screen.getByTestId("search-scope-everything");
+
+    // Bare project: before a value must not switch scope.
+    fireEvent.input(input, { target: { value: "project:" } });
+    flush();
+    expect(currentBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(everythingBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Typing an explicit positive project filter lets it win and switches control to Everything.
+    fireEvent.input(input, { target: { value: "project:demo auth" } });
+    flush();
+    expect(query()).toBe("project:demo auth");
+    expect(everythingBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(currentBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Deleting the explicit project filter restores the prior This project scope.
+    fireEvent.input(input, { target: { value: "auth" } });
+    flush();
+    expect(query()).toBe("auth project:current");
+    expect(currentBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(everythingBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Negated project filter alone does not change scope.
+    fireEvent.input(input, { target: { value: "NOT project:other auth" } });
+    flush();
+    expect(query()).toBe("NOT project:other auth project:current");
+    expect(currentBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(everythingBtn.getAttribute("aria-pressed")).toBe("false");
+  });
 });
