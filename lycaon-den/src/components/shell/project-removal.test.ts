@@ -173,7 +173,7 @@ describe("project removal controller",()=>{
     });
     await f.remove("p");
     expect(f.review).toHaveBeenCalledTimes(2);
-    expect(f.review).toHaveBeenNthCalledWith(1, null, "p", []);
+    expect(f.review).toHaveBeenNthCalledWith(1, null, "p");
     expect(f.review).toHaveBeenNthCalledWith(2, null, "p", [bg1]);
     expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();
     expect(f.retire).toHaveBeenCalledWith("p");
@@ -212,7 +212,7 @@ describe("project removal controller",()=>{
     });
     await f.remove("p");
     expect(f.review).toHaveBeenCalledTimes(3);
-    expect(f.review).toHaveBeenNthCalledWith(1, null, "p", []);
+    expect(f.review).toHaveBeenNthCalledWith(1, null, "p");
     expect(f.review).toHaveBeenNthCalledWith(2, null, "p", [bg1]);
     expect(f.review).toHaveBeenNthCalledWith(3, null, "p", [bg1, bg2]);
     expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();

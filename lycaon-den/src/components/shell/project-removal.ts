@@ -113,7 +113,9 @@ export function createProjectRemoval(options: {
       );
       const selected = skipReview
         ? []
-        : await options.review(assessment, projectId, shownBackground);
+        : shownBackground.length > 0
+          ? await options.review(assessment, projectId, shownBackground)
+          : await options.review(assessment, projectId);
       if (selected === null) throw new RemovalCancelled();
       if (typeof client.listProjectBackgroundProcesses === "function") {
         let liveRunning: ProjectBackgroundProcess[] | null = null;
