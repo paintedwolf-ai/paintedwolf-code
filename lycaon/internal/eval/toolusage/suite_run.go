@@ -113,7 +113,7 @@ func RunSuite(ctx context.Context, opts SuiteOptions) (SuiteReport, error) {
 	}
 	report := SuiteReport{Version: 1, SuiteID: opts.Suite.ID, SuiteSHA256: opts.Suite.Digest, Label: opts.Label,
 		ExpectedModel: opts.ExpectedModel, Started: time.Now().UTC(), CaptureDir: opts.CaptureDir, StateDB: opts.StateDB, WorkDir: work}
-	if err := saveSuiteReport(opts.Output, report); err != nil {
+	if err := createSuiteReport(opts.Output, report); err != nil {
 		return report, err
 	}
 	for run := 1; run <= opts.Runs; run++ {
@@ -324,6 +324,22 @@ func (c *liveClient) abortScenario(ctx context.Context, id string) error {
 		return fmt.Errorf("abort session %s: status %d", id, resp.StatusCode)
 	}
 	return nil
+}
+
+func createSuiteReport(path string, report SuiteReport) error {
+	body, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	_, err = fseffect.CreateExclusive(fseffect.ReplaceRequest{Location: fseffect.Location{Root: filepath.Dir(path), Rel: filepath.Base(path)}, Source: bytes.NewReader(append(body, '\n')), Mode: 0o600})
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("report already exists; select a new --out path")
+	}
+	return err
 }
 
 func saveSuiteReport(path string, report SuiteReport) error {
