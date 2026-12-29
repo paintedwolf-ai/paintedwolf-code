@@ -899,6 +899,62 @@ describe("models-editor-model", () => {
     expect(usesWorkerPool(disabled)).toBe(false);
     expect(disabled.agent_pool.models).toHaveLength(1);
   });
+
+  it("enabling worker pool from an empty or blank policy enters pool mode with two rows", () => {
+    const empty: ModelPolicy = {
+      coordinator: { provider_id: "", model: "" },
+      lite: { provider_id: "", model: "" },
+      agent_pool: { selection: "first", models: [] },
+    };
+    expect(usesWorkerPool(empty)).toBe(false);
+
+    const enabledFromEmpty = setWorkerPoolEnabled(empty, true);
+    expect(usesWorkerPool(enabledFromEmpty)).toBe(true);
+    expect(enabledFromEmpty.agent_pool.selection).toBe("random");
+    expect(enabledFromEmpty.agent_pool.models).toEqual([
+      { provider_id: "", model: "" },
+      { provider_id: "", model: "" },
+    ]);
+
+    const singleBlank: ModelPolicy = {
+      ...empty,
+      agent_pool: { selection: "first", models: [{ provider_id: "", model: "" }] },
+    };
+    const enabledFromBlank = setWorkerPoolEnabled(singleBlank, true);
+    expect(usesWorkerPool(enabledFromBlank)).toBe(true);
+    expect(enabledFromBlank.agent_pool.models).toHaveLength(2);
+
+    const disabled = setWorkerPoolEnabled(enabledFromEmpty, false);
+    expect(usesWorkerPool(disabled)).toBe(false);
+    expect(disabled.agent_pool.models).toEqual([{ provider_id: "", model: "" }]);
+  });
+
+  it("pool row helpers preserve pool membership and floor at one row", () => {
+    const twoRows = setWorkerPoolEnabled(
+      {
+        ...policy,
+        agent_pool: {
+          selection: "first",
+          models: [{ provider_id: "openai", model: "gpt-4o-mini" }],
+        },
+      },
+      true,
+    );
+    const threeRows = addPoolRow(twoRows);
+    expect(threeRows.agent_pool.models).toHaveLength(3);
+    expect(usesWorkerPool(threeRows)).toBe(true);
+
+    const backToTwo = removePoolRow(threeRows, 2);
+    expect(backToTwo.agent_pool.models).toHaveLength(2);
+    expect(usesWorkerPool(backToTwo)).toBe(true);
+
+    const backToOne = removePoolRow(backToTwo, 1);
+    expect(backToOne.agent_pool.models).toHaveLength(1);
+    expect(usesWorkerPool(backToOne)).toBe(false);
+
+    const floored = removePoolRow(backToOne, 0);
+    expect(floored.agent_pool.models).toHaveLength(1);
+  });
 });
 
 describe("providerToolCallSupport", () => {

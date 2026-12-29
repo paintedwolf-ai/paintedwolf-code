@@ -502,12 +502,14 @@ export function setWorkerPoolEnabled(
   if (enabled) {
     if (usesWorkerPool(policy)) return policy;
     const worker = workerModelRef(policy);
+    const firstRow =
+      worker.provider_id && worker.model ? worker : { ...EMPTY_MODEL_REF };
     return addPoolRow({
       ...policy,
       agent_pool: {
         ...policy.agent_pool,
         selection: "random",
-        models: worker.provider_id && worker.model ? [worker] : [],
+        models: [firstRow],
       },
     });
   }
