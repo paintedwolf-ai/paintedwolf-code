@@ -94,15 +94,27 @@ func restoreRequestOmissions(ctx context.Context, view *store.CompactionView, so
 	if through == 0 {
 		return rows, nil
 	}
-	notice, err := omissionNoticeForRecall(ctx, recall, historyCoverageNoticeID, from, through)
+	intervals := omittedIntervalsInRange(from-1, through+1, rows)
+	if len(intervals) == 0 {
+		return rows, nil
+	}
+	notices, err := renderOmissionNoticesForIntervals(ctx, recall, intervals, false)
 	if err != nil {
 		return nil, err
 	}
-	at := 0
-	for at < len(rows) && (rows[at].Ord <= 0 || rows[at].ContextPinned) {
-		at++
+	out := slices.Clone(rows)
+	for i := len(notices) - 1; i >= 0; i-- {
+		iv := intervals[i]
+		at := 0
+		for at < len(out) && (out[at].Ord <= 0 || out[at].ContextPinned) {
+			at++
+		}
+		for at < len(out) && out[at].Ord > 0 && out[at].Ord <= iv.Through {
+			at++
+		}
+		out = slices.Insert(out, at, notices[i])
 	}
-	return slices.Insert(slices.Clone(rows), at, *notice), nil
+	return out, nil
 }
 
 func trimRetainedOmissionBounds(from, through int64, rows []api.Message) (int64, int64, bool) {

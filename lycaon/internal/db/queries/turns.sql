@@ -118,6 +118,14 @@ WHERE projection.model_output_id IS NULL
 ORDER BY output.settled_at, output.id
 LIMIT 256;
 
+-- name: ListPendingModelOutputsForSession :many
+SELECT output.*
+FROM model_outputs output
+LEFT JOIN model_output_projections projection ON projection.model_output_id = output.id
+WHERE output.session_id = ? AND projection.model_output_id IS NULL
+ORDER BY output.settled_at, output.id
+LIMIT 256;
+
 -- A live draft without a settled model output holds no response.
 -- name: ListUnsettledLiveDrafts :many
 SELECT message.id

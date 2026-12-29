@@ -152,6 +152,141 @@ func TestCompactionSuffixCannotMaskConcurrentPrefixEdit(t *testing.T) {
 	}
 }
 
+func TestCompactionMultiPageSuffixDetectsEditAndAppendBetweenPages(t *testing.T) {
+	ctx := t.Context()
+	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	total := UncompactedLimit + 5
+	msgs := make([]api.Message, 0, total)
+	for i := range total {
+		msgs = append(msgs, api.Message{
+			ID:      fmt.Sprintf("msg-%03d", i+1),
+			Role:    api.MessageRoleAssistant,
+			Content: fmt.Sprintf("page message %d", i+1),
+		})
+	}
+	testutil.FailErr(t, "seed multi-page transcript", sessionStore.Transcript.AppendMessages(ctx, sess.ID, msgs...))
+	seeded, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read seeded transcript", err)
+	firstRow := seeded[0]
+
+	pageCalls := 0
+	wrapped := &compactionInterleavedStore{
+		Transcript: sessionStore.Transcript,
+		beforeSuffix: func() {
+			pageCalls++
+			if pageCalls != 2 {
+				return
+			}
+			edited := firstRow
+			edited.Content = "edited after page 1"
+			_, updateErr := sessionStore.Transcript.UpdateMessage(ctx, sess.ID, edited.ID, edited)
+			testutil.FailErr(t, "edit page-1 row before page 2", updateErr)
+			testutil.FailErr(t, "append newer row before page 2", sessionStore.Transcript.AppendMessages(ctx, sess.ID,
+				api.Message{ID: "msg-appended-between-pages", Role: api.MessageRoleUser, Content: "new tail row"}))
+		},
+	}
+
+	reader := compactionReader{transcript: wrapped, compaction: sessionStore.Compaction}
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = (UncompactedLimit + 64) * 512
+	if _, _, _, _, _, err := reader.loadPage(ctx, sess, cfg, false); err == nil {
+		t.Fatalf("multi-page loadPage succeeded after page-1 edit and append (pageCalls=%d), want error", pageCalls)
+	}
+	if pageCalls < 2 {
+		t.Fatalf("expected at least 2 suffix page reads to test inter-page mutation, got %d", pageCalls)
+	}
+}
+
+func TestCompactionMultiPageSuffixLoadsWhenEarlierRowEditedBeforeRead(t *testing.T) {
+	ctx := t.Context()
+	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	// Seed a compacted prefix plus more than one page of newer rows.
+	prefixCount := 3
+	newerCount := UncompactedLimit + 5
+	msgs := make([]api.Message, 0, prefixCount+newerCount)
+	for i := range prefixCount + newerCount {
+		msgs = append(msgs, api.Message{
+			ID:      fmt.Sprintf("pre-edit-msg-%03d", i+1),
+			Role:    api.MessageRoleAssistant,
+			Content: fmt.Sprintf("message %d", i+1),
+		})
+	}
+	testutil.FailErr(t, "seed prefix and multi-page suffix", sessionStore.Transcript.AppendMessages(ctx, sess.ID, msgs...))
+	seeded, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read seeded transcript", err)
+	prefixLast := seeded[prefixCount-1]
+	testutil.FailErr(t, "publish compaction view on prefix", sessionStore.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: prefixLast.Ord,
+		CoveredThroughID:  prefixLast.ID,
+		SourceSeq:         prefixLast.Seq,
+		Messages:          []api.Message{{ID: "summary", Role: api.MessageRoleAssistant, Content: "compacted prefix"}},
+	}))
+
+	// Edit a compacted row AFTER more than one page of newer rows, before the read starts.
+	edited := seeded[0]
+	edited.Content = "edited compacted row before read"
+	_, err = sessionStore.Transcript.UpdateMessage(ctx, sess.ID, edited.ID, edited)
+	testutil.FailErr(t, "edit compacted row before read", err)
+
+	reader := compactionReader{transcript: sessionStore.Transcript, compaction: sessionStore.Compaction}
+	suffix, _, err := reader.readBoundedSuffix(ctx, sess.ID, prefixLast.Ord, tailWindowBounds{maxRows: newerCount + 10})
+	testutil.FailErr(t, "read multi-page suffix after pre-read edit to earlier compacted row", err)
+	if len(suffix) != newerCount {
+		t.Fatalf("suffix length = %d, want %d", len(suffix), newerCount)
+	}
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = (UncompactedLimit + 64) * 512
+	loaded, _, _, _, _, err := reader.loadPage(ctx, sess, cfg, false)
+	testutil.FailErr(t, "load multi-page history after pre-read edit to compacted row", err)
+	if len(loaded) < UncompactedLimit+1 {
+		t.Fatalf("loaded %d rows, want > %d", len(loaded), UncompactedLimit)
+	}
+	if loaded[0].Content != "edited compacted row before read" {
+		t.Fatalf("loaded[0].Content = %q, want edited content", loaded[0].Content)
+	}
+}
+
+func TestCompactionMultiPageSuffixLoadsWhenFirstPageExceedsLagLimitBehindClock(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "compaction-lag.db")
+	testdbseed.InsertSession(t, database, "lag-session", testdbseed.DefaultProjectID)
+	sessionStore := store.NewSQL(database)
+	sess, err := sessionStore.Sessions.Get(ctx, "lag-session")
+	testutil.FailErr(t, "get lag session", err)
+
+	total := UncompactedLimit + 5
+	msgs := make([]api.Message, 0, total)
+	for i := range total {
+		msgs = append(msgs, api.Message{
+			ID:      fmt.Sprintf("lag-msg-%03d", i+1),
+			Role:    api.MessageRoleAssistant,
+			Content: fmt.Sprintf("lag message %d", i+1),
+		})
+	}
+	testutil.FailErr(t, "seed multi-page transcript", sessionStore.Transcript.AppendMessages(ctx, sess.ID, msgs...))
+
+	// Advance the session transcript clock more than MaxCompactionRevisionLag ahead of page 1.
+	advancedSeq := int64(total) + messageview.MaxCompactionRevisionLag + 100
+	_, err = database.ExecContext(ctx, "UPDATE sessions SET transcript_seq = ? WHERE id = ?", advancedSeq, sess.ID)
+	testutil.FailErr(t, "advance session transcript clock beyond lag limit", err)
+
+	reader := compactionReader{transcript: sessionStore.Transcript, compaction: sessionStore.Compaction}
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = (UncompactedLimit + 64) * 512
+	loaded, _, _, _, _, err := reader.loadPage(ctx, sess, cfg, false)
+	testutil.FailErr(t, "load multi-page history with first page >4096 behind clock", err)
+	if len(loaded) != total {
+		t.Fatalf("loaded %d rows, want %d", len(loaded), total)
+	}
+}
+
 func TestPersistedCompactionViewRestoresRetainedReasoning(t *testing.T) {
 	database := testdbfixture.Open(t, "reasoning-view.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
