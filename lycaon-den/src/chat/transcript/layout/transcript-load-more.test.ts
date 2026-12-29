@@ -1106,5 +1106,51 @@ describe("createTranscriptPaging", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("clears prepared landing when a seek load fails or is disposed before landing", async () => {
+    const appStore = createAppStore();
+    const prepareLanding = vi.fn();
+    const clearLanding = vi.fn();
+    const { el } = mockStreamHost({
+      scrollTop: 5_000,
+      clientHeight: 500,
+      scrollHeight: () => 50_000,
+    });
+    appStore.actions.installTranscriptBaseline(
+      "s-seek-fail",
+      Array.from({ length: 100 }, (_, i) => older(400 + i)),
+      500,
+      {
+        hasMoreBefore: true,
+        hasMoreAfter: false,
+        bounds: { firstOrd: 1, lastOrd: 500 },
+      },
+    );
+    const listSessionMessages = vi.fn().mockRejectedValueOnce(new Error("network down"));
+    const client = stubClient({ listSessionMessages });
+
+    const stop = createTranscriptPaging(el, {
+      client: () => client,
+      appStore,
+      sessionId: () => "s-seek-fail",
+      geometry: () => ({
+        residentStartPx: 40_000,
+        residentEndPx: 50_000,
+        residentSpan: { firstOrd: 401, lastOrd: 500 },
+        unloaded: { before: 400, after: 0 },
+        prepareLanding,
+        clearLanding,
+      }),
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(prepareLanding).toHaveBeenCalledWith(5_000);
+        expect(clearLanding).toHaveBeenCalled();
+      });
+    } finally {
+      stop.dispose();
+      el.remove();
+    }
+  });
 });
 

@@ -389,9 +389,14 @@ export function createTranscriptRunwayBudget(
     }
   };
 
+  const clearLanding = (): void => {
+    landing = undefined;
+  };
+
   return {
     observe,
     prepareLanding,
+    clearLanding,
     state: () => state,
   };
 }

@@ -313,4 +313,27 @@ describe("background-process-store", () => {
     });
     expect(getBackgroundProcessSnapshot("s1", "p-live")?.liveness).toBeUndefined();
   });
+
+  it("cancels an open single-process read when a newer full list omits that process", async () => {
+    resetBackgroundProcessStoreForTests();
+    let resolveSingle!: (output: { process_id: string; running: boolean; chunks: Array<{ text: string }> }) => void;
+    const client = {
+      listSessionBackgroundProcesses: vi.fn(),
+      getSessionBackgroundProcessOutput: vi.fn(
+        () => new Promise<{ process_id: string; running: boolean; chunks: Array<{ text: string }> }>((resolve) => {
+          resolveSingle = resolve;
+        }),
+      ),
+    };
+
+    const pending = prepareBackgroundProcessOutput(client, "s1", "gone-proc");
+    applyBackgroundProcessOutputs("s1", [
+      { process_id: "still-here", running: true, chunks: [{ text: "ok" }] },
+    ]);
+    resolveSingle({ process_id: "gone-proc", running: true, chunks: [{ text: "stale" }] });
+    await pending;
+
+    expect(getBackgroundProcessSnapshot("s1", "gone-proc")).toBeUndefined();
+    expect(getBackgroundProcessSnapshot("s1", "still-here")?.text).toBe("ok");
+  });
 });
