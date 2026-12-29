@@ -413,25 +413,6 @@ def _settled_watch_message(
     return ""
 
 
-def _has_settled_watch_message(
-    messages: list[Any],
-    *,
-    wait_call_id: str = "",
-    pre_release_count: int = 0,
-    watch_handle: str,
-    cmd_handle: str,
-) -> bool:
-    return bool(
-        _settled_watch_message(
-            messages,
-            wait_call_id=wait_call_id,
-            pre_release_count=pre_release_count,
-            watch_handle=watch_handle,
-            cmd_handle=cmd_handle,
-        )
-    )
-
-
 def _has_two_distinct_bg_jobs(bg_jobs: list[Any]) -> bool:
     handles = {
         str(j.get("handle") or "").strip()

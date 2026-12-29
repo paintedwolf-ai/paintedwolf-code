@@ -77,6 +77,11 @@ if is_den_vite_pid 12345; then exit 0; else exit 1; fi
             f"empty ps args must return non-match cleanly without unbound-variable failure: {empty_args.stderr}",
         )
         self.assertEqual(
+            empty_args.stderr,
+            "",
+            f"empty ps args must produce empty stderr without unbound-variable failure: {empty_args.stderr}",
+        )
+        self.assertEqual(
             self._run_is_den_vite_pid("node", f"node {den}/node_modules/.bin/vite --port 1420", den).returncode,
             0,
             "actual Den vite dev server must match",

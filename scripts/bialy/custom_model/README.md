@@ -139,7 +139,8 @@ app. Private keys stay outside model and application resources.
 `scripts/generation/load_probe.py` loads a signed bundle in the native runtime
 on the device at hand and holds its greedy output to `behavior.json`. Every
 model and device pair needs its own passing `pw-load-probe/1` receipt before it
-is published. `scripts/generation/publish_bundle.py` verifies the bundle and
+is published. `scripts/generation/publish_bundle.py` takes the receipt with
+`--load-probe`, verifies the bundle and
 uploads it under `models/<model>/<device>/<revision>/`, `manifest.json` last;
 the bucket refuses different bytes, so a revision is never replaced.
 

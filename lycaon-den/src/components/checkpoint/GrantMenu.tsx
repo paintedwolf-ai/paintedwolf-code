@@ -140,6 +140,7 @@ export function GrantMenu(p: {
     const rows: GrantMenuRow[] = [];
     let lastGroup = "";
     let sepCount = 0;
+    let headingCount = 0;
     p.items.forEach((item, index) => {
       const group = item.group?.trim() ?? "";
       if (group && group !== lastGroup) {
@@ -147,7 +148,8 @@ export function GrantMenu(p: {
           rows.push({ kind: "sep", key: `sep:${sepCount}` });
           sepCount += 1;
         }
-        rows.push({ kind: "heading", key: `heading:${group}`, group });
+        rows.push({ kind: "heading", key: `heading:${headingCount}:${group}`, group });
+        headingCount += 1;
         lastGroup = group;
       } else if (!group && lastGroup) {
         if (rows.length > 0) {
