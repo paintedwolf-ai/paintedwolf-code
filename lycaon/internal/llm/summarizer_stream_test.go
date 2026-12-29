@@ -286,4 +286,32 @@ func TestSummarizeStreamEmitsResetAndPreservesReportedZeroUsage(t *testing.T) {
 			t.Fatalf("resets=%d out=%q buf=%q, want 1 / empty / empty", resets, out, buf.String())
 		}
 	})
+
+	t.Run("reset_without_usage_preserves_first_attempt_usage_on_second_failure", func(t *testing.T) {
+		provider := &scriptStreamProvider{
+			captureProvider: captureProvider{id: "lite"},
+			chunks: []modelcall.StreamChunk{
+				{Content: "first-attempt", Usage: modelcall.TokenUsage{PromptTokens: 40, CompletionTokens: 12, Present: true}},
+				{Reset: true},
+				{Err: errors.New("second attempt failed")},
+			},
+		}
+		ledger := &receiptLedgerTracker{}
+		r := newTestRegistrySummarizer(t, provider)
+		r.Cost = ledger
+
+		out, err := r.SummarizeStreamOnce(t.Context(), "sys", "user", 100, nil)
+		if err == nil {
+			t.Fatal("expected stream error after reset")
+		}
+		if out != "" {
+			t.Fatalf("out = %q, want empty after reset and failed retry", out)
+		}
+		if len(ledger.sources) == 0 || ledger.sources[0] != cost.UsageFromProvider {
+			t.Fatalf("usage source = %v, want %q preserving first attempt usage", ledger.sources, cost.UsageFromProvider)
+		}
+		if len(ledger.events) == 0 || ledger.events[0].PromptTokens != 40 || ledger.events[0].CompletionTokens != 12 {
+			t.Fatalf("recorded usage events = %+v, want PromptTokens=40 CompletionTokens=12", ledger.events)
+		}
+	})
 }

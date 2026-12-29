@@ -135,7 +135,6 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 	for chunk := range chunks {
 		if chunk.ResetAttempt() {
 			content = nil
-			collected.Usage = modelcall.TokenUsage{}
 			if onEvent != nil {
 				onEvent(StreamEvent{Reset: true})
 			}
