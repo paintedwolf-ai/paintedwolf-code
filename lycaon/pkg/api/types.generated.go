@@ -8071,7 +8071,7 @@ type QueueItem struct {
 type QueueMutateRequest struct {
 	// Upgrade the session to Agent when sending queued prompts.
 	Mode *SessionMode  `json:"mode,omitempty"`
-	Op   QueueMutateOp `json:"op,omitempty"`
+	Op   QueueMutateOp `json:"op"`
 	// Queue revision the mutation was authored against; stale mutations are rejected atomically.
 	ExpectedRevision uint64   `json:"expected_revision"`
 	ItemIDs          []string `json:"item_ids,omitempty"`
