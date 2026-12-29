@@ -3,6 +3,7 @@ package wiring
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project"
@@ -43,12 +44,18 @@ func TestOutboxBearingStoresDeliverThroughTheServedHubWiring(t *testing.T) {
 	requireOutboxRow(t, h, before, "worker queue")
 
 	pending := map[wire.EventTopic]bool{wire.EventTopicMessage: true, wire.EventTopicWorker: true}
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
 	for len(pending) > 0 {
-		env, ok := <-stream
-		if !ok {
-			t.Fatalf("event stream closed with %v undelivered", pending)
+		select {
+		case env, ok := <-stream:
+			if !ok {
+				t.Fatalf("event stream closed with %v undelivered", pending)
+			}
+			delete(pending, env.Topic)
+		case <-timer.C:
+			t.Fatalf("timed out waiting for outbox events; %v undelivered", pending)
 		}
-		delete(pending, env.Topic)
 	}
 }
 

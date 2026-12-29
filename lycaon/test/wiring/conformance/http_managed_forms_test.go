@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -25,9 +27,12 @@ func prepareManagedHTTPSession(t *testing.T, c commandconformance.Case) commandc
 	t.Helper()
 	const token = "contract-session-token-928"
 	const cookie = "contract-session-cookie-653"
-	paths := make(chan string, 4)
+	var mu sync.Mutex
+	var paths []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths <- r.URL.Path
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
 		switch r.URL.Path {
 		case "/start":
 			if r.Header.Get("Cookie") != "" || r.Header.Get("X-Session") != "" {
@@ -47,8 +52,11 @@ func prepareManagedHTTPSession(t *testing.T, c commandconformance.Case) commandc
 	}))
 	t.Cleanup(func() {
 		server.Close()
-		if len(paths) != 2 || <-paths != "/start" || <-paths != "/resume" {
-			t.Error("the service did not receive exactly one start and one resume")
+		mu.Lock()
+		got := append([]string(nil), paths...)
+		mu.Unlock()
+		if !slices.Equal(got, []string{"/start", "/resume"}) {
+			t.Errorf("the service received paths %v, want [/start /resume]", got)
 		}
 	})
 	target, err := url.Parse(server.URL)

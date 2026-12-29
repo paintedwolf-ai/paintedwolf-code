@@ -1304,8 +1304,8 @@ func TestExplicitWindowAboveLiveMaximumWithExcessiveInlineToolResult(t *testing.
 			recovered = rawArtifact
 		}
 	}
-	if !strings.Contains(string(recovered), startSentinel) || !strings.Contains(string(recovered), endSentinel) {
-		t.Fatalf("recalled huge.txt spill missing start/end sentinels (len=%d)", len(recovered))
+	if string(recovered) != huge.String() {
+		t.Fatalf("recalled huge.txt spill differs from written huge.txt (got len=%d, want len=%d)", len(recovered), huge.Len())
 	}
 	if len(recovered) <= derivedToolCapBytes {
 		t.Fatalf("recalled huge.txt spill len=%d must exceed inline cap %d", len(recovered), derivedToolCapBytes)

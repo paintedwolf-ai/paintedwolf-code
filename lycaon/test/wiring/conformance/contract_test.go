@@ -115,7 +115,7 @@ var baseContractCases = []contractCase{
 			Description: "Forms the summarize and survey_repo tools rely on return typed results.",
 			Commands:    []string{"repo-map", "summarize"},
 			Forms:       []string{"repo-map:--bundle", "summarize:--pattern", "summarize:--content"},
-			Program:     `repo-map --path . --bundle layout_overview; summarize --path code.go --pattern Alpha --focus Alpha; summarize --content 'Alpha beta' --focus Alpha`,
+			Program:     `repo-map --path . --bundle layout_overview; summarize --path code.go --pattern Alpha --focus Alpha; summarize --content 'Beta gamma' --focus Beta`,
 		},
 		Validate: verifyDomainToolArguments,
 	},

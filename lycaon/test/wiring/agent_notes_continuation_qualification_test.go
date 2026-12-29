@@ -1540,8 +1540,16 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		t.Fatalf("tight continuation level = %q, want compact", tightRec.Level)
 	}
 	tightSources := advertisedSources("tight", tightRendered)
-	if len(tightSources) != len(compactSources) {
-		t.Fatalf("tight compact dropped sources (%d -> %d) instead of dropping oldest descriptions first", len(compactSources), len(tightSources))
+	sourceIDs := func(sources []messageview.ContinuationSource) []string {
+		ids := make([]string, len(sources))
+		for i, src := range sources {
+			ids[i] = src.MessageID
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	if !slices.Equal(sourceIDs(tightSources), sourceIDs(compactSources)) {
+		t.Fatalf("tight compact changed advertised sources (%v -> %v) instead of dropping oldest descriptions first", sourceIDs(compactSources), sourceIDs(tightSources))
 	}
 	slices.SortFunc(tightSources, func(a, b messageview.ContinuationSource) int { return cmp.Compare(a.Ord, b.Ord) })
 	described, dropped := false, 0
