@@ -109,6 +109,7 @@ class EpisodeRuntimeTests(unittest.TestCase):
             save(root / 'command.json', {'command': command, 'cwd': str(root)})
             supervisor = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).with_name('episode_runtime.py')),
                                            '--worker', str(root)], start_new_session=True)
+            drained = False
             try:
                 await_path(root / 'calls')
                 supervisor.kill()
@@ -119,12 +120,13 @@ class EpisodeRuntimeTests(unittest.TestCase):
                 self.assertEqual((root / 'calls').read_text(), 'called\n')
                 process = json.loads((root / 'process.json').read_text())
                 self.assertFalse(live_members(process['pid']))
+                drained = True
                 self.assertTrue(lease_available(root))
             finally:
                 (root / 'release').touch()
                 if supervisor.poll() is None:
                     supervisor.kill(); supervisor.wait()
-                if (root / 'process.json').exists():
+                if not drained and (root / 'process.json').exists():
                     signal_group(json.loads((root / 'process.json').read_text())['pid'], signal.SIGKILL)
 
     def test_graceful_pause_drains_admitted_command_without_replaying(self):
