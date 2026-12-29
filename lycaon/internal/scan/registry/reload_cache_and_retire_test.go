@@ -49,8 +49,8 @@ func TestReloadInvalidatesMergedCatalogCacheEvenWithIdenticalStamp(t *testing.T)
 	testutil.FailErr(t, "mkdir user config", os.MkdirAll(filepath.Dir(userFile), 0o700))
 
 	// Two distinct valid YAML files of identical byte length and preserved mtime.
-	contentA := "scanners:\n  - id: opengrep\n    enabled: true \n"
-	contentB := "scanners:\n  - id: opengrep\n    enabled: false\n"
+	contentA := "scanners:\n  - id: lycaon-sast\n    enabled: true \n"
+	contentB := "scanners:\n  - id: lycaon-sast\n    enabled: false\n"
 	if len(contentA) != len(contentB) {
 		t.Fatalf("fixture lengths must match: %d vs %d", len(contentA), len(contentB))
 	}
@@ -64,8 +64,8 @@ func TestReloadInvalidatesMergedCatalogCacheEvenWithIdenticalStamp(t *testing.T)
 
 	first, err := reg.mergedConfig("")
 	testutil.FailErr(t, "first mergedConfig", err)
-	if !scannerEnabledInConfig(first, "opengrep") {
-		t.Fatal("expected opengrep enabled in initial merged config")
+	if !scannerEnabledInConfig(first, "lycaon-sast") {
+		t.Fatal("expected lycaon-sast enabled in initial merged config")
 	}
 
 	// Overwrite with same size and exact same mtime, then Reload.
@@ -75,7 +75,7 @@ func TestReloadInvalidatesMergedCatalogCacheEvenWithIdenticalStamp(t *testing.T)
 
 	second, err := reg.mergedConfig("")
 	testutil.FailErr(t, "second mergedConfig", err)
-	if scannerEnabledInConfig(second, "opengrep") {
+	if scannerEnabledInConfig(second, "lycaon-sast") {
 		t.Fatal("mergedConfig returned stale cached copy after Reload despite updated file contents")
 	}
 }
