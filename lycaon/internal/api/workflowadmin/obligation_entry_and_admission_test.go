@@ -1179,3 +1179,266 @@ func TestChildRunTreeCancelReplacementAndTransientVarsError(t *testing.T) {
 		}
 	})
 }
+
+type notifyCleanupRunReader struct {
+	workflowlifecycle.RunReader
+	once    sync.Once
+	entered chan struct{}
+}
+
+func (r *notifyCleanupRunReader) ListBySession(ctx context.Context, sessionID string, limit int, statuses []wire.WorkflowRunStatus) ([]wire.WorkflowRun, error) {
+	runs, err := r.RunReader.ListBySession(ctx, sessionID, limit, statuses)
+	r.once.Do(func() { close(r.entered) })
+	return runs, err
+}
+
+func TestSessionLockRevalidationForReplacementAndCancel(t *testing.T) {
+	t.Parallel()
+
+	setupRun := func(t *testing.T, flowID string) (*routesFixture, *wire.WorkflowRun) {
+		t.Helper()
+		f := newRoutesFixture(t, nil)
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		registerObligationTestManifest(wfMgr, workflowdef.Manifest{
+			ID: flowID, Version: "1.0.0", Name: flowID,
+			Phases:   []string{"verify", "done"},
+			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+			PhaseDefs: []workflowdef.PhaseDef{
+				{ID: "verify", ActivityLabel: "Verify", OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true}, CompleteWhen: "gates_satisfied", Gates: []string{"separate_ready_gate"}, Next: "done"},
+				{ID: "done", ActivityLabel: "Done", Terminal: true},
+			},
+		})
+
+		sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureBuild)
+		testutil.FailErr(t, "CreateForProject", err)
+		run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+			WorkflowID:      flowID,
+			WorkflowVersion: "1.0.0",
+			Request:         "initial",
+		})
+		testutil.FailErr(t, "StartHuman initial", err)
+		reloaded, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload initial run", err)
+		return f, reloaded
+	}
+
+	t.Run("replacement_start_refuses_different_active_run_started_while_waiting", func(t *testing.T) {
+		f, run1 := setupRun(t, "replace-different-active")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		cleanupEntered := make(chan struct{})
+		origCleanupRuns := wfMgr.Starts.Cleanup.Runs
+		wfMgr.Starts.Cleanup.Runs = &notifyCleanupRunReader{
+			RunReader: origCleanupRuns,
+			entered:   cleanupEntered,
+		}
+		defer func() { wfMgr.Starts.Cleanup.Runs = origCleanupRuns }()
+
+		unlock := wfMgr.Controls.Vars.LockSessionOnce(run1.SessionID)
+		defer unlock()
+
+		startDone := make(chan error, 1)
+		go func() {
+			_, sErr := wfMgr.Starts.StartHuman(ctx, run1.SessionID, wire.StartWorkflowRunRequest{
+				WorkflowID:      "replace-different-active",
+				WorkflowVersion: "1.0.0",
+				Request:         "replacement-attempt",
+			})
+			startDone <- sErr
+		}()
+
+		select {
+		case <-cleanupEntered:
+		case err := <-startDone:
+			t.Fatalf("Start returned before reaching session lock: %v", err)
+		}
+
+		// While holding the session lock, end run1 and activate a different run2.
+		_, err := wfMgr.Controls.Trees.CancelActiveTree(ctx, run1, "run1 ended", "", nil)
+		testutil.FailErr(t, "CancelActiveTree run1", err)
+
+		now := time.Now().UTC()
+		run2 := &wire.WorkflowRun{
+			ID:              "wf-run-second-active",
+			SessionID:       run1.SessionID,
+			WorkflowID:      "replace-different-active",
+			WorkflowVersion: "1.0.0",
+			Status:          wire.WorkflowRunStatusRunning,
+			CurrentPhase:    "verify",
+			Revision:        1,
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		}
+		_, err = wfMgr.Starts.Starts.ActivateStart(ctx, "op-run2", "digest-run2", nil, run2, runstate.StartMutation{
+			ProjectDir: f.workDir,
+			Vars:       map[string]any{},
+		})
+		testutil.FailErr(t, "ActivateStart run2", err)
+
+		// Release the session lock: the waiting replacement start must be refused and run2 must stay active.
+		unlock()
+		startErr := <-startDone
+		if !errors.Is(startErr, runstate.ErrRevisionConflict) {
+			t.Fatalf("replacement Start err = %v, want ErrRevisionConflict", startErr)
+		}
+
+		active, err := wfMgr.Store.Runs.ActiveBySession(ctx, run1.SessionID)
+		testutil.FailErr(t, "ActiveBySession", err)
+		if active == nil || active.ID != run2.ID || active.Status != wire.WorkflowRunStatusRunning {
+			t.Fatalf("active run = %+v, want %s running", active, run2.ID)
+		}
+	})
+
+	t.Run("replacement_start_succeeds_without_expected_revision_when_revision_moves", func(t *testing.T) {
+		f, run1 := setupRun(t, "replace-rev-moved-ok")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		cleanupEntered := make(chan struct{})
+		origCleanupRuns := wfMgr.Starts.Cleanup.Runs
+		wfMgr.Starts.Cleanup.Runs = &notifyCleanupRunReader{
+			RunReader: origCleanupRuns,
+			entered:   cleanupEntered,
+		}
+		defer func() { wfMgr.Starts.Cleanup.Runs = origCleanupRuns }()
+
+		unlock := wfMgr.Controls.Vars.LockSessionOnce(run1.SessionID)
+		defer unlock()
+
+		type startResult struct {
+			run *wire.WorkflowRun
+			err error
+		}
+		startDone := make(chan startResult, 1)
+		go func() {
+			r, sErr := wfMgr.Starts.StartHuman(ctx, run1.SessionID, wire.StartWorkflowRunRequest{
+				WorkflowID:      "replace-rev-moved-ok",
+				WorkflowVersion: "1.0.0",
+				Request:         "replacement-no-expected-rev",
+			})
+			startDone <- startResult{run: r, err: sErr}
+		}()
+
+		select {
+		case <-cleanupEntered:
+		case res := <-startDone:
+			t.Fatalf("Start returned before reaching session lock: %v", res.err)
+		}
+
+		vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run1.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		vars["moved"] = true
+		testutil.FailErr(t, "bump run1 revision", wfMgr.Store.State.UpdateVars(ctx, run1, f.workDir, vars))
+
+		unlock()
+		res := <-startDone
+		testutil.FailErr(t, "replacement Start without expected revision", res.err)
+		if res.run == nil || res.run.ID == run1.ID {
+			t.Fatalf("replacement run = %+v, want new run distinct from %s", res.run, run1.ID)
+		}
+		oldRun, err := wfMgr.Store.Runs.Get(ctx, run1.ID)
+		testutil.FailErr(t, "reload run1", err)
+		if oldRun.Status != wire.WorkflowRunStatusCanceled {
+			t.Fatalf("old run status = %s, want canceled", oldRun.Status)
+		}
+	})
+
+	t.Run("replacement_start_refuses_stale_expected_revision_when_revision_moves", func(t *testing.T) {
+		f, run1 := setupRun(t, "replace-rev-moved-stale")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		cleanupEntered := make(chan struct{})
+		origCleanupRuns := wfMgr.Starts.Cleanup.Runs
+		wfMgr.Starts.Cleanup.Runs = &notifyCleanupRunReader{
+			RunReader: origCleanupRuns,
+			entered:   cleanupEntered,
+		}
+		defer func() { wfMgr.Starts.Cleanup.Runs = origCleanupRuns }()
+
+		unlock := wfMgr.Controls.Vars.LockSessionOnce(run1.SessionID)
+		defer unlock()
+
+		startDone := make(chan error, 1)
+		go func() {
+			_, sErr := wfMgr.Starts.StartHuman(ctx, run1.SessionID, wire.StartWorkflowRunRequest{
+				WorkflowID:       "replace-rev-moved-stale",
+				WorkflowVersion:  "1.0.0",
+				Request:          "replacement-stale-expected-rev",
+				ReplaceRunID:     run1.ID,
+				ExpectedRevision: run1.Revision,
+			})
+			startDone <- sErr
+		}()
+
+		select {
+		case <-cleanupEntered:
+		case err := <-startDone:
+			t.Fatalf("StartHuman returned before reaching session lock: %v", err)
+		}
+
+		vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run1.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		vars["moved"] = true
+		testutil.FailErr(t, "bump run1 revision", wfMgr.Store.State.UpdateVars(ctx, run1, f.workDir, vars))
+
+		unlock()
+		startErr := <-startDone
+		if !errors.Is(startErr, runstate.ErrRevisionConflict) {
+			t.Fatalf("replacement StartHuman err = %v, want ErrRevisionConflict", startErr)
+		}
+		cur, err := wfMgr.Store.Runs.Get(ctx, run1.ID)
+		testutil.FailErr(t, "reload run1", err)
+		if cur.Status != wire.WorkflowRunStatusRunning {
+			t.Fatalf("run1 status = %s, want running", cur.Status)
+		}
+	})
+
+	t.Run("cancel_refuses_stale_expected_revision_when_revision_moves", func(t *testing.T) {
+		f, run1 := setupRun(t, "cancel-rev-moved-stale")
+		ctx := t.Context()
+		wfMgr := f.handler.RunControl.Workflows
+
+		cleanupEntered := make(chan struct{})
+		origCleanupRuns := wfMgr.Controls.Cleanup.Runs
+		wfMgr.Controls.Cleanup.Runs = &notifyCleanupRunReader{
+			RunReader: origCleanupRuns,
+			entered:   cleanupEntered,
+		}
+		defer func() { wfMgr.Controls.Cleanup.Runs = origCleanupRuns }()
+
+		unlock := wfMgr.Controls.Vars.LockSessionOnce(run1.SessionID)
+		defer unlock()
+
+		cancelDone := make(chan error, 1)
+		go func() {
+			_, cErr := wfMgr.Controls.Cancel(runstate.WithExpectedRevision(ctx, run1.Revision), run1.ID, "")
+			cancelDone <- cErr
+		}()
+
+		select {
+		case <-cleanupEntered:
+		case err := <-cancelDone:
+			t.Fatalf("Cancel returned before reaching session lock: %v", err)
+		}
+
+		vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run1.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		vars["moved"] = true
+		testutil.FailErr(t, "bump run1 revision", wfMgr.Store.State.UpdateVars(ctx, run1, f.workDir, vars))
+
+		unlock()
+		cancelErr := <-cancelDone
+		if !errors.Is(cancelErr, runstate.ErrRevisionConflict) {
+			t.Fatalf("Cancel err = %v, want ErrRevisionConflict", cancelErr)
+		}
+		cur, err := wfMgr.Store.Runs.Get(ctx, run1.ID)
+		testutil.FailErr(t, "reload run1", err)
+		if cur.Status != wire.WorkflowRunStatusRunning {
+			t.Fatalf("run1 status = %s, want running", cur.Status)
+		}
+	})
+}

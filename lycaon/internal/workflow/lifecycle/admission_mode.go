@@ -119,6 +119,10 @@ func (m *Admission) commitStart(ctx context.Context, sessionID string, req api.S
 				unlockSession()
 				return nil, activeErr
 			}
+			if current != nil && current.ID != replacementTarget.ID {
+				unlockSession()
+				return nil, fmt.Errorf("%w: active workflow run changed from %s to %s while waiting for admission", runstate.ErrRevisionConflict, replacementTarget.ID, current.ID)
+			}
 			replacementTarget = current
 		} else {
 			if req.ExpectedRevision > 0 && fresh.Revision != req.ExpectedRevision {
