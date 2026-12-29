@@ -119,8 +119,8 @@ func TestRankRejectsSyntheticNullScoreWhileAcceptingNumericZero(t *testing.T) {
 			t.Cleanup(func() { _ = client.Close() })
 			scores, _, err := client.Rank(t.Context(), decide.HeadCodeRank, "task", []string{"a", "b"})
 			if tc.wantErr {
-				if !errors.Is(err, decide.ErrEngine) || scores != nil {
-					t.Fatalf("null score returned scores=%v err=%v, want decide.ErrEngine", scores, err)
+				if err == nil || !strings.Contains(err.Error(), "invalid engine response") || scores != nil {
+					t.Fatalf("null score returned scores=%v err=%v, want invalid engine response error", scores, err)
 				}
 				return
 			}
