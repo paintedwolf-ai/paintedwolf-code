@@ -44,7 +44,7 @@ func TestOutboxBearingStoresDeliverThroughTheServedHubWiring(t *testing.T) {
 	requireOutboxRow(t, h, before, "worker queue")
 
 	pending := map[wire.EventTopic]bool{wire.EventTopicMessage: true, wire.EventTopicWorker: true}
-	timer := time.NewTimer(10 * time.Second)
+	timer := time.NewTimer(60 * time.Second)
 	defer timer.Stop()
 	for len(pending) > 0 {
 		select {

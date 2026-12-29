@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/git"
@@ -93,9 +94,13 @@ func TestWorktreeQualificationRapidEventsWorkCountGate(t *testing.T) {
 	})
 
 	// Hold the first listing, fire all rapid duplicate notifications while it is
-	// in flight, then release so the follow-up coalesces into at most one build.
+	// in flight, then release so the follow-up coalesces into exactly one rebuild.
 	inv.ScheduleRefresh(t.Context(), spec)
-	<-lister.entered
+	select {
+	case <-lister.entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("timed out waiting for first worktree listing to enter")
+	}
 
 	const duplicateEvents = 50
 	var wg sync.WaitGroup
@@ -115,14 +120,14 @@ func TestWorktreeQualificationRapidEventsWorkCountGate(t *testing.T) {
 		t.Fatalf("inventory items = %d, want %d", len(items), siblingCount+1)
 	}
 
-	// Wait briefly for any trailing background pass already admitted before Read returned.
-	testutil.WaitFor(t, "inspector settles", func() bool {
-		return inspectorCalls.Load() == int64(siblingCount+1)*lister.listCalls.Load()
+	// Wait for the coalesced follow-up build and inspector checks to settle.
+	testutil.WaitFor(t, "coalesced follow-up and inspector settle", func() bool {
+		return lister.listCalls.Load() >= 2 && inspectorCalls.Load() == int64(siblingCount+1)*lister.listCalls.Load()
 	})
 
 	listCalls := lister.listCalls.Load()
-	if listCalls < 1 || listCalls > 2 {
-		t.Fatalf("listCalls = %d across %d rapid events, want 1..2 coalesced builds", listCalls, duplicateEvents)
+	if listCalls != 2 {
+		t.Fatalf("listCalls = %d across %d rapid events while first build was held, want exactly 2 coalesced builds", listCalls, duplicateEvents)
 	}
 	if got := lister.nonPrimaryCalls.Load(); got != 0 {
 		t.Fatalf("per-descendant or sibling git launches = %d, want 0", got)
