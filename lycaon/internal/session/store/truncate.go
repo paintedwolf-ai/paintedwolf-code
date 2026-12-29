@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -12,7 +13,10 @@ func truncateMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, sessionID, 
 	qtx := s.queries.WithTx(tx)
 	anchorOrd, err := qtx.GetSessionMessageOrd(ctx, db.GetSessionMessageOrdParams{SessionID: sessionID, ID: anchorMessageID})
 	if err != nil {
-		return 0, nil, nil, ErrMessageNotFound
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil, nil, ErrMessageNotFound
+		}
+		return 0, nil, nil, err
 	}
 	spillRows, err := qtx.ListSessionSpillRefsFromOrd(ctx, db.ListSessionSpillRefsFromOrdParams{SessionID: sessionID, Ord: anchorOrd})
 	if err != nil {

@@ -24,7 +24,7 @@ func (m *Service) Request(ctx context.Context, in promptinput.Input, history []a
 	if in.WorkerJobID == "" && in.HostSignal != nil && in.HostSignal.TranscriptVisible && in.HostSignal.Kind == api.MessageKindStandingWatchPrompt {
 		return strings.TrimSpace(openingMessageID), "", false
 	}
-	if !in.IsHostTurn() {
+	if !in.IsHostTurn() && in.Recovery == nil {
 		if text := in.UserInstruction(); text != "" {
 			opening := strings.TrimSpace(openingMessageID)
 			if opening == "" {
@@ -34,6 +34,15 @@ func (m *Service) Request(ctx context.Context, in promptinput.Input, history []a
 		}
 	}
 	opening, text := continuedOpening(in, history, resolvedRequest)
+	if in.Recovery != nil && (opening == "" || text == "") && !in.IsHostTurn() {
+		if fallback := in.UserInstruction(); fallback != "" {
+			fbOpening := strings.TrimSpace(openingMessageID)
+			if fbOpening == "" {
+				fbOpening = in.SubmissionMessageID()
+			}
+			return fbOpening, fallback, fbOpening == "" || !m.RequestDecided(ctx, fbOpening)
+		}
+	}
 	return opening, text, opening != "" && text != "" && !m.RequestDecided(ctx, opening)
 }
 
