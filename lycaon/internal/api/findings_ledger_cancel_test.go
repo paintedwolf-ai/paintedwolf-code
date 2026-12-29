@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,7 +12,7 @@ import (
 
 func TestWriteExportDocumentChecksCancellationBeforeWritingFile(t *testing.T) {
 	t.Parallel()
-	f := &Findings{responses: &httpio.Responder{}}
+	f := &Findings{responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)}}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
