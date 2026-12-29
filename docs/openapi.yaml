@@ -36863,6 +36863,12 @@ components:
         transport:
           x-go-pointer: true
           $ref: '#/components/schemas/CommandExecutionTransport'
+    InvocationProgramNodeState:
+      type: string
+      description: Whether a command program came to a statement, including one it was then refused.
+      enum:
+        - not_started
+        - reached
     CommandProgramNode:
       x-go-generate: true
       type: object
@@ -36895,10 +36901,8 @@ components:
         column:
           type: integer
         state:
-          type: string
-          enum:
-            - not_started
-            - reached
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationProgramNodeState'
     CommandProgramReceiptPage:
       x-go-generate: true
       type: object
