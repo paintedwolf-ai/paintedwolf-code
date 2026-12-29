@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 // Typed criteria a planned worker's result is checked against.
@@ -130,7 +131,7 @@ func (s *Service) checkFileModified(ctx context.Context, target string, in Deliv
 	}
 	want := cleaned[0]
 	for _, path := range changed {
-		if singlePathOverlap(path, want) {
+		if pathglob.Covers(want, path) {
 			return "", nil
 		}
 	}
