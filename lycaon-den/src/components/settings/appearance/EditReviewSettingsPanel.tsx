@@ -69,16 +69,18 @@ export function EditReviewSettingsPanel(props: Props) {
   };
 
   const activeScope = () => {
-    try {
-      return resolveEditorSettingsScope(
-        props.alwaysProjectScope,
-        undefined,
-        props.projects.state.projects,
-        props.projectId,
-      );
-    } catch {
-      return null;
+    if (props.alwaysProjectScope && props.projectId !== undefined) {
+      const id = props.projectId.trim();
+      if (!id || !props.projects.state.projects.some((entry) => entry.id === id)) {
+        return null;
+      }
     }
+    return resolveEditorSettingsScope(
+      props.alwaysProjectScope,
+      undefined,
+      props.projects.state.projects,
+      props.projectId,
+    );
   };
   const activeScopeKey = () => {
     const scope = activeScope();

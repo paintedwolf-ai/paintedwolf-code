@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { LycaonApiError } from "../../../api/http.ts";
 import { API_ERROR_CODE } from "../../../api/vocab.generated.ts";
-import type { ReviewSettingsResponse } from "../../../api/types.ts";
+import type { Project, ReviewSettingsResponse } from "../../../api/types.ts";
+import { wireProject } from "../../../api/mocks/project-fixture.ts";
 import { createAppStore } from "../../../store/app-state.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { stubClient } from "../../../test/client-fixture.ts";
@@ -691,5 +692,66 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("stays quiet while a project is not loaded yet and adopts its rules once the project arrives", async () => {
+    const updateReviewSettings = vi.fn().mockResolvedValue({
+      scope: "project",
+      review_paths: [{ tool: "write", path: "src/updated.ts" }],
+      owned_review_paths: [{ tool: "write", path: "src/updated.ts" }],
+      inherited_review_paths: [],
+      revision: "rev-2",
+      merged_from: ["bundled", "project"],
+    });
+    const client = stubClient({ updateReviewSettings });
+    const appStore = createAppStore();
+    const settingsStore = createSettingsStore();
+    const [loadedProjects, setLoadedProjects] = createSignal<readonly Project[]>([]);
+    const projects = {
+      ...mockProjectsStore([]),
+      state: {
+        get projects() {
+          return loadedProjects();
+        },
+        loaded: true,
+      },
+    };
+
+    render(() => (
+      <EditReviewSettingsPanel
+        client={client}
+        appStore={appStore}
+        settingsStore={settingsStore}
+        projects={projects}
+        projectId="proj-late"
+        alwaysProjectScope
+      />
+    ));
+    flush();
+
+    expect(screen.queryByTestId("edit-review-path-0")).toBeNull();
+    expect(updateReviewSettings).not.toHaveBeenCalled();
+
+    // Now the project arrives in the store alongside its loaded project review settings.
+    setLoadedProjects([wireProject("/tmp/proj-late", "proj-late")]);
+    settingsStore.actions.setReview({
+      scope: "project",
+      review_paths: [{ tool: "write", path: "src/late.ts" }],
+      owned_review_paths: [{ tool: "write", path: "src/late.ts" }],
+      inherited_review_paths: [],
+      revision: "rev-1",
+      merged_from: ["bundled", "project"],
+    });
+    flush();
+
+    expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/late.ts");
+
+    fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/updated.ts" } });
+    flush();
+    await waitFor(() => expect(updateReviewSettings).toHaveBeenCalledTimes(1));
+    expect(updateReviewSettings).toHaveBeenCalledWith(
+      { review_paths: [{ tool: "write", path: "src/updated.ts" }], expected_revision: "rev-1" },
+      "proj-late",
+    );
   });
 });
