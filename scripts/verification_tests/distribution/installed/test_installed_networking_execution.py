@@ -109,7 +109,8 @@ class NetworkingProxyDriverTests(unittest.TestCase):
         self.assertEqual(out["status"], "passed")
         self.assertEqual(out["observations"]["phase_3_direct"]["stdout"], "direct")
 
-        # Broken-app negative control: phase 1 succeeds, phase 2 keeps stale port A, disable returns direct -> failed at phase 2.
+        # Broken-app negative control: phase 1 succeeds, phase 2 keeps stale
+        # port A, and disable returns direct -> failed specifically at phase 2.
         stale_gs = _FakeGSettings()
         seen_port = {}
 
