@@ -285,3 +285,9 @@ pub fn run_update_helper(id: &str, installation: &str) -> Result<(), String> {
     update_service::initialize_helper(installation)?;
     update_service::transaction::run_helper(id).map_err(|e| e.to_string())
 }
+
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub fn verify_macos_quit_dialog_on_main_thread() {
+    app_exit::verify_macos_quit_dialog_on_main_thread();
+}
