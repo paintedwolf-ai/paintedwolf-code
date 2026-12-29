@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -15,6 +16,7 @@ type receiptSpec struct {
 	status                                                   api.InvocationStatus
 	args                                                     map[string]any
 	running                                                  bool
+	startedAt, settledAt                                     time.Time
 }
 
 func receiptMessage(spec receiptSpec) api.Message {
@@ -26,7 +28,12 @@ func receiptMessage(spec receiptSpec) api.Message {
 		}
 	}
 	receipt := &api.InvocationReceipt{ID: "receipt-" + spec.call, Tool: spec.tool, ToolCallID: spec.call, ArgsDigest: spec.digest, Status: status,
-		Invoked: status == api.InvocationStatusCompleted, SourceVerdict: spec.verdict, SourceRevision: spec.revision, SourceRootDigest: spec.root}
+		Invoked: status == api.InvocationStatusCompleted, SourceVerdict: spec.verdict, SourceRevision: spec.revision, SourceRootDigest: spec.root,
+		StartedAt: spec.startedAt}
+	if !spec.settledAt.IsZero() {
+		settled := spec.settledAt
+		receipt.SettledAt = &settled
+	}
 	if spec.code != "" {
 		receipt.Failure = &api.InvocationFailure{Code: spec.code}
 	}
@@ -209,31 +216,40 @@ func TestOnlyLinkedEvidenceResolves_ACEXEC01(t *testing.T) {
 		t.Fatalf("resolved row not distinguished from expiry: %+v", got.Retired)
 	}
 
-	check := func(call string, status api.InvocationStatus, code, verdict, revision, root, command, cwd string) api.Message {
+	baseTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	at := func(sec int) time.Time { return baseTime.Add(time.Duration(sec) * time.Second) }
+	checkAt := func(call string, status api.InvocationStatus, code, verdict, revision, root, command, cwd string, startSec, settleSec int) api.Message {
+		var started, settled time.Time
+		if startSec >= 0 {
+			started = at(startSec)
+		}
+		if settleSec >= 0 {
+			settled = at(settleSec)
+		}
 		return receiptMessage(receiptSpec{batch: "batch-" + call, call: call, tool: "verify", digest: "digest-" + call, status: status, code: code, verdict: verdict, revision: revision, root: root,
-			args: map[string]any{"command": command, "cwd": cwd}})
+			args: map[string]any{"command": command, "cwd": cwd}, startedAt: started, settledAt: settled})
 	}
-	failing := check("failing", api.InvocationStatusCompleted, "", api.SourceVerdictFailed, "boot:1", "root", "project-check", ".")
+	failing := checkAt("failing", api.InvocationStatusCompleted, "", api.SourceVerdictFailed, "sha256:fail", "root", "project-check", ".", 1, 2)
 	cases := []struct {
 		name     string
 		later    []api.Message
 		resolved bool
 	}{
-		{"same check root and revision", []api.Message{check("pass", "", "", api.SourceVerdictPassed, "boot:1", "root", "project-check", ".")}, true},
-		{"same check after a stamped change", []api.Message{
-			receiptMessage(receiptSpec{batch: "w", call: "w", tool: "write", digest: "w", revision: "boot:2", root: "root", args: map[string]any{"path": "a.go"}}),
-			check("pass", "", "", api.SourceVerdictPassed, "boot:2", "root", "project-check", "."),
+		{"same check root started after failure settled", []api.Message{checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", ".", 3, 4)}, true},
+		{"same check after a settled file change", []api.Message{
+			receiptMessage(receiptSpec{batch: "w", call: "w", tool: "write", digest: "w", revision: "boot:2", root: "root", args: map[string]any{"path": "a.go"}, startedAt: at(3), settledAt: at(4)}),
+			checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass2", "root", "project-check", ".", 5, 6),
 		}, true},
-		{"different command", []api.Message{check("pass", "", "", api.SourceVerdictPassed, "boot:1", "root", "other-check", ".")}, false},
-		{"different cwd", []api.Message{check("pass", "", "", api.SourceVerdictPassed, "boot:1", "root", "project-check", "sub")}, false},
-		{"different root", []api.Message{check("pass", "", "", api.SourceVerdictPassed, "boot:1", "elsewhere", "project-check", ".")}, false},
-		{"stale revision", []api.Message{
-			receiptMessage(receiptSpec{batch: "w", call: "w", tool: "write", digest: "w", revision: "boot:2", root: "root", args: map[string]any{"path": "a.go"}}),
-			check("pass", "", "", api.SourceVerdictPassed, "boot:1", "root", "project-check", "."),
+		{"different command", []api.Message{checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "other-check", ".", 3, 4)}, false},
+		{"different cwd", []api.Message{checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", "sub", 3, 4)}, false},
+		{"different root", []api.Message{checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "elsewhere", "project-check", ".", 3, 4)}, false},
+		{"pass started before file change settled", []api.Message{
+			receiptMessage(receiptSpec{batch: "w", call: "w", tool: "write", digest: "w", revision: "boot:2", root: "root", args: map[string]any{"path": "a.go"}, startedAt: at(3), settledAt: at(6)}),
+			checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", ".", 5, 7),
 		}, false},
-		{"no revision", []api.Message{check("pass", "", "", api.SourceVerdictPassed, "", "root", "project-check", ".")}, false},
-		{"failed again", []api.Message{check("pass", "", "", api.SourceVerdictFailed, "boot:1", "root", "project-check", ".")}, false},
-		{"plain command with a passing verdict", []api.Message{receiptMessage(receiptSpec{batch: "c", call: "c", tool: "command", digest: "c", verdict: api.SourceVerdictPassed, revision: "boot:1", root: "root", args: map[string]any{"command": "project-check", "cwd": "."}})}, false},
+		{"missing start time does not clear", []api.Message{checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", ".", -1, 4)}, false},
+		{"failed again", []api.Message{checkAt("pass", "", "", api.SourceVerdictFailed, "sha256:fail2", "root", "project-check", ".", 3, 4)}, false},
+		{"plain command with a passing verdict", []api.Message{receiptMessage(receiptSpec{batch: "c", call: "c", tool: "command", digest: "c", verdict: api.SourceVerdictPassed, revision: "sha256:pass", root: "root", args: map[string]any{"command": "project-check", "cwd": "."}, startedAt: at(3), settledAt: at(4)})}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -249,15 +265,15 @@ func TestOnlyLinkedEvidenceResolves_ACEXEC01(t *testing.T) {
 	}
 
 	t.Run("declared check runs through an empty verify command", func(t *testing.T) {
-		pass := check("pass", "", "", api.SourceVerdictPassed, "boot:1", "root", "", ".")
+		pass := checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "", ".", 3, 4)
 		got := projectExecutionState([]api.Message{failing, pass}, "project-check")
 		if got.Recovery {
 			t.Fatalf("declared check did not link: %+v", got)
 		}
 	})
 	t.Run("later change and restart do not bring a resolved row back", func(t *testing.T) {
-		pass := check("pass", "", "", api.SourceVerdictPassed, "boot:1", "root", "project-check", ".")
-		restarted := receiptMessage(receiptSpec{batch: "after", call: "after", tool: "write", digest: "after", revision: "other-boot:1", root: "root", args: map[string]any{"path": "a.go"}})
+		pass := checkAt("pass", "", "", api.SourceVerdictPassed, "sha256:pass", "root", "project-check", ".", 3, 4)
+		restarted := receiptMessage(receiptSpec{batch: "after", call: "after", tool: "write", digest: "after", revision: "other-boot:1", root: "root", args: map[string]any{"path": "a.go"}, startedAt: at(5), settledAt: at(6)})
 		got := projectExecutionState([]api.Message{failing, pass, restarted}, "project-check")
 		if got.Recovery {
 			t.Fatalf("resolved reminder returned: %+v", got)
@@ -535,77 +551,87 @@ func TestPythonRetryWithDifferentPurposeClearsEarlierFailure(t *testing.T) {
 	}
 }
 
-func TestStaleRevisionPassDoesNotResolveCheckWithSameArgsDigest(t *testing.T) {
+func TestPassStartedBeforeFailureSettledDoesNotResolveCheckWithSameArgsDigest(t *testing.T) {
 	args := map[string]any{"command": "go test ./...", "cwd": "repo", "verification": true}
 	digest, err := invocation.ToolArgsDigest("command", args)
 	if err != nil {
 		t.Fatalf("ToolArgsDigest: %v", err)
 	}
+	base := time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC)
+	at := func(sec int) time.Time { return base.Add(time.Duration(sec) * time.Second) }
 
-	failedNewRev := receiptMessage(receiptSpec{
-		batch:    "b1",
-		call:     "check-new-fail",
-		tool:     "command",
-		digest:   digest,
-		status:   api.InvocationStatusCompleted,
-		verdict:  api.SourceVerdictFailed,
-		revision: "rev-2",
-		root:     "root-a",
-		args:     args,
+	failed := receiptMessage(receiptSpec{
+		batch:     "b1",
+		call:      "check-fail",
+		tool:      "command",
+		digest:    digest,
+		status:    api.InvocationStatusCompleted,
+		verdict:   api.SourceVerdictFailed,
+		revision:  "sha256:fail",
+		root:      "root-a",
+		args:      args,
+		startedAt: at(1),
+		settledAt: at(5),
 	})
-	stalePass := receiptMessage(receiptSpec{
-		batch:    "b2",
-		call:     "check-stale-pass",
-		tool:     "command",
-		digest:   digest,
-		status:   api.InvocationStatusCompleted,
-		verdict:  api.SourceVerdictPassed,
-		revision: "rev-1",
-		root:     "root-a",
-		args:     args,
+	earlyPass := receiptMessage(receiptSpec{
+		batch:     "b2",
+		call:      "check-early-pass",
+		tool:      "command",
+		digest:    digest,
+		status:    api.InvocationStatusCompleted,
+		verdict:   api.SourceVerdictPassed,
+		revision:  "sha256:pass",
+		root:      "root-a",
+		args:      args,
+		startedAt: at(3),
+		settledAt: at(6),
 	})
 
-	afterStale := projectExecutionState([]api.Message{failedNewRev, stalePass}, "")
-	if !afterStale.Recovery {
-		t.Fatalf("stale-revision pass cleared failed check on newer revision: %+v", afterStale)
+	afterEarly := projectExecutionState([]api.Message{failed, earlyPass}, "")
+	if !afterEarly.Recovery {
+		t.Fatalf("pass started before failure settled cleared failed check: %+v", afterEarly)
 	}
-	if state, ok := retiredState(afterStale, "check-new-fail"); ok && state == reminderResolved {
-		t.Fatalf("check-new-fail was resolved by stale revision pass: %+v", afterStale.Retired)
+	if state, ok := retiredState(afterEarly, "check-fail"); ok && state == reminderResolved {
+		t.Fatalf("check-fail was resolved by pass started before it settled: %+v", afterEarly.Retired)
 	}
 
 	wrongRootPass := receiptMessage(receiptSpec{
-		batch:    "b3",
-		call:     "check-other-root-pass",
-		tool:     "command",
-		digest:   digest,
-		status:   api.InvocationStatusCompleted,
-		verdict:  api.SourceVerdictPassed,
-		revision: "rev-2",
-		root:     "root-b",
-		args:     args,
+		batch:     "b3",
+		call:      "check-other-root-pass",
+		tool:      "command",
+		digest:    digest,
+		status:    api.InvocationStatusCompleted,
+		verdict:   api.SourceVerdictPassed,
+		revision:  "sha256:pass",
+		root:      "root-b",
+		args:      args,
+		startedAt: at(6),
+		settledAt: at(7),
 	})
-	afterWrongRoot := projectExecutionState([]api.Message{failedNewRev, wrongRootPass}, "")
+	afterWrongRoot := projectExecutionState([]api.Message{failed, wrongRootPass}, "")
 	if !afterWrongRoot.Recovery {
 		t.Fatalf("different-root pass cleared failed check: %+v", afterWrongRoot)
 	}
 
 	matchingPass := receiptMessage(receiptSpec{
-		batch:    "b4",
-		call:     "check-matching-pass",
-		tool:     "command",
-		digest:   digest,
-		status:   api.InvocationStatusCompleted,
-		verdict:  api.SourceVerdictPassed,
-		revision: "rev-2",
-		root:     "root-a",
-		args:     args,
+		batch:     "b4",
+		call:      "check-matching-pass",
+		tool:      "command",
+		digest:    digest,
+		status:    api.InvocationStatusCompleted,
+		verdict:   api.SourceVerdictPassed,
+		revision:  "sha256:pass",
+		root:      "root-a",
+		args:      args,
+		startedAt: at(6),
+		settledAt: at(7),
 	})
-	afterMatch := projectExecutionState([]api.Message{failedNewRev, matchingPass}, "")
+	afterMatch := projectExecutionState([]api.Message{failed, matchingPass}, "")
 	if afterMatch.Recovery {
-		t.Fatalf("matching revision and root pass did not clear failed check: %+v", afterMatch)
+		t.Fatalf("pass started after failure settled on same root did not clear failed check: %+v", afterMatch)
 	}
-	if state, ok := retiredState(afterMatch, "check-new-fail"); !ok || state != reminderResolved {
-		t.Fatalf("expected check-new-fail resolved on matching pass, got (%v, %v)", state, ok)
+	if state, ok := retiredState(afterMatch, "check-fail"); !ok || state != reminderResolved {
+		t.Fatalf("expected check-fail resolved on matching pass, got (%v, %v)", state, ok)
 	}
 }
 
