@@ -203,7 +203,8 @@ func TestRefusedSignalIsNeverDelivered(t *testing.T) {
 func TestSignalGroupReachesEveryMember(t *testing.T) {
 	// Leader spawns a child in the same process group; both trap SIGUSR1 and report delivery.
 	// Leader waits on child before exiting so neither member lingers as an unreaped zombie.
-	script := `sh -c 'trap "echo MEMBER_SIGNALED; exit 0" USR1; echo "MEMBER_READY $$"; read _; exit 0' <&0 &
+	script := `exec 3<&0
+sh -c 'trap "echo MEMBER_SIGNALED; exit 0" USR1; echo "MEMBER_READY $$"; read _ <&3; exit 0' &
 child=$!
 trap 'echo LEADER_SIGNALED; wait "$child"; exit 0' USR1
 wait "$child"`
