@@ -7,7 +7,6 @@ import (
 )
 
 func TestProjectToolContextForProjectDisambiguatesSharedRoot(t *testing.T) {
-	t.Parallel()
 	sharedDir := t.TempDir()
 	h := wiring.BuildForTest(t)
 	h.Start(t)
