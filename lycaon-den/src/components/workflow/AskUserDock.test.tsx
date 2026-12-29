@@ -34,6 +34,7 @@ function client(overrides: Partial<LycaonClient> = {}): LycaonClient {
     resolveWorkflowFeedback: vi.fn().mockResolvedValue({}),
     resolveWorkflowDecision: vi.fn().mockResolvedValue({}),
     resolveWorkflowSecret: vi.fn().mockResolvedValue({}),
+    getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
     getSessionArtifact: vi.fn().mockResolvedValue(new Blob(["x"], { type: "image/png" })),
     ...overrides,
   });
@@ -799,8 +800,8 @@ describe("AskUserDock", () => {
     {
       name: "feedback_not_pending",
       err: new LycaonApiError("feedback no longer pending", 409, "feedback_not_pending"),
-      expectedOk: true,
-      expectedResolvedCalls: 1,
+      expectedOk: false,
+      expectedResolvedCalls: 0,
     },
     {
       name: "ordinary transport failure",
@@ -855,8 +856,8 @@ describe("AskUserDock", () => {
     {
       name: "feedback_not_pending",
       err: new LycaonApiError("feedback no longer pending", 409, "feedback_not_pending"),
-      expectedOk: true,
-      expectedResolvedCalls: 1,
+      expectedOk: false,
+      expectedResolvedCalls: 0,
     },
     {
       name: "ordinary transport failure",
@@ -937,7 +938,7 @@ describe("AskUserDock", () => {
     expect(resolveWorkflowFeedback).toHaveBeenCalledTimes(2);
   });
 
-  it("rolls back the local optimistic stamp and resolves when feedback is no longer pending without a host event", async () => {
+  it("rolls back the local optimistic stamp without accepting when feedback is no longer pending without a host event", async () => {
     const c = client({
       resolveWorkflowFeedback: vi
         .fn()
@@ -959,13 +960,13 @@ describe("AskUserDock", () => {
       />
     ));
 
-    await expect(submit!("stale local answer")).resolves.toBe(true);
+    await expect(submit!("stale local answer")).resolves.toBe(false);
     expect(appStore.state.messages[0]?.workflow_feedback?.answer).toBeUndefined();
     expect(appStore.state.messages[0]?.workflow_feedback?.resolved_by).toBeUndefined();
-    expect(onResolved).toHaveBeenCalledTimes(1);
+    expect(onResolved).not.toHaveBeenCalled();
   });
 
-  it("retains secret draft for retry on ordinary failure and clears it when no longer pending", async () => {
+  it("retains secret draft for retry on ordinary failure and clears it without accepting when no longer pending", async () => {
     const resolveWorkflowSecret = vi
       .fn()
       .mockRejectedValueOnce(new LycaonApiError("temporary failure", 500, "internal_error"))
@@ -995,8 +996,8 @@ describe("AskUserDock", () => {
 
     fireEvent.click(submitBtn);
     await vi.waitFor(() => expect(resolveWorkflowSecret).toHaveBeenCalledTimes(2));
-    await vi.waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
-    expect(input.value).toBe("");
+    await vi.waitFor(() => expect(input.value).toBe(""));
+    expect(onResolved).not.toHaveBeenCalled();
   });
 
   it("blocks Enter from unrelated pane checkboxes/radios while allowing owned choice controls and explicit secret submission", async () => {
