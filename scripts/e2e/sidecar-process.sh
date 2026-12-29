@@ -30,6 +30,14 @@ e2e_stop_sidecar() {
     done
     if e2e_sidecar_matches "$pid"; then
       kill -KILL "$pid" 2>/dev/null || true
+      for _ in $(seq 1 20); do
+        e2e_sidecar_matches "$pid" || break
+        sleep 0.1
+      done
+      if e2e_sidecar_matches "$pid"; then
+        echo "error: sidecar pid ${pid} remained alive after KILL; keeping record" >&2
+        return 1
+      fi
     fi
   fi
   rm -f "${STATE_DIR}/sidecar.pid" "${STATE_DIR}/sidecar.started"

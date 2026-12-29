@@ -48,13 +48,17 @@ func (s *indexStore) compactCheckpointPin(ctx context.Context, pin *GenerationPi
 		m.compactionAttempts.Add(1)
 	}
 	var thaw func()
+	defer func() {
+		if thaw != nil {
+			thaw()
+		}
+	}()
 	var err error
 	if len(pin.value.segments) >= maxPublishedSegments-1 {
 		thaw, err = s.freezeStructurePublication(ctx)
 		if err != nil {
 			return nil, err
 		}
-		defer thaw()
 	}
 	work, err := newStructuralCompaction(ctx, s, pin.value)
 	if err != nil {
@@ -66,7 +70,6 @@ func (s *indexStore) compactCheckpointPin(ctx context.Context, pin *GenerationPi
 		if err != nil {
 			return nil, err
 		}
-		defer thaw()
 	}
 	caught, err := work.catchUp(ctx)
 	if err != nil {
@@ -92,8 +95,16 @@ func (s *indexStore) compactCheckpointPin(ctx context.Context, pin *GenerationPi
 		compacted.close()
 		return nil, err
 	}
-	defer release()
-	return s.installCompaction(ctx, source, compacted)
+	replacement, err := s.installCompaction(ctx, source, compacted)
+	release()
+	if thaw != nil {
+		thaw()
+		thaw = nil
+	}
+	if err == nil && replacement != nil {
+		s.stores.Directories.navigationChanged(s.root)
+	}
+	return replacement, err
 }
 
 // installCompaction publishes a compacted generation under the publication gate
@@ -116,7 +127,6 @@ func (s *indexStore) installCompaction(ctx context.Context, expected, compacted 
 	if m := s.structuralMetrics(); m != nil {
 		m.compactionInstalls.Add(1)
 	}
-	s.stores.Directories.navigationChanged(s.root)
 	return replacement, nil
 }
 

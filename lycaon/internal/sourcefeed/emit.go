@@ -337,6 +337,13 @@ func prepareChanges(changes []Change, resync bool) (preparedChanges, error) {
 			}
 			continue
 		}
+		if change.Op == api.SourceChangeOpDelete {
+			if change.AbsPath != "" {
+				absent := hostWriteState{absent: true}
+				writePaths = append(writePaths, hostWriteTarget{path: change.AbsPath, preCaptured: &absent})
+			}
+			continue
+		}
 		if change.AbsPath != "" {
 			writePaths = append(writePaths, hostWriteTarget{path: change.AbsPath, digest: change.AfterSHA256})
 		}

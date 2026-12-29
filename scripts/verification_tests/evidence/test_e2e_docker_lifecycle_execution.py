@@ -1,0 +1,402 @@
+"""Behavioral tests for E2E Docker lifecycle, sidecar teardown, and macOS signing scripts."""
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import unittest
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _write_executable(path: Path, body: str) -> None:
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o755)
+
+
+class E2EDockerLifecycleTests(unittest.TestCase):
+    def test_purge_orphan_projects_removes_only_own_and_orphan_keeps_live_and_unknown(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="e2e-purge-") as tmp:
+            tmp_path = Path(tmp)
+            stub_bin = tmp_path / "bin"
+            stub_bin.mkdir()
+            down_log = tmp_path / "down.log"
+            projects_dir = tmp_path / "projects"
+            projects_dir.mkdir()
+            own_state = tmp_path / "own-state"
+            own_state.mkdir()
+            live_state = tmp_path / "live-state"
+            live_state.mkdir()
+
+            # Spawn a live process and a short-lived process that has already exited.
+            live_proc = subprocess.Popen(["sleep", "60"])
+            try:
+                dead_proc = subprocess.Popen(["true"])
+                dead_proc.wait(timeout=5)
+                live_started = subprocess.check_output(
+                    ["ps", "-p", str(live_proc.pid), "-o", "lstart="],
+                    text=True,
+                ).strip()
+
+                (projects_dir / "lycae2elive002").write_text(
+                    f"pid={live_proc.pid}\nstarted={live_started}\nstate_dir={live_state}\n",
+                    encoding="utf-8",
+                )
+                (projects_dir / "lycae2eorph003").write_text(
+                    f"pid={dead_proc.pid}\nstarted=Mon Jan  1 00:00:00 2000\nstate_dir={tmp_path / 'gone-state'}\n",
+                    encoding="utf-8",
+                )
+                (own_state / "docker-project").write_text("lycae2eown0001\n", encoding="utf-8")
+
+                _write_executable(
+                    stub_bin / "docker",
+                    f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "info" ]]; then
+  exit 0
+fi
+if [[ "${{1:-}}" == "compose" && "${{2:-}}" == "ls" ]]; then
+  printf '%s\\n' lycae2eown0001 lycae2elive002 lycae2eorph003 lycae2eunkn004
+  exit 0
+fi
+if [[ "${{1:-}}" == "compose" ]]; then
+  proj=""
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "-p" ]]; then
+      proj="$2"
+      shift 2
+      continue
+    fi
+    shift
+  done
+  printf '%s\\n' "${{proj}}" >> "{down_log}"
+  exit 0
+fi
+exit 0
+""",
+                )
+
+                env = {
+                    **os.environ,
+                    "PATH": f"{stub_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                    "LYCAON_E2E_STATE_DIR": str(own_state),
+                    "LYCAON_E2E_PROJECTS_DIR": str(projects_dir),
+                }
+                proc = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        f'source "{REPO_ROOT}/scripts/e2e/docker-lib.sh" && e2e_docker_purge_orphan_projects "{REPO_ROOT}"',
+                    ],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, f"purge failed: {proc.stderr}")
+                removed = down_log.read_text(encoding="utf-8").splitlines() if down_log.exists() else []
+                self.assertEqual(
+                    sorted(removed),
+                    ["lycae2eorph003", "lycae2eown0001"],
+                    f"expected only own and orphan projects to be removed, got {removed}",
+                )
+                self.assertIn("lycae2elive002", proc.stderr, "live project must be listed on stderr")
+                self.assertIn("lycae2eunkn004", proc.stderr, "unknown project must be listed on stderr")
+            finally:
+                live_proc.terminate()
+                live_proc.wait(timeout=5)
+
+    def test_e2e_den_passes_grep_to_shard_listing(self) -> None:
+        script = (REPO_ROOT / "scripts/e2e-den.sh").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="e2e-grep-") as tmp:
+            tmp_path = Path(tmp)
+            stub_bin = tmp_path / "bin"
+            stub_bin.mkdir()
+            pw_log = tmp_path / "playwright.args"
+
+            _write_executable(
+                stub_bin / "docker",
+                """#!/usr/bin/env bash
+if [[ "${1:-}" == "info" ]]; then
+  if [[ "${2:-}" == "--format" ]]; then
+    echo "x86_64"
+  fi
+  exit 0
+fi
+exit 0
+""",
+            )
+            _write_executable(stub_bin / "bun", "#!/usr/bin/env bash\nexit 0\n")
+            _write_executable(
+                stub_bin / "bunx",
+                f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "playwright" && "${{2:-}}" == "test" ]]; then
+  printf '%s\\n' "$*" > "{pw_log}"
+  printf '{{"suites":[]}}\\n'
+  exit 0
+fi
+exit 0
+""",
+            )
+            # Extract and run the shard listing invocation logic via a minimal harness that
+            # stubs prepare_e2e_images and prepare_engine so no Docker build runs.
+            harness = tmp_path / "run-list.sh"
+            patched = (
+                script.replace(
+                    'ROOT="$(cd "$(dirname "$0")/.." && pwd)"',
+                    f'ROOT="{REPO_ROOT}"',
+                )
+                .replace(
+                    'DIR="$(cd "$(dirname "$0")" && pwd)"',
+                    f'DIR="{REPO_ROOT / "scripts"}"',
+                )
+                .replace(
+                    "prepare_e2e_images\n",
+                    ":\n",
+                )
+                .replace(
+                    'prepare_engine "${prepared}"',
+                    'mkdir -p "${prepared}/runtime" "${prepared}/container"',
+                )
+            )
+            harness.write_text(patched, encoding="utf-8")
+            env = {
+                **os.environ,
+                "PATH": f"{stub_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                "LYCAON_E2E_SHARDS": "2",
+                "LYCAON_E2E_PLAYWRIGHT_READY": "1",
+                "LYCAON_E2E_GREP": "@smoke-only",
+                "PW_ARTIFACT_ROOT": str(tmp_path / "artifacts"),
+            }
+            subprocess.run(
+                ["bash", str(harness)],
+                cwd=REPO_ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertTrue(pw_log.exists(), "playwright --list was not invoked")
+            recorded = pw_log.read_text(encoding="utf-8")
+            self.assertIn(
+                "--grep @smoke-only",
+                recorded,
+                f"LYCAON_E2E_GREP must be passed to shard --list invocation; got: {recorded!r}",
+            )
+
+    def test_teardown_failure_is_reported_and_keeps_project_record(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="e2e-teardown-") as tmp:
+            tmp_path = Path(tmp)
+            stub_bin = tmp_path / "bin"
+            stub_bin.mkdir()
+            state_dir = tmp_path / "state"
+            state_dir.mkdir()
+            projects_dir = tmp_path / "projects"
+            projects_dir.mkdir()
+
+            (state_dir / "docker-project").write_text("lycae2efail001\n", encoding="utf-8")
+            (projects_dir / "lycae2efail001").write_text("pid=999999\n", encoding="utf-8")
+
+            _write_executable(
+                stub_bin / "docker",
+                """#!/usr/bin/env bash
+if [[ "${1:-}" == "compose" ]]; then
+  echo "simulated compose down failure" >&2
+  exit 17
+fi
+exit 0
+""",
+            )
+            env = {
+                **os.environ,
+                "PATH": f"{stub_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                "LYCAON_E2E_STATE_DIR": str(state_dir),
+                "LYCAON_E2E_PROJECTS_DIR": str(projects_dir),
+            }
+            proc = subprocess.run(
+                ["bash", str(REPO_ROOT / "scripts/e2e/docker-stack-down.sh")],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0, "docker-stack-down must report teardown failure")
+            self.assertTrue((state_dir / "docker-project").exists(), "docker-project record must be kept on failure")
+            self.assertTrue((projects_dir / "lycae2efail001").exists(), "registry record must be kept on failure")
+            self.assertIn("simulated compose down failure", proc.stderr)
+
+    def test_free_local_ports_allocates_distinct_ports_and_wait_http_verifies_identity(self) -> None:
+        ports_proc = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'source "{REPO_ROOT}/scripts/e2e/docker-lib.sh" && e2e_free_local_ports 3',
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(ports_proc.returncode, 0, f"e2e_free_local_ports failed: {ports_proc.stderr}")
+        ports = ports_proc.stdout.split()
+        self.assertEqual(len(ports), 3, f"expected 3 ports, got {ports}")
+        self.assertEqual(len(set(ports)), 3, f"ports must be distinct: {ports}")
+
+        class Handler(BaseHTTPRequestHandler):
+            body = b"wrong service"
+
+            def do_GET(self) -> None:  # noqa: N802
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(self.body)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            wrong = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'source "{REPO_ROOT}/scripts/e2e/docker-lib.sh" && e2e_wait_http "http://127.0.0.1:{port}/" "vite" 1 0.05 "Painted Wolf Code"',
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(
+                wrong.returncode,
+                0,
+                "e2e_wait_http must reject an HTTP 200 response that does not match expected identity",
+            )
+
+            Handler.body = b"<title>Painted Wolf Code</title>"
+            right = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'source "{REPO_ROOT}/scripts/e2e/docker-lib.sh" && e2e_wait_http "http://127.0.0.1:{port}/" "vite" 1 0.05 "Painted Wolf Code"',
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(right.returncode, 0, f"e2e_wait_http should accept matching identity: {right.stderr}")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_stop_sidecar_keeps_record_and_fails_when_process_survives_kill(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="e2e-sidecar-") as tmp:
+            tmp_path = Path(tmp)
+            state_dir = tmp_path / "state"
+            state_dir.mkdir()
+            (state_dir / "sidecar.pid").write_text("424242\n", encoding="utf-8")
+            (state_dir / "sidecar.started").write_text("Mon Jan 01 00:00:00 2026\n", encoding="utf-8")
+
+            # Override kill and ps in bash so pid 424242 stays alive even after KILL.
+            cmd = f"""
+set -euo pipefail
+STATE_DIR="{state_dir}"
+kill() {{ return 0; }}
+ps() {{ echo "Mon Jan 01 00:00:00 2026"; }}
+sleep() {{ return 0; }}
+source "{REPO_ROOT}/scripts/e2e/sidecar-process.sh"
+e2e_stop_sidecar TERM
+"""
+            proc = subprocess.run(
+                ["bash", "-c", cmd],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0, "e2e_stop_sidecar must fail if process stays alive after KILL")
+            self.assertTrue((state_dir / "sidecar.pid").exists(), "sidecar.pid must be preserved if process stays alive")
+            self.assertTrue(
+                (state_dir / "sidecar.started").exists(),
+                "sidecar.started must be preserved if process stays alive",
+            )
+
+    def test_macos_signing_umask_trap_cleanup_and_api_key_error(self) -> None:
+        signing = REPO_ROOT / "scripts/macos-notary-tools/signing.sh"
+        with tempfile.TemporaryDirectory(prefix="macos-signing-") as tmp:
+            tmp_path = Path(tmp)
+            stub_bin = tmp_path / "bin"
+            stub_bin.mkdir()
+            runner_temp = tmp_path / "runner-temp"
+            runner_temp.mkdir()
+            github_env = tmp_path / "github-env"
+            github_env.write_text("", encoding="utf-8")
+            mode_log = tmp_path / "cert.mode"
+
+            _write_executable(
+                stub_bin / "security",
+                f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "import" ]]; then
+  python3 -c 'import os, stat, sys; print(oct(stat.S_IMODE(os.stat(sys.argv[1]).st_mode)))' "${{2}}" > "{mode_log}"
+  echo "simulated security import failure" >&2
+  exit 1
+fi
+exit 0
+""",
+            )
+
+            env_import = {
+                **os.environ,
+                "PATH": f"{stub_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                "APPLE_CERTIFICATE": "ZHVtbXk=",
+                "APPLE_CERTIFICATE_PASSWORD": "secret",
+                "APPLE_API_KEY_P8": "ZHVtbXk=",
+                "APPLE_ENGINE_PROVISIONING_PROFILE_BASE64": "ZHVtbXk=",
+                "APPLE_SIGNING_IDENTITY": "Developer ID Application: Test",
+                "RUNNER_TEMP": str(runner_temp),
+                "GITHUB_ENV": str(github_env),
+            }
+            proc_import = subprocess.run(
+                ["bash", "-c", f'umask 022 && bash "{signing}" import'],
+                env=env_import,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc_import.returncode, 0, "import must fail when security import fails")
+            self.assertFalse(
+                (runner_temp / "cert.p12").exists(),
+                "cert.p12 must be removed via trap even when import fails",
+            )
+            self.assertTrue(mode_log.exists(), "stub security import should have inspected cert.p12")
+            cert_mode = int(mode_log.read_text(encoding="utf-8").strip(), 8)
+            self.assertEqual(
+                cert_mode & 0o077,
+                0,
+                f"cert.p12 must have no group/other permission bits (umask 077); got {oct(cert_mode)}",
+            )
+
+            # Verify probe names APPLE_API_KEY (not APPLE_API_KEY_ID) when missing.
+            env_probe = {
+                "PATH": os.environ.get("PATH", ""),
+                "APPLE_SIGNING_IDENTITY": "Developer ID Application: Test",
+                "APPLE_API_ISSUER": "issuer-uuid",
+                "APPLE_API_KEY_PATH": str(runner_temp / "AuthKey.p8"),
+                "APPLE_ENGINE_PROVISIONING_PROFILE": str(runner_temp / "engine.provisionprofile"),
+                "RUNNER_TEMP": str(runner_temp),
+            }
+            proc_probe = subprocess.run(
+                ["bash", str(signing), "probe"],
+                env=env_probe,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc_probe.returncode, 0, "probe must fail when APPLE_API_KEY is unset")
+            self.assertIn("missing APPLE_API_KEY", proc_probe.stderr)
+            self.assertNotIn("APPLE_API_KEY_ID", proc_probe.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
