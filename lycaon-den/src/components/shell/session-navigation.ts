@@ -286,8 +286,9 @@ export function createSessionNavigation(options: Pick<ShellScope,
       projectId: row.projectId,
       sessionId: row.sessionId,
     };
-    await runResumeSession({
+    const applied = await runResumeSession({
       generation: shellSessionSwitchGeneration,
+      claimedGeneration: navigationGeneration,
       scope,
       kind,
       deps: {
@@ -317,7 +318,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
     if (!hadClient && !keepStage) {
       options.showProjects();
     }
-    if (!shellSessionSwitchGeneration.isLatest(navigationGeneration)) return false;
+    if (!applied || !shellSessionSwitchGeneration.isLatest(navigationGeneration)) return false;
     const settled = activeChatScope();
     return settled?.projectId === scope.projectId && settled.sessionId === scope.sessionId;
   }, (opts?.keepStage ?? options.conversationInLayout()) ? row.projectId : undefined);

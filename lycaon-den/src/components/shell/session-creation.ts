@@ -142,8 +142,9 @@ export function createSessionCreation(options: {
 
       if (!options.conversationInLayout()) options.showProjects();
       const baseDeps = options.sessionSwitchDeps();
-      await runCreateSession({
+      const created = await runCreateSession({
         generation: shellSessionSwitchGeneration,
+        claimedGeneration: creationGeneration,
         projectId,
         deps: {
           ...baseDeps,
@@ -210,7 +211,7 @@ export function createSessionCreation(options: {
         },
         onOpened: (scope) => recordCreatedSessionInRecents(options.recents, scope),
       });
-      return shellSessionSwitchGeneration.isLatest(creationGeneration);
+      return Boolean(created && created.shouldApply());
     } catch (err) {
       if (!shellSessionSwitchGeneration.isLatest(creationGeneration)) return false;
       options.appStore.actions.resetChatForSessionSwitch();
