@@ -105,6 +105,72 @@ describe("native app menu projection and publication", () => {
     });
   });
 
+  it("preserves nested submenus and check marks in the host payload while stripping declaration metadata", async () => {
+    buildAppMenuSpec.mockReturnValue([
+      {
+        menu: "view",
+        title: "View",
+        groups: [[{
+          id: "submenu:view:2:Line layout",
+          title: "Line layout",
+          accelerator: null,
+          bindingId: null,
+          binding: null,
+          enabled: true,
+          submenu: [
+            {
+              id: "painted-wolf/platform:editor-line-layout-off",
+              title: "Off",
+              accelerator: null,
+              bindingId: "binding-off",
+              binding: "Mod+1",
+              enabled: true,
+              checked: true,
+            },
+            {
+              id: "painted-wolf/platform:editor-line-layout-wrap",
+              title: "Wrap",
+              accelerator: null,
+              bindingId: null,
+              binding: null,
+              enabled: true,
+              checked: false,
+            },
+          ],
+        }]],
+      },
+    ]);
+    await publishCurrentMenu();
+    expect(invoke).toHaveBeenCalledWith("set_app_menu", {
+      sections: [{
+        menu: "view",
+        title: "View",
+        groups: [[{
+          id: "submenu:view:2:Line layout",
+          title: "Line layout",
+          accelerator: null,
+          enabled: true,
+          submenu: [
+            {
+              id: "painted-wolf/platform:editor-line-layout-off",
+              title: "Off",
+              accelerator: null,
+              enabled: true,
+              checked: true,
+            },
+            {
+              id: "painted-wolf/platform:editor-line-layout-wrap",
+              title: "Wrap",
+              accelerator: null,
+              enabled: true,
+              checked: false,
+            },
+          ],
+        }]],
+      }],
+    });
+  });
+
   it("does not re-push an unchanged spec", async () => {
     await publishCurrentMenu();
     await publishCurrentMenu();
@@ -340,6 +406,37 @@ describe("attachAppMenuCommands", () => {
           title: "Keyboard shortcuts",
           accelerator: "CmdOrCtrl+/",
           enabled: true,
+        }]],
+      },
+    ]);
+    await publishCurrentMenu();
+    const stop = attachAppMenuCommands(activate);
+    expect(activateAppMenuCommand(stockId("help-shortcuts"))).toBe(false);
+    expect(activate).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("enforces accelerator gating for entries nested inside submenus", async () => {
+    seedStockFrame();
+    buildAppMenuSpec.mockReturnValue([
+      {
+        menu: "help",
+        title: "Help",
+        groups: [[{
+          id: "submenu:help:0:More",
+          title: "More",
+          accelerator: null,
+          bindingId: null,
+          binding: null,
+          enabled: true,
+          submenu: [{
+            id: stockId("help-shortcuts"),
+            title: "Keyboard shortcuts",
+            accelerator: "CmdOrCtrl+/",
+            bindingId: null,
+            binding: null,
+            enabled: true,
+          }],
         }]],
       },
     ]);
