@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createEffect, createSignal, For, Match, Show, Switch, untrack } from "solid-js";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { focusFirstWithoutScroll, focusWithoutScroll } from "../../platform/interaction/focus.ts";
 import { AnchoredSurface } from "../primitives/AnchoredSurface.tsx";
@@ -69,7 +69,7 @@ export function GrantMenu(p: {
   const focusItem = (idx: number) => {
     if (idx < 0) return;
     queueMicrotask(() => {
-      if (!p.open) return;
+      if (!untrack(() => p.open)) return;
       focusWithoutScroll(
         menuEl?.querySelectorAll<HTMLButtonElement>("[role=menuitem]")[idx],
       );
@@ -78,9 +78,9 @@ export function GrantMenu(p: {
 
   createEffect(() => p.open, (open) => {
     if (!open) return;
-    setActive(firstEnabledIndex());
+    setActive(untrack(firstEnabledIndex));
     queueMicrotask(() => {
-      if (p.open) {
+      if (untrack(() => p.open)) {
         focusFirstWithoutScroll<HTMLButtonElement>(
           menuEl,
           "[role=menuitem]:not([disabled])",
