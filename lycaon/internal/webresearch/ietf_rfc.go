@@ -23,8 +23,6 @@ type ietfRFCProvider struct {
 
 func (p *ietfRFCProvider) ID() string { return ietfRFCProviderID }
 
-func (p *ietfRFCProvider) Kind() ProviderKind { return KindKeyless }
-
 func (p *ietfRFCProvider) Configured(s Settings) bool {
 	return providerConfigured(ietfRFCProviderID, KindKeyless, nil, s)
 }

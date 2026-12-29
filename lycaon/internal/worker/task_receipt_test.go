@@ -52,8 +52,10 @@ func TestTaskToolReplaysReceiptAfterWorkflowMovedOn(t *testing.T) {
 			return "Bound assignment", nil
 		},
 		TaskReceipt: func(_ context.Context, parent, call string) (*api.WorkerTask, error) {
-			if enqueued.SourceToolCallID == call && enqueued.ParentSessionID == parent {
-				return &enqueued, nil
+			if enqueued.SourceCall.ID == call && enqueued.ParentSessionID == parent {
+				stored := enqueued
+				stored.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: &stored}).Kind
+				return &stored, nil
 			}
 			return nil, nil
 		},
@@ -78,6 +80,60 @@ func TestTaskToolReplaysReceiptAfterWorkflowMovedOn(t *testing.T) {
 	args["workflow_work_id"] = "leg-2"
 	if _, err = reg.Run(t.Context(), "task", args, tctx); err == nil {
 		t.Fatal("receipt accepted changed arguments")
+	}
+}
+
+// endingQueue ends the run right before the atomic worker/job/round write runs.
+type endingQueue struct {
+	worker.WorkerQueue
+	end func()
+}
+
+func (q endingQueue) EnqueueWithTx(
+	ctx context.Context,
+	projectID string,
+	task api.WorkerTask,
+	write func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error),
+) (api.WorkerTask, error) {
+	return q.WorkerQueue.EnqueueWithTx(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
+		q.end()
+		return write(ctx, prepared, hooks)
+	})
+}
+
+// A run can end right before the atomic worker, job, and round transaction
+// runs. The coordinator hears what every other refusal of an ended run says,
+// and nothing stays behind.
+func TestTaskForARunThatJustEndedLeavesNothing(t *testing.T) {
+	dir := t.TempDir()
+	sqlDB := taskStore(t, dir)
+	testdbseed.InsertWorkflowRun(t, sqlDB, "run", "parent-1", testdbseed.DefaultProjectID)
+	reg := taskTool(t, sqlDB, func(q worker.WorkerQueue) worker.WorkerQueue {
+		q.(*worker.SQLQueue).SetWorkflowDomains(&worker.WorkflowDomains{Runs: receiptWorkflowChecker{}, Tasks: receiptWorkflowChecker{}})
+		return endingQueue{WorkerQueue: q, end: func() {
+			_, err := sqlDB.ExecContext(t.Context(), `UPDATE workflow_runs SET status = 'canceled', completed_at = updated_at WHERE id = 'run'`)
+			testutil.FailErr(t, "end the run", err)
+		}}
+	}, worker.TaskToolDeps{
+		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, id string, task *api.WorkerTask) error {
+			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run", "execute", id
+			return nil
+		},
+	})
+	tctx := toolContext("parent-1", dir)
+	tctx.Identity.ToolCallID = "call"
+	_, err := reg.Run(t.Context(), "task", map[string]any{
+		"agent_type": "repo-researcher", "brief": taskBrief("inspect"), "workflow_work_id": "leg-1", "scope": map[string]any{"mode": "read"},
+	}, tctx)
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["reason"] != "workflow_run_not_runnable" || reject.Data["workflow_run_status"] != "canceled" {
+		t.Fatalf("task for an ended run = %v (%+v), want the refusal of an ended run", err, reject)
+	}
+	var open, workers int
+	testutil.FailErr(t, "count open jobs", sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_jobs WHERE status != 'canceled'`).Scan(&open))
+	testutil.FailErr(t, "count workers", sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM workers`).Scan(&workers))
+	if open != 0 || workers != 0 {
+		t.Fatalf("%d open jobs and %d workers are left", open, workers)
 	}
 }
 
@@ -123,8 +179,10 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	}, worker.TaskToolDeps{
 		Plan: planSvc,
 		TaskReceipt: func(_ context.Context, parent, call string) (*api.WorkerTask, error) {
-			if enqueued.SourceToolCallID == call && enqueued.ParentSessionID == parent {
-				return &enqueued, nil
+			if enqueued.SourceCall.ID == call && enqueued.ParentSessionID == parent {
+				stored := enqueued
+				stored.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: &stored}).Kind
+				return &stored, nil
 			}
 			return nil, nil
 		},
@@ -170,13 +228,13 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		t.Fatalf("explicit files mismatch: %v", enqueued.Files)
 	}
 
-	q := worker.NewSQLServices(sqlDB, 1).Queue
+	services := worker.NewSQLServices(sqlDB, 1)
+	q := services.Queue
 	q.SetWorkflowDomains(&worker.WorkflowDomains{Runs: receiptWorkflowChecker{}, Tasks: receiptWorkflowChecker{}})
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: q},
+		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
-		Release:    q.ReleaseAdmitted,
 	}
 	now := timelayout.Format(time.Now().UTC())
 	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
@@ -200,6 +258,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(wReg, worker.WorkerToolDeps{
 		Ops:   ops,
 		Queue: q,
+		Tasks: services.Tasks,
 		Plan:  planSvc,
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			boundInstruct = workID == "leg-1"

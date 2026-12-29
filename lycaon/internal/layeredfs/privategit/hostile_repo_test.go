@@ -241,7 +241,7 @@ func TestARepositorySwappedDuringTheCheckIsRefused(t *testing.T) {
 	opened, err := openViewRepo(h.mgr, view, h.git)
 	testutil.FailErr(t, "open repository", err)
 	defer opened.close()
-	tips, _, err := opened.tips(t.Context(), h.mgr.store)
+	tips, _, err := opened.tips(t.Context(), h.mgr.store.ObjectsDir())
 	testutil.FailErr(t, "read tips", err)
 	testutil.FailErr(t, "move repository away", os.Rename(h.git, h.git+".old"))
 	testutil.FailErr(t, "put another in its place", os.CopyFS(h.git, os.DirFS(filepath.Join(h.secret, ".git"))))

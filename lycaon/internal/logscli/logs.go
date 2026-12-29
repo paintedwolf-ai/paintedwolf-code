@@ -146,7 +146,7 @@ func runWithOptions(stdout io.Writer, wait func() bool, prog string, args []stri
 
 	switch sub {
 	case "":
-		if logview.IsTTY(os.Stdout) {
+		if isTerminalWriter(stdout) {
 			return tui.Run(f.tuiConfig(cfg), f.dir)
 		}
 		if f.dir != "" {
@@ -529,6 +529,11 @@ func writeJSONL[T any](out *bufio.Writer, recs []T) error {
 		}
 	}
 	return nil
+}
+
+func isTerminalWriter(w io.Writer) bool {
+	file, ok := w.(*os.File)
+	return ok && file != nil && logview.IsTTY(file)
 }
 
 func defaultFollowWait() bool {

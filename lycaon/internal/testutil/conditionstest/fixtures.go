@@ -6,7 +6,6 @@ import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // AlwaysPassEvidence satisfies evidence_passed:* in unit and security tests.
@@ -52,8 +51,8 @@ func DependenciesWithEvidence() conditions.RegistryDeps {
 // Dependencies supplies a plan and completed closeout.
 func Dependencies() conditions.RegistryDeps {
 	return conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, blueprintPath string) (*api.Blueprint, error) {
-			return &api.Blueprint{Path: blueprintPath, Content: PlanWithTasks}, nil
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return PlanWithTasks, nil
 		},
 		PlanCloseout: func(context.Context, string) (bool, error) {
 			return true, nil

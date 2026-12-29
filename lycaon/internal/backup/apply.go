@@ -18,6 +18,7 @@ type pendingRestore struct {
 	marker              PendingMarker
 	pendingSet          map[string]struct{}
 	stagedFiles         map[string]string
+	requiredDirs        []string
 	applied             []string
 	appliedSet          map[string]struct{}
 	progressFiles       int
@@ -85,7 +86,7 @@ func (r *pendingRestore) apply(ctx context.Context, configDir string) error {
 }
 
 func (r *pendingRestore) prepareFileDestinations(configDir string) error {
-	for _, rel := range r.marker.RetainedBranchTrees {
+	for _, rel := range r.requiredDirs {
 		if err := ensureDirectoryPath(configDir, filepath.Join(configDir, filepath.FromSlash(rel))); err != nil {
 			return err
 		}
@@ -232,7 +233,7 @@ func (r *pendingRestore) reconcileDirectory(liveDir, relDir string) error {
 }
 
 func (r *pendingRestore) keepsDirectoryEntry(rel string) bool {
-	for _, root := range r.marker.RetainedBranchTrees {
+	for _, root := range r.requiredDirs {
 		if rel == root || strings.HasPrefix(root, rel+"/") {
 			return true
 		}

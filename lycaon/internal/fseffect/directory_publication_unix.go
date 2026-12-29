@@ -197,7 +197,7 @@ func stageHardLinkAt(srcParent *openedParent, srcStat *unix.Stat_t, dstParent *o
 		}
 		name := "." + dstParent.name + "." + hex.EncodeToString(nonce[:]) + ".tmp"
 		held := holdStaging(directory, name)
-		err := unix.Linkat(srcParent.fd, srcParent.name, dstParent.fd, name, 0)
+		err := linkRegularAt(srcParent.fd, srcParent.name, dstParent.fd, name)
 		if err != nil {
 			held.abandon()
 			if errors.Is(err, unix.EEXIST) {

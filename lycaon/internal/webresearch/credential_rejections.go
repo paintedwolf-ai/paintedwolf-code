@@ -96,8 +96,6 @@ type credentialGuardProvider struct {
 
 func (p *credentialGuardProvider) ID() string { return p.inner.ID() }
 
-func (p *credentialGuardProvider) Kind() ProviderKind { return p.inner.Kind() }
-
 func (p *credentialGuardProvider) Configured(s Settings) bool { return p.inner.Configured(s) }
 
 func (p *credentialGuardProvider) Search(ctx context.Context, s Settings, query string, maxResults int) providerOutcome {

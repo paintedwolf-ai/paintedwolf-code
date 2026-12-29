@@ -234,23 +234,20 @@ type sourceTrashRecovery struct {
 	SizeMeasured   bool                 `json:"size_measured,omitempty"`
 	Reclaiming     bool                 `json:"reclaiming,omitempty"`
 	Reclaimed      bool                 `json:"reclaimed,omitempty"`
+	PuttingBack    string               `json:"putting_back,omitempty"`
+	PutBack        bool                 `json:"put_back,omitempty"`
 }
 
 func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutationRow) error {
+	if row.startedRecoveryMove() {
+		return row.verifyRecoveryMove()
+	}
 	plan := &row.Plan
 	recoveryDir := settingsoverlay.RecoveryDir(plan.RootPath)
 	recoverySlot := recoverySlotName(row.ID)
 	recoveryPath := filepath.Join(recoveryDir, recoverySlot)
 	identity, err := fspath.EntryIdentity(plan.AbsPath)
 	if os.IsNotExist(err) && plan.DeleteStarted {
-		if !nativeTrashReceiptRecorded(plan) && plan.Disposal == sourceDisposalDiscard {
-			if held, statErr := fspath.EntryIdentity(recoveryPath); statErr == nil && fspath.SameEntryAcrossRestart(plan.DeleteIdentity, held) {
-				plan.NativeTrash.Receipt = desktoptrash.NewReceipt(recoveryPath, held)
-				if updateErr := s.Journal.update(ctx, row); updateErr != nil {
-					return updateErr
-				}
-			}
-		}
 		if !nativeTrashReceiptRecorded(plan) {
 			return ErrSourceTrashUnavailable
 		}
@@ -273,8 +270,10 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 		return ErrSourceMutationDiverged
 	}
 	if plan.Disposal == sourceDisposalDiscard {
-		if sourceMutationPathExists(recoveryPath) {
+		if _, err := fspath.EntryIdentity(recoveryPath); err == nil {
 			return ErrSourceMutationDiverged
+		} else if !os.IsNotExist(err) {
+			return err
 		}
 		same, sameErr := s.canMoveAside(plan.RootPath, plan.AbsPath)
 		if sameErr == nil && same {
@@ -292,12 +291,7 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 		return err
 	}
 	plan.DeleteStarted, plan.DeleteIdentity = true, identity
-	plan.NativeTrash.RecoveryKey = row.ID
-	plan.NativeTrash.Receipt = desktoptrash.Receipt{}
-	plan.NativeTrash.AllocatedBytes = 0
-	plan.NativeTrash.SizeMeasured = false
-	plan.NativeTrash.Reclaiming = false
-	plan.NativeTrash.Reclaimed = false
+	*plan.NativeTrash = sourceTrashRecovery{RecoveryKey: row.ID}
 	if err := s.Journal.update(ctx, row); err != nil {
 		return err
 	}
@@ -311,6 +305,7 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 	if plan.Disposal == sourceDisposalDiscard {
 		receipt, moveErr = desktoptrash.MoveTo(ctx, plan.AbsPath, desktoptrash.RecoveryArea(
 			fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Path)},
+			identity,
 			recoveryDir,
 			recoverySlot,
 			s.relocate,
@@ -324,29 +319,35 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 		}
 		receipt, moveErr = move(ctx, plan.AbsPath)
 	}
+	if plan.Disposal == sourceDisposalDiscard {
+		// Keep the proof returned by MoveTo before either name can become
+		// unreadable. A later start can finish verification without moving again.
+		if receipt.ValidForHost() {
+			plan.NativeTrash.Receipt = receipt
+			if err := s.Journal.update(context.WithoutCancel(ctx), row); err != nil {
+				return errors.Join(moveErr, err)
+			}
+		}
+		err := row.verifyRecoveryMove()
+		if errors.Is(err, ErrSourceRecoveryFailed) {
+			if errors.Is(moveErr, fseffect.ErrPostcondition) || os.IsExist(moveErr) {
+				return errors.Join(ErrSourceMutationDiverged, moveErr)
+			}
+			plan.NativeTrash, plan.EntryRecoveryKey, plan.RecoveryID = nil, "", ""
+			return &sourceeffect.RecoveryUnavailableError{Cause: errors.Join(err, moveErr, ctx.Err())}
+		}
+		if err != nil {
+			return errors.Join(moveErr, err)
+		}
+		if moveErr != nil {
+			return &sourceeffect.AppliedError{OperationID: row.ID, Cause: moveErr}
+		}
+		return nil
+	}
 	plan.NativeTrash.Receipt = receipt
 	// Persist the recovery location even if the native service lost its final acknowledgement.
 	if err := s.Journal.update(ctx, row); err != nil {
 		return err
-	}
-	if plan.Disposal == sourceDisposalDiscard {
-		current, currentErr := fspath.EntryIdentity(plan.AbsPath)
-		published, publishedErr := fspath.EntryIdentity(recoveryPath)
-		if publishedErr == nil && fspath.SameEntryAcrossRestart(identity, published) && (os.IsNotExist(currentErr) || (currentErr == nil && !fspath.SameEntryAcrossRestart(identity, current))) {
-			if moveErr != nil {
-				return &sourceeffect.AppliedError{OperationID: row.ID, Cause: moveErr}
-			}
-			return nil
-		}
-		if currentErr == nil && fspath.SameEntryAcrossRestart(identity, current) && os.IsNotExist(publishedErr) && !errors.Is(moveErr, fseffect.ErrPostcondition) && !os.IsExist(moveErr) {
-			plan.NativeTrash, plan.EntryRecoveryKey, plan.RecoveryID = nil, "", ""
-			_ = s.Journal.update(context.WithoutCancel(ctx), row)
-			if ctx.Err() != nil {
-				return &sourceeffect.RecoveryUnavailableError{Cause: ctx.Err()}
-			}
-			return &sourceeffect.RecoveryUnavailableError{Cause: moveErr}
-		}
-		return errors.Join(ErrSourceMutationDiverged, moveErr, currentErr, publishedErr)
 	}
 	current, statErr := fspath.EntryIdentity(plan.AbsPath)
 	if os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(identity, current)) {
@@ -363,14 +364,30 @@ func (s *SourceEffects) restoreNativeTrash(ctx context.Context, row *sourceMutat
 	if plan.NativeTrash == nil || plan.NativeTrash.Reclaiming || plan.NativeTrash.Reclaimed {
 		return ErrSourceTrashUnavailable
 	}
-	if sourceMutationPathExists(plan.AbsPath) {
+	if usesRecoveryMove(plan) && plan.EffectStarted {
+		// Replay verifies publication. Never relocate a reused slot.
+		return requireSourceIdentity(plan.AbsPath, plan.DestinationIdentity)
+	}
+	if _, err := os.Lstat(plan.AbsPath); err == nil {
 		if !plan.EffectStarted {
 			return ErrSourceExists
 		}
 		return requireSourceIdentity(plan.AbsPath, plan.DestinationIdentity)
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	plan.DestinationIdentity = plan.NativeTrash.Receipt.Identity
-	if err := s.startSourceEffect(ctx, row); err != nil {
+	var kept bool
+	if usesRecoveryMove(plan) {
+		if err := beginSourceEffect(ctx); err != nil {
+			return err
+		}
+		var err error
+		kept, err = s.Journal.recordRestoreStep(ctx, row, startRestore)
+		if err != nil {
+			return err
+		}
+	} else if err := s.startSourceEffect(ctx, row); err != nil {
 		return err
 	}
 	destination := fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Path)}
@@ -390,6 +407,13 @@ func (s *SourceEffects) restoreNativeTrash(ctx context.Context, row *sourceMutat
 		}
 		if errors.Is(err, fseffect.ErrPostcondition) || os.IsExist(err) {
 			return errors.Join(ErrSourceMutationDiverged, err)
+		}
+		// A previous attempt or a post-rename failure can leave a new
+		// hard link at the same name. Matching identity alone is insufficient.
+		var afterRename *fseffect.PublicationError
+		if kept && !isSourceDivergence(err) && !errors.As(err, &afterRename) &&
+			currentErr == nil && fspath.SameEntryAcrossRestart(plan.DestinationIdentity, current) && os.IsNotExist(publishedErr) {
+			return &restoreRefused{err}
 		}
 	}
 	if err != nil {

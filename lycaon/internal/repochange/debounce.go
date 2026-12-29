@@ -1,9 +1,8 @@
 package repochange
 
 import (
-	"cmp"
 	"context"
-	"slices"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -30,8 +29,7 @@ type debounceEntry struct {
 	root       string
 	projectDir string
 	done       chan struct{}
-	changes    map[string]WorktreeChangeKind
-	source     Source
+	changes    map[reportedPath]WorktreeChangeKind
 	cause      ProducerCause
 	collapsed  bool
 	opening    OpeningProvenance
@@ -41,21 +39,17 @@ type debounceEntry struct {
 	// A resync covers the changes accepted up to resyncEpoch; later changes
 	// stay paths so observers can apply them after the resync.
 	resyncEpoch Epoch
-	after       map[string]WorktreeChangeKind
+	after       map[reportedPath]WorktreeChangeKind
 	afterCause  ProducerCause
 	afterGap    bool
 }
 
 // newDebouncer returns a coalescing Notify helper. delay ≤ 0 uses DefaultDebounce.
 func newDebouncer(delay time.Duration) *debouncer {
-	return newStreamDebouncer(delay, sharedBus)
-}
-
-func newStreamDebouncer(delay time.Duration, bus *eventBus) *debouncer {
 	if delay <= 0 {
 		delay = DefaultDebounce
 	}
-	return &debouncer{delay: delay, bus: bus, pending: map[string]*debounceEntry{}, active: map[*debounceEntry]struct{}{}}
+	return &debouncer{delay: delay, bus: sharedBus, pending: map[string]*debounceEntry{}, active: map[*debounceEntry]struct{}{}}
 }
 
 func (d *debouncer) currentDelay() time.Duration {
@@ -68,16 +62,11 @@ func (d *debouncer) currentDelay() time.Duration {
 func UseDebounce(ctx context.Context, delay time.Duration) (restore func()) {
 	flushCtx := context.WithoutCancel(ctx)
 	set := func(next time.Duration) {
-		reg := processWatchers()
-		for _, d := range []*debouncer{reg.debounce, reg.credDebounce} {
-			if d == nil {
-				continue
-			}
-			d.flush(flushCtx)
-			d.mu.Lock()
-			d.delay = next
-			d.mu.Unlock()
-		}
+		d := processWatchers().debounce
+		d.flush(flushCtx)
+		d.mu.Lock()
+		d.delay = next
+		d.mu.Unlock()
 	}
 	previous := processWatchers().debounce.currentDelay()
 	set(delay)
@@ -168,8 +157,8 @@ func (d *debouncer) NotifyOpeningResync(ctx context.Context, dir string, incarna
 		}
 		ent = &debounceEntry{
 			ctx: flushCtx, root: key, projectDir: projectDir, done: done,
-			changes: map[string]WorktreeChangeKind{".": WorktreeChangeResync},
-			source:  SourceWatcher, cause: CauseOpeningBind, opening: opening,
+			changes: map[reportedPath]WorktreeChangeKind{{path: ".", source: SourceWatcher}: WorktreeChangeResync},
+			cause:   CauseOpeningBind, opening: opening,
 			firstEpoch: first, epoch: first, resyncEpoch: first,
 		}
 		d.pending[key] = ent
@@ -185,7 +174,7 @@ func (d *debouncer) NotifyOpeningResync(ctx context.Context, dir string, incarna
 	ent.cause = mergeProducerCause(mergeProducerCause(ent.cause, ent.afterCause), CauseOpeningBind)
 	ent.epochGap = ent.epochGap || ent.afterGap || gap
 	clear(ent.changes)
-	ent.changes["."] = WorktreeChangeResync
+	ent.changes[reportedPath{path: ".", source: SourceWatcher}] = WorktreeChangeResync
 	// Merging into an already-pending burst forfeits pure-opening proof.
 	ent.opening = OpeningProvenance{}
 	ent.resyncEpoch, ent.after, ent.afterCause, ent.afterGap = reserved, nil, "", false
@@ -224,7 +213,7 @@ func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir stri
 		first := d.bus.epochs.begin(key, done)
 		// Preserve context values after the mutating call returns.
 		flushCtx := context.WithoutCancel(ctx)
-		ent = &debounceEntry{ctx: flushCtx, root: key, projectDir: projectDir, done: done, changes: map[string]WorktreeChangeKind{}, source: source, cause: cause, firstEpoch: first, epoch: first}
+		ent = &debounceEntry{ctx: flushCtx, root: key, projectDir: projectDir, done: done, changes: map[reportedPath]WorktreeChangeKind{}, cause: cause, firstEpoch: first, epoch: first}
 		d.pending[key] = ent
 		d.active[ent] = struct{}{}
 		ent.timer = time.AfterFunc(d.delay, func() {
@@ -243,29 +232,26 @@ func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir stri
 		}
 		ent.epoch = epoch
 	}
-	// Prefer mutation over watcher when a burst mixes sources.
-	if source == SourceMutation || ent.source == "" {
-		ent.source = source
-	}
 	limit := d.maxPaths
 	if limit <= 0 {
 		limit = MaxDebouncePaths
 	}
 	for _, change := range normalized {
-		path := change.Path
+		key := reportedPath{path: change.Path, source: change.Source}
 		pending := ent.changes
 		if ent.resyncEpoch.Value != 0 {
 			if ent.after == nil {
-				ent.after = map[string]WorktreeChangeKind{}
+				ent.after = map[reportedPath]WorktreeChangeKind{}
 			}
 			pending = ent.after
 		}
 		collapsed := len(pending) >= limit
-		if (path == "." && change.Kind == WorktreeChangeResync) || collapsed {
+		if (change.Path == "." && change.Kind == WorktreeChangeResync) || collapsed {
 			// A burst wider than any consumer reconciles path by path is the
 			// whole tree; naming the root says so in one entry.
+			root := reportedPath{path: ".", source: ent.collapsedSource(change.Source)}
 			clear(ent.changes)
-			ent.changes["."] = WorktreeChangeResync
+			ent.changes[root] = WorktreeChangeResync
 			// Merging any real resync or collapse clears pure-opening proof.
 			ent.opening = OpeningProvenance{}
 			// Fold represented after-causes before clearing so resync A -> ordinary B -> resync A stays mixed.
@@ -280,10 +266,10 @@ func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir stri
 			ent.resyncEpoch, ent.after, ent.afterCause, ent.afterGap = ent.epoch, nil, "", false
 			return ent.done
 		}
-		if previous, found := pending[path]; found {
-			pending[path] = mergeWorktreeChangeKind(previous, change.Kind)
+		if previous, found := pending[key]; found {
+			pending[key] = mergeWorktreeChangeKind(previous, change.Kind)
 		} else {
-			pending[path] = change.Kind
+			pending[key] = change.Kind
 		}
 	}
 	return ent.done
@@ -302,9 +288,9 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	delete(d.pending, key)
 	d.mu.Unlock()
 	defer func() {
+		d.bus.finish(ent.projectDir, key, ent.firstEpoch, ent.done)
 		d.mu.Lock()
 		delete(d.active, ent)
-		d.bus.epochs.finish(key, ent.firstEpoch, ent.done)
 		d.mu.Unlock()
 	}()
 	first := ent.firstEpoch.Value
@@ -325,7 +311,7 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	}
 	d.bus.notify(ctx, Event{
 		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.changes),
-		Source: ent.source, ProducerCause: ent.cause, DebounceCollapsed: ent.collapsed, FirstWorktreeEpoch: first,
+		ProducerCause: ent.cause, DebounceCollapsed: ent.collapsed, FirstWorktreeEpoch: first,
 		WorktreeEpoch: last.Value, EpochBootID: last.BootID, Opening: opening,
 	})
 	if len(ent.after) == 0 {
@@ -337,15 +323,28 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	}
 	d.bus.notify(ctx, Event{
 		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.after),
-		Source: ent.source, ProducerCause: ent.afterCause, FirstWorktreeEpoch: first,
+		ProducerCause: ent.afterCause, FirstWorktreeEpoch: first,
 		WorktreeEpoch: ent.epoch.Value, EpochBootID: ent.epoch.BootID,
 	})
 }
 
-func worktreeChanges(byPath map[string]WorktreeChangeKind) []WorktreeChange {
-	changes := make([]WorktreeChange, 0, len(byPath))
-	for path, kind := range byPath {
-		changes = append(changes, WorktreeChange{Path: path, Kind: kind})
+// collapsedSource attributes a burst that stops naming paths. A watcher report
+// among them may be an outside edit, so the whole tree is then the watcher's.
+func (ent *debounceEntry) collapsedSource(latest Source) Source {
+	for _, reports := range []map[reportedPath]WorktreeChangeKind{ent.changes, ent.after} {
+		for report := range reports {
+			if report.source == SourceWatcher {
+				return SourceWatcher
+			}
+		}
+	}
+	return latest
+}
+
+func worktreeChanges(reports map[reportedPath]WorktreeChangeKind) []WorktreeChange {
+	changes := make([]WorktreeChange, 0, len(reports))
+	for report, kind := range reports {
+		changes = append(changes, WorktreeChange{Path: report.path, Kind: kind, Source: report.source})
 	}
 	return changes
 }
@@ -375,97 +374,43 @@ func (d *debouncer) expedite(dir string) []<-chan struct{} {
 	return pending
 }
 
-const (
-	// maxPendingInspectEntries and maxPendingInspectPaths bound the work done
-	// under the debouncer lock when a reader asks for pending changes. Past
-	// them the reader reconciles as if the changes were unknown, so the values
-	// trade lock hold time against extra reconciliation and never correctness.
-	maxPendingInspectEntries = 64
-	maxPendingInspectPaths   = 256
-)
+// maxInspectedPaths bounds the work done under the debouncer lock when a reader
+// asks where pending changes are. A larger burst counts for every directory.
+const maxInspectedPaths = 256
 
-// PendingDebounceChangesByKey reports whether every generation in (since, live]
-// on the shared worktree stream is contiguously accounted for by active
-// debounced bursts with explicit, non-collapsed, non-resync path changes. Uses
-// a pre-resolved physical key so no filesystem I/O runs under locks.
-func PendingDebounceChangesByKey(key string, since Epoch) (Epoch, []WorktreeChange, bool) {
-	return processWatchers().debounce.pendingChangesAfterByKey(key, since, CurrentEpochByKey)
-}
-
-// PendingCredentialDebounceChangesByKey is the credential-only stream
-// counterpart of PendingDebounceChangesByKey.
-func PendingCredentialDebounceChangesByKey(key string, since Epoch) (Epoch, []WorktreeChange, bool) {
-	return processWatchers().credDebounce.pendingChangesAfterByKey(key, since, CurrentCredentialEpochByKey)
-}
-
-func (d *debouncer) pendingChangesAfterByKey(key string, since Epoch, currentEpoch func(string) Epoch) (Epoch, []WorktreeChange, bool) {
-	if key == "" {
-		return Epoch{}, nil, false
-	}
-	live := currentEpoch(key)
-	if since == live {
-		return live, nil, true
-	}
-	if d == nil || since.BootID == "" || since.BootID != live.BootID || live.Value < since.Value {
-		return live, nil, false
-	}
+// delivery returns the end of a pending or running change of key that may touch
+// the directory rel, or nil. Changes accepted without a burst name no paths here,
+// so they count for every directory.
+func (d *debouncer) delivery(key, rel string) <-chan struct{} {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	// Re-read live under d.mu (no filesystem calls) so no new debounced burst
-	// can advance epoch without also being present in d.active.
-	live = currentEpoch(key)
-	if since == live {
-		return live, nil, true
-	}
-	if since.BootID != live.BootID || live.Value < since.Value {
-		return live, nil, false
-	}
-	type span struct {
-		first uint64
-		last  uint64
-		ent   *debounceEntry
-	}
-	var spans []span
-	totalPaths := 0
+	var elsewhere []uint64
 	for ent := range d.active {
-		if ent.root != key {
-			continue
-		}
-		if ent.epoch.BootID != since.BootID || ent.epoch.Value <= since.Value {
-			continue
-		}
-		if ent.collapsed || ent.resyncEpoch.Value != 0 || ent.epochGap || ent.afterGap || len(ent.changes) == 0 {
-			return live, nil, false
-		}
-		totalPaths += len(ent.changes)
-		if len(spans) >= maxPendingInspectEntries || totalPaths > maxPendingInspectPaths {
-			return live, nil, false
-		}
-		spans = append(spans, span{first: ent.firstEpoch.Value, last: ent.epoch.Value, ent: ent})
-	}
-	if len(spans) == 0 {
-		return live, nil, false
-	}
-	slices.SortFunc(spans, func(a, b span) int {
-		return cmp.Compare(a.first, b.first)
-	})
-	covered := since.Value
-	out := make([]WorktreeChange, 0, totalPaths)
-	for _, sp := range spans {
-		if sp.first > covered+1 {
-			return live, nil, false
-		}
-		if sp.last > covered {
-			covered = sp.last
-		}
-		for path, kind := range sp.ent.changes {
-			out = append(out, WorktreeChange{Path: path, Kind: kind})
+		if ent.root == key && !ent.touches(rel) {
+			elsewhere = append(elsewhere, ent.firstEpoch.Value)
 		}
 	}
-	if covered < live.Value {
-		return live, nil, false
+	return d.bus.epochs.delivery(key, elsewhere)
+}
+
+// touches reports whether the burst may change the directory rel.
+func (ent *debounceEntry) touches(rel string) bool {
+	if rel == "." || len(ent.changes)+len(ent.after) > maxInspectedPaths {
+		return true
 	}
-	return live, out, true
+	for _, reports := range []map[reportedPath]WorktreeChangeKind{ent.changes, ent.after} {
+		for report := range reports {
+			if report.path == "." || filepath.IsAbs(report.path) {
+				return true
+			}
+			_, below := relWithinRoot(rel, report.path)
+			_, above := relWithinRoot(report.path, rel)
+			if below || above {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // retire seals new bursts and settles every accepted delivery.

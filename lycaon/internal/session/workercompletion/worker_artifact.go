@@ -14,6 +14,9 @@ import (
 )
 
 var (
+	// ErrNoSettledObservation marks a finished round with no usable inspection.
+	// Its folder may already have been assigned to a different round.
+	ErrNoSettledObservation = errors.New("settled workspace observation unavailable")
 	// ErrWorkspaceBaseRevisionMissing reports that no recorded base revision is
 	// available to rule out commits in a clean Git checkout.
 	ErrWorkspaceBaseRevisionMissing = errors.New("workspace base revision missing")
@@ -86,9 +89,6 @@ func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision s
 		return artifactPresent
 	}
 	if changes != nil {
-		if changes.Err != nil {
-			return artifactUndetermined
-		}
 		if len(changes.Paths) > 0 {
 			return artifactPresent
 		}

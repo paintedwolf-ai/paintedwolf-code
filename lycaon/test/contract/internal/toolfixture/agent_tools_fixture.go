@@ -39,7 +39,8 @@ func ContractToolRuntime(t *testing.T) *toolhost.Runtime {
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	rt.Authority.ApplyGuidanceRejects(guidance.NewStaticRejectFormatter(hints))
 	WireContractBlockPlane(t, rt, guidance.NewStaticRejectFormatter(hints))
-	registerCatalogToolsOnto(t, rt.Registry, sqlDB, workertest.OnDatabase(t, sqlDB, 2))
+	queue, tasks := workertest.OnDatabase(t, sqlDB, 2)
+	registerCatalogToolsOnto(t, rt.Registry, sqlDB, queue, tasks)
 	return rt
 }
 

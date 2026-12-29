@@ -170,11 +170,11 @@ type flakyTurnStatusStore struct {
 	err       error
 }
 
-func (s *flakyTurnStatusStore) LatestTurnStatus(context.Context, string) (store.TurnStatus, error) {
+func (s *flakyTurnStatusStore) LatestTurnHeadState(context.Context, string) (store.TurnHeadState, error) {
 	if s.failCount < 0 || s.calls.Add(1) <= s.failCount {
-		return "", s.err
+		return store.TurnHeadState{}, s.err
 	}
-	return s.status, nil
+	return store.TurnHeadState{Status: s.status}, nil
 }
 
 type flakyWorkflowRuns struct {

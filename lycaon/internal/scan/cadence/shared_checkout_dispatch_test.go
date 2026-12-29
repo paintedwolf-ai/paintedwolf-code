@@ -112,3 +112,21 @@ func TestDispatchRootRecordsClaimAndUnchangedDecisionsWhileReusingSharedSnapshot
 		t.Fatal("genuine source change did not enqueue scanner runs")
 	}
 }
+
+// Keep the folder alive across cleanup so only the fixture can release its stream.
+func TestSnapshotWatchEndsWithCadence(t *testing.T) {
+	root, err := scanbase.CanonicalPath(t.TempDir())
+	testutil.FailErr(t, "canonical root", err)
+	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o600))
+	t.Run("publish", func(t *testing.T) {
+		cadence, _ := newTestCadence(t, newTestClock())
+		_, _, err := cadence.Coordinator.PublishSourceGeneration(t.Context(), root)
+		testutil.FailErr(t, "publish source", err)
+		if coverage := repochange.Coverage(root); !coverage.Watching {
+			t.Fatalf("publication did not bind the folder: %+v", coverage)
+		}
+	})
+	if coverage := repochange.Coverage(root); coverage.Watching {
+		t.Fatalf("the watch survived fixture cleanup: %+v", coverage)
+	}
+}

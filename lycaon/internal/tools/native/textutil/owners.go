@@ -109,14 +109,12 @@ func (o *Owners) Commands() []string {
 
 // Ports are one program's resources for these utilities. Memory is the
 // program's aggregate working memory; Spills holds sort runs, which are
-// reserved against Admission before any byte is written; Nested runs each
-// xargs batch as its own child.
+// reserved against Admission before any byte is written.
 type Ports struct {
 	ToolContext tools.ToolContext
 	Memory      *toolcontract.ProgramMemory
 	Spills      SpillStorage
 	Admission   tooloutput.SpillAdmission
-	Nested      commandprogram.NestedCommand
 	// Publication is the program's redirect owner (mutation.Publication); sed
 	// -i files and uniq OUTPUT stage and publish through it.
 	Publication commandprogram.OutputPublication
@@ -267,6 +265,9 @@ func (o *Owners) PrepareNative(ctx context.Context, frame *projectpaths.ProgramP
 			continue
 		}
 		for _, value := range item.Option.Values {
+			if err := projectpaths.RequireDevicePath(frame, projectpaths.PhysicalTarget(value, false)); err != nil {
+				return Prepared{}, err
+			}
 			if _, err := frame.Bind(ctx, value.Value, false); err != nil {
 				// The bound -f operand is already a typed read target. Defer
 				// loading until that target has passed child admission.
@@ -357,9 +358,6 @@ func (p Prepared) InvokeOwner(ctx context.Context, ports Ports, streams commandp
 		return nativeutility.Settle(err, 0, false), err
 	}
 	if p.Argv.Help {
-		if streams.Input != nil {
-			_ = streams.Input.Close()
-		}
 		return commandprogram.WriteCatalogHelp(p.spec, streams.Output)
 	}
 	inv := newInvocation(ctx, p, ports, streams)
@@ -371,9 +369,6 @@ func (p Prepared) InvokeOwner(ctx context.Context, ports Ports, streams commandp
 		err = ctx.Err()
 	}
 	inv.close()
-	if streams.Input != nil {
-		_ = streams.Input.Close()
-	}
 	if inv.stoppedBatch != nil {
 		return *inv.stoppedBatch, err
 	}

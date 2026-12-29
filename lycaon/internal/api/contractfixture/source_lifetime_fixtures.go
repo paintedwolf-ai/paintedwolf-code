@@ -3,7 +3,6 @@ package contractfixture
 import (
 	"context"
 	"strings"
-	"sync"
 	"testing"
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
@@ -24,8 +23,9 @@ func DrainBackground(t *testing.T, srv *hostapi.Server) {
 	testutil.FailErr(t, "drain background work", srv.WaitForBackground(ctx))
 }
 
-// testUserNotices loads the bundled user-notice catalog.
-
+// ReleaseProjectSources releases the process-wide source watches and catalog
+// trees as project deletion does; left bound, they write under removed TempDirs
+// and keep retrying inventory for the rest of the test binary.
 func ReleaseProjectSources(t *testing.T, srv *hostapi.Server) {
 	t.Helper()
 	if srv.Sources.Workspace.ProjectRegistry == nil {
@@ -49,24 +49,16 @@ func ReleaseProjectSources(t *testing.T, srv *hostapi.Server) {
 			repochange.CloseRoot(path)
 		}
 	}
+	srv.Sources.Workspace.ProjectRegistry = nil
 }
 
-var SourcesReleased sync.Map
-
-// releaseProjectSources releases the process-wide source watches and catalog
-// trees as project deletion does; left bound, they write under removed TempDirs
-// and keep retrying inventory for the rest of the test binary.
-
+// StopBackgroundOnCleanup stops background work and releases project sources on
+// the server's first teardown while every registry it was given is still open.
 func StopBackgroundOnCleanup(t *testing.T, srv *hostapi.Server) {
 	t.Helper()
 	t.Cleanup(func() {
 		srv.StopBackground(context.WithoutCancel(t.Context()))
 		DrainBackground(t, srv)
-		if _, released := SourcesReleased.LoadOrStore(srv, struct{}{}); !released {
-			ReleaseProjectSources(t, srv)
-		}
+		ReleaseProjectSources(t, srv)
 	})
 }
-
-// sourcesReleased lets only a server's first teardown release its sources,
-// while every registry it was given is still open.

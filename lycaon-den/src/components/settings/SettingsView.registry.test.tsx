@@ -140,7 +140,7 @@ const client = stubClient({
     await_parent_workers_timeout_ms: 1800000,
   })),
   getLocalData: vi.fn(async () => ({
-    buckets: [{ id: "web_index", present: true, bytes: 2048 }],
+    buckets: [{ id: "web_index", present: true, rebuildable: true, bytes: 2048 }],
   })),
   getHistoryStorage: vi.fn(async () => ({
     policy: {

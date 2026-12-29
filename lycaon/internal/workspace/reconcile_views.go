@@ -7,175 +7,81 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
-	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 const adapterRuntimeDirName = ".adapter"
 
 // discoveredView joins a recorded view to the branch it serves, when one exists.
 type discoveredView struct {
-	view recovery.RecordedView
-	root string
+	view    recovery.RecordedView
+	root    string
+	rebuild bool
 }
 
-// discoverRecordedViews reads durable job metadata and adapter connection records. Every
-// result names one recorded identity; nothing is inferred from mount paths or the kernel.
-func discoverRecordedViews(ctx context.Context, branchRoot string, coord *recovery.Coordinator) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
-	trees, err := ListJobTrees(ctx, branchRoot)
-	if err != nil {
-		return nil, nil, err
-	}
-	var views []discoveredView
-	var refused []recovery.WorkerRuntimeReport
-	seen := make(map[string]struct{})
-	unknown := make(map[string]bool)
-	for _, tree := range trees {
-		meta, err := readBranchMeta(filepath.Dir(branchRoot), tree.Root)
-		if errors.Is(err, ErrBranchVolumeUnavailable) {
-			if identityErr := keepOfflineViews(coord, tree.JobID, seen); identityErr != nil {
-				// Without a complete identity list, no connection in this
-				// project can safely be declared an orphan.
-				unknown[tree.ProjectKey] = true
-				err = errors.Join(err, identityErr)
-			}
-			refused = append(refused, recovery.WorkerRuntimeReport{
-				WorkerID: tree.JobID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonVolumeUnavailable, Err: err,
-			})
-			continue
-		}
-		view, ok, err := recordedViewForBranch(branchRoot, tree.JobID, tree.Root, meta, err)
-		if err != nil {
-			refused = append(refused, recovery.WorkerRuntimeReport{
-				WorkerID: tree.JobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-			})
-			seen[tree.JobID] = struct{}{}
-			continue
-		}
-		if ok {
-			views = append(views, discoveredView{view: view, root: tree.Root})
-			seen[view.ViewID] = struct{}{}
-		}
-	}
-	orphans, orphanRefused, err := discoverOrphanConnections(branchRoot, seen, unknown)
-	if err != nil {
-		return nil, nil, err
-	}
-	return append(views, orphans...), append(refused, orphanRefused...), nil
-}
+var errMissingIdentity = errors.New("worker view identity is unavailable")
 
-// A rebuild may choose a different view ID. The job, its journal and
-// earlier recorded connections all stay in custody while the disk is away.
-func keepOfflineViews(coord *recovery.Coordinator, jobID string, seen map[string]struct{}) error {
-	seen[jobID] = struct{}{}
-	journal, err := coord.LoadWorkerJournal(jobID)
-	if err == nil {
-		seen[journal.ViewID] = struct{}{}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+// The adapter records the serving directory before a worker can use the
+// view. Its project may differ from the active root of an older branch.
+func recordedViewForBranch(coord *recovery.Coordinator, stateRoot, jobID, root string, load func(string) ([]adapter.RecordedConnection, error)) (recovery.RecordedView, bool, error) {
+	meta, err := ReadBranchMeta(stateRoot, root)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return recovery.RecordedView{}, false, err
 	}
-	mounts, err := coord.ListMountIdentities(jobID)
-	if err != nil {
-		return err
+	viewID := meta.ViewID
+	if viewID == "" {
+		viewID = jobID
 	}
-	for _, mount := range mounts {
-		seen[mount.ViewID] = struct{}{}
-	}
-	return nil
-}
-
-// discoverOrphanConnections finds mounts recorded before their job metadata completed. The view
-// id doubles as the worker id, as the claim path assigns it.
-func discoverOrphanConnections(branchRoot string, seen map[string]struct{}, unknown map[string]bool) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
-	runtimeBase := filepath.Join(branchRoot, adapterRuntimeDirName)
-	projects, err := os.ReadDir(runtimeBase)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	var views []discoveredView
-	var refused []recovery.WorkerRuntimeReport
-	for _, project := range projects {
-		if !project.IsDir() || unknown[project.Name()] {
-			continue
-		}
-		entries, err := os.ReadDir(filepath.Join(runtimeBase, project.Name()))
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() || !validBranchName(entry.Name()) {
-				continue
-			}
-			if _, known := seen[entry.Name()]; known {
-				continue
-			}
-			runtimeViewDir := filepath.Join(runtimeBase, project.Name(), entry.Name())
-			connections, err := adapter.LoadRecordedConnections(runtimeViewDir)
-			if err != nil {
-				refused = append(refused, recovery.WorkerRuntimeReport{
-					WorkerID: entry.Name(), Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-				})
-				continue
-			}
-			if len(connections) == 0 {
-				continue
-			}
-			views = append(views, discoveredView{view: recovery.RecordedView{
-				WorkerID: entry.Name(), ViewID: entry.Name(), TaskID: entry.Name(), ProjectID: project.Name(),
-				AdapterID: connections[0].AdapterID, Mounted: true, RuntimeViewDir: runtimeViewDir,
-				MountPaths: connectionMountPaths(connections), Connections: connections,
-			}})
-		}
-	}
-	return views, refused, nil
-}
-
-func connectionMountPaths(connections []adapter.RecordedConnection) []string {
-	paths := make([]string, 0, len(connections))
-	for _, connection := range connections {
-		paths = append(paths, connection.MountPath)
-	}
-	return paths
-}
-
-// recordedViewForBranch reports a branch's mounted view from its job metadata. Materialized
-// trees need no settlement: nothing but their own tree holds their state.
-func recordedViewForBranch(branchRoot, jobID, root string, meta JobMeta, err error) (recovery.RecordedView, bool, error) {
-	if errors.Is(err, os.ErrNotExist) {
-		return recovery.RecordedView{}, false, nil
-	}
+	id, found, err := coord.LoadMountIdentity(jobID, viewID)
 	if err != nil {
 		return recovery.RecordedView{}, false, err
 	}
-	if meta.PreparationKind != adapter.PreparationMounted || strings.TrimSpace(meta.ViewID) == "" {
+	if !found {
+		switch meta.folderState() {
+		case folderCleared, folderMaterialized, folderSettled:
+		case folderUnknown:
+			if meta.FormatVersion != 0 {
+				return recovery.RecordedView{}, false, recovery.ErrCorruptRecoveryMetadata
+			}
+		case folderUnfinished, folderMounted:
+			return recovery.RecordedView{}, false, errMissingIdentity
+		}
 		return recovery.RecordedView{}, false, nil
 	}
-	projectKey := filepath.Base(filepath.Dir(root))
-	runtimeViewDir := filepath.Join(branchRoot, adapterRuntimeDirName, projectKey, meta.ViewID)
-	connections, err := adapter.LoadRecordedConnections(runtimeViewDir)
+	if !id.Mounted {
+		return recovery.RecordedView{}, false, nil
+	}
+	if id.WorkerID != jobID || id.ViewID != viewID || id.RuntimeViewDir == "" || meta.AdapterID != "" && id.AdapterID != meta.AdapterID {
+		return recovery.RecordedView{}, false, recovery.ErrCorruptRecoveryMetadata
+	}
+	connections, err := load(id.RuntimeViewDir)
 	if err != nil {
 		return recovery.RecordedView{}, false, err
 	}
-	backing := ""
-	if journal := strings.TrimSpace(meta.JournalPath); journal != "" {
-		backing = filepath.Dir(journal)
-	}
-	mountPaths := []string{root}
-	if len(connections) > 0 {
-		mountPaths = connectionMountPaths(connections)
+	if len(connections) != 0 || len(id.Connections) != 0 {
+		layout, err := layoutFromJobMeta(meta)
+		if err != nil {
+			return recovery.RecordedView{}, false, err
+		}
+		targets, err := branchTargetDirs(root, grantsForSources(layout.Roots))
+		if err != nil {
+			return recovery.RecordedView{}, false, err
+		}
+		for _, rec := range slices.Concat(connections, id.Connections) {
+			if !matchesView(targets, rec, viewID, id.AdapterID) {
+				return recovery.RecordedView{}, false, recovery.ErrCorruptRecoveryMetadata
+			}
+		}
 	}
 	return recovery.RecordedView{
-		WorkerID: jobID, ViewID: meta.ViewID, TaskID: jobID, ProjectID: projectKey,
-		AdapterID: meta.AdapterID, Mounted: true, BackingDir: backing, RuntimeViewDir: runtimeViewDir,
-		MountPaths: mountPaths, Connections: connections,
+		WorkerID: jobID, ViewID: viewID, TaskID: jobID,
+		AdapterID: id.AdapterID, Mounted: true, BackingDir: id.BackingDir, RuntimeViewDir: id.RuntimeViewDir,
+		MountPaths: id.MountPaths, Connections: connections,
 	}, true, nil
 }
 
@@ -189,31 +95,101 @@ func (m *Manager) recoveryCoordinator() *recovery.Coordinator {
 	return nil
 }
 
+var errNoWorkerJournal = errors.New("worker journal absent")
+
 func (m *Manager) recoveryCoordinatorForJob(jobID string) (*recovery.Coordinator, recovery.WorkerLifecycleJournal, error) {
-	coord := m.recoveryCoordinator()
-	if coord == nil {
-		return nil, recovery.WorkerLifecycleJournal{}, os.ErrNotExist
-	}
-	journal, err := coord.LoadWorkerJournal(jobID)
-	if errors.Is(err, os.ErrNotExist) && m.recovery != nil {
-		if services, sErr := m.layered(); sErr == nil && services != nil && services.recovery != nil && services.recovery != coord {
-			if j2, err2 := services.recovery.LoadWorkerJournal(jobID); err2 == nil {
-				return services.recovery, j2, nil
-			}
+	var empty recovery.WorkerLifecycleJournal
+	if m.recovery != nil {
+		journal, err := m.recovery.LoadWorkerJournal(jobID)
+		if !errors.Is(err, os.ErrNotExist) {
+			return m.recovery, journal, err
 		}
 	}
-	return coord, journal, err
+	services, err := m.layered()
+	if err != nil {
+		return nil, empty, err
+	}
+	if services == nil || services.recovery == nil {
+		return nil, empty, errors.New("worker recovery coordinator unavailable")
+	}
+	if services.recovery != m.recovery {
+		journal, err := services.recovery.LoadWorkerJournal(jobID)
+		if !errors.Is(err, os.ErrNotExist) {
+			return services.recovery, journal, err
+		}
+	}
+	return services.recovery, empty, errNoWorkerJournal
 }
 
-// RecoverWorkerViews runs once at engine startup, before any worker can run: it settles every
-// recorded mount and writer left by an earlier process, preserves interrupted work and marks
-// each lost mounted tree for rebuild. One stuck worker never blocks the others or the engine.
+// RecoverWorkerViews settles earlier runtimes before workers start.
+// A connection with an unknown target can hold every earlier worker.
 func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRuntimeReport, error) {
+	return m.connections.start(ctx, m, false)
+}
+
+type startupCheck struct {
+	folderCheck
+	reports []recovery.WorkerRuntimeReport
+}
+
+func (c *startupConnections) start(ctx context.Context, m *Manager, retry bool) ([]recovery.WorkerRuntimeReport, error) {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil, context.Canceled
+	}
+	call := c.loading
+	if call == nil {
+		if retry && !c.failed {
+			c.mu.Unlock()
+			return nil, nil
+		}
+		life, stop := context.WithCancel(context.WithoutCancel(ctx))
+		call = &startupCheck{folderCheck: folderCheck{done: make(chan struct{}), stop: stop}}
+		c.loading = call
+		// Block new checks before waiting for users of the old inventory.
+		var active []*folderCheck
+		for _, check := range c.checks {
+			active = append(active, check)
+		}
+		go c.load(life, m, call, active)
+	}
+	c.mu.Unlock()
+	if err := call.wait(ctx); err != nil {
+		return nil, err
+	}
+	return slices.Clone(call.reports), nil
+}
+
+func (c *startupConnections) load(ctx context.Context, m *Manager, call *startupCheck, active []*folderCheck) {
+	defer func() {
+		c.mu.Lock()
+		call.stop()
+		c.failed, c.loading = call.err != nil, nil
+		close(call.done)
+		c.mu.Unlock()
+	}()
+	for _, check := range active {
+		<-check.done
+	}
+	if call.err = ctx.Err(); call.err == nil {
+		call.reports, call.err = c.recoverViews(ctx, m)
+		if ctx.Err() != nil {
+			call.err = ctx.Err()
+		}
+	}
+}
+
+func (c *startupConnections) recoverViews(ctx context.Context, m *Manager) ([]recovery.WorkerRuntimeReport, error) {
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if coord == nil {
-		return nil, nil
+		return nil, errNoRecoveryCoordinator
 	}
-	discovered, reports, err := discoverRecordedViews(ctx, m.branchRoot, coord)
+	workerIDs, err := coord.ListWorkerIDs()
+	if err != nil {
+		return nil, err
+	}
+	discovered, reports, err := c.discover(ctx, m.branchRoot, coord, workerIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -221,40 +197,60 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 	for _, report := range reports {
 		refused[report.WorkerID] = struct{}{}
 	}
-	roots := make(map[string]string, len(discovered))
+	byWorker := make(map[string]discoveredView, len(discovered))
 	for _, found := range discovered {
-		if err := coord.AdoptRecordedView(found.view); err != nil {
-			reports = append(reports, recovery.WorkerRuntimeReport{
-				WorkerID: found.view.WorkerID, ViewID: found.view.ViewID, Disposition: recovery.RuntimeRefused,
-				Reason: recovery.ReasonInvalidMetadata, Err: err,
-			})
-			refused[found.view.WorkerID] = struct{}{}
-			continue
-		}
-		if found.root != "" {
-			roots[found.view.WorkerID] = found.root
-		}
+		byWorker[found.view.WorkerID] = found
 	}
-	workerIDs, err := coord.ListWorkerIDs()
-	if err != nil {
-		return reports, err
+	for id := range byWorker {
+		workerIDs = append(workerIDs, id)
 	}
-	for _, workerID := range workerIDs {
+	slices.Sort(workerIDs)
+	for _, workerID := range slices.Compact(workerIDs) {
 		if _, skip := refused[workerID]; skip {
 			continue
 		}
-		report := coord.RecoverWorkerRuntime(ctx, workerID)
-		if report.Deletable() && report.HadRuntime {
-			if root, ok := roots[workerID]; ok {
-				if err := markBranchNeedsRebuild(m.stateRoot, root); err != nil {
-					report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
-				}
-			}
+		var report recovery.WorkerRuntimeReport
+		if found, ok := byWorker[workerID]; ok {
+			report = c.recoverFolder(ctx, m.stateRoot, coord, found)
+		} else {
+			report = coord.RecoverWorkerRuntime(ctx, workerID)
 		}
 		logWorkerRecovery(ctx, report)
 		reports = append(reports, report)
 	}
 	return reports, m.offerMaterializedBranchesForRecovery(ctx)
+}
+
+func (c *startupConnections) recoverFolder(ctx context.Context, stateRoot string, coord *recovery.Coordinator, found discoveredView) recovery.WorkerRuntimeReport {
+	v := found.view
+	if v.ViewID != "" {
+		if err := coord.AdoptRecordedView(v); err != nil {
+			return recovery.WorkerRuntimeReport{
+				WorkerID: v.WorkerID, ViewID: v.ViewID, Disposition: recovery.RuntimeRefused,
+				Reason: recovery.ReasonInvalidMetadata, Err: err,
+			}
+		}
+	}
+	report := coord.RecoverWorkerRuntime(ctx, v.WorkerID)
+	if report.Deletable() {
+		if found.rebuild {
+			if err := markBranchNeedsRebuild(stateRoot, found.root); err != nil {
+				report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
+				return report
+			}
+		}
+		c.mu.Lock()
+		for _, set := range c.index.dirs {
+			for rec, state := range set.states {
+				if state.holder == found.root {
+					set.confirm(rec)
+				}
+			}
+		}
+		delete(c.pending, filepath.Clean(found.root))
+		c.mu.Unlock()
+	}
+	return report
 }
 
 func logWorkerRecovery(ctx context.Context, report recovery.WorkerRuntimeReport) {
@@ -267,51 +263,101 @@ func logWorkerRecovery(ctx context.Context, report recovery.WorkerRuntimeReport)
 		"disposition", report.Disposition, "reason", report.Reason, "err", report.Err)
 }
 
-// markBranchNeedsRebuild records that a mounted tree's content left with its mount.
+// Settlement ends custody of a mount or an interrupted preparation.
 func markBranchNeedsRebuild(stateRoot, root string) error {
 	dir, err := openBranchMeta(stateRoot, root)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = dir.Close() }()
-	return setSnapshotComplete(dir, false)
+	meta, err := loadHeldMeta(dir)
+	if err != nil {
+		return err
+	}
+	switch meta.folderState() {
+	case folderUnfinished, folderMounted:
+		if err := RefuseMountedBranch(root); err != nil {
+			return err
+		}
+	case folderSettled:
+		return nil
+	default:
+		return ErrBranchRetained
+	}
+	meta.markSettled()
+	return writeHeldMeta(dir, meta, replaceRecord)
 }
 
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
 // this process serves releases through its adapter; anything else settles by recorded identity.
-func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {
-	if m.recovery == nil {
-		return nil
+func (m *Manager) SettleBranchRuntime(ctx context.Context, root string, publish func()) error {
+	return m.settleBranchRuntime(ctx, root, nil, publish)
+}
+
+func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal *Binding, publish func()) error {
+	jobID := BranchName(root)
+	if err := m.CheckFolder(ctx, root); err != nil {
+		return err
 	}
-	meta, err := readBranchMeta(m.stateRoot, root)
-	if err == nil && meta.PreparationKind == adapter.PreparationMaterialized {
+	// A previous process's view cannot be published through this manager.
+	// After the disk reserve was used only mandatory retention may write.
+	materialized := isMaterializedBranch(root)
+	if publish != nil && (m.recovery == nil || m.recovery.HasSpaceReserve()) {
+		m.viewsMu.Lock()
+		_, live := m.views[filepath.Clean(root)]
+		m.viewsMu.Unlock()
+		if live || materialized {
+			publish()
+		}
+	}
+	if materialized {
 		return m.settleMaterializedRuntime(ctx, root)
 	}
-	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root, meta, err)
+	coord := m.recovery
+	if coord == nil {
+		services, err := m.layered() //nolint:contextcheck // The private Git store opens once for the engine.
+		if err != nil {
+			return err
+		}
+		coord = services.recovery
+	}
+	view, recorded, err := recordedViewForBranch(coord, m.stateRoot, jobID, root, adapter.LoadRecordedConnections)
+	if errors.Is(err, errMissingIdentity) && removal != nil && removal.preparing != "" {
+		// The provision lock and the recorded directory identity tie
+		// this unfinished view to the preparation being discarded.
+		err = nil
+	}
 	if err != nil {
 		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 		}}
 	}
 	if recorded {
-		if err := m.recovery.AdoptRecordedView(view); err != nil {
+		if err := coord.AdoptRecordedView(view); err != nil {
 			return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 				WorkerID: jobID, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 			}}
 		}
 	}
-	if err := m.releaseLiveJournaledViews(ctx, jobID, root); err != nil {
+	if removal != nil {
+		if err := m.releaseBranchRuntime(ctx, removal, root, jobID); err != nil {
+			return err
+		}
+	} else if err := m.releaseLiveJournaledViews(ctx, coord, jobID, root); err != nil {
 		return err
 	}
-	report := m.recovery.RecoverWorkerRuntime(ctx, jobID)
+	report := coord.RecoverWorkerRuntime(ctx, jobID)
 	if !report.Deletable() {
 		return &recovery.RuntimeBlockedError{Report: report}
+	}
+	if recorded || removal != nil && removal.preparing != "" {
+		return markBranchNeedsRebuild(m.stateRoot, root)
 	}
 	return nil
 }
 
-func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root string) error {
-	if _, err := m.recovery.LoadWorkerJournal(jobID); err != nil {
+func (m *Manager) releaseLiveJournaledViews(ctx context.Context, coord *recovery.Coordinator, jobID, root string) error {
+	if _, err := coord.LoadWorkerJournal(jobID); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
@@ -330,7 +376,7 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 		if view == nil {
 			continue
 		}
-		if _, err := m.recovery.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
+		if _, err := coord.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
 			WorkerID: jobID, ViewID: view.ViewID, View: view, Adapter: state.selection.Adapter,
 		}); err != nil {
 			return err
@@ -344,9 +390,10 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 // RebuildRecoveredBranch reconstructs a branch from its worker's last published checkpoint on
 // whichever adapter selection now chooses. It reports false when no checkpoint could apply, so
 // the caller's other rebuild source still gets its turn.
-func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error) {
+func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool, error) {
+	jobID := BranchName(root)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	if errors.Is(err, os.ErrNotExist) || coord == nil {
+	if errors.Is(err, errNoWorkerJournal) {
 		return false, nil
 	}
 	if err != nil {
@@ -369,7 +416,6 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 		return false, err
 	}
 	grants := grantsForSources(layout.Roots)
-	projectKey := filepath.Base(filepath.Dir(root))
 	decision, err := m.placedBranchClonability(ctx, root, layout.Roots)
 	if err != nil {
 		return false, err
@@ -381,17 +427,22 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			return false, err
 		}
 		viewID := fmt.Sprintf("%s-%s", jobID, uuid.NewString()[:8])
-		runtimeDir := filepath.Join(m.branchRoot, adapterRuntimeDirName, projectKey)
+		runtimeDir := workerRuntimeDir(m.branchRoot, root)
 		req := adapter.PrepareRequest{
-			ViewID: viewID, RuntimeDir: runtimeDir, BackingDir: filepath.Join(runtimeDir, viewID+".backing"),
+			ViewID: viewID, RuntimeDir: runtimeDir,
 			PristineDir: enginepaths.PristineTreeForBranchRoot(root), StatManifestPath: enginepaths.StatManifestForBranchRoot(root),
 			CopyBudget: choice.CopyBudget, SelectionFacts: choice.Selection, CloneFile: m.filesystem.CloneFile,
 			HiddenPaths: m.hiddenEnginePaths(),
 			HiddenNames: m.hiddenEngineNames(),
 		}
-		result, _, err := m.RebuildWorkerWorkspaceFromCheckpoint(ctx, root, coord, recovery.RecoverRequest{
+		// A copy derives its cache from the tree and releases it with the
+		// runtime. Only a mount needs working storage outside the view.
+		if choice.Facts.PreparationKind == adapter.PreparationMounted {
+			req.BackingDir = recoveredBacking(runtimeDir, viewID)
+		}
+		result, _, err := m.RebuildWorkerWorkspaceFromCheckpoint(ctx, root, coord, choice, recovery.RecoverRequest{
 			WorkerID: jobID, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
-			Adapter: choice.Adapter, PrepareReq: req,
+			PrepareReq: req,
 		})
 		if errors.As(err, &overrun) && choice.CopyBudget != nil {
 			continue
@@ -402,30 +453,11 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 		if result == nil || result.PreparedView == nil {
 			return true, nil
 		}
-		m.recordBranchViews(root, choice, result.PreparedView)
-		if err := markSnapshotCompleteWithClaim(project, root, choice, result.PreparedView, nil, nil); err != nil {
-			return false, err
-		}
-		if journal.LastPublishedCheckpointID != "" {
-			manifest, err := coord.CheckpointStore().LoadManifest(journal.LastPublishedCheckpointID)
-			if err != nil {
-				return false, err
-			}
-			dir, err := workerplacement.OpenDirectory(project, BranchName(root)+enginepaths.JobMetaDirSuffix)
-			if err != nil {
-				return false, err
-			}
-			err = recordBranchCheckpoint(dir, root, coord.CheckpointStore(), manifest)
-			_ = dir.Close()
-			if err != nil {
-				return false, err
-			}
-		}
 		if choice.Facts.PreparationKind == adapter.PreparationMounted {
-			if err := m.adoptRecoveredMountedView(ctx, root, jobID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
+			if err := m.adoptRecoveredMountedView(ctx, root, jobID, journal.ProjectID, result.ParentCheckpointIDs, choice.Adapter, result.PreparedView); err != nil {
 				return false, err
 			}
-		} else if err := m.adoptRecoveredMaterializedView(ctx, root, jobID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
+		} else if err := m.adoptRecoveredMaterializedView(ctx, root, jobID, journal.ProjectID, result.ParentCheckpointIDs, choice.Adapter, result.PreparedView); err != nil {
 			return false, err
 		}
 		parkIdleView(result.PreparedView)

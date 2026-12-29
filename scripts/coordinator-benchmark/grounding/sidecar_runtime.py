@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import hashlib
+import io
 import json
 import os
 import pathlib
@@ -14,18 +15,16 @@ import socket
 import subprocess
 import threading
 import time
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from .delivery_log import DeliveryLog, ProductRecord
-from .friction_probe import (
-    FrictionSnapshot,
-    build_exact_binary_debugger_prefix,
-    parse_friction_trace_log,
-)
 from .sidecar_processes import ProcessIdentity, sidecar_tree, signal_owned, stop_owned
+
+if TYPE_CHECKING:
+    from .friction_probe import FrictionSnapshot
 
 
 HARNESS_ROOT: pathlib.Path = pathlib.Path(__file__).resolve().parents[3]
@@ -241,6 +240,13 @@ class SidecarRunArtifact:
         }
 
 
+def _named_refusal(method: str, path: str, refusal: urllib.error.HTTPError) -> urllib.error.HTTPError:
+    """Name the request and the whole answer in the error, and leave the answer readable."""
+    answer = refusal.read()
+    text = f"{refusal.reason}: {method} {path}: {answer.decode('utf-8', errors='replace')}"
+    return urllib.error.HTTPError(refusal.url, refusal.code, text, refusal.headers, io.BytesIO(answer))
+
+
 class SidecarSessionClient:
     """Pure-stdlib HTTP client for the D1 manual-model harness and session API."""
 
@@ -284,7 +290,7 @@ class SidecarSessionClient:
                         delay = min(10.0, 1.5 * (attempt + 1))
                     time.sleep(max(0.5, min(delay, 30.0)))
                     continue
-                raise
+                raise _named_refusal(req_method, path, exc) from exc
 
     def health(self) -> Any:
         return self.request("/health")
@@ -573,6 +579,8 @@ class IsolatedSidecarProcess:
         env = self.build_process_env(self.port)
         cmd = self.build_command()
         if self.trace_friction:
+            from .friction_probe import build_exact_binary_debugger_prefix
+
             cmd = [*build_exact_binary_debugger_prefix(self.config_dir), *cmd]
         # Publish ownership before a runner signal can unwind launch.
         self._interrupt_deferred = True
@@ -645,6 +653,8 @@ class IsolatedSidecarProcess:
             return
         inferior = None
         if self.trace_friction and self.log_path.is_file():
+            from .friction_probe import parse_friction_trace_log
+
             inferior, _ = parse_friction_trace_log(
                 self.log_path.read_text(encoding="utf-8", errors="replace")
             )

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workeridentity"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -335,14 +336,18 @@ func (s *Service) ResolveForJob(ctx context.Context, person people.Person, proje
 	return resolved, task, err
 }
 
-// jobWorkspaceKey names the workspace key of jobID's worker record.
+// jobWorkspaceKey names the workspace key of jobID's worker record when jobID
+// works in its own folder.
 func (s *Service) jobWorkspaceKey(projectID, jobID string) (string, *wire.WorkerTask, error) {
 	jobID = strings.TrimSpace(jobID)
-	if jobID == "" || s == nil || s.workers == nil {
+	if jobID == "" || s == nil || s.tasks == nil {
 		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
-	task, ok := s.workers.Get(jobID)
+	task, ok := s.tasks.Get(jobID)
 	if !ok || task == nil {
+		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+	}
+	if workerrecords.WorkspaceKindOf(task) != wire.WorkerWorkspaceKindOwnFolder {
 		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
 	return workeridentity.WorkspaceKey(projectID, task.WorkerRecordID, task.ID), task, nil

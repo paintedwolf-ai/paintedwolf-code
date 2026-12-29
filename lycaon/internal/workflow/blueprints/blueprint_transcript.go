@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -102,8 +101,9 @@ func findBlueprintTranscriptMessage(msgs []api.Message, blueprintPath string) (a
 	return api.Message{}, false
 }
 
-// SyncBlueprintTranscript updates the blueprint proposal message.
-func (m *Service) SyncBlueprintTranscript(ctx context.Context, projectID, blueprintPath string, changedWarning bool) error {
+// SyncBlueprintTranscript updates the blueprint proposal message. written
+// reports that the blueprint was just rewritten.
+func (m *Service) SyncBlueprintTranscript(ctx context.Context, projectID, blueprintPath string, written bool) error {
 	if m == nil || m.TranscriptStore == nil || m.Getter == nil {
 		return nil
 	}
@@ -116,23 +116,14 @@ func (m *Service) SyncBlueprintTranscript(ctx context.Context, projectID, bluepr
 	if err != nil || active == nil {
 		return err
 	}
-	return m.SyncTranscriptForRun(ctx, active, changedWarning)
+	return m.SyncTranscriptForRun(ctx, active, written)
 }
 
-func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.WorkflowRun, changedWarning bool) error {
-	return m.syncBlueprintTranscript(ctx, m.Controls.RootRun(ctx, active), nil, changedWarning)
-}
-
-// vars overrides persisted state during an in-flight transition.
-func (m *Service) syncBlueprintTranscript(
-	ctx context.Context,
-	active *api.WorkflowRun,
-	vars map[string]any,
-	changedWarning bool,
-) error {
+func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.WorkflowRun, written bool) error {
 	if m == nil || m.TranscriptStore == nil || m.Getter == nil || active == nil {
 		return nil
 	}
+	active = m.Controls.RootRun(ctx, active)
 	blueprintPath := strings.TrimSpace(active.BlueprintPath)
 	if blueprintPath == "" {
 		return nil
@@ -141,11 +132,9 @@ func (m *Service) syncBlueprintTranscript(
 	if err != nil || blueprint == nil {
 		return err
 	}
-	if vars == nil {
-		vars, err = m.Runs.GetScaffoldVars(ctx, active.ID)
-		if err != nil {
-			return err
-		}
+	vars, err := m.Runs.GetScaffoldVars(ctx, active.ID)
+	if err != nil {
+		return err
 	}
 	var phase workflowdef.PhaseDef
 	if m.Phases != nil && m.Phases.Resolver != nil {
@@ -155,16 +144,21 @@ func (m *Service) syncBlueprintTranscript(
 		}
 		phase, _ = manifest.PhaseByID(active.CurrentPhase)
 	}
-	awaiting := scaffoldvars.HumanApprovalAwaiting(vars)
-	meta := buildBlueprintTranscriptMeta(active, phase, blueprint, awaiting, changedWarning)
-	metaCopy := meta
+	awaiting, err := m.Approvals.AwaitsHumanApproval(ctx, active, vars)
+	if err != nil {
+		return err
+	}
 
 	msgs, err := m.TranscriptStore.GetMessages(ctx, active.SessionID)
 	if err != nil {
 		return err
 	}
-	if existing, ok := findBlueprintTranscriptMessage(msgs, blueprintPath); ok {
-		if existing.Content == blueprint.Content && existing.Kind == api.MessageKindBlueprint && existing.Blueprint != nil && *existing.Blueprint == metaCopy {
+	existing, found := findBlueprintTranscriptMessage(msgs, blueprintPath)
+	// A rewrite of a blueprint already offered for approval needs a fresh decision.
+	changed := written && found && existing.Blueprint.CanApprove
+	metaCopy := buildBlueprintTranscriptMeta(active, phase, blueprint, awaiting, changed)
+	if found {
+		if existing.Content == blueprint.Content && existing.Kind == api.MessageKindBlueprint && *existing.Blueprint == metaCopy {
 			return nil
 		}
 		patch := existing

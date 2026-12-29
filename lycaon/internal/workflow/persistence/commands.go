@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -136,7 +137,9 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 		return fmt.Errorf("workflow worker mutation cannot cancel all and running-only")
 	}
 	if mutation.Workers.HoldPending {
-		err = queries.HoldWorkflowWorkers(ctx, db.NullString(run.ID))
+		if err = queries.SetWorkflowRunHoldsWorkers(ctx, run.ID); err == nil {
+			err = queries.HoldWorkflowWorkers(ctx, db.NullString(run.ID))
+		}
 	}
 	if err == nil && mutation.Workers.CancelRunning {
 		err = queries.RequestRunningWorkflowWorkerCancellation(ctx, db.RequestRunningWorkflowWorkerCancellationParams{
@@ -148,13 +151,26 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(run.ID),
 		})
 	}
-	if err == nil && mutation.Workers.ReleaseHeld {
-		err = queries.ReleaseWorkflowWorkers(ctx, db.NullString(run.ID))
+	if phase := strings.TrimSpace(mutation.Workers.SupersedePhase); err == nil && phase != "" {
+		now := timelayout.Format(time.Now().UTC())
+		err = queries.SupersedePhaseWorkers(ctx, db.SupersedePhaseWorkersParams{
+			ClosedAt:      db.NullString(now),
+			ClosedReason:  workerrecords.CloseSuperseded,
+			WorkflowRunID: db.NullString(run.ID),
+			WorkflowPhase: phase,
+		})
+		if err == nil {
+			err = queries.RequestPhaseWorkerCancellation(ctx, db.RequestPhaseWorkerCancellationParams{
+				RequestedAt:   db.NullString(now),
+				WorkflowRunID: db.NullString(run.ID),
+				WorkflowPhase: phase,
+			})
+		}
 	}
 	if err != nil {
 		return err
 	}
-	if mutation.Workers != (runstate.WorkerMutation{}) {
+	if mutation.Workers != (runstate.WorkerMutation{}) || endsPause(previous.Status, run.Status) {
 		// Publish worker events in the workflow transaction.
 		if err := s.transactions.jobs.EnqueueRunJobEventsTx(ctx, tx, s.transactions.outbox, run.ID); err != nil {
 			return err
@@ -189,18 +205,18 @@ func (s *Commands) CommitCommand(ctx context.Context, run *api.WorkflowRun, muta
 		return err
 	}
 	committed = true
-	if s.transactions.outbox != nil {
-		s.transactions.outbox.Notify()
-	}
-	if mutation.Workers.ReleaseHeld && s.transactions.workers != nil {
-		s.transactions.workers.NotifyRunnable()
-	}
+	s.transactions.announce()
 	return nil
 }
 
 func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun, reason string, posture api.SessionPosture, teardowns map[string]*runstate.TeardownIntent) ([]api.WorkflowRun, error) {
 	if target == nil {
 		return nil, fmt.Errorf("target workflow run required")
+	}
+	payload := runstate.CancelCommandPayload{Reason: reason, Boundary: true}
+	digest, err := runstate.CommandDigest("cancel", payload)
+	if err != nil {
+		return nil, err
 	}
 	tx, err := s.transactions.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -222,12 +238,20 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 	}
 	if changed == 0 {
 		_ = tx.Rollback()
+		replayed, ok, replayErr := s.ReplayCommand(ctx, target.ID, target.Revision, "cancel", digest)
+		if replayErr != nil {
+			return nil, replayErr
+		}
+		if ok && replayed != nil {
+			return []api.WorkflowRun{*replayed}, nil
+		}
 		return nil, s.transactions.revisionConflict(ctx, target.ID, target.Revision)
 	}
 	boundaries, err := s.transactions.planCancellationBoundaries(ctx, tx, runs, target.ID, "exited", reason)
 	if err != nil {
 		return nil, err
 	}
+	var canceledTarget api.WorkflowRun
 	for i := range runs {
 		op, planned := teardowns[runs[i].ID]
 		if err := s.transactions.insertTreeTeardownTx(ctx, tx, &runs[i], op, planned, reason); err != nil {
@@ -239,6 +263,9 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 		canceled.CompletedAt = &now
 		canceled.UpdatedAt = now
 		canceled.Revision++
+		if canceled.ID == target.ID {
+			canceledTarget = canceled
+		}
 		if err := s.transactions.enqueueRunTx(ctx, tx, &canceled, api.WorkflowEventKindRunCanceled, ""); err != nil {
 			return nil, err
 		}
@@ -254,11 +281,28 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 			return nil, err
 		}
 	}
+	if canceledTarget.ID == "" {
+		canceledTarget = *target
+		canceledTarget.Status = api.WorkflowRunStatusCanceled
+		canceledTarget.PauseReason = reason
+		canceledTarget.CompletedAt = &now
+		canceledTarget.UpdatedAt = now
+		canceledTarget.Revision++
+	}
+	response, err := json.Marshal(&canceledTarget)
+	if err != nil {
+		return nil, err
+	}
+	if err := queries.InsertWorkflowCommand(ctx, db.InsertWorkflowCommandParams{
+		OperationID: runstate.CommandOperationID(ctx, target), RunID: target.ID, SourceRevision: target.Revision,
+		Kind: "cancel", InputDigest: digest, ResultRevision: canceledTarget.Revision,
+		ResponseJson: string(response), RejectionJson: "", CommittedAt: timelayout.Format(now),
+	}); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	if s.transactions.outbox != nil {
-		s.transactions.outbox.Notify()
-	}
+	s.transactions.announce()
 	return runs, nil
 }

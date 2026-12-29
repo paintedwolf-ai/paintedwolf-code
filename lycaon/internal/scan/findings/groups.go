@@ -30,6 +30,31 @@ type FindingGroupLocation struct {
 	Message string `json:"message"`
 }
 
+// GroupStateMixed reports that a dismissed finding group contains findings
+// dismissed under more than one disposition.
+const GroupStateMixed = "mixed"
+
+// GroupDispositionStates maps each finding group ID in dismissed to its shared
+// disposition when every finding in the group agrees, or GroupStateMixed when
+// findings in the group carry different dispositions.
+func GroupDispositionStates(dismissed []api.SecurityFinding) map[string]string {
+	states := make(map[string]string)
+	for _, f := range dismissed {
+		id := FindingGroupID(f)
+		var disp string
+		if f.Properties != nil && f.Properties.Lycaon != nil {
+			disp = string(f.Properties.Lycaon.Disposition)
+		}
+		prev, seen := states[id]
+		if !seen {
+			states[id] = disp
+		} else if prev != disp {
+			states[id] = GroupStateMixed
+		}
+	}
+	return states
+}
+
 // FindingGroupID keeps distinct packages and scanner rules separate. It is
 // independent of input order, severity, scan id, and the location sample.
 func FindingGroupID(f api.SecurityFinding) string {

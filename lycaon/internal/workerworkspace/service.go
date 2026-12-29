@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workeridentity"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -107,7 +108,7 @@ type Dependencies struct {
 	Database       db.Handle
 	FamilyStore    FamilyStore
 	Sessions       SessionReader
-	Workers        worker.WorkerQueue
+	Tasks          worker.WorkerTasks
 	Branches       worker.WorkerBranches
 	Projects       project.Registry
 	Incarnations   *branchgen.Registry
@@ -120,7 +121,7 @@ type Service struct {
 	dataDir        string
 	queries        FamilyStore
 	sessions       SessionReader
-	workers        worker.WorkerQueue
+	tasks          worker.WorkerTasks
 	branches       worker.WorkerBranches
 	projects       project.Registry
 	incarnations   *branchgen.Registry
@@ -168,14 +169,17 @@ func New(deps Dependencies) *Service {
 	}
 	producer := deps.ChangeProducer
 	if producer == nil {
-		producer = workspace.ComputeWorkerTreeChanges
+		stateRoot := deps.DataDir
+		producer = func(ctx context.Context, root string, roots []projectroot.RootRef) (workspace.WorkerTreeChangeSet, error) {
+			return workspace.ComputeWorkerTreeChanges(ctx, stateRoot, root, roots)
+		}
 	}
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	return &Service{
 		dataDir:        deps.DataDir,
 		queries:        q,
 		sessions:       deps.Sessions,
-		workers:        deps.Workers,
+		tasks:          deps.Tasks,
 		branches:       deps.Branches,
 		projects:       deps.Projects,
 		incarnations:   inc,
@@ -240,7 +244,7 @@ func isNotFoundErr(err error) bool {
 func (s *Service) familyBindings(ctx context.Context, person people.Person, projectID, sessionID string) ([]laneBinding, error) {
 	projectID = strings.TrimSpace(projectID)
 	sessionID = strings.TrimSpace(sessionID)
-	if s == nil || s.sessions == nil || s.workers == nil || projectID == "" || sessionID == "" {
+	if s == nil || s.sessions == nil || s.tasks == nil || projectID == "" || sessionID == "" {
 		return nil, nil
 	}
 	sess, err := s.sessions.Get(ctx, sessionID)
@@ -303,12 +307,12 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		}
 		tasks = make([]wire.WorkerTask, 0, len(jobIDs))
 		for _, jobID := range jobIDs {
-			if task, ok := s.workers.Get(jobID); ok && task != nil {
+			if task, ok := s.tasks.Get(jobID); ok && task != nil {
 				tasks = append(tasks, *task)
 			}
 		}
 	} else {
-		listed, listErr := s.workers.List(ctx, projectID)
+		listed, listErr := s.tasks.List(ctx, projectID)
 		if listErr != nil {
 			return nil, listErr
 		}
@@ -385,18 +389,13 @@ func (s *Service) resolveRootSessionID(ctx context.Context, sess *wire.Session) 
 }
 
 // isPrivateWorkingLane reports whether task belongs to a write-scoped private
-// working lane. Reviewers and shared-scope jobs are excluded.
+// working lane listed in Files. Reviewers, project-reading jobs, and isolated
+// read-only jobs are excluded.
 func isPrivateWorkingLane(task *wire.WorkerTask) bool {
-	if task == nil {
+	if workerrecords.WorkspaceKindOf(task) != wire.WorkerWorkspaceKindOwnFolder {
 		return false
 	}
-	if !task.EffectiveScope().IsWrite() {
-		return false
-	}
-	if strings.TrimSpace(task.ReviewOf) != "" {
-		return false
-	}
-	return true
+	return task.EffectiveScope().IsWrite()
 }
 
 func (s *Service) buildLaneBinding(
@@ -440,6 +439,7 @@ func (s *Service) buildLaneBinding(
 			}
 			if !matched {
 				bindingTask = latest
+				bindingTask.WorkspaceStateRoot = s.dataDir
 				bindingTask.WorkspaceRoot = prepRoot
 			}
 		}
@@ -478,7 +478,7 @@ func (s *Service) classifyLaneState(
 	laneGen int64,
 ) (State, string) {
 	if branchRoot != "" {
-		if snap, _, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
+		if snap, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
 			return StateRecovering, ""
 		}
 	}

@@ -1,24 +1,39 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testbaseline"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestPromoteTransactionRecoversShippedJournal(t *testing.T) {
 	root := t.TempDir()
 	dataDir := t.TempDir()
-	task := &api.WorkerTask{ID: "job-shipped", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+	task := &api.WorkerTask{ID: "job-shipped", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 	primary := filepath.Join(root, "a.txt")
 	testutil.FailErr(t, "seed landed target", os.WriteFile(primary, []byte("new\n"), 0o644))
@@ -64,7 +79,7 @@ func TestPromoteTransactionWithoutHardLinkSupport(t *testing.T) {
 	unavailable := func(fseffect.HardLinkRequest) error { return &os.LinkError{Op: "link", Err: syscall.EXDEV} }
 	seed := func(t *testing.T) (*api.WorkerTask, string, []promoteMutation) {
 		root := t.TempDir()
-		task := &api.WorkerTask{ID: "job-volume", WorkspacePath: root, WorkspaceRoot: filepath.Join(root, "branch")}
+		task := &api.WorkerTask{ID: "job-volume", WorkspacePath: root, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(root, "branch")}}
 		testutil.FailErr(t, "mkdir branch", os.MkdirAll(task.WorkspaceRoot, 0o755))
 		primary := filepath.Join(root, "a.txt")
 		testutil.FailErr(t, "seed primary", os.WriteFile(primary, []byte("old\n"), 0o640))
@@ -143,4 +158,190 @@ func TestPromoteTransactionWithoutHardLinkSupport(t *testing.T) {
 			t.Fatalf("failure mutated primary: %q %v", raw, err)
 		}
 	})
+}
+
+func TestReleasedResultPromotion(t *testing.T) {
+	testdbfixture.ReleasedWorkers(t, func(t *testing.T, store *db.Store, projectID string) {
+		ctx := t.Context()
+		state := testbaseline.DataDir(t, store)
+		records := workerrecords.New(store)
+		session.SetRoundCheckpoints(records.RoundByJob)
+		t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
+		mgr := promotionWorkspace(t, enginepaths.WorkerBranchesRootUnder(state))
+		t.Cleanup(mgr.CloseRecovery)
+		services := NewSQLServices(store, 1)
+		branches := services.Queue.Branches
+		baselines := sourceledger.New(store, filepath.Join(state, "source-content"), sourceledger.Timing{}).Baselines
+		t.Cleanup(func() { testutil.FailErr(t, "close baseline store", baselines.Close()) })
+		branches.SetBaselineStore(baselines)
+		branches.SetWorkerWorkspaceManager(earlierFormatBranches{mgr})
+		svc := &MergeService{Queue: services.Tasks, Sessions: services.Tasks, Names: records, Branches: branches, Store: services.Promotions, Workspace: mgr, DataDir: state}
+		for _, job := range []string{"waiting", "captured"} {
+			t.Run(job, func(t *testing.T) {
+				project := t.TempDir()
+				task, found, err := services.Tasks.ReadTask(ctx, job)
+				testutil.FailErr(t, "load result", err)
+				if !found || task.ProjectID != projectID {
+					t.Fatalf("job %s = %+v", job, task)
+				}
+				root := task.WorkspaceRoot
+				testutil.FailErr(t, "create branch", os.MkdirAll(root, 0o700))
+				testbaseline.RecordBranch(t, "root", project, root)
+				baseline := testbaseline.Durable(t, "root", store, job, project)
+				baseID, err := workspacebaseline.ID(baseline)
+				testutil.FailErr(t, "baseline identity", err)
+				name := filepath.Join(root, "answer.txt")
+				testutil.FailErr(t, "write worker result", os.WriteFile(name, []byte(job), 0o600))
+				var overlayPath string
+				var capture any
+				if job == "captured" {
+					roots := []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}}
+					overlay, err := baselines.CaptureOverlay(ctx, job, baseline, roots, root)
+					testutil.FailErr(t, "capture result", err)
+					overlayPath = overlay.Path
+					capture, err = workspacebaseline.ID(overlayPath)
+					testutil.FailErr(t, "capture identity", err)
+					testutil.FailErr(t, "later folder contents", os.WriteFile(name, []byte("other worker"), 0o600))
+				}
+				_, err = store.ExecContext(ctx, `UPDATE worker_jobs SET workspace_path = ?, workspace_baseline_id = ?, workspace_overlay_id = ? WHERE id = ?`, project, baseID, capture, job)
+				testutil.FailErr(t, "attach result fixtures", err)
+				svc.Scans = overlayStaticScanHook{planID: "land-" + job}
+				reviews := workerops.Service{Reader: workerops.Reader{Records: records, Jobs: services.Tasks}}
+				review := func() error {
+					actor := workerrecords.Actor{Role: workerrecords.RoleCoordinator, SessionID: "coord", PrincipalID: "coord"}
+					handle := "result-" + job
+					_, err := reviews.Review(ctx, actor, handle)
+					return reviewReject(handle, err)
+				}
+				wantReject(t, review(), policycode.ReviewSourceUnavailable.String())
+				preview, err := svc.PreviewForSession(ctx, "coord", job, "", nil)
+				testutil.FailErr(t, "open pending changes", err)
+				if len(preview.Paths) != 1 || preview.Paths[0] != "answer.txt" {
+					t.Fatalf("preview %+v", preview)
+				}
+				wantUnread := []string{"result-shared"}
+				if job == "waiting" {
+					wantUnread = []string{"result-captured", "result-shared"}
+				}
+				checkUnread := func(out api.WorkerMergeResult) {
+					t.Helper()
+					gap := out.SiblingsUnread
+					if out.PromoteOrder != api.WorkerPromoteOrderSequential || gap == nil || gap.ListUnread || gap.Omitted != 0 || !slices.Equal(gap.Results, wantUnread) || len(out.OverlapOverlayIDs) != 0 {
+						t.Fatalf("order %q, unread %+v, overlaps %v", out.PromoteOrder, gap, out.OverlapOverlayIDs)
+					}
+				}
+				checkUnread(preview)
+				if job == "waiting" {
+					checkInterruptedComparison(t, svc, job, root, project)
+				}
+				out, err := svc.PromoteOverlay(ctx, "coord", job, api.PromoteOverlayInput{})
+				testutil.FailErr(t, "promote", err)
+				checkUnread(out)
+				if out.Status != api.WorkerMergeStatusMerged {
+					t.Fatalf("promotion %+v", out)
+				}
+				body, err := os.ReadFile(filepath.Join(project, "answer.txt"))
+				testutil.FailErr(t, "read saved answer", err)
+				if string(body) != job {
+					t.Fatalf("saved %q, want %q", body, job)
+				}
+				if job == "waiting" {
+					late, err := os.ReadFile(filepath.Join(project, "second.txt"))
+					testutil.FailErr(t, "read later addition", err)
+					if string(late) != "second" {
+						t.Fatalf("later addition = %q", late)
+					}
+				}
+				if job == "captured" {
+					checkSavedCaptureRetention(t, store, baselines, project, baseline, overlayPath)
+					remaining, err := os.ReadFile(name)
+					testutil.FailErr(t, "read later work", err)
+					if string(remaining) != "other worker" {
+						t.Fatalf("later work replaced by %q", remaining)
+					}
+				}
+				wantReject(t, review(), policycode.ReviewOfNotAdmitted.String())
+				round, ok, err := records.RoundByJob(ctx, job)
+				testutil.FailErr(t, "read saved evidence", err)
+				if changed := round.Changed(); !ok || changed == nil || !*changed {
+					t.Fatalf("saved history = %+v", round)
+				}
+			})
+		}
+		shared, ok := services.Tasks.Get("shared")
+		if !ok || shared.MergeStatus != api.WorkerMergeStatusPending {
+			t.Fatalf("shared result lost: %+v", shared)
+		}
+		_, err := svc.RejectOverlay(ctx, "coord", shared.ID, "discard unresolved result")
+		testutil.FailErr(t, "reject shared result", err)
+		rejected, ok := services.Tasks.Get(shared.ID)
+		if !ok || rejected.MergeStatus != api.WorkerMergeStatusRejected || rejected.ResultDisposition != api.WorkerResultDisposition(workerrecords.ChangeRejected) {
+			t.Fatalf("shared result after rejection: %+v", rejected)
+		}
+		body, err := os.ReadFile(filepath.Join(shared.WorkspaceRoot, "answer.txt"))
+		testutil.FailErr(t, "read separate edits after rejection", err)
+		if string(body) != "other worker" {
+			t.Fatalf("shared folder after rejection = %q", body)
+		}
+	})
+}
+
+type disconnectedResult struct{ withdrawRecord }
+
+func (r *disconnectedResult) RecordPromotedPrimaryPaths(ctx context.Context, id string, paths []tools.PrimaryMutation) {
+	r.err = os.WriteFile(filepath.Join(r.path, "second.txt"), []byte("second"), 0o600)
+	if r.err == nil {
+		r.withdrawRecord.RecordPromotedPrimaryPaths(ctx, id, paths)
+	}
+}
+
+func checkInterruptedComparison(t *testing.T, svc *MergeService, job, root, project string) {
+	t.Helper()
+	r := &disconnectedResult{withdrawRecord{path: root}}
+	svc.Captures = r
+	out, err := svc.PromoteOverlay(t.Context(), "coord", job, api.PromoteOverlayInput{})
+	svc.Captures = nil
+	testutil.FailErr(t, "disconnect after the first file was planned", r.err)
+	if !r.done || err == nil || out.Status == api.WorkerMergeStatusMerged {
+		t.Fatalf("lost result during promotion: disconnected=%v status=%s err=%v", r.done, out.Status, err)
+	}
+	if _, err := os.Lstat(filepath.Join(project, "answer.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("first change not rolled back: %v", err)
+	}
+	task, ok := svc.Queue.Get(job)
+	if !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("lost pending work: %+v", task)
+	}
+	testutil.FailErr(t, "reconnect worker result", os.Rename(root+".held", root))
+}
+
+// A merged status alone cannot prove that every edit made it to the project.
+func checkSavedCaptureRetention(t *testing.T, store *db.Store, baselines *workspacebaseline.Store, project, baseline, overlay string) {
+	t.Helper()
+	ctx := t.Context()
+	orphan := testbaseline.Durable(t, "root", store, "captured", project)
+	old := time.Unix(1000000000, 0)
+	for _, path := range []string{baseline, overlay, orphan} {
+		id, err := workspacebaseline.ID(path)
+		testutil.FailErr(t, "manifest identity", err)
+		_, err = store.ExecContext(ctx, "UPDATE worker_baselines SET created_at = ? WHERE id = ?", old.UTC().Format(time.RFC3339), id)
+		testutil.FailErr(t, "age manifest", err)
+		testutil.FailErr(t, "age file", os.Chtimes(path, old, old))
+	}
+	testutil.FailErr(t, "discard only if unpublished", baselines.Discard(ctx, overlay))
+	testutil.FailErr(t, "prune old captures", baselines.Prune(ctx))
+	if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unreferenced capture survived: %v", err)
+	}
+	roots := []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}}
+	var files []string
+	err := workspacebaseline.EachOverlayChange(ctx, baseline, overlay, roots, func(change workspacebaseline.OverlayChange) error {
+		body, err := change.Body(change.Final.SHA256)
+		files = append(files, change.Rel+"="+string(body))
+		return err
+	})
+	testutil.FailErr(t, "read retained capture", err)
+	if len(files) != 1 || files[0] != "answer.txt=captured" {
+		t.Fatalf("saved capture = %v", files)
+	}
 }

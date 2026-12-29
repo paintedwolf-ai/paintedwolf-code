@@ -3,6 +3,7 @@ package security
 import (
 	"encoding/json"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,7 +38,7 @@ func TestStartBugbashViaOrchestrator(t *testing.T) {
 	testutil.FailErr(t, "advance Bugbash blueprint gate", err)
 	waitWorkflowPhase(t, h.workflowMgr, run.ID, "approve")
 
-	_, err = h.workflowMgr.Approvals.SyncHumanApproval(h.ownerCtx, run.ID, h.projectDir)
+	_, err = h.workflowMgr.Approvals.SyncHumanApproval(h.ownerCtx, run.ID, h.projectDir, workflowdef.HashBlueprintContent(conditionstest.PlanStub))
 	testutil.FailErr(t, "SyncHumanApproval approve", err)
 	completeActiveChildRun(t, h)
 

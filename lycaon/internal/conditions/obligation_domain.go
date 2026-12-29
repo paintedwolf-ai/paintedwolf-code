@@ -43,7 +43,6 @@ func RegisterObligationDomain(reg *ConditionRegistry, resolvers map[string]Oblig
 }
 
 // ObligationSettled reports whether a kind's status releases its gate leaf.
-// The gate evaluator and the host-hold fact share this definition.
 func ObligationSettled(status api.WorkflowRunObligation, vars map[string]any, kind string) bool {
 	switch status.Status {
 	case api.ObligationStatusOff, api.ObligationStatusComplete, api.ObligationStatusFailed:
@@ -57,15 +56,37 @@ func ObligationSettled(status api.WorkflowRunObligation, vars map[string]any, ki
 }
 
 // ObligationFailedInVars reads the enqueue-failure stamp under obligations.<kind>.
+// When both the failure stamp and the current phase_wake carry an entry_id, the
+// failure only applies to the matching committed entry.
 func ObligationFailedInVars(vars map[string]any, kind string) bool {
-	obligations, ok := vars["obligations"].(map[string]any)
-	if !ok {
+	summary := nestedMap(nestedMap(vars, "obligations"), kind)
+	if stringVar(summary, "status") != api.ObligationStatusFailed {
 		return false
 	}
-	summary, ok := obligations[kind].(map[string]any)
-	if !ok {
+	failEntry := int64Var(summary, "entry_id")
+	wakeMap := nestedMap(vars, "phase_wake")
+	wakeEntry := int64Var(wakeMap, "obligation_entry_id")
+	if wakeEntry <= 0 {
+		wakeEntry = int64Var(wakeMap, "entry_id")
+	}
+	if failEntry > 0 && wakeEntry > 0 && failEntry != wakeEntry {
 		return false
 	}
-	status, _ := summary["status"].(string)
-	return status == api.ObligationStatusFailed
+	return true
+}
+
+func int64Var(m map[string]any, key string) int64 {
+	if len(m) == 0 {
+		return 0
+	}
+	switch v := m[key].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	default:
+		return 0
+	}
 }

@@ -34,8 +34,6 @@ type ProgramProjection struct {
 	// NativeGaps counts native names this program ran as installed programs.
 	NativeGaps                int
 	ExecutedReads             int
-	StaticNotStarted          int
-	StaticUntaken             int
 	OmittedEffects            int
 	OmittedUnknown            int
 	DetailReference           string
@@ -101,10 +99,6 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 	}
 	var unsettled int
 	err = tx.QueryRowContext(ctx, programCountsSQL+admittedProgramExecution+`),0) FROM invocation_program_executions WHERE program_id=?`, programID).Scan(&out.CompletedEffects, &out.UncertainEffects, &out.ExecutedChildren, &out.ExecutedReads, &out.StartedChildren, &unsettled, &out.NativeGaps, &out.NonzeroExecutions, &out.HasAdmittedActivity)
-	if err != nil {
-		return out, err
-	}
-	err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE state='not_started'),count(*) FILTER (WHERE state='untaken') FROM invocation_program_nodes WHERE program_id=?`, programID).Scan(&out.StaticNotStarted, &out.StaticUntaken)
 	if err != nil {
 		return out, err
 	}

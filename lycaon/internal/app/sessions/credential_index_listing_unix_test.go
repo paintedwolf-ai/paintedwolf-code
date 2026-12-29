@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/descriptors"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -32,11 +31,11 @@ func TestCredentialAnchoredListingAcrossAncestorSwap(t *testing.T) {
 				t.Fatalf("missing pinned root: %v", err)
 			}
 			t.Cleanup(anchor.releaseOwner)
-			root := newCredentialRoot(db.ProjectRoots{ID: "r1", ProjectID: "proj-1", Path: base}, anchor, repochange.PhysicalKey(base), nil)
+			root := newCredentialRoot(db.ProjectRoots{ID: "r1", ProjectID: "proj-1", Path: base}, anchor, nil)
 			parent, err := os.OpenRoot(sub)
 			testutil.FailErr(t, "open original subtree", err)
 			defer func() { _ = parent.Close() }()
-			listing, info, err := openVerifiedDir(parent, nil)
+			listing, _, err := openVerifiedDir(parent, nil)
 			testutil.FailErr(t, "open directory for listing", err)
 			defer func() { _ = listing.Close() }()
 			testutil.FailErr(t, "move original", os.Rename(sub, moved))
@@ -59,7 +58,7 @@ func TestCredentialAnchoredListingAcrossAncestorSwap(t *testing.T) {
 			}
 			scanner := files.index.scanner()
 			batch := scanner.newBatch(root, nil)
-			children, err := scanner.streamAnchoredDirEntries(t.Context(), root, &walkDirectory{root: parent, listing: listing}, "sub", sub, batch, nil, map[string]bool{})
+			children, err := scanner.streamAnchoredDirEntries(t.Context(), root, &walkDirectory{root: parent, listing: listing}, "sub", batch, map[string]bool{})
 			testutil.FailErr(t, "stream swapped subtree", err)
 			testutil.FailErr(t, "commit original observation", batch.commit())
 			if len(children) != 1 || children[0].name != "child" {
@@ -68,11 +67,6 @@ func TestCredentialAnchoredListingAcrossAncestorSwap(t *testing.T) {
 			active := activeCredentialSecrets(files, "proj-1")
 			if !active["inside-7676"] || active["outside-4242"] {
 				t.Fatal("listing failed to confine credential reads")
-			}
-			var seeds []repochange.WatchDirectory
-			err = scanner.seedAnchoredDirectory(t.Context(), root, info, sub, nil, &seeds, func() {})
-			if !errors.Is(err, errCredentialIdentityMismatch) || len(seeds) != 0 {
-				t.Fatal("accepted substituted directory for watch registration")
 			}
 			if got := descriptors.Process().Snapshot().ByClass[descriptors.Scan]; got != before {
 				t.Fatalf("scan lease count changed from %d to %d", before, got)

@@ -10,15 +10,11 @@ import (
 // Mknod creates a private FIFO or socket node at qpath. Only the node is stored: a FIFO's buffer
 // and a bound socket live in the kernel. Device nodes need privilege a worker never has.
 func (c *Core) Mknod(qpath QualifiedPath, mode fs.FileMode) (EntryAttr, error) {
-	var kind EntryKind
-	switch {
-	case mode&fs.ModeNamedPipe != 0:
-		kind = EntryFIFO
-	case mode&fs.ModeSocket != 0:
-		kind = EntrySocket
-	case mode&fs.ModeDevice != 0:
-		return EntryAttr{}, syscall.EPERM
-	default:
+	kind := KindFromMode(mode)
+	if !kind.IsSpecial() {
+		if mode&fs.ModeDevice != 0 {
+			return EntryAttr{}, syscall.EPERM
+		}
 		return EntryAttr{}, syscall.EINVAL
 	}
 	if err := c.barrier.enterMutation(); err != nil {

@@ -2,7 +2,6 @@ id: web-path-explorer
 name: Web path explorer
 description: Path explorer persona on the web research profile
 tool_profile: web_research
-exec_mode: none
 capabilities:
   - explore
 topology_roles:

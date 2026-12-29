@@ -60,7 +60,7 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 		testutil.FailErr(t, "enqueue "+prompt, err)
 		return id
 	}
-	job1, job2 := enqueue("round 1"), enqueue("round 2")
+	job1, empty, job2 := enqueue("round 1"), enqueue("unchanged"), enqueue("round 2")
 	stamp := time.Now().UTC().Format(time.RFC3339)
 	queries := db.New(database)
 	for i, item := range []struct {
@@ -68,6 +68,7 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 		checkpointID string
 	}{
 		{job1, "chk-round-1"},
+		{empty, ""},
 		{job2, "chk-round-2"},
 	} {
 		testutil.FailErr(t, "insert round", queries.InsertWorkerRound(ctx, db.InsertWorkerRoundParams{
@@ -114,24 +115,50 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 	testutil.FailErr(t, "write job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(lane)), meta))
 
 	runtime := &Runtime{WorkerRecords: records}
-	runtime.bindRoundCheckpoints(ctx)
+	runtime.bindRoundCheckpoints()
 	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
-	round1Task := &api.WorkerTask{ID: job1, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
-	_, manifest, ok, err := session.OpenTaskCheckpointStore(round1Task, "")
+	round1Task := &api.WorkerTask{ID: job1, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: lane}, Scope: &scope}
+	_, manifest, ok, err := session.OpenTaskCheckpointStore(t.Context(), round1Task, "")
 	testutil.FailErr(t, "open round 1 before failure", err)
 	if !ok || manifest.CheckpointID != "chk-round-1" {
 		t.Fatalf("round 1 opened %q, want chk-round-1", manifest.CheckpointID)
 	}
 
+	emptyTask := *round1Task
+	emptyTask.ID = empty
+	if _, manifest, _, err := session.OpenTaskCheckpointStore(t.Context(), &emptyTask, ""); err == nil {
+		t.Errorf("settled round without a checkpoint opened %q", manifest.CheckpointID)
+	}
+
+	// The migration records the number of holders before any of their
+	// references can be released. Only a sole holder can use the folder ID.
+	for _, holders := range []int{1, 2} {
+		migrated := *round1Task
+		migrated.ID = enqueue(fmt.Sprintf("migrated with %d holders", holders))
+		_, err := database.ExecContext(ctx, `INSERT INTO worker_rounds
+			(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, legacy_folder_holders)
+			VALUES (?, ?, ?, 'local', ?, ?, ?, ?)`, receipt.WorkerID, 3+holders, migrated.ID, "upgrade-"+migrated.ID, stamp, stamp, holders)
+		testutil.FailErr(t, "load migrated round", err)
+		_, manifest, found, readErr := session.OpenTaskCheckpointStore(ctx, &migrated, "")
+		releaseErr := workerrecords.CheckBranchRelease(ctx, queries, migrated.ID)
+		if holders == 1 {
+			if readErr != nil || !found || manifest.CheckpointID != "chk-round-2" || releaseErr != nil {
+				t.Fatalf("sole holder: checkpoint=%q found=%v read=%v release=%v", manifest.CheckpointID, found, readErr, releaseErr)
+			}
+		} else if readErr == nil || manifest.CheckpointID != "" || releaseErr == nil {
+			t.Fatalf("shared folder: checkpoint=%q read=%v release=%v", manifest.CheckpointID, readErr, releaseErr)
+		}
+	}
+
 	// Make reading worker_rounds fail; round 1 must refuse rather than fall back to chk-round-2.
 	testutil.FailErr(t, "close db to fail round reads", database.Close())
-	if _, manifest, _, err := session.OpenTaskCheckpointStore(round1Task, ""); err == nil || !strings.Contains(err.Error(), job1) {
+	if _, manifest, _, err := session.OpenTaskCheckpointStore(t.Context(), round1Task, ""); err == nil || !strings.Contains(err.Error(), job1) {
 		t.Fatalf("failed round read opened %q with err=%v, want error naming %s", manifest.CheckpointID, err, job1)
 	}
 	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}}
-	if _, manifest, _, _, err := session.NewTaskCheckpointPromoter(round1Task, roots, ""); err == nil || !strings.Contains(err.Error(), job1) {
+	if _, manifest, _, _, err := session.NewTaskCheckpointPromoter(t.Context(), round1Task, roots, ""); err == nil || !strings.Contains(err.Error(), job1) {
 		t.Fatalf("failed round read promoted %q with err=%v, want error naming %s", manifest.CheckpointID, err, job1)
 	}
 	if err := session.RevalidateTaskCheckpointPreview(ctx, round1Task, roots, &checkpoint.PromotionPreview{CheckpointID: "chk-round-1"}); err == nil || !strings.Contains(err.Error(), job1) {

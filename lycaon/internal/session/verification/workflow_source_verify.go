@@ -18,6 +18,6 @@ func (m *Service) WorkflowSourceVerifyPassed(ctx context.Context, sessionID stri
 	if err != nil {
 		return false, err
 	}
-	passed, _, _ := m.GateState(ctx, sess, history)
-	return passed, nil
+	passed, _, _, err := m.GateState(ctx, sess, history)
+	return passed, err
 }

@@ -5,12 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-const fanoutExecuteOutputStage = "fan_out"
 
 type TranscriptReader interface {
 	GetMessages(context.Context, string) ([]api.Message, error)
@@ -21,37 +18,17 @@ type ReviewEvidence struct {
 	TranscriptStore TranscriptReader
 	EvidenceDigests []EvidenceDigestSource
 }
-type fanoutMessageReader interface {
-	GetMessages(context.Context, string) ([]api.Message, error)
-}
 
-// StampFanoutExecuteOutput records merged worker evidence for synthesis.
-func StampFanoutExecuteOutput(ctx context.Context, store fanoutMessageReader, sessionID string, vars map[string]any) map[string]any {
-	if store == nil || strings.TrimSpace(sessionID) == "" {
-		return vars
-	}
-	msgs, err := store.GetMessages(ctx, sessionID)
-	if err != nil || len(msgs) == 0 {
-		return vars
-	}
-	output := mergeFanoutWorkerEnvelopes(msgs)
-	if output == "" {
-		return vars
-	}
-	return runstate.MarkTopologyStage(vars, fanoutExecuteOutputStage, output)
-}
-
-func (m *ReviewEvidence) StampEvidence(ctx context.Context, run *api.WorkflowRun) error {
+func (m *ReviewEvidence) StampEvidence(ctx context.Context, run *api.WorkflowRun, entryID int64) error {
 	if m == nil || run == nil || m.TranscriptStore == nil {
 		return nil
 	}
-	_, err := m.Vars.Stamp(ctx, run.ID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		vars = StampFanoutExecuteOutput(ctx, m.TranscriptStore, run.SessionID, vars)
-		if digest := compileReviewLoopDigest(ctx, m, run); digest != "" {
+	_, _, err := m.Vars.StampForPhaseEntry(ctx, run.ID, entryID, run.CurrentPhase, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		if digest := compileReviewLoopDigest(ctx, m, current); digest != "" {
 			vars = runstate.SetHostVar(vars, "evidence_digest", digest)
+			return vars, true, nil
 		}
-
-		return vars, true, nil
+		return vars, false, nil
 	})
 	return err
 }
@@ -114,26 +91,6 @@ func formatWorkerCitationDigest(msgs []api.Message) string {
 		blocks = append(blocks, "## "+label+" citations\n"+strings.Join(lines, "\n"))
 	}
 	return strings.TrimSpace(strings.Join(blocks, "\n\n"))
-}
-
-func mergeFanoutWorkerEnvelopes(msgs []api.Message) string {
-	since := api.UserIntentBoundary(msgs)
-	var blocks []string
-	for _, env := range workeroutcomes.TerminalWorkerEnvelopesSince(msgs, since) {
-		if strings.TrimSpace(env.AgentType) == "" && strings.TrimSpace(env.JobID) == "" {
-			continue
-		}
-		block := strings.TrimSpace(workeroutcomes.WorkerEnvelopeBlockText(env))
-		if block == "" {
-			continue
-		}
-		label := strings.TrimSpace(env.AgentType)
-		if label == "" {
-			label = "worker"
-		}
-		blocks = append(blocks, "## "+label+" ("+strings.TrimSpace(env.JobID)+")\n\n"+block)
-	}
-	return strings.TrimSpace(strings.Join(blocks, "\n\n---\n\n"))
 }
 
 type EvidenceDigestSource func(ctx context.Context, workflowRunID string) string

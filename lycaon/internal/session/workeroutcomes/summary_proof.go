@@ -2,6 +2,7 @@ package workeroutcomes
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 
@@ -10,45 +11,52 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []api.Message, projectDir string) (workercompletion.WorkerCompletionProof, workercompletion.WorkspaceChangeObservation) {
-	var (
-		entries   []workercompletion.ChangedEntry
-		changed   []string
-		changeErr error
-	)
+// LiveProof is for an unfinished round paused for a decision.
+func (m *Summaries) LiveProof(ctx context.Context, task *api.WorkerTask, messages []api.Message, projectDir string) (workercompletion.WorkerCompletionProof, workercompletion.WorkspaceChangeObservation) {
+	var entries []workercompletion.ChangedEntry
+	var err error
 	if m.inspectEntries != nil {
-		entries, changeErr = m.inspectEntries(ctx, task, nil)
-		if len(entries) > 0 {
-			changed = make([]string, 0, len(entries))
-			for _, e := range entries {
-				changed = append(changed, e.Path)
-			}
+		entries, err = m.inspectEntries(ctx, task, nil)
+	}
+	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(messages, entries, workercompletion.SuggestedPaths(task), workercompletion.SourceRevision{})
+	if err = errors.Join(err, summaryErr); err != nil {
+		proof.WorkspaceDirty = true
+	}
+	proof, observation := m.validationProof(ctx, task, messages, projectDir, proof, err)
+	if _, canCompare := proof.CheckIDs(); task != nil && len(entries) > 0 && canCompare {
+		proof.SourceRevision, proof.SourceRootDigest = m.verification.Revision(ctx, task.WorkspaceRoot)
+	}
+	return proof, observation
+}
+
+// A terminal worker's folder may already belong to a later round. Only
+// the committed observations can tie its receipts to the version checked.
+func (m *Summaries) committedProof(ctx context.Context, task *api.WorkerTask, messages []api.Message, projectDir string, report *api.WorkerChangeReport) (workercompletion.WorkerCompletionProof, workercompletion.WorkspaceChangeObservation) {
+	proof := workercompletion.BuildWorkerCompletionProof(messages, workercompletion.SourceRevision{})
+	var err error
+	if report == nil {
+		err = workercompletion.ErrNoSettledObservation
+	} else {
+		proof.ChangedPaths = report.ChangedPaths
+		proof.Changed = report.Changed
+		proof.WorkspaceDirty = report.WorkspaceDirty
+		if (report.WorkspaceDirty || len(report.ChangedPaths) > 0) && report.Changed == nil {
+			err = workercompletion.ErrNoSettledObservation
 		}
-	} else if m.inspectChanges != nil {
-		changed, changeErr = m.inspectChanges(ctx, task, nil)
-		entries = make([]workercompletion.ChangedEntry, 0, len(changed))
-		for _, p := range changed {
-			entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
-		}
 	}
-	observation := workercompletion.WorkspaceChangeObservation{Paths: changed, Err: changeErr}
-	var source workercompletion.SourceRevision
-	if task != nil && len(changed) > 0 {
-		source.Revision, source.RootDigest = m.verification.Revision(ctx, task.WorkspaceRoot)
-	}
-	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(messages, entries, taskSuggestedPaths(task), source)
-	if summaryErr != nil {
-		changeErr = summaryErr
-		observation.Err = summaryErr
-	}
-	command := strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, projectDir))
-	proof.DeclaredCommand = &command
+	proof, observation := m.validationProof(ctx, task, messages, projectDir, proof, err)
+	return proof.WithSettledChecks(report), observation
+}
+
+func (m *Summaries) validationProof(ctx context.Context, task *api.WorkerTask, messages []api.Message, projectDir string, proof workercompletion.WorkerCompletionProof, changeErr error) (workercompletion.WorkerCompletionProof, workercompletion.WorkspaceChangeObservation) {
+	observation := workercompletion.WorkspaceChangeObservation{Paths: proof.ChangedPaths, Err: changeErr}
 	if changeErr != nil {
 		slog.WarnContext(ctx, "worker baseline unavailable", "error", changeErr)
-		proof.WorkspaceDirty = true
 		proof.Verification = &verification.Assessment{Method: verification.Blocked, Reason: "Workspace changes could not be determined from the worker baseline."}
 		return proof, observation
 	}
+	command := strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, projectDir))
+	proof.DeclaredCommand = &command
 	if task == nil {
 		return proof, observation
 	}
@@ -58,15 +66,5 @@ func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []
 		proof.Verification = &verification.Assessment{Method: verification.Blocked, Reason: "Validation results could not be loaded; their outcome is unavailable."}
 		return proof, observation
 	}
-	return proof.WithSourceRuns(runs), observation
-}
-
-func taskSuggestedPaths(task *api.WorkerTask) []string {
-	if task == nil {
-		return nil
-	}
-	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
-		return paths
-	}
-	return task.Files
+	return proof.WithJobSourceRuns(task.ID, messages, runs), observation
 }

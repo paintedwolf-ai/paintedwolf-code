@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
-	"github.com/lycaon/lycaon/internal/session/turnadmission"
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -19,7 +18,6 @@ type Workers struct {
 	Runtime    *coordinator.Runtime
 	Batch      *batchcontrol.Service
 	Settlement *turnsettlement.Service
-	Admission  *turnadmission.Service
 	Digests    *workeroutcomes.Digests
 	Results    *workeroutcomes.Results
 	// Names names the worker a round notice is about.
@@ -39,7 +37,6 @@ func (m *Workers) Terminal(ctx context.Context, parentID, completingJobID string
 	m.Batch.Reconcile(ctx, parentID)
 	m.Batch.DisarmTerminal(ctx, parentID)
 	m.Settlement.ReconcileSandbox(ctx, parentID)
-	m.Admission.MaybePromote(ctx, parentID)
 	m.Digests.Forget(completingJobID)
 	if m.OnWatchTerminal != nil {
 		m.OnWatchTerminal(ctx, parentID, completingJobID)

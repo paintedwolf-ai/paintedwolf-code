@@ -221,7 +221,7 @@ func TestJoinWakesOnFirstGenerationOnlyForPartialProjections(t *testing.T) {
 	for _, s := range []projectionStore{index, summary} {
 		core := s.core()
 		core.mu.Lock()
-		core.startRefresh(t.Context(), s, c.Trees.broker, core.epoch)
+		core.startRefresh(t.Context(), s, c.Trees, core.epoch)
 		armed := core.readable != nil
 		core.mu.Unlock()
 		if armed != s.partial() {

@@ -6,14 +6,20 @@ type ActiveWorkflowManifest struct {
 	HostPhaseAdvance   bool
 	Archive            string
 }
-type WorkflowPhaseGuardState struct {
+
+// ReportPhase is where a run stands against the phase that delivers its report.
+// The zero value is a run whose workflow declares none.
+type ReportPhase struct {
+	Phase    string
+	Declared bool
+	// Ahead reports that the run has not reached the declared report phase.
+	Ahead bool
+}
+
+// PendingObligations names the phase's obligations that have not settled.
+type PendingObligations struct {
 	Phase string
-	// ReportPhaseDeclared marks the phase that produces the run report.
-	ReportPhaseDeclared   bool
-	ReportCloseoutPending bool
-	// PendingObligationKinds identifies unsettled phase work.
-	PhaseObligationPending bool
-	PendingObligationKinds []string
+	Kinds []string
 }
 type WorkflowCloseoutGateState struct {
 	Gated      bool

@@ -11,8 +11,8 @@ func TestPythonSourceObservesCurrentWorkerScopeAndBranch(t *testing.T) {
 	service := New(nil, nil, nil)
 	t.Cleanup(service.Close)
 	service.SetTasks(reservationJobs{jobs: map[string]*api.WorkerTask{
-		"read":    {Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceRoot: "/review"},
-		"write":   {Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceRoot: "/work"},
+		"read":    {Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/review"}},
+		"write":   {Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/work"}},
 		"pending": {Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}},
 	}})
 	child := &api.Session{ID: "child", ParentSessionID: "parent"}

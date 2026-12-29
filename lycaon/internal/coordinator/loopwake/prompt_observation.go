@@ -6,5 +6,5 @@ type observedWorkflow struct {
 	sequence uint64
 	turn     *actionoutcome.Turn
 	runID    string
-	revision int64
+	entryID  int64
 }

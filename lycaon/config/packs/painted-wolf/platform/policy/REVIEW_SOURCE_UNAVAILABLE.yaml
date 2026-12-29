@@ -1,0 +1,24 @@
+spec_version: "1.0"
+id: REVIEW_SOURCE_UNAVAILABLE
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - task
+requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "REVIEW_SOURCE_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:task
+message: This result has no sealed copy for a reviewer.
+what: 'Result `{{ paintedwolf.overlay_id }}` has no sealed copy for a reviewer.'
+cause: The worker folder alone cannot show exactly what that round delivered.
+why: A reviewer needs a fixed copy of the changes.
+fix: '{{ paintedwolf.next_steps }}'
+instead: For a fresh review, give the worker another round if available or assign the work to a new worker.
+x-paintedwolf-scenarios:
+  - id: upgraded
+    vars:
+      session_role: coordinator
+      tool: task
+      overlay_id: result-earlier

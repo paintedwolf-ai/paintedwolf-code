@@ -23,56 +23,26 @@ import (
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
-func mergeComplete(assessment PromoteAssessment) bool {
-	return len(assessment.CleanPaths) == 0 && len(assessment.Conflicts) == 0
-}
+type promoteScope uint8
 
-func remainingPromoteWork(assessment PromoteAssessment, applied []string) PromoteAssessment {
-	done := map[string]struct{}{}
-	for _, p := range applied {
-		if p != "" {
-			done[p] = struct{}{}
-		}
-	}
-	mergeByPath := map[string]PromoteMergeResult{}
-	for _, mr := range assessment.MergeResults {
-		mergeByPath[mr.Path] = mr
-	}
-	deleted := map[string]struct{}{}
-	for _, p := range assessment.DeletedPaths {
-		deleted[p] = struct{}{}
-	}
-	var out PromoteAssessment
-	for _, p := range assessment.CleanPaths {
-		if _, ok := done[p]; !ok {
-			out.CleanPaths = append(out.CleanPaths, p)
-			if snapshot, ok := assessment.primary[p]; ok {
-				if out.primary == nil {
-					out.primary = make(map[string]promotePrimarySnapshot)
-				}
-				out.primary[p] = snapshot
-			}
-			if _, isDel := deleted[p]; isDel {
-				out.DeletedPaths = append(out.DeletedPaths, p)
-			}
-			if mr, ok := mergeByPath[p]; ok {
-				out.MergeResults = append(out.MergeResults, mr)
-			}
-		}
-	}
-	for _, c := range assessment.Conflicts {
-		if _, ok := done[c.Path]; !ok {
-			out.Conflicts = append(out.Conflicts, c)
-		}
-	}
-	return out
-}
+const (
+	wholeResult promoteScope = iota
+	fileSelection
+)
 
-func (s *MergeService) jobPromotePaths(ctx context.Context, task *api.WorkerTask, checkpointID string) []string {
-	if s == nil || task == nil {
-		return nil
+// Compare the expanded paths, so an explicit list or a folder covering every
+// change is assessed as a whole result.
+func scopeOfPaths(changed, selected []string) promoteScope {
+	chosen := make(map[string]bool, len(selected))
+	for _, path := range selected {
+		chosen[path] = true
 	}
-	return normalizeMergePaths(ctx, nil, *task, s.taskRootRefs(ctx, task), checkpointID)
+	for _, path := range changed {
+		if !chosen[path] {
+			return fileSelection
+		}
+	}
+	return wholeResult
 }
 
 func unionPromotePaths(groups ...[]string) []string {
@@ -253,9 +223,10 @@ func validatePromoteSyntaxWith(
 	eval func(context.Context, string, []byte) syntaxhealth.Change,
 ) *promoteSyntaxIssue {
 	var issue *promoteSyntaxIssue
-	seenUnhealthy := make(map[string]struct{})
+	type fileKey struct{ root, path string }
+	seenUnhealthy := make(map[fileKey]struct{})
 	for _, plan := range plans {
-		if !plan.targetExists {
+		if plan.noop || !plan.targetExists {
 			continue
 		}
 		change := eval(ctx, plan.path, plan.target)
@@ -271,7 +242,7 @@ func validatePromoteSyntaxWith(
 		if issue == nil {
 			issue = &promoteSyntaxIssue{path: plan.path, change: change}
 		}
-		key := uniquePromotePlanKey(plan)
+		key := fileKey{plan.rootID, strings.TrimPrefix(filepath.ToSlash(plan.path), "./")}
 		if _, dup := seenUnhealthy[key]; dup {
 			continue
 		}
@@ -282,14 +253,6 @@ func validatePromoteSyntaxWith(
 		}
 	}
 	return issue
-}
-
-func uniquePromotePlanKey(plan promoteMutation) string {
-	key := pathglob.NormalizeRel(plan.path)
-	if key == "" {
-		key = strings.TrimSpace(plan.path)
-	}
-	return plan.rootID + "\x00" + key
 }
 
 func pathInSuggestedScope(relPath string, scopePaths []string) bool {
@@ -355,25 +318,28 @@ func (l *promoteFileLock) release() {
 
 func projectConflictForSpill(c PromoteConflict) api.WorkerMergeConflict {
 	return api.WorkerMergeConflict{
-		Path:             c.Path,
-		Reason:           c.Reason,
-		Base:             c.Base,
-		Primary:          c.Primary,
-		Branch:           c.Branch,
-		Summary:          append([]string(nil), c.Summary...),
-		Hunks:            append([]api.WorkerMergeHunk(nil), c.Hunks...),
-		OverlapWorkerIDs: append([]string(nil), c.OverlapJobIDs...),
-		BranchDelta:      BranchDelta(c.Primary, c.Branch),
-		BaseDelta:        c.baseDelta(),
-		ConflictTier:     ClassifyConflictTier(c),
+		Path:         c.Path,
+		Reason:       c.Reason,
+		Base:         c.Base,
+		Primary:      c.Primary,
+		Branch:       c.Branch,
+		Summary:      append([]string(nil), c.Summary...),
+		Hunks:        append([]api.WorkerMergeHunk(nil), c.Hunks...),
+		BranchDelta:  BranchDelta(c.Primary, c.Branch),
+		BaseDelta:    c.baseDelta(),
+		ConflictTier: ClassifyConflictTier(c),
 	}
 }
 
 func buildPromoteSpillResult(out api.WorkerMergeResult, assessment PromoteAssessment) api.WorkerMergeResult {
 	spill := out
 	spill.Conflicts = nil
-	for _, c := range assessment.Conflicts {
-		spill.Conflicts = append(spill.Conflicts, projectConflictForSpill(c))
+	for i, c := range assessment.Conflicts {
+		conflict := projectConflictForSpill(c)
+		if i < len(out.Conflicts) {
+			conflict.OverlapWorkerIDs = out.Conflicts[i].OverlapWorkerIDs
+		}
+		spill.Conflicts = append(spill.Conflicts, conflict)
 	}
 	return spill
 }

@@ -13,26 +13,31 @@ import (
 // FinishTurn atomically settles the active attempt and turn head.
 func (t *sqlTurns) FinishTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) (Turn, error) {
 	var turn Turn
-	err := finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, &turn)
+	err := finishTurnSQL(ctx, t.core, turnID, attemptID, status, false, finalOutputID, resultJSON, failure, &turn)
 	if err != nil {
 		return Turn{}, err
 	}
 	return turn, nil
 }
 
-// SettleTurn records a terminal outcome without opening protected prompt content.
-func (t *sqlTurns) SettleTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) error {
+// SettleTurnWithHandoff records a terminal outcome and, for host-interrupted
+// turns, whether the host paused the turn for automatic continuation.
+func (t *sqlTurns) SettleTurnWithHandoff(ctx context.Context, turnID, attemptID string, status TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string) error {
 	lease, err := acquireTurnStorage(ctx)
 	if err != nil {
 		return err
 	}
 	defer lease.Release()
-	return finishTurnSQL(ctx, t.core, turnID, attemptID, status, finalOutputID, resultJSON, failure, nil)
+	return finishTurnSQL(ctx, t.core, turnID, attemptID, status, continuationHandoff, finalOutputID, resultJSON, failure, nil)
 }
 
-func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string, readback *Turn) error {
+func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, status TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string, readback *Turn) error {
 	if status != TurnStatusComplete && status != TurnStatusFailed && status != TurnStatusInterrupted {
 		return fmt.Errorf("invalid terminal turn status %q", status)
+	}
+	var handoff int64
+	if status == TurnStatusInterrupted && continuationHandoff {
+		handoff = 1
 	}
 	now := time.Now().UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -53,7 +58,8 @@ func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, st
 		return fmt.Errorf("turn attempt claim lost: %s", attemptID)
 	}
 	rows, err = q.FinishTurnHead(ctx, db.FinishTurnHeadParams{
-		Status: string(status), FinalOutputID: finalOutputID, ResultJson: resultJSON,
+		Status: string(status), ContinuationHandoff: handoff,
+		FinalOutputID: finalOutputID, ResultJson: resultJSON,
 		Error: failure, UpdatedAt: finishedAt, CompletedAt: db.NullString(finishedAt),
 		ID: turnID, ActiveAttemptID: db.NullString(attemptID),
 	})
@@ -207,7 +213,8 @@ func (s *sqlCore) turnFromDB(ctx context.Context, row db.Turns) (Turn, error) {
 	out := Turn{
 		ID: row.ID, SessionID: row.SessionID, ProjectID: row.ProjectID,
 		Origin: TurnOrigin(row.Origin), InputJSON: opened, Status: TurnStatus(row.Status),
-		Revision: row.Revision, ActiveAttemptID: row.ActiveAttemptID.String,
+		ContinuationHandoff: row.ContinuationHandoff > 0,
+		Revision:            row.Revision, ActiveAttemptID: row.ActiveAttemptID.String,
 		FinalOutputID: row.FinalOutputID.String, ResultJSON: row.ResultJson.String, Error: row.Error,
 	}
 	out.CreatedAt, err = db.ParseTime(row.CreatedAt)

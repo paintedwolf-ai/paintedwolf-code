@@ -13,7 +13,7 @@ func (c *Core) ReadDir(qpath QualifiedPath) ([]DirEntry, error) {
 		return nil, err
 	}
 	defer c.barrier.leaveOp()
-	res, err := resolvePath(c, qpath, true, false)
+	res, err := resolveWith(c, qpath, true, false, false)
 	if err != nil {
 		return nil, err
 	}

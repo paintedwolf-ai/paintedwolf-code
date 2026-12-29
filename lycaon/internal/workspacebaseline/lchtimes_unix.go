@@ -3,13 +3,19 @@
 package workspacebaseline
 
 import (
+	"os"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
 // lchtimes sets a symlink's own modification time without following it.
-func lchtimes(path string, stamp time.Time) error {
-	ts := unix.NsecToTimeval(stamp.UnixNano())
-	return unix.Lutimes(path, []unix.Timeval{ts, ts})
+func lchtimes(parent *os.Root, path string, stamp time.Time) error {
+	dir, err := parent.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	ts := unix.NsecToTimespec(stamp.UnixNano())
+	return unix.UtimesNanoAt(int(dir.Fd()), path, []unix.Timespec{ts, ts}, unix.AT_SYMLINK_NOFOLLOW)
 }

@@ -83,7 +83,7 @@ func seedParityCapture(t *testing.T) parityFixture {
 	testutil.FailErr(t, "insert worker", tasks.InsertTask(t.Context(), api.WorkerTask{
 		ID: "job-1", ProjectID: projectID, ParentSessionID: rootID, ChildSessionID: childID,
 		AgentType: "implementer", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusMerged,
-		SourceToolCallID: "c1", Prompt: "Fix app", Brief: "Fix app", ExecutionTarget: api.ExecutionTargetLocal,
+		SourceCall: api.WorkerSourceCall{ID: "c1"}, Prompt: "Fix app", Brief: "Fix app", ExecutionTarget: api.ExecutionTargetLocal,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"app.py"}},
 	}))
 

@@ -27,6 +27,32 @@ func TestRepositoryReaderRules(t *testing.T) {
 			"func write(name string) (*os.File, error) { return os.OpenFile(name, os.O_CREATE|os.O_WRONLY, 0o600) }\n\n" +
 			"var _, _, _ = openPrivateRepo, openFolderIn, write\n",
 	}
+	resolver := invariantstest.Rule(t, forbiddencalls.Family, "a-repository-is-found-by-the-resolver")
+	for _, tc := range []struct {
+		args string
+		want invariantstest.Outcome
+	}{
+		{`dir, ".git"`, invariantstest.Passes},
+		{`dir, ".git", "config"`, invariantstest.Violates},
+	} {
+		const file = "internal/layeredfs/privategit/layout.go"
+		corpus := invariantstest.Fixture(t, invariantstest.With(clean, map[string]string{
+			"lycaon/internal/layeredfs/stub.go":            "package layeredfs\n",
+			"lycaon/internal/layeredfs/adapter/stub.go":    "package adapter\n",
+			"lycaon/internal/layeredfs/checkpoint/stub.go": "package checkpoint\n",
+			"lycaon/internal/layeredfs/claim/stub.go":      "package claim\n",
+			"lycaon/" + file: `package privategit
+import "path/filepath"
+func resolveSourceRepoLayout() {}
+func config(dir string) string { return filepath.Join(` + tc.args + `) }
+`,
+		}))
+		result := invariants.Evaluate(corpus, resolver)
+		invariantstest.Expect(t, result, tc.want, 0)
+		if tc.want == invariantstest.Violates {
+			invariantstest.ExpectSite(t, result.Violations, file, 4, file+":config")
+		}
+	}
 	files := invariantstest.Rule(t, forbiddencalls.Family, "repository-files-are-read-by-one-reader")
 	folders := invariantstest.Rule(t, forbiddencalls.Family, "worker-repositories-are-opened-by-one-reader")
 	// The fixture holds one of the places each rule exempts.
@@ -46,20 +72,25 @@ func TestRepositoryReaderRules(t *testing.T) {
 		rule  invariants.Invariant
 		files map[string]string
 		want  invariantstest.Outcome
-		count int
+		owner string
 	}{
-		{"files clean", files, clean, invariantstest.Passes, 0},
-		{"folders clean", folders, clean, invariantstest.Passes, 0},
-		{"path read", files, reader("func head(dir string) { _, _ = os.ReadFile(dir + \"/HEAD\") }"), invariantstest.Violates, 1},
-		{"read below an opened folder", files, reader("func head(root *os.Root) { _, _ = root.ReadFile(\"HEAD\") }"), invariantstest.Violates, 1},
-		{"opener kept as a value", files, reader("var open = os.Open"), invariantstest.Violates, 1},
-		{"opened to read and write", files, reader("func head(n string) { _, _ = os.OpenFile(n, os.O_RDWR, 0) }"), invariantstest.Violates, 1},
-		{"flags not known", files, reader("func head(n string, flags int) { _, _ = os.OpenFile(n, flags, 0) }"), invariantstest.Violates, 1},
-		{"folder opened by its path", folders, reader("func again(dir string) { _, _ = os.OpenRoot(dir) }"), invariantstest.Violates, 1},
+		{"files clean", files, clean, invariantstest.Passes, ""},
+		{"folders clean", folders, clean, invariantstest.Passes, ""},
+		{"path read", files, reader("func head(dir string) { _, _ = os.ReadFile(dir + \"/HEAD\") }"), invariantstest.Violates, "head"},
+		{"read below an opened folder", files, reader("func head(root *os.Root) { _, _ = root.ReadFile(\"HEAD\") }"), invariantstest.Violates, "head"},
+		{"opener kept as a value", files, reader("var open = os.Open"), invariantstest.Violates, "<package>"},
+		{"opened to read and write", files, reader("func head(n string) { _, _ = os.OpenFile(n, os.O_RDWR, 0) }"), invariantstest.Violates, "head"},
+		{"flags not known", files, reader("func head(n string, flags int) { _, _ = os.OpenFile(n, flags, 0) }"), invariantstest.Violates, "head"},
+		{"folder opened by its path", folders, reader("func again(dir string) { _, _ = os.OpenRoot(dir) }"), invariantstest.Violates, "again"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule), tc.want, tc.count)
+			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
+			invariantstest.Expect(t, result, tc.want, 0)
+			if tc.owner != "" {
+				const file = "internal/layeredfs/privategit/bypass.go"
+				invariantstest.ExpectSite(t, result.Violations, file, 5, file+":"+tc.owner)
+			}
 		})
 	}
 }

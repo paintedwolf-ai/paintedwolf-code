@@ -114,7 +114,7 @@ func TestLandingThroughLinkedFolders(t *testing.T) {
 				dir := filepath.Join(t.TempDir(), "tx")
 				txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "linked", RetainLink: retain})
 				testutil.FailErr(t, "begin", err)
-				testutil.FailErr(t, "apply", txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, changes))
+				testutil.FailErr(t, "apply", txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, changes, nil))
 				for rel, want := range map[string]string{"linked/a": "landed", "linked/sub/new": "added"} {
 					if got, err := os.ReadFile(filepath.Join(primary, rel)); err != nil || string(got) != want {
 						t.Fatalf("%s landed as %q, %v", rel, got, err)
@@ -140,7 +140,7 @@ func TestLandingKeepsASecondNameOutsideTheProject(t *testing.T) {
 			txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "outside",
 				RetainLink: func(fseffect.HardLinkRequest) error { return syscall.EXDEV }})
 			testutil.FailErr(t, "begin", err)
-			if err := txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{writeChange(rel, "landed")}); err == nil {
+			if err := txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{writeChange(rel, "landed")}, nil); err == nil {
 				t.Fatal("the landing went ahead without a way to restore the second name")
 			}
 			if after := projectState(t, primary, true); !slices.Equal(before, after) {
@@ -238,7 +238,7 @@ func TestTwoPathsToOneFile(t *testing.T) {
 					dir := filepath.Join(t.TempDir(), "tx")
 					txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "two-paths"})
 					testutil.FailErr(t, "begin", err)
-					if err := txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, changes); err == nil {
+					if err := txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, changes, nil); err == nil {
 						t.Fatal("two different changes to one file landed")
 					}
 					if after := projectState(t, primary, true); !slices.Equal(before, after) {
@@ -337,8 +337,8 @@ func TestTransactionTakesOneSetOfChanges(t *testing.T) {
 	txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "once"})
 	testutil.FailErr(t, "begin", err)
 	roots := map[string]string{"primary": primary}
-	testutil.FailErr(t, "land", txn.ApplyChanges(t.Context(), roots, []PlannedChange{writeChange("a", "landed")}))
-	if err := txn.ApplyChanges(t.Context(), roots, []PlannedChange{writeChange("b", "more")}); err == nil {
+	testutil.FailErr(t, "land", txn.ApplyChanges(t.Context(), roots, []PlannedChange{writeChange("a", "landed")}, nil))
+	if err := txn.ApplyChanges(t.Context(), roots, []PlannedChange{writeChange("b", "more")}, nil); err == nil {
 		t.Fatal("a second set of changes landed")
 	}
 	if after := projectState(t, primary, true); !slices.Equal(before, after) {
@@ -406,7 +406,7 @@ func TestLandingRefusesAFolderOutsideTheProject(t *testing.T) {
 		primary := seedProject(t, map[string]string{"kept": "a", "linked": "-> " + link})
 		txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "outside"})
 		testutil.FailErr(t, "begin", err)
-		if err := txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{writeChange("linked/a", "landed")}); err == nil {
+		if err := txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{writeChange("linked/a", "landed")}, nil); err == nil {
 			t.Fatalf("a change landed through %s", link)
 		}
 		if left, err := os.ReadDir(outside); err != nil || len(left) > 0 {
@@ -460,7 +460,7 @@ func TestOneFileInTwoNestedRoots(t *testing.T) {
 				if test.inner != "" {
 					inner = PlannedChange{Path: inLib, Action: ActionWriteRegular, Mode: 0o640, MergedBytes: []byte(test.inner)}
 				}
-				if err := txn.ApplyChanges(t.Context(), roots, []PlannedChange{writeChange("lib/x", test.outer), inner}); !errors.Is(err, ErrSharedTarget) {
+				if err := txn.ApplyChanges(t.Context(), roots, []PlannedChange{writeChange("lib/x", test.outer), inner}, nil); !errors.Is(err, ErrSharedTarget) {
 					t.Errorf("landing = %v", err)
 				}
 			}
@@ -484,7 +484,7 @@ func TestRemovedFolderTakesTheRootInItAlong(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "tx")
 		txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "outer"})
 		testutil.FailErr(t, "begin", err)
-		testutil.FailErr(t, "land", txn.ApplyChanges(t.Context(), roots, []PlannedChange{deletions[order[0]], deletions[order[1]]}))
+		testutil.FailErr(t, "land", txn.ApplyChanges(t.Context(), roots, []PlannedChange{deletions[order[0]], deletions[order[1]]}, nil))
 		if _, err := os.Lstat(filepath.Join(primary, "dir")); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("the folder is still there: %v", err)
 		}
@@ -517,6 +517,9 @@ func TestLandingReplacesAFolderWithALink(t *testing.T) {
 	testutil.FailErr(t, "land", err)
 	if target, err := os.Readlink(filepath.Join(primary, "old")); err != nil || target != "real" {
 		t.Fatalf("landed link = %q, %v", target, err)
+	}
+	if body, err := os.ReadFile(filepath.Join(primary, "real", "a")); err != nil || string(body) != "a" {
+		t.Errorf("file behind replacement link: %q, %v", body, err)
 	}
 	testutil.FailErr(t, "recover", recoverDir(t, dir))
 	if after := projectState(t, primary, true); !slices.Equal(before, after) {

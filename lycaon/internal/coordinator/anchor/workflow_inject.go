@@ -10,15 +10,16 @@ import (
 
 // WorkflowInject is a workflow-tier Anchor Binding authored in workflow.yaml.
 type WorkflowInject struct {
-	On       string    `yaml:"on" json:"on"`
-	Selector Selector  `yaml:"selector" json:"selector"`
-	Effect   string    `yaml:"effect" json:"effect"`
-	When     string    `yaml:"when,omitempty" json:"when,omitempty"`
-	Render   string    `yaml:"render,omitempty" json:"render,omitempty"`
-	HintCode string    `yaml:"hint_code,omitempty" json:"hint_code,omitempty"`
-	Tier     string    `yaml:"tier,omitempty" json:"tier,omitempty"`
-	Parts    string    `yaml:"parts,omitempty" json:"parts,omitempty"`
-	Dedup    yaml.Node `yaml:"dedup,omitempty" json:"-"`
+	On           string    `yaml:"on" json:"on"`
+	Selector     Selector  `yaml:"selector" json:"selector"`
+	Effect       string    `yaml:"effect" json:"effect"`
+	When         string    `yaml:"when,omitempty" json:"when,omitempty"`
+	Render       string    `yaml:"render,omitempty" json:"render,omitempty"`
+	HintCode     string    `yaml:"hint_code,omitempty" json:"hint_code,omitempty"`
+	Tier         string    `yaml:"tier,omitempty" json:"tier,omitempty"`
+	Parts        string    `yaml:"parts,omitempty" json:"parts,omitempty"`
+	CurrentRoots bool      `yaml:"current_roots,omitempty" json:"current_roots,omitempty"`
+	Dedup        yaml.Node `yaml:"dedup,omitempty" json:"-"`
 }
 
 // NewWorkflowBinding validates and binds the inject to its containing workflow and exact version.
@@ -46,9 +47,9 @@ func NewWorkflowBinding(in WorkflowInject, workflowID, version string) (*Binding
 		On: on, Selector: in.Selector, Effect: effect,
 		When: strings.TrimSpace(in.When), Render: strings.TrimSpace(in.Render),
 		HintCode: strings.TrimSpace(in.HintCode), Tier: BindingTierWorkflow,
-		workflowVersion: ver,
+		CurrentRoots: in.CurrentRoots, workflowVersion: ver,
 	}
-	if err := b.setLayout(in.Parts); err != nil {
+	if err := b.setTemplate(in.Parts); err != nil {
 		return nil, fmt.Errorf("inject on %s: %w", on, err)
 	}
 	if b.Selector.Workflow == nil || strings.TrimSpace(*b.Selector.Workflow) == "" {

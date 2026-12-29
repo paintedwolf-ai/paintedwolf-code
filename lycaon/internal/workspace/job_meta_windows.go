@@ -9,9 +9,9 @@ import (
 )
 
 // Windows has no external placements or parent identity fence.
-func writeHeldMeta(dir *os.Root, meta JobMeta) error {
+func heldMetaIdentity(dir *os.Root) (string, error) {
 	if enginepaths.WorkerPlacementFolderOf(dir.Name()) != "" {
-		return ErrBranchVolumeUnavailable
+		return "", ErrBranchVolumeUnavailable
 	}
-	return WriteJobMeta(dir.Name(), meta)
+	return "", nil
 }

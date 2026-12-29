@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -173,10 +174,10 @@ type ProgressClosureArm interface {
 
 // deliverPendingOutcomes retries unacknowledged side effects independently.
 func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
-	if p.Queue == nil {
+	if p.Queue == nil || p.Tasks == nil {
 		return nil
 	}
-	tasks, err := p.Queue.ListPendingOutcomes(ctx)
+	tasks, err := p.Tasks.ListPendingOutcomes(ctx)
 	if err != nil {
 		return err
 	}
@@ -216,6 +217,10 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 
 	if p.Outcomes == nil {
 		return errors.New("outcome recorder required")
+	}
+	if task.Status == api.WorkerStatusHeld && task.HoldReason != string(workerstate.HeldForDecision) {
+		// Its question was answered after the job was listed: it has work left and no outcome.
+		return nil
 	}
 	switch task.Status {
 	case api.WorkerStatusComplete, api.WorkerStatusHeld:

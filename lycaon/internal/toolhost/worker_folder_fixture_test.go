@@ -1,6 +1,8 @@
 package toolhost
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -26,8 +29,8 @@ import (
 // workerFolder is one worker's folder and the command entry the worker reaches it through.
 type workerFolder struct {
 	t       *testing.T
-	name    string
 	root    string
+	state   string
 	source  map[string]folderEntry
 	mounted bool
 	manager *workspace.Manager
@@ -77,12 +80,16 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 	})
 	testutil.FailErr(t, "open recovery", err)
 	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithRecovery(coordinator).WithPrivateGit(privateGit)
+	t.Cleanup(manager.CloseRecovery)
+	ctx := t.Context()
+	_, err = manager.RecoverWorkerViews(ctx)
+	testutil.FailErr(t, "discover existing views before creating a worker", err)
 	// A worker keeps one folder over its rounds, and each round runs under a job of its own.
 	const folder, job = "worker.1", "job-of-a-round"
-	binding, layout, err := manager.CreateWorkerBranch(t.Context(), sources, sourceIDs[0], folder)
+	binding, layout, err := manager.CreateWorkerBranch(ctx, sources, sourceIDs[0], folder)
 	testutil.FailErr(t, "create worker folder", err)
 	t.Cleanup(func() {
-		testutil.FailErr(t, "destroy worker folder", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: folder, Root: binding.Root}))
+		testutil.FailErr(t, "settle worker folder", manager.SettleBranchRuntime(context.WithoutCancel(ctx), binding.Root, nil))
 	})
 	if got := binding.Selection.Facts.PreparationKind == adapter.PreparationMounted; got != mounted {
 		t.Fatalf("mounted = %t, want %t: %+v", got, mounted, binding.Selection)
@@ -97,7 +104,7 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 		tc.Source.WorkerBranchName = workspace.BranchName(binding.Root)
 		tc.Source.WorkerViewBoundary, tc.Source.RecordViewProcess = workspace.BranchViewBoundary(binding.Root), workspace.BranchProcessRecorder(binding.Root)
 	}
-	w := &workerFolder{t: t, name: folder, root: binding.Root, mounted: mounted, manager: manager, program: program}
+	w := &workerFolder{t: t, root: binding.Root, state: base, mounted: mounted, manager: manager, program: program}
 	w.source = w.snapshot()
 	return w
 }
@@ -105,14 +112,19 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 // rebuild seals the worker's folder, takes it away and rebuilds it from the checkpoint.
 func (w *workerFolder) rebuild() {
 	w.t.Helper()
-	if sealed, err := workspace.PublishBranchCheckpoint(w.t.Context(), w.root); err != nil || !sealed {
-		w.t.Fatalf("seal the folder: sealed=%t err=%v", sealed, err)
+	if sealed, err := workspace.PublishBranchCheckpoint(w.t.Context(), w.state, w.root); err != nil || sealed == "" {
+		w.t.Fatalf("seal the folder: sealed=%q err=%v", sealed, err)
 	}
 	if w.mounted {
-		testutil.FailErr(w.t, "settle the mounted folder", w.manager.SettleBranchRuntime(w.t.Context(), w.name, w.root))
+		testutil.FailErr(w.t, "settle the mounted folder", w.manager.SettleBranchRuntime(w.t.Context(), w.root, nil))
+	} else {
+		if err := w.manager.EvictWorkerBranch(w.t.Context(), w.root, nil); !errors.Is(err, workspace.ErrBranchRetained) {
+			w.t.Fatalf("evict published copy: %v", err)
+		}
+		testbaseline.StageCopyEviction(w.t, w.manager, w.root)
 	}
-	testutil.FailErr(w.t, "take the folder away", w.manager.EvictWorkerBranch(w.t.Context(), w.root))
-	if rebuilt, err := w.manager.RebuildRecoveredBranch(w.t.Context(), w.root, w.name); err != nil || !rebuilt {
+	testutil.FailErr(w.t, "take the folder away", w.manager.EvictWorkerBranch(w.t.Context(), w.root, nil))
+	if rebuilt, err := w.manager.RebuildRecoveredBranch(w.t.Context(), w.root); err != nil || !rebuilt {
 		w.t.Fatalf("rebuild the folder: rebuilt=%t err=%v", rebuilt, err)
 	}
 }

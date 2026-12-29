@@ -5,11 +5,43 @@ import (
 	"database/sql"
 	_ "embed"
 	"errors"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type activityCounts struct {
 	total, running, waiting, failed, interrupted, refused, uncertain, effects int
 	closed, utilityFailures, recovered                                        int
+}
+
+func activityRowCounts(a api.CommandActivity) activityCounts {
+	c := activityCounts{total: a.ExecutionCount, waiting: a.WaitingCount, effects: a.CompletedEffects, uncertain: a.UncertainEffects}
+	for _, step := range a.Steps {
+		c.running += step.Running
+		c.failed += step.Failed
+		c.interrupted += step.Interrupted
+		c.refused += step.Refused
+	}
+	return c
+}
+
+func activityStepState(c activityCounts) api.CommandActivityState {
+	switch {
+	case c.waiting > 0:
+		return api.CommandActivityStateWaiting
+	case c.running > 0:
+		return api.CommandActivityStateRunning
+	case c.refused > 0 && c.refused == c.total && c.effects == 0 && c.uncertain == 0:
+		return api.CommandActivityStateRefused
+	case c.refused > 0:
+		return api.CommandActivityStateFailed
+	case c.interrupted > 0:
+		return api.CommandActivityStateInterrupted
+	case c.failed > 0:
+		return api.CommandActivityStateFailed
+	default:
+		return api.CommandActivityStateCompleted
+	}
 }
 
 func (c *activityCounts) recoverUtilityExits() {

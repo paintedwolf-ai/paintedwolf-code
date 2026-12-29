@@ -14,7 +14,7 @@ import (
 
 // catalogSourceIndex answers consumer inventory from the host's source catalog, so a worker view
 // reuses its identity and freshness instead of keeping a second cache. A generation the catalog has
-// not finished walking is reported as partial coverage, never as proof that a path is absent.
+// not finished walking, or cannot call current, is never proof that a path is absent.
 type catalogSourceIndex struct {
 	projectID string
 	roots     []sourcecatalog.Root
@@ -30,9 +30,9 @@ func newCatalogSourceIndex(projectID string, roots []adapter.PreparedRoot) *cata
 
 // QueryIndex implements consumer.SourceIndexProvider.
 func (c *catalogSourceIndex) QueryIndex(ctx context.Context, q consumer.SourceIndexQuery) (consumer.SourceIndexResult, error) {
-	snapshot := sourcecatalog.Process().Current(ctx, c.projectID, c.roots)
+	snapshot, settled := sourcecatalog.Process().CurrentSettled(ctx, c.projectID, c.roots)
 	observedAt := time.Now().UTC()
-	coverage := catalogCoverage(snapshot)
+	coverage := catalogCoverage(snapshot, settled)
 	result := consumer.SourceIndexResult{Coverage: coverage, ObservedAt: observedAt, SourceGeneration: snapshot.Revision}
 	wanted := make(map[string]bool, len(q.RootIDs))
 	for _, id := range q.RootIDs {
@@ -78,7 +78,7 @@ func catalogIndexEntry(entry sourcecatalog.Entry, observedAt time.Time, freshnes
 	}
 }
 
-func catalogCoverage(snapshot sourcecatalog.Snapshot) consumer.IndexCoverage {
+func catalogCoverage(snapshot sourcecatalog.Snapshot, settled bool) consumer.IndexCoverage {
 	switch {
 	case snapshot.State != sourcecatalog.StateReady:
 		if len(snapshot.Entries) == 0 {
@@ -87,7 +87,7 @@ func catalogCoverage(snapshot sourcecatalog.Snapshot) consumer.IndexCoverage {
 		return consumer.CoveragePartial
 	case snapshot.RootBoundary:
 		return consumer.CoveragePartial
-	case snapshot.Refreshing || snapshot.Moving:
+	case !settled:
 		return consumer.CoverageStale
 	default:
 		return consumer.CoverageComplete

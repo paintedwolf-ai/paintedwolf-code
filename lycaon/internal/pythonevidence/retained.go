@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -298,36 +297,6 @@ func (s *RetainedArtifactStore) Delete(ctx context.Context, artifactID string) b
 		_ = s.streamPort.ReleaseStream(ctx, *art.StreamRef)
 	}
 	return true
-}
-
-// ListByExecution returns summaries for authorized artifacts belonging to
-// executionID, sorted deterministically by ArtifactID.
-func (s *RetainedArtifactStore) ListByExecution(scope ViewerScope, executionID string) ([]RetainedArtifactSummary, error) {
-	if err := ValidateViewerScope(scope); err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []RetainedArtifactSummary
-	for _, art := range s.artifacts {
-		if art.ExecutionID != executionID {
-			continue
-		}
-		owner := ExecutionRecord{
-			SessionID:  art.SessionID,
-			CheckoutID: art.CheckoutID,
-			Actor:      art.Actor,
-			View:       art.View,
-		}
-		if !AuthorizeExecutionAccess(owner, scope) {
-			continue
-		}
-		out = append(out, art.RetainedArtifactSummary)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].ArtifactID < out[j].ArtifactID
-	})
-	return out, nil
 }
 
 // TotalBytes returns the aggregate retained byte count across the store.

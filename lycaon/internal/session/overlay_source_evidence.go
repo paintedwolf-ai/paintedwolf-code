@@ -28,7 +28,13 @@ func OverlaySourceProofWithWorkspaces(
 	if err != nil {
 		return workercompletion.WorkerCompletionProof{}, err
 	}
-	return OverlaySourceProofForEntries(workspaces, task, entries, childMessages, runs, declaredCommand, current)
+	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(childMessages, entries, workercompletion.SuggestedPaths(task), current)
+	if err != nil {
+		return workercompletion.WorkerCompletionProof{}, err
+	}
+	declaredCommand = strings.TrimSpace(declaredCommand)
+	proof.DeclaredCommand = &declaredCommand
+	return observeWorkerChecks(workspaces, task, proof.WithSourceRuns(runs)), nil
 }
 
 // OverlaySourceProofForEntries assesses the same inspected changes as the merge preview.
@@ -39,33 +45,34 @@ func OverlaySourceProofForEntries(
 	childMessages []api.Message,
 	runs []workercompletion.WorkerInvocationReceipt,
 	declaredCommand string,
-	current workercompletion.SourceRevision,
+	checkpointID string,
 ) (workercompletion.WorkerCompletionProof, error) {
-	suggested := task.EffectiveScope().Paths
-	if len(suggested) == 0 {
-		suggested = task.Files
-	}
-	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(childMessages, entries, suggested, current)
+	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(childMessages, entries, workercompletion.SuggestedPaths(task), workercompletion.SourceRevision{})
 	if err != nil {
 		return workercompletion.WorkerCompletionProof{}, err
 	}
-	proof = proof.WithSourceRuns(runs)
 	declaredCommand = strings.TrimSpace(declaredCommand)
 	proof.DeclaredCommand = &declaredCommand
+	proof = proof.WithJobSourceRuns(task.ID, childMessages, runs)
+	// A tracker can invalidate a check on a trunk change, but cannot certify
+	// private edits made after the check in a mutable folder.
+	if checkpointID != "" && task.Result != nil && task.Result.ChangeReport != nil && !task.Result.ChangeReport.WorkspaceDirty {
+		proof = proof.WithSettledChecks(task.Result.ChangeReport)
+	}
+	return observeWorkerChecks(workspaces, task, proof), nil
+}
+
+func observeWorkerChecks(workspaces *workerworkspace.Service, task *api.WorkerTask, proof workercompletion.WorkerCompletionProof) workercompletion.WorkerCompletionProof {
 	if workspaces != nil {
-		if tracker, checkpointID := workspaces.TrackerForSession(
-			task.ID,
-			task.ChildSessionID,
-			task.WorkspaceRoot,
-			task.WorkspacePath,
-		); tracker != nil {
-			proof = proof.WithObservationFreshness(func(checkID string) bool {
+		tracker, checkpointID := workspaces.TrackerForSession(task.ID, task.ChildSessionID, task.WorkspaceRoot, task.WorkspacePath)
+		if tracker != nil {
+			return proof.WithObservationFreshness(func(checkID string) bool {
 				check, found := workspaces.BindingForCheck(task.ID, task.ChildSessionID, task.WorkspaceRoot, checkID)
 				return found && check.ReceiptID == checkID && !tracker.EvaluateReceiptFreshness(check, checkpointID).Stale
 			})
 		}
 	}
-	return proof, nil
+	return proof
 }
 
 // OverlaySourceProofForWorkspaces returns a SourceProof function bound to the scoped workspaces service.

@@ -19,7 +19,8 @@ type WorkerCycleGuardDeps struct {
 	MaxWorkers      func(ctx context.Context, sessionID string) int
 	MaxReadWorkers  func(ctx context.Context, sessionID string) int
 	MaxWriteWorkers func(ctx context.Context, sessionID string) int
-	PhaseGuardState func(ctx context.Context, sessionID string) workflowfacts.WorkflowPhaseGuardState
+	// PendingObligations names the phase work that has to settle before dispatch.
+	PendingObligations func(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
 	// RepoKnownEmpty reports whether the session workspace is empty.
 	RepoKnownEmpty func(ctx context.Context, workspacePath string) bool
 }
@@ -36,12 +37,15 @@ func ObserveTaskDispatch(
 	if gc == nil || sess == nil || gc.Invocation.Tool != "task" {
 		return nil
 	}
-	if deps.PhaseGuardState != nil && surface.IsCoordinatorParent(sess) {
-		state := deps.PhaseGuardState(ctx, sess.ID)
-		if state.PhaseObligationPending {
+	if deps.PendingObligations != nil && surface.IsCoordinatorParent(sess) {
+		state, err := deps.PendingObligations(ctx, sess.ID)
+		if err != nil {
+			return err
+		}
+		if len(state.Kinds) > 0 {
 			gc.Session.Phase = state.Phase
 			gc.Workflow.PhaseObligationPending = true
-			gc.Workflow.PhaseObligationKinds = strings.Join(state.PendingObligationKinds, ", ")
+			gc.Workflow.PhaseObligationKinds = strings.Join(state.Kinds, ", ")
 			gc.PutRejectData(policycode.WorkflowObligationPending.String(), map[string]any{
 				"phase":                  state.Phase,
 				"phase_obligation_kinds": gc.Workflow.PhaseObligationKinds,

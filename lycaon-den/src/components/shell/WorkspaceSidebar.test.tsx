@@ -41,7 +41,7 @@ function mountSidebar() {
   const row = { projectId: "project", sessionId: "session", title: "Current chat" };
   const props = { shell, appStore: {}, projects: { summary: () => ({ displayName: "Project" }), byId: () => ({ roots: [] }) },
     projectSessions: { state: { sort: "activity", rowsSort: "activity", total: 1 }, refresh: vi.fn(async () => undefined) },
-    activeProject: () => ({ is_draft: true, promotion: { phase: "copying" } }), activeChat: () => row, readyChat: () => row,
+    activeProject: () => ({ is_draft: true, promotion: { phase: "queued" } }), activeChat: () => row, readyChat: () => row,
     nav, setNav, stageAvailable: () => true, splitLive: () => true, dockTray: tray, settingsSection: () => "general",
     windowNavCollapsed: collapsed, navSlotWidthCss: () => "240px", contextHidden: () => false, windowEdgeClaims: () => [],
     sessionRetirementDeps: () => ({ host: "host" }), sidebarRowAsRecent: () => row, projectLifecycle, peerWindows, search,
@@ -59,7 +59,7 @@ beforeEach(() => vi.clearAllMocks());
 describe("workspace sidebar composition", () => {
   it("keeps row and project actions bound to the current host inventory", async () => {
     const { calls, projectLifecycle, peerWindows, row } = mountSidebar();
-    expect(seams.nav.promotePending).toBe(true); expect(seams.nav.sessionsLoaded).toBe(true);
+    expect(seams.nav.promotion?.phase).toBe("queued"); expect(seams.nav.sessionsLoaded).toBe(true);
     seams.nav.onNewChat("project"); seams.nav.onSelectSession(row as never); await seams.nav.onRenameSession(row as never, "Renamed");
     seams.nav.onTogglePin(row as never, true); seams.nav.onMovePin(row as never, 2);
     seams.nav.onArchiveSession(row as never); seams.nav.onDeleteSession(row as never);

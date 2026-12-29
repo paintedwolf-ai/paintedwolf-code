@@ -3,12 +3,14 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,6 +26,9 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 	if err != nil {
 		return nil, err
 	}
+	var unreadable []string
+	var refused error
+	var excluded string
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -37,8 +42,11 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 				return nil, ErrMaxWorkers
 			}
 		}
-		next, err := s.queries.NextPendingWorkerJob(ctx, db.NextPendingWorkerJobParams{EligibleMs: s.now().UnixMilli(), ExecutionTarget: string(target), ProjectID: req.ProjectID})
+		next, err := s.queries.NextPendingWorkerJob(ctx, db.NextPendingWorkerJobParams{UnreadableIds: excluded, EligibleMs: s.now().UnixMilli(), ExecutionTarget: string(target), ProjectID: req.ProjectID})
 		if db.IsNoRows(err) {
+			if refused != nil {
+				return nil, refused
+			}
 			return nil, ErrNoPendingJobs
 		}
 		if err != nil {
@@ -56,6 +64,17 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 			err = admission.WithTaskAdmission(ctx, api.WorkerTask{ParentSessionID: db.StringFromNull(next.ParentSessionID)}, claim)
 		}
 		if errors.Is(err, ErrNoPendingJobs) {
+			continue
+		}
+		if errors.Is(err, jobstate.ErrUnreadableAssignment) {
+			workerWorkspaceLog.Warn("worker assignment cannot start", "job_id", next.ID, "error", err)
+			refused = errors.Join(refused, err)
+			unreadable = append(unreadable, next.ID)
+			raw, err := json.Marshal(unreadable)
+			if err != nil {
+				return nil, err
+			}
+			excluded = string(raw)
 			continue
 		}
 		return task, err
@@ -94,7 +113,7 @@ func (s *SQLStore) claimJob(ctx context.Context, id string, req ClaimRequest, ma
 		if err != nil {
 			return err
 		}
-		task, err = s.jobs.FromRow(ctx, tx, row)
+		task, err = s.jobs.ForClaim(ctx, tx, row)
 		return err
 	})
 	if db.IsNoRows(claimErr) {

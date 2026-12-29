@@ -21,6 +21,7 @@ func TestHarnessWriteResourceAuthenticatesBoundaryRefusal(t *testing.T) {
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
 	server := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: storetest.New(t, testdbseed.DefaultProjectID)}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, server)
 	unauthorized := httptest.NewRecorder()
 	server.ServeHTTP(unauthorized, httptest.NewRequest(http.MethodPost, "/harness/write-resource", nil))
 	if unauthorized.Code != http.StatusUnauthorized {

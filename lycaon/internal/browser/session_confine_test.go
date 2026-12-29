@@ -170,7 +170,8 @@ func browserPIDsForCache(cacheDir string) []int {
 			return
 		}
 		seen[pid] = true
-		for _, member := range osprocess.SessionMembers(pid) {
+		members, _ := osprocess.SessionMembers(pid)
+		for _, member := range members {
 			if member > 1 {
 				seen[member] = true
 			}

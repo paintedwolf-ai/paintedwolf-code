@@ -54,12 +54,13 @@ func TestArchiveVersionsRequireTheirExactReplacementScope(t *testing.T) {
 	if upgraded.FormatVersion != FormatVersion || !slices.Contains(upgraded.ReplaceRelPaths, "command-programs.yaml") || slices.Contains(legacy.ReplaceRelPaths, "command-programs.yaml") {
 		t.Fatal("scope upgrade must add the new path without mutating the released manifest")
 	}
-	if !slices.Contains(upgraded.ReplaceRelDirs, "worker-recovery") || slices.Contains(legacy.ReplaceRelDirs, "worker-recovery") {
-		t.Fatal("scope upgrade must add worker-recovery without mutating the released manifest")
+	current := slices.Sorted(slices.Values(localdata.BackupRelDirs()))
+	if !slices.Equal(upgraded.ReplaceRelDirs, current) || !slices.Equal(legacy.ReplaceRelDirs, archiveV1Directories) {
+		t.Fatalf("scope upgrade directories = %v, want %v and an unchanged released manifest", upgraded.ReplaceRelDirs, current)
 	}
 	fromTwo := upgradeArchiveScope(formatTwo)
-	if fromTwo.FormatVersion != FormatVersion || !slices.Contains(fromTwo.ReplaceRelDirs, "worker-recovery") || slices.Contains(formatTwo.ReplaceRelDirs, "worker-recovery") {
-		t.Fatal("a format 2 scope must gain worker-recovery without mutating the released manifest")
+	if fromTwo.FormatVersion != FormatVersion || !slices.Equal(fromTwo.ReplaceRelDirs, current) || !slices.Equal(formatTwo.ReplaceRelDirs, archiveV2Directories) {
+		t.Fatalf("format 2 directories = %v, want %v and an unchanged released manifest", fromTwo.ReplaceRelDirs, current)
 	}
 }
 

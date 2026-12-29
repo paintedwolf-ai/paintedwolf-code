@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -14,9 +15,8 @@ import (
 var contractMemoryDirs = []string{"test/contract", "pkg/testcorpus"}
 
 var memoryContracts = []invariants.Invariant{{
-	// Ordinary contract suites and their shared analysis helpers must not
-	// force garbage collection or heap scavenging to improve reported headroom.
-	Name: "contract-suites-avoid-forced-gc",
+	Name:  "contract-suites-avoid-forced-gc",
+	Claim: "Ordinary contract suites and their shared analysis helpers must not force garbage collection or heap scavenging to improve reported headroom.",
 	Anchors: []invariants.Anchor{
 		invariants.Dir("lycaon/test/contract"),
 		invariants.Package("pkg/testcorpus"),
@@ -36,10 +36,8 @@ var memoryContracts = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Pure once-initialized analysis memos (structs guarded only by sync.Once,
-	// without a mutex) must never have their stored result fields overwritten
-	// outside the same instance's owning once.Do initialization.
-	Name: "shared-once-memo-results-stay-immutable",
+	Name:  "shared-once-memo-results-stay-immutable",
+	Claim: "Only the initializing sync.Once closure writes immutable shared analysis results.",
 	Anchors: []invariants.Anchor{
 		invariants.Package("test/contract/invariants"),
 		invariants.Decl("pkg/testcorpus", "cacheEntry"),
@@ -51,7 +49,9 @@ var memoryContracts = []invariants.Invariant{{
 			byDir[f.Dir] = append(byDir[f.Dir], f)
 		}
 		for _, files := range byDir {
-			checkOnceMemoOwnership(r, files)
+			if slices.ContainsFunc(files, func(f *invariants.GoFile) bool { return canName(f, "sync") }) {
+				checkOnceMemoOwnership(r, files)
+			}
 		}
 	},
 }}
@@ -106,9 +106,9 @@ func checkForcedGCPkg(r *invariants.Run, pkgFiles, candidates []*invariants.GoFi
 			}
 			switch {
 			case fn.Pkg().Path() == "runtime" && fn.Name() == "GC":
-				r.ReportAt(id.Pos(), "explicit runtime.GC outside collector-behavior tests")
+				r.ReportAt(id.Pos(), f.Site(id.Pos()), "explicit runtime.GC outside collector-behavior tests")
 			case fn.Pkg().Path() == "runtime/debug" && fn.Name() == "FreeOSMemory":
-				r.ReportAt(id.Pos(), "explicit runtime/debug.FreeOSMemory outside collector-behavior tests")
+				r.ReportAt(id.Pos(), f.Site(id.Pos()), "explicit runtime/debug.FreeOSMemory outside collector-behavior tests")
 			}
 			return true
 		})
@@ -138,7 +138,7 @@ func checkOnceMemoOwnership(r *invariants.Run, files []*invariants.GoFile) {
 	for _, f := range files {
 		f.Funcs(func(fn *ast.FuncDecl) {
 			env := idx.funcTypes(fn)
-			reportMemoWritesOutsideInit(r, idx, env, fn.Body)
+			reportMemoWritesOutsideInit(r, f, idx, env, fn.Body)
 		})
 	}
 }
@@ -389,7 +389,7 @@ type activeInitKey struct {
 	targetPath string
 }
 
-func reportMemoWritesOutsideInit(r *invariants.Run, idx *pkgMemoIndex, env map[string]string, body *ast.BlockStmt) {
+func reportMemoWritesOutsideInit(r *invariants.Run, f *invariants.GoFile, idx *pkgMemoIndex, env map[string]string, body *ast.BlockStmt) {
 	active := map[activeInitKey]int{}
 	var walk func(ast.Node)
 	walk = func(n ast.Node) {
@@ -419,7 +419,7 @@ func reportMemoWritesOutsideInit(r *invariants.Run, idx *pkgMemoIndex, env map[s
 			if target != "" && active[activeInitKey{structName: structName, onceField: onceField, targetPath: target}] > 0 {
 				return
 			}
-			r.ReportAt(sel.Pos(), "writes once-initialized memo field %s.%s outside owning %s.Do",
+			r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "writes once-initialized memo field %s.%s outside owning %s.Do",
 				structName, sel.Sel.Name, onceField)
 		})
 		ast.Inspect(n, func(child ast.Node) bool {

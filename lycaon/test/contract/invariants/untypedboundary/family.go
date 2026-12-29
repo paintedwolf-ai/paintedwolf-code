@@ -16,11 +16,13 @@ import (
 var Family = invariants.Family{Name: "untyped-boundary", Invariants: []invariants.Invariant{
 	{
 		Name:    "sql-arguments-are-driver-values",
+		Claim:   "Every SQL argument has a type that the database driver accepts, so a query cannot fail at run time on a value the compiler let through.",
 		Anchors: []invariants.Anchor{invariants.Package("internal/db")},
 		Check:   sqlArgumentsAreDriverValues,
 	},
 	{
 		Name:    "oar-facts-have-evaluator-types",
+		Claim:   "Every fact given to a rule has a type that the evaluator reads, so a rule never misreads it.",
 		Anchors: []invariants.Anchor{invariants.Func("internal/oarcore", "coerce"), invariants.Package("internal/oar")},
 		Check:   oarFactsHaveEvaluatorTypes,
 	},

@@ -12,8 +12,7 @@ func OverlayCacheKey(rootPaths []string) string {
 	}
 	parts := make([]string, 0, len(rootPaths))
 	for _, p := range rootPaths {
-		p = strings.TrimSpace(p)
-		if p == "" {
+		if strings.TrimSpace(p) == "" {
 			continue
 		}
 		parts = append(parts, filepath.Clean(p))

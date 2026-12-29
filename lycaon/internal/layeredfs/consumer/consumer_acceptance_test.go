@@ -18,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer/consumertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func seedSourceTree(t *testing.T, rootDir string, files map[string]string) []consumer.SourceIndexEntry {
@@ -56,6 +58,8 @@ func TestPrivateCreateDeleteRenameAndDirectoryReplacementConsistency(t *testing.
 		"pkg/sub/child.go":    "package sub\n// MATCH_TOKEN subchild\n",
 	})
 
+	baseLink := layeredfs.QualifiedPath{RootID: "code", Rel: "pkg/api/old-link"}
+	testutil.FailErr(t, "seed link", os.Symlink("keep.go", filepath.Join(srcCode, baseLink.Rel)))
 	roots := []layeredfs.RootSpec{{ID: "code", Label: "code", TrunkPath: srcCode, IsPrimary: true}}
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "view-mutations", BackingDir: filepath.Join(tmp, "backing"), Roots: roots,
@@ -99,6 +103,34 @@ func TestPrivateCreateDeleteRenameAndDirectoryReplacementConsistency(t *testing.
 	})
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
+	}
+
+	testutil.FailErr(t, "remove original link", core.Unlink(baseLink, false))
+	temp := layeredfs.QualifiedPath{RootID: "code", Rel: "pkg/api/temp-link"}
+	if _, err := core.Symlink("new.go", temp); err != nil {
+		t.Fatalf("create temporary link: %v", err)
+	}
+	if err := core.Unlink(temp, false); err != nil {
+		t.Fatalf("unlink temporary link: %v", err)
+	}
+	changes, err := eng.DivergenceChanges(ctx)
+	if err != nil {
+		t.Fatalf("inspect changes: %v", err)
+	}
+	byPath := make(map[string]layeredfs.PathChange)
+	for _, ch := range changes {
+		byPath[ch.Path.Rel] = ch
+	}
+	if link, found := byPath[temp.Rel]; found {
+		t.Fatalf("temporary link reported: %+v", link)
+	}
+	if link := byPath[baseLink.Rel]; !link.Deleted || link.Kind != layeredfs.EntrySymlink {
+		t.Fatalf("deleted link lost its kind: %+v", link)
+	}
+	old := byPath["pkg/api/old_name.go"]
+	moved := byPath["pkg/api/renamed.go"]
+	if !old.Deleted || old.Kind != layeredfs.EntryRegular || moved.PreviousPath == nil || *moved.PreviousPath != old.Path || moved.Deleted || moved.Kind != layeredfs.EntryRegular {
+		t.Fatalf("rename observations: %+v -> %+v", old, moved)
 	}
 
 	orient, err := eng.BuildOrientationInventory(ctx, []string{"code"})
@@ -257,8 +289,8 @@ func TestStructuralAccessBoundaryPreventsBackingShortcutAndAllowsBoundedTraversa
 	if _, err := eng.ResolveMountedPath(layeredfs.QualifiedPath{RootID: "code", Rel: "../escape"}); !errors.Is(err, consumer.ErrPathEscape) {
 		t.Fatalf("expected ErrPathEscape for escaping relative path, got %v", err)
 	}
-	if !consumer.IsInternalStoragePath(".lycaon-work/upper") || consumer.IsInternalStoragePath(".gitignore") {
-		t.Fatalf("unexpected IsInternalStoragePath classification")
+	if sandbox.OmitWorkerPath(".lycaon-work/upper") || sandbox.OmitWorkerPath(".gitignore") {
+		t.Fatalf("unexpected sandbox.OmitWorkerPath classification")
 	}
 
 	bounded, err := eng.SearchWorkspace(ctx, consumer.SearchRequest{
@@ -346,4 +378,25 @@ func TestMountedAndMaterializedAdaptersProduceIdenticalLogicalConsumerResults(t 
 	if cOrient.VisibilityFacts.UntouchedVisibility != observation.VisibilityFixed {
 		t.Fatalf("expected eager-copy UntouchedVisibility=fixed, got %s", cOrient.VisibilityFacts.UntouchedVisibility)
 	}
+}
+
+func TestWorkerLookupDoesNotRequireExtendedAttributes(t *testing.T) {
+	src := t.TempDir()
+	seedSourceTree(t, src, map[string]string{"file": "readable"})
+	roots := []layeredfs.RootSpec{{ID: "code", Label: "code", TrunkPath: src, IsPrimary: true}}
+	backing := t.TempDir()
+	fault := errors.New("attributes unreadable")
+	core, err := layeredfs.New(layeredfs.Config{ViewID: "lookup", BackingDir: backing, Roots: roots, FaultHooks: &layeredfs.FaultHooks{LowerXattrHook: func(layeredfs.QualifiedPath) error { return fault }}})
+	testutil.FailErr(t, "core", err)
+	t.Cleanup(func() { _ = core.ReleaseView() })
+	eng, err := consumer.NewEngine(consumer.EngineConfig{ViewID: "lookup", Roots: roots, Core: core, BackingDir: backing, MountedRootPaths: map[string]string{"code": t.TempDir()}})
+	testutil.FailErr(t, "engine", err)
+	q := layeredfs.QualifiedPath{RootID: "code", Rel: "file"}
+	if _, err := core.ListXattr(q, true); !errors.Is(err, fault) {
+		t.Fatalf("attribute read returned %v", err)
+	}
+	_, err = eng.LookupPath(t.Context(), q)
+	testutil.FailErr(t, "lookup", err)
+	_, err = eng.ReadEvidence(t.Context(), q)
+	testutil.FailErr(t, "read", err)
 }

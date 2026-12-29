@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/verification"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -172,31 +172,28 @@ func TestTurnLoadWireProjectsAToolEvent(t *testing.T) {
 	}
 }
 
-func assessedCloseout(method string) *verification.Assessment {
-	return &verification.Assessment{Method: method, Reason: "Validation scoped to the requested change."}
-}
-
 func TestInspectionDoesNotRunSelectedProjectCheck(t *testing.T) {
 	mgr, sess, history := sourceEvidenceCloseoutHarness(t)
 	mgr.Verification.SetVerifyConfig(stubVerifyConfig{cmd: "project-check"})
-	if reject, blocked := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, assessedCloseout(verification.Inspection), "implement_investigate", true); blocked {
-		t.Fatalf("inspection incorrectly required a project check: %v", reject)
+	if reject, blocked := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, "implement_investigate", true); blocked {
+		t.Fatalf("routine work incorrectly required a project check: %v", reject)
 	}
-	if passed, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed {
-		t.Fatal("inspection fabricated a passing test")
+	if passed, _, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed {
+		t.Fatal("routine work fabricated a passing test")
 	}
 }
 
-func TestInspectionCannotSatisfyExplicitWorkflowTestGate(t *testing.T) {
+func TestCurrentFailurePermitsBlockedReportOnExplicitWorkflowTestGate(t *testing.T) {
 	mgr, sess, history := sourceEvidenceCloseoutHarness(t)
 	mgr.SetWorkflowDomains(workflowDomainFixture(verifyWorkflowStub{required: true}))
-	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, assessedCloseout(verification.Inspection), "implement_investigate", true); !blocked {
-		t.Fatal("inspection waived an explicit workflow test gate")
+	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, "implement_investigate", true); !blocked {
+		t.Fatal("unverified work waived an explicit workflow test gate")
 	}
-	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, assessedCloseout(verification.Blocked), "implement_investigate", true); blocked {
-		t.Fatal("reporting a validation blocker requires no failed-run quota")
+	recordVerify(t, mgr, sess, "go test ./...", 1)
+	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, "implement_investigate", true); blocked {
+		t.Fatal("reporting a current settled failure requires no repeated attempts")
 	}
-	if passed, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed {
+	if passed, _, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed {
 		t.Fatal("blocked handoff fabricated a pass")
 	}
 }
@@ -205,10 +202,10 @@ func TestTargetedCheckDoesNotSatisfyDifferentProjectCheck(t *testing.T) {
 	mgr, sess, history := sourceEvidenceCloseoutHarness(t)
 	mgr.Verification.SetVerifyConfig(stubVerifyConfig{cmd: "project-check"})
 	recordCommand(t, mgr, sess, "targeted-check", 0)
-	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, assessedCloseout(verification.Targeted), "implement_investigate", true); blocked {
+	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, "implement_investigate", true); blocked {
 		t.Fatal("targeted passing check was ignored")
 	}
-	if passed, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed {
+	if passed, _, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed {
 		t.Fatal("targeted check substituted for the selected project check")
 	}
 }
@@ -219,34 +216,38 @@ func TestVerificationAttemptBudgetSurvivesConcurrentEdits(t *testing.T) {
 		recordCommand(t, mgr, sess, "project-check", 1)
 		repochangetest.Touch(t, sess.WorkspacePath)
 	}
-	passed, repair, exhausted := mgr.Verification.GateState(context.Background(), sess, history)
+	passed, repair, exhausted, _ := mgr.Verification.GateState(context.Background(), sess, history)
 	if passed || repair || !exhausted {
 		t.Fatalf("concurrent edits reset recovery: pass=%v repair=%v exhausted=%v", passed, repair, exhausted)
 	}
 }
 
-// AC-COMPAT-09, D4: SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT fires on Markdown. The whole
-// finish path reads the draft's verification, so a blocked report is the working escape
-// from SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT.
-func TestBeforeFinishReadsVerificationFromTheDraft(t *testing.T) {
+// SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT is governed by host-observed verification
+// facts, never by prose markers.
+func TestBeforeFinishUsesHostSourceBlockerNotDraftTag(t *testing.T) {
 	mgr, sess, history := sourceEvidenceCloseoutHarness(t)
 	mgr.SetWorkflowDomains(workflowDomainFixture(verifyWorkflowStub{required: true}))
-	finish := func(markdown string) (string, bool) {
+	finish := func(ctx context.Context, markdown string) (string, bool) {
 		draft := guidance.ParseCloseoutDraft(markdown, citationmd.Options{})
-		reject, blocked := mgr.Coordinator.Guards.BeforeFinish(t.Context(), sess, history, markdown, draft, "implement_investigate", true, nil, true)
+		reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, sess, history, markdown, draft, "implement_investigate", true, nil, true)
 		if reject != nil {
 			return reject.Code().String(), blocked
 		}
 		return "", blocked
 	}
-	if code, blocked := finish("Changed it."); !blocked || code != "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT" {
+	if code, blocked := finish(t.Context(), "Changed it."); !blocked || code != "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT" {
 		t.Fatalf("an unverified report: code=%q blocked=%v", code, blocked)
 	}
-	if code, blocked := finish("Changed it.\n[verify: targeted - Ran one test]"); !blocked || code != "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT" {
-		t.Fatalf("a declaration is no pass: code=%q blocked=%v", code, blocked)
+	if code, blocked := finish(t.Context(), "Changed it.\n[verify: blocked - The toolchain is unavailable]"); !blocked || code != "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT" {
+		t.Fatalf("prose verify marker must not waive SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT: code=%q blocked=%v", code, blocked)
 	}
-	if code, blocked := finish("Changed it.\n[verify: blocked - The toolchain is unavailable]"); code == "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT" {
-		t.Fatalf("the blocked report did not escape: code=%q blocked=%v", code, blocked)
+	noExecCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"read"}))
+	if code, blocked := finish(noExecCtx, "Changed it. No execution tool is offered."); code == "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT" {
+		t.Fatalf("unavailable execution must permit reporting the limitation: code=%q blocked=%v", code, blocked)
+	}
+	recordVerify(t, mgr, sess, "go test ./...", 1)
+	if code, blocked := finish(t.Context(), "Changed it. The check failed."); code == "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT" {
+		t.Fatalf("a current settled failure must permit reporting the blocker at one attempt: code=%q blocked=%v", code, blocked)
 	}
 }
 

@@ -116,7 +116,7 @@ export function CloneRepoDialog(props: Props) {
                 onClick={() =>
                   props.onSubmit({
                     url: url().trim(),
-                    parentDir: parent().trim(),
+                    parentDir: parent(),
                   })
                 }
               >

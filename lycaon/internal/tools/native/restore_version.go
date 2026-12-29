@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -100,8 +101,8 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 		return restoreAbsentVersion(ctx, tctx, resolved, targetVersionID)
 	}
 
-	targetContent, ok := targetVer.Text()
-	if !ok {
+	targetContent, err := targetVer.Text()
+	if err != nil {
 		return "", &toolrejection.ToolReject{
 			Code: policycode.SourceVersionUnavailable,
 			Data: map[string]any{
@@ -246,7 +247,7 @@ func restoreAbsentVersion(
 	if err != nil {
 		return "", err
 	}
-	if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), memory); err != nil {
+	if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), fseffect.RemoveFile, st.SHA256(), memory, nil); err != nil {
 		return "", fmt.Errorf("restore absent state for %s: %w", path, err)
 	}
 	captureFileEdit(tctx, resolved, textEdit{before: before, deleted: true})

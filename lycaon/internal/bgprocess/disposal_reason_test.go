@@ -70,7 +70,8 @@ func TestFailedAdmissionPreservesCauseAndSettlesEveryTeardown(t *testing.T) {
 			for _, hidden := range []bool{false, true} {
 				registry := NewRegistry(Config{}, Hooks{})
 				proc := &Process{Handle: "admitted", SessionID: "session", running: true,
-					processRuntimeState: processRuntimeState{reason: reason, done: make(chan struct{})}}
+					processRuntimeState: processRuntimeState{reason: reason, done: make(chan struct{})},
+					processIOState:      processIOState{buffer: registry.Output.newBuffer("session")}}
 				registry.jobs.sessions[proc.SessionID] = map[string]*Process{proc.Handle: proc}
 				if hidden {
 					registry.jobs.mu.Lock()

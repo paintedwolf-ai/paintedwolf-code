@@ -96,8 +96,8 @@ func TestBuildImplementSessionStateListsLedgerPendingOverlays(t *testing.T) {
 	sessionStore := store.NewSQL(database)
 	mgr := session.NewHost(sessionStore, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	t.Cleanup(mgr.BeginEngineShutdown)
-	q := workertest.OnDatabase(t, database, 4)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, database, 4)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 
@@ -114,7 +114,7 @@ func TestBuildImplementSessionStateListsLedgerPendingOverlays(t *testing.T) {
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkspaceRoot: overlay, ChildSessionID: child.ID,
+		WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, ChildSessionID: child.ID,
 		AgentType: "implementer", Status: api.WorkerStatusComplete,
 		MergeStatus: api.WorkerMergeStatusPending, Scope: &scope,
 	})
@@ -124,7 +124,7 @@ func TestBuildImplementSessionStateListsLedgerPendingOverlays(t *testing.T) {
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: uncheckedPrimary, WorkspaceRoot: uncheckedOverlay, ChildSessionID: uncheckedChild.ID,
+		WorkspacePath: uncheckedPrimary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: uncheckedOverlay}, ChildSessionID: uncheckedChild.ID,
 		AgentType: "implementer", Status: api.WorkerStatusComplete,
 		MergeStatus: api.WorkerMergeStatusPending, Scope: &uncheckedScope,
 	})
@@ -144,8 +144,8 @@ func TestCompleteWriteWorkerThenHostCycleSelectsOverlayPromote(t *testing.T) {
 	sessionStore := store.NewSQL(database)
 	mgr := session.NewHost(sessionStore, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	t.Cleanup(mgr.BeginEngineShutdown)
-	q := workertest.OnDatabase(t, database, 4)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, database, 4)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 
@@ -154,7 +154,7 @@ func TestCompleteWriteWorkerThenHostCycleSelectsOverlayPromote(t *testing.T) {
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkspaceRoot: overlay,
+		WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay},
 		AgentType: "implementer", Status: api.WorkerStatusPending,
 		Scope: &scope,
 	})
@@ -400,12 +400,12 @@ func TestWorkerProjectionRepairsMissingDispatchResponse(t *testing.T) {
 			testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 			messages := store.NewSQL(database)
 			mgr := session.NewHost(messages, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-			queue := workertest.OnDatabase(t, database, 2)
-			mgr.SetWorkerQueue(queue, queue.Branches)
+			queue, queueReads := workertest.OnDatabase(t, database, 2)
+			mgr.SetWorkerQueue(queueReads, queue, queue.Branches)
 			parent, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create parent", err)
 			jobID, err := queue.Enqueue(ctx, api.WorkerTask{
-				ParentSessionID: parent.ID, SourceToolCallID: "call-dispatch", SourceArgsDigest: "digest",
+				ParentSessionID: parent.ID, SourceCall: api.WorkerSourceCall{ID: "call-dispatch", ArgsDigest: "digest"},
 				ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "implementer",
 				Prompt: "Update the report", Brief: "Update the report", Status: api.WorkerStatusPending,
 			})
@@ -450,7 +450,7 @@ func TestWorkerProjectionRepairsMissingDispatchResponse(t *testing.T) {
 
 func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *testing.T) {
 	ctx := context.Background()
-	sessionStore, reg, mgr, q := newObservationHost(t)
+	sessionStore, reg, mgr, q, qReads := newObservationHost(t)
 
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
@@ -469,18 +469,18 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 
 	jobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkspaceRoot: overlay, ChildSessionID: child.ID,
+		WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, ChildSessionID: child.ID,
 		AgentType: "implementer", Status: api.WorkerStatusRunning, Scope: &scope,
 	})
 	testutil.FailErr(t, "EnqueueWithProjectID", err)
 	bindWorkerFixture(t, sessionStore.DB(), jobID, overlay, primary, "")
-	task, ok := q.Get(jobID)
+	task, ok := qReads.Get(jobID)
 	if !ok || task == nil {
 		t.Fatalf("expected task %s in queue", jobID)
 	}
 
 	// A second worker on an unrelated root verifies repochange root isolation.
-	other := provisionUnrelatedWorker(t, ctx, sessionStore, mgr, q, reg, parent, rev, rootDigest)
+	other := provisionUnrelatedWorker(t, ctx, sessionStore, mgr, q, qReads, reg, parent, rev, rootDigest)
 
 	workerCtx := workercontext.WithJob(ctx, jobID)
 	tctx, err := mgr.Workers.Workspaces.Enrich(workerCtx, child, tools.ToolContext{
@@ -492,7 +492,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 
 	// Perform a worker write on dirty_upper.py so it is pinned in LayerPrivate.
 	testutil.FailErr(t, "BeforeWorkerWrite", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "dirty_upper.py"))
-	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, "dirty_upper.py")
+	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, tools.WorkerFileObservationFacts{RelPath: "dirty_upper.py"})
 
 	// Record passing verification evidence on the host's Verification service.
 	verifyMsg := currentVerifyPassedMessage(overlay)
@@ -517,7 +517,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		Paths:      []string{"unrelated.py"},
 		Source:     repochange.SourceWatcher,
 	})
-	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
+	if passed, _, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
 		t.Fatal("expected unobserved lower change to keep Verification.GateState passed")
 	}
 	runs, err := mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
@@ -542,7 +542,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		Paths:      []string{"dirty_upper.py"},
 		Source:     repochange.SourceWatcher,
 	})
-	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
+	if passed, _, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
 		t.Fatal("expected dirty upper override to remain immune to lower trunk change")
 	}
 	if assembled, err := mgr.Runner.Preparation.Build(workerCtx, child, child.ID, promptinput.Input{TurnKind: turnkind.User}, ""); err != nil || assembled.TrunkNotice != nil {
@@ -559,12 +559,12 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		Source:     repochange.SourceWatcher,
 	})
 	assertObservedChangeInvalidatesProof(t, workerCtx, mgr, task, childHistory, curRev, depPath)
-	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); passed {
+	if passed, _, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); passed {
 		t.Fatal("expected Verification.GateState to be invalidated after observed lower path changed")
 	}
 
-	// Verify the second worker on otherPrimary was NOT invalidated or notified by events on primary.
-	if passed, _, _ := mgr.Verification.GateState(other.ctx, other.child, other.history); !passed {
+	// Events on primary leave the worker on the other root alone.
+	if passed, _, _, _ := mgr.Verification.GateState(other.ctx, other.child, other.history); !passed {
 		t.Fatal("expected worker on unrelated root to remain passed after repochange on primary")
 	}
 	if freshness := checkFreshness(t, mgr, other.task, "check-verify-other"); freshness.Stale {
@@ -591,7 +591,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	// A genuine private overwrite pins the new dependency in the worker view.
 	testutil.FailErr(t, "before private dependency write", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "pkg/dep.py"))
 	testutil.FailErr(t, "write private dependency", os.WriteFile(filepath.Join(overlay, "pkg", "dep.py"), []byte("dep = 3\n"), 0o644))
-	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, "pkg/dep.py")
+	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, tools.WorkerFileObservationFacts{RelPath: "pkg/dep.py"})
 	repochange.Notify(workerCtx, repochange.Event{
 		ProjectDir: overlay, Kind: repochange.WorktreeChanged,
 		Paths: []string{"pkg/dep.py"}, Source: repochange.SourceMutation,
@@ -609,7 +609,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if status, _, _ := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusSatisfied {
 		t.Fatalf("fresh private verification: %s", status)
 	}
-	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
+	if passed, _, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
 		t.Fatal("fresh private verification did not restore the gate")
 	}
 
@@ -660,7 +660,7 @@ type unrelatedWorker struct {
 	primary string
 }
 
-func newObservationHost(t *testing.T) (*store.Repositories, *toolstest.Registry, *session.Host, *worker.SQLQueue) {
+func newObservationHost(t *testing.T) (*store.Repositories, *toolstest.Registry, *session.Host, *worker.SQLQueue, *worker.TaskReads) {
 	t.Helper()
 	database := testdbfixture.Open(t, "session-workers.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
@@ -682,10 +682,13 @@ func newObservationHost(t *testing.T) (*store.Repositories, *toolstest.Registry,
 	mgr.Verification.SetDataDir(dataDir)
 	mgr.Verification.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
 
-	q := workertest.OnDatabase(t, database, 4)
-	mgr.SetWorkerQueue(q, q.Branches)
+	folders := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(testbaseline.DataDir(t, database)), workspace.HostSelector(), workspace.Filesystem{})
+	t.Cleanup(folders.CloseRecovery)
+	q, qReads := workertest.OnDatabase(t, database, 4)
+	q.Branches.SetWorkerWorkspaceManager(folders)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 
-	return sessionStore, reg, mgr, q
+	return sessionStore, reg, mgr, q, qReads
 }
 
 func provisionUnrelatedWorker(
@@ -694,6 +697,7 @@ func provisionUnrelatedWorker(
 	sessionStore *store.Repositories,
 	mgr *session.Host,
 	q *worker.SQLQueue,
+	qReads *worker.TaskReads,
 	reg *toolstest.Registry,
 	parent *api.Session,
 	rev, rootDigest string,
@@ -706,12 +710,12 @@ func provisionUnrelatedWorker(
 	otherChild.ProjectID = testdbseed.DefaultProjectID
 	otherJobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt: "other", Brief: "other", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: otherPrimary, WorkspaceRoot: otherOverlay, ChildSessionID: otherChild.ID,
+		WorkspacePath: otherPrimary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: otherOverlay}, ChildSessionID: otherChild.ID,
 		AgentType: "implementer", Status: api.WorkerStatusRunning, Scope: &otherScope,
 	})
 	testutil.FailErr(t, "EnqueueWithProjectID other", err)
 	bindWorkerFixture(t, sessionStore.DB(), otherJobID, otherOverlay, otherPrimary, "")
-	otherTask, _ := q.Get(otherJobID)
+	otherTask, _ := qReads.Get(otherJobID)
 	otherCtx := workercontext.WithJob(ctx, otherJobID)
 	_, err = mgr.Workers.Workspaces.BindViewCapabilities(
 		observation.ViewCapabilityDescriptor{ViewID: otherJobID, Facts: observation.VisibilityFacts{AdapterName: "fuselinux", UntouchedVisibility: observation.VisibilityLive, SupportsInvalidation: true, SupportsNegativeLookupInvalidation: true, SupportsDirCookieInvalidation: true, AttributionCompleteness: observation.CompletenessComplete}},
@@ -850,8 +854,7 @@ func TestWorkerReadAndWriteStructuredFactsWithoutSecondReadAndUnknownEvidence(t 
 		t.Fatalf("expected observation to bind exact read-time facts without re-reading disk, got %+v", obs)
 	}
 
-	// RecordUpperWriteWithFacts binds exact write-time SHA256 and Size without re-reading disk,
-	// and a subsequent RecordUpperWrite without facts preserves that digest.
+	// RecordUpperWriteWithFacts binds exact write-time facts without re-reading disk.
 	svc.RecordUpperWriteWithFacts("job-facts", "sess-facts", dir, "", nil, tools.WorkerFileObservationFacts{
 		RootID:   "primary",
 		RelPath:  "written.py",
@@ -861,11 +864,17 @@ func TestWorkerReadAndWriteStructuredFactsWithoutSecondReadAndUnknownEvidence(t 
 		Layer:    "private",
 		Complete: true,
 	})
-	svc.RecordUpperWrite("job-facts", "sess-facts", dir, "", nil, "written.py")
 	tr := svc.TrackerFor("job-facts")
 	writeObs, ok := tr.LatestObservationForPath(layeredfs.QualifiedPath{RootID: "primary", Rel: "written.py"})
 	if !ok || writeObs.SHA256 != "sha-exact-from-write-commit" || writeObs.Size != 21 || writeObs.Layer != layeredfs.LayerPrivate {
 		t.Fatalf("expected upper write observation to preserve exact write-time facts, got %+v (ok=%v)", writeObs, ok)
+	}
+
+	// A later removal has no digest. The old bytes cannot describe this commit.
+	svc.RecordUpperWriteWithFacts("job-facts", "sess-facts", dir, "", nil, tools.WorkerFileObservationFacts{RootID: "primary", RelPath: "written.py"})
+	removed, ok := tr.LatestObservationForPath(layeredfs.QualifiedPath{RootID: "primary", Rel: "written.py"})
+	if !ok || removed.SHA256 != "" || !removed.Uncertain || removed.Layer != layeredfs.LayerPrivate {
+		t.Fatalf("removal kept stale evidence: %+v (ok=%v)", removed, ok)
 	}
 
 	// When digest facts are unavailable (Complete: false), explicit unknown/partial
@@ -923,7 +932,7 @@ func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
 		if dirty {
 			testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(root, "edit.go"), []byte("edit"), 0o600))
 		}
-		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkspaceRoot: root, WorkspaceBaselinePath: baseline,
+		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkerFolders: testbaseline.Folders(t, root), WorkspaceBaselinePath: baseline,
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 		workspaces := workerworkspace.New(nil, nil, nil)
 		t.Cleanup(workspaces.Close)
@@ -968,13 +977,14 @@ func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
 func TestOverlaySourceProofRefusesUnreadableBaselineWithMatchingReceipt(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	testbaseline.RecordBranch(t, "root", dir, dir)
 	corruptBaseline := filepath.Join(dir, "corrupt-baseline.db")
 	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-baseline"), 0o600))
 	task := &api.WorkerTask{
 		ID:                    "job-corrupt",
 		ChildSessionID:        "child-corrupt",
 		WorkspacePath:         dir,
-		WorkspaceRoot:         dir,
+		WorkerFolders:         testbaseline.Folders(t, dir),
 		WorkspaceBaselinePath: corruptBaseline,
 	}
 	runs := []workercompletion.WorkerInvocationReceipt{{

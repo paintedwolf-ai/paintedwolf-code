@@ -292,9 +292,8 @@ func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *t
 	if !ok {
 		t.Fatal("expected legacy XML envelope to parse")
 	}
-	summary := env.Proof.EffectiveChangedSummary()
-	if summary == nil || summary.Files != 2 || len(summary.Sample) != 2 {
-		t.Fatalf("legacy envelope summary = %+v, want files=2", summary)
+	if names := env.Proof.ChangedPaths; env.Proof.EffectiveChangedSummary() != nil || len(names) != 2 || names[0] != "pkg/a.go" || names[1] != "pkg/b.go" {
+		t.Fatalf("legacy names lost or assigned a kind: %+v", env.Proof)
 	}
 	if env.Worker != "impl-1" || env.AgentType != "implementer" || env.MergeStatus != "pending" ||
 		!env.Proof.WorkspaceDirty || env.Proof.ReceiptCount != 12 ||
@@ -321,7 +320,7 @@ func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *t
 		t.Fatal("expected mixed XML envelope to parse")
 	}
 	mixedSummary := mixedEnv.Proof.EffectiveChangedSummary()
-	if mixedSummary == nil || mixedSummary.Files != 1 || len(mixedSummary.Sample) != 1 || mixedSummary.Sample[0] != "modern/kept.go" {
+	if len(mixedEnv.Proof.ChangedPaths) != 0 || mixedSummary == nil || mixedSummary.Files != 1 || len(mixedSummary.Sample) != 1 || mixedSummary.Sample[0] != "modern/kept.go" {
 		t.Fatalf("mixed envelope summary = %+v, want explicit modern summary preserved", mixedSummary)
 	}
 
@@ -343,7 +342,7 @@ func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *t
 			if !ok {
 				t.Fatal("expected explicit-empty envelope to parse")
 			}
-			if got.Proof.Changed != nil || got.Proof.EffectiveChangedSummary() != nil {
+			if len(got.Proof.ChangedPaths) != 0 || got.Proof.Changed != nil || got.Proof.EffectiveChangedSummary() != nil {
 				t.Fatalf("explicit empty changed resurrected stale paths: %+v", got.Proof)
 			}
 			if got.Proof.ReceiptCount != 5 {
@@ -361,9 +360,8 @@ func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *t
 	if !ok {
 		t.Fatal("expected changed:null envelope to parse")
 	}
-	nullSummary := nullEnv.Proof.EffectiveChangedSummary()
-	if nullSummary == nil || nullSummary.Files != 1 || len(nullSummary.Sample) != 1 || nullSummary.Sample[0] != "legacy/null-fallback.go" {
-		t.Fatalf("changed:null summary = %+v, want fallback to changed_paths", nullSummary)
+	if names := nullEnv.Proof.ChangedPaths; nullEnv.Proof.EffectiveChangedSummary() != nil || len(names) != 1 || names[0] != "legacy/null-fallback.go" {
+		t.Fatalf("changed:null legacy names = %+v", nullEnv.Proof)
 	}
 	if nullEnv.Proof.ReceiptCount != 3 {
 		t.Fatalf("changed:null receipt_count = %d, want 3", nullEnv.Proof.ReceiptCount)

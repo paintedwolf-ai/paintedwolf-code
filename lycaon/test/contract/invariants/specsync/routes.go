@@ -6,14 +6,15 @@ import (
 
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 var routeRules = []invariants.Invariant{
-	{Name: "routes-match-the-server-both-ways", Anchors: []invariants.Anchor{openAPI, routeDoor}, Check: routesMatchTheServer},
-	{Name: "routes-have-operation-ids", Anchors: []invariants.Anchor{openAPI}, Check: routesHaveOperationIDs},
-	{Name: "bearer-security-scheme", Anchors: []invariants.Anchor{openAPI}, Check: bearerSecurityScheme},
-	{Name: "route-security", Anchors: []invariants.Anchor{openAPI}, Check: routeSecurity},
-	{Name: "client-methods-are-operations", Anchors: []invariants.Anchor{openAPI, invariants.File(clientPath)}, Check: clientMethodsAreOperations},
+	{Name: "routes-match-the-server-both-ways", Claim: "Non-stub routes and registered handlers agree in both directions.", Anchors: []invariants.Anchor{openAPI, routeDoor}, Check: routesMatchTheServer},
+	{Name: "routes-have-operation-ids", Claim: "Every documented route carries an operation ID.", Anchors: []invariants.Anchor{openAPI}, Check: routesHaveOperationIDs},
+	{Name: "bearer-security-scheme", Claim: "The root security scheme requires an HTTP bearer token.", Anchors: []invariants.Anchor{openAPI}, Check: bearerSecurityScheme},
+	{Name: "route-security", Claim: "Only health may omit bearer authentication.", Anchors: []invariants.Anchor{openAPI}, Check: routeSecurity},
+	{Name: "client-methods-are-operations", Claim: "Each client method must correspond to an operation.", Anchors: []invariants.Anchor{openAPI, invariants.File(clientPath)}, Check: clientMethodsAreOperations},
 }
 
 const clientPath = "lycaon-den/src/api/client.ts"
@@ -27,16 +28,16 @@ func routesMatchTheServer(r *invariants.Run) {
 	serverSet, openAPISet := wirespec.RouteSet(server), wirespec.RouteSet(documented)
 	for _, route := range server {
 		if _, ok := openAPISet[wirespec.RouteKey(route.Method, route.Path)]; !ok {
-			r.Report("server route %s %s is not documented", route.Method, route.Path)
+			r.ReportAt(route.Registration, wirespec.RouteKey(route.Method, route.Path), "server route %s %s is not documented", route.Method, route.Path)
 		}
 	}
 	for _, route := range documented {
 		_, served := serverSet[wirespec.RouteKey(route.Method, route.Path)]
 		switch {
 		case route.Stub && served:
-			r.Report("%s %s is marked stub but the server registers it", route.Method, route.Path)
+			r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s %s is marked stub but the server registers it", route.Method, route.Path)
 		case !route.Stub && !served:
-			r.Report("%s %s (%s) has no server handler", route.Method, route.Path, route.OperationID)
+			r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s %s (%s) has no server handler", route.Method, route.Path, route.OperationID)
 		}
 	}
 	must(r, "resolve schema references", spec(r).ResolveSchemaRefs())
@@ -45,7 +46,7 @@ func routesMatchTheServer(r *invariants.Run) {
 func routesHaveOperationIDs(r *invariants.Run) {
 	for _, route := range specRoutes(r) {
 		if route.OperationID == "" {
-			r.Report("%s %s has no operationId", route.Method, route.Path)
+			r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s %s has no operationId", route.Method, route.Path)
 		}
 	}
 }
@@ -56,12 +57,12 @@ func bearerSecurityScheme(r *invariants.Run) {
 	scheme, ok := doc.Components.SecuritySchemes["bearerAuth"]
 	switch {
 	case !ok:
-		r.Report("components.securitySchemes has no bearerAuth")
+		r.ReportInput(wireSite(r, "bearerAuth"), "components.securitySchemes has no bearerAuth")
 	case scheme.Type != "http" || scheme.Scheme != "bearer":
-		r.Report("bearerAuth is %+v, want http bearer", scheme)
+		r.ReportInput(wireSite(r, "bearerAuth", "components", "securitySchemes", "bearerAuth"), "bearerAuth is %+v, want http bearer", scheme)
 	}
 	if !requiresBearer(doc.Security) {
-		r.Report("the root security requirement is %+v, want bearerAuth", doc.Security)
+		r.ReportInput(wireSite(r, "security"), "the root security requirement is %+v, want bearerAuth", doc.Security)
 	}
 }
 
@@ -77,9 +78,9 @@ func routeSecurity(r *invariants.Run) {
 		}
 		switch {
 		case route.Path == "/health" && len(effective) != 0:
-			r.Report("/health must declare security: [], got %+v", effective)
+			r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "/health must declare security: [], got %+v", effective)
 		case strings.HasPrefix(route.Path, "/v1/") && !requiresBearer(effective):
-			r.Report("%s %s must require bearerAuth, got %+v", route.Method, route.Path, effective)
+			r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s %s must require bearerAuth, got %+v", route.Method, route.Path, effective)
 		}
 	}
 }
@@ -100,7 +101,8 @@ func clientMethodsAreOperations(r *invariants.Run) {
 	r.Expect(len(methods), "LycaonClient methods")
 	for _, method := range sortedNames(methods) {
 		if !slices.Contains(ids, method) {
-			r.Report("LycaonClient.%s is not named for an OpenAPI operationId", method)
+			site := methods[method]
+			r.ReportInput(snib.InputSite{File: site.File, Line: site.Line, Key: method}, "LycaonClient.%s is not named for an OpenAPI operationId", method)
 		}
 	}
 }

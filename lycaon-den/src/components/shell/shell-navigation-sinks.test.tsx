@@ -1,6 +1,7 @@
 import { render } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { installShellNavigationSinks } from "./shell-navigation-sinks.ts";
+import { revealApprovalOrigin } from "../../chat/checkpoint/approval-reveal.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { createAppStore } from "../../store/app-state.ts";
@@ -16,6 +17,10 @@ const seams = vi.hoisted(() => ({
   attachment: null as unknown as Parameters<typeof registerComposerAttachmentSink>[0],
   status: null as Parameters<typeof setStatusChipNavigationSink>[0], notice: null as Parameters<typeof setShellNoticeActionSinks>[0],
   detach: vi.fn(), itemMirror: vi.fn(), workspaceMirror: vi.fn(),
+  revealChicklet: vi.fn((_getContainer: () => HTMLElement | null, _target: unknown) => Promise.resolve(true)),
+}));
+vi.mock("../../chat/transcript/presentation/transcript-reveal.ts", () => ({
+  revealChicklet: (getContainer: () => HTMLElement | null, target: unknown) => seams.revealChicklet(getContainer, target),
 }));
 vi.mock("../../chat/composer/add-to-chat.ts", () => ({ registerComposerAttachmentSink: (p: typeof seams.attachment) => { seams.attachment = p; return seams.detach; } }));
 vi.mock("../../chat/status/status-navigation-sink.ts", async (original) => {
@@ -97,6 +102,67 @@ describe("shell navigation sink lifetime", () => {
     const stopItems = vi.fn(); const stopWorkspace = vi.fn(); finishItems(stopItems); finishWorkspace(stopWorkspace);
     await Promise.resolve();
     expect(stopItems).toHaveBeenCalledOnce(); expect(stopWorkspace).toHaveBeenCalledOnce();
+  });
+
+  it("reveals approval origins in the matching chat or worker transcript pane", () => {
+    seams.revealChicklet.mockClear();
+    seams.itemMirror.mockResolvedValue(() => {});
+    seams.workspaceMirror.mockResolvedValue(() => {});
+    const shell = createShellStore("connected");
+    shell.commitStageScope({ projectId: "project", sessionId: "session" });
+    const appStore = createAppStore();
+    appStore.actions.setWorkers([{
+      id: "worker-1",
+      parent_session_id: "session",
+      child_session_id: "worker-session",
+      agent_type: "implementer",
+      label: "Worker",
+      status: "running",
+      created_at: "2026-12-26T00:00:00Z",
+    }]);
+    const openWorkers = vi.fn();
+    const revealConversation = vi.fn(async () => true);
+    const chatStream = document.createElement("div");
+    chatStream.className = "den-chat-stream";
+    document.body.appendChild(chatStream);
+    const view = render(() => {
+      installShellNavigationSinks({
+        shell, appStore, projects: { byId: () => undefined } as never,
+        activeChat: () => ({ projectId: "project", sessionId: "session" }),
+        showNoProviderBanner: () => false,
+        openStageWithPlacement: vi.fn(), openSearch: vi.fn(), openNotificationSession: vi.fn(),
+        revealConversation, resumeSession: vi.fn(async () => undefined), openWorkers,
+        closeSearch: vi.fn(), closeCrossbar: vi.fn(), setNav: vi.fn(),
+        openSettings: vi.fn(), selectContextSection: vi.fn(),
+      });
+      return null;
+    });
+    try {
+      // Worker command before the worker pane mounts: waits for .den-worker-transcript-pane, not .den-chat-stream.
+      revealApprovalOrigin({ toolCallId: "call-worker", sessionId: "worker-session" });
+      expect(openWorkers).toHaveBeenCalledWith("worker-1");
+      expect(revealConversation).not.toHaveBeenCalled();
+      const workerGetContainer = seams.revealChicklet.mock.calls[0]![0];
+      expect(workerGetContainer()).toBeNull();
+
+      const workerPane = document.createElement("div");
+      workerPane.className = "den-worker-transcript-pane";
+      document.body.appendChild(workerPane);
+      try {
+        expect(workerGetContainer()).toBe(workerPane);
+
+        // Main-chat command while the worker pane is open: targets .den-chat-stream, not .den-worker-transcript-pane.
+        revealApprovalOrigin({ toolCallId: "call-main", sessionId: "session" });
+        expect(revealConversation).toHaveBeenCalledOnce();
+        const mainGetContainer = seams.revealChicklet.mock.calls[1]![0];
+        expect(mainGetContainer()).toBe(chatStream);
+      } finally {
+        workerPane.remove();
+      }
+    } finally {
+      view.unmount();
+      chatStream.remove();
+    }
   });
 });
 

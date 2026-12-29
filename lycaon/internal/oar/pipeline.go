@@ -142,7 +142,7 @@ func (p *GuardPipeline) Evaluate(ctx context.Context, stage Stage, gc *GuardCont
 	publishOccurrenceAnchor(gc, "", decl)
 	p.counters.applyRunCounts(gc, string(stage))
 
-	matched, selectionErrors := p.selectRules(rules, stage, "", gc)
+	matched, selectionErrors := p.selectRules(holder, rules, stage, "", gc)
 	if err := p.evaluateMatched(ctx, holder, gc, matched, selectionErrors, stage, res); err != nil {
 		return res, err
 	}
@@ -160,9 +160,13 @@ func (p *GuardPipeline) evaluateMatched(ctx context.Context, holder *evalHolder,
 				restoreDetectorFacts(gc, detectorState)
 			}
 		}
+		reader := holder
+		if r.Kind == KindDetector {
+			reader = holder.apart()
+		}
 		outcome, err := TraceErrored, selectionErrors[r]
 		if err == nil {
-			outcome, err = p.evalRule(ctx, holder, r, gc)
+			outcome, err = p.evalRule(ctx, reader, r, gc)
 		}
 		if err != nil {
 			restoreRuleDetector()
@@ -191,7 +195,7 @@ func (p *GuardPipeline) evaluateMatched(ctx context.Context, holder *evalHolder,
 			restoreRuleDetector()
 			continue
 		}
-		d, decErr := decisionFromRule(ctx, r, gc, nil)
+		d, decErr := decisionFromRule(ctx, reader, r, gc, nil)
 		restoreRuleDetector()
 		if decErr != nil {
 			if r.Enforcement == "monitor" {
@@ -250,8 +254,7 @@ func (p *GuardPipeline) evaluateMatched(ctx context.Context, holder *evalHolder,
 	return nil
 }
 
-func (p *GuardPipeline) selectRules(rules *RuleSet, stage Stage, anchor string, gc *GuardContext) ([]*Rule, map[*Rule]error) {
-	projection := selectorFacts{context: gc}
+func (p *GuardPipeline) selectRules(holder *evalHolder, rules *RuleSet, stage Stage, anchor string, gc *GuardContext) ([]*Rule, map[*Rule]error) {
 	var out []*Rule
 	errs := map[*Rule]error{}
 	var src []*Rule
@@ -270,7 +273,7 @@ func (p *GuardPipeline) selectRules(rules *RuleSet, stage Stage, anchor string, 
 		if StageFromAnchor(r.Anchor) != stage {
 			continue
 		}
-		matches, err := projection.match(r)
+		matches, err := holder.matchesSelector(r, gc)
 		if err != nil {
 			out = append(out, r)
 			errs[r] = err
@@ -328,11 +331,7 @@ func (p *GuardPipeline) evalRule(ctx context.Context, holder *evalHolder, r *Rul
 		return notFiredOutcome(r), nil
 	}
 	if r.document != nil {
-		decl := holder.decl
-		if decl == nil {
-			decl = gc.effectiveDeclaration()
-		}
-		act, actErr := holder.activationFor(gc, decl, r.Kind == KindDetector)
+		act, actErr := holder.activationFor(gc)
 		if actErr != nil {
 			return TraceErrored, actErr
 		}

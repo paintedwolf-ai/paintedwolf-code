@@ -83,7 +83,7 @@ function Fixture() {
    <p>Content requests: <output data-testid="content-request-count">{requests()}</output></p>
    <Show when={approvals()} fallback={<ActivitySpanCard label="Read files" entries={entries} sessionId="fixture" entryKey="fixture-actions" renderToolEntry={part=><ToolPartCard part={part()} sessionId="fixture" projectId="fixture" client={client} />} />}>
     <output data-testid="approval-decision-count">{decisions()}</output>
-    <ApprovalCard projectId="fixture" sessionId="fixture" checkpoint={{checkpointId:"approval-fixture",sessionId:"fixture",kind:"tool_approval",status:"pending",issuedAt:new Date().toISOString(),
+    <ApprovalCard projectId="fixture" sessionId="fixture" checkpoint={{checkpointId:"approval-fixture",sessionId:"fixture",kind:"tool_approval",status:"pending",
       tool_approval:toolApprovalFixture({subject:{kind:"destination_set",title:"Allow network: 1000 configured endpoints",targets:Array.from({length:1000},(_,index)=>({kind:"destination",label:`host-${index}.example`}))},
         presentation:{who:"Current worker",if_wrong:"Unintended destinations could receive requests."}})}} onToolApproval={()=>setDecisions(value=>value+1)} onContentApply={()=>setDecisions(value=>value+1)} />
     <CheckpointDecisionChicklet projectId="fixture" sessionId="fixture" entryKey="approval-fixture-decision" meta={{checkpoint_id:"approval-recorded",kind:"tool_approval",status:"rejected",tool:"command",subject:"Remove generated files",guidance:"Preserve the build manifest and inspect the generated directory first."}} />

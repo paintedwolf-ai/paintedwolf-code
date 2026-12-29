@@ -47,7 +47,7 @@ func TestAPIScanPackNativeQueryE2E(t *testing.T) {
 	raw, err := h.ToolRegistry.Run(context.Background(), "scan_query", map[string]any{
 		"scan_ids": []any{scaScanID},
 		"limit":    5,
-	}, security.SecurityToolContext("", projectDir, "coordinator"))
+	}, security.ProjectToolContext(t, h, projectDir, "", "coordinator"))
 	if err != nil {
 		t.Fatalf("scan_query: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestAPIScanPackNativeQueryE2E(t *testing.T) {
 	raw, err = h.ToolRegistry.Run(context.Background(), "scan_query", map[string]any{
 		"scan_ids": []any{sastScanID},
 		"limit":    10,
-	}, security.SecurityToolContext("", projectDir, "coordinator"))
+	}, security.ProjectToolContext(t, h, projectDir, "", "coordinator"))
 	if err != nil {
 		t.Fatalf("scan_query SAST: %v", err)
 	}

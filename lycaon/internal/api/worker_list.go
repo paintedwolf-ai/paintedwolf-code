@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -66,7 +67,7 @@ func (s *Workers) handleListWorkers(w http.ResponseWriter, r *http.Request) {
 		s.responses.InvalidQuery(w, err)
 		return
 	}
-	page, err := s.workers.ListSessionPage(r.Context(), worker.SessionPageQuery{
+	page, err := s.tasks.ListSessionPage(r.Context(), worker.SessionPageQuery{
 		ProjectID: projectID, SessionID: sessionID, Status: wire.WorkerStatus(status),
 		Family: scope == "family", Cursor: query.Cursor, Limit: query.Limit,
 	})
@@ -78,7 +79,7 @@ func (s *Workers) handleListWorkers(w http.ResponseWriter, r *http.Request) {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, wire.WorkerListResponse{Workers: page.Workers, NextCursor: page.NextCursor})
+	httpio.WriteJSON(w, http.StatusOK, wire.WorkerListResponse{Workers: workerresults.PublicTasks(page.Workers), NextCursor: page.NextCursor})
 }
 
 func (s *Workers) handleWorkerHistory(w http.ResponseWriter, r *http.Request) {
@@ -269,41 +270,37 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		WorkerID:            r.JobID,
 		InstructionFirstSeq: int(r.InstructionFirstSeq),
 		InstructionLastSeq:  int(r.InstructionLastSeq),
-		CheckpointID:        r.CheckpointID,
+		Changed:             r.Changed(),
+		CheckpointID:        r.SealedCheckpoint(),
 		Brief:               r.Brief,
 		CreatedAt:           r.CreatedAt,
 		SettledAt:           r.SettledAt,
 	}
-	if subject, ok := r.Subject(); ok {
+	subject, review, subjectErr := r.Subject()
+	if review {
 		out.ReviewOf = subject.ResultID
 	}
 	if r.SettledAt != "" && r.ResultID != "" {
 		out.ResultHandle = r.ResultID
 		d := dispMap[r.ResultID]
 		out.ShelveReason = d.ShelveReason
-		switch {
-		case d.ChangeState != "":
-			out.ResultDisposition = wire.WorkerResultDisposition(d.ChangeState)
-		case r.CheckpointID != "":
-			out.ResultDisposition = wire.WorkerResultOpen
-		case d.AccountedAt != "":
-			out.ResultDisposition = wire.WorkerResultAccounted
-		default:
-			out.ResultDisposition = wire.WorkerResultUnaccounted
-		}
+		out.ResultDisposition = wire.WorkerResultDisposition(workerrecords.ResultDisposition(d.ChangeState, r.FileResult, d.AccountedAt))
 	}
 	parentSessionID := actor.SessionID
 	sourceCallID := ""
-	if s.workers != nil {
-		if task, ok := s.workers.Get(r.JobID); ok && task != nil {
+	if s.tasks != nil {
+		if task, ok := s.tasks.Get(r.JobID); ok && task != nil {
 			out.Status = task.Status
-			out.Result = task.Result
+			out.Result = workerresults.PublicResult(task.Result)
 			out.Failure = task.Failure
 			if strings.TrimSpace(task.ParentSessionID) != "" {
 				parentSessionID = task.ParentSessionID
 			}
-			sourceCallID = task.SourceToolCallID
+			sourceCallID = task.SourceCall.ID
 		}
+	}
+	if subjectErr != nil && out.Failure == nil {
+		out.Failure = jobstate.ReviewFailure(nil, "", subjectErr)
 	}
 	summary, err := s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)
 	if err != nil {

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -30,6 +31,16 @@ func testSummarizeTool(t *testing.T, dir string) *SummarizeTool {
 		Boundary: nativefixture.Boundary(t),
 		Caps:     caps,
 	}
+}
+
+// briefingJSON is the briefing as its caller receives it.
+func briefingJSON(ctx context.Context, tool *SummarizeTool, in SummarizeRequest, tctx tools.ToolContext) (string, error) {
+	resp, _, err := tool.Summarize(ctx, in, tctx)
+	if err != nil {
+		return "", err
+	}
+	raw, err := literaljson.Marshal(resp)
+	return string(raw), err
 }
 
 func decodeSummarizeResponse(t *testing.T, raw string) SummarizeResponse {
@@ -58,28 +69,28 @@ func TestSummarizeToolRejectCodes(t *testing.T) {
 
 	cases := []struct {
 		name string
-		args map[string]any
+		args SummarizeRequest
 		code string
 	}{
-		{"no input at all", map[string]any{}, "SUMMARIZE_NO_INPUT"},
-		{"task only, no material", map[string]any{"task": "explain"}, "SUMMARIZE_NO_INPUT"},
-		{"pattern needs path", map[string]any{"task": "explain", "pattern": "func Main"}, "SUMMARIZE_PATTERN_NEEDS_PATH"},
-		{"content too large", map[string]any{
-			"task":    "explain",
-			"content": strings.Repeat("x", summarize.DefaultCaps().Gather.InlineMaxBytes+1),
+		{"no input at all", SummarizeRequest{}, "SUMMARIZE_NO_INPUT"},
+		{"task only, no material", SummarizeRequest{Task: "explain"}, "SUMMARIZE_NO_INPUT"},
+		{"pattern needs path", SummarizeRequest{Task: "explain", Pattern: "func Main"}, "SUMMARIZE_PATTERN_NEEDS_PATH"},
+		{"content too large", SummarizeRequest{
+			Task:    "explain",
+			Content: strings.Repeat("x", summarize.DefaultCaps().Gather.InlineMaxBytes+1),
 		}, "SUMMARIZE_CONTENT_TOO_LARGE"},
-		{"empty paths", map[string]any{"task": "explain", "paths": []any{}}, "SUMMARIZE_NO_INPUT"},
+		{"empty paths", SummarizeRequest{Task: "explain", Paths: []string{}}, "SUMMARIZE_NO_INPUT"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := tool.Run(ctx, tc.args, tctx)
+			_, err := briefingJSON(ctx, tool, tc.args, tctx)
 			assertSummarizeReject(t, err, tc.code)
 		})
 	}
 
 	t.Run("content below floor returns verbatim", func(t *testing.T) {
 		const tiny = "tiny paste"
-		raw, err := tool.Run(ctx, map[string]any{"task": "explain", "content": tiny}, tctx)
+		raw, err := briefingJSON(ctx, tool, SummarizeRequest{Task: "explain", Content: tiny}, tctx)
 		testutil.FailErr(t, "run", err)
 		resp := decodeSummarizeResponse(t, raw)
 		if len(resp.Pack.Substance) != 1 || resp.Pack.Substance[0].Body != tiny {
@@ -98,7 +109,7 @@ func TestSummarizeToolRejectCodes(t *testing.T) {
 		if len(snippet) >= summarize.DefaultCaps().Gather.InlineMinBytes {
 			t.Fatalf("snippet too large for floor test: %d", len(snippet))
 		}
-		raw, err := tool.Run(ctx, map[string]any{"task": "what does this export", "content": snippet}, tctx)
+		raw, err := briefingJSON(ctx, tool, SummarizeRequest{Task: "what does this export", Content: snippet}, tctx)
 		testutil.FailErr(t, "run", err)
 		resp := decodeSummarizeResponse(t, raw)
 		// Structure ran (not verbatim passthrough): skeleton carries the symbol.
@@ -108,12 +119,12 @@ func TestSummarizeToolRejectCodes(t *testing.T) {
 	})
 
 	t.Run("single path missing rejects structured", func(t *testing.T) {
-		_, err := tool.Run(ctx, map[string]any{"path": "no/such/file.go"}, tctx)
+		_, err := briefingJSON(ctx, tool, SummarizeRequest{Path: "no/such/file.go"}, tctx)
 		assertSummarizeReject(t, err, "SUMMARIZE_PATHS_MISSING")
 	})
 
 	t.Run("path without task runs", func(t *testing.T) {
-		if _, err := tool.Run(ctx, map[string]any{"path": "pkg/a.go"}, tctx); err != nil {
+		if _, err := briefingJSON(ctx, tool, SummarizeRequest{Path: "pkg/a.go"}, tctx); err != nil {
 			var reject *toolrejection.ToolReject
 			if errors.As(err, &reject) {
 				t.Fatalf("summarize(path) without task rejected: %v", reject.Code)
@@ -128,7 +139,7 @@ func TestSummarizeToolRejectCodes(t *testing.T) {
 			testutil.FailErr(t, "mkdir empty", err)
 		}
 		emptyTool := testSummarizeTool(t, emptyDir)
-		_, err := emptyTool.Run(ctx, map[string]any{"task": "explain", "path": "empty"}, nativefixture.Context(emptyDir))
+		_, err := briefingJSON(ctx, emptyTool, SummarizeRequest{Task: "explain", Path: "empty"}, nativefixture.Context(emptyDir))
 		assertSummarizeReject(t, err, "SUMMARIZE_NO_MATERIAL")
 	})
 }
@@ -139,26 +150,19 @@ func TestSummarizeModeResolution(t *testing.T) {
 	tool := testSummarizeTool(t, dir)
 	ctx := context.Background()
 
-	inline, err := tool.Run(ctx, map[string]any{
-		"task":    "explain",
-		"content": strings.Repeat("line\n", 50),
-	}, nativefixture.Context(dir))
+	inline, err := briefingJSON(ctx, tool, SummarizeRequest{Task: "explain", Content: strings.Repeat("line\n", 50)}, nativefixture.Context(dir))
 	testutil.FailErr(t, "inline run", err)
 	if got := decodeSummarizeResponse(t, inline).Gather.Mode; got != string(summarize.ModeInline) {
 		t.Fatalf("inline mode = %q", got)
 	}
 
-	repo, err := tool.Run(ctx, map[string]any{"task": "explain", "path": "pkg/a.go"}, nativefixture.Context(dir))
+	repo, err := briefingJSON(ctx, tool, SummarizeRequest{Task: "explain", Path: "pkg/a.go"}, nativefixture.Context(dir))
 	testutil.FailErr(t, "repo run", err)
 	if got := decodeSummarizeResponse(t, repo).Gather.Mode; got != string(summarize.ModeRepo) {
 		t.Fatalf("repo mode = %q", got)
 	}
 
-	hybrid, err := tool.Run(ctx, map[string]any{
-		"task":    "explain",
-		"content": strings.Repeat("line\n", 50),
-		"path":    "pkg/a.go",
-	}, nativefixture.Context(dir))
+	hybrid, err := briefingJSON(ctx, tool, SummarizeRequest{Task: "explain", Content: strings.Repeat("line\n", 50), Path: "pkg/a.go"}, nativefixture.Context(dir))
 	testutil.FailErr(t, "hybrid run", err)
 	if got := decodeSummarizeResponse(t, hybrid).Gather.Mode; got != string(summarize.ModeHybrid) {
 		t.Fatalf("hybrid mode = %q", got)
@@ -173,13 +177,13 @@ func TestSummarizeKeepsLiteralPathsDistinctFromTargetLists(t *testing.T) {
 	}
 	tool := testSummarizeTool(t, dir)
 	for _, tc := range []struct {
-		args  map[string]any
+		args  SummarizeRequest
 		total int
 	}{
-		{map[string]any{"task": "compare", "path": literal}, 1},
-		{map[string]any{"task": "compare", "paths": []string{"pkg/a.go", "pkg/b.go"}}, 2},
+		{SummarizeRequest{Task: "compare", Path: literal}, 1},
+		{SummarizeRequest{Task: "compare", Paths: []string{"pkg/a.go", "pkg/b.go"}}, 2},
 	} {
-		raw, err := tool.Run(t.Context(), tc.args, nativefixture.Context(dir))
+		raw, err := briefingJSON(t.Context(), tool, tc.args, nativefixture.Context(dir))
 		testutil.FailErr(t, "summarize targets", err)
 		resp := decodeSummarizeResponse(t, raw)
 		if resp.Coverage.FilesTotal != tc.total {
@@ -193,7 +197,7 @@ func TestSummarizeKeepsLiteralPathsDistinctFromTargetLists(t *testing.T) {
 
 func TestSummarizeMultiPathCursorKeepsEveryTarget(t *testing.T) {
 	dir := t.TempDir()
-	paths := make([]any, 16)
+	paths := make([]string, 16)
 	for i := range paths {
 		path := fmt.Sprintf("pkg/file-%02d.go", i)
 		writeFile(t, dir, path, fmt.Sprintf("package pkg\nfunc File%02d() {}\n", i))
@@ -203,9 +207,7 @@ func TestSummarizeMultiPathCursorKeepsEveryTarget(t *testing.T) {
 	caps.Pack.SubtreeFanoutMax = 4
 	tool := &SummarizeTool{Boundary: nativefixture.Boundary(t), Caps: caps}
 
-	raw, err := tool.Run(context.Background(), map[string]any{
-		"task": "survey targets", "paths": paths,
-	}, nativefixture.Context(dir))
+	raw, err := briefingJSON(context.Background(), tool, SummarizeRequest{Task: "survey targets", Paths: paths}, nativefixture.Context(dir))
 	testutil.FailErr(t, "initial summarize", err)
 	resp := decodeSummarizeResponse(t, raw)
 	if len(resp.Gather.Paths) != len(paths) || resp.Coverage.FilesTotal != len(paths) {
@@ -225,9 +227,7 @@ func TestSummarizeMultiPathCursorKeepsEveryTarget(t *testing.T) {
 	if continuation == nil || len(continuation.Paths) != len(paths) {
 		t.Fatalf("next actions = %+v", resp.NextActions)
 	}
-	raw, err = tool.Run(context.Background(), map[string]any{
-		"task": "survey targets", "paths": paths, "cursor": continuation.Cursor,
-	}, nativefixture.Context(dir))
+	raw, err = briefingJSON(context.Background(), tool, SummarizeRequest{Task: "survey targets", Cursor: continuation.Cursor, Paths: paths}, nativefixture.Context(dir))
 	testutil.FailErr(t, "continued summarize", err)
 	continued := decodeSummarizeResponse(t, raw)
 	if continued.Coverage.Cursor != continuation.Cursor || continued.Coverage.FilesTotal != len(paths) {
@@ -283,9 +283,7 @@ func TestSummarizeUsesHostDefaultAnchors(t *testing.T) {
 		Boundary: nativefixture.Boundary(t),
 		Caps:     caps,
 	}
-	raw, err := tool.Run(context.Background(), map[string]any{
-		"task": "explain", "path": "pkg/a.go",
-	}, nativefixture.Context(dir))
+	raw, err := briefingJSON(context.Background(), tool, SummarizeRequest{Task: "explain", Path: "pkg/a.go"}, nativefixture.Context(dir))
 	testutil.FailErr(t, "run", err)
 	_ = decodeSummarizeResponse(t, raw)
 	if got := caps.ClampAnchors(0); got != caps.Anchors.Default {
@@ -297,9 +295,7 @@ func TestSummarizeToolRunsWithoutOptionalDeps(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "pkg/a.go", "package main\nfunc A() {}\n")
 	tool := testSummarizeTool(t, dir)
-	raw, err := tool.Run(context.Background(), map[string]any{
-		"task": "explain", "path": "pkg/a.go",
-	}, nativefixture.Context(dir))
+	raw, err := briefingJSON(context.Background(), tool, SummarizeRequest{Task: "explain", Path: "pkg/a.go"}, nativefixture.Context(dir))
 	testutil.FailErr(t, "run", err)
 	resp := decodeSummarizeResponse(t, raw)
 	if len(resp.Pack.Identity) == 0 && len(resp.Pack.Skeleton) == 0 && len(resp.Pack.Substance) == 0 {
@@ -339,7 +335,7 @@ func TestSummarizePinsAuthorizationAndKeepsReferenceLeadsAtScale(t *testing.T) {
 	tool.Caps.Gather.CallSiteMax = 12
 	tool.Caps.Gather.NeighborMax = 6
 
-	raw, err := tool.Run(ctx, map[string]any{"path": "pkg/target.go", "task": "TargetFn callers"}, tctx)
+	raw, err := briefingJSON(ctx, tool, SummarizeRequest{Task: "TargetFn callers", Path: "pkg/target.go"}, tctx)
 	testutil.FailErr(t, "summarize large repository", err)
 	resp := decodeSummarizeResponse(t, raw)
 	if !resp.Coverage.Complete {

@@ -87,9 +87,23 @@ func (s *ProgramSupervisor) Jobs(sessionID, projectID string) *SessionJobs {
 	return jobs
 }
 
+// jobRest is what a job that ended did not start: its record of starts and
+// how its program names statements.
+type jobRest struct {
+	starts *commandprogram.StatementStarts
+	name   func([]commandprogram.UnstartedStatement) bgprocess.UnstartedStatements
+}
+
+func (r *jobRest) unstarted() bgprocess.UnstartedStatements {
+	if r == nil {
+		return bgprocess.UnstartedStatements{}
+	}
+	return r.name(r.starts.Unstarted())
+}
+
 // StartJob supervises one statement-trailing & job in the session registry
 // under commandLine, the statement as the model wrote it.
-func (s *ProgramSupervisor) StartJob(ctx context.Context, invocation toolcontract.OperationInvocation, commandLine string, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
+func (s *ProgramSupervisor) StartJob(ctx context.Context, invocation toolcontract.OperationInvocation, commandLine string, rest *jobRest, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
 	if s == nil || s.Background == nil {
 		return commandprogram.StartedJob{}, fmt.Errorf("program jobs require the session process registry")
 	}
@@ -104,7 +118,7 @@ func (s *ProgramSupervisor) StartJob(ctx context.Context, invocation toolcontrac
 	if jobs == nil {
 		return commandprogram.StartedJob{}, ErrProgramStopped
 	}
-	return jobs.start(ctx, commandLine, func(jobCtx context.Context, handle string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	return jobs.start(ctx, commandLine, rest, func(jobCtx context.Context, handle string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		return run(hitl.WithStopContext(jobCtx, jobCtx), handle, streams)
 	})
 }
@@ -116,8 +130,8 @@ type runSupervision struct {
 	run *programRun
 }
 
-func (s runSupervision) StartJob(ctx context.Context, invocation toolcontract.OperationInvocation, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
-	return s.ProgramSupervisor.StartJob(ctx, invocation, jobCommandLine(s.run.sourceText(invocation.SourceUnitID), invocation.Span), run)
+func (s runSupervision) StartJob(ctx context.Context, invocation toolcontract.OperationInvocation, starts *commandprogram.StatementStarts, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
+	return s.ProgramSupervisor.StartJob(ctx, invocation, jobCommandLine(s.run.sourceText(invocation.SourceUnitID), invocation.Span), &jobRest{starts: starts, name: s.run.unstartedStatements}, run)
 }
 
 func jobCommandLine(source string, span toolcontract.SourceSpan) string {
@@ -293,11 +307,6 @@ func (s *ProgramSupervisor) StopProgram(programID string, reason bgprocess.Termi
 	}
 }
 
-// StopAll stops every session's programs, for the host disable control.
-func (s *ProgramSupervisor) StopAll() []string {
-	return s.end("", ErrProgramStopped, bgprocess.TerminationStoppedByUser)
-}
-
 func (s *ProgramSupervisor) end(sessionID string, cause error, reason bgprocess.TerminationReason) []string {
 	if s == nil {
 		return nil
@@ -310,7 +319,7 @@ func (s *ProgramSupervisor) end(sessionID string, cause error, reason bgprocess.
 	var cancels []context.CancelCauseFunc
 	var jobs []*supervisedJob
 	for id, program := range s.programs {
-		if (sessionID != "" && program.sessionID != sessionID) || program.closed {
+		if program.sessionID != sessionID || program.closed {
 			continue
 		}
 		program.closed = true

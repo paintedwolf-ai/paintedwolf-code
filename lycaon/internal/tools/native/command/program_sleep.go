@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // sleepOperation waits for the sum of its bound durations.
@@ -16,16 +17,16 @@ func sleepOperation(spec toolcontract.CommandSpecification) NativeOperation {
 	return preparedHostBuiltin(spec, func(request commandprogram.OperationRequest, bound commandprogram.BoundArgv) (hostedBody, error) {
 		operands := bound.Operands().Values()
 		if len(operands) == 0 {
-			return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "sleep", "reason": "requires a duration"})
+			return nil, projectpaths.RefuseArguments(spec.Name, spec.Argv)
 		}
 		var total time.Duration
 		for _, operand := range operands {
 			duration, ok := commandprogram.ParseDuration(operand)
 			if !ok {
-				return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "sleep", "operand": operand, "reason": "a duration such as 5, 0.5, 2m or 1h"})
+				return nil, projectpaths.RefuseOperandEarly(spec.Name, spec.Argv, operand, "a duration such as 5, 0.5, 2m or 1h")
 			}
 			if duration > time.Duration(1<<63-1)-total {
-				return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "sleep", "operand": operand})
+				return nil, projectpaths.RefuseOperandEarly(spec.Name, spec.Argv, operand, "a shorter duration")
 			}
 			total += duration
 		}

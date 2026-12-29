@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 
+	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
 )
 
@@ -38,7 +39,7 @@ type openAPISourceRef struct {
 func (r openAPISourceRef) String() string { return r.File + "#" + r.Pointer }
 
 type openAPISourceTree struct {
-	docs        map[string]any
+	docs        map[string]*yaml.Node
 	definitions []openAPISourceRef
 }
 
@@ -50,17 +51,24 @@ func sourceTree(r *invariants.Run) openAPISourceTree {
 }
 
 func loadOpenAPISourceTree(r *invariants.Run) (openAPISourceTree, error) {
-	tree := openAPISourceTree{docs: make(map[string]any)}
+	tree := openAPISourceTree{docs: make(map[string]*yaml.Node)}
 	for _, f := range r.Tree("docs/openapi", ".yaml") {
 		rel := filepath.ToSlash(f.Rel)
 		if _, skip := openAPINonFragmentFiles[rel]; skip || strings.HasPrefix(rel, "vocab/") {
 			continue // Vocabulary reaches the bundle through generated fragments.
 		}
-		var doc any
+		var doc yaml.Node
 		if err := yaml.Unmarshal(f.Bytes(), &doc); err != nil {
 			return tree, fmt.Errorf("parse %s: %w", rel, err)
 		}
-		tree.docs[rel] = doc
+		if len(doc.Content) != 1 {
+			return tree, fmt.Errorf("empty fragment %s", rel)
+		}
+		var checked any
+		if err := doc.Decode(&checked); err != nil {
+			return tree, fmt.Errorf("decode %s: %w", rel, err)
+		}
+		tree.docs[rel] = doc.Content[0]
 	}
 	if _, ok := tree.docs[openAPISourceRoot]; !ok {
 		return tree, fmt.Errorf("docs/openapi/%s missing", openAPISourceRoot)
@@ -74,11 +82,11 @@ func loadOpenAPISourceTree(r *invariants.Run) (openAPISourceTree, error) {
 			if !ok {
 				continue
 			}
-			members, ok := node.(map[string]any)
-			if !ok {
+			if node.Kind != yaml.MappingNode {
 				continue
 			}
-			for name := range members {
+			for i := 0; i < len(node.Content); i += 2 {
+				name := node.Content[i].Value
 				tree.definitions = append(tree.definitions, openAPISourceRef{
 					File:    file,
 					Pointer: "/" + strings.Join(append(append([]string{}, section...), openAPIEscapeToken(name)), "/"),
@@ -92,42 +100,43 @@ func loadOpenAPISourceTree(r *invariants.Run) (openAPISourceTree, error) {
 	return tree, nil
 }
 
-func (tree openAPISourceTree) reachable() (reached map[string][]string, dangling []string) {
-	reached = make(map[string][]string)
-	seen := make(map[openAPISourceRef]struct{})
-	var danglingSet []string
+type fragmentProblem struct {
+	site    snib.InputSite
+	message string
+}
 
-	queue := []openAPISourceRef{{File: openAPISourceRoot, Pointer: ""}}
+func (tree openAPISourceTree) reachable() (map[string][]string, []fragmentProblem) {
+	reached := make(map[string][]string)
+	seen := make(map[openAPISourceRef]bool)
+	var problems []fragmentProblem
+	queue := []openAPISourceRef{{File: openAPISourceRoot}}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		if _, done := seen[cur]; done {
+		if seen[cur] {
 			continue
 		}
-		seen[cur] = struct{}{}
-
-		doc, ok := tree.docs[cur.File]
-		if !ok {
-			danglingSet = append(danglingSet, cur.String()+" (no such fragment file)")
-			continue
-		}
-		node, ok := openAPINodeAt(doc, openAPIPointerTokens(cur.Pointer))
-		if !ok {
-			danglingSet = append(danglingSet, cur.String()+" (pointer not found)")
-			continue
-		}
+		seen[cur] = true
+		node, _ := openAPINodeAt(tree.docs[cur.File], openAPIPointerTokens(cur.Pointer))
 		reached[cur.File] = append(reached[cur.File], cur.Pointer)
-		for _, raw := range openAPICollectRefs(node) {
-			target, ok := resolveOpenAPIRef(cur.File, raw)
-			if !ok {
-				danglingSet = append(danglingSet, fmt.Sprintf("%s: unparsable $ref %q", cur.File, raw))
-				continue
+		for _, ref := range openAPICollectRefs(node) {
+			site := snib.InputSite{File: "docs/openapi/" + cur.File, Line: ref.Line, Key: "$ref:" + ref.Value}
+			target, ok := resolveOpenAPIRef(cur.File, ref.Value)
+			switch {
+			case !ok:
+				problems = append(problems, fragmentProblem{site, fmt.Sprintf("unparsable $ref %q", ref.Value)})
+			case tree.docs[target.File] == nil:
+				problems = append(problems, fragmentProblem{site, target.String() + " (no such fragment file)"})
+			default:
+				if _, ok := openAPINodeAt(tree.docs[target.File], openAPIPointerTokens(target.Pointer)); !ok {
+					problems = append(problems, fragmentProblem{site, target.String() + " (pointer not found)"})
+					continue
+				}
+				queue = append(queue, target)
 			}
-			queue = append(queue, target)
 		}
 	}
-	sort.Strings(danglingSet)
-	return reached, danglingSet
+	return reached, problems
 }
 
 // Referencing a parent pointer also includes its descendant definitions.
@@ -155,38 +164,46 @@ func resolveOpenAPIRef(fromFile, raw string) (openAPISourceRef, bool) {
 	}, true
 }
 
-func openAPICollectRefs(node any) []string {
-	var out []string
-	switch typed := node.(type) {
-	case map[string]any:
-		for key, value := range typed {
-			if key == "$ref" {
-				if s, ok := value.(string); ok {
-					out = append(out, s)
-					continue
-				}
+func openAPICollectRefs(node *yaml.Node) []*yaml.Node {
+	var out []*yaml.Node
+	switch node.Kind {
+	case yaml.MappingNode:
+		for i := 0; i < len(node.Content); i += 2 {
+			value := node.Content[i+1]
+			if node.Content[i].Value == "$ref" {
+				out = append(out, value)
+			} else {
+				out = append(out, openAPICollectRefs(value)...)
 			}
-			out = append(out, openAPICollectRefs(value)...)
 		}
-	case []any:
-		for _, item := range typed {
+	case yaml.DocumentNode, yaml.SequenceNode:
+		for _, item := range node.Content {
 			out = append(out, openAPICollectRefs(item)...)
 		}
+	case yaml.ScalarNode:
+		return nil
+	case yaml.AliasNode:
+		return openAPICollectRefs(node.Alias)
 	}
 	return out
 }
 
-func openAPINodeAt(doc any, tokens []string) (any, bool) {
-	node := doc
+func openAPINodeAt(node *yaml.Node, tokens []string) (*yaml.Node, bool) {
 	for _, token := range tokens {
-		asMap, ok := node.(map[string]any)
-		if !ok {
+		if node.Kind != yaml.MappingNode {
 			return nil, false
 		}
-		node, ok = asMap[token]
-		if !ok {
+		var child *yaml.Node
+		for i := 0; i < len(node.Content); i += 2 {
+			if node.Content[i].Value == token {
+				child = node.Content[i+1]
+				break
+			}
+		}
+		if child == nil {
 			return nil, false
 		}
+		node = child
 	}
 	return node, true
 }
@@ -214,7 +231,8 @@ func openAPISourceNoOrphanDefinitions(r *invariants.Run) {
 	reached, _ := tree.reachable()
 	for _, def := range tree.definitions {
 		if !openAPIDefinitionLive(reached, def) {
-			r.Report("docs/openapi/%s is unreachable from root.yaml", def)
+			node, _ := openAPINodeAt(tree.docs[def.File], openAPIPointerTokens(def.Pointer))
+			r.ReportInput(snib.InputSite{File: "docs/openapi/" + def.File, Line: node.Line, Key: def.Pointer}, "docs/openapi/%s is unreachable from root.yaml", def)
 		}
 	}
 }
@@ -222,7 +240,7 @@ func openAPISourceNoOrphanDefinitions(r *invariants.Run) {
 func openAPISourceRefsResolve(r *invariants.Run) {
 	_, dangling := sourceTree(r).reachable()
 	for _, ref := range dangling {
-		r.Report("docs/openapi $ref resolves to nothing: %s", ref)
+		r.ReportInput(ref.site, "docs/openapi $ref resolves to nothing: %s", ref.message)
 	}
 }
 
@@ -231,15 +249,15 @@ func openAPISourceFragmentsAllLive(r *invariants.Run) {
 	reached, _ := tree.reachable()
 	for file := range tree.docs {
 		if file != openAPISourceRoot && len(reached[file]) == 0 {
-			r.Report("docs/openapi/%s has nothing reachable from root.yaml", file)
+			r.ReportInput(snib.InputSite{File: "docs/openapi/" + file, Line: tree.docs[file].Line, Key: file}, "docs/openapi/%s has nothing reachable from root.yaml", file)
 		}
 	}
 }
 
 var sourceRules = []invariants.Invariant{
-	{Name: "openapi-sources-have-no-orphan-definitions", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceNoOrphanDefinitions},
-	{Name: "openapi-source-refs-resolve", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceRefsResolve},
-	{Name: "openapi-source-fragments-are-live", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceFragmentsAllLive},
+	{Name: "openapi-sources-have-no-orphan-definitions", Claim: "Source definitions are reachable from the root.", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceNoOrphanDefinitions},
+	{Name: "openapi-source-refs-resolve", Claim: "Every source reference resolves to a definition.", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceRefsResolve},
+	{Name: "openapi-source-fragments-are-live", Claim: "Each source fragment contributes a reachable definition.", Anchors: []invariants.Anchor{sourceRoot}, Check: openAPISourceFragmentsAllLive},
 }
 
 var sourceRoot = invariants.File("docs/openapi/" + openAPISourceRoot)

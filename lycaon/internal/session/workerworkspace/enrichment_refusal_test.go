@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -23,9 +24,13 @@ type enrichmentJobs struct {
 	claimErr  error
 	claimTask *api.WorkerTask
 	claims    int
+	readErr   error
 }
 
 func (q *enrichmentJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	if q.readErr != nil {
+		return nil, false, q.readErr
+	}
 	task, found := q.Get(id)
 	return task, found, nil
 }
@@ -33,7 +38,7 @@ func (q *enrichmentJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask
 func (j *enrichmentJobs) Get(id string) (*api.WorkerTask, bool) {
 	return j.task, j.task != nil && id == j.task.ID
 }
-func (j *enrichmentJobs) ReviewsWorker(context.Context, *api.WorkerTask) bool { return false }
+func (*enrichmentJobs) CheckFolder(context.Context, string) error { return nil }
 
 func (j *enrichmentJobs) ClaimWorkerBranch(context.Context, string) (*api.WorkerTask, error) {
 	j.claims++
@@ -42,7 +47,7 @@ func (j *enrichmentJobs) ClaimWorkerBranch(context.Context, string) (*api.Worker
 
 func TestReadWorkerEnrichmentKeepsProjectSourcesAndContextIdentity(t *testing.T) {
 	service := New(nil, nil, nil)
-	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "read-job"}}
+	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "read-job", WorkspaceKind: api.WorkerWorkspaceKindProject}}
 	service.SetTasks(jobs)
 	service.SetBranches(jobs)
 	input := tools.ToolContext{Identity: tools.InvocationIdentity{RootSessionID: "retained-root"}}
@@ -87,9 +92,117 @@ func TestWorkerWorkspaceUnavailableForKnownJob(t *testing.T) {
 	}
 }
 
+func TestReviewRequiresItsSealedFolder(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "save layout", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), workspace.JobMeta{
+		SnapshotComplete: true, Roots: []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: root, IsPrimary: true}},
+	}))
+	branch := &boundBranch{}
+	service := New(nil, nil, func(path string) (tools.BranchWorkspace, error) {
+		if path != root {
+			t.Fatalf("review opened %s", path)
+		}
+		return branch, nil
+	})
+	t.Cleanup(service.Close)
+	child := &api.Session{ID: "child", ParentSessionID: "parent"}
+	input := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "review"}}
+	task := api.WorkerTask{ID: "review", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: api.WorkerWorkspaceKindUnreadable}
+	jobs := &enrichmentJobs{task: &task}
+	service.SetTasks(jobs)
+	service.SetBranches(jobs)
+	if out, err := service.Enrich(t.Context(), child, input); !errors.Is(err, ErrTaskUnavailable) || !reflect.DeepEqual(out, input) || jobs.claims != 0 {
+		t.Fatalf("unreadable round: %+v %v, claims %d", out, err, jobs.claims)
+	}
+	task.WorkspaceKind = api.WorkerWorkspaceKindReviewedState
+	task.ReviewOf = "result"
+	claimed := task
+	jobs.claimTask = &claimed
+	for _, withRoot := range []bool{false, true} {
+		if withRoot {
+			claimed.WorkspaceRoot = root
+		}
+		enriched, first := service.Enrich(t.Context(), child, input)
+		ensured, second := service.EnsureBranch(t.Context(), input)
+		if !withRoot {
+			if first == nil || second == nil {
+				t.Fatalf("missing folder admitted: %v, %v", first, second)
+			}
+			continue
+		}
+		testutil.FailErr(t, "enrich reviewer", first)
+		testutil.FailErr(t, "ensure reviewer", second)
+		for _, out := range []tools.ToolContext{enriched, ensured} {
+			if !out.Source.ReadOnly || out.Source.WorkerBranchRoot != root || out.Source.BranchWorkspace != branch || out.Source.SourceWorkspaceKind != api.SourceWorkspaceKindWorker {
+				t.Fatalf("review routed to %+v", out.Source)
+			}
+		}
+	}
+}
+
+func TestIsolatedReadOnlyAndUnreadableNeverFallBackToProject(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "save layout", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), workspace.JobMeta{
+		SnapshotComplete: true, Roots: []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: root, IsPrimary: true}},
+	}))
+	branch := &boundBranch{}
+	service := New(nil, nil, func(path string) (tools.BranchWorkspace, error) {
+		if path != root {
+			t.Fatalf("opened unexpected root %s", path)
+		}
+		return branch, nil
+	})
+	t.Cleanup(service.Close)
+	child := &api.Session{ID: "child", ParentSessionID: "parent"}
+	input := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "iso-read"}}
+
+	// Isolated read-only job with empty root from ClaimWorkerBranch must fail both Enrich and EnsureBranch.
+	task := api.WorkerTask{
+		ID:            "iso-read",
+		Scope:         &api.TaskScope{Mode: api.TaskScopeModeRead},
+		WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true},
+		WorkspaceKind: api.WorkerWorkspaceKindOwnFolder,
+	}
+	claimed := task
+	jobs := &enrichmentJobs{task: &task, claimTask: &claimed}
+	service.SetTasks(jobs)
+	service.SetBranches(jobs)
+	if _, err := service.Enrich(t.Context(), child, input); err == nil {
+		t.Fatal("Enrich accepted isolated read-only job with empty claimed root")
+	}
+	if _, err := service.EnsureBranch(t.Context(), input); err == nil {
+		t.Fatal("EnsureBranch fell back to project for isolated read-only job with empty root")
+	}
+
+	// Once ClaimWorkerBranch provides the folder, both Enrich and EnsureBranch bind it read-only.
+	claimed.WorkspaceRoot = root
+	enriched, err := service.Enrich(t.Context(), child, input)
+	testutil.FailErr(t, "enrich isolated read-only", err)
+	ensured, err := service.EnsureBranch(t.Context(), input)
+	testutil.FailErr(t, "ensure isolated read-only", err)
+	for _, out := range []tools.ToolContext{enriched, ensured} {
+		if !out.Source.ReadOnly || out.Source.WorkerBranchRoot != root || out.Source.BranchWorkspace != branch || out.Source.SourceWorkspaceKind != api.SourceWorkspaceKindWorker {
+			t.Fatalf("isolated read-only routed to %+v", out.Source)
+		}
+	}
+
+	// Unreadable or empty WorkspaceKind must fail closed on both Enrich and EnsureBranch.
+	for _, badKind := range []api.WorkerWorkspaceKind{api.WorkerWorkspaceKindUnreadable, ""} {
+		bad := api.WorkerTask{ID: "iso-read", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: badKind}
+		jobs.task = &bad
+		jobs.claimTask = &bad
+		if _, err := service.Enrich(t.Context(), child, input); !errors.Is(err, ErrTaskUnavailable) {
+			t.Fatalf("Enrich(%q) err = %v, want ErrTaskUnavailable", badKind, err)
+		}
+		if _, err := service.EnsureBranch(t.Context(), input); err == nil {
+			t.Fatalf("EnsureBranch(%q) fell back to project, want error", badKind)
+		}
+	}
+}
+
 func TestWorkerBranchClaimFailurePreservesInvocation(t *testing.T) {
 	cause := errors.New("branch allocation failed")
-	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "write-job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}, claimErr: cause}
+	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "write-job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}, claimErr: cause}
 	service := New(nil, nil, nil)
 	service.SetTasks(jobs)
 	service.SetBranches(jobs)
@@ -105,13 +218,14 @@ type writeReservations struct {
 	Calls
 	paths          []string
 	session, agent string
+	err            error
 }
 
 func (c *writeReservations) Reserve(_ context.Context, session string, paths []string, agent string) (*call.ReservationResult, error) {
 	c.session = session
 	c.agent = agent
 	c.paths = append(c.paths, paths...)
-	return &call.ReservationResult{}, nil
+	return &call.ReservationResult{}, c.err
 }
 func TestWorkerWriteReservesNormalizedTouchAndRefusesReadScopedMutation(t *testing.T) {
 	service := New(nil, nil, nil)
@@ -122,20 +236,29 @@ func TestWorkerWriteReservesNormalizedTouchAndRefusesReadScopedMutation(t *testi
 	service.SetBranches(jobs)
 	ctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job", HandoffSessionID: "parent", HandoffAgentID: "job"}}
 	testutil.FailErr(t, "reserve write", service.BeforeWorkerWrite(t.Context(), ctx, "folder/../item.txt"))
-	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, []string{"item.txt"}) || !reflect.DeepEqual(service.Touches.Paths("job"), []string{"item.txt"}) {
+	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, []string{"item.txt"}) || len(service.Touches.Paths("job")) != 0 {
 		t.Fatalf("reservation=%+v touches=%v", calls, service.Touches.Paths("job"))
+	}
+	service.AfterWorkerWrite(t.Context(), ctx, tools.WorkerFileObservationFacts{RelPath: "item.txt"})
+	calls.err = errors.New("reservation failed")
+	if err := service.BeforeWorkerWrite(t.Context(), ctx, "failed.txt"); !errors.Is(err, calls.err) || !reflect.DeepEqual(service.Touches.Paths("job"), []string{"item.txt"}) {
+		t.Fatalf("failed reservation changed touches: err=%v paths=%v", err, service.Touches.Paths("job"))
 	}
 	jobs.task.Scope = &api.TaskScope{Mode: api.TaskScopeModeRead}
 	err := service.BeforeWorkerWrite(t.Context(), ctx, "other.txt")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != policycode.TaskScopeReadMutationDenied || len(calls.paths) != 1 || len(service.Touches.Paths("job")) != 1 {
+	if !errors.As(err, &reject) || reject.Code != policycode.TaskScopeReadMutationDenied || len(calls.paths) != 2 || len(service.Touches.Paths("job")) != 1 {
 		t.Fatalf("read worker changed touch/reservation err=%v calls=%+v", err, calls)
+	}
+	jobs.readErr = errors.New("job unreadable")
+	if err := service.BeforeWorkerWrite(t.Context(), ctx, "other.txt"); !errors.Is(err, jobs.readErr) || len(calls.paths) != 2 || len(service.Touches.Paths("job")) != 1 {
+		t.Fatalf("a worker of unknown scope wrote: err=%v calls=%+v", err, calls)
 	}
 }
 
 func TestReadBranchClaimKeepsProjectSourceRouting(t *testing.T) {
 	service := New(nil, nil, nil)
-	jobs := &enrichmentJobs{claimTask: &api.WorkerTask{ID: "read-job", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}}
+	jobs := &enrichmentJobs{claimTask: &api.WorkerTask{ID: "read-job", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: api.WorkerWorkspaceKindProject}}
 	service.SetTasks(jobs)
 	service.SetBranches(jobs)
 	input := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "read-job"}, Source: tools.InvocationSource{SourceWorkspaceKind: api.SourceWorkspaceKindWorker}}
@@ -162,7 +285,10 @@ func TestWriteWorkerEnrichmentBindsPersistedBranchRoots(t *testing.T) {
 		}
 		return branch, nil
 	})
-	service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{ID: "write-job", WorkspaceRoot: root, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}})
+	defer service.Close()
+	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "write-job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}}
+	service.SetTasks(jobs)
+	service.SetBranches(jobs)
 	out, err := service.Enrich(t.Context(), &api.Session{ID: "child", ParentSessionID: "parent"}, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "write-job"}})
 	testutil.FailErr(t, "bind write branch invocation", err)
 	if out.Source.RecordViewProcess == nil {
@@ -187,7 +313,7 @@ func TestEnsureBranchClaimsAndBindsWriteBranch(t *testing.T) {
 		return branch, nil
 	})
 	defer service.Close()
-	jobs := &enrichmentJobs{claimTask: &api.WorkerTask{ID: "write-job", WorkspaceRoot: root, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}}
+	jobs := &enrichmentJobs{claimTask: &api.WorkerTask{ID: "write-job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}}
 	service.SetTasks(jobs)
 	service.SetBranches(jobs)
 	out, err := service.EnsureBranch(t.Context(), tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "write-job"}})
@@ -200,11 +326,79 @@ func TestEnsureBranchClaimsAndBindsWriteBranch(t *testing.T) {
 func TestWorkerBranchProviderRequiredBeforeMutation(t *testing.T) {
 	service := New(nil, nil, nil)
 	defer service.Close()
-	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "write-job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}}
+	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "write-job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}}
 	service.SetTasks(jobs)
 	input := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "write-job", RootSessionID: "root"}}
 	out, err := service.Enrich(t.Context(), &api.Session{ID: "child", ParentSessionID: "parent"}, input)
 	if err == nil || !reflect.DeepEqual(out, input) || jobs.claims != 0 {
 		t.Fatalf("missing branch provider: context=%+v error=%v claims=%d", out, err, jobs.claims)
+	}
+}
+
+type stubReviewAssignments struct {
+	bindings map[string]*reviewcoverage.Binding
+	err      error
+}
+
+func (s stubReviewAssignments) ReviewBinding(_ context.Context, id string) (*reviewcoverage.Binding, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.bindings[id], nil
+}
+
+func TestWorkerEnrichBindsAuthoritativeRecordsTopology(t *testing.T) {
+	service := New(nil, nil, nil)
+	defer service.Close()
+	// Two independent worker principals scheduled on the SAME runner must never
+	// receive SandboxID from task.RunnerID (runner equality != sandbox ownership).
+	service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{
+		ID:             "rev-job-1",
+		WorkerRecordID: "worker-1",
+		LegID:          "leg-review-1",
+		RunnerID:       "shared-runner-1",
+		Scope:          &api.TaskScope{Mode: api.TaskScopeModeRead},
+		WorkspaceKind:  api.WorkerWorkspaceKindProject,
+	}})
+	service.SetReviewAssignments(stubReviewAssignments{
+		bindings: map[string]*reviewcoverage.Binding{
+			"rev-job-1": {ID: "assign-1"},
+		},
+	})
+	out1, err := service.Enrich(t.Context(), &api.Session{ID: "sess-rev-1", ParentSessionID: "sess-root"}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-1"},
+	})
+	testutil.FailErr(t, "enrich worker 1 topology", err)
+	if out1.Identity.WorkerJobID != "rev-job-1" || out1.Identity.WorkerRecordID != "worker-1" || out1.Identity.WorkerLegID != "leg-review-1" || out1.Host.SandboxID != "" || !out1.Host.ReviewAssignments["assign-1"] || len(out1.Host.ReviewAssignments) != 1 {
+		t.Fatalf("authoritative worker 1 bindings = id:%+v host:%+v", out1.Identity, out1.Host)
+	}
+
+	service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{
+		ID:             "rev-job-2",
+		WorkerRecordID: "worker-2",
+		LegID:          "leg-review-2",
+		RunnerID:       "shared-runner-1",
+		Scope:          &api.TaskScope{Mode: api.TaskScopeModeRead},
+		WorkspaceKind:  api.WorkerWorkspaceKindProject,
+	}})
+	service.SetReviewAssignments(stubReviewAssignments{
+		bindings: map[string]*reviewcoverage.Binding{
+			"rev-job-2": {ID: "assign-2"},
+		},
+	})
+	out2, err := service.Enrich(t.Context(), &api.Session{ID: "sess-rev-2", ParentSessionID: "sess-root"}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-2"},
+	})
+	testutil.FailErr(t, "enrich worker 2 topology", err)
+	if out2.Identity.WorkerJobID != "rev-job-2" || out2.Identity.WorkerRecordID != "worker-2" || out2.Identity.WorkerLegID != "leg-review-2" || out2.Host.SandboxID != "" || !out2.Host.ReviewAssignments["assign-2"] || len(out2.Host.ReviewAssignments) != 1 {
+		t.Fatalf("authoritative worker 2 bindings = id:%+v host:%+v", out2.Identity, out2.Host)
+	}
+
+	// Review assignment lookup error fails closed.
+	service.SetReviewAssignments(stubReviewAssignments{err: errors.New("db unavailable")})
+	if _, err := service.Enrich(t.Context(), &api.Session{ID: "sess-rev-1", ParentSessionID: "sess-root"}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-1"},
+	}); err == nil {
+		t.Fatal("review assignment lookup error must fail closed")
 	}
 }

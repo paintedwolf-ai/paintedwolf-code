@@ -18,17 +18,21 @@ type ProgramStage struct {
 type StageLease interface {
 	Refusals() confine.SandboxRefusals
 	OnRefusal(func())
+	ObservedHosts() []confine.EgressHost
+	HostsOmitted() int
 }
 
 // ProgramHistory is the confinement a program gathered before its job
 // existed: the first applied boundary and the stages that already settled.
 type ProgramHistory struct {
-	Boundary      confine.Boundary
-	Report        confine.Report
-	Settled       confine.SandboxRefusals
-	Network       []confine.EgressHost
-	GitTransports []confine.GitTransportObservation
-	RefusalsShown int
+	Boundary confine.Boundary
+	Report   confine.Report
+	Settled  confine.SandboxRefusals
+	Network  []confine.EgressHost
+	// NetworkOmitted counts connections that Network does not name.
+	NetworkOmitted int
+	GitTransports  []confine.GitTransportObservation
+	RefusalsShown  int
 }
 
 // Settle records one stage that settled before the job existed.
@@ -38,6 +42,9 @@ func (h *ProgramHistory) Settle(stage ProgramStage, refusals confine.SandboxRefu
 	}
 	h.Settled = h.Settled.Merge(refusals)
 	h.Network = append(h.Network, network...)
+	if stage.Lease != nil {
+		h.NetworkOmitted += stage.Lease.HostsOmitted()
+	}
 	for _, transport := range transports {
 		h.GitTransports = append(h.GitTransports, transport.Clone())
 	}
@@ -49,6 +56,7 @@ func (proc *Process) seed(history ProgramHistory) {
 	proc.boundary, proc.facts.Report = history.Boundary, history.Report
 	proc.program.settled = history.Settled
 	proc.program.network = append([]confine.EgressHost(nil), history.Network...)
+	proc.program.networkOmitted = history.NetworkOmitted
 	for _, transport := range history.GitTransports {
 		proc.program.transports = append(proc.program.transports, transport.Clone())
 	}
@@ -58,10 +66,23 @@ func (proc *Process) seed(history ProgramHistory) {
 // programStages gathers a program job's stage confinement: live leases while
 // their processes run, then each stage's settled reports.
 type programStages struct {
-	live       []StageLease
-	settled    confine.SandboxRefusals
-	network    []confine.EgressHost
-	transports []confine.GitTransportObservation
+	live           []StageLease
+	settled        confine.SandboxRefusals
+	network        []confine.EgressHost
+	networkOmitted int
+	transports     []confine.GitTransportObservation
+}
+
+// endLocked closes the account of a program whose job is over. What a stage
+// that did not settle still reports has nowhere to go, so its last refusals are
+// lost.
+func (p *programStages) endLocked() {
+	for _, lease := range p.live {
+		p.settled = p.settled.Merge(lease.Refusals()).Losing(confine.WitnessIncomplete)
+		p.network = append(p.network, lease.ObservedHosts()...)
+		p.networkOmitted += lease.HostsOmitted()
+	}
+	p.live = nil
 }
 
 // JobConfinement is a job's confinement facts captured at one moment. A pipeline
@@ -84,11 +105,7 @@ func (c JobConfinement) Refusals() confine.SandboxRefusals {
 	if c.stages == nil {
 		return c.spawn.Refusals()
 	}
-	out := c.stages.settled
-	if c.settled != nil {
-		out = out.Merge(c.settled.Refusals)
-	}
-	return out
+	return c.stages.settled
 }
 
 // SettledRefusals waits for an ended pipeline's last reports; program stages
@@ -108,27 +125,46 @@ func (c JobConfinement) Network() []confine.EgressHost {
 	return append([]confine.EgressHost(nil), c.stages.network...)
 }
 
+// destinationsLocked is every destination the job has reached, also by
+// stages still running, and how many connections those do not name.
+func (proc *Process) destinationsLocked() ([]confine.EgressHost, int) {
+	if proc.kind != processKindProgram {
+		return proc.facts.MediatedNetwork(), proc.facts.Action.HostsOmitted()
+	}
+	network, omitted := slices.Clone(proc.program.network), proc.program.networkOmitted
+	for _, lease := range proc.program.live {
+		network = append(network, lease.ObservedHosts()...)
+		omitted += lease.HostsOmitted()
+	}
+	return network, omitted
+}
+
 // GitTransports returns verified transport mediation observations recorded across stages.
 func (c JobConfinement) GitTransports() []confine.GitTransportObservation {
-	var out []confine.GitTransportObservation
-	if c.settled != nil {
-		for _, tr := range c.settled.GitTransports {
-			out = append(out, tr.Clone())
-		}
+	if c.stages == nil {
+		return nil
 	}
-	if c.stages != nil {
-		for _, tr := range c.stages.transports {
-			if !slices.ContainsFunc(out, func(existing confine.GitTransportObservation) bool {
-				return existing.ExecutionID != "" && existing.ExecutionID == tr.ExecutionID
-			}) {
-				out = append(out, tr.Clone())
-			}
-		}
+	var out []confine.GitTransportObservation
+	for _, tr := range c.stages.transports {
+		out = append(out, tr.Clone())
 	}
 	return out
 }
 
-// MergedObservation combines stage-level stamped refusal facts with any settled root program observation.
+// RefusalContext is what the job observed that attributes a denial.
+func (c JobConfinement) RefusalContext(running bool, reason TerminationReason, settledProcesses int) confine.RefusalContext {
+	return confine.RefusalContext{
+		MediatedNetwork:        c.Network(),
+		RemotePackageExecution: c.Report.RemotePackageExecution,
+		Running:                running,
+		TerminationReason:      string(reason),
+		SettledProcesses:       settledProcesses,
+		Refusals:               c.Refusals(),
+		GitTransports:          c.GitTransports(),
+	}
+}
+
+// MergedObservation adds to what the job's stages reported how its program ended.
 func (c JobConfinement) MergedObservation(stamped confine.Observation) confine.Observation {
 	if c.settled == nil {
 		return stamped
@@ -198,6 +234,7 @@ func (r *Registry) AttachProgramStage(ctx context.Context, sessionID, handle str
 		proc.program.live = slices.Delete(proc.program.live, i, i+1)
 		proc.program.settled = proc.program.settled.Merge(refusals)
 		proc.program.network = append(proc.program.network, network...)
+		proc.program.networkOmitted += stage.Lease.HostsOmitted()
 		for _, tr := range transports {
 			proc.program.transports = append(proc.program.transports, tr.Clone())
 		}

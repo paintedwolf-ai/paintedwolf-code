@@ -49,10 +49,3 @@ func startOnTerminal(cmd *exec.Cmd, terminal *os.File) error {
 	}
 	return nil
 }
-
-func (p *ptySession) Resize(size WinSize) error {
-	if p.main == nil {
-		return fmt.Errorf("pty main closed")
-	}
-	return resizePTY(p.main, normalizeWinSize(size))
-}

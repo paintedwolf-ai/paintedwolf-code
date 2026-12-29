@@ -68,6 +68,8 @@ type EndpointDecider func(ctx context.Context, lineage string, ep Endpoint) bool
 type EndpointDecision struct {
 	Allowed bool
 	Reason  string
+	// Attempt numbers the attempt in the order of decisions.
+	Attempt uint64
 }
 
 // EndpointReasonDecider returns an endpoint decision and its recorded reason.
@@ -371,7 +373,7 @@ func (b *Broker) handle(w http.ResponseWriter, r *http.Request) {
 		writeBrokerRefusal(w, peer, refusal)
 		return
 	}
-	if !b.allowedEndpoint(r.Context(), peer.Lineage, ep) {
+	if !b.allowedEndpoint(r.Context(), peer.Lineage, &ep) {
 		http.Error(w, BlockedMarker+": egress to this host is not allowed; review it in Settings → Approvals", http.StatusForbidden)
 		return
 	}
@@ -399,7 +401,7 @@ func (b *Broker) handleConnect(w http.ResponseWriter, r *http.Request, peer Peer
 		writeBrokerRefusal(w, peer, refusal)
 		return
 	}
-	if !b.allowedEndpoint(r.Context(), peer.Lineage, ep) {
+	if !b.allowedEndpoint(r.Context(), peer.Lineage, &ep) {
 		http.Error(w, BlockedMarker+": egress to this host is not allowed; review it in Settings → Approvals", http.StatusForbidden)
 		return
 	}

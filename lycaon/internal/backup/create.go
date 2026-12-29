@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/editoroutbox"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/localdata"
@@ -66,7 +65,7 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	if err := captureEditorOutbox(ctx, opts.ConfigDir, tmpDir, nil); err != nil {
+	if err := captureOpenDirectories(ctx, opts.ConfigDir, tmpDir, nil); err != nil {
 		return Manifest{}, err
 	}
 	snapshotPath := filepath.Join(tmpDir, storeRelPath)
@@ -99,13 +98,17 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 		}
 	}
 
+	branches, err := pinBranchRecords(ctx, opts.ConfigDir, tmpDir, snapshot, files)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
+	}
 	replaceRelDirs := localdata.BackupRelDirs()
 	for _, dir := range replaceRelDirs {
 		base := opts.ConfigDir
-		if dir == editoroutbox.Directory() {
+		if capturedWhileOpen(dir) {
 			base = tmpDir
 		}
-		if err := collectDurableDir(ctx, base, dir, files, branchCapture{}, maxArchiveEntries); err != nil {
+		if err := collectDurableDir(ctx, base, dir, files, branchCapture{placed: branches.placed, pinned: true}, maxArchiveEntries); err != nil {
 			return Manifest{}, err
 		}
 	}
@@ -115,9 +118,8 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 
 	ctx, closeClosureSession := ensureGitClosureSession(ctx)
 	defer closeClosureSession()
-	branches, err := unsealedBranchTreesInFiles(ctx, opts.ConfigDir, snapshot, files)
-	if err != nil {
-		return Manifest{}, err
+	if err := branches.selectUnsealed(ctx, files); err != nil {
+		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
 	}
 	if err := branches.verifyPresent(opts.ConfigDir); err != nil {
 		return Manifest{}, err
@@ -128,11 +130,14 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 		}
 	}
 
-	if err := collectPlacedBranchTrees(ctx, opts.ConfigDir, files, branches, maxArchiveEntries); err != nil {
+	if err := branches.collectPlaced(ctx, opts.ConfigDir, files, false, maxArchiveEntries); err != nil {
 		return Manifest{}, err
 	}
 
-	if err := validateArchiveReferences(ctx, snapshot, files, captureEveryTree); err != nil {
+	if err := branches.verifyCopyRecords(opts.ConfigDir, files); err != nil {
+		return Manifest{}, err
+	}
+	if err := validateArchiveReferences(ctx, snapshot, files, branches.names(), captureEveryTree); err != nil {
 		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
 	}
 
@@ -165,7 +170,7 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 		return manifest.Files[i].RelPath < manifest.Files[j].RelPath
 	})
 
-	digest, err := writeArchive(ctx, destPath, manifest, files)
+	digest, err := writeArchive(ctx, opts.ConfigDir, destPath, manifest, files)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -192,11 +197,15 @@ func collectDurableDir(ctx context.Context, configDir, relDir string, files map[
 		if err != nil {
 			return err
 		}
-		if !branches.includes(filepath.ToSlash(rel), entry.IsDir()) {
+		slashRel := filepath.ToSlash(rel)
+		if !branches.includes(slashRel, entry.IsDir()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if _, ok := storableArchivePath(slashRel); !ok {
+			return fmt.Errorf("entry path cannot be stored: %q", slashRel)
 		}
 		if entry.IsDir() {
 			return nil
@@ -211,16 +220,16 @@ func collectDurableDir(ctx context.Context, configDir, relDir string, files map[
 		} else if !info.Mode().IsRegular() {
 			return fmt.Errorf("durable path is not a regular file: %s", path)
 		}
-		if _, exists := files[filepath.ToSlash(rel)]; exists {
+		if _, exists := files[slashRel]; exists {
 			return nil
 		}
 		if len(files)+1 >= entryLimit {
 			return fmt.Errorf("archive contains too many entries")
 		}
-		if strings.HasPrefix(filepath.ToSlash(rel), enginepaths.WorkerBranchesDirName+"/") && workerMetadataPath(filepath.ToSlash(rel), false) && kind != fileKindRegular {
+		if strings.HasPrefix(slashRel, enginepaths.WorkerBranchesDirName+"/") && workerMetadataPath(slashRel, false) && kind != fileKindRegular {
 			return fmt.Errorf("worker layout metadata must be a regular file")
 		}
-		files[filepath.ToSlash(rel)] = archiveSource{path: path, kind: kind, mode: info.Mode().Perm(), shareBody: immutableRecoveryBody(rel, info)}
+		files[slashRel] = archiveSource{path: path, kind: kind, mode: info.Mode().Perm(), shareBody: immutableRecoveryBody(rel, info)}
 		return nil
 	})
 	if err != nil {
@@ -229,12 +238,12 @@ func collectDurableDir(ctx context.Context, configDir, relDir string, files map[
 	return nil
 }
 
-func writeArchive(ctx context.Context, destPath string, manifest Manifest, files map[string]archiveSource) (string, error) {
+func writeArchive(ctx context.Context, root, destPath string, manifest Manifest, files map[string]archiveSource) (string, error) {
 	reader, writer := io.Pipe()
 	digest := sha256.New()
 	streamDone := make(chan error, 1)
 	go func() {
-		err := streamArchive(ctx, writer, manifest, files)
+		err := streamArchive(ctx, root, writer, manifest, files)
 		_ = writer.CloseWithError(err)
 		streamDone <- err
 	}()
@@ -268,7 +277,7 @@ func writeArchive(ctx context.Context, destPath string, manifest Manifest, files
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
-func streamArchive(ctx context.Context, dest io.Writer, manifest Manifest, files map[string]archiveSource) error {
+func streamArchive(ctx context.Context, root string, dest io.Writer, manifest Manifest, files map[string]archiveSource) error {
 	manifestRaw, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return err
@@ -286,7 +295,7 @@ func streamArchive(ctx context.Context, dest io.Writer, manifest Manifest, files
 			err = ctxErr
 			break
 		}
-		err = writeZipSource(ctx, zw, fe, files[fe.RelPath])
+		err = writeZipSource(ctx, root, zw, fe, files[fe.RelPath])
 	}
 	if closeErr := zw.Close(); err == nil {
 		err = closeErr
@@ -303,14 +312,14 @@ func writeZipBytes(zw *zip.Writer, name string, data []byte) error {
 	return err
 }
 
-func writeZipSource(ctx context.Context, zw *zip.Writer, fe FileEntry, source archiveSource) error {
+func writeZipSource(ctx context.Context, root string, zw *zip.Writer, fe FileEntry, source archiveSource) error {
 	dest, err := zw.Create(fe.RelPath)
 	if err != nil {
 		return err
 	}
 	h := sha256.New()
 	if source.kind == fileKindSymlink {
-		target, readErr := archiveLinkTarget(fe.RelPath, source.path)
+		target, readErr := storedLinkTarget(root, fe.RelPath, source.path)
 		if readErr != nil {
 			return fmt.Errorf("%w: read %s: %w", ErrCaptureIncomplete, fe.RelPath, readErr)
 		}
@@ -338,34 +347,10 @@ func writeZipSource(ctx context.Context, zw *zip.Writer, fe FileEntry, source ar
 	return nil
 }
 
-// Make absolute links within a retained checkout relocatable. An unclean
-// path could cross an alias before a parent step, changing its meaning.
-func archiveLinkTarget(rel, path string) (string, error) {
-	target, err := os.Readlink(path)
-	if err != nil || !filepath.IsAbs(target) || filepath.Clean(target) != target {
-		return target, err
-	}
-	tree := branchTreeRoot(rel)
-	if tree == "" {
-		return target, nil
-	}
-	root := path
-	for range strings.Count(rel[len(tree):], "/") {
-		root = filepath.Dir(root)
-	}
-	if !pathWithinRoot(root, target) {
-		return target, nil
-	}
-	return filepath.Rel(filepath.Dir(path), target)
-}
-
 func archiveDigest(ctx context.Context, root, rel string, source archiveSource) (string, int64, error) {
 	if source.kind == fileKindSymlink {
-		target, err := archiveLinkTarget(rel, source.path)
+		target, err := storedLinkTarget(root, rel, source.path)
 		if err != nil {
-			return "", 0, err
-		}
-		if err := validateSymlinkTarget(root, rel, []byte(target)); err != nil {
 			return "", 0, err
 		}
 		return sha256Hex([]byte(target)), int64(len(target)), nil

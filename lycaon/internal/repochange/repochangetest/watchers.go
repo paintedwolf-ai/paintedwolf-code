@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -41,6 +43,12 @@ func Suite() func() {
 
 func Watch(t testing.TB, root string) {
 	t.Helper()
+	testutil.FailErr(t, "start watcher fixture", startWatch(t, root))
+	repochange.SettleRootStatus(t.Context(), root, 5*time.Second)
+}
+
+func startWatch(t testing.TB, root string) error {
+	t.Helper()
 	Acquire(t)
 	var directories []repochange.WatchDirectory
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -55,16 +63,23 @@ func Watch(t testing.TB, root string) {
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("enumerate watcher fixture: %v", err)
+		return fmt.Errorf("enumerate watcher fixture: %w", err)
 	}
 	repochange.EnsureRoot(t.Context(), root)
 	repochange.SeedExistingWatch(t.Context(), root, directories)
 	t.Cleanup(func() { repochange.CloseRoot(root) })
-	testutil.WaitFor(t, "watcher fixture coverage is complete", func() bool { return repochange.Coverage(root).Complete })
-	if coverage := repochange.Coverage(root); !coverage.Complete {
-		t.Fatalf("watcher fixture is incomplete: %+v", coverage)
+	// Registration is synchronous. Only a bound, healthy stream can finish opening.
+	var coverage repochange.WatchCoverage
+	testutil.WaitFor(t, "watcher fixture opening", func() bool {
+		coverage = repochange.Coverage(root)
+		return coverage.Complete || !coverage.Watching || coverage.Faulted || coverage.Truncated > 0
+	})
+	if !coverage.Complete {
+		capacity := descriptors.Process().Snapshot()
+		return fmt.Errorf("watch registration incomplete: %+v (descriptor capacity %d, reserved %d, watch slots %d)",
+			coverage, capacity.Capacity, capacity.Reserved, capacity.ByClass[descriptors.Watch])
 	}
-	repochange.SettleRootStatus(t.Context(), root, 5*time.Second)
+	return nil
 }
 
 // DisableSentinel forces the watcher to report that it cannot prove delivery.
@@ -135,7 +150,7 @@ func awaitDeliveryHeld(ctx context.Context, entered <-chan struct{}, release fun
 // Set the barrier result before starting the watch.
 func ControlStream(t testing.TB, root string, barrier repochange.SettleStatus) {
 	t.Helper()
-	key := repochange.PhysicalKey(root)
+	key := fspath.CanonicalPath(root)
 	controlledMu.Lock()
 	defer controlledMu.Unlock()
 	control := controlledRoots[key]

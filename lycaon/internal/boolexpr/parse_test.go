@@ -1,6 +1,8 @@
 package boolexpr
 
 import (
+	"errors"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -107,5 +109,62 @@ func TestCollectIdentsMatchesEvalLookup(t *testing.T) {
 func TestParseRejectsCallForm(t *testing.T) {
 	if _, err := Parse(`provider_hint_emitted("CODE")`); err == nil {
 		t.Fatal("call form must not parse")
+	}
+}
+
+func TestReadinessRequiresOnlyUnconditionalNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		expr string
+		want []string
+	}{
+		{"plan and tests or waiver", nil},
+		{"plan and (tests or waiver) and review", []string{"plan", "review"}},
+		{"not (draft and blocked) and plan and not stale", []string{"plan"}},
+	} {
+		node, err := Parse(tc.expr)
+		testutil.FailErr(t, "parse readiness", err)
+		if got := Required(node); !slices.Equal(got, tc.want) {
+			t.Errorf("Required(%q) = %v, want %v", tc.expr, got, tc.want)
+		}
+	}
+}
+
+func TestEvalKnownReportsOnlyUndecidedReads(t *testing.T) {
+	t.Parallel()
+	first := errors.New("plan unavailable")
+	second := errors.New("checks unavailable")
+	for _, tc := range []struct {
+		expr  string
+		reads []string
+		want  bool
+		err   error
+	}{
+		{"ready or plan and blocked", []string{"ready"}, true, nil},
+		{"(ready or plan) and blocked", []string{"ready", "blocked"}, false, nil},
+		{"plan and blocked", []string{"plan", "blocked"}, false, nil},
+		{"not plan or ready", []string{"plan", "ready"}, true, nil},
+		{"plan or checks", []string{"plan", "checks"}, false, first},
+		{"ready and not checks", []string{"ready", "checks"}, false, second},
+		{"blocked or plan", []string{"blocked", "plan"}, false, first},
+		{"ready and not blocked", []string{"ready", "blocked"}, true, nil},
+	} {
+		node, err := Parse(tc.expr)
+		testutil.FailErr(t, "parse condition", err)
+		var reads []string
+		got, err := EvalKnown(node, func(name string) (bool, error) {
+			reads = append(reads, name)
+			switch name {
+			case "plan":
+				return true, first
+			case "checks":
+				return false, second
+			default:
+				return name == "ready", nil
+			}
+		})
+		if got != tc.want || !errors.Is(err, tc.err) || !slices.Equal(reads, tc.reads) {
+			t.Errorf("%q = (%t, %v), read %v, want (%t, %v), read %v", tc.expr, got, err, reads, tc.want, tc.err, tc.reads)
+		}
 	}
 }

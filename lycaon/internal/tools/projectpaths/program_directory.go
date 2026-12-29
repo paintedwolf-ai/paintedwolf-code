@@ -2,7 +2,6 @@ package projectpaths
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -25,6 +24,16 @@ func (p *ProgramPaths) PreviousDirectory() (string, bool) {
 // printWorkingDirectory implements pwd: logical by default and with -L, the
 // physical directory with -P.
 func (p *ProgramPaths) printWorkingDirectory(ctx context.Context, physical bool, output io.Writer) error {
+	if dir, managed, err := p.DatabaseDirectory(ctx, "."); managed {
+		if err != nil {
+			return err
+		}
+		if physical {
+			return databaseRefusal(p, ".", DatabaseResolve)
+		}
+		_, err = io.WriteString(output, dir.Resolved.Abs+"\n")
+		return err
+	}
 	if _, err := p.Bind(ctx, ".", false); err != nil {
 		return err
 	}
@@ -48,12 +57,15 @@ func (p *ProgramPaths) printWorkingDirectory(ctx context.Context, physical bool,
 func (p *ProgramPaths) changeDirectory(ctx context.Context, operand string, physical bool, output io.Writer) error {
 	switch operand {
 	case "":
+		if p.initial.Resolved.Abs == DatabaseDir(p.context) && p.initial.Resolved.Abs != "" {
+			return p.Chdir(ctx, p.initial.Resolved.Abs, physical)
+		}
 		info, err := directoryInfo(p.initial)
 		if err != nil {
 			return err
 		}
 		if !os.SameFile(info, p.initialInfo) {
-			return invalidOperand("cd", "initial invocation directory identity changed")
+			return invalidOperand(p.initial.Resolved.DisplayPath, OperandFolderChanged)
 		}
 		p.moveTo(p.initial, info)
 		return nil
@@ -74,6 +86,16 @@ func (p *ProgramPaths) changeDirectory(ctx context.Context, operand string, phys
 // Chdir changes only this invocation's cwd after descriptor-relative
 // inspection. A logical change cleans the addressed text first.
 func (p *ProgramPaths) Chdir(ctx context.Context, operand string, physical bool) error {
+	if dir, managed, err := p.DatabaseDirectory(ctx, operand); managed {
+		if err != nil {
+			return err
+		}
+		if physical {
+			return databaseRefusal(p, operand, DatabaseResolve)
+		}
+		p.moveTo(dir, nil)
+		return nil
+	}
 	target := operand
 	if !physical {
 		if !filepath.IsAbs(target) && p.cwd.Resolved.Abs != "" {
@@ -115,6 +137,3 @@ func (e *UtilityError) Error() string {
 	}
 	return e.Operand + ": " + e.Message
 }
-
-// errNotDirectory marks a bound directory operand that names another entry.
-var errNotDirectory = errors.New("directory required")

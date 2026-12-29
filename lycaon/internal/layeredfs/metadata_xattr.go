@@ -1,7 +1,6 @@
 package layeredfs
 
 import (
-	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -262,17 +261,21 @@ func metadataMatchesInitialLocked(n *privateNode) bool {
 	if !n.flags.physicalCopyUp {
 		return false
 	}
-	if n.mode != n.initial.mode || !n.mtime.Equal(n.initial.mtime) {
-		return false
-	}
-	if len(n.xattrs) != len(n.initial.xattrs) {
-		return false
-	}
-	for k, v := range n.xattrs {
-		iv, ok := n.initial.xattrs[k]
-		if !ok || !bytes.Equal(v, iv) {
-			return false
+	return n.mode == n.initial.mode && sameXattrs(workerXattrs(n.xattrs), workerXattrs(n.initial.xattrs))
+}
+
+// SystemXattr identifies the marker macOS supplies independently of a worker's edits.
+func SystemXattr(name string) bool {
+	return name != "" && name == systemAttribute
+}
+
+func workerXattrs(attrs map[string][]byte) map[string][]byte {
+	for name := range attrs {
+		if SystemXattr(name) {
+			out := cloneXattrs(attrs)
+			delete(out, name)
+			return out
 		}
 	}
-	return true
+	return attrs
 }

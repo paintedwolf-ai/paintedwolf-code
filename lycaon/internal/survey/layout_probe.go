@@ -92,19 +92,37 @@ func runLayoutProbe(
 		catalog = sourcecatalog.Process()
 	}
 	roots := []sourcecatalog.Root{{ID: root.ID, Path: root.Path}}
-	joinCtx, cancel := context.WithTimeout(ctx, layoutCatalogJoinBudget)
-	snapshot, joinErr := catalog.Observe(joinCtx, scope.ToolCtx.Identity.ProjectID, roots)
-	cancel()
-	if joinErr != nil && ctx.Err() != nil {
-		return nil, 0, ProbeCoverage{}, ctx.Err()
+	snapshot, settled, observeErr := catalog.ObserveWithin(ctx, scope.ToolCtx.Identity.ProjectID, roots, layoutCatalogJoinBudget)
+	if err := ctx.Err(); err != nil {
+		return nil, 0, ProbeCoverage{}, err
 	}
-	if joinErr != nil && !errors.Is(joinCtx.Err(), context.DeadlineExceeded) {
-		return nil, 0, ProbeCoverage{}, joinErr
+	state, err := layoutInventoryState(snapshot, settled, observeErr)
+	if err != nil {
+		return nil, 0, ProbeCoverage{}, err
 	}
-	if joinErr == nil && layoutSnapshotCovers(snapshot, root.ID, base) {
+	if settled && layoutSnapshotCovers(snapshot, root.ID, base) {
 		return layoutRecordsFromSnapshot(ctx, probe.Label, snapshot, root.ID, base, displayBase, readFilter, groupCap, scope.LayoutDepth)
 	}
-	return shallowLayoutRecords(probe.Label, resolved.Abs, base, displayBase, snapshot.State, readFilter, groupCap)
+	return shallowLayoutRecords(probe.Label, resolved.Abs, base, displayBase, state, readFilter, groupCap)
+}
+
+// layoutInventoryStale names an inventory the disk has overtaken and that no
+// build can bring up to date yet, as during the delivery of a change.
+const layoutInventoryStale = "stale"
+
+// layoutInventoryState is the inventory state an observation supports. A first
+// build that failed is an error of the probe.
+func layoutInventoryState(snapshot sourcecatalog.Snapshot, settled bool, observeErr error) (string, error) {
+	switch {
+	case settled:
+		return string(sourcecatalog.StateReady), nil
+	case observeErr != nil && !errors.Is(observeErr, context.DeadlineExceeded) && !errors.Is(observeErr, sourcecatalog.ErrRefreshUnresolved):
+		return "", observeErr
+	case observeErr != nil || snapshot.Refreshing:
+		return string(sourcecatalog.StateWarming), nil //nolint:nilerr // The state says that the build still runs.
+	default:
+		return layoutInventoryStale, nil
+	}
 }
 
 func layoutFileRecord(label, rel string, info os.FileInfo) []evidence.Record {
@@ -214,7 +232,7 @@ func layoutRecordsFromSnapshot(
 
 func shallowLayoutRecords(
 	label, abs, base, displayBase string,
-	state sourcecatalog.State,
+	state string,
 	readFilter sandbox.ReadFilter,
 	groupCap int,
 ) ([]evidence.Record, int, ProbeCoverage, error) {
@@ -255,7 +273,7 @@ func shallowLayoutRecords(
 	coverage := ProbeCoverage{
 		Altitude:        layoutAltitude(base),
 		Resolution:      "immediate_children",
-		InventoryState:  string(state),
+		InventoryState:  state,
 		EntriesExamined: len(entries),
 		Groups:          len(groups),
 		GroupsFolded:    folded,
