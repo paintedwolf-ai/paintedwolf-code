@@ -79,7 +79,7 @@ func TestStoppingRecordsThePersonAndExpiryRecordsNobody(t *testing.T) {
 	for {
 		final, err := mgr.PollCheckpoint(ctx, expiring.CheckpointID)
 		testutil.FailErr(t, "poll expiring checkpoint", err)
-		if final.Status == hitl.DecisionStatusExpired {
+		if final.Status == api.CheckpointStatusExpired {
 			break
 		}
 		if t.Context().Err() != nil {

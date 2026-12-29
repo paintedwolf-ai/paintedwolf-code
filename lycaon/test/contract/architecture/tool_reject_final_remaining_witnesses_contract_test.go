@@ -72,7 +72,7 @@ func (m batch7StubCheckpointManager) RequestCheckpoint(
 ) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: "batch7-cp-1",
-		Status:       hitl.DecisionStatusPending,
+		Status:       api.CheckpointStatusPending,
 	}, nil
 }
 
@@ -157,7 +157,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execDirectIPNoRuntime.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
@@ -179,7 +179,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			continue
 		}
 		exec := newBatch7Executor(t)
-		final := &hitl.CheckpointResponse{Status: hitl.DecisionStatus(status)}
+		final := &hitl.CheckpointResponse{Status: api.CheckpointStatus(status)}
 		if status == api.CheckpointStatusRejected {
 			final.ResolvedBy = authzledger.ResolvedByHuman
 		}
@@ -214,7 +214,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execSockRejected.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status:     hitl.DecisionStatusRejected,
+			Status:     api.CheckpointStatusRejected,
 			ResolvedBy: authzledger.ResolvedByHuman,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
@@ -236,7 +236,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execPreparedStale.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusRejected,
+			Status: api.CheckpointStatusRejected,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
 	)
@@ -265,7 +265,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execCombinedNonHuman.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status:     hitl.DecisionStatusRejected,
+			Status:     api.CheckpointStatusRejected,
 			ResolvedBy: authzledger.ResolvedByPolicy,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
@@ -285,7 +285,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execCombinedHuman.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status:     hitl.DecisionStatusRejected,
+			Status:     api.CheckpointStatusRejected,
 			ResolvedBy: authzledger.ResolvedByHuman,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},

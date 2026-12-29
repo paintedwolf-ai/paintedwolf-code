@@ -45,7 +45,7 @@ func storedPlan(command string, band api.ConsequenceBand, code api.ConsequenceCo
 func TestStoredToolApprovalEventProjectsImmutablePlan(t *testing.T) {
 	event := hitl.StoredCheckpointToEvent(hitl.StoredCheckpoint{
 		ID: "checkpoint-1", SessionID: "child-session", Kind: api.CheckpointKindToolApproval,
-		Status: hitl.DecisionStatusPending, CreatedAt: time.Now().UTC(),
+		Status: api.CheckpointStatusPending, CreatedAt: time.Now().UTC(),
 		Payload: map[string]any{"approval_plan": storedPlan("git push origin main", "", "")},
 	})
 	if event.SessionID != "child-session" || event.ToolApproval == nil {
@@ -62,7 +62,7 @@ func TestStoredToolApprovalEventProjectsImmutablePlan(t *testing.T) {
 func TestStoredCheckpointConsequenceBandRoundTrip(t *testing.T) {
 	event := hitl.StoredCheckpointToEvent(hitl.StoredCheckpoint{
 		ID: "checkpoint-2", SessionID: "sess", Kind: api.CheckpointKindToolApproval,
-		Status: hitl.DecisionStatusPending, CreatedAt: time.Now().UTC(),
+		Status: api.CheckpointStatusPending, CreatedAt: time.Now().UTC(),
 		Payload: map[string]any{"approval_plan": storedPlan("publish", api.ConsequenceBandHighRisk, api.ConsequenceCodeSecret)},
 	})
 	presentation := event.ToolApproval.Plan.Presentation
@@ -74,7 +74,7 @@ func TestStoredCheckpointConsequenceBandRoundTrip(t *testing.T) {
 func TestStoredCheckpointPayloadConsequenceOverrideRoundTrip(t *testing.T) {
 	event := hitl.StoredCheckpointToEvent(hitl.StoredCheckpoint{
 		ID: "checkpoint-4", SessionID: "sess", Kind: api.CheckpointKindToolApproval,
-		Status: hitl.DecisionStatusPending, CreatedAt: time.Now().UTC(),
+		Status: api.CheckpointStatusPending, CreatedAt: time.Now().UTC(),
 		Payload: map[string]any{
 			"approval_plan":    storedPlan("git status", api.ConsequenceBandStandard, ""),
 			"consequence_band": string(api.ConsequenceBandHighRisk),
@@ -95,7 +95,7 @@ func TestStoredCheckpointPayloadConsequenceOverrideRoundTrip(t *testing.T) {
 func TestStoredCheckpointRepeatRoundTrip(t *testing.T) {
 	event := hitl.StoredCheckpointToEvent(hitl.StoredCheckpoint{
 		ID: "checkpoint-repeat", SessionID: "sess", Kind: api.CheckpointKindToolApproval,
-		Status: hitl.DecisionStatusPending, CreatedAt: time.Now().UTC(),
+		Status: api.CheckpointStatusPending, CreatedAt: time.Now().UTC(),
 		Payload: map[string]any{
 			"approval_plan": storedPlan("aws s3 rb s3://b", "", ""),
 			"repeat": map[string]any{
@@ -125,7 +125,7 @@ func TestStoredCheckpointRepeatRoundTrip(t *testing.T) {
 func TestStoredCheckpointDoesNotExposeAuthorityDeltas(t *testing.T) {
 	event := hitl.StoredCheckpointToEvent(hitl.StoredCheckpoint{
 		ID: "checkpoint-3", SessionID: "sess", Kind: api.CheckpointKindToolApproval,
-		Status: hitl.DecisionStatusPending, CreatedAt: time.Now().UTC(),
+		Status: api.CheckpointStatusPending, CreatedAt: time.Now().UTC(),
 		Payload: map[string]any{"approval_plan": storedPlan("git status", "", "")},
 	})
 	if len(event.ToolApproval.Plan.Options) != 1 || event.ToolApproval.Plan.Options[0].ID != "approve_current_action" {

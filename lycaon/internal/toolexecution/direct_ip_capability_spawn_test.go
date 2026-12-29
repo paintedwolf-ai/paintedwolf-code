@@ -1,14 +1,18 @@
 package toolexecution
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -233,4 +237,104 @@ func containsEnv(entries []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
+	cases := []struct {
+		name       string
+		resp       hitl.CheckpointResponse
+		wantCode   policycode.Code
+		wantSource string
+	}{
+		{
+			name: "rejected emits human denied lifecycle",
+			resp: hitl.CheckpointResponse{
+				Status: api.CheckpointStatusRejected,
+				Result: &hitl.DecisionResult{Approved: false},
+			},
+			wantCode:   policycode.SandboxDirectIpDenied,
+			wantSource: authzledger.AuthorizationSourceHuman,
+		},
+		{
+			name: "expired emits expiry denied lifecycle",
+			resp: hitl.CheckpointResponse{
+				Status: api.CheckpointStatusExpired,
+			},
+			wantCode:   policycode.SandboxApprovalUnavailable,
+			wantSource: authzledger.AuthorizationSourceExpiry,
+		},
+		{
+			name: "canceled by user emits user stop lifecycle",
+			resp: hitl.CheckpointResponse{
+				Status:     api.CheckpointStatusCanceled,
+				ResolvedBy: "user",
+			},
+			wantCode:   policycode.SandboxApprovalUnavailable,
+			wantSource: authzledger.AuthorizationSourceUserStop,
+		},
+		{
+			name: "canceled by host stop emits host stop lifecycle",
+			resp: hitl.CheckpointResponse{
+				Status:     api.CheckpointStatusCanceled,
+				ResolvedBy: authzledger.ResolvedByHostStop,
+			},
+			wantCode:   policycode.SandboxApprovalUnavailable,
+			wantSource: authzledger.AuthorizationSourceHostStop,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := tc.resp
+			mgr := &outcomeCheckpointStub{pollResponse: &resp}
+			var events []tools.DirectIPLifecycleEvent
+			executor := NewExecutor(nil, nil, "implement")
+			executor.Approvals.checkpointMgr = mgr
+			executor.Capabilities.directIPLifecycle = func(ev tools.DirectIPLifecycleEvent) {
+				events = append(events, ev)
+			}
+			caps := executor.Capabilities
+			tctx := tools.ToolContext{
+				Identity: tools.InvocationIdentity{
+					SessionID:  "sess-direct-ip",
+					ToolCallID: "tc-direct-ip",
+				},
+			}
+			review := caps.buildDirectIPApprovalReview(
+				t.Context(),
+				"command",
+				map[string]any{"command": "curl 1.1.1.1"},
+				tctx,
+				[]string{"1.1.1.1:443"},
+			)
+
+			directFact := gate.Fact{
+				Gate:   api.GateUnobservedChannel,
+				Key:    "boundary.egress",
+				Value:  gate.EgressDirectIP,
+				Source: "confine",
+			}
+			approval := &hitl.ApprovalResult{
+				Decision: &gate.Decision{
+					Primary: api.GateUnobservedChannel,
+					Cited:   []gate.Fact{directFact},
+				},
+			}
+
+			err := caps.awaitDirectIPCapability(t.Context(), review.Action, review.Lease, tctx, approval)
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) {
+				t.Fatalf("err = %v, want *toolrejection.ToolReject", err)
+			}
+			if reject.Code != tc.wantCode {
+				t.Fatalf("reject.Code = %q (data=%v), want %q", reject.Code, reject.Data, tc.wantCode)
+			}
+			if len(events) != 1 {
+				t.Fatalf("len(events) = %d, want 1 (%+v)", len(events), events)
+			}
+			if events[0].Phase != tools.DirectIPLifecycleDenied || events[0].AuthorizationSource != tc.wantSource {
+				t.Fatalf("event = %+v, want phase=%q source=%q", events[0], tools.DirectIPLifecycleDenied, tc.wantSource)
+			}
+		})
+	}
 }

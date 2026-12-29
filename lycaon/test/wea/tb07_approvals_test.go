@@ -723,7 +723,7 @@ func TestWEATB07_A04_UnrecordableDecisionFailsClosedAndH1CapacityLimit(t *testin
 		if err != nil {
 			t.Fatalf("PollCheckpoint: %v", err)
 		}
-		if polled.Status != hitl.DecisionStatusPending {
+		if polled.Status != api.CheckpointStatusPending {
 			t.Fatalf("checkpoint must remain pending after unrecordable approve, got %q", polled.Status)
 		}
 
@@ -747,7 +747,7 @@ func TestWEATB07_A04_UnrecordableDecisionFailsClosedAndH1CapacityLimit(t *testin
 		if err != nil {
 			t.Fatalf("PollCheckpoint after unrecordable reject: %v", err)
 		}
-		if polledAfterReject.Status != hitl.DecisionStatusPending {
+		if polledAfterReject.Status != api.CheckpointStatusPending {
 			t.Fatalf("checkpoint must remain pending after unrecordable reject, got %q", polledAfterReject.Status)
 		}
 	})
@@ -842,7 +842,7 @@ func TestWEATB07_A04_UnrecordableDecisionFailsClosedAndH1CapacityLimit(t *testin
 		}
 		// Checkpoint remains pending and rejection still works without restoring grant authority.
 		polled, err := mgr.PollCheckpoint(ownerCtx, resp.CheckpointID)
-		if err != nil || polled.Status != hitl.DecisionStatusPending {
+		if err != nil || polled.Status != api.CheckpointStatusPending {
 			releaseFull()
 			t.Fatalf("checkpoint must stay pending after H1 capacity refusal: polled=%+v err=%v", polled, err)
 		}
@@ -1013,7 +1013,7 @@ func TestWEATB07_A12_RestartRecoveryPendingAndGrants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Store.Get pending after restart: %v", err)
 	}
-	if rowAfterRestart.Status != hitl.DecisionStatusPending {
+	if rowAfterRestart.Status != api.CheckpointStatusPending {
 		t.Fatalf("pending approval lost across restart: status=%q", rowAfterRestart.Status)
 	}
 	rawPlan, _ := json.Marshal(rowAfterRestart.Payload["approval_plan"])

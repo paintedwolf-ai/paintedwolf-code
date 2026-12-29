@@ -346,7 +346,7 @@ func (m *parityRecordHITL) RequestCheckpoint(_ context.Context, req hitl.Checkpo
 	}
 	return &hitl.CheckpointResponse{
 		CheckpointID: id,
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true, OptionID: optionID},
 	}, nil
 }
@@ -354,7 +354,7 @@ func (m *parityRecordHITL) RequestCheckpoint(_ context.Context, req hitl.Checkpo
 func (m *parityRecordHITL) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: id,
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }

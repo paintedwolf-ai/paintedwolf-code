@@ -17,7 +17,7 @@ import (
 )
 
 type secretScreenHITL struct {
-	status hitl.DecisionStatus
+	status api.CheckpointStatus
 	result *hitl.DecisionResult
 	req    hitl.CheckpointRequest
 	err    error
@@ -28,7 +28,7 @@ func (m *secretScreenHITL) RequestCheckpoint(_ context.Context, req hitl.Checkpo
 	if m.err != nil {
 		return nil, m.err
 	}
-	return &hitl.CheckpointResponse{CheckpointID: "chk-secret", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "chk-secret", Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *secretScreenHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
@@ -50,18 +50,18 @@ func TestAskSecretScreenMapsThreeWayDecision(t *testing.T) {
 		want         secretmatch.Decision
 		wantGuidance string
 	}{
-		{name: "unchanged", mgr: &secretScreenHITL{status: hitl.DecisionStatusApproved}, want: secretmatch.SendUnchanged},
-		{name: "redacted", mgr: &secretScreenHITL{status: hitl.DecisionStatusApproved, result: &hitl.DecisionResult{Approved: true, RedactSecrets: true}}, want: secretmatch.SendRedacted},
+		{name: "unchanged", mgr: &secretScreenHITL{status: api.CheckpointStatusApproved}, want: secretmatch.SendUnchanged},
+		{name: "redacted", mgr: &secretScreenHITL{status: api.CheckpointStatusApproved, result: &hitl.DecisionResult{Approved: true, RedactSecrets: true}}, want: secretmatch.SendRedacted},
 		// A declined send maps to Withhold.
-		{name: "declined", mgr: &secretScreenHITL{status: hitl.DecisionStatusRejected}, want: secretmatch.Withhold},
+		{name: "declined", mgr: &secretScreenHITL{status: api.CheckpointStatusRejected}, want: secretmatch.Withhold},
 		{
 			name:         "declined_with_guidance",
-			mgr:          &secretScreenHITL{status: hitl.DecisionStatusRejected, result: &hitl.DecisionResult{Comments: " use the staging key "}},
+			mgr:          &secretScreenHITL{status: api.CheckpointStatusRejected, result: &hitl.DecisionResult{Comments: " use the staging key "}},
 			want:         secretmatch.Withhold,
 			wantGuidance: "use the staging key",
 		},
 		// A card that was raised and then expired is unanswered, not a No.
-		{name: "expired", mgr: &secretScreenHITL{status: hitl.DecisionStatusExpired}, want: secretmatch.Unanswered},
+		{name: "expired", mgr: &secretScreenHITL{status: api.CheckpointStatusExpired}, want: secretmatch.Unanswered},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -96,7 +96,7 @@ func TestAskSecretScreenMapsThreeWayDecision(t *testing.T) {
 // An impossible redact decision returns a structured fault.
 func TestAskSecretScreenRedactDecisionOnUnrewritableSurfaceFaults(t *testing.T) {
 	mgr := &secretScreenHITL{
-		status: hitl.DecisionStatusApproved,
+		status: api.CheckpointStatusApproved,
 		result: &hitl.DecisionResult{Approved: true, RedactSecrets: true},
 	}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
@@ -138,7 +138,7 @@ func TestAskSecretScreenPreCardExitsFaultRatherThanBlockSilently(t *testing.T) {
 		{name: "no_checkpoint_manager", mgr: nil, alert: finding, wantStage: secretmatch.FaultStageCheckpointsUnwired},
 		{
 			name:      "no_session",
-			mgr:       &secretScreenHITL{status: hitl.DecisionStatusApproved},
+			mgr:       &secretScreenHITL{status: api.CheckpointStatusApproved},
 			alert:     func() secretmatch.Alert { a := finding; a.SessionID = ""; return a }(),
 			wantStage: secretmatch.FaultStageNoSession,
 		},
@@ -232,7 +232,7 @@ func TestAskSecretScreenUsesAttributionAndNeverStoresValue(t *testing.T) {
 		ToolCallID: "tc-1",
 	})
 
-	mgr := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+	mgr := &secretScreenHITL{status: api.CheckpointStatusApproved}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, nil)
 	decision, askErr := exec.Secrets.AskSecretScreen(ctx, secretmatch.Alert{

@@ -54,19 +54,19 @@ func TestPendingSocketOwnersCloseAtActualCheckpointTerminalBoundaries(t *testing
 			borrowed, err := grant.Binding.Acquire()
 			testutil.FailErr(t, "pending checkpoint owns reference", err)
 			borrowed.Close()
-			want := DecisionStatusCanceled
+			want := api.CheckpointStatusCanceled
 			switch terminal {
 			case "cancel":
 				err = manager.CancelPendingForSession(ctx, "chat", "fixture cancellation")
 			case "expire":
 				err = manager.expirePending(ctx, pending.CheckpointID, expiryReason)
-				want = DecisionStatusExpired
+				want = api.CheckpointStatusExpired
 			case "deny":
 				_, err = manager.ResolveCheckpoint(ctx, "chat", pending.CheckpointID, api.CheckpointKindToolApproval, &DecisionResult{Approved: false}, nil)
-				want = DecisionStatusRejected
+				want = api.CheckpointStatusRejected
 			case "shutdown":
 				err = manager.StopExpiryTimers(context.Background())
-				want = DecisionStatusPending
+				want = api.CheckpointStatusPending
 			}
 			testutil.FailErr(t, "settle pending socket owner", err)
 			row, err := manager.PollCheckpoint(ctx, pending.CheckpointID)
