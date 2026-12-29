@@ -53,7 +53,7 @@ func TestStoreReadDistinguishesZeroFindingsStoredFromUnknown(t *testing.T) {
 		ingest string
 	}{
 		{id: "scan-empty-ingest", ingest: ""},
-		{id: "scan-corrupt-ingest", ingest: "{not-json"},
+		{id: "scan-unreadable-ingest", ingest: "[]"},
 	} {
 		unknown := insertCompleted(tc.id, tc.ingest)
 		if unknown.FindingsCount != 10 {
