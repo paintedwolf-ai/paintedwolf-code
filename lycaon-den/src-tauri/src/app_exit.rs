@@ -7,6 +7,11 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 mod confirmation;
 
+#[cfg(target_os = "macos")]
+pub(crate) fn verify_macos_quit_dialog_on_main_thread() {
+    confirmation::verify_macos_quit_dialog_on_main_thread();
+}
+
 const REQUEST: &str = "app-exit-requested";
 const CANCEL: &str = "app-exit-cancelled";
 
