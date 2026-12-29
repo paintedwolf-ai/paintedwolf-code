@@ -2,11 +2,16 @@ package webresearch
 
 import (
 	"context"
+	"net/http"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/webindex"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -111,8 +116,22 @@ func TestCanonicalFetchURLPreservesEscapedPathCharacters(t *testing.T) {
 }
 
 func TestWarmRunnerStackWarmContinuesOtherProjectsAfterSeedSkip(t *testing.T) {
-	srv := warmTestSite(t)
-	discovery := NewDiscovery(newTestCrawler())
+	const docURL = "https://docs.example.test/guide.md"
+	crawler := NewCrawler(func(_ context.Context, req outboundhttp.Request) (outboundhttp.Response, error) {
+		if req.URL == docURL {
+			body := []byte("# Project Two Docs\nDetailed documentation for project two.\n")
+			return outboundhttp.Response{
+				Status:      http.StatusOK,
+				FinalURL:    docURL,
+				ContentType: "text/markdown",
+				Body:        body,
+				Bytes:       int64(len(body)),
+			}, nil
+		}
+		return outboundhttp.Response{Status: http.StatusNotFound, FinalURL: req.URL}, nil
+	})
+	crawler.interval = time.Millisecond
+	discovery := NewDiscovery(crawler)
 	discovery.slots = make(chan struct{}, 2)
 	index := testIndex(t)
 
@@ -120,9 +139,9 @@ func TestWarmRunnerStackWarmContinuesOtherProjectsAfterSeedSkip(t *testing.T) {
 	dir1 := t.TempDir()
 	writeFile(t, dir1, "package.json", `{"dependencies":{"widget-frobnicator":"^1.0"}}`)
 
-	// Project 2 has a documentation URL that should still be crawled even after project 1's seed skip.
+	// Project 2 has an HTTPS documentation URL that should still be crawled even after project 1's seed skip.
 	dir2 := t.TempDir()
-	writeFile(t, dir2, "README.md", "Docs at "+srv.URL+"/guide.md\n")
+	writeFile(t, dir2, "README.md", "Docs at "+docURL+"\n")
 
 	w := NewWarmer(discovery, index, nil, nil, warmTestCfg(t))
 	runner := &WarmRunner{
@@ -135,9 +154,10 @@ func TestWarmRunnerStackWarmContinuesOtherProjectsAfterSeedSkip(t *testing.T) {
 
 	acts, err := index.RecentActivity(context.Background(), 20)
 	testutil.FailErr(t, "activity", err)
+	wantTopic := clipTopic(filepath.Base(dir2))
 	var sawCrawlForDir2 bool
 	for _, a := range acts {
-		if a.Trigger == api.IndexWarmingTriggerStack && a.Tier == api.IndexWarmingTierCrawl && a.Pages > 0 {
+		if a.Trigger == api.IndexWarmingTriggerStack && a.Tier == api.IndexWarmingTierCrawl && a.Topic == wantTopic && slices.Contains(a.Hosts, "docs.example.test") {
 			sawCrawlForDir2 = true
 		}
 	}
