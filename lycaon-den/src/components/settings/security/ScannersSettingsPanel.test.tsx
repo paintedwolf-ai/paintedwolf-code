@@ -1097,4 +1097,90 @@ describe("ScannersSettingsPanel", () => {
     expect(client.createScanner).toHaveBeenCalledTimes(1);
     expect(client.updateProjectScanner).toHaveBeenCalledTimes(1);
   });
+
+  it("resets install check state on project switch and ignores stale check completion", async () => {
+    const overriddenWithTrivy = {
+      ...catalog,
+      scanners: [
+        { ...catalog.scanners[0], catalog_source: "project" as const },
+        { ...catalog.scanners[1], enabled: false, catalog_source: "project" as const },
+        {
+          ...catalog.scanners[1],
+          id: "trivy_sca",
+          driver: "external",
+          label: "Trivy",
+          enabled: true,
+          requires_binary: "trivy",
+          binary_found: false,
+          catalog_source: "project" as const,
+        },
+      ],
+    };
+    let resolveFirstCheck!: (value: { rows: Array<{ scanner_id: string; ok: boolean; binary_found: boolean; detail: string }> }) => void;
+    let checkCalls = 0;
+    const client = mockClient({
+      listProjectScanners: vi.fn().mockResolvedValue(overriddenWithTrivy),
+      checkScanners: vi.fn(() => {
+        checkCalls += 1;
+        if (checkCalls === 1) {
+          return new Promise((resolve) => {
+            resolveFirstCheck = resolve;
+          });
+        }
+        return Promise.resolve({
+          rows: [{ scanner_id: "trivy_sca", ok: true, binary_found: true, detail: "" }],
+        });
+      }),
+    });
+
+    const [projectId, setProjectId] = createSignal("proj-A");
+    const { getByTestId, queryByTestId } = render(() => (
+      <ScannersSettingsPanel
+        client={client as never}
+        projectId={projectId()}
+        alwaysProjectScope
+      />
+    ));
+
+    await waitFor(() =>
+      expect(
+        (getByTestId("scanners-check-installs") as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(getByTestId("scanners-check-installs"));
+    await waitFor(() => expect(client.checkScanners).toHaveBeenCalledTimes(1));
+    expect((getByTestId("scanners-check-installs") as HTMLButtonElement).disabled).toBe(true);
+
+    // Switch project while the check is still in flight.
+    setProjectId("proj-B");
+    flush();
+
+    await waitFor(() =>
+      expect(
+        (getByTestId("scanners-check-installs") as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    expect(getByTestId("scanners-check-installs").textContent).toBe(
+      SCANNERS_SETTINGS_COPY.checkInstalls,
+    );
+
+    // Let the old check finish: no stale rows may render and button remains usable.
+    resolveFirstCheck({
+      rows: [{ scanner_id: "trivy_sca", ok: false, binary_found: false, detail: "stale from proj-A" }],
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(queryByTestId("scanners-install-status-trivy_sca")).toBeNull();
+    expect((getByTestId("scanners-check-installs") as HTMLButtonElement).disabled).toBe(false);
+
+    // Starting a fresh check on proj-B succeeds cleanly.
+    fireEvent.click(getByTestId("scanners-check-installs"));
+    await waitFor(() => expect(client.checkScanners).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(getByTestId("scanners-install-status-trivy_sca").textContent).toBe(
+        SCANNERS_SETTINGS_COPY.installOk,
+      ),
+    );
+  });
 });

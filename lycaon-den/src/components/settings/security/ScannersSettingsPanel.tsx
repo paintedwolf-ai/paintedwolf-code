@@ -210,6 +210,9 @@ export function ScannersSettingsPanel(props: Props) {
         setSaveError(undefined);
         setSaving(false);
         setOverrideBusy(false);
+        setInstallChecking(false);
+        setInstallCheckRows(undefined);
+        setInstallCheckError(undefined);
       }
       lastScopeKey = scopeKey;
       lastClient = client;
