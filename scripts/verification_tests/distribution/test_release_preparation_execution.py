@@ -412,7 +412,76 @@ else:
         jobs = self.workflow("release-linux-delivery.yml")["jobs"]
         steps = [step for job in jobs.values() for step in job.get("steps", [])]
         self.assertFalse(any("nix build" in step.get("run", "") for step in steps))
-        self.assertTrue(any("release_preparation verify" in step.get("run", "") for step in steps))
+        verify_step = next(
+            step for step in steps
+            if step.get("name") == "Verify both closures against the source and the receipt and import them"
+        )
+        script = verify_step["run"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            log = root / "calls.jsonl"
+            for system in ("x86_64-linux", "aarch64-linux"):
+                closure = root / "prepared" / f"prepared-nix-{system}"
+                closure.mkdir(parents=True)
+                (closure / "outputs.txt").write_text(f"/nix/store/{'a' * 32}-pw-{system}\n")
+            fake_python = bin_dir / "python3"
+            fake_python.write_text(f"""#!{sys.executable}
+import json, os, sys
+with open(os.environ["CALL_LOG"], "a") as stream:
+    stream.write(json.dumps({{"tool": "python3", "args": sys.argv[1:]}}) + "\\n")
+if os.environ.get("FAIL_SYSTEM") and os.environ["FAIL_SYSTEM"] in " ".join(sys.argv[1:]):
+    raise SystemExit(1)
+""")
+            fake_python.chmod(0o755)
+            fake_jq = bin_dir / "jq"
+            fake_jq.write_text(f"""#!{sys.executable}
+import json, sys
+name = sys.argv[sys.argv.index("--arg") + 2]
+data = json.loads(sys.stdin.read())
+print(data[name]["digest"])
+""")
+            fake_jq.chmod(0o755)
+            fake_nix = bin_dir / "nix"
+            fake_nix.write_text(f"""#!{sys.executable}
+import json, os, sys
+if "build" in sys.argv[1:]:
+    raise SystemExit("nix build must not run during delivery")
+with open(os.environ["CALL_LOG"], "a") as stream:
+    stream.write(json.dumps({{"tool": "nix", "args": sys.argv[1:]}}) + "\\n")
+""")
+            fake_nix.chmod(0o755)
+            artifacts = json.dumps({
+                "prepared-nix-x86_64-linux": {"digest": "sha256:" + "1" * 64},
+                "prepared-nix-aarch64-linux": {"digest": "sha256:" + "2" * 64},
+            })
+            env = {
+                **os.environ,
+                "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+                "RUNNER_TEMP": str(root),
+                "SOURCE_SHA": "c" * 40,
+                "ARTIFACTS": artifacts,
+                "CALL_LOG": str(log),
+            }
+            subprocess.run(["bash", "-c", script], env=env, cwd=root, check=True, capture_output=True)
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            self.assertEqual(len(calls), 4)
+            for idx, system in enumerate(("x86_64-linux", "aarch64-linux")):
+                verify_call, copy_call = calls[idx * 2], calls[idx * 2 + 1]
+                self.assertEqual(verify_call["tool"], "python3")
+                self.assertEqual(verify_call["args"][:3], ["-m", "scripts.release_preparation", "verify"])
+                self.assertIn(f"prepared-nix-{system}", verify_call["args"])
+                self.assertEqual(copy_call["tool"], "nix")
+                self.assertEqual(copy_call["args"][0], "copy")
+                self.assertIn(f"/nix/store/{'a' * 32}-pw-{system}", copy_call["args"])
+            log.unlink()
+            failed = subprocess.run(["bash", "-c", script], env={**env, "FAIL_SYSTEM": "aarch64-linux"},
+                                    cwd=root, capture_output=True)
+            self.assertNotEqual(failed.returncode, 0)
+            failed_calls = [json.loads(line) for line in log.read_text().splitlines()]
+            self.assertEqual([(c["tool"], c["args"][0]) for c in failed_calls],
+                             [("python3", "-m"), ("nix", "copy"), ("python3", "-m")])
 
 
 if __name__ == "__main__":
