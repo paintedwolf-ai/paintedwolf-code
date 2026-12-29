@@ -68,7 +68,10 @@ class WebsitePublicationTests(unittest.TestCase):
         valid_receipt = json.dumps({"schema_version": 1, **self.expected}).encode()
         download_links = "".join(
             f'<a data-release-channel="stable" download href="{url}">pkg</a>'
-            for url in confirmation.package_urls(self.expected["version"])
+            for url in confirmation.package_urls(
+                self.expected["version"],
+                confirmation.ROOT / "packaging/release-platforms.json",
+            )
         ).encode()
         responses = iter([
             (b"[]", {"Cache-Control": "no-store"}),
