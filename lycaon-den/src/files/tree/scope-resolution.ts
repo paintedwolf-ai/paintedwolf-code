@@ -400,8 +400,9 @@ async function readSeenPages(
   let nextCursor: string | undefined;
   while (files.length < wanted) {
     if (!current()) return undefined;
+    const pageLimit = Math.min(SEEN_REQUEST_LIMIT, wanted - files.length);
     const page = await client.listProjectSourceSeen(projectId, {
-      limit: Math.min(SEEN_REQUEST_LIMIT, wanted - files.length),
+      limit: pageLimit,
       cursor,
       ...(markUserEdits ? {} : { markUserEdits: false }),
       sessionId,
@@ -412,7 +413,7 @@ async function readSeenPages(
       files.push(file);
     }
     nextCursor = page.next_cursor;
-    if (!nextCursor || seenCursors.has(nextCursor)) break;
+    if (!nextCursor || page.files.length < pageLimit || seenCursors.has(nextCursor)) break;
     seenCursors.add(nextCursor);
     cursor = nextCursor;
   }

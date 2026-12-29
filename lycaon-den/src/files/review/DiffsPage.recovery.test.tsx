@@ -185,8 +185,8 @@ describe("diffs page recovery, availability, and live turn updates", () => {
 
     // Now file B recovers when toggled closed and reopened.
     failB = false;
-    const headers = await screen.findAllByTestId("diffs-section-toggle");
-    const toggleB = headers[1]!;
+    const headers = await screen.findAllByTestId("diffs-section-header");
+    const toggleB = headers[1]!.querySelector(".den-diffs-section__band") as HTMLElement;
     fireEvent.click(toggleB);
     fireEvent.click(toggleB);
 
