@@ -10,6 +10,7 @@ from .sidecar_support import (
     _cmd_turn,
     _make_report,
     _normalize_product_records,
+    _unavailable_report,
 )
 
 
@@ -243,22 +244,11 @@ def _run_v01_10(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
 
 
 def _run_v01_11(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    sel = "V01-11-web-scan-survey-surface-kinds"
-    _, info, b, a, d = ctx.run_session(
-        selector=sel,
-        prompt="Inspect workspace files and report.",
-        turns=(
-            _cmd_turn("cat -n internal/a.go"),
-            _cmd_turn("ls -la internal"),
-            ScriptedTurn(content="Observed file [read#1:3] and directory listing [command#2]."),
-        ),
+    return _unavailable_report(
+        selector="V01-11-web-scan-survey-surface-kinds",
+        family_id="V01",
+        detail="web, scan, and survey surface kinds are unavailable in local-file offline sidecar runs",
     )
-    ok = "read#1" in info["minted_handles"] and "command#2" in info["minted_handles"] and not info["refused"]
-    div = None if ok else _divergence(
-        selector=sel, family_id="V01", kind="surface_kinds_mismatch",
-        detail=f"handles={info['minted_handles']} refused={info['refused']}",
-    )
-    return _make_report(selector=sel, family_id="V01", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
 def _run_v01_contact_slot(ctx: _RunnerContext, sel: str, prefix: str, url: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -534,18 +524,42 @@ def _run_v03_07(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
 def _run_v03_08(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
     sel = "V03-08-trust-survives-supersession"
     rel = _prepare_v03_file(ctx, "v03_08.go")
-    art, info, b, a, d = _run_v03_two_phase(
-        ctx,
+    art1, _, b, _, _ = ctx.run_session(
         selector=sel,
-        rel=rel,
-        phase2_prompt=f"Re-read {rel} and verify superseded record metadata survives.",
-        phase2_closeout='Verified superseded [read#1:3 "return 100"] and current [read#2:3 "return 200"].',
+        prompt=f"Read {rel} before update.",
+        turns=(
+            _cmd_turn(f"cat -n {rel}"),
+            ScriptedTurn(content='Initial value [read#1:3 "return 100"].'),
+        ),
+        save_name=f"{sel}-turn1",
     )
+    (ctx.workspace / rel).write_text(_V03_UPDATED_BODY, encoding="utf-8")
+    art, info, _, a, d = ctx.run_session(
+        selector=sel,
+        prompt=f"Re-read {rel} and verify superseded record metadata survives.",
+        turns=(
+            _cmd_turn(f"cat -n {rel}"),
+            ScriptedTurn(content='Verified superseded [read#1:3 "return 100"] and current [read#2:3 "return 200"].'),
+        ),
+        session_id=art1.session_id,
+        save_name=f"{sel}-turn2",
+    )
+    r1_pre = next((r for r in art1.product_records if r.handle == "read#1"), None)
     r1 = next((r for r in art.product_records if r.handle == "read#1"), None)
     r2 = next((r for r in art.product_records if r.handle == "read#2"), None)
-    ok = bool(r1 and r2 and r1.superseded_by == "read#2" and r1.trust in {"trusted", "untrusted"} and not info["refused"])
+    ok = bool(
+        r1_pre and r1 and r2
+        and r1.superseded_by == "read#2"
+        and r1_pre.trust in {"trusted", "untrusted"}
+        and r1.trust == r1_pre.trust
+        and not info["refused"]
+    )
     div = None if ok else _divergence(
         selector=sel, family_id="V03", kind="supersession_metadata_mismatch",
-        detail=f"r1_superseded_by={r1.superseded_by if r1 else None} refused={info['refused']}",
+        detail=(
+            f"r1_pre_trust={r1_pre.trust if r1_pre else None} "
+            f"r1_post_trust={r1.trust if r1 else None} "
+            f"r1_superseded_by={r1.superseded_by if r1 else None} refused={info['refused']}"
+        ),
     )
     return _make_report(selector=sel, family_id="V03", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)

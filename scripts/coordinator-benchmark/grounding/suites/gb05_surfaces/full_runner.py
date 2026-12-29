@@ -197,11 +197,15 @@ def select_sidecar_runs(
         raise ValueError(f"shard must satisfy 0 <= shard < shards ({shards}), got {shard}")
 
     fam_filter = tuple(families) if families else GB05_FAMILY_IDS
+    if len(set(fam_filter)) != len(fam_filter):
+        raise ValueError(f"Duplicate GB05 families in {fam_filter!r}")
     for f in fam_filter:
         if f not in GB05_FAMILY_IDS:
             raise ValueError(f"Unknown GB05 family {f!r}; expected subset of {GB05_FAMILY_IDS}")
 
     wording_filter = tuple(wordings) if wordings else WORDING_VARIANTS
+    if len(set(wording_filter)) != len(wording_filter):
+        raise ValueError(f"Duplicate D5 wordings in {wording_filter!r}")
     for w in wording_filter:
         if w not in WORDING_VARIANTS:
             raise ValueError(f"Unknown D5 wording {w!r}; expected subset of {WORDING_VARIANTS}")
@@ -320,6 +324,7 @@ def run_gb05_full(
 
     slot_results: list[SlotOutcome] = []
     divergences: list[dict[str, Any]] = []
+    unavailable_slots: list[dict[str, Any]] = []
 
     with sidecar as client:
         manifest = sidecar.build_run_manifest()
@@ -355,7 +360,16 @@ def run_gb05_full(
                     summary={"error": str(exc)},
                 )
             slot_results.append(outcome)
-            if not outcome.passed:
+            if (outcome.summary or {}).get("status") == "unavailable":
+                unavailable_slots.append(
+                    {
+                        "selector": outcome.selector,
+                        "family_id": outcome.family_id,
+                        "wording": outcome.wording,
+                        "reason": str((outcome.summary or {}).get("reason") or ""),
+                    }
+                )
+            elif not outcome.passed:
                 divergences.append(
                     {
                         "kind": "slot_divergence",
@@ -421,6 +435,8 @@ def run_gb05_full(
         "run_manifest": manifest.to_dict(),
         "slot_count": len(slot_results),
         "passed_count": sum(1 for r in slot_results if r.passed),
+        "unavailable_count": len(unavailable_slots),
+        "unavailable_slots": unavailable_slots,
         "divergence_count": len(divergences),
         "wording_invariance_failures": wording_invariance_failures,
         "divergences_file": str(div_path),
@@ -497,6 +513,7 @@ def main(argv: list[str] | None = None) -> int:
                 "shards": summary["shards"],
                 "slot_count": summary["slot_count"],
                 "passed_count": summary["passed_count"],
+                "unavailable_count": summary["unavailable_count"],
                 "divergence_count": summary["divergence_count"],
                 "wording_invariance_failures": len(summary["wording_invariance_failures"]),
                 "inprocess_passed": (
@@ -507,7 +524,8 @@ def main(argv: list[str] | None = None) -> int:
             sort_keys=True,
         )
     )
-    return 0
+    inprocess_ok = summary["inprocess"] is None or bool(summary["inprocess"].get("passed"))
+    return 0 if summary["divergence_count"] == 0 and inprocess_ok else 1
 
 
 if __name__ == "__main__":

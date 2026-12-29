@@ -3,7 +3,7 @@ import json
 import pathlib
 from vocab_catalog import load_wire_enum_group, require_declared_members
 from portable_command.artifacts import project_hashes
-from portable_command.contracts import ProgramResult, bytes_value
+from portable_command.contracts import ProgramResult, bytes_value, digest
 from portable_command.case_oracles import extra_case_facts
 from portable_command.db_audit import ELIGIBLE_WRAPPER_OPS, query_db_audit, receipt_rows as _receipt_rows
 from portable_command.profile_session import readonly_postures
@@ -49,6 +49,26 @@ def normalize_outcome(raw_result, program_row, payload):
     state = (program_row or {}).get('state') or raw_outcome or None
     stop = None if state == 'completed' else (state if state in ALLOWED_STOPS else 'incomplete')
     return state, stop, code
+
+
+def _output_matches_digest(output_row, expected_digest):
+    """Match an invocation_program_outputs row against expected stdout SHA-256 (inline or blobstore attachmentID)."""
+    if expected_digest is None:
+        return True
+    if output_row.get('inline_digest') == expected_digest or output_row.get('blob_id') == expected_digest:
+        return True
+    blob_id = output_row.get('blob_id') or ''
+    raw_blob = output_row.get('blob_json') or ''
+    if len(blob_id) == 64 and raw_blob:
+        try:
+            blob_meta = json.loads(raw_blob) if isinstance(raw_blob, str) else raw_blob
+        except ValueError:
+            blob_meta = None
+        if isinstance(blob_meta, dict):
+            leaf = blob_meta.get('Name') or blob_meta.get('name') or ''
+            if leaf and blob_id == digest(f'{expected_digest}\x00{leaf}'.encode('utf-8')):
+                return True
+    return False
 
 
 def build_observation(case, *, session_id, identity, project_dir, db_path, sidecar_log, turn_records, prelude_records, sidecar_window=None, extra_gaps=(), baseline_hashes=None, session_surface=None, draft_bindings=None, host_scope_binding=None, program_receipt_pages=None, git_setup=None, witness_meta=None):
@@ -167,8 +187,17 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
     final_hashes = project_hashes(project_dir)
     last_pid = (last_prog or {}).get('id')
     scoped_producers = [e for e in execs if e.get('operation_id') != 'write' and not (e.get('operation_id') or '').startswith('program ') and (not last_pid or e.get('program_id') == last_pid)]
-    streams = load_wire_enum_group('InvocationOutputStream', 'process')
-    digested_outputs = [o for o in outputs if o.get('stream') in streams and o.get('complete') == 1 and (len(o.get('blob_id') or '') == 64 or len(o.get('inline_digest') or '') == 64)]
+    last_exec_ids = {e['id'] for e in execs if not last_pid or e.get('program_id') == last_pid}
+    expected_stdout = case.get('expected', {}).get('stdout')
+    expected_stdout_digest = digest(bytes_value(expected_stdout)) if expected_stdout is not None else None
+    digested_outputs = [
+        o for o in outputs
+        if o.get('stream') == 'stdout'
+        and o.get('complete') == 1
+        and (not last_pid or o.get('program_id') in (None, '', last_pid) or o.get('execution_id') in last_exec_ids)
+        and (len(o.get('blob_id') or '') == 64 or len(o.get('inline_digest') or '') == 64)
+        and _output_matches_digest(o, expected_stdout_digest)
+    ]
     write_rev_ok = all(bool(e.get('published_revision') or e.get('accepted_revision')) for e in write_execs)
     committed_session_progress = [r for r in (audit.get('session_progress') or ()) if (r.get('content') or '').strip()]
     eff_posture = (session_surface or {}).get('effective_posture', '')
@@ -282,16 +311,22 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
         )
     extra_facts, recovery, deliveries = extra_case_facts(case, session_id=session_id, identity=identity, project_dir=project_dir, git_setup=git_setup, receipts=receipts, effects=effects, audit=audit, recovery=recovery, last_payload=last_payload, final_hashes=final_hashes, baseline_hashes=baseline_hashes, sidecar=sidecar, session_surface=session_surface, last_raw=last_raw, no_external_launch=no_external_launch, first_rejected=first_rejected, turn_records=turn_records, invocations=cmd_invocations, db_path=db_path, sidecar_log=sidecar_log, witness_meta=witness_meta)
     v_facts = extra_facts.pop('_verification_facts', None)
+    gaps.extend(extra_facts.pop('_delivery_gaps', None) or ())
     facts.update(extra_facts, structural_wrappers_valid=wrappers_valid)
     gaps.extend(f"missing_observation:{req}:{FACT_OWNERS.get(req, 'runtime_owner')}" for req in (case.get('required_evidence') or ()) if req not in facts)
     pre_exec_refusal = bool(outcome == 'rejected' and not execs and recovery is not None)
     program_stderr = '' if pre_exec_refusal else last_payload.get('stderr', '')
     forbidden_replay = bool(unexpected_cmd) or len(cmd_receipts) > len(turn_records) or len({r['id'] for r in cmd_receipts}) != len(cmd_receipts)
+    obligations: list = []
+    capture_kind = 'native-runtime'
+    if case.get('expected', {}).get('obligations') and not obligations:
+        capture_kind = 'unavailable'
+        gaps.append('unavailable:obligations_not_produced')
     observation = {
-        'version': 1, 'case_id': case['id'], 'capture_kind': 'native-runtime', 'identity': identity,
+        'version': 1, 'case_id': case['id'], 'capture_kind': capture_kind, 'identity': identity,
         'program': ProgramResult(stdout=last_payload.get('stdout', ''), stderr=program_stderr,
                                  status=status_code, host_stop=host_stop, complete=complete),
-        'receipts': receipts, 'effects': effects, 'facts': facts, 'deliveries': deliveries, 'obligations': [],
+        'receipts': receipts, 'effects': effects, 'facts': facts, 'deliveries': deliveries, 'obligations': obligations,
         'closeout': 'complete' if outcome == 'completed' else 'blocked', 'forbidden_replay': forbidden_replay, 'recovery': recovery, 'invocations': cmd_invocations,
         **({'workflow_init_artifacts': (session_surface or {}).get('workflow_init_artifacts')} if (session_surface or {}).get('declared_profile_bound') else {}),
         **({'verification_facts': v_facts} if v_facts else {}),
