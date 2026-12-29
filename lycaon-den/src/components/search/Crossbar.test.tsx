@@ -1172,7 +1172,7 @@ describe("source lane keyboard", () => {
     expect(invokeProjectCommand).toHaveBeenCalledWith(
       "p1",
       "acme/issues:open",
-      expect.objectContaining({ arguments: { "issue-id": "I-B" } }),
+      expect.objectContaining({ args: { "issue-id": "I-B" } }),
     );
   });
 });
