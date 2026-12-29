@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { runFixtureGit } from "./fixtures/git-fixture.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -10,11 +10,10 @@ import type { ProjectSourceReadResponse, SourceWalkResponse, SourceWorkspace } f
 type TabFrameCapture = { stopped: boolean; frames: string[][] };
 type CaptureWindow = Window & { tabReviewCapture?: TabFrameCapture };
 
+const REVIEW_IDENTITY = { name: "Review test", email: "review@example.test" };
+
 function git(root: string, ...args: string[]): string {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-  return execFileSync("git", ["-C", root, "-c", "user.name=Review test", "-c", "user.email=review@example.test", ...args], {
-    encoding: "utf8", env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" },
-  }).trim();
+  return runFixtureGit(root, args, { identity: REVIEW_IDENTITY });
 }
 
 export function registerGitReviewJourney(browserName: "chromium" | "webkit"): void {

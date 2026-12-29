@@ -128,3 +128,17 @@ it("allows cancellation while a retried operation is still running", async () =>
   fireEvent.click(assertNamedControl(screen.getByTestId("cancel"), "button"));
   await waitFor(() => expect(cancelSourceOperation).toHaveBeenCalledWith("project", "operation"));
 });
+
+it("surfaces cold discovery failure when no operations are cached and clears on recovery", async () => {
+  const listSourceOperations = vi.fn()
+    .mockRejectedValueOnce(new Error("status endpoint unavailable"))
+    .mockResolvedValueOnce({ operations: [] });
+  render(() => <FileOperationStatus projectId="project" client={stubClient({ listSourceOperations })} onRetry={async () => {}} onComplete={() => {}} />);
+
+  await waitFor(() => expect(screen.getByTestId("file-operations")).toBeTruthy());
+  expect(screen.getByRole("status").textContent).toContain("status endpoint unavailable");
+
+  resyncSourceOperations();
+  await waitFor(() => expect(listSourceOperations).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByTestId("file-operations")).toBeNull());
+});

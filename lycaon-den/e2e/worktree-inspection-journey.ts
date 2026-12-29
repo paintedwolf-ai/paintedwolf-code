@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { runFixtureGit } from "./fixtures/git-fixture.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -35,23 +35,10 @@ type GitWorktreeView = {
   state?: string;
 };
 
-function gitEnv(): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_SYSTEM: "/dev/null",
-    GIT_AUTHOR_NAME: "Qualification",
-    GIT_AUTHOR_EMAIL: "qual@example.test",
-    GIT_COMMITTER_NAME: "Qualification",
-    GIT_COMMITTER_EMAIL: "qual@example.test",
-  };
-}
+const QUALIFICATION_IDENTITY = { name: "Qualification", email: "qual@example.test" };
 
 function runGit(cwd: string, ...args: string[]): string {
-  return execFileSync("git", ["-C", cwd, ...args], {
-    env: gitEnv(),
-    encoding: "utf8",
-  }).trim();
+  return runFixtureGit(cwd, args, { identity: QUALIFICATION_IDENTITY });
 }
 
 function worktreePathForBranch(toplevel: string, branch: string): string {

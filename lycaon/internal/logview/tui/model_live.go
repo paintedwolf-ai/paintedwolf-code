@@ -52,9 +52,7 @@ func (m modelLive) attachLive() {
 	}
 	m.liveCapt = newest
 	m.liveDir = newest.Dir
-	m.liveEngine = logview.NewFollowEngine()
-	m.liveTailLLM = logview.NewTailer[logview.LLMRecord](newest.LLMPath, false)
-	m.liveTailSess = logview.NewTailer[logview.SessionRecord](newest.SessionsPath, false)
+	m.liveEngine, m.liveTailLLM, m.liveTailSess = logview.AttachFollow(newest.LLMPath, newest.SessionsPath, logview.DefaultPrimeBytes)
 }
 
 // liveFollowing reports whether the feed is live (auto-scrolling), as opposed to

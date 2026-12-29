@@ -556,9 +556,14 @@ describe("StepBar", () => {
 
   it("follows the store when something else moves the playhead", async () => {
     await mounted();
-    setWalkAt(PID, 0);
+    expect(screen.getByTestId("step-bar-read").textContent).toContain("1 of 6");
+    setWalkAt(PID, 3);
     await waitFor(() =>
-      expect(screen.getByTestId("step-bar-read").textContent).toContain("1 of 6"),
+      expect(screen.getByTestId("step-bar-read").textContent).toContain("4 of 6"),
+    );
+    setWalkAt(PID, 1);
+    await waitFor(() =>
+      expect(screen.getByTestId("step-bar-read").textContent).toContain("2 of 6"),
     );
   });
 });

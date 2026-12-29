@@ -353,9 +353,9 @@ class PacmanRehearsalContractTests(unittest.TestCase):
         (script_dir / "release-r2-immutable-put.sh").write_text(src_script.read_text(encoding="utf-8"), encoding="utf-8")
         (script_dir / "release-r2-rest.sh").write_text(
             "r2_rest_require_env() { :; }\n"
-            "r2_rest_file_md5() { echo 'deadbeef'; }\n"
+            "r2_rest_file_md5() { echo '00000000000000000000000000000001'; }\n"
             "r2_rest_object_stat() { echo 'present'; }\n"
-            "r2_rest_etag() { echo 'different-etag'; }\n",
+            "r2_rest_etag() { echo '00000000000000000000000000000002'; }\n",
             encoding="utf-8",
         )
         for key in keys:
