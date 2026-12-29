@@ -47,7 +47,7 @@ func TestAskMCPRechecksLiveDeclarationWithoutCallingChangedTool(t *testing.T) {
 	}
 }
 
-func newAskTestRuntime(t *testing.T, read *sdkmcp.Tool) (*mcp.Runtime, *tools.Registry, *mcptest.Connector) {
+func newAskTestRuntime(t *testing.T, read *sdkmcp.Tool) (*mcp.Runtime, *tools.DefaultRegistry, *mcptest.Connector) {
 	t.Helper()
 	connector := &mcptest.Connector{Tools: map[string][]*sdkmcp.Tool{"docs": {read}}, Calls: map[string]map[string]int{}}
 	runtime := newTestRegistry(t, connector, "docs")
