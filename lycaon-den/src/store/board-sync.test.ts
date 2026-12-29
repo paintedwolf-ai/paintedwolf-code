@@ -5,7 +5,11 @@ import {
   createStoreBoardCoalescer,
 } from "./board-sync.ts";
 import { createAppStore } from "./app-state.ts";
-import type { BoardView } from "../api/types.ts";
+import { refreshBoardSnapshot } from "../chat/actions/board-actions.ts";
+import { refreshGitStatus } from "../chat/actions/git-status-reads.ts";
+import { stubClient } from "../test/client-fixture.ts";
+import { gitChangesPage, gitStatusSummary } from "../test/git-status-fixture.ts";
+import type { BoardView, Project } from "../api/types.ts";
 
 const snapshot = (n: number): BoardView =>
   ({
@@ -120,5 +124,125 @@ describe("createBoardCoalescer", () => {
     expect(appStore.state.board?.pack_content_hash).toBe("post-refresh-event");
     expect(appStore.state.activeWorkflowRun?.id).toBe("wf-after");
     expect(appStore.state.workers[0]?.result_handle).toBe("res-after");
+  });
+
+  it("rejects a refresh requested before a waiting event arrives and keeps the event after 200ms", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession({ id: "sess-1", project_id: "proj-1" } as never);
+    const projects = [{ id: "proj-1", roots: [{ path: "/repo", is_primary: true }] }] as Project[];
+    const coalescer = createStoreBoardCoalescer(appStore.actions, appStore.state);
+
+    let resolveBoard!: (board: BoardView) => void;
+    const client = stubClient({
+      getBoard: vi.fn(
+        () =>
+          new Promise<BoardView>((resolve) => {
+            resolveBoard = resolve;
+          }),
+      ),
+    });
+
+    const staleRefreshBoard = {
+      project_id: "proj-1",
+      session_id: "sess-1",
+      pack_content_hash: "stale-refresh",
+    } as unknown as BoardView;
+    const liveEventBoard = {
+      project_id: "proj-1",
+      session_id: "sess-1",
+      pack_content_hash: "live-event",
+    } as unknown as BoardView;
+
+    // 1. Refresh is requested first and held in flight.
+    const loadPromise = refreshBoardSnapshot(appStore, client, "/repo", projects, "sess-1");
+    expect(appStore.state.boardLoad.state).toBe("loading");
+
+    // 2. Newer board event arrives while the refresh is in flight.
+    coalescer.schedule({ snapshot: liveEventBoard } as never);
+
+    // 3. Held refresh answer resolves before the 200ms debounce finishes.
+    resolveBoard(staleRefreshBoard);
+    await loadPromise;
+    expect(appStore.state.board?.pack_content_hash).toBeUndefined();
+    expect(appStore.state.boardLoad.state).not.toBe("loading");
+
+    // 4. 200ms passes -> the waiting event applies and stays.
+    vi.advanceTimersByTime(BOARD_COALESCE_MS);
+    expect(appStore.state.board?.pack_content_hash).toBe("live-event");
+    expect(appStore.state.boardLoad.state).toBe("loaded");
+  });
+
+  it("does not leave boardLoad stuck on loading when a waiting event is cancelled", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession({ id: "sess-1", project_id: "proj-1" } as never);
+    const projects = [{ id: "proj-1", roots: [{ path: "/repo", is_primary: true }] }] as Project[];
+    const coalescer = createStoreBoardCoalescer(appStore.actions, appStore.state);
+
+    let rejectBoard!: (err: Error) => void;
+    const client = stubClient({
+      getBoard: vi.fn(
+        () =>
+          new Promise<BoardView>((_resolve, reject) => {
+            rejectBoard = reject;
+          }),
+      ),
+    });
+
+    const loadPromise = refreshBoardSnapshot(appStore, client, "/repo", projects, "sess-1");
+    expect(appStore.state.boardLoad.state).toBe("loading");
+
+    coalescer.schedule({
+      snapshot: { project_id: "proj-1", session_id: "sess-1", pack_content_hash: "pending" } as unknown as BoardView,
+    } as never);
+
+    rejectBoard(new Error("network drop"));
+    await expect(loadPromise).rejects.toThrow("network drop");
+
+    coalescer.cancel();
+    expect(appStore.state.boardLoad.state).not.toBe("loading");
+  });
+
+  it("lets an in-flight git status read still finish with its answer when a board event is scheduled", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession({ id: "sess-1", project_id: "proj-1" } as never);
+    appStore.actions.setGitRepos(
+      [{ repo_id: "repo-1", label: "app", path: "/repo", branch: "main", dirty: false } as never],
+      "repo-1",
+    );
+    const coalescer = createStoreBoardCoalescer(appStore.actions, appStore.state);
+
+    const summary = gitStatusSummary({ repo_id: "repo-1", branch: "main", dirty: true, unstaged_count: 1, changed_count: 1 });
+    const changes = gitChangesPage({ total: 1 });
+    let resolveFirstSummary!: (v: typeof summary) => void;
+    const getGitStatus = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<typeof summary>((resolve) => {
+            resolveFirstSummary = resolve;
+          }),
+      )
+      .mockResolvedValue(summary);
+    const listGitChanges = vi.fn().mockResolvedValue(changes);
+    const client = stubClient({ getGitStatus, listGitChanges });
+
+    const gitPromise = refreshGitStatus(appStore, client, "proj-1", "sess-1", {
+      refreshSet: false,
+      repoId: "repo-1",
+    });
+    await Promise.resolve();
+
+    // Board event arrives while the git read is in flight.
+    coalescer.schedule({
+      snapshot: { project_id: "proj-1", session_id: "sess-1", pack_content_hash: "live" } as unknown as BoardView,
+    } as never);
+
+    resolveFirstSummary(summary);
+    const result = await gitPromise;
+    expect(result?.available).toBe(true);
+    expect(result?.repo_id).toBe("repo-1");
+    expect(appStore.state.gitStatus.state).toBe("loaded");
+    expect(getGitStatus).toHaveBeenCalledTimes(2);
+    coalescer.cancel();
   });
 });

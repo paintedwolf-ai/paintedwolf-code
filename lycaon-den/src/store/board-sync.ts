@@ -13,6 +13,10 @@ export type BoardCoalescer = {
 type BoardCoalescerOptions = {
   /** Returns the current accepted board epoch; if it advances while waiting, the event is dropped. */
   acceptedEpoch?: () => string | number;
+  /** Called when an event arrives, before recording the waiting epoch. */
+  onSchedule?: (snapshot: BoardView) => void;
+  /** Called when a waiting event is cancelled before flushing. */
+  onCancel?: () => void;
 };
 
 /** Debounce burst board SSE events into a single store update. */
@@ -38,15 +42,18 @@ export function createBoardCoalescer(
   return {
     schedule(event: BoardEvent) {
       pending = event.snapshot;
+      options?.onSchedule?.(event.snapshot);
       scheduledEpoch = options?.acceptedEpoch?.();
       if (timer) clearTimeout(timer);
       timer = setTimeout(flush, BOARD_COALESCE_MS);
     },
     cancel() {
+      const hadPending = pending !== undefined;
       if (timer) clearTimeout(timer);
       timer = undefined;
       pending = undefined;
       scheduledEpoch = undefined;
+      if (hadPending) options?.onCancel?.();
     },
     flush,
   };
@@ -62,6 +69,8 @@ export function createStoreBoardCoalescer(
       ? {
           acceptedEpoch: () =>
             `${state.sessionViewEpoch}:${state.boardEventEpoch}`,
+          onSchedule: (snapshot) => actions.markBoardEventScheduled(snapshot),
+          onCancel: () => actions.cancelPendingBoardEvent(),
         }
       : undefined,
   );
