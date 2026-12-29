@@ -25,12 +25,9 @@ const (
 // fetchThinNote is appended when an HTML page yields effectively no text.
 const fetchThinNote = "note: page yielded almost no readable text — likely rendered client-side by JavaScript; re-fetching will not return more."
 
-// FormatFetchResult shows small pages in full and maps larger cached pages.
-func FormatFetchResult(res FetchURLResult, outline fileoutline.Result, cacheHit bool) string {
-	return formatFetchResultWithCache(res, outline, cacheHit, true)
-}
-
-func formatFetchResultWithCache(res FetchURLResult, outline fileoutline.Result, cacheHit, cached bool) string {
+// FormatFetchResult shows small pages in full and maps larger pages, noting
+// when the body was not cached for offset/limit paging.
+func FormatFetchResult(res FetchURLResult, outline fileoutline.Result, cacheHit, cached bool) string {
 	var b strings.Builder
 	if res.Title != "" {
 		fmt.Fprintf(&b, "# %s\n\n", res.Title)

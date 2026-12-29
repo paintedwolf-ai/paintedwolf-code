@@ -170,7 +170,7 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 		outline = fileoutline.AnalyzeText(ctx, "page."+ext, []byte(res.Text))
 	}
 	noteRetrievedFrom(a.Tctx, res.URL)
-	return formatFetchResultWithCache(res, outline, hit, cached), fetched, nil
+	return FormatFetchResult(res, outline, hit, cached), fetched, nil
 }
 
 func isImageMIME(contentType string) bool {

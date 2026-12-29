@@ -21,7 +21,7 @@ import (
 
 func TestFormatFetchResultInlineSmall(t *testing.T) {
 	res := FetchURLResult{URL: "https://x/y", Status: 200, Text: "short body"}
-	out := FormatFetchResult(res, fileoutline.Result{}, false)
+	out := FormatFetchResult(res, fileoutline.Result{}, false, true)
 	if !strings.Contains(out, "short body") {
 		t.Fatalf("small body should inline verbatim: %s", out)
 	}
@@ -37,14 +37,14 @@ func TestFormatFetchResultAnnotatesThinHTML(t *testing.T) {
 		Title: "Steam Machine",
 		Text:  "© Valve Corporation. All rights reserved.",
 	}
-	out := FormatFetchResult(res, fileoutline.Result{}, false)
+	out := FormatFetchResult(res, fileoutline.Result{}, false, true)
 	if !strings.Contains(out, fetchThinNote) {
 		t.Fatalf("thin HTML page missing note: %s", out)
 	}
 
 	// Same size but plain text (not HTML-derived): a tiny real file, no note.
 	res.Markdown = false
-	out = FormatFetchResult(res, fileoutline.Result{}, false)
+	out = FormatFetchResult(res, fileoutline.Result{}, false, true)
 	if strings.Contains(out, fetchThinNote) {
 		t.Fatalf("plain-text body must not carry the JS note: %s", out)
 	}
@@ -61,7 +61,7 @@ func TestFormatFetchResultHeadMapLarge(t *testing.T) {
 	body := b.String()
 	res := FetchURLResult{URL: "https://x/script.js", Status: 200, ContentType: "text/plain", Text: body}
 	outline := fileoutline.AnalyzeText(t.Context(), "script.js", []byte(body))
-	out := FormatFetchResult(res, outline, false)
+	out := FormatFetchResult(res, outline, false, true)
 
 	if !strings.Contains(out, "fetch_url(url, offset, limit)") {
 		t.Fatalf("missing paging instruction: %s", firstLines(out, 20))
