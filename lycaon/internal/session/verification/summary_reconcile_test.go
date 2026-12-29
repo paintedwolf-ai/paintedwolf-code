@@ -205,7 +205,7 @@ func TestReconcileTerminalObjectivesStopsBeforeSettlingWhenApplyFails(t *testing
 	}))
 
 	applyErr := errors.New("progress apply unavailable")
-	err = ReconcileTerminalObjectives(t.Context(), "sess-1", bindings, failingProgressApplier{err: applyErr})
+	err = ReconcileTerminalObjectives(t.Context(), "sess-1", bindings, failingProgressApplier{Store: store, err: applyErr})
 	if !errors.Is(err, applyErr) {
 		t.Fatalf("ReconcileTerminalObjectives err = %v, want %v", err, applyErr)
 	}
