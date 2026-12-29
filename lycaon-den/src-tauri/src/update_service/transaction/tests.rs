@@ -524,3 +524,63 @@ async fn recheck_confirmed_after_channel_change_does_not_overwrite_new_offer_con
         Some(new_candidate.release_id.as_str())
     );
 }
+
+#[test]
+fn automatic_exit_checks_capability_before_candidate_and_channel() {
+    use super::super::UpdateChannel;
+
+    let root = crate::test_support::TempDir::new("update-exit-capability-order");
+    let dir = root.join("updates");
+    fs::create_dir_all(&dir).unwrap();
+    persistence::write_preferences(
+        &dir,
+        &persistence::Preferences {
+            format_version: 2,
+            automatic_updates_enabled: true,
+            channel: UpdateChannel::Stable,
+            rollout_bucket: 0,
+        },
+    )
+    .unwrap();
+
+    // 1. No offer on automatic quit returns Ok(None) and preserves state and last_error.
+    let mut empty = fresh_state();
+    empty.automatic_updates_enabled = true;
+    empty.last_error = Some(Failure::CheckFailed.into());
+    let before_installation = empty.installation;
+    let before_error = empty.last_error.clone();
+    assert!(select_exit_candidate(&mut empty, false, true, Some(&dir))
+        .unwrap()
+        .is_none());
+    assert_eq!(empty.installation, before_installation);
+    assert_eq!(empty.last_error, before_error);
+
+    // 2. Waiting staged update on matching channel still installs automatically.
+    let mut staged = fresh_state();
+    let mut stable = super::super::tests::candidate("1.1.0");
+    stable.channel = UpdateChannel::Stable;
+    stable.release_id = stable.identity();
+    staged.automatic_updates_enabled = true;
+    staged.installation = Installation::Staged;
+    staged.staged_release_id = Some(stable.release_id.clone());
+    staged.candidate = Some(stable.clone());
+    let selected = select_exit_candidate(&mut staged, false, true, Some(&dir))
+        .unwrap()
+        .expect("matching staged candidate should proceed");
+    assert_eq!(selected.release_id, stable.release_id);
+
+    // 3. Staged update for a changed channel is still refused automatically.
+    let mut preview_staged = fresh_state();
+    let mut preview = super::super::tests::candidate("1.2.0-rc.1");
+    preview.channel = UpdateChannel::Preview;
+    preview.release_id = preview.identity();
+    preview_staged.automatic_updates_enabled = true;
+    preview_staged.installation = Installation::Staged;
+    preview_staged.staged_release_id = Some(preview.release_id.clone());
+    preview_staged.candidate = Some(preview);
+    assert!(
+        select_exit_candidate(&mut preview_staged, false, true, Some(&dir))
+            .unwrap()
+            .is_none()
+    );
+}
