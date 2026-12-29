@@ -15,7 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/secretcap"
 )
 
 func (s *Service) executePreview(
@@ -288,6 +290,27 @@ func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.Execu
 
 type runtimePreparer interface {
 	Prepare(ctx context.Context, metered bool) error
+}
+
+func (s *Service) newGuestHTTPBridge(
+	ctx context.Context,
+	execCtx context.Context,
+	req ToolRequest,
+	execID string,
+	observer *pythonadmission.AdmissionObserver,
+	admEvidence pythonadmission.EvidenceSink,
+	stopLatch *pythonruntime.StopLatch,
+) (*pythonhttp.GuestHTTPAdapter, *GuestHTTPBridgeFS) {
+	if req.HTTP.TLS == nil {
+		req.HTTP.TLS = s.defaultTLS.Load()
+	}
+	req.HTTP.EchoScreen = &secretcap.EchoScreen{}
+	req.HTTP.DestinationScreener = s.executionScreener(ctx, req)
+	if timer := s.httpReadTimer.Load(); timer != nil {
+		req.HTTP.NewIdleTimer = *timer
+	}
+	adapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
+	return adapter, NewGuestHTTPBridgeFS(execCtx, adapter, stopLatch)
 }
 
 func (s *Service) prepareAndLimitRunTime(ctx context.Context, stopLatch *pythonruntime.StopLatch, limits *pythonruntime.ResourceLimits, end context.CancelCauseFunc) (context.Context, error) {

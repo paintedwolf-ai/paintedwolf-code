@@ -33,7 +33,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
-	"github.com/lycaon/lycaon/internal/secretcap"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
@@ -688,22 +687,15 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		return nil, err
 	}
 
-	if req.HTTP.TLS == nil {
-		req.HTTP.TLS = s.defaultTLS.Load()
-	}
-	req.HTTP.EchoScreen = &secretcap.EchoScreen{}
-	req.HTTP.DestinationScreener = s.executionScreener(ctx, req)
-	if timer := s.httpReadTimer.Load(); timer != nil {
-		req.HTTP.NewIdleTimer = *timer
-	}
-	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
-	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, stopLatch)
+	guestHTTPAdapter, httpBridgeFS := s.newGuestHTTPBridge(ctx, execCtx, req, execID, observer, admEvidence, stopLatch)
 
 	guestCWD := resolveGuestCWD(req.CWD, rootSpecs)
 	mounts := buildWorkspaceMounts(overlay, rootSpecs)
 
-	var tempGuestPath string
-	var tempHostFS *pythonruntime.ConfinedTempFS
+	var (
+		tempGuestPath string
+		tempHostFS    *pythonruntime.ConfinedTempFS
+	)
 	if req.TempLayout.AllowSharedTemp && req.TempLayout.SharedTempDir != "" && !req.ReadOnly && (req.AllowedEffects == nil || req.AllowedEffects.AllowMutation) {
 		ctfs, cleanupSharedTemp, openErr := openPinnedSharedTemp(filepath.FromSlash(req.TempLayout.SharedTempDir))
 		if openErr != nil {
