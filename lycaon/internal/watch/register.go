@@ -109,7 +109,9 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 			s.manifests.set(reg.WatchID, altIdx, snap)
 		}
 		if sourceLostOnInit {
-			_ = s.MarkSourceLost(ctx, reg.WatchID)
+			if err := s.MarkSourceLost(ctx, reg.WatchID); err != nil {
+				return RegisterReceipt{}, err
+			}
 			receipt.State = string(StateTerminal)
 		} else if reg.Lifecycle.State == StateLive {
 			s.heap.Upsert(KindWatchExpiry, reg.WatchID, reg.Lifecycle.ExpiresAt)

@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,6 +23,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 var (
@@ -155,7 +156,9 @@ func stageSnapshotPath(destPath string) (string, func(), error) {
 	}
 	return tmpPath, func() {
 		_ = os.Remove(tmpPath) // #nosec G703
-		_ = RemoveStoreSidecars(tmpPath)
+		if err := RemoveStoreSidecars(tmpPath); err != nil {
+			slog.Warn("remove staging snapshot sidecars failed", "path", tmpPath, "error", err)
+		}
 	}, nil
 }
 

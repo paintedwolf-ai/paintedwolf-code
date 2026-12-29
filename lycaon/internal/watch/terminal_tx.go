@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -242,14 +243,17 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 	for _, wID := range retiredIDs {
 		retireWatchRuntime(s, wID)
 	}
-	stopped, _ := s.IsSessionStopped(ctx, owner.SessionID)
+	stopped, stoppedErr := s.IsSessionStopped(ctx, owner.SessionID)
+	if stoppedErr != nil {
+		slog.WarnContext(ctx, "check session stop fence after watch retire failed; suppressing wake", "session_id", owner.SessionID, "error", stoppedErr)
+	}
 	for _, w := range wokeAll {
 		s.heap.Remove(KindWaitDeadline, w.lease.ID)
-		if !stopped {
+		if stoppedErr == nil && !stopped {
 			notifyLeaseWake(s, ctx, w.lease, w.winner)
 		}
 	}
-	return nil
+	return stoppedErr
 }
 
 func expireSelectedTx(ctx context.Context, s *Store, tx *sql.Tx, regs []Registration, now time.Time) (bool, error) {

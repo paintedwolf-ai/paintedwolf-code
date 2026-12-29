@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // CancelReceipt is the single final receipt returned when a watch is canceled.
@@ -80,13 +82,21 @@ func (s *Store) Cancel(ctx context.Context, owner Owner, handle string) (CancelR
 		NotifyEvents(s)
 	}
 	retireWatchRuntime(s, reg.WatchID)
-	_ = WithdrawAmbientWakeIfNoDemand(ctx, s, reg.Owner.SessionID)
-	stopped, _ := s.IsSessionStopped(ctx, reg.Owner.SessionID)
+	if err := WithdrawAmbientWakeIfNoDemand(ctx, s, reg.Owner.SessionID); err != nil {
+		slog.WarnContext(ctx, "withdraw ambient wake after watch cancel failed", "session_id", reg.Owner.SessionID, "error", err)
+	}
+	stopped, stoppedErr := s.IsSessionStopped(ctx, reg.Owner.SessionID)
+	if stoppedErr != nil {
+		slog.WarnContext(ctx, "check session stop fence after watch cancel failed; suppressing wake", "session_id", reg.Owner.SessionID, "error", stoppedErr)
+	}
 	for _, w := range woke {
 		s.heap.Remove(KindWaitDeadline, w.lease.ID)
-		if !stopped {
+		if stoppedErr == nil && !stopped {
 			notifyLeaseWake(s, ctx, w.lease, w.winner)
 		}
+	}
+	if stoppedErr != nil {
+		return receipt, stoppedErr
 	}
 	return receipt, nil
 }
@@ -202,7 +212,9 @@ func (s *Store) SetDelivery(ctx context.Context, owner Owner, handle string, mod
 	}
 	NotifyEvents(s)
 	if mode == DeliveryCollect {
-		_ = WithdrawAmbientWakeIfNoDemand(ctx, s, owner.SessionID)
+		if err := WithdrawAmbientWakeIfNoDemand(ctx, s, owner.SessionID); err != nil {
+			slog.WarnContext(ctx, "withdraw ambient wake after delivery change failed", "session_id", owner.SessionID, "error", err)
+		}
 	} else if owner.Kind == OwnerSession && mode == DeliveryWake {
 		s.OfferAmbientWake(owner.SessionID)
 	}
