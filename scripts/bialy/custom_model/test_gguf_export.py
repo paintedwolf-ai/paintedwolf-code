@@ -217,7 +217,9 @@ class Export(unittest.TestCase):
                 "files": stage_files,
                 "merge_logit_difference": 0.0,
             }))
+            import types
             fake_torch = MagicMock()
+            fake_torch.testing = types.SimpleNamespace(assert_close=lambda *a, **kw: None)
             fake_torch.no_grad.return_value.__enter__.return_value = None
             fake_torch.no_grad.return_value.__exit__.return_value = None
             fake_transformers = MagicMock()
