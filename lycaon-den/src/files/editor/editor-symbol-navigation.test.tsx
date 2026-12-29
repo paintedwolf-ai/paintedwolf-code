@@ -108,3 +108,44 @@ it("re-evaluates symbol requests cleanly on late outside-root registration and i
     dispose();
   }
 });
+
+it("reports stale revision separately from an empty symbol list", async () => {
+  resetSourceSymbolsCacheForTests();
+  const list = vi.fn<LycaonClient["listProjectSourceSymbols"]>(async () => ({
+    sha256: "sha-newer-on-disk",
+    symbols: [{ name: "movedFn", kind: "function", line: 1 }],
+    truncated: false,
+  }));
+  const client = stubClient({ listProjectSourceSymbols: list });
+  const buf = {
+    rootId: "r-stale",
+    path: "src/stale.ts",
+    baseSha256: "sha-older-in-buffer",
+    jobId: undefined,
+  } as unknown as FileBuffer;
+
+  let nav!: ReturnType<typeof createEditorSymbolNavigation>;
+  const dispose = createRoot((stop) => {
+    nav = createEditorSymbolNavigation({
+      projectId: () => "p-stale-outline",
+      sessionId: () => "session-1",
+      client: () => client,
+      buffer: () => buf,
+      live: () => true,
+      chromeReady: () => true,
+      currentView: () => undefined,
+      onSymbolJump: vi.fn(),
+    });
+    nav.observeSource();
+    return stop;
+  });
+
+  try {
+    flush();
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(nav.symbolsStatus()).toBe("stale"));
+    expect(nav.symbols()).toEqual([]);
+  } finally {
+    dispose();
+  }
+});

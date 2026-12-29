@@ -1354,4 +1354,60 @@ describe("selection identity across async rows", () => {
       resetSourceSymbolsCacheForTests();
     }
   });
+
+  it("distinguishes stale file revision and unmatched symbol filter from a file with no symbols", async () => {
+    resetProjectFilesForTests();
+    resetSourceSymbolsCacheForTests();
+
+    const list = vi.fn<LycaonClient["listProjectSourceSymbols"]>()
+      .mockResolvedValueOnce({ sha256: "sha-disk-changed", symbols: [{ name: "fn", kind: "function", line: 1 }], truncated: false })
+      .mockResolvedValueOnce({ sha256: "sha-populated", symbols: [{ name: "alphaFn", kind: "function", line: 4 }], truncated: false });
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ listProjectSourceSymbols: list }));
+
+    const openFile = (pid: string, path: string, sha256: string) => {
+      const key = openFilesBuffer(pid, { rootId: "r1", rootLabel: "Repo", path, intent: "permanent" });
+      applyFilesBufferLoad(pid, key, {
+        file_id: `f-${pid}`, version_id: "", workspace_id: "ws", workspace_kind: "project",
+        path, content: "export function alphaFn() {}\n", sha256, encoding: "utf-8", writable: true,
+        over_limit: false, binary: false, size_bytes: 29,
+      });
+    };
+
+    try {
+      openFile("proj-ui-stale", "src/stale.ts", "sha-buffer-old");
+      openFile("proj-ui-filter", "src/filter.ts", "sha-populated");
+
+      const [pid, setPid] = createSignal<string | null>("proj-ui-stale");
+      render(() => (
+        <Crossbar
+          open
+          seed="@"
+          originProjectId={pid()}
+          contributionActions={{ phase: "ready", commands: [] }}
+          onClose={vi.fn()}
+          onEscalate={vi.fn()}
+          onNavigateHit={vi.fn()}
+        />
+      ));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("crossbar-hit-status").dataset.symbolStatus).toBe("stale");
+      });
+      const staleText = screen.getByTestId("crossbar-hit-status").textContent ?? "";
+      expect(staleText).not.toBe("No symbols in this file");
+
+      setPid("proj-ui-filter");
+      const input = screen.getByRole("combobox");
+      fireEvent.input(input, { target: { value: "@zzzz-unmatched" } });
+      await waitFor(() => {
+        expect(screen.getByTestId("crossbar-hit-status").dataset.symbolStatus).toBe("ready");
+      });
+      const filterMissText = screen.getByTestId("crossbar-hit-status").textContent ?? "";
+      expect(filterMissText).not.toBe("No symbols in this file");
+      expect(filterMissText).not.toBe(staleText);
+    } finally {
+      resetProjectFilesForTests();
+      resetSourceSymbolsCacheForTests();
+    }
+  });
 });
