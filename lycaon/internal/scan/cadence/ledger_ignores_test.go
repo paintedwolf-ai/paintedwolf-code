@@ -2,6 +2,7 @@ package cadence
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
 
 func ledgerCadence(store *scanbase.SQLStore) *IgnoreService {
@@ -167,5 +169,73 @@ func TestLedgerRejectsAnIgnoreEntryNamingNothing(t *testing.T) {
 	}
 	if _, err := cadence.AddIgnore(t.Context(), root, api.FindingIgnoreEntry{Path: "a.go"}); !errors.Is(err, scanignore.ErrIgnoreNoReason) {
 		t.Fatalf("an entry with no reason was accepted: %v", err)
+	}
+}
+
+func TestIgnoreServiceSharedPreviewConversionRoundTrip(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "schemas", "fixtures", "ignore-scope-cases.json"))
+	testutil.FailErr(t, "read shared fixture", err)
+	var fixture struct {
+		PreviewCases []struct {
+			Name               string                 `json:"name"`
+			Entry              api.FindingIgnoreEntry `json:"entry"`
+			ExpectedYamlFields map[string]string      `json:"expectedYamlFields"`
+		} `json:"previewCases"`
+	}
+	testutil.FailErr(t, "parse shared fixture", json.Unmarshal(raw, &fixture))
+	if len(fixture.PreviewCases) == 0 {
+		t.Fatal("shared fixture previewCases must be non-empty")
+	}
+
+	for _, tc := range fixture.PreviewCases {
+		t.Run(tc.Name, func(t *testing.T) {
+			root := ledgerRoot(t)
+			cadence := ledgerCadence(ledgerFixture(t, root, "sast", "execution-1"))
+			catalog, err := cadence.AddIgnore(t.Context(), root, tc.Entry)
+			testutil.FailErr(t, "AddIgnore through service", err)
+
+			body, err := os.ReadFile(projectignore.Path(root))
+			testutil.FailErr(t, "read ignores.yaml", err)
+			var doc struct {
+				Version  int                 `yaml:"version"`
+				Findings []map[string]string `yaml:"findings"`
+			}
+			testutil.FailErr(t, "unmarshal ignores.yaml", yaml.Unmarshal(body, &doc))
+			if len(doc.Findings) != 1 {
+				t.Fatalf("expected 1 finding in ignores.yaml, got %d", len(doc.Findings))
+			}
+			gotYaml := doc.Findings[0]
+			delete(gotYaml, "id")
+			if len(gotYaml) != len(tc.ExpectedYamlFields) {
+				t.Fatalf("service YAML fields = %v, want %v", gotYaml, tc.ExpectedYamlFields)
+			}
+			for k, wantV := range tc.ExpectedYamlFields {
+				if gotYaml[k] != wantV {
+					t.Fatalf("YAML field %q = %q, want %q", k, gotYaml[k], wantV)
+				}
+			}
+
+			var projectRules []api.FindingIgnoreRule
+			for _, rule := range catalog.Rules {
+				if rule.Source == "project" {
+					projectRules = append(projectRules, rule)
+				}
+			}
+			if len(projectRules) != 1 {
+				t.Fatalf("expected 1 project rule returned by service, got %+v", catalog.Rules)
+			}
+			gotAPI := projectRules[0].FindingIgnoreEntry
+			if gotAPI.Path != tc.Entry.Path ||
+				gotAPI.Kind != tc.Entry.Kind ||
+				gotAPI.Scanner != tc.Entry.Scanner ||
+				gotAPI.Rule != tc.Entry.Rule ||
+				gotAPI.Advisory != tc.Entry.Advisory ||
+				gotAPI.Fingerprint != tc.Entry.Fingerprint ||
+				gotAPI.Reason != tc.Entry.Reason ||
+				gotAPI.Justification != tc.Entry.Justification ||
+				gotAPI.ExpiresOn != tc.Entry.ExpiresOn {
+				t.Fatalf("service round-trip entry = %+v, want %+v", gotAPI, tc.Entry)
+			}
+		})
 	}
 }
