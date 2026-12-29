@@ -27,15 +27,15 @@ func (s *resetStreamingSummarizer) SummarizeStream(_ context.Context, _, _ strin
 }
 
 func TestDirectSeedPlanPickerClearsStreamBufferOnReset(t *testing.T) {
-	good := `{"seeds":["https://docs.example.com/guide","https://api.example.com/ref"],"leads":[]}`
+	good := `{"seeds":["https://docs.example.com/documentation/getting-started","https://api.example.com/reference/v2/endpoints","https://guides.example.com/tutorials/overview","https://blog.example.com/releases/latest"],"leads":[]}`
 	d := &directDiscoverer{
 		discovery: NewDiscovery(nil),
 		summarizer: &resetStreamingSummarizer{
 			events: []llm.StreamEvent{
-				{Delta: `{"seeds":["https://broken.invalid/`},
+				{Delta: `{"seeds":["https://broken.invalid/abandoned-attempt-prefix-that-exceeds-the-incremental-parse-stride-so-both-buffer-and-lastParsed-must-reset-cleanly-before-the-retry-starts-01234567890123456789`},
 				{Reset: true},
-				{Delta: good[:35]},
-				{Delta: good[35:]},
+				{Delta: good[:100]},
+				{Delta: good[100:]},
 			},
 			result: good,
 		},
