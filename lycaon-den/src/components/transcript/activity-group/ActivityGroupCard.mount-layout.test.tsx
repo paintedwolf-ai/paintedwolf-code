@@ -8,6 +8,7 @@ import {
   createTranscriptViewportController,
 } from "../../../chat/stream/transcript-viewport.tsx";
 import { resetSharedResizeObserverForTests } from "../../../layout/shared-resize-observer.ts";
+import { bindScrollportMotion, unbindScrollportMotion } from "../../../platform/scrolling/scrollport-motion.ts";
 import { fileEditPreviewFixture } from "../../../test/file-edit-fixture.ts";
 import { ActivityGroupCard } from "./ActivityGroupCard.tsx";
 
@@ -562,8 +563,12 @@ describe("ActivityGroupCard I17 mount layout and observer-seeded baseline", () =
     const item = batch.find((entry) => entry.sectionOrder.length >= 3)!;
     expect(item).toBeTruthy();
 
+    const host = document.createElement("div");
     const scroller = document.createElement("div");
-    document.body.appendChild(scroller);
+    const content = document.createElement("div");
+    scroller.appendChild(content);
+    host.appendChild(scroller);
+    document.body.appendChild(host);
     let scrollTopValue = 200;
     Object.defineProperties(scroller, {
       clientTop: { configurable: true, get: () => 1 },
@@ -577,6 +582,7 @@ describe("ActivityGroupCard I17 mount layout and observer-seeded baseline", () =
     });
     scroller.getBoundingClientRect = () =>
       ({ top: 100, bottom: 700, left: 0, right: 600, width: 600, height: 600, x: 0, y: 100, toJSON: () => ({}) }) as DOMRect;
+    bindScrollportMotion(host, scroller, content);
 
     let disposeController: (() => void) | undefined;
     const controller = createRoot((dispose) => {
@@ -629,7 +635,8 @@ describe("ActivityGroupCard I17 mount layout and observer-seeded baseline", () =
 
     cleanup();
     disposeController?.();
-    scroller.remove();
+    unbindScrollportMotion(host);
+    host.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });

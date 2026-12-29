@@ -8,7 +8,7 @@ import {
 import { scheduleSessionFidelityPersist } from "../editor/editor-session-fidelity.ts";
 import { fileVersionFromSnapshot } from "../history/file-version.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
-import { applyFilesBufferLoad, updateFilesBufferContent } from "./project-files-buffer-io.ts";
+import { applyFilesBufferDraft, applyFilesBufferLoad } from "./project-files-buffer-io.ts";
 import { focusedFilesBufferKey, setFilesActiveBuffer } from "./project-files-buffers.ts";
 import { projectFilesState } from "./files-buffer-state.ts";
 import {
@@ -94,7 +94,7 @@ describe("Files hot exit", () => {
       path: "a.txt", content: "base-disk-content", over_limit: false, writable: true, binary: false,
       size_bytes: 17, sha256: "sha-base",
     });
-    updateFilesBufferContent(projectId, key, "unsaved-local-draft-bytes");
+    applyFilesBufferDraft(projectId, key, "unsaved-local-draft-bytes");
     openFilesBuffer(projectId, {
       rootId: "root-1",
       rootLabel: "repo",

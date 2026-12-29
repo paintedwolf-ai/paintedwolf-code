@@ -129,11 +129,16 @@ describe("project chats rows", () => {
     fireEvent.click(screen.getByTestId("chat-list-menu-chat-2"));
     flush();
     fireEvent.click(screen.getByTestId("chat-list-menu-archive"));
-    expect(onSetArchived).toHaveBeenCalledExactlyOnceWith("chat-2", true);
+    expect(onSetArchived).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "chat-2" }),
+      true,
+    );
 
     fireEvent.click(screen.getByTestId("chat-list-menu-chat-2"));
     flush();
     fireEvent.click(screen.getByTestId("chat-list-menu-delete"));
-    expect(onDeleteSession).toHaveBeenCalledExactlyOnceWith("chat-2");
+    expect(onDeleteSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "chat-2" }),
+    );
   });
 });

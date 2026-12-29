@@ -25,12 +25,12 @@ it.each(["observe", "evict"] as const)("reports current document %s failure with
     expect(observeEditorDocument).toHaveBeenCalledWith(f.projectId, f.state().byKey[key]);
     expect(filesBufferText(f.state().byKey[key]!)).toBe("original");
 
-    vi.mocked(observeEditorDocument).mockResolvedValueOnce(undefined);
+    vi.mocked(editorReplica).mockReturnValueOnce(undefined);
     vi.mocked(f.client.getProjectSource).mockResolvedValueOnce(controllerSource("recovered", { sha256: "sha-recovered" }));
     refresh(f.state().byKey[key]!);
     await vi.waitFor(() => expect(filesBufferText(f.state().byKey[key]!)).toBe("recovered"));
   } else {
     expect(evictEditorDocument).toHaveBeenCalledWith("document");
-    expect(f.state().byKey[key]?.binary).toBe(false);
+    expect(f.state().byKey[key]?.kind).toBe("info");
   }
 });

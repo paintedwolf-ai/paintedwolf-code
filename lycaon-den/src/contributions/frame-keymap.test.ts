@@ -20,7 +20,6 @@ import {
   ALL_SHELL_FACTS,
   seedStockFrame,
   stockBindingId,
-  stockId,
 } from "./stock-frame-test.ts";
 import type { ContributionFrameResponse } from "../api/types.ts";
 import { NAV_LEADER_ID, resolveKeymap } from "../shortcuts/keymap.ts";
@@ -149,8 +148,9 @@ describe("frameKeymapSource", () => {
     );
 
     setDispatcherPlatformForTests("macos");
+    setShellFactState({ ...ALL_SHELL_FACTS });
     const composerRan = vi.fn();
-    const stopComposer = registerCommandHandler(stockId("go-composer"), composerRan);
+    const stopComposer = registerCommandHandler("go.composer", composerRan);
     const input = document.createElement("input");
     document.body.appendChild(input);
     input.focus();

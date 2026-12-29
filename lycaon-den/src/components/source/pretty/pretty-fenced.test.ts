@@ -36,7 +36,7 @@ describe("Markdown fenced code improvements", () => {
   it("lays out blockquoted and 6-space list-indented fences", () => {
     const firstBody = '> {"a":1,"b":{"c":2,"d":[3,4]}}';
     const secondBody =
-      "      const x = { alpha: compute(firstArg, secondArg, thirdArg), beta: [10, 20, 30, 40], gamma: { nested: true, count: 99 } };";
+      "      const config = { alpha: compute(firstArgument, secondArgument, thirdArgument, fourthArgument), beta: [10, 20, 30, 40, 50, 60], gamma: { nestedFlag: true, retryLimit: 99, label: 'demo' }, delta: combine(fifthArgument, sixthArgument, seventhArgument) };";
     const doc = [
       "> ```json",
       firstBody,

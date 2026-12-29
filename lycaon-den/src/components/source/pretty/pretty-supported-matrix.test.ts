@@ -414,11 +414,11 @@ describe("bidirectional supportedLanguages and Pretty catalog matrix", () => {
     expect(configuredWidth).toBe(40);
     expect(unavailableWidth).toBeUndefined();
 
-    const sample = "result = compute(alpha_value, beta_value, gamma_value, delta_value)\n";
-    const mountWithWidth = (width: number | undefined) => {
+    const sample = "result = compute(alpha_value, beta_value, gamma_value, delta_value, epsilon_value, zeta_value)\n";
+    const mountWithWidth = (lineWidth: number | undefined) => {
       const extensions = [
         languageExtensionForBuffer("unknown", "python")!,
-        createPrettyExtension({ enabled: true, path: "unknown", language: "python", width }),
+        createPrettyExtension({ enabled: true, path: "unknown", languageHint: "python", lineWidth }),
       ];
       const view = new EditorView({ state: EditorState.create({ doc: sample, extensions }) });
       try {
